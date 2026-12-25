@@ -22,7 +22,7 @@ const FocusFirst = Command.make('FocusFirst', { args: { ref: Renderer.Ref } }, (
         const region = Option.filter(yield* lookup(ref), (node) => node instanceof HTMLElement);
         const refused = Option.flatMap(region, (node) => Option.fromNullOr(node.querySelector('[aria-invalid="true"], :user-invalid:not(form, fieldset)')));
         Option.map(refused, open);
-        const target = Array.findFirst([...Option.toArray(refused), ...Option.toArray(region)], (within) => Array.head(tabbable(within, { getShadowRoot: true, includeContainer: Option.contains(refused, within) })));
+        const target = Array.findFirst([...Option.toArray(refused), ...Option.toArray(region)], (container) => Array.head(tabbable(container, { getShadowRoot: true, includeContainer: Option.contains(refused, container) })));
         Option.map(target, (element) => element.focus({ focusVisible: true }));
         return Component.noop;
     }),

@@ -105,25 +105,28 @@ const take = (transfer: DataTransfer, args: typeof Args.Type): Effect.Effect<typ
 
 const follow = <Context, Over, Dropped>(
     node: HTMLElement,
-    { over, drop }: { readonly over: (event: DragEvent, transfer: DataTransfer, args: Context) => { readonly over: Option.Option<Over>; readonly operation: typeof Operation.Type } | undefined; readonly drop: (event: DragEvent, transfer: DataTransfer, args: Context) => Option.Option<Dropped> },
+    { over, drop }: { readonly over: (event: DragEvent, transfer: DataTransfer, args: Context) => Option.Option<{ readonly over: Over; readonly operation: typeof Operation.Type }>; readonly drop: (event: DragEvent, transfer: DataTransfer, args: Context) => Option.Option<Dropped> },
     args: Context,
     changes?: Stream.Stream<Context>,
 ): Stream.Stream<Report<Over, Dropped>> => {
     const Reported = Data.taggedEnum<Report<Over, Dropped>>();
-    const away: Hover<Over> = { entered: [], offer: Option.none() };
-    const exits = ({ offer }: Hover<Over>) => (Option.isSome(offer) ? [Reported.Exited()] : []);
+    const outside: Hover<Over> = { entered: [], offer: Option.none() };
+    const listExits = ({ offer }: Hover<Over>) => (Option.isSome(offer) ? [Reported.Exited()] : []);
     const hover = ({ entered, offer }: Hover<Over>, event: DragEvent, now: Context) => {
-        const transfer = event.dataTransfer;
-        const target = transfer === null ? undefined : over(event, transfer, now);
-        const operation = transfer !== null && target !== undefined && Option.isSome(target.over) ? Array.findFirst(allowed[transfer.effectAllowed], (offered) => offered === target.operation) : Option.none();
-        Object.assign(transfer ?? {}, { dropEffect: Option.getOrElse(operation, () => allowed[transfer?.effectAllowed ?? 'none'][0] ?? 'none') });
-        const report = Option.match(target?.over ?? Option.none(), { onNone: () => Reported.Exited(), onSome: (next) => Reported.Over({ over: next }) });
-        return target && { state: { entered, offer: target.over }, emit: Equal.equals(target.over, offer) ? [] : [report], consume: true };
+        const next = Option.flatMap(Option.fromNullishOr(event.dataTransfer), (transfer) =>
+            Option.map(over(event, transfer, now), (target) => {
+                const operations = allowed[transfer.effectAllowed];
+                Object.assign(transfer, { dropEffect: operations.find((operation) => operation === target.operation) ?? operations[0] ?? 'none' });
+                return target.over;
+            }),
+        );
+        const report = Option.match(next, { onNone: () => Reported.Exited(), onSome: (current) => Reported.Over({ over: current }) });
+        return { state: { entered, offer: next }, emit: Equal.equals(next, offer) ? [] : [report], consume: Option.isSome(next) };
     };
     const connected = (entered: readonly EventTarget[]) => entered.filter((target) => target instanceof Node && target.isConnected);
     return track<Context, Hover<Over>, Report<Over, Dropped>>(
         {
-            initial: away,
+            initial: outside,
             listeners: [
                 [
                     node,
@@ -132,14 +135,17 @@ const follow = <Context, Over, Dropped>(
                         dragover: hover,
                         dragleave: (state, { target }) => {
                             const entered = connected(state.entered).filter((other) => other !== target);
-                            return state.entered.length === 0 ? undefined : { state: entered.length > 0 ? { ...state, entered } : away, emit: entered.length > 0 ? [] : exits(state), consume: true };
+                            return state.entered.length === 0 ? undefined : { state: entered.length > 0 ? { ...state, entered } : outside, emit: entered.length > 0 ? [] : listExits(state) };
                         },
-                        drop: (state, event, now) => (event.dataTransfer === null || state.entered.length === 0 ? undefined : { state: away, emit: [...exits(state), ...Option.toArray(Option.map(drop(event, event.dataTransfer, now), (dropped) => Reported.Dropped({ dropped })))], consume: true }),
+                        drop: (state, event, now) => {
+                            const dropped = Option.flatMap(state.entered.length === 0 ? Option.none() : Option.fromNullishOr(event.dataTransfer), (transfer) => drop(event, transfer, now));
+                            return { state: outside, emit: [...listExits(state), ...Option.toArray(Option.map(dropped, (content) => Reported.Dropped({ dropped: content })))], consume: Option.isSome(dropped) };
+                        },
                     },
                 ],
                 [
                     node.ownerDocument.defaultView ?? globalThis.window,
-                    Record.map({ dragover: 0, drop: 0 }, () => (state: Hover<Over>, event: DragEvent) => {
+                    Record.map({ dragenter: 0, dragover: 0, drop: 0 }, () => (state: Hover<Over>, event: DragEvent) => {
                         const isStray = !event.defaultPrevented && event.dataTransfer?.types.includes('Files') === true;
                         Object.assign((isStray ? event.dataTransfer : null) ?? {}, { dropEffect: 'none' });
                         return isStray ? { state, consume: true } : undefined;
@@ -155,13 +161,7 @@ const follow = <Context, Over, Dropped>(
 const stream = (node: HTMLElement, args: typeof Args.Type, changes?: Stream.Stream<typeof Args.Type>): Stream.Stream<typeof Event.Type> =>
     follow<typeof Args.Type, Option.Option<number>, Effect.Effect<typeof Received.Type>>(
         node,
-        {
-            over: (_, transfer, now) => {
-                const offered = offers(transfer, now);
-                return Option.isSome(offered) || transfer.types.includes('Files') ? { over: now.disabled === true ? Option.none() : offered, operation: now.operation ?? 'copy' } : undefined;
-            },
-            drop: (_, transfer, now) => (now.disabled === true ? Option.none() : Option.some(take(transfer, now))),
-        },
+        { over: (_, transfer, now) => (now.disabled === true ? Option.none() : Option.map(offers(transfer, now), (count) => ({ over: count, operation: now.operation ?? 'copy' }))), drop: (_, transfer, now) => (now.disabled === true ? Option.none() : Option.some(take(transfer, now))) },
         args,
         changes,
     ).pipe(Stream.mapEffect(Data.taggedEnum<Report<Option.Option<number>, Effect.Effect<typeof Received.Type>>>().$match({ Over: ({ over }) => Effect.succeed(Event.Targeted({ count: over })), Exited: () => Effect.succeed(Event.Exited()), Dropped: ({ dropped }) => Effect.map(dropped, Event.Received) })));

@@ -68,11 +68,11 @@ describe(listen, () => {
         Effect.fnUntraced(
             function* ({ handled }) {
                 const event = new ChromeEvent<[id: number]>();
-                const seen = yield* Queue.unbounded<number>();
-                yield* listen(event, (id) => (id === 1 ? handled : Queue.offer(seen, id)));
+                const received = yield* Queue.unbounded<number>();
+                yield* listen(event, (id) => (id === 1 ? handled : Queue.offer(received, id)));
                 event.emit(1);
                 event.emit(2);
-                assert.strictEqual(yield* Queue.take(seen), 2);
+                assert.strictEqual(yield* Queue.take(received), 2);
             },
             Effect.provide(Logger.layer([])),
         ),
@@ -82,10 +82,10 @@ describe(listen, () => {
         'runs handlers with the services of its caller',
         Effect.fnUntraced(function* () {
             const event = new ChromeEvent<[tab: number]>();
-            const seen = yield* Queue.unbounded<readonly [window: number, tab: number]>();
-            yield* listen(event, (tab) => Effect.flatMap(Window, (window) => Queue.offer(seen, [window, tab]))).pipe(Effect.provideService(Window, 7));
+            const received = yield* Queue.unbounded<readonly [window: number, tab: number]>();
+            yield* listen(event, (tab) => Effect.flatMap(Window, (window) => Queue.offer(received, [window, tab]))).pipe(Effect.provideService(Window, 7));
             event.emit(2);
-            assert.deepStrictEqual(yield* Queue.take(seen), [7, 2]);
+            assert.deepStrictEqual(yield* Queue.take(received), [7, 2]);
         }),
     );
 

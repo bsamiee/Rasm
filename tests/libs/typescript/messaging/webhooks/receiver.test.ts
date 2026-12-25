@@ -11,7 +11,7 @@ import { Shopify } from '@rasm/webhooks/providers/shopify';
 import { Stripe } from '@rasm/webhooks/providers/stripe';
 import { Tailscale } from '@rasm/webhooks/providers/tailscale';
 import { Twilio } from '@rasm/webhooks/providers/twilio';
-import { Scheme } from '@rasm/webhooks/signing/scheme';
+import { HeaderScheme } from '@rasm/webhooks/signing/header-scheme';
 import { Array, Effect, Function, Layer, Metric, Option, Record, Redacted, Ref, Schema, Struct } from 'effect';
 import { FetchHttpClient, Headers, HttpClient, HttpClientRequest, HttpRouter, HttpServerRequest, HttpServerResponse } from 'effect/http';
 import { TestClock } from 'effect/testing';
@@ -33,7 +33,7 @@ const services = Layer.merge(layer, FetchHttpClient.layer);
 
 // --- [SIGNATURES]
 
-it.effect.each([Scheme.standard, Tailscale.scheme])(
+it.effect.each([HeaderScheme.standard, Tailscale.scheme])(
     'accepts a delivery five minutes from its clock either way and refuses one second more',
     Effect.fnUntraced(function* (scheme) {
         const [{ sign }, receiver] = yield* Effect.all([scheme.loadSigner([first]), Endpoint.make({ scheme, payload: Schema.Json }).receiver({ secrets: [first] })]);
@@ -54,7 +54,7 @@ it.effect.each([
 ] satisfies readonly { readonly signedBy: Array.NonEmptyArray<typeof first>; readonly heldBy: Array.NonEmptyArray<typeof first>; readonly expected: string }[])(
     'answers $expected while the secrets of a sender and a receiver rotate',
     Effect.fnUntraced(function* ({ signedBy, heldBy, expected }) {
-        const results = yield* Effect.forEach([Scheme.standard, Stripe.scheme], (scheme) =>
+        const results = yield* Effect.forEach([HeaderScheme.standard, Stripe.scheme], (scheme) =>
             Effect.gen(function* () {
                 const [{ sign }, receiver] = yield* Effect.all([scheme.loadSigner(signedBy), Endpoint.make({ scheme, payload: Schema.Json }).receiver({ secrets: heldBy })]);
                 return yield* outcome(receiver.verify(HttpServerRequest.fromClientRequest(yield* sign(post(), { nonce: 'msg_rot' }))));
@@ -67,7 +67,7 @@ it.effect.each([
 // --- [IDENTITY]
 
 it.effect.each([
-    { label: 'the id its signature covers, over that of the payload', endpoint: Endpoint.make({ scheme: Scheme.standard, payload: Schema.JsonObject, deliveryId: Function.constant('payload-id') }), header: 'webhook-id', ids: ['msg_key', 'msg_key', 'Mismatch'] },
+    { label: 'the id its signature covers, over that of the payload', endpoint: Endpoint.make({ scheme: HeaderScheme.standard, payload: Schema.JsonObject, deliveryId: Function.constant('payload-id') }), header: 'webhook-id', ids: ['msg_key', 'msg_key', 'Mismatch'] },
     { label: 'the digest of its body, where no signature covers an id and the payload states an empty one', endpoint: Endpoint.make({ ...GitHub, deliveryId: Function.constant('') }), header: 'x-github-delivery', ids: [bodySha256, bodySha256, bodySha256] },
     { label: 'the digest of its body', endpoint: Endpoint.make({ scheme: Tailscale.scheme, payload: Schema.Json }), header: 'tailscale-id', ids: [bodySha256, bodySha256, bodySha256] },
 ])(
@@ -127,7 +127,7 @@ it.effect(
 it.effect(
     'says why it refuses another media type',
     Effect.fnUntraced(function* () {
-        const base = yield* serve(Endpoint.make({ scheme: Scheme.standard, payload: Schema.Json }).layerReceiver({ path: '/in', secrets: [first], handle: () => Effect.die('refused delivery reached its handler') }));
+        const base = yield* serve(Endpoint.make({ scheme: HeaderScheme.standard, payload: Schema.Json }).layerReceiver({ path: '/in', secrets: [first], handle: () => Effect.die('refused delivery reached its handler') }));
         const response = yield* HttpClient.execute(post(new URL('/in', base), jsonBody, 'text/plain'));
         const { detail, ...problem } = yield* Schema.decodeUnknownEffect(Schema.StructWithRest(Schema.Struct({ detail: Schema.NonEmptyString }), [Schema.JsonObject]))(yield* response.json);
         assert.deepStrictEqual<unknown>([response.headers['content-type'], problem, detail.includes('text/plain')], ['application/problem+json', { type: 'about:blank', status: 415, title: 'Unsupported Media Type' }, true]);
@@ -142,9 +142,9 @@ it.effect.each([
 ])(
     'answers a delivery with $label by $status before its handler runs',
     Effect.fnUntraced(function* ({ body, contentType, signed, status }) {
-        const endpoint = Endpoint.make({ scheme: Scheme.standard, payload: Schema.Json, maxBodySize: '64 B' });
+        const endpoint = Endpoint.make({ scheme: HeaderScheme.standard, payload: Schema.Json, maxBodySize: '64 B' });
         const base = yield* serve(endpoint.layerReceiver({ path: '/in', secrets: [first], handle: () => Effect.die('refused delivery reached its handler') }));
-        const { sign } = yield* Scheme.standard.loadSigner([first]);
+        const { sign } = yield* HeaderScheme.standard.loadSigner([first]);
         const request = post(new URL('/in', base), body, contentType);
         const response = yield* HttpClient.execute(signed ? yield* sign(request, { nonce: 'msg_refused' }) : request);
         assert.strictEqual(response.status, status);
@@ -154,9 +154,9 @@ it.effect.each([
 it.effect(
     'answers with the response of its handler, else with 204, and takes any media type when told to',
     Effect.fnUntraced(function* () {
-        const endpoint = Endpoint.make({ scheme: Scheme.standard, payload: Schema.Literals(['created', 'deleted']) });
+        const endpoint = Endpoint.make({ scheme: HeaderScheme.standard, payload: Schema.Literals(['created', 'deleted']) });
         const base = yield* serve(endpoint.layerReceiver({ path: '/in', secrets: [first], requireContentType: false, handle: ({ event }) => Effect.succeed(event === 'created' ? HttpServerResponse.jsonUnsafe({ accepted: true }, { status: 202 }) : undefined) }));
-        const { sign } = yield* Scheme.standard.loadSigner([first]);
+        const { sign } = yield* HeaderScheme.standard.loadSigner([first]);
         const statuses = yield* Effect.forEach(['"created"', '"deleted"'], (body) =>
             sign(post(new URL('/in', base), body, 'text/plain'), { nonce: 'msg_answer' }).pipe(
                 Effect.flatMap(HttpClient.execute),
@@ -183,7 +183,7 @@ it.effect(
     'verifies each delivery with the secrets its own request selects',
     Effect.fnUntraced(function* () {
         const seen = yield* Ref.make<readonly string[]>([]);
-        const endpoint = Endpoint.make({ scheme: Scheme.standard, payload: Schema.Json });
+        const endpoint = Endpoint.make({ scheme: HeaderScheme.standard, payload: Schema.Json });
         const tenants = Record.fromEntries([
             ['t1', first],
             ['t2', second],
@@ -201,7 +201,7 @@ it.effect(
         );
         const statuses = yield* Effect.forEach([['t1', first] as const, ['t2', second] as const, ['t2', first] as const, ['t3', first] as const], ([tenant, secret]) =>
             Effect.gen(function* () {
-                const { sign } = yield* Scheme.standard.loadSigner([secret]);
+                const { sign } = yield* HeaderScheme.standard.loadSigner([secret]);
                 return (yield* HttpClient.execute(yield* sign(post(new URL(`/tenants/${tenant}`, base)), { nonce: tenant }))).status;
             }),
         );

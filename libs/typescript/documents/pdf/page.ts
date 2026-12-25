@@ -2,14 +2,14 @@ import { Box } from '@rasm/vector/primitives/box';
 import { Transform } from '@rasm/vector/primitives/transform';
 import { Array, Effect, Option, Predicate, Record, Schema, Struct } from 'effect';
 import type { DisplayList, PageBox, PDFObject, PDFPage, Rotate } from 'mupdf';
-import type { Document } from '#/document';
+import type { PdfDocument } from '#/document';
 import { Mupdf } from '#/engines/mupdf';
-import { PdfObject } from '#/engines/pdf-object';
+import { PdfObject } from '#/engines/object';
 import { PdfError } from '#/errors';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Access = Parameters<Parameters<Document['use']>[1]>;
+type Access = Parameters<Parameters<PdfDocument['use']>[1]>;
 
 const Boundary = Schema.Literals(Struct.keys({ MediaBox: true, CropBox: true, BleedBox: true, TrimBox: true, ArtBox: true } as const satisfies Record<PageBox, true>));
 
@@ -19,12 +19,12 @@ class Page {
     static readonly Boundary = Boundary;
     static readonly Rotation = Rotation;
 
-    readonly document: Document;
+    readonly document: PdfDocument;
     readonly #locate: () => number;
     readonly #load: () => PDFPage;
     readonly #recording: DisplayList | undefined;
 
-    constructor(document: Document, locate: () => number, load: () => PDFPage, recording?: DisplayList) {
+    constructor(document: PdfDocument, locate: () => number, load: () => PDFPage, recording?: DisplayList) {
         this.document = document;
         this.#locate = locate;
         this.#load = load;
@@ -48,7 +48,7 @@ class Page {
         return Record.fromIterableWith(Boundary.literals, (boundary) => [boundary, Box.fromTuple(this.#load().getBounds(boundary))]);
     }
 
-    get declared(): ReadonlySet<PageBox> {
+    get declaredBoundaries(): ReadonlySet<PageBox> {
         return new Set(Boundary.literals.filter((boundary) => !this.#load().getObject().getInheritable(boundary).isNull()));
     }
 

@@ -618,6 +618,7 @@ enum Buffer: Sendable {
 
 - `isTriviallyIdentical(to:)` compares the storage of `Array`, `Dictionary`, `Set`, and `String` in O(1), and `false` leaves equality open
 - Caches keep the source value and compare by it, as a token changes at each construction and equal hashes prove no equal values
+- Cache keys hold no SwiftUI `Font` or `Font.Context`, as equal ones can hash apart in a running app and `Dictionary` ends the process. Resolving a font and reading its metrics takes 1.1 µs
 - `String` stores up to 15 UTF-8 bytes inline, and one more byte allocates
 
 ### [07.3]-[TYPE_CHECKING]

@@ -11,16 +11,16 @@ import { grammars } from '#/code/grammars';
 
 const Edit = Schema.Struct({
     position: Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 })),
-    removed: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 6 })),
-    inserted: Schema.Array(Schema.Literals(['const a = 1;', '\n', '\r\n', '/*', '*/', '`', '${', '}', '(', ')', '"', '// ', 'x', ' ', 'type T = A<B>;'])).check(Schema.isMaxLength(4)),
+    removedLength: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 6 })),
+    insertedTokens: Schema.Array(Schema.Literals(['const a = 1;', '\n', '\r\n', '/*', '*/', '`', '${', '}', '(', ')', '"', '// ', 'x', ' ', 'type T = A<B>;'])).check(Schema.isMaxLength(4)),
 });
 
 const Edits = Schema.Array(Edit).check(Schema.isMaxLength(12));
 
 const texts = (edits: typeof Edits.Type) =>
-    Array.scan(edits, 'const a = `b ${c}`;\n/* d */\nlet e = [f];\n', (text, { position, removed, inserted }) => {
+    Array.scan(edits, 'const a = `b ${c}`;\n/* d */\nlet e = [f];\n', (text, { position, removedLength, insertedTokens }) => {
         const start = Math.floor(position * text.length);
-        return `${text.slice(0, start)}${inserted.join('')}${text.slice(start + removed)}`;
+        return `${text.slice(0, start)}${insertedTokens.join('')}${text.slice(start + removedLength)}`;
     });
 
 const fresh = (code: string, options: Partial<Parameters<typeof CodeHighlighter.layer>[0]> = {}, language = 'typescript') =>

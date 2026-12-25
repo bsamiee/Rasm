@@ -10,18 +10,18 @@ import { EditCases } from '#/keyboard/edit.cases';
 it.live(
     'leaves Enter to the candidate of an input method',
     Effect.fnUntraced(function* () {
-        const { chord, keys, reads } = yield* openCase(EditCases.reading);
+        const { pressShortcut, keyboard, expectStatus } = yield* openCase(EditCases.reading);
         const note = page.getByRole('textbox', { name: 'Note' });
         const word = DeviceInput.compose('図面');
-        yield* keys('{Tab}{Enter}');
-        yield* chord('a');
+        yield* keyboard('{Tab}{Enter}');
+        yield* pressShortcut('a');
         yield* word.begin;
-        yield* chord('{Enter}');
+        yield* pressShortcut('{Enter}');
         yield* Effect.promise(() => expect.element(note).toHaveValue('図面'));
         yield* word.end;
-        yield* reads('Saved', 'A-101 Plan');
+        yield* expectStatus('Saved', 'A-101 Plan');
         yield* Effect.sleep('100 millis');
-        yield* chord('{Enter}');
-        yield* reads('Saved', 'A-101 図面');
+        yield* pressShortcut('{Enter}');
+        yield* expectStatus('Saved', 'A-101 図面');
     }),
 );

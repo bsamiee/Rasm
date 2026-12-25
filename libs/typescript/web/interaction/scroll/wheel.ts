@@ -1,6 +1,6 @@
 import { Array, Duration, Schema, type Stream } from 'effect';
 import { Mount, UiSchema } from 'effect/ui';
-import { scrollers } from '#/scroll/scrollers';
+import { scrollContainers } from '#/scroll/containers';
 import { track } from '#/track';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -28,11 +28,11 @@ interface Turn {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const hasRoom = (node: Element, { target }: WheelEvent, axis: typeof Axis.Type, delta: number) => {
-    const around = target instanceof Element ? scrollers(target).map(({ element }) => element) : [];
+    const around = target instanceof Element ? scrollContainers(target).map(({ element }) => element) : [];
     return Array.takeWhile(around, (element) => element !== node && node.contains(element)).some((element) => {
         const { scrollTop, scrollLeft, scrollHeight, scrollWidth, clientHeight, clientWidth } = element;
-        const [at, end] = axis === 'block' ? [scrollTop, scrollHeight - clientHeight] : [Math.abs(scrollLeft), scrollWidth - clientWidth];
-        return delta < 0 ? at > 0 : at < end - 1;
+        const [offset, end] = axis === 'block' ? [scrollTop, scrollHeight - clientHeight] : [Math.abs(scrollLeft), scrollWidth - clientWidth];
+        return delta < 0 ? offset > 0 : offset < end - 1;
     });
 };
 
@@ -53,24 +53,28 @@ const start = (node: HTMLElement, event: WheelEvent, { towards = Side.literals, 
     return { owned, axis, line: lineOf(node), travel: 0, rest: 0 };
 };
 
-const turn = (node: HTMLElement, held: Turn | undefined, event: WheelEvent, args: typeof Args.Type) => {
+const turn = (node: HTMLElement, previous: Turn | undefined, event: WheelEvent, args: typeof Args.Type) => {
     const { step, gap = Duration.millis(100) } = args;
     const pixels = event.deltaMode === WheelEvent.DOM_DELTA_PIXEL;
-    const now = held ?? start(node, event, args);
+    const now = previous ?? start(node, event, args);
     const { owned, axis, line } = now;
     const unit = event.deltaMode === WheelEvent.DOM_DELTA_PAGE ? node.clientHeight : line;
-    const along = (axis === 'block' ? event.deltaY : event.deltaX * (node.matches(':dir(rtl)') ? -1 : 1)) * (pixels ? 1 : unit);
+    const delta = (axis === 'block' ? event.deltaY : event.deltaX * (node.matches(':dir(rtl)') ? -1 : 1)) * (pixels ? 1 : unit);
     const notched = notches(event, axis);
-    const steps = notched === 0 ? along / (step ?? line) : Math.sign(along) * notched;
-    const total = (Math.sign(now.rest) === -Math.sign(along) ? 0 : now.rest) + steps;
+    const steps = notched === 0 ? delta / (step ?? line) : Math.sign(delta) * notched;
+    const total = (Math.sign(now.rest) === -Math.sign(delta) ? 0 : now.rest) + steps;
     const by = Math.trunc(total);
-    const next = { ...now, travel: now.travel + along, rest: total - by };
-    return { state: next, after: gap, ...(owned && { consume: true, emit: along === 0 ? [] : [Event.Moved({ axis, travel: next.travel, steps, by, alt: event.altKey, time: event.timeStamp })] }) };
+    const next = { ...now, travel: now.travel + delta, rest: total - by };
+    return { state: next, after: gap, ...(owned && { consume: true, emit: delta === 0 ? [] : [Event.Moved({ axis, travel: next.travel, steps, by, alt: event.altKey, time: event.timeStamp })] }) };
 };
 
 const stream = (node: HTMLElement, args: typeof Args.Type, changes?: Stream.Stream<typeof Args.Type>): Stream.Stream<typeof Event.Type> =>
     track<typeof Args.Type, Turn | undefined, typeof Event.Type>(
-        { initial: undefined, listeners: [[node, { wheel: (held, event, now) => (event.ctrlKey ? undefined : turn(node, held, event, now)) }, { passive: false }]], onElapsed: (held) => ({ state: undefined, emit: held?.owned === true ? [Event.Ended({ axis: held.axis, travel: held.travel })] : [] }) },
+        {
+            initial: undefined,
+            listeners: [[node, { wheel: (previous, event, now) => (event.ctrlKey ? undefined : turn(node, previous, event, now)) }, { passive: false }]],
+            onElapsed: (previous) => ({ state: undefined, emit: previous?.owned === true ? [Event.Ended({ axis: previous.axis, travel: previous.travel })] : [] }),
+        },
         args,
         changes,
     );

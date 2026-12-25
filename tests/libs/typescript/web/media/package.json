@@ -9,6 +9,7 @@
     "devDependencies": {
         "@6over3/zeroperl-ts": "catalog:",
         "@effect/vitest": "catalog:",
+        "@libpdf/core": "catalog:",
         "@mediabunny/mp3-encoder": "catalog:",
         "@napi-rs/canvas": "catalog:",
         "@rasm/intl": "workspace:*",
@@ -26,6 +27,7 @@
         "html-validate": "catalog:",
         "mediabunny": "catalog:",
         "three": "catalog:",
+        "pdfjs-dist": "catalog:",
         "vite": "catalog:",
         "vitest": "catalog:"
     }

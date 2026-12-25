@@ -1,9 +1,9 @@
 import { assert, describe, it } from '@effect/vitest';
 import { OptionalContent } from '@rasm/pdf/content/optional-content';
-import { Document } from '@rasm/pdf/document';
+import { PdfDocument } from '@rasm/pdf/document';
 import { HiddenInformation } from '@rasm/pdf/protection/hidden-information';
 import { Array, Effect, Record } from 'effect';
-import { qpdf } from '#/qpdf';
+import { readWithQpdf } from '#/read-with-qpdf';
 import { samplePdf } from '#/sample-pdf';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
@@ -20,7 +20,7 @@ const TRACES: Record<typeof HiddenInformation.Category.Type, readonly (readonly 
     PrivateData: [['studio-data']],
 };
 
-const laden = Effect.gen(function* () {
+const sampleWithEverything = Effect.gen(function* () {
     const document = yield* samplePdf({ lines: ['Shown'] });
     yield* OptionalContent.create(document, { name: 'Draft', visible: false });
     yield* document.use('hidden entries', (pdf) => {
@@ -55,7 +55,7 @@ const laden = Effect.gen(function* () {
         page.put('Thumb', pdf.addStream('thumbnail-image', { Width: 1, Height: 1 }));
         page.put('Annots', [note, popup, widget, annotation('FileAttachment', { Contents: text('pinned-label'), FS: file('pinned-file') }), annotation('Link', { A: { S: 'URI', URI: text('link-address') } }), annotation('Screen', { A: { S: 'Launch', F: text('launched-program') } })]);
     });
-    return yield* Effect.flatMap(document.bytes, (bytes) => Document.open(bytes));
+    return yield* Effect.flatMap(document.bytes, (bytes) => PdfDocument.open(bytes));
 });
 
 const traced = (bytes: Uint8Array) => {
@@ -69,18 +69,18 @@ describe('hidden information', () => {
     it.effect(
         'counts each thing a category hides once, with hidden layers and earlier revisions',
         Effect.fnUntraced(function* () {
-            const { found, hiddenGroups, earlierRevisions } = yield* HiddenInformation.find(yield* laden);
-            assert.deepStrictEqual([Record.fromEntries(found), hiddenGroups, earlierRevisions], [Record.map(TRACES, ({ length }) => length), 1, 1]);
+            const { found, hiddenGroupCount, earlierRevisions } = yield* HiddenInformation.find(yield* sampleWithEverything);
+            assert.deepStrictEqual([Record.fromEntries(found), hiddenGroupCount, earlierRevisions], [Record.map(TRACES, ({ length }) => length), 1, 1]);
         }),
     );
 
     it.effect.each(HiddenInformation.Category.literals)(
         'leaves no trace of %s in the file, keeps every other category, and drops the earlier revisions',
         Effect.fnUntraced(function* (category) {
-            const document = yield* laden;
+            const document = yield* sampleWithEverything;
             const bytes = yield* HiddenInformation.remove(document, new Set([category]), { streams: 'decompressed' });
-            yield* qpdf(bytes);
-            const { earlierRevisions } = yield* Effect.flatMap(Document.open(bytes), HiddenInformation.find);
+            yield* readWithQpdf(bytes);
+            const { earlierRevisions } = yield* Effect.flatMap(PdfDocument.open(bytes), HiddenInformation.find);
             assert.deepStrictEqual([traced(bytes), earlierRevisions], [{ ...TRACES, [category]: [] }, 0]);
         }),
     );

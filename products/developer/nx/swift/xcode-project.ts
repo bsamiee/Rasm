@@ -9,7 +9,7 @@ import { Xcconfig } from '#/xcconfig';
 
 const VERSION_KEY = 'MARKETING_VERSION';
 const SCRIPT_PATH = /\$(?:\((?:PROJECT_DIR|SOURCE_ROOT|SRCROOT)\)|\{(?:PROJECT_DIR|SOURCE_ROOT|SRCROOT)\}|PROJECT_DIR|SOURCE_ROOT|SRCROOT)\/(?<path>[^\s"$&';<>\\`\|]+)/gv;
-const RESOLVED_SETTINGS = ['INFOPLIST_FILE', 'CODE_SIGN_ENTITLEMENTS'] as const;
+const PATH_SETTINGS = ['INFOPLIST_FILE', 'CODE_SIGN_ENTITLEMENTS'] as const;
 const APPLICATION_TYPES: ReadonlySet<string | undefined> = new Set(['application', 'com.apple.product-type.application']);
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -83,9 +83,9 @@ const plistValues = (text: string, key: string) =>
 
 // --- [CONTAINERS]
 
-const parseSchemes = Effect.fnUntraced(function* (workspaceRoot: string, container: string, built: ReadonlyMap<string, { readonly configuration: string; readonly installed: Record.ReadonlyRecord<string, Record.ReadonlyRecord<string, string | undefined>> }>) {
+const readSchemes = Effect.fnUntraced(function* (workspaceRoot: string, container: string, built: ReadonlyMap<string, { readonly configuration: string; readonly installed: Record.ReadonlyRecord<string, Record.ReadonlyRecord<string, string | undefined>> }>) {
     const sharedDir = Xcconfig.locate(container, 'xcshareddata/xcschemes');
-    const entries = (yield* NxWorkspace.list(resolve(workspaceRoot, sharedDir))).filter((entry) => extname(entry) === '.xcscheme').toSorted();
+    const entries = (yield* NxWorkspace.listOptional(resolve(workspaceRoot, sharedDir))).filter((entry) => extname(entry) === '.xcscheme').toSorted();
     const place = (reference: string) => Xcconfig.locate(posix.dirname(container), reference.replace(/^container:/v, ''));
     const buildables = (parents: readonly Xml.Element[]) => parents.flatMap(Xml.children('BuildableReference')).flatMap(({ attributes: { ReferencedContainer: held, BlueprintIdentifier: target } }) => (held !== undefined && target !== undefined ? [{ container: place(held), target }] : []));
     return yield* Effect.forEach(
@@ -101,7 +101,7 @@ const parseSchemes = Effect.fnUntraced(function* (workspaceRoot: string, contain
             const plans = yield* Effect.forEach(
                 descend(root, 'TestAction', 'TestPlans', 'TestPlanReference').flatMap(({ attributes }) => Array.fromNullishOr(attributes['reference']).map((reference) => ({ file: place(reference), default: attributes['default'] === 'YES' }))),
                 Effect.fnUntraced(function* (plan) {
-                    const text = yield* NxWorkspace.read(resolve(workspaceRoot, plan.file)).pipe(Effect.mapError(failWith(plan.file, 'unreadable')));
+                    const text = yield* NxWorkspace.readOptional(resolve(workspaceRoot, plan.file)).pipe(Effect.mapError(failWith(plan.file, 'unreadable')));
                     const { defaultOptions, configurations, testTargets } = yield* decodeJson5(
                         plan.file,
                         Option.getOrElse(text, () => '{}'),
@@ -129,7 +129,7 @@ const parseSchemes = Effect.fnUntraced(function* (workspaceRoot: string, contain
                     file,
                     containers: building.map(Struct.get('container')),
                     actions: { build: selected('buildForRunning'), analyze: selected('buildForAnalyzing'), test: [...selected('buildForTesting'), ...testables, ...plans.flatMap(Struct.get('entries'))], archive: archiving },
-                    testBuilds: selected('buildForTesting'),
+                    buildForTesting: selected('buildForTesting'),
                     plans,
                     testables,
                     tests: plans.length > 0 || testables.length > 0,
@@ -218,15 +218,17 @@ const readProject = Effect.fnUntraced(function* (workspaceRoot: string, file: st
                     const builtins: Record.ReadonlyRecord<string, string> = { SRCROOT: '.', PROJECT_DIR: '.', SOURCE_ROOT: '.', PROJECT_NAME: stemOf(path), TARGET_NAME: target.name, PRODUCT_NAME: target.name, CONFIGURATION: configuration };
                     const assignments = [...projectBase.assignmentsFor(configuration), ...Xcconfig.assignments(project['build-settings']), ...targetBase.assignmentsFor(configuration), ...Xcconfig.assignments(target['build-settings'])];
                     const evaluate = (conditions?: Record.ReadonlyRecord<'sdk' | 'arch', string>) => Xcconfig.evaluate(assignments, { conditions: { config: configuration, target: target.name, ...conditions }, unstated: (name) => builtins[name] });
-                    const sdk = evaluate().setting('SDKROOT').pipe(
-                        Option.filter((stated) => stated !== '' && stated !== 'auto'),
-                        Option.getOrElse(() => 'macosx'),
-                    );
+                    const sdk = evaluate()
+                        .setting('SDKROOT')
+                        .pipe(
+                            Option.filter((stated) => stated !== '' && stated !== 'auto'),
+                            Option.getOrElse(() => 'macosx'),
+                        );
                     const settings = evaluate({ sdk, arch: 'arm64' });
                     const placed = (texts: readonly string[]) => texts.flatMap((text) => Option.toArray(Option.map(settings.expand(text), (at) => Xcconfig.locate(root, at))));
-                    const references = RESOLVED_SETTINGS.filter((setting) => settings.states(setting) && !Option.contains(settings.setting(setting), '')).map((setting): Reference => ({ owner, setting, path: Option.getOrUndefined(Option.map(settings.setting(setting), (at) => Xcconfig.locate(root, at))) }));
+                    const references = PATH_SETTINGS.filter((setting) => settings.states(setting) && !Option.contains(settings.setting(setting), '')).map((setting): Reference => ({ owner, setting, path: Option.getOrUndefined(Option.map(settings.setting(setting), (at) => Xcconfig.locate(root, at))) }));
                     const fileLists = placed(scripted.flatMap(Struct.get('lists')));
-                    const lines = (yield* Effect.forEach(fileLists, (at) => NxWorkspace.read(resolve(workspaceRoot, at))))
+                    const lines = (yield* Effect.forEach(fileLists, (at) => NxWorkspace.readOptional(resolve(workspaceRoot, at))))
                         .flatMap((text) =>
                             Option.getOrElse(text, () => '')
                                 .split('\n')
@@ -243,7 +245,7 @@ const readProject = Effect.fnUntraced(function* (workspaceRoot: string, file: st
                     ).filter(NxWorkspace.isWorkspacePath);
                     const installable = APPLICATION_TYPES.has(target['product-type']) && !Option.contains(settings.setting('SKIP_INSTALL'), 'YES');
                     const plist = references.find(({ setting }) => setting === 'INFOPLIST_FILE')?.path;
-                    const plistText = installable && plist !== undefined ? yield* NxWorkspace.read(resolve(workspaceRoot, plist)).pipe(Effect.mapError(failWith(plist, 'unreadable'))) : Option.none();
+                    const plistText = installable && plist !== undefined ? yield* NxWorkspace.readOptional(resolve(workspaceRoot, plist)).pipe(Effect.mapError(failWith(plist, 'unreadable'))) : Option.none();
                     const values = yield* plistText.pipe(
                         Option.toArray,
                         Effect.forEach((text) => plistValues(text, 'SUFeedURL')),
@@ -291,7 +293,7 @@ const readProject = Effect.fnUntraced(function* (workspaceRoot: string, file: st
 
 const XcodeProject = {
     plistValues,
-    analyze: Effect.fnUntraced(function* (workspaceRoot: string, files: readonly string[]) {
+    read: Effect.fnUntraced(function* (workspaceRoot: string, files: readonly string[]) {
         const fs = yield* FileSystem.FileSystem;
         const [opened, unread] = yield* Effect.partition(
             Array.sortWith(files.toSorted(), (file) => extname(posix.dirname(file)), Order.String),
@@ -303,7 +305,7 @@ const XcodeProject = {
             opened,
             Effect.fnUntraced(
                 function* ({ path, references, fileLists, projects, ...container }) {
-                    const declared = yield* parseSchemes(workspaceRoot, path, built);
+                    const declared = yield* readSchemes(workspaceRoot, path, built);
                     const stated = [...references, ...declared.flatMap(Struct.get('references'))];
                     const missing = yield* Effect.filter(stated, ({ path: at }) => (at === undefined ? Effect.succeed(true) : Effect.map(fs.exists(resolve(workspaceRoot, at)), (present) => !present)));
                     const findings = Array.dedupe(missing.map(({ owner, setting, path: at }) => (at === undefined ? `${owner} ${setting} resolves to nothing` : `${owner} ${setting}: ${at}`))).toSorted();

@@ -52,7 +52,7 @@ it.live.each([
     { name: 'on past the nearest edge of the box', marks: { count: 1, x: 0.9, travel: 100 }, signals: '--phase: 0.5', centers: [[338, 128]] },
     { name: 'at the end of the last of 2 lives', marks: { count: 1, x: 0.25, travel: 100, cycles: 2, hop: 0.5 }, signals: '--phase: 1', centers: [[340, 128]] },
     { name: 'at a new place in a new life', marks: { count: 1, x: 0.25, cycles: 2, hop: 0.5 }, signals: '--phase: 0.75', centers: [[240, 128]] },
-    { name: 'toward the pointer', marks: { count: 1, pull: 30 }, signals: '--pointer-present: 1; --pointer-x: 1; --pointer-y: -0.5', centers: [[190, 113]] },
+    { name: 'toward the pointer', marks: { count: 1, pull: 30 }, signals: '--pointer-presence: 1; --pointer-x: 1; --pointer-y: -0.5', centers: [[190, 113]] },
     { name: 'in the second of 2 lives', marks: { count: 1, travel: 100, cycles: 2, offset: 0.25 }, signals: '--phase: 0.5', centers: [[185, 128]] },
 ] satisfies readonly { readonly name: string; readonly marks: Parameters<typeof Scatter.make>[0]; readonly signals: string; readonly centers: readonly (readonly [number, number])[] }[])(
     'places marks $name',
@@ -105,7 +105,7 @@ it.live(
 it.live(
     'shows a mark between its appearance and its end alone',
     Effect.fnUntraced(function* () {
-        const { drawing } = yield* mountScatter({ count: 1, appear: 0.5, fade: 0.25 }, '');
+        const { drawing } = yield* mountScatter({ count: 1, fadeIn: 0.5, fadeOut: 0.25 }, '');
         const mark = drawing.querySelector('i');
         const seen = [0, 0.25, 0.6, 0.875, 1].map((phase) => {
             drawing.style.setProperty('--phase', `${phase}`);

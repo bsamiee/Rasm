@@ -8,7 +8,7 @@ import { Recognizer } from '@rasm/pdf/ocr/recognizer';
 import { Box } from '@rasm/vector/primitives/box';
 import { Quad } from '@rasm/vector/primitives/quad';
 import { Array, Effect, Option, Struct } from 'effect';
-import { qpdf } from '#/qpdf';
+import { readWithQpdf } from '#/read-with-qpdf';
 import { samplePdf } from '#/sample-pdf';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
@@ -57,7 +57,7 @@ describe('autotagging', () => {
         Effect.fnUntraced(function* ({ page, leading }) {
             const document = yield* samplePdf(page);
             const passes = yield* recognizing(BLOCKS)(Effect.all([autotag(document, OPTIONS), autotag(document, OPTIONS)]));
-            yield* qpdf(document);
+            yield* readWithQpdf(document);
             const content = yield* document.use('content', (pdf) => pdf.findPage(0).get('Contents').readStream().asString());
             assert.deepStrictEqual(passes, [
                 { pages: [0], undescribed: [] },

@@ -24,13 +24,13 @@ const scrollPageTo = (top: number) => waitForScrollEnd(() => globalThis.scrollTo
 it.live(
     'marks the section a scroll reaches, and reports none back above the first',
     Effect.fnUntraced(function* () {
-        const { reads } = yield* openCase(NavigationListCases.report);
+        const { expectStatus } = yield* openCase(NavigationListCases.report);
         yield* scrollPageTo(950);
         yield* hasCurrent('Site', 'location');
         yield* scrollPageTo(1850);
         yield* hasCurrent('Plan', 'location');
         yield* scrollPageTo(0);
-        yield* reads('Reports', /plan introduction$/v);
+        yield* expectStatus('Reports', /plan introduction$/v);
         yield* Effect.promise(() => expect.element(findLink('Plan')).not.toHaveAttribute('aria-current'));
     }),
 );
@@ -88,6 +88,16 @@ it.live.each([
             .element()
             .dispatchEvent(new MouseEvent('click', { bubbles: true }));
         yield* Effect.promise(() => expect.element(findLink('Terrain')).not.toBeInTheDocument());
+    }),
+);
+
+it.live(
+    'closes a panel once its link to a section of the same page was followed',
+    Effect.fnUntraced(function* () {
+        yield* openCase(NavigationListCases.bar);
+        yield* press('button', 'Tools');
+        yield* press('link', 'Downloads');
+        yield* Effect.promise(() => expect.element(findLink('Downloads')).not.toBeInTheDocument());
     }),
 );
 

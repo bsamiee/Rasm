@@ -13,8 +13,8 @@
     },
     "exports": {
         "./errors": "./errors.ts",
-        "./events/decode": "./events/decode.ts",
-        "./events/subscribe": "./events/subscribe.ts",
+        "./sse/decode": "./sse/decode.ts",
+        "./sse/subscribe": "./sse/subscribe.ts",
         "./message/body-bytes": "./message/body-bytes.ts",
         "./message/cache-control": "./message/cache-control.ts",
         "./message/problem-response": "./message/problem-response.ts",

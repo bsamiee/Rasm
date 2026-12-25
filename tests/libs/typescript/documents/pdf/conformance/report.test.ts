@@ -4,9 +4,9 @@ import { PDF, PdfArray, PdfName, type PDFPage, PdfStream, rgb } from '@libpdf/co
 import { ConformanceEngine } from '@rasm/pdf/conformance/engine';
 import { nativeConformanceEngine } from '@rasm/pdf/conformance/engine.node';
 import { ConformanceReport } from '@rasm/pdf/conformance/report';
-import { Document } from '@rasm/pdf/document';
+import { PdfDocument } from '@rasm/pdf/document';
 import { Array, Effect, Layer, Option, Order, Struct } from 'effect';
-import { qpdf } from '#/qpdf';
+import { readWithQpdf } from '#/read-with-qpdf';
 import { samplePdf } from '#/sample-pdf';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
@@ -28,7 +28,7 @@ describe.each([
             'converts a page into an archive both validators accept',
             Effect.fnUntraced(function* () {
                 const converted = yield* archive;
-                yield* qpdf(yield* converted.bytes);
+                yield* readWithQpdf(yield* converted.bytes);
                 const [before, after] = yield* Effect.all([Effect.flatMap(plain, (document) => ConformanceReport.validate(document, '2b')), ConformanceReport.validate(converted, '2b')]);
                 assert.deepStrictEqual([before.compliant, new Set(before.findings.map(Struct.get('source'))), { ...after }], [false, new Set(['kura', 'page-validation']), { compliant: true, findings: [] }]);
             }),
@@ -47,7 +47,7 @@ describe.each([
             'reads a locked file by the password that opened it, and names the standard a file could meet instead',
             Effect.fnUntraced(function* () {
                 const bytes = yield* (yield* samplePdf({})).save({ protection: { userPassword: 'user', ownerPassword: 'owner' } });
-                const locked = yield* Document.open(bytes, { password: 'user' });
+                const locked = yield* PdfDocument.open(bytes, { password: 'user' });
                 const { compliant } = yield* ConformanceReport.validate(locked, '2b');
                 const { reason, message } = yield* Effect.flip(ConformanceReport.convert(yield* samplePdf({}), 'x4p'));
                 assert.deepStrictEqual([compliant, reason], [false, { _tag: 'Nonconforming', engine: 'kura', suggested: 'x4' }]);
@@ -123,7 +123,7 @@ describe('validation', () => {
             page.dict.set(PdfName.Contents, PdfArray.of(...Array.fromNullishOr(page.dict.get(PdfName.Contents)), pdf.context.register(stream)));
             const saved = yield* Effect.promise(() => pdf.save({ incremental: true, compressStreams: false }));
             const length = new TextDecoder('latin1').decode(saved).indexOf('>>\nstream\nq Q\r\nendstream') - 1;
-            const judged = yield* Document.open(saved.with(length, String(declared).charCodeAt(0)));
+            const judged = yield* PdfDocument.open(saved.with(length, String(declared).charCodeAt(0)));
             const { compliant, findings } = yield* ConformanceReport.validate(judged, '2b');
             assert.deepStrictEqual(
                 {
@@ -151,8 +151,8 @@ describe('validation', () => {
     it.effect(
         'judges a locked file by every check an open one gets, and names its lock where the standard forbids one',
         Effect.fnUntraced(function* () {
-            const lock = Effect.fnUntraced(function* (document: Document) {
-                return yield* Document.open(yield* document.save({ protection: { userPassword: 'user', ownerPassword: 'owner' } }), { password: 'user' });
+            const lock = Effect.fnUntraced(function* (document: PdfDocument) {
+                return yield* PdfDocument.open(yield* document.save({ protection: { userPassword: 'user', ownerPassword: 'owner' } }), { password: 'user' });
             });
             const open = yield* plain;
             const locked = yield* lock(open);
@@ -181,7 +181,7 @@ describe('engine faults', () => {
         Effect.fnUntraced(
             function* () {
                 const { reason } = yield* Effect.flip(ConformanceReport.convert(yield* samplePdf({}), '2b', { inkLimit: 99 }));
-                assert.deepStrictEqual(reason, { _tag: 'Engine', engine: 'kura', code: 64 });
+                assert.deepStrictEqual(reason, { _tag: 'Failed', engine: 'kura', code: 64 });
             },
             Effect.provide(Layer.provide(nativeConformanceEngine, nodeServices)),
         ),
@@ -197,7 +197,7 @@ describe('engine faults', () => {
 
     it.effect.each([
         { name: 'no level outside the standards', rejection: { errorCode: 'TRANSPARENCY_P1', suggestedLevel: 'none' }, expected: { _tag: 'Nonconforming', engine: 'kura' } },
-        { name: 'an engine fault for a code it does not know', rejection: { errorCode: 'UNLISTED' }, expected: { _tag: 'Engine', engine: 'kura' } },
+        { name: 'an engine fault for a code it does not know', rejection: { errorCode: 'UNLISTED' }, expected: { _tag: 'Failed', engine: 'kura' } },
     ])(
         'reports $name',
         Effect.fnUntraced(function* ({ rejection, expected }) {

@@ -1,11 +1,9 @@
-private import Containers
 public import CoreFoundation
 public import CoreText
 internal import Encoding
 public import Foundation
 internal import MemberwiseInit
 public import SwiftUI
-private import Synchronization
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -148,13 +146,6 @@ private enum TypographyCodingKey: String, CodingKey {
         }
     }
 
-    private struct Measured: Hashable, Sendable {
-        let font: Font
-        let context: Font.Context
-    }
-
-    private static let measuredFontCache = Mutex(BoundedCache<Measured, (capHeight: CGFloat, lineHeight: CGFloat)>(capacity: 64))
-
     public var styles: [Role: Style] = [:]
     public var scale: Scale?
     public var stackingScale: Double = 1.4
@@ -224,20 +215,13 @@ private enum TypographyCodingKey: String, CodingKey {
 
     // --- [METRICS]
 
-    public func opticalCapHeight(for role: Role, in context: Font.Context) -> CGFloat { Self.measured(font(for: role), in: context).capHeight }
+    public func opticalCapHeight(for role: Role, in context: Font.Context) -> CGFloat { Self.capHeight(of: font(for: role), in: context) }
 
-    static func capHeight(of font: Font, in context: Font.Context) -> CGFloat { measured(font, in: context).capHeight }
+    static func capHeight(of font: Font, in context: Font.Context) -> CGFloat { CTFontGetCapHeight(font.resolve(in: context).ctFont) }
 
-    static func lineHeight(of font: Font, in context: Font.Context) -> CGFloat { measured(font, in: context).lineHeight }
-
-    private static func measured(_ font: Font, in context: Font.Context) -> (capHeight: CGFloat, lineHeight: CGFloat) {
-        let key = Measured(font: font, context: context)
-        return measuredFontCache.withLock { cache in
-            cache.value(forKey: key) {
-                let resolved = font.resolve(in: context).ctFont
-                return (capHeight: CTFontGetCapHeight(resolved), lineHeight: CTFontGetAscent(resolved) + CTFontGetDescent(resolved))
-            }
-        }
+    static func lineHeight(of font: Font, in context: Font.Context) -> CGFloat {
+        let resolved = font.resolve(in: context).ctFont
+        return CTFontGetAscent(resolved) + CTFontGetDescent(resolved)
     }
 }
 

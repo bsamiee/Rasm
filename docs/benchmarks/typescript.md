@@ -41,7 +41,7 @@ tests/
     ├── workload.ts                      # Workload.measure: registers, runs, verifies workloads
     ├── sample.ts                        # sample: batch calibration, timing, counters, digests
     ├── node-provider.ts                 # nodeProvider: instructions, allocated bytes, host record
-    ├── open-instructions.ts             # openInstructions: retired instructions of the main thread on Linux
+    ├── open-instruction-counter.ts      # openInstructionCounter: retired instructions of the main thread on Linux
     ├── provider.config.ts               # Node provider of every host, with no Mac framework
     ├── browser-provider.ts              # Chromium provider reading layout, style, script durations over CDP
     ├── cold-import.ts                   # coldImport: first import of a module in a fresh worker
@@ -258,7 +258,7 @@ Each row names who waits, and the production change that turns it red in `wall_n
 |  [15]   | `Comparison.text`                           | Comparing two issues of a set                | Document read twice                                             |
 |  [16]   | `Comparison.pixels`                         | Same, by picture                             | Callback per sample in place of one per pixel                   |
 |  [17]   | `StructureElement.write`                    | Tagging a book                               | Parent tree rebuilt per element                                 |
-|  [18]   | `raster.to`, `lut.apply`                    | Export and grade of an image                 | Transform built per pixel                                       |
+|  [18]   | `bitmap.to`, `lut.apply`                    | Export and grade of an image                 | Transform built per pixel                                       |
 |  [19]   | `transform.apply`                           | Press conversion of an image                 | Lookup table rebuilt per call                                   |
 |  [20]   | `Lut.of`, `profile.gamut`                   | Preview of a grade, gamut warning            | Node solved twice                                               |
 |  [21]   | `dominantColors`                            | Colors of a dropped image                    | Second pass over the pixels                                     |
@@ -271,7 +271,7 @@ Each row names who waits, and the production change that turns it red in `wall_n
 |  [28]   | `Region.unionAll`, `minkowski`              | Boolean or offset over a plan                | Sweep testing extra pairs                                       |
 |  [29]   | `stroke.outline`, `Triangulation.of`        | Outline and fill of a drawing                | Extra work per vertex                                           |
 |  [30]   | `MedialAxis.of`, `SpatialIndex.of`          | Center lines and hit testing                 | Search repeated per vertex                                      |
-|  [31]   | `decodeEvents`                              | Long event stream                            | Buffer copied per chunk                                         |
+|  [31]   | `decodeSse`                                 | Long event stream                            | Buffer copied per chunk                                         |
 |  [32]   | `shell.read+script.invocations`             | Each command an agent types                  | Resolution repeated per line                                    |
 |  [33]   | `script.expand`                             | Same                                         | Word parsed again per expansion                                 |
 |  [34]   | `list.Queried+cleared`                      | Each keystroke in a terminal list            | Every row built in place of the visible ones                    |

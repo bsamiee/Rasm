@@ -1,6 +1,6 @@
 import { readJson } from '@nx/devkit';
 import { FsTree } from '@nx/devkit/internal';
-import { generate } from '@rasm/nx-claude-code/generators/marketplaces/generator';
+import { writeMarketplace } from '@rasm/nx-claude-code/generators/marketplaces/generator';
 import { matchError } from '@rasm/testing-nx/match-error';
 import { Workspace } from '@rasm/testing-nx/workspace';
 import { Formatter } from 'effect';
@@ -26,8 +26,8 @@ it('lists each Claude and Codex plugin folder once by name, keeping released arc
     });
     const tree = new FsTree(workspace.root, false);
 
-    const first = await generate(tree);
-    const second = await generate(tree);
+    const first = await writeMarketplace(tree);
+    const second = await writeMarketplace(tree);
 
     expect(readJson(tree, MARKETPLACE)).toStrictEqual({ name: 'acme', owner: { name: 'Acme' }, plugins: [{ name: 'code', source: './plugins/shared/code' }, released, { name: 'orchestration', source: './plugins/codex/orchestration' }] });
     expect([first.outOfSyncDetails, second.outOfSyncDetails]).toStrictEqual([[MARKETPLACE], []]);
@@ -37,6 +37,6 @@ it('refuses two folders holding plugins of one name, naming both, and writes not
     workspace.write({ [MARKETPLACE]: '{ "name": "acme", "plugins": [] }', 'plugins/claude/code/.claude-plugin/plugin.json': '{ "name": "code" }', 'plugins/shared/code/.claude-plugin/plugin.json': '{ "name": "code" }' });
     const tree = new FsTree(workspace.root, false);
 
-    await expect(generate(tree)).rejects.toSatisfy(matchError(/^code: ambiguous.*plugins\/claude\/code.*plugins\/shared\/code/v));
+    await expect(writeMarketplace(tree)).rejects.toSatisfy(matchError(/^code: ambiguous.*plugins\/claude\/code.*plugins\/shared\/code/v));
     expect(tree.listChanges()).toStrictEqual([]);
 });

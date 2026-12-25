@@ -1,7 +1,7 @@
 import { relative, resolve } from 'node:path';
 import { executor } from '@rasm/nx/executor';
-import { Reach } from '@rasm/nx/reach';
-import { Runtime } from '@rasm/nx/runtime';
+import { NxRuntime } from '@rasm/nx/runtime';
+import { Traversal } from '@rasm/nx/traversal';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { runProcess } from '@rasm/process/run';
 import { Array, Chunk, Console, Deferred, Effect, FileSystem, Formatter, Function, Option, Order, Record, Ref, Schema, Stream, String, Struct } from 'effect';
@@ -28,14 +28,14 @@ const build = executor.batch(
         const members = tasks.map((task) => ({ ...task, file: resolve(root, task.options.project), run: Formatter.formatJson(Struct.pick(task.options, ['command', 'buildProjectReferences', '__unparsed__'])), result: Deferred.makeUnsafe<Option.Option<typeof Outcome.Type>>() }));
         type Member = (typeof members)[number];
         const byId = new Map(members.map((member) => [member.id, member] as const));
-        const required = new Map(members.map((subject) => [subject, Reach.from([subject], ({ id }) => (taskGraph?.dependencies[id] ?? []).flatMap((dependency) => Array.fromNullishOr(byId.get(dependency.id))), true)] as const));
+        const required = new Map(members.map((subject) => [subject, Traversal.from([subject], ({ id }) => (taskGraph?.dependencies[id] ?? []).flatMap((dependency) => Array.fromNullishOr(byId.get(dependency.id))), true)] as const));
         const requires = (subject: Member, test: (dependency: Member) => boolean) => required.get(subject)?.some(test) === true;
         return Stream.fromIterable(members).pipe(
             Stream.mapEffect(({ id, result }) => result.pipe(Deferred.await, Effect.map(Option.map((outcome) => ({ task: id, result: outcome }))), Effect.map(Option.toArray)), { concurrency: 'unbounded', unordered: true }),
             Stream.flattenIterable,
             Stream.mergeEffect(
                 Effect.gen(function* () {
-                    const [maxCpuCount, analyzer, compilerPipe] = yield* Effect.all([MsbuildAnalyzer.maxCpuCount, Effect.cached(MsbuildAnalyzer.locate(root)), MsbuildAnalyzer.startCompilerServer(root), restore.prepare(context)]);
+                    const [maxCpuCount, analyzer, compilerPipe] = yield* Effect.all([MsbuildAnalyzer.maxCpuCount, Effect.cached(MsbuildAnalyzer.locateEvaluator(root)), MsbuildAnalyzer.startCompilerServer(root), restore.prepare(context)]);
                     const execute = Effect.fnUntraced(function* (group: Array.NonEmptyReadonlyArray<Member>) {
                         const fs = yield* FileSystem.FileSystem;
                         const {
@@ -46,7 +46,7 @@ const build = executor.batch(
                                 __unparsed__,
                             },
                         } = Array.headNonEmpty(group);
-                        yield* Effect.forEach(Array.dedupe(group.map(({ options }) => NxWorkspace.dataDirectory(root, 'msbuild', `${options.project}.lock`))).toSorted(), Runtime.hold, { discard: true });
+                        yield* Effect.forEach(Array.dedupe(group.map(({ options }) => NxWorkspace.dataDirectory(root, 'msbuild', `${options.project}.lock`))).toSorted(), NxRuntime.lock, { discard: true });
                         yield* Effect.forEach(
                             group.flatMap(({ options }) => options.outputs ?? []).map((at) => resolve(root, at.replaceAll('\\', ''))),
                             (at) =>
@@ -58,16 +58,16 @@ const build = executor.batch(
                             { discard: true },
                         );
                         const single = group.length === 1;
-                        const modes = Record.fromEntries(group.flatMap(({ options }) => Record.toEntries(options.solution ?? {})));
-                        const subject = yield* single && Array.dedupe(Record.values(modes).map(Struct.get('configuration'))).length < 2
+                        const configurations = Record.fromEntries(group.flatMap(({ options }) => Record.toEntries(options.solution ?? {})));
+                        const subject = yield* single && Array.dedupe(Record.values(configurations).map(Struct.get('configuration'))).length < 2
                             ? Effect.succeed([file])
                             : Effect.gen(function* () {
                                   const built = new Set(group.map(({ options }) => options.project));
                                   const solution = yield* restore.writeSolution(yield* fs.makeTempDirectoryScoped(), [
-                                      ...group.map((each) => ({ path: each.file, requires: Array.dedupe((required.get(each) ?? []).filter((dependency) => dependency.file !== each.file && built.has(dependency.options.project)).map(Struct.get('file'))), mode: modes[each.options.project] })),
+                                      ...group.map((each) => ({ path: each.file, requires: Array.dedupe((required.get(each) ?? []).filter((dependency) => dependency.file !== each.file && built.has(dependency.options.project)).map(Struct.get('file'))), buildConfiguration: configurations[each.options.project] })),
                                       ...Record.collect(
-                                          Record.filter(modes, (_, reached) => !built.has(reached)),
-                                          (reached, mode) => ({ path: resolve(root, reached), mode, built: false }),
+                                          Record.filter(configurations, (_, reached) => !built.has(reached)),
+                                          (reached, buildConfiguration) => ({ path: resolve(root, reached), buildConfiguration, built: false }),
                                       ),
                                   ]);
                                   return [solution, `-logger:Outcomes,${(yield* analyzer).binary}`, '-p:OnlyReferenceAndBuildProjectsEnabledInSolutionConfiguration=false'];
@@ -99,7 +99,7 @@ const build = executor.batch(
                         const built = yield* runProcess(command, { cwd: root, env: MsbuildAnalyzer.environment, accepts: Function.constTrue, onLine: (line, from) => (from === 'stderr' ? attribute(line) : Effect.void) });
                         const { stdout } = built;
                         const read = Chunk.toReadonlyArray(yield* Ref.get(rows));
-                        const succeeded = built.exited(0);
+                        const succeeded = built.hasExitCode(0);
                         const unattributed = read.map(Struct.get('line')).join('\n').trim();
                         const reported = new Map(read.flatMap(({ ended, success }) => ended.map((each) => [each, success] as const)));
                         const passed = new Set(group.filter((each) => reported.get(each) ?? (succeeded && single)));

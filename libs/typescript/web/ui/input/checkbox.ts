@@ -21,7 +21,7 @@ const Indeterminate = Mount.makeStream('InputCheckboxIndeterminate', { args: { i
 );
 
 const InputCheckbox = <Msg, R = never>(h: Html.H<Msg>, { value, presentation = 'checkbox', onUpdate, onCommit, ...frame }: Options<Msg, R>) =>
-    InputField(h, { ...frame, named: 'label', filled: value !== null }, (field) =>
+    InputField(h, { ...frame, labelElement: 'label', filled: value !== null }, (field) =>
         field
             .control(h.input.attrs({ type: 'checkbox', part: presentation, role: presentation === 'switch' ? 'switch' : undefined }))
             .checked(value === true)

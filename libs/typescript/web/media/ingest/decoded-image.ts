@@ -43,8 +43,8 @@ class DecodedImage {
     );
 
     static readonly formats: Effect.Effect<ReadonlySet<Mime>> = Effect.gen(function* () {
-        const written = yield* Effect.filter(Struct.keys(DecodedImage.#isCanvasFormat), (type) => DecodedImage.#isCanvasFormat[type], { concurrency: 'unbounded' });
-        return new Set([...written, ...Struct.keys(yield* DecodedImage.Encoders)]);
+        const isCanvasFormat = yield* Effect.filter(Struct.keys(DecodedImage.#isCanvasFormat), (type) => DecodedImage.#isCanvasFormat[type], { concurrency: 'unbounded' });
+        return new Set([...isCanvasFormat, ...Struct.keys(yield* DecodedImage.Encoders)]);
     });
 
     static readonly decode = (source: ImageBitmapSource, subject: string, options?: ImageBitmapOptions): Effect.Effect<DecodedImage, WebMediaError, Scope.Scope> =>
@@ -56,7 +56,7 @@ class DecodedImage {
         const span = { width: Number.min(bitmap.width, bitmap.height * aspect), height: Number.min(bitmap.height, bitmap.width / aspect) };
         const canvas = yield* Effect.acquireRelease(
             Effect.sync(() => new OffscreenCanvas(Number.max(1, Math.round(width)), Number.max(1, Math.round(width / aspect)))),
-            (held) => Effect.sync(() => Object.assign(held, { width: 0, height: 0 })),
+            (surface) => Effect.sync(() => Object.assign(surface, { width: 0, height: 0 })),
         );
         const context = yield* Effect.mapError(Effect.fromNullishOr(canvas.getContext('2d', { colorSpace })), WebMediaError.from({ _tag: 'Unsupported' }, subject));
         Object.assign(context, resizeQuality === 'pixelated' ? { imageSmoothingEnabled: false } : { imageSmoothingQuality: resizeQuality });

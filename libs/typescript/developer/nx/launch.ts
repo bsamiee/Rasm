@@ -17,9 +17,9 @@ const SEED_BITS = 31;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Channel = Schema.Literals(['containers', 'display', 'gpu', 'profile']);
-const Sampling = Schema.Struct({ environment: Schema.optionalKey(Schema.NonEmptyString), flags: Schema.NonEmptyString.pipe(Schema.Array, Schema.optionalKey) });
+const RandomSeed = Schema.Struct({ environment: Schema.optionalKey(Schema.NonEmptyString), flags: Schema.NonEmptyString.pipe(Schema.Array, Schema.optionalKey) });
 const Toolchain = Schema.Struct({ variable: Schema.NonEmptyString, links: Schema.NonEmptyArray(Schema.NonEmptyString), copies: Schema.NonEmptyArray(Schema.NonEmptyString) });
-const Policy = Schema.Struct({ sampling: Schema.optionalKey(Sampling), toolchain: Schema.optionalKey(Toolchain), fresh: Schema.optionalKey(Schema.Literal(true)) });
+const Policy = Schema.Struct({ randomSeed: Schema.optionalKey(RandomSeed), toolchain: Schema.optionalKey(Toolchain), freshSeed: Schema.optionalKey(Schema.Literal(true)) });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -89,26 +89,26 @@ const spawner = Effect.fnUntraced(function* (channels: readonly (typeof Channel.
 
 const Launch = {
     Channel,
-    Sampling,
+    RandomSeed,
     Toolchain,
     prepare: Effect.fnUntraced(function* ({ id, target, project, context, seed: stated }: { readonly id: string; readonly target: string; readonly project: ProjectGraphProjectNode; readonly context: ExecutorContext; readonly seed: unknown }) {
         const declared = project.data.targets?.[target];
         const policy = yield* decodePolicy(declared?.metadata?.['launch']);
         const host: unknown = project.data.metadata?.['host'];
-        const defaults = context.nxJsonConfiguration.pluginsConfig?.[NxWorkspace.library.name]?.['hostChannels'];
+        const defaults = context.nxJsonConfiguration.pluginsConfig?.[NxWorkspace.ownManifest.name]?.['hostChannels'];
         const variant = context.taskGraph?.tasks[id]?.target.configuration ?? context.configurationName;
         const configuration: unknown = variant === undefined ? undefined : declared?.configurations?.[variant];
         const inherited = Predicate.isString(host) && Predicate.hasProperty(defaults, host) ? defaults[host] : undefined;
         const groups = [project.data.metadata, declared?.options, configuration, { channels: inherited }].flatMap((settings: unknown) => (Predicate.hasProperty(settings, 'channels') && settings.channels !== undefined ? [settings.channels] : []));
         const channels = Array.dedupe((yield* decodeChannels(groups)).flat());
-        return yield* UndefinedOr.match(policy.sampling, {
-            onUndefined: () => Effect.map(spawner(channels, {}, policy.toolchain), (made) => ({ spawner: made, seed: undefined, channels, sampled: Array.empty<string>() })),
+        return yield* UndefinedOr.match(policy.randomSeed, {
+            onUndefined: () => Effect.map(spawner(channels, {}, policy.toolchain), (made) => ({ spawner: made, seed: undefined, channels, seedArgs: Array.empty<string>() })),
             onDefined: Effect.fnUntraced(function* ({ flags = [], environment }) {
-                const seed = yield* policy.fresh === true
+                const seed = yield* policy.freshSeed === true
                     ? SecureRandom.SecureRandom.use((random) => random.intBetween(0, 2 ** SEED_BITS, { halfOpen: true })).pipe(Effect.tap((value) => Console.log(`${id} seed ${value}`)))
                     : UndefinedOr.match(stated, { onUndefined: () => taskSeed(id, context), onDefined: decodeSeed });
                 const seeded = UndefinedOr.match(environment, { onUndefined: Record.empty<string, string>, onDefined: (name) => ({ [name]: `${seed}` }) });
-                return { spawner: yield* spawner(channels, seeded, policy.toolchain), seed, channels, sampled: flags.map((flag) => `${flag}=${seed}`) };
+                return { spawner: yield* spawner(channels, seeded, policy.toolchain), seed, channels, seedArgs: flags.map((flag) => `${flag}=${seed}`) };
             }),
         });
     }),

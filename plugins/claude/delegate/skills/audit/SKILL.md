@@ -48,8 +48,8 @@ Change no file and start no agents. Put every listed file you did not read whole
 Each share runs through `mcp__delegate__run` (found through tool search), Neon first and Sol or Astra second. Each run's report names the answer file's size and its `findings` and `unread` counts:
 
 ```json
-{ "command": "agy -p \"$(< <brief>)\" --disable-slash-commands --model gemini-4-neon --effort xhigh --output-format json --print-timeout 60m --json-schema <schema> --settings '{\"permissions\":{\"deny\":[\"write_file(*)\"]}}' > <run>/answer-<n>-neon.json", "description": "audit <run> share <n> neon", "limit": "70 minutes" }
-{ "command": "codex exec --sandbox read-only -m <model> -c model_reasoning_effort='\"xhigh\"' -c service_tier='\"default\"' --output-schema <schema> -o <run>/answer-<n>-<model>.json \"$(< <brief>)\" </dev/null", "description": "audit <run> share <n> <model>", "limit": "90 minutes" }
+{ "command": "agy -p \"$(< <brief>)\" --disable-slash-commands --model gemini-4-neon --effort xhigh --output-format json --print-timeout 60m --json-schema <schema> --settings '{\"permissions\":{\"deny\":[\"write_file(*)\"]}}' > <run>/answer-<n>-neon.json", "description": "audit <run> share <n> neon", "timeout": "70 minutes" }
+{ "command": "codex exec --sandbox read-only -m <model> -c model_reasoning_effort='\"xhigh\"' -c service_tier='\"default\"' --output-schema <schema> -o <run>/answer-<n>-<model>.json \"$(< <brief>)\" </dev/null", "description": "audit <run> share <n> <model>", "timeout": "90 minutes" }
 ```
 
 Runs and Claude subagents share the session's concurrent agent limit, which a refusal's `agents:` line states, so shares past it launch as reports land.

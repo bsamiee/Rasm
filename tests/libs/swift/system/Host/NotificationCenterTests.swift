@@ -20,7 +20,7 @@ extension NotificationCenter.MessageIdentifier where Self == NotificationCenter.
 struct NotificationCenterTests {
     @Test(.timeLimit(.minutes(1))) func newsBetweenTheCallAndTheFirstReadIsKept() async {
         let (center, source) = (NotificationCenter(), Source())
-        let (numbers, settled) = (center.messages(of: source, for: .announced, \.number), center.signals(of: Source.self, for: .settled))
+        let (numbers, settled) = (AsyncStream(\.number) { observer in center.addObserver(of: source, for: .announced, using: observer) }, center.signals(of: Source.self, for: .settled))
         await MainActor.run {
             center.post(Announced<Source>(number: 9), subject: Source())
             [1, 2].forEach { number in center.post(Announced<Source>(number: number), subject: source) }

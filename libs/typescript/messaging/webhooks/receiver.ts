@@ -91,7 +91,7 @@ class Receiver<S extends Schema.Top = Schema.Top, out E = never, out R = never> 
     #process<A, EHandle, RHandle>(request: HttpServerRequest.HttpServerRequest, handle: (delivery: Delivery<S['Type']>) => Effect.Effect<A, EHandle, RHandle>) {
         return Effect.gen({ self: this }, function* () {
             const { requireContentType, endpoint } = this.#policy;
-            const delivery = yield* !requireContentType || endpoint.accepts(request.headers) ? this.verify(request) : WebhookError.of({ _tag: 'UnsupportedMediaType', received: Headers.get(request.headers, 'content-type'), expected: endpoint.contentType }, 'content-type');
+            const delivery = yield* !requireContentType || endpoint.accepts(request.headers) ? this.verify(request) : WebhookError.of({ _tag: 'UnsupportedMediaType', contentType: Headers.get(request.headers, 'content-type'), expected: endpoint.contentType }, 'content-type');
             const result = endpoint.handshake?.(delivery.event) ?? (yield* handle(delivery));
             const response = HttpServerResponse.isHttpServerResponse(result) ? result : HttpServerResponse.empty();
             return delivery.credentialInUrl && Number.between(response.status, { minimum: 200, maximum: 299 }) ? HttpServerResponse.setHeader(response, 'cache-control', privateCacheControl) : response;

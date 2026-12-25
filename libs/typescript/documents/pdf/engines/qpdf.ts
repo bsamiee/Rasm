@@ -4,7 +4,7 @@ import { PdfError } from '#/errors';
 // --- [VALUES] --------------------------------------------------------------------------
 
 const FILES = { input: 'input.pdf', output: 'output.pdf' } as const;
-const FAILED = { _tag: 'Engine', engine: 'qpdf' } as const satisfies PdfError['reason'];
+const FAILED = { _tag: 'Failed', engine: 'qpdf' } as const satisfies PdfError['reason'];
 const LINEARIZED = /<<(?=[^<>]*\/Linearized\s)[^<>]*\/L\s+(?<length>\d+)/v;
 const STATUS = { Clean: 0, Warnings: 3, Errors: 2 } as const;
 

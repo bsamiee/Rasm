@@ -39,8 +39,8 @@ const modalDialog = (root: Document | ShadowRoot): HTMLDialogElement | undefined
         .find(Predicate.isNotUndefined);
 
 const interactiveRoot = (): Element | ShadowRoot => {
-    const screen = innermost(document, 'fullscreenElement');
-    return modalDialog(document) ?? [...document.querySelectorAll<HTMLDialogElement>('dialog:modal')].at(-1) ?? shadowOf(screen) ?? screen ?? document.documentElement;
+    const fullscreenElement = innermost(document, 'fullscreenElement');
+    return modalDialog(document) ?? [...document.querySelectorAll<HTMLDialogElement>('dialog:modal')].at(-1) ?? shadowOf(fullscreenElement) ?? fullscreenElement ?? document.documentElement;
 };
 
 // --- [POPOVER]
@@ -121,10 +121,10 @@ class ExtensionOverlay<K extends keyof HTMLElementTagNameMap> implements Disposa
     readonly #root: ShadowRoot;
 
     private constructor(root: ShadowRoot, popover: HTMLElementTagNameMap[K]) {
-        const removed = new AbortController();
-        popover.addEventListener(REMOVED, () => removed.abort(), { once: true });
+        const removalController = new AbortController();
+        popover.addEventListener(REMOVED, () => removalController.abort(), { once: true });
         this.popover = popover;
-        this.signal = removed.signal;
+        this.signal = removalController.signal;
         this.#root = root;
     }
 

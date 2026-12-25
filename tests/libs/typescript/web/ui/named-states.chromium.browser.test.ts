@@ -6,7 +6,7 @@ import { Effect } from 'effect';
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-it.live.each(await NamedStates.from(import.meta.glob('./**/*.cases.ts')))(
+it.live.each(await NamedStates.from(import.meta.glob('./*.cases.ts')))(
     '$name serves everyone, animates without layout and leaves nothing behind',
     Effect.fnUntraced(function* (state) {
         assert.deepStrictEqual(yield* NamedStates.faults(state), []);

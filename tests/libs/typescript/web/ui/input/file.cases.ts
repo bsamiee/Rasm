@@ -10,10 +10,10 @@ const Message = UiSchema.TaggedEnum({ Set: { files: Schema.Array(InputFile.Item)
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const Drawings = Html.component({ name: 'Drawings', props: Schema.Struct({ multiple: Schema.Boolean }), model: Schema.Struct({ files: Schema.Array(InputFile.Item), retried: Schema.Array(Schema.String) }), message: Message }).make({
-    init: () => ({ files: [{ id: 'server-1', name: 'plan.pdf', type: 'application/pdf', size: 2_400_000 }], retried: [] }),
-    update: { Set: ($, { files }) => $.evolve({ files }), Retried: ($, { id }) => $.evolve({ retried: [...$.model.retried, id] }) },
-    view: (h, { files, retried }) =>
+const Drawings = Html.component({ name: 'Drawings', props: Schema.Struct({ multiple: Schema.Boolean }), model: Schema.Struct({ files: Schema.Array(InputFile.Item), retriedNames: Schema.Array(Schema.String) }), message: Message }).make({
+    init: () => ({ files: [{ id: 'server-1', name: 'plan.pdf', type: 'application/pdf', size: 2_400_000 }], retriedNames: [] }),
+    update: { Set: ($, { files }) => $.evolve({ files }), Retried: ($, { id }) => $.evolve({ retriedNames: [...$.model.retriedNames, id] }) },
+    view: (h, { files, retriedNames }) =>
         h.main.children(
             InputFile(h, {
                 label: 'Drawings',
@@ -22,12 +22,12 @@ const Drawings = Html.component({ name: 'Drawings', props: Schema.Struct({ multi
                 multiple: h.props.multiple,
                 maximumSize: '3 MB',
                 maximumCount: 3,
-                status: ({ id }) => (id === 'server-1' && !retried.includes(id) ? { failed: 'The connection dropped' } : { progress: 0.4 }),
+                status: ({ id }) => (id === 'server-1' && !retriedNames.includes(id) ? { failed: 'The connection dropped' } : { progress: 0.4 }),
                 onRetry: ({ id }) => Message.Retried({ id }),
                 onUpdate: (items) => Message.Set({ files: items }),
             }),
             h.output.attr('aria-label', 'Files').children(files.map(({ name }) => name).join(' ')),
-            h.output.attr('aria-label', 'Retried').children(retried.join(' ')),
+            h.output.attr('aria-label', 'Retried').children(retriedNames.join(' ')),
         ),
 });
 

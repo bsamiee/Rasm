@@ -21,7 +21,7 @@ const texts = translate(
         mac: 'Include Command, Control or Option',
         windows: 'Include Control, Alt or the Windows key',
         linux: 'Include Control, Alt or Super',
-        refused: 'This shortcut is not available',
+        rejected: 'This shortcut is not available',
         unreadable: 'This key cannot be recorded',
         browser: 'The browser keeps this shortcut in a tab',
         conflict: (action: string) => `Already used by ${action}`,
@@ -34,7 +34,7 @@ const texts = translate(
             mac: 'أضف Command أو Control أو Option',
             windows: 'أضف Control أو Alt أو مفتاح Windows',
             linux: 'أضف Control أو Alt أو Super',
-            refused: 'هذا الاختصار غير متاح',
+            rejected: 'هذا الاختصار غير متاح',
             unreadable: 'لا يمكن تسجيل هذا المفتاح',
             browser: 'يحتفظ المتصفح بهذا الاختصار في علامة التبويب',
             conflict: (action) => `مستخدم بالفعل في ${action}`,
@@ -46,7 +46,7 @@ const texts = translate(
             mac: 'Command، Control یا Option را هم بگیرید',
             windows: 'Control، Alt یا کلید Windows را هم بگیرید',
             linux: 'Control، Alt یا Super را هم بگیرید',
-            refused: 'این میان‌بر در دسترس نیست',
+            rejected: 'این میان‌بر در دسترس نیست',
             unreadable: 'این کلید ضبط نمی‌شود',
             browser: 'مرورگر این میان‌بر را در زبانه برای خود نگه می‌دارد',
             conflict: (action) => `پیش‌تر برای ${action} به کار رفته است`,
@@ -62,7 +62,7 @@ const Keys = Schema.declare((value): value is Hotkey => (Predicate.isString(valu
 
 const Modifier = Schema.Literals(['Control', 'Alt', 'Shift', 'Meta']);
 
-const Refusal = Schema.Literals(['unmodified', 'refused', 'unreadable']);
+const Rejection = Schema.Literals(['unmodified', 'rejected', 'unreadable']);
 
 const Events = UiSchema.TaggedEnum({ Recorded: { keys: Keys }, Cleared: {} });
 
@@ -72,7 +72,7 @@ const Message = UiSchema.TaggedEnum({
     Cleared: {},
     ChangedModifiers: { modifiers: Schema.Array(Modifier) },
     ChangedSteps: { steps: Schema.Array(Schema.String) },
-    Refused: { refusal: Refusal },
+    Rejected: { rejection: Rejection },
     Recorded: { keys: Keys, conflictingActions: Schema.Array(Schema.String), isBrowserShortcut: Schema.Boolean },
 });
 
@@ -87,7 +87,7 @@ interface InputShortcut<Msg, R = never> extends InputField<Hotkey, Msg, R>, Sche
 
 const Control = Html.ref('InputShortcutControl', 'button');
 
-const isRefusal = Schema.is(Refusal);
+const isRefusal = Schema.is(Rejection);
 
 const isModifier = Schema.is(Modifier);
 
@@ -100,8 +100,8 @@ const record = ({ maxSteps = 1, requiresModifier = true, reserved = [], platform
                 Queue.offerUnsafe(queue, message);
             };
             const validate = (keys: Hotkey, context: HotkeyRecorderValidationContext) => {
-                const isRefused = reserved.some((other) => areHotkeysEqual(other, keys, platform));
-                return (requiresModifier && isBare(context) ? 'unmodified' : undefined) ?? (isRefused ? 'refused' : true);
+                const isRejected = reserved.some((other) => areHotkeysEqual(other, keys, platform));
+                return (requiresModifier && isBare(context) ? 'unmodified' : undefined) ?? (isRejected ? 'rejected' : true);
             };
             const report = (keys: Hotkey, context: HotkeyRecorderValidationContext) => {
                 const conflicts = findHotkeyConflicts(keys, { platform, scope: 'all', excludeIds: Array.fromNullishOr(registrationId), events: context.kind === 'chord' ? [context.event] : context.events });
@@ -109,7 +109,8 @@ const record = ({ maxSteps = 1, requiresModifier = true, reserved = [], platform
             };
             const recorder = yield* Effect.acquireRelease(
                 Effect.sync(
-                    () => new HotkeyRecorder({ maxSteps, platform, ignoreInputs: false, validate, onRecord: report, onReject: ({ message }) => offer(Message.Refused({ refusal: isRefusal(message) ? message : 'unreadable' })), onCancel: () => offer(Message.StoppedRecording()), onClear: () => offer(Message.Cleared()) }),
+                    () =>
+                        new HotkeyRecorder({ maxSteps, platform, ignoreInputs: false, validate, onRecord: report, onReject: ({ message }) => offer(Message.Rejected({ rejection: isRefusal(message) ? message : 'unreadable' })), onCancel: () => offer(Message.StoppedRecording()), onClear: () => offer(Message.Cleared()) }),
                 ),
                 (instance) => Effect.sync(() => instance.destroy()),
             );
@@ -125,13 +126,13 @@ const record = ({ maxSteps = 1, requiresModifier = true, reserved = [], platform
         }),
     );
 
-const idle = { modifiers: [], steps: [], refusal: null } as const;
+const idle = { modifiers: [], steps: [], rejection: null } as const;
 
 const Recorder = decorate(
     Html.component({
         name: 'InputShortcut',
         props: Schema.Struct({ ...Options, registrationId: Schema.optional(Schema.String), disabled: Schema.Boolean }),
-        model: Schema.Struct({ isRecording: Schema.Boolean, modifiers: Schema.Array(Modifier), steps: Schema.Array(Schema.String), refusal: Schema.NullOr(Refusal), conflictingActions: Schema.Array(Schema.String), isBrowserShortcut: Schema.Boolean }),
+        model: Schema.Struct({ isRecording: Schema.Boolean, modifiers: Schema.Array(Modifier), steps: Schema.Array(Schema.String), rejection: Schema.NullOr(Rejection), conflictingActions: Schema.Array(Schema.String), isBrowserShortcut: Schema.Boolean }),
         message: Message,
         events: Events,
         restore: false,
@@ -143,8 +144,8 @@ const Recorder = decorate(
             StoppedRecording: ($) => $.evolve({ ...idle, isRecording: false }),
             Cleared: ($) => $.set({ ...idle, isRecording: false, conflictingActions: [], isBrowserShortcut: false }).emit(Events.Cleared()),
             ChangedModifiers: ($, { modifiers }) => $.evolve({ modifiers }),
-            ChangedSteps: ($, { steps }) => $.evolve({ steps, refusal: Array.match(steps, { onEmpty: () => $.model.refusal, onNonEmpty: () => null }) }),
-            Refused: ($, { refusal }) => $.evolve({ refusal }),
+            ChangedSteps: ($, { steps }) => $.evolve({ steps, rejection: Array.match(steps, { onEmpty: () => $.model.rejection, onNonEmpty: () => null }) }),
+            Rejected: ($, { rejection }) => $.evolve({ rejection }),
             Recorded: ($, { keys, conflictingActions, isBrowserShortcut }) => $.set({ ...idle, isRecording: false, conflictingActions, isBrowserShortcut }).emit(Events.Recorded({ keys })),
         },
         subscriptions: ({ model, props }) => [model.isRecording && Subscription.make('record', [Formatter.formatJson(Struct.omit(props, ['disabled']))], () => record(props))],
@@ -172,8 +173,8 @@ const drawShortcut = <Msg, R = never>(h: Localized<Msg>, options: InputShortcut<
         props: { ...Struct.pick(options, ['maxSteps', 'requiresModifier', 'reserved', 'platform', 'registrationId']), disabled: isLocked },
         onEmit: { Recorded: ({ keys }) => onCommit?.(keys), Cleared: () => onClear },
         view: (recorder) => {
-            const { isRecording, refusal, steps, modifiers, isBrowserShortcut } = recorder;
-            const refusalText = Option.map(Option.fromNullOr(refusal), (reason) => labels[reason === 'unmodified' ? platform : reason]);
+            const { isRecording, rejection, steps, modifiers, isBrowserShortcut } = recorder;
+            const rejectionText = Option.map(Option.fromNullOr(rejection), (reason) => labels[reason === 'unmodified' ? platform : reason]);
             const conflictTexts = value === null ? [] : [...Array.dedupe([...conflictingActions, ...recorder.conflictingActions]).map(labels.conflict), ...(isBrowserShortcut ? [labels.browser] : [])];
             const pressedText = [...steps.map((step) => formatForDisplay({ key: step }, { platform })), ...modifiers.map((modifier) => formatForDisplay(modifier, { platform }))].join(' ');
             const valueText = value === null ? '' : formatForDisplay(value, { platform });
@@ -181,7 +182,7 @@ const drawShortcut = <Msg, R = never>(h: Localized<Msg>, options: InputShortcut<
             const prompt = isRecording ? labels.press : labels.record;
             const spokenText = isRecording || value === null ? pressedText : formatForDisplay(value, { platform, useSymbols: false });
             const clearButton = isRecording || value === null || onClear === undefined || isLocked ? undefined : decorate(recorder.clear(h.button), 'button', { size: 'xs', variant: 'ghost', shape: 'square' }).attr('aria-label', labels.clear).children(Icon(h, X));
-            return InputField<Msg, R>(h, { ...options, key: undefined, named: 'legend', framed: true, filled: value !== null, errors: [...errors, ...Option.toArray(refusalText)], warnings: [...warnings, ...conflictTexts], trailing: View.children([trailing, clearButton]) }, (field) =>
+            return InputField<Msg, R>(h, { ...options, key: undefined, labelElement: 'legend', hasFrame: true, filled: value !== null, errors: [...errors, ...Option.toArray(rejectionText)], warnings: [...warnings, ...conflictTexts], trailing: View.children([trailing, clearButton]) }, (field) =>
                 recorder
                     .control(field.control(h.button))
                     .attr('aria-label', `${label}, ${spokenText === '' ? prompt : spokenText}`)

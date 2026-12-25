@@ -1,9 +1,10 @@
 import 'virtual:@rasm/web-ui/theme.css';
 import '@rasm/web-ui/styles/ui.css';
-import { assert, expect, it } from '@effect/vitest';
+import { assert, expect, it, vi } from '@effect/vitest';
 import { attachElement } from '@rasm/testing/web/attach-element';
 import { scanAccessibility } from '@rasm/testing/web/scan-accessibility';
 import { HeadingLevel } from '@rasm/web-ui/heading-level';
+import { InputSelect } from '@rasm/web-ui/input/select';
 import { LocaleProvider } from '@rasm/web-ui/localization';
 import { OverlayDialog } from '@rasm/web-ui/overlays/dialog';
 import { OverlayDrawer } from '@rasm/web-ui/overlays/drawer';
@@ -26,20 +27,25 @@ const Props = Schema.Struct({
     side: Schema.optional(Schema.Literals(['start', 'end', 'top', 'bottom'])),
     alert: Schema.optional(Schema.Boolean),
     lines: Schema.optional(Schema.Int),
+    hasFooter: Schema.optional(Schema.Boolean),
+    sizes: Schema.optional(Schema.Array(Schema.String)),
 });
 
 const Region = Html.component({ name: 'Region', props: Props, model: Schema.Array(Schema.String), message: Message, reads: { locale: { provider: LocaleProvider, optional: true } } }).make({
     init: () => [],
     update: ($, { open, reason }) => $.set([...$.model, `${open ? 'open' : 'close'} ${reason}`]),
     view: (h, requests) => {
-        const { kind, side, placement, narrow, alert, lines = 1 } = h.props;
+        const { kind, side, placement, narrow, alert, lines = 1, hasFooter = true, sizes } = h.props;
         const shared = {
             title: 'Export drawing',
             description: 'Choose output format',
             trigger: h.button.children('Open export'),
             onOpen: (open: boolean, reason: string) => Message.Requested({ open, reason }),
-            children: () => h.section.attr('aria-label', 'Formats').children(Array.from({ length: lines }, (_, line) => h.p.key(`${line}`).children(`Format ${line}`))),
-            footer: () => h.button.attr('type', 'button').children('Export'),
+            children: () =>
+                sizes === undefined
+                    ? h.section.attr('aria-label', 'Formats').children(Array.from({ length: lines }, (_, line) => h.p.key(`${line}`).children(`Format ${line}`)))
+                    : InputSelect(h, { key: 'size', label: 'Size', value: sizes[0] ?? '', options: sizes.map((size) => ({ value: size, label: size })), onCommit: (size) => Message.Requested({ open: true, reason: size }) }),
+            footer: hasFooter ? () => h.button.attr('type', 'button').children('Export') : undefined,
         };
         return h.div.children(h.output.attr('aria-label', 'Requests').children(requests.join(', ')), kind === 'dialog' ? OverlayDialog(h, { ...shared, placement, narrow, alert }) : OverlayDrawer(h, { ...shared, side }));
     },
@@ -61,11 +67,64 @@ const openPopup = Effect.fnUntraced(function* ({ width = 900, ...props }: typeof
 
 const measure = Effect.fnUntraced(function* (locator: Locator) {
     const element = yield* Effect.promise(() => locator.findElement());
+    yield* Effect.promise(() => vi.waitUntil(() => !element.matches('[data-starting-style]')));
     yield* Effect.forEach(element.getAnimations({ subtree: true }), ({ finished }) => Effect.promise(() => finished), { concurrency: 'unbounded' });
     return element.getBoundingClientRect();
 });
 
 // --- [TESTS] ---------------------------------------------------------------------------
+
+it.live.each([{ kind: 'dialog' }, { kind: 'drawer' }] as const)(
+    'lets keys scroll the text of a $kind too long for it',
+    Effect.fnUntraced(function* ({ kind }) {
+        yield* openPopup({ kind, lines: 80 });
+        const body = page.getByRole('dialog').getByRole('group', { name: 'Export drawing' });
+        yield* Effect.promise(() => expect.element(body).toHaveAttribute('tabindex', '0'));
+        yield* Effect.sync(() => body.element().querySelector('p')?.closest<HTMLElement>('[tabindex]')?.focus());
+        yield* Effect.promise(() => userEvent.keyboard('{End}'));
+        yield* Effect.promise(() => expect.poll(() => body.element().scrollTop).toBeGreaterThan(100));
+    }),
+);
+
+it.live.each([{ kind: 'dialog' }, { kind: 'drawer' }] as const)(
+    'scrolls the text of a $kind without a footer to its lower edge, and keeps the space under the last line inside the scroll',
+    Effect.fnUntraced(function* ({ kind }) {
+        yield* openPopup({ kind, lines: 80, hasFooter: false });
+        const popup = page.getByRole('dialog');
+        const { bottom } = yield* measure(popup);
+        const body = popup.getByRole('group', { name: 'Export drawing' }).element();
+        body.scrollTo(0, body.scrollHeight);
+
+        assert.closeTo(body.getBoundingClientRect().bottom, bottom, 2);
+        assert.isAbove(bottom - popup.getByText('Format 79').element().getBoundingClientRect().bottom, 16);
+    }),
+);
+
+it.live(
+    'opens a list inside a drawer in its own place, and picks from it by one press while it still arrives',
+    Effect.fnUntraced(function* () {
+        const container = yield* openPopup({ kind: 'drawer', side: 'end', sizes: ['A4', 'A3'] });
+        yield* measure(page.getByRole('dialog'));
+        yield* attachElement('style', { textContent: ':root { --motion-spatial: 600s linear }' });
+        yield* Effect.promise(() => userEvent.click(page.getByRole('combobox', { name: 'Size' })));
+        const option = page.getByRole('option', { name: 'A3' });
+        const list = (yield* Effect.promise(() => option.findElement())).closest(`[part~='popup']`);
+        assert.strictEqual(list?.getBoundingClientRect().left, list?.closest(`[part~='positioner']`)?.getBoundingClientRect().left);
+        yield* Effect.promise(() => userEvent.click(option, { force: true }));
+        yield* Effect.promise(() => expect.poll(() => container.querySelector('output')?.textContent).toBe('open trigger-press, open A3'));
+    }),
+);
+
+it.live.each([{ kind: 'dialog' }, { kind: 'drawer' }] as const)(
+    'adds no stop of the Tab key to a $kind whose text fits',
+    Effect.fnUntraced(function* ({ kind }) {
+        const container = yield* openPopup({ kind });
+        yield* Effect.promise(() => expect.element(page.getByText('Format 0')).toBeVisible());
+        yield* Effect.sleep('100 millis');
+
+        expect(container.querySelector("[part~='overlay-body'][tabindex]")).toBeNull();
+    }),
+);
 
 it.live.each([{ kind: 'dialog' }, { kind: 'drawer' }] as const)(
     'opens a $kind by its own trigger, titles it one level below the region it stands in, and gives focus back once it closes',

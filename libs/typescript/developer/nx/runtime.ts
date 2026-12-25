@@ -55,7 +55,7 @@ const PRIMITIVES: Record.ReadonlyRecord<string, Predicate.Predicate<unknown>> = 
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Runtime = { readonly Services: Layer.Success<typeof services> | Scope.Scope };
+type NxRuntime = { readonly Services: Layer.Success<typeof services> | Scope.Scope };
 
 class Cancellation extends Context.Service<Cancellation>()('@rasm/nx/runtime/Cancellation', { make: RcRef.make({ acquire: Effect.raceAllFirst(SIGNALS.map((name) => Effect.promise((signal) => once(process, name, { signal })).pipe(Effect.as(name)))).pipe(Effect.forkScoped({ startImmediately: true })) }) }) {}
 
@@ -119,7 +119,7 @@ const services = trackedSpawner.pipe(Layer.provideMerge(baseServices));
 
 const managed = ManagedRuntime.make(Layer.merge(services, Layer.effect(Cancellation, Cancellation.make)));
 const cancelled = Cancellation.use(RcRef.get).pipe(Effect.map((signal) => Effect.flatMap(Fiber.join(signal), (name) => new Cause.UnknownError(name, `task cancelled by ${name}`))));
-const provide = <A, E>(effect: Effect.Effect<A, E, Runtime['Services']>) => managed.contextEffect.pipe(Effect.flatMap((context) => effect.pipe(Effect.mapError(normalizeError), Effect.scoped, Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromEnv()), Effect.provideContext(context))));
+const provide = <A, E>(effect: Effect.Effect<A, E, NxRuntime['Services']>) => managed.contextEffect.pipe(Effect.flatMap((context) => effect.pipe(Effect.mapError(normalizeError), Effect.scoped, Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromEnv()), Effect.provideContext(context))));
 const batch = <A, E>(stream: Stream.Stream<A, E, Layer.Success<typeof services>>): ReadableStream<A> =>
     Stream.toReadableStream(
         managed.contextEffect.pipe(
@@ -134,17 +134,17 @@ const batch = <A, E>(stream: Stream.Stream<A, E, Layer.Success<typeof services>>
             Stream.unwrap,
         ),
     );
-const run = <A, E>(effect: Effect.Effect<A, E, Runtime['Services']>) =>
+const run = <A, E>(effect: Effect.Effect<A, E, NxRuntime['Services']>) =>
     Effect.all([cancelled, diagnostics]).pipe(
         Effect.flatMap(([signal, watching]) => Effect.raceFirst(Option.match(watching, { onNone: () => provide(effect), onSome: (supervisor) => Effect.withSupervisor(provide(effect), supervisor) }), signal)),
         Effect.scoped,
         managed.runPromise,
     );
-const Runtime = Object.assign(run, {
+const NxRuntime = Object.assign(run, {
     layer: services,
     provide,
     batch,
-    hold: Effect.fnUntraced(function* (path: string) {
+    lock: Effect.fnUntraced(function* (path: string) {
         yield* FileSystem.FileSystem.use((fs) => fs.makeDirectory(dirname(path), { recursive: true }));
         const lock = new FileLock(path);
         const reported = Effect.logWarning(`waits for ${path}, which another task holds`).pipe(Effect.delay(QUIET), Effect.andThen(Effect.never));
@@ -160,4 +160,4 @@ const Runtime = Object.assign(run, {
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Runtime };
+export { NxRuntime };

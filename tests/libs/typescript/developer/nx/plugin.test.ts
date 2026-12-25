@@ -63,7 +63,7 @@ const refusing = Plugin({
     module: import.meta.url,
     glob: '**/project.json',
     options: Schema.Struct({}),
-    nodes: (_missed, context) => (file) => (file.startsWith('refused/') ? Effect.fail(new Cause.NoSuchElementError(file)) : { projects: { [dirname(file)]: { metadata: { description: context.input(dirname(file)) } } } }),
+    nodes: (_missed, context) => (file) => (file.startsWith('refused/') ? Effect.fail(new Cause.NoSuchElementError(file)) : { projects: { [dirname(file)]: { metadata: { description: context.namedInput(dirname(file)) } } } }),
 });
 
 const contributing = (tool: string, inputs: NonNullable<TargetConfiguration['inputs']>, upgrade: object) =>
@@ -630,7 +630,7 @@ describe('inferred projects', () => {
 
         const { nodes } = await workspace.write({ 'nx.json': '{}', 'package.json': '{ "name": "repo", "private": true, "workspaces": ["near", "far"] }', 'near/package.json': '{ "name": "near", "private": true }', 'far/package.json': '{ "name": "far", "private": true }' }).graph(plugin);
 
-        expect(Record.map(Struct.pick(nodes, ['near', 'far']), ({ data: { tags = [], targets = {} } }) => [tags.includes('release'), Record.map(targets, ({ cache, inputs, metadata }) => [cache === false && inputs?.length === 0, NxWorkspace.runs(metadata).systems])])).toStrictEqual({
+        expect(Record.map(Struct.pick(nodes, ['near', 'far']), ({ data: { tags = [], targets = {} } }) => [tags.includes('release'), Record.map(targets, ({ cache, inputs, metadata }) => [cache === false && inputs?.length === 0, NxWorkspace.placement(metadata).systems])])).toStrictEqual({
             near: [true, { attach: [false, NxWorkspace.Platform.literals], build: [true, elsewhere], pack: [false, NxWorkspace.Platform.literals] }],
             far: [false, { attach: [true, elsewhere], build: [true, elsewhere], pack: [true, elsewhere] }],
         });

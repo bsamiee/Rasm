@@ -23,7 +23,7 @@ it.effect.each([
 );
 
 it.effect.each([
-    { reason: { _tag: 'Origin', origin: 'https://evil.example' }, answer: { type: 'about:blank', status: 403, title: 'Forbidden' }, reports: true },
+    { reason: { _tag: 'DisallowedOrigin', origin: 'https://evil.example' }, answer: { type: 'about:blank', status: 403, title: 'Forbidden' }, reports: true },
     { reason: { _tag: 'Unsigned' }, answer: { type: 'about:blank', status: 401, title: 'Unauthorized' }, reports: false },
 ] as const)(
     'a server answers a request refused as $reason._tag with a problem and reporting set to $reports',

@@ -100,7 +100,7 @@ class _Change(msgspec.Struct, frozen=True, gc=False, tag="Change", tag_field="_t
     insertions: int
     deletions: int
     bytes: int
-    held: bool
+    uncommitted: bool
 
 
 class _Head(msgspec.Struct, frozen=True, gc=False, tag="Head", tag_field="_tag"):

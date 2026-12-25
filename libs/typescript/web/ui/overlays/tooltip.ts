@@ -39,20 +39,22 @@ const DecoratedTooltip = decorate(Tooltip);
 
 const StatefulTooltip = decorate(popup(Tooltip, TooltipProps.mapFields(Struct.assign(popup.fields))));
 
+const isElement = (target: EventTarget | null): target is Element => target !== null && 'closest' in target;
+
 const isTruncated = (element: Element): boolean => {
     const { textOverflow, webkitLineClamp } = getComputedStyle(element);
     return (textOverflow !== 'clip' && element.scrollWidth > element.clientWidth) || (webkitLineClamp !== 'none' && element.scrollHeight > element.clientHeight);
 };
 
 const readVisibleText = (element: Element): string => {
-    const texts = element.ownerDocument.createNodeIterator(element, NodeFilter.SHOW_TEXT, (node) => (node.parentElement?.closest('[data-visually-hidden]') === null ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT));
-    return Array.unfold(texts, (rest) => Option.map(Option.fromNullishOr(rest.nextNode()), (node) => [node.textContent ?? '', rest] as const)).join('');
+    const texts = element.ownerDocument.createNodeIterator(element, NodeFilter.SHOW_TEXT, (node) => (node.parentElement?.closest(`[data-visually-hidden]:not([data-visually-hidden='focusable'])`) === null ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT));
+    return Array.unfold(texts, (treeWalker) => Option.map(Option.fromNullishOr(treeWalker.nextNode()), (node) => [node.textContent ?? '', treeWalker] as const)).join('');
 };
 
 const readHint = (element: Element): (typeof Hint)['Type'] | null => {
-    const truncated = [element, ...element.querySelectorAll('*')].find(isTruncated);
-    const visibleText = truncated === undefined ? readVisibleText(element) : '';
-    const candidates = element.matches(controlSelector) ? [element.getAttribute('aria-label') ?? element.textContent, element.getAttribute('aria-description')] : [truncated?.textContent];
+    const truncatedElement = [element, ...element.querySelectorAll('*')].find(isTruncated);
+    const visibleText = truncatedElement === undefined ? readVisibleText(element) : '';
+    const candidates = element.matches(controlSelector) ? [element.getAttribute('aria-label') ?? element.textContent, element.getAttribute('aria-description')] : [truncatedElement?.textContent];
     const texts = Array.dedupe(candidates.filter(Predicate.isNotNullish).map((text) => text.trim())).filter((text) => text !== '' && !visibleText.includes(text));
     const keys = element.getAttribute('aria-keyshortcuts')?.split(' ')[0];
     const { x, y, width, height } = element.getBoundingClientRect();
@@ -60,7 +62,7 @@ const readHint = (element: Element): (typeof Hint)['Type'] | null => {
 };
 
 const findDescribedElement = (event: Event): Element | undefined => {
-    const path = event.composedPath().filter((node) => node instanceof Element);
+    const path = event.composedPath().filter(isElement);
     const element = path.find((candidate) => candidate.matches(controlSelector)) ?? path.find(isTruncated);
     return element?.closest("[part~='Tooltip-trigger'], [aria-expanded='true'], [data-popup-open]") === null ? element : undefined;
 };
@@ -98,7 +100,7 @@ const TrackHint = Mount.makeStream('TooltipTrackHint', { args: { delay: Schema.F
                         },
                         focusout: (current, _, { delay }) => (current.phase === 'open' ? close(current, delay) : undefined),
                         keydown: (current, { key }, { delay }) => (['Escape', 'Enter', ' '].includes(key) ? close(current, delay, { element: current.element, phase: 'dismissed' }) : undefined),
-                        scroll: (current, { target }, { delay }) => (target instanceof Node && current.element !== undefined && target.contains(current.element) ? close(current, delay) : undefined),
+                        scroll: (current, { target }, { delay }) => (current.element !== undefined && (!isElement(target) || target.contains(current.element)) ? close(current, delay) : undefined),
                     },
                     { capture: true },
                 ],
@@ -124,6 +126,7 @@ const TooltipRoot = Html.component({ name: 'TooltipRoot', props: Schema.Struct({
             view: (tooltip) =>
                 tooltip
                     .positioner(h.div)
+                    .attr('role', 'none')
                     .onMount(TrackHint({ delay: h.props.delay ?? 600 }).pipe(Mount.map((nextHint) => Message.ChangedHint({ hint: nextHint }))))
                     .children(
                         tooltip.popup(h.div.attr('aria-hidden', 'true')).children(

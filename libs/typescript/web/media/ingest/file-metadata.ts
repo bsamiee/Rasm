@@ -13,10 +13,10 @@ const stamp = Schema.optionalKey(Schema.String).pipe(
     ),
 );
 const Tags = Schema.Struct({ Title: tag, Description: tag, Album: tag, Creator: tag, Copyright: tag, DateTimeOriginal: stamp, CreateDate: stamp, Make: tag, Model: tag, LensModel: tag, ProfileDescription: tag });
-const Described = Tags.pipe(
+const MetadataFromTags = Tags.pipe(
     Schema.decodeTo(WebMediaMetadata, {
-        decode: SchemaGetter.transform(({ DateTimeOriginal, CreateDate, Make, Model, LensModel, ...named }) => ({
-            ...Struct.renameKeys(named, { Title: 'title', Description: 'description', Album: 'album', Creator: 'creator', Copyright: 'copyright', ProfileDescription: 'colorProfile' }),
+        decode: SchemaGetter.transform(({ DateTimeOriginal, CreateDate, Make, Model, LensModel, ...textTags }) => ({
+            ...Struct.renameKeys(textTags, { Title: 'title', Description: 'description', Album: 'album', Creator: 'creator', Copyright: 'copyright', ProfileDescription: 'colorProfile' }),
             ...UndefinedOr.map(DateTimeOriginal ?? CreateDate, (capturedAt) => ({ capturedAt })),
             ...(Make !== undefined && Model !== undefined && { camera: { make: Make, model: Model, ...UndefinedOr.map(LensModel, (lens) => ({ lens })) } }),
         })),
@@ -34,27 +34,30 @@ class FileMetadata extends Context.Service<FileMetadata>()('@rasm/web-media/inge
                 const from = `/from${/\.[^.\/]+$/v.exec(file.name)?.[0] ?? ''}`;
                 const to = '/to';
                 files.addFile(from, file);
-                const given = [from, to, ...args].map((value) => perl.toPerlValue(value));
-                return Effect.tryPromise({ try: () => perl.call(subroutine, given, 'list'), catch: unreadable }).pipe(
+                const perlArguments = [from, to, ...args].map((value) => perl.toPerlValue(value));
+                return Effect.tryPromise({ try: () => perl.call(subroutine, perlArguments, 'list'), catch: unreadable }).pipe(
                     Effect.filterOrFail(Array.isReadonlyArrayNonEmpty, () => unreadable(perl.getLastError())),
                     Effect.onError(() => Pool.invalidate(interpreters, interpreter)),
-                    Effect.map((returned) => {
-                        const [refusal, ...results] = returned.map((value) => value.project());
-                        [...given, ...returned].forEach((value) => value.dispose());
-                        return { refusal, results, written: files.lookup(to) };
+                    Effect.map((perlResults) => {
+                        const [refusal, ...results] = perlResults.map((value) => value.project());
+                        [...perlArguments, ...perlResults].forEach((value) => value.dispose());
+                        return { refusal, results, output: files.lookup(to) };
                     }),
-                    Effect.filterOrFail(({ refusal }) => refusal === null, ({ refusal }) => unreadable(refusal)),
+                    Effect.filterOrFail(
+                        ({ refusal }) => refusal === null,
+                        ({ refusal }) => unreadable(refusal),
+                    ),
                     Effect.ensuring(Effect.sync(() => [from, to].forEach((path) => files.removeFile(path)))),
                     Effect.uninterruptible,
                 );
             });
         const write = Effect.fn('FileMetadata.write')(function* (file: File, tags: Record.ReadonlyRecord<string, string | number | boolean | readonly (string | number | boolean)[]>) {
-            const { written } = yield* run(
+            const { output } = yield* run(
                 'write_tags',
                 file,
                 Record.toEntries(tags).flatMap(([name, value]) => [name, value === '' ? null : Array.ensure(value).map(globalThis.String)]),
             );
-            return written?.type === 'file' && Predicate.isUint8Array(written.content) ? new File([new Uint8Array(written.content)], file.name, { type: file.type, lastModified: file.lastModified }) : yield* WebMediaError.of({ _tag: 'Unsupported' }, file.name);
+            return output?.type === 'file' && Predicate.isUint8Array(output.content) ? new File([new Uint8Array(output.content)], file.name, { type: file.type, lastModified: file.lastModified }) : yield* WebMediaError.of({ _tag: 'Unsupported' }, file.name);
         });
         return {
             read: Effect.fn('FileMetadata.read')(function* (file: File) {
@@ -71,14 +74,16 @@ class FileMetadata extends Context.Service<FileMetadata>()('@rasm/web-media/inge
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const describe = Schema.decodeUnknownEffect(Described);
+const describe = Schema.decodeUnknownEffect(MetadataFromTags);
 
 const loadExifTool = Effect.gen(function* () {
     const unavailable = WebMediaError.from({ _tag: 'Unavailable' }, '@6over3/zeroperl-ts');
     const { MemoryFileSystem, ZeroPerl } = yield* Effect.tryPromise({ try: () => import('@6over3/zeroperl-ts'), catch: unavailable });
     const files = new MemoryFileSystem({ '/': '' });
-    const perl = yield* Effect.acquireRelease(Effect.tryPromise({ try: () => ZeroPerl.create({ fileSystem: files, fetch: fetchInterpreter }), catch: unavailable }), (created) => Effect.sync(() => created.dispose()));
-    const { success, error } = yield* Effect.tryPromise({ try: () => perl.eval(`
+    const perl = yield* Effect.acquireRelease(Effect.tryPromise({ try: () => ZeroPerl.create({ fileSystem: files, fetch: fetchInterpreter }), catch: unavailable }), (interpreter) => Effect.sync(() => interpreter.dispose()));
+    const { success, error } = yield* Effect.tryPromise({
+        try: () =>
+            perl.eval(`
 use strict;
 use warnings;
 use Image::ExifTool;
@@ -112,12 +117,13 @@ sub write_tags {
     close $out;
     return (undef, 1);
 }
-`), catch: unavailable });
+`),
+        catch: unavailable,
+    });
     return success ? { perl, files } : yield* unavailable(error);
 });
 
-const fetchInterpreter = () =>
-    import('#/ingest/interpreter-file').then(({ readFile }) => readFile()).then(({ buffer }) => new Response(buffer));
+const fetchInterpreter = () => import('#/ingest/interpreter-file').then(({ readFile }) => readFile()).then(({ buffer }) => new Response(buffer));
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

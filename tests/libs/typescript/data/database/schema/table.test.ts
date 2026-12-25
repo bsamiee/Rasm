@@ -20,7 +20,7 @@ const docs = Table.make('docs', fields, { previousSchemas, unreadable: 'omit' })
 
 const written = ({ id, label, payload }: { readonly id: string; readonly label: string; readonly payload: unknown }) => SqlClient.SqlClient.use((sql) => sql`INSERT INTO docs (id, label, payload) VALUES (${id}, ${label}, ${Formatter.formatJson(payload)})`);
 const rawRows = SqlSchema.findAll({ Request: Schema.Void, Result: Schema.Struct({ id: Schema.String, label: Schema.String, payload: Schema.fromJsonString(Schema.Json) }), execute: () => SqlClient.SqlClient.use((sql) => sql.withoutTransforms()`SELECT id, label, payload FROM docs ORDER BY id`) })(undefined);
-const reporting = Effect.fnUntraced(function* <A, E, R>(query: Effect.Effect<A, E, R>) {
+const withReportedRows = Effect.fnUntraced(function* <A, E, R>(query: Effect.Effect<A, E, R>) {
     const lines = yield* Queue.unbounded<unknown>();
     const result = yield* Effect.provide(Effect.result(query), Layer.merge(Logger.layer([Logger.make(({ logLevel, fiber }) => Queue.offerUnsafe(lines, [logLevel, fiber.getRef(References.CurrentLogAnnotations)]))]), Layer.succeed(References.MinimumLogLevel, 'Debug')));
     return { result: Result.mapError(result, () => 'refused'), reported: yield* Queue.clear(lines) };
@@ -69,7 +69,7 @@ it('states each name of a table as its driver stores it, columns in their order,
     const profiles = Table.make(
         'userProfiles',
         { id: Schema.String, body: Schema.fromJsonString(Schema.Struct({ plan: Schema.String, nested: Schema.Struct({ tier: Schema.String }) })), planName: Schema.String, tierName: Schema.String },
-        { generated: { planName: { from: 'body', path: ['plan'] }, tierName: { from: 'body', path: ['nested', 'tier'] } }, indexes: [{ columns: ['planName'], include: ['tierName'], where: { tierName: 'pro' } }], renamed: { planName: 'planLabel' }, retired: ['oldPlan'] },
+        { generated: { planName: { from: 'body', path: ['plan'] }, tierName: { from: 'body', path: ['nested', 'tier'] } }, indexes: [{ columns: ['planName'], include: ['tierName'], where: { tierName: 'pro' } }], previousNames: { planName: 'planLabel' }, retired: ['oldPlan'] },
     );
     const members = Table.make('teamMembers', { id: Schema.String, profileId: Schema.String }, { references: [{ columns: ['profileId'], table: profiles }] });
     const stored = profiles.define(String.camelToSnake);
@@ -107,7 +107,7 @@ it.layer(layer)('Table documents of three releases', (released) => {
             const read = yield* reads[policy][entry].pipe(
                 Effect.provideContext(reader),
                 Effect.provideService(Statement.CurrentTransformer, (statement) => Effect.as(statement.compile()[0].startsWith('UPDATE') ? Effect.flatMap(Ref.getAndSet(pending, false), (due) => Effect.when(Effect.orDie(meanwhile), Effect.succeed(due))) : Effect.void, statement)),
-                reporting,
+                withReportedRows,
             );
             assert.deepStrictEqual<unknown>({ ...read, stored: yield* Effect.provideContext(rawRows, writer) }, { result, reported, stored });
         }),
@@ -123,7 +123,7 @@ it.layer(SqliteNode.layer({ filename: ':memory:' }).pipe(Layer.provide(layer)), 
             yield* seeded;
             const updated = yield* docs.update({ id: earlier.id }, { label: 'renamed' });
             const afterUpdate = yield* rawRows;
-            const deleted = yield* reporting(docs.delete({ id: [earlier.id, newer.id] }));
+            const deleted = yield* withReportedRows(docs.delete({ id: [earlier.id, newer.id] }));
             const renamed = { ...upgraded, label: 'renamed' };
             assert.deepStrictEqual<unknown>({ updated, afterUpdate, deleted }, { updated: [renamed], afterUpdate: [newer, current, { ...earlier, label: 'renamed' }, other], deleted: { result: Result.succeed([renamed]), reported: [unread] } });
         }),
@@ -136,7 +136,7 @@ it.layer(SqliteNode.layer({ filename: ':memory:' }).pipe(Layer.provide(layer)), 
         'upgrades documents in memory through $read, and changes no stored row',
         Effect.fnUntraced(function* ({ query }) {
             yield* seeded;
-            assert.deepStrictEqual<unknown>({ ...(yield* reporting(query)), stored: yield* rawRows }, { result: Result.succeed(readable), reported: [unread], stored: releases });
+            assert.deepStrictEqual<unknown>({ ...(yield* withReportedRows(query)), stored: yield* rawRows }, { result: Result.succeed(readable), reported: [unread], stored: releases });
         }),
     );
 });

@@ -1,8 +1,8 @@
-import { basename, extname, join, resolve } from 'node:path';
+import { basename, dirname, extname, join, resolve } from 'node:path';
 import { executor } from '@rasm/nx/executor';
 import { runProcess } from '@rasm/process/run';
-import { Array, Config, Effect, FileSystem, Option, Schema, UndefinedOr } from 'effect';
-import { runSanitized } from '#/run-sanitized';
+import { Array, Config, Effect, FileSystem, Option, Record, Schema, UndefinedOr } from 'effect';
+import { runDeveloperTool } from '#/run-developer-tool';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -48,7 +48,7 @@ const pack = executor(
                   }),
               )
             : Effect.succeedNone;
-        yield* Effect.forEach(
+        const delivered = yield* Effect.forEach(
             exports,
             Effect.fnUntraced(function* ({ archive, outputDir }) {
                 const archivePath = resolve(root, archive);
@@ -64,7 +64,7 @@ const pack = executor(
                 yield* Option.match(releaseContext, {
                     onNone: () => inherit(['ditto', '-c', '-k', '--keepParent', join(archivePath, 'Products', application), output, ...words]),
                     onSome: ({ plist, submit }) =>
-                        runSanitized(['xcodebuild', '-exportArchive', '-archivePath', archivePath, '-exportPath', exported, '-exportOptionsPlist', plist], { cwd: root, stdout: 'inherit', stderr: 'inherit' }).pipe(
+                        runDeveloperTool(['xcodebuild', '-exportArchive', '-archivePath', archivePath, '-exportPath', exported, '-exportOptionsPlist', plist], { cwd: root, stdout: 'inherit', stderr: 'inherit' }).pipe(
                             Effect.andThen(runProcess(['ditto', join(exported, bundle), join(volume, bundle)], { cwd: root })),
                             Effect.andThen(fs.symlink('/Applications', join(volume, 'Applications'))),
                             Effect.andThen(inherit(['diskutil', 'image', 'create', 'from', '--volumeName', name, volume, output])),
@@ -74,14 +74,30 @@ const pack = executor(
                             Effect.andThen(inherit(['syspolicy_check', 'distribution', output])),
                         ),
                 });
-                yield* fs.rename(output, join(folder, basename(output)));
+                const destination = join(folder, basename(output));
+                yield* fs.rename(output, destination);
+                return destination;
             }, Effect.scoped),
+        );
+        yield* Effect.forEach(
+            Record.toEntries(Array.groupBy(delivered, (file) => join(dirname(file), `*${extname(file)}`))),
+            Effect.fnUntraced(function* ([pattern, files]) {
+                const held = yield* fs.glob(basename(pattern), { root: dirname(pattern) });
+                yield* Effect.forEach(
+                    Array.difference(
+                        held,
+                        files.map((file) => basename(file)),
+                    ),
+                    (file) => fs.remove(join(dirname(pattern), file), { force: true }),
+                    { discard: true },
+                );
+            }),
             { discard: true },
         );
         yield* Effect.forEach(
             products,
             Effect.fnUntraced(function* ({ run, executable, sign, folder }) {
-                yield* Effect.forEach(Array.fromNullishOr(run), (argv) => runSanitized(argv, { cwd: root, stdin: 'inherit', stdout: 'inherit', stderr: 'inherit' }), { discard: true });
+                yield* Effect.forEach(Array.fromNullishOr(run), (argv) => runDeveloperTool(argv, { cwd: root, stdin: 'inherit', stdout: 'inherit', stderr: 'inherit' }), { discard: true });
                 const outDir = resolve(root, folder);
                 const base = basename(executable);
                 yield* fs.makeDirectory(outDir, { recursive: true });

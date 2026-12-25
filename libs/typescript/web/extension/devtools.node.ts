@@ -35,12 +35,12 @@ class AccessibilityNode extends Schema.Opaque<AccessibilityNode>()(
 ) {}
 
 class DevTools extends Data.Class<{ readonly id: number; readonly url: string }> {
-    static readonly daemon = { status: ['chrome-devtools', 'status'], connected: '--auto-connect', start: ['chrome-devtools', 'start', '--autoConnect', '--categoryExtensions', '--experimentalIncludeAllPages', '--experimentalDevtools', '--workspace=/'] } as const;
+    static readonly daemon = { status: ['chrome-devtools', 'status'], autoConnectFlag: '--auto-connect', start: ['chrome-devtools', 'start', '--autoConnect', '--categoryExtensions', '--experimentalIncludeAllPages', '--experimentalDevtools', '--workspace=/'] } as const;
     static readonly invoke = Effect.fnUntraced(function* (...argv: readonly [string, ...string[]]) {
         const { stdout } = yield* runProcess(['chrome-devtools', ...argv, '--output-format', 'json']);
         return yield* Effect.mapError(decodeOutput(stdout), ExtensionError.from({ _tag: 'Undecodable' }, `chrome-devtools ${argv.join(' ')}`));
     });
-    static readonly connect = Effect.flatMap(runProcess(DevTools.daemon.status), ({ stdout }) => (stdout.includes(DevTools.daemon.connected) ? Effect.void : runProcess(DevTools.daemon.start)));
+    static readonly connect = Effect.flatMap(runProcess(DevTools.daemon.status), ({ stdout }) => (stdout.includes(DevTools.daemon.autoConnectFlag) ? Effect.void : runProcess(DevTools.daemon.start)));
     static readonly flatten = (node: AccessibilityNode): Array.NonEmptyReadonlyArray<AccessibilityNode> => [node, ...(node.children ?? []).flatMap(DevTools.flatten)];
     static readonly open = (url: string) =>
         Effect.acquireRelease(

@@ -56,4 +56,4 @@ const registrations = Config.Boolean('broken').pipe(
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-main()(Cli.serve({ identifier: 'test.sample', version: '1.2.3', description: 'Sample MCP program', registrations, ending: Effect.flatMap(Quit, Deferred.await) }));
+main()(Cli.serve({ identifier: 'test.sample', version: '1.2.3', description: 'Sample MCP program', registrations, ended: Effect.flatMap(Quit, Deferred.await) }));

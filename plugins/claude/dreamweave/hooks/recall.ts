@@ -48,7 +48,7 @@ class Recall extends Context.Service<Recall>()('@rasm/dreamweave/hooks/recall', 
                 .filter((hit) => !isKnown(hit))
                 .slice(0, CUES.count);
         });
-        const load = Effect.fnUntraced(function* (folder: string, stems: readonly string[]) {
+        const markLoaded = Effect.fnUntraced(function* (folder: string, stems: readonly string[]) {
             const files = (yield* folders.topics(folder)).filter(({ stem }) => stems.includes(stem));
             yield* Ref.update(conversation, (held) => ({
                 ...held,
@@ -74,7 +74,7 @@ class Recall extends Context.Service<Recall>()('@rasm/dreamweave/hooks/recall', 
                 Effect.tapError((error) => Effect.logWarning('memory recall failed', Cause.fail(error))),
                 Effect.orElseSucceed(() => ({ hits: [], context: [] })),
             ),
-            advance: Effect.fnUntraced(function* (hits: readonly Hit[]) {
+            completeTurn: Effect.fnUntraced(function* (hits: readonly Hit[]) {
                 yield* Ref.update(conversation, ({ turn, loaded, cued }) => ({
                     loaded,
                     turn: turn + 1,
@@ -85,9 +85,9 @@ class Recall extends Context.Service<Recall>()('@rasm/dreamweave/hooks/recall', 
                 }));
                 yield* activity.report(Array.isReadonlyArrayEmpty(hits) ? Option.none() : Option.some({ line: [`memory cued ${hits.length}`], color: 'suggestion' }));
             }),
-            load,
-            read: Effect.fnUntraced(function* (folder: string, stems: readonly string[]) {
-                const files = yield* load(folder, stems);
+            markLoaded,
+            countReads: Effect.fnUntraced(function* (folder: string, stems: readonly string[]) {
+                const files = yield* markLoaded(folder, stems);
                 const count = store.update(`recall:${folder}`, Stats, (held) => {
                     const { total, counts } = Option.getOrElse(held, () => ({ total: 0, counts: {} }));
                     return Option.some({ total: total + 1, counts: files.reduce<Record.ReadonlyRecord<string, number>>((sums, { stem }) => Record.set(sums, stem, (sums[stem] ?? 0) + 1), counts) });

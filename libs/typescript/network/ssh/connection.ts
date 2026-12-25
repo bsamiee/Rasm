@@ -15,9 +15,9 @@ import { Array, Cause, Context, Data, Deferred, type Duration, Effect, Exit, Fil
 import { Host, NetAddress } from 'effect/net';
 import { ChildProcess, ChildProcessSpawner, CommandLine } from 'effect/process';
 import { Socket } from 'effect/socket';
-import { openChannel } from '#/channel';
 import { SshError } from '#/errors';
 import { Forward } from '#/forward';
+import { openChannel } from '#/open-channel';
 import { Sftp } from '#/sftp';
 import { transfer } from '#/transfer';
 import { Wire } from '#/wire';
@@ -58,11 +58,11 @@ type SessionInput = readonly [
     options?: Pick<ChildProcess.CommandOptions, 'env' | 'stdin' | 'stdout' | 'stderr' | 'killSignal' | 'forceKillAfter'> & { readonly pty?: (TerminalSize & { readonly term?: string | undefined; readonly modes?: Uint8Array | undefined }) | undefined },
 ];
 
-class SshConnection extends Data.Class<{ readonly name: string; readonly control: string; readonly args: Array.NonEmptyReadonlyArray<string>; readonly shell: Dialect; readonly refusedEnv: 'expose' | 'fail'; readonly timeout: Duration.Input; readonly establish: Effect.Effect<void, SshError> }> {
+class SshConnection extends Data.Class<{ readonly name: string; readonly controlPath: string; readonly args: Array.NonEmptyReadonlyArray<string>; readonly shell: Dialect; readonly refusedEnv: 'expose' | 'fail'; readonly timeout: Duration.Input; readonly establish: Effect.Effect<void, SshError> }> {
     readonly #turn = Semaphore.makeUnsafe(1);
 
-    static readonly attach = (control: string, { name, shell = 'posix', refusedEnv = 'expose', timeout = 'Infinity' }: { readonly name: string; readonly shell?: Dialect | undefined; readonly refusedEnv?: 'expose' | 'fail' | undefined; readonly timeout?: Duration.Input | undefined }) =>
-        new SshConnection({ name, control, args: ['-F', 'none', '-S', control], shell, refusedEnv, timeout, establish: Effect.void });
+    static readonly attach = (controlPath: string, { name, shell = 'posix', refusedEnv = 'expose', timeout = 'Infinity' }: { readonly name: string; readonly shell?: Dialect | undefined; readonly refusedEnv?: 'expose' | 'fail' | undefined; readonly timeout?: Duration.Input | undefined }) =>
+        new SshConnection({ name, controlPath, args: ['-F', 'none', '-S', controlPath], shell, refusedEnv, timeout, establish: Effect.void });
 
     // --- [CONTROL]
 
@@ -72,7 +72,7 @@ class SshConnection extends Data.Class<{ readonly name: string; readonly control
             const toProtocolError = (detail: string) => SshError.of({ _tag: 'Protocol', detail }, this.name);
             const toRefusal = (reader: SshReader) => SshError.of({ _tag: 'Refused', detail: reader.readString() }, this.name);
             const answers: Replies<A> = { [REPLY.denied]: toRefusal, [REPLY.failure]: toRefusal, ...replies };
-            const socket = yield* makeNet({ path: this.control });
+            const socket = yield* makeNet({ path: this.controlPath });
             const wire = new Wire({ subject: this.name, maximum: MAX_REPLY_LENGTH, pull: yield* Socket.readerBytes(socket) });
             const writer = yield* socket.writer;
             yield* writer.write(Wire.pack([[MUX.hello, MUX.version]]));
@@ -369,7 +369,7 @@ class SshConnection extends Data.Class<{ readonly name: string; readonly control
         return yield* Forward.matchOrElse(decodedForward, { Local: (local) => Effect.map(this.#listen(local.bind, local.connect), (bind): Forward => ({ ...local, bind })) }, (remote) => this.#register(remote));
     });
 
-    readonly tunnel = Effect.fn('SshConnection.tunnel')({ self: this }, function* (this: SshConnection, target: DialTarget, bind: string | Host.HostPort = '127.0.0.1:0') {
+    readonly forwardLocal = Effect.fn('SshConnection.forwardLocal')({ self: this }, function* (this: SshConnection, target: DialTarget, bind: string | Host.HostPort = '127.0.0.1:0') {
         const [connect, listener] = yield* Effect.all([Schema.decodeEffect(Forward.cases.Local.fields.connect)(target), Host.isHostPort(bind) ? Effect.succeed(bind) : Schema.decodeEffect(Schema.HostPortFromString)(bind)]);
         yield* this.start;
         return yield* this.#listen(listener, connect);

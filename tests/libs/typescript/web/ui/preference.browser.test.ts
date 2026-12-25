@@ -33,11 +33,11 @@ it.effect(
         AtomRegistry.make().set(Width.atom, () => 312);
         const visit = AtomRegistry.make();
         const read = [visit.get(Width.atom), visit.get(Folded.atom)];
-        const written = document.cookie.includes('Folded');
+        const hasCookie = document.cookie.includes('Folded');
         visit.set(Folded.atom, () => true);
         const next = AtomRegistry.make();
 
-        assert.deepStrictEqual({ read, written }, { read: [312, false], written: false });
+        assert.deepStrictEqual({ read, hasCookie }, { read: [312, false], hasCookie: false });
         assert.deepStrictEqual([next.get(Width.atom), next.get(Folded.atom)], [312, true]);
     }),
 );
@@ -47,15 +47,15 @@ it.effect(
     Effect.fnUntraced(function* () {
         yield* forgetCookies;
         const visit = AtomRegistry.make();
-        const refused = () => Option.map(visit.get(Preference.refusal.atom), ({ reason, subject }) => [reason._tag, subject]);
+        const readWriteError = () => Option.map(visit.get(Preference.writeError.atom), ({ reason, subject }) => [reason._tag, subject]);
         const long = 'n'.repeat(5000);
         visit.set(Note.atom, () => long);
 
         assert.strictEqual(visit.get(Note.atom), long);
-        assert.deepStrictEqual(refused(), Option.some(['Refused', 'Note']));
+        assert.deepStrictEqual(readWriteError(), Option.some(['Rejected', 'Note']));
 
         visit.set(Note.atom, () => 'short');
-        assert.deepStrictEqual(refused(), Option.none());
+        assert.deepStrictEqual(readWriteError(), Option.none());
     }),
 );
 
@@ -73,7 +73,7 @@ it.live(
         assert.strictEqual(visit.get(atom), long);
         visit.set(Width.atom, () => 312);
 
-        assert.deepStrictEqual([visit.get(atom), visit.get(Width.atom), Option.map(visit.get(Preference.refusal.atom), ({ subject }) => subject)], [long, 312, Option.some('Note')]);
+        assert.deepStrictEqual([visit.get(atom), visit.get(Width.atom), Option.map(visit.get(Preference.writeError.atom), ({ subject }) => subject)], [long, 312, Option.some('Note')]);
     }),
 );
 
@@ -111,7 +111,7 @@ it.live(
         registry.mount(atom);
         registry.set(atom, (current) => ({ ...current, files: 2 }));
 
-        yield* Effect.promise(() => expect.poll(() => Option.map(registry.get(Preference.refusal.atom), ({ reason }) => reason._tag)).toStrictEqual(Option.some('Unreadable')));
+        yield* Effect.promise(() => expect.poll(() => Option.map(registry.get(Preference.writeError.atom), ({ reason }) => reason._tag)).toStrictEqual(Option.some('Unreadable')));
         assert.strictEqual(localStorage.getItem('Sizes'), newer);
     }),
 );

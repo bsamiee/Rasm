@@ -44,6 +44,7 @@ const Form = Schema.Struct(Struct.pick(Listing.fields, ['port', 'owner', 'name',
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const fields = RecordFields(Listing);
+const forms = RecordFields({ fields: { written: Written, form: Form } });
 const unlimited = { minimum: undefined, maximum: undefined, step: undefined };
 const issues = SchemaIssue.makeFormatterStandardSchemaV1();
 const decode = <S extends Schema.ConstraintDecoder<unknown>>(schema: S, text: unknown) => Result.mapError(Schema.decodeUnknownResult(schema, { errors: 'all' })(text), ({ issue }) => issues(issue).issues.map(({ message, path = [] }) => ({ message, path })));
@@ -74,7 +75,7 @@ it.each([
     assert.deepStrictEqual(Schema.encodeUnknownSync(Schema.make<Schema.Codec<unknown>>(fields[name].text.ast))(value), text);
 });
 
-it.prop('reads back any row it wrote as text', { row: Written }, ({ row }) => Schema.toEquivalence(Written)(Schema.decodeSync(RecordFields.text(Written))(Schema.encodeSync(RecordFields.text(Written))(row)), row));
+it.prop('reads back any row it wrote as text', { row: Written }, ({ row }) => Schema.toEquivalence(Written)(Schema.decodeSync(forms.written.text)(Schema.encodeSync(forms.written.text)(row)), row));
 
 it('reads blank text as the absence each field allows, and as a missing answer where it allows none', () => {
     const missing = (message: string) => Result.fail([{ message, path: [] }]);
@@ -113,7 +114,7 @@ it('blames the case of a union an answer names, and no other', () => {
 });
 
 it('names every wrong answer of a form by its path, a rule over two of them included', () => {
-    const submit = (typed: unknown) => Result.mapError(decode(RecordFields.text(Form), typed), Array.map(Struct.get('path')));
+    const submit = (typed: unknown) => Result.mapError(decode(forms.form.text, typed), Array.map(Struct.get('path')));
     assert.deepStrictEqual(submit({ port: '70000', owner: { age: 'x' } }), Result.fail([['port'], ['name'], ['owner', 'age']]));
     assert.deepStrictEqual(submit({ port: '3', owner: { age: '30' }, name: 'a' }), Result.fail([['port']]));
     assert.deepStrictEqual(submit({ port: '80', owner: { age: '30' }, name: 'a', maxRetries: '' }), Result.succeed({ port: 80, owner: { age: 30 }, name: 'a' }));

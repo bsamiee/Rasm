@@ -32,7 +32,7 @@ describe('conformance standards', () => {
         { claims: ['4', 'ua2'], prefixes: [] },
     ] as const)('declares extension schemas $prefixes beside $claims', ({ claims, prefixes }) => {
         assert.deepStrictEqual<readonly string[]>(
-            Standard.extensions(claims).map(({ prefix }) => prefix),
+            Standard.extensionSchemas(claims).map(({ prefix }) => prefix),
             prefixes,
         );
     });

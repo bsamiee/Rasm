@@ -5,8 +5,8 @@ import { getExecutorInformation, parseExecutor } from '@nx/devkit/internal';
 import { runProcess } from '@rasm/process/run';
 import { Array, Cause, Console, Effect, Predicate, Schema, Stream } from 'effect';
 import { combineOptionsForExecutor } from 'nx/src/devkit-internals';
-import { ExecutorCommand } from '#/command';
 import { executor } from '#/executor';
+import { ExecutorCommand } from '#/executor-command';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

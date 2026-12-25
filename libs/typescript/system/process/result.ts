@@ -4,9 +4,9 @@ import { ProcessError } from '#/errors';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-class ProcessResult extends Data.Class<{ readonly subject: string; readonly cwd?: string; readonly status: ChildProcessSpawner.ExitStatus; readonly bytes: Uint8Array; readonly stderr: string }> {
+class ProcessResult extends Data.Class<{ readonly subject: string; readonly cwd?: string; readonly status: ChildProcessSpawner.ExitStatus; readonly stdoutBytes: Uint8Array; readonly stderr: string }> {
     get stdout() {
-        return new TextDecoder().decode(this.bytes);
+        return new TextDecoder().decode(this.stdoutBytes);
     }
 
     get text() {
@@ -17,7 +17,7 @@ class ProcessResult extends Data.Class<{ readonly subject: string; readonly cwd?
         return [...String.linesIterator(this.text)];
     }
 
-    exited(...codes: readonly number[]) {
+    hasExitCode(...codes: readonly number[]) {
         return this.status._tag === 'Exited' && codes.includes(this.status.code);
     }
 

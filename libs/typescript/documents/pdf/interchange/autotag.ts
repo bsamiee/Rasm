@@ -2,9 +2,9 @@ import type { ContentOperation, Op } from '@libpdf/core';
 import { Box } from '@rasm/vector/primitives/box';
 import { Array, Effect, Match, Number, Option, Order, Predicate, Record, Result, String, Struct } from 'effect';
 import { TextLayout } from '#/content/text-layout';
-import { Document } from '#/document';
+import { PdfDocument } from '#/document';
 import { Libpdf } from '#/engines/libpdf';
-import { PdfObject } from '#/engines/pdf-object';
+import { PdfObject } from '#/engines/object';
 import { PdfError } from '#/errors';
 import { Role } from '#/interchange/role';
 import { StructureElement } from '#/interchange/structure-element';
@@ -24,29 +24,29 @@ const { cases, guards } = Recognition.Block;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const opened: Step = (walk, operation) => [{ ...walk, depth: walk.depth + 1, sequence: walk.depth === 0 ? walk.cursor : walk.sequence, tagged: walk.tagged || ('operands' in operation && operation.operands.some((token) => Predicate.hasProperty(token, 'entries') && token.entries.has('MCID'))) }, Option.none()];
+const openSequence: Step = (walk, operation) => [{ ...walk, depth: walk.depth + 1, sequence: walk.depth === 0 ? walk.cursor : walk.sequence, tagged: walk.tagged || ('operands' in operation && operation.operands.some((token) => Predicate.hasProperty(token, 'entries') && token.entries.has('MCID'))) }, Option.none()];
 
 const closed: Step = (walk, _, end) => [{ ...walk, depth: walk.depth - 1, unbalanced: walk.unbalanced || walk.depth === 0 }, walk.depth === 1 ? Option.some({ start: walk.sequence, end }) : Option.none()];
 
-const begun: Step = (walk) => [{ ...walk, path: walk.depth === 0 ? Option.orElse(walk.path, () => Option.some(walk.cursor)) : walk.path }, Option.none()];
+const startPath: Step = (walk) => [{ ...walk, path: walk.depth === 0 ? Option.orElse(walk.path, () => Option.some(walk.cursor)) : walk.path }, Option.none()];
 
-const painted: Step = (walk, _, end) => [{ ...walk, path: Option.none() }, Option.map(walk.path, (start) => ({ start, end }))];
+const paintPath: Step = (walk, _, end) => [{ ...walk, path: Option.none() }, Option.map(walk.path, (start) => ({ start, end }))];
 
-const drawn: Step = (walk, _, end) => [walk, walk.depth === 0 ? Option.some({ start: walk.cursor, end }) : Option.none()];
+const paintObject: Step = (walk, _, end) => [walk, walk.depth === 0 ? Option.some({ start: walk.cursor, end }) : Option.none()];
 
 const STEPS = new Map<string, Step>(
     (
         [
-            [opened, ['BMC', 'BDC']],
+            [openSequence, ['BMC', 'BDC']],
             [closed, ['EMC']],
-            [begun, ['m', 're']],
-            [painted, ['S', 's', 'f', 'F', 'f*', 'B', 'B*', 'b', 'b*', 'n']],
-            [drawn, ['Tj', 'TJ', "'", '"', 'Do', 'sh', 'BI']],
+            [startPath, ['m', 're']],
+            [paintPath, ['S', 's', 'f', 'F', 'f*', 'B', 'B*', 'b', 'b*', 'n']],
+            [paintObject, ['Tj', 'TJ', "'", '"', 'Do', 'sh', 'BI']],
         ] as const satisfies readonly (readonly [Step, readonly Op[]])[]
     ).flatMap(([step, operators]) => operators.map((operator) => [operator, step] as const)),
 );
 
-const content = Effect.fnUntraced(function* (document: Document, index: number) {
+const content = Effect.fnUntraced(function* (document: PdfDocument, index: number) {
     const { ContentStreamParser } = yield* Libpdf.library;
     const subject = `page ${index + 1} marked content`;
     const { bytes, operations } = yield* document.use(
@@ -75,13 +75,13 @@ const content = Effect.fnUntraced(function* (document: Document, index: number) 
     return yield* walked.unbalanced || walked.depth !== 0 ? PdfError.of({ _tag: 'Malformed' }, subject) : Effect.succeed<Marked>({ index, bytes, spans: walked.tagged ? [] : Array.getSomes(spans) });
 });
 
-const mark = Effect.fnUntraced(function* (document: Document, { index, bytes, spans }: Marked, tag: (span: number) => Option.Option<{ readonly name: string; readonly mcid: number }>) {
+const mark = Effect.fnUntraced(function* (document: PdfDocument, { index, bytes, spans }: Marked, tag: (span: number) => Option.Option<{ readonly name: string; readonly mcid: number }>) {
     const { ops, PdfDict, PdfNumber } = yield* Libpdf.library;
     yield* document.use(`page ${index + 1} marked content`, (pdf, { Buffer }, own) => {
         const buffer = own(new Buffer());
         const rest = spans.reduce((cursor, { start, end }, at) => {
-            const opener = Option.match(tag(at), { onNone: () => ops.beginMarkedContent('/Artifact'), onSome: ({ name, mcid }) => ops.beginMarkedContentProps(`/${name}`, PdfDict.of({ MCID: PdfNumber.of(mcid) })) });
-            [bytes.subarray(cursor, start), opener.toBytes(), bytes.subarray(start, end), ops.endMarkedContent().toBytes()].forEach((part) => {
+            const beginMarkedContent = Option.match(tag(at), { onNone: () => ops.beginMarkedContent('/Artifact'), onSome: ({ name, mcid }) => ops.beginMarkedContentProps(`/${name}`, PdfDict.of({ MCID: PdfNumber.of(mcid) })) });
+            [bytes.subarray(cursor, start), beginMarkedContent.toBytes(), bytes.subarray(start, end), ops.endMarkedContent().toBytes()].forEach((part) => {
                 buffer.writeLine('');
                 buffer.writeBuffer(part);
             });
@@ -92,9 +92,9 @@ const mark = Effect.fnUntraced(function* (document: Document, { index, bytes, sp
     });
 });
 
-const measured = Effect.fnUntraced(function* (document: Document, targets: readonly Marked[]) {
+const measured = Effect.fnUntraced(function* (document: PdfDocument, targets: readonly Marked[]) {
     const units = targets.flatMap(({ index, spans }) => spans.map((_, mcid) => StructureElement.of('Span', [StructureElement.Content.make({ page: index, mcid, stream: Option.none() })])));
-    const copy = yield* Document.open(yield* document.decrypted);
+    const copy = yield* PdfDocument.open(yield* document.decrypted);
     yield* Effect.forEach(targets, (target) => mark(copy, target, (mcid) => Option.some({ name: 'Span', mcid })), { discard: true });
     yield* Effect.forEach(Array.isReadonlyArrayNonEmpty(units) ? [units] : [], (roots) => StructureElement.write(copy, roots), { discard: true });
     const layouts = yield* Effect.forEach(targets, ({ index }) => Effect.scoped(Effect.flatMap(copy.page(index), (page) => TextLayout.of(page, { order: 'Structure', preserveImages: true }))));
@@ -138,7 +138,7 @@ const table = (cells: (typeof Recognition.Block.cases.Table.Type)['cells'], cont
     return StructureElement.of('Table', rows.toArray());
 };
 
-const autotag = Effect.fn('autotag')(function* (document: Document, options: Parameters<typeof Recognition.of>[1]) {
+const autotag = Effect.fn('autotag')(function* (document: PdfDocument, options: Parameters<typeof Recognition.of>[1]) {
     const roots = yield* StructureElement.read(document);
     const untagged = (yield* Effect.forEach(document.indices, (index) => content(document, index))).filter(({ spans }) => spans.length > 0);
     const recognized = yield* Effect.forEach(untagged, (target) =>
@@ -201,7 +201,7 @@ const autotag = Effect.fn('autotag')(function* (document: Document, options: Par
             .map(({ block, owned }) => ({ block, contents: owned.map((line) => line.map(({ content: marked }) => marked)), rank: Number.ReducerMin.combineAll(owned.flat().map(({ rank }) => rank)), top: Number.ReducerMin.combineAll(owned.flat().map(({ bounds }) => bounds.minY)) }));
         return { target, contents, groups: Array.sort(ranked, Order.Struct({ rank: Order.Number, top: Order.Number })) };
     });
-    const last = Option.match(roots, { onNone: () => 0, onSome: (forest) => StructureElement.flatten(forest).reduce((before, { role }) => Option.getOrElse(Option.flatMap(role, Role.level), () => before), 0) });
+    const last = Option.match(roots, { onNone: () => 0, onSome: (forest) => StructureElement.elementsOf(forest).reduce((before, { role }) => Option.getOrElse(Option.flatMap(role, Role.level), () => before), 0) });
     const [, built] = Array.mapAccum(
         tagged.flatMap(({ target, groups }) => groups.map((group) => ({ ...group, index: target.index }))),
         last,
@@ -228,7 +228,7 @@ const autotag = Effect.fn('autotag')(function* (document: Document, options: Par
     yield* Effect.forEach(
         tagged,
         ({ target, contents }) => {
-            const names = new Map(StructureElement.flatten((elements.get(target.index) ?? []).map(Struct.get('element'))).flatMap(({ name, kids }) => kids.flatMap((kid) => (kid._tag === 'Content' ? [[contents[kid.mcid]?.local, { name, mcid: kid.mcid }] as const] : []))));
+            const names = new Map(StructureElement.elementsOf((elements.get(target.index) ?? []).map(Struct.get('element'))).flatMap(({ name, kids }) => kids.flatMap((kid) => (kid._tag === 'Content' ? [[contents[kid.mcid]?.local, { name, mcid: kid.mcid }] as const] : []))));
             return mark(document, target, (local) => Option.fromUndefinedOr(names.get(local)));
         },
         { discard: true },

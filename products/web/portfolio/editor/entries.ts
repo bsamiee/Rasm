@@ -1,13 +1,10 @@
-import { Reorderable } from '@rasm/web-ui/collection/reorderable';
-import { Icon } from '@rasm/web-ui/display/icon';
-import { Choice } from '@rasm/web-ui/form/choice';
-import { FormField } from '@rasm/web-ui/form/field';
-import type { Overlay } from '@rasm/web-ui/overlay/host';
-import { Schema, Struct } from 'effect';
-import type { Command, Renderer } from 'effect/ui';
-import type { Html } from 'effect/ui/html';
+import { Collection } from '@rasm/web-ui/collection';
+import { InputChoice } from '@rasm/web-ui/input/choice';
+import { InputText } from '@rasm/web-ui/input/text';
+import type { Localized } from '@rasm/web-ui/localization';
+import { Schema } from 'effect';
+import type { Renderer } from 'effect/ui';
 import { Button } from 'effect/ui/kit';
-import { ArrowDown, ArrowUp, Check, GripVertical } from 'lucide';
 import type { EditorState } from '#/editor/state';
 import { Labels } from '#/model/labels';
 import { Portfolio } from '#/model/portfolio';
@@ -18,71 +15,53 @@ const removeConfirmation = Labels.confirm('Remove entry');
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const EntryList = Reorderable.of({ item: Schema.toType(Portfolio.Entry), key: Struct.get('id'), label: Portfolio.Entry.label });
-
-const KindChoice = Choice.of(Portfolio.Entry.fields.kind);
+const EntryList = Collection.of(Schema.Struct({ id: Schema.String, title: Schema.String }), { key: 'id', title: 'title', toRecord: (entry: (typeof Portfolio.Entry)['Type']) => ({ id: entry.id, title: Portfolio.Entry.label(entry) }) });
 
 const Entries = {
     List: <Msg>(
-        h: Html.H<Msg>,
+        h: Localized<Msg>,
         options: {
             readonly entries: readonly (typeof Portfolio.Entry)['Type'][];
-            readonly last: (typeof Portfolio.Entry)['Type']['id'] | null;
+            readonly lastOpenedId: (typeof Portfolio.Entry)['Type']['id'] | null;
             readonly rowRef: Renderer.Ref<HTMLButtonElement>;
             readonly isLocked: (keys: ReadonlySet<string>) => boolean;
             readonly onSelect: (id: (typeof Portfolio.Entry)['Type']['id']) => Msg;
             readonly onReorder: (entries: readonly (typeof Portfolio.Entry)['Type'][]) => Msg;
-            readonly onRemove: (prompt: Command.ArgsOf<typeof Overlay.Confirm.args>, keys: readonly string[]) => Msg;
+            readonly onRemove: (prompt: ReturnType<typeof Labels.confirm>, keys: readonly string[]) => Msg;
         },
     ) => {
-        const { entries, last, rowRef, isLocked, onSelect, onReorder, onRemove } = options;
-        return EntryList(h, {
-            key: 'entries-sortable',
-            props: { items: entries, role: 'list', label: 'Projects and studies' },
-            onEmit: { Reordered: ({ items }) => onReorder(items), Toggled: () => undefined },
-            view: (list) => {
-                const chosen = list.selected.map(Struct.get('id'));
-                const removal = Labels.confirm(`Remove ${Labels.format.count(chosen.length, { one: 'selected entry', other: 'selected entries' })}`);
-                return h.div.children(
-                    chosen.length > 0
-                        ? list.actions(h.div.attr('data-row', '')).children(
-                              list.move(h.button.class('icon-button').attr('data-center', ''), 'earlier').children(Icon(h, ArrowUp)),
-                              list.move(h.button.class('icon-button').attr('data-center', ''), 'later').children(Icon(h, ArrowDown)),
-                              list.moveTo(h.select.class('sequence-position').attr('data-field-control', '')).children(list.positions.map((at) => list.position(h.option.key(`${at}`), at))),
-                              Button(h, { props: { disabled: isLocked(new Set(chosen)) }, onPress: onRemove(removal, chosen) })
-                                  .class('button', 'button-ghost')
-                                  .children(removal.title),
-                          )
-                        : undefined,
-                    list.list(h.div.class('editor-sequence')).children(
-                        entries.map((item) =>
-                            list.row({ element: h.div.class('sequence-row'), item }).children(
-                                list.cell(h.div.class('sequence-cell'), item, 0).children(
-                                    list.select(h, { item, view: (checkbox) => checkbox.root(h.button.class('editor-checkbox', 'sequence-checkbox').attr('data-row', '')).children(checkbox.indicator(h.span.class('checkbox-box').attr('data-center', '')).children(Icon(h, Check))) }),
-                                    list.handle({ element: h.button.class('sequence-handle').attr('data-center', ''), item }).children(Icon(h, GripVertical)),
-                                    h.div
-                                        .class('entry-row')
-                                        .attr('data-row', 'between')
-                                        .children(
-                                            Button(h, { element: h.button.ref(rowRef.at(item.id)), onPress: onSelect(item.id) })
-                                                .class('entry-open')
-                                                .attr('aria-pressed', `${last === item.id}`)
-                                                .children(Portfolio.Entry.label(item), h.span.class('meta', 'meta-line').children(Labels.format.count(item.compositions.length, { one: 'composition', other: 'compositions' }))),
-                                            Button(h, { props: { disabled: isLocked(new Set([item.id])) }, onPress: onRemove(removeConfirmation, [item.id]) })
-                                                .class('button', 'button-ghost')
-                                                .children(removeConfirmation.title),
-                                        ),
-                                ),
-                            ),
+        const { entries, lastOpenedId, rowRef, isLocked, onSelect, onReorder, onRemove } = options;
+        return h.div.class('editor-sequence').children(
+            EntryList(h, {
+                key: 'entries',
+                label: 'Projects and studies',
+                items: entries,
+                onMove: ({ items }) => onReorder(items),
+                actions: (_, { ids }) => {
+                    const removal = Labels.confirm(`Remove ${Labels.format.count(ids.size, { one: 'selected entry', other: 'selected entries' })}`);
+                    return Button(h, { props: { disabled: isLocked(ids) }, onPress: onRemove(removal, [...ids]) })
+                        .class('button', 'button-ghost')
+                        .children(removal.title);
+                },
+                item: (entry) =>
+                    h.div
+                        .class('entry-row')
+                        .attr('data-row', 'between')
+                        .children(
+                            Button(h, { element: h.button.ref(rowRef.at(entry.id)), onPress: onSelect(entry.id) })
+                                .class('entry-open')
+                                .attr('aria-pressed', `${lastOpenedId === entry.id}`)
+                                .children(Portfolio.Entry.label(entry), h.span.class('meta', 'meta-line').children(Labels.format.count(entry.compositions.length, { one: 'composition', other: 'compositions' }))),
+                            Button(h, { props: { disabled: isLocked(new Set([entry.id])) }, onPress: onRemove(removeConfirmation, [entry.id]) })
+                                .class('button', 'button-ghost')
+                                .children(removeConfirmation.title),
                         ),
-                    ),
-                    list.status(h.div),
-                );
-            },
-        });
+                empty: { label: 'Create a project or study to add files' },
+            }),
+        );
     },
     Fields: <Msg>(
-        h: Html.H<Msg>,
+        h: Localized<Msg>,
         options: {
             readonly entry: (typeof Portfolio.Entry)['Type'];
             readonly detailsOpen: boolean;
@@ -93,9 +72,9 @@ const Entries = {
         },
     ) => {
         const { entry, detailsOpen, onToggleDetails, onField, onKind, onClearCover } = options;
-        const textField = (key: Exclude<typeof EditorState.EntryField.Type, 'description'>, label: string) => FormField(h, { key: `entry-${entry.id}-${key}`, props: { label, value: entry[key] ?? '', path: [key] }, onEmit: { Edited: ({ value }) => onField(key, value), Left: () => undefined } });
+        const textField = (key: Exclude<typeof EditorState.EntryField.Type, 'description'>, label: string) => InputText(h, { key: `entry-${entry.id}-${key}`, label, value: entry[key] ?? '', path: [key], onUpdate: (value) => onField(key, value) });
         return h.details
-            .class('entry-details')
+            .class('entry-fields')
             .attr('open', detailsOpen ? '' : undefined)
             .on('toggle', ({ open }) => onToggleDetails(open))
             .children(
@@ -103,12 +82,12 @@ const Entries = {
                 h.div
                     .attr('data-stack', '')
                     .children(
-                        h.div.class('field-pair').children(textField('title', 'Title'), KindChoice(h, { key: `entry-${entry.id}-kind`, props: { label: 'Entry type', value: entry.kind, options: Labels.literalOptions(Portfolio.Entry.fields.kind.literals) }, onEmit: { Changed: ({ value }) => onKind(value) } })),
+                        h.div.class('field-pair').children(textField('title', 'Title'), InputChoice(h, { key: `entry-${entry.id}-kind`, label: 'Entry type', value: entry.kind, options: Labels.literalOptions(Portfolio.Entry.fields.kind.literals), onCommit: onKind })),
                         h.div
                             .attr('data-stack', '')
                             .children(
                                 h.div.class('field-pair').children(textField('year', 'Year'), textField('location', 'Location')),
-                                FormField(h, { key: `entry-${entry.id}-description`, props: { label: 'Description', type: 'textarea', value: entry.description ?? '' }, onEmit: { Edited: ({ value }) => onField('description', value), Left: () => undefined } }),
+                                InputText(h, { key: `entry-${entry.id}-description`, label: 'Description', rows: 3, value: entry.description ?? '', path: ['description'], onUpdate: (value) => onField('description', value) }),
                                 h.div.class('field-pair').children(textField('role', 'Role'), textField('credits', 'Credits')),
                             ),
                         entry.cover === undefined ? undefined : h.div.attr('data-row', 'between').children(h.span.class('eyebrow', 'caption').children(Labels.joinDetails(['Cover', entry.cover.asset.name])), Button(h, { onPress: onClearCover }).class('button', 'button-ghost').children('Clear cover')),

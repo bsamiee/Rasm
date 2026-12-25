@@ -54,7 +54,7 @@ describe('iconFont', () => {
         { schemes: 'a theme of one mode', theme: LIGHT, modes: ['light'], palettes: [[{ r: 0x1a, g: 0x66, b: 0xe6, a: 1 }]] },
     ])('paints parts from a palette per mode of $schemes, over the text color, and names the mode of each', ({ theme, modes, palettes }) => {
         const font = written({ home }, { family: 'Icons', theme, codepoints: { home: 0xe0_00 } });
-        assert.deepStrictEqual([font.palettes, font.file.palettes.getAll('bgra')], [modes, palettes]);
+        assert.deepStrictEqual([font.paletteModes, font.file.palettes.getAll('bgra')], [modes, palettes]);
         assert.deepStrictEqual(
             font.file.layers.get(font.file.charToGlyphIndex('\uE000')).map(({ paletteIndex }) => paletteIndex),
             [0xff_ff, 0],
@@ -64,7 +64,7 @@ describe('iconFont', () => {
     it('holds no palette where every glyph takes the text color, and names one by up to 64 characters', () => {
         const name = 'ab'.repeat(32);
         const font = written({ [name]: star }, { family: 'Icons', theme: ADAPTIVE });
-        assert.deepStrictEqual([font.palettes, font.file.palettes.getAll('bgra')], [[], []]);
+        assert.deepStrictEqual([font.paletteModes, font.file.palettes.getAll('bgra')], [[], []]);
         assert.deepStrictEqual(
             font.file.substitution.getLigatures('liga').map(({ sub }) => sub),
             [[...name].map((char) => font.file.charToGlyphIndex(char))],

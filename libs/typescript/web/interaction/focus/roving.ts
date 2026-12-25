@@ -3,7 +3,7 @@ import { Mount, UiSchema } from 'effect/ui';
 import { HtmlMount } from 'effect/ui/html';
 import { Typeahead } from 'effect/ui/kit';
 import { Boxes } from '#/boxes';
-import { scrollers } from '#/scroll/scrollers';
+import { scrollContainers } from '#/scroll/containers';
 import { track } from '#/track';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -14,7 +14,7 @@ const widget = 'data-roving-widget';
 
 const area = 'data-roving';
 
-const keepsArrows = [
+const arrowKeyElements = [
     ':read-write',
     'select',
     'input:not([type=button], [type=checkbox], [type=color], [type=file], [type=image], [type=reset], [type=submit])',
@@ -56,14 +56,14 @@ interface Lane {
 
 interface State {
     readonly id?: string | undefined;
-    readonly at?: { readonly focused: HTMLElement; readonly index: number } | undefined;
+    readonly focusedItem?: { readonly focused: HTMLElement; readonly index: number } | undefined;
     readonly lane?: Lane | undefined;
     readonly pressed?: boolean;
-    readonly sent?: { readonly shift: boolean; readonly keepSelection: boolean } | undefined;
-    readonly sought?: string | undefined;
+    readonly pendingMove?: { readonly shift: boolean; readonly keepSelection: boolean } | undefined;
+    readonly pendingId?: string | undefined;
     readonly request?: number | undefined;
     readonly current?: string | undefined;
-    readonly stop?: string | undefined;
+    readonly tabStop?: string | undefined;
     readonly typed: Typeahead.State;
 }
 
@@ -82,24 +82,24 @@ interface Press {
 
 const elementsWith = (root: Element, mark: string) => Array.fromIterable(root.querySelectorAll<HTMLElement>(`[${mark}]:not(:scope [${area}] *)`));
 
-const reachable = (element: HTMLElement) => element.checkVisibility({ visibilityProperty: true }) && !element.matches(':disabled');
+const isReachable = (element: HTMLElement) => element.checkVisibility({ visibilityProperty: true }) && !element.matches(':disabled');
 
-const rowsOf = (node: Element) => elementsWith(node, item).filter(reachable);
+const rowsOf = (node: Element) => elementsWith(node, item).filter(isReachable);
 
 const idOf = (row: Element) => row.getAttribute(item) ?? '';
 
-const widgets = (row: HTMLElement) => elementsWith(row, widget).filter(reachable);
+const widgets = (row: HTMLElement) => elementsWith(row, widget).filter(isReachable);
 
 const rowWidgets = (row: HTMLElement) => widgets(row).filter((element) => element.getAttribute(widget) !== 'inner');
 
 const focusTargetOf = (row: HTMLElement): HTMLElement => {
     const [first, second] = rowWidgets(row);
-    return first === undefined || second !== undefined || first.matches(keepsArrows) ? row : first;
+    return first === undefined || second !== undefined || first.matches(arrowKeyElements) ? row : first;
 };
 
 const stopOf = (node: Element, id: string | undefined): HTMLElement | undefined => {
     const rows = elementsWith(node, item);
-    return rows.find((row) => idOf(row) === id && reachable(row)) ?? rows.find(reachable);
+    return rows.find((row) => idOf(row) === id && isReachable(row)) ?? rows.find(isReachable);
 };
 
 const updateTabStops = (node: HTMLElement, id: string | undefined): void => {
@@ -113,7 +113,7 @@ const updateTabStops = (node: HTMLElement, id: string | undefined): void => {
         .forEach(({ element, tabindex }) => element.setAttribute('tabindex', tabindex));
 };
 
-const viewOf = (node: HTMLElement) => Boxes.meet([node.getBoundingClientRect(), ...scrollers(node).map(({ frame }) => frame())]);
+const viewOf = (node: HTMLElement) => Boxes.meet([node.getBoundingClientRect(), ...scrollContainers(node).map(({ visible }) => visible())]);
 
 const reveal = (element: HTMLElement): void => {
     element.focus({ preventScroll: true });
@@ -121,15 +121,15 @@ const reveal = (element: HTMLElement): void => {
 };
 
 const textOf = (node: Node): string => {
-    const shown = Array.fromIterable(node.childNodes).filter((child) => !(child instanceof Element && child.ariaHidden === 'true'));
-    return node instanceof Text ? node.data : shown.map(textOf).join('');
+    const visibleNodes = Array.fromIterable(node.childNodes).filter((child) => !(child instanceof Element && child.ariaHidden === 'true'));
+    return node instanceof Text ? node.data : visibleNodes.map(textOf).join('');
 };
 
-const keepsKey = (field: HTMLElement, { key, shiftKey }: KeyboardEvent): boolean => {
+const isKeyHandled = (field: HTMLElement, { key, shiftKey }: KeyboardEvent): boolean => {
     const { selectionStart, selectionEnd, value } = field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement ? field : { selectionStart: null, selectionEnd: null, value: '' };
     const back = getComputedStyle(field).direction === 'rtl' ? 'ArrowRight' : 'ArrowLeft';
-    const outward = key === back || key === 'ArrowUp' ? 0 : value.length;
-    return field.matches(keepsArrows) && (shiftKey || !key.startsWith('Arrow') || selectionStart !== selectionEnd || selectionStart !== outward);
+    const edge = key === back || key === 'ArrowUp' ? 0 : value.length;
+    return field.matches(arrowKeyElements) && (shiftKey || !key.startsWith('Arrow') || selectionStart !== selectionEnd || selectionStart !== edge);
 };
 
 // --- [MOVEMENT]
@@ -138,8 +138,8 @@ const laneOf = ({ node, row, args: { order } }: Press): Lane => {
     const { groups = [], lanes = 1 } = order ?? {};
     const start = node.getBoundingClientRect().left - node.scrollLeft;
     const { left, right } = row.getBoundingClientRect();
-    const at = Array.findFirst(groups, (ids) => Array.findFirstIndex(ids, (id) => id === idOf(row)));
-    return { column: Option.getOrElse(at, () => 0) % lanes, left: left - start, right: right - start };
+    const indexInGroup = Array.findFirst(groups, (ids) => Array.findFirstIndex(ids, (id) => id === idOf(row)));
+    return { column: Option.getOrElse(indexInGroup, () => 0) % lanes, left: left - start, right: right - start };
 };
 
 const lineOf = (node: HTMLElement, from: string, { key, ctrlKey }: KeyboardEvent, { order, wrap = false }: typeof Args.Type, column: number): Option.Option<HTMLElement | typeof Event.Type> => {
@@ -150,18 +150,18 @@ const lineOf = (node: HTMLElement, from: string, { key, ctrlKey }: KeyboardEvent
     const lineAt = (id: string) =>
         Array.findFirst(spans, ({ ids, first }) =>
             Option.map(
-                Array.findFirstIndex(ids, (held) => held === id),
-                (at) => first + Math.floor(at / lanes),
+                Array.findFirstIndex(ids, (candidate) => candidate === id),
+                (index) => first + Math.floor(index / lanes),
             ),
         );
     return lineAt(from).pipe(
         Option.flatMap((line) => {
             const { top, bottom } = viewOf(node);
-            const seen = rowsOf(node).filter((row) => {
+            const visibleRows = rowsOf(node).filter((row) => {
                 const box = row.getBoundingClientRect();
                 return Number.between((box.top + box.bottom) / 2, { minimum: top, maximum: bottom });
             });
-            const page = Number.max(1, new Set(seen.map((row) => Option.getOrUndefined(lineAt(idOf(row))))).size);
+            const page = Number.max(1, new Set(visibleRows.map((row) => Option.getOrUndefined(lineAt(idOf(row))))).size);
             const goals: Record.ReadonlyRecord<string, readonly [line: number, lane: number]> = {
                 ArrowUp: [line - 1, column],
                 ArrowDown: [line + 1, column],
@@ -182,7 +182,7 @@ const lineOf = (node: HTMLElement, from: string, { key, ctrlKey }: KeyboardEvent
     );
 };
 
-const beside = ({ node, row, event: { ctrlKey }, key, args: { wrap = false } }: Press, lane: Lane): Option.Option<HTMLElement> =>
+const findAdjacent = ({ node, row, event: { ctrlKey }, key, args: { wrap = false } }: Press, lane: Lane): Option.Option<HTMLElement> =>
     Option.orElse(ctrlKey ? Record.get(steps, `Control+${key}`) : Option.none(), () => Record.get(steps, key)).pipe(
         Option.flatMap((step) => {
             const rows = rowsOf(node);
@@ -202,40 +202,40 @@ const printable = /^(?:\P{C}|\P{ASCII}+)$/v;
 
 const native = 'button, summary, a[href], input';
 
-const acts: Record.ReadonlyRecord<string, (press: Press) => Option.Option<HTMLElement | typeof Event.Type>> = {
+const keyActions: Record.ReadonlyRecord<string, (press: Press) => Option.Option<HTMLElement | typeof Event.Type>> = {
     Enter: ({ row, focused }) => (focused.matches(native) ? Option.none() : Option.orElseSome(Array.head(rowWidgets(row)), () => Event.Picked({ id: idOf(row) }))),
     F2: ({ row }) => Array.head(widgets(row)),
     ' ': ({ row, focused, event }) => (focused.matches(native) ? Option.none() : Option.some(Event.Toggled({ id: idOf(row), shift: event.shiftKey }))),
 };
 
-const pressOf = (node: HTMLElement, { stop }: State, event: KeyboardEvent, args: typeof Args.Type): Option.Option<Press> =>
+const pressOf = (node: HTMLElement, { tabStop }: State, event: KeyboardEvent, args: typeof Args.Type): Option.Option<Press> =>
     Option.gen(function* () {
         const { target, altKey, code, isComposing, metaKey } = event;
         const key = code === 'Space' ? ' ' : event.key;
-        const leavesPage = altKey && (key === 'ArrowLeft' || key === 'ArrowRight');
-        const focused = yield* Option.liftPredicate(target, (hit): hit is HTMLElement => hit instanceof HTMLElement && !(isComposing || metaKey || leavesPage));
-        const held = Option.fromNullishOr(focused === node ? stopOf(node, stop ?? args.current) : focused.closest<HTMLElement>(`[${item}]`));
-        const row = yield* Option.filter(held, ({ parentElement }) => parentElement?.closest(`[${area}]`) === node);
+        const isPageNavigation = altKey && (key === 'ArrowLeft' || key === 'ArrowRight');
+        const focused = yield* Option.liftPredicate(target, (hit): hit is HTMLElement => hit instanceof HTMLElement && !(isComposing || metaKey || isPageNavigation));
+        const targetRow = Option.fromNullishOr(focused === node ? stopOf(node, tabStop ?? args.current) : focused.closest<HTMLElement>(`[${item}]`));
+        const row = yield* Option.filter(targetRow, ({ parentElement }) => parentElement?.closest(`[${area}]`) === node);
         return { node, row, focused, event, key, args };
     });
 
-const outcomeOf = (press: Press, { sought }: State, lane: Lane): Option.Option<HTMLElement | typeof Event.Type> => {
+const outcomeOf = (press: Press, { pendingId }: State, lane: Lane): Option.Option<HTMLElement | typeof Event.Type> => {
     const { node, row, focused, event, key, args } = press;
-    const holds = focused === focusTargetOf(row) && !keepsKey(focused, event);
-    const moves = () => Option.orElse(lineOf(node, sought ?? idOf(row), event, args, lane.column), () => (sought === undefined ? beside(press, lane) : Option.none()));
+    const isFocusTarget = focused === focusTargetOf(row) && !isKeyHandled(focused, event);
+    const moves = () => Option.orElse(lineOf(node, pendingId ?? idOf(row), event, args, lane.column), () => (pendingId === undefined ? findAdjacent(press, lane) : Option.none()));
     const own = () =>
         Option.orElse(
-            Option.flatMap(Record.get(acts, key), (act) => act(press)),
+            Option.flatMap(Record.get(keyActions, key), (act) => act(press)),
             moves,
         );
-    const returns = holds || focused === node ? key in steps : (key === 'Escape' || key === 'F2') && row.querySelector('[aria-expanded="true"]') === null;
-    const back = returns ? Option.some(focused === node ? focusTargetOf(row) : row) : Option.none();
-    return holds ? own() : back;
+    const canReturn = isFocusTarget || focused === node ? key in steps : (key === 'Escape' || key === 'F2') && row.querySelector('[aria-expanded="true"]') === null;
+    const returnTarget = canReturn ? Option.some(focused === node ? focusTargetOf(row) : row) : Option.none();
+    return isFocusTarget ? own() : returnTarget;
 };
 
 const moveTo = (state: State, outcome: Option.Option<HTMLElement | typeof Event.Type>, repeat: boolean) => {
-    const reports = (event: typeof Event.Type) => ({ state: Event.guards.RequestedScroll(event) ? { ...state, sought: event.id } : { ...state, sent: undefined }, emit: repeat && !Event.guards.RequestedScroll(event) ? [] : [event], consume: true });
-    return Option.match(outcome, { onNone: () => ({ state: { ...state, sent: undefined } }), onSome: (reached) => (reached instanceof HTMLElement ? { state: { ...state, sought: undefined }, consume: true, act: () => reveal(reached) } : reports(reached)) });
+    const reports = (event: typeof Event.Type) => ({ state: Event.guards.RequestedScroll(event) ? { ...state, pendingId: event.id } : { ...state, pendingMove: undefined }, emit: repeat && !Event.guards.RequestedScroll(event) ? [] : [event], consume: true });
+    return Option.match(outcome, { onNone: () => ({ state: { ...state, pendingMove: undefined } }), onSome: (reached) => (reached instanceof HTMLElement ? { state: { ...state, pendingId: undefined }, consume: true, act: () => reveal(reached) } : reports(reached)) });
 };
 
 const matchTypeahead = (press: Press, { typed: before, ...state }: State, typeahead: true | Duration.Duration) => {
@@ -244,7 +244,7 @@ const matchTypeahead = (press: Press, { typed: before, ...state }: State, typeah
     const labels = rows.map((element) => ({ label: (element.ariaLabel ?? textOf(element)).trim() }));
     const { state: typed, index } = Typeahead.step(before, key, labels, focused === node ? -1 : rows.indexOf(row));
     const reached = Option.some(focusTargetOf(rows[index] ?? row));
-    return { ...moveTo({ ...state, typed, lane: undefined, sent: { shift: false, keepSelection: false } }, reached, false), after: typeahead === true ? ('750 millis' as const) : typeahead };
+    return { ...moveTo({ ...state, typed, lane: undefined, pendingMove: { shift: false, keepSelection: false } }, reached, false), after: typeahead === true ? ('750 millis' as const) : typeahead };
 };
 
 const answer = (node: HTMLElement, state: State, event: KeyboardEvent, args: typeof Args.Type) =>
@@ -252,15 +252,15 @@ const answer = (node: HTMLElement, state: State, event: KeyboardEvent, args: typ
         const { row, focused, key } = press;
         const { typeahead = false } = args;
         const { altKey, ctrlKey, shiftKey, repeat } = event;
-        const types = !(altKey || ctrlKey) && (focused === node || (focused === focusTargetOf(row) && !keepsKey(focused, event))) && (key === ' ' ? Typeahead.isTyping(state.typed) : printable.test(key));
+        const isTyping = !(altKey || ctrlKey) && (focused === node || (focused === focusTargetOf(row) && !isKeyHandled(focused, event))) && (key === ' ' ? Typeahead.isTyping(state.typed) : printable.test(key));
         const own = laneOf(press);
         const lane = vertical.has(key) ? (state.lane ?? own) : undefined;
-        return types && typeahead !== false ? matchTypeahead(press, state, typeahead) : moveTo({ ...state, lane, sent: { shift: shiftKey, keepSelection: altKey || ctrlKey } }, outcomeOf(press, state, lane ?? own), repeat);
+        return isTyping && typeahead !== false ? matchTypeahead(press, state, typeahead) : moveTo({ ...state, lane, pendingMove: { shift: shiftKey, keepSelection: altKey || ctrlKey } }, outcomeOf(press, state, lane ?? own), repeat);
     });
 
 // --- [FOCUS]
 
-const settle = (state: State) => ({ state: { ...state, pressed: false, sent: undefined } });
+const settle = (state: State) => ({ state: { ...state, pressed: false, pendingMove: undefined } });
 
 const enter = (node: HTMLElement, state: State, { target, relatedTarget }: FocusEvent, { current }: typeof Args.Type) => {
     const focused = target instanceof HTMLElement ? target : node;
@@ -268,24 +268,24 @@ const enter = (node: HTMLElement, state: State, { target, relatedTarget }: Focus
     const index = rows.findIndex((row) => row.contains(focused));
     const row = rows[index];
     const id = UndefinedOr.match(row, { onUndefined: () => state.id, onDefined: idOf });
-    const { shift, keepSelection } = state.sent ?? { shift: false, keepSelection: !focused.matches(':focus-visible') };
-    const arrives = focused === node && (state.sent !== undefined || !(relatedTarget instanceof Node && node.contains(relatedTarget)));
-    const stop = arrives ? stopOf(node, state.stop ?? current) : undefined;
+    const { shift, keepSelection } = state.pendingMove ?? { shift: false, keepSelection: !focused.matches(':focus-visible') };
+    const isEntering = focused === node && (state.pendingMove !== undefined || !(relatedTarget instanceof Node && node.contains(relatedTarget)));
+    const stop = isEntering ? stopOf(node, state.tabStop ?? current) : undefined;
     return stop === undefined
-        ? { state: { ...state, id, stop: id, at: row && { focused, index }, lane: state.sent && state.lane, sent: undefined, sought: undefined }, emit: id === undefined || id === state.id ? [] : [Event.Moved({ id, shift, keepSelection })] }
+        ? { state: { ...state, id, tabStop: id, focusedItem: row && { focused, index }, lane: state.pendingMove && state.lane, pendingMove: undefined, pendingId: undefined }, emit: id === undefined || id === state.id ? [] : [Event.Moved({ id, shift, keepSelection })] }
         : { state, act: () => focusTargetOf(stop).focus({ preventScroll: true }) };
 };
 
 const restoreFocus = (node: HTMLElement, state: State, { current, focus }: typeof Args.Type) => {
-    const { at, id } = state;
+    const { focusedItem, id } = state;
     const { activeElement, body } = node.ownerDocument;
-    const sought = focus === undefined || focus.request === state.request ? state.sought : focus.id;
-    const lost = at !== undefined && (activeElement === body || at.focused.matches(':focus')) && !reachable(at.focused) ? at : undefined;
-    const rows = sought === undefined && lost === undefined ? [] : rowsOf(node);
-    const found = rows.find((row) => idOf(row) === sought);
-    const heir = lost && (rows.find((row) => idOf(row) === id) ?? rows[Number.min(lost.index, rows.length - 1)]);
-    const next = { ...state, current, stop: current === state.current ? state.stop : current, request: focus?.request ?? state.request, sought: found === undefined ? sought : undefined };
-    return { state: next, act: () => UndefinedOr.map(found ?? heir, (row) => reveal(focusTargetOf(row))) };
+    const sought = focus === undefined || focus.request === state.request ? state.pendingId : focus.id;
+    const removed = focusedItem !== undefined && (activeElement === body || focusedItem.focused.matches(':focus')) && !isReachable(focusedItem.focused) ? focusedItem : undefined;
+    const rows = sought === undefined && removed === undefined ? [] : rowsOf(node);
+    const requestedRow = rows.find((row) => idOf(row) === sought);
+    const replacement = removed && (rows.find((row) => idOf(row) === id) ?? rows[Number.min(removed.index, rows.length - 1)]);
+    const next = { ...state, current, tabStop: current === state.current ? state.tabStop : current, request: focus?.request ?? state.request, pendingId: requestedRow === undefined ? sought : undefined };
+    return { state: next, act: () => UndefinedOr.map(requestedRow ?? replacement, (row) => reveal(focusTargetOf(row))) };
 };
 
 const stream = (node: HTMLElement, args: typeof Args.Type, changes: Stream.Stream<typeof Args.Type> = Stream.succeed(args)): Stream.Stream<typeof Event.Type> =>
@@ -296,21 +296,21 @@ const stream = (node: HTMLElement, args: typeof Args.Type, changes: Stream.Strea
                 [
                     node.ownerDocument,
                     {
-                        pointerdown: (state) => ({ state: { ...state, pressed: true, lane: undefined, sent: undefined } }),
+                        pointerdown: (state) => ({ state: { ...state, pressed: true, lane: undefined, pendingMove: undefined } }),
                         pointercancel: settle,
                         mouseup: settle,
-                        keydown: (state, event, now) => (state.sought !== undefined && event.target === node.ownerDocument.body ? moveTo(state, lineOf(node, state.sought, event, now, state.lane?.column ?? 0), event.repeat) : undefined),
+                        keydown: (state, event, now) => (state.pendingId !== undefined && event.target === node.ownerDocument.body ? moveTo(state, lineOf(node, state.pendingId, event, now, state.lane?.column ?? 0), event.repeat) : undefined),
                     },
                     { capture: true },
                 ],
-                [node, { pointerdown: (state) => ({ state: { ...state, sent: { shift: false, keepSelection: true } } }), keydown: (state, event, now) => Option.getOrUndefined(answer(node, state, event, now)) }, { capture: true }],
+                [node, { pointerdown: (state) => ({ state: { ...state, pendingMove: { shift: false, keepSelection: true } } }), keydown: (state, event, now) => Option.getOrUndefined(answer(node, state, event, now)) }, { capture: true }],
                 [
                     node,
                     {
                         focusin: (state, event, now) => enter(node, state, event, now),
                         focusout: (state, { relatedTarget }) => {
                             const left = relatedTarget instanceof Node ? !node.contains(relatedTarget) : state.pressed === true;
-                            return left ? { state: { ...state, at: undefined, lane: undefined, sent: undefined, sought: undefined } } : undefined;
+                            return left ? { state: { ...state, focusedItem: undefined, lane: undefined, pendingMove: undefined, pendingId: undefined } } : undefined;
                         },
                     },
                 ],
@@ -320,7 +320,7 @@ const stream = (node: HTMLElement, args: typeof Args.Type, changes: Stream.Strea
             draw: (state, before, { current }) => {
                 node.setAttribute(area, '');
                 (node.hasAttribute('tabindex') ? undefined : node)?.setAttribute('tabindex', '-1');
-                Array.fromNullishOr(state === before || state.stop !== before.stop || state.at !== before.at ? node : undefined).forEach((region) => updateTabStops(region, state.stop ?? current));
+                Array.fromNullishOr(state === before || state.tabStop !== before.tabStop || state.focusedItem !== before.focusedItem ? node : undefined).forEach((region) => updateTabStops(region, state.tabStop ?? current));
             },
         },
         args,

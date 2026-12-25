@@ -4,7 +4,7 @@ import { hashArray } from '@nx/devkit';
 import { BenchmarkError } from '@rasm/benchmark/errors';
 import { benchmarkExecutor } from '@rasm/benchmark/executor';
 import type { Suite } from '@rasm/benchmark/suite';
-import { Runtime } from '@rasm/nx/runtime';
+import { NxRuntime } from '@rasm/nx/runtime';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { runProcess } from '@rasm/process/run';
 import { Array, Effect, FileSystem, Option, Record, Result, Schema, Struct } from 'effect';
@@ -66,7 +66,7 @@ const installRunner = Effect.fnUntraced(function* ({ at, environment }: Side) {
         yield* fs.remove(runner, { recursive: true, force: true });
         yield* fs.rename(staged, runner);
     });
-    yield* Runtime.hold(`${runner}.lock`).pipe(
+    yield* NxRuntime.lock(`${runner}.lock`).pipe(
         Effect.andThen(
             Effect.when(
                 install,
@@ -118,7 +118,7 @@ const HARNESSES = {
             );
     }),
 };
-const Harness = Schema.Literals(Struct.keys(HARNESSES));
+const Profile = Schema.Literals(Struct.keys(HARNESSES));
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
@@ -129,8 +129,8 @@ const bench = Object.assign(
             options: {
                 cwd: Schema.NonEmptyString.annotate({ description: 'Cargo workspace root relative to the Nx workspace root' }),
                 package: Schema.NonEmptyString.annotate({ description: 'Selected Cargo package' }),
-                targets: Schema.NonEmptyArray(Schema.Struct({ name: Schema.NonEmptyString.check(Schema.isPattern(/^(?!\.{1,2}$)[^\/\\]+$/v)), profile: Harness })).annotate({ description: 'Benchmark targets with the harness profile each one runs' }),
-                profile: Schema.optionalKey(Harness).annotate({ description: 'Harness profile run alone; absent runs paired timing and the counter profile of the host platform' }),
+                targets: Schema.NonEmptyArray(Schema.Struct({ name: Schema.NonEmptyString.check(Schema.isPattern(/^(?!\.{1,2}$)[^\/\\]+$/v)), profile: Profile })).annotate({ description: 'Benchmark targets with the harness profile each one runs' }),
+                profile: Schema.optionalKey(Profile).annotate({ description: 'Harness profile run alone; absent runs paired timing and the counter profile of the host platform' }),
             },
             thresholds: { alpha: 0.01, instructionMinDeltaRatio: 0.01, noiseFloorNs: 1, allocTolerance: 0 },
         },
@@ -155,7 +155,7 @@ const bench = Object.assign(
             return { ecosystem: 'rust', suites, host: { toolchain }, prepare };
         }),
     ),
-    { Harness },
+    { Profile },
 );
 
 // --- [EXPORTS] -------------------------------------------------------------------------

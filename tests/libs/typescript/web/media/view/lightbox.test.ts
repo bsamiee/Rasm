@@ -35,5 +35,5 @@ it('disables navigation at lightbox endpoints and always points original-file ac
     last.expect(HtmlLocator.role('button', { name: 'Previous image' })).toHaveAttribute('aria-disabled', false);
     last.expect(HtmlLocator.role('link', { name: 'Open original' })).toHaveAttribute('href', '/detail.jpg');
 
-    expect(Locator.textOf(last.get(HtmlLocator.role('status')))).toMatch(/2.*2/v);
+    expect(Locator.textOf(last.get(Locator.attr('part', 'position Lightbox-position')))).toMatch(/2.*2/v);
 });

@@ -11,8 +11,8 @@ import { InstalledShell } from '#/installed-shell';
 const hang = Effect.fnUntraced(function* (timeout: Duration.Input) {
     const [shell, installedShell, fs] = yield* Effect.all([Shell, InstalledShell, FileSystem.FileSystem]);
     const [binary, sleep, file] = yield* Effect.all([installedShell.locate('bash'), installedShell.locate('sleep'), installedShell.write('pid', '')]);
-    const startup = yield* installedShell.write('startup', `echo "$$" > "$PID_FILE"; exec ${sleep} 60`);
-    const fiber = yield* Effect.forkChild(shell.dialect({ binary, environment: { PID_FILE: file }, startup, timeout }));
+    const startupFile = yield* installedShell.write('startup', `echo "$$" > "$PID_FILE"; exec ${sleep} 60`);
+    const fiber = yield* Effect.forkChild(shell.probeDialect({ binary, environment: { PID_FILE: file }, startupFile, timeout }));
     const pid = yield* fs.readFileString(file).pipe(
         Effect.filterOrFail((text) => text !== ''),
         Effect.retry(Schedule.spaced('5 millis')),
@@ -30,7 +30,7 @@ layer(InstalledDialects.layer, { excludeTestServices: true })('installed dialect
         { shell: 'zsh', startup: String.raw`alias quoted='it'\''s'`, probed: ({ aliases }) => aliases.get('quoted'), expected: { text: "it's", global: false }, source: 'rec quoted', args: ['quoted'] },
         { shell: 'zsh', startup: String.raw`alias tabbed=$'rec \tt'`, probed: ({ aliases }) => aliases.get('tabbed'), expected: { text: 'rec \tt', global: false }, source: 'tabbed', args: ['t'] },
         { shell: 'zsh', startup: 'alias -g G=mid', probed: ({ aliases }) => aliases.get('G'), expected: { text: 'mid', global: true }, source: 'rec a G', args: ['a', 'mid'] },
-        { shell: 'zsh', startup: 'alias -s txt=rec', probed: ({ suffixes }) => suffixes.get('txt'), expected: 'rec', source: 'x.txt', args: ['x.txt'] },
+        { shell: 'zsh', startup: 'alias -s txt=rec', probed: ({ suffixAliases }) => suffixAliases.get('txt'), expected: 'rec', source: 'x.txt', args: ['x.txt'] },
         ...(['bash', 'zsh'] as const).map((shell) => ({
             shell,
             startup: 'typeset -i n=3; typeset -r r=1; export e=2',
@@ -40,11 +40,11 @@ layer(InstalledDialects.layer, { excludeTestServices: true })('installed dialect
             args: ['2'],
         })),
         { shell: 'bash', startup: ':', probed: ({ variables }) => variables.get('VITEST'), expected: undefined, source: 'rec "${VITEST-unset}"', args: ['unset'] },
-        { shell: 'zsh', startup: `alias ll='rec -l'`, probed: (dialect) => dialect.alias('ll', false), expected: Option.none(), source: 'rec ll', args: ['ll'] },
-        { shell: 'zsh', startup: 'alias -g G=mid; unsetopt aliases', probed: (dialect) => dialect.alias('G', true), expected: Option.none(), source: 'rec G', args: ['G'] },
-        { shell: 'zsh', startup: 'alias -s txt=rec', probed: (dialect) => dialect.alias('a.b.txt', true), expected: Option.some('rec a.b.txt'), source: 'a.b.txt', args: ['a.b.txt'] },
-        { shell: 'zsh', startup: 'alias -s txt=rec', probed: (dialect) => dialect.alias('a.txt', false), expected: Option.none(), source: 'rec a.txt', args: ['a.txt'] },
-        { shell: 'zsh', startup: 'alias -s txt=rec', probed: (dialect) => dialect.alias('txt', true), expected: Option.none(), source: 'txt || rec none', args: ['none'] },
+        { shell: 'zsh', startup: `alias ll='rec -l'`, probed: (dialect) => dialect.expandAlias('ll', false), expected: Option.none(), source: 'rec ll', args: ['ll'] },
+        { shell: 'zsh', startup: 'alias -g G=mid; unsetopt aliases', probed: (dialect) => dialect.expandAlias('G', true), expected: Option.none(), source: 'rec G', args: ['G'] },
+        { shell: 'zsh', startup: 'alias -s txt=rec', probed: (dialect) => dialect.expandAlias('a.b.txt', true), expected: Option.some('rec a.b.txt'), source: 'a.b.txt', args: ['a.b.txt'] },
+        { shell: 'zsh', startup: 'alias -s txt=rec', probed: (dialect) => dialect.expandAlias('a.txt', false), expected: Option.none(), source: 'rec a.txt', args: ['a.txt'] },
+        { shell: 'zsh', startup: 'alias -s txt=rec', probed: (dialect) => dialect.expandAlias('txt', true), expected: Option.none(), source: 'txt || rec none', args: ['none'] },
         { shell: 'bash', startup: `shopt -s expand_aliases; alias q='rec "b c" d'`, probed: ({ aliases }) => aliases.get('q'), expected: { text: 'rec "b c" d', global: false }, source: 'q', args: ['b c', 'd'] },
     ])(
         '$shell probes $expected after $startup, and runs $source with $args',
@@ -111,7 +111,7 @@ layer(InstalledDialects.layer, { excludeTestServices: true })('installed dialect
         Effect.fnUntraced(function* (program) {
             const [shell, installedShell] = yield* Effect.all([Shell, InstalledShell]);
             const binary = yield* Effect.orElseSucceed(installedShell.locate(program), () => program);
-            const { reason, subject } = yield* Effect.flip(shell.dialect({ binary, environment: {} }));
+            const { reason, subject } = yield* Effect.flip(shell.probeDialect({ binary, environment: {} }));
             assert.deepStrictEqual([reason, subject], [{ _tag: 'Unavailable' }, binary]);
         }),
     );

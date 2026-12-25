@@ -7,7 +7,7 @@ import { SwitcherSession } from '@rasm/web-interaction/keyboard/switcher-session
 import { Hover } from '@rasm/web-interaction/pointer/hover';
 import { Alt } from '@rasm/web-media/view/alt';
 import { BitmapCanvas } from '@rasm/web-media/view/bitmap-canvas';
-import { FocusStrip } from '@rasm/web-ui/collection/focus-strip';
+import { CollectionHero } from '@rasm/web-ui/collections/hero';
 import { formatForAria, formatForDisplay } from '@tanstack/hotkeys';
 import { Array, Context, Deferred, Effect, Function, Layer, Number, Option, Predicate, Queue, Record, Ref, Schema, Sink, Stream, Struct } from 'effect';
 import { Command, Component, Mount, Subscription, UiSchema } from 'effect/ui';
@@ -20,7 +20,8 @@ import { SwitcherEntry } from '#/switcher/entry';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const STRIP = { heroWidth: 224, neighborScale: 0.825, heroGap: 14, outerGap: 10, coupledGap: 4, padding: 32, bounds: { minimum: 1, maximum: 5 } } as const;
+const STRIP = { width: 224, neighborScale: 0.825, gap: { hero: 14, neighbors: 10, pair: 4 }, margin: 0 } as const;
+const STRIP_PADDING = 24;
 const DECORATIVE_ALT = Alt.cases.Decorative.make({});
 const INPUT_BASE = { type: 'text', autocomplete: 'off', spellcheck: 'false' } as const;
 const HIDDEN = { 'aria-hidden': 'true' } as const;
@@ -47,14 +48,15 @@ const Card = Html.ref('Card', 'div');
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const Opening = Schema.Struct({ mode: Schema.Literals(['overlay', 'popup']), ...Struct.Record(['incognito', 'rtl', 'held'], Schema.Boolean), css: Schema.String, width: Schema.Finite, hostTabId: Schema.Int, delta: Schema.Int, recent: RecentTabs, list: SwitcherEntry.List });
+const Opening = Schema.Struct({ mode: Schema.Literals(['overlay', 'popup']), ...Struct.Record(['isIncognito', 'isRtl', 'isHeld'], Schema.Boolean), css: Schema.String, width: Schema.Finite, hostTabId: Schema.Int, delta: Schema.Int, recent: RecentTabs, list: SwitcherEntry.List });
 
 const Model = Schema.Struct({
-    ...Struct.Record(['ready', 'focused', 'copyRefused'], Schema.Boolean),
+    ...Struct.Record(['isReady', 'isFocused', 'isCopyRefused'], Schema.Boolean),
     list: SwitcherEntry.List,
     session: SwitcherSession.State,
     query: Schema.String,
-    strip: FocusStrip.State,
+    activeKey: Schema.optional(Schema.String),
+    startIndex: Schema.Int,
     stripWidth: Schema.Finite,
     actions: Schema.Option(Schema.String),
     previews: Schema.Record(Schema.String, Schema.NullOr(Schema.instanceOf(Blob))),
@@ -67,14 +69,15 @@ const Msg = UiSchema.TaggedEnum({
     CopyRefused: {},
     Painted: {},
     Measured: { width: Schema.Finite },
-    Stepped: { delta: Schema.Int, invoked: Schema.Boolean },
-    StripAction: { action: FocusStrip.Action },
+    Stepped: { delta: Schema.Int, isInvocation: Schema.Boolean },
+    Paged: { direction: Schema.Literals([-1, 1]) },
+    Pointed: { key: Schema.String },
     Released: {},
     Queried: { query: Schema.String },
     Typed: { text: Schema.String },
     Committed: { key: Schema.optionalKey(Schema.String) },
     Jumped: { ordinal: Schema.Int },
-    Cancelled: { blurred: Schema.Boolean },
+    Cancelled: { isBlur: Schema.Boolean },
     Focused: {},
     Blurred: {},
     ActionsChanged: { query: Schema.Option(Schema.String) },
@@ -84,23 +87,23 @@ const Msg = UiSchema.TaggedEnum({
 });
 
 class SwitcherPort extends Context.Service<SwitcherPort, { readonly messages: Stream.Stream<typeof Message.ToSwitcher.Type>; readonly send: (message: typeof Message.FromSwitcher.Type) => Effect.Effect<void> }>()('@rasm/varaq/switcher/view/SwitcherPort') {}
-class Send extends Command.Service<Send>()('Switcher.send', { args: { message: Message.FromSwitcher } }) {}
+class Send extends Command.Service<Send>()('SwitcherView.send', { args: { message: Message.FromSwitcher } }) {}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const localized = (key: keyof typeof messages, ...substitutions: readonly string[]): string => browser.i18n.getMessage(key, [...substitutions]);
+const getMessage = (key: keyof typeof messages, ...substitutions: readonly string[]): string => browser.i18n.getMessage(key, [...substitutions]);
 
 // --- [COMMANDS]
 
-const Perform = Command.make('Switcher.perform', { args: { entry: SwitcherEntry, action: SwitcherEntry.Action, host: Schema.optionalKey(SwitcherEntry) } }, ({ entry, action, host }) =>
+const Perform = Command.make('SwitcherView.perform', { args: { entry: SwitcherEntry, action: SwitcherEntry.Action, host: Schema.optionalKey(SwitcherEntry) } }, ({ entry, action, host }) =>
     SwitcherEntry.perform(entry, action, host).pipe(
         Effect.as(Component.noop),
         Effect.tapCause((cause) => Effect.logWarning(cause)),
         Effect.orElseSucceed(() => (action === 'copy' ? Msg.CopyRefused() : Component.noop)),
     ),
 );
-const closeWindow = Command.make('Switcher.closeWindow', {}, () => Effect.sync(() => globalThis.close()).pipe(Effect.as(Component.noop))).make({});
-const leaving = [Send.make({ message: Message.FromSwitcher.cases.Closed.make({}) }), closeWindow];
+const closeWindow = Command.make('SwitcherView.closeWindow', {}, () => Effect.sync(() => globalThis.close()).pipe(Effect.as(Component.noop))).make({});
+const leaveCommands = [Send.make({ message: Message.FromSwitcher.cases.Closed.make({}) }), closeWindow];
 const focusQuery = HtmlCommand.focus(Query, () => Component.noop);
 const focusActions = HtmlCommand.focus(Actions, () => Component.noop);
 const reportPaint = HtmlCommand.waitForPaint(() => Msg.Painted());
@@ -119,18 +122,18 @@ const PanelSize = Mount.makeStream('PanelSize', {}, (node: HTMLDivElement) =>
     ),
 );
 
-const received = Subscription.make('received', Stream.unwrap(SwitcherPort.useSync(({ messages }) => Stream.map(messages, (message) => Msg.Received({ message })))));
+const portMessages = Subscription.make('portMessages', Stream.unwrap(SwitcherPort.useSync(({ messages }) => Stream.map(messages, (message) => Msg.Received({ message })))));
 
-const listed = (hostTabId: number, recent: RecentTabs) =>
-    Subscription.make('listed', hostTabId, () =>
+const subscribeToTabs = (hostTabId: number, recent: RecentTabs) =>
+    Subscription.make('tabs', hostTabId, () =>
         Stream.unwrap(
             Effect.map(Ref.make(recent), (current) => {
                 const replacements = Stream.callback<typeof RecentTabs.Change.cases.Replaced.Type>((queue) => listen(browser.tabs.onReplaced, (added, removed) => Queue.offer(queue, RecentTabs.Change.cases.Replaced.make({ added, removed })))).pipe(
-                    Stream.tap((change) => Ref.update(current, (held) => held.record(change))),
+                    Stream.tap((change) => Ref.update(current, (recentTabs) => recentTabs.record(change))),
                     Stream.map(({ added, removed }) => Msg.Replaced({ added, removed })),
                 );
                 const lists = SwitcherEntry.changes.pipe(
-                    Stream.mapEffect(() => Effect.zipWith(SwitcherEntry.query, Ref.get(current), (read, held) => Msg.Listed({ list: SwitcherEntry.list(read, hostTabId, held) }))),
+                    Stream.mapEffect(() => Effect.zipWith(SwitcherEntry.query, Ref.get(current), (snapshot, recentTabs) => Msg.Listed({ list: SwitcherEntry.list(snapshot, hostTabId, recentTabs) }))),
                     Stream.catchCause((cause) => cause.pipe(Effect.logWarning, Stream.fromEffect, Stream.drain)),
                 );
                 return Stream.merge(replacements, lists);
@@ -138,8 +141,8 @@ const listed = (hostTabId: number, recent: RecentTabs) =>
         ),
     );
 
-const copied = (deps: string) =>
-    Subscription.make('copied', deps, (url) =>
+const answerCopy = (deps: string) =>
+    Subscription.make('copy', deps, (url) =>
         Stream.callback<never>(() =>
             Effect.map(Effect.abortSignal, (signal) =>
                 ['beforecopy', 'copy'].forEach((name) =>
@@ -147,9 +150,9 @@ const copied = (deps: string) =>
                         name,
                         (event) => {
                             const { activeElement } = document;
-                            const selects = activeElement instanceof HTMLInputElement && activeElement.selectionStart !== activeElement.selectionEnd;
-                            (selects ? undefined : event)?.preventDefault();
-                            (selects || !(event instanceof ClipboardEvent) ? undefined : event.clipboardData)?.setData('text/plain', url);
+                            const hasSelection = activeElement instanceof HTMLInputElement && activeElement.selectionStart !== activeElement.selectionEnd;
+                            (hasSelection ? undefined : event)?.preventDefault();
+                            (hasSelection || !(event instanceof ClipboardEvent) ? undefined : event.clipboardData)?.setData('text/plain', url);
                         },
                         { signal },
                     ),
@@ -158,18 +161,20 @@ const copied = (deps: string) =>
         ),
     );
 
-const pictured = (urls: readonly string[]) => Subscription.make('pictured', urls, () => Stream.drain(Stream.fromEffect(SwitcherPort.use(({ send }) => send(Message.FromSwitcher.cases.Previews.make({ urls }))))));
+const requestPreviews = (urls: readonly string[]) => Subscription.make('previews', urls, () => Stream.drain(Stream.fromEffect(SwitcherPort.use(({ send }) => send(Message.FromSwitcher.cases.Previews.make({ urls }))))));
 
 // --- [STRIP]
 
-const slotsFor = (mode: (typeof Opening)['Type']['mode'], availableWidth: number, count: number): number => (mode === 'popup' ? Number.max(1, count) : FocusStrip.slotsFor({ ...STRIP, availableWidth, gap: STRIP.outerGap }));
-
-const moveStrip = (mode: (typeof Opening)['Type']['mode'], { list, query, strip, stripWidth }: typeof Model.Type, action: typeof FocusStrip.Action.Type, wrap = true) => {
-    const ids = SwitcherEntry.search(list, query).map(({ item }) => item.key);
-    return FocusStrip.reduce(strip, action, { ids, slots: slotsFor(mode, stripWidth, ids.length), mode: 'spatial-anchor', wrap });
+const computeLayout = ({ activeKey, startIndex, stripWidth }: Pick<typeof Model.Type, 'activeKey' | 'startIndex' | 'stripWidth'>, results: ReturnType<typeof SwitcherEntry.search>) => {
+    const getSplitViewId = (index: number) => results[index]?.item.tab?.splitViewId;
+    const activeIndex = Number.max(
+        0,
+        results.findIndex(({ item }) => item.key === activeKey),
+    );
+    return { activeIndex, ...CollectionHero.computeLayout(STRIP, { count: results.length, activeIndex, availableSize: stripWidth - STRIP_PADDING, startIndex, isPair: (previous, next) => getSplitViewId(previous) !== undefined && getSplitViewId(previous) === getSplitViewId(next) }) };
 };
 
-const reveal = (mode: (typeof Opening)['Type']['mode'], { activeId }: typeof FocusStrip.State.Type) => (mode === 'popup' ? Option.toArray(activeId) : []).map((key) => HtmlCommand.ScrollIntoView.make({ ref: Card.at(key), options: { block: 'nearest', inline: 'nearest' } }).pipe(Command.asNoop));
+const reveal = (mode: (typeof Opening)['Type']['mode'], key: string | undefined) => (mode === 'popup' ? Array.fromNullishOr(key) : []).map((visibleKey) => HtmlCommand.ScrollIntoView.make({ ref: Card.at(visibleKey), options: { block: 'nearest', inline: 'nearest' } }).pipe(Command.asNoop));
 
 // --- [KEYBOARD]
 
@@ -178,53 +183,53 @@ const commands = {
     ...Record.fromEntries((['1', '2', '3', '4', '5', '6', '7', '8', '9'] as const).map((digit) => [digit, { hotkey: { default: `Mod+${digit}`, alternates: [`Mod+Alt+${digit}`] }, message: Msg.Jumped({ ordinal: globalThis.Number(digit) }) }] as const)),
 } as const;
 
-const underAlt = (rows: readonly Omit<HtmlKeyboard.Shortcut<typeof Msg.Type>, 'alt' | 'whileTyping'>[]) => [false, true].flatMap((alt) => rows.map((row) => ({ ...row, alt, whileTyping: true })));
+const allowAlt = (rows: readonly Omit<HtmlKeyboard.Shortcut<typeof Msg.Type>, 'alt' | 'whileTyping'>[]) => [false, true].flatMap((alt) => rows.map((row) => ({ ...row, alt, whileTyping: true })));
 
-const steps = (backward: string, forward: string) => [
-    { key: backward, repeat: true, message: Msg.Stepped({ delta: -1, invoked: false }) },
-    { key: forward, repeat: true, message: Msg.Stepped({ delta: 1, invoked: false }) },
+const createStepKeys = (backward: string, forward: string) => [
+    { key: backward, repeat: true, message: Msg.Stepped({ delta: -1, isInvocation: false }) },
+    { key: forward, repeat: true, message: Msg.Stepped({ delta: 1, isInvocation: false }) },
 ];
 
-const sheetKeys = HtmlKeyboard.shortcuts(underAlt([{ key: 'Escape', message: Msg.ActionsChanged({ query: Option.none() }) }]));
+const sheetKeys = HtmlKeyboard.shortcuts(allowAlt([{ key: 'Escape', message: Msg.ActionsChanged({ query: Option.none() }) }]));
 
 const stripKeys = [
-    ...underAlt([{ key: 'Escape', message: Msg.Cancelled({ blurred: false }) }, ...steps('ArrowUp', 'ArrowDown')]),
-    ...[false, true].flatMap((alt) => [false, true].map((shift) => ({ key: 'Tab', alt, shift, whileTyping: true, repeat: true, message: Msg.Stepped({ delta: shift ? -1 : 1, invoked: alt }) }))),
+    ...allowAlt([{ key: 'Escape', message: Msg.Cancelled({ isBlur: false }) }, ...createStepKeys('ArrowUp', 'ArrowDown')]),
+    ...[false, true].flatMap((alt) => [false, true].map((shift) => ({ key: 'Tab', alt, shift, whileTyping: true, repeat: true, message: Msg.Stepped({ delta: shift ? -1 : 1, isInvocation: alt }) }))),
     { key: 'Enter', alt: true, whileTyping: true, message: Msg.SplitToggled() },
     { key: 'Enter', whileTyping: true, message: Msg.Committed({}) },
     { key: 'Backspace', meta: true, whileTyping: true, message: Msg.Ran({ action: 'close' }) },
 ];
 
-const heldKeys = underAlt(['Backspace', 'Delete'].map((key) => ({ key, message: Msg.Ran({ action: 'close' }) })));
+const closeKeys = allowAlt(['Backspace', 'Delete'].map((key) => ({ key, message: Msg.Ran({ action: 'close' }) })));
 
 // --- [CARDS]
 
-const icon = (h: Html.H<typeof Msg.Type>, name: string, label?: string) => h.span.class(`icon icon-${name}`).attrs(label === undefined ? HIDDEN : { role: 'img', 'aria-label': label });
+const drawIcon = (h: Html.H<typeof Msg.Type>, name: string, label?: string) => h.span.class(`icon icon-${name}`).attrs(label === undefined ? HIDDEN : { role: 'img', 'aria-label': label });
 
-const groupDot = (h: Html.H<typeof Msg.Type>, color: string) => h.span.class('group-dot').attr('data-group-color', color);
+const drawGroupDot = (h: Html.H<typeof Msg.Type>, color: string) => h.span.class('group-dot').attr('data-group-color', color);
 
-const highlight = (h: Html.H<typeof Msg.Type>, text: string, spans: readonly (readonly [number, number])[]) => SearchMatcher.segments(text, spans).map(({ text: part, matched }, at) => (matched ? h.mark.key(`${at}`).class('match').children(part) : part));
+const highlight = (h: Html.H<typeof Msg.Type>, text: string, spans: readonly (readonly [number, number])[]) => SearchMatcher.segments(text, spans).map(({ text: segment, matched }, index) => (matched ? h.mark.key(`${index}`).class('match').children(segment) : segment));
 
-const card = (h: Html.H<typeof Msg.Type>, { item, ranges }: ReturnType<typeof SwitcherEntry.search>[number], preview: Blob | null | undefined, hero: boolean, x?: number, scale?: number) => {
+const drawCard = (h: Html.H<typeof Msg.Type>, { item, ranges }: ReturnType<typeof SwitcherEntry.search>[number], preview: Blob | null | undefined, isActive: boolean, x?: number, scale?: number) => {
     const { key, title, url, host, tab } = item;
     const icons = h.span
         .class('card-icons')
         .children(
-            tab?.group && groupDot(h, tab.group.color),
+            tab?.group && drawGroupDot(h, tab.group.color),
             url === '' ? undefined : h.img.attrs({ src: browser.runtime.getURL(`/_favicon/?${new URLSearchParams({ pageUrl: url, size: '64' }).toString()}`), alt: '', width: '13', height: '13' }),
-            tab?.pinned === true && (hero || x === undefined) ? icon(h, 'pin', localized('pinned')) : undefined,
-            tab?.asleep === true ? icon(h, 'asleep', localized('asleep')) : undefined,
+            tab?.pinned === true && (isActive || x === undefined) ? drawIcon(h, 'pin', getMessage('pinned')) : undefined,
+            tab?.asleep === true ? drawIcon(h, 'asleep', getMessage('asleep')) : undefined,
         );
     return h.div
         .key(key)
         .ref(Card.at(key))
         .class('card')
-        .attrs({ id: `card-${key}`, role: 'option', 'aria-selected': `${hero}`, 'data-tab': key, 'data-asleep': tab?.asleep === true ? 'true' : undefined })
-        .style(x === undefined ? {} : { inlineSize: `${STRIP.heroWidth}px`, translate: `${x}px 0`, scale: `${scale}` })
+        .attrs({ id: `card-${key}`, role: 'option', 'aria-selected': `${isActive}`, 'data-tab': key, 'data-asleep': tab?.asleep === true ? 'true' : undefined })
+        .style(x === undefined ? {} : { inlineSize: `${STRIP.width}px`, translate: `${x}px 0`, scale: `${scale}` })
         .on('click', Msg.Committed({ key }))
         .children(
             h.div.class('card-preview').children(preview instanceof Blob ? BitmapCanvas(h, { key: `preview-${key}`, props: { source: preview, subject: url, alt: DECORATIVE_ALT } }) : undefined),
-            tab?.audible === true || tab?.muted === true ? h.span.class('badge-audio').children(tab.muted ? icon(h, 'muted', localized('muted')) : icon(h, 'audible', localized('audible'))) : undefined,
+            tab?.audible === true || tab?.muted === true ? h.span.class('badge-audio').children(tab.muted ? drawIcon(h, 'muted', getMessage('muted')) : drawIcon(h, 'audible', getMessage('audible'))) : undefined,
             h.div.class('card-caption').children(icons, h.div.class('card-text').children(h.span.class('card-title').children(highlight(h, title, ranges('title'))), h.span.class('card-host').children(highlight(h, host, ranges('host'))))),
         );
 };
@@ -237,42 +242,50 @@ const { isAnyOf } = SwitcherSession.State;
 const isStepping = isAnyOf(['Arming', 'Holding']);
 const { Holding, Latched } = SwitcherSession.State.cases;
 
-const Switcher = Html.component({ name: 'Switcher', props: Opening, model: Model, message: Msg }).make({
+const SwitcherView = Html.component({ name: 'SwitcherView', props: Opening, model: Model, message: Msg }).make({
     init: ($) => {
-        const { mode, width, held, hostTabId, delta, recent, list } = $.props;
+        const { mode, width, isHeld, hostTabId, delta, recent, list } = $.props;
         const selected = recent.step(
             list.open.flatMap(({ tab }) => Array.fromNullishOr(tab)),
             hostTabId,
             delta,
         );
-        const model = { ready: false, focused: false, copyRefused: false, list, session: held ? Holding.make({}) : Latched.make({ query: '', held: false }), query: '', strip: FocusStrip.empty, stripWidth: width, actions: Option.none(), previews: {} };
-        const strip = moveStrip(mode, model, FocusStrip.Action.Synced({ activeId: Option.getOrUndefined(Option.map(selected, ({ id }) => SwitcherEntry.keyOf(id))) }));
-        return $.set({ ...model, strip }).run(reportPaint, ...(held ? [] : [focusQuery]), ...reveal(mode, strip));
+        const activeKey = selected.pipe(
+            Option.map(({ id }) => SwitcherEntry.keyOf(id)),
+            Option.getOrUndefined,
+        );
+        const { activeIndex, capacity } = computeLayout({ activeKey, startIndex: 0, stripWidth: width }, SwitcherEntry.search(list, ''));
+        return $.set({ isReady: false, isFocused: false, isCopyRefused: false, list, session: isHeld ? Holding.make({}) : Latched.make({ query: '', isModifierHeld: false }), query: '', actions: Option.none(), previews: {}, activeKey, startIndex: activeIndex - Math.floor(capacity / 2), stripWidth: width }).run(
+            reportPaint,
+            ...(isHeld ? [] : [focusQuery]),
+            ...reveal(mode, activeKey),
+        );
     },
-    head: ({ props }) => [HtmlHead.style(props.css, { key: 'theme' }), ...(props.incognito ? [HtmlHead.htmlData('data-incognito', '')] : [])],
+    head: ({ props }) => [HtmlHead.style(props.css, { key: 'theme' }), ...(props.isIncognito ? [HtmlHead.htmlData('data-incognito', '')] : [])],
     subscriptions: ({ model, props }) => {
-        const { list, query, session, strip, previews } = model;
-        const stepping = isStepping(session);
-        const sheet = Option.isSome(model.actions);
-        const blank = query === '';
-        const held = SwitcherSession.isHeld(session);
-        const alongText = props.rtl ? steps('ArrowRight', 'ArrowLeft') : steps('ArrowLeft', 'ArrowRight');
-        const keys = HtmlKeyboard.shortcuts([...stripKeys, ...(stepping ? heldKeys : []), ...(stepping || blank ? underAlt(alongText) : [])]);
+        const { list, query, session, previews } = model;
+        const isSessionStepping = isStepping(session);
+        const isSheetOpen = Option.isSome(model.actions);
+        const isQueryEmpty = query === '';
+        const isModifierHeld = SwitcherSession.isHeld(session);
+        const inlineKeys = props.isRtl ? createStepKeys('ArrowRight', 'ArrowLeft') : createStepKeys('ArrowLeft', 'ArrowRight');
+        const keys = HtmlKeyboard.shortcuts([...stripKeys, ...(isSessionStepping ? closeKeys : []), ...(isSessionStepping || isQueryEmpty ? allowAlt(inlineKeys) : [])]);
         const results = SwitcherEntry.search(list, query);
-        const url = results.find(({ item }) => item.key === Option.getOrUndefined(strip.activeId))?.item.url ?? '';
-        const missing = Array.dedupe(results.slice(strip.window.start, strip.window.end).map(({ item }) => item.url)).filter((shown) => shown !== '' && !(shown in previews));
+        const activeUrl = results.find(({ item }) => item.key === model.activeKey)?.item.url ?? '';
+        const visibleResults = props.mode === 'popup' ? results : computeLayout(model, results).items.flatMap(({ index }) => Array.fromNullishOr(results[index]));
+        const missingUrls = Array.dedupe(visibleResults.map(({ item }) => item.url)).filter((url) => url !== '' && !(url in previews));
         return [
-            received,
-            listed(props.hostTabId, props.recent),
-            missing.length > 0 && pictured(missing),
-            url !== '' && copied(url),
+            portMessages,
+            subscribeToTabs(props.hostTabId, props.recent),
+            missingUrls.length > 0 && requestPreviews(missingUrls),
+            activeUrl !== '' && answerCopy(activeUrl),
             HtmlSubscription.onWindow('focus', Msg.Focused()),
-            props.mode === 'overlay' && model.focused && HtmlSubscription.onWindow('blur', Msg.Blurred()),
-            HtmlSubscription.onDocument('keydown', sheet ? sheetKeys : keys, { capture: true, preventDefault: true }),
+            props.mode === 'overlay' && model.isFocused && HtmlSubscription.onWindow('blur', Msg.Blurred()),
+            HtmlSubscription.onDocument('keydown', isSheetOpen ? sheetKeys : keys, { capture: true, preventDefault: true }),
             Shortcuts({ sheet: { hotkey: sheetHotkey } }, () => Msg.ActionsToggled()),
-            !sheet && Shortcuts(commands, (id) => commands[id].message),
+            !isSheetOpen && Shortcuts(commands, (id) => commands[id].message),
             Subscription.make(
-                'keyReleased',
+                'keyup',
                 Stream.suspend(() =>
                     Stream.fromEventListener<KeyboardEvent>(document, 'keyup', { capture: true }).pipe(
                         Stream.filter(({ altKey, ctrlKey, metaKey }) => !(altKey || ctrlKey || metaKey)),
@@ -280,15 +293,15 @@ const Switcher = Html.component({ name: 'Switcher', props: Opening, model: Model
                     ),
                 ),
             ),
-            held &&
+            isModifierHeld &&
                 Subscription.make(
-                    'released',
+                    'modifierRelease',
                     Stream.suspend(() => Stream.map(SwitcherSession.modifierRelease(document), () => Msg.Released())),
                 ),
-            held &&
-                !sheet &&
+            isModifierHeld &&
+                !isSheetOpen &&
                 Subscription.make(
-                    'typed',
+                    'letters',
                     Stream.suspend(() => Stream.map(SwitcherSession.letters(document), (text) => Msg.Typed({ text }))),
                 ),
         ];
@@ -296,123 +309,118 @@ const Switcher = Html.component({ name: 'Switcher', props: Opening, model: Model
     update: ($, message) => {
         const { model } = $;
         const { mode, hostTabId } = $.props;
-        const results = SwitcherEntry.search(model.list, model.query).map(({ item }) => item);
-        const entryOf = (key: string | undefined) => results.find((entry) => entry.key === key);
-        const selected = entryOf(Option.getOrUndefined(model.strip.activeId));
-        const leave = () => $.evolve({ session: SwitcherSession.initial, actions: Option.none() }).run(...leaving);
+        const results = SwitcherEntry.search(model.list, model.query);
+        const entries = results.map(({ item }) => item);
+        const { activeIndex, capacity } = computeLayout(model, results);
+        const findEntry = (key: string | undefined) => entries.find((entry) => entry.key === key);
+        const selectedEntry = findEntry(model.activeKey);
+        const leave = () => $.evolve({ session: SwitcherSession.initial, actions: Option.none() }).run(...leaveCommands);
         const perform = (entry: SwitcherEntry, action: typeof SwitcherEntry.Action.Type) => Perform.make({ entry, action, ...Record.getSomes({ host: Array.findFirst(model.list.open, ({ tab }) => tab?.id === hostTabId) }) });
-        const commit = (entry: SwitcherEntry | undefined) => (entry === undefined ? leave() : $.evolve({ session: SwitcherSession.initial }).run(perform(entry, 'open'), ...leaving));
-        const sync = (patch: Partial<typeof Model.Type>, activeId?: string, ...then: readonly (typeof focusQuery)[]) => {
+        const commit = (entry: SwitcherEntry | undefined) => (entry === undefined ? leave() : $.evolve({ session: SwitcherSession.initial }).run(perform(entry, 'open'), ...leaveCommands));
+        const updateList = (patch: Partial<typeof Model.Type>, preferredKey = model.activeKey, ...followUps: readonly (typeof focusQuery)[]) => {
             const next = { ...model, ...patch };
-            const strip = moveStrip(mode, next, FocusStrip.Action.Synced({ activeId }));
-            return $.set({ ...next, strip }).run(...then, ...reveal(mode, strip));
+            const nextResults = SwitcherEntry.search(next.list, next.query);
+            const activeKey = (nextResults.find(({ item }) => item.key === preferredKey) ?? nextResults[Number.min(activeIndex, nextResults.length - 1)])?.item.key;
+            return $.set({ ...next, activeKey, startIndex: computeLayout({ ...next, activeKey }, nextResults).startIndex }).run(...followUps, ...reveal(mode, activeKey));
         };
-        const search = (query: string, ...then: readonly (typeof focusQuery)[]) => sync({ query, session: SwitcherSession.transition(model.session, SwitcherSession.Event.Queried({ query })) }, SwitcherEntry.search(model.list, query)[0]?.item.key, ...then);
-        const step = (delta: number, invoked: boolean) => {
-            const strip = moveStrip(mode, model, FocusStrip.Action.Stepped({ delta }));
-            return $.evolve({ strip, copyRefused: false, session: invoked && mode === 'overlay' ? SwitcherSession.transition(model.session, SwitcherSession.Event.Invoked()) : model.session }).run(...reveal(mode, strip));
-        };
-        const act = (entry: SwitcherEntry, action: typeof SwitcherEntry.Action.Type) => (action === 'open' ? commit(entry) : $.evolve({ actions: Option.none() }).run(perform(entry, action), focusQuery));
-        const run = (action: typeof SwitcherEntry.Action.Type) => (selected === undefined ? $.evolve({ actions: Option.none() }) : act(selected, action));
-        const release = () => (isStepping(model.session) ? commit(selected) : $.evolve({ session: SwitcherSession.transition(model.session, SwitcherSession.Event.Released()) }));
+        const search = (query: string, ...followUps: readonly (typeof focusQuery)[]) => updateList({ query, session: SwitcherSession.transition(model.session, SwitcherSession.Event.Queried({ query })) }, SwitcherEntry.search(model.list, query)[0]?.item.key, ...followUps);
+        const step = (delta: number, isInvocation: boolean) => updateList({ isCopyRefused: false, session: isInvocation && mode === 'overlay' ? SwitcherSession.transition(model.session, SwitcherSession.Event.Invoked()) : model.session }, entries.at((activeIndex + delta) % entries.length)?.key);
+        const runAction = (entry: SwitcherEntry, action: typeof SwitcherEntry.Action.Type) => (action === 'open' ? commit(entry) : $.evolve({ actions: Option.none() }).run(perform(entry, action), focusQuery));
+        const runOnSelected = (action: typeof SwitcherEntry.Action.Type) => (selectedEntry === undefined ? $.evolve({ actions: Option.none() }) : runAction(selectedEntry, action));
+        const release = () => (isStepping(model.session) ? commit(selectedEntry) : $.evolve({ session: SwitcherSession.transition(model.session, SwitcherSession.Event.Released()) }));
         const changeActions = (query: Option.Option<string>) => {
-            const open = Option.isSome(query);
-            const session = open && !SwitcherSession.State.guards.Latched(model.session) ? SwitcherSession.transition(model.session, SwitcherSession.Event.Queried({ query: model.query })) : model.session;
-            return $.evolve({ actions: query, session }).run(...(open === Option.isSome(model.actions) ? [] : [open ? focusActions : focusQuery]));
+            const isOpen = Option.isSome(query);
+            const session = isOpen && !SwitcherSession.State.guards.Latched(model.session) ? SwitcherSession.transition(model.session, SwitcherSession.Event.Queried({ query: model.query })) : model.session;
+            return $.evolve({ actions: query, session }).run(...(isOpen === Option.isSome(model.actions) ? [] : [isOpen ? focusActions : focusQuery]));
         };
         return Msg.match(message, {
-            Received: ({ message: incoming }) => Message.ToSwitcher.match(incoming, { Init: () => model, Step: ({ delta }) => step(delta, true), Released: release, Previews: ({ previews }) => $.evolve({ previews: { ...model.previews, ...previews } }) }),
-            Listed: ({ list }) => sync({ list }),
+            Received: ({ message: portMessage }) => Message.ToSwitcher.match(portMessage, { Init: () => model, Step: ({ delta }) => step(delta, true), Released: release, Previews: ({ previews }) => $.evolve({ previews: { ...model.previews, ...previews } }) }),
+            Listed: ({ list }) => updateList({ list }),
             Replaced: (change) => {
-                const removed = SwitcherEntry.keyOf(change.removed);
-                const added = SwitcherEntry.keyOf(change.added);
-                const open = model.list.open.map((entry) => (entry.key === removed && entry.tab !== undefined ? { ...entry, key: added, tab: { ...entry.tab, id: change.added } } : entry));
-                return sync({ list: { ...model.list, open } }, selected?.key === removed ? added : undefined);
+                const removedKey = SwitcherEntry.keyOf(change.removed);
+                const addedKey = SwitcherEntry.keyOf(change.added);
+                const openEntries = model.list.open.map((entry) => (entry.key === removedKey && entry.tab !== undefined ? { ...entry, key: addedKey, tab: { ...entry.tab, id: change.added } } : entry));
+                return updateList({ list: { ...model.list, open: openEntries } }, selectedEntry?.key === removedKey ? addedKey : undefined);
             },
-            CopyRefused: () => $.evolve({ copyRefused: true }),
-            Painted: () => $.evolve({ ready: true }).run(Send.make({ message: Message.FromSwitcher.cases.Painted.make({}) })),
-            Measured: ({ width }) => sync({ stripWidth: width }),
-            Stepped: ({ delta, invoked }) => step(delta, invoked),
-            StripAction: ({ action }) => {
-                const strip = moveStrip(mode, model, action, false);
-                return $.evolve({ strip }).run(...reveal(mode, strip));
-            },
+            CopyRefused: () => $.evolve({ isCopyRefused: true }),
+            Painted: () => $.evolve({ isReady: true }).run(Send.make({ message: Message.FromSwitcher.cases.Painted.make({}) })),
+            Measured: ({ width }) => updateList({ stripWidth: width }),
+            Stepped: ({ delta, isInvocation }) => step(delta, isInvocation),
+            Paged: ({ direction }) => updateList({}, entries[Number.clamp(activeIndex + direction * capacity, { minimum: 0, maximum: entries.length - 1 })]?.key),
+            Pointed: ({ key }) => updateList({}, key),
             Released: () => (SwitcherSession.isHeld(model.session) ? release() : model),
             Queried: ({ query }) => search(query),
             Typed: ({ text }) => search(`${model.query}${text}`, focusQuery),
-            Committed: ({ key }) => commit(key === undefined ? selected : entryOf(key)),
-            Jumped: ({ ordinal }) => (results[ordinal - 1] === undefined ? model : commit(results[ordinal - 1])),
-            Cancelled: ({ blurred }) => (blurred && model.focused ? model : leave()),
-            Focused: () => $.evolve({ focused: true }).run(Option.isSome(model.actions) ? focusActions : focusQuery),
-            Blurred: () => $.evolve({ focused: false }).run(HtmlCommand.waitForPaint(() => Msg.Cancelled({ blurred: true }))),
+            Committed: ({ key }) => commit(key === undefined ? selectedEntry : findEntry(key)),
+            Jumped: ({ ordinal }) => (entries[ordinal - 1] === undefined ? model : commit(entries[ordinal - 1])),
+            Cancelled: ({ isBlur }) => (isBlur && model.isFocused ? model : leave()),
+            Focused: () => $.evolve({ isFocused: true }).run(Option.isSome(model.actions) ? focusActions : focusQuery),
+            Blurred: () => $.evolve({ isFocused: false }).run(HtmlCommand.waitForPaint(() => Msg.Cancelled({ isBlur: true }))),
             ActionsChanged: ({ query }) => changeActions(query),
             ActionsToggled: () => changeActions(Option.isSome(model.actions) ? Option.none() : Option.some('')),
-            Ran: ({ action }) => run(action),
-            SplitToggled: () => (selected?.tab === undefined ? model : run(selected.tab.splitViewId === undefined ? 'split' : 'unsplit')),
+            Ran: ({ action }) => runOnSelected(action),
+            SplitToggled: () => (selectedEntry?.tab === undefined ? model : runOnSelected(selectedEntry.tab.splitViewId === undefined ? 'split' : 'unsplit')),
         });
     },
     view: (h, model) => {
-        const { mode, rtl, hostTabId } = h.props;
-        const { list, query, strip, previews, actions } = model;
-        const overlay = mode === 'overlay';
+        const { mode, isRtl, hostTabId } = h.props;
+        const { list, query, previews, actions } = model;
+        const isOverlay = mode === 'overlay';
         const results = SwitcherEntry.search(list, query);
-        const active = Number.max(
-            0,
-            results.findIndex(({ item }) => item.key === Option.getOrUndefined(strip.activeId)),
-        );
-        const selected = results[active]?.item;
-        const splitAt = (index: number) => results[index]?.item.tab?.splitViewId;
-        const layout = FocusStrip.place(FocusStrip.Layout.make({ ...STRIP, mode: 'spatial-anchor', slots: slotsFor(mode, model.stripWidth, results.length) }), { count: results.length, active, window: strip.window, rtl, coupled: (left, right) => splitAt(left) !== undefined && splitAt(left) === splitAt(right) });
+        const layout = computeLayout(model, results);
+        const selectedEntry = results[layout.activeIndex]?.item;
+        const mirror = (position: number) => (isRtl ? -position : position);
 
-        const pager = (edge: 'prev' | 'next', count: number) =>
+        const drawPager = (edge: 'prev' | 'next', count: number) =>
             h.button
                 .class(`overflow-chip ${edge}`)
-                .attrs({ type: 'button', 'aria-label': localized(edge === 'prev' ? 'previous_tabs' : 'next_tabs', `${count}`), 'aria-hidden': count === 0 ? 'true' : undefined, tabindex: count === 0 ? '-1' : '0' })
+                .attrs({ type: 'button', 'aria-label': getMessage(edge === 'prev' ? 'previous_tabs' : 'next_tabs', `${count}`), 'aria-hidden': count === 0 ? 'true' : undefined, tabindex: count === 0 ? '-1' : '0' })
                 .disabled(count === 0)
-                .on('click', Msg.StripAction({ action: FocusStrip.Action.Paged({ direction: edge === 'prev' ? -1 : 1 }) }))
-                .children(h.span.children((edge === 'prev') === rtl ? `${count} ›` : `‹ ${count}`));
-        const cards = layout.items.flatMap(({ index, x, scale, active: hero }) => Array.fromNullishOr(results[index]).map((result) => h.lazy(card, result, previews[result.item.url], hero, ...(overlay ? ([x, scale] as const) : []))));
-        const bridges = (overlay ? layout.couplings : []).map(({ leftIndex, centerX, width }) =>
+                .on('click', Msg.Paged({ direction: edge === 'prev' ? -1 : 1 }))
+                .children(h.span.children((edge === 'prev') === isRtl ? `${count} ›` : `‹ ${count}`));
+        const placements = isOverlay ? layout.items : results.map((_result, index) => ({ index, scale: 1, position: 0 }));
+        const cards = placements.flatMap(({ index, scale, position }) => Array.fromNullishOr(results[index]).map((result) => h.lazy(drawCard, result, previews[result.item.url], index === layout.activeIndex, ...(isOverlay ? ([mirror(position), scale] as const) : []))));
+        const bridges = (isOverlay ? layout.pairs : []).map(({ index, position, size }) =>
             h.div
-                .key(`bridge-${leftIndex}`)
+                .key(`bridge-${index}`)
                 .class('split-bridge')
                 .attrs(HIDDEN)
-                .style({ inlineSize: `${Number.max(0, width - 16)}px`, translate: `${centerX}px 0` }),
+                .style({ inlineSize: `${Number.max(0, size - 16)}px`, translate: `${mirror(position)}px 0` }),
         );
         const listbox = h.div
             .class('cards')
-            .attrs({ id: 'cards', role: 'listbox', 'aria-orientation': overlay ? 'horizontal' : 'vertical', 'aria-label': localized('cards') })
-            .onMount(Hover({ item: 'data-tab', current: Option.getOrUndefined(strip.activeId) }).pipe(Mount.map(Option.match({ onNone: () => Component.noop, onSome: (id) => Msg.StripAction({ action: FocusStrip.Action.Activated({ id }) }) }))))
-            .children(cards.length === 0 ? h.p.class('empty').children(localized('none')) : cards);
+            .attrs({ id: 'cards', role: 'listbox', 'aria-orientation': isOverlay ? 'horizontal' : 'vertical', 'aria-label': getMessage('cards') })
+            .onMount(Hover({ item: 'data-tab', current: model.activeKey }).pipe(Mount.map(Option.match({ onNone: () => Component.noop, onSome: (key) => Msg.Pointed({ key }) }))))
+            .children(cards.length === 0 ? h.p.class('empty').children(getMessage('none')) : cards);
 
         // --- [SEARCH_BAR]
 
-        const { host = '', tab } = selected ?? {};
+        const { host = '', tab } = selectedEntry ?? {};
         const details = [
-            selected !== undefined && tab === undefined ? h.span.class('tab-tag').children(localized('recently_closed')) : undefined,
-            model.copyRefused
+            selectedEntry !== undefined && tab === undefined ? h.span.class('tab-tag').children(getMessage('recently_closed')) : undefined,
+            model.isCopyRefused
                 ? h.span
                       .class('tab-tag')
                       .attr('role', 'status')
-                      .children(localized('copy_refused', formatForDisplay(hotkeys.copy)))
+                      .children(getMessage('copy_refused', formatForDisplay(hotkeys.copy)))
                 : undefined,
-            tab?.elsewhere === true ? h.span.class('tab-tag').children(localized('other_window')) : undefined,
+            tab?.isInOtherWindow === true ? h.span.class('tab-tag').children(getMessage('other_window')) : undefined,
             tab !== undefined && tab.copies > 1 ? h.span.class('tab-tag').children(`×${tab.copies}`) : undefined,
-            tab?.splitViewId === undefined ? undefined : h.span.class('tab-tag').children(icon(h, 'split', localized('split_view'))),
-            ...(tab?.group === undefined || tab.group.title === '' ? [] : [groupDot(h, tab.group.color), h.span.class('tab-group').children(tab.group.title), h.span.attrs(HIDDEN).children('·')]),
+            tab?.splitViewId === undefined ? undefined : h.span.class('tab-tag').children(drawIcon(h, 'split', getMessage('split_view'))),
+            ...(tab?.group === undefined || tab.group.title === '' ? [] : [drawGroupDot(h, tab.group.color), h.span.class('tab-group').children(tab.group.title), h.span.attrs(HIDDEN).children('·')]),
             ...(host === '' ? [] : [h.span.class('tab-host').children(host), h.span.attrs(HIDDEN).children('·')]),
-            h.span.class('tab-position').children(`${selected === undefined ? 0 : active + 1}/${results.length}`),
+            h.span.class('tab-position').children(`${selectedEntry === undefined ? 0 : layout.activeIndex + 1}/${results.length}`),
         ];
         const queryInput = h.input
             .ref(Query)
             .class('query-input')
-            .attrs({ ...INPUT_BASE, role: 'combobox', 'aria-controls': 'cards', 'aria-expanded': 'true', 'aria-autocomplete': 'list', 'aria-label': localized('query'), 'aria-activedescendant': selected && `card-${selected.key}`, placeholder: localized('search_placeholder') })
+            .attrs({ ...INPUT_BASE, role: 'combobox', 'aria-controls': 'cards', 'aria-expanded': 'true', 'aria-autocomplete': 'list', 'aria-label': getMessage('query'), 'aria-activedescendant': selectedEntry && `card-${selectedEntry.key}`, placeholder: getMessage('search_placeholder') })
             .value(query)
             .on('input', ({ value }) => Msg.Queried({ query: value }))
             .on('pointerdown', Msg.Queried({ query }));
         const sheetButton = h.button
             .class('kbd-chip')
-            .attrs({ type: 'button', 'aria-label': `${localized('actions')} ${formatForDisplay(sheetHotkey)}`, 'aria-keyshortcuts': formatForAria(sheetHotkey) ?? undefined, 'aria-expanded': `${Option.isSome(actions)}` })
+            .attrs({ type: 'button', 'aria-label': `${getMessage('actions')} ${formatForDisplay(sheetHotkey)}`, 'aria-keyshortcuts': formatForAria(sheetHotkey) ?? undefined, 'aria-expanded': `${Option.isSome(actions)}` })
             .on('click', Msg.ActionsToggled())
             .children(formatForDisplay(sheetHotkey));
 
@@ -420,12 +428,12 @@ const Switcher = Html.component({ name: 'Switcher', props: Opening, model: Model
 
         const labels = { ...LABELS, ...(tab === undefined && { open: 'action_restore' as const }), ...(tab?.muted === true && { mute: 'action_unmute' as const }), ...(tab?.pinned === true && { pin: 'action_unpin' as const }) };
         const items =
-            selected === undefined
+            selectedEntry === undefined
                 ? []
                 : SwitcherEntry.actions(
-                      selected,
+                      selectedEntry,
                       list.open.find((entry) => entry.tab?.id === hostTabId),
-                  ).map((value) => ({ value, label: localized(labels[value]) }));
+                  ).map((value) => ({ value, label: getMessage(labels[value]) }));
         const sheet = Option.map(actions, (inputValue) =>
             ActionCombobox(h, {
                 key: 'actions',
@@ -444,9 +452,9 @@ const Switcher = Html.component({ name: 'Switcher', props: Opening, model: Model
                             h.input
                                 .ref(Actions)
                                 .class('action-input')
-                                .attrs({ ...INPUT_BASE, placeholder: localized('actions_placeholder'), 'aria-label': localized('actions') }),
+                                .attrs({ ...INPUT_BASE, placeholder: getMessage('actions_placeholder'), 'aria-label': getMessage('actions') }),
                         ),
-                        combobox.empty(h.div.class('action-empty')).children(localized('actions_empty')),
+                        combobox.empty(h.div.class('action-empty')).children(getMessage('actions_empty')),
                         combobox.list(h.div.class('action-list')).children(
                             combobox.items.map(({ value, label }) =>
                                 combobox
@@ -460,18 +468,18 @@ const Switcher = Html.component({ name: 'Switcher', props: Opening, model: Model
         ).pipe(Option.getOrUndefined);
         return h.div
             .class('panel')
-            .attrs({ 'data-mode': mode, 'data-latched': `${SwitcherSession.State.guards.Latched(model.session)}`, 'data-ready': `${model.ready}` })
+            .attrs({ 'data-mode': mode, 'data-latched': `${SwitcherSession.State.guards.Latched(model.session)}`, 'data-ready': `${model.isReady}` })
             .onMount(PanelSize())
             .children(
-                h.div.class('strip').children(overlay ? pager('prev', strip.window.beforeCount) : undefined, listbox, ...bridges, overlay ? pager('next', strip.window.afterCount) : undefined),
+                h.div.class('strip').children(isOverlay ? drawPager('prev', layout.previousCount) : undefined, listbox, ...bridges, isOverlay ? drawPager('next', layout.nextCount) : undefined),
                 h.search.class('search-bar').children(
-                    overlay
+                    isOverlay
                         ? h.div
                               .class('selected-indicator')
                               .attrs(HIDDEN)
-                              .style({ '--indicator-x': `${layout.heroX}px` })
+                              .style({ '--indicator-x': `${mirror(layout.items.find(({ offset }) => offset === 0)?.position ?? 0)}px` })
                         : undefined,
-                    icon(h, 'search'),
+                    drawIcon(h, 'search'),
                     queryInput,
                     h.div.class('tab-details').children(...details, sheetButton),
                 ),
@@ -483,16 +491,16 @@ const Switcher = Html.component({ name: 'Switcher', props: Opening, model: Model
 const openSwitcher = Effect.gen(function* () {
     const mode = globalThis.top === globalThis.window ? 'popup' : 'overlay';
     const port = yield* ExtensionPort.open(browser.runtime.connect({ name: location.hash.slice(1) }), { incoming: Message.ToSwitcher, outgoing: Message.FromSwitcher });
-    const [[init, messages], tab, read] = yield* Effect.all(
+    const [[init, messages], tab, snapshot] = yield* Effect.all(
         [port.messages.pipe(Stream.peel(Sink.head())), ExtensionError.call<chrome.tabs.Tab | undefined>('host tab', () => (mode === 'popup' ? browser.tabs.query({ active: true, lastFocusedWindow: true }).then(([active]) => active) : browser.tabs.getCurrent())), SwitcherEntry.query],
         { concurrency: 'unbounded' },
     );
-    const { css, recent, held, delta } = yield* Effect.fromOption(Option.filter(init, Message.ToSwitcher.guards.Init));
+    const { css, recent, isHeld, delta } = yield* Effect.fromOption(Option.filter(init, Message.ToSwitcher.guards.Init));
     const failed = yield* Deferred.make<void>();
     const hostTabId = tab?.id ?? browser.tabs.TAB_ID_NONE;
     const send = (message: typeof Message.FromSwitcher.Type) => Effect.ignoreCause(port.send(message));
     const services = Layer.merge(Layer.succeed(SwitcherPort, { messages, send }), Send.toLayer(Effect.succeed(({ message }) => send(message))));
-    yield* BrowserHost.mountEffect(Switcher, { mode, css, width: innerWidth, recent, held, delta, hostTabId, incognito: browser.extension.inIncognitoContext, rtl: document.documentElement.matches(':dir(rtl)'), list: SwitcherEntry.list(read, hostTabId, recent) }, document.body, {
+    yield* BrowserHost.mountEffect(SwitcherView, { mode, css, width: innerWidth, recent, isHeld, delta, hostTabId, isIncognito: browser.extension.inIncognitoContext, isRtl: document.documentElement.matches(':dir(rtl)'), list: SwitcherEntry.list(snapshot, hostTabId, recent) }, document.body, {
         fallback: (_failure, h) => {
             Deferred.doneUnsafe(failed, Effect.void);
             return h.p();

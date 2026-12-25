@@ -26,7 +26,7 @@ class SshCertificate extends Data.Class<{
     readonly authority: SshKey;
     readonly criticalOptions: Record.ReadonlyRecord<string, string>;
     readonly extensions: Record.ReadonlyRecord<string, string>;
-    readonly signed: Uint8Array;
+    readonly signedData: Uint8Array;
     readonly signature: Uint8Array;
     readonly comment?: string;
 }> {
@@ -85,7 +85,7 @@ class SshCertificate extends Data.Class<{
     });
 
     override toString() {
-        return [certificateType(this.publicKey.type), Bytes.concat([this.signed, Wire.pack([this.signature])]).toBase64(), ...Array.fromNullishOr(this.comment)].join(' ');
+        return [certificateType(this.publicKey.type), Bytes.concat([this.signedData, Wire.pack([this.signature])]).toBase64(), ...Array.fromNullishOr(this.comment)].join(' ');
     }
 
     verify(
@@ -95,13 +95,13 @@ class SshCertificate extends Data.Class<{
             principal,
             allowWildcardPrincipal = false,
             knownCriticalOptions = [],
-            at,
-        }: { readonly type?: keyof typeof ROLE | undefined; readonly principal?: string | undefined; readonly allowWildcardPrincipal?: boolean | undefined; readonly knownCriticalOptions?: readonly string[] | undefined; readonly at?: DateTime.DateTime.Input | undefined } = {},
+            verifyTime,
+        }: { readonly type?: keyof typeof ROLE | undefined; readonly principal?: string | undefined; readonly allowWildcardPrincipal?: boolean | undefined; readonly knownCriticalOptions?: readonly string[] | undefined; readonly verifyTime?: DateTime.DateTime.Input | undefined } = {},
     ) {
         const knownOptions = new Set(knownCriticalOptions);
         return Effect.gen({ self: this }, function* () {
-            const now = yield* moment(at, 'invalid verification time');
-            const holds =
+            const now = yield* moment(verifyTime, 'invalid verification time');
+            const isValid =
                 Mac.timingSafeEqual(authority.data, this.authority.data) &&
                 Option.exists(this.validAfter, Order.isLessThanOrEqualTo(DateTime.Order)(now)) &&
                 Option.match(this.validBefore, { onNone: () => true, onSome: Order.isGreaterThan(DateTime.Order)(now) }) &&
@@ -110,7 +110,7 @@ class SshCertificate extends Data.Class<{
                 Record.keys(this.criticalOptions).every((name) => knownOptions.has(name));
             const algorithm = AlgorithmRegistry.get(parseSignature(this.signature).algorithm);
             const key = yield* attempt('certificate authority key', () => new SshPublicKey(parsePublicKey(this.authority.toString())).toWebCrypto());
-            return holds && (yield* attempt('certificate verification', () => algorithm.verify({ publicKey: key, signature: algorithm.decodeSignature({ signature: this.signature }).signature, data: this.signed, crypto: getCrypto() })));
+            return isValid && (yield* attempt('certificate verification', () => algorithm.verify({ publicKey: key, signature: algorithm.decodeSignature({ signature: this.signature }).signature, data: this.signedData, crypto: getCrypto() })));
         }).pipe(Effect.withSpan('SshCertificate.verify'));
     }
 }
@@ -143,7 +143,7 @@ const read = ({ keyData, comment }: { readonly keyData: Uint8Array; readonly com
     };
     reader.readMpInt();
     const authority = reader.readMpInt();
-    return new SshCertificate({ ...parts, authority: new SshKey({ type: new SshReader(authority).readString(), data: authority }), signed: keyData.subarray(0, reader.getOffset()), signature: reader.readMpInt(), ...(comment !== undefined && { comment }) });
+    return new SshCertificate({ ...parts, authority: new SshKey({ type: new SshReader(authority).readString(), data: authority }), signedData: keyData.subarray(0, reader.getOffset()), signature: reader.readMpInt(), ...(comment !== undefined && { comment }) });
 };
 const option = (reader: SshReader) => [reader.readString(), reader.readUint32() === 0 ? '' : reader.readString()] as const;
 const optionFields = (options: Record.ReadonlyRecord<string, string>) => Array.sortWith(Record.toEntries(options), ([name]) => name, String.Order).flatMap(([name, value]) => [name, value === '' ? '' : [value]]);

@@ -3,7 +3,7 @@ import { layer } from '@effect/platform-node/NodeServices';
 import { assert, it } from '@effect/vitest';
 import { SshConnection } from '@rasm/ssh/connection';
 import { SshError } from '@rasm/ssh/errors';
-import { fakeControlMaster } from '@rasm/testing/ssh/fake-control-master';
+import { fakeControlMaster } from '@rasm/testing/fake-control-master';
 import { Array, Bytes, ByteSize, DateTime, Deferred, Effect, Exit, Fiber, FileSystem, Function, Option, Order, Queue, Schema, Scope, Stream, Struct } from 'effect';
 import { Sshd } from '#/sshd';
 

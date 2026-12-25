@@ -24,20 +24,20 @@ class ExtensionAction extends Data.Class<{
 
     show(tabId?: number) {
         const { action } = browser;
-        const at = tabId === undefined ? {} : { tabId };
+        const target = tabId === undefined ? {} : { tabId };
         const openPopup = (popup: string) => {
             const panel = 'sidePanel' in browser ? browser.sidePanel : undefined;
-            return Promise.all([action.setPopup({ ...at, popup }), tabId === undefined ? panel?.setPanelBehavior({ openPanelOnActionClick: false }) : panel?.setOptions({ tabId, enabled: false })]);
+            return Promise.all([action.setPopup({ ...target, popup }), tabId === undefined ? panel?.setPanelBehavior({ openPanelOnActionClick: false }) : panel?.setOptions({ tabId, enabled: false })]);
         };
         return ExtensionError.call('toolbar action', () =>
             Promise.all([
-                UndefinedOr.map(this.badge, (badge) => action.setBadgeText({ ...at, text: Predicate.isString(badge) ? badge : countText(badge) })),
-                UndefinedOr.map(this.colors, ({ background, text }) => Promise.all([action.setBadgeBackgroundColor({ ...at, color: background }), action.setBadgeTextColor({ ...at, color: text })])),
-                UndefinedOr.map(this.title, (title) => action.setTitle({ ...at, title })),
-                UndefinedOr.map(this.icon, (icon) => action.setIcon({ ...at, ...icon })),
+                UndefinedOr.map(this.badge, (badge) => action.setBadgeText({ ...target, text: Predicate.isString(badge) ? badge : countText(badge) })),
+                UndefinedOr.map(this.colors, ({ background, text }) => Promise.all([action.setBadgeBackgroundColor({ ...target, color: background }), action.setBadgeTextColor({ ...target, color: text })])),
+                UndefinedOr.map(this.title, (title) => action.setTitle({ ...target, title })),
+                UndefinedOr.map(this.icon, (icon) => action.setIcon({ ...target, ...icon })),
                 UndefinedOr.map(this.enabled, (enabled) => action[enabled ? 'enable' : 'disable'](tabId)),
                 UndefinedOr.map(this.opens, (opens) =>
-                    Match.valueTags(opens, { Click: () => openPopup(''), Popup: ({ path }) => openPopup(path), SidePanel: ({ path }) => Promise.all([browser.sidePanel.setOptions({ ...at, path, enabled: true }), browser.sidePanel.setPanelBehavior({ openPanelOnActionClick: true })]) }),
+                    Match.valueTags(opens, { Click: () => openPopup(''), Popup: ({ path }) => openPopup(path), SidePanel: ({ path }) => Promise.all([browser.sidePanel.setOptions({ ...target, path, enabled: true }), browser.sidePanel.setPanelBehavior({ openPanelOnActionClick: true })]) }),
                 ),
             ]),
         ).pipe(Effect.asVoid);

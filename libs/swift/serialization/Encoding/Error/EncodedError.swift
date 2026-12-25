@@ -101,6 +101,12 @@ public struct EncodedResult<Success: Encodable & Sendable>: Encodable, Sendable 
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+extension KeyedEncodingContainer {
+    public mutating func encodeIfPresent(_ result: Result<some Encodable & Sendable, some Error>?, forKey key: Key) throws(any Error) {
+        try encodeIfPresent(result.map { result in EncodedResult(result) }, forKey: key)
+    }
+}
+
 extension Error {
     public var underlyingErrors: [any Error] {
         switch self {

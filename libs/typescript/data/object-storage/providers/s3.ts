@@ -31,7 +31,7 @@ const classify = ObjectStorageError.classify(
 );
 const encodeParameters = Schema.encodeSync(Parameters);
 const decodeParameters = Schema.decodeSync(Parameters);
-const describe = (key: string, properties: HeadObjectOutput & Pick<_Object, 'Size'>, size = properties.ContentLength ?? properties.Size ?? 0) => ({
+const toObjectInfo = (key: string, properties: HeadObjectOutput & Pick<_Object, 'Size'>, size = properties.ContentLength ?? properties.Size ?? 0) => ({
     ...decodeParameters(properties),
     key,
     size,
@@ -87,7 +87,7 @@ const S3 = ObjectStorage.driver(
         const head = (Key: string) =>
             Effect.map(
                 request((options) => client.send(new HeadObjectCommand({ Bucket: bucket, Key, ChecksumMode: 'ENABLED' }), options)),
-                (properties) => describe(Key, properties),
+                (properties) => toObjectInfo(Key, properties),
             );
         return {
             head,
@@ -97,7 +97,7 @@ const S3 = ObjectStorage.driver(
                     ({ Body, ...properties }: Omit<GetObjectCommandOutput, 'Body'> & { readonly Body?: { readonly transformToWebStream: () => ReadableStream<Uint8Array> } }) => {
                         const partial = UndefinedOr.map(properties.ContentRange, resolveServedRange);
                         return {
-                            info: describe(Key, { ...properties, ChecksumSHA256: partial === undefined ? properties.ChecksumSHA256 : undefined }, partial?.totalSize),
+                            info: toObjectInfo(Key, { ...properties, ChecksumSHA256: partial === undefined ? properties.ChecksumSHA256 : undefined }, partial?.totalSize),
                             range: partial?.served,
                             stream: UndefinedOr.match(Body, { onUndefined: () => Stream.empty, onDefined: (body) => Stream.fromReadableStream<Uint8Array, ReturnType<typeof classify>>({ evaluate: () => body.transformToWebStream(), onError: classify }) }),
                         };
@@ -107,7 +107,7 @@ const S3 = ObjectStorage.driver(
                 entries: ({ prefix, delimiter }, pageSize) =>
                     Effect.map(Effect.abortSignal, (abortSignal) => Stream.fromAsyncIterable(paginateListObjectsV2({ client, stopOnSameToken: true, pageSize: Math.min(pageSize, MAX_KEYS) }, { Bucket: bucket, Prefix: prefix, Delimiter: delimiter }, { abortSignal }), classify)).pipe(
                         Stream.unwrap,
-                        Stream.map(({ Contents = [], CommonPrefixes = [] }) => [...Contents.flatMap(({ Key, ...properties }) => (Key === undefined ? [] : [describe(Key, properties)])), ...CommonPrefixes.map(Struct.get('Prefix')).filter(Predicate.isNotUndefined)]),
+                        Stream.map(({ Contents = [], CommonPrefixes = [] }) => [...Contents.flatMap(({ Key, ...properties }) => (Key === undefined ? [] : [toObjectInfo(Key, properties)])), ...CommonPrefixes.map(Struct.get('Prefix')).filter(Predicate.isNotUndefined)]),
                         Stream.flattenIterable,
                     ),
             },

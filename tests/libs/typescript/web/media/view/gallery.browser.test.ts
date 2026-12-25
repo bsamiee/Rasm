@@ -35,15 +35,15 @@ const carried = () => Effect.promise(() => expect.poll(() => ['old', 'new'].map(
 it.live(
     'reaches every picture by arrow from one tab stop, and opens the one reached',
     Effect.fnUntraced(function* () {
-        const { keys, focused } = yield* openCase(GalleryCases.album);
+        const { keyboard, expectFocus } = yield* openCase(GalleryCases.album);
         yield* Effect.promise(() => userEvent.click(page.getByRole('button', { name: 'Before' })));
-        yield* keys('{Tab}');
-        yield* focused(opener('Quay'));
-        yield* keys('{Tab}');
-        yield* focused(page.getByRole('button', { name: 'After' }));
-        yield* keys('{Shift>}{Tab}{/Shift}{ArrowRight}{ArrowDown}');
-        yield* focused(opener('Roof'));
-        yield* keys('{Enter}');
+        yield* keyboard('{Tab}');
+        yield* expectFocus(opener('Quay'));
+        yield* keyboard('{Tab}');
+        yield* expectFocus(page.getByRole('button', { name: 'After' }));
+        yield* keyboard('{Shift>}{Tab}{/Shift}{ArrowRight}{ArrowDown}');
+        yield* expectFocus(opener('Roof'));
+        yield* keyboard('{Enter}');
         yield* shows('Roof');
     }),
 );
@@ -51,27 +51,27 @@ it.live(
 it.live(
     'gives focus back to the picture last seen, not the one pressed',
     Effect.fnUntraced(function* () {
-        const { keys, focused } = yield* openCase(GalleryCases.album);
+        const { keyboard, expectFocus } = yield* openCase(GalleryCases.album);
         yield* Effect.promise(() => userEvent.click(opener('Section')));
         yield* shows('Section');
-        yield* keys('{ArrowRight}');
+        yield* keyboard('{ArrowRight}');
         yield* shows('Reading room');
-        yield* keys('{ArrowRight}');
+        yield* keyboard('{ArrowRight}');
         yield* shows('Stair');
-        yield* keys('{Escape}');
+        yield* keyboard('{Escape}');
         yield* closes();
-        yield* focused(opener('Stair'));
+        yield* expectFocus(opener('Stair'));
     }),
 );
 
 it.live(
     'carries the pressed picture into the lightbox, and the one last seen back to its place',
     Effect.fnUntraced(function* () {
-        const { keys } = yield* openCase(GalleryCases.album);
+        const { keyboard } = yield* openCase(GalleryCases.album);
         yield* Effect.all([carried(), Effect.promise(() => userEvent.click(opener('Reading room')))], { concurrency: 'unbounded' });
         yield* shows('Reading room');
         yield* Effect.promise(() => expect.poll(() => document.activeViewTransition ?? null).toBeNull());
-        yield* Effect.all([carried(), keys('{Escape}')], { concurrency: 'unbounded' });
+        yield* Effect.all([carried(), keyboard('{Escape}')], { concurrency: 'unbounded' });
         yield* closes();
     }),
 );
@@ -79,10 +79,10 @@ it.live(
 it.live(
     'steps to the next picture on the left in a right-to-left page',
     Effect.fnUntraced(function* () {
-        const { keys } = yield* openCase(GalleryCases.mirrored);
+        const { keyboard } = yield* openCase(GalleryCases.mirrored);
         yield* Effect.promise(() => userEvent.click(opener('Section')));
         yield* shows('Section');
-        yield* keys('{ArrowLeft}');
+        yield* keyboard('{ArrowLeft}');
         yield* shows('Reading room');
     }),
 );

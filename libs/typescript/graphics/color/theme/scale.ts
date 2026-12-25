@@ -7,7 +7,7 @@ import { ViewingConditions } from '#/vision/viewing-conditions';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-class Scale extends Schema.Class<Scale, { readonly brand: unique symbol }>('Scale')({ backdrops: Schema.NonEmptyArray(Color), stops: Schema.NonEmptyArray(Color), viewing: Schema.optionalKey(ViewingConditions) }) {
+class ColorScale extends Schema.Class<ColorScale, { readonly brand: unique symbol }>('ColorScale')({ backdrops: Schema.NonEmptyArray(Color), stops: Schema.NonEmptyArray(Color), viewing: Schema.optionalKey(ViewingConditions) }) {
     static readonly solve = (
         seed: Color,
         {
@@ -16,8 +16,8 @@ class Scale extends Schema.Class<Scale, { readonly brand: unique symbol }>('Scal
             gamut: name = 'sRGB',
             shift = 0,
             viewing,
-        }: { readonly backdrops: Array.NonEmptyReadonlyArray<Color>; readonly targets: Array.NonEmptyReadonlyArray<typeof Color.Contrast.Type>; readonly gamut?: typeof Color.Gamut.Type | undefined; readonly shift?: number; readonly viewing?: ViewingConditions | undefined },
-    ): Result.Result<Scale, ColorError> => {
+        }: { readonly backdrops: Array.NonEmptyReadonlyArray<Color>; readonly targets: Array.NonEmptyReadonlyArray<typeof Color.ContrastRequirement.Type>; readonly gamut?: typeof Color.Gamut.Type | undefined; readonly shift?: number; readonly viewing?: ViewingConditions | undefined },
+    ): Result.Result<ColorScale, ColorError> => {
         const view = viewing?.view();
         const { [name]: gamut } = Color.gamuts;
         const [anchor, chroma, hue] = seed.to(spaces.OKLCH).coords;
@@ -41,7 +41,7 @@ class Scale extends Schema.Class<Scale, { readonly brand: unique symbol }>('Scal
             Order.mapInput(Number.Order, (end: number) => {
                 const color = tone(end);
                 return Array.min(
-                    Array.map(targets, (level) => color.margin(backdrops, { level, view })),
+                    Array.map(targets, (requirement) => color.margin(backdrops, { requirement, view })),
                     Number.Order,
                 );
             }),
@@ -50,18 +50,18 @@ class Scale extends Schema.Class<Scale, { readonly brand: unique symbol }>('Scal
             backdropLightnesses(backdrops),
             Order.mapInput(Number.Order, (lightness: number) => Math.abs(extreme - lightness)),
         );
-        const reached = Array.map(targets, (level) =>
+        const reached = Array.map(targets, (requirement) =>
             Result.fromOption(
-                Color.solve(tone, (color) => color.meetsMinimum(backdrops, { level, view }), { start, end: extreme }),
+                Color.solve(tone, (color) => color.meetsMinimum(backdrops, { requirement, view }), { start, end: extreme }),
                 () => {
                     const closest = tone(extreme);
-                    const { measure, required, reached: best } = Option.getOrThrow(closest.weakest(backdrops, { level, view }));
+                    const { measure, required, reached: best } = Option.getOrThrow(closest.weakest(backdrops, { requirement, view }));
                     return ColorError.of({ _tag: 'Unsolved', measure, required, reached: best }, 'scale', undefined, { closest });
                 },
             ),
         );
         return Result.map(Result.all(reached), (stops) =>
-            Scale.make({
+            ColorScale.make({
                 backdrops,
                 stops: pipe(
                     stops,
@@ -73,8 +73,8 @@ class Scale extends Schema.Class<Scale, { readonly brand: unique symbol }>('Scal
         );
     };
 
-    at(level: typeof Color.Contrast.Type): Option.Option<Color> {
-        return Array.findFirst(this.stops, (color) => color.meetsMinimum(this.backdrops, { level, view: this.viewing?.view() }));
+    at(requirement: typeof Color.ContrastRequirement.Type): Option.Option<Color> {
+        return Array.findFirst(this.stops, (color) => color.meetsMinimum(this.backdrops, { requirement, view: this.viewing?.view() }));
     }
 }
 
@@ -84,4 +84,4 @@ const backdropLightnesses = Function.memoize((backdrops: Array.NonEmptyReadonlyA
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Scale };
+export { ColorScale };

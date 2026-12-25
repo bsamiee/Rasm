@@ -63,7 +63,7 @@ const make = Effect.fnUntraced(function* (focused: () => Renderable | null) {
     const host = yield* OpenTui.Host;
     const counter = yield* Ref.make(0);
     const lanes = new Map<number, Semaphore.Semaphore>();
-    const restack = (change: (entries: readonly Entry[]) => readonly Entry[]) => {
+    const updateStack = (change: (entries: readonly Entry[]) => readonly Entry[]) => {
         registry.update(stack, change);
         registry.set(Keyboard.minimumScope, Option.match(topDialog(registry.get(stack)), { onNone: () => 0, onSome: ({ id }) => id }));
     };
@@ -95,13 +95,13 @@ const make = Effect.fnUntraced(function* (focused: () => Renderable | null) {
                 Effect.sync(() => {
                     const opener = Array.fromNullishOr(kind === 'dialog' ? focused() : null);
                     opener.forEach((node) => host.blur(node));
-                    restack(Array.append(entry));
+                    updateStack(Array.append(entry));
                     return opener;
                 }),
                 (opener) =>
                     Effect.sync(() => {
                         lanes.delete(id);
-                        restack(Array.filter((other) => other.id !== id));
+                        updateStack(Array.filter((other) => other.id !== id));
                         opener.forEach((node) => host.focus(node));
                     }),
             );
@@ -140,7 +140,7 @@ const trapFocus = Mount.make('@rasm/tui/Overlay/TrapFocus', { args: { id: Schema
 );
 
 const Panel = Component.provide(
-    OpenTui.component({ name: 'OverlayPanel', props: Schema.Struct({ entry: Schema.declare((value): value is Entry => Predicate.hasProperty(value, 'draw')), ground: ColorScheme.Ground, focused: Schema.Boolean }), model: Size, message: Message, reads: { ...TuiTheme.reads, ...TuiScreen.shared } }).make({
+    OpenTui.component({ name: 'OverlayPanel', props: Schema.Struct({ entry: Schema.declare((value): value is Entry => Predicate.hasProperty(value, 'draw')), ground: ColorScheme.Background, focused: Schema.Boolean }), model: Size, message: Message, reads: { ...TuiTheme.reads, ...TuiScreen.shared } }).make({
         init: () => ({ width: 0, height: 0 }),
         update: ($, message) => Message.match(message, { Measured: ({ size }) => size, Answered: ({ answer }) => $.run(answerOverlay.make({ answer })) }),
         subscriptions: ({ props }) => [UndefinedOr.map(props.entry.close, (close) => TuiKeymap.subscribe([{ on: 'dismiss', message: Message.Answered({ answer: close('escape-key') }) }], 'fallback'))],
@@ -150,9 +150,9 @@ const Panel = Component.provide(
             const theme = TuiTheme.from(h.reads).on(ground);
             const inner = theme.bounds(safeArea);
             const maxWidth = Math.min(theme.measure, inner.width);
-            const framed = UndefinedOr.match(entry.box, { onUndefined: () => ({ maxWidth: inner.width }), onDefined: ({ wide, ...caption }) => ({ ...theme.box({ ...caption, focused, maxWidth }), ...theme.inset('inset'), width: wide === true ? maxWidth : undefined }) });
-            const content = h.box.style({ ...framed, maxHeight: inner.height, flexDirection: 'column' }).children(TuiTheme.Surface(h, { props: { ground }, view: () => entry.draw(h) }));
-            const placed = Placement.match(entry.placement, {
+            const boxStyle = UndefinedOr.match(entry.box, { onUndefined: () => ({ maxWidth: inner.width }), onDefined: ({ wide, ...caption }) => ({ ...theme.box({ ...caption, focused, maxWidth }), ...theme.inset('inset'), width: wide === true ? maxWidth : undefined }) });
+            const content = h.box.style({ ...boxStyle, maxHeight: inner.height, flexDirection: 'column' }).children(TuiTheme.Surface(h, { props: { ground }, view: () => entry.draw(h) }));
+            const placedView = Placement.match(entry.placement, {
                 Aligned: ({ horizontal, vertical }) =>
                     h.box
                         .style({ position: 'absolute', left: inner.x, top: inner.y + Math.floor(inner.height * ALIGNMENTS[vertical].at), width: inner.width, height: 0, flexDirection: 'column', alignItems: ALIGNMENTS[horizontal].flex, justifyContent: ALIGNMENTS[vertical].flex })
@@ -170,8 +170,8 @@ const Panel = Component.provide(
                 ? h.box
                       .style({ position: 'absolute', top: 0, left: 0 })
                       .onMount(trapFocus({ id: entry.id }))
-                      .children(placed)
-                : placed;
+                      .children(placedView)
+                : placedView;
         },
     }),
     ({ entry }) => Layer.succeed(Keyboard.Scope, entry.kind === 'toast' ? Infinity : entry.id),
@@ -202,7 +202,7 @@ class TuiOverlay extends Context.Service<TuiOverlay, Effect.Success<ReturnType<t
         update: ($, answered) => $.run(answerOverlay.make(Struct.pick(answered, ['answer']))),
         view: (h) => {
             const { press, stack: entries, viewport } = h.reads;
-            const { literals } = ColorScheme.Raised;
+            const { literals } = ColorScheme.ElevatedBackground;
             const top = topDialog(entries);
             const layers = entries.filter(({ kind }) => kind !== 'toast');
             const beneath = layers.filter(({ id }) => Option.exists(top, (dialog) => id < dialog.id));

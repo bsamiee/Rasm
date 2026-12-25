@@ -169,53 +169,53 @@ it.effect(
 it.live(
     'lets a mouse reach the popup its row opened and press a button there, then turns to another row, and ends in a frame beside its popup',
     Effect.fnUntraced(function* () {
-        const { point, reads, within } = yield* openCase(HoverCases.previews);
-        const at = within(page.getByRole('list', { name: 'Sheets' }));
-        yield* point(at(20, 50), at(22, 50));
-        yield* reads('Previews', 'S2');
-        yield* point(at(150, 60), at(180, 85), at(210, 90), at(260, 100));
+        const { pointer, expectStatus, coordsIn } = yield* openCase(HoverCases.previews);
+        const at = coordsIn(page.getByRole('list', { name: 'Sheets' }));
+        yield* pointer(at(20, 50), at(22, 50));
+        yield* expectStatus('Previews', 'S2');
+        yield* pointer(at(150, 60), at(180, 85), at(210, 90), at(260, 100));
         yield* Effect.promise(() => userEvent.click(page.getByRole('button', { name: 'Open S2' })));
-        yield* reads('Previews', 'S2');
-        yield* point(at(100, 140));
-        yield* reads('Previews', 'S2 S4');
-        yield* point(at(180, 145), at(260, 150));
-        yield* reads('Previews', 'S2 S4');
-        yield* point(at(640, 150));
-        yield* reads('Previews', 'S2 S4 none');
+        yield* expectStatus('Previews', 'S2');
+        yield* pointer(at(100, 140));
+        yield* expectStatus('Previews', 'S2 S4');
+        yield* pointer(at(180, 145), at(260, 150));
+        yield* expectStatus('Previews', 'S2 S4');
+        yield* pointer(at(640, 150));
+        yield* expectStatus('Previews', 'S2 S4 none');
     }),
 );
 
 it.live(
     'follows the pointer from row to row, never a list that scrolls under it',
     Effect.fnUntraced(function* () {
-        const { heard, point, reads, within } = yield* openCase(HoverCases.rows);
-        const at = within(list);
-        yield* point(at(20, 10), at(22, 10), at(22, 50));
-        yield* reads('Reports', 'L1 L2');
-        const entered = yield* heard('pointerover');
+        const { recordEvents, pointer, expectStatus, coordsIn } = yield* openCase(HoverCases.rows);
+        const at = coordsIn(list);
+        yield* pointer(at(20, 10), at(22, 10), at(22, 50));
+        yield* expectStatus('Reports', 'L1 L2');
+        const entered = yield* recordEvents('pointerover');
         list.element().scrollBy({ top: 80, behavior: 'instant' });
         yield* Effect.promise(() => expect.poll(() => entered().length).toBeGreaterThan(0));
-        yield* point(at(22, 90));
-        yield* reads('Reports', 'L1 L2 L5');
-        yield* point(at(23, 300));
-        yield* reads('Reports', 'L1 L2 L5 none');
+        yield* pointer(at(22, 90));
+        yield* expectStatus('Reports', 'L1 L2 L5');
+        yield* pointer(at(23, 300));
+        yield* expectStatus('Reports', 'L1 L2 L5 none');
     }),
 );
 
 it.live(
     'gives way to a key until the pointer travels',
     Effect.fnUntraced(function* () {
-        const { point, reads, within } = yield* openCase(HoverCases.rows);
-        const at = within(list);
-        yield* point(at(20, 10), at(22, 38));
-        yield* reads('Reports', 'L1');
+        const { pointer, expectStatus, coordsIn } = yield* openCase(HoverCases.rows);
+        const at = coordsIn(list);
+        yield* pointer(at(20, 10), at(22, 38));
+        yield* expectStatus('Reports', 'L1');
         yield* press('Next layer');
         yield* press('Next layer');
         yield* marks(3);
-        yield* point(at(22, 40), at(22, 39));
+        yield* pointer(at(22, 40), at(22, 39));
         yield* marks(3);
-        yield* point(at(30, 39));
-        yield* reads('Reports', 'L1 L1');
+        yield* pointer(at(30, 39));
+        yield* expectStatus('Reports', 'L1 L1');
         yield* marks(1);
     }),
 );
@@ -223,17 +223,17 @@ it.live(
 it.live(
     'reports nothing while suppressed, then waits for the pointer to travel',
     Effect.fnUntraced(function* () {
-        const { point, reads, within } = yield* openCase(HoverCases.rows);
-        const at = within(list);
-        yield* point(at(20, 10), at(22, 10));
-        yield* reads('Reports', 'L1');
+        const { pointer, expectStatus, coordsIn } = yield* openCase(HoverCases.rows);
+        const at = coordsIn(list);
+        yield* pointer(at(20, 10), at(22, 10));
+        yield* expectStatus('Reports', 'L1');
         yield* press('Hold still');
-        yield* reads('Reports', 'L1 none');
-        yield* point(at(22, 50));
+        yield* expectStatus('Reports', 'L1 none');
+        yield* pointer(at(22, 50));
         yield* press('Hold still');
-        yield* point(at(23, 50));
-        yield* reads('Reports', 'L1 none');
-        yield* point(at(30, 50));
-        yield* reads('Reports', 'L1 none L2');
+        yield* pointer(at(23, 50));
+        yield* expectStatus('Reports', 'L1 none');
+        yield* pointer(at(30, 50));
+        yield* expectStatus('Reports', 'L1 none L2');
     }),
 );

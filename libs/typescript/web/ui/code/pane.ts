@@ -53,7 +53,7 @@ const phrases = translate(
         'Fold line': 'Fold line',
         'Unfold line': 'Unfold line',
         'Control character': 'Control character',
-        'Tab indents': 'Tab indents. Press Escape, then Tab to setTabReleased.',
+        'Tab indents': 'Tab indents. Press Escape, then Tab to leave.',
     },
     {
         ar: {
@@ -225,9 +225,9 @@ const highlightPlugin = ViewPlugin.fromClass(
             this.decorations = createDecorations(view);
         }
         update({ view, state, startState, changes, docChanged, viewportChanged }: ViewUpdate): void {
-            const highlighted = state.field(highlightedLines);
-            const isCurrent = highlighted === undefined || highlighted.doc.eq(state.doc);
-            const hasChanged = docChanged || viewportChanged || highlighted !== startState.field(highlightedLines) || state.field(markField) !== startState.field(markField);
+            const highlightedRanges = state.field(highlightedLines);
+            const isCurrent = highlightedRanges === undefined || highlightedRanges.doc.eq(state.doc);
+            const hasChanged = docChanged || viewportChanged || highlightedRanges !== startState.field(highlightedLines) || state.field(markField) !== startState.field(markField);
             this.decorations = hasChanged && isCurrent ? createDecorations(view) : this.decorations.map(changes);
         }
     },
@@ -470,7 +470,7 @@ const base: Extension = [
 const createEvents = ({ state, startState, selectionSet, focusChanged, view: { hasFocus } }: ViewUpdate, document: CodeDocument): readonly Event[] => {
     const { main, ranges } = state.selection;
     const line = state.doc.lineAt(main.head);
-    const spans = ranges.map(({ from, to }) => ({ start: document.offset(from), end: document.offset(to) }));
+    const spans = ranges.map(({ from, to }) => ({ start: document.offset(state.doc, from), end: document.offset(state.doc, to) }));
     const breakpoints = getBreakpointLines(state);
     return [
         ...(selectionSet && Array.isReadonlyArrayNonEmpty(spans) ? [EditorProps.Event.SelectionChanged({ selection: { ranges: spans, line: line.number, column: main.head - line.from + 1 } })] : []),
@@ -485,7 +485,7 @@ const createEffects = (state: EditorState, props: Props, last: Props | undefined
     const activeMark = rows[activeIndex]?.find(({ kind }) => kind === 'activeMatch');
     const hasSameMarks = last !== undefined && Equal.equals(props.marks, last.marks);
     return [
-        ...(last !== undefined && Equal.equals(omitContent(props), omitContent(last)) ? [] : [reconfigure(props)]),
+        ...(last === undefined || Equal.equals(omitContent(props), omitContent(last)) ? [] : [reconfigure(props)]),
         ...(hasSameMarks ? [] : [setMarks.of(rows)]),
         ...(Equal.equals(props.breakpoints ?? [], getBreakpointLines(state)) ? [] : [updateBreakpoints.of(() => props.breakpoints ?? [])]),
         ...(hasSameMarks || activeMark === undefined || activeIndex >= state.doc.lines ? [] : [EditorView.scrollIntoView(state.doc.line(activeIndex + 1).from + activeMark.start, { y: 'center' })]),
@@ -523,7 +523,7 @@ const CodePane = (
                 keymap.of([{ key: 'Mod-Enter', run: () => emit(EditorProps.Event.Submitted()) }]),
                 nonceExtensions,
                 extensions({ language: initialLanguage, paneId }),
-                settings.of([]),
+                settings.of(configure(initial, emit)),
                 languageSupport.of([]),
                 base,
                 EditorView.updateListener.of((update) => {

@@ -1,6 +1,6 @@
 import { Duration, Schema, Struct, Tuple } from 'effect';
 import { Endpoint } from '#/endpoint';
-import { Scheme } from '#/signing/scheme';
+import { HeaderScheme } from '#/signing/header-scheme';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -11,7 +11,7 @@ const appFields = Struct.Record(['appUserId', 'oauthClientId'], Schema.String);
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const Linear = Endpoint.make({
-    scheme: Scheme.hmac('linear-signature', { id: { header: 'linear-delivery' } }),
+    scheme: HeaderScheme.hmac('linear-signature', { id: { header: 'linear-delivery' } }),
     payload: Schema.Union([
         Schema.Struct({ type: Schema.Literal('IssueSLA'), issueData: Schema.JsonObject, url: optionalString }),
         Schema.Struct({ type: Schema.Literal('OAuthApp'), oauthClientId: Schema.String }),

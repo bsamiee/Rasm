@@ -2,11 +2,11 @@ import { NxError } from '@rasm/nx/errors';
 import { versionActions } from '@rasm/nx/release/version-actions';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { Effect, Schema } from 'effect';
-import { Manifest } from '#/manifest';
+import { UnrealDescriptor } from '#/descriptor';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const Released = Manifest.fromJson(Schema.Struct({ Version: Manifest.fields.Version, VersionName: Schema.NonEmptyString }));
+const Released = UnrealDescriptor.fromJson(Schema.Struct({ Version: UnrealDescriptor.fields.Version, VersionName: Schema.NonEmptyString }));
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 

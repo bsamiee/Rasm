@@ -32,7 +32,7 @@ interface FieldText {
 interface Row<out A> {
     readonly item: A;
     readonly position: number;
-    readonly prior: number;
+    readonly tieBreaker: number;
     readonly texts: readonly FieldText[];
     readonly lower: string;
     readonly score: number;
@@ -85,7 +85,7 @@ class SearchMatcher extends Data.Class<{ readonly locales?: Intl.LocalesArgument
         fields,
         grammar: given,
         ordered = false,
-        prior = Function.constant(0),
+        tieBreaker = Function.constant(0),
     }: {
         readonly fields: Record.ReadonlyRecord<
             Field,
@@ -93,7 +93,7 @@ class SearchMatcher extends Data.Class<{ readonly locales?: Intl.LocalesArgument
         >;
         readonly grammar?: Pick<Grammar<A, S, Field, G>, 'scopes' | 'flags'>;
         readonly ordered?: boolean;
-        readonly prior?: (item: A, position: number) => number;
+        readonly tieBreaker?: (item: A, position: number) => number;
     }): (items: readonly A[], query: string | ReturnType<Grammar<A, S, Field, G>['parse']>) => readonly { readonly item: A; readonly score: number; readonly ranges: (field: Field, position?: number) => readonly Range[] }[] {
         const grammar = UndefinedOr.map(given, (rows) => new Grammar<A, S, Field, G>({ ...rows, fields }));
         const fieldsByName: ReadonlyMap<string, { readonly matches?: unknown }> = new Map(Record.toEntries(fields));
@@ -109,9 +109,9 @@ class SearchMatcher extends Data.Class<{ readonly locales?: Intl.LocalesArgument
         };
         const readOnce = Function.memoize((item: A & object) => readItem(item));
         const search = (rows: readonly Row<A>[], query: string | ReturnType<Grammar<A, S, Field, G>['parse']>) => {
-            const { filters, negated, scopes, sourceSpans } = Predicate.isString(query) ? (grammar?.parse(query) ?? { filters: [], negated: [], scopes: [], sourceSpans: query.split(/\s+/v).map((value) => ({ _tag: 'Term' as const, value })) }) : query;
+            const { filters, negated, scopes, tokens } = Predicate.isString(query) ? (grammar?.parse(query) ?? { filters: [], negated: [], scopes: [], tokens: query.split(/\s+/v).map((value) => ({ _tag: 'Term' as const, value })) }) : query;
             const needles = Array.dedupeWith(
-                sourceSpans.flatMap((span) => {
+                tokens.flatMap((span) => {
                     const isTerm = span._tag === 'Term';
                     const needle = isTerm || span._tag === 'Phrase' ? this.fold(isTerm ? span.value.replace(/^-+/v, '') : span.value) : '';
                     return needle === '' || !('value' in span) ? [] : [{ tried: isTerm ? [exact, this.#joined, this.#misspelled, this.#abbreviated] : [exact], typed: span.value, needle }];
@@ -138,7 +138,7 @@ class SearchMatcher extends Data.Class<{ readonly locales?: Intl.LocalesArgument
                               ),
                     typed: needles.filter(({ typed }) => row.texts.some(({ source }) => source.includes(typed))).length,
                 }))
-                .toSorted((left, right) => left.tier - right.tier || right.score - left.score || right.prior - left.prior || right.typed - left.typed || left.position - right.position)
+                .toSorted((left, right) => left.tier - right.tier || right.score - left.score || right.tieBreaker - left.tieBreaker || right.typed - left.typed || left.position - right.position)
                 .map(({ item, score, texts, found }) => ({
                     item,
                     score,
@@ -150,7 +150,7 @@ class SearchMatcher extends Data.Class<{ readonly locales?: Intl.LocalesArgument
                 }));
         };
         const listOf = Function.memoize((items: readonly A[]) => ({
-            rows: items.map((item, position): Row<A> => ({ item, position, prior: prior(item, position), ...(Predicate.isObjectOrArray(item) ? readOnce(item) : readItem(item)), score: 0, tier: 0, found: [] })),
+            rows: items.map((item, position): Row<A> => ({ item, position, tieBreaker: tieBreaker(item, position), ...(Predicate.isObjectOrArray(item) ? readOnce(item) : readItem(item)), score: 0, tier: 0, found: [] })),
             latest: MutableRef.make<{ readonly query: unknown; readonly ranked: ReturnType<typeof search> } | undefined>(undefined),
         }));
         return (items, query) => {
@@ -210,9 +210,9 @@ class SearchMatcher extends Data.Class<{ readonly locales?: Intl.LocalesArgument
         const texts = words.length > 1 || words.some(Struct.get('bends')) ? rows.flatMap((row) => row.texts.filter(({ field }) => field.typos)) : [];
         const written = words.map(({ word, bends }) => (bends ? word : `"${word}"`));
         const haystack = texts.map(({ lower }) => lower);
-        const near = Array.reduce(written, Array.fromIterable(haystack.keys()), (held, word) => (held.length === 0 ? held : (this.#fuzzy.filter(haystack, word, held) ?? [])));
-        const located = near.length === 0 ? [] : written.map((word) => this.#fuzzy.info(near, haystack, word).ranges);
-        const found = new Map(near.map((at, order) => [texts[at], located.flatMap((ranges) => Array.chunksOf(ranges[order] ?? [], 2)).map(([start, end = start]): Range => [start, end])] as const));
+        const candidates = Array.reduce(written, Array.fromIterable(haystack.keys()), (held, word) => (held.length === 0 ? held : (this.#fuzzy.filter(haystack, word, held) ?? [])));
+        const located = candidates.length === 0 ? [] : written.map((word) => this.#fuzzy.info(candidates, haystack, word).ranges);
+        const found = new Map(candidates.map((at, order) => [texts[at], located.flatMap((ranges) => Array.chunksOf(ranges[order] ?? [], 2)).map(([start, end = start]): Range => [start, end])] as const));
         return { within: () => found.size > 0, locate: (text) => found.get(text) ?? [] };
     };
 

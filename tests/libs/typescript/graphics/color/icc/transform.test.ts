@@ -5,14 +5,14 @@ import { assertInstanceOf } from '@effect/vitest/utils';
 import { Color } from '@rasm/color/color';
 import { IccProfile } from '@rasm/color/icc/profile';
 import { IccTransform } from '@rasm/color/icc/transform';
-import { Raster } from '@rasm/color/image/raster';
+import { Bitmap } from '@rasm/color/image/bitmap';
 import { spaces, to } from 'colorjs.io/fn';
 import { Array, Effect, ErrorReporter, Result } from 'effect';
 import { deviations } from '#/deviations';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const { Opaque, Straight, Premultiplied } = Raster.Channels.cases;
+const { Opaque, Straight, Premultiplied } = Bitmap.Channels.cases;
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -34,7 +34,7 @@ const COVERED = Premultiplied.make({ order: ['r', 'g', 'b', 'a'] });
 
 const RED = Color.of(spaces.sRGB, [1, 0, 0]);
 const RED_IN_P3 = [0.917488, 0.200287, 0.138561] as const;
-const pixel = (channels: Raster['channels'], data: Raster['data'], space: Raster['space'] = spaces.P3) => Raster.make({ width: 1, height: 1, space, channels, data });
+const pixel = (channels: Bitmap['channels'], data: Bitmap['data'], space: Bitmap['space'] = spaces.P3) => Bitmap.make({ width: 1, height: 1, space, channels, data });
 
 const toSrgb = (options?: Parameters<typeof IccTransform.of>[1]) => Result.flatMap(Result.all([IccProfile.synthesize(spaces.P3), IccProfile.builtin('*sRGB')]), (profiles) => IccTransform.of(profiles, { intent: 'relative', BPC: true, ...options })).pipe(Effect.fromResult);
 
@@ -108,7 +108,7 @@ describe(IccTransform, () => {
         'keeps a neutral of one transfer curve and white point at its $name code',
         Effect.fnUntraced(function* ({ data }) {
             using transform = yield* toSrgb();
-            assert.deepStrictEqual(deviations((yield* Effect.fromResult(transform.toDevice(pixel(RGB, data)))).data, [...data], Raster.maxSample(data) / 255), []);
+            assert.deepStrictEqual(deviations((yield* Effect.fromResult(transform.toDevice(pixel(RGB, data)))).data, [...data], Bitmap.maxSample(data) / 255), []);
         }),
     );
 
@@ -181,7 +181,7 @@ describe(IccTransform, () => {
         'paints a color outside the output gamut in the marker color and leaves one inside',
         Effect.fnUntraced(function* () {
             using transform = yield* toSrgb({ gamut: IccTransform.GamutCheck.cases.Replace.make({ limit: 2, color: Color.of(spaces.sRGB, [0, 1, 1]) }) });
-            const marked = yield* Effect.fromResult(transform.apply(Raster.make({ width: 2, height: 1, space: spaces.P3, channels: RGB, data: Uint8Array.of(255, 0, 0, 128, 128, 128) })));
+            const marked = yield* Effect.fromResult(transform.apply(Bitmap.make({ width: 2, height: 1, space: spaces.P3, channels: RGB, data: Uint8Array.of(255, 0, 0, 128, 128, 128) })));
             const [outside, inside] = marked.toPlain().map(Color.fromPlain);
             assert.isDefined(outside);
             assert.isDefined(inside);

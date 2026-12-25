@@ -36,19 +36,19 @@ it.live.each([
 ])(
     'cuts both pictures where a drag leaves the divider, and steps it by key, $direction',
     Effect.fnUntraced(function* ({ direction, left, right, reads, stepped }) {
-        const { container, keys, point, within } = yield* open(ComparisonCases.split, `direction: ${direction}`);
-        const at = within(comparison);
-        yield* point({ ...at(100, 60), keys: '[MouseLeft>]' }, at(200, 60));
+        const { container, keyboard, pointer, coordsIn } = yield* open(ComparisonCases.split, `direction: ${direction}`);
+        const at = coordsIn(comparison);
+        yield* pointer({ ...at(100, 60), keys: '[MouseLeft>]' }, at(200, 60));
         yield* Effect.promise(() => expect.element(comparison).toHaveAttribute('data-moving'));
-        yield* point(at(300, 60));
+        yield* pointer(at(300, 60));
         yield* Effect.promise(() => expect.element(divider).toHaveAttribute('aria-valuetext', reads));
 
         assert.isEmpty(container.getAnimations({ subtree: true }));
         assert.deepStrictEqual([yield* shown(280), yield* shown(320)], [left, right]);
 
-        yield* point({ keys: '[/MouseLeft]' });
+        yield* pointer({ keys: '[/MouseLeft]' });
         yield* Effect.promise(() => expect.element(comparison).not.toHaveAttribute('data-dragging'));
-        yield* keys('{ArrowLeft}');
+        yield* keyboard('{ArrowLeft}');
         yield* Effect.promise(() => expect.element(divider).toHaveAttribute('aria-valuetext', stepped));
     }),
 );
@@ -56,9 +56,9 @@ it.live.each([
 it.live(
     'takes the divider by its grip without moving it to the pointer',
     Effect.fnUntraced(function* () {
-        const { point, within } = yield* open(ComparisonCases.split);
-        const at = within(comparison);
-        yield* point({ ...at(212, 100), keys: '[MouseLeft>]' }, at(252, 100), { keys: '[/MouseLeft]' });
+        const { pointer, coordsIn } = yield* open(ComparisonCases.split);
+        const at = coordsIn(comparison);
+        yield* pointer({ ...at(212, 100), keys: '[MouseLeft>]' }, at(252, 100), { keys: '[/MouseLeft]' });
         yield* Effect.promise(() => expect.element(divider).toHaveAttribute('aria-valuetext', 'Original 60% and Edited 40%'));
     }),
 );
@@ -91,9 +91,9 @@ it.live(
 it.live(
     'lays one picture over the other as thickly as the slider says while blending',
     Effect.fnUntraced(function* () {
-        const { container, keys } = yield* open(ComparisonCases.blend);
+        const { container, keyboard } = yield* open(ComparisonCases.blend);
         divider.element().focus();
-        yield* keys('{Shift>}{ArrowLeft>3/}{/Shift}');
+        yield* keyboard('{Shift>}{ArrowLeft>3/}{/Shift}');
         yield* animationsOf(container).finish;
         const mixed = yield* shown(200);
 
@@ -104,7 +104,7 @@ it.live(
 it.live(
     'exchanges the whole pictures in place at each press while blinking',
     Effect.fnUntraced(function* () {
-        const { container, keys } = yield* open(ComparisonCases.blink);
+        const { container, keyboard } = yield* open(ComparisonCases.blink);
 
         assert.deepStrictEqual([yield* shown(4), yield* shown(396)], [teal, teal]);
 
@@ -113,7 +113,7 @@ it.live(
         assert.isEmpty(container.getAnimations({ subtree: true }));
         assert.deepStrictEqual([yield* shown(4), yield* shown(396)], [orange, orange]);
 
-        yield* keys(' ');
+        yield* keyboard(' ');
 
         assert.deepStrictEqual([yield* shown(4), yield* shown(396)], [teal, teal]);
     }),

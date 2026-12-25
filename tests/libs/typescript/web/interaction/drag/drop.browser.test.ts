@@ -1,6 +1,7 @@
 import { assert, expect, it, vi } from '@effect/vitest';
+import { attachElement } from '@rasm/testing/web/attach-element';
 import { openCase } from '@rasm/testing/web/open-case';
-import { Effect } from 'effect';
+import { Array, Effect, FiberMap } from 'effect';
 import { page, userEvent } from 'vitest/browser';
 import { DragDropCases } from '#/drag/drop.cases';
 
@@ -23,20 +24,70 @@ const partOf = (name: string) => document.querySelector(`[data-drag-drop-item="$
 
 const open = Effect.fnUntraced(function* (state: (typeof DragDropCases)[keyof typeof DragDropCases]) {
     const opened = yield* openCase(state);
-    yield* Effect.addFinalizer(() => opened.point({ keys: '[/MouseLeft]' }));
+    yield* Effect.addFinalizer(() => opened.pointer({ keys: '[/MouseLeft]' }));
     return {
         ...opened,
-        to: (name: string, across?: number, down?: number) => opened.point({ coords: middle(partOf(name), across, down) }),
-        grab: (name: string, across?: number, down?: number) => opened.point({ coords: middle(partOf(name), across, down), keys: '[MouseLeft>]' }),
-        press: (name: string) => opened.point({ coords: middle(grip(name).element()), keys: '[MouseLeft>]' }),
-        release: opened.point({ keys: '[/MouseLeft]' }),
-        aims: (text: string | RegExp) => opened.reads('Aim', text),
-        lists: (text: string | RegExp) => opened.reads('Lists', text),
-        logs: (text: string | RegExp) => opened.reads('Log', text),
+        to: (name: string, across?: number, down?: number) => opened.pointer({ coords: middle(partOf(name), across, down) }),
+        grab: (name: string, across?: number, down?: number) => opened.pointer({ coords: middle(partOf(name), across, down), keys: '[MouseLeft>]' }),
+        press: (name: string) => opened.pointer({ coords: middle(grip(name).element()), keys: '[MouseLeft>]' }),
+        release: opened.pointer({ keys: '[/MouseLeft]' }),
+        aims: (text: string | RegExp) => opened.expectStatus('Aim', text),
+        lists: (text: string | RegExp) => opened.expectStatus('Lists', text),
+        logs: (text: string | RegExp) => opened.expectStatus('Log', text),
     };
 });
 
 const click = (name: string) => Effect.promise(() => userEvent.click(page.getByRole('button', { name, exact: true })));
+
+const microtask = Effect.promise(() => Promise.resolve());
+
+const drawBeforeTasks = Effect.gen(function* () {
+    const fork = yield* FiberMap.makeRuntime<never, number>();
+    const request = globalThis.requestAnimationFrame.bind(globalThis);
+    const cancel = globalThis.cancelAnimationFrame.bind(globalThis);
+    const requests = vi.spyOn(globalThis, 'requestAnimationFrame');
+    const cancels = vi.spyOn(globalThis, 'cancelAnimationFrame').mockImplementation((id) => {
+        cancel(id);
+        fork(id, Effect.void);
+    });
+    yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+            requests.mockRestore();
+            cancels.mockRestore();
+        }),
+    );
+    const requestEarly: typeof requestAnimationFrame = (draw) => {
+        const id = request(draw);
+        const drawEarly = Effect.sync(() => {
+            cancel(id);
+            draw(performance.now());
+        });
+        fork(id, Effect.andThen(Effect.repeat(microtask, { times: 100 }), drawEarly));
+        return id;
+    };
+    Array.replicate(requestEarly, 20).forEach((early) => {
+        requests.mockImplementationOnce(early);
+    });
+});
+
+const carryFile = (name: string, type: string) => {
+    const dataTransfer = new DataTransfer();
+    dataTransfer.items.add(new File(['0'], name, { type }));
+    return (on: string, event: 'dragenter' | 'dragover' | 'drop') =>
+        Effect.sync(() => {
+            const { x, y } = middle(partOf(on));
+            partOf(on).dispatchEvent(new DragEvent(event, { dataTransfer, bubbles: true, cancelable: true, clientX: x, clientY: y }));
+        });
+};
+
+const clickInPlace = (name: string) =>
+    Effect.sync(() => {
+        page.getByRole('button', { name, exact: true })
+            .element()
+            .dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+
+const settle = Effect.promise(() => document.body.animate([], 100).finished);
 
 const start = 'board: Draft Review Issued | Draft: Plan Section Detail | Review: Roof | Issued: ';
 
@@ -66,15 +117,15 @@ it.live.each(['board', 'turned', 'mirrored'] as const)(
 it.live(
     'lands in the column a card still touches when it is let go in the gutter, and goes home when it touches none',
     Effect.fnUntraced(function* () {
-        const { aims, lists, logs, point, press, release } = yield* open(DragDropCases.board);
+        const { aims, lists, logs, pointer, press, release } = yield* open(DragDropCases.board);
         const { right, top } = partOf('Draft').getBoundingClientRect();
         yield* press('Plan');
-        yield* point({ coords: { x: right + 15, y: top + 85 } });
+        yield* pointer({ coords: { x: right + 15, y: top + 85 } });
         yield* aims('Review/end');
         yield* release;
         yield* lists('board: Draft Review Issued | Draft: Section Detail | Review: Roof Plan | Issued: ');
         yield* press('Section');
-        yield* point({ coords: { x: 400, y: 600 } });
+        yield* pointer({ coords: { x: 400, y: 600 } });
         yield* aims('nowhere');
         yield* release;
         yield* logs(/\| cancelled$/v);
@@ -124,14 +175,14 @@ it.live(
 it.live(
     'copies while the key of the system is held, told to a hand that rests, and moves again once it is let go',
     Effect.fnUntraced(function* () {
-        const { aims, keys, lists, mod, press, release, to } = yield* open(DragDropCases.board);
+        const { aims, keyboard, lists, mod, press, release, to } = yield* open(DragDropCases.board);
         const key = mod === 'Meta' ? 'Alt' : 'Control';
         yield* press('Plan');
         yield* to('Issued');
         yield* aims('Issued/end');
-        yield* keys(`{${key}>}`);
+        yield* keyboard(`{${key}>}`);
         yield* release;
-        yield* keys(`{/${key}}`);
+        yield* keyboard(`{/${key}}`);
         yield* lists('board: Draft Review Issued | Draft: Plan Section Detail | Review: Roof | Issued: Plan copy');
     }),
 );
@@ -143,7 +194,7 @@ it.live(
         const inAir = () => document.querySelectorAll('[data-drag-image]').length;
         yield* press('Plan');
         yield* to('Issued');
-        yield* release;
+        yield* Effect.scoped(Effect.andThen(drawBeforeTasks, release));
         yield* Effect.promise(() => document.body.animate([], 100).finished);
 
         assert.strictEqual(inAir(), 1);
@@ -163,10 +214,10 @@ it.live(
 it.live(
     'holds a column on its line however the hand drifts',
     Effect.fnUntraced(function* () {
-        const { aims, point, press, release, lists } = yield* open(DragDropCases.lines);
+        const { aims, pointer, press, release, lists } = yield* open(DragDropCases.lines);
         const { x } = middle(partOf('Review'), 0.3);
         yield* press('Draft');
-        yield* point({ coords: { x, y: 560 } });
+        yield* pointer({ coords: { x, y: 560 } });
         yield* aims('board/Issued');
         yield* release;
         yield* lists(/^board: Review Draft Issued/v);
@@ -200,13 +251,13 @@ it.live(
 it.live.each(['outline', 'outlineTurned'] as const)(
     'keeps the depth of a layer held by its name, nests it by the way sideways, and never into itself: %s',
     Effect.fnUntraced(function* (state) {
-        const { aims, grab, lists, point, release, to } = yield* open(DragDropCases[state]);
+        const { aims, grab, lists, pointer, release, to } = yield* open(DragDropCases[state]);
         yield* grab('Notes', 0.5);
         yield* to('Doors', 0.5, 0.06);
         yield* aims('root/Doors');
         const across = middle(partOf('Doors'), 0.6, 0.06);
         const back = middle(partOf('Doors'), 0.4, 0.06);
-        yield* point({ coords: state === 'outline' ? across : back });
+        yield* pointer({ coords: state === 'outline' ? across : back });
         yield* aims('Walls/end');
         yield* release;
         yield* lists('root: Walls Doors | Walls: Inner Outer Notes | Doors: ');
@@ -220,13 +271,13 @@ it.live.each(['outline', 'outlineTurned'] as const)(
 it.live.each(['canvas', 'canvasTurned'] as const)(
     'leaves a note at the step nearest to where it was let go, however it is held, joins ports and empties into the bin: %s',
     Effect.fnUntraced(function* (state) {
-        const { aims, grab, logs, reads, release, to, point } = yield* open(DragDropCases[state]);
+        const { aims, grab, logs, expectStatus, release, to, pointer } = yield* open(DragDropCases[state]);
         const held = middle(partOf('Note'), 0.7, 0.6);
         yield* grab('Note', 0.7, 0.6);
-        yield* point({ coords: { x: held.x + 9, y: held.y + 1 } }, { coords: { x: held.x + 1, y: held.y } });
+        yield* pointer({ coords: { x: held.x + 9, y: held.y + 1 } }, { coords: { x: held.x + 1, y: held.y } });
         yield* aims('canvas@40,40');
         yield* release;
-        yield* reads('Spots', 'Note@40,40 Out@160,20 In@160,120');
+        yield* expectStatus('Spots', 'Note@40,40 Out@160,20 In@160,120');
         yield* grab('Out');
         yield* to('In');
         yield* aims('In.center');
@@ -242,30 +293,41 @@ it.live.each(['canvas', 'canvasTurned'] as const)(
 it.live(
     'moves by keys inside a list, across columns and out of a full one, in sight and with focus kept',
     Effect.fnUntraced(function* () {
-        const { aims, focused, keys, lists, logs } = yield* open(DragDropCases.board);
+        const { aims, expectFocus, keyboard, lists, logs } = yield* open(DragDropCases.board);
         yield* Effect.sync(() => handleOf('Plan').focus());
-        yield* keys('{Enter}');
+        yield* keyboard('{Enter}');
         yield* aims('Draft/Section');
-        yield* keys('{ArrowDown}{ArrowDown}');
+        yield* keyboard('{ArrowDown}{ArrowDown}');
         yield* aims('Draft/end');
-        yield* keys('{Home}{ArrowRight}');
+        yield* keyboard('{Home}{ArrowRight}');
         yield* aims('Review/Roof');
-        yield* keys('{Tab}');
+        yield* keyboard('{Tab}');
         yield* aims('Issued/end');
-        yield* keys('{Enter}');
+        yield* keyboard('{Enter}');
         yield* lists('board: Draft Review Issued | Draft: Section Detail | Review: Roof | Issued: Plan');
-        yield* focused(grip('Plan'));
-        yield* keys('{Enter}{Escape}');
+        yield* expectFocus(grip('Plan'));
+        yield* keyboard('{Enter}{Escape}');
         yield* logs('keyboard lifts Plan | move to Issued/end | keyboard lifts Plan | cancelled');
+        yield* keyboard('{Enter}{ArrowLeft}{Enter}');
+        yield* lists(/Review: Plan Roof/v);
+        yield* expectFocus(grip('Plan'));
+        yield* Effect.sync(() => {
+            handleOf('Section').focus();
+            handleOf('Section').blur();
+        });
+        yield* clickInPlace('Push down');
+        yield* settle;
+
+        assert.strictEqual(document.activeElement, document.body);
     }),
 );
 
 it.live(
     'brings a place chosen by key into sight, and ends when the lifted card is taken away',
     Effect.fnUntraced(function* () {
-        const { aims, keys, logs } = yield* open(DragDropCases.thirty);
+        const { aims, keyboard, logs } = yield* open(DragDropCases.thirty);
         yield* Effect.sync(() => handleOf('R1').focus());
-        yield* keys(`{Enter}${'{ArrowDown}'.repeat(12)}`);
+        yield* keyboard(`{Enter}${'{ArrowDown}'.repeat(12)}`);
         yield* aims('Review/R14');
         const { bottom } = partOf('Review').getBoundingClientRect();
 
@@ -273,7 +335,7 @@ it.live(
 
         yield* Effect.sync(() =>
             page
-                .getByRole('button', { name: 'Empty' })
+                .getByRole('button', { name: 'Withdraw' })
                 .element()
                 .dispatchEvent(new MouseEvent('click', { bubbles: true })),
         );
@@ -297,12 +359,14 @@ it.live(
 it.live(
     'puts everything back on Escape and keeps the release from pressing',
     Effect.fnUntraced(function* () {
-        const { aims, keys, lists, logs, press, release, to } = yield* open(DragDropCases.board);
+        const { aims, keyboard, lists, logs, pointer, press, release, to } = yield* open(DragDropCases.board);
         yield* press('Plan');
         yield* to('Issued');
         yield* aims('Issued/end');
-        yield* keys('{Escape}');
+        yield* keyboard('{Escape}');
+        yield* pointer({ coords: middle(grip('Plan').element()) });
         yield* release;
+        yield* settle;
         yield* logs('pointer lifts Plan | cancelled');
         yield* lists(start);
     }),
@@ -312,16 +376,7 @@ it.live(
     'takes a file from outside between the cards of a list, and refuses one of another kind',
     Effect.fnUntraced(function* () {
         const { aims, logs } = yield* open(DragDropCases.board);
-        const carry = (name: string, type: string) => {
-            const dataTransfer = new DataTransfer();
-            dataTransfer.items.add(new File(['0'], name, { type }));
-            return (on: string, event: 'dragenter' | 'dragover' | 'drop') =>
-                Effect.sync(() => {
-                    const { x, y } = middle(partOf(on));
-                    partOf(on).dispatchEvent(new DragEvent(event, { dataTransfer, bubbles: true, cancelable: true, clientX: x, clientY: y }));
-                });
-        };
-        const sheet = carry('plan.pdf', '');
+        const sheet = carryFile('plan.pdf', '');
         yield* sheet('Issued', 'dragenter');
         yield* sheet('Issued', 'dragover');
         yield* aims('Issued/end');
@@ -333,7 +388,7 @@ it.live(
 it.live(
     'takes a card out of a mount that shares nothing with its own but the page, by pointer and by key, where the zone names its type',
     Effect.fnUntraced(function* () {
-        const { aims, focused, keys, logs, press, release, to } = yield* open(DragDropCases.shelves);
+        const { aims, expectFocus, keyboard, logs, press, release, to } = yield* open(DragDropCases.shelves);
         yield* press('Hall');
         yield* to('Door', 0.5, 0.1);
         yield* aims(/film: film\/Door/v);
@@ -346,11 +401,11 @@ it.live(
         yield* release;
         yield* logs(/library cancels/v);
         yield* Effect.sync(() => handleOf('Stair').focus());
-        yield* keys('{Enter}{ArrowDown}');
+        yield* keyboard('{Enter}{ArrowDown}');
         yield* aims(/film: film\/Hall/v);
-        yield* keys('{ArrowDown}{Enter}');
+        yield* keyboard('{ArrowDown}{Enter}');
         yield* logs(/film takes Stair from library/v);
-        yield* focused(grip('Stair'));
+        yield* expectFocus(grip('Stair'));
     }),
 );
 
@@ -390,16 +445,163 @@ it.live(
 it.live(
     'counts a place in days and steps on a surface that has no fixed size, by hand and by key',
     Effect.fnUntraced(function* () {
-        const { aims, grab, keys, point, release } = yield* open(DragDropCases.week);
+        const { aims, grab, keyboard, pointer, release } = yield* open(DragDropCases.week);
         const { x, y } = middle(partOf('Shift'));
         const { scrollWidth, scrollHeight } = partOf('week');
         yield* grab('Shift');
-        yield* point({ coords: { x: x + (scrollWidth / 7) * 3 + 5, y: y + (scrollHeight / 60) * 4 + 1 } });
+        yield* pointer({ coords: { x: x + (scrollWidth / 7) * 3 + 5, y: y + (scrollHeight / 60) * 4 + 1 } });
         yield* aims('week@3,4');
-        yield* keys('{Escape}');
+        yield* keyboard('{Escape}');
         yield* release;
         yield* Effect.sync(() => handleOf('Shift').focus());
-        yield* keys('{Enter}{ArrowRight}{ArrowDown}{Shift>}{ArrowDown}{/Shift}');
+        yield* keyboard('{Enter}{ArrowRight}{ArrowDown}{Shift>}{ArrowDown}{/Shift}');
         yield* aims('week@1,6');
+    }),
+);
+
+it.live.each(['hand', 'key'] as const)(
+    'keeps a card at home when the shelf it is held over closes, and clears the mark there when its own closes: by %s',
+    Effect.fnUntraced(function* (way) {
+        const { aims, keyboard, lists, logs, press, release, to } = yield* open(DragDropCases.shelves);
+        const lift =
+            way === 'hand'
+                ? Effect.andThen(press('Hall'), to('Door', 0.5, 0.1))
+                : Effect.andThen(
+                      Effect.sync(() => handleOf('Hall').focus()),
+                      keyboard('{Enter}{Tab}'),
+                  );
+        const letGo = way === 'hand' ? release : keyboard('{Enter}');
+        yield* lift;
+        yield* aims(/film: film\/Door/v);
+        yield* clickInPlace('Remove Door');
+        yield* aims(/film: film\/end/v);
+        yield* clickInPlace('Close film');
+        yield* settle;
+        yield* letGo;
+        yield* settle;
+        yield* lists('library: Hall Stair | film:  | notes: Tag');
+        yield* logs(/^(?!.*left)/v);
+    }),
+);
+
+it.live(
+    'clears the mark of a shelf when the one a card was lifted from closes, and lands before the next card when its neighbor is taken away',
+    Effect.fnUntraced(function* () {
+        const { aims, keyboard, lists } = yield* open(DragDropCases.shelves);
+        yield* Effect.sync(() => handleOf('Stair').focus());
+        yield* keyboard('{Enter}{Tab}{Enter}');
+        yield* lists('library: Hall | film: Stair Door | notes: Tag');
+        yield* Effect.sync(() => handleOf('Hall').focus());
+        yield* keyboard('{Enter}{Tab}{ArrowDown}');
+        yield* aims(/film: film\/Door/v);
+        yield* clickInPlace('Remove Door');
+        yield* aims(/film: film\/end/v);
+        yield* clickInPlace('Close library');
+        yield* aims(/film: nowhere/v);
+    }),
+);
+
+it.live(
+    'lands nothing on a list that lies behind a panel, under the hand or beside it',
+    Effect.fnUntraced(function* () {
+        const { aims, lists, press, release, to } = yield* open(DragDropCases.shelves);
+        const panel = yield* attachElement('div');
+        const { left, top, width, height } = partOf('film').getBoundingClientRect();
+        panel.style.cssText = `position: fixed; background: canvas; left: ${left - 10}px; top: ${top - 10}px; width: ${width + 20}px; height: ${height + 20}px`;
+        yield* press('Hall');
+        yield* to('Door');
+        yield* to('Door', 0.6);
+        yield* aims(/^library: nowhere$/v);
+        yield* release;
+        yield* lists('library: Hall Stair | film: Door | notes: Tag');
+    }),
+);
+
+it.live(
+    'stops scrolling under a resting hand once its card is taken away',
+    Effect.fnUntraced(function* () {
+        const { logs, press, to } = yield* open(DragDropCases.thirty);
+        const list = partOf('Review');
+        yield* press('Plan');
+        yield* to('Review', 0.5, 0.5);
+        yield* to('Review', 0.5, 0.95);
+        yield* Effect.promise(() => expect.poll(() => list.scrollTop).toBeGreaterThan(20));
+        yield* clickInPlace('Withdraw');
+        yield* logs('pointer lifts Plan | cancelled');
+        const { scrollTop } = list;
+        yield* settle;
+
+        assert.isAbove(list.scrollHeight - list.clientHeight - scrollTop, 0);
+        assert.strictEqual(list.scrollTop, scrollTop);
+    }),
+);
+
+it.live(
+    'finds the rows of a selection of 5,000 once as it is lifted',
+    Effect.fnUntraced(function* () {
+        const { grab, logs, release, to } = yield* open(DragDropCases.selection);
+        const searches = vi.spyOn(Element.prototype, 'querySelectorAll');
+        yield* grab('R1', 0.1, 0.25);
+        yield* to('Plan', 0.4);
+        yield* logs(/^pointer lifts R1\+R2\+/v);
+        const count = searches.mock.calls.length;
+        searches.mockRestore();
+        yield* release;
+
+        assert.isBelow(count, 500);
+    }),
+);
+
+it.live.each(['grid', 'gridMirrored'] as const)(
+    'takes a tile one cell the way of each arrow, and back: %s',
+    Effect.fnUntraced(function* (state) {
+        const { aims, keyboard } = yield* open(DragDropCases[state]);
+        const forward = state === 'grid' ? 'ArrowRight' : 'ArrowLeft';
+        const back = state === 'grid' ? 'ArrowLeft' : 'ArrowRight';
+        yield* Effect.sync(() => handleOf('T5').focus());
+        yield* Effect.forEach(
+            [
+                ['ArrowUp', 'tiles/T2'],
+                ['ArrowDown', 'tiles/T6'],
+                ['ArrowDown', 'tiles/end'],
+                ['ArrowUp', 'tiles/T6'],
+                [forward, 'tiles/T7'],
+                [back, 'tiles/T6'],
+                [back, 'tiles/T4'],
+            ] as const,
+            ([key, place], index) => Effect.andThen(keyboard(index === 0 ? `{Enter}{${key}}` : `{${key}}`), aims(place)),
+            { discard: true },
+        );
+    }),
+);
+
+it.live(
+    'gives a file let go over the tags of a card to the board around it, which takes files where the tags do not',
+    Effect.fnUntraced(function* () {
+        const { logs } = yield* open(DragDropCases.tags);
+        const sheet = carryFile('plan.pdf', 'application/pdf');
+        yield* sheet('door', 'dragenter');
+        yield* sheet('door', 'dragover');
+        yield* sheet('door', 'drop');
+        yield* logs(/^cards: plan\.pdf to cards\//v);
+    }),
+);
+
+it.live(
+    'ends a drag of the browser that lost its end with its row, at the next move of the pointer',
+    Effect.fnUntraced(function* () {
+        const { logs, press, release, to } = yield* open(DragDropCases.shelves);
+        yield* Effect.sync(() => {
+            partOf('Hall').setAttribute('draggable', 'true');
+            partOf('Hall').dispatchEvent(new DragEvent('dragstart', { dataTransfer: new DataTransfer(), bubbles: true, cancelable: true }));
+            partOf('Hall').removeAttribute('draggable');
+        });
+        yield* logs('library lifts Hall');
+        yield* to('Tag');
+        yield* logs('library lifts Hall | library cancels');
+        yield* press('Stair');
+        yield* to('Door', 0.5, 0.1);
+        yield* release;
+        yield* logs(/film takes Stair from library/v);
     }),
 );

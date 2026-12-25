@@ -3,7 +3,7 @@ import { emulateMedia } from '@rasm/testing/web/emulate-media';
 import { openCase } from '@rasm/testing/web/open-case';
 import { scanAccessibility } from '@rasm/testing/web/scan-accessibility';
 import { DateTime, Effect } from 'effect';
-import { page, userEvent } from 'vitest/browser';
+import { type Locator, page, userEvent } from 'vitest/browser';
 import 'virtual:@rasm/web-ui/theme.css';
 import '@rasm/web-ui/styles/ui.css';
 import { DateCases } from '#/input/date.cases';
@@ -16,7 +16,7 @@ const button = (name: string) => page.getByRole('button', { name });
 
 const dayButton = (day: string, locale: string) => button(DateTime.formatUtc(DateTime.makeUnsafe(day), { locale, weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' }));
 
-const press = (target: { readonly element: () => Element }) => Effect.promise(() => userEvent.click(target.element()));
+const press = (target: Locator) => Effect.promise(() => userEvent.click(target));
 
 const type = (name: string, text: string) => Effect.promise(() => userEvent.fill(box(name), text));
 
@@ -25,20 +25,20 @@ const type = (name: string, text: string) => Effect.promise(() => userEvent.fill
 it.live(
     'moves a meeting to another day by keys and keeps its time in the zone of the place',
     Effect.fnUntraced(function* () {
-        const { keys, focused, reads, container } = yield* openCase(DateCases.english);
+        const { keyboard, expectFocus, expectStatus, container } = yield* openCase(DateCases.english);
         yield* Effect.promise(() => expect.element(box('Meets')).toHaveValue('25/12/2026'));
         yield* press(button('Open calendar'));
-        yield* focused(dayButton('2026-12-25', 'en-GB'));
+        yield* expectFocus(dayButton('2026-12-25', 'en-GB'));
 
         expect(yield* Effect.promise(() => scanAccessibility(container))).toStrictEqual([]);
 
-        yield* keys('{ArrowRight}');
+        yield* keyboard('{ArrowRight}');
         yield* Effect.promise(() => expect.element(dayButton('2026-12-26', 'en-GB')).toHaveAccessibleDescription('Fully booked'));
-        yield* keys('{Enter}');
-        yield* reads('Value', '2026-12-24T21:00:00.000Z');
-        yield* keys('{ArrowRight}{Enter}');
-        yield* reads('Value', '2026-12-26T21:00:00.000Z');
-        yield* focused(button('Open calendar'));
+        yield* keyboard('{Enter}');
+        yield* expectStatus('Value', '2026-12-24T21:00:00.000Z');
+        yield* keyboard('{ArrowRight}{Enter}');
+        yield* expectStatus('Value', '2026-12-26T21:00:00.000Z');
+        yield* expectFocus(button('Open calendar'));
         yield* Effect.promise(() => expect.element(box('Meets')).toHaveValue('27/12/2026'));
     }),
 );
@@ -46,64 +46,71 @@ it.live(
 it.live(
     'reads a date of the Persian calendar in Persian digits, and says how to write one it cannot read',
     Effect.fnUntraced(function* () {
-        const { keys, reads } = yield* openCase(DateCases.persian);
+        const { keyboard, expectStatus } = yield* openCase(DateCases.persian);
         yield* Effect.promise(() => expect.element(box('Meets')).toHaveValue('۱۴۰۵/۱۰/۰۴'));
         yield* type('Meets', '۱۴۰۵/۱۲/۲۹');
-        yield* keys('{Enter}');
-        yield* reads('Value', '2027-03-19T21:00:00.000Z');
+        yield* keyboard('{Enter}');
+        yield* expectStatus('Value', '2027-03-19T21:00:00.000Z');
         yield* type('Meets', '۱۴۰۵/۱۲/۳۰');
-        yield* keys('{Tab}');
+        yield* keyboard('{Tab}');
         yield* Effect.promise(() => expect.element(box('Meets')).toHaveAccessibleDescription(/سال\/ماه\/روز/v));
         yield* Effect.promise(() => expect.element(box('Meets')).toHaveValue('۱۴۰۵/۱۲/۳۰'));
-        yield* reads('Value', '2027-03-19T21:00:00.000Z');
+        yield* expectStatus('Value', '2027-03-19T21:00:00.000Z');
         yield* press(button('باز کردن تقویم'));
         yield* Effect.promise(() => expect.element(page.getByRole('heading', { name: 'اسفند', exact: false })).toBeVisible());
+
+        expect(
+            page
+                .getByRole('columnheader')
+                .elements()
+                .map(({ textContent }) => textContent),
+        ).toStrictEqual(['ش', 'ی', 'د', 'س', 'چ', 'پ', 'ج']);
     }),
 );
 
 it.live(
     'takes a preset, a typed time beside the day, and an emptied date as none',
     Effect.fnUntraced(function* () {
-        const { keys, reads } = yield* openCase(DateCases.timed);
+        const { keyboard, expectStatus } = yield* openCase(DateCases.timed);
         yield* press(button('Open calendar'));
         yield* press(button('New Year'));
-        yield* reads('Value', '2026-12-31T21:00:00.000Z');
+        yield* expectStatus('Value', '2026-12-31T21:00:00.000Z');
         yield* type('Time', '09:15');
-        yield* keys('{Enter}');
-        yield* reads('Value', '2027-01-01T05:45:00.000Z');
+        yield* keyboard('{Enter}');
+        yield* expectStatus('Value', '2027-01-01T05:45:00.000Z');
         yield* type('Meets', '');
-        yield* keys('{Tab}');
-        yield* reads('Value', 'none');
+        yield* keyboard('{Tab}');
+        yield* expectStatus('Value', 'none');
     }),
 );
 
 it.live(
     'lets a stay end on the morning of a taken night, never begin or pass over one, and puts typed days in order',
     Effect.fnUntraced(function* () {
-        const { keys, reads } = yield* openCase(DateCases.stay);
+        const { keyboard, expectStatus } = yield* openCase(DateCases.stay);
         yield* type('Start', '12/24/2026');
-        yield* keys('{Enter}');
-        yield* reads('Value', '2026-12-22 to 2026-12-24');
+        yield* keyboard('{Enter}');
+        yield* expectStatus('Value', '2026-12-22 to 2026-12-24');
         yield* type('End', '12/30/2026');
-        yield* keys('{Enter}');
+        yield* keyboard('{Enter}');
         yield* Effect.promise(() => expect.element(page.getByText('Fully booked')).toBeVisible());
-        yield* reads('Value', '2026-12-22 to 2026-12-24');
+        yield* expectStatus('Value', '2026-12-22 to 2026-12-24');
         yield* press(button('Open calendar'));
         yield* Effect.promise(() => userEvent.click(dayButton('2026-12-26', 'en-US'), { force: true }));
         yield* press(dayButton('2026-12-27', 'en-US'));
         yield* Effect.promise(() => userEvent.click(dayButton('2026-12-30', 'en-US'), { force: true }));
         yield* press(dayButton('2026-12-29', 'en-US'));
-        yield* reads('Value', '2026-12-27 to 2026-12-29');
+        yield* expectStatus('Value', '2026-12-27 to 2026-12-29');
     }),
 );
 
 it.live(
     'opens the calendar at the day just typed',
     Effect.fnUntraced(function* () {
-        const { keys, reads } = yield* openCase(DateCases.english);
+        const { keyboard, expectStatus } = yield* openCase(DateCases.english);
         yield* type('Meets', '05/02/2027');
-        yield* keys('{Alt>}{ArrowDown}{/Alt}');
-        yield* reads('Value', '2027-02-04T21:00:00.000Z');
+        yield* keyboard('{Alt>}{ArrowDown}{/Alt}');
+        yield* expectStatus('Value', '2027-02-04T21:00:00.000Z');
         yield* Effect.promise(() => expect.element(page.getByRole('heading', { name: 'February 2027' })).toBeVisible());
     }),
 );
@@ -111,14 +118,14 @@ it.live(
 it.live(
     'refuses a typed day that is taken or past the last one, and says why',
     Effect.fnUntraced(function* () {
-        const { keys, reads } = yield* openCase(DateCases.english);
+        const { keyboard, expectStatus } = yield* openCase(DateCases.english);
         yield* type('Meets', '26/12/2026');
-        yield* keys('{Enter}');
+        yield* keyboard('{Enter}');
         yield* Effect.promise(() => expect.element(box('Meets')).toHaveAccessibleDescription('Fully booked'));
         yield* type('Meets', '01/01/2028');
-        yield* keys('{Enter}');
+        yield* keyboard('{Enter}');
         yield* Effect.promise(() => expect.element(box('Meets')).toHaveAccessibleDescription('Choose 31/12/2027 or earlier'));
-        yield* reads('Value', '2026-12-24T21:00:00.000Z');
+        yield* expectStatus('Value', '2026-12-24T21:00:00.000Z');
     }),
 );
 

@@ -39,7 +39,7 @@ class OriginPolicy extends Schema.Class<OriginPolicy, { readonly brand: unique s
         return HttpServerRequest.HttpServerRequest.use((request) => {
             const target = Option.flatMap(HttpServerRequest.toURL(request), (url) => Result.getSuccess(HostPattern.locate(url)));
             const isAdmitted = this.#hosts === undefined || this.#hosts.some((pattern) => Option.exists(target, (authority) => pattern.matches(authority)));
-            return isAdmitted ? Effect.void : HttpError.of({ _tag: 'Authority', ...Record.getSomes({ authority: Headers.get(request.headers, 'host') }) }, request.originalUrl);
+            return isAdmitted ? Effect.void : HttpError.of({ _tag: 'DisallowedAuthority', ...Record.getSomes({ authority: Headers.get(request.headers, 'host') }) }, request.originalUrl);
         });
     }
 
@@ -48,7 +48,7 @@ class OriginPolicy extends Schema.Class<OriginPolicy, { readonly brand: unique s
     }
 
     #admit({ target, origin, site }: Effect.Success<typeof received>, isOwn: boolean) {
-        return isOwn || Option.exists(origin, (value) => this.#canonicalOrigins.has(originOf(value))) ? Effect.void : HttpError.of({ _tag: 'Origin', ...Record.getSomes({ origin, site }) }, target);
+        return isOwn || Option.exists(origin, (value) => this.#canonicalOrigins.has(originOf(value))) ? Effect.void : HttpError.of({ _tag: 'DisallowedOrigin', ...Record.getSomes({ origin, site }) }, target);
     }
 }
 
@@ -64,7 +64,7 @@ const originOf = (value: string): string =>
 const received = Effect.gen(function* () {
     const request = yield* HttpServerRequest.HttpServerRequest;
     const target = Option.match(HttpServerRequest.toURL(request.modify({ url: request.originalUrl })), { onNone: () => request.originalUrl, onSome: ({ origin }) => origin });
-    const { origin, upgrade = '', 'sec-fetch-site': site } = yield* HttpServerRequest.schemaHeaders(Received).pipe(Effect.mapError((cause) => HttpError.of({ _tag: 'Origin' }, target, cause)));
+    const { origin, upgrade = '', 'sec-fetch-site': site } = yield* HttpServerRequest.schemaHeaders(Received).pipe(Effect.mapError((cause) => HttpError.of({ _tag: 'DisallowedOrigin' }, target, cause)));
     return { method: request.method, target, origin, site, upgrades: String.toLowerCase(upgrade) === 'websocket', ownPage: Option.exists(origin, (value) => originOf(value) === target) };
 });
 

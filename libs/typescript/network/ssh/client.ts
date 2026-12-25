@@ -27,9 +27,9 @@ class SshClient extends Context.Service<SshClient>()('@rasm/ssh/client/SshClient
         const [spawner, fs, path] = yield* Effect.all([ChildProcessSpawner.ChildProcessSpawner, FileSystem.FileSystem, Path.Path]);
         const root = yield* folder === undefined ? fs.makeTempDirectoryScoped({ directory: '/tmp', prefix: 'ssh-' }) : Schema.decodeEffect(Destination.ConfigToken)(folder);
         const masters = new Map<string, number>();
-        const endMaster = (control: string) =>
-            SshConnection.attach(control, { name: path.dirname(control), timeout: SHUTDOWN }).terminate.pipe(
-                Effect.catch(() => Effect.forEach(Array.fromNullishOr(masters.get(control)), (pid) => Effect.sync(() => process.kill(pid, 'SIGKILL')))),
+        const endMaster = (controlPath: string) =>
+            SshConnection.attach(controlPath, { name: path.dirname(controlPath), timeout: SHUTDOWN }).terminate.pipe(
+                Effect.catch(() => Effect.forEach(Array.fromNullishOr(masters.get(controlPath)), (pid) => Effect.sync(() => process.kill(pid, 'SIGKILL')))),
                 Effect.exit,
             );
         const terminate = fs.glob('*/*/control', { root }).pipe(Effect.flatMap(Effect.forEach((control) => endMaster(path.join(root, control)), { concurrency: 'unbounded', discard: true })), Effect.ignore);
@@ -39,7 +39,7 @@ class SshClient extends Context.Service<SshClient>()('@rasm/ssh/client/SshClient
             const { name, route } = destination;
             const home = path.join(root, name);
             const state = path.join(home, hash('sha256', Array.flatten(render(destination, '', '').files).join('\0')).slice(0, 8));
-            const { config, control, files } = render(destination, `${state}${path.sep}`, `${home}${path.sep}`);
+            const { config, controlPath, files } = render(destination, `${state}${path.sep}`, `${home}${path.sep}`);
             const names = [name, ...(route._tag === 'Jump' ? route.hops.map((hop) => hop.name) : [])];
             yield* Effect.fromResult(
                 Result.all([
@@ -50,7 +50,7 @@ class SshClient extends Context.Service<SshClient>()('@rasm/ssh/client/SshClient
                         () => new Cause.IllegalArgumentError(`endpoints: duplicate host name in ${names.join(', ')}`),
                     ),
                     Result.liftPredicate(
-                        new TextEncoder().encode(control).length,
+                        new TextEncoder().encode(controlPath).length,
                         (bytes) => bytes <= MAX_CONTROL_PATH,
                         (bytes) => new Cause.IllegalArgumentError(`control path: ${bytes} bytes exceeds ${MAX_CONTROL_PATH}-byte limit`),
                     ),
@@ -77,14 +77,14 @@ class SshClient extends Context.Service<SshClient>()('@rasm/ssh/client/SshClient
                 { timeout: Option.getOrUndefined(destination.timeout), args: Array.empty<string>() },
             );
             const dial = (...options: readonly string[]) => Effect.firstSuccessOf(candidates.map(({ timeout, args }) => runProcess(['ssh', '-F', config, ...args, ...options, '--', name, 'exit'], { timeout, env: { SHELL: undefined }, detached: false })));
-            const checkMaster = SshConnection.attach(control, { name, timeout: SHUTDOWN }).check.pipe(Effect.tap(Option.match({ onNone: () => Effect.void, onSome: (pid) => Effect.sync(() => masters.set(control, pid)) })));
+            const checkMaster = SshConnection.attach(controlPath, { name, timeout: SHUTDOWN }).check.pipe(Effect.tap(Option.match({ onNone: () => Effect.void, onSome: (pid) => Effect.sync(() => masters.set(controlPath, pid)) })));
             const establish = Effect.andThen(dial(), checkMaster).pipe(
                 Effect.flatMap(Option.match({ onNone: () => Effect.andThen(dial('-o', `ControlPersist=${PERSIST}`), checkMaster), onSome: Effect.succeedSome })),
                 Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
                 Effect.catchTags({ ProcessError: (processError) => SshError.of({ _tag: 'Unreachable', output: processError.stderr.trim() }, name, processError), PlatformError: SshError.from({ _tag: 'Unreachable' }, name) }),
                 Effect.asVoid,
             );
-            return new SshConnection({ name, control, args: ['-F', config], shell: destination.shell, refusedEnv: destination.refusedEnv, timeout: Option.getOrElse(destination.timeout, () => Duration.infinity), establish });
+            return new SshConnection({ name, controlPath, args: ['-F', config], shell: destination.shell, refusedEnv: destination.refusedEnv, timeout: Option.getOrElse(destination.timeout, () => Duration.infinity), establish });
         });
         const connections = yield* Cache.makeWith(open, { capacity: Infinity, timeToLive: (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero) });
         return {
@@ -108,7 +108,7 @@ const parseTarget = (target: string): typeof Destination.Encoded => {
 
 const render = (destination: Destination, state: string, home: string) => {
     const { route, persist, keepalive, timeout, compression, config: configFiles } = destination;
-    const control = `${state}control`;
+    const controlPath = `${state}control`;
     const strict = { GlobalKnownHostsFile: 'none', StrictHostKeyChecking: 'yes', UpdateHostKeys: 'no' };
     const endpoints = Array.map(Array.make<[Endpoint, ...Endpoint[]]>(destination, ...(route._tag === 'Jump' ? route.hops : [])), ({ name, host, port, user, identity, trust }) => {
         const identityDirectives = Option.map(identity, (identityCase) => {
@@ -158,7 +158,7 @@ const render = (destination: Destination, state: string, home: string) => {
         ProxyCommand: ({ command }) => ({ ProxyCommand: Result.match(CommandLine.join(command), { onFailure: () => '', onSuccess: (line) => (line.toLowerCase() === 'none' ? `'${line}'` : line.replaceAll('%', '%%')) }) }),
     });
     const text = [
-        { ...main, ...routeDirectives, ControlMaster: 'auto', ControlPath: [control], ...Record.getSomes({ ControlPersist: Option.map(persist, (duration) => `${Duration.toSeconds(duration)}`) }) },
+        { ...main, ...routeDirectives, ControlMaster: 'auto', ControlPath: [controlPath], ...Record.getSomes({ ControlPersist: Option.map(persist, (duration) => `${Duration.toSeconds(duration)}`) }) },
         ...repeated,
         ...hops.flat(),
         {
@@ -177,7 +177,7 @@ const render = (destination: Destination, state: string, home: string) => {
         .reduce((document, block) => document.append(block), new SSHConfig())
         .toString();
     const config = `${state}config`;
-    return { config, control, files: [...endpoints.flatMap(({ files }) => files), [config, text] as const] };
+    return { config, controlPath, files: [...endpoints.flatMap(({ files }) => files), [config, text] as const] };
 };
 
 // --- [EXPORTS] -------------------------------------------------------------------------

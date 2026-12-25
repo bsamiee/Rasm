@@ -14,8 +14,8 @@ it.effect.each([
 ] as const)(
     'gives the strictest of the regions and the reader’s own setting where a page asks for $regions',
     Effect.fnUntraced(function* ({ state, moving, still }) {
-        const { reads } = yield* openCase(state);
-        const shares = ([outer, inner]: readonly [string, string]) => Effect.andThen(reads('Outer', outer), reads('Inner', inner));
+        const { expectStatus } = yield* openCase(state);
+        const shares = ([outer, inner]: readonly [string, string]) => Effect.andThen(expectStatus('Outer', outer), expectStatus('Inner', inner));
         yield* shares(moving);
         yield* Effect.scoped(Effect.andThen(emulateMedia({ reducedMotion: 'reduce' }), shares(still)));
 

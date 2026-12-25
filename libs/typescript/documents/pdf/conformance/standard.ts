@@ -62,13 +62,13 @@ type Facts<F extends Families> = {
     readonly [K in keyof F & string as { readonly [P in keyof F[K]['parts'] & (string | number)]: `${F[K]['levelPrefix']}${P}${F[K]['parts'][P][number]}` }[keyof F[K]['parts'] & (string | number)]]: { readonly family: K; readonly part: number; readonly conformance: Option.Option<string> };
 };
 
-const { levels, facts } = pipe(
+const { levels, attributes } = pipe(
     FAMILIES,
-    Struct.lambda<<F extends Families>(families: F) => { readonly levels: readonly (keyof Facts<F>)[]; readonly facts: Facts<F> }>((families) => {
+    Struct.lambda<<F extends Families>(families: F) => { readonly levels: readonly (keyof Facts<F>)[]; readonly attributes: Facts<F> }>((families) => {
         const spelled = Record.toEntries(families).flatMap(([family, { levelPrefix, parts }]) =>
             Record.toEntries(parts).flatMap(([part, conformances]) => conformances.map((conformance) => [`${levelPrefix}${part}${conformance}`, { family, part: Number(part), conformance: Option.liftPredicate(conformance, String.isNonEmpty) }] as const)),
         );
-        return { levels: spelled.map(([level]) => level), facts: Record.fromEntries(spelled) };
+        return { levels: spelled.map(([level]) => level), attributes: Record.fromEntries(spelled) };
     }),
 );
 
@@ -77,7 +77,7 @@ const Literals = Schema.Literals<[Levels, (typeof levels)[number]] extends [(typ
 const Timestamp = Schema.String.pipe(Schema.decodeTo(Schema.DateTimeUtc, { decode: SchemaGetter.dateTimeUtcFromInput(), encode: SchemaGetter.transform((at) => DateTime.formatIso(at).replace(/\.\d+Z$/v, 'Z')) }));
 
 const designation = (standard: typeof Literals.Type) => {
-    const { family, part, conformance } = facts[standard];
+    const { family, part, conformance } = attributes[standard];
     const name = `PDF/${family}-${part}${Option.getOrElse(conformance, () => '')}`;
     const { editions, properties } = FAMILIES[family];
     return Record.values<string, keyof typeof ROLES>(properties).includes('Revision') ? name : UndefinedOr.match(editions.get(part), { onUndefined: () => name, onDefined: (year) => `${name}:${year}` });
@@ -87,7 +87,7 @@ type Standard = typeof Standard.Type;
 
 const Standard = Object.assign(Literals, {
     Timestamp,
-    facts,
+    attributes,
     designation,
     of: (claim: { readonly namespace: string; readonly properties: Record.ReadonlyRecord<string, string> }) =>
         Array.findFirst(levels, (standard) => {
@@ -96,14 +96,14 @@ const Standard = Object.assign(Literals, {
         }),
     claim: (standard: typeof Literals.Type, at: DateTime.Utc) => {
         const { properties, ...named } = identification(standard);
-        const stamped = FAMILIES[facts[standard].family].modificationKey.pipe(
+        const stamped = FAMILIES[attributes[standard].family].modificationKey.pipe(
             Option.toArray,
             Record.fromIterableWith((key) => [key, encodeTimestamp(at)]),
         );
         return { ...named, properties: { ...Record.getSomes(properties), ...stamped } };
     },
-    extensions: (standards: readonly (typeof Literals.Type)[]) => {
-        const claimed = standards.map((standard) => facts[standard]);
+    extensionSchemas: (standards: readonly (typeof Literals.Type)[]) => {
+        const claimed = standards.map((standard) => attributes[standard]);
         return pipe(
             claimed.filter(({ family }) => claimed.some((other) => other.family !== family && Array.contains(FAMILIES[other.family].partsNeedingSchema, other.part))),
             Array.dedupeWith((left, right) => left.family === right.family),
@@ -131,7 +131,7 @@ const Standard = Object.assign(Literals, {
 const encodeTimestamp = Schema.encodeSync(Timestamp);
 
 const identification = (standard: typeof Literals.Type) => {
-    const { family, part, conformance } = facts[standard];
+    const { family, part, conformance } = attributes[standard];
     const { namespace, prefix, properties, editions } = FAMILIES[family];
     const identified = { part, conformance, designation: designation(standard), edition: Option.fromUndefinedOr(editions.get(part)) };
     return { namespace, prefix, properties: Record.map<string, keyof typeof ROLES, Option.Option<string>>(properties, (role) => ROLES[role].value(identified)) };

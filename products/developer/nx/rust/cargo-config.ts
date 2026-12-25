@@ -34,7 +34,7 @@ const Merged = Schema.Struct({
 const isTransparentLauncher = (value: string) => value === '' || parse(value).name.toLowerCase() === 'sccache';
 
 const CargoConfig = {
-    load: Effect.fnUntraced(function* (workspaceRoot: string, cwd: string) {
+    read: Effect.fnUntraced(function* (workspaceRoot: string, cwd: string) {
         const readEnv = (name: string) => Option.liftPredicate(process.env[name] ?? '', String.isNonEmpty);
         const directory = resolve(workspaceRoot, cwd);
         const relativize = (at: string) => NxWorkspace.relativize(workspaceRoot, at);
@@ -88,7 +88,7 @@ const CargoConfig = {
                 relativize,
             ),
             installRoot: Option.getOrElse(located('CARGO_INSTALL_ROOT', 'install.root', install?.root), () => cargoHome),
-            clippyDir: Option.map(Option.exists(clippy, Struct.get('force')) ? configured : Option.orElse(exported, () => configured), relativize),
+            clippyConfDir: Option.map(Option.exists(clippy, Struct.get('force')) ? configured : Option.orElse(exported, () => configured), relativize),
             warningsDenied: Option.contains(stated('CARGO_BUILD_WARNINGS', build?.warnings), 'deny'),
             unified: Option.exists(gate, (value) => value === true || value === 'true') && Option.contains(stated('CARGO_RESOLVER_FEATURE_UNIFICATION', resolver?.['feature-unification']), 'workspace'),
             registryIndex: (name: string) => stated(`CARGO_REGISTRIES_${String.kebabToSnake(name).toUpperCase()}_INDEX`, registries?.[name]?.index),

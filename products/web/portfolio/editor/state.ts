@@ -32,9 +32,21 @@ const Remote = <F extends Schema.Struct.Fields>(loaded: F) => UiSchema.TaggedEnu
 
 const UploadDestination = Schema.TaggedUnion({ Library: {}, Hero: {}, Entry: { id: Portfolio.Entry.fields.id } });
 
-const UploadStatus = Schema.TaggedUnion({ Queued: {}, Waiting: {}, Reading: {}, Uploading: { uploaded: Schema.ByteSize, total: Schema.ByteSize }, Saving: {}, Done: { asset: Asset.Id, compositions: Schema.Array(Portfolio.Composition.fields.id) }, Failed: { message: Schema.String } });
+const UploadStatus = Schema.TaggedUnion({
+    Queued: {},
+    Waiting: {},
+    Converting: { progress: Schema.Finite },
+    Reading: {},
+    Uploading: { uploaded: Schema.ByteSize, total: Schema.ByteSize },
+    Saving: {},
+    Done: { assetId: Asset.Id, compositions: Schema.Array(Portfolio.Composition.fields.id) },
+    Failed: { message: Schema.String },
+});
 
 const UploadItem = Schema.Struct({ id: Asset.Id, file: Schema.declare((input): input is File => input instanceof File), destination: UploadDestination, status: UploadStatus });
+
+const assetCodec: Schema.Codec<typeof Asset.Type> = Schema.toType(Asset);
+const Inspection = Schema.Union([UploadStatus.cases.Converting, UploadStatus.cases.Reading, Schema.TaggedStruct('Inspected', { asset: assetCodec, files: Schema.ReadonlyMap(Schema.String, Schema.instanceOf(Blob)) })]).pipe(Schema.toTaggedUnion('_tag'));
 
 const portfolioCodec: Schema.Codec<Portfolio> = Schema.toType(Portfolio);
 const assetsCodec: Schema.Codec<typeof Asset.Library.schema.Type> = Schema.toType(Asset.Library.schema);
@@ -105,7 +117,7 @@ const EditorState = {
     Tab: Schema.Literals(['entries', 'files', 'profile']),
     EntryField: Schema.Literals(['title', 'year', 'location', 'description', 'role', 'credits']),
     ProfileField: Schema.Literals(['name', 'introduction', 'email']),
-    Workspace: Schema.TaggedUnion({ Entries: { last: Schema.NullOr(Portfolio.Entry.fields.id) }, Entry: { entry: Portfolio.Entry.fields.id, composition: Schema.NullOr(Portfolio.Composition.fields.id) }, Place: { entry: Portfolio.Entry.fields.id, asset: Schema.NullOr(Asset.Id) } }),
+    EntriesPage: Schema.TaggedUnion({ List: { lastOpenedId: Schema.NullOr(Portfolio.Entry.fields.id) }, Entry: { entryId: Portfolio.Entry.fields.id, compositionId: Schema.NullOr(Portfolio.Composition.fields.id) }, Picker: { entryId: Portfolio.Entry.fields.id, assetId: Schema.NullOr(Asset.Id) } }),
     RequestError,
     Draft,
     DraftLoad,
@@ -113,6 +125,7 @@ const EditorState = {
     UploadDestination,
     UploadStatus,
     UploadItem,
+    Inspection,
     SaveDraftOutcome,
     DeleteAssetOutcome,
     DiscardUploadOutcome,
@@ -175,7 +188,7 @@ const EditorState = {
             (error) => DeleteAssetOutcome.cases.Failed.make({ error }),
         ),
     ),
-    LoadRecovery: Command.make('Editor.LoadRecovery', { args: {} }, () =>
+    LoadIncompleteUploads: Command.make('Editor.LoadIncompleteUploads', { args: {} }, () =>
         request(
             (api) => Effect.map(api.assets.incomplete({}), (uploads) => RecoveryLoad.Loaded({ uploads })),
             (error) => RecoveryLoad.Failed({ error }),
@@ -187,7 +200,7 @@ const EditorState = {
             (error) => DiscardUploadOutcome.cases.Failed.make({ upload, error }),
         ),
     ),
-    entered: (input: string) => Option.getOrUndefined(Option.liftPredicate(input, String.isNonEmpty)),
+    nonEmptyText: (input: string) => Option.getOrUndefined(Option.liftPredicate(input, String.isNonEmpty)),
     updateEntry: (id: Portfolio['entries'][number]['id'], update: (entry: Portfolio['entries'][number]) => Portfolio['entries'][number]) =>
         updatePortfolio(
             Optic.id<Portfolio>()

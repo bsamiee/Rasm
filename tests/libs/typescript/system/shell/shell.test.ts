@@ -36,7 +36,7 @@ const heredocs = [
 
 layer(InstalledDialects.layer, { excludeTestServices: true })('shell', (it) => {
     it.effect.prop(
-        'carries any value through portable hole sites, heredocs, and argv as its exact text, refusing nested command-substitution braces only when the dialect expands them',
+        'carries any value through portable expression sites, heredocs, and argv as its exact text, refusing nested command-substitution braces only when the dialect expands them',
         {
             charset: Schema.Literals(Struct.keys(InstalledShell.charsets)),
             shell: Schema.Literals(['sh', '/bin/sh', 'bash', 'zsh']),
@@ -118,8 +118,8 @@ layer(InstalledDialects.layer, { excludeTestServices: true })('shell', (it) => {
         { name: 'whole brace words', source: template`rec {${'1..3'}} {${'a,b'}}`, args: [['{1..3}', '{a,b}']] },
         { name: 'literal regex metacharacter', source: template`[[ xb.y =~ ${'b.'} ]] && rec has; [[ abc =~ ${'b.'} ]] || rec lacks`, args: [['has'], ['lacks']] },
         { name: 'argument after words naming a shell', source: template`rec sh "$0" ${'plain text'}`, args: [['sh', '$0', 'plain text']] },
-        { name: 'literal placeholder text beside a hole', source: template`rec +expression0_ ${'value'}`, args: [['+expression0_', 'value']] },
-        { name: 'even trailing backslashes before a hole', source: template`rec "\\\\${'v'}"`, args: [[String.raw`\v`]] },
+        { name: 'literal placeholder text beside an expression', source: template`rec +expression0_ ${'value'}`, args: [['+expression0_', 'value']] },
+        { name: 'even trailing backslashes before an expression', source: template`rec "\\\\${'v'}"`, args: [[String.raw`\v`]] },
     ])(
         'preserves $name in bash',
         Effect.fnUntraced(function* ({ source, args }) {
@@ -206,7 +206,7 @@ layer(InstalledDialects.layer, { excludeTestServices: true })('shell', (it) => {
         { name: 'integer typeset', dialect: 'zsh', source: template`typeset -i n=${'3'}` },
         { name: 'integer declaration', dialect: 'zsh', source: template`integer n=${'3'}` },
     ] as const)(
-        '$dialect refuses a hole at $name, which the shell reads as more than text',
+        '$dialect refuses an expression at $name, which the shell reads as more than text',
         Effect.fnUntraced(function* ({ dialect, source }) {
             const [shell, { named }] = yield* Effect.all([Shell, InstalledDialects]);
             const { reason } = yield* Effect.flip(shell.script(named[dialect])(...source));
@@ -218,8 +218,8 @@ layer(InstalledDialects.layer, { excludeTestServices: true })('shell', (it) => {
         { name: 'delimiter in nested substitution', dialect: 'bash', source: template`rec <<EOF\n$(printf %s ${'a\nEOF\nb'})\nEOF\n`, reason: { _tag: 'Interpolation', expression: 0, kind: 'Delimiter' } },
         { name: 'leading tab in nested substitution', dialect: 'bash', source: template`rec <<-EOF\n\t$(printf %s ${'a\n\tb'})\n\tEOF\n`, reason: { _tag: 'Interpolation', expression: 0, kind: 'Delimiter' } },
         { name: 'NUL byte value', dialect: 'bash', source: template`rec ${'a\0b'}`, reason: { _tag: 'Interpolation', expression: 0, kind: 'Value' } },
-        { name: 'invalid escape before hole', dialect: 'bash', source: template`rec \u00ZZ ${'v'}`, reason: { _tag: 'Interpolation', expression: 0, kind: 'Escape' } },
-        { name: 'invalid escape after hole', dialect: 'zsh', source: template`rec ${'v'} \u`, reason: { _tag: 'Interpolation', expression: 1, kind: 'Escape' } },
+        { name: 'invalid escape before expression', dialect: 'bash', source: template`rec \u00ZZ ${'v'}`, reason: { _tag: 'Interpolation', expression: 0, kind: 'Escape' } },
+        { name: 'invalid escape after expression', dialect: 'zsh', source: template`rec ${'v'} \u`, reason: { _tag: 'Interpolation', expression: 1, kind: 'Escape' } },
         { name: 'bash syntax under dash', dialect: 'dash', source: template`[[ -n ${'v'} ]]`, reason: { _tag: 'Dialect' } },
         { name: 'syntax error offset after stripped placeholder', dialect: 'bash', source: template`rec ${'value'} "open`, reason: { _tag: 'Syntax', offset: Option.some(5), incomplete: true } },
     ] as const)(

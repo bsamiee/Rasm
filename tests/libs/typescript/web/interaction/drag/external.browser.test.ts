@@ -28,41 +28,41 @@ const files = (...names: readonly (readonly [name: string, type: string])[]) => 
 it.live(
     'keeps its mark while files cross its parts, one of them replaced under the hand, and drops it when they leave',
     Effect.fnUntraced(function* () {
-        const { reads } = yield* openCase(ExternalDropCases.any);
+        const { expectStatus } = yield* openCase(ExternalDropCases.any);
         const drag = files(['plan.pdf', 'application/pdf'], ['north.png', 'image/png']);
         const label = page.getByText('Drop drawings here').element();
         yield* drag('dragenter');
         yield* drag('dragenter', label);
         yield* drag('dragleave');
-        yield* reads('Over', '2 files');
+        yield* expectStatus('Over', '2 files');
         const part = page.getByText('Let go of 2 files').element();
         assert.isFalse(label.isConnected);
         yield* drag('dragenter', part);
-        yield* reads('Over', '2 files');
+        yield* expectStatus('Over', '2 files');
         yield* drag('dragleave', part);
-        yield* reads('Over', '');
+        yield* expectStatus('Over', '');
     }),
 );
 
 it.live(
     'takes the first file it may, and tells a file of another kind from one too many',
     Effect.fnUntraced(function* () {
-        const { reads } = yield* openCase(ExternalDropCases.pictures);
+        const { expectStatus } = yield* openCase(ExternalDropCases.pictures);
         const drag = files(['notes.txt', 'text/plain'], ['Plan.DWG', ''], ['north.png', 'image/png']);
         yield* drag('dragenter');
-        yield* reads('Over', '1 files');
+        yield* expectStatus('Over', '1 files');
         yield* drag('drop');
-        yield* reads('Taken', 'Plan.DWG');
-        yield* reads('Left out', 'notes.txt');
-        yield* reads('Too many', 'north.png');
-        yield* reads('Over', '');
+        yield* expectStatus('Taken', 'Plan.DWG');
+        yield* expectStatus('Left out', 'notes.txt');
+        yield* expectStatus('Too many', 'north.png');
+        yield* expectStatus('Over', '');
     }),
 );
 
 it.live(
     'takes a link, and leaves words to the page',
     Effect.fnUntraced(function* () {
-        const { reads } = yield* openCase(ExternalDropCases.links);
+        const { expectStatus } = yield* openCase(ExternalDropCases.links);
         const link = new DataTransfer();
         const words = new DataTransfer();
         link.setData('text/uri-list', 'https://example.com/plan');
@@ -72,14 +72,14 @@ it.live(
         assert.isTrue(yield* carry(link)('dragenter'));
 
         yield* carry(link)('drop');
-        yield* reads('Taken', 'https://example.com/plan');
+        yield* expectStatus('Taken', 'https://example.com/plan');
     }),
 );
 
 it.live(
     'takes nothing while disabled, yet keeps the browser from opening the file, there and beside it',
     Effect.fnUntraced(function* () {
-        const { reads } = yield* openCase(ExternalDropCases.disabled);
+        const { expectStatus } = yield* openCase(ExternalDropCases.disabled);
         const drag = files(['plan.pdf', 'application/pdf']);
 
         assert.isTrue(yield* drag('dragenter'));
@@ -87,7 +87,7 @@ it.live(
         assert.isTrue(yield* drag('dragover', document.body));
         assert.isTrue(yield* drag('drop', document.body));
 
-        yield* reads('Over', '');
-        yield* reads('Taken', '');
+        yield* expectStatus('Over', '');
+        yield* expectStatus('Taken', '');
     }),
 );

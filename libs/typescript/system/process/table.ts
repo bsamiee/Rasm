@@ -26,7 +26,7 @@ type Failure = PlatformError.PlatformError | ProcessError;
 class ProcessTable extends Context.Service<
     ProcessTable,
     {
-        readonly processes: Effect.Effect<readonly { readonly pid: number; readonly instance: string; readonly parent: number; readonly started: DateTime.Utc; readonly command: string }[], Failure>;
+        readonly processes: Effect.Effect<readonly { readonly pid: number; readonly instance: string; readonly parentPid: number; readonly started: DateTime.Utc; readonly commandLine: string }[], Failure>;
         readonly cpuTime: (processes: readonly Instance[]) => Effect.Effect<Duration.Duration, Failure>;
         readonly filesOpenForWrite: (processes: readonly Instance[], paths?: readonly string[]) => Effect.Effect<readonly { readonly pid: number; readonly path: string; readonly modified: DateTime.Utc }[], Failure>;
         readonly signal: (processes: readonly Instance[], signal: ChildProcess.Signal) => Effect.Effect<void, Failure>;
@@ -91,7 +91,7 @@ const sendSignal = (processes: readonly Instance[], signal: ChildProcess.Signal)
             Effect.asVoid(
                 runProcess(['sh', '-c', 'kill -s "$0" "$@"', encodeSignal(signal), ...found.map(({ pid }) => `${pid}`)], {
                     env: { LC_ALL: 'C' },
-                    accepts: (sent) => (sent.stderr === '' ? sent.exited(0) : Array.fromIterable(String.linesIterator(sent.stderr)).every((line) => line === '' || line.endsWith('No such process'))),
+                    accepts: (sent) => (sent.stderr === '' ? sent.hasExitCode(0) : Array.fromIterable(String.linesIterator(sent.stderr)).every((line) => line === '' || line.endsWith('No such process'))),
                 }),
             ),
     });
@@ -121,7 +121,10 @@ const readProc = Effect.gen(function* () {
     });
     const readStats = Effect.fnUntraced(function* (pids: readonly number[]) {
         const boot = (yield* fs.readFileString(BOOT_ID)).trim();
-        const stats = Array.map(yield* readFiles(pids.map((pid) => `${PROC}/${pid}/stat`)), Option.flatMapNullishOr((stat) => STAT.exec(stat)?.groups));
+        const stats = Array.map(
+            yield* readFiles(pids.map((pid) => `${PROC}/${pid}/stat`)),
+            Option.flatMapNullishOr((stat) => STAT.exec(stat)?.groups),
+        );
         return Array.zip(pids, stats).flatMap(([pid, stat]) => Option.toArray(stat).map(({ name = '', parent, user, system, start }) => ({ pid, instance: `${boot}:${start}`, name, parent: Number(parent), start: Duration.times(TICK, Number(start)), cpu: Duration.times(TICK, Number(user) + Number(system)) })));
     });
     const find = (processes: readonly Instance[]) => Effect.map(readStats(Array.dedupe(processes.map(Struct.get('pid')))), (stats) => keepAsked(processes, stats));
@@ -133,9 +136,9 @@ const readProc = Effect.gen(function* () {
             return Array.zipWith(stats, commands, ({ pid, instance, name, parent, start }, words) => ({
                 pid,
                 instance,
-                parent,
+                parentPid: parent,
                 started: boot.pipe(Duration.sum(start), Duration.toMillis, DateTime.makeUnsafe, DateTime.startOf('second')),
-                command: words.pipe(
+                commandLine: words.pipe(
                     Option.map((held) => held.replaceAll('\0', ' ').trimEnd()),
                     Option.filter(String.isNonEmpty),
                     Option.getOrElse(() => `[${name}]`),
@@ -171,7 +174,7 @@ const readProc = Effect.gen(function* () {
 const decodeRusage = Schema.decodeEffect(Schema.Struct({ timebase: Schema.Uint8ArrayFromBase64, usage: Schema.Uint8ArrayFromBase64.pipe(Schema.NullOr, Schema.Array) }).pipe(Schema.fromJsonString));
 const decodeLsof = Schema.decodeUnknownOption(Schema.Struct({ pid: Schema.FiniteFromString.check(Schema.isUint32()), a: Schema.Literals(['w', 'u']), t: Schema.Literal('REG'), path: Schema.NonEmptyString }).pipe(Schema.encodeKeys({ pid: 'p', path: 'n' })));
 
-const isAnswer = (result: ProcessResult) => result.exited(0) || (result.exited(1) && result.stderr === '');
+const isAnswer = (result: ProcessResult) => result.hasExitCode(0) || (result.hasExitCode(1) && result.stderr === '');
 
 const listProcesses = (...selection: Array.NonEmptyReadonlyArray<string>) =>
     Effect.map(runProcess(['ps', ...selection, '-ww', '-o', 'pid=,ppid=,lstart=,args='], { env: { LC_ALL: 'C', TZ: 'UTC' }, accepts: isAnswer }), ({ stdout }) =>
@@ -179,7 +182,7 @@ const listProcesses = (...selection: Array.NonEmptyReadonlyArray<string>) =>
             .matchAll(ROWS)
             .flatMap(({ groups: { pid = '', parent = '', started = '', command = '' } = {} }) =>
                 DateTime.make(started).pipe(
-                    Option.map((at) => ({ pid: Number(pid), instance: `${DateTime.toEpochMillis(at) / 1000}`, parent: Number(parent), started: at, command })),
+                    Option.map((at) => ({ pid: Number(pid), instance: `${DateTime.toEpochMillis(at) / 1000}`, parentPid: Number(parent), started: at, commandLine: command })),
                     Option.toArray,
                 ),
             )

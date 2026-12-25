@@ -114,7 +114,7 @@ class IccProfile extends Schema.Class<IccProfile, { readonly brand: unique symbo
                         .with(second, (cell % grid) / (grid - 1)),
                 ),
             );
-            const triangles = faces.flatMap((_face, face) => Array.makeBy((grid - 1) ** 2, (cell) => face * grid ** 2 + Math.floor(cell / (grid - 1)) * grid + (cell % (grid - 1))).flatMap((at) => [[at, at + 1, at + grid] as const, [at + 1, at + grid + 1, at + grid] as const]));
+            const triangles = faces.flatMap((_face, face) => Array.makeBy((grid - 1) ** 2, (cell) => face * grid ** 2 + Math.floor(cell / (grid - 1)) * grid + (cell % (grid - 1))).flatMap((corner) => [[corner, corner + 1, corner + grid] as const, [corner + 1, corner + grid + 1, corner + grid] as const]));
             const surface = yield* Array.match(points, { onEmpty: () => Result.fail(ColorError.of({ _tag: 'Range', expected: 1, received: channels }, loaded.name)), onNonEmpty: Result.succeed });
             const measured = yield* measure(loaded, surface);
             const corners = Array.zip(surface, measured)

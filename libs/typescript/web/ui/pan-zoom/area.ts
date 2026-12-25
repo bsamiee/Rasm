@@ -3,6 +3,7 @@ import { translate } from '@rasm/intl/translate';
 import { Box } from '@rasm/vector/primitives/box';
 import { Point } from '@rasm/vector/primitives/point';
 import { Transform } from '@rasm/vector/primitives/transform';
+import { CoordinateSpace } from '@rasm/web-interaction/coordinate-space';
 import { PanZoom } from '@rasm/web-motion/gestures/pan-zoom';
 import { Momentum } from '@rasm/web-motion/momentum';
 import { MotionPolicy } from '@rasm/web-motion/policy';
@@ -77,7 +78,7 @@ const Message = UiSchema.TaggedEnum({
     Panned: { delta: Point },
     Zoomed: { zoom: Zoom },
     DoubleClicked: { position: Point },
-    Focused: { box: Box },
+    Focused: { center: Point, size: Box.Size },
     TransformChanged: { transform: PanZoomTransform },
     Centered: { center: Point },
     AutoPanned: { velocity: Point },
@@ -102,7 +103,7 @@ const level = (scale: number, format: Format) => format.number(scale, { style: '
 
 const messages = translate('en', { level, zoomIn: 'Zoom in', zoomOut: 'Zoom out', fit: 'Show all', upright: 'Turn upright' }, { ar: { level, zoomIn: 'تكبير', zoomOut: 'تصغير', fit: 'عرض الكل', upright: 'إعادة الاتجاه' }, fa: { level, zoomIn: 'بزرگ‌نمایی', zoomOut: 'کوچک‌نمایی', fit: 'نمایش همه', upright: 'راست کردن' } });
 
-const resting = Motion.cases.Resting.make({});
+const restingMotion = Motion.cases.Resting.make({});
 
 // --- [LIMITS]
 
@@ -116,24 +117,24 @@ const fitContent = (props: Props, viewport: State['viewport'], angle = 0): Optio
         (bounds) => PanZoomTransform.fit(bounds, viewport, { angle, margin: props.fit.margin, maximum: props.fit.maximum ?? naturalScale(props) }),
     );
 
-const limitsOf = (props: Props, { viewport, transform }: Pick<State, 'viewport' | 'transform'>) => {
+const getLimits = (props: Props, { viewport, transform }: Pick<State, 'viewport' | 'transform'>) => {
     const { bounds, limits, natural, range = bounds === undefined ? Range.cases.Plane.make({ minimum: 0.1, maximum: 8 }) : Range.cases.Fitted.make({ minimum: 1, maximum: 4 }) } = props;
-    const fitted = fitContent(props, viewport, transform.angle);
-    const fittedScale = Option.match(fitted, { onNone: () => 1, onSome: ({ scale }) => scale });
+    const fittedTransform = fitContent(props, viewport, transform.angle);
+    const fittedScale = Option.match(fittedTransform, { onNone: () => 1, onSome: ({ scale }) => scale });
     const unit = Range.guards.Fitted(range) ? fittedScale : 1;
     const region = Option.filter(Limits.match(limits, { Content: () => Option.fromUndefinedOr(bounds), Region: (limit) => Option.some(limit.region), Unlimited: () => Option.none<Box>() }), () => isMeasured(viewport));
     const clampScale = (scale: number) => Number.clamp(scale, { minimum: range.minimum * unit, maximum: Math.max(range.maximum * unit, natural === undefined ? 0 : naturalScale(props)) });
-    const clamp = (proposed: PanZoomTransform) => {
-        const clamped = proposed.zoom(clampScale(proposed.scale)).clamp(region, viewport);
-        const isWhole = (whole: PanZoomTransform) => Math.abs(clamped.scale / whole.scale - 1) < 1e-6 && Point.distance(clamped.toOffset(whole.center), Point.zero) < 1e-3;
-        return Option.getOrElse(Option.filter(fitted, isWhole), () => clamped);
+    const clamp = (requestedTransform: PanZoomTransform) => {
+        const clampedTransform = requestedTransform.zoom(clampScale(requestedTransform.scale)).clamp(region, viewport);
+        const isWhole = (whole: PanZoomTransform) => Math.abs(clampedTransform.scale / whole.scale - 1) < 1e-6 && Point.distance(clampedTransform.toOffset(whole.center), Point.zero) < 1e-3;
+        return Option.getOrElse(Option.filter(fittedTransform, isWhole), () => clampedTransform);
     };
-    return { fitted, fittedScale, region, clampScale, clamp };
+    return { fittedTransform, fittedScale, region, clampScale, clamp };
 };
 
 const zoomTransform = (props: Props, state: Pick<State, 'viewport' | 'transform'>, zoom: typeof Zoom.Type): PanZoomTransform => {
     const { transform, viewport } = state;
-    const { clampScale, clamp } = limitsOf(props, state);
+    const { clampScale, clamp } = getLimits(props, state);
     return clamp(
         Zoom.match(zoom, {
             In: () => transform.zoom(clampScale(transform.scale * props.zoomStep)),
@@ -147,49 +148,49 @@ const zoomTransform = (props: Props, state: Pick<State, 'viewport' | 'transform'
 
 // --- [TRANSITIONS]
 
-const rest = (state: State, transform: PanZoomTransform): State => ({ ...state, transform, motion: resting });
+const stopMotion = (state: State, transform: PanZoomTransform): State => ({ ...state, transform, motion: restingMotion });
 
 const animate = (state: State, to: PanZoomTransform, { transition }: Props, isAnimated: boolean): State => {
     const { transform, motion } = state;
     const growth = Math.log(to.scale / transform.scale);
     const speed = Motion.matchOrElse(motion, { Animating: (previous) => previous.progress.sample(previous.elapsed).velocity * Math.log(previous.to.scale / previous.from.scale) }, () => 0);
     const progress = MotionValue.make({ from: 0, to: 1, velocity: Option.getOrElse(Number.divide(speed, growth), () => 0), startTime: 0, transition });
-    return isAnimated && !Equal.equals(to, transform) ? { ...state, motion: Motion.cases.Animating.make({ from: transform, to, progress, elapsed: 0 }) } : rest(state, to);
+    return isAnimated && !Equal.equals(to, transform) ? { ...state, motion: Motion.cases.Animating.make({ from: transform, to, progress, elapsed: 0 }) } : stopMotion(state, to);
 };
 
 const drag = (state: State, { origin, delta, factor, angle }: typeof PanZoom.Change.Type, props: Props): State => {
     const { viewport, transform, motion } = state;
-    const { clampScale, region } = limitsOf(props, state);
+    const { clampScale, region } = getLimits(props, state);
     const dragging = Motion.matchOrElse(motion, { Dragging: Struct.pick(['origin', 'start']) }, () => ({ origin: transform, start: transform.withoutResistance(region, viewport, props.rubberBand) }));
     const { start } = dragging;
     const offset = Point.subtract(origin, Point.of(viewport.width / 2, viewport.height / 2));
     const scale = props.gestures.includes('scale') ? clampScale(start.scale * factor) : start.scale;
-    const dragged = PanZoomTransform.fromAnchor(start.toPlane(offset), Point.add(offset, delta), { scale, angle: start.angle + angle });
-    return { ...state, transform: dragged.clamp(region, viewport, props.rubberBand), motion: Motion.cases.Dragging.make(dragging) };
+    const draggedTransform = PanZoomTransform.fromAnchor(start.toPlane(offset), Point.add(offset, delta), { scale, angle: start.angle + angle });
+    return { ...state, transform: draggedTransform.clamp(region, viewport, props.rubberBand), motion: Motion.cases.Dragging.make(dragging) };
 };
 
 const tick = (state: State, delta: number, props: Props): State => {
-    const { clamp } = limitsOf(props, state);
+    const { clamp } = getLimits(props, state);
     return Motion.match(state.motion, {
         Resting: () => ({ ...state, transform: clamp(state.transform.pan(Point.scale(state.autoPanVelocity, -delta / 1000))) }),
         Dragging: () => state,
         Animating: ({ from, to, progress, ...animating }) => {
             const elapsed = animating.elapsed + delta;
             const { value, settled } = progress.sample(elapsed);
-            return settled ? rest(state, to) : { ...state, transform: from.interpolate(to, value), motion: Motion.cases.Animating.make({ from, to, progress, elapsed }) };
+            return settled ? stopMotion(state, to) : { ...state, transform: from.interpolate(to, value), motion: Motion.cases.Animating.make({ from, to, progress, elapsed }) };
         },
     });
 };
 
 const relayout = (state: State, props: Props): State => {
     const { transform, viewport, motion } = state;
-    const refitted = transform.isFitted ? Option.getOrElse(fitContent(props, viewport, transform.angle), () => transform) : limitsOf(props, state).clamp(transform);
-    return Motion.guards.Resting(motion) ? { ...state, transform: refitted, reportedTransform: refitted } : state;
+    const refittedTransform = transform.isFitted ? Option.getOrElse(fitContent(props, viewport, transform.angle), () => transform) : getLimits(props, state).clamp(transform);
+    return Motion.guards.Resting(motion) ? { ...state, transform: refittedTransform, reportedTransform: refittedTransform } : state;
 };
 
 const reduce = (state: State, message: typeof Message.Type, props: Props, isAnimated: boolean): State => {
     const { transform, motion, viewport } = state;
-    const { clamp, clampScale, fitted, fittedScale } = limitsOf(props, state);
+    const { clamp, clampScale, fittedTransform, fittedScale } = getLimits(props, state);
     const isDragging = Motion.guards.Dragging(motion);
     const isAnimating = Motion.guards.Animating(motion);
     const destination = Motion.matchOrElse(motion, { Animating: ({ to }) => to }, () => transform);
@@ -199,52 +200,55 @@ const reduce = (state: State, message: typeof Message.Type, props: Props, isAnim
                 Tapped: () => state,
                 Previewed: ({ change }) => drag(state, change, props),
                 Committed: ({ change }) => {
-                    const dragged = drag(state, change, props);
-                    return animate({ ...dragged, motion: resting }, limitsOf(props, dragged).clamp(dragged.transform), props, isAnimated);
+                    const draggedTransform = drag(state, change, props);
+                    return animate({ ...draggedTransform, motion: restingMotion }, getLimits(props, draggedTransform).clamp(draggedTransform.transform), props, isAnimated);
                 },
                 Cancelled: () => (isDragging ? animate(state, motion.origin, props, isAnimated) : state),
             }),
         Ticked: ({ delta }) => tick(state, delta, props),
         Resized: ({ size }) => relayout({ ...state, viewport: size }, props),
         OptionsChanged: () => relayout(state, props),
-        Panned: ({ delta }) => (isDragging ? state : rest(state, clamp(transform.pan(delta)))),
+        Panned: ({ delta }) => (isDragging ? state : stopMotion(state, clamp(transform.pan(delta)))),
         Zoomed: ({ zoom }) => (isDragging ? state : animate(state, zoomTransform(props, { viewport, transform: destination }, zoom), props, isAnimated)),
         DoubleClicked: ({ position }) => {
             const { scale = 1, tolerance = 1 } = props.doubleClick ?? {};
             const origin = Point.subtract(position, Point.of(viewport.width / 2, viewport.height / 2));
             const target = Option.getOrElse(
-                Option.filter(fitted, () => transform.scale > fittedScale * tolerance),
+                Option.filter(fittedTransform, () => transform.scale > fittedScale * tolerance),
                 () => clamp(transform.zoom(clampScale(fittedScale * scale), { origin })),
             );
             return props.doubleClick === undefined ? state : animate(state, target, props, isAnimated);
         },
-        Focused: ({ box }) => (isDragging ? state : animate(state, clamp(destination.reveal(box, viewport, props.revealMargin)), props, isAnimated)),
+        Focused: ({ center, size }) => {
+            const box = Box.around(destination.toMatrix(viewport).apply(center), size.width * destination.scale, size.height * destination.scale);
+            return isDragging ? state : animate(state, clamp(destination.reveal(box, viewport, props.revealMargin)), props, isAnimated);
+        },
         TransformChanged: ({ transform: next }) => {
             const target = next.isFitted ? Option.getOrElse(fitContent(props, viewport, next.angle), () => next) : clamp(next);
             return isDragging || Equal.equals(next, state.reportedTransform) ? state : { ...animate(state, target, props, isAnimated && isMeasured(viewport)), reportedTransform: next };
         },
-        Centered: ({ center }) => rest(state, clamp(PanZoomTransform.make({ ...transform, center, isFitted: false }))),
+        Centered: ({ center }) => stopMotion(state, clamp(PanZoomTransform.make({ ...transform, center, isFitted: false }))),
         AutoPanned: ({ velocity }) => ({ ...state, autoPanVelocity: velocity }),
         Pinned: ({ ids }) => ({ ...state, pinnedIds: ids }),
         PressedEscape: () =>
             isAnimating
-                ? rest(state, clamp(transform))
+                ? stopMotion(state, clamp(transform))
                 : animate(
                       state,
-                      Option.getOrElse(fitted, () => transform),
+                      Option.getOrElse(fittedTransform, () => transform),
                       props,
                       isAnimated,
                   ),
-        PressedPointer: () => (isAnimating ? rest(state, clamp(transform)) : state),
+        PressedPointer: () => (isAnimating ? stopMotion(state, clamp(transform)) : state),
         ReducedMotionChanged: ({ isReduced }) => ({ ...state, isMotionReduced: isReduced }),
     });
 };
 
 const overscanBounds = ({ transform, viewport, renderedBounds }: State, overscan: number): Option.Option<Box> => {
-    const overscanned = transform.visibleBounds(viewport, overscan);
+    const overscannedBounds = transform.visibleBounds(viewport, overscan);
     return Option.orElse(
-        Option.filter(renderedBounds, (bounds) => bounds.containsBox(transform.visibleBounds(viewport)) && bounds.area <= LARGEST_OVERSCAN * overscanned.area),
-        () => (isMeasured(viewport) ? Option.some(overscanned) : Option.none()),
+        Option.filter(renderedBounds, (bounds) => bounds.containsBox(transform.visibleBounds(viewport)) && bounds.area <= LARGEST_OVERSCAN * overscannedBounds.area),
+        () => (isMeasured(viewport) ? Option.some(overscannedBounds) : Option.none()),
     );
 };
 
@@ -294,13 +298,15 @@ const Viewport = Mount.makeStream('PanZoomArea', { args: { gesture: PanZoom.Args
         }
     };
     const readFocus = ({ target }: FocusEvent) =>
-        Option.map(
-            Option.liftPredicate(target, (element): element is HTMLElement => element instanceof HTMLElement && element !== node && element.matches(':focus-visible')),
-            (element) => {
-                const { left, top, width, height } = element.getBoundingClientRect();
-                return Message.Focused({ box: Box.make({ ...toLocal(left, top), width, height }) });
-            },
-        );
+        Option.gen(function* () {
+            const element = yield* Option.liftPredicate(target, (focused): focused is HTMLElement => focused instanceof HTMLElement && focused.matches(':focus-visible'));
+            const plane = yield* Option.fromNullOr(element.closest<HTMLElement>('[data-pan-zoom-plane]'));
+            const { x, y, width, height } = element.getBoundingClientRect();
+            const toPlane = new CoordinateSpace(plane).fromClient();
+            const center = toPlane.transformPoint({ x: x + width / 2, y: y + height / 2 });
+            const scale = Math.hypot(toPlane.a, toPlane.b);
+            return Message.Focused({ center: Point.of(center.x, center.y), size: { width: width * scale, height: height * scale } });
+        });
     return Stream.mergeAll(
         [
             listen(node, 'wheel', (event) => {
@@ -357,7 +363,7 @@ const PanZoomArea = Object.assign(
         init: ({ props: { bounds, transform = PanZoomTransform.make({ center: bounds?.center ?? Point.zero, isFitted: bounds !== undefined }) } }) => ({
             transform,
             reportedTransform: transform,
-            motion: resting,
+            motion: restingMotion,
             viewport: { width: 0, height: 0 },
             autoPanVelocity: Point.zero,
             isMotionReduced: false,
@@ -379,12 +385,12 @@ const PanZoomArea = Object.assign(
         parts: (p, state) => {
             const { label, bounds, fit, gestures, wheel, wheelSpeed, touch, presets, panStep, largePanStep, doubleClick, momentum, disabled = false } = p.props;
             const { transform, viewport, motion, renderedBounds, pinnedIds } = state;
-            const { region, fitted, clampScale } = limitsOf(p.props, state);
+            const { region, fittedTransform, clampScale } = getLimits(p.props, state);
             const text = messages(p.reads.locale);
             const isResting = Motion.guards.Resting(motion);
-            const allows = (gesture: typeof Gesture.Type) => !disabled && gestures.includes(gesture);
+            const isAllowed = (gesture: typeof Gesture.Type) => !disabled && gestures.includes(gesture);
             const panRange = Option.match(region, { onNone: () => ({ x: {}, y: {} }), onSome: (box) => (Motion.guards.Dragging(motion) ? motion.start : transform).panRange(box, viewport) });
-            const isPannable = allows('pan') && isMeasured(viewport) && Object.values(arrowDirections).some((direction) => canPanToward(direction, panRange));
+            const isPannable = isAllowed('pan') && isMeasured(viewport) && Object.values(arrowDirections).some((direction) => canPanToward(direction, panRange));
             const { In, Out, Fit, Upright, To } = Zoom.cases;
             const action = (id: string, name: string, zoom: typeof Zoom.Type, shortcut?: string) => {
                 const isDisabled = disabled || Equal.equals(zoomTransform(p.props, state, zoom), transform);
@@ -395,11 +401,11 @@ const PanZoomArea = Object.assign(
                     part: p.part('button', (b) => b.attrs({ type: 'button', 'aria-label': name, 'aria-disabled': isDisabled ? 'true' : undefined, 'aria-keyshortcuts': shortcut, 'aria-controls': p.id('frame') }).on('click', () => (isDisabled ? undefined : Message.Zoomed({ zoom })))),
                 };
             };
-            const zoomKeys = allows('scale')
+            const zoomKeys = isAllowed('scale')
                 ? [...['+', '='].map((key) => ({ key, repeat: true, message: Message.Zoomed({ zoom: In.make({}) }) })), { key: '-', repeat: true, message: Message.Zoomed({ zoom: Out.make({}) }) }, ...['0', '۰', '٠'].map((key) => ({ key, message: Message.Zoomed({ zoom: Fit.make({}) }) }))]
                 : [];
-            const rotateKeys = allows('rotate') ? [{ key: 'R', shift: true, message: Message.Zoomed({ zoom: Upright.make({}) }) }] : [];
-            const escapeKeys = Motion.guards.Animating(motion) || (doubleClick !== undefined && !transform.isFitted && Option.isSome(fitted)) ? [{ key: 'Escape', message: Message.PressedEscape() }] : [];
+            const rotateKeys = isAllowed('rotate') ? [{ key: 'R', shift: true, message: Message.Zoomed({ zoom: Upright.make({}) }) }] : [];
+            const escapeKeys = Motion.guards.Animating(motion) || (doubleClick !== undefined && !transform.isFitted && Option.isSome(fittedTransform)) ? [{ key: 'Escape', message: Message.PressedEscape() }] : [];
             const { width, height } = (bounds ?? Box.zero).transform(Transform.rotate(transform.angle));
             return {
                 transform,
@@ -408,27 +414,27 @@ const PanZoomArea = Object.assign(
                 pinnedIds,
                 frame: p.part('div', (b) => {
                     const frame = b
-                        .attrs({ id: p.id('frame'), role: 'group', 'aria-label': label, tabindex: allows('keyboard') ? '0' : undefined, 'data-pan-zoom-area': '', 'data-pannable': isPannable ? '' : undefined, 'data-moving': isResting ? undefined : '', 'data-disabled': disabled ? '' : undefined })
+                        .attrs({ id: p.id('frame'), role: 'group', 'aria-label': label, tabindex: isAllowed('keyboard') ? '0' : undefined, 'data-pan-zoom-area': '', 'data-pannable': isPannable ? '' : undefined, 'data-moving': isResting ? undefined : '', 'data-disabled': disabled ? '' : undefined })
                         .onMount(
                             Viewport({
                                 gesture: {
                                     disabled,
                                     pan: isPannable || Motion.guards.Dragging(motion),
-                                    scale: allows('scale'),
-                                    rotate: allows('rotate'),
+                                    scale: isAllowed('scale'),
+                                    rotate: isAllowed('rotate'),
                                     ignore: interactive,
                                     ...(touch === 'two' && { pointerTypes: ['mouse', 'pen'] as const }),
-                                    ...(allows('wheel') && wheel === 'pan' && { scroll: panRange }),
+                                    ...(isAllowed('wheel') && wheel === 'pan' && { scroll: panRange }),
                                     ...(momentum !== undefined && { momentum }),
                                     ...(wheelSpeed !== undefined && { wheelSpeed }),
                                 },
-                                isWheelZoom: allows('wheel') && wheel === 'zoom',
+                                isWheelZoom: isAllowed('wheel') && wheel === 'zoom',
                                 panRange,
                                 panStep,
                                 largePanStep,
                             }),
                         );
-                    return allows('keyboard') ? frame.on('keydown', HtmlKeyboard.shortcuts([...escapeKeys, ...zoomKeys, ...rotateKeys]), { preventDefault: true }) : frame;
+                    return isAllowed('keyboard') ? frame.on('keydown', HtmlKeyboard.shortcuts([...escapeKeys, ...zoomKeys, ...rotateKeys]), { preventDefault: true }) : frame;
                 }),
                 plane: p.part('div', (b) =>
                     b

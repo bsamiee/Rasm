@@ -3,7 +3,7 @@ import { validateHtml } from '@rasm/testing/web/validate-html';
 import { Array, Effect } from 'effect';
 import { vi } from 'vitest';
 import { DonutCases } from '#/donut.cases';
-import { servedChart } from '#/fixtures/served-chart.browser';
+import { serveChart } from '#/fixtures/serve-chart.browser';
 import { HeatmapCases } from '#/heatmap.cases';
 import { LineCases } from '#/line.cases';
 import { LiveLineCases } from '#/live-line.cases';
@@ -14,12 +14,12 @@ import { StackedBarCases } from '#/stacked-bar.cases';
 // --- [TESTS] ---------------------------------------------------------------------------
 
 it.effect.each([
-    { ...servedChart(DonutCases.visits), marks: 3 },
-    { ...servedChart(HeatmapCases.activity), marks: 90 },
-    { ...servedChart(LiveLineCases.running), marks: 2 },
-    { ...servedChart(ScatterCases.symbols), marks: 60 },
-    { ...servedChart(SparklineCases.trends), marks: 2 },
-    { ...servedChart(StackedBarCases.patterned), marks: 18 },
+    { ...serveChart(DonutCases.visits), marks: 9 },
+    { ...serveChart(HeatmapCases.activity), marks: 90 },
+    { ...serveChart(LiveLineCases.running), marks: 2 },
+    { ...serveChart(ScatterCases.symbols), marks: 60 },
+    { ...serveChart(SparklineCases.trends), marks: 2 },
+    { ...serveChart(StackedBarCases.patterned), marks: 18 },
 ])(
     'renders valid markup without a browser for $name',
     Effect.fnUntraced(function* ({ rendered, marks }) {
@@ -34,7 +34,7 @@ it.effect.each([
 it.effect(
     'turns the pattern of each series by an angle of its own',
     Effect.fnUntraced(function* () {
-        const { html } = yield* servedChart(StackedBarCases.patterned).rendered;
+        const { html } = yield* serveChart(StackedBarCases.patterned).rendered;
         const angles = Array.fromIterable(html.matchAll(/patternTransform="rotate\((?<angle>[^\)]*)\)"/gv)).map(({ groups }) => groups?.['angle']);
 
         assert.deepStrictEqual(angles, ['45', '0', '135']);
@@ -44,8 +44,8 @@ it.effect(
 it.effect(
     'keeps rows out of the state a page carries',
     Effect.fnUntraced(function* () {
-        const few = yield* servedChart(ScatterCases.few).rendered;
-        const many = yield* servedChart(ScatterCases.canvas).rendered;
+        const few = yield* serveChart(ScatterCases.few).rendered;
+        const many = yield* serveChart(ScatterCases.canvas).rendered;
 
         assert.deepStrictEqual(many.state, few.state);
     }),
@@ -54,7 +54,7 @@ it.effect(
 it.effect(
     'builds no date formatter to draw a chart again',
     Effect.fnUntraced(function* () {
-        const { rendered } = servedChart(LineCases.persian);
+        const { rendered } = serveChart(LineCases.persian);
         yield* rendered;
         const formatters = vi.spyOn(Intl, 'DateTimeFormat');
         yield* rendered;

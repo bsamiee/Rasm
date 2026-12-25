@@ -82,14 +82,14 @@ const TuiProgress = OpenTui.component({
             Option.flatMapNullishOr(({ valueText }) => valueText),
             Option.orElse(() => Option.map(fraction, percent)),
         );
-        const { tone, ink, text, status } = Option.match(model.exit, {
-            onNone: () => ({ tone: 'accent-text', ink: 'neutral-text', text: statusText, status: { state: 'working', ...Option.getOrUndefined(Option.map(fraction, (share) => ({ progress: Math.round(share * 100) }))) } }) as const,
+        const { barRole, textRole, text, status } = Option.match(model.exit, {
+            onNone: () => ({ barRole: 'accent-text', textRole: 'neutral-text', text: statusText, status: { state: 'working', ...Option.getOrUndefined(Option.map(fraction, (share) => ({ progress: Math.round(share * 100) }))) } }) as const,
             onSome: Exit.match({
-                onSuccess: () => ({ tone: 'success-text', ink: 'neutral-text', text: statusText, status: { state: 'done' } }) as const,
+                onSuccess: () => ({ barRole: 'success-text', textRole: 'neutral-text', text: statusText, status: { state: 'done' } }) as const,
                 onFailure: (cause) =>
                     ({
-                        tone: 'danger-text',
-                        ink: 'danger-text',
+                        barRole: 'danger-text',
+                        textRole: 'danger-text',
                         text: cause.pipe(
                             Cause.prettyErrors,
                             Array.head,
@@ -99,21 +99,21 @@ const TuiProgress = OpenTui.component({
                     }) as const,
             }),
         });
-        const { fg, bg, ground, shade } = theme.paint({ fg: tone, bg: 'accent-tint', ground: theme.ground, shade: 'muted' });
+        const { fg, bg, ground, shade } = theme.paint({ fg: barRole, bg: 'accent-tint', ground: theme.ground, shade: 'muted' });
         const track = bg.equals(ground) ? { glyph: String.fromCodePoint(BLOCK.shade), style: { fg: shade, bg } } : { glyph: ' ', style: { bg } };
         const pulse = Math.min(theme.space('group').x, cells);
         const travel = cells - pulse;
         const { before, eighths } = Option.match(fraction, { onNone: () => ({ before: travel - Math.abs(travel - (model.tick % Math.max(1, 2 * travel))), eighths: BLOCK.eighths * pulse }), onSome: (share) => ({ before: 0, eighths: Math.round(share * BLOCK.eighths * cells) }) });
         const remainder = eighths % BLOCK.eighths;
         const fill = String.fromCodePoint(BLOCK.full).repeat((eighths - remainder) / BLOCK.eighths) + (remainder === 0 ? '' : String.fromCodePoint(BLOCK.full + BLOCK.eighths - remainder));
-        const trough = (width: number) => h.span.style(track.style).children(track.glyph.repeat(width));
+        const drawTrack = (width: number) => h.span.style(track.style).children(track.glyph.repeat(width));
         const root = h.box.style(theme.stack('row', 'item')).children(
             label !== undefined && h.text.style({ ...theme.text('secondary'), flexShrink: 0 }).children(label),
             h.box
                 .style({ flexGrow: 1, flexBasis: 0 })
                 .onMount(TuiScreen.measure().pipe(Mount.map(({ width, ctx }) => Message.Measured({ metrics: { cells: width, widthMethod: ctx.widthMethod, frame: Option.map(terminal(ctx), ({ targetFps }) => Duration.seconds(1 / targetFps)) } }))))
-                .children(h.text.style({ wrapMode: 'none' }).children(trough(before), h.span.style({ fg, bg }).children(fill), trough(cells - before - fill.length))),
-            Option.toArray(text).map((shown) => h.text.style({ ...theme.text(ink), minWidth: measureEditText(percent(1), { widthMethod }), flexShrink: 0, textAlign: 'right' }).children(shown)),
+                .children(h.text.style({ wrapMode: 'none' }).children(drawTrack(before), h.span.style({ fg, bg }).children(fill), drawTrack(cells - before - fill.length))),
+            Option.toArray(text).map((shown) => h.text.style({ ...theme.text(textRole), minWidth: measureEditText(percent(1), { widthMethod }), flexShrink: 0, textAlign: 'right' }).children(shown)),
         );
         return UndefinedOr.match(programStatus, { onUndefined: () => root, onDefined: (record) => root.onMount(Report({ status: { ...record, ...status, ...(label !== undefined && { title: label }), ...text.pipe(Option.bindTo('message'), Option.getOrUndefined) } })) });
     },

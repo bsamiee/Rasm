@@ -30,7 +30,7 @@ const open = Effect.fnUntraced(function* ({
     readonly memories: Record.ReadonlyRecord<string, string>;
     readonly options?: Record.ReadonlyRecord<string, Schema.Json>;
     readonly plugins?: readonly string[];
-    readonly answer?: (unanswered: string, memoryFolder: string) => ReturnType<Parameters<typeof serveModel>[0]>;
+    readonly answer?: (unanswered: string, memoryFolder: string, runs: Effect.Effect<number>) => ReturnType<Parameters<typeof serveModel>[0]>;
 }) {
     const fs = yield* FileSystem.FileSystem;
     const home = yield* Effect.flatMap(fs.makeTempDirectoryScoped(), fs.realPath);
@@ -41,40 +41,38 @@ const open = Effect.fnUntraced(function* ({
     yield* Effect.forEach(Record.toEntries(memories), ([name, content]) => fs.writeFileString(join(folder, name), content));
     yield* fs.writeFileString(join(home, 'bin', 'uv'), `#!/bin/sh\necho run >>'${home}/runs'\nHOME='${process.env['HOME'] ?? ''}' exec ${stdout.trim()} "$@"\n`);
     yield* runProcess(['chmod', '+x', join(home, 'bin', 'uv')]);
-    const { url, requests } = yield* serveModel(({ unanswered }) => answer(unanswered, folder));
+    const runs = Effect.map(
+        Effect.orElseSucceed(fs.readFileString(join(home, 'runs')), () => ''),
+        (text) => lines(text).length,
+    );
+    const { url, requests } = yield* serveModel(({ unanswered }) => answer(unanswered, folder, runs));
     const session = yield* HeadlessSession.make({ plugins: [PLUGIN, ...plugins], home, env: { ANTHROPIC_BASE_URL: url, PATH: `${join(home, 'bin')}:${process.env['PATH'] ?? ''}` }, flags: ['--settings', encodeJson({ pluginConfigs: { dreamweave: { options } } })] });
-    return {
-        ...session,
-        folder,
-        runs: Effect.map(
-            Effect.orElseSucceed(fs.readFileString(join(home, 'runs')), () => ''),
-            (text) => lines(text).length,
-        ),
-        index: Effect.map(fs.readFileString(join(folder, 'MEMORY.md')), lines),
-        asked: Effect.map(Queue.clear(requests), (held) => held.map(({ unanswered }) => unanswered)),
-    };
+    return { ...session, folder, index: Effect.map(fs.readFileString(join(folder, 'MEMORY.md')), lines), asked: Effect.map(Queue.clear(requests), (held) => held.map(({ unanswered }) => unanswered)) };
 });
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
 layer(nodeServices, { excludeTestServices: true })('memories of a session', (it) => {
     it.effect(
-        'are indexed once for each change between two turns, behind a link too, and never without one',
+        'are indexed at the end of the turn a file changed in, behind a link too, and never without a change',
         Effect.fnUntraced(function* () {
             const fs = yield* FileSystem.FileSystem;
             const shared = join(yield* fs.makeTempDirectoryScoped(), 'beta.md');
+            const counts = yield* Queue.unbounded<string>();
             yield* fs.writeFileString(shared, memory('beta', 'Beta before'));
-            const session = yield* open({ memories: { 'alpha.md': memory('alpha', 'Alpha trap') } });
+            const session = yield* open({
+                memories: { 'alpha.md': memory('alpha', 'Alpha trap') },
+                answer: Effect.fnUntraced(function* (unanswered, _folder, runs) {
+                    const { turn = '' } = /^turn (?<turn>\w+)$/mv.exec(unanswered)?.groups ?? {};
+                    yield* Queue.offer(counts, `${turn} ${yield* runs}`);
+                    yield* turn === 'changing' ? Effect.orDie(fs.writeFileString(shared, memory('beta', 'Beta after'))) : Effect.void;
+                    return { text: ['noted'] };
+                }),
+            });
             yield* fs.symlink(shared, join(session.folder, 'beta.md'));
-            const counts = Effect.andThen(session.prompt('hello'), session.runs);
-            const opened = yield* Effect.all([counts, counts]);
-            yield* fs.writeFileString(shared, memory('beta', 'Beta after'));
-            const changed = yield* Effect.all([counts, counts]);
+            yield* Effect.forEach(['opening', 'idle', 'changing', 'changed', 'unchanged'], (turn) => session.prompt(`turn ${turn}`), { discard: true });
 
-            expect([opened, changed]).toStrictEqual([
-                [1, 1],
-                [2, 2],
-            ]);
+            expect(yield* Queue.clear(counts)).toStrictEqual(['opening 1', 'idle 1', 'changing 1', 'changed 2', 'unchanged 2']);
             expect(yield* session.index).toStrictEqual(['- [alpha](alpha.md) — Alpha trap', '- [beta](beta.md) — Beta after']);
         }),
         { timeout: 90_000 },

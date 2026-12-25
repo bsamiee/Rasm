@@ -23,9 +23,9 @@ describe(material, () => {
         { hue: Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 360 })), mode: Schema.Literals(['light', 'dark']), contrast: ColorScheme.fields.contrast },
         ({ hue, mode, contrast }) => {
             const scheme = Result.getOrThrow(ColorScheme.derive({ tones: { accent: Color.of(spaces.OKLCH, [0.62, 0.15, hue]) }, contrast, gamut: 'P3' }));
-            const glass = Result.getOrThrow(material(scheme, { backdrops: BACKDROPS, tints: [0.6, 0.1] }));
+            const glass = Result.getOrThrow(material(scheme, { backdrops: BACKDROPS, mixRatios: [0.6, 0.1] }));
             const inks = Record.values(Struct.pick(scheme.colors, ['neutral-text', 'muted', 'accent-text'])).map((pair) => pair[mode]);
-            const readable = (relief: number) => inks.every((ink) => ink.meetsMinimum(cover(glass, mode, relief), { level: Option.getOrThrow(scheme.level('muted')), view: scheme.viewing[mode].view() }));
+            const readable = (relief: number) => inks.every((ink) => ink.meetsMinimum(cover(glass, mode, relief), { requirement: Option.getOrThrow(scheme.requirement('muted')), view: scheme.viewing[mode].view() }));
             assert.deepStrictEqual([readable(0), readable(0.01)], [true, false]);
         },
         { arbitrary: { runs: 12, seed: 42 } },
@@ -50,7 +50,7 @@ describe(material, () => {
     });
 
     it('refuses a contrast no color reaches', () => {
-        const error = material(ColorScheme.default, { backdrops: BACKDROPS, level: { WCAG21: 22 } }).pipe(Result.flip, Result.getOrThrow);
+        const error = material(ColorScheme.default, { backdrops: BACKDROPS, requirement: { WCAG21: 22 } }).pipe(Result.flip, Result.getOrThrow);
         assert.match(error.message, /^(?:dark|light) (?:accent-text|muted|neutral-text) on material: unsolved \(measure WCAG21, required 22, reached \d/v);
     });
 });

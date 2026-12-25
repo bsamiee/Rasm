@@ -50,8 +50,8 @@ class TuiCommands<const Name extends string> extends Data.Class<{ readonly prefi
     }
 
     layer<R>(handlers: Partial<Record.ReadonlyRecord<Name, { readonly state?: State | Atom.Atom<State> | undefined; readonly run: Effect.Effect<unknown, never, R> }>>): Layer.Layer<never, never, TuiKeymap | AtomRegistry.AtomRegistry | R> {
-        const given: Record.ReadonlyRecord<string, { readonly state?: State | Atom.Atom<State> | undefined; readonly run: Effect.Effect<unknown, never, R> } | undefined> = handlers;
-        const effects = Record.getSomes(Record.map(given, Option.fromUndefinedOr));
+        const handlersByName: Record.ReadonlyRecord<string, { readonly state?: State | Atom.Atom<State> | undefined; readonly run: Effect.Effect<unknown, never, R> } | undefined> = handlers;
+        const effects = Record.getSomes(Record.map(handlersByName, Option.fromUndefinedOr));
         const states = Atom.make((get) => Record.map(effects, ({ state = {} }) => (Atom.isAtom(state) ? get(state) : state)));
         return Layer.effectDiscard(
             Effect.gen({ self: this }, function* () {

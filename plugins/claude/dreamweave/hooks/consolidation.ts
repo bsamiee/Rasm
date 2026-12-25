@@ -29,7 +29,7 @@ class Consolidation extends Context.Service<Consolidation>()('@rasm/dreamweave/h
                 ...(Array.isReadonlyArrayEmpty(unread) ? [] : [`Unrecalled stems (0 recalls): ${unread.join(', ')}`]),
                 'Consolidate in place and reply with ONE concise summary line naming changed and deleted stems.',
             ].join('\n');
-            const { answer, faults, summary } = yield* index.assign(folder, 'dream', { description: 'Consolidating project memories', prompt });
+            const { answer, faults, summary } = yield* index.runAgent(folder, 'dream', { description: 'Consolidating project memories', prompt });
             const notes = [...Option.toArray(summary), ...[answer.replaceAll(/\s+/gv, ' ').trim(), ...faults].filter((note) => note !== '').map(Array.of)];
             return { line: ['dream: ', ...Option.getOrElse(Activity.join(notes, ' — '), () => ['corpus clean, no changes'])], isNotable: Option.isSome(summary) || Array.isReadonlyArrayNonEmpty(faults) };
         });
@@ -54,12 +54,12 @@ class Consolidation extends Context.Service<Consolidation>()('@rasm/dreamweave/h
         );
         return {
             run,
-            detach: (folder: string) =>
+            runInBackground: (folder: string) =>
                 engine.session.waitUntil(
                     Effect.flatMap(run(folder), ({ line, isNotable }) => (isNotable ? activity.notice(line) : Effect.void)),
                     { label: 'dream' },
                 ),
-            count: (folder: string) =>
+            countSession: (folder: string) =>
                 Effect.flatMap(engine.session.id(), (session) =>
                     store.update(`dream:${folder}`, Dreams, (held) => {
                         const { lastDreamMs, sessionIds } = Option.getOrElse(held, () => ({ lastDreamMs: 0, sessionIds: Array.empty<string>() }));

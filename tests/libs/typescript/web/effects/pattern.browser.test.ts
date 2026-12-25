@@ -13,7 +13,7 @@ const star = Pattern.make({
         [0, 0],
         [0.5, 1],
     ],
-    mark: { _tag: 'Star', points: 5, radius: 9, inner: 0.5 },
+    mark: { _tag: 'Star', points: 5, radius: 9, innerRatio: 0.5 },
     rotation: 20,
     skew: { x: 10, y: 0 },
 });
@@ -95,7 +95,7 @@ it.effect.each([
     },
     {
         name: 'a turned lattice',
-        pattern: { cell: { width: 50, height: 20 }, mark: { _tag: 'Outline', data: 'M-25 0H25' }, stroke: { width: 6 }, rotation: 90 },
+        pattern: { cell: { width: 50, height: 20 }, mark: { _tag: 'Path', data: 'M-25 0H25' }, stroke: { width: 6 }, rotation: 90 },
         inked: [
             [10, 45],
             [30, 100],
@@ -136,8 +136,8 @@ it.effect.each(Array.cartesianWith([3, 4, 6] as const, [0, 6], (sides, gap) => (
     Effect.fnUntraced(function* ({ sides, gap }) {
         const radius = 24;
         const page = yield* attachElement('main');
-        page.setAttribute('style', `inline-size: 400px; block-size: 400px; background: #000; mask: ${Pattern.packed({ sides, radius, gap }).toCss()}`);
-        const inked = (yield* pixelsOf(page)).every(1).map(([red]) => 1 - red / 255);
+        page.setAttribute('style', `inline-size: 400px; block-size: 400px; background: #000; mask: ${Pattern.tessellate({ sides, radius, gap }).toCss()}`);
+        const inked = (yield* pixelsOf(page)).sample(1).map(([red]) => 1 - red / 255);
         const share = (radius / (radius + gap / (2 * Math.cos(Math.PI / sides)))) ** 2;
         assert.approximately(Number.sumAll(inked) / inked.length, share, 0.03);
     }, Effect.scoped),
@@ -147,8 +147,8 @@ it.effect.each([{ sides: 3 }, { sides: 4 }, { sides: 6 }] as const)(
     'draws each edge two shapes of $sides sides share once',
     Effect.fnUntraced(function* ({ sides }) {
         const page = yield* attachElement('main');
-        page.setAttribute('style', `inline-size: 400px; block-size: 400px; background: #000; mask: ${Pattern.packed({ sides, radius: 40, stroke: { width: 2, dashes: [3, 3] } }).toCss()}`);
-        const inked = (yield* pixelsOf(page)).every(1).map(([red]) => 1 - red / 255);
+        page.setAttribute('style', `inline-size: 400px; block-size: 400px; background: #000; mask: ${Pattern.tessellate({ sides, radius: 40, stroke: { width: 2, dashes: [3, 3] } }).toCss()}`);
+        const inked = (yield* pixelsOf(page)).sample(1).map(([red]) => 1 - red / 255);
         const side = 80 * Math.sin(Math.PI / sides);
         const area = (sides * side * 40 * Math.cos(Math.PI / sides)) / 2;
         assert.approximately(Number.sumAll(inked) / inked.length, (sides * side) / 2 / area, 0.006);
@@ -163,7 +163,7 @@ it.effect(
         const page = yield* attachElement('main');
         yield* BrowserHost.mountEffect(Tiled, {}, page, { head: false });
         const drawing = yield* Effect.fromNullishOr(page.querySelector('svg'));
-        const [mask, element] = yield* Effect.forEach([masked, drawing], (node) => Effect.map(pixelsOf(node), ({ every }) => every(1).map(([, green]) => green)));
+        const [mask, element] = yield* Effect.forEach([masked, drawing], (node) => Effect.map(pixelsOf(node), ({ sample }) => sample(1).map(([, green]) => green)));
         const off = Array.zipWith(mask ?? [], element ?? [], (left, right) => Math.abs(left - right));
         assert.strictEqual(off.length, 40_000);
         assert.isBelow(Number.sumAll(off) / off.length, 2);

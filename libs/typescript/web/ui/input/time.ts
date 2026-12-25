@@ -142,7 +142,7 @@ const EditableTime = Html.component({
 const draw = <Msg, R = never>(h: Html.H<Msg>, { minimum, maximum, step, presentation = 'field', value, onUpdate, onCommit, onClear, ...frame }: Options<Msg, R>) => {
     const commit = (time: TimeOfDay | null) => (time === null ? onClear : (onCommit ?? onUpdate)?.(time));
     const stepSeconds = step === undefined ? undefined : Duration.fromInputUnsafe(step);
-    const fieldProps = { ...frame, named: 'label', framed: true, filled: value !== null } as const;
+    const fieldProps = { ...frame, labelElement: 'label', hasFrame: true, filled: value !== null } as const;
     return presentation === 'wheels'
         ? InputField(h, fieldProps, (field) =>
               field

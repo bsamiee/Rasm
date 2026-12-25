@@ -27,25 +27,25 @@ const lists = (...names: readonly string[]) => Effect.promise(() => expect.poll(
 
 it.live.each(['choice', 'segments', 'cards'] as const)('chooses by a press, an arrow and a letter, past a row that says why it is refused (%s)', (state) =>
     Effect.gen(function* () {
-        const { keys, reads } = yield* openCase(OptionsCases[state]);
+        const { keyboard, expectStatus } = yield* openCase(OptionsCases[state]);
         const marble = page.getByRole('radio', { name: 'Marble' });
         yield* Effect.promise(() => expect.element(marble).toBeDisabled());
         assert.strictEqual(marble.element().getAttribute('aria-description'), 'Sold out');
         yield* press(page.getByRole('radio', { name: 'Limestone' }));
-        yield* reads('Value', 'matt');
-        yield* keys('{ArrowRight}');
-        yield* reads('Value', 'brushed');
-        yield* keys('a');
-        yield* reads('Value', 'matt');
+        yield* expectStatus('Value', 'matt');
+        yield* keyboard('{ArrowRight}');
+        yield* expectStatus('Value', 'brushed');
+        yield* keyboard('a');
+        yield* expectStatus('Value', 'matt');
     }),
 );
 
 it.live.each(['choice', 'segments', 'cards'] as const)('marks the choice in forced colors, where the page keeps none of its own (%s)', (state) =>
     Effect.gen(function* () {
-        const { reads } = yield* openCase(OptionsCases[state]);
+        const { expectStatus } = yield* openCase(OptionsCases[state]);
         yield* emulateMedia({ forcedColors: 'active' });
         yield* press(page.getByRole('radio', { name: 'Limestone' }));
-        yield* reads('Value', 'matt');
+        yield* expectStatus('Value', 'matt');
         const paint = (name: string) => getComputedStyle(page.getByRole('radio', { name }).element()).backgroundColor;
         yield* Effect.promise(() => expect.poll(() => paint('Limestone') === paint('Steel')).toBe(false));
     }),
@@ -54,15 +54,18 @@ it.live.each(['choice', 'segments', 'cards'] as const)('marks the choice in forc
 it.live(
     'opens a select, names what each row adds, and clears its error with the choice',
     Effect.fnUntraced(function* () {
-        const { container, reads } = yield* openCase(OptionsCases.select);
+        const { container, expectStatus } = yield* openCase(OptionsCases.select);
         yield* Effect.promise(() => expect.element(material).toBeInvalid());
+        const arrow = container.querySelector("[part~='Select-icon']");
+        assert.isNotNull(arrow);
+        assert.strictEqual(getComputedStyle(arrow).backgroundColor, 'rgba(0, 0, 0, 0)');
         yield* press(material);
         yield* Effect.promise(() => expect.element(option('Limestone')).toHaveAttribute('aria-description', 'Honed matte finish'));
 
         expect(yield* Effect.promise(() => scanAccessibility(container))).toStrictEqual([]);
 
         yield* press(option('Steel'));
-        yield* reads('Value', 'brushed');
+        yield* expectStatus('Value', 'brushed');
         yield* Effect.promise(() => expect.element(material).toHaveAttribute('aria-expanded', 'false'));
         yield* Effect.promise(() => expect.element(material).toBeValid());
 
@@ -70,95 +73,105 @@ it.live(
     }),
 );
 
-it.live.each(['clearedSelect', 'clearedCombobox', 'clearedChoice'] as const)('takes an answer back by its button (%s)', (state) =>
+it.live.each(['clearedSelect', 'clearedCombobox', 'clearedChoice'] as const)('takes an answer back by its button, and gives the focus to the field (%s)', (state) =>
     Effect.gen(function* () {
-        const { reads } = yield* openCase(OptionsCases[state]);
+        const { expectStatus } = yield* openCase(OptionsCases[state]);
         const role = state === 'clearedChoice' ? 'radio' : 'option';
         yield* role === 'option' ? press(material) : Effect.void;
         yield* press(page.getByRole(role, { name: 'Steel' }));
-        yield* reads('Value', 'brushed');
+        yield* expectStatus('Value', 'brushed');
         yield* press(page.getByRole('button', { name: 'Clear Material' }));
-        yield* reads('Value', 'none');
+        yield* expectStatus('Value', 'none');
+        yield* Effect.promise(() => expect.poll(() => document.activeElement?.matches('[part~="Field-member"], [part~="Field-control"]')).toBe(true));
+    }),
+);
+
+it.live.each(['busySelect', 'busyCombobox', 'busyChoice'] as const)('keeps its answer while it is being saved (%s)', (state) =>
+    Effect.gen(function* () {
+        const { keyboard, expectStatus } = yield* openCase(OptionsCases[state]);
+        yield* state === 'busyChoice' ? press(page.getByRole('radio', { name: 'Steel' })) : press(material);
+        yield* keyboard('{ArrowDown}{Enter}');
+        yield* expectStatus('Value', 'none');
     }),
 );
 
 it.live(
     'takes an answer of a select back by Backspace',
     Effect.fnUntraced(function* () {
-        const { focused, keys, reads } = yield* openCase(OptionsCases.clearedSelect);
+        const { expectFocus, keyboard, expectStatus } = yield* openCase(OptionsCases.clearedSelect);
         yield* press(material);
         yield* press(option('Steel'));
-        yield* focused(material);
-        yield* keys('{Backspace}');
-        yield* reads('Value', 'none');
+        yield* expectFocus(material);
+        yield* keyboard('{Backspace}');
+        yield* expectStatus('Value', 'none');
     }),
 );
 
 it.live(
     'finds a row as it is typed, without its accent, and shows the chosen label again after another search',
     Effect.fnUntraced(function* () {
-        const { container, keys, reads } = yield* openCase(OptionsCases.combobox);
+        const { container, keyboard, expectStatus } = yield* openCase(OptionsCases.combobox);
         yield* press(material);
-        yield* keys('{ArrowDown}');
-        yield* reads('Highlighted', 'matt');
-        yield* keys('lime');
+        yield* keyboard('{ArrowDown}');
+        yield* expectStatus('Highlighted', 'matt');
+        yield* keyboard('lime');
         yield* Effect.promise(() => expect.poll(() => page.getByRole('option').elements().length).toBe(1));
 
         const findings = yield* Effect.promise(() => scanAccessibility(container));
 
         expect(findings.filter(({ outcome }) => outcome === 'violations')).toStrictEqual([]);
 
-        yield* keys('{Enter}');
-        yield* reads('Value', 'matt');
+        yield* keyboard('{Enter}');
+        yield* expectStatus('Value', 'matt');
         yield* Effect.promise(() => expect.element(material).toHaveValue('Limestone'));
         yield* Effect.promise(() => userEvent.fill(material, 'ste'));
-        yield* keys('{Escape}');
+        yield* keyboard('{Escape}');
         yield* Effect.promise(() => expect.element(material).toHaveValue('Limestone'));
-        yield* reads('Value', 'matt');
+        yield* expectStatus('Value', 'matt');
     }),
 );
 
 it.live(
     'gathers tags by search, makes one the list lacks, stops at the limit and takes one off',
     Effect.fnUntraced(function* () {
-        const { keys, reads } = yield* openCase(OptionsCases.tagSearch);
+        const { keyboard, expectStatus } = yield* openCase(OptionsCases.tagSearch);
         yield* press(tags);
-        yield* keys('eco');
+        yield* keyboard('eco');
         yield* lists('École', 'Create “eco”');
-        yield* keys('{Enter}');
-        yield* reads('Value', 'École');
+        yield* keyboard('{Enter}');
+        yield* expectStatus('Value', 'École');
         yield* press(tags);
-        yield* keys('brick');
+        yield* keyboard('brick');
         yield* lists('Create “brick”');
         yield* press(option('Create “brick”'));
-        yield* reads('Value', 'École brick');
+        yield* expectStatus('Value', 'École brick');
         yield* press(page.getByRole('button', { name: 'Remove École' }));
-        yield* reads('Value', 'brick');
+        yield* expectStatus('Value', 'brick');
     }),
 );
 
 it.live.each(['tagBoxes', 'tagSelect'] as const)('keeps the order of picks and refuses the fourth of three (%s)', (state) =>
     Effect.gen(function* () {
-        const { reads } = yield* openCase(OptionsCases[state]);
+        const { expectStatus } = yield* openCase(OptionsCases[state]);
         const role = state === 'tagBoxes' ? 'checkbox' : 'option';
         yield* role === 'option' ? press(tags) : Effect.void;
         yield* Effect.forEach(['Oak', 'Glass', 'Concrete'], (name) => press(page.getByRole(role, { name })), { discard: true });
-        yield* reads('Value', 'Oak Glass Concrete');
+        yield* expectStatus('Value', 'Oak Glass Concrete');
         yield* Effect.promise(() => expect.element(page.getByRole(role, { name: 'École' })).toHaveAttribute('aria-description', 'At most 3'));
         yield* press(page.getByRole(role, { name: 'Glass' }));
-        yield* reads('Value', 'Oak Concrete');
+        yield* expectStatus('Value', 'Oak Concrete');
     }),
 );
 
 it.live(
     'takes a reason in own words beside the ones offered',
     Effect.fnUntraced(function* () {
-        const { reads } = yield* openCase(OptionsCases.reason);
+        const { expectStatus } = yield* openCase(OptionsCases.reason);
         yield* press(page.getByRole('radio', { name: 'Too late' }));
-        yield* reads('Value', 'late');
+        yield* expectStatus('Value', 'late');
         yield* press(page.getByRole('radio', { name: 'Another reason' }));
         yield* Effect.promise(() => userEvent.fill(page.getByRole('textbox', { name: 'Another reason' }), 'Moved away'));
-        yield* reads('Value', 'Moved away');
+        yield* expectStatus('Value', 'Moved away');
         yield* Effect.promise(() => expect.element(page.getByRole('radio', { name: 'Another reason' })).toBeChecked());
     }),
 );
@@ -166,12 +179,12 @@ it.live(
 it.live(
     'keeps a place the list does not have',
     Effect.fnUntraced(function* () {
-        const { keys, reads } = yield* openCase(OptionsCases.place);
+        const { keyboard, expectStatus } = yield* openCase(OptionsCases.place);
         yield* press(page.getByRole('combobox', { name: 'Place' }));
-        yield* keys('Ravenna');
-        yield* reads('Value', 'Ravenna');
-        yield* keys('{Tab}');
-        yield* reads('Value', 'Ravenna');
+        yield* keyboard('Ravenna');
+        yield* expectStatus('Value', 'Ravenna');
+        yield* keyboard('{Tab}');
+        yield* expectStatus('Value', 'Ravenna');
     }),
 );
 

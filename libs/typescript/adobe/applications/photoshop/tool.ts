@@ -95,7 +95,7 @@ const readOption = Match.type<unknown>().pipe(
 const listOptions = (descriptor: typeof Descriptor.Type, parentPath: readonly string[]): readonly { readonly path: Path; readonly kind: 'choice' | 'measure' | 'number' | 'text' | 'toggle'; readonly value: Value }[] =>
     Record.toEntries(Struct.omit(descriptor, ['_obj'])).flatMap(([key, value]) => {
         const path = Array.append(parentPath, key);
-        return Option.match(readOption(value), { onSome: ({ kind, value: stated }) => [{ path, kind, value: stated }], onNone: () => (isDescriptor(value) ? listOptions(value, path) : []) });
+        return Option.match(readOption(value), { onSome: ({ kind, value: option }) => [{ path, kind, value: option }], onNone: () => (isDescriptor(value) ? listOptions(value, path) : []) });
     });
 const replaceOption = (descriptor: typeof Descriptor.Type, [key, ...rest]: Path, to: Value): Result.Result<typeof Descriptor.Type, SearchError | ObjectModelError> => {
     const { _obj: owner, ...held } = descriptor;

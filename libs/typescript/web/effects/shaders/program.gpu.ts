@@ -1,6 +1,6 @@
 import { type TgpuFragmentFn, d, std, tgpu } from 'typegpu';
 import { Domain } from '#/shaders/domain.gpu';
-import { Site } from '#/shaders/site.gpu';
+import { ShaderInputs } from '#/shaders/inputs.gpu';
 import { Stage } from '#/shaders/stage.gpu';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -12,11 +12,11 @@ type Draw<Params extends Values, Result> = (p: d.v2f, params: d.InferGPU<ReturnT
 interface Pass<Params extends Values> {
     readonly draw: Draw<Params, d.v4f>;
     readonly scale?: number;
-    readonly across?: number;
+    readonly resolution?: number;
     readonly steps?: number | 'halving';
     readonly rate?: number;
     readonly initial?: readonly [number, number, number, number];
-    readonly levels?: boolean;
+    readonly hasMipmaps?: boolean;
 }
 
 interface Setup<Params extends Values, Each extends Values> {
@@ -31,44 +31,53 @@ interface Setup<Params extends Values, Each extends Values> {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const still = (pixel: d.v2f) => {
+const copyPixel = (pixel: d.v2f) => {
     'use gpu';
     return d.vec2f(pixel);
 };
 
-const influenced = (pixel: d.v2f) => {
+const applyInfluence = (pixel: d.v2f) => {
     'use gpu';
-    const influence = Site.influence.smooth(Site.uv(d.vec2f()), 0);
+    const influence = ShaderInputs.influence.sampleBicubic(ShaderInputs.uv(d.vec2f()), 0);
     const place = Domain.place(pixel, influence.xy);
-    Site.light.$ = place.z * (1 + influence.z);
-    Site.lift.$ = place.z * influence.w;
+    ShaderInputs.light.$ = place.z * (1 + influence.z);
+    ShaderInputs.lift.$ = place.z * influence.w;
     return place.xy;
 };
 
-const define = <Params extends Values, Each extends Values>({ params, moves = null, settles = 0, domain = {}, record, passes = [], quality = 1 }: Setup<Params, Each>, place: typeof still, colored: boolean) => {
+const define = <Params extends Values, Each extends Values>({ params, moves = null, settles = 0, domain = {}, record, passes = [], quality = 1 }: Setup<Params, Each>, place: typeof copyPixel, colored: boolean) => {
     const struct = Stage.uniforms(params);
     const layout = tgpu.bindGroupLayout({ paramValues: { uniform: struct }, beforeValues: { uniform: struct } });
     const print = (draw: Draw<Params, d.v4f>): string => {
         const main: TgpuFragmentFn = tgpu.fragmentFn({ in: { pixel: d.builtin.position }, out: d.vec4f })(({ pixel }) => {
             'use gpu';
-            Site.position.$ = d.vec2f(pixel.xy);
+            ShaderInputs.position.$ = d.vec2f(pixel.xy);
             return draw(place(pixel.xy), layout.$.paramValues, layout.$.beforeValues);
         });
         return Stage.fragment(main);
     };
-    return { params, moves, settles, domain: { ...Domain.params, ...domain }, record: { ...record }, quality, colored, passes: passes.map(({ draw, scale = 1, across = 0, steps = 1, rate = 0, initial = [0, 0, 0, 0], levels = false }) => ({ fragment: print(draw), scale, across, steps, rate, initial, levels })) };
+    return {
+        params,
+        moves,
+        settles,
+        domain: { ...Domain.params, ...domain },
+        record: { ...record },
+        quality,
+        colored,
+        passes: passes.map(({ draw, scale = 1, resolution = 0, steps = 1, rate = 0, initial = [0, 0, 0, 0], hasMipmaps = false }) => ({ fragment: print(draw), scale, resolution, steps, rate, initial, hasMipmaps })),
+    };
 };
 
 const Program = {
-    plain: <const Params extends Values>(params: Params, passes: readonly Pass<Params>[]) => define<Params, Readonly<Record<never, number>>>({ params, passes, moves: [] }, still, true),
+    plain: <const Params extends Values>(params: Params, passes: readonly Pass<Params>[]) => define<Params, Readonly<Record<never, number>>>({ params, passes, moves: [] }, copyPixel, true),
     field: <const Params extends Values, const Each extends Values = Readonly<Record<never, number>>>({
         draw,
         initial = [0, 0],
         rate,
-        across,
+        resolution,
         passes = [],
         ...setup
-    }: Setup<Params, Each> & { readonly draw: Draw<Params, d.v2f>; readonly initial?: readonly [number, number]; readonly rate?: number; readonly across?: number }) =>
+    }: Setup<Params, Each> & { readonly draw: Draw<Params, d.v2f>; readonly initial?: readonly [number, number]; readonly rate?: number; readonly resolution?: number }) =>
         define(
             {
                 ...setup,
@@ -77,18 +86,18 @@ const Program = {
                     {
                         initial: [...initial, 0, 0],
                         ...(rate !== undefined && { rate }),
-                        ...(across !== undefined && { across }),
+                        ...(resolution !== undefined && { resolution }),
                         draw: (p, params, before) => {
                             'use gpu';
                             const value = draw(p, params, before);
-                            const bright = value.x * Site.light.$ + Site.lift.$;
+                            const bright = value.x * ShaderInputs.light.$ + ShaderInputs.lift.$;
                             const glowing = std.max(bright, 0);
                             return d.vec4f(bright, value.y, glowing * value.y, glowing);
                         },
                     },
                 ],
             },
-            influenced,
+            applyInfluence,
             false,
         ),
     color: <const Params extends Values, const Each extends Values = Readonly<Record<never, number>>>({ draw, passes = [], ...setup }: Setup<Params, Each> & { readonly draw: Draw<Params, d.v4f> }) =>
@@ -100,12 +109,12 @@ const Program = {
                     {
                         draw: (p, params, before) => {
                             'use gpu';
-                            return draw(p, params, before).mul(std.saturate(Site.light.$ + Site.lift.$));
+                            return draw(p, params, before).mul(std.saturate(ShaderInputs.light.$ + ShaderInputs.lift.$));
                         },
                     },
                 ],
             },
-            influenced,
+            applyInfluence,
             true,
         ),
 };

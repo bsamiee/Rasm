@@ -95,7 +95,7 @@ it.prop('draws any rows inside the plot, whatever is missing, negative or alone'
         cartesian([areaY(both, { x: 'start', y: 'value', color: 'series' })]),
         cartesian([barY(both, { x: 'month', y: 'value', color: 'series', layout: group() })]),
         cartesian([barX(months, { x: 'phone', y: 'month' })]),
-        cartesian([dot(months, { x: 'phone', y: 'shop' })]),
+        cartesian([dot(months, { x: 'phone', y: 'shop', key: 'month' })]),
     ];
     assert.strictEqual(countOf(cartesian([barX(months, { x: 'phone', y: 'month' })]), /^bar-x/v), rows.length);
     definitions.forEach((definition) => {

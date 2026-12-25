@@ -34,15 +34,15 @@ const seek = (track: HTMLElement, item: Element, { axis, rest, crossing, distanc
         const inline = getComputedStyle(track).direction === 'rtl' ? -right : left;
         return axis === 'inline' ? { start: inline, size: width } : { start: top, size: height };
     };
-    const strip = span(track);
-    const held = span(item);
-    const frame = span(track.parentElement ?? track);
-    const inside = held.start >= frame.start && held.start + held.size <= frame.start + frame.size;
-    const centered = held.start - strip.start - (frame.size - held.size) / 2;
-    const place = Number.clamp(centered, { minimum: 0, maximum: distance });
-    const share = reverse ? 1 - place / distance : place / distance;
+    const trackSpan = span(track);
+    const itemSpan = span(item);
+    const frameSpan = span(track.parentElement ?? track);
+    const isInside = itemSpan.start >= frameSpan.start && itemSpan.start + itemSpan.size <= frameSpan.start + frameSpan.size;
+    const centeredPosition = itemSpan.start - trackSpan.start - (frameSpan.size - itemSpan.size) / 2;
+    const position = Number.clamp(centeredPosition, { minimum: 0, maximum: distance });
+    const share = reverse ? 1 - position / distance : position / distance;
     track.getAnimations().forEach((animation) => {
-        Object.assign(animation, inside ? {} : { currentTime: 1000 * (rest + share * crossing) });
+        Object.assign(animation, isInside ? {} : { currentTime: 1000 * (rest + share * crossing) });
     });
 };
 
@@ -125,7 +125,7 @@ const Marquee = Object.assign(
                         .onMount(HtmlMount.Size().pipe(Mount.map((size) => Message.Framed({ size })))),
                 ),
                 track: p.part(Html.containerTags, (b) => b.attr('part', 'track Marquee-track').onMount(Track({ axis, cycle: runs ? cycle : 0, rest, crossing, distance, reverse }))),
-                copy: p.part(Html.containerTags, (b, at: number) => (at === 0 ? b.onMount(BorderBox().pipe(Mount.map((size) => Message.Filled({ size })))) : b.attr('aria-hidden', 'true').onMount(Copy()))),
+                copy: p.part(Html.containerTags, (b, index: number) => (index === 0 ? b.onMount(BorderBox().pipe(Mount.map((size) => Message.Filled({ size })))) : b.attr('aria-hidden', 'true').onMount(Copy()))),
             };
         },
     }),

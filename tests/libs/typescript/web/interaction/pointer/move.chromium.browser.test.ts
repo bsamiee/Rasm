@@ -9,7 +9,7 @@ import { MoveCases } from '#/pointer/move.cases';
 
 const finger = DeviceInput.touch(page.getByTestId('board'));
 
-const scroll = Effect.all([finger.press, finger.travel({ x: 0, y: -90 }), Effect.sleep('100 millis'), finger.release], { discard: true });
+const scroll = Effect.all([finger.press, finger.move({ x: 0, y: -90 }), Effect.sleep('100 millis'), finger.release], { discard: true });
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -19,11 +19,11 @@ it.live.each([
     { finger: 'that moves at once, where a drag asks it to rest', state: MoveCases.gripped },
 ])('leaves a finger $finger to the page', ({ state }) =>
     Effect.gen(function* () {
-        const { reads } = yield* openCase(state);
+        const { expectStatus } = yield* openCase(state);
         yield* scroll;
 
         yield* Effect.promise(() => expect.poll(() => window.scrollY).toBeGreaterThan(0));
-        yield* reads('Reports', '');
+        yield* expectStatus('Reports', '');
     }),
 );
 
@@ -33,10 +33,10 @@ it.live.each([
     { finger: 'that rested first', state: MoveCases.held, offset: { x: 0, y: -60 }, rested: '300 millis' },
 ] as const)('drags with a finger $finger and keeps the page still', ({ state, offset, rested }) =>
     Effect.gen(function* () {
-        const { reads } = yield* openCase(state);
+        const { expectStatus } = yield* openCase(state);
         yield* finger.swipe(offset, rested);
 
-        yield* reads('Reports', new RegExp(`^from .* to ${offset.x},${offset.y}$`, 'v'));
+        yield* expectStatus('Reports', new RegExp(`^from .* to ${offset.x},${offset.y}$`, 'v'));
         assert.strictEqual(window.scrollY, 0);
     }),
 );
@@ -44,10 +44,10 @@ it.live.each([
 it.live(
     'drags at once by the grip of an element that asks a finger to rest elsewhere',
     Effect.fnUntraced(function* () {
-        const { reads } = yield* openCase(MoveCases.gripped);
+        const { expectStatus } = yield* openCase(MoveCases.gripped);
         yield* DeviceInput.touch(page.getByRole('button', { name: 'Rotate sheet' })).swipe({ x: 0, y: 60 });
 
-        yield* reads('Reports', /^from .* to 0,60$/v);
+        yield* expectStatus('Reports', /^from .* to 0,60$/v);
         assert.strictEqual(window.scrollY, 0);
     }),
 );

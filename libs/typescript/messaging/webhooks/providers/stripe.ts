@@ -1,6 +1,6 @@
 import { Schema, Struct, Tuple } from 'effect';
 import { Endpoint } from '#/endpoint';
-import { Scheme } from '#/signing/scheme';
+import { HeaderScheme } from '#/signing/header-scheme';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -11,7 +11,7 @@ const Payload = Schema.Union([
     Schema.Struct({
         object: Schema.Literal('event'),
         api_version: Schema.NullOr(Schema.String),
-        created: Scheme.EpochSeconds,
+        created: HeaderScheme.EpochSeconds,
         pending_webhooks: Schema.Natural,
         data: Schema.Struct({ object: Schema.JsonObject, previous_attributes: Schema.JsonObject.pipe(Schema.NullOr, Schema.optionalKey) }),
         request: Schema.NullOr(Request),
@@ -30,7 +30,7 @@ const Payload = Schema.Union([
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const Stripe = Endpoint.make({ scheme: Scheme.hmac('stripe-signature', { label: 'v1', timestamp: { entry: 't' } }), payload: Payload, deliveryId: Struct.get('id'), eventType: Struct.get('type') });
+const Stripe = Endpoint.make({ scheme: HeaderScheme.hmac('stripe-signature', { label: 'v1', timestamp: { entry: 't' } }), payload: Payload, deliveryId: Struct.get('id'), eventType: Struct.get('type') });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

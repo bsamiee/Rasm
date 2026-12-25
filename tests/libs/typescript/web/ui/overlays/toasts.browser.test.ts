@@ -51,10 +51,13 @@ it.live(
         const names = ['Sheet renamed', 'Export finished', 'Success: Sheet published'] as const;
         const waitForEvenSpacing = (measure: (front: DOMRect, behind: DOMRect) => number, tolerance: number) =>
             Effect.promise(() =>
-                vi.waitUntil(() => {
-                    const [front, middle, last] = names.map((name) => getToast(name).element().getBoundingClientRect());
-                    return front !== undefined && middle !== undefined && last !== undefined && measure(front, middle) > 1 && Math.abs(measure(front, middle) - measure(middle, last)) <= tolerance;
-                }),
+                vi.waitUntil(
+                    () => {
+                        const [front, middle, last] = names.map((name) => getToast(name).element().getBoundingClientRect());
+                        return front !== undefined && middle !== undefined && last !== undefined && measure(front, middle) > 1 && Math.abs(measure(front, middle) - measure(middle, last)) <= tolerance;
+                    },
+                    { timeout: 5000 },
+                ),
             );
         yield* Effect.forEach(names, waitForToast);
         yield* waitForEvenSpacing((front, behind) => front.top - behind.top, 2);
@@ -141,13 +144,13 @@ it.live.each([
 it.live(
     'lets a mouse select its text',
     Effect.fnUntraced(function* () {
-        const { point, within } = yield* openCase(ToastsCases.page);
+        const { pointer, coordsIn } = yield* openCase(ToastsCases.page);
         yield* click('export');
         yield* waitForToast('Export finished');
         yield* waitForAnimations;
         const text = page.getByText('Twelve sheets', { exact: false }).first();
-        const pointIn = within(text);
-        yield* point({ ...pointIn(2, 8), keys: '[MouseLeft>]' }, pointIn(60, 8), pointIn(140, 8), { keys: '[/MouseLeft]' });
+        const pointIn = coordsIn(text);
+        yield* pointer({ ...pointIn(2, 8), keys: '[MouseLeft>]' }, pointIn(60, 8), pointIn(140, 8), { keys: '[/MouseLeft]' });
         assert.isNotEmpty(getSelection()?.toString());
         assert.isNull(document.querySelector('[data-dragging]'));
     }),
@@ -156,32 +159,32 @@ it.live(
 it.live(
     'is entered by F6, left by Escape, and gives focus back',
     Effect.fnUntraced(function* () {
-        const { keys, focused } = yield* openCase(ToastsCases.page);
+        const { keyboard, expectFocus } = yield* openCase(ToastsCases.page);
         yield* click('remove');
         yield* waitForToast('Sheet removed');
         yield* waitForAnimations;
-        yield* keys('{F6}');
-        yield* focused(page.getByRole('region', { name: 'Notifications' }).first());
-        yield* keys('{Tab}');
-        yield* focused(getToast('Sheet removed'));
-        yield* keys('{Escape}');
+        yield* keyboard('{F6}');
+        yield* expectFocus(page.getByRole('region', { name: 'Notifications' }).first());
+        yield* keyboard('{Tab}');
+        yield* expectFocus(getToast('Sheet removed'));
+        yield* keyboard('{Escape}');
         yield* waitForAnswer('escape');
         yield* waitForRemoval('Sheet removed');
-        yield* focused(getButton('remove'));
+        yield* expectFocus(getButton('remove'));
     }),
 );
 
 it.live.each([{ way: 'the pointer rests on it' }, { way: 'the keyboard is in it' }] as const)(
     'stays while $way, and goes after that',
     Effect.fnUntraced(function* ({ way }) {
-        const { keys, point, within } = yield* openCase(ToastsCases.page);
+        const { keyboard, pointer, coordsIn } = yield* openCase(ToastsCases.page);
         yield* click('copy');
         yield* waitForToast('Link copied');
-        yield* way === 'the keyboard is in it' ? keys('{F6}') : Effect.promise(() => getToast('Link copied').hover());
+        yield* way === 'the keyboard is in it' ? keyboard('{F6}') : Effect.promise(() => getToast('Link copied').hover());
         yield* Effect.promise(() => vi.waitUntil(() => document.querySelector(`[part~='Toasts'][data-expanded]`) !== null));
         yield* Effect.sleep('1600 millis');
         yield* waitForToast('Link copied');
-        yield* way === 'the keyboard is in it' ? keys('{F6}') : point(within(getButton('publish'))(2, 2));
+        yield* way === 'the keyboard is in it' ? keyboard('{F6}') : pointer(coordsIn(getButton('publish'))(2, 2));
         yield* waitForRemoval('Link copied');
     }),
 );

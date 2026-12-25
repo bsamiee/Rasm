@@ -20,7 +20,7 @@ const Wire = Schema.fromJsonString(Schema.Json);
 
 const PHOTOSHOP = { appId: 'PS', appName: 'Photoshop', appVersion: '27.11.0' };
 const ILLUSTRATOR = { appId: 'AI', appName: 'Illustrator', appVersion: '29.0.0' };
-const installed = Effect.fnUntraced(function* (port: string | number) {
+const writeInstallation = Effect.fnUntraced(function* (port: string | number) {
     const [path, home] = yield* Effect.all([
         Path.Path,
         temporaryFolder({ 'Library/Application Support/Adobe/Adobe UXP Developer Tool/app_prefs.json': yield* Schema.encodeEffect(Wire)({ port }), [`plugin/${UxpManifest.file}`]: '{"manifestVersion":5,"id":"app.rasm.fixture","name":"Fixture","version":"2.3.4","host":{"app":"PS","minVersion":"26.1.0"}}' }),
@@ -46,7 +46,7 @@ const developerTools = Effect.fnUntraced(function* () {
     const services = yield* HttpRouter.serve(route, { disableLogger: true, disableListenLog: true }).pipe(Layer.provideMerge(layerTest), Layer.build);
     const { address } = Context.get(services, HttpServer.HttpServer);
     assertTrue(NetAddress.isInetAddress(address), 'developer tools must listen on a loopback IP address');
-    const [fs, { home, plugin }] = yield* Effect.all([FileSystem.FileSystem, installed(String(address.port))]);
+    const [fs, { home, plugin }] = yield* Effect.all([FileSystem.FileSystem, writeInstallation(String(address.port))]);
     const watched = FileSystem.FileSystem.of({ ...fs, watch: () => Stream.fromQueue(changes).pipe(Stream.onStart(Deferred.succeed(watching, undefined))) });
     const fiber = yield* serveUxp(plugin).pipe(Effect.provideService(FileSystem.FileSystem, watched), Effect.provide(Logger.layer([Logger.map(Logger.formatSimple, (message) => Queue.offerUnsafe(logs, message))])), Effect.provideService(UxpPackage.Machine, { platform: 'darwin', home }), Effect.forkScoped);
     const writer = yield* Deferred.await(socket);

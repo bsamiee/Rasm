@@ -102,7 +102,7 @@ it.effect(
                 { label: 'Offline', tone: 'warning' },
                 { label: 'Lost', tone: 'danger' },
                 { label: 'Uploading', progress: 0.5 },
-                { label: 'Refused', details: '504 Gateway Timeout' },
+                { label: 'Refused', details: { content: '504 Gateway Timeout' } },
             ] as const,
             Toasts.add,
         );

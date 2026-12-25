@@ -1,7 +1,8 @@
 import { KeyScope } from '@rasm/web-interaction/keyboard/scope';
+import { ActionButton } from '@rasm/web-ui/actions/button';
 import { CommandPalette } from '@rasm/web-ui/commands/palette';
 import { CommandRegistry } from '@rasm/web-ui/commands/registry';
-import { Array, Record, Schema } from 'effect';
+import { Array, Effect, Record, Schema } from 'effect';
 import { AsyncResult, AtomRegistry } from 'effect/reactivity';
 import { UiSchema } from 'effect/ui';
 import { Html } from 'effect/ui/html';
@@ -10,11 +11,11 @@ import { Case } from 'effect/ui/testing';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const Message = UiSchema.TaggedEnum({ Did: { what: Schema.String }, Toggled: {}, Searched: { query: Schema.String }, Dialogued: { open: Schema.Boolean }, Opened: { open: Schema.Boolean }, Left: {} });
+const Message = UiSchema.TaggedEnum({ Ran: { action: Schema.String }, Toggled: {}, Searched: { query: Schema.String }, ToggledDialog: { open: Schema.Boolean }, Opened: { open: Schema.Boolean }, ToggledOffer: {} });
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const toLogMessage = (what: string) => Message.Did({ what });
+const toLogMessage = (action: string) => Message.Ran({ action });
 
 const RoomAreaForm = CommandRegistry.makeForm(Schema.Struct({ name: Schema.NonEmptyString, area: Schema.Finite.check(Schema.isGreaterThan(0, { message: 'Enter an area above zero' })) }), ({ name, area }) => toLogMessage(`add ${name} of ${area}`));
 
@@ -31,7 +32,7 @@ const buildRoom = (id: string, label: string) => ({
     actions: [
         { id: 'open', label: 'Open room', message: toLogMessage(`open ${id}`) },
         { id: 'rename', label: 'Rename room', shortcut: 'Mod+E' as const, message: toLogMessage(`rename ${id}`) },
-        { id: 'remove', label: 'Remove room', tone: 'danger', shortcut: 'Mod+Backspace' as const, message: toLogMessage(`remove ${id}`) },
+        { id: 'remove', label: 'Remove room', tone: 'danger' as const, shortcut: 'Mod+Backspace' as const, message: toLogMessage(`remove ${id}`) },
     ],
 });
 
@@ -39,23 +40,29 @@ const rooms = ['Entrance hall', 'Reading room', 'Courtyard', 'Archive', 'Worksho
 
 const manyRooms = Array.makeBy(10_000, (index) => buildRoom(`${index}`, `Room ${index}`));
 
+const exportDrawing = { id: 'export', label: 'Export drawing', group: { label: 'Files', choice: 'one' }, shortcut: { default: 'Mod+Shift+E', mac: 'Mod+Shift+X' }, effect: Effect.succeed('Exported as a PDF') } as const;
+
+const clearDrawing = { id: 'clear', label: 'Clear drawing', hold: { for: '1 second', instead: toLogMessage('ask before clearing') }, message: toLogMessage('clear') } as const;
+
+const shareMenu = { id: 'share', label: 'Share drawing', message: toLogMessage('share'), actions: [{ id: 'link', label: 'Copy a link', message: toLogMessage('copy') }, null] };
+
 const Drawing = Html.component({
     name: 'Drawing',
-    props: Schema.Struct(Schema.optionalKey(Schema.Boolean).pipe((flag) => ({ busy: flag, loading: flag, failed: flag, many: flag, preview: flag, inline: flag }))),
-    model: Schema.Struct({ log: Schema.Array(Schema.String), grid: Schema.Boolean, query: Schema.String, dialog: Schema.Boolean, open: Schema.Boolean, left: Schema.Boolean }),
+    props: Schema.Struct(Schema.optionalKey(Schema.Boolean).pipe((flag) => ({ busy: flag, loading: flag, failed: flag, many: flag, preview: flag, inline: flag, files: flag }))),
+    model: Schema.Struct({ log: Schema.Array(Schema.String), grid: Schema.Boolean, query: Schema.String, dialog: Schema.Boolean, open: Schema.Boolean, isOfferRemoved: Schema.Boolean }),
     message: Message,
 }).make({
-    init: () => ({ log: [], grid: true, query: '', dialog: false, open: false, left: false }),
+    init: () => ({ log: [], grid: true, query: '', dialog: false, open: false, isOfferRemoved: false }),
     update: {
-        Did: ($, { what }) => $.evolve({ log: [...$.model.log, what] }),
+        Ran: ($, { action }) => $.evolve({ log: [...$.model.log, action] }),
         Toggled: ($) => $.evolve({ grid: !$.model.grid }),
         Searched: ($, { query }) => $.evolve({ query }),
-        Dialogued: ($, { open }) => $.evolve({ dialog: open }),
+        ToggledDialog: ($, { open }) => $.evolve({ dialog: open }),
         Opened: ($, { open }) => $.evolve({ open }),
-        Left: ($) => $.evolve({ left: !$.model.left }),
+        ToggledOffer: ($) => $.evolve({ isOfferRemoved: !$.model.isOfferRemoved }),
     },
-    view: (h, { log, grid, query, dialog, open, left }) => {
-        const { busy = false, loading = false, failed = false, many = false, preview = false, inline = false } = h.props;
+    view: (h, { log, grid, query, dialog, open, isOfferRemoved }) => {
+        const { busy = false, loading = false, failed = false, many = false, preview = false, inline = false, files = false } = h.props;
         const sheet = [
             { id: 'save', label: 'Save drawing', group: 'Drawing', shortcut: 'Mod+S' as const, keywords: ['store'], message: toLogMessage('save') },
             { id: 'publish', label: 'Publish set', group: 'Drawing', keywords: ['release', 'issue'], shortcut: 'Mod+Shift+P' as const, disabled: busy ? 'Wait for the upload' : false, message: toLogMessage('publish') },
@@ -76,15 +83,17 @@ const Drawing = Html.component({
             { id: 'create', label: 'Create room', form: RoomNameForm },
             { id: 'add', label: 'Add room by area', shortcut: 'Mod+Shift+A' as const, form: RoomAreaForm },
         ];
+        const sharedActions = files ? [exportDrawing, clearDrawing, shareMenu] : [];
         return CommandRegistry(h, {
             view: () =>
                 h.div.children(
                     h.main.children(
-                        left ? undefined : CommandRegistry.offer(h, sheet),
+                        isOfferRemoved ? undefined : CommandRegistry.offer(h, [...sheet, ...sharedActions]),
+                        files ? ActionButton(h, exportDrawing) : undefined,
                         h.input.attr('aria-label', 'Sheet title'),
                         h.button.on('click', Message.Opened({ open: true })).children('Commands'),
-                        h.button.on('click', Message.Dialogued({ open: true })).children('Settings'),
-                        h.button.on('click', Message.Left()).children('Leave'),
+                        h.button.on('click', Message.ToggledDialog({ open: true })).children('Settings'),
+                        h.button.on('click', Message.ToggledOffer()).children('Leave'),
                     ),
                     ...['Left', 'Right'].map((side) =>
                         h.section
@@ -95,7 +104,7 @@ const Drawing = Html.component({
                     ),
                     Dialog(h, {
                         props: { open: dialog },
-                        onEmit: { RequestedClose: () => Message.Dialogued({ open: false }), RequestedOpen: () => undefined, Settled: () => undefined },
+                        onEmit: { RequestedClose: () => Message.ToggledDialog({ open: false }), RequestedOpen: () => undefined, Settled: () => undefined },
                         view: (parts) =>
                             h.div.children(
                                 parts
@@ -122,7 +131,7 @@ const Drawing = Html.component({
 
 const PaletteCases = Case.make(
     Drawing,
-    Record.map({ page: {}, busy: { busy: true }, loading: { loading: true }, failed: { failed: true }, many: { many: true }, preview: { preview: true }, inline: { inline: true } }, (props) => ({ props, layer: AtomRegistry.layer })),
+    Record.map({ page: {}, busy: { busy: true }, loading: { loading: true }, failed: { failed: true }, many: { many: true }, preview: { preview: true }, inline: { inline: true }, files: { files: true } }, (props) => ({ props, layer: AtomRegistry.layer })),
 );
 
 // --- [EXPORTS] -------------------------------------------------------------------------

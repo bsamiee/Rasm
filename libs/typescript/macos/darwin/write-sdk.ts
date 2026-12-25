@@ -17,7 +17,7 @@ runMain(
         const probe = yield* Path.Path.use((path) => Effect.map(fs.makeTempDirectoryScoped(), (scratch) => path.join(scratch, 'probe')));
         yield* runProcess(['xcrun', '--sdk', 'macosx', 'clang++', '@compile_flags.txt', ...FRAMEWORKS.flatMap((name) => ['-framework', name]), '-o', probe, 'sdk.cpp'], { ...SANITIZED, stdout: 'inherit', stderr: 'inherit' });
         const printed = yield* runProcess([probe], SANITIZED);
-        yield* fs.writeFile(FILE, printed.bytes);
+        yield* fs.writeFile(FILE, printed.stdoutBytes);
         yield* runProcess(['hk', 'check', FILE]);
     }).pipe(Effect.scoped, Effect.provide(layer)),
 );

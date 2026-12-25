@@ -30,20 +30,20 @@ class UxpLink extends Context.Service<UxpLink, { readonly url: URL; readonly pee
                 Effect.map(application.bundle, (bundle) => UxpPeer.make({ application: bundle, plugin: manifest.id })),
                 (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero),
             );
-            const served: readonly Protocol<never, never>[] = [
+            const allProtocols: readonly Protocol<never, never>[] = [
                 ...Array.map(Option.toArray(application.execute), (execute) => ({ group: UxpPeer.Evaluate, handlers: UxpPeer.Evaluate.toLayer({ evaluate: ({ code, label }) => Effect.map(execute(code, label), (result) => ({ result })) }) })),
                 ...Array.map(Option.toArray(application.render), (render) => ({ group: UxpPeer.Render, handlers: UxpPeer.Render.toLayer({ render: ({ target }) => render(target) }) })),
                 ...protocols.map(({ group, handlers, events = Stream.empty }) => ({ group, handlers: Layer.provide(handlers, Layer.succeedContext(services)), events: Stream.provideContext(events, services) })),
             ];
-            const events = Stream.mergeAll([application.events, ...served.flatMap((protocol) => Array.fromNullishOr(protocol.events))], { concurrency: 'unbounded' });
+            const events = Stream.mergeAll([application.events, ...allProtocols.flatMap((protocol) => Array.fromNullishOr(protocol.events))], { concurrency: 'unbounded' });
             const group = RpcGroup.make()
-                .merge(...served.map((protocol) => protocol.group))
+                .merge(...allProtocols.map((protocol) => protocol.group))
                 .middleware(UxpPeer.Exclusive);
             return Peers.dial(UxpPeer.Events.merge(group), { url: new URL(UxpPeer.path, endpoint), identity: Effect.flatMap(peer, (identity) => Effect.orDie(encodePeer(identity))), server: { concurrency: 1 } }).pipe(
                 Effect.ignoreCause({ log: 'Error', message: 'link to the server ended' }),
                 Effect.forkScoped,
                 Layer.effectDiscard,
-                Layer.provide([Layer.succeed(UxpPeer.Exclusive, (request) => Effect.andThen(application.exclusive, request).pipe(Effect.scoped)), UxpPeer.Events.toLayer({ events: () => Rpc.fork(events) }), UxpPeer.serialization, ...served.map(({ handlers }) => handlers)]),
+                Layer.provide([Layer.succeed(UxpPeer.Exclusive, (request) => Effect.andThen(application.exclusive, request).pipe(Effect.scoped)), UxpPeer.Events.toLayer({ events: () => Rpc.fork(events) }), UxpPeer.serialization, ...allProtocols.map(({ handlers }) => handlers)]),
                 Layer.merge(Layer.succeed(UxpLink, { url: endpoint, peer })),
             );
         }).pipe(Layer.unwrap);

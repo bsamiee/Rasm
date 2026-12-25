@@ -24,7 +24,7 @@ const Dash = Schema.TaggedUnion({
 
 const Profile = Schema.TaggedUnion({
     Uniform: {},
-    Variable: { stops: Schema.NonEmptyArray(Schema.Struct({ at: Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 })), width: Schema.optionalKey(Box.Extent), aspect: Schema.optionalKey(Schema.Finite.check(Schema.isGreaterThan(0))), angle: Schema.optionalKey(Schema.Finite), smooth: Schema.Boolean })) },
+    Variable: { stops: Schema.NonEmptyArray(Schema.Struct({ position: Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 })), width: Schema.optionalKey(Box.Extent), aspect: Schema.optionalKey(Schema.Finite.check(Schema.isGreaterThan(0))), angle: Schema.optionalKey(Schema.Finite), smooth: Schema.Boolean })) },
 });
 
 const UserLength = Length.Css.pipe(
@@ -151,7 +151,7 @@ const outlines = Function.memoize((stroke: Stroke) =>
         const stroked = outline(
             Profile.match(stroke.profile, {
                 Uniform: () => path.toHandles(),
-                Variable: ({ stops }) => Array.zipWith(path.toHandles(), PathMeasure.of(path).contours, (contour, { length }): ProfilePath => ({ ...contour, profile: stops.map(({ at, angle, ...pen }) => ({ ...pen, offset: at * length, ...(angle !== undefined && { angle: encodeAngle(angle) }) })) })),
+                Variable: ({ stops }) => Array.zipWith(path.toHandles(), PathMeasure.of(path).contours, (contour, { length }): ProfilePath => ({ ...contour, profile: stops.map(({ position, angle, ...pen }) => ({ ...pen, offset: position * length, ...(angle !== undefined && { angle: encodeAngle(angle) }) })) })),
             }),
             { width: stroke.width, cap: stroke.cap, ...Path.Join.options(stroke.join), ...Dash.match(stroke.pattern, { Solid: () => ({}), Dashed: ({ array, offset, alignment }) => ({ dashArray: visible(array, path), dashOffset: offset, dashAlignment: alignment }) }) },
         );

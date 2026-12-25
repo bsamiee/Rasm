@@ -19,7 +19,7 @@ const members = {
 
 const attachMarkup = Effect.fnUntraced(function* (markup: string) {
     const main = yield* attachElement('main', { innerHTML: markup });
-    return { main, all: (selector: string) => [...main.querySelectorAll<HTMLElement>(selector)] };
+    return { main, findAll: (selector: string) => [...main.querySelectorAll<HTMLElement>(selector)] };
 });
 
 const getCornerRadii = (element: Element) => {
@@ -37,10 +37,10 @@ const isHit = (element: Element, x: number, y: number) => {
 it.effect.each(Array.cartesian(Object.entries(members), Array.cartesian(['inline', 'block'] as const, ['ltr', 'rtl'] as const)).map(([[kind, { markup, gap }], [axis, dir]]) => ({ kind, markup, gap, axis, dir })))(
     'rounds the outer corners of $kind alone and leaves one line between two, along $axis in $dir',
     Effect.fnUntraced(function* ({ markup, gap, axis, dir }) {
-        const { all } = yield* attachMarkup(`<div dir="${dir}" data-joined="${axis}">${markup}</div>${button()}`);
-        const [first, second, third, lone] = all('[part~="button"]');
-        assert(first !== undefined && second !== undefined && third !== undefined && lone !== undefined);
-        const [radius = 0] = getCornerRadii(lone);
+        const { findAll } = yield* attachMarkup(`<div dir="${dir}" part="group" data-axis="${axis}">${markup}</div>${button()}`);
+        const [first, second, third, single] = findAll('[part~="button"]');
+        assert(first !== undefined && second !== undefined && third !== undefined && single !== undefined);
+        const [radius = 0] = getCornerRadii(single);
         const direction = axis === 'block' ? axis : dir;
         const startRadii = { block: [radius, radius, 0, 0], ltr: [radius, 0, 0, radius], rtl: [0, radius, radius, 0] }[direction];
         const one = first.getBoundingClientRect();
@@ -54,20 +54,20 @@ it.effect.each(Array.cartesian(Object.entries(members), Array.cartesian(['inline
 it.effect.each(Array.cartesian(['xs', 's', 'm', 'l'], ['compact', 'regular', 'comfortable']).map(([size, density]) => ({ size, density })))(
     'fits a button into a field as high as a lone button, and starts over in its popup, at $size and $density',
     Effect.fnUntraced(function* ({ size, density }) {
-        const { main, all } = yield* attachMarkup(`<div data-size="${size}" data-density="${density}">${button()}<span part="inputGroup"><input aria-label="Amount">${button('popovertarget="more"')}<div popover id="more">${button()}</div></span></div>`);
+        const { main, findAll } = yield* attachMarkup(`<div data-size="${size}" data-density="${density}">${button()}<span part="inputGroup"><input aria-label="Amount">${button('popovertarget="more"')}<div popover id="more">${button()}</div></span></div>`);
         main.querySelector<HTMLElement>('[popover]')?.showPopover();
-        const [lone, nested, inside] = all('[part~="button"]');
-        const [field] = all('[part~="inputGroup"]');
-        assert(lone !== undefined && nested !== undefined && inside !== undefined && field !== undefined);
-        const [own, outer, inner, free] = [lone, field, nested, inside].map((element) => element.getBoundingClientRect());
+        const [single, nested, inside] = findAll('[part~="button"]');
+        const [field] = findAll('[part~="inputGroup"]');
+        assert(single !== undefined && nested !== undefined && inside !== undefined && field !== undefined);
+        const [own, outer, inner, free] = [single, field, nested, inside].map((element) => element.getBoundingClientRect());
         const inset = ((outer?.height ?? 0) - (inner?.height ?? 0)) / 2;
-        const [radius = 0] = getCornerRadii(lone);
+        const [radius = 0] = getCornerRadii(single);
 
         [outer, free].forEach((box) => assert.approximately(box?.height ?? 0, own?.height ?? 1, 0.02));
         assert.isAtLeast(inset, 1);
         assert.approximately((outer?.right ?? 0) - (inner?.right ?? 0), inset, 0.02);
         getCornerRadii(nested).forEach((corner) => assert.approximately(corner, Math.max(0, radius - inset), 0.05));
-        assert.deepStrictEqual(getCornerRadii(inside), getCornerRadii(lone));
+        assert.deepStrictEqual(getCornerRadii(inside), getCornerRadii(single));
         main.querySelector<HTMLElement>('[popover]')?.hidePopover();
         assert.isTrue(isHit(nested, 0, 11) && isHit(nested, 0, -11));
     }),
@@ -76,20 +76,20 @@ it.effect.each(Array.cartesian(['xs', 's', 'm', 'l'], ['compact', 'regular', 'co
 it.effect(
     'grows what a finger hits and no box, and stops at a joined neighbor',
     Effect.fnUntraced(function* () {
-        const { main, all } = yield* attachMarkup(`<div data-size="s" style="padding: 60px">${button()}<div style="block-size: 60px"></div><div data-joined="inline">${button()}${button()}</div></div>`);
-        const [lone, left, right] = all('button');
-        assert(lone !== undefined && left !== undefined && right !== undefined);
+        const { main, findAll } = yield* attachMarkup(`<div data-size="s" style="padding: 60px">${button()}<div style="block-size: 60px"></div><div part="group" data-axis="inline">${button()}${button()}</div></div>`);
+        const [single, left, right] = findAll('button');
+        assert(single !== undefined && left !== undefined && right !== undefined);
         const getBoxes = () =>
-            all('button').map((element) => {
+            findAll('button').map((element) => {
                 const { left: x, top, width, height } = element.getBoundingClientRect();
                 return { x, top, width, height };
             });
         const initialBoxes = getBoxes();
-        const offset = lone.offsetHeight / 2 + 2;
-        const mouse = isHit(lone, 0, offset);
+        const offset = single.offsetHeight / 2 + 2;
+        const mouse = isHit(single, 0, offset);
         main.style.setProperty('--target-area', '44px');
 
-        assert.deepStrictEqual({ mouse, finger: isHit(lone, 0, offset), past: isHit(lone, 0, 24), above: isHit(left, 0, -offset), over: isHit(left, left.offsetWidth / 2 + 2, 0), neighbor: isHit(right, 0, 0) }, { mouse: false, finger: true, past: false, above: true, over: false, neighbor: true });
+        assert.deepStrictEqual({ mouse, finger: isHit(single, 0, offset), past: isHit(single, 0, 24), above: isHit(left, 0, -offset), over: isHit(left, left.offsetWidth / 2 + 2, 0), neighbor: isHit(right, 0, 0) }, { mouse: false, finger: true, past: false, above: true, over: false, neighbor: true });
         assert.deepStrictEqual(getBoxes(), initialBoxes);
     }),
 );

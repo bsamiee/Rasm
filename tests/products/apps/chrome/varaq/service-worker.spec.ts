@@ -17,6 +17,9 @@ it('selects the previous tab on the first press after its service worker stopped
     await switcher.openTab('https://beacon.test/', 'Beacon');
     await switcher.openTab('https://cedar.test/', 'Cedar');
     await switcher.open();
+    const worker = await extension.startWorker();
+    const [hostTab] = await switcher.tabs('https://origin.test/');
+    await expect.poll(() => worker.evaluate(() => browser.storage.session.get('recent')), 'the last visit written down, which Chrome gives a worker 30 idle seconds for').toHaveProperty('recent.visited.0', hostTab?.id);
     await extension.stopWorker();
 
     const panel = await switcher.pressShortcut();
@@ -112,13 +115,13 @@ it('switches straight to the previous tab without revealing the panel when the m
 
 it('switches at once, without drawing the panel, when the page holding the shortcut lacks focus', async ({ page, context, switcher }) => {
     await switcher.open();
-    const [held] = await switcher.tabs('https://origin.test/');
+    const [originTab] = await switcher.tabs('https://origin.test/');
     const session = await context.newCDPSession(page);
     await session.send('Emulation.setFocusEmulationEnabled', { enabled: false });
     await switcher.openTab('https://latest.test/', 'Latest');
     await expect.poll(() => page.evaluate(() => document.hasFocus())).toBe(false);
 
-    await switcher.dispatch((dispatch, tab) => dispatch('cycle-backward', tab), held);
+    await switcher.dispatch((dispatch, tab) => dispatch('cycle-backward', tab), originTab);
 
     await expect.poll(() => switcher.activeUrl(), 'the tab Chromium started with, last in recent order').toBe('about:blank');
     await expect(switcher.host).toHaveCount(0);

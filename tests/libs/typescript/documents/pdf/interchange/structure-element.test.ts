@@ -1,11 +1,11 @@
 import { assert, describe, it } from '@effect/vitest';
 import { assertNone, assertSome } from '@effect/vitest/utils';
-import { Document } from '@rasm/pdf/document';
+import { PdfDocument } from '@rasm/pdf/document';
 import { Annotation } from '@rasm/pdf/interactive/annotation';
 import { StructureElement } from '@rasm/pdf/interchange/structure-element';
 import { Box } from '@rasm/vector/primitives/box';
 import { Effect, Optic, Option, Struct } from 'effect';
-import { qpdf } from '#/qpdf';
+import { readWithQpdf } from '#/read-with-qpdf';
 import { samplePdf } from '#/sample-pdf';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
@@ -33,8 +33,8 @@ describe('structure tree', () => {
             ]);
             yield* StructureElement.write(document, [root]);
             const bytes = yield* document.save();
-            const read = yield* qpdf(bytes);
-            assertSome(yield* Effect.flatMap(Document.open(bytes), StructureElement.read), [root]);
+            const read = yield* readWithQpdf(bytes);
+            assertSome(yield* Effect.flatMap(PdfDocument.open(bytes), StructureElement.read), [root]);
             assert.deepStrictEqual([read('trailer', '/Root', '/MarkInfo', '/Marked'), read('trailer', '/Root', '/StructTreeRoot', '/RoleMap', '/Lead'), read('pages', 0, 'object', '/Tabs')], [true, '/P', '/S']);
         }),
     );
@@ -73,7 +73,7 @@ describe('structure tree', () => {
                 pdf.getTrailer().get('Root').put('StructTreeRoot', root);
             });
             const [root] = Option.getOrThrow(yield* StructureElement.read(document));
-            assert.deepStrictEqual(StructureElement.flatten(root.kids).map(Struct.pick(['name', 'role'])), [
+            assert.deepStrictEqual(StructureElement.elementsOf(root.kids).map(Struct.pick(['name', 'role'])), [
                 { name: 'H', role: Option.some('H') },
                 { name: 'H7', role: Option.some('H7') },
                 { name: 'H0', role: Option.none() },

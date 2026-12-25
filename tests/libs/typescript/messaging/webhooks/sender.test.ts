@@ -4,7 +4,7 @@ import { MessageSignature } from '@rasm/http/message/signature';
 import { EgressPolicy } from '@rasm/http/policy/egress';
 import { Endpoint } from '@rasm/webhooks/endpoint';
 import { GitHub } from '@rasm/webhooks/providers/github';
-import { Scheme } from '@rasm/webhooks/signing/scheme';
+import { HeaderScheme } from '@rasm/webhooks/signing/header-scheme';
 import { Array, Effect, Fiber, Layer, Number, Redacted, Ref, Result, Schema, Struct, Tracer } from 'effect';
 import { Signature } from 'effect/crypto';
 import { FetchHttpClient, HttpClient, HttpRouter, HttpServerRequest, HttpServerResponse } from 'effect/http';
@@ -19,7 +19,7 @@ const first = Redacted.make('whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw');
 const second = Redacted.make('whsec_C2FVsBQIhrscChlQIMV+b5sSYspob7oD');
 const privateKey = Redacted.make('whsk_nWGxne/9WmC6hEr0kuwsxERJxWl7MmkZcDusAxyuf2A=');
 const publicKey = Redacted.make('whpk_11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo=');
-const orders = Endpoint.make({ scheme: Scheme.standard, payload: Schema.Struct({ type: Schema.NonEmptyString }), eventType: Struct.get('type'), idPrefix: 'evt_' });
+const orders = Endpoint.make({ scheme: HeaderScheme.standard, payload: Schema.Struct({ type: Schema.NonEmptyString }), eventType: Struct.get('type'), idPrefix: 'evt_' });
 const order = { event: { type: 'order.created' } };
 const services = Layer.merge(layer, FetchHttpClient.layer);
 
@@ -228,7 +228,7 @@ it.effect(
 it.effect.each([
     { version: 'v1', endpoint: orders, signing: first, verifying: first },
     { version: 'own v1', endpoint: orders, signing: first, own: second, verifying: second },
-    { version: 'v2a', endpoint: Endpoint.make({ ...orders, scheme: Scheme.standardAsymmetric('endpoint-123') }), signing: privateKey, verifying: publicKey },
+    { version: 'v2a', endpoint: Endpoint.make({ ...orders, scheme: HeaderScheme.standardAsymmetric('endpoint-123') }), signing: privateKey, verifying: publicKey },
 ])(
     'has an endpoint prove its $version secret and hands no delivery on',
     Effect.fnUntraced(function* ({ endpoint, signing, own, verifying }) {

@@ -19,10 +19,10 @@ const scopeOf = (element: Element | null): string => element?.closest(`[${attrib
 
 const stream = (node: HTMLElement, args: typeof Args.Type, changes?: Stream.Stream<typeof Args.Type>): Stream.Stream<never> => {
     const activation = MutableRef.make<{ readonly args: typeof Args.Type; readonly release: () => void } | undefined>(undefined);
-    const hold = (wanted: typeof Args.Type | undefined) => {
+    const hold = (nextArgs: typeof Args.Type | undefined) => {
         const last = MutableRef.get(activation);
-        (last?.args === wanted ? undefined : last)?.release();
-        MutableRef.set(activation, last?.args === wanted ? last : UndefinedOr.map(wanted, (now) => ({ args: now, release: getHotkeyManager().activateScope(now.scope, { parent: scopeOf(node.parentElement), exclusive: now.exclusive ?? false }) })));
+        (last?.args === nextArgs ? undefined : last)?.release();
+        MutableRef.set(activation, last?.args === nextArgs ? last : UndefinedOr.map(nextArgs, (now) => ({ args: now, release: getHotkeyManager().activateScope(now.scope, { parent: scopeOf(node.parentElement), exclusive: now.exclusive ?? false }) })));
     };
     return track<typeof Args.Type, boolean, never>(
         {
@@ -42,7 +42,7 @@ const stream = (node: HTMLElement, args: typeof Args.Type, changes?: Stream.Stre
     );
 };
 
-const KeyScope = Object.assign(Mount.makeStream('KeyScope', { args: Args }, stream), { Args, stream, of: scopeOf });
+const KeyScope = Object.assign(Mount.makeStream('KeyScope', { args: Args, beforeCommit: true }, stream), { Args, stream, of: scopeOf });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

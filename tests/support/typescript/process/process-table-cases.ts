@@ -61,7 +61,7 @@ const processTableCases = <E>(table: Layer.Layer<ProcessTable, E, Layer.Success<
                 const child = yield* startReady(start('echo; read -r line', ...words));
                 const after = yield* DateTime.now;
                 const tree = yield* read;
-                assert.deepStrictEqual(Option.map(tree.get(child.pid), Struct.pick(['parent', 'command'])), Option.some({ parent: process.pid, command: ['/bin/sh', '-c', 'echo; read -r line', 'sh', ...words].join(' ') }));
+                assert.deepStrictEqual(Option.map(tree.get(child.pid), Struct.pick(['parentPid', 'commandLine'])), Option.some({ parentPid: process.pid, commandLine: ['/bin/sh', '-c', 'echo; read -r line', 'sh', ...words].join(' ') }));
                 assert.isTrue(Option.exists(tree.get(child.pid), ({ started }) => DateTime.between(started, { minimum: DateTime.subtractDuration(before, RESOLUTION), maximum: DateTime.addDuration(after, RESOLUTION) })));
                 assert.deepStrictEqual(tree.get(gone.pid), Option.none());
             }),
@@ -164,7 +164,7 @@ fi`,
                 const folder = yield* FileSystem.FileSystem.use((fs) => Effect.flatMap(fs.makeTempDirectoryScoped(), fs.realPath));
                 const listed = Effect.map(
                     processes,
-                    Array.filter(({ command }) => command.includes(folder)),
+                    Array.filter(({ commandLine }) => commandLine.includes(folder)),
                 );
                 const open = Effect.fnUntraced(function* (path: string) {
                     const { pid, kill, exitStatus } = yield* startReady(start('exec 3>>"$1"; echo; read -r line', path));

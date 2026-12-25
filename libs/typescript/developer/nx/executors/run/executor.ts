@@ -1,8 +1,8 @@
 import { resolve } from 'node:path';
 import { Array, Effect, Schema } from 'effect';
-import { ExecutorCommand } from '#/command';
 import { NxError } from '#/errors';
 import { executor } from '#/executor';
+import { ExecutorCommand } from '#/executor-command';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -22,7 +22,7 @@ const runCommands = executor(
         const readsFile = ({ command }: ExecutorCommand) => command.some((word) => word.includes(FILE_TOKEN));
         const read = commands.some(readsFile) ? yield* Effect.filterOrFail(files, Array.isReadonlyArrayNonEmpty, () => NxError.of({ _tag: 'Missing', expected: `a dependency output for ${FILE_TOKEN}` }, root)) : [];
         const entries = commands.flatMap((entry) => (readsFile(entry) ? read.map((file) => ({ ...entry, command: Array.map(entry.command, (word) => word.replaceAll(FILE_TOKEN, resolve(root, file))) })) : [entry]));
-        const perform = (entry: ExecutorCommand) => host(ExecutorCommand.run(entry, { ...options, root }), Effect.succeed(ExecutorCommand.act(entry, options)));
+        const perform = (entry: ExecutorCommand) => host(ExecutorCommand.run(entry, { ...options, root }), Effect.succeed(ExecutorCommand.resolve(entry, options)));
         const order = { concurrency: parallel ? 'unbounded' : 1, discard: true } as const;
         yield* keepGoing || launch.channels !== undefined ? Effect.validate(entries, perform, order) : Effect.forEach(entries, perform, order);
     },

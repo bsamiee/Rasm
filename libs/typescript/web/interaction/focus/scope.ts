@@ -55,13 +55,22 @@ const FocusScope = Object.assign(
             const open = yield* OpenRegions;
             const root = node.getRootNode();
             const active = () => (root instanceof ShadowRoot ? root.activeElement : null) ?? node.ownerDocument.activeElement;
-            const named = MutableRef.make(initial === undefined ? null : node.querySelector<HTMLElement>(initial));
+            const initialElement = MutableRef.make(initial === undefined ? null : node.querySelector<HTMLElement>(initial));
             node.setAttribute('tabindex', node.getAttribute('tabindex') ?? '-1');
             yield* recover(node).pipe(Stream.runDrain, Effect.forkScoped({ startImmediately: true }));
             yield* Effect.acquireRelease(
                 Effect.sync(() => {
                     const opener = active();
-                    const trap = createFocusTrap(node, { allowOutsideClick: true, delayInitialFocus: false, escapeDeactivates: false, fallbackFocus: node, initialFocus: () => MutableRef.getAndSet(named, null) ?? undefined, preventScroll: true, returnFocusOnDeactivate: false, tabbableOptions: { getShadowRoot: true } });
+                    const trap = createFocusTrap(node, {
+                        allowOutsideClick: true,
+                        delayInitialFocus: false,
+                        escapeDeactivates: false,
+                        fallbackFocus: node,
+                        initialFocus: () => MutableRef.getAndSet(initialElement, null) ?? undefined,
+                        preventScroll: true,
+                        returnFocusOnDeactivate: false,
+                        tabbableOptions: { getShadowRoot: true },
+                    });
                     arrange(open, Array.append({ node, opener: opener instanceof HTMLElement || opener instanceof SVGElement ? opener : undefined, trap }));
                     trap.activate();
                     return contain ? trap : trap.deactivate();

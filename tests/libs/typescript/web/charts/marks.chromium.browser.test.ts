@@ -4,7 +4,7 @@ import { countLayouts } from '@rasm/testing/web/count-layouts';
 import { Array, Effect } from 'effect';
 import { BarsCases } from '#/bars.cases';
 import { bars } from '#/fixtures/bars.browser';
-import { drawChart } from '#/fixtures/drawn-chart.browser';
+import { drawChart } from '#/fixtures/draw-chart.browser';
 import { samples } from '#/fixtures/samples.browser';
 import { ScatterCases } from '#/scatter.cases';
 
@@ -16,7 +16,7 @@ const moving = Effect.map(drawChart(BarsCases.stacked), (chart) => ({ ...chart, 
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-it.effect.each([
+it.live.each([
     { change: 'old marks fade into new ones', drawn: fading },
     { change: 'bars move to their new values', drawn: moving },
 ])(

@@ -26,9 +26,9 @@ const beam = [
     Paint.Linear({
         angle: 90,
         stops: [
-            { color: 'accent-fill', alpha: 0, at: { follows: 'phase', from: -0.4, to: 0.8 } },
-            { color: 'accent-fill', at: { follows: 'phase', from: -0.2, to: 1 } },
-            { color: 'accent-fill', alpha: 0, at: { follows: 'phase', from: 0, to: 1.2 } },
+            { color: 'accent-fill', alpha: 0, position: { follows: 'phase', from: -0.4, to: 0.8 } },
+            { color: 'accent-fill', position: { follows: 'phase', from: -0.2, to: 1 } },
+            { color: 'accent-fill', alpha: 0, position: { follows: 'phase', from: 0, to: 1.2 } },
         ],
     }),
     Paint.Solid({ color: 'separator-strong' }),
@@ -42,14 +42,8 @@ const ConnectorCases = Case.make(Pair, {
     straight: { props: { link: Connector.make({ ...ends, paint: [Paint.Solid({ color: 'accent-fill' })] }), from: { x: 20, y: 20 }, to: { x: 240, y: 180 } } },
     rising: { props: { link: Connector.make({ ...ends, bend: 1, paint: beam, phase: 'infinite' }), from: { x: 20, y: 180 }, to: { x: 240, y: 20 } } },
     downward: { props: { link: Connector.make({ from: { anchor: '--a', y: 1 }, to: { anchor: '--b', y: 0 }, axis: 'y', bend: 1, width: 3, paint: beam, phase: 'infinite' }), from: { x: 60, y: 10 }, to: { x: 200, y: 190 } } },
-    lightAlongCurve: {
-        props: {
-            link: Connector.make({ ...ends, bend: 1, width: 3, paint: [light], along: { size: 60, at: { follows: 'phase', from: -0.2, to: 1.2 } }, glow: { blur: 4, opacity: 0.6 }, phase: 'infinite' }),
-            from: { x: 20, y: 20 },
-            to: { x: 240, y: 180 },
-        },
-    },
-    drawnDashes: { props: { link: Connector.make({ ...ends, bend: 1, dashes: [6, 5], paint: [Paint.Solid({ color: 'separator-strong' })], drawn: { follows: 'phase', from: 0, to: 1, curve: 'smooth' }, phase: 'alternate' }), from: { x: 240, y: 180 }, to: { x: 20, y: 20 } } },
+    lightAlongCurve: { props: { link: Connector.make({ ...ends, bend: 1, width: 3, paint: [light], beam: { size: 60, position: { follows: 'phase', from: -0.2, to: 1.2 } }, glow: { blur: 4, opacity: 0.6 }, phase: 'infinite' }), from: { x: 20, y: 20 }, to: { x: 240, y: 180 } } },
+    drawnDashes: { props: { link: Connector.make({ ...ends, bend: 1, dashes: [6, 5], paint: [Paint.Solid({ color: 'separator-strong' })], drawnShare: { follows: 'phase', from: 0, to: 1, curve: 'smooth' }, phase: 'alternate' }), from: { x: 240, y: 180 }, to: { x: 20, y: 20 } } },
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

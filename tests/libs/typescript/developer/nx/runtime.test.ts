@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { execPath } from 'node:process';
 import { FileLock } from '@nx/devkit/internal';
-import { Runtime } from '@rasm/nx/runtime';
+import { NxRuntime } from '@rasm/nx/runtime';
 import { Array, Effect, Fiber, Formatter, Schema } from 'effect';
 import { TestClock } from 'effect/testing';
 import { describe, expect, it, vi } from 'vitest';
@@ -19,8 +19,8 @@ const run = (program: string) =>
             '--input-type=module',
             '--eval',
             `import { Deferred, Effect, Stream } from ${Formatter.formatJson(import.meta.resolve('effect'))};
-import { ExecutorCommand } from ${Formatter.formatJson(import.meta.resolve('@rasm/nx/command'))};
-import { Runtime } from ${Formatter.formatJson(import.meta.resolve('@rasm/nx/runtime'))};
+import { ExecutorCommand } from ${Formatter.formatJson(import.meta.resolve('@rasm/nx/executor-command'))};
+import { NxRuntime } from ${Formatter.formatJson(import.meta.resolve('@rasm/nx/runtime'))};
 ${program}`,
         ],
         { cwd: import.meta.dirname, encoding: 'utf-8' },
@@ -29,12 +29,12 @@ const decodeAnswer = Schema.decodeSync(Schema.fromJsonString(Schema.Struct({ idl
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-describe('Runtime', () => {
+describe('NxRuntime', () => {
     it('ends every task of a process at one signal, which they await through one listener that goes with the last', () => {
         const { stdout, stderr } = run(`const listening = () => ['SIGINT', 'SIGTERM', 'SIGHUP'].map((name) => process.listenerCount(name));
 const idle = listening();
 const started = Array.from({ length: ${TASKS} }, () => Promise.withResolvers());
-const tasks = started.map(({ resolve }) => Runtime(Effect.andThen(Effect.sync(() => resolve(true)), Effect.sleep('1 hour'))));
+const tasks = started.map(({ resolve }) => NxRuntime(Effect.andThen(Effect.sync(() => resolve(true)), Effect.sleep('1 hour'))));
 await Promise.all(started.map(({ promise }) => promise));
 const running = listening();
 process.kill(process.pid, 'SIGTERM');
@@ -51,7 +51,7 @@ console.log(JSON.stringify({ idle, running, after: listening(), reasons: ended.m
 
     it('lets the tool of a cancelled task finish what it does on the signal', () => {
         const { stdout, stderr } = run(`const command = ['sh', '-c', 'trap "sleep 0.5; echo finished; exit" TERM; kill -TERM "$PPID"; sleep 60 & wait'];
-await Runtime(ExecutorCommand.run({ command }, { root: process.cwd(), __unparsed__: [] })).catch(({ message }) => console.log(message));
+await NxRuntime(ExecutorCommand.run({ command }, { root: process.cwd(), __unparsed__: [] })).catch(({ message }) => console.log(message));
 `);
 
         expect({ stdout, stderr }).toStrictEqual({ stdout: 'finished\ntask cancelled by SIGTERM\n', stderr: '' });
@@ -68,7 +68,7 @@ const start = async (...names) => {
         const { promise, resolve } = Promise.withResolvers();
         return { promise, wait: Effect.fn(name)(() => Effect.tap(Deferred.make(), () => Effect.sync(resolve)).pipe(Effect.flatMap(Deferred.await))) };
     });
-    const ended = [Runtime(single.wait()), Array.fromAsync(Runtime.batch(Stream.mapEffect(Stream.fromIterable(batched), ({ wait }) => wait(), { concurrency: 'unbounded' })))];
+    const ended = [NxRuntime(single.wait()), Array.fromAsync(NxRuntime.batch(Stream.mapEffect(Stream.fromIterable(batched), ({ wait }) => wait(), { concurrency: 'unbounded' })))];
     await Promise.all([single, ...batched].map(({ promise }) => promise));
     return ended;
 };
@@ -88,7 +88,7 @@ clearInterval(alive);
     });
 });
 
-describe('Runtime.hold', () => {
+describe('NxRuntime.lock', () => {
     it.for([
         { waited: '4999 millis', warnings: 0 },
         { waited: '5 seconds', warnings: 1 },
@@ -101,14 +101,14 @@ describe('Runtime.hold', () => {
         other.lock();
 
         const taken = Effect.gen(function* () {
-            const waiting = yield* Runtime.hold(path).pipe(Effect.andThen(Effect.sync(() => new FileLock(path).check())), Effect.scoped, Effect.forkChild);
+            const waiting = yield* NxRuntime.lock(path).pipe(Effect.andThen(Effect.sync(() => new FileLock(path).check())), Effect.scoped, Effect.forkChild);
             yield* TestClock.testClockWith((clock) => Effect.sync(() => clock.stateUnsafe().sleeps.length)).pipe(Effect.repeat({ until: (sleeping) => sleeping > 0 }));
             yield* TestClock.adjust(waited);
             other.unlock();
             return yield* Fiber.join(waiting);
         }).pipe(Effect.provide(TestClock.layer()));
 
-        await expect(Runtime(taken)).resolves.toBe(true);
+        await expect(NxRuntime(taken)).resolves.toBe(true);
         expect({ warned: warned.mock.calls, held: new FileLock(path).check() }).toStrictEqual({ warned: Array.take([[`waits for ${path}, which another task holds`]], warnings), held: false });
     });
 });

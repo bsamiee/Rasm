@@ -13,7 +13,7 @@ const planes = { flat: {}, turned: { rotate: '8deg', scale: '0.7', transformOrig
 
 const Spot = Schema.Struct({ x: Schema.Finite, y: Schema.Finite });
 
-const Message = UiSchema.TaggedEnum({ Dragged: { event: DragDrop.Event }, Answered: { isAgreed: Schema.Boolean }, Pushed: {}, Emptied: {} });
+const Message = UiSchema.TaggedEnum({ Dragged: { event: DragDrop.Event }, Answered: { isAgreed: Schema.Boolean }, Pushed: {}, Withdrawn: {} });
 
 const Model = Schema.Struct({ lists: DragPlacement.Board.fields.lists, spots: Schema.Record(Schema.String, Spot), asked: Schema.Option(DragDrop.Event.cases.Dropped), carried: Schema.Array(Schema.String), log: Schema.Array(Schema.String), aim: Schema.String, isPushed: Schema.Boolean });
 
@@ -26,7 +26,7 @@ const describeRefusal = DragPlacement.Refusal.match({ Type: () => 'type', Full: 
 const settle = ({ lists, spots, ...model }: typeof Model.Type, drop: typeof DragDrop.Event.cases.Dropped.Type): typeof Model.Type => ({
     ...model,
     lists: DragPlacement.apply(lists, drop, { key: String, copy: (id) => `${id} copy`, bring: String }),
-    spots: { ...spots, ...(DragPlacement.Place.guards.At(drop.place) && { [drop.payload.held ?? '']: Struct.pick(drop.place, ['x', 'y']) }) },
+    spots: { ...spots, ...(DragPlacement.Place.guards.At(drop.place) && { [drop.payload.activeId ?? '']: Struct.pick(drop.place, ['x', 'y']) }) },
 });
 
 // --- [FIXTURES] ------------------------------------------------------------------------
@@ -38,6 +38,7 @@ const DrawingBoard = Html.component({
         spots: Schema.optional(Schema.Record(Schema.String, Spot)),
         plane: Schema.optional(Schema.Literals(['flat', 'turned'])),
         dir: Schema.optional(Schema.Literals(['ltr', 'rtl'])),
+        listDir: Schema.optional(Schema.Literals(['ltr', 'rtl'])),
         draws: Schema.optional(Schema.Literals(['columns', 'plain', 'tree', 'grid', 'links'])),
         asks: Schema.optional(Schema.Boolean),
         pages: Schema.optional(Schema.Boolean),
@@ -62,10 +63,10 @@ const DrawingBoard = Html.component({
             }),
         Answered: ($, { isAgreed }) => $.set({ ...(isAgreed ? Option.match($.model.asked, { onNone: () => $.model, onSome: (drop) => settle($.model, drop) }) : $.model), asked: Option.none() }),
         Pushed: ($) => $.evolve({ isPushed: true }),
-        Emptied: ($) => $.evolve({ lists: Record.map($.model.lists, () => []) }),
+        Withdrawn: ($) => $.evolve({ lists: Record.map($.model.lists, (ids) => ids.filter((id) => !$.model.carried.includes(id))) }),
     },
     view: (h, { lists, spots, asked, carried, log, aim, isPushed }) => {
-        const { plane = 'flat', dir = 'ltr', draws = 'columns', pages = false, asks: _, spots: _spots, ...args } = h.props;
+        const { plane = 'flat', dir = 'ltr', listDir, draws = 'columns', pages = false, asks: _, spots: _spots, ...args } = h.props;
         const grip = (id: string) =>
             h.button
                 .attrs({ type: 'button', 'aria-label': `Move ${id}`, [DragDrop.handle]: '' })
@@ -89,7 +90,7 @@ const DrawingBoard = Html.component({
         const column = (name: string) =>
             h.div
                 .key(name)
-                .attrs({ [DragDrop.zone]: name, [DragDrop.item]: lists['board'] === undefined ? undefined : name, role: isList ? 'list' : 'group', 'aria-label': name, tabindex: draws === 'plain' ? '0' : undefined, ...(lists['board'] !== undefined && { 'data-column': '' }) })
+                .attrs({ [DragDrop.zone]: name, [DragDrop.item]: lists['board'] === undefined ? undefined : name, role: isList ? 'list' : 'group', 'aria-label': name, dir: listDir, tabindex: draws === 'plain' ? '0' : undefined, ...(lists['board'] !== undefined && { 'data-column': '' }) })
                 .style({ inlineSize: '180px', minBlockSize: '40px', maxBlockSize: '260px', overflow: 'auto', outline: '1px solid', ...(draws === 'grid' && { display: 'flex', flexWrap: 'wrap', alignContent: 'start' }) })
                 .children(
                     lists['board'] === undefined ? undefined : h.header.style({ blockSize: '30px' }).children(grip(name), name),
@@ -150,7 +151,7 @@ const DrawingBoard = Html.component({
                 h.button.on('click', Message.Answered({ isAgreed: true })).children('Move it'),
                 h.button.on('click', Message.Answered({ isAgreed: false })).children('Leave it'),
                 h.button.on('click', Message.Pushed()).children('Push down'),
-                h.button.on('click', Message.Emptied()).children('Empty'),
+                h.button.on('click', Message.Withdrawn()).children('Withdraw'),
                 h.output.attr('aria-label', 'Log').children(log.join(' | ')),
                 h.output.attr('aria-label', 'Aim').children(aim),
                 h.output.attr('aria-label', 'Lists').children(
@@ -167,9 +168,15 @@ const DrawingBoard = Html.component({
     },
 });
 
-const Shelves = Html.component({ name: 'Shelves', model: Schema.Struct({ lists: DragPlacement.Board.fields.lists, aims: Schema.Record(Schema.String, Schema.String), log: Schema.Array(Schema.String) }), message: UiSchema.TaggedEnum({ Dragged: { shelf: Schema.String, event: DragDrop.Event } }) }).make({
-    init: () => ({ lists: { library: ['Hall', 'Stair'], film: ['Door'], notes: ['Tag'] }, aims: {}, log: [] }),
+const Shelves = Html.component({
+    name: 'Shelves',
+    model: Schema.Struct({ lists: DragPlacement.Board.fields.lists, closed: Schema.Array(Schema.String), aims: Schema.Record(Schema.String, Schema.String), log: Schema.Array(Schema.String) }),
+    message: UiSchema.TaggedEnum({ Dragged: { shelf: Schema.String, event: DragDrop.Event }, Closed: { shelf: Schema.String }, Removed: { id: Schema.String } }),
+}).make({
+    init: () => ({ closed: [], lists: { library: ['Hall', 'Stair'], film: ['Door'], notes: ['Tag'] }, aims: {}, log: [] }),
     update: {
+        Closed: ($, { shelf }) => $.evolve({ closed: [...$.model.closed, shelf] }),
+        Removed: ($, { id }) => $.evolve({ lists: Record.map($.model.lists, (ids) => ids.filter((other) => other !== id)) }),
         Dragged: ($, { shelf, event }) =>
             DragDrop.Event.match(event, {
                 Lifted: ({ payload }) => $.evolve({ log: [...$.model.log, `${shelf} lifts ${payload.ids.join('+')}`] }),
@@ -181,27 +188,41 @@ const Shelves = Html.component({ name: 'Shelves', model: Schema.Struct({ lists: 
                 Cancelled: () => $.evolve({ log: [...$.model.log, `${shelf} cancels`] }),
             }),
     },
-    view: (h, { lists, aims, log }) =>
+    view: (h, { lists, closed, aims, log }) =>
         h.div.children(
-            Record.toEntries(lists).map(([shelf, ids]) =>
-                h.section
-                    .key(shelf)
-                    .style({ padding: '10px' })
-                    .onMount(DragDrop({ lists: { [shelf]: ids }, types: Record.fromIterableWith(ids, (id) => [id, 'picture']), zones: { [shelf]: shelf === 'notes' ? {} : { accept: ['picture'] } } }).pipe(Mount.map((event) => ({ _tag: 'Dragged', shelf, event }) as const)))
-                    .children(
-                        h.div
-                            .attrs({ [DragDrop.zone]: shelf, role: 'list', 'aria-label': shelf })
-                            .style({ inlineSize: '200px', minBlockSize: '40px', outline: '1px solid' })
-                            .children(
-                                ids.map((id) =>
-                                    h.div
-                                        .key(id)
-                                        .attrs({ [DragDrop.item]: id, role: 'listitem', 'aria-label': id })
-                                        .style({ blockSize: '40px' })
-                                        .children(h.button.attrs({ type: 'button', 'aria-label': `Move ${id}`, [DragDrop.handle]: '' }).children('::'), id),
+            Record.toEntries(lists)
+                .filter(([shelf]) => !closed.includes(shelf))
+                .map(([shelf, ids]) =>
+                    h.section
+                        .key(shelf)
+                        .style({ padding: '10px' })
+                        .onMount(DragDrop({ lists: { [shelf]: ids }, types: Record.fromIterableWith(ids, (id) => [id, 'picture']), zones: { [shelf]: shelf === 'notes' ? {} : { accept: ['picture'] } } }).pipe(Mount.map((event) => ({ _tag: 'Dragged', shelf, event }) as const)))
+                        .children(
+                            h.div
+                                .attrs({ [DragDrop.zone]: shelf, role: 'list', 'aria-label': shelf })
+                                .style({ inlineSize: '200px', minBlockSize: '40px', outline: '1px solid' })
+                                .children(
+                                    ids.map((id) =>
+                                        h.div
+                                            .key(id)
+                                            .attrs({ [DragDrop.item]: id, role: 'listitem', 'aria-label': id })
+                                            .style({ blockSize: '40px' })
+                                            .children(h.button.attrs({ type: 'button', 'aria-label': `Move ${id}`, [DragDrop.handle]: '' }).children('::'), id),
+                                    ),
                                 ),
-                            ),
-                    ),
+                        ),
+                ),
+            ['library', 'film'].map((shelf) =>
+                h.button
+                    .key(`close ${shelf}`)
+                    .on('click', { _tag: 'Closed', shelf } as const)
+                    .children(`Close ${shelf}`),
+            ),
+            h.button.on('click', { _tag: 'Removed', id: 'Door' } as const).children('Remove Door'),
+            h.output.attr('aria-label', 'Lists').children(
+                Record.toEntries(lists)
+                    .map(([shelf, ids]) => `${shelf}: ${ids.join(' ')}`)
+                    .join(' | '),
             ),
             h.output.attr('aria-label', 'Log').children(log.join(' | ')),
             h.output.attr('aria-label', 'Aim').children(
@@ -214,15 +235,20 @@ const Shelves = Html.component({ name: 'Shelves', model: Schema.Struct({ lists: 
 
 const TaggedCards = Html.component({ name: 'TaggedCards', model: Schema.Struct({ log: Schema.Array(Schema.String) }), message: UiSchema.TaggedEnum({ Dragged: { by: Schema.String, event: DragDrop.Event } }) }).make({
     init: () => ({ log: [] }),
-    update: { Dragged: ($, { by, event }) => (DragDrop.Event.guards.Dropped(event) ? $.evolve({ log: [...$.model.log, `${by}: ${event.payload.ids.join('+')} to ${describe(event.place)}`] }) : $.model) },
+    update: {
+        Dragged: ($, { by, event }) => {
+            const added = DragDrop.Event.matchOrElse(event, { Dropped: ({ payload, place }) => [`${by}: ${payload.ids.join('+')} to ${describe(place)}`], Received: ({ files, place }) => [`${by}: ${files.map(({ path }) => path).join(' ')} to ${describe(place)}`] }, () => []);
+            return $.evolve({ log: [...$.model.log, ...added] });
+        },
+    },
     view: (h, { log }) => {
-        const mounted = (by: string, lists: (typeof DragPlacement.Board.Type)['lists']) => DragDrop({ lists }).pipe(Mount.map((event) => ({ _tag: 'Dragged', by, event }) as const));
+        const mounted = (by: string, lists: (typeof DragPlacement.Board.Type)['lists'], zones: (typeof DragPlacement.Board.Type)['zones'] = {}) => DragDrop({ lists, zones, types: { Plan: 'card', Roof: 'card' } }).pipe(Mount.map((event) => ({ _tag: 'Dragged', by, event }) as const));
         const cards = { Plan: ['wall', 'door'], Roof: ['tile', 'beam'] };
         return h.div.children(
             h.div
                 .attr(DragDrop.zone, 'cards')
                 .style({ inlineSize: '240px', outline: '1px solid' })
-                .onMount(mounted('cards', { cards: Record.keys(cards) }))
+                .onMount(mounted('cards', { cards: Record.keys(cards) }, { cards: { accept: ['card', '.pdf'] } }))
                 .children(
                     Record.toEntries(cards).map(([card, tags]) =>
                         h.div
@@ -268,7 +294,9 @@ const DragDropCases = {
         links: { props: { draws: 'links', lists: { sheets: ['A1', 'A2', 'A3'] } } },
         long: { props: { draws: 'plain', lists: { Draft: ['Plan'], Review: Array.makeBy(5000, (at) => `R${at + 1}`) } } },
         thirty: { props: { lists: { Draft: ['Plan'], Review: Array.makeBy(30, (at) => `R${at + 1}`) } } },
+        selection: { props: { draws: 'plain', lists: { Draft: ['Plan'], Review: Array.makeBy(5000, (at) => `R${at + 1}`) }, selected: HashSet.fromIterable(Array.makeBy(5000, (at) => `R${at + 1}`)) } },
         grid: { props: { draws: 'grid', lists: { tiles: Array.makeBy(8, (at) => `T${at + 1}`) } } },
+        gridMirrored: { props: { draws: 'grid', listDir: 'rtl', lists: { tiles: Array.makeBy(8, (at) => `T${at + 1}`) } } },
         outline: { props: outline },
         outlineTurned: { props: { ...outline, plane: 'turned', dir: 'rtl' } },
         canvas: { props: canvas },

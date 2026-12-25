@@ -35,11 +35,11 @@ const applyPreferences = Effect.fnUntraced(function* (member: `${'find' | 'chang
     );
     yield* new InDesignObject({ object: app[member] }).write({ ...values });
 });
-const search = Effect.fnUntraced(function* (mode: Mode, { find, change, options, scopes }: { readonly find?: object | undefined; readonly change?: object | undefined; readonly options?: object | undefined; readonly scopes?: readonly InDesignDOMObject<unknown>[] | undefined }) {
+const search = Effect.fnUntraced(function* (mode: Mode, { find, change, options, targets }: { readonly find?: object | undefined; readonly change?: object | undefined; readonly options?: object | undefined; readonly targets?: readonly InDesignDOMObject<unknown>[] | undefined }) {
     const methods = { find: `find${mode}`, change: `change${mode}` } as const;
     const { app } = yield* InDesign;
     yield* Effect.all([applyPreferences(`${methods.find}Preferences`, find), applyPreferences(`findChange${mode}Options`, options), applyPreferences(`${methods.change}Preferences`, change)]);
-    const searched = yield* Effect.forEach(scopes ?? [yield* InDesign.currentDocument], (each) =>
+    const searched = yield* Effect.forEach(targets ?? [yield* InDesign.currentDocument], (each) =>
         Effect.fromOption(
             Option.liftPredicate(each, (scope): scope is InDesignDOMObject<unknown> & Pick<Document, `${'find' | 'change'}${Mode}`> => InDesign.hasMember(methods.change)(scope)),
             () => SearchError.from({ _tag: 'Missing' }, `${mode} search target`, { query: each.toSpecifier() })(),
@@ -72,7 +72,7 @@ const search = Effect.fnUntraced(function* (mode: Mode, { find, change, options,
 }, Effect.scoped);
 const findChange = <const M extends Mode>(
     mode: M,
-    query: { readonly find?: Preferences<`find${M}Preferences`> | undefined; readonly change?: Preferences<`change${M}Preferences`> | undefined; readonly options?: Preferences<`findChange${M}Options`> | undefined; readonly scopes?: readonly InDesignDOMObject<unknown>[] | undefined },
+    query: { readonly find?: Preferences<`find${M}Preferences`> | undefined; readonly change?: Preferences<`change${M}Preferences`> | undefined; readonly options?: Preferences<`findChange${M}Options`> | undefined; readonly targets?: readonly InDesignDOMObject<unknown>[] | undefined },
 ) => (query.change === undefined ? search(mode, query) : InDesign.commit(`Change ${mode}`, search(mode, query)));
 
 // --- [EXPORTS] -------------------------------------------------------------------------

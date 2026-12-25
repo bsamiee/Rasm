@@ -1,20 +1,20 @@
 import { assert, expect, it } from '@effect/vitest';
 import { openCase } from '@rasm/testing/web/open-case';
-import { Effect } from 'effect';
+import { Array, Effect, Number } from 'effect';
 import { page } from 'vitest/browser';
-import { DragDropCases } from '#/drag/drop.cases';
+import { EdgeScrollCases } from '#/scroll/edge.cases';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const review = page.getByRole('list', { name: 'Review' });
+const column = page.getByTestId('column 0');
 
-const rest = Effect.promise(() => document.body.animate([], 300).finished);
+const rest = Effect.promise(() => document.body.animate([], 400).finished);
 
-const tallPage = (overflow: 'auto' | 'hidden') =>
-    Effect.acquireRelease(
+const open = Effect.fnUntraced(function* (state: keyof typeof EdgeScrollCases, { by = 'show', overflow = 'auto' }: { readonly by?: 'show' | 'showModal' | 'showPopover'; readonly overflow?: 'auto' | 'hidden' } = {}) {
+    yield* Effect.acquireRelease(
         Effect.sync(() => {
             document.documentElement.style.overflow = overflow;
-            document.body.style.minHeight = '3000px';
+            document.body.style.cssText = 'margin: 0; min-block-size: 3000px';
         }),
         () =>
             Effect.sync(() => {
@@ -22,69 +22,95 @@ const tallPage = (overflow: 'auto' | 'hidden') =>
                 [document.documentElement, document.body].forEach((element) => element.removeAttribute('style'));
             }),
     );
+    const opened = yield* openCase(EdgeScrollCases[state], { height: 400 });
+    const panel = page.getByTestId('panel').element();
+    yield* Effect.sync(() => panel instanceof HTMLDialogElement && panel[by]());
+    const scrolled = () => [...document.querySelectorAll<HTMLElement>('[data-testid]'), document.documentElement].flatMap((element) => (element.scrollTop === 0 && element.scrollLeft === 0 ? [] : [element.dataset['testid'] ?? 'page']));
+    return { ...opened, scrolled, drag: (from: readonly [number, number], ...to: readonly (readonly [number, number])[]) => opened.pointer({ coords: { x: from[0], y: from[1] }, keys: '[MouseLeft>]' }, ...to.map(([x, y]) => ({ coords: { x, y } }))) };
+});
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
 it.live(
     'holds a list still until the pointer nears an edge, then pulls it to its end, past the edge too',
     Effect.fnUntraced(function* () {
-        const { point, within } = yield* openCase(DragDropCases.thirty);
-        const at = within(review);
-        const list = review.element();
-        const scrolls = (pixels: number) => Effect.promise(() => expect.poll(() => list.scrollTop).toBeGreaterThan(pixels));
-        yield* point({ ...at(100, 252), keys: '[MouseLeft>]' }, at(100, 240), at(100, 225));
+        const { drag, pointer, scrolled } = yield* open('board');
+        const list = column.element();
+        yield* drag([100, 190], [100, 180], [100, 165]);
         yield* rest;
-        assert.strictEqual(list.scrollTop, 0);
-        yield* point(at(100, 257));
-        yield* scrolls(20);
-        yield* point({ keys: '[/MouseLeft]' });
-        yield* Effect.sync(() => list.scrollTo(0, 0));
-        yield* point({ ...within(page.getByText('Plan', { exact: true }))(4, 6), keys: '[MouseLeft>]' }, at(100, 120), at(100, 250));
-        yield* scrolls(20);
-        yield* point(at(100, 300));
+        assert.deepStrictEqual(scrolled(), []);
+        yield* pointer({ coords: { x: 100, y: 195 } });
+        yield* Effect.promise(() => expect.poll(() => list.scrollTop).toBeGreaterThan(20));
+        yield* pointer({ coords: { x: 100, y: 300 } });
         yield* Effect.promise(() => expect.poll(() => list.scrollHeight - list.clientHeight - list.scrollTop, { timeout: 20_000 }).toBeLessThan(1));
-        yield* point(at(-90, 255), { keys: '[/MouseLeft]' });
+        yield* pointer({ keys: '[/MouseLeft]' });
     }),
 );
 
 it.live(
-    'names the place under a resting pointer again when the list turns by the wheel',
+    'reports the pointer again where it rests when the list turns by the wheel',
     Effect.fnUntraced(function* () {
-        const { point, reads, within } = yield* openCase(DragDropCases.thirty);
-        const at = within(review);
-        yield* point({ ...within(page.getByText('Plan', { exact: true }))(4, 6), keys: '[MouseLeft>]' }, at(100, 90), at(100, 95));
-        yield* reads('Aim', 'Review/R3');
-        yield* Effect.sync(() => review.element().scrollBy(0, 200));
-        yield* reads('Aim', 'Review/R8');
-        yield* point({ keys: '[/MouseLeft]' });
-        yield* reads('Log', /move to Review\/R8$/v);
+        const { drag, pointer, expectStatus } = yield* open('board');
+        yield* drag([100, 90], [100, 95], [100, 100]);
+        yield* expectStatus('Row', '0.2');
+        yield* Effect.sync(() => column.element().scrollBy(0, 200));
+        yield* expectStatus('Row', '0.7');
+        yield* pointer({ keys: '[/MouseLeft]' });
     }),
 );
 
 it.live(
-    'hands a slow pull to the page once the list under the pointer has come to its end',
+    'hands a slow pull to what lies around a list once that has come to its end',
     Effect.fnUntraced(function* () {
-        yield* tallPage('auto');
-        const { point, within } = yield* openCase(DragDropCases.thirty, { height: 268 });
-        const at = within(review);
-        yield* Effect.sync(() => review.element().scrollTo(0, review.element().scrollHeight));
-        yield* point({ ...within(page.getByText('Plan', { exact: true }))(4, 6), keys: '[MouseLeft>]' }, at(100, 120), at(100, 225));
-        yield* Effect.promise(() => expect.poll(() => window.scrollY).toBeGreaterThan(3));
-        yield* point({ keys: '[/MouseLeft]' });
+        const { drag, pointer, scrolled } = yield* open('tall');
+        yield* Effect.sync(() => column.element().scrollTo(0, column.element().scrollHeight));
+        yield* drag([100, 200], [100, 340]);
+        yield* Effect.promise(() => expect.poll(scrolled).toEqual(['column 0', 'page']));
+        yield* pointer({ keys: '[/MouseLeft]' });
+    }),
+);
+
+it.live(
+    'glides over a board that snaps from column to column, and lets it snap again after the drag',
+    Effect.fnUntraced(function* () {
+        const { drag, pointer } = yield* open('snapping');
+        const board = page.getByTestId('board').element();
+        yield* drag([200, 100], [300, 100], [390, 100]);
+        const places = yield* Effect.replicateEffect(
+            Effect.andThen(
+                Effect.promise(() => document.body.animate([], 1).finished),
+                Effect.sync(() => board.scrollLeft),
+            ),
+            20,
+        );
+        yield* pointer({ keys: '[/MouseLeft]' });
+        const furthest = Number.ReducerMax.combineAll(Array.zipWith(places, places.slice(1), (one, next) => next - one));
+        assert.isAbove(furthest, 0);
+        assert.isBelow(furthest, 200);
+        yield* Effect.promise(() => expect.poll(() => getComputedStyle(board).scrollSnapType).toBe('x mandatory'));
     }),
 );
 
 it.live.each([
-    { overflow: 'hidden', pulls: false },
-    { overflow: 'auto', pulls: true },
+    { state: 'board', from: [250, 60], to: [390, 195], scrolls: ['board', 'column 1'] },
+    { state: 'mirrored', from: [700, 100], to: [510, 100], scrolls: ['board'] },
+    { state: 'padded', from: [100, 40], to: [100, 110], scrolls: ['column 0'] },
+    { state: 'tall', overflow: 'hidden', from: [100, 200], to: [100, 390], scrolls: ['column 0'] },
+    { state: 'placed', from: [100, 290], to: [100, 375], scrolls: ['behind'] },
+    { state: 'contained', from: [100, 290], to: [100, 375], scrolls: ['behind'] },
+    { state: 'fixed', from: [100, 290], to: [100, 390], scrolls: ['page'] },
+    { state: 'fixed', overflow: 'hidden', from: [100, 290], to: [100, 390], scrolls: [] },
+    { state: 'placed', by: 'showPopover', from: [100, 290], to: [100, 390], scrolls: ['page'] },
+    { state: 'fixed', by: 'showModal', from: [100, 290], to: [100, 390], scrolls: [] },
 ] as const)(
-    'pulls the page behind a fixed panel by its own overflow, $overflow',
-    Effect.fnUntraced(function* ({ overflow, pulls }) {
-        yield* tallPage(overflow);
-        const { point, within } = yield* openCase(DragDropCases.board, { height: 400, style: 'position: fixed; inset: auto 0 0' });
-        yield* point({ ...within(page.getByText('Plan', { exact: true }))(4, 6), keys: '[MouseLeft>]' }, { coords: { x: 60, y: 385 } }, { coords: { x: 60, y: 398 } });
+    'pulls $scrolls by a drag from $from to $to, $state $by $overflow',
+    Effect.fnUntraced(function* ({ state, from, to, scrolls, ...opening }) {
+        const { drag, pointer, scrolled } = yield* open(state, opening);
+        assert.deepStrictEqual(scrolled(), []);
+        yield* drag(from, to);
+        yield* Effect.promise(() => expect.poll(scrolled).toEqual(scrolls));
         yield* rest;
-        assert.strictEqual(window.scrollY > 0, pulls);
-        yield* point({ keys: '[/MouseLeft]' });
+        assert.deepStrictEqual<readonly string[]>(scrolled(), scrolls);
+        yield* pointer({ keys: '[/MouseLeft]' });
     }),
 );

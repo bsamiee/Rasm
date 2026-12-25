@@ -1,4 +1,4 @@
-import type { Raster } from '@rasm/color/image/raster';
+import type { Bitmap } from '@rasm/color/image/bitmap';
 import type { Box } from '@rasm/vector/primitives/box';
 import { type Config, Context, Effect, Layer, type Option, Schema } from 'effect';
 import type { IconographyError } from '#/errors';
@@ -16,7 +16,7 @@ class Renderer extends Context.Service<
     Renderer,
     {
         readonly png: (icon: IconFamily, rendition?: typeof Rendition.Type) => Effect.Effect<Uint8Array, IconographyError>;
-        readonly bitmap: (icon: IconFamily, rendition?: typeof Rendition.Type) => Effect.Effect<Raster, IconographyError>;
+        readonly bitmap: (icon: IconFamily, rendition?: typeof Rendition.Type) => Effect.Effect<Bitmap, IconographyError>;
         readonly svg: (icon: IconFamily, rendition?: typeof Rendition.Type) => Effect.Effect<Master, IconographyError>;
         readonly ink: (icon: IconFamily, targetWidth?: number) => Effect.Effect<Ink, IconographyError>;
         readonly measure: (icon: IconFamily, rendition?: Pick<typeof Rendition.Type, 'theme' | 'mode'>) => Effect.Effect<Option.Option<Box>, IconographyError>;

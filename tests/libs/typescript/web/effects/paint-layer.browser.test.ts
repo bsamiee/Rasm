@@ -6,7 +6,7 @@ import { pixelsOf } from '@rasm/testing/web/pixels-of';
 import { Paint } from '@rasm/web-effects/paint';
 import { PaintLayer } from '@rasm/web-effects/paint-layer';
 import { Pattern } from '@rasm/web-effects/pattern';
-import { Arrival } from '@rasm/web-motion/arrival';
+import { Entrance } from '@rasm/web-motion/entrance';
 import { MotionScheme } from '@rasm/web-motion/scheme';
 import { Array, Effect, Schema } from 'effect';
 import { Component, Mount } from 'effect/ui';
@@ -45,8 +45,8 @@ const Card = Html.component({ name: 'Card', model: Schema.Null, message: Schema.
     view: (h) =>
         h.section
             .style({ blockSize: '200px' })
-            .onMount(Arrival({}).pipe(Mount.map(() => Component.noop)))
-            .children(PaintLayer.view(h, { arrival: true, opacity: { follows: 'arrival', from: 0, to: 1 }, paint: [red] })),
+            .onMount(Entrance({}).pipe(Mount.map(() => Component.noop)))
+            .children(PaintLayer.view(h, { entrance: true, opacity: { follows: 'entrance', from: 0, to: 1 }, paint: [red] })),
 });
 
 const text = { area: PaintLayer.Area.Text(), paint: [red] } as const;
@@ -97,7 +97,7 @@ it.live.each([
     },
     {
         name: 'the place of the border a phase has reached',
-        layer: { paint: [red], area: PaintLayer.Area.Border({ width: 10, along: { size: 40, at: { follows: 'phase', from: 0, to: 0.5 } } }) },
+        layer: { paint: [red], area: PaintLayer.Area.Border({ width: 10, beam: { size: 40, position: { follows: 'phase', from: 0, to: 0.5 } } }) },
         signals: '--phase: 0.5',
         inked: [
             [280, 4],
@@ -124,7 +124,7 @@ it.live.each([
     },
     {
         name: 'where the pointer is',
-        layer: { paint: [Paint.Radial({ center: { x: { follows: 'pointer-x', from: 0, to: 1 }, y: 0.25 }, radius: { pixels: 30 }, stops: [{ color: 'accent-fill' }, { color: 'accent-fill', at: 0.9 }, { color: 'accent-fill', alpha: 0, at: 0.9 }] })] },
+        layer: { paint: [Paint.Radial({ center: { x: { follows: 'pointer-x', from: 0, to: 1 }, y: 0.25 }, radius: { pixels: 30 }, stops: [{ color: 'accent-fill' }, { color: 'accent-fill', position: 0.9 }, { color: 'accent-fill', alpha: 0, position: 0.9 }] })] },
         signals: '--pointer-x: -0.5',
         inked: [
             [80, 64],
@@ -137,7 +137,7 @@ it.live.each([
     },
     {
         name: 'a fade toward two sides',
-        layer: { paint: [red], mask: Paint.edges({ x: 0.25 }) },
+        layer: { paint: [red], mask: Paint.fadeEdges({ x: 0.25 }) },
         signals: '',
         inked: [
             [81, 4],
@@ -228,7 +228,7 @@ it.live(
         const inked = (color: string, layers: Parameters<typeof written>[1]) =>
             written(color, layers).pipe(
                 Effect.flatMap(pixelsOf),
-                Effect.map(({ every }) => every(1).map(([, green]) => green < 128)),
+                Effect.map(({ sample }) => sample(1).map(([, green]) => green < 128)),
                 Effect.scoped,
             );
         const own = yield* inked('rgb(255 0 0)', []);
@@ -297,12 +297,12 @@ it.live.each((['oklab', 'oklch', 'oklch longer hue', 'oklch increasing hue', 'ok
         ] as const;
         const color = (css: string) => ({ toCss: () => css });
         const eased = yield* attachElement('div');
-        const image = Paint.toCss(Paint.Linear({ angle: 90, interpolation, eased: true, stops: [{ color: color(parts[0].from) }, { color: color(parts[1].from) }, { color: color(parts[2].from), at: 0.5 }, { color: color(parts[2].to) }] }));
+        const image = Paint.toCss(Paint.Linear({ angle: 90, interpolation, eased: true, stops: [{ color: color(parts[0].from) }, { color: color(parts[1].from) }, { color: color(parts[2].from), position: 0.5 }, { color: color(parts[2].to) }] }));
         eased.setAttribute('style', `inline-size: 320px; block-size: 4px; background: ${image}`);
         const mixed = yield* attachElement('div');
         mixed.setAttribute('style', 'display: flex; inline-size: 320px; block-size: 4px');
         mixed.innerHTML = parts.flatMap(({ from, to, length }) => Array.makeBy(length, (step) => `<i style="flex: none; inline-size: 1px; background: color-mix(in ${interpolation}, ${from}, ${to} ${50 * (1 - Math.cos((Math.PI * (step + 0.5)) / length))}%)"></i>`)).join('');
-        const [drawn = [], expected = []] = yield* Effect.forEach([eased, mixed], (element) => Effect.map(pixelsOf(element), ({ every }) => every(1).slice(320, 640)));
+        const [drawn = [], expected = []] = yield* Effect.forEach([eased, mixed], (element) => Effect.map(pixelsOf(element), ({ sample }) => sample(1).slice(320, 640)));
         const strays = drawn.filter((pixel, x) => {
             const near = expected.slice(Math.max(0, x - 1), x + 2);
             return pixel.some((level, channel) => near.every((other) => (other[channel] ?? 0) < level - 6) || near.every((other) => (other[channel] ?? 0) > level + 6));

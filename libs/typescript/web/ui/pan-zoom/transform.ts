@@ -76,13 +76,13 @@ class PanZoomTransform extends Schema.Class<PanZoomTransform, { readonly brand: 
 
     panRange(bounds: Box, viewport: Size): { readonly x: Range; readonly y: Range } {
         const { minX, minY, maxX, maxY } = bounds.transform(this.toMatrix(viewport));
-        return { x: rangeOf(minX, maxX, viewport.width), y: rangeOf(minY, maxY, viewport.height) };
+        return { x: getRange(minX, maxX, viewport.width), y: getRange(minY, maxY, viewport.height) };
     }
     clamp(bounds: Option.Option<Box>, viewport: Size, rubberBand?: RubberBand): PanZoomTransform {
         return this.#limit(bounds, viewport, (overscroll, length) => rubberBand?.clamp(overscroll, EDGE, length).value ?? 0);
     }
     withoutResistance(bounds: Option.Option<Box>, viewport: Size, rubberBand?: RubberBand): PanZoomTransform {
-        return this.#limit(bounds, viewport, (offset, length) => rubberBand?.pull(offset, EDGE, length) ?? offset);
+        return this.#limit(bounds, viewport, (offset, length) => rubberBand?.invert(offset, EDGE, length) ?? offset);
     }
     #limit(bounds: Option.Option<Box>, viewport: Size, overscroll: (distance: number, length: number) => number): PanZoomTransform {
         return Option.match(bounds, {
@@ -93,8 +93,8 @@ class PanZoomTransform extends Schema.Class<PanZoomTransform, { readonly brand: 
                     const shift = Number.clamp(0, range);
                     return Math.abs(shift) < SUBPIXEL ? 0 : shift + overscroll(-shift, length);
                 };
-                const limited = this.pan(Point.of(correction(x, viewport.width), correction(y, viewport.height)));
-                return limited === this ? this : PanZoomTransform.make({ ...limited, isFitted: this.isFitted });
+                const limitedTransform = this.pan(Point.of(correction(x, viewport.width), correction(y, viewport.height)));
+                return limitedTransform === this ? this : PanZoomTransform.make({ ...limitedTransform, isFitted: this.isFitted });
             },
         });
     }
@@ -116,7 +116,7 @@ const rotate = ({ x, y }: Point, angle: number, scale: number): Point => {
 
 const normalizeAngle = (angle: number): number => angle - 2 * Math.PI * Math.round(angle / (2 * Math.PI));
 
-const rangeOf = (start: number, end: number, length: number): Range => {
+const getRange = (start: number, end: number, length: number): Range => {
     const gap = length - (end - start);
     return gap > 0 ? { minimum: gap / 2 - start, maximum: gap / 2 - start } : { minimum: length - end, maximum: -start };
 };

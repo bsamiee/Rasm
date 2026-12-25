@@ -65,13 +65,13 @@ const nameParts = <Parts extends object>(parts: Parts, component: string): Parts
     return new Proxy(parts, { get: (target, key, receiver): unknown => (Predicate.isString(key) ? nameValue(Reflect.get(target, key, receiver), key) : Reflect.get(target, key, receiver)) });
 };
 
-const componentNameOf = (target: object): string => (Predicate.hasProperty(target, 'definition') && Predicate.hasProperty(target.definition, 'name') && Predicate.isString(target.definition.name) ? target.definition.name : '');
+const readComponentName = (target: object): string => (Predicate.hasProperty(target, 'definition') && Predicate.hasProperty(target.definition, 'name') && Predicate.isString(target.definition.name) ? target.definition.name : '');
 
 function decorate<B extends View.PartTarget<string>, const Name extends Names<Rows<'parts'> | Rows<'text'>>>(element: B, name: Name, options?: StyleOptions & ([PartOptions<Name>] extends [never] ? unknown : PartOptions<Name>)): ReturnType<B['attr']>;
 function decorate<C extends Component & { readonly definition: { readonly name: string } }>(component: C): C;
 function decorate<C extends Component>(component: C, name: string): C;
 function decorate<Parts extends NonElement & Readonly<Record<string, unknown>>>(parts: Parts, name: string): Parts;
-function decorate(target: object, name = componentNameOf(target), options: object = {}): unknown {
+function decorate(target: object, name = readComponentName(target), options: object = {}): unknown {
     return Match.value(target).pipe(
         Match.when(View.isElementBuilder, (element) => {
             const attributes = Object.entries<string | undefined>({ ...options }).flatMap(([option, value]) => Array.fromNullishOr(value).map((attribute) => [`data-${option}`, attribute] as const));

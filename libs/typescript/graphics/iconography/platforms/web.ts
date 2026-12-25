@@ -25,7 +25,7 @@ type Frames = Readonly<Record<'favicon' | 'touch' | keyof typeof PURPOSES, (size
 const webIcons = Effect.fn('webIcons')(function* (icon: IconFamily, { theme, background, sizes: sizeOverrides, base = '/', frames }: { readonly theme: IconTheme; readonly background: Color; readonly sizes?: Partial<typeof Sizes.Type>; readonly base?: string; readonly frames?: Partial<Frames> }) {
     const renderer = yield* Renderer;
     const sizes = yield* Effect.mapError(decodeSizes({ ...SIZES, ...sizeOverrides }), IconographyError.from({ _tag: 'Attribute', name: 'sizes' }, icon.select().subject));
-    const snap = { minimum: 1 };
+    const snap = { minimumStemWidth: 1 };
     const squareFrame = (width: number) => Frame.cases.Square.make({ width, snap });
     const frameFor: Frames = { favicon: squareFrame, any: squareFrame, monochrome: squareFrame, touch: (size) => Frame.cases.Contain.make({ width: size, height: size, background, snap }), maskable: (width) => Frame.cases.Inscribed.make({ width, radius: MASKABLE_SAFE_ZONE, background, snap }), ...frames };
     const folder = base.endsWith('/') ? base : `${base}/`;
@@ -57,7 +57,7 @@ const webIcons = Effect.fn('webIcons')(function* (icon: IconFamily, { theme, bac
             { rel: 'icon', href: vector.href, type: vector.type, sizes: 'any' },
             { rel: 'apple-touch-icon', href: touch.href },
         ],
-        manifest: images.flatMap(({ href, type, shared }) => shared.map(({ purpose, size }) => ({ src: href, sizes: dimensions(size), type, purpose }))),
+        manifestIcons: images.flatMap(({ href, type, shared }) => shared.map(({ purpose, size }) => ({ src: href, sizes: dimensions(size), type, purpose }))),
     };
 });
 

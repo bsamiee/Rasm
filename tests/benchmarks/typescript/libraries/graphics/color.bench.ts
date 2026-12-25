@@ -5,9 +5,9 @@ import { Color } from '@rasm/color/color';
 import { GamutBoundary } from '@rasm/color/icc/gamut-boundary';
 import { IccProfile } from '@rasm/color/icc/profile';
 import { IccTransform } from '@rasm/color/icc/transform';
+import { Bitmap } from '@rasm/color/image/bitmap';
 import { dominantColors } from '@rasm/color/image/dominant-colors';
 import { Lut } from '@rasm/color/image/lut';
-import { Raster } from '@rasm/color/image/raster';
 import { Pigment } from '@rasm/color/spectral/pigment';
 import { material } from '@rasm/color/theme/material';
 import { ColorScheme } from '@rasm/color/theme/scheme';
@@ -34,15 +34,15 @@ const AFFINE_GRADE = [
 
 const dot = (left: readonly number[], right: readonly number[]) => Number.sumAll(Array.zipWith(left, right, Number.multiply));
 
-const linear = (value: number) => (value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4);
+const toLinear = (value: number) => (value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4);
 
-const displayP3 = (rgb: readonly number[]) =>
+const toDisplayP3 = (rgb: readonly number[]) =>
     LINEAR_SRGB_TO_P3.map((row) => {
-        const light = dot(row, rgb.map(linear));
+        const light = dot(row, rgb.map(toLinear));
         return light <= 0.0031308 ? light * 12.92 : 1.055 * light ** (1 / 2.4) - 0.055;
     });
 
-const graded = (rgb: readonly number[]) => AFFINE_GRADE.map(({ weights, offset }) => dot(weights, rgb) + offset);
+const grade = (rgb: readonly number[]) => AFFINE_GRADE.map(({ weights, offset }) => dot(weights, rgb) + offset);
 
 const coordinates = ({ coords }: Color) => coords.map((coord) => coord ?? 0);
 
@@ -50,7 +50,7 @@ const affineLut = (size: number) =>
     Result.getOrThrow(
         Lut.of(
             (color) => {
-                const [r = 0, g = 0, b = 0] = graded(coordinates(color));
+                const [r = 0, g = 0, b = 0] = grade(coordinates(color));
                 return Color.of(spaces.P3, [r, g, b]);
             },
             { input: spaces.sRGB, output: spaces.P3, size },
@@ -58,12 +58,12 @@ const affineLut = (size: number) =>
     );
 
 const contrast = (left: readonly number[], right: readonly number[]) => {
-    const first = dot(WCAG_LUMINANCE, left.map(linear));
-    const second = dot(WCAG_LUMINANCE, right.map(linear));
+    const first = dot(WCAG_LUMINANCE, left.map(toLinear));
+    const second = dot(WCAG_LUMINANCE, right.map(toLinear));
     return (Math.max(first, second) + 0.05) / (Math.min(first, second) + 0.05);
 };
 
-const assertPixels = (output: Raster, source: Raster, { expected, tolerance }: { readonly expected: (rgb: readonly number[]) => readonly number[]; readonly tolerance: number }) => {
+const assertPixels = (output: Bitmap, source: Bitmap, { expected, tolerance }: { readonly expected: (rgb: readonly number[]) => readonly number[]; readonly tolerance: number }) => {
     assert.deepStrictEqual([output.width, output.height, output.space, output.data.length], [source.width, source.height, spaces.P3, source.data.length]);
     assert.isTrue(
         Array.makeBy(257, (slot) => 4 * Math.floor((slot * (source.width * source.height - 1)) / 256)).every((base) => {
@@ -91,11 +91,11 @@ describe('@rasm/color', () => {
         using transform = Result.getOrThrow(Result.all([IccProfile.builtin('*sRGB'), IccProfile.decode(readFileSync(join(import.meta.dirname, 'fixtures', 'DisplayP3-v4.icc')))]).pipe(Result.flatMap((profiles) => IccTransform.of(profiles, { buildLut: true }))));
         await Workload.measure(
             bench,
-            [16_384, 262_144].map((pixels) => [pixels, Raster.make({ width: Math.sqrt(pixels), height: Math.sqrt(pixels), space: spaces.sRGB, channels: Raster.Channels.cases.Straight.make({ order: ['r', 'g', 'b', 'a'] }), data: random.fork(`raster ${pixels}`).bytes(pixels * 4) })] as const),
+            [16_384, 262_144].map((pixels) => [pixels, Bitmap.make({ width: Math.sqrt(pixels), height: Math.sqrt(pixels), space: spaces.sRGB, channels: Bitmap.Channels.cases.Straight.make({ order: ['r', 'g', 'b', 'a'] }), data: random.fork(`raster ${pixels}`).bytes(pixels * 4) })] as const),
             (workload) => [
-                workload('raster.to pixels', { work: (raster) => raster.to(spaces.P3), verify: (output, raster) => assertPixels(output, raster, { expected: displayP3, tolerance: 1 }), digest: Struct.get('data') }),
-                workload('lut.apply pixels', { work: (raster) => lut.apply(raster), verify: (output, raster) => assertPixels(output, raster, { expected: graded, tolerance: 1 }), digest: Struct.get('data') }),
-                workload('transform.apply pixels', { work: (raster) => Result.getOrThrow(transform.apply(raster)), verify: (output, raster) => assertPixels(output, raster, { expected: displayP3, tolerance: 3 }), digest: Struct.get('data') }),
+                workload('raster.to pixels', { work: (raster) => raster.to(spaces.P3), verify: (output, raster) => assertPixels(output, raster, { expected: toDisplayP3, tolerance: 1 }), digest: Struct.get('data') }),
+                workload('lut.apply pixels', { work: (raster) => lut.apply(raster), verify: (output, raster) => assertPixels(output, raster, { expected: grade, tolerance: 1 }), digest: Struct.get('data') }),
+                workload('transform.apply pixels', { work: (raster) => Result.getOrThrow(transform.apply(raster)), verify: (output, raster) => assertPixels(output, raster, { expected: toDisplayP3, tolerance: 3 }), digest: Struct.get('data') }),
             ],
         );
     });
@@ -110,7 +110,7 @@ describe('@rasm/color', () => {
                     work: affineLut,
                     verify: (lut, side) => {
                         assert.strictEqual(lut.lattice.data.length, 3 * side ** 3);
-                        assert.isTrue(probes.every((rgb) => Array.zipWith(coordinates(lut.apply(Color.of(spaces.sRGB, rgb))), graded(rgb), (actual, expected) => Math.abs(actual - expected) < 1e-9).every(Boolean)));
+                        assert.isTrue(probes.every((rgb) => Array.zipWith(coordinates(lut.apply(Color.of(spaces.sRGB, rgb))), grade(rgb), (actual, expected) => Math.abs(actual - expected) < 1e-9).every(Boolean)));
                     },
                     digest: ({ lattice }) => lattice.data,
                 }),
@@ -135,11 +135,11 @@ describe('@rasm/color', () => {
                 const cycle = CLUSTERS.flatMap(({ center, share }) => Array.replicate(center, share));
                 return [
                     pixels,
-                    Raster.make({
+                    Bitmap.make({
                         width: Math.sqrt(pixels),
                         height: Math.sqrt(pixels),
                         space: spaces.sRGB,
-                        channels: Raster.Channels.cases.Opaque.make({ order: ['r', 'g', 'b'] }),
+                        channels: Bitmap.Channels.cases.Opaque.make({ order: ['r', 'g', 'b'] }),
                         data: Uint8Array.from(Array.makeBy(pixels, (index) => Array.getUnsafe(cycle, index % cycle.length)).flatMap((center) => center.map((channel) => channel + draw.int(-8, 8)))),
                     }),
                 ] as const;

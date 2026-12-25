@@ -1,6 +1,6 @@
 import { layer as browserWorkerLayer } from '@effect/platform-browser/BrowserWorker';
 import { assert, layer } from '@effect/vitest';
-import { DocumentWorker } from '@rasm/pdf/worker/document-worker';
+import { DocumentWorker } from '@rasm/pdf/worker/document';
 import { Array, Context, Effect, Layer, Option } from 'effect';
 
 // --- [FIXTURES] ------------------------------------------------------------------------

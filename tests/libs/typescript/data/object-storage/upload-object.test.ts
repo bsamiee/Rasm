@@ -15,7 +15,7 @@ const MIB = 1024 * 1024;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const upload = (options: Omit<Parameters<typeof uploadObject>[0], 'sign'>) => Stream.unwrap(ObjectStorage.useSync(({ sign }) => uploadObject({ retry: Schedule.recurs(0), sign, ...options })));
-const cutOff = (options: Omit<Parameters<typeof uploadObject>[0], 'sign'>) =>
+const interruptUpload = (options: Omit<Parameters<typeof uploadObject>[0], 'sign'>) =>
     ObjectStorage.use(({ sign }) =>
         uploadObject({
             retry: Schedule.recurs(0),
@@ -76,7 +76,7 @@ layer(rustfs, { excludeTestServices: true })('uploadObject to S3', (suite) => {
     suite.effect(
         'resumes an upload, keeping the parts whose size still fits the file and sending the rest again',
         Effect.fnUntraced(function* () {
-            const resume = yield* cutOff({ key: 'resumed', file: FILE.slice(0, 5 * MIB + 123), abortOnError: false });
+            const resume = yield* interruptUpload({ key: 'resumed', file: FILE.slice(0, 5 * MIB + 123), abortOnError: false });
             const progress = yield* Stream.runCollect(upload({ key: 'resumed', file: FILE, resume, concurrency: 1 }));
             assert.deepStrictEqual(
                 progress.map(({ uploaded }) => ByteSize.toNumberUnsafe(uploaded)),
@@ -94,8 +94,8 @@ layer(rustfs, { excludeTestServices: true })('uploadObject to S3', (suite) => {
     ])(
         '$name',
         Effect.fnUntraced(function* ({ name, options, resumed, status }) {
-            const opened = resumed ? { resume: yield* cutOff({ key: name, file: FILE, abortOnError: false }) } : {};
-            const uploadId = yield* cutOff({ key: name, file: FILE, ...options, ...opened });
+            const opened = resumed ? { resume: yield* interruptUpload({ key: name, file: FILE, abortOnError: false }) } : {};
+            const uploadId = yield* interruptUpload({ key: name, file: FILE, ...options, ...opened });
             const { url } = yield* ObjectStorage.use((storage) => storage.sign(PresignedUrl.Request.cases.ListParts.make({ key: name, uploadId })));
             assert.strictEqual((yield* HttpClient.get(url)).status, status);
         }),

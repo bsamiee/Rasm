@@ -56,9 +56,9 @@ const CONTRAST_ALGORITHMS = {
 
 type Mapping = (Omit<ToGamutOptions, 'space'> & { readonly space?: ColorSpace; readonly gamut?: never }) | { readonly gamut: keyof typeof Color.gamuts; readonly method: GamutMapMethod; readonly space?: never };
 
-type Level = typeof Color.Contrast.Type;
+type ContrastRequirement = typeof Color.ContrastRequirement.Type;
 
-type ContrastOptions = { readonly level?: Level | undefined; readonly view?: ((color: Color) => Color) | undefined };
+type ContrastOptions = { readonly requirement?: ContrastRequirement | undefined; readonly view?: ((color: Color) => Color) | undefined };
 
 const relativeTo = (space: RGBColorSpace, boundary: ColorGamut, models: { readonly okhsl?: ColorSpace; readonly okhsv?: ColorSpace } = {}) => {
     const { id: base, name } = spaces.OKLCH;
@@ -98,7 +98,7 @@ class Color extends Schema.Class<Color, { readonly brand: unique symbol }>('Colo
     coords: Schema.Tuple([Schema.NullOr(Schema.Finite), Schema.NullOr(Schema.Finite), Schema.NullOr(Schema.Finite)]),
     alpha: Schema.NullOr(Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 }))).pipe(Schema.withConstructorDefault(Effect.succeed(1))),
 }) {
-    static readonly Contrast = Schema.Struct(Struct.Record(Struct.keys(CONTRAST_ALGORITHMS), Schema.optionalKey(Schema.Finite)));
+    static readonly ContrastRequirement = Schema.Struct(Struct.Record(Struct.keys(CONTRAST_ALGORITHMS), Schema.optionalKey(Schema.Finite)));
 
     static readonly Css = Schema.String.pipe(
         Schema.decodeTo(Schema.toType(Color), {
@@ -114,9 +114,9 @@ class Color extends Schema.Class<Color, { readonly brand: unique symbol }>('Colo
 
     static readonly Input = Schema.Union([Schema.toType(Color), Color.Css]);
 
-    static readonly Adaptation = Schema.String.check(Schema.makeFilter((id) => Record.has(CATs, id), { expected: 'registered chromatic adaptation transform id' })).pipe(Schema.brand('Adaptation'));
+    static readonly AdaptationTransform = Schema.String.check(Schema.makeFilter((id) => Record.has(CATs, id), { expected: 'registered chromatic adaptation transform id' })).pipe(Schema.brand('AdaptationTransform'));
 
-    static readonly Difference = Schema.String.pipe(Schema.refine((method): method is Methods => Predicate.hasProperty(deltaEMethods, `deltaE${method}`), { expected: 'colorjs deltaE method' }));
+    static readonly DifferenceMethod = Schema.String.pipe(Schema.refine((method): method is Methods => Predicate.hasProperty(deltaEMethods, `deltaE${method}`), { expected: 'colorjs deltaE method' }));
 
     static readonly Interpolation = Schema.Struct({ space: Schema.optionalKey(Color.fields.space), hue: Schema.optionalKey(Schema.Literals(HUES)), premultiplied: Schema.optionalKey(Schema.Boolean) });
 
@@ -124,7 +124,7 @@ class Color extends Schema.Class<Color, { readonly brand: unique symbol }>('Colo
 
     static readonly Gamut = Schema.Literals(Struct.keys(Color.gamuts));
 
-    static readonly levels = { body: { WCAG21: 7, APCA: 75 }, text: { WCAG21: 4.5, APCA: 60 }, large: { WCAG21: 3, APCA: 45 }, ui: { WCAG21: 3, APCA: 30 } } as const satisfies Record<string, Level>;
+    static readonly contrastRequirements = { body: { WCAG21: 7, APCA: 75 }, text: { WCAG21: 4.5, APCA: 60 }, large: { WCAG21: 3, APCA: 45 }, ui: { WCAG21: 3, APCA: 30 } } as const satisfies Record<string, ContrastRequirement>;
 
     static readonly jnd = 0.02;
 
@@ -206,7 +206,7 @@ class Color extends Schema.Class<Color, { readonly brand: unique symbol }>('Colo
     }
 
     components(space: ColorSpace = this.space): [number, number, number] {
-        return present(this.space.to(space, [...this.coords]));
+        return missingToZero(this.space.to(space, [...this.coords]));
     }
 
     toCss(options?: SerializeOptions): string {
@@ -221,7 +221,7 @@ class Color extends Schema.Class<Color, { readonly brand: unique symbol }>('Colo
         Match.withReturnType<(plain: PlainColorObject) => PlainColorObject>(),
         Match.when({ gamut: Match.defined }, ({ gamut, method }) => {
             const { boundary, space } = Color.gamuts[gamut];
-            return (plain) => ({ space, coords: spaces.XYZ_D65.to(space, present(gamutMapOKLCH(present(plain.space.to(spaces.OKLCH, plain.coords)), boundary, XYZ, [0, 0, 0], method))), alpha: plain.alpha });
+            return (plain) => ({ space, coords: spaces.XYZ_D65.to(space, missingToZero(gamutMapOKLCH(missingToZero(plain.space.to(spaces.OKLCH, plain.coords)), boundary, XYZ, [0, 0, 0], method))), alpha: plain.alpha });
         }),
         Match.orElse(({ space, ...rest }, _mapping, fallback) => {
             const target = space ?? fallback;
@@ -236,7 +236,7 @@ class Color extends Schema.Class<Color, { readonly brand: unique symbol }>('Colo
         return Color.fromPlain(Color.gamutMapping(mapping, this.space)(this.toPlain()));
     }
 
-    adapt(from: Color, target: Color, method?: typeof Color.Adaptation.Type): Color {
+    adapt(from: Color, target: Color, method?: typeof Color.AdaptationTransform.Type): Color {
         return Color.fromPlain({ space: spaces.XYZ_D65, coords: adapt(from.components(spaces.XYZ_D65), target.components(spaces.XYZ_D65), this.components(spaces.XYZ_D65), { method }), alpha: this.alpha });
     }
 
@@ -262,8 +262,8 @@ class Color extends Schema.Class<Color, { readonly brand: unique symbol }>('Colo
         return CONTRAST_ALGORITHMS[algorithm](view(background.withAlpha(1)), view(this.compositeOver(background)));
     }
 
-    margin(backdrops: readonly Color[], { level = Color.levels.text, view = Function.identity }: ContrastOptions = {}): number {
-        const required = minima(level);
+    margin(backdrops: readonly Color[], { requirement = Color.contrastRequirements.text, view = Function.identity }: ContrastOptions = {}): number {
+        const required = readMinimums(requirement);
         const opaque = this.alpha === 1 ? view(this) : undefined;
         return Number.ReducerMin.combineAll(
             backdrops.flatMap((backdrop) => {
@@ -274,8 +274,8 @@ class Color extends Schema.Class<Color, { readonly brand: unique symbol }>('Colo
         );
     }
 
-    weakest(backdrops: readonly Color[], { level = Color.levels.text, view }: ContrastOptions = {}): Option.Option<{ readonly index: number; readonly measure: Algorithms; readonly required: number; readonly reached: number }> {
-        const readings = backdrops.flatMap((backdrop, index) => minima(level).map(({ algorithm, minimum }) => ({ index, measure: algorithm, required: minimum, reached: Math.abs(this.contrast(backdrop, { algorithm, view })) })));
+    weakest(backdrops: readonly Color[], { requirement = Color.contrastRequirements.text, view }: ContrastOptions = {}): Option.Option<{ readonly index: number; readonly measure: Algorithms; readonly required: number; readonly reached: number }> {
+        const readings = backdrops.flatMap((backdrop, index) => readMinimums(requirement).map(({ algorithm, minimum }) => ({ index, measure: algorithm, required: minimum, reached: Math.abs(this.contrast(backdrop, { algorithm, view })) })));
         return Array.match(readings, { onEmpty: Option.none, onNonEmpty: (candidates) => Option.some(Array.min(candidates, BY_SHARE)) });
     }
 
@@ -284,12 +284,15 @@ class Color extends Schema.Class<Color, { readonly brand: unique symbol }>('Colo
     }
 
     conformance(background: Color) {
-        const { body, text, large } = Color.levels;
+        const { body, text, large } = Color.contrastRequirements;
         const ratio = this.contrast(background);
         return Record.map({ normal: { AAA: body, AA: text }, large: { AAA: text, AA: large } }, (grades) => Array.findFirst(Struct.keys(grades), (grade) => ratio >= grades[grade].WCAG21));
     }
 
-    nearest(candidates: Array.NonEmptyReadonlyArray<Color>, { method = '2000', background, level = {}, separation }: Pick<ContrastOptions, 'level'> & { readonly method?: Methods; readonly background?: Color | undefined; readonly separation?: { readonly method: Methods; readonly minimum: number } | undefined } = {}) {
+    nearest(
+        candidates: Array.NonEmptyReadonlyArray<Color>,
+        { method = '2000', background, requirement = {}, separation }: Pick<ContrastOptions, 'requirement'> & { readonly method?: Methods; readonly background?: Color | undefined; readonly separation?: { readonly method: Methods; readonly minimum: number } | undefined } = {},
+    ) {
         const effective = this.compositeOver(background);
         const backdrops = Array.fromNullishOr(background);
         return Array.sort(
@@ -297,7 +300,7 @@ class Color extends Schema.Class<Color, { readonly brand: unique symbol }>('Colo
                 color,
                 index,
                 distance: effective.deltaE(color, method),
-                margin: Number.ReducerMin.combineAll([color.margin(backdrops, { level }), ...backdrops.flatMap((backdrop) => Array.fromNullishOr(separation).map((required) => color.deltaE(backdrop, required.method) / required.minimum))]),
+                margin: Number.ReducerMin.combineAll([color.margin(backdrops, { requirement }), ...backdrops.flatMap((backdrop) => Array.fromNullishOr(separation).map((required) => color.deltaE(backdrop, required.method) / required.minimum))]),
             })),
             BY_FITNESS,
         );
@@ -409,7 +412,7 @@ const BY_FITNESS = Order.mapInput(Order.Tuple([Boolean.Order, Number.Order]), ({
 
 const BY_SHARE = Order.mapInput(Number.Order, ({ reached, required }: { readonly reached: number; readonly required: number }) => reached / required);
 
-const minima = Function.memoize((level: Level) => Struct.keys(level).flatMap((algorithm) => Array.fromNullishOr(level[algorithm]).map((minimum) => ({ algorithm, measure: CONTRAST_ALGORITHMS[algorithm], minimum }))));
+const readMinimums = Function.memoize((requirement: ContrastRequirement) => Struct.keys(requirement).flatMap((algorithm) => Array.fromNullishOr(requirement[algorithm]).map((minimum) => ({ algorithm, measure: CONTRAST_ALGORITHMS[algorithm], minimum }))));
 
 const hardLight = (backdrop: number, source: number) => (source <= 0.5 ? 2 * backdrop * source : 1 - 2 * (1 - backdrop) * (1 - source));
 
@@ -420,7 +423,7 @@ const readings = Function.memoize((color: Color) => {
     return { light, luminance: Number.max(light, 0), screen: screen >= 0.022 ? screen : screen + (0.022 - screen) ** (1414 / 1000) };
 });
 
-const present = ([first, second, third]: readonly (number | null | undefined)[]): [number, number, number] => [first ?? 0, second ?? 0, third ?? 0];
+const missingToZero = ([first, second, third]: readonly (number | null | undefined)[]): [number, number, number] => [first ?? 0, second ?? 0, third ?? 0];
 
 const oklab = Function.memoize((color: Color) => color.components(spaces.OKLab));
 

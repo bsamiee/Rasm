@@ -2,30 +2,30 @@ import { posix } from 'node:path';
 import { escapeGlob, formatFiles, globAsync, type Tree, writeJson } from '@nx/devkit';
 import type { SyncGeneratorResult } from '@nx/devkit/internal';
 import { NxError } from '@rasm/nx/errors';
-import { Runtime } from '@rasm/nx/runtime';
+import { NxRuntime } from '@rasm/nx/runtime';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { Array, Effect, Equal, Order, Predicate, Record, Schema, Struct } from 'effect';
-import { Manifest } from '#/manifest';
+import { ClaudeCodeManifest } from '#/manifest';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const Options = Schema.Struct({ marketplace: Manifest.MarketplaceFile, pluginsDir: NxWorkspace.Root.pipe(Schema.withDecodingDefaultKey(Effect.succeed('plugins'))) });
+const Options = Schema.Struct({ marketplace: ClaudeCodeManifest.MarketplaceFile, pluginsDir: NxWorkspace.Root.pipe(Schema.withDecodingDefaultKey(Effect.succeed('plugins'))) });
 
 const decodeOptions = Schema.decodeEffect(Options);
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-const generate = (tree: Tree, raw: typeof Options.Encoded = {}) =>
-    Runtime(
+const writeMarketplace = (tree: Tree, raw: typeof Options.Encoded = {}) =>
+    NxRuntime(
         Effect.gen(function* () {
             const { marketplace, pluginsDir } = yield* decodeOptions(raw);
             const read = (file: string) => Effect.fromNullishOr(tree.read(file, 'utf-8'));
-            const held = yield* Effect.flatMap(read(marketplace), NxWorkspace.decode(Manifest.Marketplace, marketplace));
+            const held = yield* Effect.flatMap(read(marketplace), NxWorkspace.decode(ClaudeCodeManifest.Marketplace, marketplace));
             const manifests = yield* Effect.tryPromise({ try: () => globAsync(tree, [posix.join(escapeGlob(pluginsDir), '**', '{.claude-plugin,.codex-plugin}', 'plugin.json')]), catch: NxError.from({ _tag: 'Unavailable' }, pluginsDir) });
             const archived = new Map(held.plugins.filter(({ source }) => !Predicate.isString(source)).map((plugin) => [plugin.name, plugin] as const));
-            const discovered = yield* Effect.forEach(Record.toEntries(Array.groupBy(manifests.toSorted(Order.String), Manifest.root)), ([folder, [file]]) =>
+            const discovered = yield* Effect.forEach(Record.toEntries(Array.groupBy(manifests.toSorted(Order.String), ClaudeCodeManifest.root)), ([folder, [file]]) =>
                 read(file).pipe(
-                    Effect.flatMap(NxWorkspace.decode(Manifest.Json, file)),
+                    Effect.flatMap(NxWorkspace.decode(ClaudeCodeManifest.Json, file)),
                     Effect.map(({ name }) => ({ folder, row: archived.get(name) ?? { name, source: folder === '.' ? folder : `./${folder}` } })),
                 ),
             );
@@ -47,4 +47,4 @@ const generate = (tree: Tree, raw: typeof Options.Encoded = {}) =>
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { generate };
+export { writeMarketplace };

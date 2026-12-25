@@ -17,7 +17,7 @@ const press = (name: string) => Effect.promise(() => userEvent.click(page.getByR
 const rename = Effect.fnUntraced(function* (title: string) {
     const opened = yield* openCase(InlineEditCases.title);
     yield* press('Title, Plan');
-    yield* opened.focused(input);
+    yield* opened.expectFocus(input);
     yield* Effect.promise(() => userEvent.fill(input, title));
     return opened;
 });
@@ -27,19 +27,19 @@ const rename = Effect.fnUntraced(function* (title: string) {
 it.live(
     'restores the text on Escape, asks for nothing, and gives the focus back',
     Effect.fnUntraced(function* () {
-        const { keys, focused, reads } = yield* rename('Section');
-        yield* keys('{Escape}');
-        yield* focused(text('Plan'));
-        yield* reads('Requested', '');
+        const { keyboard, expectFocus, expectStatus } = yield* rename('Section');
+        yield* keyboard('{Escape}');
+        yield* expectFocus(text('Plan'));
+        yield* expectStatus('Requested', '');
     }, Effect.scoped),
 );
 
 it.live(
     'waits in place for the answer, and shows the new text once it is accepted',
     Effect.fnUntraced(function* () {
-        const { keys, reads } = yield* rename('Section');
-        yield* keys('{Enter}');
-        yield* reads('Requested', 'Section');
+        const { keyboard, expectStatus } = yield* rename('Section');
+        yield* keyboard('{Enter}');
+        yield* expectStatus('Requested', 'Section');
         yield* Effect.promise(() => expect.element(input).toHaveAttribute('aria-busy', 'true'));
         yield* press('Accept');
         yield* Effect.promise(() => expect.element(text('Section')).toBeVisible());
@@ -49,8 +49,8 @@ it.live(
 it.live(
     'keeps a refused text in its input with the reason',
     Effect.fnUntraced(function* () {
-        const { keys } = yield* rename('Taken');
-        yield* keys('{Enter}');
+        const { keyboard } = yield* rename('Taken');
+        yield* keyboard('{Enter}');
         yield* press('Refuse');
         yield* Effect.promise(() => expect.element(input).toHaveValue('Taken'));
         yield* Effect.promise(() => expect.element(input).toHaveAccessibleDescription('This name is taken'));

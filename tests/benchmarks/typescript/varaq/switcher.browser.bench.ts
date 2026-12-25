@@ -59,7 +59,7 @@ const installChrome = () => {
                         Effect.runFork(
                             Effect.andThen(
                                 Effect.yieldNow,
-                                Effect.sync(() => listener({ _tag: 'Init', css: '', recent: { visited: [], active: {} }, held: false, delta: 1 })),
+                                Effect.sync(() => listener({ _tag: 'Init', css: '', recent: { visited: [], active: {} }, isHeld: false, delta: 1 })),
                             ),
                         ),
                     removeListener: Function.constVoid,
@@ -78,11 +78,11 @@ const installChrome = () => {
 describe('@rasm/varaq', () => {
     it('opening the switcher and typing into it', async ({ bench }) => {
         const open = installChrome();
-        const shown = MutableRef.make(Effect.runFork(Effect.void));
-        const close = () => shown.pipe(MutableRef.get, Fiber.interrupt, Effect.runPromise);
+        const switcherFiber = MutableRef.make(Effect.runFork(Effect.void));
+        const close = () => switcherFiber.pipe(MutableRef.get, Fiber.interrupt, Effect.runPromise);
         const show = (tabs: readonly ReturnType<typeof tabsOf>[number][]) => {
             MutableRef.set(open, tabs);
-            MutableRef.set(shown, Effect.runFork(Effect.ignoreCause(openSwitcher, { log: 'Error' })));
+            MutableRef.set(switcherFiber, Effect.runFork(Effect.ignoreCause(openSwitcher, { log: 'Error' })));
             return waitForCards(tabs.length);
         };
         await Workload.measure(

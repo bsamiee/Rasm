@@ -95,9 +95,19 @@ class SwitcherPage {
         return Promise.all([this.page.context().waitForEvent('page'), press()]).then(([popup]) => popup);
     }
 
+    waitForReveal() {
+        return expect
+            .poll(() => this.#extension.evaluate(this.page, "[...document.querySelectorAll('varaq-switcher')].flatMap((host) => browser.dom.openOrClosedShadowRoot(host).querySelector('[popover]').getAnimations({ subtree: true })).length"), 'the reveal, before whose end Chromium sends clicks to the page')
+            .toBe(0);
+    }
+
     async dismiss() {
         const panel = await this.panel();
-        await panel.locator('.query-input').dispatchEvent('keydown', { key: 'Escape' });
+        await panel.locator('.query-input').evaluate((field) => {
+            requestAnimationFrame(() => {
+                field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true, composed: true }));
+            });
+        });
         await expect(this.host).toHaveCount(0);
     }
 

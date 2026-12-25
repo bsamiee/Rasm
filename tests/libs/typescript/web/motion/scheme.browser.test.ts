@@ -11,7 +11,7 @@ import { vi } from 'vitest';
 
 const scheme = MotionScheme.of({ visualDuration: '200 millis', ratio: 3, bounce: 0.4 });
 
-const read = (node: Element) => ({ ...Record.map(MotionToken.scale, (_, token) => MotionToken.timing(node, token).duration), travels: MotionToken.hasTravel(node) });
+const read = (node: Element) => ({ ...Record.map(MotionToken.scale, (_, token) => MotionToken.timing(node, token).duration), hasTravel: MotionToken.hasTravel(node) });
 
 const furthest = (node: Element, easing: string) => {
     const effect = new KeyframeEffect(node, [], { duration: 100, easing, fill: 'both' });
@@ -51,8 +51,8 @@ it.effect(
         const moving = read(node);
         yield* emulateMedia({ reducedMotion: 'reduce' });
 
-        assert.isTrue(moving.travels);
-        assert.deepStrictEqual(read(node), { ...moving, 'spatial-fast': 0, spatial: 0, 'spatial-slow': 0, travels: false });
+        assert.isTrue(moving.hasTravel);
+        assert.deepStrictEqual(read(node), { ...moving, 'spatial-fast': 0, spatial: 0, 'spatial-slow': 0, hasTravel: false });
     }),
 );
 
@@ -103,6 +103,6 @@ it.effect(
         const node = yield* attachElement('div');
         vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
 
-        assert.deepStrictEqual(read(node), { ...Record.map(MotionToken.scale, () => 0), travels: false });
+        assert.deepStrictEqual(read(node), { ...Record.map(MotionToken.scale, () => 0), hasTravel: false });
     }),
 );

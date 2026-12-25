@@ -6,7 +6,7 @@ import { Plugin } from '@rasm/nx/plugin';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { Array, Effect, Number, Option, Order, Record, Schema, Struct, UndefinedOr } from 'effect';
 import { Toml } from 'effect/encoding';
-import { Manifest } from '#/manifest';
+import { BlenderManifest } from '#/manifest';
 import { Pyproject } from '#/pyproject';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -29,7 +29,7 @@ const Options = Schema.Struct({
     credential: Schema.NonEmptyString.pipe(Schema.withDecodingDefaultKey(Effect.succeed('BLENDER_EXTENSIONS_TOKEN'))),
     testSupport: Schema.optionalKey(NxWorkspace.Root),
     testsRoot: NxWorkspace.Root.pipe(Schema.withDecodingDefaultKey(Effect.succeed('tests'))),
-    storeUrl: Manifest.store,
+    storeUrl: BlenderManifest.extensionsPlatform,
     suites: Schema.Record(NxWorkspace.Root, Schema.Struct({ manifest: NxWorkspace.Root, ui: Schema.optionalKey(Schema.Boolean) })).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
 });
 
@@ -41,12 +41,12 @@ const globIn = (dir: string, name: string) => posix.join(escapeGlob(dir), name);
 
 const plugin = Plugin({
     module: import.meta.url,
-    glob: `**/${Manifest.file}`,
+    glob: `**/${BlenderManifest.file}`,
     options: Options,
     technology: 'blender',
     versionActions: true,
     nodes: Effect.fnUntraced(function* (missed, context) {
-        const { workspaceRoot, glob, input, executor, nxExecutor, targetName, resolveOutput, publish, install, options } = context;
+        const { workspaceRoot, glob, namedInput, executor, nxExecutor, targetName, resolveOutput, publish, install, options } = context;
         const { testsRoot, testSupport, suites } = options;
         const suiteDirs = (file: string) => {
             const dir = posix.dirname(file);
@@ -67,22 +67,22 @@ const plugin = Plugin({
         const owners = new Map([...workspaces].flatMap(([workspace, { members }]) => [{ root: workspace, name: undefined }, ...members].map(({ root, name }) => [root, { workspace, name }] as const)));
         const ownerOf = (dir: string) => NxWorkspace.ancestorsOrSelf(dir).flatMap((each) => Array.fromNullishOr(owners.get(each)))[0]?.workspace;
         const nameOf = (dir: string, fallback: string) => context.readProjectName(dir, owners.get(dir)?.name ?? fallback);
-        const builderIdentity = Option.getOrUndefined(Manifest.builderDigest());
+        const builderIdentity = Option.getOrUndefined(BlenderManifest.extensionCommandDigest());
         const packTarget = targetName('pack');
         return Effect.fnUntraced(function* (file: string) {
             const root = posix.dirname(file);
-            const declared = yield* NxWorkspace.decodeFile(Manifest, file, { root: workspaceRoot, ...Manifest.decoding });
+            const declared = yield* NxWorkspace.decodeFile(BlenderManifest, file, { root: workspaceRoot, ...BlenderManifest.decoding });
             const isProbe = NxWorkspace.isContained(posix.relative(testsRoot, root)) || Array.isReadonlyArrayNonEmpty(suiteFiles.get(root) ?? []);
             const projectName = nameOf(root, declared.id);
             const owner = ownerOf(root);
-            const ownerRef = NxWorkspace.projectAt(root);
+            const ownerRef = NxWorkspace.projectSelector(root);
             const closure = owner === undefined ? [] : (workspaces.get(owner)?.localDependencies(root) ?? []);
-            const lock = yield* UndefinedOr.match(owner, { onUndefined: () => Effect.undefined, onDefined: (at) => NxWorkspace.decodeFile(Manifest.Lock, posix.join(at, 'uv.lock'), { root: workspaceRoot, parse: Toml.parse }) });
-            const { platforms: supported } = declared.locked(lock);
-            const platforms = Array.dedupe(Array.getSomes(supported.map(NxWorkspace.platform)));
-            const host = Option.getOrUndefined(Manifest.platform(`${platform}-${arch}`));
-            const hostPlatforms = host !== undefined && supported.includes(host) ? [host] : supported;
-            const splitPack = hostPlatforms.length < supported.length;
+            const lock = yield* UndefinedOr.match(owner, { onUndefined: () => Effect.undefined, onDefined: (at) => NxWorkspace.decodeFile(BlenderManifest.Lock, posix.join(at, 'uv.lock'), { root: workspaceRoot, parse: Toml.parse }) });
+            const { platforms: supportedPlatforms } = declared.locked(lock);
+            const platforms = Array.dedupe(Array.getSomes(supportedPlatforms.map(NxWorkspace.platform)));
+            const runningPlatform = Option.getOrUndefined(BlenderManifest.platform(`${platform}-${arch}`));
+            const runningPlatforms = runningPlatform !== undefined && supportedPlatforms.includes(runningPlatform) ? [runningPlatform] : supportedPlatforms;
+            const splitPack = runningPlatforms.length < supportedPlatforms.length;
             const outputPath = resolveOutput(options.outputPath, root, projectName);
             const archives = (selected: readonly string[]) => ['', ...Array.match(selected, { onEmpty: () => ['-*'], onNonEmpty: Array.map((each) => `-${each.replaceAll('-', '_')}`) })].map((suffix) => globIn(outputPath, `${escapeGlob(`${declared.id}-${declared.version}`)}${suffix}.zip`));
             const wheelStore = UndefinedOr.map(options.wheelStore, (at) => resolveOutput(at, root, projectName));
@@ -107,7 +107,7 @@ const plugin = Plugin({
                                 : {
                                       verb: SUITES[group].verb,
                                       platforms,
-                                      sampling: { flags: ['--hypothesis-seed', '--randomly-seed'] },
+                                      randomSeed: { flags: ['--hypothesis-seed', '--randomly-seed'] },
                                       target: { ...target, options: { ...sharedOptions, sessionThreads: THREADS.session }, weight: sessions * THREADS.session, ...('ui' in sharedConfigs && { parallelism: false }), metadata: { description } } satisfies TargetConfiguration,
                                   };
                         });
@@ -121,7 +121,7 @@ const plugin = Plugin({
                         name: projectName,
                         ...hostMetadata(ownSuites),
                         clean: { patterns: [globIn(outputPath, `${escapeGlob(declared.id)}-*.zip`)], cachePatterns: Array.isReadonlyArrayNonEmpty(ownSuites) ? [escapeGlob(environments(root, projectName))] : [] },
-                        ...(!isProbe && { release: { version: { versionActionsOptions: { storeUrl: options.storeUrl.href, ...(Array.isReadonlyArrayNonEmpty(supported) && { platforms: supported }) } } } }),
+                        ...(!isProbe && { release: { version: { versionActionsOptions: { storeUrl: options.storeUrl.href, ...(Array.isReadonlyArrayNonEmpty(supportedPlatforms) && { platforms: supportedPlatforms }) } } } }),
                         targets: [
                             {
                                 verb: 'pack',
@@ -129,10 +129,10 @@ const plugin = Plugin({
                                 target: {
                                     executor: executor('pack'),
                                     cache: true,
-                                    ...(closure.length > 0 && { dependsOn: [{ projects: closure.map(NxWorkspace.projectAt), target: targetName('build') }] }),
+                                    ...(closure.length > 0 && { dependsOn: [{ projects: closure.map(NxWorkspace.projectSelector), target: targetName('build') }] }),
                                     inputs: [{ dependentTasksOutputFiles: '**/*.whl' }, '{projectRoot}/**/*', ...Array.fromNullishOr(owner).flatMap(lockInputs), { runtime: 'uv --color never --project . self version --short' }, NxWorkspace.fileset('LICENSE')],
-                                    options: { outputPath, outputs: archives(hostPlatforms), ...(wheelStore !== undefined && { wheelStore }), ...(owner !== undefined && { workspace: owner }), ...(splitPack && { platforms: hostPlatforms }), ...(builderIdentity !== undefined && { builderIdentity }) },
-                                    ...(!isProbe && splitPack && { configurations: { release: { platforms: supported, outputs: archives(supported) } } }),
+                                    options: { outputPath, outputs: archives(runningPlatforms), ...(wheelStore !== undefined && { wheelStore }), ...(owner !== undefined && { workspace: owner }), ...(splitPack && { platforms: runningPlatforms }), ...(builderIdentity !== undefined && { builderIdentity }) },
+                                    ...(!isProbe && splitPack && { configurations: { release: { platforms: supportedPlatforms, outputs: archives(supportedPlatforms) } } }),
                                     metadata: { description: `Packs ${file} archives through blender_ext.py build`, help: Plugin.help('blender_ext.py build --help') },
                                 } satisfies TargetConfiguration,
                             },
@@ -142,8 +142,8 @@ const plugin = Plugin({
                                 target: {
                                     executor: nxExecutor('run'),
                                     cache: true,
-                                    options: { commands: [{ command: ['uv', ...Manifest.builder, 'validate', root], cwd: '.' }], ...(builderIdentity !== undefined && { builderIdentity }) },
-                                    inputs: [input(root)],
+                                    options: { commands: [{ command: ['uv', ...BlenderManifest.extensionCommand, 'validate', root], cwd: '.' }], ...(builderIdentity !== undefined && { builderIdentity }) },
+                                    inputs: [namedInput(root)],
                                     metadata: { description: `Validates ${file} through blender_ext.py validate`, help: Plugin.help('blender_ext.py validate --help') },
                                 } satisfies TargetConfiguration,
                             },

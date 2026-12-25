@@ -47,7 +47,7 @@ class ColorPlane extends Schema.Class<ColorPlane, { readonly brand: unique symbo
     }
 
     at({ x, y = 0 }: { readonly x: number; readonly y?: number | undefined }): Color {
-        return Color.of(spaces.OKLCH, within(this.gamut)(this.#oklch()({ x: Color.clampUnit(x), y: Color.clampUnit(y) })));
+        return Color.of(spaces.OKLCH, mapToGamut(this.gamut)(this.#oklch()({ x: Color.clampUnit(x), y: Color.clampUnit(y) })));
     }
 
     locate(color: Color): Point {
@@ -61,10 +61,10 @@ class ColorPlane extends Schema.Class<ColorPlane, { readonly brand: unique symbo
         const oklch = this.#oklch();
         const farthest = (point: (share: number) => Point) =>
             Option.getOrElse(
-                Color.solve(point, (held) => isRGBInGamut(convert(oklch(held), OKLCH, space), 0), { start: 1, end: 0 }),
+                Color.solve(point, (candidate) => isRGBInGamut(convert(oklch(candidate), OKLCH, space), 0), { start: 1, end: 0 }),
                 () => point(0),
             );
-        const towards = [(along: number) => farthest((x) => ({ x, y: along })), (along: number) => farthest((y) => ({ x: along, y }))];
+        const towards = [(position: number) => farthest((x) => ({ x, y: position })), (position: number) => farthest((y) => ({ x: position, y }))];
         return Option.map(
             Array.findFirst(Array.zip([this.axes.x, this.axes.y], towards), ([axis]) => axis === 'chroma' || axis === 'saturation'),
             ([, reached]) => Array.makeBy(count, (step) => reached(fraction(step, count))),
@@ -73,7 +73,7 @@ class ColorPlane extends Schema.Class<ColorPlane, { readonly brand: unique symbo
 
     toImageData({ width, height = 1, colorSpace = 'srgb' }: { readonly width: number; readonly height?: number | undefined; readonly colorSpace?: keyof typeof CANVASES | undefined }) {
         const canvas = CANVASES[colorSpace];
-        const oklch = canvas === Color.gamuts[this.gamut].boundary ? this.#oklch() : flow(this.#oklch(), within(this.gamut));
+        const oklch = canvas === Color.gamuts[this.gamut].boundary ? this.#oklch() : flow(this.#oklch(), mapToGamut(this.gamut));
         const data = Uint8ClampedArray.from(
             Array.makeBy(width * height, (pixel) => {
                 const [red = 0, green = 0, blue = 0] = gamutMapOKLCH(oklch({ x: fraction(pixel % width, width), y: 1 - fraction(Math.floor(pixel / width), height) }), canvas, canvas.space, [0, 0, 0], MapToL);
@@ -88,7 +88,7 @@ class ColorPlane extends Schema.Class<ColorPlane, { readonly brand: unique symbo
         const [, saturation, value] = color.components(Color.gamuts[this.gamut].okhsv);
         const hue = Option.getOrElse(
             Array.findFirst(
-                [color, this.color].map((held) => held.to(spaces.OKLCH).coords[2]),
+                [color, this.color].map((candidate) => candidate.to(spaces.OKLCH).coords[2]),
                 Predicate.isNotNull,
             ),
             () => 0,
@@ -99,7 +99,7 @@ class ColorPlane extends Schema.Class<ColorPlane, { readonly brand: unique symbo
     #oklch(): (point: Point) => Oklch {
         const { reach, axes } = this;
         const { okhsv } = Color.gamuts[this.gamut];
-        const read = { ...Record.map(this.#shares(this.color), (held) => (_point: Point) => held), [axes.y ?? axes.x]: ({ y }: Point) => y, [axes.x]: ({ x }: Point) => x };
+        const read = { ...Record.map(this.#shares(this.color), (share) => (_point: Point) => share), [axes.y ?? axes.x]: ({ y }: Point) => y, [axes.x]: ({ x }: Point) => x };
         return Axes.match(axes, {
             Oklch:
                 () =>
@@ -119,7 +119,7 @@ class ColorPlane extends Schema.Class<ColorPlane, { readonly brand: unique symbo
 
 const fraction = (step: number, count: number) => Option.getOrElse(Number.divide(step, count - 1), () => 0);
 
-const within =
+const mapToGamut =
     (gamut: typeof Color.Gamut.Type) =>
     ([lightness, chroma, hue]: Oklch): Oklch => {
         const [, most = 0] = gamutMapOKLCH([lightness, chroma, hue], Color.gamuts[gamut].boundary, OKLCH, [0, 0, 0], MapToL);

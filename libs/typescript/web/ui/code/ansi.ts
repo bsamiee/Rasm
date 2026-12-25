@@ -73,7 +73,7 @@ const move =
     (to: (column: number) => number): Step =>
     ({ column, ...cursor }) => ({ ...cursor, column: Math.max(0, to(column)) });
 
-const writeText = (input: string): readonly Step[] => input.split('\r').flatMap((pass, passes) => [...(passes === 0 ? [] : [move(() => 0)]), ...pass.split('\u0008').flatMap((segment, backs) => [...(backs === 0 ? [] : [move(Number.decrement)]), write(segment)])]);
+const writeText = (input: string): readonly Step[] => input.split('\r').flatMap((segment, passes) => [...(passes === 0 ? [] : [move(() => 0)]), ...segment.split('\u0008').flatMap((piece, backs) => [...(backs === 0 ? [] : [move(Number.decrement)]), write(piece)])]);
 
 const eraseCommands: Readonly<Record<string, Step>> = {
     '': ({ line, length, column, style }) => ({ line: Chunk.fromIterable(sliceTokens(line, 0, column)), length: Math.min(length, column), column, style }),
@@ -114,7 +114,7 @@ const readSequence = (segment: string, applyStyle: (codes: string) => Step): rea
             (control) => /^[PX^_]/v.test(control),
             (): readonly Step[] => [],
         ),
-        Match.orElse((other) => writeText(other.replace(/^[ -\/]*[0-~]/v, ''))),
+        Match.orElse((sequence) => writeText(sequence.replace(/^[ -\/]*[0-~]/v, ''))),
     );
 
 const renderLine = (input: string, from: Style, applyStyle: (codes: string) => Step): Cursor => {

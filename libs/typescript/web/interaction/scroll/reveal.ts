@@ -1,6 +1,6 @@
 import { Array, Effect, MutableRef, Number, Option, Schema, Stream } from 'effect';
 import { Mount } from 'effect/ui';
-import { scrollers } from '#/scroll/scrollers';
+import { scrollContainers } from '#/scroll/containers';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -15,12 +15,12 @@ const measureScroll = ({ start, end }: Extent, frame: Extent): number => (start 
 
 const scrollTo = (node: Element, target: Element, behavior: ScrollBehavior): void =>
     Option.match(
-        Array.findFirst(scrollers(target.parentElement ?? target), ({ element }) => node.contains(element)),
+        Array.findFirst(scrollContainers(target.parentElement ?? target), ({ element }) => node.contains(element)),
         {
             onNone: () => undefined,
-            onSome: ({ element, free, frame }) => {
+            onSome: ({ element, free, snapport }) => {
                 const { left, right, top, bottom } = target.getBoundingClientRect();
-                const viewport = frame();
+                const viewport = snapport();
                 element.scrollBy({ left: free.x ? measureScroll({ start: left, end: right }, { start: viewport.left, end: viewport.right }) : 0, top: free.y ? measureScroll({ start: top, end: bottom }, { start: viewport.top, end: viewport.bottom }) : 0, behavior });
             },
         },

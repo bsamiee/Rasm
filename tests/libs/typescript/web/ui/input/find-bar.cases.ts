@@ -1,3 +1,4 @@
+import { KeyScope } from '@rasm/web-interaction/keyboard/scope';
 import { FindBar } from '@rasm/web-ui/input/find-bar';
 import { FindQuery } from '@rasm/web-ui/input/find-query';
 import { Schema } from 'effect';
@@ -11,8 +12,8 @@ const Message = UiSchema.TaggedEnum({ Sought: { query: FindQuery }, Read: { text
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const Specification = Html.component({ name: 'Specification', props: Schema.Struct({ mode: Schema.Literals(['prose', 'draft', 'remote']) }), model: Schema.Struct({ query: FindQuery, text: Schema.String, isOpen: Schema.Boolean, steps: Schema.Int, isRevised: Schema.Boolean }), message: Message }).make({
-    init: ({ props }) => ({ query: FindQuery.empty, text: props.mode === 'draft' ? 'Wall A, wall B, floor' : '', isOpen: true, steps: 0, isRevised: false }),
+const Specification = Html.component({ name: 'Specification', props: Schema.Struct({ mode: Schema.Literals(['prose', 'draft', 'remote', 'dialog']) }), model: Schema.Struct({ query: FindQuery, text: Schema.String, isOpen: Schema.Boolean, steps: Schema.Int, isRevised: Schema.Boolean }), message: Message }).make({
+    init: ({ props }) => ({ query: FindQuery.empty, text: props.mode === 'draft' || props.mode === 'dialog' ? 'Wall A, wall B, floor' : '', isOpen: true, steps: 0, isRevised: false }),
     update: {
         Sought: ($, { query }) => $.evolve({ query }),
         Read: ($, { text }) => $.evolve({ text }),
@@ -27,6 +28,11 @@ const Specification = Html.component({ name: 'Specification', props: Schema.Stru
         const bars = {
             prose: () => FindBar(h, { ...common, source: text }),
             draft: () => FindBar(h, { ...common, source: text, onReplace: (edit) => Message.Replaced({ text: edit.text }) }),
+            dialog: () =>
+                h.div
+                    .attrs({ role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Drawing' })
+                    .onMount(KeyScope({ scope: 'dialog', active: true, exclusive: true }))
+                    .children(FindBar(h, { ...common, source: text })),
             remote: () => FindBar(h, { ...common, source: { count: 7, activeIndex: steps, isSearching: steps === 2 }, options: ['caseSensitive', 'matchDiacritics'], onStep: (direction) => Message.Stepped({ direction }) }),
         };
         return h.main.children(
@@ -46,7 +52,7 @@ const Specification = Html.component({ name: 'Specification', props: Schema.Stru
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const FindBarCases = Case.make(Specification, { prose: { props: { mode: 'prose' } }, draft: { props: { mode: 'draft' } }, remote: { props: { mode: 'remote' } } } as const);
+const FindBarCases = Case.make(Specification, { prose: { props: { mode: 'prose' } }, draft: { props: { mode: 'draft' } }, remote: { props: { mode: 'remote' } }, dialog: { props: { mode: 'dialog' } } } as const);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

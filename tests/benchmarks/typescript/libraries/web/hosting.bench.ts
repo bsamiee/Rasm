@@ -1,6 +1,6 @@
 import { Workload } from '@rasm/bench/workload';
-import { Site } from '@rasm/portfolio/site/page';
-import { SiteCases } from '@rasm/portfolio/site/page.cases';
+import { SitePage } from '@rasm/portfolio/site/page';
+import { SitePageCases } from '@rasm/portfolio/site/page.cases';
 import { SiteRoute } from '@rasm/portfolio/site/route';
 import { HtmlRenderer } from '@rasm/web-hosting/html/renderer';
 import { Effect, Layer } from 'effect';
@@ -21,7 +21,7 @@ describe('@rasm/web-hosting', () => {
                     Layer.build,
                 ),
             );
-            const { props } = SiteCases.storedPlacements;
+            const { props } = SitePageCases.storedPlacements;
             const published = yield* Effect.fromNullishOr(Effect.isEffect(props) ? undefined : props);
             const { entries } = published.published.portfolio;
             yield* Effect.promise(() =>
@@ -29,7 +29,7 @@ describe('@rasm/web-hosting', () => {
                     workload('HtmlRenderer.render entries', {
                         work: (page) =>
                             run(
-                                HtmlRenderer.render(Site, page).pipe(
+                                HtmlRenderer.render(SitePage, page).pipe(
                                     Effect.provide(Layer.merge(AtomRegistry.layer, Router.static({ routes: SiteRoute, url: SiteRoute.print(page.route) }))),
                                     Effect.flatMap((response) => Effect.promise(() => HttpServerResponse.toWeb(response).text())),
                                     Effect.scoped,

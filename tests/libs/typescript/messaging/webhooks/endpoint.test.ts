@@ -1,7 +1,7 @@
 import { layer } from '@effect/platform-node/NodeCrypto';
 import { assert, it } from '@effect/vitest';
 import { Endpoint } from '@rasm/webhooks/endpoint';
-import { Scheme } from '@rasm/webhooks/signing/scheme';
+import { HeaderScheme } from '@rasm/webhooks/signing/header-scheme';
 import { DateTime, type Duration, Effect, Layer, Number, Redacted, Ref, Schema } from 'effect';
 import { FetchHttpClient, HttpClientRequest, HttpServerRequest } from 'effect/http';
 import { outcome } from '#/outcome';
@@ -10,7 +10,7 @@ import { outcome } from '#/outcome';
 
 const encoder = new TextEncoder();
 const payload = Schema.Struct({ at: Schema.DateTimeUtcFromString, attempts: Schema.Int });
-const orders = Endpoint.make({ scheme: Scheme.standard, payload });
+const orders = Endpoint.make({ scheme: HeaderScheme.standard, payload });
 const secrets = [Redacted.make('whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw')] as const;
 const services = Layer.merge(layer, FetchHttpClient.layer);
 
@@ -28,7 +28,7 @@ it.effect.each([
 ])(
     'reads one typed event from $contentType and writes it back',
     Effect.fnUntraced(function* ({ contentType, received, written }) {
-        const codec = Endpoint.make({ scheme: Scheme.standard, payload, contentType }).codec();
+        const codec = Endpoint.make({ scheme: HeaderScheme.standard, payload, contentType }).codec();
         const event = yield* Schema.decodeEffect(codec)(encoder.encode(received));
         assert.deepStrictEqual(event, { at: DateTime.makeUnsafe('2024-03-01T09:08:07Z'), attempts: 2 });
         assert.deepStrictEqual(yield* Schema.encodeEffect(codec)(event), encoder.encode(written));
@@ -40,7 +40,7 @@ it.each([
     { setting: { tolerance: '-1 millis' }, message: /tolerance/v },
 ] as const)('refuses $setting, under which it could take no delivery', ({ setting, message }) => {
     assert.throws(() => {
-        Endpoint.make({ scheme: Scheme.standard, payload, ...setting });
+        Endpoint.make({ scheme: HeaderScheme.standard, payload, ...setting });
     }, message);
 });
 
@@ -71,7 +71,7 @@ it.effect(
 it.effect(
     'refuses a string holding a byte that is no UTF-8',
     Effect.fnUntraced(function* () {
-        const codec = Endpoint.make({ scheme: Scheme.standard, payload: Schema.String }).codec();
+        const codec = Endpoint.make({ scheme: HeaderScheme.standard, payload: Schema.String }).codec();
         const failure = yield* Effect.flip(Schema.decodeEffect(codec)(Uint8Array.of(0x22, 0xff, 0x22)));
         assert.include(failure.message, 'byte sequence');
     }),

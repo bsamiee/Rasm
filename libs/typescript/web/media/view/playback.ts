@@ -16,7 +16,7 @@ const reports: Readonly<Record<'ended' | 'pause' | 'play' | 'timeupdate' | 'volu
     volumechange: ({ volume, muted }) => Event.ChangedVolume({ volume, muted }),
 };
 
-const sounds = (target: EventTarget | null) => target instanceof HTMLMediaElement && !target.paused && !target.muted && target.volume > 0;
+const isAudible = (target: EventTarget | null) => target instanceof HTMLMediaElement && !target.paused && !target.muted && target.volume > 0;
 
 const stream = (node: HTMLMediaElement) =>
     Stream.callback<typeof Event.Type>((queue) =>
@@ -31,12 +31,12 @@ const stream = (node: HTMLMediaElement) =>
                 );
             });
             ['play', 'volumechange'].forEach((type) => {
-                node.ownerDocument.addEventListener(type, ({ target }) => (target !== node && sounds(target) && sounds(node) ? node.pause() : undefined), { capture: true, signal });
+                node.ownerDocument.addEventListener(type, ({ target }) => (target !== node && isAudible(target) && isAudible(node) ? node.pause() : undefined), { capture: true, signal });
             });
         }),
     );
 
-const order = (player: string, run: (node: HTMLMediaElement) => Effect.Effect<unknown, WebMediaError>) =>
+const controlPlayer = (player: string, run: (node: HTMLMediaElement) => Effect.Effect<unknown, WebMediaError>) =>
     Effect.suspend(() => Effect.fromOption(Option.liftPredicate(document.getElementById(player), (node) => node instanceof HTMLMediaElement))).pipe(
         Effect.mapError(WebMediaError.from({ _tag: 'Unavailable' }, player)),
         Effect.flatMap(run),
@@ -44,7 +44,9 @@ const order = (player: string, run: (node: HTMLMediaElement) => Effect.Effect<un
         Effect.catch((error) => error.pipe(Cause.fail, Effect.logInfo, Effect.as(false))),
     );
 
-const measured = (node: HTMLMediaElement, player: string) =>
+const isInterrupted = ({ cause }: WebMediaError) => cause instanceof DOMException && cause.name === 'AbortError';
+
+const awaitMetadata = (node: HTMLMediaElement, player: string) =>
     Effect.callback<void, WebMediaError>((resume, signal) => {
         node.addEventListener('loadedmetadata', () => resume(Effect.void), { signal });
         node.addEventListener('error', () => resume(Effect.fail(WebMediaError.of({ _tag: 'Unreadable' }, player))), { signal });
@@ -54,12 +56,12 @@ const measured = (node: HTMLMediaElement, player: string) =>
 
 const Playback = Object.assign(Event, {
     stream,
-    Play: Command.make('MediaPlay', { args: { player: Schema.NonEmptyString } }, ({ player }) => order(player, (node) => Effect.tryPromise({ try: () => node.play(), catch: WebMediaError.from({ _tag: 'Unavailable' }, player) }))),
-    Pause: Command.make('MediaPause', { args: { player: Schema.NonEmptyString } }, ({ player }) => order(player, (node) => Effect.sync(() => node.pause()))),
+    Play: Command.make('MediaPlay', { args: { player: Schema.NonEmptyString } }, ({ player }) => controlPlayer(player, (node) => Effect.tryPromise({ try: () => node.play(), catch: WebMediaError.from({ _tag: 'Unavailable' }, player) }).pipe(Effect.catchIf(isInterrupted, () => Effect.void)))),
+    Pause: Command.make('MediaPause', { args: { player: Schema.NonEmptyString } }, ({ player }) => controlPlayer(player, (node) => Effect.sync(() => node.pause()))),
     Seek: Command.make('MediaSeek', { args: { player: Schema.NonEmptyString, time: Schema.Finite }, mode: 'switch', group: ['player'] }, ({ player, time }) =>
-        order(player, (node) => {
+        controlPlayer(player, (node) => {
             const move = Effect.sync(() => Object.assign(node, { currentTime: time }));
-            return node.readyState === node.HAVE_NOTHING ? Effect.all([move, measured(node, player), move], { discard: true }) : move;
+            return node.readyState === node.HAVE_NOTHING ? Effect.all([move, awaitMetadata(node, player), move], { discard: true }) : move;
         }),
     ),
 });

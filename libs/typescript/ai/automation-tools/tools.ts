@@ -111,7 +111,7 @@ const ReportedPressure = DarwinHost.Pressure.mapFields(
     Struct.evolve({
         memory: (memory) => memory.mapFields(Struct.evolve({ pressure: (level) => omitDefault(level, 'DISPATCH_MEMORYPRESSURE_NORMAL') })),
         thermal: (level) => omitDefault(level, 'kOSThermalPressureLevelNominal'),
-        advisory: (levels) => omitDefault(levels.pipe(Schema.decodeTo(Schema.toType(levels), { decode: SchemaGetter.passthrough(), encode: SchemaGetter.transform(Record.filter((level) => level === 'kIOSystemLoadAdvisoryLevelBad')) })), {}),
+        loadAdvisory: (levels) => omitDefault(levels.pipe(Schema.decodeTo(Schema.toType(levels), { decode: SchemaGetter.passthrough(), encode: SchemaGetter.transform(Record.filter((level) => level === 'kIOSystemLoadAdvisoryLevelBad')) })), {}),
         lowPowerMode: (flag) => omitDefault(flag, false),
     }),
 );

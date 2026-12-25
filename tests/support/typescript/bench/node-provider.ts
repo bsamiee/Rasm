@@ -18,7 +18,7 @@ const Batches = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Int.ch
 const decodeBatches = Schema.decodeEffect(Batches);
 
 const nodeProvider = (instructions: Option.Option<() => number | Promise<number>>, probe = async ({ measure }: Pass): Promise<Awaited<ReturnType<Pass['measure']>> & { readonly metrics: (typeof Suite.Case)['Encoded']['metrics'] }> => ({ ...(await measure()), metrics: {} })) => {
-    const retired = Option.getOrElse(instructions, () => () => 0);
+    const readInstructions = Option.getOrElse(instructions, () => () => 0);
     return {
         run: (group: Parameters<typeof sample>[0]) =>
             Effect.gen(function* () {
@@ -38,7 +38,7 @@ const nodeProvider = (instructions: Option.Option<() => number | Promise<number>
                         batches,
                         host: { platform, arch, nodeVersion: versions.node, v8Version: versions.v8, runtimeFlags: execArgv },
                         digest: (value) => hash('sha256', ArrayBuffer.isView(value) ? new Uint8Array(value.buffer, value.byteOffset, value.byteLength) : inspect(value, { depth: Infinity, maxArrayLength: Infinity, maxStringLength: Infinity, customInspect: false })),
-                        counters: async () => ({ instructions: await retired() }),
+                        counters: async () => ({ instructions: await readInstructions() }),
                         allocated: () => getHeapStatistics().total_allocated_bytes,
                         probe: async (pass) => {
                             const { result, costs, allocation, metrics } = await probe(pass);

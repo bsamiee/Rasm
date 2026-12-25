@@ -27,90 +27,90 @@ interface State {
     readonly rest?: PointerEvent | undefined;
     readonly from?: PointerEvent | undefined;
     readonly farthest?: number | undefined;
-    readonly over: Option.Option<string>;
-    readonly shown: Option.Option<string>;
+    readonly hoveredId: Option.Option<string>;
+    readonly reportedId: Option.Option<string>;
     readonly current?: string | undefined;
     readonly unanswered: readonly (string | undefined)[];
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const apart = (one: PointerEvent, other: PointerEvent): number => Math.hypot(one.clientX - other.clientX, one.clientY - other.clientY);
+const distanceBetween = (one: PointerEvent, other: PointerEvent): number => Math.hypot(one.clientX - other.clientX, one.clientY - other.clientY);
 
 const pixel = ({ clientX, clientY }: PointerEvent): DOMRect => new DOMRect(clientX, clientY, 1, 1);
 
-const isBetween = (at: DOMRect, one: DOMRect, other: DOMRect): boolean =>
+const isBetween = (position: DOMRect, one: DOMRect, other: DOMRect): boolean =>
     sides.every(({ low, high }) => {
         const ends = [Number.max(one[low], other[low]), Number.min(one[high], other[high])] as const;
-        return at[high] >= Number.min(...ends) && at[low] <= Number.max(...ends);
+        return position[high] >= Number.min(...ends) && position[low] <= Number.max(...ends);
     });
 
-const leadsTo = (from: DOMRect, at: DOMRect, box: DOMRect): boolean => {
+const leadsTo = (from: DOMRect, position: DOMRect, box: DOMRect): boolean => {
     const limits = sides.flatMap(({ low, high }) => [
-        { slope: from[high] - at[low], start: box[high] - from[high] },
-        { slope: at[high] - from[low], start: from[low] - box[low] },
+        { slope: from[high] - position[low], start: box[high] - from[high] },
+        { slope: position[high] - from[low], start: from[low] - box[low] },
     ]);
     const scales = (rises: boolean) => limits.filter(({ slope }) => slope >= 0 === rises).map(({ slope, start }) => -start / slope || 0);
     return Number.max(1, Number.ReducerMax.combineAll(scales(true))) < Number.ReducerMin.combineAll(scales(false));
 };
 
-const itemAt = (node: Element, event: PointerEvent, item: string | undefined): State['over'] => {
+const itemAt = (node: Element, event: PointerEvent, item: string | undefined): State['hoveredId'] => {
     const path = event.composedPath();
     return Array.findFirst(path.slice(0, path.indexOf(node) + 1), (part) => (part instanceof Element ? Option.fromNullOr(item === undefined ? '' : part.getAttribute(item)) : Option.none()));
 };
 
-const opened = (node: Element, { shown }: State, { item, popup }: typeof Args.Type) =>
+const findPopup = (node: Element, { reportedId }: State, { item, popup }: typeof Args.Type) =>
     Option.gen(function* () {
         const selector = yield* Option.fromUndefinedOr(popup);
-        const id = yield* shown;
+        const id = yield* reportedId;
         const root = node.getRootNode();
         const row = item === undefined ? node : yield* Option.fromNullOr(node.querySelector(`[${item}="${CSS.escape(id)}"]`));
-        const panel = yield* Array.findFirst((root instanceof ShadowRoot ? root : node.ownerDocument).querySelectorAll(selector), (found) => found.checkVisibility());
+        const panel = yield* Array.findFirst((root instanceof ShadowRoot ? root : node.ownerDocument).querySelectorAll(selector), (candidate) => candidate.checkVisibility());
         return { row, panel };
     });
 
-const steer = (node: Element, state: State, event: PointerEvent, over: State['over'], args: typeof Args.Type) => {
+const steer = (node: Element, state: State, event: PointerEvent, hoveredId: State['hoveredId'], args: typeof Args.Type) => {
     const { enterDelay = Duration.zero, exitDelay = Duration.zero, grace = Duration.millis(40) } = args;
-    const { shown, from, farthest } = state;
-    const delay = Option.isSome(over) ? enterDelay : exitDelay;
-    const stays = { state: { ...state, last: event, over: shown, from: event, farthest: undefined } };
-    const turns = { state: { ...state, last: event, over, from: undefined, farthest: undefined }, after: from === undefined && Equal.equals(over, state.over) ? undefined : delay };
+    const { reportedId, from, farthest } = state;
+    const delay = Option.isSome(hoveredId) ? enterDelay : exitDelay;
+    const stays = { state: { ...state, last: event, hoveredId: reportedId, from: event, farthest: undefined } };
+    const setTarget = { state: { ...state, last: event, hoveredId, from: undefined, farthest: undefined }, after: from === undefined && Equal.equals(hoveredId, state.hoveredId) ? undefined : delay };
     const crosses = () =>
-        Option.match(opened(node, state, args), {
-            onNone: () => turns,
+        Option.match(findPopup(node, state, args), {
+            onNone: () => setTarget,
             onSome: ({ row, panel }) => {
-                const at = pixel(event);
+                const position = pixel(event);
                 const box = panel.getBoundingClientRect();
-                const away = apart(from ?? event, event);
-                const advances = farthest === undefined || away > farthest;
-                const waits = { state: { ...state, last: event, over, farthest: advances ? away : farthest }, after: advances ? Duration.max(grace, delay) : undefined };
-                const goes = from !== undefined && leadsTo(pixel(from), at, box) ? waits : turns;
-                return event.composedPath().includes(panel) || isBetween(at, row.getBoundingClientRect(), box) ? stays : goes;
+                const distance = distanceBetween(from ?? event, event);
+                const advances = farthest === undefined || distance > farthest;
+                const waits = { state: { ...state, last: event, hoveredId, farthest: advances ? distance : farthest }, after: advances ? Duration.max(grace, delay) : undefined };
+                const goes = from !== undefined && leadsTo(pixel(from), position, box) ? waits : setTarget;
+                return event.composedPath().includes(panel) || isBetween(position, row.getBoundingClientRect(), box) ? stays : goes;
             },
         });
-    return Equal.equals(over, shown) ? stays : crosses();
+    return Equal.equals(hoveredId, reportedId) ? stays : crosses();
 };
 
 const follow = (node: Element, { rest, ...state }: State, event: PointerEvent, args: typeof Args.Type) => {
     const { item, suppressed = false, threshold = 2 } = args;
-    const { last, over } = state;
-    const rests = suppressed || (rest !== undefined && apart(rest, event) <= threshold);
-    const moved = last !== undefined && apart(last, event) > 0;
-    return rests ? { state: { ...state, rest: suppressed ? event : rest, last: event } } : steer(node, state, event, moved ? itemAt(node, event, item) : over, args);
+    const { last, hoveredId } = state;
+    const rests = suppressed || (rest !== undefined && distanceBetween(rest, event) <= threshold);
+    const moved = last !== undefined && distanceBetween(last, event) > 0;
+    return rests ? { state: { ...state, rest: suppressed ? event : rest, last: event } } : steer(node, state, event, moved ? itemAt(node, event, item) : hoveredId, args);
 };
 
 const report = (state: State) => {
-    const { over, shown, last, unanswered } = state;
-    const id = Option.getOrUndefined(over);
-    return Equal.equals(over, shown) ? undefined : { state: { ...state, shown: over, from: last, farthest: undefined, unanswered: [...Array.difference(unanswered, [id]), id] }, emit: [over] };
+    const { hoveredId, reportedId, last, unanswered } = state;
+    const id = Option.getOrUndefined(hoveredId);
+    return Equal.equals(hoveredId, reportedId) ? undefined : { state: { ...state, reportedId: hoveredId, from: last, farthest: undefined, unanswered: [...Array.difference(unanswered, [id]), id] }, emit: [hoveredId] };
 };
 
 const yieldTo = (state: State, { suppressed = false, current }: typeof Args.Type) => {
-    const { last, over, shown, unanswered } = state;
-    const ends = suppressed && (Option.isSome(over) || Option.isSome(shown));
+    const { last, hoveredId, reportedId, unanswered } = state;
+    const ends = suppressed && (Option.isSome(hoveredId) || Option.isSome(reportedId));
     const changes = current !== state.current;
     const answers = changes ? { state: { ...state, current, unanswered: unanswered.slice(unanswered.indexOf(current) + 1) } } : undefined;
-    return ends || (changes && !unanswered.includes(current)) ? { state: { last, rest: last, over: Option.none(), shown: Option.none(), current, unanswered: [] }, emit: ends && Option.isSome(shown) ? [Option.none()] : [] } : answers;
+    return ends || (changes && !unanswered.includes(current)) ? { state: { last, rest: last, hoveredId: Option.none(), reportedId: Option.none(), current, unanswered: [] }, emit: ends && Option.isSome(reportedId) ? [Option.none()] : [] } : answers;
 };
 
 const stream = (node: HTMLElement, args: typeof Args.Type, changes?: Stream.Stream<typeof Args.Type>): Stream.Stream<Option.Option<string>> => {
@@ -118,7 +118,7 @@ const stream = (node: HTMLElement, args: typeof Args.Type, changes?: Stream.Stre
     const leave = (state: State, event: PointerEvent, now: typeof Args.Type) => (event.pointerType === 'touch' ? undefined : steer(node, state, event, Option.none(), now));
     return track<typeof Args.Type, State, Option.Option<string>>(
         {
-            initial: { over: Option.none(), shown: Option.none(), unanswered: [] },
+            initial: { hoveredId: Option.none(), reportedId: Option.none(), unanswered: [] },
             listeners: [
                 [node.ownerDocument, { pointermove: move, pointerover: move }, { capture: true, passive: true }],
                 [node, { pointerleave: leave }],

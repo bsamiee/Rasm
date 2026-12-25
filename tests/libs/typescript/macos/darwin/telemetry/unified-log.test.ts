@@ -17,7 +17,7 @@ const Entry = Schema.fromJsonString(Schema.Struct({ category: Schema.String, mes
 const HANDLE = 27n;
 const { darwin_unified_log_privacy_private } = sdk.enumerations.darwin_unified_log_privacy;
 
-const listening = Effect.gen(function* () {
+const listen = Effect.gen(function* () {
     const { functions } = yield* Ffi;
     const opened = vi.spyOn(functions, 'darwin_unified_log_open').mockReturnValue(HANDLE);
     const enabled = vi.spyOn(functions, 'darwin_unified_log_is_enabled').mockReturnValue(1);
@@ -75,7 +75,7 @@ layer(Ffi.layer)('UnifiedLog of a scripted log', (suite) => {
     ] as const)(
         'writes $level as the <os/log.h> type $type, private to the reader',
         Effect.fnUntraced(function* ({ level, type }) {
-            const { log, written } = yield* listening;
+            const { log, written } = yield* listen;
             const write = yield* log.open('org.example.app');
             write('topic', level, () => 'started');
             assert.deepStrictEqual(written.mock.calls, [[HANDLE, type, 'started', darwin_unified_log_privacy_private]]);
@@ -85,7 +85,7 @@ layer(Ffi.layer)('UnifiedLog of a scripted log', (suite) => {
     suite.effect(
         'writes no message at the thresholds `All` and `None`, between two it writes',
         Effect.fnUntraced(function* () {
-            const { log, written } = yield* listening;
+            const { log, written } = yield* listen;
             const write = yield* log.open('org.example.app');
             (['Warn', 'All', 'None', 'Fatal'] as const).forEach((level) => write('topic', level, () => level));
             assert.deepStrictEqual(
@@ -98,7 +98,7 @@ layer(Ffi.layer)('UnifiedLog of a scripted log', (suite) => {
     suite.effect(
         'leaves a message of a disabled type unevaluated',
         Effect.fnUntraced(function* () {
-            const { log, enabled } = yield* listening;
+            const { log, enabled } = yield* listen;
             enabled.mockReturnValue(0);
             const message = vi.fn<() => string>(() => 'started');
             const write = yield* log.open('org.example.app');
@@ -111,7 +111,7 @@ layer(Ffi.layer)('UnifiedLog of a scripted log', (suite) => {
     suite.effect(
         'refuses a subsystem holding a NUL',
         Effect.fnUntraced(function* () {
-            const { log } = yield* listening;
+            const { log } = yield* listen;
             assert.strictEqual((yield* Effect.flip(log.open('org\0example'))).reason._tag, 'BadArgument');
         }),
     );
@@ -119,7 +119,7 @@ layer(Ffi.layer)('UnifiedLog of a scripted log', (suite) => {
     suite.effect(
         'keeps one handle for each category, and replaces a NUL that would end a category or message early',
         Effect.fnUntraced(function* () {
-            const { log, opened, written } = yield* listening;
+            const { log, opened, written } = yield* listen;
             opened.mockReturnValueOnce(31n).mockReturnValueOnce(52n);
             const write = yield* log.open('org.example.app');
             ['topic', 'topic\0name', 'topic'].forEach((category) => write(category, 'Error', () => category));
@@ -142,7 +142,7 @@ layer(Ffi.layer)('UnifiedLog of a scripted log', (suite) => {
         'closes its handles with its scope and stops accepting writes through old handles',
         Effect.fnUntraced(function* () {
             const { log, write, written, closed } = yield* Effect.gen(function* () {
-                const held = yield* listening;
+                const held = yield* listen;
                 const put = yield* held.log.open('org.example.app');
                 put('topic', 'Error', () => 'recorded');
                 assert.deepStrictEqual(held.closed.mock.calls, []);

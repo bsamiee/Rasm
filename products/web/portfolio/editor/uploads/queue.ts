@@ -1,8 +1,9 @@
-import { ActionMenu } from '@rasm/web-ui/collection/action-menu';
+import { ActionMenu } from '@rasm/web-ui/actions/menu';
 import { FeedbackProgress } from '@rasm/web-ui/feedback/progress';
-import { Choice } from '@rasm/web-ui/form/choice';
+import { InputChoice } from '@rasm/web-ui/input/choice';
+import { InputSelect } from '@rasm/web-ui/input/select';
 import type { Localized } from '@rasm/web-ui/localization';
-import { Array, ByteSize, Option, Record, Result, Schema, String, Struct } from 'effect';
+import { Array, ByteSize, Option, Record, Result, String, Struct } from 'effect';
 import { Mime } from 'effect/http';
 import { Button, FileDrop, type FileDropRejectReason } from 'effect/ui/kit';
 import { EditorState } from '#/editor/state';
@@ -15,6 +16,7 @@ import { Portfolio } from '#/model/portfolio';
 const uploadProgress = EditorState.UploadStatus.match({
     Queued: () => ({ value: 0, text: 'Queued' }),
     Waiting: () => ({ value: 0, text: 'Waiting for other uploads' }),
+    Converting: ({ progress }) => ({ value: progress * 100, text: `Converting ${Math.round(progress * 100)}%` }),
     Reading: () => ({ value: null, text: 'Reading file…' }),
     Uploading: ({ uploaded, total }) => {
         const value = ByteSize.isZero(total) ? null : Math.min(100, (ByteSize.toNumberUnsafe(uploaded) / ByteSize.toNumberUnsafe(total)) * 100);
@@ -25,13 +27,7 @@ const uploadProgress = EditorState.UploadStatus.match({
     Failed: ({ message }) => ({ value: 0, text: message, tone: 'danger' as const }),
 });
 
-const UploadMenu = ActionMenu.of(EditorState.UploadItem);
-
-const SheetsMenu = ActionMenu.of(Schema.Struct({ entry: Portfolio.Entry.fields.id, asset: Asset.Id }));
-
-const DestinationChoice = Choice.of(EditorState.UploadDestination);
-
-const Uploads = <Msg>(
+const UploadQueue = <Msg>(
     h: Localized<Msg>,
     options: {
         readonly assets: typeof Asset.Library.Service;
@@ -49,37 +45,39 @@ const Uploads = <Msg>(
         readonly onRetry: (id: typeof Asset.Id.Type) => Msg;
         readonly onRemove: (id: typeof Asset.Id.Type) => Msg;
         readonly onClearDone: Msg;
-        readonly onPlace: (entryId: (typeof Portfolio.Entry)['Type']['id'], assetId: typeof Asset.Id.Type) => Msg;
+        readonly onAddToEntry: (entryId: (typeof Portfolio.Entry)['Type']['id'], assetId: typeof Asset.Id.Type) => Msg;
     },
 ) => {
-    const { assets, entries, destination, files, notices, selectedId, onDestination, onSelectFile, onFileDestination, onPicked, onRejected, onStartAll, onRetry, onRemove, onClearDone, onPlace } = options;
-    const targets = Array.make(
+    const { assets, entries, destination, files, notices, selectedId, onDestination, onSelectFile, onFileDestination, onPicked, onRejected, onStartAll, onRetry, onRemove, onClearDone, onAddToEntry } = options;
+    const targets: readonly { readonly id: string; readonly value: typeof EditorState.UploadDestination.Type; readonly label: string }[] = [
         { value: EditorState.UploadDestination.cases.Library.make({}), label: 'Library' },
         { value: EditorState.UploadDestination.cases.Hero.make({}), label: 'Hero (one file)' },
         ...entries.map((entry) => ({ value: EditorState.UploadDestination.cases.Entry.make({ id: entry.id }), label: Labels.joinDetails([Portfolio.Entry.label(entry), String.capitalize(entry.kind)]) })),
-    );
-    const control = targets.length > 3 ? 'select' : 'radios';
-    const byId = Record.fromIterableWith(targets, (option) => [EditorState.destinationKey(option.value), option]);
+    ].map((option) => ({ ...option, id: EditorState.destinationKey(option.value) }));
+    const DestinationInput = targets.length > 3 ? InputSelect : InputChoice;
+    const byId = Record.fromIterableWith(targets, (option) => [option.id, option]);
     const labelOf = (target: typeof EditorState.UploadDestination.Type) => Option.match(Record.get(byId, EditorState.destinationKey(target)), { onNone: () => 'Removed entry', onSome: Struct.get('label') });
     const queuedCount = Array.countBy(files, ({ status }) => EditorState.UploadStatus.guards.Queued(status));
     const documents = Array.filterMap(files, ({ status, destination: target }) => {
-        const asset = EditorState.UploadStatus.guards.Done(status) ? assets[status.asset] : undefined;
+        const asset = EditorState.UploadStatus.guards.Done(status) ? assets[status.assetId] : undefined;
         const entry = entries.find((candidate) => target._tag === 'Entry' && candidate.id === target.id);
-        return Asset.guards.pdf(asset) && entry !== undefined ? Result.succeed({ value: { entry: entry.id, asset: asset.id }, label: Labels.joinDetails([asset.name, Portfolio.Entry.label(entry)]) }) : Result.failVoid;
+        return Asset.guards.pdf(asset) && entry !== undefined ? Result.succeed({ value: { entryId: entry.id, assetId: asset.id }, label: Labels.joinDetails([asset.name, Portfolio.Entry.label(entry)]) }) : Result.failVoid;
     });
     const selectedFile = selectedId === null ? undefined : files.find((item) => item.id === selectedId);
     return [
-        DestinationChoice(h, { key: 'upload-destination', props: { label: 'Destination for new files', control, value: destination, options: targets }, onEmit: { Changed: ({ value }) => onDestination(value) } }),
-        Array.isReadonlyArrayNonEmpty(files) && UploadMenu(h, { key: 'file-destinations-menu', props: { label: 'File destinations', items: Array.map(files, (item) => ({ value: item, label: item.file.name })) }, onEmit: { Picked: ({ value }) => onSelectFile(value.id) } }),
+        DestinationInput(h, { key: 'upload-destination', label: 'Destination for new files', value: destination, options: targets, onCommit: onDestination }),
+        Array.isReadonlyArrayNonEmpty(files) && ActionMenu(h, { key: 'file-destinations-menu', label: 'File destinations', trigger: h.button.class('button', 'button-outline').children('File destinations'), actions: files.map(({ id, file }) => ({ id, label: file.name, message: onSelectFile(id) })) }),
         selectedFile === undefined
             ? undefined
             : h.div(
                   h.p.class('file-name', 'hint').children(selectedFile.file.name),
                   EditorState.UploadStatus.guards.Queued(selectedFile.status)
-                      ? DestinationChoice(h, {
+                      ? DestinationInput(h, {
                             key: `dest-${selectedFile.id}`,
-                            props: { label: 'File destination', control, value: selectedFile.destination, options: Array.map(targets, (option) => ({ ...option, disabled: option.value._tag === 'Hero' && selectedFile.destination._tag !== 'Hero' && EditorState.isPendingHero(files, selectedFile.id) })) },
-                            onEmit: { Changed: ({ value }) => onFileDestination(selectedFile.id, value) },
+                            label: 'File destination',
+                            value: selectedFile.destination,
+                            options: targets.map((option) => ({ ...option, disabled: option.value._tag === 'Hero' && selectedFile.destination._tag !== 'Hero' && EditorState.isPendingHero(files, selectedFile.id) })),
+                            onCommit: (target) => onFileDestination(selectedFile.id, target),
                         })
                       : h.p.class('hint').children(Labels.joinDetails(['Destination', labelOf(selectedFile.destination), EditorState.UploadStatus.guards.Done(selectedFile.status) ? 'Uploaded' : 'Locked after processing starts'])),
               ),
@@ -87,10 +85,10 @@ const Uploads = <Msg>(
             .class('uploads')
             .attr('data-stack', 'xs')
             .children(
-                h.p.class('hint').children(Labels.joinDetails([Labels.format.list(Array.getSomes(Array.map(Asset.mediaTypes, (type) => Mime.getExtension(type))).map(String.toUpperCase), { type: 'disjunction' }), `Up to ${Labels.format.bytes(Asset.maxSize)} per file`])),
+                h.p.class('hint').children(Labels.joinDetails([Labels.format.list(Array.getSomes(Array.map(Asset.acceptedTypes, (type) => Mime.getExtension(type))).map(String.toUpperCase), { type: 'disjunction' }), `Up to ${Labels.format.bytes(Asset.maxSize)} per file`])),
                 FileDrop(h, {
                     key: 'portfolio-file-drop',
-                    props: { accept: [...Asset.mediaTypes], multiple: true, maxSize: Asset.maxSize },
+                    props: { accept: [...Asset.acceptedTypes], multiple: true, maxSize: Asset.maxSize },
                     onEmit: { Picked: ({ files: picked }) => onPicked(picked), Rejected: ({ reason, files: rejected }) => onRejected(reason, rejected) },
                     view: (drop) =>
                         drop
@@ -134,7 +132,13 @@ const Uploads = <Msg>(
                       )
                     : undefined,
                 notices.map((text) => h.p.key(text).class('hint').attr('role', 'alert').children(text)),
-                Array.isReadonlyArrayNonEmpty(documents) && SheetsMenu(h, { key: 'choose-uploaded-sheets', props: { label: 'Choose uploaded sheets', items: documents }, onEmit: { Picked: ({ value }) => onPlace(value.entry, value.asset) } }),
+                Array.isReadonlyArrayNonEmpty(documents) &&
+                    ActionMenu(h, {
+                        key: 'choose-uploaded-sheets',
+                        label: 'Choose uploaded sheets',
+                        trigger: h.button.class('button', 'button-outline').children('Choose uploaded sheets'),
+                        actions: documents.map(({ label, value }) => ({ id: `${value.entryId}-${value.assetId}`, label, message: onAddToEntry(value.entryId, value.assetId) })),
+                    }),
                 h.p.class('hint').children('Images and videos place directly. Choose PDF sheets after upload'),
                 files.some(EditorState.isPendingUpload) ? h.p.class('hint').children('Keep tab open until uploads finish. Closing editor is safe') : undefined,
                 h.p.class('hint').children('Publishing any sheet makes whole PDF public'),
@@ -145,4 +149,4 @@ const Uploads = <Msg>(
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Uploads };
+export { UploadQueue };

@@ -28,8 +28,10 @@ const open = Effect.fnUntraced(function* (state: (typeof AttributesCases)[keyof 
 it.effect(
     'breathes there and back once in a cycle of the theme, and rests where motion is reduced',
     Effect.fnUntraced(function* () {
-        const { read, moves } = yield* open(AttributesCases.breathe, 'system');
-        const seen = yield* Effect.forEach(['0 seconds', '5 seconds', '10 seconds'] as const, (elapsed) => Effect.map(moves.seek({ elapsed }), () => read().opacity));
+        const seen = yield* open(AttributesCases.breathe, 'system').pipe(
+            Effect.flatMap(({ read, moves }) => Effect.forEach(['0 seconds', '5 seconds', '10 seconds'] as const, (elapsed) => Effect.map(moves.seek({ elapsed }), () => read().opacity))),
+            Effect.scoped,
+        );
         assert.deepStrictEqual(seen, [1, 0.45, 1]);
         const still = yield* open(AttributesCases.breathe, 'reduced');
 
@@ -40,8 +42,10 @@ it.effect(
 it.effect(
     'draws an outline from nothing at all to its whole length, and shows it whole where motion is reduced',
     Effect.fnUntraced(function* () {
-        const { read, moves } = yield* open(AttributesCases.draw, 'system');
-        const seen = yield* Effect.forEach([0, 1], (progress) => Effect.map(moves.seek({ progress }), read));
+        const seen = yield* open(AttributesCases.draw, 'system').pipe(
+            Effect.flatMap(({ read, moves }) => Effect.forEach([0, 1], (progress) => Effect.map(moves.seek({ progress }), read))),
+            Effect.scoped,
+        );
         assert.deepStrictEqual(
             seen.map(({ opacity, dash }) => ({ opacity, dash })),
             [

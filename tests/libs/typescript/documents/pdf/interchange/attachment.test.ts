@@ -1,15 +1,15 @@
 import { assert, describe, it } from '@effect/vitest';
 import { assertDefined, assertNone, assertSome } from '@effect/vitest/utils';
-import { Document } from '@rasm/pdf/document';
+import { PdfDocument } from '@rasm/pdf/document';
 import { Attachment } from '@rasm/pdf/interchange/attachment';
 import { ByteSize, DateTime, Effect, Option } from 'effect';
 import { MIMEType } from 'whatwg-mimetype';
-import { qpdf } from '#/qpdf';
+import { readWithQpdf } from '#/read-with-qpdf';
 import { samplePdf } from '#/sample-pdf';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const FIRST = { name: 'invoice.xml', media: new MIMEType('application/xml'), bytes: new TextEncoder().encode('first'), created: DateTime.makeUnsafe('2026-04-01T10:20:30Z'), description: 'First invoice', relationship: 'Alternative', checksum: true } as const;
+const FIRST = { name: 'invoice.xml', mime: new MIMEType('application/xml'), bytes: new TextEncoder().encode('first'), created: DateTime.makeUnsafe('2026-04-01T10:20:30Z'), description: 'First invoice', relationship: 'Alternative', checksum: true } as const;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -22,8 +22,8 @@ describe('file attachments', () => {
             yield* Attachment.add(document, FIRST);
             yield* Attachment.add(document, second);
             const bytes = yield* document.save();
-            const saved = yield* Document.open(bytes);
-            const read = yield* qpdf(bytes);
+            const saved = yield* PdfDocument.open(bytes);
+            const read = yield* readWithQpdf(bytes);
             const [listed, ...others] = yield* Attachment.list(saved);
             assertDefined(listed);
             assert.deepStrictEqual([listed.size, others, yield* Attachment.read(saved, 'invoice.xml')], [ByteSize.bytes(second.bytes.length), [], second.bytes]);
@@ -40,7 +40,7 @@ describe('file attachments', () => {
                 Effect.fnUntraced(function* (checksum) {
                     const document = yield* samplePdf({});
                     yield* Attachment.add(document, { ...FIRST, bytes: new TextEncoder().encode('abc'), checksum });
-                    return (yield* qpdf(document))('attachments', 'invoice.xml', 'streams', '/F', 'checksum');
+                    return (yield* readWithQpdf(document))('attachments', 'invoice.xml', 'streams', '/F', 'checksum');
                 }),
             );
             assert.deepStrictEqual(checksums, ['900150983cd24fb0d6963f7d28e17f72', null]);
@@ -54,7 +54,7 @@ describe('file attachments', () => {
             yield* Attachment.add(document, FIRST);
             yield* Attachment.add(document, { ...FIRST, name: 'kept.xml' });
             yield* Attachment.remove(document, 'invoice.xml');
-            const read = yield* qpdf(document);
+            const read = yield* readWithQpdf(document);
             assert.deepStrictEqual([(yield* Attachment.list(document)).map(({ name }) => name), read('trailer', '/Root', '/AF', 0, '/UF'), read('trailer', '/Root', '/AF', 1)], [['kept.xml'], 'u:kept.xml', undefined]);
         }),
     );

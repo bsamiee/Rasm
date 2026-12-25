@@ -17,6 +17,7 @@ tests/
 ```
 
 - Benchmark manifests map trait `AllocationCounting` to the dependency's `MallocInterposer` trait and leave out `.defaults`
+- `Package.resolved` pins the packages of every trait, as `nx upgrade` resolves with all of them on
 - Recorded inputs sit in `Fixtures/` of their suite, beside the script that records them
 
 ## [03]-[CASES]

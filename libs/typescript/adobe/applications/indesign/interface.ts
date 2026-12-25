@@ -96,7 +96,7 @@ const InDesignInterface = InterfaceSource.toolbar({
                     );
                     return yield* Effect.try({
                         try: () => {
-                            const every = menuActions.everyItem();
+                            const actions = menuActions.everyItem();
                             return InterfaceDescription.make({
                                 containers: [
                                     {
@@ -105,7 +105,7 @@ const InDesignInterface = InterfaceSource.toolbar({
                                         title: area,
                                         parent: menuRoot,
                                         controls: Array.map(
-                                            Array.filterMap(Array.zip(every.area, every.id), ([named, id]) => (named === area ? Result.succeed(menuActions.itemByID(id)) : Result.failVoid)),
+                                            Array.filterMap(Array.zip(actions.area, actions.id), ([named, id]) => (named === area ? Result.succeed(menuActions.itemByID(id)) : Result.failVoid)),
                                             (action): InterfaceDescription['containers'][number]['controls'][number] => ({
                                                 locator: Array.append(areaLocator(area), [action.constructorName, action.toSpecifier()] as const),
                                                 kind: 'item',

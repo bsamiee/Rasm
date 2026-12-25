@@ -20,7 +20,7 @@ const tones = { pending: undefined, running: 'accent', done: 'success', failed: 
 interface Step<Msg, R = never> extends ListItem<Msg, R> {
     readonly id: string;
     readonly status: 'pending' | 'running' | 'done' | 'failed';
-    readonly time?: { readonly since: DateTime.DateTime; readonly until?: DateTime.DateTime | undefined } | undefined;
+    readonly time?: { readonly start: DateTime.DateTime; readonly end?: DateTime.DateTime | undefined } | undefined;
     readonly content?: View.Input<Msg, R>;
     readonly steps?: readonly Step<Msg, R>[] | undefined;
 }
@@ -41,15 +41,15 @@ interface Position extends StyleOptions {
 
 const ElapsedTime = Html.component({
     name: 'StepsElapsed',
-    props: Schema.Struct({ since: Schema.Finite, until: Schema.optionalKey(Schema.Finite) }),
+    props: Schema.Struct({ start: Schema.Finite, end: Schema.optionalKey(Schema.Finite) }),
     model: Schema.Struct({ now: Schema.NullOr(Schema.Finite) }),
     message: UiSchema.TaggedEnum({ Ticked: { now: Schema.Finite } }),
     reads: { locale: { provider: LocaleProvider, optional: true } },
 }).make({
     init: () => ({ now: null }),
     update: { Ticked: ($, { now }) => $.set({ now }) },
-    subscriptions: ({ props: { until } }) => [
-        until === undefined &&
+    subscriptions: ({ props: { end } }) => [
+        end === undefined &&
             Subscription.make('clock', [], () =>
                 Stream.tick('1 second').pipe(
                     Stream.mapEffect(() => Clock.currentTimeMillis),
@@ -58,10 +58,10 @@ const ElapsedTime = Html.component({
             ),
     ],
     view: (h, { now }) => {
-        const { since, until = now } = h.props;
-        const elapsed = until === null ? undefined : Duration.millis(Math.max(0, until - since));
+        const { start, end = now } = h.props;
+        const elapsed = end === null ? undefined : Duration.millis(Math.max(0, end - start));
         const format = Format.of(h.reads.locale ?? texts(h.reads.locale).locale);
-        const displayedDuration = h.props.until === undefined && elapsed !== undefined ? Duration.seconds(Math.floor(Duration.toSeconds(elapsed))) : elapsed;
+        const displayedDuration = h.props.end === undefined && elapsed !== undefined ? Duration.seconds(Math.floor(Duration.toSeconds(elapsed))) : elapsed;
         return decorate(h.time.attrs({ part: 'Steps-time', datetime: displayedDuration === undefined ? undefined : `PT${Duration.toSeconds(displayedDuration)}S` }), 'description').children(displayedDuration === undefined ? '' : format.duration(displayedDuration, { style: 'short' }));
     },
 });
@@ -71,9 +71,9 @@ const ElapsedTime = Html.component({
 const renderSteps = <Msg, R>(h: Localized<Msg>, key: string, steps: readonly Step<Msg, R>[], onSelect: Run<Msg, R>['onSelect']): View.Children<Msg, R> => {
     const text = texts(h.reads.locale);
     return steps.map(({ id, status, time, content, steps: nestedSteps = [], leading, trailing, ...listItem }) => {
-        const elapsed = time === undefined ? undefined : ElapsedTime(h, { key: `${key}/${id}`, props: { since: DateTime.toEpochMillis(time.since), ...(time.until !== undefined && { until: DateTime.toEpochMillis(time.until) }) } });
-        const mark = [h.span.key('mark').attrs({ part: 'Steps-mark', 'data-status': status, 'data-tone': tones[status], 'aria-hidden': 'true' }).children(leading), h.span.key('status').attr('data-visually-hidden', '').children(`${text[status]}: `)];
-        const item = { ...listItem, leading: mark, trailing: trailing === undefined && elapsed === undefined ? undefined : h.span.attr('part', 'Steps-trailing').children(trailing, elapsed) };
+        const elapsed = time === undefined ? undefined : ElapsedTime(h, { key: `${key}/${id}`, props: { start: DateTime.toEpochMillis(time.start), ...(time.end !== undefined && { end: DateTime.toEpochMillis(time.end) }) } });
+        const marker = [h.span.key('mark').attrs({ part: 'Steps-marker', 'data-status': status, 'data-tone': tones[status], 'aria-hidden': 'true' }).children(leading), h.span.key('status').attr('data-visually-hidden', '').children(`${text[status]}: `)];
+        const item = { ...listItem, leading: marker, trailing: trailing === undefined && elapsed === undefined ? undefined : h.span.attr('part', 'Steps-trailing').children(trailing, elapsed) };
         const isFinished = status === 'done' || status === 'failed';
         const isRunning = status === 'running' && !nestedSteps.some((step) => step.status === 'running');
         const body = content === undefined && nestedSteps.length === 0 ? undefined : h.div.attr('part', 'Steps-content').children(content, nestedSteps.length === 0 ? undefined : h.ol.attr('part', 'Steps-list').children(renderSteps(h, `${key}/${id}`, nestedSteps, onSelect)));

@@ -24,8 +24,16 @@ const runInstall = executor(
         yield* host(
             Effect.gen(function* () {
                 const files = yield* install.files(staged);
-                const written = (at: string) => Effect.map(NxWorkspace.read(at), (text) => Option.getOrElse(text, () => '').split('\n').filter(String.isNonEmpty));
-                const others = yield* Effect.forEach((yield* NxWorkspace.list(dirname(record))).map((name) => join(dirname(record), name)).filter((at) => at !== record), written);
+                const written = (at: string) =>
+                    Effect.map(NxWorkspace.readOptional(at), (text) =>
+                        Option.getOrElse(text, () => '')
+                            .split('\n')
+                            .filter(String.isNonEmpty),
+                    );
+                const others = yield* Effect.forEach(
+                    (yield* NxWorkspace.listOptional(dirname(record))).map((name) => join(dirname(record), name)).filter((at) => at !== record),
+                    written,
+                );
                 const dropped = Array.difference(yield* written(record), [...files, ...others.flat()]);
                 yield* install([...files.map((file) => [join(staged, file), join(target, file)] as const), ...dropped.map((file) => [undefined, join(target, file)] as const)]);
                 yield* fs.makeDirectory(dirname(record), { recursive: true });
@@ -34,7 +42,17 @@ const runInstall = executor(
             Effect.gen(function* () {
                 const held = join(installs, project.name);
                 yield* install([[staged, held]]);
-                return { command: ['sh', '-ec', `mkdir -p "$DESTDIR$2" "\${3%/*}"\nearlier=$(cat "$3" 2>/dev/null || :)\n(cd "$1" && find . ! -type d | cut -c3-) > "$3"\nprintf '%s\\n' "$earlier" | while IFS= read -r file; do [ -z "$file" ] || grep -qxF -- "$file" "\${3%/*}"/* || rm -f "$DESTDIR$2/$file"; done\ncp -R "$1"/. "$DESTDIR$2"/`, 'sh', held, prefix, record] };
+                return {
+                    command: [
+                        'sh',
+                        '-ec',
+                        `mkdir -p "$DESTDIR$2" "\${3%/*}"\nearlier=$(cat "$3" 2>/dev/null || :)\n(cd "$1" && find . ! -type d | cut -c3-) > "$3"\nprintf '%s\\n' "$earlier" | while IFS= read -r file; do [ -z "$file" ] || grep -qxF -- "$file" "\${3%/*}"/* || rm -f "$DESTDIR$2/$file"; done\ncp -R "$1"/. "$DESTDIR$2"/`,
+                        'sh',
+                        held,
+                        prefix,
+                        record,
+                    ],
+                };
             }),
         );
     },

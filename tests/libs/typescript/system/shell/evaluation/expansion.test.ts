@@ -124,7 +124,7 @@ layer(InstalledDialects.layer, { excludeTestServices: true })('expansion', (it) 
         { shell: '/bin/bash', word: String.raw`$'\u00410'`, shape: 1, exact: true },
         ...Record.values(InstalledShell.charsets).flatMap((environment) => [
             { shell: 'bash', word: String.raw`$'\x4g\101\cA\e\q\U0001F600'`, environment, shape: 1, exact: true },
-            { shell: 'zsh', word: String.raw`$'\x4g\101\C-a\e\q\U0001F600'`, environment, shape: 1, lacking: { feature: 'wide' as const, shape: { failed: 'Bytes' } }, exact: true },
+            { shell: 'zsh', word: String.raw`$'\x4g\101\C-a\e\q\U0001F600'`, environment, shape: 1, lacking: { feature: 'nonAsciiUnicode' as const, shape: { failed: 'Bytes' } }, exact: true },
         ]),
         { shell: 'bash', word: String.raw`$'a\0b'c`, shape: 1, exact: true },
         { shell: 'bash', word: String.raw`$'\xff'`, shape: [anyUnknown], exact: true },
@@ -314,7 +314,7 @@ layer(InstalledDialects.layer, { excludeTestServices: true })('expansion', (it) 
     );
 
     it.effect(
-        'hides redacted holes from field text and formatting while the real shell receives them',
+        'hides redacted expressions from field text and formatting while the real shell receives them',
         Effect.fnUntraced(function* () {
             const [shell, installedShell, { named }] = yield* Effect.all([Shell, InstalledShell, InstalledDialects]);
             const script = yield* shell.script(named.bash)`rec ${Redacted.make('hunter2')} "a${Redacted.make('b c')}"`;

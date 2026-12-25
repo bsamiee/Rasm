@@ -93,7 +93,7 @@ internal sealed record RenderQueue(Seq<QueuedRender> Entries, OutputCapture Outp
            select added;
 
     internal static IO<QueuedRender> AddedAnimation(RhinoDoc doc, AnimationSequence sequence, QueuedRender draft)
-        => from source in IO.pure(string.IsNullOrWhiteSpace(sequence.ViewportName) ? draft.View : new RenderView.Specific(sequence.ViewportName))
+        => from source in IO.pure(sequence.ViewportName.Map<RenderView>(static name => new RenderView.Specific(name)).IfNone(draft.View))
            from id in QueuedRender.Identify(doc, source)
            let entry = draft with { View = source, SourceId = id }
            let series = new AnimationSeries(sequence)

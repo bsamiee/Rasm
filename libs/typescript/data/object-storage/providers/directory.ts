@@ -56,20 +56,20 @@ const DirectoryProvider = ObjectStorage.driver(
                 Effect.andThen(Effect.tryPromise({ try: run, catch: classify })),
                 Effect.catchTag('NotFound', (failure) => Effect.andThen(locate(key), Effect.fail(failure))),
             );
-        const describe = (key: string, size: number, { etag, lastModified }: Pick<ObjectMetadata, 'etag' | 'lastModified'>) => ({ key, size, contentType: Option.getOrUndefined(Mime.getType(key)), etag, lastModified });
+        const toObjectInfo = (key: string, size: number, { etag, lastModified }: Pick<ObjectMetadata, 'etag' | 'lastModified'>) => ({ key, size, contentType: Option.getOrUndefined(Mime.getType(key)), etag, lastModified });
         const head = (key: string) =>
             Effect.map(
                 read(key, (signal) => objects.headObject(key, { signal })),
-                (stored) => describe(key, stored.contentLength, stored),
+                (stored) => toObjectInfo(key, stored.contentLength, stored),
             );
         const modifiedAt = (file: string) =>
             fs.stat(file).pipe(
                 Effect.map(({ mtime }) => Option.flatMap(mtime, DateTime.make)),
                 Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeedNone),
             );
-        const replace = Effect.fnUntraced(function* (key: string, temporary: string, condition: Parameters<typeof ObjectInfo.rejectChanged>[1]) {
+        const replace = Effect.fnUntraced(function* (key: string, temporary: string, condition: Parameters<typeof ObjectInfo.checkPreconditions>[1]) {
             const target = yield* locate(key);
-            yield* ObjectInfo.rejectChanged(head(key), condition);
+            yield* ObjectInfo.checkPreconditions(head(key), condition);
             const [written, stored] = yield* Effect.all([modifiedAt(temporary), modifiedAt(target)]);
             yield* Option.match(Option.all([written, stored]), {
                 onNone: () => Effect.void,
@@ -85,7 +85,7 @@ const DirectoryProvider = ObjectStorage.driver(
             function* <E>(key: string, condition: Parameters<typeof replace>[2], fill: (temporary: string) => Effect.Effect<void, E | PlatformError.PlatformError>) {
                 const target = yield* locate(key);
                 const folder = path.dirname(target);
-                yield* ObjectInfo.rejectChanged(head(key), condition);
+                yield* ObjectInfo.checkPreconditions(head(key), condition);
                 yield* fs.makeDirectory(folder, { recursive: true }).pipe(Effect.catchReason('PlatformError', 'AlreadyExists', () => Effect.void));
                 const temporary = yield* fs.makeTempFileScoped({ directory: folder, prefix: TEMPORARY });
                 yield* fill(temporary);
@@ -115,14 +115,14 @@ const DirectoryProvider = ObjectStorage.driver(
             head,
             get: Effect.fnUntraced(function* (key, { range, ...condition }) {
                 const { body, totalSize = 0, ...stored } = yield* read(key, (signal) => objects.getObject(key, { signal, ...(range !== undefined && { range: { start: range.start, end: range.end } }) }));
-                const info = describe(key, totalSize, stored);
+                const info = toObjectInfo(key, totalSize, stored);
                 const stream = body instanceof Uint8Array ? Stream.make(body) : Stream.fromReadableStream({ evaluate: () => body, onError: classify });
-                yield* ObjectInfo.rejectChanged(Effect.succeed(info), condition).pipe(Effect.onError(() => stream.pipe(Stream.runHead, Effect.ignore)));
+                yield* ObjectInfo.checkPreconditions(Effect.succeed(info), condition).pipe(Effect.onError(() => stream.pipe(Stream.runHead, Effect.ignore)));
                 return { info, range: stored.range, stream };
             }),
             list: { keys: (prefix) => Effect.mapError(walk(prefix, ''), classify) },
             put: (key, stream, { condition }) => write(key, condition, (temporary) => Stream.run(stream, fs.sink(temporary))),
-            copy: (source, key, { condition }) => Effect.flatMap(locate(source.key), (stored) => write(key, condition, (temporary) => Effect.andThen(fs.copyFile(stored, temporary), ObjectInfo.rejectChanged(head(source.key), { ...(source.etag !== undefined && { ifMatch: source.etag }) })))),
+            copy: (source, key, { condition }) => Effect.flatMap(locate(source.key), (stored) => write(key, condition, (temporary) => Effect.andThen(fs.copyFile(stored, temporary), ObjectInfo.checkPreconditions(head(source.key), { ...(source.etag !== undefined && { ifMatch: source.etag }) })))),
             delete: {
                 limit: 1,
                 run: ([key]) =>

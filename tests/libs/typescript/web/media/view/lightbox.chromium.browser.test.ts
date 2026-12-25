@@ -20,7 +20,7 @@ it.live(
         const picture = (name: string) => page.getByRole('img', { name }).first();
         yield* Effect.promise(() => expect.element(picture('Courtyard facade')).toBeVisible());
         yield* DeviceInput.touch(picture('Courtyard facade')).swipe({ x: -120, y: 0 });
-        yield* Effect.promise(() => expect.element(page.getByRole('status')).toHaveTextContent('2 of 3'));
+        yield* Effect.promise(() => expect.element(page.getByText('2 of 3', { exact: true })).toBeVisible());
         yield* DeviceInput.touch(picture('South elevation')).swipe({ x: 0, y: 120 });
         yield* Effect.promise(() => expect.element(page.getByRole('dialog')).not.toBeInTheDocument());
     }),
@@ -32,7 +32,7 @@ it.live(
         const { answer, refuse } = yield* holdRequests('https://pictures.test');
         const refusing = yield* Effect.forkScoped(Effect.forever(refuse('purple')));
         const { container } = yield* openCase(LightboxCases.interrupted);
-        const thumbnail = page.getByRole('option', { name: 'Courtyard facade' });
+        const thumbnail = page.getByRole('option', { name: 'Courtyard facade', exact: false });
         yield* Effect.promise(() => expect.element(thumbnail.getByTitle('Image failed to load')).toBeVisible());
 
         assert.isNull(thumbnail.element().querySelector('a, button'));

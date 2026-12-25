@@ -12,7 +12,7 @@
         "./site/page": "./site/page.ts",
         "./site/page.cases": "./site/page.cases.ts",
         "./site/route": "./site/route.ts",
-        "./site/theme.css": "./site/theme.css",
+        "./site/page.css": "./site/page.css",
         "./theme.config": "./theme.config.ts",
         "./package.json": "./package.json"
     },
@@ -32,8 +32,8 @@
         "@rasm/http": "workspace:*",
         "@rasm/intl": "workspace:*",
         "@rasm/object-storage": "workspace:*",
-        "@rasm/pdf": "workspace:*",
         "@rasm/telemetry": "workspace:*",
+        "@rasm/vector": "workspace:*",
         "@rasm/web-hosting": "workspace:*",
         "@rasm/web-interaction": "workspace:*",
         "@rasm/web-media": "workspace:*",

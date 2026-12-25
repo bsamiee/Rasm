@@ -35,9 +35,9 @@ const SceneRaster = Object.assign(
             yield* Stream.zipLatest(changes, repaints).pipe(
                 Stream.mapAccum(
                     (): readonly unknown[] => [],
-                    (drawn, [{ scene, focus, emphasis, dimmedOpacity }, repaint]) => {
+                    (previous, [{ scene, focus, emphasis, dimmedOpacity }, repaint]) => {
                         const next = [scene, emphasis, dimmedOpacity, repaint];
-                        return [next, [{ focus, picture: next.every((part, index) => part === drawn[index]) ? undefined : { ...scene, nodes: new SceneSeries(scene.colors).dim(scene.nodes, emphasis, dimmedOpacity) } }]];
+                        return [next, [{ focus, picture: next.every((part, index) => part === previous[index]) ? undefined : { ...scene, nodes: new SceneSeries(scene.colors).dim(scene.nodes, emphasis, dimmedOpacity) } }]];
                     },
                 ),
                 Stream.runForEach(({ focus, picture }) =>

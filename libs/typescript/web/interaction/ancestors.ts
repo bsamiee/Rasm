@@ -2,13 +2,15 @@ import { Array, Option } from 'effect';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const getShadowHost = (element: Element): Element | null => {
+    const root = element.getRootNode();
+    return root instanceof ShadowRoot ? root.host : null;
+};
+
 const ancestors = (element: Element): readonly Element[] =>
     Array.unfold(
         Option.some(element),
-        Option.map((at) => {
-            const root = at.getRootNode();
-            return [at, Option.fromNullOr(at.assignedSlot ?? at.parentElement ?? (root instanceof ShadowRoot ? root.host : null))] as const;
-        }),
+        Option.map((current) => [current, Option.fromNullOr(current.assignedSlot ?? current.parentElement ?? getShadowHost(current))] as const),
     );
 
 // --- [EXPORTS] -------------------------------------------------------------------------

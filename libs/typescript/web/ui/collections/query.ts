@@ -1,6 +1,5 @@
 import { RecordQuery } from '@rasm/records/query';
 import { Array, Equal, Function, HashSet, Option, Record, Schema, Struct } from 'effect';
-import { Component, UiSchema } from 'effect/ui';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -14,7 +13,7 @@ const Sort = Schema.Struct({ field: Schema.String, descending: Schema.Boolean })
 
 const Group = Schema.Struct({ field: Schema.String, by: Schema.optionalKey(Schema.Union([Schema.Literals(['day', 'week', 'month', 'quarter', 'year']), Schema.Finite.check(Schema.isGreaterThan(0))])) });
 
-const Column = Schema.Struct({ id: Schema.String, shown: Schema.Boolean, width: Schema.NullOr(Schema.Finite.check(Schema.isGreaterThan(0))), pin: Schema.NullOr(Schema.Literals(['start', 'end'])) });
+const Column = Schema.Struct({ id: Schema.String, isVisible: Schema.Boolean, width: Schema.NullOr(Schema.Finite.check(Schema.isGreaterThan(0))), pin: Schema.NullOr(Schema.Literals(['start', 'end'])) });
 
 const PositiveInt = Schema.Int.check(Schema.isGreaterThan(0));
 
@@ -56,8 +55,8 @@ class CollectionQuery extends Schema.Class<CollectionQuery, { readonly Collectio
     get request(): RecordQuery<Record.ReadonlyRecord<string, Schema.Json>> {
         const active = this.conditions.filter(({ paused }) => paused !== true);
         const rules = active.map(({ field, rule }) => ({ [field]: rule }));
-        const grouped = Array.fromNullishOr(this.group).filter(({ field }) => !this.sort.some((term) => term.field === field));
-        const order = [...grouped.map(({ field }) => field), ...this.sort.map(({ field, descending }) => (descending ? { descending: field } : field))];
+        const groupTerms = Array.fromNullishOr(this.group).filter(({ field }) => !this.sort.some((term) => term.field === field));
+        const order = [...groupTerms.map(({ field }) => field), ...this.sort.map(({ field, descending }) => (descending ? { descending: field } : field))];
         return {
             ...(this.text.trim() !== '' && { text: this.text.trim() }),
             ...(Array.isReadonlyArrayNonEmpty(rules) && (this.match === 'any' ? { where: rules } : { where: Record.fromEntries(active.map(({ field, rule }) => [field, rule] as const)) })),
@@ -92,8 +91,8 @@ class CollectionQuery extends Schema.Class<CollectionQuery, { readonly Collectio
     }
 
     resolveColumns(ids: readonly string[]): CollectionQuery['columns'] {
-        const stated = this.columns.filter(({ id }) => ids.includes(id));
-        return [...stated, ...ids.filter((id) => !stated.some((column) => column.id === id)).map((id) => ({ id, shown: true, width: null, pin: null }))];
+        const matchingColumns = this.columns.filter(({ id }) => ids.includes(id));
+        return [...matchingColumns, ...ids.filter((id) => !matchingColumns.some((column) => column.id === id)).map((id) => ({ id, isVisible: true, width: null, pin: null }))];
     }
 
     withColumn(ids: readonly string[], id: string, { before, ...changes }: Partial<Omit<typeof Column.Type, 'id'>> & { readonly before?: string | null }): CollectionQuery {
@@ -117,8 +116,6 @@ class CollectionQuery extends Schema.Class<CollectionQuery, { readonly Collectio
     }
 }
 
-const QueryKey = Object.assign(Component.sharedKey({ name: 'Collection', schema: CollectionQuery, message: UiSchema.TaggedEnum({ Queried: { query: CollectionQuery } }), receives: ['Queried'] }), { Queried: UiSchema.TaggedEnum({ Queried: { query: CollectionQuery } }).Queried });
-
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { CollectionQuery, QueryKey };
+export { CollectionQuery };

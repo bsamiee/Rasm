@@ -2,7 +2,7 @@ import { Length } from '@rasm/vector/primitives/length';
 import { Effect, Predicate, Schema, Struct } from 'effect';
 import { Transferable } from 'effect/workers';
 import type { ColorSpace, ColorSpaceType, Pixmap } from 'mupdf';
-import type { Document } from '#/document';
+import type { PdfDocument } from '#/document';
 import { PdfError } from '#/errors';
 import { Page } from '#/page';
 
@@ -41,7 +41,7 @@ class Raster extends Schema.Class<Raster, { readonly brand: unique symbol }>('Ra
         drawn(page, options, format.colorSpace ?? 'RGB', (pixmap) => Format.match(format, { Png: () => pixmap.asPNG(), Jpeg: ({ quality }) => pixmap.asJPEG(quality, true), Pam: () => pixmap.asPAM() })),
     );
 
-    static readonly image = Effect.fn('Raster.image')((document: Document, object: number) => document.use(`image ${object}`, (pdf, library, own) => raster(own(own(pdf.loadImage(pdf.newIndirect(object))).toPixmap()), library, own), { _tag: 'Missing' }));
+    static readonly image = Effect.fn('Raster.image')((document: PdfDocument, object: number) => document.use(`image ${object}`, (pdf, library, own) => raster(own(own(pdf.loadImage(pdf.newIndirect(object))).toPixmap()), library, own), { _tag: 'Missing' }));
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

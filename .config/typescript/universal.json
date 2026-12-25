@@ -17,7 +17,6 @@
         "../../libs/typescript/ai/automation-tools",
         "../../libs/typescript/ai/claude-mods",
         "../../libs/typescript/developer",
-        "../../libs/typescript/documents/pdf/viewer",
         "../../libs/typescript/macos/darwin",
         "../../libs/typescript/messaging/schema-registry",
         "../../libs/typescript/network/ssh",

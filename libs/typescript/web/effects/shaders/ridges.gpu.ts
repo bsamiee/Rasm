@@ -1,7 +1,7 @@
 import { d, std } from 'typegpu';
+import { ShaderInputs } from '#/shaders/inputs.gpu';
 import { Program } from '#/shaders/program.gpu';
 import { Random } from '#/shaders/random.gpu';
-import { Site } from '#/shaders/site.gpu';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -12,15 +12,15 @@ const Ridges = Program.field({
         'use gpu';
         let light = params.sky;
         let tint = d.f32(0);
-        const edge = std.max(Site.footprint(p), 1e-4);
+        const edge = std.max(ShaderInputs.footprint(p), 1e-4);
         for (let ridge = 0; ridge < d.i32(params.count); ridge += 1) {
-            const at = d.f32(ridge);
-            const nearness = (at + 1) / params.count;
-            const crest = params.horizon - at * params.spacing + params.amplitude * (Random.fractal(d.vec3f((p.x + Site.time() * params.drift * (at + 1)) * params.frequency, at * 9.7, 0), params.octaves, 0.5, 2, params.crease) - 0.5);
-            const under = crest - p.y;
-            const inside = std.smoothstep(-edge, edge, under);
-            light = std.mix(light, params.haze * (1 - nearness) + params.rim * std.exp(-std.max(under, 0) / std.max(params.sheen, 1e-4)), inside);
-            tint = std.mix(tint, nearness, inside);
+            const index = d.f32(ridge);
+            const nearness = (index + 1) / params.count;
+            const crest = params.horizon - index * params.spacing + params.amplitude * (Random.fractalNoise(d.vec3f((p.x + ShaderInputs.time() * params.drift * (index + 1)) * params.frequency, index * 9.7, 0), params.octaves, 0.5, 2, params.crease) - 0.5);
+            const depth = crest - p.y;
+            const coverage = std.smoothstep(-edge, edge, depth);
+            light = std.mix(light, params.haze * (1 - nearness) + params.rim * std.exp(-std.max(depth, 0) / std.max(params.sheen, 1e-4)), coverage);
+            tint = std.mix(tint, nearness, coverage);
         }
         return d.vec2f(light, tint);
     },

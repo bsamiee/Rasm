@@ -34,8 +34,8 @@ class ThemeDocument extends Schema.Class<ThemeDocument, { readonly brand: unique
     static readonly replace =
         (original: ThemeDocument, next: ThemeDocument) =>
         (library: typeof Library.Type): typeof Library.Type => {
-            const unchanged = Option.exists(Record.get(library, original.id), (value) => Equal.equals(Result.getSuccess(decodeStored(value)), Option.some(original)));
-            return putDocument(library, unchanged ? next : copyUnderFreeId(library, next));
+            const isUnchanged = Option.exists(Record.get(library, original.id), (value) => Equal.equals(Result.getSuccess(decodeStored(value)), Option.some(original)));
+            return putDocument(library, isUnchanged ? next : copyUnderFreeId(library, next));
         };
 
     static readonly resolveAll = (documents: readonly ThemeDocument[], site: Schema.JsonObject = {}): ReadonlyMap<string, Result.Result<Theme, UiError>> => {
@@ -101,8 +101,8 @@ const isObject = (value: Schema.Json | undefined): value is Schema.JsonObject =>
 const merge = (base: Schema.JsonObject, overrides: Schema.JsonObject): Schema.JsonObject => ({
     ...base,
     ...Record.map(overrides, (value, key) => {
-        const inherited = base[key];
-        return isObject(value) && isObject(inherited) ? merge(inherited, value) : value;
+        const inheritedValue = base[key];
+        return isObject(value) && isObject(inheritedValue) ? merge(inheritedValue, value) : value;
     }),
 });
 

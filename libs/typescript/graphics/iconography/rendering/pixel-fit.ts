@@ -19,7 +19,7 @@ type Knot = { readonly axis: Axis; readonly position: number; readonly target: n
 
 const Offset = Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 / 2 }));
 
-class PixelFit extends Schema.Class<PixelFit, { readonly brand: unique symbol }>('PixelFit')({ scale: Schema.Finite.check(Schema.isGreaterThan(0)), origin: Point, minimum: Schema.Int.check(Schema.isGreaterThan(0)) }) {
+class PixelFit extends Schema.Class<PixelFit, { readonly brand: unique symbol }>('PixelFit')({ scale: Schema.Finite.check(Schema.isGreaterThan(0)), origin: Point, minimumStemWidth: Schema.Int.check(Schema.isGreaterThan(0)) }) {
     static readonly Crispness = Schema.Struct({ edges: Offset, stems: Offset, aligned: Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 })) });
 
     crispness(ink: Ink, { tolerance = 2 ** -6 }: { readonly tolerance?: number } = {}): typeof PixelFit.Crispness.Type {
@@ -55,7 +55,7 @@ class PixelFit extends Schema.Class<PixelFit, { readonly brand: unique symbol }>
     }
 
     #stem(width: number): number {
-        return Math.max(this.minimum, Math.round(width * this.scale));
+        return Math.max(this.minimumStemWidth, Math.round(width * this.scale));
     }
 
     #penKnots({ axis, start, end, opens, closes }: Line, { width, cap }: Stroke): readonly Knot[] {

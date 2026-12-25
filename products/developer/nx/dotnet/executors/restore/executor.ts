@@ -3,7 +3,7 @@ import process from 'node:process';
 import type { ExecutorContext } from '@nx/devkit';
 import { hashFile, hashObject } from '@nx/devkit/internal';
 import { executor } from '@rasm/nx/executor';
-import { Runtime } from '@rasm/nx/runtime';
+import { NxRuntime } from '@rasm/nx/runtime';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { runProcess } from '@rasm/process/run';
 import { Array, Effect, FileSystem, Formatter, Option, Predicate, Record, Schema, Stream, Struct, UndefinedOr } from 'effect';
@@ -26,13 +26,13 @@ const Options = Schema.Struct({ project: Schema.NonEmptyString.annotate({ descri
 const decodeSubject = Schema.decodeUnknownOption(Options);
 const decodeRestored = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Record(Schema.String, Schema.String)));
 
-const writeSolution = Effect.fnUntraced(function* (directory: string, projects: readonly { readonly path: string; readonly requires?: readonly string[]; readonly mode?: { readonly configuration: string; readonly platform?: string } | undefined; readonly built?: boolean }[]) {
+const writeSolution = Effect.fnUntraced(function* (directory: string, projects: readonly { readonly path: string; readonly requires?: readonly string[]; readonly buildConfiguration?: { readonly configuration: string; readonly platform?: string } | undefined; readonly built?: boolean }[]) {
     const file = join(directory, 'batch.slnx');
     const element = (name: string, attributes: Record.ReadonlyRecord<string, string>, children: readonly Xml.Element[] = []): Xml.Element => ({ name, attributes, children });
     const rule = (name: string, Project: string) => element(name, { Solution: '*|*', Project });
-    const text = yield* MsbuildAnalyzer.encode(
+    const text = yield* MsbuildAnalyzer.encodeXml(
         element('Solution', {}, [
-            ...Array.match(Array.dedupe(projects.flatMap(({ mode }) => Array.fromNullishOr(mode?.configuration))), {
+            ...Array.match(Array.dedupe(projects.flatMap(({ buildConfiguration }) => Array.fromNullishOr(buildConfiguration?.configuration))), {
                 onEmpty: Array.empty<Xml.Element>,
                 onNonEmpty: (names) => [
                     element(
@@ -42,10 +42,10 @@ const writeSolution = Effect.fnUntraced(function* (directory: string, projects: 
                     ),
                 ],
             }),
-            ...projects.map(({ path, requires = [], mode, built = true }) =>
+            ...projects.map(({ path, requires = [], buildConfiguration, built = true }) =>
                 element('Project', { Path: path }, [
                     ...requires.map((Project) => element('BuildDependency', { Project })),
-                    ...Array.fromNullishOr(mode).flatMap(({ configuration, platform }) => [rule('BuildType', configuration), ...Array.fromNullishOr(platform).map((name) => rule('Platform', name))]),
+                    ...Array.fromNullishOr(buildConfiguration).flatMap(({ configuration, platform }) => [rule('BuildType', configuration), ...Array.fromNullishOr(platform).map((name) => rule('Platform', name))]),
                     ...(built ? [] : [rule('Build', 'false')]),
                 ]),
             ),
@@ -59,9 +59,9 @@ const prepare = Effect.fnUntraced(function* ({ root, projectGraph, projectName, 
     const fs = yield* FileSystem.FileSystem;
     const directory = NxWorkspace.dataDirectory(root, 'msbuild');
     const record = join(directory, 'restored.json');
-    yield* Runtime.hold(`${record}.lock`);
+    yield* NxRuntime.lock(`${record}.lock`);
     const sdk = yield* MsbuildAnalyzer.sdkVersion(root);
-    const restored = Option.getOrElse(Option.flatMap(yield* NxWorkspace.read(record), decodeRestored), Record.empty<string, string>);
+    const restored = Option.getOrElse(Option.flatMap(yield* NxWorkspace.readOptional(record), decodeRestored), Record.empty<string, string>);
     const planned = Record.values(taskGraph?.tasks ?? {}).map(Struct.get('target'));
     const own = projectName === undefined ? planned : [{ project: projectName, configuration: configurationName }];
     const find = (targets: readonly { readonly project: string; readonly configuration?: string | undefined }[]) =>
@@ -97,7 +97,7 @@ const prepare = Effect.fnUntraced(function* ({ root, projectGraph, projectName, 
                     : yield* Effect.flatMap(fs.makeTempDirectoryScoped({ directory }), (folder) =>
                           writeSolution(
                               folder,
-                              files.map((path) => ({ path, mode: UndefinedOr.map(configuration, (name) => ({ configuration: name })) })),
+                              files.map((path) => ({ path, buildConfiguration: UndefinedOr.map(configuration, (name) => ({ configuration: name })) })),
                           ),
                       );
             yield* runProcess(['dotnet', 'restore', subject, ...(configuration === undefined ? [] : [`-p:Configuration=${configuration}`]), ...(words ?? [])], {
@@ -110,7 +110,7 @@ const prepare = Effect.fnUntraced(function* ({ root, projectGraph, projectName, 
         { discard: true },
     );
     yield* Record.isEmptyRecord(rows) ? Effect.void : fs.writeFileString(record, Formatter.formatJson({ ...restored, ...read(rows) }));
-}, Runtime.provide);
+}, NxRuntime.provide);
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 

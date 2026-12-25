@@ -70,7 +70,7 @@ it.effect(
         const [loaded, failed, missing] = container.querySelectorAll('[part~="avatars"] [part~="portrait"]');
         assert(loaded !== undefined && failed !== undefined && missing !== undefined);
         const [loadedPixels, failedPixels] = yield* Effect.all([pixelsOf(loaded), pixelsOf(failed)]);
-        const getColors = (pixels: typeof loadedPixels) => Array.dedupe(pixels.every(2).map((pixel) => pixel.join()));
+        const getColors = (pixels: typeof loadedPixels) => Array.dedupe(pixels.sample(2).map((pixel) => pixel.join()));
 
         assert.isTrue(loadedPixels.at(Math.floor(loadedPixels.width / 4), Math.floor(loadedPixels.height / 2)).join() === '0,0,255');
         assert.isAbove(getColors(failedPixels).length, 2);

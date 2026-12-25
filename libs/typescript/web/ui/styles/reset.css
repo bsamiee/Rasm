@@ -17,5 +17,5 @@
 
     :where(dialog, [popover]) { max-inline-size: none; max-block-size: none; }
 
-    :is([hidden]:not([hidden='until-found']), [popover]:not(:popover-open)) { display: none; }
+    [popover]:not(:popover-open) { display: none; }
 }

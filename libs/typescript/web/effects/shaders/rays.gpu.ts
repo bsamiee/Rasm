@@ -1,8 +1,8 @@
 import { d, std } from 'typegpu';
 import { Domain } from '#/shaders/domain.gpu';
+import { ShaderInputs } from '#/shaders/inputs.gpu';
 import { Program } from '#/shaders/program.gpu';
 import { Random } from '#/shaders/random.gpu';
-import { Site } from '#/shaders/site.gpu';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -13,15 +13,15 @@ const Rays = Program.field({
     draw: (p, params) => {
         'use gpu';
         const from = p.sub(Domain.point(params.origin));
-        const far = std.length(from);
-        const bearing = from.div(std.max(far, 1e-4));
+        const distance = std.length(from);
+        const bearing = from.div(std.max(distance, 1e-4));
         const aim = std.radians(params.angle);
-        const off = std.degrees(std.acos(std.clamp(std.dot(bearing, d.vec2f(std.cos(aim), std.sin(aim))), -1, 1)));
-        const cone = 1 - std.smoothstep(params.spread * (1 - params.softness), params.spread, off);
-        const slow = Random.gradient(d.vec3f(bearing.mul(params.density), Site.time() * params.speed));
-        const quick = Random.gradient(d.vec3f(bearing.mul(params.density * 2.3).add(9.1), -Site.time() * params.speed * 1.7));
+        const offAxisAngle = std.degrees(std.acos(std.clamp(std.dot(bearing, d.vec2f(std.cos(aim), std.sin(aim))), -1, 1)));
+        const cone = 1 - std.smoothstep(params.spread * (1 - params.softness), params.spread, offAxisAngle);
+        const slow = Random.gradientNoise(d.vec3f(bearing.mul(params.density), ShaderInputs.time() * params.speed));
+        const quick = Random.gradientNoise(d.vec3f(bearing.mul(params.density * 2.3).add(9.1), -ShaderInputs.time() * params.speed * 1.7));
         const beam = std.pow(std.saturate(0.5 + 0.7 * slow + 0.4 * quick), params.sharpness);
-        return d.vec2f(cone * std.exp(-far * params.falloff) * std.mix(beam, 1, params.haze), 0.5 + 0.5 * slow);
+        return d.vec2f(cone * std.exp(-distance * params.falloff) * std.mix(beam, 1, params.haze), 0.5 + 0.5 * slow);
     },
 });
 

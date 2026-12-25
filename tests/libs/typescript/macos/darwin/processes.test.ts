@@ -134,7 +134,7 @@ layer(Layer.mergeAll(Processes.layer, Ffi.layer, nodeServices), { excludeTestSer
                 (yield* processes.openFiles(child)).filter(({ path }) => Option.exists(path, (held) => held.startsWith(`${folder}/`))),
                 expected,
             );
-            assert.strictEqual((yield* processes.descriptors(child)) - (yield* processes.descriptors(other)), files.length);
+            assert.strictEqual((yield* processes.descriptorCount(child)) - (yield* processes.descriptorCount(other)), files.length);
         }),
     );
 
@@ -162,7 +162,7 @@ layer(Layer.mergeAll(Processes.layer, Ffi.layer, nodeServices), { excludeTestSer
             const ended = yield* processes.instance(child.pid);
             yield* Queue.end(input);
             yield* child.exitStatus;
-            const asked = [processes.instance(ended.pid), processes.verify(ended), processes.invocation(ended), processes.workingDirectory(ended), processes.architecture(ended), processes.taskInfo(ended), processes.descriptors(ended), processes.openFiles(ended), processes.resourceUsage(ended)];
+            const asked = [processes.instance(ended.pid), processes.verify(ended), processes.invocation(ended), processes.workingDirectory(ended), processes.architecture(ended), processes.taskInfo(ended), processes.descriptorCount(ended), processes.openFiles(ended), processes.resourceUsage(ended)];
             const reasons = yield* Effect.forEach(asked, (question) => Effect.map(Effect.flip(question), ({ reason }) => reason._tag));
             assert.deepStrictEqual(
                 reasons,
@@ -261,7 +261,7 @@ layer(Layer.mergeAll(Ffi.layer, Layer.mock(DarwinNotifications, {})))('Processes
                 assert.strictEqual(flavor, PROC_PIDLISTFDS);
                 return listed === null ? (asked.mock.calls.length === 1 ? 3 : 27) * proc_fdinfo.size : Math.min(27 * proc_fdinfo.size, size);
             });
-            assert.strictEqual(yield* processes.descriptors(STARTED), 27);
+            assert.strictEqual(yield* processes.descriptorCount(STARTED), 27);
         }),
     );
 });

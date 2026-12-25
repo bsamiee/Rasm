@@ -7,7 +7,7 @@ import { MotionValue } from '#/value';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const Props = Schema.Struct({ to: Schema.Finite, from: Schema.optionalKey(Schema.Finite), transition: Transition, travels: Schema.optionalKey(Schema.Boolean) });
+const Props = Schema.Struct({ to: Schema.Finite, from: Schema.optionalKey(Schema.Finite), transition: Transition, hasTravel: Schema.optionalKey(Schema.Boolean) });
 
 const Message = UiSchema.TaggedEnum({ Retargeted: {}, Advanced: { delta: Schema.Finite }, Preferred: { reduced: Schema.Boolean } });
 
@@ -20,11 +20,11 @@ const ValueAnimation = Component.define({ name: 'ValueAnimation', props: Props, 
     onPropsChange: (props, previous) => (props.to === previous.to ? undefined : Message.Retargeted()),
     subscriptions: ({ model: { value, elapsed } }) => [HtmlSubscription.onMediaQuery('(prefers-reduced-motion: reduce)', (reduced) => Message.Preferred({ reduced })), !value.sample(elapsed).settled && HtmlSubscription.onAnimationFrame((delta) => Message.Advanced({ delta }))],
     update: ($, message) => {
-        const { to, transition, travels = true } = $.props;
+        const { to, transition, hasTravel = true } = $.props;
         const { motion = $.model.reduced ? 'reduced' : 'system' } = $.reads;
         const step = (delta: number) => {
             const elapsed = $.model.elapsed + delta;
-            const value = motion === 'disabled' || (motion === 'reduced' && travels) ? MotionValue.rest(to) : $.model.value.retarget(to, elapsed, transition);
+            const value = motion === 'disabled' || (motion === 'reduced' && hasTravel) ? MotionValue.rest(to) : $.model.value.retarget(to, elapsed, transition);
             return $.evolve({ elapsed, value }).emit(...(value.sample(elapsed).settled ? [Events.Settled({ value: to })] : []));
         };
         return Message.match(message, { Preferred: ({ reduced }) => $.evolve({ reduced }), Retargeted: () => step(0), Advanced: ({ delta }) => step(delta) });

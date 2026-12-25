@@ -20,6 +20,7 @@ testRule('no-forwarded-member', {
         { name: 'accepts a member of a local object', code: `const receiver = { read: () => 1 }; export const entry = { read: receiver.read };` },
         { name: 'accepts a member of a class exported as a type', code: `class Device { static read() { return 1; } } export type { Device }; export const driver = { read: Device.read };` },
         { name: 'accepts enum members under other keys', code: `import { FillRule } from 'clipper2-ts'; export const Polygon = { fillRule: { nonzero: FillRule.NonZero, evenodd: FillRule.EvenOdd } as const satisfies Record<FillMode, FillRule> };` },
+        { name: 'accepts a table that gathers imported values under its own keys', code: `import { AcrobatProduct } from 'acrobat'; import { PhotoshopProduct } from 'photoshop'; export const products = { acrobat: AcrobatProduct, photoshop: PhotoshopProduct } as const;` },
         { name: 'accepts a member renamed beside a new one', code: `import { Span } from 'text'; export const Kerning = { units: Span.graphemes, calibrate: (face) => calibrate(face) };` },
         { name: 'accepts a static getter that reads a protected static of a local class', code: `class Device { protected static inputChannels = 4; } export class Transform extends Device { static get channels() { return Device.inputChannels; } }` },
         { name: 'accepts a static getter that reads a protected static of an exported class', code: `export class Device { protected static inputChannels = 4; } export class Transform extends Device { static get inputChannels() { return Device.inputChannels; } }` },
@@ -55,6 +56,15 @@ testRule('no-forwarded-member', {
                 { messageId: 'forwarded', line: 3 },
                 { messageId: 'forwarded', line: 5 },
                 { messageId: 'forwarded', line: 7 },
+            ],
+        },
+        {
+            name: 'reports a record that repeats the names it imports, and one renamed value alone',
+            code: `import { Button, Dialog, read } from 'kit';\nexport const Kit = { Button, dialog: Dialog };\nexport const Files = { open: read };`,
+            errors: [
+                { messageId: 'imported', line: 2 },
+                { messageId: 'imported', line: 2 },
+                { messageId: 'imported', line: 3 },
             ],
         },
         { name: 'reports a forwarded member beside a prototype', code: `import { base, read } from 'io';\nexport const X = { read, __proto__: base };`, errors: [{ messageId: 'imported', line: 2 }] },
@@ -159,5 +169,27 @@ testRule('no-reexport', {
                 { messageId: 'reexport', line: 4 },
             ],
         },
+    ],
+});
+
+testRule('no-second-export', {
+    valid: [
+        { name: 'accepts one name', code: `const read = 1;\nexport { read };` },
+        { name: 'accepts a value and a type of one name', code: `const Size = 1;\ntype Size = typeof Size;\nexport { Size };` },
+        { name: 'accepts overloads of one function', code: `export function read(id: string): string;\nexport function read(id: number): number;\nexport function read(id: unknown): unknown { return id; }` },
+        { name: 'accepts a name a host reads beside a default export', code: `export default class Actions {}\nexport const afterAllProjectsVersioned = 2;` },
+        { name: 'accepts a module that exports nothing', code: `const read = 1;\nread.toFixed();` },
+        { name: 'accepts the options of one function', code: `interface Options { readonly by: string }\nconst measure = (text: string, options?: Options): number => text.length;\nexport { measure, type Options };` },
+        { name: 'accepts a type an overload alone names', code: `interface Style { readonly tone: string }\nfunction mark(name: string, style?: Style): string;\nfunction mark(name: string): string { return name; }\nexport { mark, type Style };` },
+        { name: 'accepts a type reached through a declaration between', code: `type Item = { readonly id: string };\ntype Items = readonly Item[];\nconst read = (items: Items): number => items.length;\nexport { read, type Item };` },
+        { name: 'accepts a class whose type a value holds', code: `class Stop { at = 0; }\nconst Paint = { Stop };\nexport { Paint, type Stop };` },
+        { name: 'accepts a type derived from the value', code: `const Size = { width: 1 };\ntype Width = typeof Size.width;\nexport { Size, type Width };` },
+        { name: 'accepts a type built on the others', code: `type Row = string;\ntype Render = { readonly draw: Row };\nexport type { Render, Row };` },
+    ],
+    invalid: [
+        { name: 'reports a second value', code: `export const read = 1;\nexport const write = 2;`, errors: [{ messageId: 'second', line: 2, data: { main: 'read', name: 'write' } }] },
+        { name: 'reports a second value the first one reads', code: `export const calendar = 1;\nexport const text = calendar + 1;`, errors: [{ messageId: 'second', line: 1, data: { main: 'text', name: 'calendar' } }] },
+        { name: 'reports a type the value never names', code: `interface Localized { readonly locale: string }\nconst Provider = 1;\nexport { Provider, type Localized };`, errors: [{ messageId: 'second', line: 3, data: { main: 'Provider', name: 'Localized' } }] },
+        { name: 'reports a type of its own beside another', code: `export type Row = string;\nexport type Size = number;`, errors: [{ messageId: 'second', line: 2, data: { main: 'Row', name: 'Size' } }] },
     ],
 });

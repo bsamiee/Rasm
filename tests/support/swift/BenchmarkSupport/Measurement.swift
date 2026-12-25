@@ -10,7 +10,7 @@ public enum Measurement: String, CaseIterable, Sendable {
         let mode = ProcessInfo.processInfo.environment["BENCHMARK_MODE"] ?? Self.timed.rawValue
         switch Self(rawValue: mode) {
         case .timed?:
-            hostConditions.forEach { condition in FileHandle.standardError.write(Data("refused: \(condition)\n".utf8)) }
+            hostConditions.forEach { condition in _ = Result { () throws(any Error) in try FileHandle.standardError.write(contentsOf: Data("refused: \(condition)\n".utf8)) } }
             return .timed
         case let measurement?: return measurement
         case nil: preconditionFailure("Unknown BENCHMARK_MODE \(mode.debugDescription). Expected one of: \(Self.allCases.map(\.rawValue).joined(separator: ", "))")

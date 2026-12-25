@@ -24,6 +24,7 @@ class ChartTheme extends Schema.Class<ChartTheme, { readonly brand: unique symbo
     dashes: Schema.optionalKey(Schema.Array(Schema.String)),
     patterns: Schema.Array(Pattern).pipe(Schema.withConstructorDefault(Effect.succeed([]))),
     fade: Schema.optionalKey(Schema.Tuple([Schema.Finite, Schema.Finite])),
+    labelShare: Schema.Finite.pipe(Schema.withConstructorDefault(Effect.succeed(1 / 3))),
     dimmedOpacity: Schema.Finite.pipe(Schema.withConstructorDefault(Effect.succeed(0.25))),
 }) {
     static readonly of = ({ categorical, sequential, diverging }: Record.ReadonlyRecord<'categorical' | 'sequential' | 'diverging', readonly unknown[]>, options: Partial<ChartTheme> = {}): ChartTheme =>

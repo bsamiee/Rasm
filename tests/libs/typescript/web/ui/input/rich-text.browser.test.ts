@@ -48,24 +48,24 @@ const paste = (types: Readonly<Record<string, string>>) =>
 it.live(
     'keeps every block and mark of a document it was given, also those it cannot edit',
     Effect.fnUntraced(function* () {
-        const { reads } = yield* openCase(RichTextCases.whole);
+        const { expectStatus } = yield* openCase(RichTextCases.whole);
         yield* Effect.promise(() => userEvent.click(editor.getByRole('heading')));
         yield* Effect.promise(() => userEvent.keyboard('{End}!'));
         const { blocks } = decodeValue(page.getByRole('status', { name: 'Value' }).element().textContent);
-        yield* reads('Value', Formatter.formatJson({ blocks: [{ _tag: 'Heading', level: 3, content: [{ _tag: 'Text', value: 'Walls!' }] }, ...blocks.slice(1)] }));
+        yield* expectStatus('Value', Formatter.formatJson({ blocks: [{ _tag: 'Heading', level: 3, content: [{ _tag: 'Text', value: 'Walls!' }] }, ...blocks.slice(1)] }));
     }),
 );
 
 it.live(
     'formats a selection from its bar without taking focus, says what is on, and undoes it',
     Effect.fnUntraced(function* () {
-        const { keys, focused } = yield* openCase(RichTextCases.empty);
+        const { keyboard, expectFocus } = yield* openCase(RichTextCases.empty);
         yield* type('Dry wall');
-        yield* keys('{Shift>}{ArrowLeft}{ArrowLeft}{ArrowLeft}{ArrowLeft}{/Shift}');
+        yield* keyboard('{Shift>}{ArrowLeft}{ArrowLeft}{ArrowLeft}{ArrowLeft}{/Shift}');
         yield* click('Bold');
         yield* shows('<p>Dry <strong>wall</strong></p>');
         yield* pressed('Bold', true);
-        yield* focused(editor);
+        yield* expectFocus(editor);
         yield* click('Italic');
         yield* shows('<p>Dry <strong><em>wall</em></strong></p>');
         yield* click('Clear formatting');
@@ -83,12 +83,12 @@ it.live(
 it.live(
     'turns typed signs into blocks, and goes from one kind of list to the other',
     Effect.fnUntraced(function* () {
-        const { keys } = yield* openCase(RichTextCases.empty);
+        const { keyboard } = yield* openCase(RichTextCases.empty);
         yield* type('- Measure{Enter}Cut');
         yield* shows('<ul><li><p>Measure</p></li><li><p>Cut</p></li></ul>');
         yield* click('Numbered list');
         yield* shows('<ol><li><p>Measure</p></li><li><p>Cut</p></li></ol>');
-        yield* keys('{Enter}{Enter}# Level');
+        yield* keyboard('{Enter}{Enter}# Level');
         yield* shows('<ol><li><p>Measure</p></li><li><p>Cut</p></li></ol><h1>Level</h1>');
     }),
 );
@@ -96,30 +96,30 @@ it.live(
 it.live(
     'keeps the caret and what was typed when the value changes from outside, and reports a change once it is left',
     Effect.fnUntraced(function* () {
-        const { keys, reads } = yield* openCase(RichTextCases.empty);
+        const { keyboard, expectStatus } = yield* openCase(RichTextCases.empty);
         yield* Effect.promise(() => expect.element(editor).toHaveAttribute('aria-placeholder', 'Write something'));
         yield* type('Wall');
-        yield* reads('Committed', '0');
+        yield* expectStatus('Committed', '0');
         page.getByRole('button', { name: 'Import' })
             .element()
             .dispatchEvent(new MouseEvent('click', { bubbles: true }));
         yield* shows('<p>Imported</p><p>Wall</p>');
-        yield* keys('s');
+        yield* keyboard('s');
         yield* shows('<p>Imported</p><p>Walls</p>');
-        yield* keys('{Tab}');
-        yield* reads('Committed', '1');
+        yield* keyboard('{Tab}');
+        yield* expectStatus('Committed', '1');
     }),
 );
 
 it.live(
     'links a selection to a pasted address, and drops an address that runs a script',
     Effect.fnUntraced(function* () {
-        const { keys } = yield* openCase(RichTextCases.empty);
+        const { keyboard } = yield* openCase(RichTextCases.empty);
         yield* type('Wall');
-        yield* keys('{Shift>}{ArrowLeft}{ArrowLeft}{ArrowLeft}{ArrowLeft}{/Shift}');
+        yield* keyboard('{Shift>}{ArrowLeft}{ArrowLeft}{ArrowLeft}{ArrowLeft}{/Shift}');
         yield* paste({ 'text/plain': 'https://example.com/wall' });
         yield* shows('<p><a href="https://example.com/wall">Wall</a></p>');
-        yield* keys('{End}');
+        yield* keyboard('{End}');
         yield* paste({ 'text/plain': 'x', 'text/html': '<a href="javascript:alert(1)">x</a><b>y</b>' });
         yield* shows('<p><a href="https://example.com/wall">Wall</a>x<strong>y</strong></p>');
     }),

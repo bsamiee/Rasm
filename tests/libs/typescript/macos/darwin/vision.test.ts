@@ -317,7 +317,7 @@ layer(Ffi.layer)('Vision of a scripted library', (suite) => {
 
     suite.effect.each([
         { reason: 'unsupported', expected: 'Unsupported' },
-        { reason: 'vision', expected: 'Engine' },
+        { reason: 'vision', expected: 'Failed' },
     ])(
         'reports a Vision $reason failure to PDF recognition as $expected',
         Effect.fnUntraced(function* ({ reason, expected }) {

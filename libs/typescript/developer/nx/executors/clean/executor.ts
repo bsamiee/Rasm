@@ -4,8 +4,8 @@ import { getOutputs } from '@nx/devkit/internal';
 import { runProcess } from '@rasm/process/run';
 import { Array, Console, Effect, FileSystem, Function, Glob, Option, Order, Path, Record, Result, Schema, String } from 'effect';
 import { expandOutputs } from 'nx/src/native';
-import { ExecutorCommand } from '#/command';
 import { executor } from '#/executor';
+import { ExecutorCommand } from '#/executor-command';
 import { NxWorkspace } from '#/workspace';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

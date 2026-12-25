@@ -1,11 +1,11 @@
 import { DevToolsVite } from '@effect/ui-devtools/node';
-import { pdfViewerAssets } from '@rasm/pdf/viewer/vite.node';
-import { checks } from '@rasm/vite/checks';
+import { buildDefaults } from '@rasm/vite/build-defaults';
 import { nxTask } from '@rasm/vite/nx-task';
 import { workspace } from '@rasm/vite/workspace';
 import { hostedApp } from '@rasm/web-hosting/vite/hosted-app.node';
 import { siteIcons } from '@rasm/web-hosting/vite/site-icons.node';
 import { ingestVite } from '@rasm/web-media/ingest/vite.node';
+import { pdfVite } from '@rasm/web-media/view/pdf/vite.node';
 import { uiVite } from '@rasm/web-ui/vite.node';
 import { Result } from 'effect';
 import { defineConfig, type PluginOption } from 'vite';
@@ -17,7 +17,7 @@ import theme from '#/theme.config';
 
 const { colors } = Result.getOrThrow(theme.scheme());
 
-const devTools: PluginOption = DevToolsVite.plugin({ dispatch: true, fields: ['id'], overlay: { exclude: ['ReceivedUploadEvent'], webMcp: { dispatch: true } }, workbench: { cases: '/site/**/*.cases.ts', setup: ['virtual:@rasm/web-ui/theme.css', '/site/theme.css'] } });
+const devTools: PluginOption = DevToolsVite.plugin({ dispatch: true, fields: ['id'], overlay: { exclude: ['ReceivedUploadEvent'], webMcp: { dispatch: true } }, workbench: { cases: '/site/**/*.cases.ts', setup: ['virtual:@rasm/web-ui/theme.css', '/site/page.css'] } });
 
 export default defineConfig({
     devtools: { apply: 'serve' },
@@ -40,11 +40,11 @@ export default defineConfig({
         },
     },
     plugins: [
-        checks(),
+        buildDefaults(),
         workspace(),
         uiVite(theme),
         devTools,
-        pdfViewerAssets,
+        pdfVite,
         ingestVite,
         nxTask({ readySignal: true }),
         siteIcons({ fill: colors['accent-text'], background: colors.canvas, icon: 'icons/mark.svg', manifest: { name: Labels.siteName } }),

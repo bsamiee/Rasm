@@ -166,8 +166,8 @@ const Editable = {
         root.ownerDocument.getSelection()?.setBaseAndExtent(...pointOf(root, from), ...pointOf(root, to));
         const box = root.getBoundingClientRect();
         const caret = boxOf(root, { start: to, end: to });
-        const beyond = (low: 'left' | 'top', high: 'right' | 'bottom') => Number.max(0, caret[high] - box[high]) + Number.min(0, caret[low] - box[low]);
-        root.scrollBy(caret.height === 0 ? {} : { left: beyond('left', 'right'), top: beyond('top', 'bottom') });
+        const overflow = (low: 'left' | 'top', high: 'right' | 'bottom') => Number.max(0, caret[high] - box[high]) + Number.min(0, caret[low] - box[low]);
+        root.scrollBy(caret.height === 0 ? {} : { left: overflow('left', 'right'), top: overflow('top', 'bottom') });
     },
 } as const;
 

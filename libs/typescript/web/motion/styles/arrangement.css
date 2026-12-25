@@ -1,0 +1,34 @@
+@property --arrangement-offset { inherits: true; initial-value: 0; syntax: '<number>'; }
+
+@property --arrangement-position { inherits: true; initial-value: 0; syntax: '<number>'; }
+
+@property --view-progress { inherits: false; initial-value: 0; syntax: '<number>'; }
+
+/* --- [MOTION] ----------------------------------------------------------------------- */
+
+@layer motion {
+    :where([data-arrangement]) {
+        transform-style: preserve-3d;
+
+        > * { z-index: calc(-1 * abs(var(--arrangement-offset))); }
+
+        &:not([data-arrangement='scroll']) {
+            display: grid;
+            place-items: center;
+
+            > * { grid-area: 1 / 1; }
+        }
+    }
+
+    [data-arrangement='line'] > * { --arrangement-offset: calc(sibling-index() - 1 - var(--arrangement-position)); }
+
+    [data-arrangement='loop'] > * { --arrangement-offset: calc(mod(sibling-index() - 1 - var(--arrangement-position) + sibling-count() / 2, sibling-count()) - sibling-count() / 2); }
+
+    [data-arrangement='scroll'] > * { --arrangement-offset: calc(var(--view-progress) * var(--arrangement-range, 1)); animation: view-progress linear both; animation-timeline: view(var(--arrangement-axis, inline)); }
+
+    @keyframes view-progress {
+        0% { --view-progress: 1; }
+
+        100% { --view-progress: -1; }
+    }
+}

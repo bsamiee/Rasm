@@ -5,8 +5,8 @@ import { it } from '#/unpacked-extension';
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const readAction = (page: Page, url: string) =>
-    page.evaluate(async (at) => {
-        const tabId = await globalThis.window.modules.findTab(at);
+    page.evaluate(async (address) => {
+        const tabId = await globalThis.window.modules.findTab(address);
         const { action } = browser;
         const [badge, title, background, text, isEnabled] = await Promise.all([action.getBadgeText({ tabId }), action.getTitle({ tabId }), action.getBadgeBackgroundColor({ tabId }), action.getBadgeTextColor({ tabId }), action.isEnabled(tabId)]);
         return { badge, title, background, text, isEnabled };
@@ -28,18 +28,18 @@ it('changes in one tab what its value states, and nothing else there or in other
 });
 
 it.for([
-    { stated: { count: 0 }, badge: '' },
-    { stated: { count: 1 }, badge: '1' },
-    { stated: { count: 999 }, badge: '999' },
-    { stated: { count: 1000 }, badge: '999+' },
-    { stated: { count: 10, limit: 9 }, badge: '9+' },
-])('badges $stated as "$badge"', async ({ stated, badge }, { page, website }) => {
+    { input: { count: 0 }, badge: '' },
+    { input: { count: 1 }, badge: '1' },
+    { input: { count: 999 }, badge: '999' },
+    { input: { count: 1000 }, badge: '999+' },
+    { input: { count: 10, limit: 9 }, badge: '9+' },
+])('badges $input as "$badge"', async ({ input, badge }, { page, website }) => {
     await page.evaluate(
         async ({ url, value }) => {
             const { Effect, ExtensionAction, findTab } = globalThis.window.modules;
             await Effect.runPromise(new ExtensionAction({ badge: value }).show(await findTab(url)));
         },
-        { url: website.url(), value: stated },
+        { url: website.url(), value: input },
     );
 
     await expect(readAction(page, website.url())).resolves.toMatchObject({ badge });

@@ -2,7 +2,7 @@ import { basename, join, resolve } from 'node:path';
 import { versions } from 'node:process';
 import { Comparison } from '@rasm/benchmark/comparison';
 import type { Suite } from '@rasm/benchmark/suite';
-import { checkouts } from '@rasm/nx/checkouts';
+import { checkOutMergeBase } from '@rasm/nx/check-out-merge-base';
 import { runProcess } from '@rasm/process/run';
 import { Array, Cause, Config, Effect, flow, Option, Record, Schema, Struct } from 'effect';
 import { Command, Flag } from 'effect/cli';
@@ -36,19 +36,19 @@ const runBenchmarks = <const Name extends string, const Modes extends readonly s
             const root = searchForWorkspaceRoot(project);
             const artifacts = resolve(root, yield* Config.NonEmptyString('ARTIFACTS_DIR').pipe(Config.withDefault('.artifacts')), 'bench', ecosystem);
             const profiles = join(artifacts, 'profiles');
-            const prior = yield* base.pipe(
+            const baseCheckout = yield* base.pipe(
                 Option.map((tree) => Effect.andThen(prepare?.(tree) ?? Effect.void, runProcess(['git', 'rev-parse', 'HEAD'], { cwd: tree })).pipe(Effect.map(({ text }) => ({ root: tree, commit: text })))),
                 Effect.transposeOption,
             );
             yield* Effect.validate(
                 suite === 'all' ? names : [suite],
                 (selected) => {
-                    const measured = (workspace: string) => () => Effect.map(suites[selected]({ workspace, environment: checkouts.environmentIn({ root, tree: workspace }), profiles, mode }), (benchmarks) => ({ benchmarks }));
+                    const measured = (workspace: string) => () => Effect.map(suites[selected]({ workspace, environment: checkOutMergeBase.environmentIn({ root, tree: workspace }), profiles, mode }), (benchmarks) => ({ benchmarks }));
                     return Comparison.measure({
                         ecosystem,
                         suite: selected,
                         head: measured(root),
-                        base: prior.pipe(
+                        base: baseCheckout.pipe(
                             Option.map((tree) => ({ commit: tree.commit, measure: measured(tree.root) })),
                             Option.getOrUndefined,
                         ),

@@ -35,8 +35,8 @@ const isEnabled = ({ disabled }: typeof Tab.Type): boolean => !disabled;
 
 const hasTab = (tabs: readonly (typeof Tab.Type)[], id: string | undefined): boolean => tabs.some(({ value }) => value === id);
 
-const findNeighbor = (previous: readonly (typeof Tab.Type)[], tabs: readonly (typeof Tab.Type)[], removed: string): string | undefined => {
-    const [before, after] = Array.span(previous, ({ value }) => value !== removed);
+const findNeighbor = (previous: readonly (typeof Tab.Type)[], tabs: readonly (typeof Tab.Type)[], removedId: string): string | undefined => {
+    const [before, after] = Array.span(previous, ({ value }) => value !== removedId);
     return [...after, ...Array.reverse(before)].map(({ value }) => tabs.find((tab) => tab.value === value)).find((tab) => tab !== undefined && isEnabled(tab))?.value ?? tabs.find(isEnabled)?.value;
 };
 
@@ -80,7 +80,12 @@ const NavigationTabs = <Msg, R = never>(h: Html.H<Msg>, { key, label, tabs, curr
                 h.div
                     .key('panels')
                     .attr('part', 'panels')
-                    .children(tabs.map((tab) => parts.panel({ element: h.div.key(tab.id), value: tab.id })?.children(tab.children()))),
+                    .children(
+                        tabs.map((tab) => {
+                            const panel = parts.panel({ element: h.div.key(tab.id), value: tab.id });
+                            return (height === 'longest' ? panel?.attr('hidden', undefined) : panel)?.children(tab.children());
+                        }),
+                    ),
             ),
     });
 

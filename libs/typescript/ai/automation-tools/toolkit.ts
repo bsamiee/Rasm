@@ -46,10 +46,10 @@ interface Options extends NonNullable<Parameters<typeof Target.make>[0]>, Omit<P
 const withServices = <P, A, E, R>(run: (given: P) => Effect.Effect<A, E, R | Handle>) => Effect.map(Effect.context<R>(), (services) => (given: P) => Effect.updateContext(run(given), (request: Context.Context<Handle>) => Context.merge(services, request)));
 
 const clipboard = Effect.fnUntraced(function* () {
-    const [client, { current, hostState }, { add }, { longestSide }] = yield* Effect.all([AutomationClient, Target, ToolCall, AutomationTools.Limits]);
+    const [client, { current, hostState }, { addContent }, { longestSide }] = yield* Effect.all([AutomationClient, Target, ToolCall, AutomationTools.Limits]);
     const target = yield* current;
     const pasteboard = yield* client.pasteboard({ content: true });
-    yield* pasteboard.content?._tag === 'image' ? Effect.flatMap(client.scale({ image: pasteboard.content.data, longestSide }), ({ png }) => add(McpSchema.ImageContent.make({ data: png, mimeType: 'image/png' }))) : Effect.void;
+    yield* pasteboard.content?._tag === 'image' ? Effect.flatMap(client.scale({ image: pasteboard.content.data, longestSide }), ({ png }) => addContent(McpSchema.ImageContent.make({ data: png, mimeType: 'image/png' }))) : Effect.void;
     const refs = yield* target.intern([pasteboard.locator]);
     const ref = yield* Effect.fromOption(HashMap.get(refs, pasteboard.locator), () => AutomationToolsError.of({ _tag: 'NotInterned' }, AutomationTools.tools.clipboard.name));
     return { clipboard: { ...pasteboard, ref }, ...(yield* hostState([target.watched.instance])) };
@@ -139,11 +139,11 @@ const AutomationToolkit = {
                 version,
                 settings: [...Record.values(limits), ...(settings ?? Array.empty<never>())],
                 registrations: registrations.pipe(Layer.provide(Layer.effect(AutomationTools.Limits, Effect.all(limits))), Layer.provideMerge(AutomationClient.layer(executable, Record.getSomes({ forceKillAfter: exitWindow })))),
-                ending: AutomationClient.use(Struct.get('ended')),
+                ended: AutomationClient.use(Struct.get('ended')),
                 address: Option.getOrUndefined(Option.flatMap(job, Struct.get('address'))),
                 descriptors: Option.getOrUndefined(Option.map(job, ({ sockets }) => Record.values(sockets).flat())),
                 gracefulShutdownTimeout: Option.getOrUndefined(exitWindow),
-                provider: Option.getOrUndefined(Option.map(job, Struct.get('preferences'))),
+                configProvider: Option.getOrUndefined(Option.map(job, Struct.get('preferences'))),
                 telemetry: NodeTelemetry.layerSystem,
             });
         },

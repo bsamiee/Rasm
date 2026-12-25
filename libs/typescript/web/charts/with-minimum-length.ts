@@ -14,8 +14,8 @@ const share = (sizes: readonly number[], least: number) => {
     const settle = (raised: ReadonlySet<number>): readonly number[] => {
         const rest = Number.sumAll(sizes.filter((_size, index) => !raised.has(index)));
         const next = sizes.map((size, index) => (raised.has(index) ? floor : (size * (whole - floor * raised.size)) / rest));
-        const under = new Set(next.flatMap((size, index) => (raised.has(index) || size < floor ? [index] : [])));
-        return under.size === raised.size ? next : settle(under);
+        const shortIndexes = new Set(next.flatMap((size, index) => (raised.has(index) || size < floor ? [index] : [])));
+        return shortIndexes.size === raised.size ? next : settle(shortIndexes);
     };
     return settle(new Set());
 };
@@ -36,27 +36,27 @@ const measure = (rect: SceneRect, point: ChartPoint, surface: MarkRenderContext)
 
 const lengthen = (siblings: readonly SceneNode[], { least, zero }: { readonly least: number; readonly zero: number }, surface: MarkRenderContext) => {
     const bars = siblings.flatMap((node) => (node.kind === 'rect' && node.interaction?.point !== undefined && (node.insetAxis === 'x' || node.insetAxis === 'y') ? [measure(node, node.interaction.point, surface)] : []));
-    const placed = Object.values(Array.groupBy(bars, ({ column }) => column)).flatMap((column) => {
-        const drawn = Array.sortWith(column, ({ foot, direction }) => foot * direction, Number.Order).filter(({ size }) => size > 0);
-        const isStack = drawn.length > 1 && Array.zip(drawn, drawn.slice(1)).every(([below, above]) => Math.abs(below.foot + below.size * below.direction - above.foot) < TOUCHING);
+    const lengthenedBars = Object.values(Array.groupBy(bars, ({ column }) => column)).flatMap((column) => {
+        const visibleBars = Array.sortWith(column, ({ foot, direction }) => foot * direction, Number.Order).filter(({ size }) => size > 0);
+        const isStack = visibleBars.length > 1 && Array.zip(visibleBars, visibleBars.slice(1)).every(([below, above]) => Math.abs(below.foot + below.size * below.direction - above.foot) < TOUCHING);
         const sizes = isStack
             ? share(
-                  drawn.map(({ size }) => size),
+                  visibleBars.map(({ size }) => size),
                   least,
               )
-            : drawn.map(({ size }) => Math.max(size, least));
-        const [, grown] = Array.mapAccum(Array.zip(drawn, sizes), drawn[0]?.foot ?? 0, (end, [bar, size]) => {
+            : visibleBars.map(({ size }) => Math.max(size, least));
+        const [, grown] = Array.mapAccum(Array.zip(visibleBars, sizes), visibleBars[0]?.foot ?? 0, (end, [bar, size]) => {
             const foot = isStack ? end : bar.foot;
             return [foot + size * bar.direction, { bar, size, foot }] as const;
         });
-        const lengths = drawn.length === 0 ? column.map((bar) => ({ bar, size: zero, foot: bar.foot })) : grown;
+        const lengths = visibleBars.length === 0 ? column.map((bar) => ({ bar, size: zero, foot: bar.foot })) : grown;
         return lengths.map(({ bar: { rect, point, axis, side, direction }, size, foot }): readonly [string, SceneRect] => {
             const end = foot + size * direction;
             return [rect.key, { ...rect, [axis]: Math.min(foot, end), [side]: size, interaction: { point: { ...point, [axis]: end }, ...(rect.interaction?.affinity !== undefined && { affinity: rect.interaction.affinity }) } }];
         });
     });
-    const drawn = new Map(placed);
-    return siblings.map((node) => drawn.get(node.key) ?? node);
+    const barsByKey = new Map(lengthenedBars);
+    return siblings.map((node) => barsByKey.get(node.key) ?? node);
 };
 
 const withMinimumLength = <D, X extends ChartValue, Y extends ChartValue, SX extends ChartValue, SY extends ChartValue, XId extends string, YId extends string>(

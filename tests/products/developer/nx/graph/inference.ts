@@ -54,7 +54,7 @@ const isOwned = (at: string) => roots.some((root) => under(root.at, at)) && root
 
 // --- [GRAPHS]
 
-const caches = (folder: string) => readdirSync(folder).filter((name) => name.startsWith(NxWorkspace.slug(NxWorkspace.library.name)) && name.endsWith('.hash'));
+const caches = (folder: string) => readdirSync(folder).filter((name) => name.startsWith(NxWorkspace.slug(NxWorkspace.ownManifest.name)) && name.endsWith('.hash'));
 const keep = (folder: string) => {
     rmSync(folder, { recursive: true, force: true });
     mkdirSync(folder);

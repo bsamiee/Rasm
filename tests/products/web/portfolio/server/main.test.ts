@@ -6,7 +6,7 @@ import { assert, it } from '@effect/vitest';
 import { PresignedUrl } from '@rasm/object-storage/presigned-url';
 import { builtApp } from '@rasm/testing/built-app';
 import { startApp } from '@rasm/testing/server/start-app';
-import { startWorker } from '@rasm/testing/server/start-worker';
+import { startWorkerd } from '@rasm/testing/server/start-workerd';
 import { startBucket } from '@rasm/testing/web/start-bucket';
 import { validateHtml } from '@rasm/testing/web/validate-html';
 import { App } from '@rasm/web-hosting/app';
@@ -27,7 +27,7 @@ const folder = FileSystem.FileSystem.use((files) => files.makeTempDirectoryScope
 const hosts = {
     Node: (state: string, identity: Readonly<Record<string, string>>) =>
         startApp({ outDir: app.outDir, bundle: App.bundle, env: { LOG_LEVEL: 'warning', DB: join(state, 'portfolio.sqlite'), BUCKET: 'portfolio', AWS_ENDPOINT_URL_S3: 'https://storage.example', AWS_REGION: 'auto', AWS_ACCESS_KEY_ID: 'portfolio', AWS_SECRET_ACCESS_KEY: 'portfolio', ...identity } }),
-    workerd: (state: string, identity: Readonly<Record<string, string>>) => startWorker({ root: app.root, state, env: { LOG_LEVEL: 'warning', ...identity } }),
+    workerd: (state: string, identity: Readonly<Record<string, string>>) => startWorkerd({ root: app.root, state, env: { LOG_LEVEL: 'warning', ...identity } }),
 };
 
 const start = Effect.fnUntraced(function* (state: string) {
@@ -54,7 +54,7 @@ const start = Effect.fnUntraced(function* (state: string) {
         store: Effect.fnUntraced(function* (file: { readonly mime: string; readonly placeholder?: unknown }) {
             const id = SecureRandom.uuidV7Unsafe();
             const { attempt, objects } = yield* begin({ id, ...file });
-            yield* Effect.forEach(objects, ({ key }) => arrive(key, file.mime));
+            yield* Effect.forEach(objects, ({ key }) => arrive(key, key === attempt ? file.mime : 'image/png'));
             assert.strictEqual((yield* complete(id, attempt)).status, 204);
             return id;
         }),
@@ -82,7 +82,7 @@ const drawings = {
     size: PIXEL.length,
     pages: [
         { width: 842, height: 595 },
-        { width: 842, height: 595 },
+        { width: 842, height: 595, renditions: [{ width: 320, size: PIXEL.length, mime: 'image/png' }] },
     ],
 } as const;
 const File = Schema.Literals(Struct.keys(files));
@@ -343,19 +343,20 @@ it.layer(Site.layer, { excludeTestServices: true, timeout: '1 minute' })('answer
     );
 
     methods.effect(
-        'shows a visitor what is published, its covers as pictures in their colors among it, and keeps an untitled entry a draft',
+        'shows a visitor what is published, its covers as pictures in their colors and its sheets by number and width among it, and keeps an untitled entry a draft',
         Effect.fnUntraced(function* () {
             const { send, store } = yield* Site;
-            const assetId = yield* store({ ...files.section, placeholder });
+            const [assetId, setId] = yield* Effect.all([store({ ...files.section, placeholder }), store(drawings)]);
             const { etag = '"0"' } = yield* send('GET', '/api/draft');
             const cover = { kind: 'image', assetId, role: 'drawing' };
             const entries = [
                 { id: SecureRandom.uuidV7Unsafe(), kind: 'project', title: 'Harbour Library', cover },
-                { id: SecureRandom.uuidV7Unsafe(), kind: 'study', title: 'Tide Archive' },
+                { id: SecureRandom.uuidV7Unsafe(), kind: 'study', title: 'Tide Archive', compositions: [{ id: SecureRandom.uuidV7Unsafe(), items: [{ kind: 'pdf', assetId: setId, page: 2 }] }] },
             ];
             const published = yield* send('PUT', '/api/published', { headers: { 'if-match': etag }, body: { name: 'Studio Rasm', introduction: 'Housing and civic buildings', entries } });
             const untitled = { headers: { 'if-match': published.etag ?? etag }, body: { name: 'Studio Rasm', entries: [{ id: SecureRandom.uuidV7Unsafe(), kind: 'project' }] } };
             assert.deepStrictEqual([published.status, (yield* send('PUT', '/api/published', untitled)).status, (yield* send('PUT', '/api/draft', untitled)).status], [204, 400, 204]);
+            assert.deepStrictEqual(yield* Effect.forEach(['', '/320?sheet=2', '/320?sheet=1', '/640?sheet=2', '/320'], (address) => Effect.map(send('GET', `/api/assets/${setId}${address}`, { as: {} }), Struct.get('status'))), [200, 200, 404, 404, 404]);
             const html = yield* Effect.flatMap(send('GET', '/', { as: {} }), ({ body }) => decodeText(body));
             const texts = (pattern: RegExp) => Array.fromIterable(html.matchAll(pattern)).map(({ groups }) => groups?.['text']);
             assert.deepStrictEqual(

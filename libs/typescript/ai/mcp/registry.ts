@@ -17,10 +17,10 @@ type State = Effect.Success<ReturnType<typeof openServerState>>;
 
 const ServerFields = Schema.Struct({
     handle: Schema.optionalKey(Schema.String),
-    dropped: Schema.optionalKey(Schema.Natural),
+    droppedNotices: Schema.optionalKey(Schema.Natural),
     notices: Schema.optionalKey(Schema.Array(Schema.Json)),
-    early: Schema.optionalKey(Schema.Struct({ ...HandleState.Running.fields, ended: Schema.optionalKey(Schema.Json) })),
-    pending: Schema.optionalKey(Schema.Array(HandleState.Running)),
+    early: Schema.optionalKey(Schema.Struct({ ...HandleState.Running.fields, reason: Schema.optionalKey(Schema.Json) })),
+    running: Schema.optionalKey(Schema.Array(HandleState.Running)),
 });
 const serverProperties = Record.map(ServerFields.fields, (field) => Schema.toJsonSchemaDocument(field, { onExcessProperty: 'error' }).schema);
 
@@ -139,7 +139,7 @@ const openRegistry = Effect.fnUntraced(function* ({ instructions, ...options }: 
                 Effect.gen(function* () {
                     const [sequence, refs] = yield* Effect.all([nextSequence, TxSubscriptionRef.get(live)]);
                     const step = (held: HandleState) => held.deliver(route(event, held.values), { sequence, limit });
-                    yield* Effect.forEach(Record.values(refs), (ref) => TxSubscriptionRef.update(ref, (held) => (held.inProgress > 0 ? held.with({ held: [...held.held, step] }) : step(held))), { discard: true });
+                    yield* Effect.forEach(Record.values(refs), (ref) => TxSubscriptionRef.update(ref, (held) => (held.inProgress > 0 ? held.with({ deferred: [...held.deferred, step] }) : step(held))), { discard: true });
                 }).pipe(Effect.tx),
             ).pipe(Effect.forkScoped, Effect.asVoid),
         persist: Effect.fnUntraced(function* <A, RD, RE>(reference: Context.Reference<A>, schema: Schema.Codec<A, unknown, RD, RE>) {
@@ -156,9 +156,9 @@ const openRegistry = Effect.fnUntraced(function* ({ instructions, ...options }: 
                     Effect.tapError((error) => Effect.logWarning('stored value unreadable, default kept', Cause.fail(error)).pipe(Effect.annotateLogs({ key }))),
                     Effect.option,
                 );
-                yield* TxSubscriptionRef.update(ref, (held) => held.with({ pending: Record.remove(held.pending, key), values: Option.match(value, { onNone: () => held.values, onSome: (stored) => Context.add(held.values, reference, stored) }) }));
+                yield* TxSubscriptionRef.update(ref, (held) => held.with({ undecoded: Record.remove(held.undecoded, key), values: Option.match(value, { onNone: () => held.values, onSome: (stored) => Context.add(held.values, reference, stored) }) }));
             });
-            yield* Effect.forEach(Record.values(refs), (ref) => Effect.flatMap(TxSubscriptionRef.get(ref), ({ pending }) => Option.match(Record.get(pending, key), { onNone: () => Effect.void, onSome: (json) => restore(ref, json) })), { concurrency: 'unbounded', discard: true });
+            yield* Effect.forEach(Record.values(refs), (ref) => Effect.flatMap(TxSubscriptionRef.get(ref), ({ undecoded }) => Option.match(Record.get(undecoded, key), { onNone: () => Effect.void, onSome: (json) => restore(ref, json) })), { concurrency: 'unbounded', discard: true });
         }),
         notifyListChanged: Effect.gen(function* () {
             const now = yield* readVisibility;

@@ -18,7 +18,7 @@ const nativeConformanceEngine = Layer.effect(
         const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
         const program = yield* Effect.fromOption(Option.fromNullOr(binaryPath()), () => PdfError.of({ _tag: 'Unavailable' }, 'kura binary'));
         return Effect.fnUntraced(function* (input, { level, options: { native = {}, ...options }, check, profile, vars = {} }) {
-            const stagingFailure = PdfError.from({ _tag: 'Engine', engine: 'kura' }, program);
+            const stagingFailure = PdfError.from({ _tag: 'Failed', engine: 'kura' }, program);
             const folder = yield* fs.makeTempDirectoryScoped().pipe(Effect.mapError(stagingFailure));
             const writeInput = (name: string, bytes: Uint8Array) => fs.writeFile(path.join(folder, name), bytes).pipe(Effect.as(path.join(folder, name)), Effect.mapError(stagingFailure));
             const settings: Record.ReadonlyRecord<string, unknown> = { ...options, ...native, check, ...(profile !== undefined && { profile: new TextEncoder().encode(profile) }) };
@@ -36,12 +36,12 @@ const nativeConformanceEngine = Layer.effect(
             const output = path.join(folder, 'output.pdf');
             const args = [...Option.match(level, { onNone: () => [], onSome: (target) => ['--level', target] }), ...switches.flat(), ...Record.collect(vars, (name, value) => ['--var', `${name}=${value}`]).flat(), yield* writeInput('input.pdf', input), ...(check ? [] : [output])];
             const subject = CommandLine.display([program, ...args]);
-            const runFailure = Effect.mapError(PdfError.from({ _tag: 'Engine', engine: 'kura' }, subject));
+            const runFailure = Effect.mapError(PdfError.from({ _tag: 'Failed', engine: 'kura' }, subject));
             const handle = yield* runFailure(spawner.spawn(ChildProcess.make(program, args, { cwd: folder, stdin: 'ignore' })));
             const [stdout, stderr, code] = yield* runFailure(Effect.all([handle.stdout.pipe(Stream.decodeText, Stream.mkString), handle.stderr.pipe(Stream.decodeText, Stream.mkString), handle.exitCode], { concurrency: 'unbounded' }));
             const report = yield* Effect.fromOption(
                 Array.findFirst(String.split(stdout, '\n'), (line) => decodeLine(line)),
-                () => PdfError.of({ _tag: 'Engine', engine: 'kura', code }, subject, stderr),
+                () => PdfError.of({ _tag: 'Failed', engine: 'kura', code }, subject, stderr),
             );
             const pdf = yield* runFailure(Effect.when(fs.readFile(output), fs.exists(output)));
             return { ...report, ...Record.getSomes({ pdf }) };

@@ -5,7 +5,7 @@ import { NxWorkspace } from '@rasm/nx/workspace';
 import { runProcess } from '@rasm/process/run';
 import { Array, Cache, Cause, Console, DateTime, Effect, FileSystem, Formatter, Option, Predicate, Record, Schema, Semaphore, SemVer, Struct } from 'effect';
 import { CommandLine } from 'effect/process';
-import { runSanitized } from '#/run-sanitized';
+import { runDeveloperTool } from '#/run-developer-tool';
 import { SwiftPackage } from '#/swift-package';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -72,7 +72,7 @@ const upgrade = executor(
             capacity: Number.POSITIVE_INFINITY,
             lookup: Effect.fnUntraced(function* (folder: string) {
                 const work = yield* fs.makeTempDirectoryScoped();
-                const graph = yield* runSanitized(['swift', 'package', '--package-path', folder, '--scratch-path', scratch(folder), 'show-dependencies', '--format', 'json'], { cwd: root }).pipe(
+                const graph = yield* runDeveloperTool(['swift', 'package', '--package-path', folder, '--scratch-path', scratch(folder), '--enable-all-traits', 'show-dependencies', '--format', 'json'], { cwd: root }).pipe(
                     lookups.withPermit,
                     Effect.flatMap(({ stdout }) => decodeGraph(stdout)),
                 );
@@ -136,7 +136,7 @@ const upgrade = executor(
                 ),
             { discard: true },
         );
-        yield* Effect.forEach(packages, (folder) => runSanitized(['swift', 'package', '--package-path', folder, '--scratch-path', scratch(folder), 'update', ...(dryRun ? ['--dry-run'] : [])], { cwd: root, stdin: 'inherit', stdout: 'inherit', stderr: 'inherit' }), { discard: true });
+        yield* Effect.forEach(packages, (folder) => runDeveloperTool(['swift', 'package', '--package-path', folder, '--scratch-path', scratch(folder), '--enable-all-traits', 'update', ...(dryRun ? ['--dry-run'] : [])], { cwd: root, stdin: 'inherit', stdout: 'inherit', stderr: 'inherit' }), { discard: true });
         yield* Effect.forEach(
             containers,
             Effect.fnUntraced(function* ({ lock, seed, resolve }) {
@@ -148,7 +148,7 @@ const upgrade = executor(
                           .remove(lockPath, { force: true })
                           .pipe(
                               Effect.andThen(Effect.forEach(seeded, (held) => fs.makeDirectory(dirname(lockPath), { recursive: true }).pipe(Effect.andThen(fs.symlink(relative(dirname(lock), held), lockPath))), { discard: true })),
-                              Effect.andThen(runSanitized(resolve, { cwd: root, stdin: 'inherit', stdout: 'inherit', stderr: 'inherit' })),
+                              Effect.andThen(runDeveloperTool(resolve, { cwd: root, stdin: 'inherit', stdout: 'inherit', stderr: 'inherit' })),
                           );
             }),
             { discard: true },

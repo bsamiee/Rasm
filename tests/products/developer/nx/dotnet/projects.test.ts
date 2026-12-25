@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, globSync, readFileSync, rmSync } from 'node:fs';
 import { join, posix, relative, sep } from 'node:path';
 import process, { execPath } from 'node:process';
 import plugin from '@rasm/nx-dotnet';
@@ -260,6 +260,32 @@ describe('analyzer process', () => {
         analyzer.command('echo Unhandled exception. System.IO.FileNotFoundException');
 
         await expect(workspace.write({ 'apps/App/App.csproj': projectFile() }).graph(plugin)).rejects.toSatisfy(matchError(/MsbuildAnalyzer\.dll: undecodable/v));
+    });
+
+    it('builds the analyzer again where the folder holding it lost the program and kept other files', async ({ workspace, analyzer, report, onTestFinished }) => {
+        vi.resetModules();
+        vi.doMock(import('node:url'), async (actual) => {
+            const url = await actual();
+            return { ...url, fileURLToPath: (at: string | URL) => url.fileURLToPath(at).replace(/^.*[\/\\](?=dist[\/\\]MsbuildAnalyzer\.dll$)/v, `${join(workspace.root, 'analyzer')}${sep}`) };
+        });
+        onTestFinished(() => vi.doUnmock('node:url'));
+        vi.stubEnv('NX_CACHE_DIRECTORY', join(workspace.root, '.cache/nx'));
+        const { default: published } = await import('@rasm/nx-dotnet');
+        analyzer.command(`case "$1" in
+  publish) while [ "$1" != --output ]; do shift; done; mkdir -p "$2"; echo tool > "$2/MsbuildAnalyzer.dll"; echo other > "$2/MsbuildAnalyzer.deps.json" ;;
+  *) IFS= read -r line < '${join(workspace.root, analyzer.report)}'; printf '%s\\n' "$line" ;;
+esac`);
+        const programs = () => globSync('.cache/MsbuildAnalyzer/*/MsbuildAnalyzer.dll', { cwd: workspace.root });
+        const files = { 'analyzer/MsbuildAnalyzer.csproj': {}, 'apps/App/App.csproj': {} };
+        await workspace.write(report(files)).graph(published);
+        const before = programs();
+        before.forEach((program) => {
+            rmSync(join(workspace.root, program));
+        });
+
+        const { nodes } = await workspace.write(report({ ...files, 'apps/Tool/Tool.csproj': {} })).graph(published);
+
+        expect({ before: before.length, after: programs(), found: nodes['Tool']?.data.root }).toStrictEqual({ before: 1, after: before, found: 'apps/Tool' });
     });
 
     it('refuses MSBuild projects where the package ships no analyzer, launching nothing', async ({ workspace, analyzer, report, onTestFinished }) => {

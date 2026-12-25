@@ -151,7 +151,7 @@ class Processes extends Context.Service<Processes>()('@rasm/darwin/processes', {
                 );
             }),
             taskInfo: (process: Instance) => Effect.map(readInfo(process, 'taskInfo', PROC_PIDTASKINFO, proc_taskinfo.size), (info) => ({ ...Ffi.decodeStruct(proc_taskinfo.fields)(info), ...Record.map(Ffi.decodeStruct(proc_taskinfo.units.bytes)(info), ByteSize.bytes) })),
-            descriptors: (process: Instance) => listDescriptors(process, 'descriptors').pipe(withVerifiedProcess(process, 'descriptors'), Effect.map(Struct.get('length'))),
+            descriptorCount: (process: Instance) => listDescriptors(process, 'descriptors').pipe(withVerifiedProcess(process, 'descriptors'), Effect.map(Struct.get('length'))),
             openFiles: (process: Instance) =>
                 listDescriptors(process, 'openFiles').pipe(
                     Effect.flatMap((listed) =>

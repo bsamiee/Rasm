@@ -30,7 +30,7 @@ type InputSlider<Msg, R = never> =
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const reportOf = <Msg, R>(options: InputSlider<Msg, R>, event: 'onUpdate' | 'onCommit'): ((values: readonly number[]) => Msg | undefined) => (options.range === undefined ? ([value = 0]) => options[event]?.(value) : ([start = 0, end = start]) => options[event]?.([start, end]));
+const createReport = <Msg, R>(options: InputSlider<Msg, R>, event: 'onUpdate' | 'onCommit'): ((values: readonly number[]) => Msg | undefined) => (options.range === undefined ? ([value = 0]) => options[event]?.(value) : ([start = 0, end = start]) => options[event]?.([start, end]));
 
 const InputSlider = <Msg, R = never>(h: Localized<Msg>, options: InputSlider<Msg, R>): View.Content<Msg, R> => {
     const { scale, axis = 'inline', presentation = 'track', value, key, disabled = false } = options;
@@ -41,14 +41,14 @@ const InputSlider = <Msg, R = never>(h: Localized<Msg>, options: InputSlider<Msg
     const values = value === null ? emptyValues : Array.ensure(value);
     const format = options.format ?? (presentation === 'stars' ? (stars: number) => position({ position: stars, count: scale.highest }) : undefined);
     const minimumDistance = UndefinedOr.map(thumbs, () => ('minStepsBetweenValues' in options ? (options.minStepsBetweenValues ?? 0) : 0) * scale.increment);
-    const fractionOf = (number: number) => Option.getOrElse(scale.fraction(number), () => 0);
+    const getFraction = (number: number) => Option.getOrElse(scale.fraction(number), () => 0);
     const marks = 'marks' in options ? options.marks : undefined;
     const drawMarks = () =>
         (marks === 'steps' ? scale.ticks(globalThis.Number.POSITIVE_INFINITY).map((tick) => ({ value: tick, label: undefined })) : (marks ?? [])).map((mark) =>
             h.span
                 .key(`mark-${mark.value}`)
                 .attrs({ part: 'InputSlider-mark', 'aria-hidden': 'true' })
-                .style({ '--mark': `${fractionOf(mark.value)}` })
+                .style({ '--mark': `${getFraction(mark.value)}` })
                 .children(mark.label),
         );
     const drawStars = (stars: number) =>
@@ -58,15 +58,15 @@ const InputSlider = <Msg, R = never>(h: Localized<Msg>, options: InputSlider<Msg
                 .attrs({ part: 'InputSlider-star', 'aria-hidden': 'true' })
                 .style({ '--star-fill': `${Number.clamp(stars - index, { minimum: 0, maximum: 1 })}` }),
         );
-    const ticksOf = (number: number | undefined) => UndefinedOr.map(number, (defined) => `${defined / scale.increment}`);
-    return InputField<Msg, R>(h, { ...options, named: thumbs === undefined ? 'label' : 'legend', filled: value !== null }, (field) =>
+    const toTicks = (number: number | undefined) => UndefinedOr.map(number, (defined) => `${defined / scale.increment}`);
+    return InputField<Msg, R>(h, { ...options, labelElement: thumbs === undefined ? 'label' : 'legend', filled: value !== null }, (field) =>
         Handles(h, {
             ...(key !== undefined && { key }),
             props: { tracks: { [axis]: { scale, values, ...(minimumDistance !== undefined && { minimumDistance }) } }, disabled: disabled !== false, trackPress: presentation === 'stars' ? 'round-up' : 'nearest', ...(presentation === 'ruler' && { tickSpacing: TICK_SPACING }) },
             onEmit: {
-                Updated: (event) => reportOf(options, 'onUpdate')(event.values[axis]),
-                Committed: (event) => reportOf(options, 'onCommit')(event.values[axis]),
-                Reverted: (event) => reportOf(options, 'onUpdate')(event.values[axis]),
+                Updated: (event) => createReport(options, 'onUpdate')(event.values[axis]),
+                Committed: (event) => createReport(options, 'onCommit')(event.values[axis]),
+                Reverted: (event) => createReport(options, 'onUpdate')(event.values[axis]),
                 Focused: () => undefined,
                 Inserted: () => undefined,
                 RemoveRequested: () => undefined,
@@ -74,7 +74,7 @@ const InputSlider = <Msg, R = never>(h: Localized<Msg>, options: InputSlider<Msg
             view: ({ root, input, handle, fractions, values: currentValues }) => {
                 const numbers = currentValues[axis];
                 const [first = 0, second = 1] = fractions[axis];
-                const [start, end] = thumbs === undefined ? [fractionOf(origin), first] : [first, second];
+                const [start, end] = thumbs === undefined ? [getFraction(origin), first] : [first, second];
                 const inputs = numbers.map((number, index) => {
                     const element = input(h.input.key(`input-${index}`).attrs({ 'data-visually-hidden': '', 'aria-label': thumbs?.[index], 'aria-valuetext': format?.(number) }), axis, index);
                     return thumbs === undefined ? field.control(element) : field.member(element);
@@ -89,9 +89,9 @@ const InputSlider = <Msg, R = never>(h: Localized<Msg>, options: InputSlider<Msg
                     .style({
                         '--range-start': `${Math.min(start, end)}`,
                         '--range-end': `${Math.max(start, end)}`,
-                        '--ruler-value': ticksOf(numbers[0]),
-                        '--ruler-minimum': ticksOf(scale.minimum),
-                        '--ruler-maximum': ticksOf(scale.maximum),
+                        '--ruler-value': toTicks(numbers[0]),
+                        '--ruler-minimum': toTicks(scale.minimum),
+                        '--ruler-maximum': toTicks(scale.maximum),
                         '--ruler-spacing': `${TICK_SPACING}px`,
                         '--ruler-major': `${('majorTickEvery' in options ? options.majorTickEvery : undefined) ?? 5}`,
                     })

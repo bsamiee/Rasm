@@ -10,7 +10,7 @@ const upgrade = executor(
         description: 'Moves central package versions of a solution to the newest releases their ranges and consuming frameworks allow, and pinned workload manifests to the newest releases of their feature bands',
     }),
     function* ({ dryRun, solution, workloads }, { root }) {
-        const { dotnet, binary } = yield* MsbuildAnalyzer.locate(root);
+        const { dotnet, binary } = yield* MsbuildAnalyzer.locateEvaluator(root);
         yield* runProcess([dotnet, binary, 'upgrade', solution, ...(workloads === undefined ? [] : ['--workloads', workloads]), ...(dryRun ? ['--dry-run'] : [])], { cwd: root, env: MsbuildAnalyzer.environment, stdout: 'inherit', stderr: 'inherit' });
     },
 );

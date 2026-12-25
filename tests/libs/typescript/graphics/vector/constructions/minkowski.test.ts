@@ -23,7 +23,7 @@ describe(minkowski, () => {
     });
 
     it('refuses a tolerance it would never reach', () => {
-        assert.strictEqual(minkowski(rectangle(0, 0, 1, 1), Region.of(rectangle(0, 0, 1, 1)), { tolerance: 0 }).pipe(Result.flip, Result.getOrThrow).reason._tag, 'Refused');
+        assert.strictEqual(minkowski(rectangle(0, 0, 1, 1), Region.of(rectangle(0, 0, 1, 1)), { tolerance: 0 }).pipe(Result.flip, Result.getOrThrow).reason._tag, 'InvalidArgument');
     });
 
     it('narrows a hole by the pattern swept along its edge', () => {

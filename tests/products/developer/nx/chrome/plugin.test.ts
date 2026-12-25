@@ -2,7 +2,7 @@ import { readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import chrome from '@rasm/nx-chrome';
 import { attach } from '@rasm/nx/executors/attach/executor';
-import { packageArchive } from '@rasm/nx/executors/package/executor';
+import { pack } from '@rasm/nx/executors/pack/executor';
 import { matchError } from '@rasm/testing-nx/match-error';
 import { Workspace } from '@rasm/testing-nx/workspace';
 import { Formatter, Record } from 'effect';
@@ -103,7 +103,7 @@ test('attach uploads the archive with the visible images its media suites wrote'
         .committed('clipper@1.2.4');
     const graph = await extension.graph(chrome);
 
-    await extension.execute(packageArchive, { graph, project: 'clipper', target: 'pack' });
+    await extension.execute(pack, { graph, project: 'clipper', target: 'pack' });
     await extension.execute(attach, { graph, project: 'clipper', target: 'attach' });
 
     expect(readFileSync(join(extension.root, 'uploaded.txt'), 'utf-8').trimEnd().split('\n')).toStrictEqual(['release', 'upload', 'clipper@1.2.4', '.artifacts/media/store-pages/media/screenshot-copy.png', '.artifacts/media/store-pages/media/small-promo-tile.png', 'clipper/clipper.zip']);

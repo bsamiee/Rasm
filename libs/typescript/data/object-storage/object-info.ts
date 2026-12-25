@@ -18,7 +18,7 @@ class ObjectInfo extends Schema.Opaque<ObjectInfo>()(Attributes.pipe(Schema.fiel
         ...Record.mapKeys(metadata, (name) => `${prefix.metadata}${name}`),
     });
 
-    static readonly rejectChanged = <R>(info: Effect.Effect<Pick<typeof ObjectInfo.Encoded, 'etag'>, Failure, R>, { ifMatch, ifNoneMatch }: Partial<Parameters<Provider['put']>[2]['condition']>): Effect.Effect<void, Failure, R> =>
+    static readonly checkPreconditions = <R>(info: Effect.Effect<Pick<typeof ObjectInfo.Encoded, 'etag'>, Failure, R>, { ifMatch, ifNoneMatch }: Partial<Parameters<Provider['put']>[2]['condition']>): Effect.Effect<void, Failure, R> =>
         info.pipe(
             Effect.asSome,
             Effect.catchTag('NotFound', () => Effect.succeedNone),
@@ -29,8 +29,8 @@ class ObjectInfo extends Schema.Opaque<ObjectInfo>()(Attributes.pipe(Schema.fiel
             Effect.asVoid,
         );
 
-    static readonly resolveRead = (info: Pick<typeof ObjectInfo.Encoded, 'etag' | 'size'>, { range, ...condition }: Parameters<Provider['get']>[1]) =>
-        ObjectInfo.rejectChanged(Effect.succeed(info), condition).pipe(
+    static readonly resolveRange = (info: Pick<typeof ObjectInfo.Encoded, 'etag' | 'size'>, { range, ...condition }: Parameters<Provider['get']>[1]) =>
+        ObjectInfo.checkPreconditions(Effect.succeed(info), condition).pipe(
             Effect.andThen(UndefinedOr.match(range, { onUndefined: () => Effect.undefined, onDefined: ({ start, end = info.size - 1 }) => (start < info.size ? Effect.succeed({ start, end: Math.min(end, info.size - 1) }) : Effect.fail({ _tag: 'RangeNotSatisfiable' as const })) })),
         );
 }

@@ -71,7 +71,7 @@ class Gradient extends Data.Class<{ readonly at: (position: number) => Color; re
         });
     };
 
-    eased(progression: (position: number) => number): Gradient {
+    withProgression(progression: (position: number) => number): Gradient {
         return new Gradient({ pieces: this.pieces, at: (position) => this.at(progression(Color.clampUnit(position))) });
     }
 
@@ -104,7 +104,7 @@ class Gradient extends Data.Class<{ readonly at: (position: number) => Color; re
             const isEven = Math.abs(before.length - after.length) <= allowed && before.length + after.length - length <= allowed * width;
             return isEven || width <= Number.Number.EPSILON ? [before, after] : [before, after].flatMap(refine);
         };
-        const [length, stretches] = Array.mapAccum(coarse.flatMap(refine), 0, (start, held) => [start + held.length, { ...held, start }]);
+        const [length, stretches] = Array.mapAccum(coarse.flatMap(refine), 0, (start, segment) => [start + segment.length, { ...segment, start }]);
         const total = count(length);
         return Array.makeBy(total, (index) => {
             const target = length * Option.getOrElse(Number.divide(index, total - 1), () => 0.5);
@@ -114,7 +114,7 @@ class Gradient extends Data.Class<{ readonly at: (position: number) => Color; re
                 start,
                 length: reach,
             } = Option.getOrElse(
-                Array.findFirst(stretches, (held) => held.start + held.length >= target),
+                Array.findFirst(stretches, (segment) => segment.start + segment.length >= target),
                 () => Array.getUnsafe(stretches, stretches.length - 1),
             );
             const share = Option.getOrElse(Number.divide(target - start, reach), () => 0);

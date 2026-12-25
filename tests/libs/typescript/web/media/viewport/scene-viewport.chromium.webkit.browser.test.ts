@@ -75,13 +75,13 @@ const drawings = () => {
 // --- [TESTS] ---------------------------------------------------------------------------
 
 it.effect.each([
-    { by: 'the mouse', act: (driver: Effect.Success<ReturnType<typeof open>>) => driver.point({ coords: { x: 250, y: 200 } }, { keys: '[MouseLeft>]' }, { coords: { x: 200, y: 200 } }, { coords: { x: 150, y: 200 } }, { keys: '[/MouseLeft]' }) },
+    { by: 'the mouse', act: (driver: Effect.Success<ReturnType<typeof open>>) => driver.pointer({ coords: { x: 250, y: 200 } }, { keys: '[MouseLeft>]' }, { coords: { x: 200, y: 200 } }, { coords: { x: 150, y: 200 } }, { keys: '[/MouseLeft]' }) },
     {
         by: 'a held arrow key',
-        act: ({ canvas, keys }: Effect.Success<ReturnType<typeof open>>) =>
+        act: ({ canvas, keyboard }: Effect.Success<ReturnType<typeof open>>) =>
             Effect.andThen(
                 Effect.sync(() => canvas().focus()),
-                keys('{Shift>}{ArrowLeft>2/}{/Shift}'),
+                keyboard('{Shift>}{ArrowLeft>2/}{/Shift}'),
             ),
     },
     {
@@ -107,14 +107,14 @@ it.effect(
     'tilts by a mouse pulled straight down, stops at the pole, and says the side a key reached',
     Effect.fnUntraced(function* () {
         yield* emulateMedia({ reducedMotion: 'reduce' });
-        const { canvas, keys, point, reads, shows } = yield* open('turning');
-        yield* point({ coords: { x: 200, y: 100 } }, { keys: '[MouseLeft>]' }, { coords: { x: 200, y: 250 } }, { coords: { x: 200, y: 390 } }, { keys: '[/MouseLeft]' });
+        const { canvas, keyboard, pointer, expectStatus, shows } = yield* open('turning');
+        yield* pointer({ coords: { x: 200, y: 100 } }, { keys: '[MouseLeft>]' }, { coords: { x: 200, y: 250 } }, { coords: { x: 200, y: 390 } }, { keys: '[/MouseLeft]' });
         yield* shows('top');
         canvas().focus();
-        yield* keys('{Home}');
+        yield* keyboard('{Home}');
 
         yield* shows('front');
-        yield* reads('', 'front, 100%');
+        yield* expectStatus('', 'front, 100%');
     }),
 );
 
@@ -122,11 +122,11 @@ it.effect(
     'puts the model back when Escape is pressed during a drag',
     Effect.fnUntraced(function* () {
         yield* emulateMedia({ reducedMotion: 'reduce' });
-        const { keys, point, shows } = yield* open('turning');
-        yield* point({ coords: { x: 250, y: 200 } }, { keys: '[MouseLeft>]' }, { coords: { x: 200, y: 200 } }, { coords: { x: 150, y: 200 } });
+        const { keyboard, pointer, shows } = yield* open('turning');
+        yield* pointer({ coords: { x: 250, y: 200 } }, { keys: '[MouseLeft>]' }, { coords: { x: 200, y: 200 } }, { coords: { x: 150, y: 200 } });
         yield* shows('left');
-        yield* keys('{Escape}');
-        yield* point({ coords: { x: 140, y: 200 } }, { keys: '[/MouseLeft]' });
+        yield* keyboard('{Escape}');
+        yield* pointer({ coords: { x: 140, y: 200 } }, { keys: '[/MouseLeft]' });
 
         yield* shows('front');
     }),
@@ -136,18 +136,18 @@ it.effect(
     'glides on after a throw until a press takes the model where it is, and stops at a limit without drawing on',
     Effect.fnUntraced(function* () {
         const pass = yield* heldClock;
-        const { canvas, point, shows } = yield* open('limited', '--motion-travel: 1;');
+        const { canvas, pointer, shows } = yield* open('limited', '--motion-travel: 1;');
         yield* Effect.andThen(pass(500), shows('front'));
         const shown = Effect.suspend(() => edges(canvas()));
         const at = (x: number) => ({ coords: { x, y: 200 } });
-        const thrown = Effect.all([point(at(180), { keys: '[MouseLeft>]' }), pass(20), point(at(190)), pass(20), point(at(210), { keys: '[/MouseLeft]' }), pass(16)], { discard: true });
-        yield* Effect.all([thrown, point({ keys: '[MouseLeft>]' }), pass(16)], { discard: true });
+        const thrown = Effect.all([pointer(at(180), { keys: '[MouseLeft>]' }), pass(20), pointer(at(190)), pass(20), pointer(at(210), { keys: '[/MouseLeft]' }), pass(16)], { discard: true });
+        yield* Effect.all([thrown, pointer({ keys: '[MouseLeft>]' }), pass(16)], { discard: true });
         const taken = yield* shown;
         assert.isAbove(taken.from, cornerAt((-30 * 2 * Math.PI) / SIDE) + 5);
         assert.isBelow(taken.from, cornerAt(-1) - 5);
         yield* pass(500);
         assert.approximately((yield* shown).from, taken.from, 2);
-        yield* Effect.andThen(point({ keys: '[/MouseLeft]' }), pass(500));
+        yield* Effect.andThen(pointer({ keys: '[/MouseLeft]' }), pass(500));
         assert.approximately((yield* shown).from, taken.from, 2);
         yield* Effect.andThen(thrown, pass(5000));
 
@@ -166,6 +166,7 @@ it.effect(
             return event.defaultPrevented;
         };
         yield* shows('front');
+        assert.isTrue(yield* drawings().rests);
         const before = yield* edges(canvas());
         assert.isFalse(turn({}));
         yield* Effect.repeat(nextFrame, { times: 5 });

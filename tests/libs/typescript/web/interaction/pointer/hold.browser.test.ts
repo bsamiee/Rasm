@@ -15,96 +15,96 @@ const button = page.getByRole('button', { name: 'Delete sheet' });
 it.live(
     'reports a hold once and takes the click its release would make',
     Effect.fnUntraced(function* () {
-        const { point, reads, within } = yield* openCase(HoldCases.once);
-        yield* point({ ...within(button)(20, 20), keys: '[MouseLeft>]' });
-        yield* reads('Reports', 'down held 1');
+        const { pointer, expectStatus, coordsIn } = yield* openCase(HoldCases.once);
+        yield* pointer({ ...coordsIn(button)(20, 20), keys: '[MouseLeft>]' });
+        yield* expectStatus('Reports', 'down held 1');
         yield* Effect.promise(() => expect.element(button).toHaveAttribute('data-held'));
-        yield* point({ keys: '[/MouseLeft]' });
-        yield* reads('Reports', 'down held 1 up');
-        yield* reads('Clicks', '0');
+        yield* pointer({ keys: '[/MouseLeft]' });
+        yield* expectStatus('Reports', 'down held 1 up');
+        yield* expectStatus('Clicks', '0');
     }),
 );
 
 it.live(
     'repeats while the pointer stays down and stops with it',
     Effect.fnUntraced(function* () {
-        const { point, reads, within } = yield* openCase(HoldCases.repeating);
-        yield* point({ ...within(button)(20, 20), keys: '[MouseLeft>]' });
-        yield* reads('Reports', /held 1 held 2 held 3/v);
-        yield* point({ keys: '[/MouseLeft]' });
-        yield* reads('Reports', / up$/v);
-        yield* point({ keys: '[MouseLeft>]' });
-        yield* reads('Reports', / up down held 1 held 2/v);
-        yield* point({ keys: '[/MouseLeft]' });
+        const { pointer, expectStatus, coordsIn } = yield* openCase(HoldCases.repeating);
+        yield* pointer({ ...coordsIn(button)(20, 20), keys: '[MouseLeft>]' });
+        yield* expectStatus('Reports', /held 1 held 2 held 3/v);
+        yield* pointer({ keys: '[/MouseLeft]' });
+        yield* expectStatus('Reports', / up$/v);
+        yield* pointer({ keys: '[MouseLeft>]' });
+        yield* expectStatus('Reports', / up down held 1 held 2/v);
+        yield* pointer({ keys: '[/MouseLeft]' });
     }),
 );
 
 it.live(
     'leaves a quick press to the click',
     Effect.fnUntraced(function* () {
-        const { point, reads, within } = yield* openCase(HoldCases.patient);
-        yield* point({ ...within(button)(20, 20), keys: '[MouseLeft]' });
-        yield* reads('Reports', 'down up');
-        yield* reads('Clicks', '1');
+        const { pointer, expectStatus, coordsIn } = yield* openCase(HoldCases.patient);
+        yield* pointer({ ...coordsIn(button)(20, 20), keys: '[MouseLeft]' });
+        yield* expectStatus('Reports', 'down up');
+        yield* expectStatus('Clicks', '1');
     }),
 );
 
 it.live(
     'ends where the pointer moves away before the hold',
     Effect.fnUntraced(function* () {
-        const { point, reads, within } = yield* openCase(HoldCases.patient);
-        const at = within(button);
-        yield* point({ ...at(20, 20), keys: '[MouseLeft>]' }, at(40, 20), { keys: '[/MouseLeft]' });
-        yield* reads('Reports', 'down cancelled');
+        const { pointer, expectStatus, coordsIn } = yield* openCase(HoldCases.patient);
+        const at = coordsIn(button);
+        yield* pointer({ ...at(20, 20), keys: '[MouseLeft>]' }, at(40, 20), { keys: '[/MouseLeft]' });
+        yield* expectStatus('Reports', 'down cancelled');
     }),
 );
 
 it.live(
     'goes on while the pointer crosses the icon inside the button',
     Effect.fnUntraced(function* () {
-        const { point, reads, within } = yield* openCase(HoldCases.once);
-        const at = within(page.getByTestId('icon'));
-        yield* point({ ...at(18, 10), keys: '[MouseLeft>]' }, at(23, 10));
-        yield* reads('Reports', 'down held 1');
-        yield* point({ keys: '[/MouseLeft]' });
-        yield* reads('Reports', 'down held 1 up');
+        const { pointer, expectStatus, coordsIn } = yield* openCase(HoldCases.once);
+        const at = coordsIn(page.getByTestId('icon'));
+        yield* pointer({ ...at(18, 10), keys: '[MouseLeft>]' }, at(23, 10));
+        yield* expectStatus('Reports', 'down held 1');
+        yield* pointer({ keys: '[/MouseLeft]' });
+        yield* expectStatus('Reports', 'down held 1 up');
     }),
 );
 
 it.live(
     'is held with the space bar as with the pointer',
     Effect.fnUntraced(function* () {
-        const { keys, reads } = yield* openCase(HoldCases.once);
-        yield* keys('{Tab}{ >}');
-        yield* reads('Reports', 'down held 1');
-        yield* keys('{/ }');
-        yield* reads('Reports', 'down held 1 up');
-        yield* reads('Clicks', '0');
+        const { keyboard, expectStatus } = yield* openCase(HoldCases.once);
+        yield* keyboard('{Tab}{ >}');
+        yield* expectStatus('Reports', 'down held 1');
+        yield* keyboard('{/ }');
+        yield* expectStatus('Reports', 'down held 1 up');
+        yield* expectStatus('Clicks', '0');
     }),
 );
 
 it.live(
     'leaves a quick press of the space bar to the click',
     Effect.fnUntraced(function* () {
-        const { keys, reads } = yield* openCase(HoldCases.patient);
-        yield* keys('{Tab}{ }');
-        yield* reads('Reports', 'down up');
-        yield* reads('Clicks', '1');
+        const { keyboard, expectStatus } = yield* openCase(HoldCases.patient);
+        yield* keyboard('{Tab}{ }');
+        yield* expectStatus('Reports', 'down up');
+        yield* expectStatus('Clicks', '1');
     }),
 );
 
 it.live(
     'takes the click of its own release alone, on this button and on the next one pressed',
     Effect.fnUntraced(function* () {
-        const { heard, point, reads, within } = yield* openCase(HoldCases.once);
-        const clicked = yield* heard('click');
-        yield* point({ ...within(button)(20, 40), keys: '[MouseLeft>]' });
-        yield* reads('Reports', 'down held 1');
-        yield* point({ keys: '[/MouseLeft]' });
-        yield* reads('Reports', 'down held 1 up');
+        const { recordEvents, pointer, expectStatus, coordsIn } = yield* openCase(HoldCases.once);
+        const clicked = yield* recordEvents('click');
+        yield* pointer({ ...coordsIn(button)(20, 40), keys: '[MouseLeft>]' });
+        yield* expectStatus('Reports', 'down held 1');
+        yield* pointer({ keys: '[/MouseLeft]' });
+        yield* expectStatus('Reports', 'down held 1 up');
         yield* Effect.promise(() => userEvent.click(page.getByRole('button', { name: 'Freeze' })));
         yield* Effect.promise(() => userEvent.click(button));
-        yield* reads('Clicks', '1');
+        yield* expectStatus('Clicks', '1');
         assert.deepStrictEqual(
             clicked().map(({ defaultPrevented }) => defaultPrevented),
             [true, false, false],
@@ -126,41 +126,41 @@ it.live.each([
     },
 ])('stops repeating when $by', ({ end }) =>
     Effect.gen(function* () {
-        const { point, reads, within } = yield* openCase(HoldCases.repeating);
-        yield* point({ ...within(button)(20, 40), keys: '[MouseLeft>]' });
-        yield* reads('Reports', /held 2/v);
+        const { pointer, expectStatus, coordsIn } = yield* openCase(HoldCases.repeating);
+        yield* pointer({ ...coordsIn(button)(20, 40), keys: '[MouseLeft>]' });
+        yield* expectStatus('Reports', /held 2/v);
         end();
-        yield* reads('Reports', / cancelled$/v);
+        yield* expectStatus('Reports', / cancelled$/v);
         yield* Effect.promise(() => expect.element(button).not.toHaveAttribute('data-pressing'));
-        yield* point({ keys: '[/MouseLeft]' });
-        yield* reads('Reports', / cancelled$/v);
+        yield* pointer({ keys: '[/MouseLeft]' });
+        yield* expectStatus('Reports', / cancelled$/v);
     }),
 );
 
 it.live(
     'draws from where the press landed, in the button as the page lays it out',
     Effect.fnUntraced(function* () {
-        const { point, reads, within } = yield* openCase(HoldCases.enlarged);
-        yield* point({ ...within(button)(200, 80), keys: '[MouseLeft>]' });
-        yield* reads('Reports', 'down held 1');
+        const { pointer, expectStatus, coordsIn } = yield* openCase(HoldCases.enlarged);
+        yield* pointer({ ...coordsIn(button)(200, 80), keys: '[MouseLeft>]' });
+        yield* expectStatus('Reports', 'down held 1');
         const { style } = button.element();
         assert.deepStrictEqual(
             ['--hold-x', '--hold-y', '--hold-delay'].map((name) => Math.round(Number.parseFloat(style.getPropertyValue(name)))),
             [100, 40, 150],
         );
-        yield* point({ keys: '[/MouseLeft]' });
+        yield* pointer({ keys: '[/MouseLeft]' });
     }),
 );
 
 it.live(
     'takes the middle button before the browser scrolls with it, and leaves the left one alone',
     Effect.fnUntraced(function* () {
-        const { heard, point, reads, within } = yield* openCase(HoldCases.middle);
-        const pressed = yield* heard('mousedown');
-        const at = within(button);
-        yield* point({ ...at(20, 40), keys: '[MouseMiddle]' }, { ...at(20, 40), keys: '[MouseLeft]' });
-        yield* reads('Clicks', '1');
-        yield* reads('Reports', 'down up');
+        const { recordEvents, pointer, expectStatus, coordsIn } = yield* openCase(HoldCases.middle);
+        const pressed = yield* recordEvents('mousedown');
+        const at = coordsIn(button);
+        yield* pointer({ ...at(20, 40), keys: '[MouseMiddle]' }, { ...at(20, 40), keys: '[MouseLeft]' });
+        yield* expectStatus('Clicks', '1');
+        yield* expectStatus('Reports', 'down up');
         assert.deepStrictEqual(
             pressed().map(({ button: which, defaultPrevented }) => [which, defaultPrevented]),
             [
@@ -188,10 +188,10 @@ it.live(
 it.live(
     'takes the press of a screen reader for a click and no hold',
     Effect.fnUntraced(function* () {
-        const { point, reads, within } = yield* openCase(HoldCases.patient);
+        const { pointer, expectStatus, coordsIn } = yield* openCase(HoldCases.patient);
         button.element().dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, isPrimary: true, pointerId: 7, width: 0, height: 0 }));
-        yield* point({ ...within(button)(20, 20), keys: '[MouseLeft]' });
-        yield* reads('Reports', 'down up');
-        yield* reads('Clicks', '1');
+        yield* pointer({ ...coordsIn(button)(20, 20), keys: '[MouseLeft]' });
+        yield* expectStatus('Reports', 'down up');
+        yield* expectStatus('Clicks', '1');
     }),
 );

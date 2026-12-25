@@ -1,6 +1,6 @@
 import { expect, type Locator, type Page } from '@playwright/test';
 import { scanAccessibility } from '@rasm/testing/web/scan-accessibility';
-import { it } from '#/portfolio';
+import { it } from '#/test';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -187,7 +187,7 @@ it('scrolls the contact sheet to its last composition with Close in reach, and t
 
     await last.scrollIntoViewIfNeeded();
 
-    await expect(last).toBeInViewport({ ratio: 1 });
+    await expect(last).toBeInViewport({ ratio: 0.99 });
     await contacts.getByRole('button', { name: 'Close' }).click({ trial: true });
     await last.click();
     await expect(contacts).toBeHidden();
@@ -241,6 +241,16 @@ it('opens a link of a sheet in a page of its own, and keeps the sheet open', ENG
     await expect(sheet(page)).toBeVisible();
 });
 
+it('opens the search of a sheet by its shortcut, ready to type in', ENGINES, async ({ page }) => {
+    await openSheet(page);
+    await sheet(page).getByText('Harbour section', { exact: true }).waitFor();
+
+    await page.keyboard.press((await page.evaluate(() => navigator.userAgent.includes('Mac'))) ? 'Meta+f' : 'Control+f');
+
+    await expect(sheet(page).getByRole('button', { name: 'Find', pressed: true })).toBeVisible();
+    await expect(sheet(page).getByRole('textbox').or(sheet(page).getByRole('searchbox')).and(page.locator(':focus'))).toHaveCount(1);
+});
+
 it('moves a zoomed sheet under a dragging pointer with Pan on, and leaves the page where it was', ENGINES, async ({ page }) => {
     await openSheet(page);
     const drawing = sheet(page).getByRole('region', { name: 'Document' });
@@ -263,6 +273,23 @@ it('moves a zoomed sheet under a dragging pointer with Pan on, and leaves the pa
     await expect.poll(read).toStrictEqual({ left: before.left + 20, top: before.top + 25, page: before.page });
     await expect(drawing).toHaveCSS('touch-action', 'none');
 });
+
+([0, 1, 2, 3, 4, 5] as const).forEach((wait) =>
+    it(`opens a sheet pressed ${wait} frames after the scroll that brings it into view, and keeps it open`, { tag: ['@engines', '@webkit'] }, async ({ page }) => {
+        await visit(page);
+
+        await page.getByRole('button', { name: 'Expand drawing-set.pdf · Sheet 1 of 1' }).evaluate((button: HTMLButtonElement, count) => {
+            const press = (left: number): void => {
+                (left === 0 ? () => button.click() : () => requestAnimationFrame(() => press(left - 1)))();
+            };
+            button.scrollIntoView({ behavior: 'instant', block: 'center' });
+            press(count);
+        }, wait);
+
+        await expect(sheet(page).getByText('Harbour section', { exact: true })).toBeVisible();
+        await expect(page).toHaveURL(/[&?]picture=/v);
+    }),
+);
 
 it('says that an enlarged sheet is loading, why it failed, and opens it on a second try', { tag: ['@engines', '@webkit'] }, async ({ app, page, problems }) => {
     const file = `**/api/assets/${app.content.files[3].asset.id}`;

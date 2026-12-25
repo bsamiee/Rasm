@@ -55,7 +55,7 @@ describe(Color, () => {
 
     it.each([
         { name: 'Bradford by default', method: undefined, expected: [0.48752, 0.39613, 0.39693] },
-        { name: 'CAT16', method: Color.Adaptation.make('CAT16'), expected: [0.49198, 0.39944, 0.39633] },
+        { name: 'CAT16', method: Color.AdaptationTransform.make('CAT16'), expected: [0.49198, 0.39944, 0.39633] },
     ] as const)('adapts a stimulus from D50 to D65 as colour-science does by $name', ({ method, expected }) => {
         const adapted = Color.of(spaces.XYZ_D65, [0.5, 0.4, 0.3]).adapt(Color.of(spaces.XYZ_D65, [0.96422, 1, 0.82521]), Color.of(spaces.XYZ_D65, [0.95047, 1, 1.08883]), method);
         assert.deepStrictEqual(deviations(adapted.coords, expected, 1e-4), []);
@@ -100,7 +100,7 @@ describe(Color, () => {
 
     it('moves a color to the lightness where it first meets a contrast level, keeping it chromatic and in gamut', () => {
         const solved = Color.of(spaces.sRGB, [0.45, 0.58, 0.92])
-            .withContrast([Color.white], { level: { WCAG21: 7 } })
+            .withContrast([Color.white], { requirement: { WCAG21: 7 } })
             .pipe(Result.getOrThrow);
         assert.isAtLeast(solved.contrast(Color.white), 7);
         assert.closeTo(solved.contrast(Color.white), 7, 1e-2);
@@ -110,7 +110,7 @@ describe(Color, () => {
 
     it('finds the lightness between two backdrops that reads on both, where neither black nor white does', () => {
         const solved = Color.of(spaces.sRGB, [0.95, 0.75, 0.75])
-            .withContrast([Color.black, Color.white], { level: { WCAG21: 4.5 } })
+            .withContrast([Color.black, Color.white], { requirement: { WCAG21: 4.5 } })
             .pipe(Result.getOrThrow);
         assert.isAtLeast(solved.contrast(Color.black), 4.5);
         assert.isAtLeast(solved.contrast(Color.white), 4.5);
@@ -118,7 +118,7 @@ describe(Color, () => {
 
     it('states what no lightness meets, and holds the color that comes closest', () => {
         const { reason, closest } = Color.of(spaces.sRGB, [0.5, 0.5, 0.5])
-            .withContrast([Color.white], { level: { WCAG21: 22 } })
+            .withContrast([Color.white], { requirement: { WCAG21: 22 } })
             .pipe(Result.flip, Result.getOrThrow);
         assert.strictEqual(closest?.toHex(), '#000000');
         assert(reason._tag === 'Unsolved');

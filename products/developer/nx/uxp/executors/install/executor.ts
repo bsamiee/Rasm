@@ -10,7 +10,7 @@ const install = executor(Schema.Struct({}).annotate({ description: 'Installs the
     const [fs, path, held] = yield* Effect.all([FileSystem.FileSystem, Path.Path, sources]);
     const files = held.map((file) => path.join(root, file));
     yield* Effect.forEach(
-        yield* UxpPackage.unpacked(files),
+        yield* UxpPackage.readUnpacked(files),
         Effect.fnUntraced(function* ({ manifest, folder }) {
             const entries = files.flatMap((file) =>
                 Option.firstSomeOf([Option.liftPredicate(path.relative(folder, file), NxWorkspace.isContained), Option.fromNullishOr(/(?<=^|\/)[^\/]*\.uxpaddon(?=\/|$).*/v.exec(file)?.[0])]).pipe(

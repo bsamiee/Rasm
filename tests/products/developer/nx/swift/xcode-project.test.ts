@@ -1,5 +1,5 @@
 import { XcodeProject } from '@rasm/nx-swift/xcode-project';
-import { Runtime } from '@rasm/nx/runtime';
+import { NxRuntime } from '@rasm/nx/runtime';
 import { describe, expect } from 'vitest';
 import { test } from '@rasm/testing-nx/xcode-workspace';
 
@@ -9,7 +9,7 @@ const CONFIGS = { kind: 'group', name: 'Configs', path: 'Configs', children: [{ 
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-describe(XcodeProject.analyze, () => {
+describe(XcodeProject.read, () => {
     test('reads configurations, xcconfig includes, conditional settings, expanded macros, test plans, and the SUFeedURL of an archive', async ({ workspace, application, plist }) => {
         workspace.write({
             ...application('Viewer.xcodeproj', {
@@ -37,7 +37,7 @@ describe(XcodeProject.analyze, () => {
         const {
             failures,
             containers: [viewer, apps],
-        } = await Runtime(XcodeProject.analyze(workspace.root, ['Viewer.xcodeproj/project.xcproj', 'Apps.xcworkspace/contents.xcworkspacedata']));
+        } = await NxRuntime(XcodeProject.read(workspace.root, ['Viewer.xcodeproj/project.xcproj', 'Apps.xcworkspace/contents.xcworkspacedata']));
 
         expect({ failures, inputs: viewer?.inputs, projects: viewer?.projects, products: viewer?.products, buildFiles: viewer?.buildFiles, archive: viewer?.schemes[0]?.archive, plans: viewer?.schemes[0]?.plans, members: apps?.projects }).toStrictEqual({
             failures: [],
@@ -69,7 +69,7 @@ describe(XcodeProject.analyze, () => {
     ])('fails a container holding $case, naming the file at fault', async ({ container, project, settings, files, failure }, { workspace, application }) => {
         workspace.write({ ...application(container, { project, target: { 'build-settings': settings } }), ...files });
 
-        const { failures, containers } = await Runtime(XcodeProject.analyze(workspace.root, [`${container}/project.xcproj`]));
+        const { failures, containers } = await NxRuntime(XcodeProject.read(workspace.root, [`${container}/project.xcproj`]));
 
         expect(containers).toStrictEqual([]);
         expect(failures.map(({ error }) => error.message)).toStrictEqual([expect.stringMatching(failure)]);
@@ -78,13 +78,18 @@ describe(XcodeProject.analyze, () => {
     test('reads the value a setting states for the SDK of its target, and looks for no file below a base a setting of Xcode places', async ({ workspace, application }) => {
         workspace.write({
             ...application('Viewer.xcodeproj', {
-                project: { files: [{ path: '<USER:SHARED_SOURCES>/Shared', 'target-membership': ['Viewer'], children: [{ path: 'Shared.swift', 'target-membership': ['Viewer'] }] }, { path: 'App.swift', 'target-membership': ['Viewer'] }] },
+                project: {
+                    files: [
+                        { path: '<USER:SHARED_SOURCES>/Shared', 'target-membership': ['Viewer'], children: [{ path: 'Shared.swift', 'target-membership': ['Viewer'] }] },
+                        { path: 'App.swift', 'target-membership': ['Viewer'] },
+                    ],
+                },
                 target: { 'build-settings': { CODE_SIGN_ENTITLEMENTS: 'Missing.entitlements', 'CODE_SIGN_ENTITLEMENTS[sdk=macosx*]': 'Mac.entitlements', 'CODE_SIGN_ENTITLEMENTS[sdk=iphoneos*]': 'Phone.entitlements' } },
             }),
             'Mac.entitlements': '',
         });
 
-        const { containers, failures } = await Runtime(XcodeProject.analyze(workspace.root, ['Viewer.xcodeproj/project.xcproj']));
+        const { containers, failures } = await NxRuntime(XcodeProject.read(workspace.root, ['Viewer.xcodeproj/project.xcproj']));
 
         expect({ failures, inputs: containers[0]?.inputs, buildFiles: containers[0]?.buildFiles }).toStrictEqual({ failures: [], inputs: ['Mac.entitlements'], buildFiles: ['App.swift', 'Sources'] });
     });
@@ -95,7 +100,7 @@ describe(XcodeProject.analyze, () => {
     ])('archives a scheme by $case', async ({ actions, archive }, { workspace, application }) => {
         workspace.write(application('Viewer.xcodeproj', { target: { 'build-settings': { 'SKIP_INSTALL[config=Release]': 'YES' } }, actions }));
 
-        const { containers } = await Runtime(XcodeProject.analyze(workspace.root, ['Viewer.xcodeproj/project.xcproj']));
+        const { containers } = await NxRuntime(XcodeProject.read(workspace.root, ['Viewer.xcodeproj/project.xcproj']));
 
         expect(containers[0]?.schemes[0]?.archive).toStrictEqual(archive);
     });

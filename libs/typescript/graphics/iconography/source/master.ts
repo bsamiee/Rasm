@@ -56,10 +56,10 @@ class Master extends Schema.Class<Master, { readonly brand: unique symbol }>('Ma
                 ),
             );
             const attribute = <A>(name: string, decode: (raw: string) => Result.Result<A, Schema.SchemaError>) => Result.transposeMapOption(Record.get(root.attributes, name), (value) => Result.mapError(decode(value), IconographyError.from({ _tag: 'Attribute', name, value }, subject)));
-            const { viewBox, ...stated } = yield* Result.all({ viewBox: attribute('viewBox', decodeViewBox), width: attribute('width', decodeDimension), height: attribute('height', decodeDimension), preserveAspectRatio: attribute('preserveAspectRatio', decodeAspectRatio) });
-            const size = yield* Result.fromOption(Length.natural({ ...stated, viewBox }), IconographyError.from({ _tag: 'Attribute', name: 'viewBox' }, subject));
+            const { viewBox, ...dimensions } = yield* Result.all({ viewBox: attribute('viewBox', decodeViewBox), width: attribute('width', decodeDimension), height: attribute('height', decodeDimension), preserveAspectRatio: attribute('preserveAspectRatio', decodeAspectRatio) });
+            const size = yield* Result.fromOption(Length.natural({ ...dimensions, viewBox }), IconographyError.from({ _tag: 'Attribute', name: 'viewBox' }, subject));
             const source = Predicate.isString(input) ? input.replace(/^\u{FEFF}/v, '') : new TextDecoder().decode(input);
-            return Master.make({ source, root, ...stated, viewBox: Option.getOrElse(viewBox, () => Box.make({ x: 0, y: 0, ...size })), sourcePath, opticalSize });
+            return Master.make({ source, root, ...dimensions, viewBox: Option.getOrElse(viewBox, () => Box.make({ x: 0, y: 0, ...size })), sourcePath, opticalSize });
         });
 
     get subject(): string {
@@ -90,8 +90,8 @@ class Master extends Schema.Class<Master, { readonly brand: unique symbol }>('Ma
         ];
     }
 
-    inert(): Xml.Element {
-        return withoutScripts(this.root);
+    removeScripts(): Xml.Element {
+        return removeScripts(this.root);
     }
 
     elements(): readonly Xml.Element[] {
@@ -151,10 +151,10 @@ const executableFindings = (attribute: string, value: string): readonly (typeof 
     return findingsWhere([/^on/iv.test(attribute), { _tag: 'EventHandler', attribute }], [/^(?:java|vb)script:$/v.test(link?.protocol ?? '') || media?.isHTML() === true || media?.isXML() === true, { _tag: 'ExecutableUrl', scheme: link?.protocol.slice(0, -1) ?? '' }]);
 };
 
-const withoutScripts = (element: Xml.Element): Xml.Element => ({
+const removeScripts = (element: Xml.Element): Xml.Element => ({
     ...element,
     attributes: Record.filter(element.attributes, (value, name) => executableFindings(name, value).length === 0),
-    children: element.children.filter((child) => Predicate.isString(child) || child.localName !== 'script').map((child) => (Predicate.isString(child) ? child : withoutScripts(child))),
+    children: element.children.filter((child) => Predicate.isString(child) || child.localName !== 'script').map((child) => (Predicate.isString(child) ? child : removeScripts(child))),
 });
 
 const linkedImages = ({ localName, attributes }: Pick<Xml.Element, 'localName' | 'attributes'>): readonly string[] => (/image$/iv.test(localName ?? '') ? Record.values(Record.filter(attributes, (_, name) => /(?:^|:)href$/v.test(name))).map(String.trim) : []);

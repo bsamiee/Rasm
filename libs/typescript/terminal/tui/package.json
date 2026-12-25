@@ -1,7 +1,7 @@
 {
     "name": "@rasm/tui",
     "version": "0.1.0",
-    "description": "Terminal UI SDK over Effect UI and OpenTUI: host over a live renderer, theme solved from the detected terminal, key maps, command tables, overlays that answer an effect, and widgets",
+    "description": "Terminal UI SDK over Effect UI and OpenTUI: host over a live renderer, theme solved from the detected terminal, keymaps, command tables, overlays that answer an effect, and widgets",
     "files": [
         "dist/**/*.js",
         "dist/**/*.d.ts"

@@ -4,7 +4,8 @@ import { Checkbox, CheckboxGroup, Input, RadioGroup } from 'effect/ui/kit';
 import { decorate } from '#/decorate';
 import { ListItem } from '#/display/list-item';
 import { InputField } from '#/input/field';
-import { joinSlots, type OptionInput, type Options, OptionSelection } from '#/input/option-selection';
+import { joinSlots } from '#/input/join-slots';
+import { type OptionInput, type Options, OptionSelection } from '#/input/option-selection';
 import type { Localized } from '#/localization';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -48,7 +49,7 @@ const InputChoice = <Value, Msg, R = never>(
     const disabled = (frame.disabled ?? false) !== false;
     const optionKeys = keys === undefined ? [] : shortcuts[keys];
     const describeRow = (row: (typeof rows)[number], index: number) => ({ item: { ...row, trailing: joinSlots(h, row.trailing, optionKeys[index] === undefined ? undefined : h.kbd.attr('aria-hidden', 'true').children(optionKeys[index])) }, shortcut: optionKeys[index] });
-    return InputField(h, { ...frame, named: 'legend', filled: selection.selectedRows.length > 0 }, (field) => {
+    return InputField(h, { ...frame, labelElement: 'legend', filled: selection.selectedRows.length > 0 }, (field) => {
         const attributes = { 'data-presentation': presentation };
         return h.div.attr('part', 'choice').children(
             multiple === true
@@ -65,14 +66,14 @@ const InputChoice = <Value, Msg, R = never>(
                                       const { item, shortcut } = describeRow(row, index);
                                       return Box(h, {
                                           key: row.id,
-                                          props: { value: row.id, disabled: row.disabled !== undefined && row.disabled !== false },
+                                          props: { value: row.id, disabled: row.disabled !== undefined && row.disabled !== false, readOnly: frame.busy },
                                           view: (checkbox) => ListItem(h, { ...item, leading: joinSlots(h, presentation === 'segments' ? undefined : checkbox.indicator(h.span), row.leading) }, checkbox.root(field.member(h.button)).attr('aria-keyshortcuts', shortcut)),
                                       });
                                   }),
                               ),
                   })
                 : Radios(h, {
-                      props: { value: selectedIds[0] ?? null, items: rows.map(({ id, disabled: rowDisabled = false }) => ({ value: id, disabled: rowDisabled !== false })), disabled, required: frame.required, invalid: field.invalid },
+                      props: { value: selectedIds[0] ?? null, items: rows.map(({ id, disabled: rowDisabled = false }) => ({ value: id, disabled: rowDisabled !== false })), disabled, readOnly: frame.busy, required: frame.required, invalid: field.invalid },
                       onEmit: ({ value }) => select([value]),
                       view: (group) =>
                           group

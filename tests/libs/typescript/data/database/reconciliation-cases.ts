@@ -12,7 +12,7 @@ import { SqlClient, type SqlError } from 'effect/sql';
 const person = { id: Schema.String, label: Schema.String, rank: Schema.Int };
 const people = Table.make('people', person);
 const pets = Table.make('pets', { id: Schema.String, ownerId: Schema.String });
-const persons = Table.make('persons', { id: Schema.String, title: Schema.String, rank: Schema.Int }, { renamedFrom: 'people', renamed: { title: 'label' } });
+const persons = Table.make('persons', { id: Schema.String, title: Schema.String, rank: Schema.Int }, { renamedFrom: 'people', previousNames: { title: 'label' } });
 const peopleWithoutRank = Table.make('people', Struct.omit(person, ['rank']));
 const peopleRankRetired = Table.make('people', peopleWithoutRank.schema.fields, { retired: ['rank'] });
 const peopleWithState = Table.make('people', { ...person, note: Schema.NullOr(Schema.String), state: Schema.String }, { defaults: { state: 'open' } });
@@ -24,14 +24,14 @@ const peopleNoteRetired = Table.make('people', person, { retired: ['note'] });
 const peopleLabelRetyped = Table.make('people', { ...person, label: Schema.Int });
 const sides = Schema.Literals(['left', 'middle', 'right']);
 const ringed = Table.make('rings', { id: Schema.String, one: Schema.String, two: sides, three: sides });
-const turned = Table.make('rings', { id: Schema.String, one: sides, two: Schema.String, three: sides }, { renamed: { two: 'one', three: 'two', one: 'three' }, retype: ['one', 'two', 'three'] });
-const uniform = Table.make('rings', { id: Schema.String, one: sides, two: sides, three: sides }, { renamed: { two: 'one', three: 'two', one: 'three' }, retype: ['one', 'two', 'three'] });
+const turned = Table.make('rings', { id: Schema.String, one: sides, two: Schema.String, three: sides }, { previousNames: { two: 'one', three: 'two', one: 'three' }, retype: ['one', 'two', 'three'] });
+const uniform = Table.make('rings', { id: Schema.String, one: sides, two: sides, three: sides }, { previousNames: { two: 'one', three: 'two', one: 'three' }, retype: ['one', 'two', 'three'] });
 const left = 'leftxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx';
 const right = 'rightxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx';
 const spent = 'spentxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx';
 const spare = 'sparexxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx';
 const longNamed = Table.make('lengths', { id: Schema.String, [left]: Schema.String, [right]: Schema.String, [spent]: Schema.String, [spare]: Schema.String }, { indexes: [{ columns: [left] }, { columns: [right] }] });
-const longTraded = Table.make('lengths', { id: Schema.String, [left]: Schema.String, [right]: Schema.String, [spent]: Schema.String }, { renamed: { [left]: right, [right]: left, [spent]: spare }, retired: [spent], indexes: [{ columns: [left] }, { columns: [right] }] });
+const longTraded = Table.make('lengths', { id: Schema.String, [left]: Schema.String, [right]: Schema.String, [spent]: Schema.String }, { previousNames: { [left]: right, [right]: left, [spent]: spare }, retired: [spent], indexes: [{ columns: [left] }, { columns: [right] }] });
 const unions = Table.make('unions', { id: Schema.String, real: Schema.Union([Schema.Literal(1), Schema.Finite]), whole: Schema.Union([Schema.Literal(1), Schema.Int]), text: Schema.Union([Schema.FiniteFromString, Schema.String]) });
 const kinds = {
     text: Schema.String,
@@ -286,7 +286,7 @@ const reconciliationCases = {
                             ...(owner ? [['owner', Schema.String] as const] : []),
                         ]);
                         const table = Table.make(next.table, fields, {
-                            renamed,
+                            previousNames: renamed,
                             retired: next.retired,
                             retype: [...columns.map(Struct.get('name')), ...next.extras],
                             indexes: columns.filter(({ index }) => index !== 'none').map(({ name, index }) => ({ columns: [name] as const, ...(linked && index === 'partial' && { where: { [name]: { not: null } } }) })),

@@ -1,5 +1,5 @@
 import { PDF, type PDFPage } from '@libpdf/core';
-import { Document } from '@rasm/pdf/document';
+import { PdfDocument } from '@rasm/pdf/document';
 import { Effect } from 'effect';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -13,7 +13,7 @@ const samplePdf = (...pages: readonly { readonly width?: number; readonly height
             draw?.(page);
         });
         return pdf.save();
-    }).pipe(Effect.flatMap((bytes) => Document.open(bytes)));
+    }).pipe(Effect.flatMap((bytes) => PdfDocument.open(bytes)));
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

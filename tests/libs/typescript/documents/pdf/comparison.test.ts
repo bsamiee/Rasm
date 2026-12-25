@@ -73,10 +73,10 @@ describe('document comparison', () => {
             ]);
             const compared = yield* Stream.runCollect(Stream.fromIterable([blank, marked]).pipe(Stream.flatMap((after) => new Comparison({ before: blank, after }).pixels({ resolution: 144, antialiasing: true }))));
             const partly = yield* Stream.runCollect(new Comparison({ before: blank, after: marked }).pixels({ resolution: 144, antialiasing: true, ignored: [Box.make({ x: 10, y: 30, width: 50, height: 40 }), Box.make({ x: 150, y: 140, width: 400, height: 30 })] }));
-            assert.deepStrictEqual(partly.filter(Comparison.PageDifference.guards.Compared).map(Struct.pick(['mismatched', 'regions'])), [{ mismatched: 4 * 20 * 30, regions: [Box.make({ x: 130, y: 140, width: 20, height: 30 })] }]);
-            assert.deepStrictEqual(compared.filter(Comparison.PageDifference.guards.Compared).map(Struct.pick(['mismatched', 'regions'])), [
-                { mismatched: 0, regions: [] },
-                { mismatched: 4 * (30 * 20 + 40 * 30), regions: [Box.make({ x: 20, y: 40, width: 30, height: 20 }), Box.make({ x: 130, y: 140, width: 40, height: 30 })] },
+            assert.deepStrictEqual(partly.filter(Comparison.PageDifference.guards.Compared).map(Struct.pick(['mismatchedPixels', 'regions'])), [{ mismatchedPixels: 4 * 20 * 30, regions: [Box.make({ x: 130, y: 140, width: 20, height: 30 })] }]);
+            assert.deepStrictEqual(compared.filter(Comparison.PageDifference.guards.Compared).map(Struct.pick(['mismatchedPixels', 'regions'])), [
+                { mismatchedPixels: 0, regions: [] },
+                { mismatchedPixels: 4 * (30 * 20 + 40 * 30), regions: [Box.make({ x: 20, y: 40, width: 30, height: 20 }), Box.make({ x: 130, y: 140, width: 40, height: 30 })] },
             ]);
         }),
     );
@@ -118,8 +118,8 @@ describe('document comparison', () => {
         'patches only pages whose contents differ',
         Effect.fnUntraced(function* () {
             const [plain, stroked] = yield* Effect.all([samplePdf({}, {}), samplePdf({}, { draw: (page) => page.drawLine({ start: { x: 10, y: 10 }, end: { x: 100, y: 10 }, thickness: 0.2, color: rgb(0, 0, 0) }) })]);
-            const { pages, differences } = yield* new Comparison({ before: plain, after: stroked }).structure;
-            assert.deepStrictEqual([pages, differences.map(({ page }) => page)], [{ before: 2, after: 2 }, [1]]);
+            const { pageCounts, differences } = yield* new Comparison({ before: plain, after: stroked }).inventories;
+            assert.deepStrictEqual([pageCounts, differences.map(({ page }) => page)], [{ before: 2, after: 2 }, [1]]);
         }),
     );
 });

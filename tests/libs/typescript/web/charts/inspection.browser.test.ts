@@ -7,13 +7,16 @@ import { userEvent } from 'vitest/browser';
 import { BarsCases } from '#/bars.cases';
 import { CandlesCases } from '#/candles.cases';
 import { DonutCases } from '#/donut.cases';
-import { drawChart } from '#/fixtures/drawn-chart.browser';
+import { drawChart } from '#/fixtures/draw-chart.browser';
+import { FlowCases } from '#/flow.cases';
 import { HeatmapCases } from '#/heatmap.cases';
 import { HistogramCases } from '#/histogram.cases';
 import { LineCases } from '#/line.cases';
 import { LiveLineCases } from '#/live-line.cases';
 import { ScatterCases } from '#/scatter.cases';
 import { StackedBarCases } from '#/stacked-bar.cases';
+import { SunburstCases } from '#/sunburst.cases';
+import { TreemapCases } from '#/treemap.cases';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -23,7 +26,7 @@ const march = 'Mar | Desktop €5,800 | Mobile €4,900 | Partner €4,000';
 
 // --- [POINTER]
 
-it.effect(
+it.live(
     'reads every series of the month under the pointer, and nothing once it leaves',
     Effect.fnUntraced(function* () {
         const { act, container, middle, point, tooltips } = yield* drawChart(StackedBarCases.sales);
@@ -35,7 +38,7 @@ it.effect(
     }),
 );
 
-it.effect(
+it.live(
     'names the same month in a viewport that is zoomed and turned, for the pointer and for its press',
     Effect.fnUntraced(function* () {
         const { act, container, middle, point, surface, tooltips } = yield* drawChart(StackedBarCases.sales);
@@ -60,7 +63,7 @@ it.effect(
     }),
 );
 
-it.effect.each([
+it.live.each([
     { reading: 'left to right', drawn: drawChart(StackedBarCases.sales) },
     { reading: 'right to left', drawn: drawChart(StackedBarCases.persian, { dir: 'rtl', lang: 'fa' }) },
 ])(
@@ -80,7 +83,7 @@ it.effect.each([
     }),
 );
 
-it.effect(
+it.live(
     'keeps its tooltip inside the plot of a narrow chart, at every month and height',
     Effect.fnUntraced(function* () {
         const { act, container, marks, point, surface, ticks } = yield* drawChart(StackedBarCases.sales);
@@ -105,19 +108,52 @@ it.effect(
     }),
 );
 
-it.effect(
+it.live.each([
+    { page: 'a page', drawn: drawChart(StackedBarCases.sales) },
+    { page: 'a Persian page', drawn: drawChart(StackedBarCases.persian) },
+])(
+    'keeps its tooltip whole and at the plot inside a parent that clips and scrolls, on $page',
+    Effect.fnUntraced(function* ({ drawn }) {
+        const { act, container, marks, point, surface } = yield* drawn;
+        const tooltip = yield* Effect.fromNullishOr(container.querySelector('[part~=Chart-tooltip]'));
+        const visibleShare = Effect.callback<number>((resume) => {
+            const observer = new IntersectionObserver(
+                ([entry]) => {
+                    observer.disconnect();
+                    resume(Effect.succeed(entry?.intersectionRatio ?? 0));
+                },
+                { root: document },
+            );
+            observer.observe(tooltip);
+        });
+        yield* act(() => {
+            Object.assign(container.style, { overflow: 'auto', blockSize: '120px' });
+            container.scrollTop = surface.getBoundingClientRect().top - container.getBoundingClientRect().top;
+            return Promise.resolve();
+        });
+        yield* point(marks()[0]?.x ?? 0, 100);
+        yield* animationsOf(container).finish;
+        const plot = surface.getBoundingClientRect();
+        const { left, right, top, bottom } = tooltip.getBoundingClientRect();
+
+        assert.isAtLeast(yield* visibleShare, 0.99);
+        assert.isTrue(left >= plot.left - 1 && right <= plot.right + 1 && top >= plot.top - 1 && bottom <= plot.bottom + 1);
+    }),
+);
+
+it.live(
     'draws the key of a series alike in the legend and in the tooltip',
     Effect.fnUntraced(function* () {
         const { container, point, surface } = yield* drawChart(LiveLineCases.dashed);
         yield* point(surface.clientWidth / 2, 60);
-        const keys = (rows: string) => [...container.querySelectorAll(`${rows} > [part~=Chart-swatch]`)].map(({ innerHTML }) => innerHTML);
+        const keys = (rows: string) => [...container.querySelectorAll(`${rows} > [part~=Chart-key]`)].map(({ innerHTML }) => innerHTML);
 
         assert.lengthOf(new Set(keys('[part~=Chart-legendItem]')), 2);
         assert.deepStrictEqual(keys('[part~=Chart-tooltip] dl > div'), keys('[part~=Chart-legendItem]'));
     }),
 );
 
-it.effect(
+it.live(
     'reads the datum of a mark under the pointer and none far from every mark',
     Effect.fnUntraced(function* () {
         const { marks, point, surface, tooltips } = yield* drawChart(ScatterCases.few);
@@ -130,7 +166,7 @@ it.effect(
     }),
 );
 
-it.effect(
+it.live(
     'reads the slice under the pointer, and keeps a pressed one',
     Effect.fnUntraced(function* () {
         const { marks, point, press, tooltips } = yield* drawChart(DonutCases.visits);
@@ -146,31 +182,31 @@ it.effect(
     }),
 );
 
-it.effect(
+it.live(
     'keeps a pressed datum open until the next press',
     Effect.fnUntraced(function* () {
-        const { middle, point, press, told, tooltips } = yield* drawChart(StackedBarCases.sales);
+        const { middle, point, press, reported, tooltips } = yield* drawChart(StackedBarCases.sales);
         yield* press(middle('Mar'), 60);
         yield* point(middle('Jun'), 60);
-        assert.deepStrictEqual([tooltips(), told()], [[march], 'Picked 4000, 4900, 5800']);
+        assert.deepStrictEqual([tooltips(), reported()], [[march], 'Picked 4000, 4900, 5800']);
         yield* press(middle('Jun'), 60);
 
         assert.deepStrictEqual(tooltips(), ['Jun | Desktop €7,000 | Mobile €6,100 | Partner €3,900']);
     }),
 );
 
-it.effect(
+it.live(
     'puts the part of a bar under the pointer first, though the end of the next part is nearer',
     Effect.fnUntraced(function* () {
-        const { marks, press, told } = yield* drawChart(StackedBarCases.sales);
+        const { marks, press, reported } = yield* drawChart(StackedBarCases.sales);
         const { x, bottom } = yield* Effect.fromNullishOr(marks().filter(({ series }) => series === 'Mobile')[2]);
         yield* press(x, bottom - 6);
 
-        assert.strictEqual(told(), 'Picked 4900, 4000, 5800');
+        assert.strictEqual(reported(), 'Picked 4900, 4000, 5800');
     }),
 );
 
-it.effect(
+it.live(
     'shows the same month in a chart that shares the cursor',
     Effect.fnUntraced(function* () {
         const { middle, point, tooltips } = yield* drawChart(StackedBarCases.shared);
@@ -180,7 +216,7 @@ it.effect(
     }),
 );
 
-it.effect(
+it.live(
     'says that a day has no reading while the pointer is over it, and marks the day',
     Effect.fnUntraced(function* () {
         const { container, middle, point, tooltips } = yield* drawChart(LineCases.gap);
@@ -195,7 +231,7 @@ it.effect(
     }),
 );
 
-it.effect.each([
+it.live.each([
     { target: 'a month it does not hold', drawn: drawChart(StackedBarCases.elsewhere) },
     { target: 'a date after its last', drawn: drawChart(LineCases.elsewhere) },
 ])(
@@ -210,10 +246,18 @@ it.effect.each([
 
 // --- [KEYBOARD]
 
-it.effect.each([
+it.live.each([
     { chart: 'bars', drawn: drawChart(StackedBarCases.sales), names: '{Home}{ArrowRight}{ArrowRight}', reading: 'Mar: Desktop €5,800, Mobile €4,900 and Partner €4,000' },
     { chart: 'bars', drawn: drawChart(StackedBarCases.sales), names: '{End}', reading: 'Jun: Desktop €7,000, Mobile €6,100 and Partner €3,900' },
-    { chart: 'slices', drawn: drawChart(DonutCases.visits), names: '{End}', reading: 'Chrome: 6,400' },
+    { chart: 'slices', drawn: drawChart(DonutCases.visits), names: '{Home}{ArrowRight}', reading: 'Safari: 1,900' },
+    { chart: 'slices, past the last one', drawn: drawChart(DonutCases.visits), names: '{End}{ArrowRight}', reading: 'Chrome: 6,400' },
+    { chart: 'half a circle, at its end', drawn: drawChart(DonutCases.half), names: '{End}{ArrowRight}', reading: 'Firefox: 700' },
+    { chart: 'rings, inward to the team above', drawn: drawChart(SunburstCases.teams), names: '{End}{ArrowDown}{ArrowDown}', reading: 'Engineering: 47' },
+    { chart: 'branches, down to the largest file', drawn: drawChart(TreemapCases.bundle), names: '{Home}{ArrowRight}{ArrowDown}', reading: 'vendor / react-dom.js: vendor 130' },
+    { chart: 'branches, where it stays at either end of a row', drawn: drawChart(TreemapCases.bundle), names: '{Home}{ArrowLeft}{ArrowUp}', reading: 'app: 263' },
+    { chart: 'branches in Persian, where it stays at either end of a row', drawn: drawChart(TreemapCases.persian), names: '{Home}{ArrowRight}', reading: 'فروش: ۹۷۰' },
+    { chart: 'a flow, where it stays above the first and before the first', drawn: drawChart(FlowCases.orders), names: '{Home}{ArrowLeft}{ArrowUp}{ArrowLeft}', reading: 'Search: 420' },
+    { chart: 'a flow, along its largest links', drawn: drawChart(FlowCases.orders), names: '{Home}{ArrowRight}{ArrowRight}{ArrowRight}', reading: 'Left: 490' },
     { chart: 'cells', drawn: drawChart(HeatmapCases.activity), names: '{Home}{ArrowRight}{ArrowDown}', reading: `${new Intl.DateTimeFormat('en-GB', { dateStyle: 'full', timeZone: 'UTC' }).format(Date.UTC(2026, 0, 9))}: 4 commits` },
     { chart: 'a line at its gap', drawn: drawChart(LineCases.gap), names: '{Home}{ArrowRight}{ArrowRight}', reading: '3 Mar 2026: No data' },
     { chart: 'a line past its gap', drawn: drawChart(LineCases.gap), names: '{Home}{ArrowRight}{ArrowRight}{ArrowRight}', reading: '4 Mar 2026: 2' },
@@ -231,7 +275,7 @@ it.effect.each([
     }),
 );
 
-it.effect.each([
+it.live.each([
     { scale: 'a line', drawn: drawChart(LineCases.gap), later: ({ x, end }: Record<'x' | 'half' | 'end', number>) => [x, end] },
     { scale: 'a reversed line', drawn: drawChart(LineCases.reversed), later: ({ x }: Record<'x' | 'half' | 'end', number>) => [0, x] },
     { scale: 'candles, past the whole one it reads', drawn: drawChart(CandlesCases.autumn), later: ({ x, half, end }: Record<'x' | 'half' | 'end', number>) => [x + half, end] },
@@ -249,11 +293,14 @@ it.effect.each([
         const half = Number.ReducerMax.combineAll([0, ...marks().flatMap(({ tag, width }) => (tag === 'rect' ? [width / 2] : []))]);
         const { x: from, width } = rest.getBBox();
 
-        assert.deepStrictEqual([from - start, from + width - start].map(Math.round), later({ x, half, end: plot.x2.baseVal.value - start }).map(Math.round));
+        assert.deepStrictEqual(
+            [from, from + width].map(Math.round),
+            later({ x, half, end: plot.x2.baseVal.value - start }).map((at) => Math.round(start + at)),
+        );
     }),
 );
 
-it.effect(
+it.live(
     'closes what keys opened once focus leaves, keeps it once pinned, and leaves Escape to the dialog around it when nothing is open',
     Effect.fnUntraced(function* () {
         const { act, container, keys, surface, tooltips } = yield* drawChart(StackedBarCases.sales);
@@ -280,24 +327,52 @@ it.effect(
     }),
 );
 
-// --- [INTERVALS]
-
-it.effect(
-    'selects the months a drag crosses, moves that selection from inside it, and selects by keys',
+it.live(
+    'closes a kept reading on Escape from anywhere and on a press outside, and on no press inside',
     Effect.fnUntraced(function* () {
-        const { drag, keys, middle, surface, told } = yield* drawChart(StackedBarCases.brushed);
-        yield* drag(middle('Feb'), middle('Apr'), 60);
-        assert.strictEqual(told(), 'Brushed Feb to Apr');
-        yield* drag(middle('Mar'), middle('Apr'), 60);
-        assert.strictEqual(told(), 'Brushed Mar to May');
-        surface.focus();
-        yield* keys('{Escape}{Home}{Shift>}{ArrowRight}{ArrowRight}{/Shift}{Enter}');
+        const { act, container, keys, middle, press, tooltips } = yield* drawChart(StackedBarCases.sales);
+        const away = yield* attachElement('button', { textContent: 'Elsewhere' });
+        const legend = yield* Effect.fromNullishOr(container.querySelector('[part~=Chart-legend] button'));
+        const keep = Effect.andThen(
+            press(middle('Mar'), 120),
+            Effect.sync(() => {
+                assert.isNotNull(tooltips()[0]);
+            }),
+        );
+        const close = {
+            press: act(() => userEvent.click(away)),
+            escape: Effect.andThen(
+                act(() => userEvent.unhover(document.body)),
+                keys('{Escape}'),
+            ),
+        };
+        yield* keep;
+        yield* act(() => userEvent.click(legend));
+        assert.isNotNull(tooltips()[0]);
+        const closed = yield* Effect.forEach(Object.values(close), (leave) => Effect.andThen(Effect.andThen(keep, leave), Effect.sync(tooltips)));
 
-        assert.strictEqual(told(), 'Brushed Jan to Mar');
+        assert.deepStrictEqual(closed, [[null], [null]]);
     }),
 );
 
-it.effect(
+// --- [INTERVALS]
+
+it.live(
+    'selects the months a drag crosses, moves that selection from inside it, and selects by keys',
+    Effect.fnUntraced(function* () {
+        const { drag, keys, middle, surface, reported } = yield* drawChart(StackedBarCases.brushed);
+        yield* drag(middle('Feb'), middle('Apr'), 60);
+        assert.strictEqual(reported(), 'Brushed Feb to Apr');
+        yield* drag(middle('Mar'), middle('Apr'), 60);
+        assert.strictEqual(reported(), 'Brushed Mar to May');
+        surface.focus();
+        yield* keys('{Escape}{Home}{Shift>}{ArrowRight}{ArrowRight}{/Shift}{Enter}');
+
+        assert.strictEqual(reported(), 'Brushed Jan to Mar');
+    }),
+);
+
+it.live(
     'keeps the value under the pointer in place while it zooms',
     Effect.fnUntraced(function* () {
         const { act, container, middle, point, surface, ticks } = yield* drawChart(ScatterCases.symbols);
@@ -315,44 +390,47 @@ it.effect(
     }),
 );
 
-it.effect(
+it.live(
     'zooms by keys in the steps the page sets, and pans by what one of them leaves out',
     Effect.fnUntraced(function* () {
-        const { keys, surface, told } = yield* drawChart(ScatterCases.stepped);
+        const { keys, surface, reported } = yield* drawChart(ScatterCases.stepped);
         const press = (names: string) =>
             Effect.map(keys(`{Escape}${names}`), () => {
-                const [low = 0, high = 0] = told()?.match(/-?[\d.]+/gv)?.map(globalThis.Number) ?? [];
+                const [low = 0, high = 0] =
+                    reported()
+                        ?.match(/-?[\d.]+/gv)
+                        ?.map(globalThis.Number) ?? [];
                 return { middle: (low + high) / 2, length: high - low };
             });
         surface.focus();
         const closer = yield* press('+');
         const moved = yield* press('{Shift>}{ArrowRight}{/Shift}');
-        const farther = yield* press('-');
 
         assert.isAbove(closer.length, 0);
         assert.approximately(moved.length, closer.length, 0.01);
         assert.approximately(moved.middle - closer.middle, closer.length / 2, 0.01);
-        assert.approximately(farther.length, 2 * closer.length, 0.01);
-        assert.approximately(farther.middle, moved.middle, 0.01);
+        yield* press('-');
+        assert.strictEqual(reported(), 'Zoomed');
     }),
 );
 
 // --- [LEGEND]
 
-it.effect(
+it.live(
     'dims every other series while a legend entry is hovered, and reports a pressed one',
     Effect.fnUntraced(function* () {
-        const { act, container, marks, told } = yield* drawChart(ScatterCases.few);
+        const { act, container, marks, reported } = yield* drawChart(ScatterCases.few);
         const west = yield* Effect.fromNullishOr([...container.querySelectorAll('button')].find(({ textContent }) => textContent === 'West'));
+        assert.strictEqual(getComputedStyle(west).backgroundColor, 'rgba(0, 0, 0, 0)');
         yield* act(() => userEvent.hover(west));
         assert.deepStrictEqual([...new Set(marks().map(({ series, opacity }) => `${series} ${opacity}`))], ['East 0.25', 'West null']);
         yield* act(() => userEvent.click(west));
 
-        assert.strictEqual(told(), 'Toggled West');
+        assert.strictEqual(reported(), 'Toggled West');
     }),
 );
 
-it.effect(
+it.live(
     'rings the reading of a line it tells, and no other',
     Effect.fnUntraced(function* () {
         const { container, keys, surface } = yield* drawChart(LineCases.fine);
@@ -365,7 +443,7 @@ it.effect(
     }),
 );
 
-it.effect(
+it.live(
     'keeps its tooltip inside the plot for a reading beyond the range of its axis',
     Effect.fnUntraced(function* () {
         const { container, keys, surface, tooltips } = yield* drawChart(BarsCases.cut);

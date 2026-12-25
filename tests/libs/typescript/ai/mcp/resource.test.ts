@@ -12,7 +12,7 @@ const updated = (client: McpTest.Client, until: string) =>
         Stream.filterMap(updatedUri),
         Stream.takeUntil((uri) => uri === until),
         Stream.runCollect,
-        (uris) => SampleServer.awaited(uris, `no resources/updated notification names ${until}`),
+        (uris) => SampleServer.withDeadline(uris, `no resources/updated notification names ${until}`),
     );
 
 // --- [FIXTURES] ------------------------------------------------------------------------
@@ -47,7 +47,7 @@ describe('resources of the server', () => {
     );
 
     it.effect('notifies the URI of each read template entry whose value changed, never one whose value held', () =>
-        SampleServer.supervised(
+        SampleServer.withSupervisor(
             Effect.fnUntraced(function* (settle: Effect.Effect<void>) {
                 const { probe, client } = yield* SampleServer.connect();
                 yield* Effect.forEach([URIS.alpha, URIS.beta, URIS.opal], (uri) => Effect.andThen(client.subscribe({ uri }), client.readResource({ uri })), { discard: true });
@@ -130,7 +130,7 @@ describe('resource and prompt contracts', () => {
     );
 
     it.effect('evicts a template entry when its content disappears and tracks it again only after a new read', () =>
-        SampleServer.supervised(
+        SampleServer.withSupervisor(
             Effect.fnUntraced(function* (settle: Effect.Effect<void>) {
                 const [present, reads] = yield* Effect.all([SubscriptionRef.make(true), Ref.make(0)]);
                 const registrations = Server.resource`sample/${McpSchema.param('id', Schema.String)}`({

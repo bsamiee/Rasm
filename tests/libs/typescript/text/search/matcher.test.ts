@@ -32,7 +32,7 @@ const LETTERS = [
 const rankNames = SearchMatcher.default.rank({ fields: { name: { value: (name: string) => name } } });
 const rankTabs = SearchMatcher.default.rank({
     fields: { title: { value: ({ title }: (typeof tabs)[number]) => title, weight: 3 }, host: { aliases: ['site'], value: ({ host }) => host, weight: 2 }, tags: { value: ({ tags }) => tags } },
-    grammar: { scopes: { pinned: { prefixes: ['/p'], matches: ({ pinned }) => pinned } }, flags: { muted: { key: 'is', values: ['muted', 'silent'], matches: ({ muted }) => muted } } },
+    grammar: { scopes: { pinned: { tokens: ['/p'], matches: ({ pinned }) => pinned } }, flags: { muted: { key: 'is', values: ['muted', 'silent'], matches: ({ muted }) => muted } } },
 });
 const tabs = [
     { id: 'launch', title: 'cafe\u{301} 🚀 launch', host: 'github.com', tags: ['ﬁle', 'misc', '۴۲'], pinned: true, muted: true },
@@ -329,18 +329,18 @@ it.each(
     Array.cartesianWith(
         ['', 'docs'],
         [
-            { order: 'the given order', prior: undefined, ids: ['zebra', 'alpha', 'middle'] },
-            { order: 'the larger prior', prior: ({ visits }: { readonly visits: number }) => visits, ids: ['middle', 'zebra', 'alpha'] },
+            { order: 'the given order', tieBreaker: undefined, ids: ['zebra', 'alpha', 'middle'] },
+            { order: 'the larger prior', tieBreaker: ({ visits }: { readonly visits: number }) => visits, ids: ['middle', 'zebra', 'alpha'] },
         ],
         (query, tie) => ({ ...tie, query }),
     ),
-)('breaks ties between equal scores for $query by $order', ({ prior, query, ids }) => {
+)('breaks ties between equal scores for $query by $order', ({ tieBreaker, query, ids }) => {
     const pages = [
         { id: 'zebra', title: 'Zebra Docs', visits: 200 },
         { id: 'alpha', title: 'Alpha Docs', visits: 100 },
         { id: 'middle', title: 'Middle Docs', visits: 300 },
     ];
-    const rank = SearchMatcher.default.rank({ fields: { title: { value: ({ title }: (typeof pages)[number]) => title } }, ...Record.getSomes({ prior: Option.fromUndefinedOr(prior) }) });
+    const rank = SearchMatcher.default.rank({ fields: { title: { value: ({ title }: (typeof pages)[number]) => title } }, ...Record.getSomes({ tieBreaker: Option.fromUndefinedOr(tieBreaker) }) });
     assert.deepStrictEqual(
         rank(pages, query).map(({ item }) => item.id),
         ids,

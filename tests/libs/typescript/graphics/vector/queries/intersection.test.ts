@@ -43,7 +43,7 @@ describe(Intersection, () => {
     it('meets a path once where it comes back to its own start', () => {
         const bow = Path.fromPolygons([[Point.zero, Point.of(10, 0), Point.of(10, 10), Point.zero, Point.of(-10, 10), Point.of(-10, 0)]]);
         assert.deepStrictEqual(
-            Intersection.within(bow)
+            Intersection.selfIntersections(bow)
                 .filter(Intersection.isAnyOf(['Crossing', 'Endpoint']))
                 .map(({ point }) => point),
             [Point.zero],
@@ -52,16 +52,13 @@ describe(Intersection, () => {
 
     it('keeps the runs two paths share in turn with the points they cross at', () => {
         const wall = Path.fromPolygons([[Point.of(5, -5), Point.of(5, 5), Point.of(10, 0), Point.of(20, 0), Point.of(25, 5), Point.of(25, -5), Point.of(30, 0), Point.of(35, 0), Point.of(38, 4), Point.of(38, -4)]], { closed: false });
-        assert.deepStrictEqual(
-            Intersection.between(line(0, 0, 40, 0), wall).map(Intersection.matchOrElse({ Overlap: ({ _tag, start }) => [_tag, Number.round(start.point.x, 9)] }, ({ _tag, point }) => [_tag, Number.round(point.x, 9)])),
-            [
-                ['Crossing', 5],
-                ['Overlap', 10],
-                ['Crossing', 25],
-                ['Overlap', 30],
-                ['Crossing', 38],
-            ],
-        );
+        assert.deepStrictEqual(Intersection.between(line(0, 0, 40, 0), wall).map(Intersection.matchOrElse({ Overlap: ({ _tag, start }) => [_tag, Number.round(start.point.x, 9)] }, ({ _tag, point }) => [_tag, Number.round(point.x, 9)])), [
+            ['Crossing', 5],
+            ['Overlap', 10],
+            ['Crossing', 25],
+            ['Overlap', 30],
+            ['Crossing', 38],
+        ]);
     });
 
     it('orders what a line meets along the line', () => {
@@ -117,6 +114,6 @@ describe(Intersection, () => {
         },
         { contour: 'nothing in a square', path: Path.fromPolygons([[Point.zero, Point.of(10, 0), Point.of(10, 10), Point.of(0, 10)]]), found: [] },
     ] as const)('finds $contour within one path', ({ path, found }) => {
-        assert.deepStrictEqual(Intersection.within(path), found);
+        assert.deepStrictEqual(Intersection.selfIntersections(path), found);
     });
 });

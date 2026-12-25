@@ -26,15 +26,21 @@ const LOCK = Formatter.formatJson({ name: 'repository', lockfileVersion: 3, requ
 
 const manifestOf = (name: string) => Option.getOrThrow(Option.fromUndefinedOr(NxWorkspace.findManifest(name, join(CHECKOUT, 'package.json'))));
 const NODE = ['--disable-warning=ExperimentalWarning', `--import=${import.meta.resolve('#/trace')}`, fileURLToPath(import.meta.resolve('#/inference'))];
-const TRACED = { NX_DAEMON: 'false', NX_ISOLATE_PLUGINS: 'false', GRAPH_PLUGINS: [join(CHECKOUT, 'products/developer/nx'), dirname(manifestOf(NxWorkspace.library.name))].join(delimiter), GRAPH_NX: dirname(manifestOf('nx')) };
+const TRACED = { NX_DAEMON: 'false', NX_ISOLATE_PLUGINS: 'false', GRAPH_PLUGINS: [join(CHECKOUT, 'products/developer/nx'), dirname(manifestOf(NxWorkspace.ownManifest.name))].join(delimiter), GRAPH_NX: dirname(manifestOf('nx')) };
 
 const it = Workspace.it.extend('inferred', ({ workspace, scratch }) => async (plugin: string) => {
     const { options = {}, plain, files, links = {}, packages = [], tools = {}, variables = {} } = Option.getOrThrow(Record.get(fixtures, plugin));
     const folder = scratch('inference-');
     const bin = join(folder, 'bin');
     workspace
-        .install(...[plugin, NxWorkspace.library.name, ...packages].map((name) => [name === '@typescript/native' ? 'typescript' : name, pathToFileURL(manifestOf(name)).href] as const))
-        .write({ '.gitignore': '.cache\nnode_modules\n', 'nx.json': Formatter.formatJson({ plugins: [{ plugin, options, ...(plain !== undefined && { exclude: [`${plain}/**`] }) }, ...Array.fromNullishOr(plain).map((at) => ({ plugin, include: [`${at}/**`] }))] }), 'package.json': '{ "name": "repository", "private": true }', 'package-lock.json': LOCK, ...files });
+        .install(...[plugin, NxWorkspace.ownManifest.name, ...packages].map((name) => [name === '@typescript/native' ? 'typescript' : name, pathToFileURL(manifestOf(name)).href] as const))
+        .write({
+            '.gitignore': '.cache\nnode_modules\n',
+            'nx.json': Formatter.formatJson({ plugins: [{ plugin, options, ...(plain !== undefined && { exclude: [`${plain}/**`] }) }, ...Array.fromNullishOr(plain).map((at) => ({ plugin, include: [`${at}/**`] }))] }),
+            'package.json': '{ "name": "repository", "private": true }',
+            'package-lock.json': LOCK,
+            ...files,
+        });
     Record.toEntries(links).forEach(([link, target]) => {
         symlinkSync(join(workspace.root, target), join(workspace.root, link), 'dir');
     });

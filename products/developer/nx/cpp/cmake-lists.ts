@@ -12,7 +12,7 @@ const TOKEN = /\s+|#?\[(?<equals>=*)\[(?:\r?\n)?(?<bracket>[\s\S]*?)\]\k<equals>
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Enclosure = { readonly conditions: readonly (readonly string[])[]; readonly definition: string | undefined };
-type Scope = { readonly folder: string; readonly binary: string; readonly project: string; readonly source: string; readonly conditions: Enclosure['conditions']; readonly active: readonly string[] };
+type Scope = { readonly folder: string; readonly binaryDir: string; readonly project: string; readonly source: string; readonly conditions: Enclosure['conditions']; readonly active: readonly string[] };
 type Unit = { readonly file: string; readonly scope: Scope; readonly commands: CMakeLists['commands'] };
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -60,7 +60,7 @@ class CMakeLists extends Data.Class<{ readonly text: string; readonly file: stri
         return Array.findFirst(projects, ({ words }) => Array.findFirst(words, (_, index) => words[index - 1]?.value === 'VERSION'));
     }
 
-    static locate(word: string, folder: string) {
+    static resolveFolder(word: string, folder: string) {
         return word.startsWith(`${ROOT}/`) ? posix.normalize(word.slice(ROOT.length + 1)) : posix.join(folder, word);
     }
 
@@ -81,12 +81,12 @@ class CMakeLists extends Data.Class<{ readonly text: string; readonly file: stri
             const values: Record.ReadonlyRecord<string, string> = { PROJECT_NAME: project, ...Record.map(folders, (held) => `${ROOT}/${held}`) };
             return ({ value }: { readonly value: string }) => value.replaceAll(/\$\{(?<name>\w+)\}/gv, (reference, name: string) => values[name] ?? reference);
         };
-        const top: Scope = { folder: tree, binary: '.', project: '', source: tree, conditions: [], active: [] };
+        const top: Scope = { folder: tree, binaryDir: '.', project: '', source: tree, conditions: [], active: [] };
         const root = expand(tree, top);
         const pathsOf = (variable: string) =>
             (read(lists) ?? []).flatMap(({ words }) => {
                 const [, ...paths] = Array.dropWhile(words, ({ value }) => value !== variable);
-                return paths.map((word) => CMakeLists.locate(root(word), tree));
+                return paths.map((word) => CMakeLists.resolveFolder(root(word), tree));
             });
         const modulePath = pathsOf('CMAKE_MODULE_PATH');
         const follow = (file: string, outer: Scope): readonly (Unit & { readonly member: boolean })[] => {
@@ -95,11 +95,11 @@ class CMakeLists extends Data.Class<{ readonly text: string; readonly file: stri
             const scope = { ...outer, ...(name !== undefined && { project: name.includes('$') ? posix.basename(outer.folder) : name, source: outer.folder }), active: [...outer.active, file] };
             const local = expand(posix.dirname(file), scope);
             const traverse: Record.ReadonlyRecord<string, (words: readonly string[], inside: Scope) => ReturnType<typeof follow>> = {
-                include: ([from = ''], inside) => (posix.extname(from) === '' ? modulePath.map((folder) => posix.join(folder, `${from}.cmake`)) : [CMakeLists.locate(from, scope.folder)]).flatMap((module) => follow(module, inside)),
+                include: ([from = ''], inside) => (posix.extname(from) === '' ? modulePath.map((folder) => posix.join(folder, `${from}.cmake`)) : [CMakeLists.resolveFolder(from, scope.folder)]).flatMap((module) => follow(module, inside)),
                 add_subdirectory: ([from = '', ...options], inside) => {
-                    const located = CMakeLists.locate(from, scope.folder);
+                    const located = CMakeLists.resolveFolder(from, scope.folder);
                     const folders = located.includes('$') ? globSync(posix.join(located.replaceAll(/\$\{[^\}]*\}/gv, '*'), CMakeLists.filename), { cwd: workspaceRoot }).map((each) => posix.dirname(NxWorkspace.relativize(workspaceRoot, join(workspaceRoot, each)))) : [located];
-                    return folders.flatMap((folder) => follow(posix.join(folder, CMakeLists.filename), { ...inside, folder, binary: posix.join(scope.binary, options.find((word) => word !== 'EXCLUDE_FROM_ALL' && word !== 'SYSTEM') ?? posix.relative(scope.folder, folder)) }));
+                    return folders.flatMap((folder) => follow(posix.join(folder, CMakeLists.filename), { ...inside, folder, binaryDir: posix.join(scope.binaryDir, options.find((word) => word !== 'EXCLUDE_FROM_ALL' && word !== 'SYSTEM') ?? posix.relative(scope.folder, folder)) }));
                 },
             };
             const nested = (commands ?? []).flatMap(({ name: command, words, conditions, definition }) => {
@@ -129,9 +129,9 @@ class CMakeLists extends Data.Class<{ readonly text: string; readonly file: stri
             });
         };
         const calls = (held: typeof units) => held.flatMap((unit) => perform({ ...unit, commands: unit.commands.filter(({ definition }) => definition === undefined) }));
-        const members = units.filter(Struct.get('member')).map(({ file, scope: { folder, binary, project, conditions, active } }) => ({ root: folder, binary, name: project, file, conditions, within: active.slice(0, -1).map((each) => posix.dirname(each)) }));
+        const members = units.filter(Struct.get('member')).map(({ file, scope: { folder, binaryDir, project, conditions, active } }) => ({ root: folder, binaryDir, name: project, file, conditions, within: active.slice(0, -1).map((each) => posix.dirname(each)) }));
         const stated = calls(units);
-        return { calls: stated, included: calls(shared), members: Array.dedupeWith(members, (one, other) => one.root === other.root), functions, files: Array.dedupe(reached.map(Struct.get('file'))), modulePath };
+        return { calls: stated, projectIncludeCalls: calls(shared), members: Array.dedupeWith(members, (one, other) => one.root === other.root), functions, files: Array.dedupe(reached.map(Struct.get('file'))), modulePath };
     }
 }
 

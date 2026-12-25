@@ -74,12 +74,12 @@ describe(Gradient, () => {
         { name: '5 samples', sampled: (gradient: Gradient) => gradient.samples(5) },
         { name: 'steps of at most 0.26', sampled: (gradient: Gradient) => gradient.steps(0.26) },
     ])('spaces $name from black to white a quarter of OKLab lightness apart, however its positions are eased', ({ sampled }) => {
-        const lightness = [Gradient.of([Color.black, Color.white]), Gradient.of([Color.black, Color.white]).eased((position) => position ** 2)].map((gradient) => sampled(gradient).map((color) => color.to(spaces.OKLab).coords[0]));
+        const lightness = [Gradient.of([Color.black, Color.white]), Gradient.of([Color.black, Color.white]).withProgression((position) => position ** 2)].map((gradient) => sampled(gradient).map((color) => color.to(spaces.OKLab).coords[0]));
         lightness.forEach((levels) => assert.deepStrictEqual(deviations(levels, [0, 0.25, 0.5, 0.75, 1], 1e-3), []));
     });
 
     it.prop('gives each color of a gradient with hard stops once, whatever number it has and wherever they lie', { stops: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 9 })), lead: Schema.Finite.check(Schema.isBetween({ minimum: 0.1, maximum: 0.9 })) }, ({ stops, lead }) => {
-        const banded = Gradient.of([Color.black, Color.white]).eased((position) => Math.floor(position * stops + lead) / stops);
+        const banded = Gradient.of([Color.black, Color.white]).withProgression((position) => Math.floor(position * stops + lead) / stops);
         const levels = banded.samples(stops + 1).map((color) => color.to(spaces.OKLab).coords[0]);
         assert.deepStrictEqual(
             deviations(

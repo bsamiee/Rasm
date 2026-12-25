@@ -1,5 +1,5 @@
 import { assert, describe, it } from '@effect/vitest';
-import { Document } from '@rasm/pdf/document';
+import { PdfDocument } from '@rasm/pdf/document';
 import { Qpdf } from '@rasm/pdf/engines/qpdf';
 import { Effect } from 'effect';
 import { samplePdf } from '#/sample-pdf';
@@ -24,7 +24,7 @@ describe('structural check', () => {
         Effect.fnUntraced(function* () {
             const plain = yield* (yield* samplePdf({})).save();
             const linearized = yield* (yield* samplePdf({})).save({ linearize: true });
-            const document = yield* Document.open(linearized);
+            const document = yield* PdfDocument.open(linearized);
             yield* Effect.flatMap(document.page(0), (page) => page.rotate(90));
             const checks = yield* Effect.forEach([plain, linearized, yield* document.bytes], (input) => Qpdf.check(input));
             assert.deepStrictEqual(

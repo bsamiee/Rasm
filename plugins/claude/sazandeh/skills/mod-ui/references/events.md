@@ -1,6 +1,6 @@
 # [EVENTS_TOOLS_AGENTS]
 
-Hooks, tools, commands, and agent types of one mod share one runtime. Template `templates/runner-tool.ts` holds a tool and a command that start the mod's own agent type and follow it to its report.
+Hooks, tools, commands, and agent types of one mod share one runtime. Template `templates/agent-tool.ts` holds a tool and a command that start the mod's own agent type and follow it to its report.
 
 ## [01]-[HOOKS]
 
@@ -102,7 +102,7 @@ const commands = { survey: { description: 'Answer a question in the background',
 
 - `Engine.agent.launch` takes the key of a declared type, and `agentId` names the loop that hears the end
 - `agent.report` hooks read `status` and `text` of an ended agent, and `{ consumed }` keeps the report from its loop
-- `tool.check` allows the mod's own `Agent` call by `next.origin.plugin`, as `templates/runner-tool.ts` does
+- `tool.check` allows the mod's own `Agent` call by `next.origin.plugin`, as `templates/agent-tool.ts` does
 
 ## [06]-[SERVICES]
 

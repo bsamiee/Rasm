@@ -5,10 +5,10 @@ import { it } from '#/unpacked-extension';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const heldRows = (page: Page, ids: readonly string[]) =>
-    page.evaluate((asked) => {
+const existingRows = (page: Page, ids: readonly string[]) =>
+    page.evaluate((rowIds) => {
         const { Effect } = globalThis.window.modules;
-        return Effect.runPromise(Effect.filter(asked, (id) => Effect.isSuccess(Effect.tryPromise({ try: () => browser.contextMenus.update(id, { title: id }), catch: String }))));
+        return Effect.runPromise(Effect.filter(rowIds, (id) => Effect.isSuccess(Effect.tryPromise({ try: () => browser.contextMenus.update(id, { title: id }), catch: String }))));
     }, ids);
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -53,7 +53,7 @@ it('replaces the rows an earlier run left, and later its own', async ({ page }) 
         return Effect.runPromise(Effect.scoped(Effect.flatMap(openMenu([{ id: 'both', title: 'Both' }]), ({ update }) => Effect.all([update([{ id: 'middle', title: 'Middle' }]), update([{ id: 'last', title: 'Last' }])], { concurrency: 'unbounded', discard: true }))));
     });
 
-    await expect(heldRows(page, ['earlier', 'both', 'middle', 'last'])).resolves.toStrictEqual(['last']);
+    await expect(existingRows(page, ['earlier', 'both', 'middle', 'last'])).resolves.toStrictEqual(['last']);
 });
 
 it.for([
@@ -67,7 +67,7 @@ it.for([
         await Effect.runPromise(Effect.ignore(Effect.tryPromise({ try: () => browser.contextMenus.remove('overflow'), catch: String })));
     }, ids);
 
-    await expect(heldRows(page, ids)).resolves.toStrictEqual(ids.filter((id) => !moved.some((other) => other === id)));
+    await expect(existingRows(page, ids)).resolves.toStrictEqual(ids.filter((id) => !moved.some((other) => other === id)));
 });
 
 it('fails naming the row Chrome refuses', async ({ page }) => {

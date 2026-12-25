@@ -10,8 +10,8 @@ import { Array, Effect, Function, Option, Order, Record, Schema, Stream, Struct 
 import type { PDFDocument, PDFObject } from 'mupdf';
 import { Raster } from '#/content/raster';
 import { TextLayout } from '#/content/text-layout';
-import type { Document } from '#/document';
-import { PdfObject } from '#/engines/pdf-object';
+import type { PdfDocument } from '#/document';
+import { PdfObject } from '#/engines/object';
 import type { PdfError } from '#/errors';
 import { Recognizer } from '#/ocr/recognizer';
 import { Page } from '#/page';
@@ -62,12 +62,12 @@ class Recognition extends Schema.Class<Recognition, { readonly brand: unique sym
 
     static readonly of = Effect.fn('Recognition.of')((page: Page, { languages, ...options }: Options) => Effect.flatMap(Raster.render(page, options), (raster) => Recognizer.use((recognizer) => recognizer.recognize(raster, { languages }))));
 
-    static readonly makeSearchable = (document: Document, { pages, ...options }: Options & { readonly pages?: readonly number[] }): Stream.Stream<{ readonly page: number; readonly words: number }, PdfError, Recognizer> =>
+    static readonly makeSearchable = (document: PdfDocument, { pages, ...options }: Options & { readonly pages?: readonly number[] }): Stream.Stream<{ readonly page: number; readonly wordCount: number }, PdfError, Recognizer> =>
         document
             .pages(
                 Effect.fnUntraced(function* (page) {
                     const skipped = pages === undefined && (yield* TextLayout.of(page)).hasText;
-                    return skipped ? [] : [{ page: page.index, words: yield* Effect.flatMap(Recognition.of(page, options), (recognition) => recognition.write(page)) }];
+                    return skipped ? [] : [{ page: page.index, wordCount: yield* Effect.flatMap(Recognition.of(page, options), (recognition) => recognition.write(page)) }];
                 }),
                 pages,
             )
@@ -82,7 +82,7 @@ class Recognition extends Schema.Class<Recognition, { readonly brand: unique sym
                 .values()
                 .map((unit) => Array.getUnsafe(units, unit)),
         );
-        const slots = new Map(visual.values().map((span, slot) => [span, slot] as const));
+        const slots = new Map(visual.values().map((span, visualIndex) => [span, visualIndex] as const));
         return graphemes.map((span) => ({ text: span.slice(text), slot: slots.get(span) ?? -1 }));
     };
 

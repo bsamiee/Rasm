@@ -21,9 +21,9 @@ const boardPatterns = boardLayouts.map((layout) => join(...layout));
 
 // --- [PATHS]
 
-const validDir = (raw) => (typeof raw === 'string' && raw.trim() === raw && !raw.includes('\u0000') && !/[,;]/v.test(raw) && isAbsolute(raw) ? resolve(raw) : null);
+const parseFolder = (raw) => (typeof raw === 'string' && raw.trim() === raw && !raw.includes('\u0000') && !/[,;]/v.test(raw) && isAbsolute(raw) ? resolve(raw) : null);
 
-const nearest = (path) => (statSync(path, { throwIfNoEntry: false })?.isDirectory() ? path : nearest(dirname(path)));
+const nearestFolder = (path) => (statSync(path, { throwIfNoEntry: false })?.isDirectory() ? path : nearestFolder(dirname(path)));
 
 // --- [BOARDS]
 
@@ -87,8 +87,8 @@ const inspectBoard = (boardPath, initial = false) =>
                 .filter(({ isNotice, key }, index, notices) => isNotice && isOwned && !signal.aborted && !cooldowns.has(key) && notices.findIndex((notice) => notice.isNotice && notice.key === key) === index)
                 .forEach(({ text, heading, key }) => {
                     cooldowns.set(key, now);
-                    const clean = text.replaceAll(/\s+/gv, ' ').trim();
-                    const message = clean.length > 140 ? `${clean.slice(0, 139).replace(/[\u{D800}-\u{DBFF}]$/v, '')}…` : clean;
+                    const singleLine = text.replaceAll(/\s+/gv, ' ').trim();
+                    const message = singleLine.length > 140 ? `${singleLine.slice(0, 139).replace(/[\u{D800}-\u{DBFF}]$/v, '')}…` : singleLine;
                     execFile('osascript', ['-e', 'on run argv\n  display notification (item 3 of argv) with title (item 1 of argv) subtitle (item 2 of argv)\nend run', heading, subtitle, message], { signal }, (error, _stdout, stderr) =>
                         error && error.name !== 'AbortError' && error.code !== 'ABORT_ERR' ? report(`osascript failed${typeof stderr === 'string' && stderr.trim().length > 0 ? ` (${stderr.trim()})` : ''}`)(error) : undefined,
                     );
@@ -105,22 +105,22 @@ const scanRoot = async (root, initial, patterns = boardPatterns) => {
 
 const replaceWatcher = (held, root, identity, start) => {
     const current = held.get(root);
-    const kept = current?.identity === identity ? current : undefined;
-    (current === kept ? undefined : current)?.watcher.close();
-    const started = kept === undefined && identity !== null ? { identity, ...start() } : undefined;
+    const unchanged = current?.identity === identity ? current : undefined;
+    (current === unchanged ? undefined : current)?.watcher.close();
+    const started = unchanged === undefined && identity !== null ? { identity, ...start() } : undefined;
     started?.watcher.on('error', (error) => {
         held.set(root, held.get(root)?.watcher === started.watcher ? undefined : held.get(root));
         started.watcher.close();
         report(`failed watching ${root}`)(error);
     });
-    held.set(root, kept ?? started);
+    held.set(root, unchanged ?? started);
     return held.get(root)?.opened;
 };
 
 const refreshRoot = (root, initial) =>
     Promise.try(() => {
         const info = statSync(root, { bigint: true, throwIfNoEntry: false });
-        const anchor = nearest(dirname(root));
+        const anchor = nearestFolder(dirname(root));
         replaceWatcher(parentWatchers, root, signal.aborted ? null : anchor, () => ({
             watcher: watch(anchor, { signal }, () => {
                 refreshRoot(root, false).catch(report(`failed watching ${root}`));
@@ -160,11 +160,11 @@ const report = (context) => (error) => {
 
 const rawCooldown = Number(process.env.SWARM_NOTIFIER_COOLDOWN_MS);
 const cooldown = Number.isFinite(rawCooldown) && rawCooldown > 0 ? Math.round(rawCooldown) : 30_000;
-const execDir = validDir(process.env.ANTIGRAVITY_EXECUTABLE_DATA_DIR);
+const execDir = parseFolder(process.env.ANTIGRAVITY_EXECUTABLE_DATA_DIR);
 const execParent = execDir === null ? undefined : /^(?<parent>.*)\/sidecar_data(?:\/|$)/v.exec(execDir)?.groups?.parent;
 const roots =
     process.platform === 'darwin'
-        ? [...new Set([validDir(process.env.ANTIGRAVITY_SIDECAR_APP_DATA_DIR), execParent === '' ? '/' : execParent].flatMap((dir) => (dir ? [join(dir, 'brain')] : [])).concat(['antigravity', 'antigravity-cli', 'antigravity-ide'].map((name) => join(homedir(), '.gemini', name, 'brain'))))]
+        ? [...new Set([parseFolder(process.env.ANTIGRAVITY_SIDECAR_APP_DATA_DIR), execParent === '' ? '/' : execParent].flatMap((dir) => (dir ? [join(dir, 'brain')] : [])).concat(['antigravity', 'antigravity-cli', 'antigravity-ide'].map((name) => join(homedir(), '.gemini', name, 'brain'))))]
         : [];
 
 // --- [STATE]

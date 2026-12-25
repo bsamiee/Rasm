@@ -11,7 +11,7 @@ import { Picture } from '#/view/picture';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const wholes = { before: 100, after: 0 };
+const fullShares = { before: 100, after: 0 };
 
 const proportions = (shares: readonly { readonly label: string; readonly share: number }[], format: Format) => format.list(shares.map(({ label, share }) => `${label} ${format.number(share / 100, { style: 'percent' })}`));
 
@@ -21,22 +21,22 @@ const localization = translate('en', { divider: 'Divider', proportions }, { fa: 
 
 const Side = Schema.Struct({ still: Picture.Still, label: Schema.NonEmptyString });
 
-const Share = Schema.Finite.check(Schema.isBetween({ minimum: wholes.after, maximum: wholes.before }));
+const Share = Schema.Finite.check(Schema.isBetween({ minimum: fullShares.after, maximum: fullShares.before }));
 
 const Point = Schema.Struct({ x: Schema.Finite, y: Schema.Finite });
 
-const Message = UiSchema.TaggedEnum({ Pressed: { touch: Schema.Option(Point) }, Moved: { share: Share }, Settled: { drag: Schema.Literals(['none', 'moving']) }, Cancelled: {}, Dropped: {}, Reported: { name: Schema.Literals(Struct.keys(wholes)), failed: Schema.Boolean } });
+const Message = UiSchema.TaggedEnum({ Pressed: { touch: Schema.Option(Point) }, Moved: { share: Share }, Settled: { drag: Schema.Literals(['none', 'moving']) }, Cancelled: {}, Dropped: {}, Reported: { name: Schema.Literals(Struct.keys(fullShares)), failed: Schema.Boolean } });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const Comparison = Html.component({
     name: 'Comparison',
-    props: Schema.Struct({ label: Schema.NonEmptyString, ...Record.map(wholes, () => Side), sizes: Schema.NonEmptyString, priority: Picture.Priority, mode: Schema.optionalKey(Schema.Literals(['split', 'blend', 'blink'])), start: Schema.optionalKey(Share) }),
-    model: Schema.Struct({ share: Share, touch: Schema.Option(Schema.Struct({ ...Point.fields, share: Share })), drag: Schema.Literals(['none', 'pressed', 'moving']), failed: Schema.Struct(Record.map(wholes, () => Schema.Boolean)) }),
+    props: Schema.Struct({ label: Schema.NonEmptyString, ...Record.map(fullShares, () => Side), sizes: Schema.NonEmptyString, priority: Picture.Priority, mode: Schema.optionalKey(Schema.Literals(['split', 'blend', 'blink'])), start: Schema.optionalKey(Share) }),
+    model: Schema.Struct({ share: Share, touch: Schema.Option(Schema.Struct({ ...Point.fields, share: Share })), drag: Schema.Literals(['none', 'pressed', 'moving']), failed: Schema.Struct(Record.map(fullShares, () => Schema.Boolean)) }),
     message: Message,
     reads: { locale: { provider: LocaleProvider, optional: true } },
 }).make({
-    init: ({ props: { start = 50 } }) => ({ share: start, touch: Option.none(), drag: 'none', failed: Record.map(wholes, () => false) }),
+    init: ({ props: { start = 50 } }) => ({ share: start, touch: Option.none(), drag: 'none', failed: Record.map(fullShares, () => false) }),
     update: {
         Pressed: ($, { touch }) => $.evolve({ drag: 'pressed', touch: Option.map(touch, Struct.assign({ share: $.model.share })) }),
         Moved: ($, { share }) => $.evolve(Option.match($.model.touch, { onNone: () => ({ share }), onSome: (touch) => ({ touch: Option.some({ ...touch, share }) }) })),
@@ -50,8 +50,8 @@ const Comparison = Html.component({
         const { width, height } = sides.before.still.image;
         const text = localization(h.reads.locale);
         const form = Record.some(model.failed, Boolean) ? 'stacked' : mode;
-        const slides = form === 'split' || form === 'blend';
-        const share = form === 'blink' ? Math.round(model.share / wholes.before) * wholes.before : model.share;
+        const hasSlider = form === 'split' || form === 'blend';
+        const share = form === 'blink' ? Math.round(model.share / fullShares.before) * fullShares.before : model.share;
         return Slider(h, {
             key: 'divider',
             props: { value: share },
@@ -61,22 +61,22 @@ const Comparison = Html.component({
                     .root(h.div.attrs({ part: 'root Comparison-root', 'data-mode': form, 'data-moving': model.drag === 'moving' ? '' : undefined, 'aria-label': label }))
                     .style({ '--media-aspect-ratio': `${width / height}` })
                     .children(
-                        ...Struct.keys(wholes).map((name) => {
+                        ...Struct.keys(fullShares).map((name) => {
                             const { still, label: caption } = sides[name];
-                            const whole = share === wholes[name];
-                            return slider.indicator(h.figure.key(name).attrs({ part: 'side Comparison-side', 'data-side': name, 'data-whole': whole ? '' : undefined })).children(
+                            const isWhole = share === fullShares[name];
+                            return slider.indicator(h.figure.key(name).attrs({ part: 'side Comparison-side', 'data-side': name, 'data-whole': isWhole ? '' : undefined })).children(
                                 Picture(h, { key: name, props: { ...still, sizes, priority }, onEmit: ({ _tag }) => Message.Reported({ name, failed: _tag === 'FailedLoad' }) }),
                                 h.figcaption.children(
-                                    slides
+                                    hasSlider
                                         ? h.button
-                                              .attrs({ type: 'button', 'aria-pressed': `${whole}`, 'data-surface': 'elevated' })
-                                              .on('click', Message.Moved({ share: whole ? start : wholes[name] }))
+                                              .attrs({ type: 'button', 'aria-pressed': `${isWhole}`, 'data-surface': 'elevated' })
+                                              .on('click', Message.Moved({ share: isWhole ? start : fullShares[name] }))
                                               .children(caption)
                                         : h.span.attr('data-surface', 'elevated').children(caption),
                                 ),
                             );
                         }),
-                        slides &&
+                        hasSlider &&
                             slider
                                 .control(h.div.attr('part', 'control Comparison-control'))
                                 .on('pointerdown', ({ pointerType, x, y }) => Message.Pressed({ touch: pointerType === 'touch' ? Option.some({ x, y }) : Option.none() }))
@@ -91,13 +91,13 @@ const Comparison = Html.component({
                                                 'aria-label': text.divider,
                                                 'aria-valuetext': text.proportions([
                                                     { label: sides.before.label, share },
-                                                    { label: sides.after.label, share: wholes.before - share },
+                                                    { label: sides.after.label, share: fullShares.before - share },
                                                 ]),
                                             }),
                                         })
                                         .children(h.span.attrs({ part: 'grip Comparison-grip', 'data-surface': 'elevated' }).children(Icon(h, MoveHorizontal))),
                                 ),
-                        form === 'blink' && h.button.attrs({ type: 'button', 'aria-label': sides.after.label, 'aria-pressed': `${share === wholes.after}`, part: 'control Comparison-control' }).on('click', Message.Moved({ share: wholes.before - share })),
+                        form === 'blink' && h.button.attrs({ type: 'button', 'aria-label': sides.after.label, 'aria-pressed': `${share === fullShares.after}`, part: 'control Comparison-control' }).on('click', Message.Moved({ share: fullShares.before - share })),
                     ),
         });
     },

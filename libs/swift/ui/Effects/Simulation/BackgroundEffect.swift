@@ -58,7 +58,7 @@ public protocol BackgroundEffect: DrawnEffect {}
             return ColorFieldPoint(position: point.position + point.drift * SIMD2(Float(sin(phase)), Float(cos(phase))))
         }
         let layer = ColorFieldLayer(
-            falloff: min(max(falloff, 0), 64), grain: grain.unit, hue: Float(Angle(degrees: hue).radians), seed: SeedParameters(seed: Int32(bitPattern: seed), period: 0, stream: Self.self))
+            falloff: min(falloff.nonnegative, 64), grain: grain.unit, hue: Float(Angle(degrees: hue).radians), seed: SeedParameters(seed: Int32(bitPattern: seed), period: 0, stream: Self.self))
         return (EffectsLayout.ColorField(layer: layer, points: UInt32(placed.count)), placed, drawn.map { point in context.resolveRGBA(point.color) })
     }
 
@@ -292,7 +292,7 @@ public protocol BackgroundEffect: DrawnEffect {}
     public func draw(in extent: CGSize, context: EffectContext, budget _: EffectBudget) -> EffectDraw {
         let place = context.interaction.normalizedLocation
         let strength = pointerStrength * Float(context.interaction.presence)
-        let pointer = strength > 0 ? [Pulse(origin: SIMD2(Float(place.x), Float(place.y)), time: context.time - Double(max(attack, 0)), strength: strength)] : []
+        let pointer = strength > 0 ? [Pulse(origin: SIMD2(Float(place.x), Float(place.y)), time: context.time - Double(attack.nonnegative), strength: strength)] : []
         let live = events.filter { pulse in window(of: pulse, in: extent)?.contains(context.time) == true }
         let waves = (pointer + live).suffix(Int(shader_most_hex_waves)).map { pulse in HexWave(origin: pulse.origin, elapsed: Float(context.time - pulse.time), strength: max(pulse.strength, 0)) }
         let record = EffectsLayout.HexPulse(
@@ -381,6 +381,7 @@ private struct BackdropSurface<Backdrop: BackgroundEffect>: FiniteSurfaceEffect 
 extension Float {
     fileprivate var unit: Self { Swift.min(Swift.max(self, 0), 1) }
     fileprivate var positive: Self { Swift.max(self, 0.0001) }
+    fileprivate var nonnegative: Self { Swift.max(self, 0) }
 }
 
 extension EffectContext {

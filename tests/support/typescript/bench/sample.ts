@@ -10,7 +10,7 @@ const ONCE = { time: 0, iterations: 1, warmup: false } as const;
 const TIMED = { time: 250, iterations: 3, warmupTime: 100, warmupIterations: 1 } as const;
 const COUNTED = { time: 0, iterations: 9, warmupTime: 0, warmupIterations: 3 } as const;
 
-const REST = {
+const REPEAT = {
     sync: (run: () => unknown, ops: number, sink: { readonly output: unknown }): unknown => {
         for (let done = 1; done < ops; done += 1) {
             run();
@@ -47,7 +47,7 @@ const repeat = async (work: () => unknown, ops: number) => {
     };
     const started = performance.now();
     const mode = Predicate.isPromiseLike(run()) ? 'async' : 'sync';
-    const last = REST[mode](run, ops, sink);
+    const last = REPEAT[mode](run, ops, sink);
     const output = mode === 'async' ? await last : last;
     return { output, elapsed: performance.now() - started };
 };
@@ -80,21 +80,21 @@ const sample = async <Cost extends string>(
         const key = `${test.fullName} > ${name}`;
         const isolated = fnOpts?.beforeEach !== undefined || fnOpts?.afterEach !== undefined;
         const observe = async (limits: BenchOptions, ops: number, work = fn) => {
-            const ended = new AbortController();
-            const kept: { output: unknown; held: number; grown: number; costs: Chunk.Chunk<Readonly<Record<Cost, number>>> } = { output: undefined, held: 0, grown: 0, costs: Chunk.empty() };
+            const stop = new AbortController();
+            const pass: { output: unknown; held: number; allocatedBytes: number; costs: Chunk.Chunk<Readonly<Record<Cost, number>>> } = { output: undefined, held: 0, allocatedBytes: 0, costs: Chunk.empty() };
             const bench = new Bench({
                 ...limits,
                 name,
-                signal: AbortSignal.any([test.context.signal, ended.signal]),
+                signal: AbortSignal.any([test.context.signal, stop.signal]),
                 retainSamples: true,
                 throws: true,
                 setup: () => {
-                    kept.costs = Chunk.empty();
+                    pass.costs = Chunk.empty();
                     globalThis.gc?.();
-                    kept.held = allocated();
+                    pass.held = allocated();
                 },
                 teardown: () => {
-                    kept.grown = allocated() - kept.held;
+                    pass.allocatedBytes = allocated() - pass.held;
                 },
             });
             try {
@@ -105,9 +105,9 @@ const sample = async <Cost extends string>(
                             const before = await counters();
                             const { output, elapsed } = await repeat(work, ops);
                             const after = await counters();
-                            kept.output = output;
-                            kept.costs = Chunk.append(
-                                kept.costs,
+                            pass.output = output;
+                            pass.costs = Chunk.append(
+                                pass.costs,
                                 Record.map(after, (count, cost) => (count - before[cost]) / ops),
                             );
                             return isColdStart(output) ? output : { overriddenDuration: elapsed / ops, overriddenIterationCost: elapsed };
@@ -115,9 +115,9 @@ const sample = async <Cost extends string>(
                         { ...fnOpts, async: true },
                     )
                     .run();
-                return { ...kept, costs: Chunk.isNonEmpty(kept.costs) ? kept.costs : assert.fail('measured no call'), result: task?.result.state === 'completed' ? { ...task.result, name } : assert.fail(`ended ${task?.result.state}`) };
+                return { ...pass, costs: Chunk.isNonEmpty(pass.costs) ? pass.costs : assert.fail('measured no call'), result: task?.result.state === 'completed' ? { ...task.result, name } : assert.fail(`ended ${task?.result.state}`) };
             } finally {
-                ended.abort();
+                stop.abort();
             }
         };
         const isLong = ({ latency }: BenchResult, ops: number): boolean => latency.p50 * ops >= batchMs * 100;
@@ -135,7 +135,7 @@ const sample = async <Cost extends string>(
                 cold,
                 isolated,
                 measure: async () => {
-                    const { output, grown, costs, result: timed } = await observe({ ...(isolated ? COUNTED : TIMED), ...options }, batch);
+                    const { output, allocatedBytes, costs, result: timed } = await observe({ ...(isolated ? COUNTED : TIMED), ...options }, batch);
                     const empty = await observe({ ...ONCE, iterations: Chunk.size(costs) }, 1, Function.constVoid);
                     const idle = Record.map(
                         await counters(),
@@ -147,7 +147,7 @@ const sample = async <Cost extends string>(
                     );
                     assert.strictEqual(await digestOf(Workload.stableOutput(fn, output)), digest, 'output changed between calls, digest takes its stable part');
                     assert.isUndefined(cold ? undefined : UndefinedOr.map(timed.latency.samples, (samples) => classifyTimerSaturation(samples, timed.latency.mad)), `timer saturated over batches of ${batch}`);
-                    return { result: timed, costs: costs.pipe(Chunk.map(Record.map((count, cost) => Math.max(0, count - idle[cost] / batch))), Chunk.toReadonlyArray), allocation: Math.max(0, grown - empty.grown) / (Chunk.size(costs) * batch) };
+                    return { result: timed, costs: costs.pipe(Chunk.map(Record.map((count, cost) => Math.max(0, count - idle[cost] / batch))), Chunk.toReadonlyArray), allocation: Math.max(0, allocatedBytes - empty.allocatedBytes) / (Chunk.size(costs) * batch) };
                 },
             });
             return { key, batch, result, digest, metrics };

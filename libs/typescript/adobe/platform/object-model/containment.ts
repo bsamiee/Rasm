@@ -129,7 +129,7 @@ const selecting = <O extends object, T extends object, K extends string>({ items
         Effect.flatMap(list(path[0]), ({ all }) => {
             const own = Iterable.findFirst(all, (each): each is T => Option.contains(readKey(each, field), text));
             const inner = Iterable.filter(all, (each): each is O & T => nested && Predicate.isObjectKeyword(each) && path.every((owner) => !Object.is(owner, each)));
-            return Option.isSome(own) ? Effect.succeed(own) : Effect.findFirstFilter(inner, (held) => Effect.map(findByKey([held, ...path], field, text), Result.fromOption(Function.constVoid)));
+            return Option.isSome(own) ? Effect.succeed(own) : Effect.findFirstFilter(inner, (owner) => Effect.map(findByKey([owner, ...path], field, text), Result.fromOption(Function.constVoid)));
         });
     return {
         find: (owner: O, selector: Selected, kind: string): Effect.Effect<object, Missed> =>

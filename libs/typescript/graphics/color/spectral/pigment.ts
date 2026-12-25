@@ -23,10 +23,10 @@ class Pigment extends Schema.Class<Pigment, { readonly brand: unique symbol }>('
 
     static readonly fromReflectance = (reflectance: Spectrum): Pigment => Pigment.#scattered(reflectance, 1);
 
-    static readonly fromColor = (color: Color, { tinting }: { readonly tinting?: number | undefined } = {}): Pigment => {
+    static readonly fromColor = (color: Color, { tintingStrength }: { readonly tintingStrength?: number | undefined } = {}): Pigment => {
         const reflectance = Spectrum.fromColor(color);
         const paint = new spectral.Color(reflectance.values);
-        return Pigment.#scattered(reflectance, (tinting ?? paint.tintingStrength) ** 2 * paint.luminance);
+        return Pigment.#scattered(reflectance, (tintingStrength ?? paint.tintingStrength) ** 2 * paint.luminance);
     };
 
     static readonly calibrate = (masstone: Spectrum, { reflectance, concentration }: { readonly reflectance: Spectrum; readonly concentration: number }, white: Pigment): Result.Result<Pigment, ColorError> => {

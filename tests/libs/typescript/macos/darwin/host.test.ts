@@ -14,7 +14,7 @@ const decodePointer = Schema.decodeUnknownSync(Schema.BigInt);
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const powered = Effect.fnUntraced(function* (estimate: number, adapter?: Parameters<Ffi['Service']['createValue']>[0]) {
+const readPower = Effect.fnUntraced(function* (estimate: number, adapter?: Parameters<Ffi['Service']['createValue']>[0]) {
     const [{ functions, createValue }, stack, host] = yield* Effect.all([Ffi, Ffi.scopedStack, DarwinHost]);
     const create = (value: NonNullable<typeof adapter>) => Effect.fromResult(createValue(value, stack));
     const [snapshot, sources, providing] = yield* Effect.all([create('snapshot'), create([{ Name: 'InternalBattery-0', 'Current Capacity': 85 }, { Name: 'Desk UPS' }]), create('AC Power')]);
@@ -42,7 +42,7 @@ layer(Layer.mergeAll(DarwinHost.layer, nodeServices), { excludeTestServices: tru
             const { stdout, exitCode } = yield* ChildProcess.make('pmset', ['-g', 'ps'], { stderr: 'inherit' });
             const listed = yield* stdout.pipe(Stream.decodeText, Stream.mkString);
             assert.strictEqual(yield* exitCode, 0);
-            assert.include(listed, `Now drawing from '${sdk.strings.IOPSGetProvidingPowerSourceType[power.providing]}'`);
+            assert.include(listed, `Now drawing from '${sdk.strings.IOPSGetProvidingPowerSourceType[power.provider]}'`);
             assert.deepStrictEqual(
                 power.sources.map(({ kIOPSNameKey }) => kIOPSNameKey),
                 Array.from(listed.matchAll(/^ -(?<name>.+) \(id=/gmv), ({ groups }) => groups?.['name']),
@@ -58,15 +58,15 @@ layer(DarwinHost.layerNoDeps.pipe(Layer.provide(Layer.mock(DarwinNotifications, 
             'names each pressure level the kernel and IOKit report',
             Effect.fnUntraced(function* () {
                 const [{ functions, createValue }, stack, host] = yield* Effect.all([Ffi, Ffi.scopedStack, DarwinHost]);
-                const advisory = yield* Effect.fromResult(createValue({ cpu: 1, battery: 3 }, stack));
+                const loadAdvisory = yield* Effect.fromResult(createValue({ cpu: 1, battery: 3 }, stack));
                 const queried = vi.spyOn(functions, 'sysctlbyname').mockImplementation((name, value) => {
                     assertInstanceOf(value, Int32Array);
                     value.set([name === 'kern.memorystatus_vm_pressure_level' ? 2 : 34]);
                     return 0;
                 });
                 vi.spyOn(functions, 'darwin_low_power_mode_read').mockReturnValue(1);
-                vi.spyOn(functions, 'IOCopySystemLoadAdvisoryDetailed').mockReturnValue(functions.CFRetain(advisory));
-                assert.deepStrictEqual(yield* host.pressure, { memory: { pressure: 'DISPATCH_MEMORYPRESSURE_WARN', freePercentage: 34 }, thermal: 'kOSThermalPressureLevelHeavy', advisory: { cpu: 'kIOSystemLoadAdvisoryLevelBad', battery: 'kIOSystemLoadAdvisoryLevelGreat' }, lowPowerMode: true });
+                vi.spyOn(functions, 'IOCopySystemLoadAdvisoryDetailed').mockReturnValue(functions.CFRetain(loadAdvisory));
+                assert.deepStrictEqual(yield* host.pressure, { memory: { pressure: 'DISPATCH_MEMORYPRESSURE_WARN', freePercentage: 34 }, thermal: 'kOSThermalPressureLevelHeavy', loadAdvisory: { cpu: 'kIOSystemLoadAdvisoryLevelBad', battery: 'kIOSystemLoadAdvisoryLevelGreat' }, lowPowerMode: true });
                 assert.sameDeepMembers(
                     queried.mock.calls.map(([name]) => name),
                     ['kern.memorystatus_level', 'kern.memorystatus_vm_pressure_level'],
@@ -90,10 +90,10 @@ layer(DarwinHost.layerNoDeps.pipe(Layer.provide(Layer.mock(DarwinNotifications, 
         suite.effect(
             'names each field of the power sources and the adapter',
             Effect.fnUntraced(function* () {
-                assert.deepStrictEqual(yield* powered(1800, { Watts: 96 }), {
-                    providing: 'kIOPMACPowerKey',
-                    warning: 'kIOPSLowBatteryWarningEarly',
-                    remaining: Option.some(Duration.minutes(30)),
+                assert.deepStrictEqual(yield* readPower(1800, { Watts: 96 }), {
+                    provider: 'kIOPMACPowerKey',
+                    batteryWarningLevel: 'kIOPSLowBatteryWarningEarly',
+                    timeRemaining: Option.some(Duration.minutes(30)),
                     sources: [{ kIOPSNameKey: 'InternalBattery-0', kIOPSCurrentCapacityKey: 85 }, { kIOPSNameKey: 'Desk UPS' }],
                     adapter: Option.some({ kIOPSPowerAdapterWattsKey: 96 }),
                 });
@@ -107,15 +107,15 @@ layer(DarwinHost.layerNoDeps.pipe(Layer.provide(Layer.mock(DarwinNotifications, 
         ])(
             'reads $name time remaining from a power source without an adapter',
             Effect.fnUntraced(function* ({ estimate, remaining }) {
-                const read = yield* powered(estimate);
-                assert.deepStrictEqual({ remaining: read.remaining, adapter: read.adapter }, { remaining, adapter: Option.none() });
+                const read = yield* readPower(estimate);
+                assert.deepStrictEqual({ remaining: read.timeRemaining, adapter: read.adapter }, { remaining, adapter: Option.none() });
             }),
         );
 
         suite.effect.each([-5, Number.NaN, Number.POSITIVE_INFINITY])(
             'refuses an unrecognized IOKit time of %s seconds',
             Effect.fnUntraced(function* (estimate) {
-                assert.include((yield* Effect.flip(powered(estimate))).reason, { _tag: 'InvalidData', method: 'power' });
+                assert.include((yield* Effect.flip(readPower(estimate))).reason, { _tag: 'InvalidData', method: 'power' });
             }),
         );
     },

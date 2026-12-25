@@ -9,7 +9,7 @@ import { Vision } from '#/vision';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const ENGINE = { _tag: 'Engine', engine: 'vision' } as const satisfies PdfError['reason'];
+const ENGINE = { _tag: 'Failed', engine: 'vision' } as const satisfies PdfError['reason'];
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

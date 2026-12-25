@@ -16,7 +16,7 @@ class CommandWord extends Data.Class<{ readonly field: Field; readonly exact: bo
         return new CommandWord({ field, exact: false, node: Option.none() });
     }
 
-    static expanded({ fields, exact }: Expansion, node: Word): readonly CommandWord[] {
+    static fromExpansion({ fields, exact }: Expansion, node: Word): readonly CommandWord[] {
         return fields.map((field) => new CommandWord({ field, exact, node: fields.length === 1 ? Option.some(Equal.byReferenceUnsafe(node)) : Option.none() }));
     }
 

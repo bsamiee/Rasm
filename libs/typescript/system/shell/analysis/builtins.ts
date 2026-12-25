@@ -1,6 +1,6 @@
 import { Array, Function, Number, Option, Record, String, Struct } from 'effect';
 import { CommandWord } from '#/analysis/command-word';
-import type { Context } from '#/analysis/context';
+import type { AnalysisContext } from '#/analysis/context';
 import { Flow } from '#/analysis/flow';
 import type { Invocation } from '#/analysis/invocation';
 import { Origin } from '#/evaluation/origin';
@@ -14,9 +14,9 @@ const escapes: Record.ReadonlyRecord<string, string> = { '%%': '%', '\\\\': '\\'
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Assignment = Pick<ReturnType<Context['assign']>, 'name' | 'naked' | 'apply'>;
+type Assignment = Pick<ReturnType<AnalysisContext['assign']>, 'name' | 'naked' | 'apply'>;
 type Assigned = ReadonlyMap<Invocation['words'][number], Assignment>;
-type Builtin = (invocation: Invocation, scope: Scope, context: Context, assigned: Assigned) => Flow;
+type Builtin = (invocation: Invocation, scope: Scope, context: AnalysisContext, assigned: Assigned) => Flow;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -50,9 +50,9 @@ const declares: Builtin = ({ name: variant, words: [, ...words] }, from, _, assi
     const isLocal = Option.isSome(from.locals) && !Option.exists(variant, (name) => name === 'export' || name === 'readonly') && !has(/g/v);
     const isTyped = has(/^[+\-].*[^FGHafghprtx]/v);
     const empty = dialect.isZsh ? Parameter.of('') : Parameter.unset;
-    const blank = has(/a/v) ? Parameter.listed([]) : empty;
+    const blank = has(/a/v) ? Parameter.fromItems([]) : empty;
     const listed = Array.zip(words, named).reduce((scope, [{ exact }, assignment]) => Option.match(exact ? Option.none() : assignment, { onNone: () => scope, onSome: ({ name, apply }) => scope.set(name, apply(scope.get(name))) }), from);
-    const outside = dialect.isPosix ? Flow.of('exits', from.exited(Scope.failed)) : Flow.fail(listed);
+    const outside = dialect.isPosix ? Flow.of('exits', from.withStatus(Scope.failed)) : Flow.fail(listed);
     const declared = Flow.succeed(
         Array.getSomes(named).reduce(
             (scope, { name, naked, apply }) => {
@@ -73,8 +73,8 @@ const store = (scope: Scope, { arguments: args }: Invocation, value: Parameter, 
 };
 const unset = (scope: Scope, invocation: Invocation): Scope => {
     const clear = (cleared: Scope, name: string) => cleared.set(name.replace(/\[.*/sv, ''), name.includes('[') ? Parameter.unknown([], true) : Parameter.unset);
-    const isFunction = (name: string) => scope.dialect.isBash && !invocation.has('-v') && Option.exists(scope.get(name).items, Array.isReadonlyArrayEmpty);
-    return Option.match(Option.all(invocation.arguments.operands.map(({ word }) => word.text)), { onNone: () => scope.havoc(), onSome: (names) => (invocation.has('-f') && !invocation.has('-v') ? scope.forget(names) : names.reduce(clear, scope.forget(names.filter(isFunction)))) });
+    const isFunction = (name: string) => scope.dialect.isBash && !invocation.hasFlag('-v') && Option.exists(scope.get(name).items, Array.isReadonlyArrayEmpty);
+    return Option.match(Option.all(invocation.arguments.operands.map(({ word }) => word.text)), { onNone: () => scope.havoc(), onSome: (names) => (invocation.hasFlag('-f') && !invocation.hasFlag('-v') ? scope.forget(names) : names.reduce(clear, scope.forget(names.filter(isFunction)))) });
 };
 
 // --- [OPTIONS]
@@ -92,7 +92,7 @@ const setPositional = (scope: Scope, { words: [, ...given] }: Invocation): Scope
     const [mark, ...rest] = given.slice(options.length);
     const configured = scope.configure(options.flat());
     const operands = mark?.spells('--') === true ? rest : given.slice(options.length);
-    return mark === undefined ? configured : configured.position(mark.spells('-') ? Option.none() : CommandWord.positional(operands));
+    return mark === undefined ? configured : configured.withPositional(mark.spells('-') ? Option.none() : CommandWord.positional(operands));
 };
 
 // --- [CONTROL]
@@ -109,15 +109,15 @@ const leave =
     };
 const finish =
     (channel: 'returns' | 'exits'): Builtin =>
-    (invocation, scope, { called }) => {
-        const isStray = channel === 'returns' && !called && scope.dialect.isBash && !scope.dialect.options.posix;
+    (invocation, scope, { isReturnAllowed }) => {
+        const isStray = channel === 'returns' && !isReturnAllowed && scope.dialect.isBash && !scope.dialect.options.posix;
         const status = invocation.words.length === 1 ? scope.status : Parameter.from(Option.flatMap(invocation.args, Array.head));
-        return isStray ? Flow.fail(scope) : Flow.of(channel, scope.exited(status));
+        return isStray ? Flow.fail(scope) : Flow.of(channel, scope.withStatus(status));
     };
 const shift: Builtin = (invocation, scope) => {
     const places = Option.flatMap(invocation.args, ([written = '1']) => Option.liftPredicate(Number.Number(written), (count) => /^\d+$/v.test(written) && Number.Number.isSafeInteger(count)));
     const isShifted = Option.zipWith(scope.positional, places, (given, count) => count <= given.length);
-    const shifted = scope.position(Option.zipWith(scope.positional, places, (given, count) => given.slice(count)));
+    const shifted = scope.withPositional(Option.zipWith(scope.positional, places, (given, count) => given.slice(count)));
     return Flow.decide(isShifted, scope).route({ zero: () => Flow.succeed(shifted), nonzero: (failed) => Flow.of(scope.dialect.isPosix ? 'exits' : 'nonzero', failed) });
 };
 const test: Builtin = (invocation, scope, context) => {
@@ -135,7 +135,7 @@ const succeeds =
 const receives =
     (...implied: readonly string[]): Builtin =>
     (invocation, scope) =>
-        Flow.either(store(scope, invocation, Parameter.unknown([Origin.Input()]), implied));
+        Flow.unknownStatus(store(scope, invocation, Parameter.unknown([Origin.Input()]), implied));
 const effects: Record.ReadonlyRecord<string, Builtin> = {
     ':': succeeds(),
     true: succeeds(),
@@ -146,9 +146,9 @@ const effects: Record.ReadonlyRecord<string, Builtin> = {
     continue: leave('continues'),
     return: finish('returns'),
     exit: finish('exits'),
-    exec: (invocation, scope) => (invocation.arguments.commands.length > 0 ? Flow.of('exits', scope) : Flow.either(scope)),
-    popd: (_, scope) => Flow.either(scope.set('PWD', Parameter.unknown())),
-    pushd: (_, scope) => Flow.either(scope.set('PWD', Parameter.unknown())),
+    exec: (invocation, scope) => (invocation.arguments.commands.length > 0 ? Flow.of('exits', scope) : Flow.unknownStatus(scope)),
+    popd: (_, scope) => Flow.unknownStatus(scope.set('PWD', Parameter.unknown())),
+    pushd: (_, scope) => Flow.unknownStatus(scope.set('PWD', Parameter.unknown())),
     export: declares,
     readonly: declares,
     local: declares,
@@ -166,9 +166,9 @@ const effects: Record.ReadonlyRecord<string, Builtin> = {
     shift,
 };
 
-const runBuiltin = (name: string, invocation: Invocation, scope: Scope, context: Context, assigned: Assigned = new Map()): { readonly printed: Option.Option<string>; readonly flow: Flow } => {
+const runBuiltin = (name: string, invocation: Invocation, scope: Scope, context: AnalysisContext, assigned: Assigned = new Map()): { readonly printed: Option.Option<string>; readonly flow: Flow } => {
     const printed = Option.flatMap(Option.all([Record.get(prints, name), invocation.args]), ([print, args]) => print(args));
-    return { printed, flow: Option.match(Record.get(effects, name), { onNone: () => Flow.either(store(scope, invocation, Parameter.from(printed))), onSome: (effect) => effect(invocation, scope, context, assigned) }) };
+    return { printed, flow: Option.match(Record.get(effects, name), { onNone: () => Flow.unknownStatus(store(scope, invocation, Parameter.from(printed))), onSome: (effect) => effect(invocation, scope, context, assigned) }) };
 };
 
 // --- [EXPORTS] -------------------------------------------------------------------------

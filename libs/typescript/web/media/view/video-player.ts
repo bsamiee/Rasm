@@ -60,7 +60,7 @@ const VideoPlayback = Mount.makeStream('VideoPlayback', { args: { source: Source
                                   yield* Effect.filterOrFail(Effect.sync(Hls.isSupported), Function.identity, () => WebMediaError.of({ _tag: 'Unsupported' }, src));
                                   const player = yield* Effect.acquireRelease(
                                       Effect.sync(() => new Hls()),
-                                      (held) => Effect.sync(() => held.destroy()),
+                                      (hls) => Effect.sync(() => hls.destroy()),
                                   );
                                   player.on(Hls.Events.ERROR, (_, data) => {
                                       Queue.offerUnsafe(queue, data);
@@ -177,7 +177,10 @@ const VideoPlayer = Object.assign(
                 : Layout.match(layout, {
                       Native: native,
                       Loading: native,
-                      Still: ({ alt }) => h.div.attrs({ part: 'root VideoPlayer-root', 'data-playback': 'still' }).children(element({ ...Alt.match(alt, { Decorative: (): Html.Attributes => ({ 'aria-hidden': 'true' }), Described: ({ text }): Html.Attributes => ({ 'aria-label': text }) }), muted: '', preload: preload('metadata'), poster: still })),
+                      Still: ({ alt }) =>
+                          h.div
+                              .attrs({ part: 'root VideoPlayer-root', 'data-playback': 'still' })
+                              .children(element({ ...Alt.match(alt, { Decorative: (): Html.Attributes => ({ 'aria-hidden': 'true' }), Described: ({ text }): Html.Attributes => ({ 'aria-label': text }) }), muted: '', preload: preload('metadata'), poster: still })),
                       Skin: ({ label }) =>
                           h.div.attrs({ part: 'root VideoPlayer-root', 'data-playback': 'skin' }).children(
                               SkinTextElement(h).children(

@@ -1,6 +1,6 @@
 import { Array, Effect, Number, Option, Order, Record, Schema, SchemaGetter } from 'effect';
 import { Raster } from '#/content/raster';
-import type { Document } from '#/document';
+import type { PdfDocument } from '#/document';
 import { Ghostscript } from '#/engines/ghostscript';
 import { Mupdf } from '#/engines/mupdf';
 import { PdfError } from '#/errors';
@@ -24,7 +24,7 @@ class Separation extends Schema.Class<Separation, { readonly brand: unique symbo
     static readonly Plate = Plate;
     static readonly Options = Options;
 
-    static readonly render = Effect.fn('Separation.render')(function* (document: Document, options: typeof Options.Type) {
+    static readonly render = Effect.fn('Separation.render')(function* (document: PdfDocument, options: typeof Options.Type) {
         const { resolution, pages = document.indices } = yield* decodeOptions(options).pipe(Effect.mapError(PdfError.from({ _tag: 'Invalid' }, 'separation options')));
         const selected = Array.dedupe(Array.sort(pages, Order.Number));
         yield* Effect.forEach(selected, (index) => Effect.scoped(document.page(index)), { discard: true });

@@ -8,8 +8,8 @@ import { executor } from '@rasm/nx/executor';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { runProcess } from '@rasm/process/run';
 import { Array, Console, Effect, FileSystem, Predicate, Record, Result, Schema, String, Struct } from 'effect';
-import { Engine } from '#/engine';
-import { Manifest } from '#/manifest';
+import { UnrealDescriptor } from '#/descriptor';
+import { UnrealEngine } from '#/engine';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -18,7 +18,7 @@ const FAB_FOLDERS = new Set(['Config', 'Content', 'Resources', 'Source']);
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const Report = Manifest.fromJson(Schema.Struct({ tests: Schema.NonEmptyArray(Schema.Struct({ fullTestPath: Schema.String, state: Schema.String })) }));
+const Report = UnrealDescriptor.fromJson(Schema.Struct({ tests: Schema.NonEmptyArray(Schema.Struct({ fullTestPath: Schema.String, state: Schema.String })) }));
 const decodeFilter = Schema.decodeEffect(Schema.Struct({ FilterPlugin: Schema.Record(Schema.String, Schema.Unknown).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))) }));
 const Strings = Schema.Array(Schema.String);
 const Prefix = Schema.Struct(Struct.Record(['tree', 'configuration', 'folder'], Schema.String));
@@ -42,7 +42,7 @@ const Options = Schema.Struct({
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const resolveEditors = Effect.fnUntraced(function* (root: string, hosts: readonly string[]) {
-    const [editors, skips] = yield* Effect.partition(hosts, (at) => Effect.mapError(Engine.find(resolve(root, at)), (error) => ({ at, error })));
+    const [editors, skips] = yield* Effect.partition(hosts, (at) => Effect.mapError(UnrealEngine.find(resolve(root, at)), (error) => ({ at, error })));
     yield* editors.length === 0 && Array.isReadonlyArrayNonEmpty(skips) ? Effect.fail(skips[0].error) : Effect.forEach(skips, ({ at, error }) => Console.log(`skipped ${at}: ${error.message}`), { discard: true });
     const engines = Array.dedupeWith(editors, (one, other) => one.root === other.root);
     const ambiguous = Record.toEntries(Array.groupBy(engines, Struct.get('version'))).find(([, group]) => group.length > 1);
@@ -50,16 +50,16 @@ const resolveEditors = Effect.fnUntraced(function* (root: string, hosts: readonl
     return { editors, engines };
 });
 
-const installPrefix = Effect.fnUntraced(function* (root: string, project: ProjectGraphProjectNode, { tree, configuration, folder }: typeof Prefix.Type, engine: Engine) {
+const installPrefix = Effect.fnUntraced(function* (root: string, project: ProjectGraphProjectNode, { tree, configuration, folder }: typeof Prefix.Type, engine: UnrealEngine) {
     const [fs, { CMakeTree }] = yield* Effect.all([FileSystem.FileSystem, Effect.promise(() => import('@rasm/nx-cpp/cmake-tree'))]);
     const { prefix, staged } = yield* new CMakeTree({ workspaceRoot: root, tree, environment: { UNREAL_ENGINE_ROOT: engine.root } }).stage(project, { configure: configuration, build: ['--preset', configuration] }, ['--prefix', resolve(root, folder, engine.version)]);
     yield* fs.writeFileString(join(staged, '.gitignore'), '*\n');
     yield* install([[staged, prefix]]);
 }, Effect.scoped);
 
-const stagePackages = (root: string, packages: Record.ReadonlyRecord<string, string>, { version, host }: Engine) => install(Record.collect(packages, (destination, prefix) => [resolve(root, prefix, version), resolve(root, destination, host.name)] as const));
+const stagePackages = (root: string, packages: Record.ReadonlyRecord<string, string>, { version, host }: UnrealEngine) => install(Record.collect(packages, (destination, prefix) => [resolve(root, prefix, version), resolve(root, destination, host.name)] as const));
 
-const runAutomation = Effect.fnUntraced(function* (root: string, name: string, folder: string, editors: readonly Engine[], extra: readonly string[], shell: { readonly cwd: string; readonly stdout: 'inherit'; readonly stderr: 'inherit' }) {
+const runAutomation = Effect.fnUntraced(function* (root: string, name: string, folder: string, editors: readonly UnrealEngine[], extra: readonly string[], shell: { readonly cwd: string; readonly stdout: 'inherit'; readonly stderr: 'inherit' }) {
     const fs = yield* FileSystem.FileSystem;
     yield* Effect.validate(
         editors,
@@ -69,7 +69,7 @@ const runAutomation = Effect.fnUntraced(function* (root: string, name: string, f
             const log = join(reports, `${host}.log`);
             const saved = yield* editor.saved;
             const crashes = Effect.map(
-                Effect.forEach([saved, join(dirname(editor.project), 'Saved')], (at) => Effect.map(NxWorkspace.list(join(at, 'Crashes')), (entries) => entries.map((entry) => join(at, 'Crashes', entry))), { concurrency: 'unbounded' }),
+                Effect.forEach([saved, join(dirname(editor.project), 'Saved')], (at) => Effect.map(NxWorkspace.listOptional(join(at, 'Crashes')), (entries) => entries.map((entry) => join(at, 'Crashes', entry))), { concurrency: 'unbounded' }),
                 Array.flatten,
             );
             yield* fs.remove(reports, { recursive: true, force: true });
@@ -86,21 +86,21 @@ const runAutomation = Effect.fnUntraced(function* (root: string, name: string, f
     );
 });
 
-const packageFab = Effect.fnUntraced(function* (root: string, descriptor: string, plugin: string, { dependencies, builds, archive }: typeof Options.Type, engines: readonly Engine[]) {
+const packageFab = Effect.fnUntraced(function* (root: string, descriptor: string, plugin: string, { dependencies, builds, archive }: typeof Options.Type, engines: readonly UnrealEngine[]) {
     const fs = yield* FileSystem.FileSystem;
     const { dir, base, name } = parse(plugin);
     const text = yield* fs.readFileString(plugin);
-    const manifest = yield* NxWorkspace.decode(Manifest.Json, descriptor)(text);
+    const manifest = yield* NxWorkspace.decode(UnrealDescriptor.Json, descriptor)(text);
     const at = posix.dirname(descriptor);
     const sources = (yield* Effect.tryPromise({ try: () => globWithWorkspaceContext(root, [posix.join(escapeGlob(at), '**')]), catch: NxError.from({ _tag: 'Unavailable' }, descriptor) })).map((file) => posix.relative(at, file));
     const uncopyrighted = yield* Effect.filter(
         sources.filter((file) => /\.(?:[ch](?:pp|xx)?|cc|cs|hh|i(?:nl|pp)|mm?)$/v.test(file)),
-        (file) => Effect.map(fs.readFileString(join(dir, file)), (content) => !/^\/\/ Copyright (?!.*Epic Games)(?=.*\b\d{4}\b)/v.test(Manifest.stripBom(content))),
+        (file) => Effect.map(fs.readFileString(join(dir, file)), (content) => !/^\/\/ Copyright (?!.*Epic Games)(?=.*\b\d{4}\b)/v.test(UnrealDescriptor.stripBom(content))),
         { concurrency: 'unbounded' },
     );
-    const { FilterPlugin } = yield* decodeFilter(sources.includes('Config/FilterPlugin.ini') ? Manifest.parseIni(yield* fs.readFileString(join(dir, 'Config', 'FilterPlugin.ini'))) : {});
+    const { FilterPlugin } = yield* decodeFilter(sources.includes('Config/FilterPlugin.ini') ? UnrealDescriptor.parseIni(yield* fs.readFileString(join(dir, 'Config', 'FilterPlugin.ini'))) : {});
     const folders = Record.keys(manifest.nx.packages);
-    const ignored = new Set(folders.flatMap((within) => Record.values(Engine.hosts).map((host) => posix.join(name, within, host.name, '.gitignore'))));
+    const ignored = new Set(folders.flatMap((within) => Record.values(UnrealEngine.hosts).map((host) => posix.join(name, within, host.name, '.gitignore'))));
     const place = (from: string, within = '') => Array.map((file: string) => [posix.join(name, within, file), join(from, within, file)] as const);
     const keepEntry = ([file]: readonly [string, string]) => !ignored.has(file) && extname(file) !== '.map';
     const checkPaths = (archived: readonly string[]) => {

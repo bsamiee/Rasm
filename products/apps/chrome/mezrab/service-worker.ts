@@ -28,15 +28,15 @@ Effect.gen(function* () {
             const link = yield* Effect.fromNullishOr(url).pipe(Effect.mapError(failWith('unreadable')));
             yield* Effect.tryPromise({ try: () => navigator.clipboard.writeText(link), catch: failWith('uncopied') });
             const [{ os }, title, zoom] = yield* Effect.tryPromise({ try: () => Promise.all([browser.runtime.getPlatformInfo(), browser.action.getTitle({}), browser.tabs.getZoom(id)]), catch: failWith('unconfirmed') });
-            const shared = new URL(link).protocol.startsWith('http') ? { share: { url: link, label: browser.i18n.getMessage('share'), icon: SHARE_ICONS[os] ?? share } } : {};
-            yield* Effect.tryPromise({ try: () => browser.scripting.executeScript({ target: { tabId: id }, injectImmediately: true, func: showToast, args: [{ text: browser.i18n.getMessage('copied'), zoom, ...shared }] }), catch: failWith('unconfirmed') }).pipe(
+            const shareProps = new URL(link).protocol.startsWith('http') ? { share: { url: link, label: browser.i18n.getMessage('share'), icon: SHARE_ICONS[os] ?? share } } : {};
+            yield* Effect.tryPromise({ try: () => browser.scripting.executeScript({ target: { tabId: id }, injectImmediately: true, func: showToast, args: [{ text: browser.i18n.getMessage('copied'), zoom, ...shareProps }] }), catch: failWith('unconfirmed') }).pipe(
                 Effect.filterOrFail(([frame]) => frame?.result === true, failWith('unconfirmed')),
             );
             return { badge: '', title };
         }).pipe(
             Effect.tapError(({ cause }) => Effect.logWarning(cause)),
             Effect.match({ onFailure: ({ reason }) => ({ badge: BADGES[reason], title: browser.i18n.getMessage(reason) }), onSuccess: Function.identity }),
-            Effect.flatMap((shown) => new ExtensionAction(shown).show(id)),
+            Effect.flatMap((action) => new ExtensionAction(action).show(id)),
         ),
     );
     return yield* Effect.never;

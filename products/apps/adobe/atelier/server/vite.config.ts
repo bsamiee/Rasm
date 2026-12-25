@@ -1,5 +1,5 @@
 import { objectModelVite } from '@rasm/object-model/vite.node';
-import { checks } from '@rasm/vite/checks';
+import { buildDefaults } from '@rasm/vite/build-defaults';
 import { emitFiles } from '@rasm/vite/emit-files';
 import { macros } from '@rasm/vite/macros';
 import { singleExecutable } from '@rasm/vite/single-executable';
@@ -10,7 +10,7 @@ import { defineConfig } from 'vite';
 
 export default defineConfig({
     plugins: [
-        checks(),
+        buildDefaults(),
         workspace(),
         macros(),
         emitFiles({ files: { root: new URL('.', import.meta.resolve('@swc/wasm')), include: ['*.wasm'] }, consumer: 'server' }),

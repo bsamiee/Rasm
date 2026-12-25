@@ -18,7 +18,7 @@ const Ratio = Schema.Finite.check(Schema.isGreaterThan(1));
 
 const Name = Schema.String.check(Schema.isPattern(/^[0-9A-Za-z][\w\-]*$/v, { expected: 'a name CSS takes in an attribute' }));
 
-const Token = Schema.Union([ColorScheme.Channel, ColorScheme.Token]);
+const Token = Schema.Union([ColorScheme.ToneRole, ColorScheme.Token]);
 
 const FontStack = Schema.Struct({ families: Schema.NonEmptyArray(Schema.String), fallback: Schema.optionalKey(Schema.toType(FontFallback)) });
 
@@ -74,7 +74,7 @@ const base = {
         card: { variant: 'panel', axis: ['block', 'inline'] },
         disclosure: {},
         facts: {},
-        group: { joined: ['inline', 'block'] },
+        group: { axis: ['inline', 'block'] },
         icon: {},
         inputGroup: { variant: 'inset' },
         item: {},
@@ -100,23 +100,23 @@ const base = {
 
 const channels = { text: 'text', background: 'background', hover: 'background-hover', pressed: 'background-pressed', border: 'border' } as const;
 
-const unpainted = Record.fromEntries([...Record.values(channels), 'border-width', 'gap', 'shadow', 'backdrop', 'underline'].map((channel) => [`--part-${channel}`, 'initial'] as const));
+const resetChannels = Record.fromEntries([...Record.values(channels), 'border-width', 'gap', 'shadow', 'backdrop', 'underline'].map((channel) => [`--part-${channel}`, 'initial'] as const));
 
 const layers = ['reset', 'tokens', 'base', 'vendor', 'effects', 'components', 'states', 'motion', 'app'] as const;
 
-const generic: ReadonlySet<string> = new Set(['serif', 'sans-serif', 'cursive', 'fantasy', 'monospace', 'system-ui', 'emoji', 'math', 'fangsong', 'ui-serif', 'ui-sans-serif', 'ui-monospace', 'ui-rounded']);
+const genericFamilies: ReadonlySet<string> = new Set(['serif', 'sans-serif', 'cursive', 'fantasy', 'monospace', 'system-ui', 'emoji', 'math', 'fangsong', 'ui-serif', 'ui-sans-serif', 'ui-monospace', 'ui-rounded']);
 
 const steps = ['xs', 's', 'm', 'l', 'xl'] as const;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const defaulted = <S extends Schema.Top>(schema: S, value: S['Encoded']) => schema.pipe(Schema.withDecodingDefaultKey(Effect.succeed(value)));
+const withDefault = <S extends Schema.Top>(schema: S, value: S['Encoded']) => schema.pipe(Schema.withDecodingDefaultKey(Effect.succeed(value)));
 
 const partial = <Fields extends Schema.Struct.Fields>(fields: Fields) => Schema.Struct(fields).mapFields(Struct.map(Schema.optionalKey));
 
 const Rules = Schema.Struct({
-    color: defaulted(Schema.Struct(Struct.omit(ColorScheme.fields, ['viewing', 'colors', ...ColorScheme.Scale.literals])), {}),
-    type: defaulted(TypeScale, {
+    color: withDefault(Schema.Struct(Struct.omit(ColorScheme.fields, ['viewing', 'colors', ...ColorScheme.ScaleName.literals])), {}),
+    type: withDefault(TypeScale, {
         progression: { _tag: 'Fluid', width: { min: 320, max: 1440 }, size: { min: 16, max: 18 }, ratio: { min: 1.2, max: 1.25 }, relativeTo: 'viewport-width' },
         range: { negative: 2, positive: 5 },
         leading: [
@@ -128,34 +128,34 @@ const Rules = Schema.Struct({
             { size: 55, em: -0.02 },
         ],
     }),
-    fonts: defaulted(Schema.Struct({ body: defaulted(FontStack, { families: ['system-ui', 'sans-serif'] }), heading: defaulted(FontStack, { families: ['system-ui', 'sans-serif'] }), code: defaulted(FontStack, { families: ['ui-monospace', 'monospace'] }) }), {}),
+    fonts: withDefault(Schema.Struct({ body: withDefault(FontStack, { families: ['system-ui', 'sans-serif'] }), heading: withDefault(FontStack, { families: ['system-ui', 'sans-serif'] }), code: withDefault(FontStack, { families: ['ui-monospace', 'monospace'] }) }), {}),
     motion: Schema.toType(MotionScheme).pipe(Schema.withDecodingDefaultTypeKey(Effect.sync(() => MotionScheme.default))),
-    space: defaulted(
-        Schema.Struct({ ratio: defaulted(Ratio, 1.5), smaller: defaulted(Schema.Int.check(Schema.isGreaterThanOrEqualTo(3)), 3), larger: defaulted(Schema.Int.check(Schema.isGreaterThanOrEqualTo(3)), 4), pairs: defaulted(Schema.Array(Schema.Tuple([Schema.Int, Schema.Int])), []) }).check(
+    space: withDefault(
+        Schema.Struct({ ratio: withDefault(Ratio, 1.5), smaller: withDefault(Schema.Int.check(Schema.isGreaterThanOrEqualTo(3)), 3), larger: withDefault(Schema.Int.check(Schema.isGreaterThanOrEqualTo(3)), 4), pairs: withDefault(Schema.Array(Schema.Tuple([Schema.Int, Schema.Int])), []) }).check(
             Schema.makeFilter(({ smaller, larger, pairs }) => pairs.flat().every(Number.between({ minimum: -smaller, maximum: larger })) || { path: ['pairs'], issue: 'steps inside the space scale' }),
         ),
         {},
     ),
-    radius: defaulted(Schema.Struct({ control: defaulted(Length, 0.375), popup: defaulted(Length, 0.5), surface: defaulted(Length, 0.75), controlRatio: defaulted(Length, 1 / 3) }), {}),
-    elevation: defaulted(Schema.Struct({ levels: defaulted(Schema.NonEmptyArray(Name), ['raised', 'floating', 'overlay', 'modal']), ratio: defaulted(Ratio, 2), strength: defaulted(Positive, 0.0625) }), {}),
-    material: Schema.optionalKey(Schema.Struct({ backdrops: Schema.NonEmptyArray(Color.Input), blur: defaulted(Length, 24), saturate: defaulted(Length, 1.75) })),
-    control: defaulted(Schema.Struct({ inset: defaulted(Length, 0.25) }), {}),
-    target: defaulted(Schema.Struct({ minimum: defaulted(Length, 1.5), touch: defaulted(Length, 2.75), step: defaulted(Length, 0.25) }), {}),
-    borderWidth: defaulted(Length, 1),
-    focusRing: defaulted(Positive, 2),
-    measure: defaulted(Positive, 50),
-    zIndex: defaulted(Schema.NonEmptyArray(Name), ['raised', 'sticky']),
-    sizes: defaulted(Schema.Record(Name, partial(Size.fields)), {}),
-    densities: defaulted(Schema.Record(Name, partial(Density.fields)), {}),
-    variants: defaulted(Schema.Record(Name, Paint), {}),
-    text: defaulted(Schema.Record(Name, partial(TextRole.fields)), {}),
-    parts: defaulted(Schema.Record(Name, Part), {}),
+    radius: withDefault(Schema.Struct({ control: withDefault(Length, 0.375), popup: withDefault(Length, 0.5), surface: withDefault(Length, 0.75), controlRatio: withDefault(Length, 1 / 3) }), {}),
+    elevation: withDefault(Schema.Struct({ levels: withDefault(Schema.NonEmptyArray(Name), ['raised', 'floating', 'overlay', 'modal']), ratio: withDefault(Ratio, 2), strength: withDefault(Positive, 0.0625) }), {}),
+    material: Schema.optionalKey(Schema.Struct({ backdrops: Schema.NonEmptyArray(Color.Input), blur: withDefault(Length, 24), saturate: withDefault(Length, 1.75) })),
+    control: withDefault(Schema.Struct({ inset: withDefault(Length, 0.25) }), {}),
+    target: withDefault(Schema.Struct({ minimum: withDefault(Length, 1.5), touch: withDefault(Length, 2.75), step: withDefault(Length, 0.25) }), {}),
+    borderWidth: withDefault(Length, 1),
+    focusRing: withDefault(Positive, 2),
+    measure: withDefault(Positive, 50),
+    zIndex: withDefault(Schema.NonEmptyArray(Name), ['raised', 'sticky']),
+    sizes: withDefault(Schema.Record(Name, partial(Size.fields)), {}),
+    densities: withDefault(Schema.Record(Name, partial(Density.fields)), {}),
+    variants: withDefault(Schema.Record(Name, Paint), {}),
+    text: withDefault(Schema.Record(Name, partial(TextRole.fields)), {}),
+    parts: withDefault(Schema.Record(Name, Part), {}),
 });
 
 class Theme extends Schema.Class<Theme, { readonly brand: unique symbol }>('Theme')(Rules.fields) {
     static readonly base = base;
 
-    static readonly genericFamilies = generic;
+    static readonly genericFamilies = genericFamilies;
 
     static readonly #scheme = Function.memoize((theme: Theme) => ColorScheme.derive(theme.color));
 
@@ -171,12 +171,17 @@ class Theme extends Schema.Class<Theme, { readonly brand: unique symbol }>('Them
         const { material: glass } = this;
         const schemeSelector = `${selector}, [data-scheme]`;
         return Result.flatMap(this.scheme(), (scheme) =>
-            Result.map(Result.all({ colors: scheme.toCss({ selector: schemeSelector, declarations, layer: layer ?? undefined }), solved: glass === undefined ? Result.succeed(undefined) : material(scheme, glass) }), ({ colors, solved }) => {
+            Result.map(Result.all({ colors: scheme.toCss({ selector: schemeSelector, declarations, layer: layer ?? undefined }), glassPaint: glass === undefined ? Result.succeed(undefined) : material(scheme, glass) }), ({ colors, glassPaint }) => {
                 const spaces = this.#spaces();
                 const tones = ['neutral', ...Struct.keys(scheme.tones)];
-                const tokens = [rule(selector, this.#lengths()), rule(schemeSelector, this.#shadows()), ...(glass === undefined || solved === undefined ? [] : glassRules(schemeSelector, solved, glass)), ...this.#conditions(selector), ...this.#controls(selector, spaces), ...this.#paints(schemeSelector, tones)].join(
-                    '\n',
-                );
+                const tokens = [
+                    rule(selector, this.#lengths()),
+                    rule(schemeSelector, this.#shadows()),
+                    ...(glass === undefined || glassPaint === undefined ? [] : glassRules(schemeSelector, glassPaint, glass)),
+                    ...this.#conditions(selector),
+                    ...this.#controls(selector, spaces),
+                    ...this.#paints(schemeSelector, tones),
+                ].join('\n');
                 const registered = Record.collect(spaces, (name) => rule(`@property --space-${name}`, { syntax: "'<length>'", inherits: 'true', 'initial-value': '0px' }));
                 return [...(layer === null ? [] : [`@layer ${layers.join(', ')};`]), colors, ...(declarations === 'registered' ? [...registered, ...this.#faces()] : []), layer === null ? tokens : `@layer ${layer} {\n${tokens}\n}`, this.motion.toCss({ selector, declarations, layer })].join('\n');
             }),
@@ -191,7 +196,7 @@ class Theme extends Schema.Class<Theme, { readonly brand: unique symbol }>('Them
         return {
             '--space-none': '0px',
             ...Record.fromEntries(type),
-            ...Record.mapEntries(this.fonts, (stack, role) => [`--font-${role}`, familiesOf(stack).map(family).join(', ')]),
+            ...Record.mapEntries(this.fonts, (stack, role) => [`--font-${role}`, listFamilies(stack).map(family).join(', ')]),
             ...Record.mapEntries(radii, (radius, tier) => [`--radius-${tier}`, `${radius}rem`]),
             '--radius-control-ratio': `${controlRatio}`,
             '--radius-pill': '100vmax',
@@ -285,11 +290,11 @@ class Theme extends Schema.Class<Theme, { readonly brand: unique symbol }>('Them
     #paints(schemeSelector: string, tones: readonly string[]): readonly string[] {
         const color = (token: string) => (isChannel(token) ? `var(--tone-${token})` : `var(--color-${token})`);
         return [
-            ...tones.map((tone) => this.#row('tone', tone, Record.fromEntries(ColorScheme.Channel.literals.map((channel) => [`--tone-${channel}`, `var(--color-${tone}-${channel})`] as const)), tone === 'neutral' ? schemeSelector : undefined)),
-            rule(':where([part])', { ...unpainted, '--gap': 'initial' }),
+            ...tones.map((tone) => this.#row('tone', tone, Record.fromEntries(ColorScheme.ToneRole.literals.map((channel) => [`--tone-${channel}`, `var(--color-${tone}-${channel})`] as const)), tone === 'neutral' ? schemeSelector : undefined)),
+            rule(':where([part])', { ...resetChannels, '--gap': 'initial' }),
             ...Record.collect(merge<typeof Paint.Type>(base.variants, this.variants, {}), (name, { edge, elevation, underline = false, material: isGlass = false, ...paint }) =>
                 this.#row('variant', name, {
-                    ...unpainted,
+                    ...resetChannels,
                     ...Record.fromEntries(Record.toEntries(channels).flatMap(([field, channel]) => Array.fromNullishOr(paint[field]).map((token) => [`--part-${channel}`, color(token)] as const))),
                     ...((isGlass || paint.border !== undefined) && { '--part-gap': '-1', '--part-border-width': edge === undefined ? 'var(--border-width)' : edges[edge] }),
                     ...(elevation !== undefined && { '--part-shadow': `var(--shadow-${elevation})` }),
@@ -332,7 +337,7 @@ const decodeTheme = Schema.decodeSync(CheckedTheme, { onExcessProperty: 'error' 
 
 const readTheme = Schema.decodeUnknownResult(CheckedTheme, { onExcessProperty: 'error' });
 
-const isChannel = Schema.is(ColorScheme.Channel);
+const isChannel = Schema.is(ColorScheme.ToneRole);
 
 const edges = { 'block-start': 'var(--border-width) 0 0', 'block-end': '0 0 var(--border-width)', 'inline-start': '0 0 0 var(--border-width)', 'inline-end': '0 var(--border-width) 0 0' } as const;
 
@@ -345,9 +350,9 @@ const glassRules = (selector: string, { fills, hairline, specular }: Result.Resu
 
 const spaceName = (step: number): string => steps[step + 1] ?? (step < -1 ? `${-step}xs` : `${step - 2}xl`);
 
-const familiesOf = ({ families: [first, ...rest], fallback }: typeof FontStack.Type): readonly string[] => (fallback === undefined ? [first, ...rest] : [first, `${first} fallback`, ...rest]);
+const listFamilies = ({ families: [first, ...rest], fallback }: typeof FontStack.Type): readonly string[] => (fallback === undefined ? [first, ...rest] : [first, `${first} fallback`, ...rest]);
 
-const family = (name: string): string => (generic.has(name) ? name : quote(name));
+const family = (name: string): string => (genericFamilies.has(name) ? name : quote(name));
 
 const quote = (text: string): string => `"${text.replaceAll(/[\n\f\r"\\]/gv, (character) => `\\${character.charCodeAt(0).toString(16)} `)}"`;
 

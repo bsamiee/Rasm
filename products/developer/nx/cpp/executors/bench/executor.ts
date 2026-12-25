@@ -32,9 +32,9 @@ const runBench = benchmarkExecutor(
             return Record.fromIterableWith(benchmarks, (executable) => [basename(executable).replace(/\.exe$/iv, ''), executable]);
         }, Effect.scoped);
         const missing = (expected: string) => () => BenchmarkError.of({ _tag: 'Missing', expected }, project.name);
-        const suites = yield* Effect.map(built(root), Record.keys).pipe(Effect.filterOrFail(Array.isArrayNonEmpty, missing(`Google Benchmark executables of preset ${preset}`)));
+        const executables = yield* Effect.map(built(root), Record.keys).pipe(Effect.filterOrFail(Array.isArrayNonEmpty, missing(`Google Benchmark executables of preset ${preset}`)));
         const prepare = Effect.fnUntraced(function* ({ root: at, environment }: { readonly root: string; readonly environment: Record.ReadonlyRecord<string, string> }, suite: string) {
-            const executable = yield* Effect.flatMap(built(at), (executables) => Effect.fromNullishOr(executables[suite])).pipe(Effect.mapError(missing(`executable ${suite} in ${at}`)));
+            const executable = yield* Effect.flatMap(built(at), (paths) => Effect.fromNullishOr(paths[suite])).pipe(Effect.mapError(missing(`executable ${suite} in ${at}`)));
             const measure = Effect.fnUntraced(function* (report: string, flags: readonly string[], counting: Record.ReadonlyRecord<string, string> = {}) {
                 yield* runProcess([executable, ...words, ...flags, `--benchmark_out=${report}`, '--benchmark_out_format=json'], { cwd: at, env: { ...environment, ...counting } });
                 return yield* NxWorkspace.decodeFile(GoogleBenchmark.Json, report);
@@ -54,7 +54,7 @@ const runBench = benchmarkExecutor(
                       );
             });
         });
-        return { ecosystem: 'cpp', suites, prepare };
+        return { ecosystem: 'cpp', executables, prepare };
     }),
 );
 

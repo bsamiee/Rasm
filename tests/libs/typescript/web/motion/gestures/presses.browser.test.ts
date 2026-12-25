@@ -27,29 +27,30 @@ const listed = (element: Element) =>
         .map(([x, y = 0, began = 0, ended = 0, strength = 0]) => ({ at: [Number.round(x, 2), Number.round(y, 2)], began, ended, strength }));
 
 const open = Effect.fnUntraced(function* (state: (typeof PressesCases)[keyof typeof PressesCases]) {
+    yield* TestClock.adjust('0 millis');
     yield* attachElement('style', { textContent: MotionScheme.default.toCss() });
     const opened = yield* openCase(state);
-    yield* Effect.addFinalizer(() => opened.point({ keys: '[/MouseLeft]' }));
+    yield* Effect.addFinalizer(() => opened.pointer({ keys: '[/MouseLeft]' }));
     const drawings = { pad: page.getByRole('group', { name: 'Pad' }), backdrop: page.getByRole('img', { name: 'Backdrop' }), save: page.getByRole('button', { name: 'Save' }) };
     const places = (name: keyof typeof drawings) => listed(drawings[name].element()).map(({ at, ended }) => [...at, ended < 0 ? 'held' : 'ended']);
-    return { ...opened, at: opened.within(drawings.pad), pad: drawings.pad.element(), places, depths: () => Object.values(drawings).map((drawing) => numbers(drawing.element(), '--press')[0]) };
+    return { ...opened, at: opened.coordsIn(drawings.pad), pad: drawings.pad.element(), places, depths: () => Object.values(drawings).map((drawing) => numbers(drawing.element(), '--press-depth')[0]) };
 });
 
-const settles = (read: () => unknown, value: unknown) => Effect.promise(() => expect.poll(read, { timeout: 5000 }).toStrictEqual(value));
+const expectEventually = (read: () => unknown, value: unknown) => Effect.promise(() => expect.poll(read, { timeout: 5000 }).toStrictEqual(value));
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
 it.effect(
     'gives a press to the control it lands on alone, and one beside every control to the area and to a drawing its content covers',
     Effect.fnUntraced(function* () {
-        const { at, depths, places, point } = yield* open(PressesCases.lasting);
-        yield* point({ ...at(100, 50), keys: '[MouseLeft>]' }, at(350, 175));
-        yield* settles(depths, [1, 1, 0]);
+        const { at, depths, places, pointer } = yield* open(PressesCases.lasting);
+        yield* pointer({ ...at(100, 50), keys: '[MouseLeft>]' }, at(350, 175));
+        yield* expectEventually(depths, [1, 1, 0]);
 
         expect([places('pad'), places('backdrop'), places('save')]).toStrictEqual([[[-0.5, -0.5, 'held']], [[-2, -0.5, 'held']], []]);
 
-        yield* point({ keys: '[/MouseLeft]' }, { ...at(375, 175), keys: '[MouseLeft>]' });
-        yield* settles(depths, [0, 0, 1]);
+        yield* pointer({ keys: '[/MouseLeft]' }, { ...at(375, 175), keys: '[MouseLeft>]' });
+        yield* expectEventually(depths, [0, 0, 1]);
 
         expect([places('pad'), places('backdrop'), places('save')]).toStrictEqual([[[-0.5, -0.5, 'ended']], [[-2, -0.5, 'ended']], [[0.5, 0, 'held']]]);
     }),
@@ -58,11 +59,11 @@ it.effect(
 it.effect(
     'counts a control run by its key at its center, and a click a label hands on to its field once',
     Effect.fnUntraced(function* () {
-        const { keys, places, point, within } = yield* open(PressesCases.everywhere);
-        yield* point({ ...within(page.getByText('Loud'))(40, 10), keys: '[MouseLeft]' });
-        yield* settles(() => places('pad').length, 1);
-        yield* keys('{Tab}{Enter}');
-        yield* settles(() => places('save'), [[0, 0, 'ended']]);
+        const { keyboard, places, pointer, coordsIn } = yield* open(PressesCases.everywhere);
+        yield* pointer({ ...coordsIn(page.getByText('Loud'))(40, 10), keys: '[MouseLeft]' });
+        yield* expectEventually(() => places('pad').length, 1);
+        yield* keyboard('{Tab}{Enter}');
+        yield* expectEventually(() => places('save'), [[0, 0, 'ended']]);
 
         expect(places('pad').slice(1)).toStrictEqual([[0.75, 0.75, 'ended']]);
     }),
@@ -73,7 +74,7 @@ it.effect.prop(
     { acts: Schema.Array(Act).check(Schema.isMaxLength(16)) },
     Effect.fnUntraced(function* ({ acts }) {
         const { pad } = yield* open(PressesCases.few);
-        yield* settles(() => pad.style.getPropertyValue('--presses'), '0');
+        yield* expectEventually(() => pad.style.getPropertyValue('--presses'), '0');
         const { left, top } = pad.getBoundingClientRect();
         ['pointerup', 'pointercancel'].forEach((type) => pad.addEventListener(type, (event) => event.stopPropagation()));
         const at = (index: number) => HOURS + index * 100 + 1;
@@ -95,11 +96,11 @@ it.effect.prop(
 it.effect(
     'forgets a press once its lifetime has passed since it was let go',
     Effect.fnUntraced(function* () {
-        const { at, places, point } = yield* open(PressesCases.brief);
-        yield* point({ ...at(100, 50), keys: '[MouseLeft>]' });
+        const { at, places, pointer } = yield* open(PressesCases.brief);
+        yield* pointer({ ...at(100, 50), keys: '[MouseLeft>]' });
         yield* TestClock.adjust('1 second');
-        yield* point({ keys: '[/MouseLeft]' });
-        yield* settles(() => places('pad'), [[-0.5, -0.5, 'ended']]);
+        yield* pointer({ keys: '[/MouseLeft]' });
+        yield* expectEventually(() => places('pad'), [[-0.5, -0.5, 'ended']]);
         yield* TestClock.adjust('199 millis');
 
         expect(places('pad')).toHaveLength(1);
@@ -113,17 +114,17 @@ it.effect(
 it.effect(
     'sheds a press each time a pointer has gone its spacing, however few events report the way, and keeps the one still held',
     Effect.fnUntraced(function* () {
-        const { at, pad, places, point } = yield* open(PressesCases.trail);
+        const { at, pad, places, pointer } = yield* open(PressesCases.trail);
         const shed = [-0.7, -0.45, -0.2, 0.05, 0.3].map((x) => [x, 0, 'ended']);
-        yield* point(at(10, 100), at(270, 100));
-        yield* settles(() => places('pad'), shed);
-        yield* point(...Array.makeBy(20, (step) => at(270 + (step % 2) * 4, 100)));
+        yield* pointer(at(10, 100), at(270, 100));
+        yield* expectEventually(() => places('pad'), shed);
+        yield* pointer(...Array.makeBy(20, (step) => at(270 + (step % 2) * 4, 100)));
 
         expect(places('pad')).toStrictEqual(shed);
 
-        yield* point(at(270, 400), at(10, 100), ...Array.makeBy(26, (step) => at(20 + step * 10, 100)));
-        yield* settles(() => places('pad'), [...shed, ...shed].slice(-7));
-        yield* point({ ...at(270, 100), keys: '[MouseLeft>]' }, at(10, 100), at(390, 100));
+        yield* pointer(at(270, 400), at(10, 100), ...Array.makeBy(26, (step) => at(20 + step * 10, 100)));
+        yield* expectEventually(() => places('pad'), [...shed, ...shed].slice(-7));
+        yield* pointer({ ...at(270, 100), keys: '[MouseLeft>]' }, at(10, 100), at(390, 100));
 
         expect(listed(pad).map(({ ended, strength }) => [ended < 0, strength])).toStrictEqual([...Array.replicate([false, 0.3], 6), [true, 1]]);
     }),
@@ -133,7 +134,7 @@ it.effect(
     'presses by itself at its own beat for as long as it is on screen',
     Effect.fnUntraced(function* () {
         const { container, pad, places } = yield* open(PressesCases.pulse);
-        yield* settles(() => listed(pad).map(({ at, strength }) => [...at, strength]), [[0, -1, 0.5]]);
+        yield* expectEventually(() => listed(pad).map(({ at, strength }) => [...at, strength]), [[0, -1, 0.5]]);
         yield* TestClock.adjust('1999 millis');
 
         expect(places('pad')).toHaveLength(1);
@@ -157,7 +158,7 @@ it.effect(
     'presses at places and times of chance where none is given',
     Effect.fnUntraced(function* () {
         const { pad, places } = yield* open(PressesCases.chance);
-        yield* settles(() => places('pad').length, 1);
+        yield* expectEventually(() => places('pad').length, 1);
         yield* TestClock.adjust('1599 millis');
 
         expect(places('pad')).toHaveLength(1);
@@ -173,13 +174,13 @@ it.effect(
 it.effect(
     'runs one number from each press for a drawing in CSS',
     Effect.fnUntraced(function* () {
-        const { at, pad, point } = yield* open(PressesCases.progress);
+        const { at, pad, pointer } = yield* open(PressesCases.progress);
         const read = () => ['x', 'y', 'progress'].map((name) => numbers(pad, `--press-${name}`)[0]);
 
         expect(read()).toStrictEqual([0, 0, 1]);
 
-        yield* point({ ...at(100, 50), keys: '[MouseLeft]' }, { ...at(300, 50), keys: '[MouseLeft]' });
-        yield* settles(() => read()[0], 0.5);
+        yield* pointer({ ...at(100, 50), keys: '[MouseLeft]' }, { ...at(300, 50), keys: '[MouseLeft]' });
+        yield* expectEventually(() => read()[0], 0.5);
         yield* animationsOf(pad).seek({ progress: 0.25 });
 
         expect(read()).toStrictEqual([0.5, -0.5, 0.25]);
@@ -196,10 +197,10 @@ it.effect.each([
 ])(
     'records $pressed of hand, way and clock where motion is $state',
     Effect.fnUntraced(function* ({ state, pressed }) {
-        const { at, places, point } = yield* open(PressesCases[state]);
+        const { at, places, pointer } = yield* open(PressesCases[state]);
         yield* TestClock.adjust('10 seconds');
-        yield* point(at(300, 50), { ...at(100, 50), keys: '[MouseLeft>]' });
-        yield* settles(() => places('pad'), pressed);
+        yield* pointer(at(300, 50), { ...at(100, 50), keys: '[MouseLeft>]' });
+        yield* expectEventually(() => places('pad'), pressed);
     }),
 );
 
@@ -213,7 +214,7 @@ it.effect(
             Effect.gen(function* () {
                 yield* Effect.forkScoped(Stream.runDrain(Presses.stream(node, {})), { startImmediately: true });
                 node.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerId: 1 }));
-                yield* settles(() => listed(node).length, 1);
+                yield* expectEventually(() => listed(node).length, 1);
             }),
         );
 

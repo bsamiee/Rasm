@@ -6,7 +6,9 @@ import { Case } from 'effect/ui/testing';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const RowMessage = UiSchema.TaggedEnum({ Asked: { row: Schema.String }, Kept: {}, Deleted: {} });
+const RowMessage = UiSchema.TaggedEnum({ RequestedDeletion: { row: Schema.String }, CancelledDeletion: {}, Deleted: {} });
+
+const LayerMessage = UiSchema.TaggedEnum({ Renaming: {} });
 
 const StepMessage = UiSchema.TaggedEnum({ Went: { step: Schema.NullOr(Schema.Literals(['size', 'name'])) } });
 
@@ -18,15 +20,15 @@ const PostMessage = UiSchema.TaggedEnum({ Posted: {} });
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const SheetRows = Html.component({ name: 'SheetRows', model: Schema.Struct({ rows: Schema.Array(Schema.String), asked: Schema.NullOr(Schema.String) }), message: RowMessage }).make({
-    init: () => ({ rows: ['A1', 'A2', 'A3'], asked: null }),
-    update: { Asked: ($, { row }) => $.evolve({ asked: row }), Kept: ($) => $.evolve({ asked: null }), Deleted: ($) => $.evolve({ rows: $.model.rows.filter((row) => row !== $.model.asked), asked: null }) },
-    view: (h, { rows, asked }) =>
+const SheetRows = Html.component({ name: 'SheetRows', model: Schema.Struct({ rows: Schema.Array(Schema.String), confirmedRow: Schema.NullOr(Schema.String) }), message: RowMessage }).make({
+    init: () => ({ rows: ['A1', 'A2', 'A3'], confirmedRow: null }),
+    update: { RequestedDeletion: ($, { row }) => $.evolve({ confirmedRow: row }), CancelledDeletion: ($) => $.evolve({ confirmedRow: null }), Deleted: ($) => $.evolve({ rows: $.model.rows.filter((row) => row !== $.model.confirmedRow), confirmedRow: null }) },
+    view: (h, { rows, confirmedRow }) =>
         h.div.children(
-            h.ul.children(rows.map((row) => h.li.key(row).children(h.button.on('click', RowMessage.Asked({ row })).children(`Delete ${row}`)))),
+            h.ul.children(rows.map((row) => h.li.key(row).children(h.button.on('click', RowMessage.RequestedDeletion({ row })).children(`Delete ${row}`)))),
             Dialog(h, {
-                props: { open: asked !== null },
-                onEmit: { RequestedOpen: () => undefined, RequestedClose: () => RowMessage.Kept(), Settled: () => undefined },
+                props: { open: confirmedRow !== null },
+                onEmit: { RequestedOpen: () => undefined, RequestedClose: () => RowMessage.CancelledDeletion(), Settled: () => undefined },
                 view: (dialog) => h.div.children(dialog.portal(h.div)?.children(dialog.popup(h.div).children(dialog.title(h.h2).children('Delete sheet?'), h.button.on('click', RowMessage.Deleted()).children('Delete')))),
             }),
         ),
@@ -39,25 +41,25 @@ const SheetSteps = Html.component({ name: 'SheetSteps', model: Schema.Struct({ s
         const steps = { size: h.button.on('click', StepMessage.Went({ step: 'name' })).children('Next'), name: h.input.attr('aria-label', 'Name') };
         return h.div.children(
             h.button.on('click', StepMessage.Went({ step: 'size' })).children('New sheet'),
-            ...(['size', 'name'] as const).map((own) =>
+            ...(['size', 'name'] as const).map((name) =>
                 Dialog(h, {
-                    key: own,
-                    props: { open: step === own },
+                    key: name,
+                    props: { open: step === name },
                     onEmit: { RequestedOpen: () => undefined, RequestedClose: () => StepMessage.Went({ step: null }), Settled: () => undefined },
-                    view: (dialog) => h.div.children(dialog.portal(h.div)?.children(dialog.popup(h.div).children(dialog.title(h.h2).children(`Sheet ${own}`), steps[own]))),
+                    view: (dialog) => h.div.children(dialog.portal(h.div)?.children(dialog.popup(h.div).children(dialog.title(h.h2).children(`Sheet ${name}`), steps[name]))),
                 }),
             ),
         );
     },
 });
 
-const LayerMenu = Html.component({ name: 'LayerMenu', model: Schema.Null, message: Schema.Never }).make({
-    init: () => null,
-    update: ($) => $.model,
-    view: (h) =>
+const LayerMenu = Html.component({ name: 'LayerMenu', model: Schema.Struct({ renaming: Schema.Boolean }), message: LayerMessage }).make({
+    init: () => ({ renaming: false }),
+    update: { Renaming: ($) => $.set({ renaming: true }) },
+    view: (h, { renaming }) =>
         Menu(h, {
-            props: { open: true, items: [{ value: 'archive', label: 'Archive' }] },
-            onEmit: () => undefined,
+            props: { open: true, items: [{ value: 'rename', label: 'Rename' }] },
+            onEmit: { Picked: () => LayerMessage.Renaming(), RequestedOpen: () => undefined, RequestedClose: () => undefined, Highlighted: () => undefined, RequestedQuery: () => undefined, Settled: () => undefined },
             view: (menu) =>
                 h.div.children(
                     menu.trigger({ element: h.button }).children('Layer'),
@@ -67,8 +69,8 @@ const LayerMenu = Html.component({ name: 'LayerMenu', model: Schema.Null, messag
                             menu
                                 .popup(h.div)
                                 .children(
-                                    menu.item({ element: h.div, value: 'archive' }).children('Archive'),
-                                    Dialog(h, { props: { open: true }, onEmit: () => undefined, view: (dialog) => h.div.children(dialog.portal(h.div)?.children(dialog.popup(h.div).children(dialog.title(h.h2).children('Rename layer'), h.input.attr('aria-label', 'Layer name')))) }),
+                                    menu.item({ element: h.div, value: 'rename', closeOnClick: false }).children('Rename'),
+                                    Dialog(h, { props: { open: renaming }, onEmit: () => undefined, view: (dialog) => h.div.children(dialog.portal(h.div)?.children(dialog.popup(h.div).children(dialog.title(h.h2).children('Rename layer'), h.input.attr('aria-label', 'Layer name')))) }),
                                 ),
                         ),
                 ),
@@ -107,14 +109,14 @@ const ExportPanel = Html.component({ name: 'ExportPanel', props: Schema.Struct({
 
 const LayerSheet = Html.component({
     name: 'LayerSheet',
-    props: Schema.Struct({ content: Schema.Literals(['plain', 'list', 'strip', 'tall', 'stack']), direction: Schema.Literals(['up', 'down', 'left']), snapPoints: Schema.optional(Schema.Array(Schema.Finite)), slow: Schema.Boolean, held: Schema.Boolean }),
+    props: Schema.Struct({ content: Schema.Literals(['plain', 'list', 'strip', 'tall', 'stack']), direction: Schema.Literals(['up', 'down', 'left']), snapPoints: Schema.optional(Schema.Array(Schema.Finite)), slow: Schema.Boolean, holdExit: Schema.Boolean }),
     model: Schema.Struct({ open: Schema.Boolean, above: Schema.Boolean }),
     message: SheetMessage,
 }).make({
     init: () => ({ open: false, above: false }),
     update: { Shown: ($, { open }) => $.evolve({ open }), Stacked: ($, { above }) => $.evolve({ above }) },
     view: (h, { open, above }) => {
-        const { content, direction, snapPoints, slow, held } = h.props;
+        const { content, direction, snapPoints, slow, holdExit } = h.props;
         const moved = { background: 'canvas', overflow: 'hidden', transform: 'translate(var(--drawer-swipe-movement-x), calc(var(--drawer-snap-point-offset) + var(--drawer-swipe-movement-y)))', transition: slow ? 'transform 10s linear' : 'none' };
         const edges = { down: { insetInline: '0', insetBlock: 'auto 0', blockSize: '300px' }, up: { insetInline: '0', insetBlock: '0 auto', blockSize: '300px' }, left: { left: '0', insetBlock: '0', inlineSize: '300px' } };
         const fixed = { position: 'fixed', ...edges[direction] };
@@ -147,7 +149,7 @@ const LayerSheet = Html.component({
         };
         return Drawer(h, {
             key: 'layers',
-            props: { open, swipeDirection: direction, snapPoints, holdExit: held },
+            props: { open, swipeDirection: direction, snapPoints, holdExit },
             onEmit: { RequestedOpen: () => SheetMessage.Shown({ open: true }), RequestedClose: () => SheetMessage.Shown({ open: false }), Settled: () => undefined, Snapped: () => undefined },
             view: (drawer) =>
                 h.div.children(
@@ -205,13 +207,13 @@ const DialogCases = {
     ...Case.make(LayerMenu, { menu: {} } as const),
     ...Case.make(ExportPanel, { modal: { props: { modal: true, long: false } }, long: { props: { modal: true, long: true } }, beside: { props: { modal: false, long: false } } } as const),
     ...Case.make(LayerSheet, {
-        slow: { props: { content: 'plain', direction: 'down', slow: true, held: false } },
-        held: { props: { content: 'plain', direction: 'down', slow: false, held: true } },
-        top: { props: { content: 'plain', direction: 'up', snapPoints: [100, 300], slow: false, held: false } },
-        stack: { props: { content: 'stack', direction: 'down', slow: false, held: false } },
-        list: { props: { content: 'list', direction: 'down', slow: false, held: false } },
-        strip: { props: { content: 'strip', direction: 'left', slow: false, held: false } },
-        tall: { props: { content: 'tall', direction: 'down', slow: false, held: false } },
+        slow: { props: { content: 'plain', direction: 'down', slow: true, holdExit: false } },
+        holdExit: { props: { content: 'plain', direction: 'down', slow: false, holdExit: true } },
+        top: { props: { content: 'plain', direction: 'up', snapPoints: [100, 300], slow: false, holdExit: false } },
+        stack: { props: { content: 'stack', direction: 'down', slow: false, holdExit: false } },
+        list: { props: { content: 'list', direction: 'down', slow: false, holdExit: false } },
+        strip: { props: { content: 'strip', direction: 'left', slow: false, holdExit: false } },
+        tall: { props: { content: 'tall', direction: 'down', slow: false, holdExit: false } },
     } as const),
     ...Case.make(ToastDesk, { toasts: { props: { detail: false } }, detailed: { props: { detail: true } } } as const),
 };

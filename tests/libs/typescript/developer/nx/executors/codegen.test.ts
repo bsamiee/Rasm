@@ -92,7 +92,10 @@ test('builds the flake packages of a batch in one evaluation', async ({ workspac
 test('fails the tasks of a broken package alone, with the message of its build', async ({ workspace, runCodegen }) => {
     workspace.commands({ nix: NIX });
 
-    const results = await runCodegen({ ada: { module: "export default { dist: { source: { package: 'tables', inputs: ['flake'] } } };\n", outputs: ['dist'] }, bo: { module: "export default { dist: { source: { package: 'broken', inputs: ['flake'] } } };\n", outputs: ['dist'] } }, { 'store/tables/dist/a.txt': 'tables' });
+    const results = await runCodegen(
+        { ada: { module: "export default { dist: { source: { package: 'tables', inputs: ['flake'] } } };\n", outputs: ['dist'] }, bo: { module: "export default { dist: { source: { package: 'broken', inputs: ['flake'] } } };\n", outputs: ['dist'] } },
+        { 'store/tables/dist/a.txt': 'tables' },
+    );
 
     const reported: unknown = expect.stringContaining('recipe of broken failed');
 
@@ -142,4 +145,20 @@ test('makes no more outputs at once than the run has slots, over every task of a
 
     expect(Record.map(results, ({ success }) => success)).toStrictEqual({ 'one:codegen': true, 'two:codegen': true });
     expect(Array.max(running, Number.Order)).toBeLessThanOrEqual(2);
+});
+
+test('gives a task behind a failed one no result of its own, and runs the task beside them', async ({ workspace, runCodegen }) => {
+    const making = (body: string) => `import { Cause, Effect } from 'effect';\nexport default { 'made.txt': { make: () => ${body} } };\n`;
+
+    const results = await runCodegen({
+        first: { module: making("Effect.fail(new Cause.UnknownError(undefined, 'no layout of first'))"), outputs: ['made.txt'] },
+        behind: { module: making("Effect.succeed('behind')"), outputs: ['made.txt'], after: 'first' },
+        beside: { module: making("Effect.succeed('beside')"), outputs: ['made.txt'] },
+    });
+    const reported: unknown = expect.stringContaining('no layout of first');
+
+    expect({ results, written: ['first', 'behind', 'beside'].filter((name) => existsSync(join(workspace.root, 'libs', name, 'made.txt'))) }).toStrictEqual({
+        results: { 'first:codegen': { success: false, terminalOutput: reported }, 'beside:codegen': { success: true, terminalOutput: '' } },
+        written: ['beside'],
+    });
 });

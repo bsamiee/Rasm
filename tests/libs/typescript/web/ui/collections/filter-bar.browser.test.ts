@@ -2,7 +2,7 @@ import '@rasm/web-ui/styles/ui.css';
 import 'virtual:@rasm/web-ui/theme.css';
 import { assert, expect, it } from '@effect/vitest';
 import { openCase } from '@rasm/testing/web/open-case';
-import { Effect } from 'effect';
+import { DateTime, Effect } from 'effect';
 import { page } from 'vitest/browser';
 import { FilterBarCases } from '#/collections/filter-bar.cases';
 
@@ -11,6 +11,10 @@ import { FilterBarCases } from '#/collections/filter-bar.cases';
 const requests = (text: string) => Effect.promise(() => expect.element(page.getByLabelText('Request')).toHaveTextContent(text));
 
 const press = (name: string) => Effect.promise(() => page.getByRole('button', { name, exact: true }).click());
+
+const box = (name: string) => page.getByRole('textbox', { name, exact: true });
+
+const choose = (name: string, option: string) => Effect.promise(() => page.getByRole('combobox', { name }).click()).pipe(Effect.andThen(Effect.promise(() => page.getByRole('option', { name: option, exact: true }).click())));
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -22,7 +26,7 @@ it.effect.each([
     Effect.fnUntraced(function* ({ state }) {
         yield* openCase(state);
         yield* press('Add filter');
-        yield* Effect.promise(() => page.getByLabelText('Field').selectOptions('phase'));
+        yield* choose('Field', 'Phase');
         yield* Effect.promise(() => page.getByRole('checkbox', { name: 'Built' }).click());
         yield* press('Apply');
 
@@ -30,8 +34,8 @@ it.effect.each([
         yield* Effect.promise(() => expect.element(page.getByRole('group', { name: 'Phase is Built' })).toBeVisible());
         yield* Effect.promise(() => expect.element(page.getByRole('button', { name: 'Add filter' })).toHaveFocus());
         yield* press('Add filter');
-        yield* Effect.promise(() => page.getByLabelText('Field').selectOptions('area'));
-        yield* Effect.promise(() => page.getByLabelText('From').fill('1200'));
+        yield* choose('Field', 'Area');
+        yield* Effect.promise(() => box('From').fill('1200'));
         yield* press('Apply');
 
         yield* requests('{"phase":["built"],"area":{"gte":1200}}');
@@ -46,8 +50,8 @@ it.effect(
         yield* Effect.promise(() => expect.element(page.getByRole('group', { name: 'Opened from Mar 1, 2026' })).toBeVisible());
         yield* requests('[{"phase":["design","built"]},{"area":{"gte":1200,"lte":1500}},{"area":{"not":[null]}}]');
         yield* press('Area from 1,200 to 1,500');
-        yield* Effect.promise(() => expect.element(page.getByLabelText('From')).toHaveValue(1200));
-        yield* Effect.promise(() => page.getByLabelText('To').fill(''));
+        yield* Effect.promise(() => expect.element(box('From')).toHaveValue('1,200'));
+        yield* Effect.promise(() => box('To').fill(''));
         yield* press('Apply');
         yield* press('Pause “Phase is Design or Built”');
         yield* press('Pause “Opened from Mar 1, 2026”');
@@ -60,11 +64,11 @@ it.effect(
 it.effect(
     'leaves a condition as it was once Escape closes its editor',
     Effect.fnUntraced(function* () {
-        const { keys } = yield* openCase(FilterBarCases.filled);
+        const { keyboard } = yield* openCase(FilterBarCases.filled);
         const before = page.getByLabelText('Request').element().textContent;
         yield* press('Phase is Design or Built');
         yield* Effect.promise(() => page.getByRole('checkbox', { name: 'Built' }).click());
-        yield* keys('{Escape}');
+        yield* keyboard('{Escape}');
 
         yield* Effect.promise(() => expect.element(page.getByRole('dialog')).not.toBeInTheDocument());
         assert.strictEqual(page.getByLabelText('Request').element().textContent, before);
@@ -72,10 +76,21 @@ it.effect(
 );
 
 it.effect(
-    'speaks the language and digits of the page',
+    'takes a day from the Persian calendar and numbers in Persian digits, and says both in Persian',
     Effect.fnUntraced(function* () {
-        const { container } = yield* openCase(FilterBarCases.persian);
+        yield* openCase(FilterBarCases.persian);
+        yield* Effect.promise(() => page.getByRole('button', { name: /^Opened از ۱۰ اسفند ۱۴۰۴/v }).click());
+        yield* Effect.promise(() => expect.element(box('از')).toHaveValue('۱۴۰۴/۱۲/۱۰'));
+        yield* Effect.promise(() => page.getByRole('button', { name: 'باز کردن تقویم' }).first().click());
+        yield* press(DateTime.formatUtc(DateTime.makeUnsafe('2026-03-06'), { locale: 'fa', weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' }));
+        yield* Effect.promise(() => box('تا').fill('۱۴۰۵/۰۱/۰۱'));
+        yield* press('اعمال');
+        yield* press('Area از ۱٬۲۰۰ تا ۱٬۵۰۰');
+        yield* Effect.promise(() => box('از').fill('۱۳۰۰'));
+        yield* press('اعمال');
 
-        assert.include(container.textContent, 'Area از ۱٬۲۰۰ تا ۱٬۵۰۰');
+        yield* Effect.promise(() => expect.element(page.getByRole('group', { name: 'Area از ۱٬۳۰۰ تا ۱٬۵۰۰' })).toBeVisible());
+        yield* press('توقف «Opened از ۱۵ اسفند ۱۴۰۴ تا ۱ فروردین ۱۴۰۵»');
+        yield* requests('[{"phase":["design","built"]},{"area":{"gte":1300,"lte":1500}},{"opened":{"gte":"2026-03-06T00:00:00.000Z","lte":"2026-03-21T20:29:59.999Z"}},{"area":{"not":[null]}}]');
     }),
 );

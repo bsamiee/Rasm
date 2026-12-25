@@ -5,37 +5,37 @@ import { ColorError } from '#/errors';
 import { Gradient } from '#/gradient';
 import { AdaptiveColor } from '#/theme/adaptive';
 import { categoricalPalette } from '#/theme/categorical-palette';
-import { Scale } from '#/theme/scale';
+import { ColorScale } from '#/theme/scale';
 import { ViewingConditions } from '#/vision/viewing-conditions';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
 const LIGHTNESS_LIMITS = { light: 1, dark: 0 } as const;
 
-const ROLES = { secondary: { level: 'text', over: 'tints' }, muted: { level: 'text', over: 'tints' }, disabled: { level: 'ui', over: 'tints' }, separator: {}, 'separator-strong': {}, scrim: {}, shadow: {}, 'shadow-key': {}, 'shadow-ambient': {} } as const satisfies Record<string, Role>;
+const ROLES = { secondary: { requirement: 'text', over: 'tints' }, muted: { requirement: 'text', over: 'tints' }, disabled: { requirement: 'ui', over: 'tints' }, separator: {}, 'separator-strong': {}, scrim: {}, shadow: {}, 'shadow-key': {}, 'shadow-ambient': {} } as const satisfies Record<string, Role>;
 
-const CHANNELS = {
-    text: { level: 'text', over: 'tints' },
-    fill: { level: 'ui' },
+const TONE_ROLES = {
+    text: { requirement: 'text', over: 'tints' },
+    fill: { requirement: 'ui' },
     'fill-hover': {},
     'fill-pressed': {},
-    'on-fill': { level: 'text', over: 'fills' },
+    'on-fill': { requirement: 'text', over: 'fills' },
     tint: { tint: 'rest' },
     'tint-disabled': { tint: 'disabled' },
     'tint-hover': { tint: 'hover' },
     'tint-pressed': { tint: 'pressed' },
-    border: { level: 'ui', over: 'tints' },
+    border: { requirement: 'ui', over: 'tints' },
 } as const satisfies Record<string, Role>;
 
 const RESOLUTION = 2 ** -11;
 
-const FINENESS = 8;
+const FINENESS = 16;
 
 const HEADERS = { selector: /^\s*[^\s;\{\}][^;\{\}]*$/v, layer: /^-?[A-Z_a-z][\w\-]*(?:\.-?[A-Z_a-z][\w\-]*)*$/v };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Role = { readonly level?: keyof typeof Color.levels; readonly over?: 'fills' | 'tints'; readonly tint?: keyof (typeof Settings)['Type']['steps']['tint']; readonly tone?: string };
+type Role = { readonly requirement?: keyof typeof Color.contrastRequirements; readonly over?: 'fills' | 'tints'; readonly tint?: keyof (typeof Settings)['Type']['steps']['tint']; readonly tone?: string };
 
 type Mode = keyof typeof LIGHTNESS_LIMITS;
 
@@ -43,11 +43,11 @@ type Block = { readonly media: readonly string[]; readonly values: Record.Readon
 
 type Side = Result.Result.Success<ReturnType<typeof prepare>>['sides'][Mode];
 
-const Raised = Schema.Literals(['overlay', 'elevated']);
+const ElevatedBackground = Schema.Literals(['overlay', 'elevated']);
 
-const Ground = Schema.Literals(['canvas', 'surface', 'panel', ...Raised.literals]);
+const Background = Schema.Literals(['canvas', 'surface', 'panel', ...ElevatedBackground.literals]);
 
-const Channel = Schema.Literals(Struct.keys(CHANNELS));
+const ToneRole = Schema.Literals(Struct.keys(TONE_ROLES));
 
 const ScaleName = Schema.Literals(['categorical', 'sequential', 'diverging']);
 
@@ -65,18 +65,18 @@ const Tones = Schema.Struct({ accent: seed(0.6, 0.18, 32), success: seed(0.6, 0.
 
 const Tone = Schema.Literals(Struct.keys(Tones.fields));
 
-const Token = Schema.Literals([...Ground.literals, ...Struct.keys(ROLES), ...Array.cartesianWith(['neutral', ...Tone.literals] as const, Channel.literals, (tone, channel) => `${tone}-${channel}` as const)]);
+const Token = Schema.Literals([...Background.literals, ...Struct.keys(ROLES), ...Array.cartesianWith(['neutral', ...Tone.literals] as const, ToneRole.literals, (tone, channel) => `${tone}-${channel}` as const)]);
 
 const Settings = Schema.Struct({
-    canvas: Schema.Struct({ light: seed(0.96, 0.008, 260), dark: seed(0.15, 0.008, 260) }).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
+    canvas: Schema.Struct({ light: seed(0.957, 0.008, 260), dark: seed(0.15, 0.008, 260) }).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
     tones: Schema.StructWithRest(Tones, [Schema.Record(Schema.String.check(Schema.isPattern(/^(?!neutral$)[a-z][\da-z]*(?:-[\da-z]+)*$/v, { expected: 'kebab-case tone name other than neutral, which the canvases give' })), Color.Input)]).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
     variant: Variant.pipe(Schema.withDecodingDefaultKey(Effect.succeed({ _tag: 'Fidelity' }))),
     contrast: Contrast.pipe(Schema.withDecodingDefaultKey(Effect.succeed({ _tag: 'Standard' }))),
     gamut: Color.Gamut.pipe(Schema.withDecodingDefaultKey(Effect.succeed('sRGB'))),
     distinction: Schema.Finite.check(Schema.isGreaterThanOrEqualTo(Color.jnd)).pipe(Schema.withDecodingDefaultKey(Effect.succeed(Color.jnd))),
-    levels: Schema.Struct(Struct.Record(Struct.keys(Color.levels), Color.Contrast)).pipe(Schema.withDecodingDefaultKey(Effect.succeed(Color.levels))),
+    contrastRequirements: Schema.Struct(Struct.Record(Struct.keys(Color.contrastRequirements), Color.ContrastRequirement)).pipe(Schema.withDecodingDefaultKey(Effect.succeed(Color.contrastRequirements))),
     steps: Schema.Struct({
-        tint: Schema.Struct({ disabled: amount(Step, 1), rest: amount(Step, 2), hover: amount(Step, 3), pressed: amount(Step, 4) }).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
+        tint: Schema.Struct({ disabled: amount(Step, 1), rest: amount(Step, 2), hover: amount(Step, 3), pressed: amount(Step, 3.75) }).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
         fill: Schema.Struct({ hover: amount(Step, 2), pressed: amount(Step, 4) }).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
         shadow: Schema.Struct({ rest: amount(Step, 4), key: amount(Step, 6), ambient: amount(Step, 2) }).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
     }).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
@@ -92,7 +92,7 @@ const Settings = Schema.Struct({
 type Options<Name extends string> = Omit<typeof Settings.Encoded, 'tones'> & { readonly tones?: Readonly<Record<Name, Color | string>> | undefined; readonly viewing?: ColorScheme['viewing'] | undefined };
 
 interface Toned<Name extends string> {
-    readonly colors: Readonly<Record<`${Name}-${(typeof Channel)['Type']}`, AdaptiveColor>>;
+    readonly colors: Readonly<Record<`${Name}-${(typeof ToneRole)['Type']}`, AdaptiveColor>>;
 }
 
 class ColorScheme extends Schema.Class<ColorScheme, { readonly brand: unique symbol }>('ColorScheme')({
@@ -101,12 +101,12 @@ class ColorScheme extends Schema.Class<ColorScheme, { readonly brand: unique sym
     colors: Schema.StructWithRest(Schema.Struct(Struct.Record(Token.literals, AdaptiveColor)), [Schema.Record(Schema.String, AdaptiveColor)]),
     ...Struct.Record(ScaleName.literals, Schema.NonEmptyArray(AdaptiveColor)),
 }) {
-    static readonly Ground = Ground;
-    static readonly Raised = Raised;
+    static readonly Background = Background;
+    static readonly ElevatedBackground = ElevatedBackground;
     static readonly Tone = Tone;
-    static readonly Channel = Channel;
+    static readonly ToneRole = ToneRole;
     static readonly Token = Token;
-    static readonly Scale = ScaleName;
+    static readonly ScaleName = ScaleName;
 
     static get default(): ColorScheme {
         return standard(ColorScheme);
@@ -121,7 +121,7 @@ class ColorScheme extends Schema.Class<ColorScheme, { readonly brand: unique sym
         return Result.gen(function* () {
             const { settings, viewing, sides } = yield* prepare(options);
             const { light, dark } = yield* Result.all(Record.map(sides, solveSide));
-            const { ui, large } = Record.map(Struct.pick(settings.levels, ['ui', 'large']), (level) => Record.map({ light, dark }, ({ backdrops, view }) => ({ backdrops, view, level })));
+            const { ui, large } = Record.map(Struct.pick(settings.contrastRequirements, ['ui', 'large']), (requirement) => Record.map({ light, dark }, ({ backdrops, view }) => ({ backdrops, view, requirement })));
             const categorical = categoricalPalette(sides.light.accent, { light: ui.light, dark: ui.dark, 'light-high': large.light, 'dark-high': large.dark }, { ...settings.scales, count: settings.scales.categorical, gamut: settings.gamut }).map((slot) =>
                 Contrast.match(settings.contrast, { Standard: () => AdaptiveColor.of(slot.light, slot.dark), High: () => AdaptiveColor.of(slot['light-high'], slot['dark-high']) }),
             );
@@ -168,15 +168,15 @@ class ColorScheme extends Schema.Class<ColorScheme, { readonly brand: unique sym
         return { ...this.colors, ...Record.fromEntries(ScaleName.literals.flatMap((scale) => this[scale].map((pair, index) => [`${scale}-${index + 1}`, pair] as const))) };
     }
 
-    level(token: string): Option.Option<typeof Color.Contrast.Type> {
-        return Option.map(Option.fromUndefinedOr(roleOf(this, token).level), (kind) => requirementsFor(this)[kind]);
+    requirement(token: string): Option.Option<typeof Color.ContrastRequirement.Type> {
+        return Option.map(Option.fromUndefinedOr(roleOf(this, token).requirement), (kind) => requirementsFor(this)[kind]);
     }
 
-    separation(token: string, ground: (typeof Ground)['Type']) {
+    separation(token: string, background: (typeof Background)['Type']) {
         const { tint } = roleOf(this, token);
-        const steps = tint === undefined ? Option.as(Option.liftPredicate(token, isGround), 1) : Option.some(this.steps.tint[tint]);
+        const steps = tint === undefined ? Option.as(Option.liftPredicate(token, isBackground), 1) : Option.some(this.steps.tint[tint]);
         return steps.pipe(
-            Option.filter(() => token !== ground),
+            Option.filter(() => token !== background),
             Option.map((count) => ({ method: 'OK' as const, minimum: count * this.distinction })),
         );
     }
@@ -188,8 +188,8 @@ class ColorScheme extends Schema.Class<ColorScheme, { readonly brand: unique sym
             const viewing = this.viewing[mode];
             const shown = (layers: readonly string[]) => layers.flatMap((layer) => Array.fromNullishOr(tokens[layer])).reduceRight((under, layer) => layer[mode].compositeOver(under).quantize(space), Color.white);
             const behind = layersBehind(this, roleOf(this, token));
-            const unread = Option.flatMap(this.level(token), (level) => pair[mode].weakest(behind.map(shown), { level, view: viewing.view() })).pipe(Option.map(({ index, ...reading }) => ({ mode, token, on: behind[index] ?? [], ...reading })));
-            const near = Ground.literals.flatMap((ground) => Option.toArray(Option.map(this.separation(token, ground), ({ method, minimum }) => ({ mode, token, on: [ground], measure: method, required: minimum, reached: viewing.distance(shown([ground]), shown([token, ground]), method) }))));
+            const unread = Option.flatMap(this.requirement(token), (requirement) => pair[mode].weakest(behind.map(shown), { requirement, view: viewing.view() })).pipe(Option.map(({ index, ...reading }) => ({ mode, token, on: behind[index] ?? [], ...reading })));
+            const near = Background.literals.flatMap((background) => Option.toArray(Option.map(this.separation(token, background), ({ method, minimum }) => ({ mode, token, on: [background], measure: method, required: minimum, reached: viewing.distance(shown([background]), shown([token, background]), method) }))));
             return [...Option.toArray(unread), ...near].filter(Color.misses);
         });
     }
@@ -222,9 +222,9 @@ class ColorScheme extends Schema.Class<ColorScheme, { readonly brand: unique sym
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const isGround = Schema.is(Ground);
+const isBackground = Schema.is(Background);
 
-const isRaised = Schema.is(Raised);
+const isElevated = Schema.is(ElevatedBackground);
 
 const decodeSettings = Schema.decodeUnknownResult(Settings, { onExcessProperty: 'error' });
 
@@ -232,18 +232,19 @@ const decodeColors = Schema.decodeUnknownSync(Schema.toType(ColorScheme.fields.c
 
 const standard = Function.memoize((scheme: typeof ColorScheme) => Result.getOrThrow(scheme.derive()));
 
-const requirementsFor = ({ levels, contrast }: Pick<ColorScheme, 'levels' | 'contrast'>) => Contrast.match(contrast, { Standard: () => levels, High: () => ({ ui: levels.large, large: levels.text, text: levels.body, body: levels.body }) });
+const requirementsFor = ({ contrastRequirements, contrast }: Pick<ColorScheme, 'contrastRequirements' | 'contrast'>) =>
+    Contrast.match(contrast, { Standard: () => contrastRequirements, High: () => ({ ui: contrastRequirements.large, large: contrastRequirements.text, text: contrastRequirements.body, body: contrastRequirements.body }) });
 
 const roles = Function.memoize(({ tones, categorical }: ColorScheme): Record.ReadonlyRecord<string, Role> => ({
     ...ROLES,
-    ...Record.fromEntries(Array.cartesianWith(['neutral', ...Record.keys(tones)], Record.toEntries(CHANNELS), (tone, [channel, role]) => [`${tone}-${channel}`, { ...role, tone }] as const)),
-    ...Record.fromEntries(categorical.map((_pair, index) => [`categorical-${index + 1}`, { level: 'ui' }] as const)),
-    'neutral-text': { level: 'body', over: 'tints' },
+    ...Record.fromEntries(Array.cartesianWith(['neutral', ...Record.keys(tones)], Record.toEntries(TONE_ROLES), (tone, [channel, role]) => [`${tone}-${channel}`, { ...role, tone }] as const)),
+    ...Record.fromEntries(categorical.map((_pair, index) => [`categorical-${index + 1}`, { requirement: 'ui' }] as const)),
+    'neutral-text': { requirement: 'body', over: 'tints' },
 }));
 
 const layersBehind = ({ tones }: ColorScheme, { over, tone }: Role): readonly (readonly string[])[] => {
     const washes = Array.cartesianWith(tone === undefined ? ['neutral', ...Record.keys(tones)] : Array.dedupe(['neutral', 'accent', tone]), ['tint', 'tint-hover', 'tint-pressed'], (name, channel) => `${name}-${channel}`);
-    return over === 'fills' ? ['fill', 'fill-hover', 'fill-pressed'].map((channel) => [`${tone}-${channel}`]) : [...Ground.literals.map((ground) => [ground]), ...(over === 'tints' ? Array.cartesian(washes, Ground.literals) : [])];
+    return over === 'fills' ? ['fill', 'fill-hover', 'fill-pressed'].map((channel) => [`${tone}-${channel}`]) : [...Background.literals.map((background) => [background]), ...(over === 'tints' ? Array.cartesian(washes, Background.literals) : [])];
 };
 
 const roleOf = (scheme: ColorScheme, token: string): Role => roles(scheme)[token] ?? {};
@@ -267,14 +268,14 @@ const prepare = ({ viewing, ...given }: Options<string>) =>
             const { light, dark } = Record.map(settings.canvas, tune.canvas);
             const tones = Record.map(settings.tones, tune.tone);
             const viewed = viewing ?? Record.map({ light, dark }, (canvas) => ViewingConditions.srgb.withBackground(ViewingConditions.srgb.addGlare(canvas)));
-            const side = { ...settings, levels: requirementsFor(settings), tones, accent: tune.tone(settings.tones.accent), lines: Record.map(tones, (tone) => viewed.light.correlates(tone)) };
+            const side = { ...settings, contrastRequirements: requirementsFor(settings), tones, accent: tune.tone(settings.tones.accent), lines: Record.map(tones, (tone) => viewed.light.correlates(tone)) };
             return { settings, viewing: viewed, sides: { light: { ...side, mode: 'light' as const, canvas: light, oppositeCanvas: dark, viewing: viewed.light }, dark: { ...side, mode: 'dark' as const, canvas: dark, oppositeCanvas: light, viewing: viewed.dark } } };
         }),
     );
 
 // --- [GROUNDS]
 
-const arrange = ({ mode, canvas: page, oppositeCanvas, tones, levels, steps, distinction, gamut, viewing }: Side): Result.Result<Array.NonEmptyReadonlyArray<Color>, ColorError> => {
+const arrange = ({ mode, canvas: page, oppositeCanvas, tones, contrastRequirements, steps, distinction, gamut, viewing }: Side): Result.Result<Array.NonEmptyReadonlyArray<Color>, ColorError> => {
     const { space } = Color.gamuts[gamut];
     const canvas = page.quantize(space);
     const view = viewing.view();
@@ -282,9 +283,9 @@ const arrange = ({ mode, canvas: page, oppositeCanvas, tones, levels, steps, dis
     const unread = (grounds: readonly Color[]) => {
         const washed = [oppositeCanvas, ...Record.values(tones)].flatMap((ink) => {
             const wash = viewing.tint(ink, steps.tint.pressed * distinction, grounds, space);
-            return grounds.map((ground) => wash.compositeOver(ground).quantize(space));
+            return grounds.map((background) => wash.compositeOver(background).quantize(space));
         });
-        return Array.findFirst(Record.values(levels), (level) => Option.filter(extreme.weakest([...grounds, ...washed], { level, view }), Color.misses));
+        return Array.findFirst(Record.values(contrastRequirements), (requirement) => Option.filter(extreme.weakest([...grounds, ...washed], { requirement, view }), Color.misses));
     };
     const missing = (placed: readonly Color[], color: Color, required: number) => {
         const reached = Number.ReducerMin.combineAll(placed.map((other) => viewing.distance(other, color)));
@@ -292,39 +293,44 @@ const arrange = ({ mode, canvas: page, oppositeCanvas, tones, levels, steps, dis
     };
     const refused = (subject: string, { measure, required, reached }: { readonly measure: string; readonly required: number; readonly reached: number }) => ColorError.of({ _tag: 'Unsolved', measure, required, reached }, `${mode} ${subject}`);
     const [lightness, , hue] = canvas.to(spaces.OKLCH).coords;
-    const ends = [oppositeCanvas, opposite, ...[0, 180].map((turn) => (hue === null ? oppositeCanvas : canvas).withOklch({ lightness: () => lightness ?? 0, chroma: Function.constant(1), hue: (own) => own + turn }, space))];
-    const place = ({ layout, least }: { readonly layout: (ground: (typeof Ground)['Type'], index: number) => readonly Color[]; readonly least: number }) =>
-        Array.reduce(Array.tailNonEmpty(Ground.literals), Result.map(Option.match(unread([canvas]), { onNone: () => Result.succeed(canvas), onSome: (reading) => Result.fail(refused('neutral-text on canvas', reading)) }), Array.of<Color>), (arranged, ground, index) =>
+    const neutralEnds = [oppositeCanvas, opposite];
+    const coloredEnds = [0, 180].map((turn) => (hue === null ? oppositeCanvas : canvas).withOklch({ lightness: () => lightness ?? 0, chroma: Function.constant(1), hue: (own) => own + turn }, space));
+    const place = ({ layout, least }: { readonly layout: (background: (typeof Background)['Type'], index: number) => readonly Color[]; readonly least: number }) =>
+        Array.reduce(Array.tailNonEmpty(Background.literals), Result.map(Option.match(unread([canvas]), { onNone: () => Result.succeed(canvas), onSome: (reading) => Result.fail(refused('neutral-text on canvas', reading)) }), Array.of<Color>), (arranged, background, index) =>
             Result.flatMap(arranged, (placed) => {
                 const lightest = Array.max(
                     placed,
                     Order.mapInput(Number.Order, (color) => color.luminance()),
                 );
-                const lines = [...(isRaised(ground) ? [[lightest, Color.white] as const] : []), ...layout(ground, index).map((end) => [canvas, end] as const)];
-                const positions = Array.range(least, FINENESS * Ground.literals.length);
-                const required = (least * distinction) / FINENESS;
-                const at = ([[from, into], step]: readonly [readonly [Color, Color], number]) => viewing.toward(from, into, (step * distinction) / FINENESS).quantize(space);
-                return Array.findFirst(Array.cartesian(lines, positions), (candidate) => Option.liftPredicate(at(candidate), (color) => Option.isNone(missing(placed, color, required)))).pipe(
+                const lines = [...(isElevated(background) ? [[lightest, Color.white] as const] : []), ...layout(background, index).map((end) => [canvas, end] as const)];
+                const positions = Array.range(Math.ceil(least * FINENESS), FINENESS * Background.literals.length);
+                const required = least * distinction;
+                const colorAt = ([[from, into], step]: readonly [readonly [Color, Color], number]) => viewing.toward(from, into, (step * distinction) / FINENESS).quantize(space);
+                return Array.findFirst(Array.cartesian(lines, positions), (candidate) => Option.liftPredicate(colorAt(candidate), (color) => Option.isNone(missing(placed, color, required)))).pipe(
                     Option.map((color) => Array.append(placed, color)),
-                    Result.fromOption(() => refused(ground, Option.getOrThrow(missing(placed, at([lines.at(-1) ?? [canvas, oppositeCanvas], Array.lastNonEmpty(positions)]), required)))),
+                    Result.fromOption(() => refused(background, Option.getOrThrow(missing(placed, colorAt([lines.at(-1) ?? [canvas, oppositeCanvas], Array.lastNonEmpty(positions)]), required)))),
                 );
             }),
         );
-    const planes = Ground.literals.length - Raised.literals.length;
+    const planes = Background.literals.length - ElevatedBackground.literals.length;
     const layouts = Array.append(
-        Array.makeBy(planes, (yielded) => (ground: (typeof Ground)['Type'], index: number) => (isRaised(ground) ? [] : [index < planes - 1 - yielded ? oppositeCanvas : opposite])),
-        () => ends,
+        Array.makeBy(planes, (yielded) => (background: (typeof Background)['Type'], index: number) => (isElevated(background) ? [] : [index < planes - 1 - yielded ? oppositeCanvas : opposite])),
+        () => neutralEnds,
     );
-    const [first, ...others] = Array.cartesianWith([FINENESS, FINENESS - 1], layouts, (least, layout) => ({ layout, least }));
+    const distances = Array.make(1, 7 / 8);
+    const [first, ...others] = Array.appendAll(
+        Array.cartesianWith(distances, layouts, (least, layout) => ({ layout, least })),
+        Array.map(distances, (least) => ({ layout: () => [...neutralEnds, ...coloredEnds], least })),
+    );
     const together = (attempt: Parameters<typeof place>[0]) => Result.flatMap(place(attempt), (placed) => Option.match(unread(placed), { onNone: () => Result.succeed(placed), onSome: (reading) => Result.fail(refused('neutral-text on grounds', reading)) }));
-    return others.reduce((placed, attempt) => Result.orElse(placed, () => together(attempt)), together(first ?? { layout: () => ends, least: FINENESS }));
+    return others.reduce((placed, attempt) => Result.orElse(placed, () => together(attempt)), together(first));
 };
 
 // --- [COLORS]
 
 const solveSide = (side: Side) =>
     Result.flatMap(arrange(side), (surfaces) => {
-        const { mode, canvas, oppositeCanvas, tones, accent, lines, levels, steps, distinction, scales, viewing, gamut } = side;
+        const { mode, canvas, oppositeCanvas, tones, accent, lines, contrastRequirements, steps, distinction, scales, viewing, gamut } = side;
         const { space } = Color.gamuts[gamut];
         const view = viewing.view();
         const inks: Record.ReadonlyRecord<string, Color> = { neutral: oppositeCanvas, ...tones };
@@ -355,21 +361,21 @@ const solveSide = (side: Side) =>
             );
         };
         const states = (fill: Color) => {
-            const label = Color.mostReadable([fill], { candidates: [canvas, oppositeCanvas], level: levels.text, view });
+            const label = Color.mostReadable([fill], { candidates: [canvas, oppositeCanvas], requirement: contrastRequirements.text, view });
             const away = label.luminance() > fill.luminance() ? Color.black : Color.white;
             const shift = (end: Color, step: number) => viewing.toward(fill, end, step * distinction).quantize(space);
-            const end = label.meetsMinimum([shift(label, steps.fill.pressed)], { level: levels.text, view }) ? label : away;
+            const end = label.meetsMinimum([shift(label, steps.fill.pressed)], { requirement: contrastRequirements.text, view }) ? label : away;
             return { label, fills: [fill, shift(end, steps.fill.hover), shift(end, steps.fill.pressed)] as const };
         };
         const channels = (tone: string, { text, fill, border }: { readonly text: Color; readonly fill: Color; readonly border: Color }) => {
             const { label, fills } = states(fill);
             const [rest, hover, pressed] = fills;
-            const onFill = solve(viewing.correlates(label), (color) => color.meetsMinimum(fills, { level: levels.text, view }), { ends: Record.values(bounds) });
+            const onFill = solve(viewing.correlates(label), (color) => color.meetsMinimum(fills, { requirement: contrastRequirements.text, view }), { ends: Record.values(bounds) });
             return { [`${tone}-text`]: text, [`${tone}-fill`]: rest, [`${tone}-fill-hover`]: hover, [`${tone}-fill-pressed`]: pressed, [`${tone}-on-fill`]: onFill, [`${tone}-border`]: border };
         };
         const allBackdrops = backdropsFor(Record.keys(inks));
-        const text = solve(viewing.correlates(oppositeCanvas), (color) => color.meetsMinimum(allBackdrops, { level: levels.body, view }));
-        const { muted, border } = Record.map({ muted: levels.text, border: levels.ui }, (level) => solve(viewing.correlates(canvas), (color) => color.meetsMinimum(allBackdrops, { level, view })));
+        const text = solve(viewing.correlates(oppositeCanvas), (color) => color.meetsMinimum(allBackdrops, { requirement: contrastRequirements.body, view }));
+        const { muted, border } = Record.map({ muted: contrastRequirements.text, border: contrastRequirements.ui }, (requirement) => solve(viewing.correlates(canvas), (color) => color.meetsMinimum(allBackdrops, { requirement, view })));
         const farthest = Array.max(
             surfaces,
             Order.mapInput(Number.Order, (surface) => viewing.distance(canvas, surface)),
@@ -379,9 +385,9 @@ const solveSide = (side: Side) =>
             (scrim) => viewing.distance(scrim.compositeOver(canvas), scrim.compositeOver(text)) <= viewing.distance(canvas, border),
             { start: 0, end: 1 },
         );
-        const sequentialScale = (tone: Color) => Result.map(Scale.solve(tone, { backdrops: surfaces, targets: [levels.ui, levels.body], gamut, viewing }), ({ stops }) => Gradient.of(stops).samples(scales.sequential, { gamut }));
+        const sequentialScale = (tone: Color) => Result.map(ColorScale.solve(tone, { backdrops: surfaces, targets: [contrastRequirements.ui, contrastRequirements.body], gamut, viewing }), ({ stops }) => Gradient.of(stops).samples(scales.sequential, { gamut }));
         const colors: Record.ReadonlyRecord<string, Color> = {
-            ...Record.fromEntries(Array.zip(Ground.literals, surfaces)),
+            ...Record.fromEntries(Array.zip(Background.literals, surfaces)),
             secondary: text.mix(muted),
             muted,
             disabled: border,
@@ -393,8 +399,8 @@ const solveSide = (side: Side) =>
             ...channels('neutral', { text, fill: text, border }),
             ...Array.reduce(Record.toEntries(lines), Record.empty<string, Color>(), (solved, [tone, line]) => {
                 const read = backdropsFor(['neutral', 'accent', tone]);
-                const lineColors = Record.map({ text: levels.text, border: levels.ui }, (level) => solve(line, (color) => color.meetsMinimum(read, { level, view })));
-                const fill = solve(line, (color) => color.meetsMinimum(surfaces, { level: levels.ui, view }) && [Color.black, Color.white].some((label) => label.meetsMinimum(states(color).fills, { level: levels.text, view })), { ends: Record.values(bounds), samples: 8 });
+                const lineColors = Record.map({ text: contrastRequirements.text, border: contrastRequirements.ui }, (requirement) => solve(line, (color) => color.meetsMinimum(read, { requirement, view })));
+                const fill = solve(line, (color) => color.meetsMinimum(surfaces, { requirement: contrastRequirements.ui, view }) && [Color.black, Color.white].some((label) => label.meetsMinimum(states(color).fills, { requirement: contrastRequirements.text, view })), { ends: Record.values(bounds), samples: 8 });
                 return { ...solved, ...channels(tone, { ...lineColors, fill }) };
             }),
         };

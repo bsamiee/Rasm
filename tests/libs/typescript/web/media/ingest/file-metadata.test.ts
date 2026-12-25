@@ -15,7 +15,7 @@ const photograph = () => {
     return new File([new Uint8Array(canvas.encodeSync('jpeg'))], 'survey.jpg', { type: 'image/jpeg', lastModified: 1_745_000_000_000 });
 };
 
-const tagged = Effect.fnUntraced(function* (tags: ExifTags) {
+const writeSample = Effect.fnUntraced(function* (tags: ExifTags) {
     const file = photograph();
     const written = yield* Effect.promise(() => writeMetadata(file, tags));
     return new File([yield* Effect.fromNullishOr(written.data)], file.name, { type: file.type, lastModified: file.lastModified });
@@ -47,15 +47,15 @@ layer(FileMetadata.layer, { excludeTestServices: true })('file metadata', (it) =
         Effect.fnUntraced(function* ({ tags, described }) {
             const { read } = yield* FileMetadata;
 
-            assert.deepStrictEqual(yield* read(yield* tagged(tags)), WebMediaMetadata.make({ ...described, colorProfile: 'sRGB' }));
+            assert.deepStrictEqual(yield* read(yield* writeSample(tags)), WebMediaMetadata.make({ ...described, colorProfile: 'sRGB' }));
         }),
     );
 
     it.effect(
         'answers for each file what an interpreter answers that saw no other, also when all are asked for at once',
         Effect.fnUntraced(function* () {
-            const full = yield* tagged({ Title: 'Courtyard', Creator: 'First', City: 'Isfahan', GPSLatitude: 30, GPSLatitudeRef: 'N', SerialNumber: '40127', Rating: 4 });
-            const files = [full, new File([full.slice(0, 300)], 'cut.jpg'), yield* tagged({ Creator: 'Second' }), photograph(), full];
+            const full = yield* writeSample({ Title: 'Courtyard', Creator: 'First', City: 'Isfahan', GPSLatitude: 30, GPSLatitudeRef: 'N', SerialNumber: '40127', Rating: 4 });
+            const files = [full, new File([full.slice(0, 300)], 'cut.jpg'), yield* writeSample({ Creator: 'Second' }), photograph(), full];
             const answer = Effect.fnUntraced(function* (file: File) {
                 const { read, strip, write } = yield* FileMetadata;
                 const bytes = Effect.flatMap((written: File) => Effect.promise(() => written.bytes()));
@@ -77,7 +77,7 @@ layer(FileMetadata.layer, { excludeTestServices: true })('file metadata', (it) =
         Effect.fnUntraced(function* () {
             const { strip } = yield* FileMetadata;
             const names = ['GPSLatitude', 'GPSLongitude', 'SerialNumber', 'Copyright', 'Model'];
-            const file = yield* tagged({ Model: 'ILCE-7M4', SerialNumber: '40127', Copyright: 'Studio', GPSLatitude: 30, GPSLatitudeRef: 'N', GPSLongitude: 97, GPSLongitudeRef: 'W' });
+            const file = yield* writeSample({ Model: 'ILCE-7M4', SerialNumber: '40127', Copyright: 'Studio', GPSLatitude: 30, GPSLatitudeRef: 'N', GPSLongitude: 97, GPSLongitudeRef: 'W' });
             const stripped = yield* strip(file);
 
             assert.deepStrictEqual(yield* Effect.forEach([file, stripped], (each) => readTags(each, names)), [
@@ -92,7 +92,7 @@ layer(FileMetadata.layer, { excludeTestServices: true })('file metadata', (it) =
         'writes numbers, lists and Persian text as another ExifTool reads them, and removes a tag given no text',
         Effect.fnUntraced(function* () {
             const { read, write } = yield* FileMetadata;
-            const written = yield* write(yield* tagged({ Copyright: 'Studio' }), { Title: 'حیاط مرکزی', Creator: ['نقشه‌بردار', 'Architect'], GPSLatitude: 35.6892, GPSLatitudeRef: 'N', Copyright: '' });
+            const written = yield* write(yield* writeSample({ Copyright: 'Studio' }), { Title: 'حیاط مرکزی', Creator: ['نقشه‌بردار', 'Architect'], GPSLatitude: 35.6892, GPSLatitudeRef: 'N', Copyright: '' });
 
             assert.deepStrictEqual(yield* readTags(written, ['Title', 'Creator', 'GPSLatitude', 'Copyright']), { Title: 'حیاط مرکزی', Creator: ['نقشه‌بردار', 'Architect'], GPSLatitude: 35.6892 });
             assert.deepStrictEqual(yield* read(written), WebMediaMetadata.make({ title: 'حیاط مرکزی', creator: 'نقشه‌بردار, Architect', colorProfile: 'sRGB' }));
@@ -103,7 +103,7 @@ layer(FileMetadata.layer, { excludeTestServices: true })('file metadata', (it) =
         'refuses text, a photograph cut short, a tag ExifTool does not know and a file moved while it is read, each with its reason, and reads on',
         Effect.fnUntraced(function* () {
             const { read, strip, write } = yield* FileMetadata;
-            const whole = yield* tagged({ Creator: 'Studio' });
+            const whole = yield* writeSample({ Creator: 'Studio' });
             const moved = Object.assign(new File([whole], 'moved.jpg'), { slice: () => Object.assign(new Blob(), { arrayBuffer: () => Promise.reject(new DOMException('File moved', 'NotFoundError')) }) });
             const refusals = yield* Effect.all([Effect.flip(strip(new File(['plain text'], 'notes.txt', { type: 'text/plain' }))), Effect.flip(strip(new File([whole.slice(0, 300)], 'cut.jpg'))), Effect.flip(write(whole, { NoSuchTag: 'text' })), Effect.flip(read(moved))]);
 

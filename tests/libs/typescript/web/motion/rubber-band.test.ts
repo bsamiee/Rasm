@@ -25,7 +25,7 @@ it.prop(
     ({ pull, minimum, room }) => {
         const limits = { minimum, maximum: minimum + room };
 
-        assert.approximately(band.pull(band.clamp(pull, limits, 300).value, limits, 300), pull, 1e-6);
+        assert.approximately(band.invert(band.clamp(pull, limits, 300).value, limits, 300), pull, 1e-6);
     },
 );
 
@@ -41,5 +41,5 @@ it.each([
 });
 
 it('stops dead in a view without room', () => {
-    assert.deepStrictEqual([band.clamp(50, { maximum: 10 }, 0), band.pull(50, { maximum: 10 }, 0)], [{ value: 10, derivative: 0 }, 10]);
+    assert.deepStrictEqual([band.clamp(50, { maximum: 10 }, 0), band.invert(50, { maximum: 10 }, 0)], [{ value: 10, derivative: 0 }, 10]);
 });

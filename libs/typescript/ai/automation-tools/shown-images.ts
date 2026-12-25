@@ -27,7 +27,7 @@ class ShownImages extends Data.Class<{ readonly images: readonly Image[] }> {
     static readonly movieUrl = (movie: URL, index: number) => (index === 0 ? movie : pipe(posix.parse(movie.pathname), ({ name, ...path }) => Url.setPathname(movie, posix.format({ ...Struct.pick(path, ['root', 'dir', 'ext']), name: `${name}-${index}` }))));
 
     static readonly show = Effect.fnUntraced(function* <E>(source: Capture['source'], images: readonly Result.Result<typeof Capture.Image.Type, E>[], { instance, state, before }: Pick<Instance, 'instance' | 'state'> & { readonly before: Instance['state'] }) {
-        const [{ add }, handle, random] = yield* Effect.all([ToolCall, Handle, SecureRandom.SecureRandom]);
+        const [{ addContent }, handle, random] = yield* Effect.all([ToolCall, Handle, SecureRandom.SecureRandom]);
         const isWholeWindow = source._tag === 'windows';
         const last = images.findLastIndex(Result.isSuccess);
         const keep = Effect.fnUntraced(function* ({ frame, width, height }: Pick<Image, 'frame' | 'width' | 'height'>, windows: Image['windows']) {
@@ -39,7 +39,7 @@ class ShownImages extends Data.Class<{ readonly images: readonly Image[] }> {
             return { image };
         });
         const place = Effect.fnUntraced(function* ({ png, ...image }: typeof Capture.Image.Type, index: number) {
-            yield* add(McpSchema.ImageContent.make({ data: png, mimeType: 'image/png' }));
+            yield* addContent(McpSchema.ImageContent.make({ data: png, mimeType: 'image/png' }));
             const takesPixels = image.at === undefined || (index === last && (!isWholeWindow || Predicate.isTupleOf(source.numbers, 1)));
             const kept = yield* takesPixels && Array.isReadonlyArrayNonEmpty(image.windows) ? keep(image, image.windows) : Effect.succeed({});
             return { ...image, ...kept };

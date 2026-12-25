@@ -1,5 +1,5 @@
 import { detectPlatform } from '@tanstack/hotkeys';
-import { Array, Data, Duration, Effect, Equal, FiberHandle, Function, HashSet, MutableRef, Number, Option, Order, Queue, Record, Result, Schema, Stream, Struct } from 'effect';
+import { Array, Data, Duration, Effect, Equal, FiberHandle, Function, HashSet, MutableRef, Number, Option, Order, Queue, Record, Schema, Stream, Struct } from 'effect';
 import { Mount, Renderer, UiSchema } from 'effect/ui';
 import { ancestors } from '#/ancestors';
 import { Boxes } from '#/boxes';
@@ -9,6 +9,7 @@ import { DragImage } from '#/drag/image';
 import { DragPlacement } from '#/drag/placement';
 import { readFinalLayout } from '#/final-layout';
 import { Move } from '#/pointer/move';
+import { scrollContainers } from '#/scroll/containers';
 import { EdgeScroll } from '#/scroll/edge';
 import { track } from '#/track';
 
@@ -20,7 +21,7 @@ const handle = 'data-drag-drop-handle';
 
 const zone = 'data-drag-drop-zone';
 
-const target = 'data-drag-drop-place';
+const placeAttribute = 'data-drag-drop-place';
 
 const controls = `[${item}] :is(button, a[href], input, select, textarea, label, summary, [contenteditable]:not([contenteditable="false"])):not([${handle}], [${item}])`;
 
@@ -61,7 +62,7 @@ interface Point {
     readonly y: number;
 }
 
-interface Keys {
+interface Modifiers {
     readonly alt: boolean;
     readonly ctrl: boolean;
     readonly meta: boolean;
@@ -71,150 +72,165 @@ interface Keys {
 interface Host {
     readonly node: HTMLElement;
     readonly args: () => typeof Args.Type;
-    readonly emit: (event: typeof Event.Type) => void;
+    readonly emit: (event: typeof Event.Type, onDelivered?: () => void) => void;
     readonly spaceOf: (element: HTMLElement) => CoordinateSpace;
     readonly rowsOf: (area: HTMLElement) => readonly HTMLElement[];
+    readonly zones: () => readonly HTMLElement[];
 }
 
-interface Page {
-    readonly hosts: readonly Host[];
-    readonly holder?: Host | undefined;
-    readonly native?: { readonly host: Host; readonly payload: Payload } | undefined;
-}
-
-interface Aim {
+interface Position {
     readonly host: Host;
+    readonly place: Place;
+}
+
+interface Target {
+    readonly host: Host;
+    readonly rules: ReturnType<typeof DragPlacement.of>;
     readonly place: Option.Option<Place>;
     readonly refusal: Option.Option<typeof DragPlacement.Refusal.Type>;
     readonly operation: Operation;
 }
 
-interface Grip {
+interface RunningDrag {
+    readonly source: Host;
     readonly payload: Payload;
-    readonly from: Point;
-    readonly box: { readonly left: number; readonly top: number; readonly right: number; readonly bottom: number };
-    readonly size: { readonly width: number; readonly height: number };
+    readonly isNative: boolean;
+    readonly target?: Target;
 }
 
-interface Drag extends Grip, Aim {
+interface Page {
+    readonly hosts: Map<Element, Host>;
+    readonly drag: MutableRef.MutableRef<RunningDrag | undefined>;
+}
+
+interface PointerDrag {
+    readonly payload: Payload;
+    readonly start: Point;
+    readonly box: { readonly left: number; readonly top: number; readonly right: number; readonly bottom: number };
+    readonly size: { readonly width: number; readonly height: number };
     readonly position: Point;
+    readonly target: Target;
     readonly imageIds: readonly string[];
 }
 
-type Turn = Data.TaggedEnum<{ readonly Idle: Record<never, never>; readonly Lifted: { readonly payload: Payload } & Aim; readonly Pulled: Record<never, never>; readonly Placed: { readonly host: Host; readonly id: string } }>;
+type KeyboardDrag = Data.TaggedEnum<{ readonly Idle: Record<never, never>; readonly Lifted: { readonly payload: Payload; readonly target: Target }; readonly Placed: { readonly host: Host; readonly id: string } }>;
 
-type Lifted = Extract<Turn, { readonly _tag: 'Lifted' }>;
+type Lifted = Extract<KeyboardDrag, { readonly _tag: 'Lifted' }>;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const Turn = Data.taggedEnum<Turn>();
+const KeyboardDrag = Data.taggedEnum<KeyboardDrag>();
 
-const isLifted = Turn.$is('Lifted');
+const isLifted = KeyboardDrag.$is('Lifted');
+
+const idle = KeyboardDrag.Idle();
 
 const nowhere = { place: Option.none(), refusal: Option.none() };
 
-const rulesOf = Function.memoize(DragPlacement.of);
+const getRules = Function.memoize(DragPlacement.of);
 
-const keysOf = ({ altKey, ctrlKey, metaKey, shiftKey }: { readonly altKey: boolean; readonly ctrlKey: boolean; readonly metaKey: boolean; readonly shiftKey: boolean }): Keys => ({ alt: altKey, ctrl: ctrlKey, meta: metaKey, shift: shiftKey });
+const getCarriedIds = Function.memoize(({ ids }: Payload): ReadonlySet<string> => new Set(ids));
 
-const operationOf = (source: Host, payload: Payload, { alt, ctrl, meta, shift }: Keys): Operation => {
-    const offered = rulesOf(source.args()).operations(payload);
+const readModifiers = ({ altKey, ctrlKey, metaKey, shiftKey }: { readonly altKey: boolean; readonly ctrlKey: boolean; readonly metaKey: boolean; readonly shiftKey: boolean }): Modifiers => ({ alt: altKey, ctrl: ctrlKey, meta: metaKey, shift: shiftKey });
+
+const chooseOperation = (source: Host, payload: Payload, { alt, ctrl, meta, shift }: Modifiers): Operation => {
+    const offered = getRules(source.args()).operations(payload);
     const [copies, moves, links] = detectPlatform() === 'mac' ? [alt, meta, ctrl] : [ctrl, shift, alt];
     const [requested] = [...(copies ? ['copy'] : []), ...(links ? ['link'] : []), ...(moves ? ['move'] : [])];
     return offered.find((operation) => operation === requested) ?? offered[0] ?? 'move';
 };
 
-const containerOf = DragPlacement.Place.match({ Between: ({ list }) => list, On: ({ id }) => id, At: ({ id }) => id });
+const createTarget = (host: Host, operation: Operation, place: Option.Option<Place> = Option.none(), refusal: Target['refusal'] = Option.none()): Target => ({ host, rules: getRules(host.args()), place, refusal, operation });
 
-const middleOf = ({ left, top, right, bottom }: Grip['box']): Point => ({ x: (left + right) / 2, y: (top + bottom) / 2 });
+const getContainer = DragPlacement.Place.match({ Between: ({ list }) => list, On: ({ id }) => id, At: ({ id }) => id });
+
+const getMiddle = ({ left, top, right, bottom }: PointerDrag['box']): Point => ({ x: (left + right) / 2, y: (top + bottom) / 2 });
+
+const getDistance = ({ x, y }: Point, { left, top, right, bottom }: PointerDrag['box']): number => Math.hypot(Math.max(left - x, 0, x - right), Math.max(top - y, 0, y - bottom));
+
+const clampInside = (value: number, start: number, end: number): number => Number.clamp(value, { minimum: start + 1, maximum: Number.max(start + 1, end - 1) });
 
 // --- [PAGE]
 
-const pages = new WeakMap<Document, MutableRef.MutableRef<Page>>();
+const pages = new WeakMap<Document, Page>();
 
-const pageOf = ({ ownerDocument }: Element): MutableRef.MutableRef<Page> => pages.getOrInsertComputed(ownerDocument, () => MutableRef.make<Page>({ hosts: [] }));
+const getPage = ({ ownerDocument }: Element): Page => pages.getOrInsertComputed(ownerDocument, () => ({ hosts: new Map(), drag: MutableRef.make<RunningDrag | undefined>(undefined) }));
 
-const hostsOf = (host: Host): readonly Host[] =>
-    MutableRef.get(pageOf(host.node))
-        .hosts.filter((other) => other === host || other.args().disabled !== true)
-        .toSorted((one, other) => ((one.node.compareDocumentPosition(other.node) & Node.DOCUMENT_POSITION_PRECEDING) === 0 ? -1 : 1));
+const listHosts = (source: Host): readonly Host[] => [...getPage(source.node).hosts.values()].filter((host) => host === source || host.args().disabled !== true).toSorted((one, other) => ((one.node.compareDocumentPosition(other.node) & Node.DOCUMENT_POSITION_PRECEDING) === 0 ? -1 : 1));
 
-const ownerOf = (element: Element, mark: string): Host | undefined => {
-    const { hosts } = MutableRef.get(pageOf(element));
-    return Option.getOrUndefined(Array.findFirst(ancestors(element).slice(mark === zone ? 0 : 1), (above) => Option.fromUndefinedOr(hosts.find(({ node }) => node === above))));
+const findOwner = (element: Element, attribute: string): Host | undefined => {
+    const { hosts } = getPage(element);
+    return Option.getOrUndefined(Array.findFirst(ancestors(element).slice(attribute === zone ? 0 : 1), (ancestor) => Option.fromUndefinedOr(hosts.get(ancestor))));
 };
 
-const query = ({ node }: Host, mark: string, root: Element = node): readonly HTMLElement[] => {
-    const inner = MutableRef.get(pageOf(node)).hosts.filter((other) => other.node !== node && node.contains(other.node));
-    const itself = mark === zone && root === node && node.hasAttribute(zone) ? [node] : [];
-    return [...itself, ...Array.fromIterable(root.querySelectorAll<HTMLElement>(`[${mark}]`)).filter((element) => !inner.some((other) => (mark === zone || other.node !== element) && other.node.contains(element)))];
+const query = ({ node }: Host, attribute: string, { root = node, id }: { readonly root?: Element; readonly id?: string } = {}): readonly HTMLElement[] => {
+    const { hosts } = getPage(node);
+    const hasInner = hosts.keys().some((other) => other !== node && node.contains(other));
+    const isOwn = (element: Element | null): boolean => element === node || (element !== null && !hosts.has(element) && isOwn(element.parentElement));
+    const isMounted = attribute === zone && root === node && (id === undefined ? node.hasAttribute(zone) : node.getAttribute(zone) === id);
+    const inside = Array.fromIterable(root.querySelectorAll<HTMLElement>(id === undefined ? `[${attribute}]` : `[${attribute}="${CSS.escape(id)}"]`));
+    return [...(isMounted ? [node] : []), ...(hasInner ? inside.filter((element) => isOwn(attribute === zone ? element : element.parentElement)) : inside)];
 };
 
-const claim = (host: Host): void => {
-    MutableRef.update(pageOf(host.node), (page) => ({ ...page, holder: host }));
+const startDrag = (drag: RunningDrag): void => {
+    MutableRef.set(getPage(drag.source.node).drag, drag);
 };
 
-const release = (host: Host): void => {
-    MutableRef.update(pageOf(host.node), (page) => (page.holder === host ? { ...page, holder: undefined } : page));
+const endDrag = (source: Host): void => {
+    const { drag } = getPage(source.node);
+    const running = MutableRef.get(drag);
+    const { host, operation } = running?.source === source && running.target !== undefined ? running.target : { host: source, operation: 'move' as const };
+    MutableRef.set(drag, running?.source === source ? undefined : running);
+    (host === source || running === undefined ? undefined : host)?.emit(Event.Targeted({ payload: running?.payload ?? DragPlacement.Payload.make({ ids: [], activeId: null, types: [], from: null }), ...nowhere, operation }));
 };
 
-const tell = (payload: Payload, next: Aim, last?: Aim): void => {
-    const isSame = last?.host === next.host && Equal.equals(Struct.pick(last, ['place', 'refusal', 'operation']), Struct.pick(next, ['place', 'refusal', 'operation']));
-    const previousHost = last === undefined || last.host === next.host ? undefined : last.host;
-    previousHost?.emit(Event.Targeted({ payload, ...nowhere, operation: next.operation }));
-    (isSame ? undefined : next.host)?.emit(Event.Targeted({ payload, ...Struct.pick(next, ['place', 'refusal', 'operation']) }));
+const setTarget = (source: Host, payload: Payload, target: Target): void => {
+    const { drag } = getPage(source.node);
+    const previous = MutableRef.get(drag)?.target;
+    const isSame = previous?.host === target.host && Equal.equals(Struct.pick(previous, ['place', 'refusal', 'operation']), Struct.pick(target, ['place', 'refusal', 'operation']));
+    MutableRef.update(drag, (running) => running && { ...running, payload, target });
+    (previous?.host === target.host ? undefined : previous?.host)?.emit(Event.Targeted({ payload, ...nowhere, operation: target.operation }));
+    (isSame ? undefined : target.host)?.emit(Event.Targeted({ payload, ...Struct.pick(target, ['place', 'refusal', 'operation']) }));
 };
 
-const finish = (source: Host, payload: Payload, { host, operation }: Aim, place: Option.Option<Place>): void => {
-    const ended = Option.match(place, { onNone: () => Event.Cancelled(), onSome: () => Event.Exited({ payload, operation }) });
-    Option.map(place, (destination) => host.emit(Event.Dropped({ payload, place: destination, operation })));
-    (host !== source && Option.isNone(place) ? host : undefined)?.emit(Event.Targeted({ payload, ...nowhere, operation }));
-    (host === source && Option.isSome(place) ? undefined : source)?.emit(ended);
+const finish = (source: Host, payload: Payload, { host, operation }: Target, place: Option.Option<Place>, onDelivered?: () => void): void => {
+    Option.map(place, (destination) => host.emit(Event.Dropped({ payload, place: destination, operation }), onDelivered));
+    (host === source && Option.isSome(place) ? undefined : source)?.emit(Option.match(place, { onNone: () => Event.Cancelled(), onSome: () => Event.Exited({ payload, operation }) }));
 };
 
 // --- [ELEMENTS]
 
-const rootOf = (node: Element) => {
+const findRoot = (node: Element): Document | ShadowRoot => {
     const root = node.getRootNode();
     return root instanceof ShadowRoot ? root : node.ownerDocument;
 };
 
-const idOf = (element: Element | null | undefined) => element?.closest(`[${item}]`)?.getAttribute(item) ?? undefined;
+const readItemId = (element: Element | null | undefined) => element?.closest(`[${item}]`)?.getAttribute(item) ?? undefined;
 
-const elementOf = (host: Host, mark: string, id: string): HTMLElement | undefined => query(host, mark).find((element) => element.getAttribute(mark) === id);
+const findElement = (host: Host, attribute: string, id: string): HTMLElement | undefined => query(host, attribute, { id })[0];
 
-const handleOf = (host: Host, id: string): HTMLElement | undefined => {
-    const row = elementOf(host, item, id);
-    return row === undefined ? undefined : [row, ...query(host, handle, row)].find((element) => element.hasAttribute(handle) && idOf(element) === id);
+const findArea = (host: Host, id: string): HTMLElement | undefined => findElement(host, zone, id) ?? findElement(host, item, id);
+
+const findHandle = (host: Host, id: string): HTMLElement | undefined => {
+    const row = findElement(host, item, id);
+    return row === undefined ? undefined : [row, ...query(host, handle, { root: row })].find((element) => element.hasAttribute(handle) && readItemId(element) === id);
 };
 
-const elementsIn = (host: Host) => {
-    const [items, zones] = [item, zone].map(
-        (mark) =>
-            new Map(
-                query(host, mark)
-                    .map((element) => [element.getAttribute(mark) ?? '', element] as const)
-                    .toReversed(),
-            ),
-    );
-    const areaOf = (id: string) => zones?.get(id) ?? items?.get(id);
-    return {
-        areaOf,
-        elementAt: (place: Place): HTMLElement | undefined =>
-            DragPlacement.Place.match(place, {
-                Between: ({ list, before }) => {
-                    const area = areaOf(list);
-                    return before === null ? ((area === undefined ? undefined : query(host, item, area).at(-1)) ?? area) : items?.get(before);
-                },
-                On: ({ id }) => areaOf(id),
-                At: ({ id }) => areaOf(id),
-            }),
-    };
+const findPlaceElement = (host: Host, place: Place): HTMLElement | undefined => {
+    const area = findArea(host, getContainer(place));
+    const before = DragPlacement.Place.guards.Between(place) ? Option.fromNullishOr(place.before) : Option.none();
+    const last = DragPlacement.Place.guards.Between(place) && area !== undefined ? query(host, item, { root: area }).at(-1) : undefined;
+    return Option.match(before, { onNone: () => last, onSome: (id) => findElement(host, item, id) }) ?? area;
 };
+
+const isCarried = ({ node }: Host, payload: Payload, element: Element): boolean => ancestors(element).some((ancestor) => getCarriedIds(payload).has(ancestor.getAttribute(item) ?? '') && node.contains(ancestor));
+
+const isAvailable = (source: Host, payload: Payload, { host, place, operation }: Pick<Target, 'host' | 'place' | 'operation'>): boolean =>
+    getPage(source.node).hosts.get(host.node) === host && (host === source || host.args().disabled !== true) && Option.exists(place, (candidate) => getRules(host.args()).accepts(payload, candidate, operation) && findArea(host, getContainer(candidate)) !== undefined);
 
 // --- [LOCATING]
 
-const lineOf = (area: Element, row?: Element) => {
+const readLine = (area: Element, row?: Element) => {
     const { display, flexDirection, gridAutoFlow, gridTemplateColumns } = getComputedStyle(row?.parentElement ?? area);
     const isFlex = display.endsWith('flex');
     const isGrid = display.endsWith('grid') && (gridAutoFlow.startsWith('column') || gridTemplateColumns.split(' ').length > 1);
@@ -222,217 +238,266 @@ const lineOf = (area: Element, row?: Element) => {
     return { axis: isGrid || isBeside || (isFlex && flexDirection.startsWith('row')) ? 'inline' : 'block', isReversed: isFlex && flexDirection.endsWith('reverse') } as const;
 };
 
-const areaOf = (host: Host, area: HTMLElement, hits: readonly Element[], point: Point, { payload, from, box, size }: Grip) => {
+const measureArea = (source: Host, { host, area, path }: { readonly host: Host; readonly area: HTMLElement; readonly path: readonly Element[] }, point: Point, { payload, start, box, size }: Pick<PointerDrag, 'payload' | 'start' | 'box' | 'size'>) => {
     const map = host.spaceOf(area).fromClient();
-    const aimed = map.transformPoint(point);
-    const middle = middleOf(box);
-    const boxAt = (center: Point, { width, height }: Grip['size']) => {
+    const localPoint = map.transformPoint(point);
+    const middle = getMiddle(box);
+    const measureBox = (center: Point, { width, height }: PointerDrag['size']) => {
         const { x, y } = map.transformPoint(center);
         return { left: x - width / 2, top: y - height / 2, right: x + width / 2, bottom: y + height / 2 };
     };
-    const boxOf = (element: HTMLElement) => boxAt(middleOf(element.getBoundingClientRect()), { width: element.offsetWidth, height: element.offsetHeight });
+    const measureElement = (element: HTMLElement) => measureBox(getMiddle(element.getBoundingClientRect()), { width: element.offsetWidth, height: element.offsetHeight });
     const rtl = getComputedStyle(area).direction === 'rtl';
     const rows = host.rowsOf(area);
-    const known = new Set<Element>(rows);
+    const rowElements = new Set<Element>(rows);
     return {
+        host,
+        rules: getRules(host.args()),
+        isForeign: host !== source,
         zone: area.getAttribute(zone) ?? '',
         rows: rows.map((row) => ({
             id: row.getAttribute(item) ?? '',
             rect: () => {
-                const whole = boxOf(row);
-                const top = Number.ReducerMin.combineAll([zone, item].flatMap((mark) => query(host, mark, row).slice(0, 1)).map((element) => boxOf(element).top));
-                return top > whole.top && top < whole.bottom ? { ...whole, bottom: top } : whole;
+                const rect = measureElement(row);
+                const top = Number.ReducerMin.combineAll([zone, item].flatMap((attribute) => query(host, attribute, { root: row }).slice(0, 1)).map((element) => measureElement(element).top));
+                return top > rect.top && top < rect.bottom ? { ...rect, bottom: top } : rect;
             },
         })),
-        under: Option.fromNullishOr(hits.find((hit) => known.has(hit))?.getAttribute(item)),
+        hoveredId: Option.fromNullishOr(path.find((element) => rowElements.has(element))?.getAttribute(item)),
         box: { left: 0, top: 0, right: area.clientWidth, bottom: area.clientHeight },
         rtl,
-        line: lineOf(area, rows[0]),
-        point: aimed,
-        isUnderPointer: hits.includes(area),
-        held: { id: payload.held ?? '', rect: boxAt({ x: middle.x + point.x - from.x, y: middle.y + point.y - from.y }, size) },
-        travel: (aimed.x - map.transformPoint(from).x) * (rtl ? -1 : 1),
+        line: readLine(area, rows[0]),
+        point: localPoint,
+        isUnderPointer: path.includes(area),
+        dragged: { id: payload.activeId ?? '', rect: measureBox({ x: middle.x + point.x - start.x, y: middle.y + point.y - start.y }, size) },
+        travel: (localPoint.x - map.transformPoint(start).x) * (rtl ? -1 : 1),
         scroll: { x: area.scrollLeft, y: area.scrollTop },
         extent: { x: area.scrollWidth, y: area.scrollHeight },
     };
 };
 
-const isCarried = ({ node }: Host, { ids }: Payload, element: Element): boolean => ancestors(element).some((above) => ids.includes(above.getAttribute(item) ?? '') && node.contains(above));
-
-const hitsIn = ({ node }: Host, source: Host, payload: Payload, { x, y }: Point): readonly Element[] => {
-    const hit = rootOf(node)
-        .elementsFromPoint(x, y)
-        .find((element) => node.contains(element) && !isCarried(source, payload, element));
-    return hit === undefined ? [] : ancestors(hit);
+const findPath = (source: Host, payload: Payload, { x, y }: Point): readonly Element[] => {
+    const findTop = (root: Document | ShadowRoot): Element | undefined => {
+        const top = root.elementsFromPoint(x, y).find((element) => !isCarried(source, payload, element));
+        const inner = [top?.shadowRoot, ...getPage(source.node).hosts.keys().map(findRoot)].find((other) => other instanceof ShadowRoot && other !== root && other.host === top);
+        return inner instanceof ShadowRoot ? (findTop(inner) ?? top) : top;
+    };
+    const top = findTop(source.node.ownerDocument);
+    return top === undefined ? [] : ancestors(top);
 };
 
-const locate = (source: Host, grip: Grip, point: Point, operation: Operation): Aim => {
-    const { payload, from, box } = grip;
-    const offsetX = point.x - from.x;
-    const offsetY = point.y - from.y;
-    const reach = { left: box.left + offsetX, top: box.top + offsetY, right: box.right + offsetX, bottom: box.bottom + offsetY };
-    const locations = readFinalLayout(source.node.ownerDocument.documentElement, () => {
-        const hovered = hostsOf(source).map((host) => {
-            const hits = hitsIn(host, source, payload, point);
-            return { host, hits, zones: hits.filter((element) => element instanceof HTMLElement).filter((element) => element.hasAttribute(zone) && ownerOf(element, zone) === host) };
-        });
-        const inner = hovered.findLast(({ zones }) => zones.length > 0)?.zones[0];
-        const nearby = hovered
-            .flatMap(({ host, hits }) => query(host, zone).map((element) => ({ host, hits, element, box: element.getBoundingClientRect() })))
-            .filter(({ element, box: area }) => Boxes.intersects(area, reach) && !hovered.some(({ zones }) => zones.includes(element)) && (inner === undefined || inner.contains(element)) && !isCarried(source, payload, element))
-            .toSorted(Order.mapInput(Number.Order, ({ box: { left, top, right, bottom } }) => Math.hypot(Math.max(left - point.x, 0, point.x - right), Math.max(top - point.y, 0, point.y - bottom))))
-            .slice(0, 1);
-        const candidates = [...hovered.toReversed().flatMap(({ host, hits, zones }) => (zones.length > 0 ? [{ host, hits, elements: zones }] : [])), ...nearby.map(({ host, hits, element }) => ({ host, hits, elements: [element] }))];
-        const isSingleHost = candidates.every(({ host }) => host === candidates[0]?.host);
-        const searches = isSingleHost ? candidates.slice(0, 1).map(({ host, hits }) => ({ host, hits, elements: candidates.flatMap(({ elements }) => elements) })) : candidates;
-        return searches.map(({ host, hits, elements }) => ({
-            host,
-            ...rulesOf(host.args()).locate(
-                payload,
-                elements.map((element) => areaOf(host, element, hits, point, grip)),
-                operation,
-            ),
-        }));
+const listHoveredZones = (source: Host, path: readonly Element[]) =>
+    path.flatMap((area) => {
+        const host = area instanceof HTMLElement && area.hasAttribute(zone) ? findOwner(area, zone) : undefined;
+        return host === undefined || !(area instanceof HTMLElement) || (host !== source && host.args().disabled === true) ? [] : [{ host, area, path }];
     });
-    const reported = locations.filter(({ host, refusal }) => host === source || !Option.exists(refusal, DragPlacement.Refusal.guards.Type));
-    return { operation, ...(reported.find(({ place, refusal }) => Option.isSome(place) && Option.isNone(refusal)) ?? reported.find(({ place }) => Option.isSome(place)) ?? { host: source, ...nowhere }) };
+
+const findNearbyZone = (source: Host, payload: Payload, point: Point, reach: PointerDrag['box'], hovered: ReturnType<typeof listHoveredZones>) => {
+    const inner = hovered[0]?.area;
+    const isInReach = (area: HTMLElement) => Boxes.intersects(area.getBoundingClientRect(), reach) && (inner === undefined || inner.contains(area)) && !hovered.some((other) => other.area === area) && !isCarried(source, payload, area);
+    const candidates = listHosts(source)
+        .flatMap((host) => host.zones().map((area) => ({ host, area })))
+        .filter(({ area }) => isInReach(area))
+        .map(({ host, area }) => {
+            const visible = Boxes.meet([area.getBoundingClientRect(), ...scrollContainers(area).map((container) => container.visible())]);
+            const nearest = { x: clampInside(point.x, visible.left, visible.right), y: clampInside(point.y, visible.top, visible.bottom) };
+            return { host, area, nearest, isVisible: Boxes.intersects(visible, reach), distance: getDistance(point, visible) };
+        })
+        .filter(({ isVisible }) => isVisible)
+        .toSorted(Order.mapInput(Number.Order, ({ distance }) => distance));
+    return Array.findFirst(candidates, ({ host, area, nearest }) => (findPath(source, payload, nearest).includes(area) ? Option.some({ host, area, path: [] }) : Option.none()));
 };
+
+const listUndeclaredZones = (host: Host) => {
+    const { lists, zones = {} } = host.args();
+    return host
+        .zones()
+        .map((area) => ({ area, place: DragPlacement.Place.cases.On.make({ id: area.getAttribute(zone) ?? '', side: 'center' }) }))
+        .filter(({ place: { id } }) => !Record.has(lists, id) && !Record.has(zones, id));
+};
+
+const alignToStart = (host: Host, hovered: Place, reach: PointerDrag['box']): Place => {
+    const undeclaredZones = listUndeclaredZones(host).map(({ area, place }) => ({ area, place, box: area.getBoundingClientRect() }));
+    return Option.match(
+        Array.findFirst(undeclaredZones, ({ place }) => Equal.equals(place, hovered)),
+        {
+            onNone: () => hovered,
+            onSome: (current) => {
+                const { width, height } = current.box;
+                const inset = Math.min(reach.right - reach.left, width) / 2;
+                const start = { x: getComputedStyle(current.area).direction === 'rtl' ? reach.right - inset : reach.left + inset, y: reach.top + Math.min(reach.bottom - reach.top, height) / 2 };
+                const isSameSize = ({ box }: typeof current) => Math.abs(box.width - width) < 1 && Math.abs(box.height - height) < 1;
+                return Array.min(
+                    [current, ...undeclaredZones.filter(isSameSize)],
+                    Order.mapInput(Number.Order, ({ box }: typeof current) => getDistance(start, box)),
+                ).place;
+            },
+        },
+    );
+};
+
+const locate = (source: Host, drag: Pick<PointerDrag, 'payload' | 'start' | 'box' | 'size'>, point: Point, operation: Operation): Target =>
+    readFinalLayout(source.node.ownerDocument.documentElement, () => {
+        const { start, box } = drag;
+        const reach = { left: box.left + point.x - start.x, top: box.top + point.y - start.y, right: box.right + point.x - start.x, bottom: box.bottom + point.y - start.y };
+        const hovered = listHoveredZones(source, findPath(source, drag.payload, point));
+        const areas = [...hovered, ...Option.toArray(findNearbyZone(source, drag.payload, point, reach, hovered))].map((area) => measureArea(source, area, point, drag));
+        return Option.match(DragPlacement.locate(drag.payload, areas, operation), { onNone: () => createTarget(source, operation), onSome: ({ area: { host }, place, refusal }) => createTarget(host, operation, Option.some(host === source ? alignToStart(host, place, reach) : place), refusal) });
+    });
 
 // --- [POINTER]
 
-const drags = Effect.fnUntraced(function* (host: Host, changes: Stream.Stream<typeof Args.Type>) {
+const trackPointer = Effect.fnUntraced(function* (host: Host, changes: Stream.Stream<typeof Args.Type>) {
     const { node, args, emit, spaceOf } = host;
-    const page = pageOf(node);
-    const current = MutableRef.make(Option.none<Drag>());
-    const isDeclined = MutableRef.make(false);
-    const keys = MutableRef.make<Keys>({ alt: false, ctrl: false, meta: false, shift: false });
+    const page = getPage(node);
+    const press = MutableRef.make<Option.Option<PointerDrag> | undefined>(undefined);
+    const modifiers = MutableRef.make<Modifiers>({ alt: false, ctrl: false, meta: false, shift: false });
+    const getDrag = () => MutableRef.get(press) ?? Option.none();
     const signal = yield* Effect.abortSignal;
     const images = yield* DragImage.make(node);
-    const resting = yield* FiberHandle.makeRuntime<never>();
-    const plane = yield* FiberHandle.makeRuntime<never>();
-    const bounded = ({ from: list }: Payload, from: Point, to: Point): Point => {
-        const { axis } = args().zones?.[list ?? ''] ?? {};
-        const area = axis === undefined ? undefined : elementOf(host, zone, list ?? '');
+    const forkRest = yield* FiberHandle.makeRuntime<never>();
+    const forkChanges = yield* FiberHandle.makeRuntime<never>();
+    const forkFlush = yield* FiberHandle.makeRuntime<never>();
+    const constrain = ({ from }: Payload, start: Point, to: Point): Point => {
+        const { axis } = args().zones?.[from ?? ''] ?? {};
+        const area = axis === undefined ? undefined : findElement(host, zone, from ?? '');
         const map = area && spaceOf(area).fromClient();
-        const [start, end] = map === undefined ? [from, to] : [map.transformPoint(from), map.transformPoint(to)];
-        return map === undefined ? to : map.inverse().transformPoint(axis === 'inline' ? { x: end.x, y: start.y } : { x: start.x, y: end.y });
+        const [localStart, localEnd] = map === undefined ? [start, to] : [map.transformPoint(start), map.transformPoint(to)];
+        return map === undefined ? to : map.inverse().transformPoint(axis === 'inline' ? { x: localEnd.x, y: localStart.y } : { x: localStart.x, y: localEnd.y });
     };
-    const report = (next: Drag, last?: Drag): void => {
-        const [here, there] = [last, next].map((drag) => Option.map(drag?.place ?? Option.none(), containerOf));
-        MutableRef.set(current, Option.some(next));
-        tell(next.payload, next, last);
-        (last?.host === next.host && Equal.equals(here, there) ? [] : [args().rest ?? Duration.millis(500)]).forEach((wait) => {
-            resting(
-                Effect.sync(() =>
-                    current.pipe(
-                        MutableRef.get,
-                        Option.map((drag) => Option.map(drag.place, (place) => drag.host.emit(Event.Rested({ place })))),
-                    ),
-                ).pipe(Effect.delay(wait)),
-            );
+    const findTarget = (drag: Pick<PointerDrag, 'payload' | 'start' | 'box' | 'size'>, point: Point) => locate(host, drag, point, chooseOperation(host, drag.payload, MutableRef.get(modifiers)));
+    const report = (drag: PointerDrag, previous?: Target): void => {
+        const { payload, target } = drag;
+        const [last, next] = [previous?.place ?? Option.none(), target.place].map(Option.map(getContainer));
+        MutableRef.set(press, Option.some(drag));
+        setTarget(host, payload, target);
+        const rest = Effect.sync(() => Option.map(getDrag(), ({ target: { host: owner, place } }) => Option.map(place, (current) => owner.emit(Event.Rested({ place: current })))));
+        (previous?.host === target.host && Equal.equals(last, next) ? [] : [args().rest ?? Duration.millis(500)]).forEach((wait) => {
+            forkRest(Effect.delay(rest, wait));
         });
     };
-    const aim = (drag: Omit<Drag, keyof Aim>, position: Point): Drag => ({ ...drag, position, ...locate(host, drag, position, operationOf(host, drag.payload, MutableRef.get(keys))) });
     const follow = (point: Point): void => {
-        Option.map(MutableRef.get(current), (drag) => {
-            const to = bounded(drag.payload, drag.from, point);
-            report(aim(drag, to), drag);
-            images.follow(to, 'pointer');
+        Option.map(getDrag(), (drag) => {
+            const position = constrain(drag.payload, drag.start, point);
+            report({ ...drag, position, target: findTarget(drag, position) }, drag.target);
+            images.follow(position, 'pointer');
         });
     };
     const refresh = (): void => {
-        Option.map(MutableRef.get(current), ({ position }) => follow(position));
+        Option.map(getDrag(), ({ position }) => follow(position));
     };
-    const lift = ({ x, y }: Point): void => {
-        const hit = rootOf(node).elementFromPoint(x, y);
+    const lift = ({ x, y }: Point): Option.Option<PointerDrag> => {
+        const hit = findRoot(node).elementFromPoint(x, y);
         const grabbed = Array.findFirst(hit === null ? [] : ancestors(hit), (element) => {
-            const owner = element.hasAttribute(item) ? ownerOf(element, item) : undefined;
-            return owner === undefined || owner.args().disabled === true ? Option.none() : Option.map(rulesOf(owner.args()).payload(element.getAttribute(item) ?? ''), (payload) => ({ owner, payload }));
+            const owner = element.hasAttribute(item) ? findOwner(element, item) : undefined;
+            return owner === undefined || owner.args().disabled === true ? Option.none() : Option.map(getRules(owner.args()).payload(element.getAttribute(item) ?? ''), (payload) => ({ owner, payload }));
         });
-        Option.map(
-            Option.filter(grabbed, ({ owner }) => owner === host && MutableRef.get(page).holder === undefined),
+        return Option.flatMap(
+            Option.filter(grabbed, ({ owner }) => owner === host && MutableRef.get(page.drag) === undefined),
             ({ payload }) => {
-                const rows = [payload.held ?? '', ...payload.ids.filter((id) => id !== payload.held)].flatMap((id) => {
-                    const element = elementOf(host, item, id);
-                    return element === undefined ? [] : [{ id, element, box: element.getBoundingClientRect() }];
-                });
-                const visibleRows = rows.filter(({ box }, index) => index === 0 || Boxes.intersects(box, { left: 0, top: 0, right: innerWidth, bottom: innerHeight }));
-                visibleRows.slice(0, 1).forEach(({ element, box }) => {
-                    const from = { x, y };
-                    claim(host);
+                const rows = new Map(query(host, item).map((element) => [element.getAttribute(item) ?? '', element] as const));
+                const view = { left: 0, top: 0, right: innerWidth, bottom: innerHeight };
+                const visibleRows = [payload.activeId ?? '', ...payload.ids.filter((id) => id !== payload.activeId)].flatMap((id) => Array.fromNullishOr(rows.get(id)).map((element) => ({ id, element, box: element.getBoundingClientRect() }))).filter(({ box }, index) => index === 0 || Boxes.intersects(box, view));
+                return Option.map(Array.head(visibleRows), ({ element: { offsetWidth, offsetHeight }, box }) => {
+                    const size = { width: offsetWidth, height: offsetHeight };
+                    const start = { x, y };
+                    startDrag({ source: host, payload, isNative: false });
                     emit(Event.Lifted({ payload, by: 'pointer' }));
-                    report(aim({ payload, from, box, size: { width: element.offsetWidth, height: element.offsetHeight }, position: from, imageIds: visibleRows.map(({ id }) => id) }, from));
+                    const target = findTarget({ payload, start, box, size }, start);
                     images.lift(
-                        visibleRows.map(({ element: row }) => row),
-                        from,
+                        visibleRows.map(({ element }) => element),
+                        start,
                     );
-                    plane(
+                    forkChanges(
                         spaceOf(node).changes.pipe(
                             Stream.drop(1),
                             Stream.runForEach(() => Effect.sync(refresh)),
                         ),
                     );
+                    return { payload, start, box, size, position: start, target, imageIds: visibleRows.map(({ id }) => id) };
                 });
             },
         );
-        MutableRef.set(isDeclined, Option.isNone(MutableRef.get(current)));
     };
-    const land = ({ payload, operation, host: taking, imageIds }: Drag, isDropped: boolean): void => {
-        const rowsIn = () => query(taking, item);
-        const before = new Set(rowsIn());
-        images.land(() => {
-            const added = rowsIn().filter((element) => !before.has(element));
-            const copied = (id: string) => (isDropped && (operation === 'copy' || payload.from === null) ? added[payload.ids.indexOf(id)] : undefined);
-            const isWaiting = [host, taking].some((owner) => payload.ids.some((id) => HashSet.has(owner.args().pending ?? HashSet.empty(), id)));
-            return isWaiting ? Option.none() : Option.some(imageIds.map((id) => added.find((element) => element.getAttribute(item) === id) ?? copied(id) ?? elementOf(taking, item, id) ?? elementOf(host, item, id)));
-        });
+    const start = (point: Point): void => {
+        const isPressed = MutableRef.get(press) !== undefined;
+        const lifted = isPressed ? Option.none() : lift(point);
+        MutableRef.update(press, (current) => current ?? lifted);
+        Option.match(lifted, { onNone: refresh, onSome: (drag) => report(drag) });
+    };
+    const land = ({ payload, target: { operation, host: destination }, imageIds }: PointerDrag, isDropped: boolean): (() => void) => {
+        const listRows = () => query(destination, item);
+        const rowsBefore = new Set(listRows());
+        const isDelivered = MutableRef.make(!isDropped);
+        const findTargets = () => {
+            const addedRows = listRows().filter((element) => !rowsBefore.has(element));
+            const findCopy = (id: string) => (isDropped && (operation === 'copy' || payload.from === null) ? addedRows[payload.ids.indexOf(id)] : undefined);
+            const isWaiting = !MutableRef.get(isDelivered) || [host, destination].some((owner) => payload.ids.some((id) => HashSet.has(owner.args().pending ?? HashSet.empty(), id)));
+            return isWaiting ? Option.none() : Option.some(imageIds.map((id) => addedRows.find((element) => element.getAttribute(item) === id) ?? findCopy(id) ?? findElement(destination, item, id) ?? findElement(host, item, id)));
+        };
+        images.land(findTargets);
+        return () => {
+            MutableRef.set(isDelivered, true);
+            images.land(findTargets);
+        };
     };
     const end = (point?: Point): void => {
-        MutableRef.set(isDeclined, false);
-        Option.map(MutableRef.getAndSet(current, Option.none()), (drag) => {
-            const to = point && bounded(drag.payload, drag.from, point);
-            const isStill = to !== undefined && to.x === drag.position.x && to.y === drag.position.y && drag.operation === operationOf(host, drag.payload, MutableRef.get(keys));
-            const isOffered = Option.exists(drag.place, (place) => Option.isNone(rulesOf(drag.host.args()).refusal(drag.payload, place, drag.operation)));
-            const last = to === undefined || (isStill && isOffered) ? drag : aim(drag, to);
+        const ended = getDrag();
+        MutableRef.update(press, (current) => current && Option.none());
+        Option.map(ended, (drag) => {
+            const { payload, position, target } = drag;
+            const to = point && constrain(payload, drag.start, point);
+            const isStill = to !== undefined && to.x === position.x && to.y === position.y && target.operation === chooseOperation(host, payload, MutableRef.get(modifiers));
+            const last = to === undefined || (isStill && isAvailable(host, payload, target)) ? target : findTarget(drag, to);
             const place = to === undefined || Option.isSome(last.refusal) ? Option.none() : last.place;
-            resting(Effect.void);
-            plane(Effect.void);
-            release(host);
-            land(last, Option.isSome(place));
-            (last.host === drag.host ? undefined : drag.host)?.emit(Event.Targeted({ payload: drag.payload, ...nowhere, operation: drag.operation }));
-            finish(host, last.payload, last, place);
+            forkRest(Effect.void);
+            forkChanges(Effect.void);
+            endDrag(host);
+            finish(host, payload, last, place, land({ ...drag, target: last }, Option.isSome(place)));
         });
     };
-    const retain = (now: typeof Args.Type): void => {
-        Option.map(MutableRef.get(current), (drag) => Option.match(rulesOf(now).retain(drag.payload), { onNone: () => end(), onSome: (payload) => MutableRef.set(current, Option.some({ ...drag, payload })) }));
+    const release = (point?: Point): void => {
+        end(point);
+        MutableRef.set(press, undefined);
+    };
+    const reconcile = (): void => {
+        Option.map(getDrag(), (drag) =>
+            Option.match(getRules(args()).retain(drag.payload), {
+                onNone: () => end(),
+                onSome: (payload) => {
+                    MutableRef.set(press, Option.some({ ...drag, payload }));
+                    (Option.isNone(drag.target.place) || Option.isSome(drag.target.refusal) || isAvailable(host, payload, drag.target) ? [] : [refresh]).forEach((run) => run());
+                },
+            }),
+        );
     };
     yield* Effect.addFinalizer(() => Effect.sync(end));
+    yield* Renderer.onFlush({
+        after: () => {
+            Option.map(getDrag(), () => forkFlush(Effect.map(Effect.yieldNow, reconcile)));
+        },
+    });
     (['keydown', 'keyup'] as const).forEach((type) => {
         (node.ownerDocument.defaultView ?? globalThis.window).addEventListener(
             type,
             (event) => {
-                MutableRef.set(keys, keysOf(event));
+                MutableRef.set(modifiers, readModifiers(event));
                 refresh();
             },
             { capture: true, signal },
         );
     });
-    const options = ({ hold = Duration.millis(250), disabled }: typeof Args.Type) => ({ handle: `[${item}]:not([draggable="true"])`, grip: `[${handle}]`, ignore: controls, hold, disabled });
-    const scrollPoint = (move: typeof Move.Event.Type) => {
-        const isMoving = (Move.Event.guards.Started(move) || Move.Event.guards.Moved(move)) && !MutableRef.get(isDeclined);
-        const hit = isMoving ? rootOf(node).elementFromPoint(move.x, move.y) : null;
+    const getMoveOptions = ({ hold = Duration.millis(250), disabled }: typeof Args.Type) => ({ handle: `[${item}]:not([draggable="true"])`, grip: `[${handle}]`, ignore: controls, hold, disabled });
+    const getScrollPoint = (move: typeof Move.Event.Type) => {
+        const isMoving = Move.Event.guards.Started(move) || Move.Event.guards.Moved(move);
+        const hit = isMoving ? findRoot(node).elementFromPoint(move.x, move.y) : null;
         return isMoving ? { x: move.x, y: move.y, over: (hit === null ? undefined : ancestors(hit).find((element) => element.hasAttribute(zone))) ?? hit ?? node } : undefined;
     };
-    yield* changes.pipe(
-        Stream.runForEach((next) => Effect.sync(() => retain(next))),
-        Effect.forkScoped,
-    );
-    yield* EdgeScroll.stream(node, Move.stream(node, options(args()), Stream.map(changes, options)), scrollPoint, () => args().scroll ?? {}).pipe(
+    yield* EdgeScroll.stream(node, Move.stream(node, getMoveOptions(args()), Stream.map(changes, getMoveOptions)), getScrollPoint, () => (Option.isSome(getDrag()) ? (args().scroll ?? {}) : { edge: 0 })).pipe(
         Stream.runForEach((move) =>
             Effect.sync(() => {
-                const { alt, ctrl, meta, shift } = 'alt' in move ? move : MutableRef.get(keys);
-                MutableRef.set(keys, { alt, ctrl, meta, shift });
-                Move.Event.matchOrElse(move, { Started: (point) => (Option.isSome(MutableRef.get(current)) ? follow(point) : lift(point)), Moved: follow, Ended: end, Cancelled: () => end() }, () => undefined);
+                MutableRef.set(modifiers, 'alt' in move ? Struct.pick(move, ['alt', 'ctrl', 'meta', 'shift']) : MutableRef.get(modifiers));
+                Move.Event.matchOrElse(move, { Started: start, Moved: follow, Ended: release, Cancelled: () => release() }, () => undefined);
             }),
         ),
         Effect.forkScoped({ startImmediately: true }),
@@ -441,210 +506,255 @@ const drags = Effect.fnUntraced(function* (host: Host, changes: Stream.Stream<ty
 
 // --- [KEYS]
 
-const groupsOf = (source: Host, payload: Payload, operation: Operation) =>
-    hostsOf(source).flatMap((host) =>
-        rulesOf(host.args())
-            .places(payload, operation)
-            .map((places) => ({ host, places })),
-    );
+const listGroups = (source: Host, payload: Payload, operation: Operation) =>
+    listHosts(source).flatMap((host) => {
+        const rules = getRules(host.args());
+        const undeclaredGroups = listUndeclaredZones(host)
+            .map(({ place }) => place)
+            .filter((place) => rules.accepts(payload, place, operation))
+            .map((place) => Array.of(place));
+        return [...rules.places(payload, operation), ...undeclaredGroups].map((places) => ({ host, places }));
+    });
 
-const includesPlace = ({ host, places }: ReturnType<typeof groupsOf>[number], position: Pick<Aim, 'host'>, place: Place): boolean => host === position.host && places.some((other) => Equal.equals(other, place) || (DragPlacement.Place.guards.At(place) && DragPlacement.Place.guards.At(other) && other.id === place.id));
+const findUndeclaredOrigin = (host: Host, id: string): Option.Option<Place> =>
+    Option.flatMap(Option.fromUndefinedOr(findElement(host, item, id)), (row) => {
+        const { left, top, right } = row.getBoundingClientRect();
+        const x = getComputedStyle(row).direction === 'rtl' ? right - 1 : left + 1;
+        const corner = { left: x, top: top + 1, right: x, bottom: top + 1 };
+        return Option.map(
+            Array.findFirst(listUndeclaredZones(host), ({ area }) => Boxes.intersects(corner, area.getBoundingClientRect())),
+            ({ place }) => place,
+        );
+    });
 
-const cornerIn = (host: Host, id: string): Option.Option<Place> => {
-    const card = elementOf(host, item, id);
-    const surface = card?.closest<HTMLElement>(`[${zone}]`) ?? undefined;
-    const name = surface?.getAttribute(zone) ?? '';
-    return Option.map(
-        Option.filter(Option.all([Option.fromUndefinedOr(card), Option.fromUndefinedOr(surface)]), () => host.args().zones?.[name]?.surface !== undefined),
-        ([row, area]) => {
-            const { x, y } = host.spaceOf(area).fromClient().transformPoint(middleOf(row.getBoundingClientRect()));
-            return rulesOf(host.args()).snapCorner(name, { x: x - row.offsetWidth / 2 + area.scrollLeft, y: y - row.offsetHeight / 2 + area.scrollTop }, { x: area.scrollWidth, y: area.scrollHeight });
-        },
-    );
+const includesPosition = ({ host, places }: ReturnType<typeof listGroups>[number], position: Position): boolean => host === position.host && places.some((place) => DragPlacement.isSame(place, position.place));
+
+const findCorner = (host: Host, id: string): Option.Option<Place> => {
+    const row = findElement(host, item, id);
+    const area = row?.closest<HTMLElement>(`[${zone}]`) ?? undefined;
+    const name = area?.getAttribute(zone) ?? '';
+    return Option.map(host.args().zones?.[name]?.surface === undefined ? Option.none() : Option.all([Option.fromUndefinedOr(row), Option.fromUndefinedOr(area)]), ([{ offsetWidth, offsetHeight }, surface]) => {
+        const { x, y } = host
+            .spaceOf(surface)
+            .fromClient()
+            .transformPoint(getMiddle((row ?? surface).getBoundingClientRect()));
+        return getRules(host.args()).snapCorner(name, { x: x - offsetWidth / 2 + surface.scrollLeft, y: y - offsetHeight / 2 + surface.scrollTop }, { x: surface.scrollWidth, y: surface.scrollHeight });
+    });
 };
 
-const topOf = ({ ids }: Payload, host: Host, area: HTMLElement | undefined, place: Place): number => {
-    const rows = area === undefined ? [] : host.rowsOf(area);
-    const index = DragPlacement.Place.guards.Between(place) && place.before !== null ? rows.findIndex((row) => row.getAttribute(item) === place.before) : rows.length;
-    const firstCarried = Array.takeWhile(rows.slice(0, index).toReversed(), (row) => ids.includes(row.getAttribute(item) ?? '')).at(-1);
-    return (firstCarried ?? rows[index])?.getBoundingClientRect().top ?? rows.at(-1)?.getBoundingClientRect().bottom ?? area?.getBoundingClientRect().top ?? 0;
+const findOrigin = (host: Host, payload: Payload, id: string): Option.Option<Place> => {
+    const rules = getRules(host.args());
+    const origin = rules.origin(payload, id);
+    return Option.firstSomeOf([Option.filter(origin, (place) => rules.accepts(payload, place)), findUndeclaredOrigin(host, id), origin, findCorner(host, id)]);
 };
 
-const beside = (source: Host, lifted: Lifted, place: Place, axis: 'inline' | 'block', sign: 1 | -1): Option.Option<Pick<Aim, 'host'> & { readonly place: Place }> => {
-    const elements = new Map(hostsOf(source).map((host) => [host, elementsIn(host)] as const));
-    const boxOf = (element: HTMLElement | undefined) => (element ?? source.node).getBoundingClientRect();
-    const toward = <A extends { readonly box: DOMRect }>(origin: DOMRect, candidates: readonly A[]) => Option.flatMap(Boxes.toward(axis, sign)({ boxes: candidates.map(({ box }) => box), origin, view: boxOf(undefined), rtl: false, wrap: false }), (index) => Array.get(candidates, index));
-    const [currentGroups, otherGroups] = Array.partition(groupsOf(source, lifted.payload, lifted.operation), (group) => (includesPlace(group, lifted, place) ? Result.succeed(group) : Result.fail(group)));
-    const measure = ({ host, places }: (typeof currentGroups)[number]) => places.flatMap((candidate) => Array.fromNullishOr(elements.get(host)?.elementAt(candidate)).map((element) => ({ host, place: candidate, box: boxOf(element) })));
-    const areaIn = (host: Host, candidate: Place) => elements.get(host)?.areaOf(containerOf(candidate));
-    const areaBox = (host: Host, candidate: Place) => boxOf(areaIn(host, candidate));
-    const origin = boxOf(elements.get(lifted.host)?.elementAt(place));
-    const inside =
+const createCellFinder = (source: Host, host: Host, payload: Payload, place: Place) => {
+    const area = findArea(host, getContainer(place));
+    const element = area?.closest<HTMLElement>(`[${zone}]`) ?? undefined;
+    const rows = element === undefined ? [] : host.rowsOf(element);
+    const remainingRows = rows.filter((row) => host !== source || !getCarriedIds(payload).has(row.getAttribute(item) ?? ''));
+    const indices = new Map(remainingRows.map((row, index) => [row.getAttribute(item) ?? '', index] as const));
+    const findCell = DragPlacement.Place.match({ Between: ({ before }) => (before === null && area !== element ? area : (rows[before === null ? remainingRows.length : (indices.get(before) ?? rows.length)] ?? rows.at(-1) ?? element)), On: ({ id }) => findArea(host, id), At: ({ id }) => findArea(host, id) });
+    return { element, rows, findCell };
+};
+
+const findPositionBeside = (source: Host, payload: Payload, operation: Operation, from: Position, axis: 'inline' | 'block', sign: 1 | -1): Option.Option<Position> => {
+    const measure = (element: Element | undefined) => (element ?? source.node).getBoundingClientRect();
+    const { element, findCell } = createCellFinder(source, from.host, payload, from.place);
+    const cell = measure(findCell(from.place));
+    const groups = listGroups(source, payload, operation);
+    const current = groups.findIndex((group) => includesPosition(group, from));
+    const findToward = <A extends { readonly box: DOMRect }>(origin: DOMRect, candidates: readonly A[]) => Option.flatMap(Boxes.toward(axis, sign)({ boxes: candidates.map(({ box }) => box), origin, view: origin, rtl: false, wrap: false }), (index) => Array.get(candidates, index));
+    const inLines =
         axis === 'block'
-            ? toward(
-                  origin,
-                  currentGroups.flatMap(measure).filter(({ place: other, box }) => !Equal.equals(other, place) && !Boxes.sameRow(box, origin)),
+            ? findToward(
+                  cell,
+                  (groups[current]?.places ?? []).map((place) => ({ host: from.host, place, box: measure(findCell(place)) })).filter(({ box }) => !Boxes.sameRow(box, cell)),
               )
             : Option.none();
-    const inNext = Option.flatMap(
-        toward(
-            areaBox(lifted.host, place),
-            otherGroups.map((group) => ({ group, box: areaBox(group.host, group.places[0]) })),
-        ),
-        ({ group }) => {
-            const places = measure(group);
-            const top = topOf(lifted.payload, lifted.host, areaIn(lifted.host, place), place);
-            const level = places.find(({ host, place: candidate }) => Math.round(topOf(lifted.payload, host, areaIn(host, candidate), candidate)) >= Math.round(top));
-            return Option.fromUndefinedOr((axis === 'inline' ? level : places.at(sign > 0 ? 0 : -1)) ?? places.at(-1));
-        },
+    const enter = ({ host, places }: (typeof groups)[number]): Position => {
+        const finder = createCellFinder(source, host, payload, places[0]);
+        const measurePlace = (place: Place) => measure(finder.findCell(place));
+        const ordered = sign > 0 ? places : places.toReversed();
+        const nearest =
+            axis === 'block'
+                ? findToward(
+                      cell,
+                      ordered.map((place) => ({ place, box: measurePlace(place) })),
+                  )
+                : Array.findFirst(
+                      places.map((place) => ({ place })),
+                      ({ place }) => Math.round(measurePlace(place).top) >= Math.round(cell.top),
+                  );
+        return { host, place: Option.match(nearest, { onNone: () => places.at(-1) ?? places[0], onSome: ({ place }) => place }) };
+    };
+    const inNextZone = findToward(
+        measure(element),
+        groups.filter((_, index) => index !== current).map((group) => ({ group, box: measure(findArea(group.host, getContainer(group.places[0]))) })),
     );
-    return Option.map(
-        Option.orElse(inside, () => inNext),
-        ({ host, place: next }) => ({ host, place: next }),
+    return Option.orElse(
+        Option.map(inLines, ({ host, place }) => ({ host, place })),
+        () => Option.map(inNextZone, ({ group }) => enter(group)),
     );
 };
 
-const arrow = (source: Host, lifted: Lifted, place: Place, { key, shiftKey }: KeyboardEvent): Option.Option<Pick<Aim, 'host'> & { readonly place: Place }> => {
-    const { host, payload, operation } = lifted;
-    const rules = rulesOf(host.args());
+const findArrowPosition = (source: Host, payload: Payload, operation: Operation, from: Position, { key, shiftKey }: KeyboardEvent): Option.Option<Position> => {
+    const { host, place } = from;
+    const rules = getRules(host.args());
     const { inline, block } = arrows[key] ?? { inline: 0, block: 0 };
-    const sign = getComputedStyle(host.node).direction === 'rtl' ? -1 : 1;
-    const toStep = (next: Place) => (Equal.equals(next, place) ? Option.none() : Option.some({ host, place: next }));
-    const step = (to: Parameters<typeof rules.step>[2]) => toStep(rules.step(payload, place, to, operation));
-    const area = elementOf(host, zone, containerOf(place));
-    const [first, second] = area === undefined ? [] : host.rowsOf(area);
-    const line = area === undefined ? undefined : lineOf(area, first);
-    const isRow = first !== undefined && second !== undefined ? Boxes.sameRow(first.getBoundingClientRect(), second.getBoundingClientRect()) : line?.axis === 'inline';
-    const direction = (isRow ? inline * sign : block) * (line?.isReversed === true ? -1 : 1);
+    const { element, rows, findCell } = createCellFinder(source, host, payload, place);
+    const sign = getComputedStyle(element ?? host.node).direction === 'rtl' ? -1 : 1;
+    const line = element === undefined ? undefined : readLine(element, rows[0]);
+    const cell = findCell(place);
+    const index = cell === undefined ? -1 : rows.indexOf(cell);
+    const isBeside = [rows[index - 1], rows[index + 1]].some((row) => row !== undefined && cell !== undefined && Boxes.sameRow(row.getBoundingClientRect(), cell.getBoundingClientRect()));
+    const direction = (isBeside || line?.axis === 'inline' ? inline * sign : block) * (line?.isReversed === true ? -1 : 1);
+    const toPosition = (next: Place): Option.Option<Position> => (Equal.equals(next, place) ? Option.none() : Option.some({ host, place: next }));
+    const step = (to: Parameters<typeof rules.step>[2]) => toPosition(rules.step(payload, place, to, operation));
     const nested = inline === 0 ? Option.none() : step(inline * sign > 0 ? 'indent' : 'outdent');
     const ordered = direction === 0 ? Option.none() : step(direction > 0 ? 'next' : 'previous');
-    const pace = shiftKey ? 5 : 1;
-    return DragPlacement.Place.guards.At(place) ? toStep(rules.moveBy(place, { x: inline * pace, y: block * pace })) : Option.firstSomeOf([nested, ordered]).pipe(Option.orElse(() => beside(source, lifted, place, inline === 0 ? 'block' : 'inline', inline + block > 0 ? 1 : -1)));
+    const count = shiftKey ? 5 : 1;
+    return DragPlacement.Place.guards.At(place) ? toPosition(rules.moveBy(place, { x: inline * count, y: block * count })) : Option.firstSomeOf([nested, ordered]).pipe(Option.orElse(() => findPositionBeside(source, payload, operation, from, inline === 0 ? 'block' : 'inline', inline + block > 0 ? 1 : -1)));
 };
 
-const steps = (source: Host, lifted: Lifted, event: KeyboardEvent): Option.Option<Pick<Aim, 'host'> & { readonly place: Place }> => {
-    const { host, payload, operation } = lifted;
-    const groups = groupsOf(source, payload, operation);
-    const current = Option.map(lifted.place, (place) => ({ host, place }));
-    const start = Option.orElse(current, () => Option.map(Array.head(groups), (group) => ({ host: group.host, place: group.places[0] })));
-    const toEnd = (to: 'first' | 'last') => (from: { readonly host: Host; readonly place: Place }) => ({ host: from.host, place: rulesOf(from.host.args()).step(payload, from.place, to, operation) });
-    const toGroup = (by: 1 | -1) => (from: { readonly host: Host; readonly place: Place }) => {
-        const next = groups[groups.findIndex((group) => includesPlace(group, from, from.place)) + by];
+const findKeyPosition = (source: Host, { payload, target }: Lifted, event: KeyboardEvent): Option.Option<Position> => {
+    const { host, operation } = target;
+    const groups = listGroups(source, payload, operation);
+    const start = Option.orElse(
+        Option.map(target.place, (place): Position => ({ host, place })),
+        () => Option.map(Array.head(groups), (group): Position => ({ host: group.host, place: group.places[0] })),
+    );
+    const moveToEnd = (to: 'first' | 'last') => (from: Position) => ({ host: from.host, place: getRules(from.host.args()).step(payload, from.place, to, operation) });
+    const moveByZone = (offset: 1 | -1) => (from: Position) => {
+        const next = groups[groups.findIndex((group) => includesPosition(group, from)) + offset];
         return next === undefined ? from : { host: next.host, place: next.places[0] };
     };
-    const stepsByKey = { Home: toEnd('first'), End: toEnd('last'), Tab: toGroup(event.shiftKey ? -1 : 1) };
-    const keyStep = Option.flatMap(Record.get<string, ReturnType<typeof toEnd>>(stepsByKey, event.key), (to) => Option.map(start, to));
-    const arrowStep = event.key in arrows ? Option.flatMap(start, (from) => Option.orElse(arrow(source, { ...lifted, host: from.host }, from.place, event), () => Option.some(from))) : Option.none();
-    return Option.orElse(arrowStep, () => keyStep);
+    const moveByArrow = (from: Position) => Option.getOrElse(findArrowPosition(source, payload, operation, from, event), () => from);
+    const moves: Record.ReadonlyRecord<string, (from: Position) => Position> = { ...Record.map(arrows, () => moveByArrow), Home: moveToEnd('first'), End: moveToEnd('last'), Tab: moveByZone(event.shiftKey ? -1 : 1) };
+    return Option.flatMap(Record.get(moves, event.key), (move) => Option.map(start, move));
 };
 
-const presses = (host: Host, changes: Stream.Stream<typeof Args.Type>): Stream.Stream<typeof Event.Type> => {
+const trackKeyboard = (host: Host, changes: Stream.Stream<typeof Args.Type>): Stream.Stream<typeof Event.Type> => {
     const { node } = host;
-    const page = pageOf(node);
-    const marks = `[${handle}], [${target}]`;
+    const page = getPage(node);
     const readPlace = Schema.decodeOption(PlaceJson);
-    const buttonOf = (event: globalThis.Event) => {
-        const button =
-            event
-                .composedPath()
-                .find((element) => element instanceof Element)
-                ?.closest(marks) ?? undefined;
-        const owner = button && ownerOf(button, handle);
-        return button === undefined || owner === undefined ? undefined : { button, owner, id: idOf(button) };
+    const findButton = (event: globalThis.Event) => {
+        const pressed = event.composedPath().find((element) => element instanceof Element);
+        const button = pressed?.closest(`[${handle}], [${placeAttribute}]`) ?? undefined;
+        const owner = button && findOwner(button, handle);
+        return button === undefined || owner === undefined ? undefined : { button, owner, id: readItemId(button) };
     };
-    const lifts = (id: string) => {
-        const rules = rulesOf(host.args());
+    const lift = (id: string) => {
+        const rules = getRules(host.args());
         return Option.getOrUndefined(
             Option.map(rules.payload(id), (payload) => {
-                const aim = { host, place: Option.orElse(rules.origin(payload, id), () => cornerIn(host, id)), refusal: Option.none(), operation: rules.operations(payload)[0] ?? 'move' };
+                const target = createTarget(host, rules.operations(payload)[0] ?? 'move', findOrigin(host, payload, id));
                 return {
-                    state: Turn.Lifted({ payload, ...aim }),
+                    state: KeyboardDrag.Lifted({ payload, target }),
                     consume: true,
                     act: () => {
                         host.emit(Event.Lifted({ payload, by: 'keyboard' }));
-                        handleOf(host, id)?.focus();
-                        tell(payload, aim);
+                        findHandle(host, id)?.focus();
+                        setTarget(host, payload, target);
                     },
                 };
             }),
         );
     };
-    const drops = (lifted: Lifted, to: Pick<Aim, 'host' | 'place'>, consume = true) => {
-        const { payload, operation } = lifted;
-        const place = Option.filter(to.place, (candidate) => Option.isNone(rulesOf(to.host.args()).refusal(payload, candidate, operation)));
-        const previousHost = lifted.host === to.host ? undefined : lifted.host;
-        return {
-            state: Option.isSome(place) ? Turn.Placed({ host: to.host, id: payload.held ?? '' }) : Turn.Idle(),
-            consume,
-            act: () => {
-                previousHost?.emit(Event.Targeted({ payload, ...nowhere, operation }));
-                finish(host, payload, { ...lifted, host: to.host }, place);
-            },
-        };
+    const move = (payload: Payload, target: Target) => ({ state: KeyboardDrag.Lifted({ payload, target }), consume: true, act: () => setTarget(host, payload, target) });
+    const drop = ({ payload, target: { operation } }: Lifted, destination: Pick<Target, 'host' | 'place'>, consume = true) => {
+        const place = isAvailable(host, payload, { ...destination, operation }) ? destination.place : Option.none();
+        return { state: Option.isSome(place) ? KeyboardDrag.Placed({ host: destination.host, id: payload.activeId ?? '' }) : idle, consume, act: () => finish(host, payload, createTarget(destination.host, operation), place) };
     };
-    const cancels = (lifted: Lifted, consume = true) => drops(lifted, { host: lifted.host, place: Option.none() }, consume);
-    const press = (turn: Turn, event: MouseEvent) => {
-        const { button, owner = host, id } = buttonOf(event) ?? {};
-        const buttonPlace = Option.flatMap(Option.fromNullishOr(button?.getAttribute(target)), readPlace);
-        const rowPlace = Option.flatMap(Option.fromUndefinedOr(id), (row) =>
-            Option.map(
-                Array.findFirst(Record.toEntries(owner.args().lists), ([, ids]) => ids.includes(row)),
-                ([list]) => DragPlacement.Place.cases.Between.make({ list, before: row }),
-            ),
+    const cancel = (lifted: Lifted, consume = true) => drop(lifted, { host, place: Option.none() }, consume);
+    const answer = (lifted: Lifted, event: MouseEvent) => {
+        const { button, owner = host, id } = findButton(event) ?? {};
+        const buttonPlace = Option.flatMap(Option.fromNullishOr(button?.getAttribute(placeAttribute)), readPlace);
+        const rowPlace = Option.map(
+            Array.findFirst(Record.toEntries(owner.args().lists), ([, ids]) => id !== undefined && ids.includes(id)),
+            ([list]) => DragPlacement.Place.cases.Between.make({ list, before: id ?? null }),
         );
-        const isFree = owner === host && id !== undefined && Option.isNone(buttonPlace) && host.args().disabled !== true && MutableRef.get(page).holder === undefined;
-        const answered = (lifted: Lifted) => {
-            const isItself = owner === host && id !== undefined && lifted.payload.ids.includes(id);
-            const to = isItself ? lifted : { host: owner, place: Option.orElse(buttonPlace, () => rowPlace) };
-            const inside = event.composedPath().includes(node) ? { state: turn, consume: true } : undefined;
-            return button === undefined ? inside : drops(lifted, to);
-        };
-        const started = isFree && button !== undefined ? lifts(id) : undefined;
-        const begun = Turn.$is('Pulled')(turn) && event.detail > 0 ? { state: Turn.Idle(), consume: true } : started;
-        return isLifted(turn) ? answered(turn) : begun;
+        const isItself = owner === host && id !== undefined && getCarriedIds(lifted.payload).has(id);
+        const isInside = event.composedPath().includes(node);
+        const destination = isItself ? lifted.target : { host: owner, place: Option.orElse(buttonPlace, () => rowPlace) };
+        const ignoredClick = isInside ? { state: lifted, consume: true } : undefined;
+        return button === undefined ? ignoredClick : drop(lifted, destination);
     };
-    const steer = (turn: Turn, event: KeyboardEvent) => {
-        const isRepeated = event.repeat && event.key === 'Enter' && buttonOf(event)?.owner === host;
-        const stepTo = (lifted: Lifted) =>
-            Option.map(steps(host, lifted, event), ({ host: next, place }) => {
-                const { payload, operation } = lifted;
-                const aim = { host: next, place: Option.some(place), refusal: Option.none(), operation };
-                return { state: Turn.Lifted({ payload, ...aim }), consume: true, act: () => tell(payload, aim, lifted) };
-            });
-        const stepped = isRepeated ? { state: turn, consume: true } : Option.getOrUndefined(isLifted(turn) ? stepTo(turn) : Option.none());
-        return isLifted(turn) && event.key === 'Escape' ? cancels(turn) : stepped;
+    const press = (event: MouseEvent) => {
+        const { button, owner, id } = findButton(event) ?? {};
+        const isFree = owner === host && button?.hasAttribute(placeAttribute) === false && host.args().disabled !== true && MutableRef.get(page.drag) === undefined;
+        return isFree && id !== undefined ? lift(id) : undefined;
     };
-    return track<typeof Args.Type, Turn, typeof Event.Type>(
+    const handleKey = (state: KeyboardDrag, event: KeyboardEvent) => {
+        const isRepeated = event.repeat && event.key === 'Enter' && findButton(event)?.owner === host;
+        const moved = isLifted(state) ? Option.map(findKeyPosition(host, state, event), ({ host: next, place }) => move(state.payload, createTarget(next, state.target.operation, Option.some(place)))) : Option.none();
+        const next = isRepeated ? { state, consume: true } : Option.getOrUndefined(moved);
+        return isLifted(state) && event.key === 'Escape' ? cancel(state) : next;
+    };
+    const reconcile = (lifted: Lifted, now: typeof Args.Type) =>
+        Option.match(now.disabled === true ? Option.none() : getRules(now).retain(lifted.payload), {
+            onNone: () => cancel(lifted, false),
+            onSome: (payload) => {
+                const { host: destination, rules, operation, place } = lifted.target;
+                const { isListed } = getRules(destination.args());
+                const candidates = [
+                    createTarget(
+                        destination,
+                        operation,
+                        Option.map(place, (missing) => rules.replaceMissing(missing, isListed)),
+                    ),
+                    createTarget(host, operation, findOrigin(host, payload, payload.activeId ?? '')),
+                ];
+                const hasTarget = Option.isNone(place) || isAvailable(host, payload, lifted.target);
+                const replaceTarget = () =>
+                    Option.match(
+                        Array.findFirst(candidates, (target) => isAvailable(host, payload, target)),
+                        { onNone: () => cancel(lifted, false), onSome: (target) => move(payload, target) },
+                    );
+                const payloadUpdate = payload === lifted.payload ? undefined : { state: KeyboardDrag.Lifted({ ...lifted, payload }) };
+                return hasTarget ? payloadUpdate : replaceTarget();
+            },
+        });
+    return track<typeof Args.Type, KeyboardDrag, typeof Event.Type>(
         {
-            initial: Turn.Idle(),
+            initial: idle,
             listeners: [
+                [node.ownerDocument, { click: (state, event) => (isLifted(state) ? answer(state, event) : press(event)) }, { capture: true }],
                 [
                     node.ownerDocument.defaultView ?? globalThis.window,
                     {
-                        click: press,
-                        pointerdown: (turn, event) => {
-                            const ended = isLifted(turn) ? cancels(turn, false) : { state: Turn.Idle() };
-                            return Turn.$is('Idle')(turn) || (isLifted(turn) && buttonOf(event) !== undefined) ? undefined : ended;
+                        pointerdown: (state, event) => {
+                            const ended = isLifted(state) ? cancel(state, false) : { state: idle };
+                            return state === idle || (isLifted(state) && findButton(event) !== undefined) ? undefined : ended;
                         },
-                        pointerup: (turn) => (!isLifted(turn) && MutableRef.get(page).holder === host ? { state: Turn.Pulled() } : undefined),
-                        keydown: (turn, event) => (isLifted(turn) || event.composedPath().includes(node) ? steer(turn, event) : undefined),
+                        keydown: (state, event) => (isLifted(state) || event.composedPath().includes(node) ? handleKey(state, event) : undefined),
                     },
                     { capture: true },
                 ],
-                [node, { focusout: (turn, { relatedTarget }) => (isLifted(turn) && relatedTarget instanceof Node && !hostsOf(host).some((other) => other.node.contains(relatedTarget)) ? cancels(turn, false) : undefined) }],
+                [
+                    node,
+                    {
+                        focusout: (state, { relatedTarget }) => {
+                            const isInside = relatedTarget instanceof Node && listHosts(host).some((other) => other.node.contains(relatedTarget));
+                            const ended = isLifted(state) && relatedTarget instanceof Node && !isInside ? cancel(state, false) : undefined;
+                            return KeyboardDrag.$is('Placed')(state) && relatedTarget instanceof Node ? { state: idle } : ended;
+                        },
+                    },
+                ],
             ],
-            onFlush: (turn, now) => {
-                const { activeElement } = rootOf(node);
-                const isLost = activeElement === null || activeElement === node.ownerDocument.body;
-                const retained = isLifted(turn) && now.disabled !== true ? rulesOf(now).retain(turn.payload) : Option.none();
-                const focusTarget = Turn.$match(turn, { Idle: () => undefined, Pulled: () => undefined, Lifted: ({ payload }) => handleOf(host, payload.held ?? ''), Placed: ({ host: owner, id }) => handleOf(owner, id) });
-                (isLost ? focusTarget : undefined)?.focus();
-                return isLifted(turn) ? Option.match(retained, { onNone: () => cancels(turn, false), onSome: (payload) => (payload === turn.payload ? undefined : { state: Turn.Lifted({ ...turn, payload }) }) }) : undefined;
+            onFlush: (state, now) => {
+                const { activeElement } = findRoot(node);
+                const isFocusLost = activeElement === null || activeElement === node.ownerDocument.body;
+                const element = isFocusLost ? KeyboardDrag.$match(state, { Idle: () => undefined, Lifted: ({ payload }) => findHandle(host, payload.activeId ?? ''), Placed: ({ host: owner, id }) => findHandle(owner, id) }) : undefined;
+                element?.focus();
+                const settled = KeyboardDrag.$is('Placed')(state) && element !== undefined ? { state: idle } : undefined;
+                return isLifted(state) ? reconcile(state, now) : settled;
             },
-            draw: (turn, last) => {
-                const isMoved = isLifted(turn) && isLifted(last) && !Equal.equals(turn.place, last.place);
-                (isLifted(turn) === isLifted(last) ? [] : [isLifted(turn) ? claim : release]).forEach((change) => change(host));
-                (isMoved ? Option.toArray(turn.place).map((place) => elementsIn(turn.host).elementAt(place)) : []).forEach((element) => element?.scrollIntoView({ block: 'nearest', inline: 'nearest' }));
+            draw: (state, previous) => {
+                (isLifted(state) && !isLifted(previous) ? [state] : []).forEach(({ payload, target }) => startDrag({ source: host, payload, isNative: false, target: { ...target, ...nowhere } }));
+                (isLifted(previous) && !isLifted(state) ? [host] : []).forEach(endDrag);
+                const place = isLifted(state) && isLifted(previous) && !Equal.equals(state.target.place, previous.target.place) ? state.target.place : Option.none();
+                Option.map(place, (current) => isLifted(state) && findPlaceElement(state.target.host, current)?.scrollIntoView({ block: 'nearest', inline: 'nearest' }));
             },
         },
         host.args(),
@@ -652,49 +762,43 @@ const presses = (host: Host, changes: Stream.Stream<typeof Args.Type>): Stream.S
     );
 };
 
-// --- [OUTSIDE]
+// --- [NATIVE]
 
-const receives = (host: Host, changes: Stream.Stream<typeof Args.Type>): Stream.Stream<typeof Event.Type> => {
+const trackNativeDrag = (host: Host, changes: Stream.Stream<typeof Args.Type>): Stream.Stream<typeof Event.Type> => {
     const { node } = host;
-    const page = pageOf(node);
-    const setNative = (native?: Page['native']): void => {
-        MutableRef.update(page, (state) => ({ ...state, native }));
+    const { drag } = getPage(node);
+    const getNative = () => {
+        const running = MutableRef.get(drag);
+        return running?.isNative === true ? running : undefined;
     };
-    const outside = (types: readonly string[]) => DragPlacement.Payload.make({ ids: [], held: null, types, from: null });
+    const createExternalPayload = (types: readonly string[] = []) => DragPlacement.Payload.make({ ids: [], activeId: null, types, from: null });
     const find = (event: DragEvent, transfer: DataTransfer, now: typeof Args.Type) => {
-        const { native } = MutableRef.get(page);
-        const from = { x: event.clientX, y: event.clientY };
-        const tokens = Array.dedupe(Record.values(now.zones ?? {}).flatMap(({ accept = [] }) => accept));
-        const payload = native?.payload ?? outside(tokens.filter((token) => Option.isSome(ExternalDrop.offers(transfer, { accept: [token] }))));
-        const operation = operationOf(native?.host ?? host, payload, keysOf(event));
-        const grip = { payload, from, box: { left: from.x, top: from.y, right: from.x, bottom: from.y }, size: { width: 0, height: 0 } };
-        const hits = hitsIn(host, native?.host ?? host, payload, from);
-        const areas = hits.filter((element) => element instanceof HTMLElement).filter((element) => element.hasAttribute(zone) && ownerOf(element, zone) === host);
-        const location =
-            payload.types.length === 0
-                ? nowhere
-                : rulesOf(now).locate(
-                      payload,
-                      areas.map((area) => areaOf(host, area, hits, from, grip)),
-                      operation,
-                  );
-        return { payload, operation, ...location };
+        const { source, payload } = getNative() ?? { source: host, payload: createExternalPayload(Array.dedupe(Record.values(now.zones ?? {}).flatMap(({ accept = [] }) => accept)).filter((token) => Option.isSome(ExternalDrop.offers(transfer, { accept: [token] })))) };
+        const point = { x: event.clientX, y: event.clientY };
+        const operation = chooseOperation(source, payload, readModifiers(event));
+        const start = { payload, start: point, box: { left: point.x, top: point.y, right: point.x, bottom: point.y }, size: { width: 0, height: 0 } };
+        const areas = now.disabled === true || payload.types.length === 0 ? [] : listHoveredZones(source, findPath(source, payload, point)).filter((area) => area.host === host);
+        const location = DragPlacement.locate(
+            payload,
+            areas.map((area) => measureArea(source, area, point, start)),
+            operation,
+        );
+        return { payload, operation, place: Option.flatMap(location, ({ place, refusal }) => (Option.isNone(refusal) ? Option.some(place) : Option.none())) };
     };
-    const outer = ExternalDrop.follow<typeof Args.Type, typeof Event.cases.Targeted.Type, Effect.Effect<typeof Event.Type>>(
+    const external = ExternalDrop.follow<typeof Args.Type, typeof Event.cases.Targeted.Type, Effect.Effect<typeof Event.Type>>(
         node,
         {
             over: (event, transfer, now) => {
-                const { payload, place, refusal, operation } = find(event, transfer, now);
-                const isOffered = now.disabled !== true && Option.isSome(place) && Option.isNone(refusal);
-                return payload.types.length > 0 || transfer.types.includes('Files') ? { over: isOffered ? Option.some(Event.Targeted({ payload, place, refusal, operation })) : Option.none(), operation } : undefined;
+                const { payload, place, operation } = find(event, transfer, now);
+                return Option.map(place, () => ({ over: Event.Targeted({ payload, place, refusal: Option.none(), operation }), operation }));
             },
             drop: (event, transfer, now) => {
-                const { place, refusal, payload, operation } = find(event, transfer, now);
-                return Option.map(now.disabled === true || Option.isSome(refusal) ? Option.none() : place, (destination) => {
-                    const { native } = MutableRef.get(page);
-                    const { accept = [] } = now.zones?.[containerOf(destination)] ?? {};
-                    setNative();
-                    (native === undefined || native.host === host ? undefined : native.host)?.emit(Event.Exited({ payload, operation }));
+                const { payload, place, operation } = find(event, transfer, now);
+                return Option.map(place, (destination) => {
+                    const native = getNative();
+                    const { accept = [] } = now.zones?.[getContainer(destination)] ?? {};
+                    (native === undefined ? [] : [native.source]).forEach(endDrag);
+                    (native === undefined || native.source === host ? undefined : native.source)?.emit(Event.Exited({ payload, operation }));
                     return native === undefined ? Effect.map(ExternalDrop.take(transfer, { accept, ...Struct.pick(now, ['directories', 'multiple']) }), (received) => Event.Received({ place: destination, operation, ...received })) : Effect.succeed(Event.Dropped({ payload, place: destination, operation }));
                 });
             },
@@ -703,81 +807,90 @@ const receives = (host: Host, changes: Stream.Stream<typeof Args.Type>): Stream.
         changes,
     ).pipe(
         Stream.mapEffect((report) => {
-            const exited = Event.Targeted({ payload: MutableRef.get(page).native?.payload ?? outside([]), ...nowhere, operation: 'copy' });
-            const over = report._tag === 'Over' ? report.over : exited;
-            return report._tag === 'Dropped' ? report.dropped : Effect.succeed(over);
+            const exited = Event.Targeted({ payload: getNative()?.payload ?? createExternalPayload(), ...nowhere, operation: 'copy' });
+            return report._tag === 'Dropped' ? report.dropped : Effect.succeed(report._tag === 'Over' ? report.over : exited);
         }),
     );
-    const draggableItems = track<typeof Args.Type, null, typeof Event.Type>(
+    const end = (state: null, dropEffect?: DataTransfer['dropEffect']) => {
+        const native = getNative();
+        const effect = Array.findFirst(DragPlacement.Operation.literals, (operation) => operation === dropEffect);
+        return native?.source === host ? { state, emit: [Option.match(effect, { onNone: () => Event.Cancelled(), onSome: (operation) => Event.Exited({ payload: native.payload, operation }) })], act: () => endDrag(host) } : undefined;
+    };
+    const items = track<typeof Args.Type, null, typeof Event.Type>(
         {
             initial: null,
             listeners: [
                 [
                     node,
                     {
-                        dragstart: (state, event, now) => {
-                            const row = event.target instanceof Element && event.target.hasAttribute(item) && ownerOf(event.target, item) === host ? event.target : undefined;
-                            const payload = row === undefined || now.disabled === true ? Option.none<Payload>() : rulesOf(now).payload(row.getAttribute(item) ?? '');
-                            return Option.getOrUndefined(Option.map(payload, (carried) => ({ state, emit: [Event.Lifted({ payload: carried, by: 'pointer' })], act: () => setNative({ host, payload: carried }) })));
+                        dragstart: (state, { target }, now) => {
+                            const row = target instanceof Element && target.hasAttribute(item) && findOwner(target, item) === host ? target : undefined;
+                            const payload = row === undefined || now.disabled === true ? Option.none<Payload>() : getRules(now).payload(row.getAttribute(item) ?? '');
+                            return Option.getOrUndefined(Option.map(payload, (carried) => ({ state, emit: [Event.Lifted({ payload: carried, by: 'pointer' })], act: () => startDrag({ source: host, payload: carried, isNative: true }) })));
                         },
                     },
                 ],
-                [
-                    node.ownerDocument,
-                    {
-                        dragend: (state, event) => {
-                            const { native } = MutableRef.get(page);
-                            const effect = Array.findFirst(DragPlacement.Operation.literals, (operation) => operation === event.dataTransfer?.dropEffect);
-                            const emit = Option.match(effect, { onNone: () => Event.Cancelled(), onSome: (operation) => Event.Exited({ payload: native?.payload ?? outside([]), operation }) });
-                            return native?.host === host ? { state, emit: [emit], act: () => setNative() } : undefined;
-                        },
-                    },
-                    { capture: true },
-                ],
+                [node.ownerDocument, { dragend: (state, event) => end(state, event.dataTransfer?.dropEffect), pointermove: (state, { buttons }) => (buttons === 0 ? end(state) : undefined) }, { capture: true }],
             ],
         },
         host.args(),
         changes,
     );
-    return Stream.merge(draggableItems, outer);
+    return Stream.merge(items, external);
 };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const stream = (node: HTMLElement, args: typeof Args.Type, changes: Stream.Stream<typeof Args.Type> = Stream.succeed(args)): Stream.Stream<typeof Event.Type> =>
-    Stream.callback<typeof Event.Type>(
+    Stream.callback<() => typeof Event.Type>(
         Effect.fnUntraced(function* (events) {
             const latest = MutableRef.make(args);
-            const page = pageOf(node);
+            const { hosts } = getPage(node);
             const spaces = new WeakMap<HTMLElement, CoordinateSpace>();
-            const rows = new Map<HTMLElement, readonly HTMLElement[]>();
+            const elements = new Map<HTMLElement, readonly HTMLElement[]>();
             const host: Host = {
                 node,
                 args: () => MutableRef.get(latest),
-                emit: (event) => {
-                    Queue.offerUnsafe(events, event);
+                emit: (event, onDelivered) => {
+                    Queue.offerUnsafe(events, () => {
+                        onDelivered?.();
+                        return event;
+                    });
                 },
                 spaceOf: (element) => spaces.getOrInsertComputed(element, () => new CoordinateSpace(element)),
-                rowsOf: (area) => rows.getOrInsertComputed(area, () => query(host, item, area).filter((element) => element.parentElement?.closest(`[${zone}]`) === area)),
+                rowsOf: (area) => elements.getOrInsertComputed(area, () => query(host, item, { root: area }).filter((element) => element.parentElement?.closest(`[${zone}]`) === area)),
+                zones: () => MutableRef.get(zones) ?? MutableRef.setAndGet(zones, query(host, zone)) ?? [],
             };
+            const zones = MutableRef.make<readonly HTMLElement[] | undefined>(undefined);
             yield* Effect.acquireRelease(
-                Effect.sync(() => MutableRef.update(page, (state) => ({ ...state, hosts: [...state.hosts, host] }))),
-                () => Effect.sync(() => MutableRef.update(page, (state) => ({ ...state, hosts: state.hosts.filter((other) => other !== host) }))),
+                Effect.sync(() => hosts.set(node, host)),
+                () =>
+                    Effect.sync(() => {
+                        endDrag(host);
+                        (hosts.get(node) === host ? [node] : []).forEach((mounted) => {
+                            hosts.delete(mounted);
+                        });
+                    }),
             );
-            yield* Renderer.onFlush({ after: () => rows.clear() });
+            yield* Renderer.onFlush({
+                after: () => {
+                    elements.clear();
+                    MutableRef.set(zones, undefined);
+                },
+            });
             yield* changes.pipe(
                 Stream.runForEach((next) => Effect.sync(() => MutableRef.set(latest, next))),
                 Effect.forkScoped({ startImmediately: true }),
             );
-            yield* drags(host, changes);
-            yield* Stream.merge(presses(host, changes), receives(host, changes)).pipe(
+            yield* trackPointer(host, changes);
+            yield* Stream.merge(trackKeyboard(host, changes), trackNativeDrag(host, changes)).pipe(
                 Stream.runForEach((event) => Effect.sync(() => host.emit(event))),
                 Effect.forkScoped({ startImmediately: true }),
             );
         }),
-    );
+    ).pipe(Stream.map((take) => take()));
 
-const DragDrop = Object.assign(Mount.makeStream('DragDrop', { args: Args }, stream), { Args, Event, stream, item, handle, zone, ...Struct.pick(DragImage, ['image', 'preview']), place: (place: Place) => ({ [target]: Schema.encodeSync(PlaceJson)(place) }) });
+const DragDrop = Object.assign(Mount.makeStream('DragDrop', { args: Args }, stream), { Args, Event, stream, item, handle, zone, ...Struct.pick(DragImage, ['image', 'preview']), place: (place: Place) => ({ [placeAttribute]: Schema.encodeSync(PlaceJson)(place) }) });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

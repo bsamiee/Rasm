@@ -144,7 +144,7 @@ public struct NoticeBanner: View {
                 close
             }
             notice.message.map { message in reading(.message) { Text(message).font(fonts.callout).foregroundStyle(colors.secondary) } }
-            notice.progress.map { progress in reading(.progress) { ProgressView(value: progress.value).progressViewStyle(.meter(tint: traits.role)).accessibilityLabel(Text(.loading)) } }
+            notice.progress.map { progress in reading(.progress) { ProgressView(value: progress.value).progressViewStyle(.meter(.init(tint: traits.role))).accessibilityLabel(Text(.loading)) } }
             details
             notice.actions.isEmpty ? nil : actions
         }.fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading).padding(theme.spacing.contentPadding).surface(tier, in: theme.surfaceShape(.card)).onChange(

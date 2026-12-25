@@ -7,7 +7,7 @@ import { LocaleProvider } from '@rasm/web-ui/localization';
 import { Overlay } from '@rasm/web-ui/overlay';
 import { OverlayDialog } from '@rasm/web-ui/overlays/dialog';
 import { Question } from '@rasm/web-ui/overlays/question';
-import { Deferred, Effect, Fiber, Layer, Queue, Schema, Semaphore } from 'effect';
+import { Deferred, Effect, Fiber, Layer, Logger, Queue, Schema, Semaphore } from 'effect';
 import { AtomRegistry } from 'effect/reactivity';
 import { UiSchema } from 'effect/ui';
 import { BrowserHost, Html } from 'effect/ui/html';
@@ -33,7 +33,7 @@ const Sheets = Html.component({ name: 'Sheets', props: Schema.Struct({ editing: 
                     { label: 'Skip', value: false },
                     { label: 'Run', value: true },
                 ],
-                onAnswer: (runs) => (runs ? Message.Deleted() : Message.Kept()),
+                onAnswer: (isConfirmed) => (isConfirmed ? Message.Deleted() : Message.Kept()),
             }),
             OverlayDialog(h, { key: 'editor', title: 'Editor', open: h.props.editing, children: () => h.p('A draft') }),
             Overlay(h, {}),
@@ -85,23 +85,24 @@ it.live(
     'tells a dismissal from an answer: refused by default, the caller’s own value where one stands for it',
     Effect.fnUntraced(function* () {
         yield* mountPage();
-        const refused = yield* Effect.forkChild(Effect.flip(Question.ask({ ...deletion, answers: deletionAnswers })));
+        const failedAnswer = yield* Effect.forkChild(Effect.flip(Question.ask({ ...deletion, answers: deletionAnswers })));
         yield* expectVisible('Delete sheet?');
         yield* Effect.promise(() => userEvent.keyboard('{Escape}'));
-        assert.strictEqual((yield* Fiber.join(refused)).reason._tag, 'Refused');
+        assert.strictEqual((yield* Fiber.join(failedAnswer)).reason._tag, 'Rejected');
         yield* expectAbsent('Delete sheet?');
 
-        const dismissed = yield* Effect.forkChild(Question.ask<string>({ ...deletion, answers: deletionAnswers, dismissValue: 'later' }));
+        const dismissedAnswer = yield* Effect.forkChild(Question.ask<string>({ ...deletion, answers: deletionAnswers, dismissValue: 'later' }));
         yield* expectVisible('Delete sheet?');
         yield* Effect.promise(() => userEvent.keyboard('{Escape}'));
-        assert.strictEqual(yield* Fiber.join(dismissed), 'later');
+        assert.strictEqual(yield* Fiber.join(dismissedAnswer), 'later');
     }, Effect.provide(services)),
 );
 
 it.live(
-    'says in place that an answer broke, and stays for another one',
+    'says in place that an answer broke, logs why, and stays for another one',
     Effect.fnUntraced(function* () {
-        yield* mountPage();
+        const logged = yield* Queue.unbounded<unknown>();
+        yield* Effect.provide(mountPage(), Logger.layer([Logger.map(Logger.formatStructured, ({ level, message }) => Queue.offerUnsafe(logged, [level, message]))]));
         const answer = yield* Effect.forkChild(
             Question.ask({
                 ...deletion,
@@ -114,6 +115,7 @@ it.live(
         yield* expectVisible('Delete sheet?');
         yield* click('Delete');
         yield* Effect.promise(() => expect.element(page.getByRole('alertdialog').getByRole('alert')).toHaveTextContent('That did not work'));
+        assert.deepStrictEqual(yield* Queue.take(logged), ['ERROR', 'The disk is gone']);
         yield* click('Keep');
         assert.strictEqual(yield* Fiber.join(answer), 'kept');
     }, Effect.provide(services)),
@@ -176,18 +178,18 @@ it.live(
     Effect.fnUntraced(function* () {
         const container = yield* mountPage(true);
         yield* expectVisible('Editor', 'dialog');
-        const renaming = yield* Effect.forkChild(Question.ask({ title: 'Rename?', answers: [{ label: 'Rename', value: 'renamed' }] }));
+        const renameAnswer = yield* Effect.forkChild(Question.ask({ title: 'Rename?', answers: [{ label: 'Rename', value: 'renamed' }] }));
         yield* expectVisible('Rename?', 'dialog');
-        const deleting = yield* Effect.forkChild(Question.ask({ ...deletion, answers: deletionAnswers, dismissValue: 'later' }));
+        const deleteAnswer = yield* Effect.forkChild(Question.ask({ ...deletion, answers: deletionAnswers, dismissValue: 'later' }));
         yield* expectVisible('Delete sheet?');
-        const painted = [...container.querySelectorAll("[part~='backdrop']")].map((backdrop) => getComputedStyle(backdrop).backgroundColor).filter((color) => color !== 'rgba(0, 0, 0, 0)');
-        assert.lengthOf(painted, 1);
+        const paintedBackdrops = [...container.querySelectorAll("[part~='backdrop']")].map((backdrop) => getComputedStyle(backdrop).backgroundColor).filter((color) => color !== 'rgba(0, 0, 0, 0)');
+        assert.lengthOf(paintedBackdrops, 1);
 
         yield* Effect.promise(() => userEvent.keyboard('{Escape}'));
-        assert.strictEqual(yield* Fiber.join(deleting), 'later');
+        assert.strictEqual(yield* Fiber.join(deleteAnswer), 'later');
         yield* expectAbsent('Delete sheet?');
         yield* click('Rename', 'dialog');
-        assert.strictEqual(yield* Fiber.join(renaming), 'renamed');
+        assert.strictEqual(yield* Fiber.join(renameAnswer), 'renamed');
         yield* expectVisible('Editor', 'dialog');
     }, Effect.provide(services)),
 );
@@ -213,8 +215,8 @@ it.live(
     'holds a second question back until its lane is free, and closes one whose asker is gone',
     Effect.fnUntraced(function* () {
         yield* mountPage();
-        const lane = yield* Semaphore.make(1);
-        const ask = (title: string) => Overlay.open<string>((h, overlay) => OverlayDialog(h, { ...overlay, title, children: () => h.button.attr('type', 'button').on('click', overlay.answer(title)).children('Answer') }), { lane, dismiss: () => Effect.succeedNone });
+        const semaphore = yield* Semaphore.make(1);
+        const ask = (title: string) => Overlay.open<string>((h, overlay) => OverlayDialog(h, { ...overlay, title, children: () => h.button.attr('type', 'button').on('click', overlay.answer(title)).children('Answer') }), { semaphore, dismiss: () => Effect.succeedNone });
         const first = yield* Effect.forkChild(ask('First'));
         yield* expectVisible('First', 'dialog');
         const second = yield* Effect.forkChild(ask('Second'));

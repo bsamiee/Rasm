@@ -1,0 +1,44 @@
+/* --- [COMPONENTS] ------------------------------------------------------------------- */
+
+@layer components {
+    [part~='PdfReader-root'] { display: flex; flex: 1; flex-direction: column; gap: var(--space-3xs); min-block-size: 0; }
+
+    [part~='PdfReader-body'] { position: relative; flex: 1; min-block-size: 0; }
+
+    [part~='PdfReader-viewport'] {
+        position: absolute;
+        inset: 0;
+        overflow: auto;
+        overscroll-behavior: contain;
+
+        &[data-pan] {
+            cursor: grab;
+
+            &:active { cursor: grabbing; }
+
+            .textLayer { pointer-events: none; }
+        }
+
+        [part~='PdfReader-root'][data-mode='preview'] & { overflow: clip; }
+    }
+
+    [part~='PdfReader-header'] { display: flex; flex-wrap: wrap; gap: var(--space-2xs); align-items: center; justify-content: center; }
+
+    [part~='PdfReader-header'] > [part~='Toolbar-root'] {
+        max-inline-size: 100%;
+
+        [part~='separator'] { display: none; }
+    }
+
+    [part~='PdfReader-page'] {
+        display: inline-flex;
+        gap: var(--space-3xs);
+        align-items: center;
+        padding-inline: var(--space-2xs);
+        font-variant-numeric: tabular-nums;
+
+        > input { inline-size: auto; padding-block: var(--space-3xs); padding-inline: var(--space-2xs); text-align: center; }
+    }
+
+    [part~='PdfReader-find'] { align-self: center; inline-size: min(100%, var(--measure)); }
+}

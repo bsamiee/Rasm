@@ -35,12 +35,12 @@ layer(ThreadRunner.layer, { buildPerTest: true })('ThreadRunner', (methods) => {
     );
 
     methods.effect(
-        'cancelPrevious stops the running turn and starts none of those waiting before it',
+        'stopPrevious stops the running turn and starts none of those waiting before it',
         Effect.fnUntraced(function* () {
             const { run } = yield* ThreadRunner;
             yield* start(({ stopSignal }) => stopSignal, Effect.void);
             const waiting = yield* run(thread, () => Effect.die('superseded turn started')).pipe(Effect.forkChild({ startImmediately: true }));
-            assertSome(yield* run(thread, ({ isStopped }) => isStopped, { cancelPrevious: true }), false);
+            assertSome(yield* run(thread, ({ isStopped }) => isStopped, { stopPrevious: true }), false);
             assertNone(yield* Fiber.join(waiting));
         }),
     );

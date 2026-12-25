@@ -1,7 +1,7 @@
 import { createServer } from 'node:http';
 import { layer } from '@effect/platform-node/NodeHttpServer';
 import { assert, it } from '@effect/vitest';
-import { Office } from '@rasm/pdf/conversion/office';
+import { OfficeConversion } from '@rasm/pdf/conversion/office';
 import { Metadata } from '@rasm/pdf/interchange/metadata';
 import { Effect, FileSystem, Layer, Option, Schema } from 'effect';
 import { FetchHttpClient, HttpRouter, HttpServer, HttpServerRequest, HttpServerResponse, Multipart } from 'effect/http';
@@ -39,19 +39,19 @@ const peer = HttpRouter.add(
             : Effect.succeed(HttpServerResponse.empty({ status: refusal.status }));
     }),
 );
-const gotenberg = HttpServer.addressFormattedWith((address) => Office.make(new URL(address)));
+const openOffice = HttpServer.addressFormattedWith((address) => OfficeConversion.make(new URL(address)));
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
 it.layer(Layer.provideMerge(HttpRouter.serve(peer, { disableListenLog: true, disableLogger: true }), Layer.merge(layer(createServer, { port: 0, host: '127.0.0.1' }), FetchHttpClient.layer)), { excludeTestServices: true })('office conversion', (suite) => {
     suite.effect.each([
         { options: { tagged: false }, fields: { nativeTaggedPdf: 'false' } },
-        { options: { tagged: true, conformance: Office.Conformance.cases.Archive.make({ standard: '2b' }) }, fields: { nativeTaggedPdf: 'true', nativePdfa: 'PDF/A-2b' } },
-        { options: { conformance: Office.Conformance.cases.Accessible.make({ archive: Option.some('3b') }) }, fields: { nativePdfua: 'PDF/UA-1', nativePdfa: 'PDF/A-3b' } },
+        { options: { tagged: true, conformance: OfficeConversion.Conformance.cases.Archival.make({ standard: '2b' }) }, fields: { nativeTaggedPdf: 'true', nativePdfa: 'PDF/A-2b' } },
+        { options: { conformance: OfficeConversion.Conformance.cases.Accessible.make({ archival: Option.some('3b') }) }, fields: { nativePdfua: 'PDF/UA-1', nativePdfa: 'PDF/A-3b' } },
     ] as const)(
         'posts the file with $fields and opens the PDF it answers with',
         Effect.fnUntraced(function* ({ options, fields }) {
-            const office = yield* gotenberg;
+            const office = yield* openOffice;
             const converted = yield* office.convert({ name: 'report.docx', bytes: Uint8Array.of(0x80, 0x01, 0xff) }, options);
             const { info } = yield* Metadata.read(converted);
             assert.deepStrictEqual([info.Title, info.Subject, yield* decode(info.Keywords ?? '')], ['report.docx', '8001ff', fields]);
@@ -61,7 +61,7 @@ it.layer(Layer.provideMerge(HttpRouter.serve(peer, { disableListenLog: true, dis
     suite.effect.each(Array.from(refusals, ([name, refusal]) => ({ name, ...refusal })))(
         'maps status $status to its conversion error',
         Effect.fnUntraced(function* ({ name, expected }) {
-            const office = yield* gotenberg;
+            const office = yield* openOffice;
             const { reason, subject } = yield* office.convert({ name, bytes: Uint8Array.of(1) }).pipe(Effect.flip);
             assert.deepStrictEqual([reason, subject], [{ _tag: expected }, name]);
         }),

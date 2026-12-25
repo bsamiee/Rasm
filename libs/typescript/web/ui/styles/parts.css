@@ -64,7 +64,7 @@
             padding-inline-end: var(--field-margin);
         }
 
-        &:has(> :is(input, textarea):focus-visible) { outline: var(--focus-ring) solid var(--tone-border); outline-offset: calc(-1 * var(--border-width)); }
+        &:has(> :is(input, textarea):focus-visible) { outline: var(--focus-ring) solid var(--focus-color, var(--tone-border)); outline-offset: calc(-1 * var(--border-width)); }
 
         @media (pointer: coarse) { font-size: max(1rem, var(--control-font-size)); }
     }
@@ -102,7 +102,7 @@
 
     /* --- [PLACE] */
 
-    [data-joined] {
+    [part~='group'][data-axis] {
         display: inline-flex;
         isolation: isolate;
 
@@ -112,7 +112,7 @@
 
         > :nth-last-child(1 of :not([popover], dialog, template, [hidden], [data-visually-hidden], [part~='positioner'])) { --joined-last: 1; }
 
-        &[data-joined='block'] { flex-direction: column; > * { --joined-block: 1; } }
+        &[data-axis='block'] { flex-direction: column; > * { --joined-block: 1; } }
 
         [part]:is([aria-invalid='true'], [data-invalid]) { z-index: 1; }
 
@@ -121,7 +121,7 @@
         [part]:is(:focus-visible, :has(> :focus-visible)) { z-index: 2; }
     }
 
-    :is([popover], dialog, [part~='popup'], [part~='positioner']) {
+    :is([popover], dialog, [part~='popup'], [part~='positioner'], [part~='Composer-toolbar']) {
         --nested-min-size: initial;
         --nested-inline-size: initial;
         --nested-align: initial;

@@ -99,11 +99,11 @@ class IconComposer extends Schema.Class<IconComposer, { readonly brand: unique s
             return Ink.Paint.match(layer.paint, { Current: () => paintFromTheme(), Part: ({ name }) => paintFromTheme(name), Fixed: () => Effect.succeed({ layer, paint: {} }), Server: ({ kind }) => IconographyError.of({ _tag: 'Unsupported', format: 'icon', variant: kind }, subject) });
         });
         const runs = Array.isArrayNonEmpty(layerPaints) ? Array.groupWith(layerPaints, (left, right) => Equal.equals(left.paint, right.paint)) : [];
-        const translation = Option.match(scaledInk.filled().metrics(), { onNone: () => Point.zero, onSome: ({ centroid }) => Point.scale(Point.subtract(ink.canvas.center, centroid), scale) });
+        const translation = Option.match(scaledInk.outlineStrokes().metrics(), { onNone: () => Point.zero, onSome: ({ centroid }) => Point.scale(Point.subtract(ink.canvas.center, centroid), scale) });
         const layers = yield* Effect.forEach(runs, (run, index) => {
             const name = runs.length === 1 ? 'mark' : `mark ${index + 1}`;
             const svg = Ink.make({ ...ink, layers: run.map(Struct.get('layer')) })
-                .filled()
+                .outlineStrokes()
                 .toSvg();
             return Effect.map(Master.serialize({ ...svg, attributes: { ...svg.attributes, ...Record.map(ink.canvas.size, String) } }), (source) => ({ name, file: `${name}.svg`, paint: Array.headNonEmpty(run).paint, source }));
         });

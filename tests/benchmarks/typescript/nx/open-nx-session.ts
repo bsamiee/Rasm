@@ -75,7 +75,7 @@ const openNxSession = Effect.fnUntraced(function* ({ workspace, environment, mod
                 env: { ...variables, ...added, NX_PERF_LOGGING: directory, ...(profiling && { NX_PROFILE: join(directory, 'tasks.json'), NODE_OPTIONS: [...Array.fromNullishOr(process.env['NODE_OPTIONS']), '--cpu-prof', `--cpu-prof-dir=${directory}`].join(' ') }) },
             });
             const command = args.join(' ');
-            const reports = yield* NxWorkspace.list(directory).pipe(
+            const reports = yield* NxWorkspace.listOptional(directory).pipe(
                 Effect.map(Array.filter((file) => PERF_REPORT_FILE.test(file))),
                 Effect.flatMap(Effect.forEach((file) => NxWorkspace.decodeFile(ProcessReport, file, { root: directory }))),
                 Effect.map(Array.filter((report) => report.role === 'main' && report.command === command)),

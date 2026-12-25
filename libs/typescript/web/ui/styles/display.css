@@ -23,7 +23,7 @@
 
     /* --- [SIGNS] */
 
-    [part~='icon'] {
+    [part~='icon']:not([part*='-icon']) {
         display: inline-block;
         flex: none;
         inline-size: 1em;
@@ -32,7 +32,7 @@
         &[data-directional]:dir(rtl) { scale: -1 1; }
     }
 
-    span[part~='icon'] { background: currentcolor; mask: none center / contain no-repeat; }
+    span[part~='icon']:not([part*='-icon']) { forced-color-adjust: preserve-parent-color; background: currentcolor; mask: none center / contain no-repeat; }
 
     [part~='shortcut'] { display: inline-block; padding-inline: 0.375em; font: 0.875em / 1.4 var(--font-body); white-space: nowrap; border: var(--border-width) solid color-mix(in oklab, currentcolor 35%, transparent); border-radius: calc(var(--radius-control) / 2); }
 

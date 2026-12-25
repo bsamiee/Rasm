@@ -7,26 +7,27 @@ import { attachElement } from '#/web/attach-element';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const openCase = Effect.fnUntraced(function* (state: Parameters<typeof BrowserCase.mount<Case.AnyComponent, never>>[0], { width = 900, height = 700, style = '' }: { readonly width?: number; readonly height?: number; readonly style?: string } = {}) {
+const openCase = Effect.fnUntraced(function* (state: Parameters<typeof BrowserCase.mount<Case.AnyComponent, never>>[0], { width = 900, height = 700, style = '', tag = 'main' }: { readonly width?: number; readonly height?: number; readonly style?: string; readonly tag?: 'main' | 'div' } = {}) {
     yield* Effect.promise(() => page.viewport(width, height));
     yield* Effect.promise(() => userEvent.pointer([{ keys: '[/MouseLeft]' }]));
-    const container = yield* attachElement('main');
+    const container = yield* attachElement(tag);
     container.style.cssText = style;
     yield* BrowserCase.mount<Case.AnyComponent, never>(state, container);
+    yield* Effect.addFinalizer(() => Effect.sync(() => (document.activeElement instanceof HTMLElement ? document.activeElement.blur() : undefined)));
     const mod = navigator.userAgent.includes('Macintosh') ? ('Meta' as const) : ('Control' as const);
-    const keys = (text: string) => Effect.promise(() => userEvent.keyboard(text));
+    const keyboard = (text: string) => Effect.promise(() => userEvent.keyboard(text));
     return {
         container,
         mod,
-        within: (locator: Locator) => {
+        coordsIn: (locator: Locator) => {
             const { left, top } = locator.element().getBoundingClientRect();
             return (x: number, y: number) => ({ coords: { x: left + x, y: top + y } });
         },
-        point: (...actions: readonly Exclude<UserEventPointerInput, string | readonly unknown[]>[]) => Effect.promise(() => userEvent.pointer([...actions])),
-        keys,
-        chord: (text: string) => keys(`{${mod}>}${text}{/${mod}}`),
-        focused: (locator: Locator) => Effect.promise(() => expect.element(locator).toHaveFocus()),
-        heard: Effect.fnUntraced(function* <Type extends keyof WindowEventMap>(type: Type) {
+        pointer: (...actions: readonly Exclude<UserEventPointerInput, string | readonly unknown[]>[]) => Effect.promise(() => userEvent.pointer([...actions])),
+        keyboard,
+        pressShortcut: (text: string) => keyboard(`{${mod}>}${text}{/${mod}}`),
+        expectFocus: (locator: Locator) => Effect.promise(() => expect.element(locator).toHaveFocus()),
+        recordEvents: Effect.fnUntraced(function* <Type extends keyof WindowEventMap>(type: Type) {
             const events = MutableRef.make<readonly WindowEventMap[Type][]>([]);
             const signal = yield* Effect.abortSignal;
             globalThis.addEventListener(
@@ -38,7 +39,7 @@ const openCase = Effect.fnUntraced(function* (state: Parameters<typeof BrowserCa
             );
             return () => MutableRef.get(events);
         }),
-        reads: (name: string, text: string | RegExp) => Effect.promise(() => expect.poll(() => page.getByRole('status', { name }).element().textContent).toEqual(typeof text === 'string' ? text : expect.stringMatching(text))),
+        expectStatus: (name: string, text: string | RegExp) => Effect.promise(() => expect.poll(() => page.getByRole('status', { name }).element().textContent).toEqual(typeof text === 'string' ? text : expect.stringMatching(text))),
     };
 });
 

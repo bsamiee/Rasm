@@ -2,7 +2,7 @@ import { Workload } from '@rasm/bench/workload';
 import { Comparison } from '@rasm/pdf/comparison';
 import { PageInventory } from '@rasm/pdf/content/page-inventory';
 import { TextLayout } from '@rasm/pdf/content/text-layout';
-import { Document } from '@rasm/pdf/document';
+import { PdfDocument } from '@rasm/pdf/document';
 import { StructureElement } from '@rasm/pdf/interchange/structure-element';
 import { Array, Effect, Match, Option, Stream, Struct } from 'effect';
 import { PDFDocument, type PDFObject } from 'mupdf';
@@ -38,7 +38,7 @@ describe('@rasm/pdf', () => {
                 [1, 10],
                 Effect.fnUntraced(function* (pages: number) {
                     const { bytes, words } = yield* samplePdf(pages);
-                    const [before, after] = yield* Effect.all([Document.open(bytes), Effect.flatMap(samplePdf(pages, 'brass'), (revised) => Document.open(revised.bytes))]);
+                    const [before, after] = yield* Effect.all([PdfDocument.open(bytes), Effect.flatMap(samplePdf(pages, 'brass'), (revised) => PdfDocument.open(revised.bytes))]);
                     return [pages, { document: before, comparison: new Comparison({ before, after }), words: words.map((page) => page.toSorted()) }] as const;
                 }),
             );
@@ -53,7 +53,7 @@ describe('@rasm/pdf', () => {
                             ),
                     }),
                     workload('PageInventory.of pages', {
-                        work: ({ document }) => document.pages((page) => Effect.map(PageInventory.of(page), ({ strokes, transparent }) => ({ widths: strokes.map(Struct.get('width')), transparent }))).pipe(Stream.runCollect, run),
+                        work: ({ document }) => document.pages((page) => Effect.map(PageInventory.of(page), ({ strokes, hasTransparency }) => ({ widths: strokes.map(Struct.get('width')), transparent: hasTransparency }))).pipe(Stream.runCollect, run),
                         verify: (inventories, { words }) => {
                             assert.strictEqual(inventories.length, words.length);
                             assert.isTrue(inventories.every(({ widths, transparent }) => transparent && widths.length === 9 && [0.4, 0.75].every((drawn, index) => widths.filter((width) => Math.abs(width - drawn) < 1e-3).length === [8, 1][index])));
@@ -73,7 +73,7 @@ describe('@rasm/pdf', () => {
                             assert.strictEqual(differences.length, words.length);
                             assert.isTrue(differences.every((difference) => Comparison.PageDifference.guards.Compared(difference) && difference.regions.length > 0 && difference.regions.every(({ minX, maxX, minY, maxY }) => minX >= 56 && maxX <= 304 && minY >= 842 - 700 - 12 && maxY <= 842 - 700 + 6)));
                         },
-                        digest: (differences) => differences.map((difference) => (Comparison.PageDifference.guards.Compared(difference) ? difference.mismatched : difference._tag)),
+                        digest: (differences) => differences.map((difference) => (Comparison.PageDifference.guards.Compared(difference) ? difference.mismatchedPixels : difference._tag)),
                     }),
                 ]),
             );
@@ -95,7 +95,7 @@ describe('@rasm/pdf', () => {
         await Workload.measure(bench, inputs, (workload) => [
             workload('StructureElement.write nodes', {
                 work: ({ root }) =>
-                    Document.open(bytes).pipe(
+                    PdfDocument.open(bytes).pipe(
                         Effect.tap((document) => StructureElement.write(document, [root])),
                         Effect.flatMap((document) => document.bytes),
                         Effect.scoped,

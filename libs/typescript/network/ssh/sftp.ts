@@ -3,8 +3,8 @@ import { posix } from 'node:path';
 import type { SshReader } from '@peculiar/ssh';
 import { Array, ByteSize, Bytes, Cause, Context, DateTime, Deferred, type Duration, Effect, Fiber, FileSystem, Function, Iterable, Option, Order, PlatformError, Predicate, Queue, Record, Ref, type Scope, Semaphore, Sink, Stream, Struct, SynchronizedRef } from 'effect';
 import { SecureRandom } from 'effect/crypto';
-import type { openChannel } from '#/channel';
 import { SshError } from '#/errors';
+import type { openChannel } from '#/open-channel';
 import { transfer } from '#/transfer';
 import { Wire } from '#/wire';
 

@@ -32,16 +32,16 @@ const TabDrag = Object.assign(
         parts: (p, { ids, destination }) => {
             const { panes, accept } = p.props;
             const type = p.id('tab');
-            const bodyOf = (pane: string) => p.id('body', pane);
+            const getBodyId = (pane: string) => p.id('body', pane);
             const zones = Record.fromEntries(
-                Record.toEntries(panes).flatMap(([pane, { sides: open }]) => [
+                Record.toEntries(panes).flatMap(([pane, { tabs, sides: openSides }]) => [
                     [pane, { accept: [type, ...accept] }],
-                    [bodyOf(pane), { accept: [type, ...accept], sides: Struct.keys(sides).filter((side) => side === 'center' || open.some((name) => name === sides[side])) }],
+                    [getBodyId(pane), { accept: [type, ...accept], sides: Struct.keys(sides).filter((side) => side === 'center' || (openSides.some((name) => name === sides[side]) && !(ids.length > 0 && tabs.every((tab) => ids.includes(tab))))) }],
                 ]),
             );
             const toDestination = DragPlacement.Place.match({
                 Between: ({ list, before }) => Destination.cases.Strip.make({ pane: list, before }),
-                On: ({ id, side }) => Destination.cases.Pane.make({ pane: Record.keys(panes).find((pane) => bodyOf(pane) === id) ?? id, side: sides[side] }),
+                On: ({ id, side }) => Destination.cases.Pane.make({ pane: Record.keys(panes).find((pane) => getBodyId(pane) === id) ?? id, side: sides[side] }),
                 At: ({ id }) => Destination.cases.Pane.make({ pane: id, side: 'center' }),
             });
             const toMessage = (event: typeof DragDrop.Event.Type) =>
@@ -62,7 +62,7 @@ const TabDrag = Object.assign(
                 root: p.part(containerTags, (b) => b.onMount(Mount.map(drag, toMessage))),
                 strip: p.part(containerTags, (b, pane: string) => b.attrs({ [DragDrop.zone]: pane, 'data-drop': strip?.pane === pane && strip.before === null ? 'end' : undefined })),
                 tab: p.part('button', (b, id: string) => b.attrs({ [DragDrop.item]: id, 'data-drop': strip?.before === id ? 'before' : undefined, 'data-dragged': ids.includes(id) ? '' : undefined })),
-                body: p.part(containerTags, (b, pane: string) => b.attrs({ [DragDrop.zone]: bodyOf(pane), 'data-drop': target?.pane === pane ? target.side : undefined })),
+                body: p.part(containerTags, (b, pane: string) => b.attrs({ [DragDrop.zone]: getBodyId(pane), 'data-drop': target?.pane === pane ? target.side : undefined })),
             };
         },
     }),

@@ -14,12 +14,12 @@ import { Array, Effect, FileSystem, Glob, Option, Path, Record, Schema, Stream, 
 import { Toml } from 'effect/encoding';
 import { FetchHttpClient, HttpClient, HttpClientResponse } from 'effect/http';
 import { UserDirectories } from 'effect/persistence';
-import { Manifest } from '#/manifest';
+import { BlenderManifest } from '#/manifest';
 import { Pyproject } from '#/pyproject';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const VENDORED = ['uv', '--color', 'never', 'run', '--no-config', '--locked', '--script', fileURLToPath(import.meta.resolve('#/executors/pack/vendored.py'))] as const;
+const BUNDLE = ['uv', '--color', 'never', 'run', '--no-config', '--locked', '--script', fileURLToPath(import.meta.resolve('#/executors/pack/vendored.py'))] as const;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -43,23 +43,23 @@ const pack = executor(
         const owner = path.join(root, workspace ?? project.data.root);
         const output = path.resolve(root, outputPath);
         const store = yield* UndefinedOr.match(wheelStore, { onUndefined: () => Effect.map(UserDirectories.make().cache('blender'), (cache) => path.join(cache, 'wheels')), onDefined: (at) => Effect.succeed(path.resolve(root, at)) });
-        const manifest = path.join(project.data.root, Manifest.file);
+        const manifest = path.join(project.data.root, BlenderManifest.file);
         const pyprojectFile = path.join(project.data.root, Pyproject.file);
         const [text, lock, python, projectFiles] = yield* Effect.all(
             [
                 fs.readFileString(path.join(root, manifest)),
-                UndefinedOr.match(workspace, { onUndefined: () => Effect.undefined, onDefined: (at) => NxWorkspace.decodeFile(Manifest.Lock, path.join(root, at, 'uv.lock'), { parse: Toml.parse }) }),
+                UndefinedOr.match(workspace, { onUndefined: () => Effect.undefined, onDefined: (at) => NxWorkspace.decodeFile(BlenderManifest.Lock, path.join(root, at, 'uv.lock'), { parse: Toml.parse }) }),
                 NxWorkspace.decodeOptionalFile(Pyproject, pyprojectFile, { root, parse: Toml.parse }),
                 Effect.promise(() => createProjectFileMapUsingProjectGraph(projectGraph)),
             ],
             { concurrency: 'unbounded' },
         );
-        const declared = yield* NxWorkspace.decode(Manifest, manifest, Manifest.decoding)(text);
-        const locked = declared.locked(lock);
-        const platforms: readonly string[] = requested ?? locked.platforms;
-        const unsupported = locked.platforms.length === 0 ? [] : Array.difference(platforms, locked.platforms);
-        yield* unsupported.length > 0 ? NxError.of({ _tag: 'Unsupported', expected: locked.platforms.join(', '), actual: unsupported.join(', ') }, manifest) : Effect.void;
-        const environments = Record.filter(locked.environments, (_, each) => platforms.includes(each));
+        const declared = yield* NxWorkspace.decode(BlenderManifest, manifest, BlenderManifest.decoding)(text);
+        const requiredPlatforms = declared.locked(lock);
+        const platforms: readonly string[] = requested ?? requiredPlatforms.platforms;
+        const unsupported = requiredPlatforms.platforms.length === 0 ? [] : Array.difference(platforms, requiredPlatforms.platforms);
+        yield* unsupported.length > 0 ? NxError.of({ _tag: 'Unsupported', expected: requiredPlatforms.platforms.join(', '), actual: unsupported.join(', ') }, manifest) : Effect.void;
+        const environments = Record.filter(requiredPlatforms.environments, (_, each) => platforms.includes(each));
         const archivePattern = `${Glob.escape(declared.id)}-*.zip`;
         yield* fs.makeDirectory(output, { recursive: true });
         const [built, delivery, stage] = yield* Effect.all([
@@ -86,7 +86,7 @@ const pack = executor(
                 const repositoryLicense = path.join(root, 'LICENSE');
                 yield* upstream.length > 0 ? Effect.when(fs.copy(repositoryLicense, path.join(stage, 'licenses', 'LICENSE')), fs.exists(repositoryLicense)) : Effect.void;
                 const request = yield* Schema.encodeEffect(Request)({ lock: pylock, wheels: upstream, environments, ...lock?.options?.['minimum-libc-version'] });
-                const chosen = yield* runProcess([...VENDORED, 'stage', stage], { cwd: owner, stdin: Stream.make(request).pipe(Stream.encodeText) }).pipe(Effect.flatMap(({ stdout }) => Schema.decodeEffect(Wheels)(stdout)));
+                const chosen = yield* runProcess([...BUNDLE, 'stage', stage], { cwd: owner, stdin: Stream.make(request).pipe(Stream.encodeText) }).pipe(Effect.flatMap(({ stdout }) => Schema.decodeEffect(Wheels)(stdout)));
                 yield* Effect.forEach(chosen.length > 0 ? [store, path.join(stage, 'wheels')] : [], (folder) => fs.makeDirectory(folder, { recursive: true }), { discard: true });
                 yield* Effect.forEach(
                     chosen,
@@ -115,10 +115,10 @@ const pack = executor(
             }),
         });
         const wheels = Array.dedupe([...(declared.wheels ?? []), ...bundled]).toSorted();
-        yield* fs.writeFileString(path.join(stage, Manifest.file), patch(text, { ...declared.document, ...(Array.isReadonlyArrayNonEmpty(platforms) && { platforms }), ...(Array.isReadonlyArrayNonEmpty(wheels) && { wheels }) }));
-        yield* runProcess(['uv', '--color', 'never', ...Manifest.builder, 'build', ...(Array.isReadonlyArrayNonEmpty(platforms) && Array.isReadonlyArrayNonEmpty(wheels) ? ['--split-platforms'] : []), '--source-dir', stage, '--output-dir', built, ...__unparsed__], { cwd: root });
+        yield* fs.writeFileString(path.join(stage, BlenderManifest.file), patch(text, { ...declared.document, ...(Array.isReadonlyArrayNonEmpty(platforms) && { platforms }), ...(Array.isReadonlyArrayNonEmpty(wheels) && { wheels }) }));
+        yield* runProcess(['uv', '--color', 'never', ...BlenderManifest.extensionCommand, 'build', ...(Array.isReadonlyArrayNonEmpty(platforms) && Array.isReadonlyArrayNonEmpty(wheels) ? ['--split-platforms'] : []), '--source-dir', stage, '--output-dir', built, ...__unparsed__], { cwd: root });
         const archives = yield* Effect.filterOrFail(fs.glob(archivePattern, { root: built }), Array.isReadonlyArrayNonEmpty, () => NxError.of({ _tag: 'Missing', expected: 'completed Blender extension archives' }, manifest));
-        yield* runProcess([...VENDORED, 'seal', delivery, ...archives.map((file) => path.join(built, file))], { cwd: root });
+        yield* runProcess([...BUNDLE, 'seal', delivery, ...archives.map((file) => path.join(built, file))], { cwd: root });
         const stale = Array.difference(yield* fs.glob(archivePattern, { root: output }), archives);
         yield* install([...archives.map((file) => [path.join(delivery, file), path.join(output, file)] as const), ...stale.map((file) => [undefined, path.join(output, file)] as const)]);
     },

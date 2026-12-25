@@ -7,19 +7,19 @@ import { Case } from 'effect/ui/testing';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const Message = UiSchema.TaggedEnum({ Typed: { name: Schema.String, value: Schema.String }, Left: { name: Schema.String }, Asked: { path: Schema.Array(Schema.PropertyKey) } });
+const Message = UiSchema.TaggedEnum({ Typed: { name: Schema.String, value: Schema.String }, Blurred: { name: Schema.String }, RequestedFocus: { path: Schema.Array(Schema.PropertyKey) } });
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const Scope = Html.ref('Order', 'main');
 
-const Order = Html.component({ name: 'Order', props: Schema.Struct({ dir: Schema.Literals(['ltr', 'rtl']), busy: Schema.Boolean }), model: Schema.Struct({ values: Schema.Record(Schema.String, Schema.String), left: Schema.Array(Schema.String) }), message: Message }).make({
-    init: () => ({ values: {}, left: [] }),
-    update: { Typed: ($, { name, value }) => $.evolve({ values: { ...$.model.values, [name]: value } }), Left: ($, { name }) => $.evolve({ left: [...$.model.left, name] }), Asked: ($, { path }) => $.run(InputField.Focus.make({ within: Scope, path })) },
-    view: (h, { values, left }) => {
+const Order = Html.component({ name: 'Order', props: Schema.Struct({ dir: Schema.Literals(['ltr', 'rtl']), busy: Schema.Boolean }), model: Schema.Struct({ values: Schema.Record(Schema.String, Schema.String), blurredNames: Schema.Array(Schema.String) }), message: Message }).make({
+    init: () => ({ values: {}, blurredNames: [] }),
+    update: { Typed: ($, { name, value }) => $.evolve({ values: { ...$.model.values, [name]: value } }), Blurred: ($, { name }) => $.evolve({ blurredNames: [...$.model.blurredNames, name] }), RequestedFocus: ($, { path }) => $.run(InputField.Focus.make({ container: Scope, path })) },
+    view: (h, { values, blurredNames }) => {
         const text = (name: string, options: Partial<Parameters<typeof InputField<typeof Message.Type>>[1]>) => {
             const value = values[name] ?? '';
-            return InputField(h, { key: name, label: name, named: 'label', framed: true, filled: value !== '', onLeave: Message.Left({ name }), ...options }, (field) => Input(h, { element: field.control(h.input), props: { value }, onUpdate: (typed) => Message.Typed({ name, value: typed.value }) }));
+            return InputField(h, { key: name, label: name, labelElement: 'label', hasFrame: true, filled: value !== '', onBlur: Message.Blurred({ name }), ...options }, (field) => Input(h, { element: field.control(h.input), props: { value }, onUpdate: (typed) => Message.Typed({ name, value: typed.value }) }));
         };
         return h.main
             .ref(Scope)
@@ -28,7 +28,7 @@ const Order = Html.component({ name: 'Order', props: Schema.Struct({ dir: Schema
                 text('Weight', { description: 'Packed, with its box', trailing: 'kg', required: true, busy: h.props.busy }),
                 [0, 1].map((row) => text(`Code ${row + 1}`, { path: ['lines', row, 'code'], leading: Button(h, { element: h.button.attr('type', 'button'), onPress: Message.Typed({ name: `Code ${row + 1}`, value: 'A' }) }).children(`Fill ${row + 1}`), errors: row === 1 ? ['Enter a code'] : [] })),
                 text('Owner', { disabled: 'Set by the organization' }),
-                InputField(h, { key: 'Speed', label: 'Speed', named: 'legend', filled: true, path: ['speed'], warnings: ['Arrives after the weekend'], onLeave: Message.Left({ name: 'Speed' }) }, (field) =>
+                InputField(h, { key: 'Speed', label: 'Speed', labelElement: 'legend', filled: true, path: ['speed'], warnings: ['Arrives after the weekend'], onBlur: Message.Blurred({ name: 'Speed' }) }, (field) =>
                     field.group(h.div.attr('role', 'radiogroup')).children(
                         ['Slow', 'Fast'].map((speed) =>
                             h.label.key(speed).children(
@@ -41,9 +41,9 @@ const Order = Html.component({ name: 'Order', props: Schema.Struct({ dir: Schema
                         ),
                     ),
                 ),
-                Button(h, { onPress: Message.Asked({ path: ['lines', 1, 'code'] }) }).children('Go to error'),
-                Button(h, { onPress: Message.Asked({ path: ['speed'] }) }).children('Go to speed'),
-                h.output.attr('aria-label', 'Left').children(left.join(' ')),
+                Button(h, { onPress: Message.RequestedFocus({ path: ['lines', 1, 'code'] }) }).children('Go to error'),
+                Button(h, { onPress: Message.RequestedFocus({ path: ['speed'] }) }).children('Go to speed'),
+                h.output.attr('aria-label', 'Blurred').children(blurredNames.join(' ')),
                 h.output.attr('aria-label', 'Values').children(Record.collect(values, (name, value) => `${name}=${value}`).join(' ')),
             );
     },

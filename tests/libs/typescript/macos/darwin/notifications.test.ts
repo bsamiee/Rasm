@@ -13,7 +13,7 @@ const SECOND = { name: 'org.example.second', token: 0x05_06_07_08 };
 const TOKEN = 91;
 const SOURCE = 37n;
 
-const registering = Effect.gen(function* () {
+const mockNotifications = Effect.gen(function* () {
     const [{ ffi, functions }, notifications] = yield* Effect.all([Ffi, DarwinNotifications]);
     vi.spyOn(functions, 'notify_register_check').mockImplementation((_name, token) => {
         assertInstanceOf(token, Int32Array);
@@ -23,8 +23,8 @@ const registering = Effect.gen(function* () {
     return { ffi, functions, notifications, canceled: vi.spyOn(functions, 'notify_cancel').mockReturnValue(0) };
 });
 
-const connected = Effect.gen(function* () {
-    const { ffi, functions, notifications } = yield* registering;
+const connectNotifications = Effect.gen(function* () {
+    const { ffi, functions, notifications } = yield* mockNotifications;
     const { functions: libc } = yield* Effect.acquireDisposable(Effect.sync(() => ffi.dlopen(null, { socketpair: { arguments: ['i32', 'i32', 'i32', 'pointer'], return: 'i32' }, shutdown: { arguments: ['i32', 'i32'], return: 'i32' } })));
     const [read, write] = yield* Effect.acquireRelease(
         Effect.sync(() => {
@@ -111,7 +111,7 @@ layer(Layer.mergeAll(DarwinNotifications.layer, Ffi.layer))('DarwinNotifications
     suite.effect(
         'holds its token until its scope closes',
         Effect.fnUntraced(function* () {
-            const { notifications, canceled } = yield* registering;
+            const { notifications, canceled } = yield* mockNotifications;
             const open = yield* notifications.register(FIRST.name).pipe(
                 Effect.map(() => canceled.mock.calls.length),
                 Effect.scoped,
@@ -124,7 +124,7 @@ layer(Layer.mergeAll(DarwinNotifications.layer, Ffi.layer))('DarwinNotifications
     suite.effect(
         'refuses a state write notifyd accepts without applying',
         Effect.fnUntraced(function* () {
-            const { functions, notifications } = yield* registering;
+            const { functions, notifications } = yield* mockNotifications;
             vi.spyOn(functions, 'notify_set_state').mockReturnValue(0);
             vi.spyOn(functions, 'notify_get_state').mockImplementation((_token, state) => {
                 assertInstanceOf(state, BigUint64Array);
@@ -140,7 +140,7 @@ layer(Layer.mergeAll(DarwinNotifications.layer, Ffi.layer))('DarwinNotifications
     suite.effect(
         'refuses a post notifyd accepts without delivering',
         Effect.fnUntraced(function* () {
-            const { functions, notifications, canceled } = yield* registering;
+            const { functions, notifications, canceled } = yield* mockNotifications;
             const posted = vi.spyOn(functions, 'notify_post').mockReturnValue(0);
             vi.spyOn(functions, 'notify_get_state').mockReturnValue(0);
             vi.spyOn(functions, 'notify_check').mockImplementation((_token, check) => {
@@ -156,7 +156,7 @@ layer(Layer.mergeAll(DarwinNotifications.layer, Ffi.layer))('DarwinNotifications
     suite.effect(
         'names each big-endian token across partial and joined reads',
         Effect.fnUntraced(function* () {
-            const { notifications, emit, finish } = yield* connected;
+            const { notifications, emit, finish } = yield* connectNotifications;
             const posted = yield* notifications.watch([FIRST.name, SECOND.name]);
             yield* emit('010203040506');
             const received = yield* Stream.runCollect(posted.pipe(Stream.tap((name) => (name === FIRST.name ? Effect.andThen(emit('070805060708'), finish) : Effect.void))));
@@ -170,7 +170,7 @@ layer(Layer.mergeAll(DarwinNotifications.layer, Ffi.layer))('DarwinNotifications
     ] as const)(
         'fails a stream $name as $tag',
         Effect.fnUntraced(function* ({ frame, tag }) {
-            const { notifications, emit, finish } = yield* connected;
+            const { notifications, emit, finish } = yield* connectNotifications;
             const posted = yield* notifications.watch([FIRST.name, SECOND.name]);
             yield* emit(frame);
             yield* finish;

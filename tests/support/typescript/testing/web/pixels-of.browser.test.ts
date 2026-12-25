@@ -18,7 +18,7 @@ const draw = (style: string) =>
 it.effect(
     'reads both halves of a box at its corners and by steps, and no point outside it',
     Effect.fnUntraced(function* () {
-        const { at, every } = yield* draw('width: 20px; height: 10px; background: linear-gradient(90deg, lime 50%, red 50%)');
+        const { at, sample } = yield* draw('width: 20px; height: 10px; background: linear-gradient(90deg, lime 50%, red 50%)');
 
         assert.deepStrictEqual(
             [at(0, 0), at(19.5, 9.5)],
@@ -27,7 +27,7 @@ it.effect(
                 [255, 0, 0],
             ],
         );
-        assert.deepStrictEqual(every(10), [
+        assert.deepStrictEqual(sample(10), [
             [0, 255, 0],
             [255, 0, 0],
         ]);

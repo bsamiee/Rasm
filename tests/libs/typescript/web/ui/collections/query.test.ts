@@ -80,9 +80,9 @@ it('sorts by a press in both directions and then not at all, by several fields w
 });
 
 it('moves, sizes and pins columns, and puts one a release adds behind them', () => {
-    const query = empty.withColumn(names, 'total', { before: 'id', pin: 'start' }).withColumn(names, 'status', { shown: false });
+    const query = empty.withColumn(names, 'total', { before: 'id', pin: 'start' }).withColumn(names, 'status', { isVisible: false });
     assert.deepStrictEqual(
-        query.resolveColumns([...names, 'placed']).map(({ id, shown, pin }) => [id, shown, pin]),
+        query.resolveColumns([...names, 'placed']).map(({ id, isVisible, pin }) => [id, isVisible, pin]),
         [
             ['total', true, 'start'],
             ['id', true, null],

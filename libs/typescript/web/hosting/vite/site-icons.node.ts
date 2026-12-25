@@ -20,8 +20,8 @@ const encodeManifest = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown)
 const siteIcons = ({ fill, background, icon, manifest }: { readonly fill: AdaptiveColor; readonly background: AdaptiveColor; readonly icon: `${string}.svg`; readonly manifest?: Omit<WebAppManifest, 'icons'> & { readonly name: string } }): Plugin => {
     const colors = { light: { fill: fill.light, background: background.light }, dark: { fill: fill.dark, background: background.dark } };
     const hex = Record.map(colors, (pair) => Record.map(pair, (color) => color.toHex()));
-    const state: { config?: ResolvedConfig; watched: ReadonlySet<string>; watcher?: ViteDevServer['watcher'] } = { watched: new Set() };
-    const isDrawing = (root: string, file: string, event: 'create' | 'update' | 'delete') => state.watched.has(file) || (event === 'create' && posix.dirname(file) === normalizePath(resolve(root, dirname(icon))) && posix.extname(file) === '.svg');
+    const state: { config?: ResolvedConfig; watchedFiles: ReadonlySet<string>; watcher?: ViteDevServer['watcher'] } = { watchedFiles: new Set() };
+    const isDrawing = (root: string, file: string, event: 'create' | 'update' | 'delete') => state.watchedFiles.has(file) || (event === 'create' && posix.dirname(file) === normalizePath(resolve(root, dirname(icon))) && posix.extname(file) === '.svg');
     const [render, invalidate] = Effect.runSync(
         Effect.gen(function* () {
             const config = yield* Effect.fromNullishOr(state.config);
@@ -33,8 +33,8 @@ const siteIcons = ({ fill, background, icon, manifest }: { readonly fill: Adapti
             });
             const family = yield* Effect.mapError(IconFamily.load(resolve(config.root, icon)), invalid);
             const web = yield* webIcons(family, { theme: IconTheme.of(fill), background: colors.light.background, base }).pipe(Effect.provide(Resvg.layer()), Effect.mapError(invalid));
-            const published = yield* Effect.forEach(Array.fromNullishOr(manifest), (declared) =>
-                encodeManifest({ short_name: declared.name, display: 'standalone', start_url: base, theme_color: hex.light.background, background_color: hex.light.background, ...declared, icons: web.manifest }).pipe(
+            const manifestAssets = yield* Effect.forEach(Array.fromNullishOr(manifest), (webManifest) =>
+                encodeManifest({ short_name: webManifest.name, display: 'standalone', start_url: base, theme_color: hex.light.background, background_color: hex.light.background, ...webManifest, icons: web.manifestIcons }).pipe(
                     Effect.map((json) => ({ name: 'manifest.webmanifest', bytes: new TextEncoder().encode(json) })),
                     Effect.flatMap((asset) =>
                         Mime.getType(asset.name).pipe(
@@ -45,8 +45,8 @@ const siteIcons = ({ fill, background, icon, manifest }: { readonly fill: Adapti
                     Effect.orDie,
                 ),
             );
-            const links = [...web.links, ...published.map(({ name }) => ({ rel: 'manifest', href: `${base}${name}` }))];
-            const referenced = new Set([...links.map(Struct.get('href')), ...published.flatMap(() => web.manifest.map(Struct.get('src')))]);
+            const links = [...web.links, ...manifestAssets.map(({ name }) => ({ rel: 'manifest', href: `${base}${name}` }))];
+            const referencedUrls = new Set([...links.map(Struct.get('href')), ...manifestAssets.flatMap(() => web.manifestIcons.map(Struct.get('src')))]);
             const metas =
                 hex.light.background === hex.dark.background
                     ? [
@@ -55,12 +55,12 @@ const siteIcons = ({ fill, background, icon, manifest }: { readonly fill: Adapti
                       ]
                     : [...Record.collect(hex, (mode, pair) => ({ name: 'theme-color', content: pair.background, media: `(prefers-color-scheme: ${mode})` })), { name: 'color-scheme', content: Record.keys(hex).join(' ') }];
             const sources = Array.getSomes(Array.map(family.masters, ({ sourcePath }) => sourcePath)).map(normalizePath);
-            state.watched = state.watched.union(new Set(sources));
+            state.watchedFiles = state.watchedFiles.union(new Set(sources));
             state.watcher?.add(sources);
             return {
                 assets: Record.filter(
-                    Record.fromIterableWith([...Record.collect(web.files, (name, file) => ({ name, ...file })), ...published], (entry) => [`${base}${entry.name}`, entry]),
-                    (_, url) => referenced.has(url),
+                    Record.fromIterableWith([...Record.collect(web.files, (name, file) => ({ name, ...file })), ...manifestAssets], (entry) => [`${base}${entry.name}`, entry]),
+                    (_, url) => referencedUrls.has(url),
                 ),
                 tags: Record.collect({ link: links, meta: metas }, (tag, attributes) => attributes.map((attrs) => ({ tag, attrs, injectTo: 'head' as const }))).flat(),
             };
@@ -74,11 +74,11 @@ const siteIcons = ({ fill, background, icon, manifest }: { readonly fill: Adapti
         applyToEnvironment: ({ config: { consumer } }) => consumer === 'client',
         configResolved: (config) => {
             state.config = config;
-            state.watched = new Set([normalizePath(resolve(config.root, icon))]);
+            state.watchedFiles = new Set([normalizePath(resolve(config.root, icon))]);
             Effect.runSync(invalidate);
         },
         buildStart() {
-            state.watched.forEach((file) => {
+            state.watchedFiles.forEach((file) => {
                 this.addWatchFile(file);
             });
         },
@@ -87,7 +87,7 @@ const siteIcons = ({ fill, background, icon, manifest }: { readonly fill: Adapti
         },
         configureServer: ({ middlewares, watcher }) => {
             state.watcher = watcher;
-            watcher.add([...state.watched]);
+            watcher.add([...state.watchedFiles]);
             middlewares.use((request, response, next) => {
                 const [pathname] = String.split(request.url ?? '', '?');
                 const fiber = Effect.runFork(
@@ -116,7 +116,7 @@ const siteIcons = ({ fill, background, icon, manifest }: { readonly fill: Adapti
         generateBundle() {
             return Effect.gen({ self: this }, function* () {
                 const { assets } = yield* render;
-                state.watched.forEach((file) => {
+                state.watchedFiles.forEach((file) => {
                     this.addWatchFile(file);
                 });
                 Record.values(assets).forEach(({ name, bytes }) => {

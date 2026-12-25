@@ -90,7 +90,7 @@ const fruits = ['Apple', 'Apricot', 'Banana', 'Blueberry', 'Cherry', 'Grape', 'K
 
 const ChoicesCases = Case.make(ChoiceForm, {
     select: { props: { kind: 'select', labels: fruits, value: null } },
-    rows: { props: { kind: 'select', labels: Array.makeBy(30, (at) => `Row ${at + 1}`), value: null } },
+    rows: { props: { kind: 'select', labels: Array.makeBy(30, (index) => `Row ${index + 1}`), value: null } },
     cities: { props: { kind: 'select', labels: ['Zebra', 'École', 'Oslo'], value: null } },
     field: { props: { kind: 'field', labels: fruits, value: null } },
     search: { props: { kind: 'search', labels: fruits, value: null } },

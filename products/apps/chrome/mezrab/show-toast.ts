@@ -11,7 +11,7 @@ const showToast = ({ text, zoom, share }: { readonly text: string; readonly zoom
         const hide = (): void => toast.close();
         const label = popover.querySelector('span') ?? document.createElement('span');
         const buttons = Array.fromNullishOr(share)
-            .map(({ url, ...drawn }) => ({ ...drawn, data: { url, ...(title !== '' && { title }) } }))
+            .map(({ url, ...appearance }) => ({ ...appearance, data: { url, ...(title !== '' && { title }) } }))
             .filter(({ data }) => 'canShare' in navigator && navigator.canShare(data))
             .map(({ data, icon, label: ariaLabel }) => {
                 const button = popover.querySelector('button') ?? document.createElement('button');
@@ -25,9 +25,9 @@ const showToast = ({ text, zoom, share }: { readonly text: string; readonly zoom
                 } satisfies Partial<HTMLButtonElement>);
             });
         label.textContent = text;
-        const drawn: readonly Element[] = [label, ...buttons];
-        [...popover.children].filter((element) => !drawn.includes(element)).forEach((element) => element.remove());
-        popover.append(...drawn.filter((element) => element.parentElement === null));
+        const children: readonly Element[] = [label, ...buttons];
+        [...popover.children].filter((element) => !children.includes(element)).forEach((element) => element.remove());
+        popover.append(...children.filter((element) => element.parentElement === null));
         Object.assign(popover, { ariaLive: 'off', onanimationend: hide, onkeydown: ({ key }): void => (key === 'Escape' ? hide() : undefined) } satisfies Partial<HTMLOutputElement>);
         popover
             .getAnimations()

@@ -39,11 +39,11 @@ const EventRecord = Schema.Struct({ attribute: Schema.Record(Schema.String, Sche
                     Effect.fromResult,
                 ),
             encode: (event, options) => {
-                const native = event.data.pipe(Option.filter(Predicate.isNotNull), Option.flatMap(encodeData));
-                return Result.mapBoth(Option.isSome(native) ? Result.succeedNone : event.body(), {
+                const avroData = event.data.pipe(Option.filter(Predicate.isNotNull), Option.flatMap(encodeData));
+                return Result.mapBoth(Option.isSome(avroData) ? Result.succeedNone : event.body(), {
                     onSuccess: (body) => ({
                         attribute: { ...Record.map(event.attributes(), (value) => (DateTime.isDateTime(value) ? DateTime.formatIso(value) : value)), ...Record.getSomes({ datacontenttype: Option.map(body, Struct.get('contentType')) }) },
-                        data: native.pipe(
+                        data: avroData.pipe(
                             Option.orElse(() => Option.map(body, Struct.get('bytes'))),
                             Option.getOrNull,
                         ),

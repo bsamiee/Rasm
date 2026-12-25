@@ -1,6 +1,6 @@
 import { readJson } from '@nx/devkit';
 import { flushChanges, FsTree } from '@nx/devkit/internal';
-import { generate } from '@rasm/nx-swift/generators/package-schemes/generator';
+import { writePackageSchemes } from '@rasm/nx-swift/generators/package-schemes/generator';
 import { Effect, Formatter, Predicate, Record, Stream, Struct } from 'effect';
 import { Xml } from 'effect/encoding';
 import { describe, expect } from 'vitest';
@@ -60,7 +60,7 @@ const it = test.extend('tree', ({ workspace, swiftpm }) => {
 
 describe('package-schemes sync generator', () => {
     it('lists a build entry for each library and executable target the package declares, in declaration order, with the flags of the entry the scheme holds, left to the suites that read it in a test build, and none for a system or test target', async ({ tree }) => {
-        await generate(tree);
+        await writePackageSchemes(tree);
 
         await expect(entries(read(tree, SCHEME))).resolves.toStrictEqual(['Core', 'Middle', 'Tool'].map((name) => ({ attributes: FLAGS, references: [{ BuildableIdentifier: 'primary', BlueprintIdentifier: name, BuildableName: name, BlueprintName: name, ReferencedContainer: 'container:' }] })));
     });
@@ -68,7 +68,7 @@ describe('package-schemes sync generator', () => {
     it('lists in the default plan each test target of the package no other plan of the scheme lists, keeping the options it states for a target it already lists', async ({ tree }) => {
         const benchmarks = read(tree, BENCHMARKS);
 
-        await generate(tree);
+        await writePackageSchemes(tree);
 
         expect({ listed: readJson<{ readonly testTargets: readonly object[] }>(tree, DEFAULT).testTargets, benchmarks: read(tree, BENCHMARKS) }).toStrictEqual({ listed: [{ parallelizable: false, ...testTarget('CoreTests') }, testTarget('MiddleTests')], benchmarks });
     });
@@ -76,7 +76,7 @@ describe('package-schemes sync generator', () => {
     it('leaves a scheme building a target outside any package as written', async ({ tree }) => {
         const mixed = read(tree, MIXED);
 
-        await generate(tree);
+        await writePackageSchemes(tree);
 
         expect(read(tree, MIXED)).toBe(mixed);
     });
@@ -85,7 +85,7 @@ describe('package-schemes sync generator', () => {
         const tests = `    <TestAction buildConfiguration="Debug">\n        <TestPlans>\n            <TestPlanReference reference="container:Viewer.xctestplan" default="YES"/>\n        </TestPlans>\n    </TestAction>\n`;
         workspace.write({ [MIXED]: built([actionEntry('Viewer', 'container:Viewer.xcodeproj'), actionEntry('Core')], tests), 'Viewer.xctestplan': 'not a test plan' });
 
-        const { outOfSyncDetails } = await generate(tree);
+        const { outOfSyncDetails } = await writePackageSchemes(tree);
 
         expect(outOfSyncDetails.toSorted()).toStrictEqual([DEFAULT, SCHEME]);
     });
@@ -93,17 +93,17 @@ describe('package-schemes sync generator', () => {
     it('leaves a scheme and its default plan listing what SwiftPM declares byte for byte as written', async ({ workspace, tree }) => {
         workspace.write({ [SCHEME]: built(['Core', 'Middle', 'Tool'].map((name) => actionEntry(name))), [DEFAULT]: tested([testTarget('CoreTests'), testTarget('MiddleTests')]) });
 
-        await generate(tree);
+        await writePackageSchemes(tree);
 
         expect(tree.listChanges()).toStrictEqual([]);
     });
 
     it('changes nothing on a run over its own output', async ({ workspace, tree }) => {
-        await generate(tree);
+        await writePackageSchemes(tree);
         flushChanges(workspace.root, tree.listChanges());
         const synced = new FsTree(workspace.root, false);
 
-        await generate(synced);
+        await writePackageSchemes(synced);
 
         expect(synced.listChanges()).toStrictEqual([]);
     });
@@ -126,7 +126,7 @@ describe('package-schemes sync generator', () => {
 )\n`;
         workspace.write({ ...swiftpm({ 'Package.swift': packageWithHelpers }), [SCHEME]: built([actionEntry('Core'), actionEntry('SupportLeaf'), actionEntry('Shared', 'container:', TEST_ONLY)]), [DEFAULT]: tested([testTarget('CoreTests')]) });
 
-        const { outOfSyncDetails } = await generate(tree);
+        const { outOfSyncDetails } = await writePackageSchemes(tree);
         const byName = flagsByTarget(await entries(read(tree, SCHEME)));
 
         expect({ outOfSyncDetails, byName }).toStrictEqual({ outOfSyncDetails: [SCHEME], byName: { Core: FLAGS, Loose: FLAGS, TestSupport: FLAGS, SupportLeaf: TEST_ONLY, SupportMid: TEST_ONLY, Shared: FLAGS, App: FLAGS, Tool: FLAGS } });
@@ -139,7 +139,7 @@ describe('package-schemes sync generator', () => {
             [DEFAULT]: tested([testTarget('CoreTests')]),
         });
 
-        await generate(tree);
+        await writePackageSchemes(tree);
         const byName = flagsByTarget(await entries(read(tree, SCHEME)));
 
         expect(byName).toStrictEqual({ Core: { ...BUILDABLE, buildForTesting: 'NO' }, Helper: TEST_ONLY });

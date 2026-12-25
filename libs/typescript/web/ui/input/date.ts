@@ -220,14 +220,14 @@ const DatePickerModel = Schema.Struct({
 
 const listDays = (start: DateTime.Utc, end: DateTime.Utc) => Array.makeBy(Math.round(Duration.toDays(DateTime.distance(start, end))), (index) => DateTime.add(start, { days: index }));
 
-const findRefusal = ({ nights, minimum, maximum, unavailable = Function.constFalse }: typeof DatePickerProps.Type, selectedDays: readonly DateTime.Utc[], locale: Intl.Locale): string | undefined => {
-    const words = texts(locale);
+const findRejection = ({ nights, minimum, maximum, unavailable = Function.constFalse }: typeof DatePickerProps.Type, selectedDays: readonly DateTime.Utc[], locale: Intl.Locale): string | undefined => {
+    const labels = texts(locale);
     const describeDay = (day: DateTime.Utc) => Format.of(locale).date(day, { ...numericDate, calendar: resolveCalendar(locale) });
     const [start, end] = selectedDays;
     const stayNights = start === undefined || end === undefined ? [] : listDays(start, end);
     return [
-        ...selectedDays.flatMap((day) => [minimum !== undefined && DateTime.isLessThan(day, minimum) && words.earliest(describeDay(minimum)), maximum !== undefined && DateTime.isGreaterThan(day, maximum) && words.latest(describeDay(maximum))]),
-        ...(nights ? stayNights : selectedDays).map((day) => unavailable(day)).map((reason) => (reason === true ? words.unavailable : reason)),
+        ...selectedDays.flatMap((day) => [minimum !== undefined && DateTime.isLessThan(day, minimum) && labels.earliest(describeDay(minimum)), maximum !== undefined && DateTime.isGreaterThan(day, maximum) && labels.latest(describeDay(maximum))]),
+        ...(nights ? stayNights : selectedDays).map((day) => unavailable(day)).map((reason) => (reason === true ? labels.unavailable : reason)),
     ].find(Predicate.isString);
 };
 
@@ -239,8 +239,8 @@ const readDraft = (props: typeof DatePickerProps.Type, { drafts, partialDates }:
         : Result.fromOption(parseDate(text, locale), () => texts(locale).unreadable(describePattern(locale))).pipe(
               Result.flatMap((day) => {
                   const nextDates = replaceAt(dates, index, day);
-                  const refusal = findRefusal(props, Array.sort(nextDates.filter(Predicate.isNotNull), DateTime.Order), locale);
-                  return refusal === undefined ? Result.succeed(nextDates) : Result.fail(refusal);
+                  const rejection = findRejection(props, Array.sort(nextDates.filter(Predicate.isNotNull), DateTime.Order), locale);
+                  return rejection === undefined ? Result.succeed(nextDates) : Result.fail(rejection);
               }),
           );
 };
@@ -270,8 +270,8 @@ const DatePicker = Html.component({ name: 'InputDate', props: DatePickerProps, m
     },
     parts: (p, { open, month, today, drafts, invalidInputs, partialDates, firstNight }) => {
         const { days, range, nights, minimum, maximum, unavailable = Function.constFalse, disabled, readOnly } = p.props;
-        const words = texts(p.reads.locale);
-        const { locale = words.locale } = p.reads;
+        const labels = texts(p.reads.locale);
+        const { locale = labels.locale } = p.reads;
         const calendar = resolveCalendar(locale);
         const dates = partialDates ?? Array.makeBy(range ? 2 : 1, (index) => days[index] ?? null);
         const earliestDay = DateTime.add(DateTime.removeTime(month), { days: -75 });
@@ -304,15 +304,20 @@ const DatePicker = Html.component({ name: 'InputDate', props: DatePickerProps, m
                     .on('click', () => (isCheckout ? Messages.Picked({ days: [anchor, date] }) : stayStart))
                     .on('keydown', ({ key }) => (key === 'Escape' && firstNight !== null ? Messages.ChangedFirstNight({ firstNight: null }) : undefined));
             });
+            const weekdayNames = weekdays.map(({ short, long }, column) => {
+                const date = months[0].weeks[0]?.[column];
+                return { long, short: short === long && date !== undefined ? DateTime.formatUtc(date, { locale: locale.toString(), weekday: 'narrow' }) : short };
+            });
             return {
-                words,
+                labels,
                 today,
                 input,
                 selectDays,
                 errors: Array.dedupe(invalidInputs.flatMap((index) => Result.match(readDraft(p.props, { drafts, partialDates }, index, locale), { onFailure: (reason) => [reason], onSuccess: () => [] }))),
                 popover: decorate({ ...popover, popup: p.part(popover.popup, (b) => b.onMount(FocusSelectedDay())) }, 'Popover'),
-                calendar: decorate({ months, weekdays, dayNumber, root, previous, next, weekday }, 'Calendar'),
+                calendar: decorate({ months, weekdays: weekdayNames, dayNumber, root, previous, next, weekday }, 'Calendar'),
                 selectNight,
+                triggerId: p.id('trigger'),
                 describeUnavailable: (date: DateTime.Utc) => [unavailable(date)].find(Predicate.isString),
             };
         };
@@ -360,16 +365,16 @@ const InputDate = <Msg, R = never>(h: Html.H<Msg>, options: Options<Msg, R>) => 
                     days.map((day, index) => replaceParts(instants[index] ?? toZoned(epoch, timeZone), { ...Struct.pick(DateTime.toPartsUtc(day), ['year', 'month', 'day']), ...(instants[index] === undefined && { hour: 0, minute: 0, second: 0, millisecond: 0 }) })),
                 ),
         },
-        view: ({ words, today, input, selectDays, errors, popover, calendar, selectNight, describeUnavailable }) =>
-            InputField(h, { ...frame, errors: [...(frame.errors ?? []), ...errors], named: range || hasTime ? 'legend' : 'label', framed: true, filled: value !== null }, (field) => {
+        view: ({ labels, today, input, selectDays, errors, popover, calendar, selectNight, triggerId, describeUnavailable }) =>
+            InputField(h, { ...frame, errors: [...(frame.errors ?? []), ...errors], labelElement: range || hasTime ? 'legend' : 'label', hasFrame: true, filled: value !== null }, (field) => {
                 const hasSeveralInputs = range || hasTime;
                 const labelInput = (label: string) => (hasSeveralInputs ? field.member(h.input).attr('aria-label', label) : field.control(h.input));
                 const inputLabels = range
                     ? ([
-                          { day: words.start, time: words.startTime },
-                          { day: words.end, time: words.endTime },
+                          { day: labels.start, time: labels.startTime },
+                          { day: labels.end, time: labels.endTime },
                       ] as const)
-                    : ([{ day: frame.label, time: words.time }] as const);
+                    : ([{ day: frame.label, time: labels.time }] as const);
                 const iconButton = { variant: 'ghost', size: 'xs', shape: 'square' } as const;
                 const inputs = inputLabels.flatMap((label, inputIndex) => [
                     inputIndex === 0 ? undefined : h.span.key(`separator-${inputIndex}`).attr('aria-hidden', 'true').children('–'),
@@ -391,7 +396,7 @@ const InputDate = <Msg, R = never>(h: Html.H<Msg>, options: Options<Msg, R>) => 
                 ]);
                 return (hasSeveralInputs ? field.group(h.div) : h.div).attrs({ part: 'dateInputs' }).children(
                     inputs,
-                    popover.trigger({ element: decorate(h.button, 'button', iconButton).attr('aria-label', words.open), disabled: field.disabled }).children(Icon(h, CalendarDays)),
+                    popover.trigger({ element: decorate(h.button, 'button', iconButton).attrs({ id: triggerId, 'aria-label': labels.open }), disabled: field.disabled }).children(Icon(h, CalendarDays)),
                     popover.portal(h.div)?.children(
                         popover.positioner(h.div).children(
                             decorate(popover.popup(h.div), 'popup')
@@ -401,9 +406,9 @@ const InputDate = <Msg, R = never>(h: Html.H<Msg>, options: Options<Msg, R>) => 
                                         calendar.months.map((month, index) =>
                                             h.section.key(`${index}`).children(
                                                 h.header.children(
-                                                    calendar.previous(decorate(h.button, 'button', iconButton).attr('aria-label', words.previous)).children(Icon(h, ChevronLeft, { directional: true })),
+                                                    calendar.previous(decorate(h.button, 'button', iconButton).attr('aria-label', labels.previous)).children(Icon(h, ChevronLeft, { directional: true })),
                                                     month.heading(h.h2).children(month.title),
-                                                    calendar.next(decorate(h.button, 'button', iconButton).attr('aria-label', words.next)).children(Icon(h, ChevronRight, { directional: true })),
+                                                    calendar.next(decorate(h.button, 'button', iconButton).attr('aria-label', labels.next)).children(Icon(h, ChevronRight, { directional: true })),
                                                 ),
                                                 month.grid(h.table).children(
                                                     h.thead.children(h.tr.children(calendar.weekdays.map(({ short }, column) => calendar.weekday({ element: h.th, index: column }).children(short)))),
@@ -431,7 +436,7 @@ const InputDate = <Msg, R = never>(h: Html.H<Msg>, options: Options<Msg, R>) => 
                                                       listInstants(preset(today)).map((instant) => DateTime.removeTime(toZoned(instant, timeZone))),
                                                   ).children(label),
                                               ),
-                                              onClear === undefined ? undefined : selectDays(decorate(h.button.key('clear'), 'button', { variant: 'ghost', size: 's' }), []).children(words.clear),
+                                              onClear === undefined ? undefined : selectDays(decorate(h.button.key('clear'), 'button', { variant: 'ghost', size: 's' }), []).children(labels.clear),
                                           ),
                                 ),
                         ),

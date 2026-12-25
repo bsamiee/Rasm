@@ -1,22 +1,22 @@
 import { assert, describe, it } from '@effect/vitest';
 import { assertSome } from '@effect/vitest/utils';
 import { ConformanceReport } from '@rasm/pdf/conformance/report';
-import { Document } from '@rasm/pdf/document';
+import { PdfDocument } from '@rasm/pdf/document';
 import { Metadata } from '@rasm/pdf/interchange/metadata';
 import { DateTime, Effect, Schema, Struct } from 'effect';
 import { vi } from 'vitest';
-import { qpdf } from '#/qpdf';
+import { readWithQpdf } from '#/read-with-qpdf';
 import { samplePdf } from '#/sample-pdf';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const packet = (document: Document) => document.use('packet', (pdf) => pdf.getTrailer().get('Root', 'Metadata').readStream().asString());
+const readPacket = (document: PdfDocument) => document.use('packet', (pdf) => pdf.getTrailer().get('Root', 'Metadata').readStream().asString());
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const describedBy = Effect.fnUntraced(function* (xmp: string) {
+const openWithXmp = Effect.fnUntraced(function* (xmp: string) {
     const document = yield* samplePdf({});
     yield* document.use('packet', (pdf) => {
         pdf.getTrailer()
@@ -40,7 +40,7 @@ describe('document metadata', () => {
             yield* Metadata.write(document, { info: Struct.Record(['CreationDate', 'ModDate'], DateTime.add(instant, { milliseconds: 400 })), claims: ['vt1'] });
             assert.deepStrictEqual((yield* Metadata.read(document)).info.CreationDate, instant);
             assert.strictEqual(yield* document.use('date', (pdf) => pdf.getTrailer().get('Info', 'CreationDate').asString()), `D:${spelled.replaceAll(/[\-:T]/gv, '')}`);
-            assert.includeMembers((yield* packet(document)).match(/<(?<name>[\w:]+)>[^<]+<\/\k<name>>/gv) ?? [], [`<xmp:CreateDate>${spelled}</xmp:CreateDate>`, `<pdfvtid:GTS_PDFVTModDate>${spelled}</pdfvtid:GTS_PDFVTModDate>`]);
+            assert.includeMembers((yield* readPacket(document)).match(/<(?<name>[\w:]+)>[^<]+<\/\k<name>>/gv) ?? [], [`<xmp:CreateDate>${spelled}</xmp:CreateDate>`, `<pdfvtid:GTS_PDFVTModDate>${spelled}</pdfvtid:GTS_PDFVTModDate>`]);
         }),
         { arbitrary: { runs: 8 } },
     );
@@ -66,20 +66,20 @@ describe('document metadata', () => {
     it.effect(
         'writes titles, language, and claims while keeping a title in another language',
         Effect.fnUntraced(function* () {
-            const document = yield* describedBy(
+            const document = yield* openWithXmp(
                 '<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description rdf:about="" xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title><rdf:Alt><rdf:li xml:lang="x-default">Old</rdf:li><rdf:li xml:lang="fr">Titre</rdf:li></rdf:Alt></dc:title></rdf:Description></rdf:RDF></x:xmpmeta>',
             );
             const info = { Title: 'New', Author: 'Writer', Subject: 'Spec', Keywords: 'pdf,xmp', Trapped: 'False' } as const;
             yield* Metadata.write(document, { info, language: new Intl.Locale('en-US'), displayTitle: true, claims: ['2b', 'ua1'] });
             const bytes = yield* document.save();
-            const saved = yield* Document.open(bytes);
-            const read = yield* qpdf(bytes);
+            const saved = yield* PdfDocument.open(bytes);
+            const read = yield* readWithQpdf(bytes);
             const properties = yield* Metadata.read(saved);
             assert.containSubset(properties.info, info);
             assert.deepStrictEqual([properties.displayTitle, properties.claims], [true, ['2b', 'ua1']]);
             assertSome(properties.language, new Intl.Locale('en-US'));
             assert.deepStrictEqual([read('trailer', '/Info', '/Title'), read('trailer', '/Info', '/Trapped'), read('trailer', '/Root', '/Lang'), read('trailer', '/Root', '/ViewerPreferences', '/DisplayDocTitle')], ['u:New', '/False', 'u:en-US', true]);
-            assert.match(yield* packet(saved), /<rdf:li xml:lang="x-default">New<\/rdf:li><rdf:li xml:lang="fr">Titre<\/rdf:li>/v);
+            assert.match(yield* readPacket(saved), /<rdf:li xml:lang="x-default">New<\/rdf:li><rdf:li xml:lang="fr">Titre<\/rdf:li>/v);
         }),
     );
 
@@ -91,7 +91,7 @@ describe('document metadata', () => {
                 [['2b', 'x4'], ['2b']] as const,
                 Effect.fnUntraced(function* (claims) {
                     yield* Metadata.write(document, { claims });
-                    const read = yield* qpdf(document);
+                    const read = yield* readWithQpdf(document);
                     return [(yield* Metadata.read(document)).claims, read('trailer', '/Info', '/GTS_PDFXVersion'), read('trailer', '/Info', '/part')];
                 }),
             );
@@ -106,7 +106,7 @@ describe('document metadata', () => {
         'describes the properties of claims beside those another program described, as PDF/A requires',
         Effect.fnUntraced(function* () {
             const { document } = yield* Effect.flatMap(samplePdf({}), (plain) => ConformanceReport.convert(plain, '2b'));
-            const archived = yield* packet(document);
+            const archived = yield* readPacket(document);
             yield* document.use('packet', (pdf) =>
                 pdf
                     .getTrailer()
@@ -120,7 +120,7 @@ describe('document metadata', () => {
             );
             yield* Metadata.write(document, { claims: ['2b', 'ua1', 'x4'] });
             const { findings } = yield* ConformanceReport.validate(document, '2b');
-            assert.deepStrictEqual([(yield* packet(document)).includes('studio:Job'), findings], [true, []]);
+            assert.deepStrictEqual([(yield* readPacket(document)).includes('studio:Job'), findings], [true, []]);
         }),
     );
 
@@ -128,7 +128,7 @@ describe('document metadata', () => {
         'prefers a packet written as attributes to document information, and withdraws its claim within the space it had',
         Effect.fnUntraced(function* () {
             const packed = `<?xpacket begin="\u{FEFF}" id="W5M0MpCehiHzreSzNTczkc9d"?><x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description rdf:about="" xmlns:pdf="http://ns.adobe.com/pdf/1.3/" xmlns:pdfaid="http://www.aiim.org/pdfa/ns/id/" pdf:Producer="Stated" pdfaid:part="2" pdfaid:conformance="B"/></rdf:RDF></x:xmpmeta>${' '.repeat(200)}<?xpacket end="w"?>`;
-            const document = yield* describedBy(packed);
+            const document = yield* openWithXmp(packed);
             yield* document.use('producer', (pdf) => {
                 pdf.getTrailer().get('Info').put('Producer', pdf.newString('Superseded'));
             });
@@ -142,14 +142,14 @@ describe('document metadata', () => {
                     ['Stated', []],
                 ],
             );
-            assert.lengthOf(yield* packet(document), packed.length);
+            assert.lengthOf(yield* readPacket(document), packed.length);
         }),
     );
 
     it.effect(
         'calls a broken metadata packet malformed',
         Effect.fnUntraced(function* () {
-            const { reason } = yield* Effect.flip(Metadata.read(yield* describedBy('<not-valid-xml')));
+            const { reason } = yield* Effect.flip(Metadata.read(yield* openWithXmp('<not-valid-xml')));
             assert.deepStrictEqual(reason, { _tag: 'Malformed' });
         }),
     );

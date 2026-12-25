@@ -8,7 +8,7 @@
         {
             "name": "delegate",
             "source": { "source": "archive", "url": "https://github.com/bsamiee/Rasm/releases/download/%40rasm/delegate%400.2.1/delegate.zip" },
-            "description": "Claude Code background agents for outside agent commands, with skills for Antigravity and Codex runs, path audits, and scored reviews across models",
+            "description": "Claude Code background agents for external agent commands, with skills for Antigravity and Codex runs, path audits, and scored reviews across models",
             "author": { "name": "Bardia Samiee" }
         },
         { "name": "design", "source": "./plugins/shared/design" },

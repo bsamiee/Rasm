@@ -1,99 +1,44 @@
-import { ActionMenu } from '@rasm/web-ui/collection/action-menu';
-import { Choice } from '@rasm/web-ui/form/choice';
-import { FormField } from '@rasm/web-ui/form/field';
-import { Array, Match, Option, Record, Schema, String, Struct } from 'effect';
+import { InputChoice } from '@rasm/web-ui/input/choice';
+import { InputSelect } from '@rasm/web-ui/input/select';
+import { InputText } from '@rasm/web-ui/input/text';
+import type { Localized } from '@rasm/web-ui/localization';
+import { Array, Match, Record, String, Struct } from 'effect';
 import type { View } from 'effect/ui';
-import type { Html } from 'effect/ui/html';
-import { Button, Slider } from 'effect/ui/kit';
+import { FocalPoint } from '#/editor/focal-point';
 import { Asset } from '#/model/asset';
-import { Labels } from '#/model/labels';
 import { Placement } from '#/model/placement';
 import type { Portfolio } from '#/model/portfolio';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const roles = [
-    { value: 'drawing', label: 'Drawing (full sheet)' },
-    { value: 'photograph', label: 'Photograph' },
-] as const satisfies Array.NonEmptyReadonlyArray<{ readonly value: Extract<(typeof Portfolio.Composition)['Type']['items'][number], { readonly kind: 'image' }>['role']; readonly label: string }>;
+const roles = { drawing: 'Drawing (full sheet)', photograph: 'Photograph' } as const satisfies Record.ReadonlyRecord<Extract<(typeof Portfolio.Composition)['Type']['items'][number], { readonly kind: 'image' }>['role'], string>;
 
-const framings = [
-    { value: 'contain', label: 'Fit whole image', framing: { mode: 'contain' } },
-    { value: 'cover', label: 'Crop to frame', framing: { mode: 'cover', x: 50, y: 50 } },
-] as const;
+const framings = { contain: { mode: 'contain' }, cover: { mode: 'cover', x: 50, y: 50 } } as const;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const present = <K extends 'caption' | 'alt' | 'description'>(key: K, input: string) => (String.isNonEmpty(input) ? Record.singleton(key, input) : undefined);
 
-const SheetMenu = ActionMenu.of(Asset.Sheet);
-
-const PosterMenu = ActionMenu.of(Asset.cases.image);
-
-const RoleChoice = Choice.of(Schema.Literals(Array.map(roles, Struct.get('value'))));
-
-const FramingChoice = Choice.of(Schema.Literals(Array.map(framings, Struct.get('value'))));
-
 const PlacementFields = <Msg, R = never>(
-    h: Html.H<Msg>,
+    h: Localized<Msg>,
     options: { readonly prefix: string; readonly value: (typeof Portfolio.Composition)['Type']['items'][number]; readonly assets: typeof Asset.Library.Service; readonly onChange: (value: (typeof Portfolio.Composition)['Type']['items'][number]) => Msg; readonly children?: View.Content<Msg, R> },
 ) => {
     const { prefix, value, assets, onChange, children } = options;
-    const specific = Match.value(value).pipe(
+    const kindFields = Match.value(value).pipe(
         Match.discriminatorsExhaustive('kind')({
             pdf: (pdf) =>
-                SheetMenu(h, { key: `${prefix}-sheet`, props: { label: Asset.sheetLabel(pdf.page, pdf.asset), ariaLabel: 'Sheet', items: Array.map(Asset.sheets(pdf.asset), (page) => ({ value: page, label: Asset.sheetLabel(page, pdf.asset) })) }, onEmit: { Picked: ({ value: page }) => onChange({ ...pdf, page }) } }),
-            image: (image) => {
-                const cover = image.role === 'photograph' && image.framing.mode === 'cover' ? image.framing : undefined;
-                return [
-                    RoleChoice(h, {
-                        key: `${prefix}-role`,
-                        props: { label: 'Image use', value: image.role, options: roles },
-                        onEmit: { Changed: (picked) => onChange({ ...Struct.pick(image, ['kind', 'asset', 'caption', 'alt', 'description']), ...(picked.value === 'photograph' ? { role: picked.value, framing: { mode: 'contain' as const } } : { role: picked.value }) }) },
-                    }),
-                    ...(image.role === 'photograph'
-                        ? [
-                              FramingChoice(h, {
-                                  key: `${prefix}-framing`,
-                                  props: { label: 'Framing', value: image.framing.mode, options: Array.map(framings, Struct.pick(['value', 'label'])) },
-                                  onEmit: {
-                                      Changed: (picked) =>
-                                          Array.findFirst(framings, (row) => row.value === picked.value).pipe(
-                                              Option.map((row) => onChange({ ...image, framing: row.framing })),
-                                              Option.getOrUndefined,
-                                          ),
-                                  },
-                              }),
-                              ...(cover === undefined
-                                  ? []
-                                  : [
-                                        h.div
-                                            .class('field-pair')
-                                            .children(
-                                                Record.collect({ x: 'Horizontal', y: 'Vertical' } as const, (axis, direction) =>
-                                                    Slider(h, {
-                                                        key: `${prefix}-focus-${axis}`,
-                                                        props: { value: cover[axis], min: Placement.focalPointRange.minimum, max: Placement.focalPointRange.maximum },
-                                                        onEmit: {
-                                                            Moved: ({ value: position }) => (typeof position === 'number' ? onChange({ ...image, framing: { ...cover, [axis]: position } }) : undefined),
-                                                            Committed: ({ value: position }) => (typeof position === 'number' ? onChange({ ...image, framing: { ...cover, [axis]: position } }) : undefined),
-                                                        },
-                                                        view: (slider) =>
-                                                            slider
-                                                                .root(h.div.class('slider'))
-                                                                .children(
-                                                                    h.span.attr('data-field-label', '').children(`${direction} focal point`),
-                                                                    slider.value(h.output).children(`${cover[axis]}`),
-                                                                    slider.control(slider.track(h.div.class('slider-track'))).children(slider.thumb({ element: h.div.class('slider-thumb'), input: h.input.attr('aria-label', `${direction} focal point`) })),
-                                                                ),
-                                                    }),
-                                                ),
-                                            ),
-                                    ]),
-                          ]
-                        : []),
-                ];
-            },
+                InputSelect(h, {
+                    key: `${prefix}-sheet`,
+                    label: 'Sheet',
+                    value: pdf.page.number,
+                    options: Asset.sheets(pdf.asset).map((page) => ({ value: page.number, label: Asset.sheetLabel(page, pdf.asset) })),
+                    onCommit: (number) => onChange({ ...pdf, page: Asset.sheets(pdf.asset).find((page) => page.number === number) ?? pdf.page }),
+                }),
+            image: (image) => [
+                InputChoice(h, { key: `${prefix}-role`, label: 'Image use', value: image.role, options: roles, onCommit: (role) => onChange({ ...Struct.pick(image, ['kind', 'asset', 'caption', 'alt', 'description']), ...(role === 'photograph' ? { role, framing: { mode: 'contain' as const } } : { role }) }) }),
+                image.role === 'photograph' ? InputChoice(h, { key: `${prefix}-framing`, label: 'Framing', value: image.framing.mode, options: { contain: 'Fit whole image', cover: 'Crop to frame' }, onCommit: (mode) => onChange({ ...image, framing: framings[mode] }) }) : undefined,
+                image.role === 'photograph' && image.framing.mode === 'cover' ? FocalPoint(h, { key: `${prefix}-focus`, props: { asset: image.asset, ...Struct.pick(image.framing, ['x', 'y']) }, onEmit: { Moved: ({ x, y }) => onChange({ ...image, framing: { mode: 'cover', x, y } }) } }) : undefined,
+            ],
             video: (video) => {
                 const images = Record.values(assets).filter(Asset.guards.image);
                 return h.div
@@ -101,16 +46,15 @@ const PlacementFields = <Msg, R = never>(
                     .attr('data-stack', 'xs')
                     .children(
                         Array.isReadonlyArrayNonEmpty(images) &&
-                            PosterMenu(h, {
+                            InputSelect(h, {
                                 key: `${prefix}-poster`,
-                                props: { label: video.poster === undefined ? 'Choose poster image' : Labels.joinDetails(['Poster', video.poster.name]), ariaLabel: 'Video poster', items: Array.map(images, (asset) => ({ value: asset, label: asset.name })) },
-                                onEmit: { Picked: ({ value: poster }) => onChange({ ...video, poster }) },
+                                label: 'Video poster',
+                                placeholder: 'Choose poster image',
+                                value: video.poster?.id ?? null,
+                                options: images.map(({ id, name }) => ({ value: id, label: name })),
+                                onCommit: (id) => onChange({ ...video, poster: images.find((image) => image.id === id) ?? images[0] }),
+                                onClear: onChange(Struct.omit(video, ['poster'])),
                             }),
-                        video.poster === undefined
-                            ? undefined
-                            : Button(h, { onPress: onChange(Struct.omit(video, ['poster'])) })
-                                  .class('button', 'button-ghost')
-                                  .children('Clear poster'),
                         h.p.class('hint').children('Poster shows before playback. Videos with speech or meaningful audio need burned-in captions. Transcripts do not replace captions'),
                     );
             },
@@ -121,38 +65,34 @@ const PlacementFields = <Msg, R = never>(
         .attr('data-stack', 'xs')
         .children(
             h.span.class('caption').children(value.asset.name),
-            FormField(h, {
+            InputText(h, {
                 key: `${prefix}-caption`,
-                props: { label: 'Caption', value: value.caption ?? '' },
-                onEmit: {
-                    Edited: ({ value: caption }) => {
-                        const { caption: _, ...rest } = value;
-                        return onChange({ ...rest, ...present('caption', caption) });
-                    },
-                    Left: () => undefined,
+                label: 'Caption',
+                value: value.caption ?? '',
+                onUpdate: (caption) => {
+                    const { caption: _, ...rest } = value;
+                    return onChange({ ...rest, ...present('caption', caption) });
                 },
             }),
-            specific,
-            FormField(h, {
+            kindFields,
+            InputText(h, {
                 key: `${prefix}-alt`,
-                props: { label: 'Accessible description', placeholder: 'What image or sheet conveys', value: value.alt ?? '' },
-                onEmit: {
-                    Edited: ({ value: alt }) => {
-                        const { alt: _, ...rest } = value;
-                        return onChange({ ...rest, ...present('alt', alt) });
-                    },
-                    Left: () => undefined,
+                label: 'Accessible description',
+                placeholder: 'What image or sheet conveys',
+                value: value.alt ?? '',
+                onUpdate: (alt) => {
+                    const { alt: _, ...rest } = value;
+                    return onChange({ ...rest, ...present('alt', alt) });
                 },
             }),
-            FormField(h, {
+            InputText(h, {
                 key: `${prefix}-description`,
-                props: { label: Placement.descriptionLabel(value), type: 'textarea', value: value.description ?? '' },
-                onEmit: {
-                    Edited: ({ value: description }) => {
-                        const { description: _, ...rest } = value;
-                        return onChange({ ...rest, ...present('description', description) });
-                    },
-                    Left: () => undefined,
+                label: Placement.descriptionLabel(value),
+                rows: 3,
+                value: value.description ?? '',
+                onUpdate: (description) => {
+                    const { description: _, ...rest } = value;
+                    return onChange({ ...rest, ...present('description', description) });
                 },
             }),
             children,

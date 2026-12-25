@@ -1,9 +1,9 @@
 import { assert, describe, it } from '@effect/vitest';
-import { Document } from '@rasm/pdf/document';
+import { PdfDocument } from '@rasm/pdf/document';
 import { Destination } from '@rasm/pdf/interactive/destination';
 import { OutlineItem } from '@rasm/pdf/interactive/outline-item';
 import { Effect } from 'effect';
-import { qpdf } from '#/qpdf';
+import { readWithQpdf } from '#/read-with-qpdf';
 import { samplePdf } from '#/sample-pdf';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
@@ -24,8 +24,8 @@ describe('document outline', () => {
             ];
             yield* OutlineItem.write(document, outline);
             const bytes = yield* document.save();
-            const read = yield* qpdf(bytes);
-            assert.deepStrictEqual(yield* Effect.flatMap(Document.open(bytes), OutlineItem.read), outline);
+            const read = yield* readWithQpdf(bytes);
+            assert.deepStrictEqual(yield* Effect.flatMap(PdfDocument.open(bytes), OutlineItem.read), outline);
             assert.deepStrictEqual(
                 [
                     ['outlines', 0],

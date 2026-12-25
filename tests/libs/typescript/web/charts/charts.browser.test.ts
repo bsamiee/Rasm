@@ -2,13 +2,13 @@ import 'virtual:@rasm/web-ui/theme.css';
 import { assert, it } from '@effect/vitest';
 import { emulateMedia } from '@rasm/testing/web/emulate-media';
 import { Effect } from 'effect';
-import { drawChart } from '#/fixtures/drawn-chart.browser';
+import { drawChart } from '#/fixtures/draw-chart.browser';
 import { LiveLineCases } from '#/live-line.cases';
 import { StackedBarCases } from '#/stacked-bar.cases';
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-it.effect(
+it.live(
     'keeps its parts apart and its tooltip opaque on a page with no other stylesheet',
     Effect.fnUntraced(function* () {
         const { container, middle, point } = yield* drawChart(StackedBarCases.sales);
@@ -31,14 +31,14 @@ it.effect(
     }),
 );
 
-it.effect(
+it.live(
     'gives texts the ink of the system in forced colors, and keeps each series in the color of its entry',
     Effect.fnUntraced(function* () {
         yield* emulateMedia({ forcedColors: 'active' });
         const { container } = yield* drawChart(StackedBarCases.sales);
         const label = yield* Effect.fromNullishOr(container.querySelector<SVGTextElement>('svg text'));
         const fills = (series: string) => [...container.querySelectorAll(`[data-series=${series}]`)].map((mark) => getComputedStyle(mark).fill);
-        const entries = yield* Effect.forEach(container.querySelectorAll('[part~=Chart-legendItem]'), (entry) => Effect.map(Effect.fromNullishOr(entry.querySelector('[part~=Chart-swatch] > *')), (key) => ({ series: entry.textContent, color: getComputedStyle(key).fill })));
+        const entries = yield* Effect.forEach(container.querySelectorAll('[part~=Chart-legendItem]'), (entry) => Effect.map(Effect.fromNullishOr(entry.querySelector('[part~=Chart-key] > *')), (key) => ({ series: entry.textContent, color: getComputedStyle(key).fill })));
         container.style.color = 'CanvasText';
 
         assert.strictEqual(getComputedStyle(label).fill, getComputedStyle(container).color);
@@ -47,13 +47,13 @@ it.effect(
     }),
 );
 
-it.effect(
+it.live(
     'draws its axes twice as strong for a reader who asks for more contrast',
     Effect.fnUntraced(function* () {
         const strokeOf = Effect.fnUntraced(function* () {
             const { container } = yield* drawChart(StackedBarCases.sales);
             return Number.parseFloat(getComputedStyle(yield* Effect.fromNullishOr(container.querySelector('.ts-chart__axes line'))).strokeWidth);
-        });
+        }, Effect.scoped);
         const usual = yield* strokeOf();
         yield* emulateMedia({ contrast: 'more' });
 
@@ -61,7 +61,7 @@ it.effect(
     }),
 );
 
-it.effect(
+it.live(
     'keeps the newest value and its arrow on one line, inside the plot',
     Effect.fnUntraced(function* () {
         const { container } = yield* drawChart(LiveLineCases.paused);

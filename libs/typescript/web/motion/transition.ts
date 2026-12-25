@@ -36,47 +36,47 @@ class Transition extends Schema.Class<Transition, { readonly brand: unique symbo
     }
 
     between(from: number, to: number, velocity = 0): (elapsed: Duration.Input) => { readonly value: number; readonly velocity: number; readonly settled: boolean } {
-        const { at } = responseOf(this.curve);
+        const { sample } = responseOf(this.curve);
         return (elapsed) => {
-            const { moved, speed, settled } = at(Duration.toMillis(elapsed), to - from, velocity);
-            return settled ? { value: to, velocity: 0, settled } : { value: from + moved, velocity: speed, settled };
+            const { distance, speed, settled } = sample(Duration.toMillis(elapsed), to - from, velocity);
+            return settled ? { value: to, velocity: 0, settled } : { value: from + distance, velocity: speed, settled };
         };
     }
 
     timing(velocity = 0): { readonly duration: number; readonly easing: string } {
-        const at = this.between(0, 1, velocity);
+        const sample = this.between(0, 1, velocity);
         const next = (elapsed: number) => {
-            const { value, settled } = at(elapsed);
+            const { value, settled } = sample(elapsed);
             return { value, done: settled };
         };
         const duration = Curve.guards.Bezier(this.curve) ? Duration.toMillis(this.curve.duration) : Math.min(calcGeneratorDuration({ calculatedDuration: null, next }, 1), maxGeneratorDuration);
-        return { duration, easing: Curve.guards.Bezier(this.curve) ? cubicBezierAsString(this.curve.points) : generateLinearEasing((progress) => at(progress * duration).value, duration) };
+        return { duration, easing: Curve.guards.Bezier(this.curve) ? cubicBezierAsString(this.curve.points) : generateLinearEasing((progress) => sample(progress * duration).value, duration) };
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const responseOf = Function.memoize((curve: typeof Curve.Type) => {
-    const vibrating = (frequency: number, options: SpringOptions) => {
+    const makeSpring = (frequency: number, options: SpringOptions) => {
         const { damping, mass } = getSpringOptions(options);
         const step = spring({ ...options, ...PRECISE, keyframes: [0, 1] });
         const impulse = spring({ ...options, ...PRECISE, keyframes: [0, 0], velocity: 1 });
-        const at = (millis: number, span: number, velocity: number) => {
-            const moved = span * step.next(millis).value + velocity * impulse.next(millis).value;
+        const sample = (millis: number, span: number, velocity: number) => {
+            const distance = span * step.next(millis).value + velocity * impulse.next(millis).value;
             const speed = span * (step.velocity?.(millis) ?? 0) + velocity * (impulse.velocity?.(millis) ?? 0);
             const rest = (Math.abs(span) + Math.abs(velocity) / frequency) * REST;
-            return { moved, speed, settled: Math.abs(span - moved) <= rest && Math.abs(speed) <= rest * frequency };
+            return { distance, speed, settled: Math.abs(span - distance) <= rest && Math.abs(speed) <= rest * frequency };
         };
-        return { at, decay: damping / (2 * mass) };
+        return { sample, decay: damping / (2 * mass) };
     };
     return Curve.match(curve, {
-        Spring: ({ visualDuration, bounce }) => vibrating((2 * Math.PI) / Duration.toSeconds(visualDuration), { visualDuration: Duration.toSeconds(visualDuration), bounce }),
-        Physical: ({ stiffness, damping, mass }) => vibrating(Math.sqrt(stiffness / mass), { stiffness, damping, mass }),
+        Spring: ({ visualDuration, bounce }) => makeSpring((2 * Math.PI) / Duration.toSeconds(visualDuration), { visualDuration: Duration.toSeconds(visualDuration), bounce }),
+        Physical: ({ stiffness, damping, mass }) => makeSpring(Math.sqrt(stiffness / mass), { stiffness, damping, mass }),
         Bezier: ({ duration, points }) => {
             const end = Duration.toMillis(duration);
             const ease = cubicBezier(...points);
             const share = (millis: number) => (millis < end ? ease(millis / end) : 1);
-            return { at: (millis: number, span: number) => ({ moved: span * share(millis), speed: span * (share(millis + 1) - share(millis)) * 1000, settled: millis >= end }), decay: 0 };
+            return { sample: (millis: number, span: number) => ({ distance: span * share(millis), speed: span * (share(millis + 1) - share(millis)) * 1000, settled: millis >= end }), decay: 0 };
         },
     });
 });

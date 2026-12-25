@@ -5,10 +5,10 @@ import { pathToFileURL } from 'node:url';
 import { getOutputsForTargetAndConfiguration } from '@nx/devkit';
 import { automation } from '@pulumi/pulumi';
 import { executor } from '@rasm/nx/executor';
-import type { Runtime } from '@rasm/nx/runtime';
+import type { NxRuntime } from '@rasm/nx/runtime';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { Cause, ConfigProvider, Effect, MutableRef, Option, Schema, Struct } from 'effect';
-import type { Program } from '#/program';
+import type { PulumiProgram } from '#/program';
 import { PulumiProject } from '#/project';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -32,8 +32,8 @@ const stack = executor(
     }).annotate({ description: 'Applies, destroys, or previews the stack a Pulumi Automation API program returns' }),
     function* ({ cwd, scope, hosted, app, operation, exclude, dryRun }, { root, project }) {
         const workDir = resolve(root, cwd);
-        const { name: pulumiProject } = yield* NxWorkspace.decodeFile(PulumiProject.Document, posix.join(cwd, PulumiProject.file), { root });
-        const program = yield* Effect.tryPromise({ try: (): Promise<{ readonly program?: Program }> => import(pathToFileURL(createRequire(import.meta.url).resolve(workDir)).href), catch: (cause) => new Cause.UnknownError(cause, `The main module of ${cwd} does not load`) }).pipe(
+        const { name: pulumiProject } = yield* NxWorkspace.decodeFile(PulumiProject.Json, posix.join(cwd, PulumiProject.file), { root });
+        const program = yield* Effect.tryPromise({ try: (): Promise<{ readonly program?: PulumiProgram }> => import(pathToFileURL(createRequire(import.meta.url).resolve(workDir)).href), catch: (cause) => new Cause.UnknownError(cause, `The main module of ${cwd} does not load`) }).pipe(
             Effect.flatMap((loaded) => Effect.fromOption(Option.fromUndefinedOr(loaded.program), () => new Cause.NoSuchElementError(`The main module of ${cwd} exports no program`))),
         );
         const { name, organization, env, resources } = yield* program({
@@ -42,7 +42,7 @@ const stack = executor(
             ...(app !== undefined && { app: { config: resolve(root, app.config), outputs: getOutputsForTargetAndConfiguration({ project: project.name, target: app.build }, {}, project).map((output) => resolve(root, output)) } }),
         });
         const failed = (step: string) => (cause: unknown) => new Cause.UnknownError(cause, `Pulumi cannot ${step} stack ${name}`);
-        const services = yield* Effect.context<Runtime['Services']>().pipe(Effect.provide(ConfigProvider.layerAdd(ConfigProvider.fromUnknown(env), { asPrimary: true })));
+        const services = yield* Effect.context<NxRuntime['Services']>().pipe(Effect.provide(ConfigProvider.layerAdd(ConfigProvider.fromUnknown(env), { asPrimary: true })));
         const workspace = yield* Effect.tryPromise({ try: () => automation.LocalWorkspace.create({ workDir, envVars: { ...env }, program: () => Effect.runPromiseWith(services)(resources) }), catch: failed('open') });
         const qualified = organization === undefined ? name : automation.fullyQualifiedStackName(organization, pulumiProject, name);
         const opened = yield* Effect.tryPromise({ try: () => (operation === 'up' && !dryRun ? automation.Stack.createOrSelect : automation.Stack.select)(qualified, workspace), catch: failed('open') });

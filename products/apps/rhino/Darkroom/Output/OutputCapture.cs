@@ -140,10 +140,13 @@ internal sealed record OutputEdit(OutputCapture Capture, int Current) {
         .. edit.Target.Map(static target => StateShape.Of(target.GetType()).Read(CaseProperties.Instance)).IfNone([]),
     ];
 
+    private static Item<OutputTarget> Worded(OutputEdit edit, OutputTarget target)
+        => target is OutputTarget.GainMap { Container: var container } ? new(Item.Of(container).Name + nameof(OutputTarget.GainMap)) : Item.Of(target);
+
     public static Seq<Command<OutputEdit>> Commands(RhinoDoc doc)
         => [
         new Offer<OutputEdit, OutputTarget>(static _ => OutputTarget.Offered, static (edit, target) => new OutputEdit(edit.Capture.Added(target), edit.Capture.Targets.Count)) {
-            Name = "Add",
+            Name = "Add", Face = Worded,
         },
         new Offer<OutputEdit, int>(static edit => toSeq(Range(1, edit.Capture.Targets.Count)), static (edit, index) => edit with { Current = index - 1 }) { Name = "Target" },
         new Offer<OutputEdit, NameField>(static _ => toSeq(NameField.Items), static (edit, field) => edit with {
@@ -155,7 +158,7 @@ internal sealed record OutputEdit(OutputCapture Capture, int Current) {
             },
         }) { Name = "Name" },
         new Offer<OutputEdit, OutputTarget>(static _ => OutputTarget.Offered,
-            static (edit, kind) => edit.Edited(target => target.Retyped(kind))) { Name = "Format" },
+            static (edit, kind) => edit.Edited(target => target.Retyped(kind))) { Name = "Format", Face = Worded },
         new Update<OutputEdit>(static edit => edit.Edited(static _ => None)) { Name = "Remove" },
         Row.Run<OutputEdit>("Deliver", edit =>
             from rooms in DarkroomState.Of(doc).Read

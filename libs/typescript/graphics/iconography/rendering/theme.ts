@@ -14,7 +14,9 @@ const Mode = Schema.Literals(Struct.keys(AdaptiveColor.fields));
 const Unit = Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 }));
 const PartName = Schema.String.check(Schema.isPattern(/^-?[A-Z_a-z][\w\-]*$/v, { expected: 'a name an unescaped ASCII class selector reads' }));
 const Part = Schema.Struct({ ...Struct.Record(Struct.keys(PAINTS), Schema.optionalKey(AdaptiveColor.Input)), ...Struct.Record(OPACITIES, Schema.optionalKey(Unit)) }).check(Schema.isMinProperties(1));
-const Finding = Schema.TaggedUnion({ Contrast: { mode: Mode, part: Schema.Option(PartName), property: Schema.Literals(Struct.keys(PAINTS)), backdrop: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)), algorithm: Schema.Literals(Struct.keys(Color.Contrast.fields)), contrast: Schema.Finite, minimum: Schema.Finite } });
+const Finding = Schema.TaggedUnion({
+    Contrast: { mode: Mode, part: Schema.Option(PartName), property: Schema.Literals(Struct.keys(PAINTS)), backdrop: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)), algorithm: Schema.Literals(Struct.keys(Color.ContrastRequirement.fields)), contrast: Schema.Finite, minimum: Schema.Finite },
+});
 
 class IconTheme extends Schema.Class<IconTheme, { readonly brand: unique symbol }>('IconTheme')({
     color: AdaptiveColor.Input,
@@ -70,14 +72,14 @@ class IconTheme extends Schema.Class<IconTheme, { readonly brand: unique symbol 
         return [isLive ? `svg:root{color-scheme:${Mode.literals.join(' ')}}` : '', colorRules, wideGamutRules === '' ? '' : `@media (color-gamut:p3){${wideGamutRules}}`].join('');
     }
 
-    verify(backdrops: Array.NonEmptyReadonlyArray<AdaptiveColor>, level: typeof Color.Contrast.Type = Color.levels.ui): readonly (typeof Finding.Type)[] {
+    verify(backdrops: Array.NonEmptyReadonlyArray<AdaptiveColor>, requirement: typeof Color.ContrastRequirement.Type = Color.contrastRequirements.ui): readonly (typeof Finding.Type)[] {
         const paints = this.colors().map(({ part, property, color }) => ({ part, property, color: withOpacity(color, property, Option.getOrUndefined(Option.flatMap(part, (name) => Record.get(this.parts, name)))) }));
         return pipe(
             Array.Do,
             Array.bind('mode', () => (backdrops.some(({ isAdaptive }) => isAdaptive) ? Mode.literals : this.modes)),
             Array.bind('paint', () => paints),
             Array.bind('placement', () => Array.map(backdrops, (background, backdrop) => ({ background, backdrop }))),
-            Array.bind('required', () => Struct.keys(level).flatMap((algorithm) => Array.fromNullishOr(level[algorithm]).map((minimum) => ({ algorithm, minimum })))),
+            Array.bind('required', () => Struct.keys(requirement).flatMap((algorithm) => Array.fromNullishOr(requirement[algorithm]).map((minimum) => ({ algorithm, minimum })))),
             Array.let('contrast', ({ mode, paint, placement, required }) => Math.abs(paint.color[mode].contrast(placement.background[mode], { algorithm: required.algorithm }))),
             Array.filter(({ contrast, required }) => contrast < required.minimum),
             Array.map(({ mode, paint: { part, property }, placement: { backdrop }, required, contrast }) => Finding.cases.Contrast.make({ mode, part, property, backdrop, contrast, ...required })),

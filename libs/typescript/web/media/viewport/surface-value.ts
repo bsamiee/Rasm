@@ -55,30 +55,30 @@ const SurfaceValue = Object.assign(Kinds, {
             },
             options: { value: Kinds.pipe(Schema.withConstructorDefault(Effect.sync(() => Kinds.cases.Height.make({})))) },
         },
-        (shown, { tsl, uniforms: { interval, origin, every, width, heavier, ink }, options: { value } }) => {
+        (color, { tsl, uniforms: { interval, origin, every, width, heavier, ink }, options: { value } }) => {
             const { dFdx, dFdy, float, max, mix, screenDPR, smoothstep, step, vec2, vec4 } = tsl;
-            const measured = nodeOf(tsl, value);
-            const across = (difference: Node<'float'>) => (Kinds.guards.Aspect(value) ? difference.sub(difference.div(TURN).round().mul(TURN)) : difference);
-            const level = measured.sub(origin).div(interval);
-            const slope = vec2(across(dFdx(measured)), across(dFdy(measured)))
+            const measurement = nodeOf(tsl, value);
+            const wrapDifference = (difference: Node<'float'>) => (Kinds.guards.Aspect(value) ? difference.sub(difference.div(TURN).round().mul(TURN)) : difference);
+            const level = measurement.sub(origin).div(interval);
+            const slope = vec2(wrapDifference(dFdx(measurement)), wrapDifference(dFdy(measurement)))
                 .length()
                 .div(interval);
             const line = (steps: Node<'float'>, thickness: Node<'float'>) => {
                 const count = level.div(steps);
                 const perPixel = slope.div(steps);
                 const pixels = thickness.mul(screenDPR);
-                const off = count.sub(count.round()).abs().div(perPixel.max(Number.EPSILON));
-                const covered = perPixel.mul(pixels.max(1));
-                return smoothstep(pixels.sub(1).div(2), pixels.add(1).div(2), off)
+                const lineDistance = count.sub(count.round()).abs().div(perPixel.max(Number.EPSILON));
+                const lineDensity = perPixel.mul(pixels.max(1));
+                return smoothstep(pixels.sub(1).div(2), pixels.add(1).div(2), lineDistance)
                     .oneMinus()
-                    .mul(smoothstep(0.35, 0.75, covered).oneMinus());
+                    .mul(smoothstep(0.35, 0.75, lineDensity).oneMinus());
             };
             const rounding = level
                 .abs()
                 .max(1)
                 .mul(2 ** -19);
-            const drawn = max(line(float(1), width), line(every, width.mul(heavier))).mul(step(rounding, slope));
-            return vec4(mix(shown.rgb, ink.rgb, drawn.mul(ink.a)), shown.a);
+            const lineCoverage = max(line(float(1), width), line(every, width.mul(heavier))).mul(step(rounding, slope));
+            return vec4(mix(color.rgb, ink.rgb, lineCoverage.mul(ink.a)), color.a);
         },
     ),
 });

@@ -35,22 +35,22 @@ type OpenSwitcher = {
     readonly key: string;
     readonly hostTabId: number;
     readonly delta: number;
-    readonly held: boolean;
-    readonly revealed: boolean;
-    readonly closed: Deferred.Deferred<void>;
+    readonly isHeld: boolean;
+    readonly isRevealed: boolean;
+    readonly closing: Deferred.Deferred<void>;
     readonly toContentScript: (message: typeof Message.ToContentScript.Type) => Effect.Effect<void>;
     readonly toPanel: (message: typeof Message.ToSwitcher.Type) => Effect.Effect<void>;
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const themeCss = ({ seed, accent }: Record<'seed' | 'accent', string>): string =>
+const deriveThemeCss = ({ seed, accent }: Record<'seed' | 'accent', string>): string =>
     Result.gen(function* () {
         const scheme = yield* ColorScheme.derive({ tones: { accent }, variant: { _tag: 'Tonal', source: seed } });
         const { fills, hairline, specular } = yield* material(scheme, { backdrops: BACKDROPS });
         const {
             fills: [veil],
-        } = yield* material(scheme, { backdrops: BACKDROPS, tints: [0], legible: ['neutral-text', 'muted'] });
+        } = yield* material(scheme, { backdrops: BACKDROPS, mixRatios: [0], legible: ['neutral-text', 'muted'] });
         const { canvas, 'accent-text': ring, 'neutral-text': text, muted } = scheme.colors;
         const colors = {
             ...Struct.pick(scheme.colors, ['accent-tint-pressed', 'muted', 'neutral-text', 'neutral-tint', 'shadow-key', 'surface']),
@@ -71,7 +71,7 @@ Effect.gen(function* () {
         Effect.flatMap(({ theme: css }) => Effect.fromNullishOr(css)),
         Effect.catch(() =>
             optionColors.get.pipe(
-                Effect.map(themeCss),
+                Effect.map(deriveThemeCss),
                 Effect.tap((css) => cache.set({ theme: css })),
             ),
         ),
@@ -80,23 +80,23 @@ Effect.gen(function* () {
     );
     const deriveTheme = cache.remove().pipe(Effect.andThen(forgetTheme), Effect.andThen(theme));
     const { recent } = yield* RecentTabs.track;
-    const opened = yield* Ref.make(Option.none<OpenSwitcher>());
+    const currentSwitcher = yield* Ref.make(Option.none<OpenSwitcher>());
     const find = (key: string) =>
         Effect.map(
-            Ref.get(opened),
+            Ref.get(currentSwitcher),
             Option.filter((switcher) => switcher.key === key),
         );
     const attach = (key: string, patch: Partial<OpenSwitcher>) =>
         Effect.map(
             Ref.updateAndGet(
-                opened,
+                currentSwitcher,
                 Option.map((switcher) => (switcher.key === key ? { ...switcher, ...patch } : switcher)),
             ),
             Option.filter((switcher) => switcher.key === key),
         );
     const previews = yield* openPreviews((tabId) =>
         Effect.map(
-            Ref.get(opened),
+            Ref.get(currentSwitcher),
             Option.exists(({ hostTabId }) => hostTabId === tabId),
         ),
     );
@@ -108,17 +108,17 @@ Effect.gen(function* () {
             Effect.flatMap(([tabs, order]) => Option.match(order.step(tabs, hostTabId, delta), { onNone: () => Effect.void, onSome: (tab) => ExtensionError.call('tab activation', () => RecentTabs.activate(tab)) })),
         );
 
-    const end = ({ key, closed, hostTabId }: OpenSwitcher) => Effect.andThen(Deferred.succeed(closed, undefined), Effect.ignore(ExtensionError.call('release observers', () => browser.tabs.sendMessage(hostTabId, { closed: key }))));
-    const close = (key: string) => Ref.modify(opened, (current) => (Option.exists(current, (switcher) => switcher.key === key) ? [current, Option.none()] : [Option.none(), current])).pipe(Effect.tap(Option.match({ onNone: () => Effect.void, onSome: end })));
+    const end = ({ key, closing, hostTabId }: OpenSwitcher) => Effect.andThen(Deferred.succeed(closing, undefined), Effect.ignore(ExtensionError.call('release observers', () => browser.tabs.sendMessage(hostTabId, { closed: key }))));
+    const close = (key: string) => Ref.modify(currentSwitcher, (current) => (Option.exists(current, (switcher) => switcher.key === key) ? [current, Option.none()] : [Option.none(), current])).pipe(Effect.tap(Option.match({ onNone: () => Effect.void, onSome: end })));
     const finish = (key: string) => Effect.flatMap(close(key), Option.match({ onNone: () => Effect.void, onSome: step }));
 
     // --- [OPENING]
 
-    const open = ({ key, hostTabId, delta, held }: OpenSwitcher, windowId: number) =>
+    const open = ({ key, hostTabId, delta, isHeld }: OpenSwitcher, windowId: number) =>
         Effect.all([ExtensionError.call('page zoom', () => browser.tabs.getZoom(hostTabId)), theme], { concurrency: 'unbounded' }).pipe(
             Effect.flatMap(([zoom, css]) =>
                 ExtensionError.call('panel', () =>
-                    browser.scripting.executeScript({ target: { tabId: hostTabId, frameIds: [0] }, injectImmediately: true, func: openPanel, args: [{ key, zoom, css: `${panelCss}\n${css}`, src: browser.runtime.getURL(`${PAGE}#${key}`), title: browser.i18n.getMessage('switcher'), revealed: !held }] }),
+                    browser.scripting.executeScript({ target: { tabId: hostTabId, frameIds: [0] }, injectImmediately: true, func: openPanel, args: [{ key, zoom, css: `${panelCss}\n${css}`, src: browser.runtime.getURL(`${PAGE}#${key}`), title: browser.i18n.getMessage('switcher'), isRevealed: !isHeld }] }),
                 ),
             ),
             Effect.matchEffect({
@@ -130,45 +130,45 @@ Effect.gen(function* () {
                 onSuccess: ([frame]) =>
                     Option.match(Option.fromNullishOr(frame?.result), {
                         onNone: () => finish(key),
-                        onSome: ({ framed }) => (framed ? ExtensionError.call('release observers', () => browser.scripting.executeScript({ target: { tabId: hostTabId, allFrames: true }, injectImmediately: true, func: observeModifierRelease, args: [key] })) : Effect.void),
+                        onSome: ({ isFocusNested }) => (isFocusNested ? ExtensionError.call('release observers', () => browser.scripting.executeScript({ target: { tabId: hostTabId, allFrames: true }, injectImmediately: true, func: observeModifierRelease, args: [key] })) : Effect.void),
                     }),
             }),
         );
 
-    const release = (key: string) => Effect.flatMap(find(key), Option.match({ onNone: () => Effect.void, onSome: ({ revealed, toPanel }) => (revealed ? toPanel(Message.ToSwitcher.cases.Released.make({})) : finish(key)) }));
+    const release = (key: string) => Effect.flatMap(find(key), Option.match({ onNone: () => Effect.void, onSome: ({ isRevealed, toPanel }) => (isRevealed ? toPanel(Message.ToSwitcher.cases.Released.make({})) : finish(key)) }));
 
-    const press = Effect.fnUntraced(function* (tab: chrome.tabs.Tab, delta: number, held: boolean) {
+    const press = Effect.fnUntraced(function* (tab: chrome.tabs.Tab, delta: number, isHeld: boolean) {
         const { id = browser.tabs.TAB_ID_NONE, windowId } = tab;
         yield* previews.capture(tab);
-        const fresh: OpenSwitcher = { key: SecureRandom.uuidV7Unsafe(), hostTabId: id, delta, held, revealed: !held, closed: Deferred.makeUnsafe<void>(), toContentScript: Function.constant(Effect.void), toPanel: Function.constant(Effect.void) };
-        const shown = yield* Ref.getAndUpdate(opened, (current) => Option.some(Option.match(current, { onNone: () => fresh, onSome: (switcher) => (switcher.hostTabId === id ? { ...switcher, delta: switcher.delta + delta } : fresh) })));
-        yield* Option.match(shown, { onNone: () => open(fresh, windowId), onSome: (switcher) => (switcher.hostTabId === id ? switcher.toPanel(Message.ToSwitcher.cases.Step.make({ delta })) : Effect.andThen(end(switcher), open(fresh, windowId))) });
+        const newSwitcher: OpenSwitcher = { key: SecureRandom.uuidV7Unsafe(), hostTabId: id, delta, isHeld, isRevealed: !isHeld, closing: Deferred.makeUnsafe<void>(), toContentScript: Function.constant(Effect.void), toPanel: Function.constant(Effect.void) };
+        const previousSwitcher = yield* Ref.getAndUpdate(currentSwitcher, (current) => Option.some(Option.match(current, { onNone: () => newSwitcher, onSome: (switcher) => (switcher.hostTabId === id ? { ...switcher, delta: switcher.delta + delta } : newSwitcher) })));
+        yield* Option.match(previousSwitcher, { onNone: () => open(newSwitcher, windowId), onSome: (switcher) => (switcher.hostTabId === id ? switcher.toPanel(Message.ToSwitcher.cases.Step.make({ delta })) : Effect.andThen(end(switcher), open(newSwitcher, windowId))) });
     });
 
     // --- [PORTS]
 
-    const serveContentScript = Effect.fnUntraced(function* (connected: chrome.runtime.Port) {
-        const { messages, send } = yield* ExtensionPort.open(connected, { incoming: Schema.Never, outgoing: Message.ToContentScript });
-        yield* attach(connected.name, { toContentScript: (message) => Effect.ignoreCause(send(message)) });
+    const serveContentScript = Effect.fnUntraced(function* (port: chrome.runtime.Port) {
+        const { messages, send } = yield* ExtensionPort.open(port, { incoming: Schema.Never, outgoing: Message.ToContentScript });
+        yield* attach(port.name, { toContentScript: (message) => Effect.ignoreCause(send(message)) });
         yield* Stream.runDrain(messages);
     });
 
-    const servePanel = Effect.fnUntraced(function* (connected: chrome.runtime.Port) {
-        const { name } = connected;
-        const { messages, send } = yield* ExtensionPort.open(connected, { incoming: Message.FromSwitcher, outgoing: Message.ToSwitcher });
+    const servePanel = Effect.fnUntraced(function* (port: chrome.runtime.Port) {
+        const { name } = port;
+        const { messages, send } = yield* ExtensionPort.open(port, { incoming: Message.FromSwitcher, outgoing: Message.ToSwitcher });
         const toPanel = (message: typeof Message.ToSwitcher.Type) => Effect.ignoreCause(send(message), { log: 'Warn' });
         const [css, order] = yield* Effect.all([theme, recent], { concurrency: 'unbounded' });
-        const { delta, held, toContentScript } = Option.getOrElse(yield* attach(name, { toPanel }), () => ({ delta: 0, held: false, toContentScript: Function.constant(Effect.void) }));
-        yield* toPanel(Message.ToSwitcher.cases.Init.make({ css, recent: order, delta, held }));
+        const { delta, isHeld, toContentScript } = Option.getOrElse(yield* attach(name, { toPanel }), () => ({ delta: 0, isHeld: false, toContentScript: Function.constant(Effect.void) }));
+        yield* toPanel(Message.ToSwitcher.cases.Init.make({ css, recent: order, delta, isHeld }));
         yield* messages.pipe(
             Stream.runForEach(
                 Message.FromSwitcher.match({
-                    Painted: () => Effect.andThen(attach(name, { revealed: true }), toContentScript(Message.ToContentScript.cases.Reveal.make({}))),
+                    Painted: () => Effect.andThen(attach(name, { isRevealed: true }), toContentScript(Message.ToContentScript.cases.Reveal.make({}))),
                     Resize: toContentScript,
                     Closed: () => close(name),
                     Previews: ({ urls }) =>
                         previews.read(urls).pipe(
-                            Effect.flatMap((stored) => toPanel(Message.ToSwitcher.cases.Previews.make({ previews: stored }))),
+                            Effect.flatMap((images) => toPanel(Message.ToSwitcher.cases.Previews.make({ previews: images }))),
                             Effect.ignoreCause({ log: 'Warn' }),
                         ),
                 }),
@@ -176,13 +176,10 @@ Effect.gen(function* () {
         );
     });
 
-    const serve = Effect.fnUntraced(function* (connected: chrome.runtime.Port) {
-        const { name, sender } = connected;
-        const framed = (sender?.frameId ?? 0) !== 0;
-        yield* Option.match(yield* find(name), {
-            onNone: () => (name === '' && !framed ? servePanel(connected) : Effect.sync(() => connected.disconnect())),
-            onSome: ({ closed }) => (framed ? servePanel(connected) : serveContentScript(connected)).pipe(Effect.raceFirst(Deferred.await(closed)), Effect.ensuring(close(name))),
-        });
+    const serve = Effect.fnUntraced(function* (port: chrome.runtime.Port) {
+        const { name, sender } = port;
+        const isFramed = (sender?.frameId ?? 0) !== 0;
+        yield* Option.match(yield* find(name), { onNone: () => (name === '' && !isFramed ? servePanel(port) : Effect.sync(() => port.disconnect())), onSome: ({ closing }) => (isFramed ? servePanel(port) : serveContentScript(port)).pipe(Effect.raceFirst(Deferred.await(closing)), Effect.ensuring(close(name))) });
     }, Effect.scoped);
 
     // --- [EVENTS]

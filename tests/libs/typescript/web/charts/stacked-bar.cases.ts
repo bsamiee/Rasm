@@ -16,7 +16,7 @@ const Sales = Schema.Array(Schema.Struct({ month: Schema.String, channel: Schema
 
 const figures = { Jan: [3200, 1800, 900], Feb: [4100, 2600, 1200], Mar: [5800, 4900, 4000], Apr: [5100, 4300, 2200], May: [6400, 5200, 3100], Jun: [7000, 6100, 3900] };
 
-const rowsOf = (months: readonly string[]) => Object.values(figures).flatMap((amounts, month) => amounts.map((revenue, index) => ({ month: months[month] ?? '', channel: (['Desktop', 'Mobile', 'Partner'] as const)[index] ?? 'Partner', revenue })));
+const rowsOf = (months: readonly string[]) => months.flatMap((month, at) => (Object.values(figures)[at % 6] ?? []).map((revenue, index) => ({ month, channel: (['Desktop', 'Mobile', 'Partner'] as const)[index] ?? 'Partner', revenue })));
 
 const sales = rowsOf(Object.keys(figures));
 
@@ -35,13 +35,14 @@ const StackedBarChart = chart({
 
 const StackedBarCases = Case.make(examplePage('StackedBar', Sales, StackedBarChart), {
     sales: { props: { data: sales, label: 'Revenue by channel', description: 'First half of the year, in euros' } },
-    patterned: { props: { data: sales, label: 'Revenue by channel', theme: ChartTheme.make({ patterns: Array.map([45, 0, 135], (rotation) => Pattern.make({ cell: { width: 8, height: 8 }, mark: { _tag: 'Outline', data: 'M-4 0H4' }, stroke: { width: 2 }, rotation })) }) } },
+    patterned: { props: { data: sales, label: 'Revenue by channel', theme: ChartTheme.make({ patterns: Array.map([45, 0, 135], (rotation) => Pattern.make({ cell: { width: 8, height: 8 }, mark: { _tag: 'Path', data: 'M-4 0H4' }, stroke: { width: 2 }, rotation })) }) } },
     persian: { props: { data: rowsOf(['فروردین', 'اردیبهشت', 'خرداد', 'تیر', 'مرداد', 'شهریور']), label: 'درآمد هر کانال', locale: new Intl.Locale('fa') } },
     brushed: { props: { data: sales, label: 'Revenue by channel', brush: 'x' as const } },
-    shared: { props: { data: sales, label: 'Revenue', twin: true } },
+    shared: { props: { data: sales, label: 'Revenue', isPaired: true } },
     elsewhere: { props: { data: sales, label: 'Revenue by channel', inspected: { value: 'Jul' } } },
     empty: { props: { data: [], label: 'Revenue by channel' } },
     pending: { props: { data: [], label: 'Revenue by channel', pending: true } },
+    zoomed: { props: { data: rowsOf(Object.keys(figures).flatMap((month) => [1, 2, 3, 4].map((week) => `${month} ${week}`))), label: 'Revenue by week', zoom: 'x' as const } },
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

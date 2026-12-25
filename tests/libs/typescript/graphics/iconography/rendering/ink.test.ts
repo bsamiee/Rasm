@@ -21,8 +21,8 @@ const TAPER = Ink.Layer.cases.Stroke.make({
         width: 2,
         profile: Stroke.Profile.cases.Variable.make({
             stops: [
-                { at: 0, width: 0.5, smooth: true },
-                { at: 1, width: 1.5, smooth: true },
+                { position: 0, width: 0.5, smooth: true },
+                { position: 1, width: 1.5, smooth: true },
             ],
         }),
     }),
@@ -55,7 +55,7 @@ describe(Ink, () => {
     });
 
     it('fills the outline of each stroke in its place', () => {
-        const filled = ICON.filled();
+        const filled = ICON.outlineStrokes();
         assert.deepStrictEqual(
             filled.layers.map(({ _tag, paint, opacity }) => ({ _tag, paint, opacity })),
             [

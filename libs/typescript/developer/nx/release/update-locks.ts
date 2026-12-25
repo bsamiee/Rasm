@@ -3,7 +3,7 @@ import { globWithWorkspaceContext } from '@nx/devkit/internal';
 import { runProcess } from '@rasm/process/run';
 import { Array, Effect, FileSystem } from 'effect';
 import type { AfterAllProjectsVersioned } from 'nx/release';
-import { Runtime } from '#/runtime';
+import { NxRuntime } from '#/runtime';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -12,7 +12,7 @@ const updateLocks =
     (root, { dryRun, rootVersionActionsOptions }) =>
         dryRun === true || rootVersionActionsOptions?.['skipLockFileUpdate'] === true
             ? Promise.resolve({ changedFiles: [], deletedFiles: [] })
-            : Runtime(
+            : NxRuntime(
                   Effect.gen(function* () {
                       const fs = yield* FileSystem.FileSystem;
                       const locks = yield* Effect.promise(() => globWithWorkspaceContext(root, [lockfile, `**/${lockfile}`]));

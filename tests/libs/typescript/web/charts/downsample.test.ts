@@ -17,8 +17,8 @@ const levelOf = (level: typeof Level.Type) => (Predicate.isString(level) ? Broke
 const rowsOf = (readings: typeof Readings.Type) => Array.mapAccum(readings, 0, (at, { stride, market, price, volume }) => [at + stride, { at: at + stride, market, price: levelOf(price), volume: levelOf(volume) }])[1];
 
 const extent = (values: readonly (number | null)[]) => {
-    const held = values.filter((value) => value !== null && globalThis.Number.isFinite(value)).map(globalThis.Number);
-    return { lowest: Number.ReducerMin.combineAll(held), highest: Number.ReducerMax.combineAll(held), gap: held.length < values.length };
+    const known = values.filter((value) => value !== null && globalThis.Number.isFinite(value)).map(globalThis.Number);
+    return { lowest: Number.ReducerMin.combineAll(known), highest: Number.ReducerMax.combineAll(known), gap: known.length < values.length };
 };
 
 const drawn = (rows: ReturnType<typeof rowsOf>, columns: number, [from, to]: readonly [number, number]) => ({

@@ -2,10 +2,10 @@ import type { CheckboxOptions, DropdownOptions, ListboxOptions, RadioGroupOption
 import { Box } from '@rasm/vector/primitives/box';
 import { Array, Data, Effect, Number, Option, Predicate, Record, Schema, Struct } from 'effect';
 import type { Color, ColorSpace, PDFDocument, PDFObject, PDFWidget } from 'mupdf';
-import type { Document } from '#/document';
+import type { PdfDocument } from '#/document';
 import { Libpdf } from '#/engines/libpdf';
 import type { Mupdf } from '#/engines/mupdf';
-import { PdfObject } from '#/engines/pdf-object';
+import { PdfObject } from '#/engines/object';
 import { PdfError } from '#/errors';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -16,14 +16,14 @@ const SELECTED: [number, number, number] = [0.6, 0.757, 0.855];
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Placed<Options, Placement = typeof Widget.Type> = Options & { readonly name: string; readonly widgets: Array.NonEmptyReadonlyArray<Placement> };
+type WithWidgets<Options, Placement = typeof Widget.Type> = Options & { readonly name: string; readonly widgets: Array.NonEmptyReadonlyArray<Placement> };
 
 type Definition = Data.TaggedEnum<{
-    Text: Placed<TextFieldOptions>;
-    Checkbox: Placed<CheckboxOptions>;
-    Radio: Placed<Omit<RadioGroupOptions, 'options'>, typeof Widget.Type & { readonly option: string }>;
-    ComboBox: Placed<DropdownOptions>;
-    ListBox: Placed<ListboxOptions>;
+    Text: WithWidgets<TextFieldOptions>;
+    Checkbox: WithWidgets<CheckboxOptions>;
+    Radio: WithWidgets<Omit<RadioGroupOptions, 'options'>, typeof Widget.Type & { readonly option: string }>;
+    ComboBox: WithWidgets<DropdownOptions>;
+    ListBox: WithWidgets<ListboxOptions>;
     Signature: SignatureFieldOptions & { readonly name: string };
 }>;
 
@@ -47,8 +47,8 @@ const Fields = Schema.TaggedUnion({
 
 const FormField = Object.assign(Fields, {
     Definition,
-    list: Effect.fn('FormField.list')((document: Document) => collected(document).pipe(Effect.map(Array.map(Struct.get('field'))), Effect.scoped)),
-    fill: Effect.fn('FormField.fill')(function* (document: Document, entries: Readonly<Record<string, string | boolean | readonly string[]>>) {
+    list: Effect.fn('FormField.list')((document: PdfDocument) => collected(document).pipe(Effect.map(Array.map(Struct.get('field'))), Effect.scoped)),
+    fill: Effect.fn('FormField.fill')(function* (document: PdfDocument, entries: Readonly<Record<string, string | boolean | readonly string[]>>) {
         const held = Record.fromIterableBy(yield* collected(document), ({ field }) => field.name);
         const writes = yield* Effect.forEach(Record.toEntries(entries), ([name, entry]) =>
             Effect.flatMap(
@@ -65,7 +65,7 @@ const FormField = Object.assign(Fields, {
             }),
         );
     }, Effect.scoped),
-    reset: Effect.fn('FormField.reset')(function* (document: Document, names?: Array.NonEmptyReadonlyArray<string>) {
+    reset: Effect.fn('FormField.reset')(function* (document: PdfDocument, names?: Array.NonEmptyReadonlyArray<string>) {
         const held = yield* collected(document);
         const chosen = yield* names === undefined
             ? Effect.succeed(held)
@@ -81,14 +81,14 @@ const FormField = Object.assign(Fields, {
         yield* document.use('form reset', (pdf) => {
             const selection = pdf.newArray();
             chosen.forEach(({ widgets }) => {
-                selection.push(terminal(Array.headNonEmpty(widgets)));
+                selection.push(terminalField(Array.headNonEmpty(widgets)));
             });
             pdf.resetForm(selection, false);
         });
     }, Effect.scoped),
-    create: Effect.fn('FormField.create')(function* (document: Document, definitions: Array.NonEmptyReadonlyArray<Definition>) {
+    create: Effect.fn('FormField.create')(function* (document: PdfDocument, definitions: Array.NonEmptyReadonlyArray<Definition>) {
         const target = yield* Libpdf.load(document);
-        const engine = PdfError.from({ _tag: 'Engine', engine: 'libpdf' }, 'form creation');
+        const engine = PdfError.from({ _tag: 'Failed', engine: 'libpdf' }, 'form creation');
         const form = yield* Effect.try({ try: () => target.getOrCreateForm(), catch: engine });
         const { isAppendOnly } = form.properties;
         yield* Effect.forEach(definitions, (definition) =>
@@ -123,7 +123,7 @@ const FormField = Object.assign(Fields, {
 
 const decodeField = Schema.decodeUnknownEffect(Fields);
 
-const terminal = (widget: PDFWidget): PDFObject => {
+const terminalField = (widget: PDFWidget): PDFObject => {
     const object = widget.getObject();
     return object.get('T').isNull() && !object.get('Parent').isNull() ? object.get('Parent') : object;
 };
@@ -157,7 +157,7 @@ const KINDS: Partial<Record<string, (lead: PDFWidget, widgets: readonly PDFWidge
     button: () => ({ _tag: 'Button' }),
 };
 
-const collected = Effect.fnUntraced(function* (document: Document) {
+const collected = Effect.fnUntraced(function* (document: PdfDocument) {
     const loaded = yield* Effect.forEach(document.indices, (index) => document.page(index));
     const placed = yield* Effect.forEach(loaded, (page) => page.use((held) => held.getWidgets().map((widget) => ({ page: page.index, widget }))));
     const read = yield* document.use('form fields', (_, { PDFWidget: flag }) =>
@@ -211,13 +211,13 @@ const assign = (pdf: PDFDocument, field: typeof Fields.Type, widgets: Array.NonE
             Checkbox: ({ checked }) => checked === value || lead.toggle(),
             Radio: ({ selected }) => widgets.filter((widget) => states(widget).includes(text) && !Option.contains(selected, text)).map((widget) => widget.toggle()),
             ComboBox: () => lead.setChoiceValue(text),
-            ListBox: ({ options, multiple }) => PdfObject.put(terminal(lead), { V: multiple ? Array.dedupe(chosen).map((option) => pdf.newString(option)) : pdf.newString(text), I: options.flatMap((option, index) => (chosen.includes(option.value) ? [index] : [])) }),
+            ListBox: ({ options, multiple }) => PdfObject.put(terminalField(lead), { V: multiple ? Array.dedupe(chosen).map((option) => pdf.newString(option)) : pdf.newString(text), I: options.flatMap((option, index) => (chosen.includes(option.value) ? [index] : [])) }),
         },
         () => undefined,
     );
 };
 
-const drawChoices = (widget: PDFWidget, options: typeof Choices.Type, chosen: ReadonlySet<unknown>, { ColorSpace: spaces, DisplayList, DisplayListDevice, Font, Matrix, Path, StrokeState, Text }: Mupdf['library'], own: Parameters<Parameters<Document['use']>[1]>[2]): void => {
+const drawChoices = (widget: PDFWidget, options: typeof Choices.Type, chosen: ReadonlySet<unknown>, { ColorSpace: spaces, DisplayList, DisplayListDevice, Font, Matrix, Path, StrokeState, Text }: Mupdf['library'], own: Parameters<Parameters<PdfDocument['use']>[1]>[2]): void => {
     const object = widget.getObject();
     const [left = 0, bottom = 0, right = 0, top = 0] = PdfObject.elements(object.get('Rect')).map((edge) => edge.asNumber());
     const width = Math.abs(right - left);

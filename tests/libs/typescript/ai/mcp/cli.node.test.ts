@@ -22,7 +22,7 @@ const LISTEN = { jsonrpc: '2.0', id: 1, method: 'subscriptions/listen', params: 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const printed = (args: readonly string[], address?: Host.HostPort) =>
-    Cli.serve({ identifier: 'test.sample', version: '1.2.3', description: 'Sample MCP CLI', address, provider: ConfigProvider.fromEnvRecord({}), registrations: Layer.empty }).pipe(
+    Cli.serve({ identifier: 'test.sample', version: '1.2.3', description: 'Sample MCP CLI', address, configProvider: ConfigProvider.fromEnvRecord({}), registrations: Layer.empty }).pipe(
         Effect.andThen(TestConsole.logLines),
         Effect.flatMap(Schema.decodeUnknownEffect(Schema.Array(Schema.String))),
         Effect.map((lines) => lines.flatMap((line) => line.split('\n'))),
@@ -50,7 +50,7 @@ const program = ({ output, state }: Effect.Success<typeof folders>, args: readon
 const running = Effect.fnUntraced(function* (held: Effect.Success<typeof folders>, env?: Readonly<Record<string, string>>) {
     const child = yield* program(held, ['--listen', '127.0.0.1:0'], env);
     const lines = child.stderr.pipe(Stream.decodeText, Stream.splitLines);
-    const { host } = yield* lines.pipe(Stream.filterMap(listeningAt), Stream.runHead, Effect.flatMap(Effect.fromOption), (url) => SampleServer.awaited(url, 'the program states no address'));
+    const { host } = yield* lines.pipe(Stream.filterMap(listeningAt), Stream.runHead, Effect.flatMap(Effect.fromOption), (url) => SampleServer.withDeadline(url, 'the program states no address'));
     return { child, host };
 });
 
@@ -85,7 +85,7 @@ it.layer(layer, { excludeTestServices: true })('call command', (methods) => {
             const folder = yield* fs.makeTempDirectoryScoped();
             const [opening, text, saved = '', ...rest] = yield* printed(['call', 'test_multiple_content_types', '--listen', host, '--output-dir', folder]);
             const results = path.join(folder, 'sample', 'results');
-            assert.isTrue(Option.isSome(SampleServer.issued(opening)));
+            assert.isTrue(Option.isSome(SampleServer.readHandle(opening)));
             assert.deepStrictEqual([text, path.resolveWithin(results, path.relative(results, saved)), path.extname(saved), rest], ['Multiple content types test:', Option.some(saved), '.png', ['{"test":"data","value":123}']]);
             assert.deepStrictEqual(yield* fs.readFile(saved), Uint8Array.fromBase64(SampleServer.PNG));
         }),
@@ -96,7 +96,7 @@ it.layer(layer, { excludeTestServices: true })('call command', (methods) => {
         Effect.fnUntraced(function* () {
             const { host } = yield* SampleServer.listen;
             const [opening] = yield* printed(['call', 'test_simple_text', '--listen', host]);
-            const handle = yield* Effect.fromOption(SampleServer.issued(opening));
+            const handle = yield* Effect.fromOption(SampleServer.readHandle(opening));
             assert.deepStrictEqual(yield* printed(['call', 'test_value', String.raw`{"value":"kept \u03bb"}`, '--handle', handle, '--listen', host]), ['kept λ']);
         }),
     );
@@ -122,8 +122,8 @@ describe('program in a process of its own', () => {
                     Effect.gen(function* () {
                         const { child, host } = yield* running(held);
                         const [opening, count] = yield* printed(['call', 'set_count', '{"count":17}', '--listen', host]);
-                        const issued = yield* Effect.fromOption(SampleServer.issued(opening));
-                        assert.deepStrictEqual([count, yield* printed(['call', 'work', '--handle', issued, '--listen', host])], ['17', ['{"early":{"call":2,"tool":"work","ended":"started"}}']]);
+                        const issued = yield* Effect.fromOption(SampleServer.readHandle(opening));
+                        assert.deepStrictEqual([count, yield* printed(['call', 'work', '--handle', issued, '--listen', host])], ['17', ['{"early":{"call":2,"tool":"work","reason":"started"}}']]);
                         yield* child.kill();
                         assert.strictEqual(yield* child.exitCode, 0);
                         return issued;
@@ -143,7 +143,7 @@ describe('program in a process of its own', () => {
                 const response = yield* HttpClient.execute(listen);
                 assert.strictEqual(response.status, 200);
                 yield* child.kill();
-                const [code] = yield* SampleServer.awaited(Effect.all([child.exitCode, Stream.runDrain(response.stream)], { concurrency: 'unbounded' }), 'the subscription holds the program');
+                const [code] = yield* SampleServer.withDeadline(Effect.all([child.exitCode, Stream.runDrain(response.stream)], { concurrency: 'unbounded' }), 'the subscription holds the program');
                 assert.strictEqual(code, 0);
             }, Effect.provide(FetchHttpClient.layer)),
         );
@@ -158,7 +158,7 @@ describe('program in a process of its own', () => {
                 const health = yield* HttpClient.get(`http://${host}/health`).pipe(Effect.flatMap(Struct.get('text')), Effect.provide(FetchHttpClient.layer));
                 assert.strictEqual(health, 'up');
                 yield* Effect.ignore(printed(['call', 'quit', '--listen', host]));
-                assert.strictEqual(yield* SampleServer.awaited(child.exitCode, 'the program still runs'), 0);
+                assert.strictEqual(yield* SampleServer.withDeadline(child.exitCode, 'the program still runs'), 0);
             }),
         );
 
@@ -178,7 +178,7 @@ describe('program in a process of its own', () => {
                 const client = yield* McpClient.make({ name: 'sample-client', version: '1.0.0' }).pipe(Effect.provideServiceEffect(McpClient.Transport, McpClient.stdio({ command: program(yield* folders), protocol: McpProtocol.v2026_07_28 })));
                 const tool = yield* client.listTools().pipe(Effect.flatMap((tools) => Effect.fromOption(Array.findFirst(tools, ({ name }) => name === 'set_count'))));
                 const [opening, count] = SampleServer.lines(yield* client.callTool({ tool, arguments: { count: 5 } }));
-                assert.deepStrictEqual([Option.isSome(SampleServer.issued(opening)), count], [true, '5']);
+                assert.deepStrictEqual([Option.isSome(SampleServer.readHandle(opening)), count], [true, '5']);
             }),
         );
 
@@ -191,11 +191,11 @@ describe('program in a process of its own', () => {
                 const answers = yield* child.stdout.pipe(Stream.decodeText, Stream.splitLines, Stream.toQueue({ capacity: 'unbounded' }));
                 yield* call(1, 'set_count', { count: 17 });
                 const { result } = yield* Queue.take(answers).pipe(Effect.flatMap(Schema.decodeUnknownEffect(Answer)));
-                const handle = yield* Effect.fromOption(SampleServer.issued(result.content[0].text));
+                const handle = yield* Effect.fromOption(SampleServer.readHandle(result.content[0].text));
                 yield* call(2, 'hold', { handle });
                 yield* Queue.take(answers).pipe(Effect.flatMap(Schema.decodeUnknownEffect(Progress)));
                 yield* Queue.end(input);
-                assert.strictEqual(yield* SampleServer.awaited(child.exitCode, 'the held call keeps the program running'), 0);
+                assert.strictEqual(yield* SampleServer.withDeadline(child.exitCode, 'the held call keeps the program running'), 0);
                 const { host } = yield* running(held);
                 const [notice, count] = yield* printed(['call', 'get_count', '--handle', handle, '--listen', host]);
                 assert.deepStrictEqual([yield* Schema.decodeUnknownEffect(Interrupted)(notice), count], [{ notices: [{ finished: { call: 2, tool: 'hold', interrupted: true } }] }, '17']);

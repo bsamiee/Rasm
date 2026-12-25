@@ -170,9 +170,9 @@ it.layer(layer, { excludeTestServices: true, concurrent: true })('SshCertificate
         { label: 'another authority', type: 'user', changes: { other: true }, verified: false },
         { label: 'a principal it does not name', type: 'user', changes: { principal: 'other' }, verified: false },
         { label: 'the other certificate type', type: 'user', changes: { type: 'host' }, verified: false },
-        { label: 'a time at its end', type: 'user', changes: { at: DateTime.add(issuedAt, { hours: 1 }) }, verified: false },
-        { label: 'a time at its start', type: 'user', changes: { at: issuedAt }, verified: true },
-        { label: 'a time one second before its start', type: 'user', changes: { at: DateTime.subtract(issuedAt, { seconds: 1 }) }, verified: false },
+        { label: 'a time at its end', type: 'user', changes: { verifyTime: DateTime.add(issuedAt, { hours: 1 }) }, verified: false },
+        { label: 'a time at its start', type: 'user', changes: { verifyTime: issuedAt }, verified: true },
+        { label: 'a time one second before its start', type: 'user', changes: { verifyTime: DateTime.subtract(issuedAt, { seconds: 1 }) }, verified: false },
         { label: 'one changed signature byte', type: 'user', changes: { tampered: true }, verified: false },
         { label: 'its own authority, principal, and type', type: 'host', changes: {}, verified: true },
     ] as const)(
@@ -183,7 +183,7 @@ it.layer(layer, { excludeTestServices: true, concurrent: true })('SshCertificate
             const [kind, body = ''] = issued.toString().split(' ');
             const checked = 'tampered' in changes ? yield* Schema.decodeEffect(SshCertificate.Line)(`${kind} ${body.slice(0, -4)}${body.at(-4) === 'A' ? 'B' : 'A'}${body.slice(-3)}`) : issued;
             const policy = Struct.omit({ other: false, tampered: false, ...changes }, ['other', 'tampered']);
-            assert.strictEqual(yield* checked.verify('other' in changes ? other.publicKey : authority.publicKey, { principal: 'root', type, knownCriticalOptions: ['force-command'], at: DateTime.add(issuedAt, { minutes: 30 }), ...policy }), verified);
+            assert.strictEqual(yield* checked.verify('other' in changes ? other.publicKey : authority.publicKey, { principal: 'root', type, knownCriticalOptions: ['force-command'], verifyTime: DateTime.add(issuedAt, { minutes: 30 }), ...policy }), verified);
         }),
     );
 

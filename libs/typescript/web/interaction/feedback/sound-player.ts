@@ -23,10 +23,10 @@ class SoundPlayer extends Context.Service<SoundPlayer>()('@rasm/web-interaction/
             }, Effect.scoped),
         });
         const playing = MutableRef.make<readonly AudioBufferSourceNode[]>([]);
-        const silence = (kept: number) =>
+        const silence = (voiceCount: number) =>
             Effect.sync(() => {
-                const held = MutableRef.get(playing);
-                Array.take(held, held.length - kept).forEach((voice) => voice.stop());
+                const playingVoices = MutableRef.get(playing);
+                Array.take(playingVoices, playingVoices.length - voiceCount).forEach((voice) => voice.stop());
             });
         const load = (source: string | AudioBuffer) => (Predicate.isString(source) ? Cache.get(files, source) : Effect.succeed(source));
         const output = (context: AudioContext) => {

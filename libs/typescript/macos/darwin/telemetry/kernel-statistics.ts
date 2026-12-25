@@ -58,7 +58,7 @@ const make = Effect.gen(function* () {
                 }),
             );
         }),
-        process: Effect.all([processes.taskInfo(self), processes.descriptors(self), processes.resourceUsage(self)]).pipe(
+        process: Effect.all([processes.taskInfo(self), processes.descriptorCount(self), processes.resourceUsage(self)]).pipe(
             Effect.map(([info, descriptors, usage]) => ({ threads: info.pti_threadnum, virtual: info.pti_virtual_size, descriptors, disk: { [DISK_IO_DIRECTION_VALUE_READ]: usage.ri_diskio_bytesread, [DISK_IO_DIRECTION_VALUE_WRITE]: usage.ri_diskio_byteswritten } })),
         ),
     };

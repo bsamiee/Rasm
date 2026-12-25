@@ -15,11 +15,11 @@
 
     [data-layout-size~='clip'] { clip-path: inset(0 var(--layout-clip-right) var(--layout-clip-bottom) var(--layout-clip-left) round var(--layout-radius, 0)); }
 
-    [data-layout-size~='soft'] {
+    [data-layout-size~='feather'] {
         mask-image:
-            linear-gradient(to top, transparent var(--layout-clip-bottom), currentcolor calc(var(--layout-clip-bottom) + min(var(--layout-soft, 0px), var(--layout-clip-bottom)))),
-            linear-gradient(to left, transparent var(--layout-clip-right), currentcolor calc(var(--layout-clip-right) + min(var(--layout-soft, 0px), var(--layout-clip-right)))),
-            linear-gradient(to right, transparent var(--layout-clip-left), currentcolor calc(var(--layout-clip-left) + min(var(--layout-soft, 0px), var(--layout-clip-left))));
+            linear-gradient(to top, transparent var(--layout-clip-bottom), currentcolor calc(var(--layout-clip-bottom) + min(var(--layout-feather, 0px), var(--layout-clip-bottom)))),
+            linear-gradient(to left, transparent var(--layout-clip-right), currentcolor calc(var(--layout-clip-right) + min(var(--layout-feather, 0px), var(--layout-clip-right)))),
+            linear-gradient(to right, transparent var(--layout-clip-left), currentcolor calc(var(--layout-clip-left) + min(var(--layout-feather, 0px), var(--layout-clip-left))));
         mask-composite: intersect;
     }
 

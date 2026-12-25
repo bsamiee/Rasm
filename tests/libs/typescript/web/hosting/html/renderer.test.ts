@@ -136,9 +136,9 @@ it.effect(
         const revisions = [undefined, 'first', 'second', 'third'].values();
         const read = (path: string) => Effect.suspend(() => UndefinedOr.match(revisions.next().value, { onUndefined: () => HostingError.of({ _tag: 'Unavailable', status: 503 }, path), onDefined: (revision) => Effect.succeed(SHELL.replace('</body>', `${revision} revision</body>`)) }));
         const [cached, uncached] = yield* Effect.all([HtmlRenderer.make(read), HtmlRenderer.make(read, { cache: false })]);
-        const shown = ({ template }: typeof cached) => Effect.map(template('/plans/'), (fill) => /(?:first|second|third) revision/v.exec(fill({ html: '', state: {}, model: undefined, failures: [], head: '', htmlAttributes: '', bodyAttributes: '' }, ''))?.[0]);
+        const readRevision = ({ template }: typeof cached) => Effect.map(template('/plans/'), (fill) => /(?:first|second|third) revision/v.exec(fill({ html: '', state: {}, model: undefined, failures: [], head: '', htmlAttributes: '', bodyAttributes: '' }, ''))?.[0]);
         assert.deepStrictEqual((yield* Effect.flip(cached.template('/plans/'))).reason, { _tag: 'Unavailable', status: 503 });
-        assert.deepStrictEqual(yield* Effect.all([shown(cached), shown(cached), shown(uncached), shown(uncached)]), ['first revision', 'first revision', 'second revision', 'third revision']);
+        assert.deepStrictEqual(yield* Effect.all([readRevision(cached), readRevision(cached), readRevision(uncached), readRevision(uncached)]), ['first revision', 'first revision', 'second revision', 'third revision']);
     }),
 );
 
@@ -172,7 +172,7 @@ it.effect(
 it.effect(
     'serves a routed app under one nonce per response, with 404 for its catch-all route',
     Effect.fnUntraced(function* () {
-        const pages = htmlRoutes(SiteRoute, (route, stated) => HtmlRenderer.render(SitePage, { route }, { ...stated, responses: ResponsePolicy.make({ contentSecurityPolicy: { 'script-src': ["'self'"] } }) })).pipe(HttpRouter.provideRequest(renderer()));
+        const pages = htmlRoutes(SiteRoute, (route, options) => HtmlRenderer.render(SitePage, { route }, { ...options, responses: ResponsePolicy.make({ contentSecurityPolicy: { 'script-src': ["'self'"] } }) })).pipe(HttpRouter.provideRequest(renderer()));
         const { handler } = yield* Effect.acquireRelease(
             Effect.sync(() => HttpRouter.toWebHandler(pages, { disableLogger: true })),
             ({ dispose }) => Effect.promise(dispose),
@@ -197,7 +197,7 @@ it.effect(
 it.effect(
     'sends a reader on from an address that moved or holds a value no route reads, keeping the rest of its search',
     Effect.fnUntraced(function* () {
-        const pages = htmlRoutes(SiteRoute, (route, stated) => HtmlRenderer.render(SitePage, { route }, stated)).pipe(HttpRouter.provideRequest(renderer()));
+        const pages = htmlRoutes(SiteRoute, (route, options) => HtmlRenderer.render(SitePage, { route }, options)).pipe(HttpRouter.provideRequest(renderer()));
         const { handler } = yield* Effect.acquireRelease(
             Effect.sync(() => HttpRouter.toWebHandler(pages, { disableLogger: true })),
             ({ dispose }) => Effect.promise(dispose),

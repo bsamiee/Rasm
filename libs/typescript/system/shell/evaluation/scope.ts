@@ -97,7 +97,7 @@ class Scope extends Data.Class<{
         const initialVariables = dialect.variables.entries().map(([name, { value, attributes }]) => [name, Variable.of(attributes.isDisjointFrom(lists) ? Parameter.from(value) : Parameter.unknown([], true), attributes.has('export'), attributes.has('readonly') ? kept : writable)] as const);
         return new Scope({
             dialects: [dialect],
-            variables: new Table({ listed: HashMap.fromIterable([...initialVariables, ['PWD', Variable.of(Parameter.from(pwd), true)]]), unlisted: dialect.complete ? Variable.of(Parameter.unset) : unknown }),
+            variables: new Table({ listed: HashMap.fromIterable([...initialVariables, ['PWD', Variable.of(Parameter.from(pwd), true)]]), unlisted: dialect.hasAllVariables ? Variable.of(Parameter.unset) : unknown }),
             functions: new Table<readonly Callee[]>({ listed: HashMap.empty(), unlisted: [Option.none()] }),
             locals: Option.none(),
             positional: Option.some(operands.map(Parameter.of)),
@@ -113,7 +113,7 @@ class Scope extends Data.Class<{
         return this.dialects[0];
     }
 
-    holds(option: keyof Dialect['options']): boolean {
+    isEnabled(option: keyof Dialect['options']): boolean {
         return this.dialects.every(({ options }) => options[option]);
     }
 
@@ -181,7 +181,7 @@ class Scope extends Data.Class<{
         return changes.length === 0 ? this : this.#with({ dialects: Array.map(this.dialects, (dialect) => dialect.configure(changes)) });
     }
 
-    exited(status: Parameter): Scope {
+    withStatus(status: Parameter): Scope {
         return this.#with({ status });
     }
 
@@ -202,7 +202,7 @@ class Scope extends Data.Class<{
         return this.#with({ functions: names.reduce((functions, name) => functions.set(name, [Option.none()]), this.functions) });
     }
 
-    position(positional: Scope['positional']): Scope {
+    withPositional(positional: Scope['positional']): Scope {
         return this.#with({ positional });
     }
 

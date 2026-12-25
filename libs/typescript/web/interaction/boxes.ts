@@ -37,12 +37,12 @@ const half = (one: Extent, other: Extent): number => Number.min(one.far - one.ne
 
 const follows = (one: Extent, other: Extent): boolean => one.near - other.far >= -half(one, other);
 
-const apart = (one: Extent, other: Extent): number => Number.max(one.near, other.near) - Number.min(one.far, other.far);
+const gapBetween = (one: Extent, other: Extent): number => Number.max(one.near, other.near) - Number.min(one.far, other.far);
 
 const sameRow = (one: Box, other: Box): boolean => {
     const here = extentOf(one, 'block');
     const there = extentOf(other, 'block');
-    return apart(here, there) < -half(here, there);
+    return gapBetween(here, there) < -half(here, there);
 };
 
 const least = <A>(places: readonly A[], ...measures: readonly ((place: A) => number)[]): Option.Option<A> => Option.map(Option.liftPredicate(places, Array.isReadonlyArrayNonEmpty), Array.min(Order.combineAll(measures.map((measure) => Order.mapInput(Number.Order, measure)))));
@@ -55,20 +55,20 @@ const listEnd =
 const toward =
     (axis: keyof typeof sides, sign: 1 | -1) =>
     ({ boxes, origin, wrap }: Search): Option.Option<number> => {
-        const across = axis === 'block' ? 'inline' : 'block';
+        const crossAxis = axis === 'block' ? 'inline' : 'block';
         const from = extentOf(origin, axis, sign);
-        const places = boxes.flatMap((box, index) => (axis === 'block' || sameRow(box, origin) ? [{ index, along: extentOf(box, axis, sign), aside: apart(extentOf(box, across), extentOf(origin, across)) }] : []));
+        const places = boxes.flatMap((box, index) => (axis === 'block' || sameRow(box, origin) ? [{ index, extent: extentOf(box, axis, sign), crossGap: gapBetween(extentOf(box, crossAxis), extentOf(origin, crossAxis)) }] : []));
         const nearest = (ahead: typeof places) =>
             Option.flatMap(
-                least(ahead, ({ along }) => along.far),
+                least(ahead, ({ extent }) => extent.far),
                 (first) =>
                     least(
-                        ahead.filter((place) => place === first || !follows(place.along, first.along)),
-                        ({ aside }) => aside,
-                        ({ along }) => along.near,
+                        ahead.filter((place) => place === first || !follows(place.extent, first.extent)),
+                        ({ crossGap }) => crossGap,
+                        ({ extent }) => extent.near,
                     ),
             );
-        return nearest(places.filter(({ along }) => follows(along, from))).pipe(
+        return nearest(places.filter(({ extent }) => follows(extent, from))).pipe(
             Option.orElse(() => (wrap ? nearest(places) : Option.none())),
             Option.map(({ index }) => index),
         );
@@ -93,12 +93,12 @@ const Boxes = {
     },
     page: (sign: 1 | -1) => (search: Search) => {
         const { boxes, origin, view } = search;
-        const within = boxes.map((box, index) => ({ index, box, aside: apart(extentOf(box, 'inline'), extentOf(origin, 'inline')), along: sign * (box.top - origin.top) })).filter(({ box, along }) => along > 0 && along <= view.bottom - view.top && !sameRow(box, origin));
-        return least(within, ({ along }) => -along).pipe(
+        const candidates = boxes.map((box, index) => ({ index, box, crossGap: gapBetween(extentOf(box, 'inline'), extentOf(origin, 'inline')), distance: sign * (box.top - origin.top) })).filter(({ box, distance }) => distance > 0 && distance <= view.bottom - view.top && !sameRow(box, origin));
+        return least(candidates, ({ distance }) => -distance).pipe(
             Option.flatMap((last) =>
                 least(
-                    within.filter(({ box }) => sameRow(box, last.box)),
-                    ({ aside }) => aside,
+                    candidates.filter(({ box }) => sameRow(box, last.box)),
+                    ({ crossGap }) => crossGap,
                 ),
             ),
             Option.map(({ index }) => index),

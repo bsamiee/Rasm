@@ -138,13 +138,15 @@
         > [part~='text'] { display: grid; }
     }
 
-    :is([part~='Notice-sign'], [part~='Steps-mark']):empty {
+    :is([part~='Notice-sign'], [part~='Steps-marker']):empty {
         &[data-tone='success']::before { content: '✓' / ''; }
 
         &[data-tone='warning']::before { content: '⚠\FE0E' / ''; }
 
         &[data-tone='danger']::before { content: '✕' / ''; }
     }
+
+    [part~='Notice-sign'][data-tone] { color: var(--tone-text); }
 
     [part~='Notice-details'] { overflow-wrap: anywhere; white-space: pre-wrap; user-select: text; }
 
@@ -198,7 +200,7 @@
         [part~='Steps-trailing'] { display: flex; gap: var(--space-2xs); }
     }
 
-    [part~='Steps-mark'] {
+    [part~='Steps-marker'] {
         display: grid;
         place-items: center;
         inline-size: 1lh;

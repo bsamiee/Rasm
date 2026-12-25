@@ -1,14 +1,12 @@
 import { expect, it } from '@effect/vitest';
 import { openCase } from '@rasm/testing/web/open-case';
-import { getHotkeyManager } from '@tanstack/hotkeys';
 import { Effect } from 'effect';
-import { vi } from 'vitest';
 import { page } from 'vitest/browser';
 import { SwitcherSessionCases } from '#/keyboard/switcher-session.cases';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const open = Effect.tap(openCase(SwitcherSessionCases.sheets), () => Effect.promise(() => vi.waitUntil(() => getHotkeyManager().getRegistrationCount() === 1)));
+const open = openCase(SwitcherSessionCases.sheets);
 
 const note = page.getByRole('textbox', { name: 'Note' });
 
@@ -17,14 +15,14 @@ const note = page.getByRole('textbox', { name: 'Note' });
 it.live(
     'steps while Alt is down and opens the sheet it stands on when Alt is let go',
     Effect.fnUntraced(function* () {
-        const { keys, reads } = yield* open;
-        yield* keys('{Alt>}q');
-        yield* reads('Session', 'Holding');
-        yield* keys('q');
+        const { keyboard, expectStatus } = yield* open;
+        yield* keyboard('{Alt>}q');
+        yield* expectStatus('Session', 'Holding');
+        yield* keyboard('q');
         yield* Effect.promise(() => expect.element(page.getByText('Elevation')).toHaveAttribute('aria-current', 'true'));
-        yield* keys('{/Alt}');
-        yield* reads('Open sheet', 'Elevation');
-        yield* reads('Session', 'Committed');
+        yield* keyboard('{/Alt}');
+        yield* expectStatus('Open sheet', 'Elevation');
+        yield* expectStatus('Session', 'Committed');
     }),
 );
 
@@ -37,14 +35,14 @@ it.live.each([
     { typed: '{F2}', by: 'a key that types nothing', query: 'z' },
 ])('searches for "$query" after $by and a z typed while Alt is down, and keeps them out of the field in focus', ({ typed, query }) =>
     Effect.gen(function* () {
-        const { keys, reads } = yield* open;
-        yield* keys('{Alt>}q');
-        yield* reads('Session', 'Holding');
+        const { keyboard, expectStatus } = yield* open;
+        yield* keyboard('{Alt>}q');
+        yield* expectStatus('Session', 'Holding');
         yield* Effect.sync(() => note.element().focus());
-        yield* keys(`${typed}z`);
-        yield* reads('Session', `Latched ${query}`);
-        yield* keys('{/Alt}');
-        yield* reads('Open sheet', 'Plan');
+        yield* keyboard(`${typed}z`);
+        yield* expectStatus('Session', `Latched ${query}`);
+        yield* keyboard('{/Alt}');
+        yield* expectStatus('Open sheet', 'Plan');
         yield* Effect.promise(() => expect.element(note).toHaveValue(''));
     }),
 );
@@ -60,28 +58,47 @@ it.live(
             Effect.sync(() => Object.defineProperty(navigator, 'keyboard', { configurable: true, value: { getLayoutMap: () => Promise.resolve(layout) } })),
             () => Effect.sync(() => Reflect.deleteProperty(navigator, 'keyboard')),
         );
-        const { keys, mod, reads } = yield* open;
+        const { keyboard, mod, expectStatus } = yield* open;
         const symbols: Readonly<Record<string, string>> = mod === 'Meta' ? { KeyB: '∫', KeyF: 'ƒ' } : {};
-        yield* keys('{Alt>}q');
-        yield* reads('Session', 'Holding');
+        yield* keyboard('{Alt>}q');
+        yield* expectStatus('Session', 'Holding');
         yield* Effect.forEach(layout, ([code, letters]) => Effect.sync(() => document.body.dispatchEvent(new KeyboardEvent('keydown', { key: symbols[code] ?? letters, code, altKey: true, bubbles: true, cancelable: true }))));
-        yield* reads('Session', 'Latched لاب');
-        yield* keys('{/Alt}');
+        yield* expectStatus('Session', 'Latched لاب');
+        yield* keyboard('{/Alt}');
+    }),
+);
+
+it.live(
+    'leaves a letter to the field the moment Alt goes up, before the session has drawn its release',
+    Effect.fnUntraced(function* () {
+        const { keyboard, expectStatus } = yield* open;
+        yield* keyboard('{Alt>}q');
+        yield* expectStatus('Session', 'Holding');
+        yield* keyboard('d');
+        yield* expectStatus('Session', 'Latched d');
+        const isLeft = yield* Effect.sync(() => {
+            const field = note.element();
+            field.dispatchEvent(new KeyboardEvent('keyup', { key: 'Alt', code: 'AltLeft', bubbles: true }));
+            return field.dispatchEvent(new KeyboardEvent('keydown', { key: 'ą', code: 'KeyA', altKey: true, bubbles: true, cancelable: true }));
+        });
+        yield* keyboard('{/Alt}');
+
+        expect(isLeft).toBe(true);
     }),
 );
 
 it.live(
     'opens the sheet once the pointer shows Alt is up, where its release never arrived',
     Effect.fnUntraced(function* () {
-        const { keys, point, reads } = yield* open;
-        yield* keys('{Alt>}q');
-        yield* reads('Session', 'Holding');
+        const { keyboard, pointer, expectStatus } = yield* open;
+        yield* keyboard('{Alt>}q');
+        yield* expectStatus('Session', 'Holding');
         yield* Effect.sync(() => globalThis.addEventListener('keyup', (event) => event.stopImmediatePropagation(), { capture: true, once: true }));
-        yield* point({ coords: { x: 300, y: 300 } });
-        yield* reads('Session', 'Holding');
-        yield* keys('{/Alt}');
-        yield* reads('Session', 'Holding');
-        yield* point({ coords: { x: 320, y: 300 } });
-        yield* reads('Open sheet', 'Section');
+        yield* pointer({ coords: { x: 300, y: 300 } });
+        yield* expectStatus('Session', 'Holding');
+        yield* keyboard('{/Alt}');
+        yield* expectStatus('Session', 'Holding');
+        yield* pointer({ coords: { x: 320, y: 300 } });
+        yield* expectStatus('Open sheet', 'Section');
     }),
 );

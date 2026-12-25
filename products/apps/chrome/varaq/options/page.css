@@ -6,7 +6,7 @@
     :root {
         --border: light-dark(oklch(20% 0 0deg / 0.2), oklch(100% 0 0deg / 0.2));
         --surface: light-dark(oklch(97% 0 0deg), oklch(18% 0 0deg));
-        --ink: light-dark(oklch(18% 0 0deg), oklch(96% 0 0deg));
+        --neutral-text: light-dark(oklch(18% 0 0deg), oklch(96% 0 0deg));
 
         color-scheme: light dark;
 
@@ -17,7 +17,7 @@
 /* --- [BASE] ------------------------------------------------------------------------- */
 
 @layer base {
-    body { padding: 12px; margin: 0; font: 0.8125rem/1.5 system-ui; color: var(--ink); background: var(--surface); }
+    body { padding: 12px; margin: 0; font: 0.8125rem/1.5 system-ui; color: var(--neutral-text); background: var(--surface); }
 
     :focus-visible { outline: 2px solid if(media(forced-colors: active): Highlight; else: AccentColor); outline-offset: 2px; }
 

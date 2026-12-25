@@ -7,13 +7,13 @@ import { HttpClient, HttpClientResponse } from 'effect/http';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const ManifestOptions = Schema.Struct({ manifests: NxWorkspace.listOf(Schema.NonEmptyString), ...Struct.Record(['name', 'source'], Schema.optionalKey(Schema.NonEmptyString)) });
+const Options = Schema.Struct({ manifests: NxWorkspace.listOf(Schema.NonEmptyString), ...Struct.Record(['name', 'source'], Schema.optionalKey(Schema.NonEmptyString)) });
 
 const YakVersions = Schema.Array(Schema.Struct({ version: Schema.String, distributions: Schema.Array(Schema.Struct({ filename: Schema.String })) }));
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-const RhinoVersionActions = versionActions({ options: ManifestOptions, manifests: ({ manifests }) => manifests, manifest: MSBuild.version.decode })({
+const RhinoVersionActions = versionActions({ options: Options, manifests: ({ manifests }) => manifests, manifest: MSBuild.version.decode })({
     readVersion: MSBuild.version.read,
     readRegistry: ({ actions, options: { name, source } }, { file }) => {
         const filename = Predicate.isString(file) ? basename(file) : undefined;

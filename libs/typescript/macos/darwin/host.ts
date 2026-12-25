@@ -26,8 +26,8 @@ class DarwinHost extends Context.Service<DarwinHost>()('@rasm/darwin/host/Darwin
                     Effect.flatMap((level) => Ffi.decodeEnum(OSThermalPressureLevel, Number(level), call('thermal', functions.notify_get_state, notify.kOSThermalNotificationPressureLevelName))),
                 ),
             ),
-            advisory: Effect.gen(function* () {
-                const called = call('advisory', functions.IOCopySystemLoadAdvisoryDetailed);
+            loadAdvisory: Effect.gen(function* () {
+                const called = call('loadAdvisory', functions.IOCopySystemLoadAdvisoryDetailed);
                 const detailed = yield* Effect.fromResult(create(yield* Ffi.scopedStack, called, functions.IOCopySystemLoadAdvisoryDetailed));
                 const levels = yield* decodeAdvisory(Option.getOrUndefined(readPropertyList(detailed))).pipe(Effect.mapError((cause) => Ffi.invalidError(called, cause)));
                 return yield* Effect.all(Record.map(levels, (level, factor) => Ffi.decodeEnum(IOSystemLoadAdvisoryLevel, level, { ...called, pathOrDescriptor: factor })));
@@ -37,11 +37,11 @@ class DarwinHost extends Context.Service<DarwinHost>()('@rasm/darwin/host/Darwin
                 const stack = yield* Ffi.scopedStack;
                 const blob = yield* Effect.fromResult(create(stack, call('power'), functions.IOPSCopyPowerSourcesInfo));
                 const list = yield* Effect.fromResult(create(stack, call('power'), functions.IOPSCopyPowerSourcesList, blob));
-                const providing = yield* Effect.fromOption(Option.filter(readPropertyList(functions.IOPSGetProvidingPowerSourceType(blob)), Predicate.isString), () => Ffi.invalidError(call('power', functions.IOPSGetProvidingPowerSourceType), 'returned no CFString'));
+                const provider = yield* Effect.fromOption(Option.filter(readPropertyList(functions.IOPSGetProvidingPowerSourceType(blob)), Predicate.isString), () => Ffi.invalidError(call('power', functions.IOPSGetProvidingPowerSourceType), 'returned no CFString'));
                 return {
-                    providing: yield* Ffi.decodeEnum(IOPSGetProvidingPowerSourceType, providing, call('power', functions.IOPSGetProvidingPowerSourceType)),
-                    warning: yield* Ffi.decodeEnum(IOPSLowBatteryWarningLevel, functions.IOPSGetBatteryWarningLevel(), call('power', functions.IOPSGetBatteryWarningLevel)),
-                    remaining: yield* Match.value(functions.IOPSGetTimeRemainingEstimate()).pipe(
+                    provider: yield* Ffi.decodeEnum(IOPSGetProvidingPowerSourceType, provider, call('power', functions.IOPSGetProvidingPowerSourceType)),
+                    batteryWarningLevel: yield* Ffi.decodeEnum(IOPSLowBatteryWarningLevel, functions.IOPSGetBatteryWarningLevel(), call('power', functions.IOPSGetBatteryWarningLevel)),
+                    timeRemaining: yield* Match.value(functions.IOPSGetTimeRemainingEstimate()).pipe(
                         Match.when(sdk.constants.kIOPSTimeRemainingUnknown, () => Effect.succeedNone),
                         Match.when(sdk.constants.kIOPSTimeRemainingUnlimited, () => Effect.succeedSome(Duration.infinity)),
                         Match.when(
@@ -60,19 +60,19 @@ class DarwinHost extends Context.Service<DarwinHost>()('@rasm/darwin/host/Darwin
         };
         const pressure = Effect.all(Struct.omit(readers, ['power']));
         const state = Effect.all(readers);
-        const observe = <A, E>(method: string, names: readonly string[], read: Effect.Effect<A, E>) =>
+        const watchState = <A, E>(method: string, names: readonly string[], read: Effect.Effect<A, E>) =>
             Stream.unwrap(
                 Effect.gen(function* () {
-                    const bridge = `${module}/${SecureRandom.uuidV7Unsafe()}`;
-                    const posted = yield* notifications.watch([bridge, ...names]);
-                    yield* Effect.acquireRelease(Effect.sync(() => functions.darwin_low_power_mode_observe(bridge)).pipe(Effect.filterOrFail(Predicate.isTruthy, () => PlatformError.systemError({ _tag: 'BadResource', ...call(method, functions.darwin_low_power_mode_observe, bridge) }))), (observer) =>
+                    const relayName = `${module}/${SecureRandom.uuidV7Unsafe()}`;
+                    const posted = yield* notifications.watch([relayName, ...names]);
+                    yield* Effect.acquireRelease(Effect.sync(() => functions.darwin_low_power_mode_observe(relayName)).pipe(Effect.filterOrFail(Predicate.isTruthy, () => PlatformError.systemError({ _tag: 'BadResource', ...call(method, functions.darwin_low_power_mode_observe, relayName) }))), (observer) =>
                         Effect.sync(() => functions.darwin_low_power_mode_stop(observer)),
                     );
-                    yield* notifications.relay(bridge, { _tag: 'MemoryPressure', levels: Struct.keys(dispatch_source_memorypressure_flags_t) });
+                    yield* notifications.relay(relayName, { _tag: 'MemoryPressure', levels: Struct.keys(dispatch_source_memorypressure_flags_t) });
                     return read.pipe(Stream.fromEffect, Stream.concat(Stream.mapEffect(posted, () => read)), Stream.changes);
                 }),
             );
-        return { ...readers, pressure, state, pressureChanges: observe('pressureChanges', [notify.kIOSystemLoadAdvisoryNotifyName, notify.kOSThermalNotificationPressureLevelName], pressure), changes: observe('changes', Record.values(notify), state) };
+        return { ...readers, pressure, state, pressureChanges: watchState('pressureChanges', [notify.kIOSystemLoadAdvisoryNotifyName, notify.kOSThermalNotificationPressureLevelName], pressure), changes: watchState('changes', Record.values(notify), state) };
     }),
 }) {
     static readonly layerNoDeps = Layer.effect(this, this.make);
@@ -80,7 +80,7 @@ class DarwinHost extends Context.Service<DarwinHost>()('@rasm/darwin/host/Darwin
     static readonly Pressure = Schema.Struct({
         memory: Schema.Struct({ pressure: Schema.Literals(Struct.keys(sdk.enumerations.dispatch_source_memorypressure_flags_t)), freePercentage: Schema.Natural }),
         thermal: Schema.Literals(Struct.keys(sdk.enumerations.OSThermalPressureLevel)),
-        advisory: Schema.Record(Schema.String, Schema.Literals(Struct.keys(sdk.enumerations.IOSystemLoadAdvisoryLevel))),
+        loadAdvisory: Schema.Record(Schema.String, Schema.Literals(Struct.keys(sdk.enumerations.IOSystemLoadAdvisoryLevel))),
         lowPowerMode: Schema.Boolean,
     });
 }

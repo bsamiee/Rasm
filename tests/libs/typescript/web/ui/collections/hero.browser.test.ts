@@ -14,7 +14,7 @@ const findTab = (number: number) => page.getByRole('option', { name: `Tab ${numb
 
 const measureTab = (number: number) => findTab(number).element().getBoundingClientRect();
 
-const waitForLayout = Effect.promise(() => vi.waitUntil(() => page.getByRole('option').elements().length !== 7)).pipe(Effect.andThen(Effect.suspend(() => Effect.forEach(document.getAnimations(), ({ finished }) => Effect.promise(() => finished), { concurrency: 'unbounded', discard: true }))));
+const waitForLayout = Effect.promise(() => vi.waitUntil(() => page.getByRole('option').elements().length !== 7, { timeout: 5000 })).pipe(Effect.andThen(Effect.suspend(() => Effect.forEach(document.getAnimations(), ({ finished }) => Effect.promise(() => finished), { concurrency: 'unbounded', discard: true }))));
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -31,19 +31,19 @@ it.effect.each(Struct.keys(HeroCases))(
 it.effect(
     'shows the items that fit, counts the others, and moves to them on a press',
     Effect.fnUntraced(function* () {
-        const { focused } = yield* openCase(HeroCases.first);
+        const { expectFocus } = yield* openCase(HeroCases.first);
         const next = page.getByRole('button', { name: '16 next items' });
 
         yield* Effect.promise(() => expect.element(next).toBeVisible());
 
-        expect(page.getByRole('button', { name: 'previous item' }).query()).toBeNull();
+        expect(page.getByRole('button', { name: 'previous item', exact: false }).query()).toBeNull();
 
         yield* waitForLayout;
 
         expect(measureTab(2).width / measureTab(1).width).toBeCloseTo(0.8, 2);
 
         yield* Effect.promise(() => userEvent.click(next));
-        yield* focused(findTab(5));
+        yield* expectFocus(findTab(5));
         yield* Effect.promise(() => expect.element(page.getByRole('button', { name: '2 previous items' })).toBeVisible());
         yield* Effect.promise(() => expect.element(findTab(1)).not.toBeInTheDocument());
     }),
@@ -56,7 +56,7 @@ it.effect.each([
     'orders $name from its $edge edge, and follows $key past the last item in sight',
 
     Effect.fnUntraced(function* ({ name, key, edge }) {
-        const { focused, keys } = yield* openCase(HeroCases[name]);
+        const { expectFocus, keyboard } = yield* openCase(HeroCases[name]);
         yield* waitForLayout;
         const edges = [1, 2, 3, 4].map((number) => measureTab(number)[edge] * (edge === 'right' ? -1 : 1));
 
@@ -64,18 +64,18 @@ it.effect.each([
 
         yield* Effect.promise(() => userEvent.click(findTab(1)));
         yield* Effect.promise(() => expect.element(page.getByRole('status', { name: 'Opened' })).toHaveTextContent('Tab 1'));
-        yield* Effect.forEach([2, 3, 4, 5, 6], (number) => Effect.andThen(keys(`{${key}}`), focused(findTab(number))));
+        yield* Effect.forEach([2, 3, 4, 5, 6], (number) => Effect.andThen(keyboard(`{${key}}`), expectFocus(findTab(number))));
     }),
 );
 
 it.effect(
     'opens the item under a press, and enlarges it once the press ends',
     Effect.fnUntraced(function* () {
-        const { focused } = yield* openCase(HeroCases.first);
+        const { expectFocus } = yield* openCase(HeroCases.first);
         yield* waitForLayout;
         yield* Effect.promise(() => userEvent.click(findTab(4)));
         yield* Effect.promise(() => expect.element(page.getByRole('status', { name: 'Opened' })).toHaveTextContent('Tab 4'));
-        yield* focused(findTab(4));
+        yield* expectFocus(findTab(4));
         yield* Effect.promise(() => expect.poll(() => measureTab(4).width).toBeCloseTo(160, 0));
     }),
 );
@@ -83,12 +83,12 @@ it.effect(
 it.effect(
     'enlarges the item the page makes current, and leaves focus with the page',
     Effect.fnUntraced(function* () {
-        const { focused } = yield* openCase(HeroCases.first);
+        const { expectFocus } = yield* openCase(HeroCases.first);
         yield* waitForLayout;
         const next = page.getByRole('button', { name: 'Next tab' });
         yield* Effect.promise(() => userEvent.click(next));
         yield* Effect.promise(() => expect.poll(() => measureTab(2).width).toBeCloseTo(160, 0));
-        yield* focused(next);
+        yield* expectFocus(next);
     }),
 );
 

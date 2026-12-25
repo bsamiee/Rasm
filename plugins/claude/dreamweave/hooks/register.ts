@@ -25,7 +25,7 @@ const OWNER: ReadonlySet<PromptOrigin['kind']> = new Set(['bridge', 'composer', 
 
 const decodeFile = Schema.decodeUnknownOption(Schema.Struct({ file_path: Schema.String }));
 
-const draw = (line: Parameters<typeof Activity.plain>[0], tone: Omit<Extract<ModElement, { readonly _tag: 'Text' }>, '_tag' | 'children'>) => line.map((run): ModElement => (Predicate.isString(run) ? ModElement.Text({ ...tone, children: run }) : ModElement.Text({ color: run.color, children: run.text })));
+const draw = (line: Parameters<typeof Activity.toText>[0], tone: Omit<Extract<ModElement, { readonly _tag: 'Text' }>, '_tag' | 'children'>) => line.map((run): ModElement => (Predicate.isString(run) ? ModElement.Text({ ...tone, children: run }) : ModElement.Text({ color: run.color, children: run.text })));
 
 const openIndex = Effect.fnUntraced(function* ({ blocks, instructionFiles = [] }: PromptContextResult, file: InstructionFile) {
     const [folders, index, fs] = yield* Effect.all([MemoryFolder, MemoryIndex, FileSystem.FileSystem]);
@@ -43,15 +43,15 @@ const finishTurn = Effect.fnUntraced(function* (folder: string, isFresh: boolean
         Option.map((text) => engine.session.append({ message: { type: 'user', content: [{ type: 'text', text }] } })),
         Effect.transposeOption,
     );
-    yield* consolidation.count(folder);
+    yield* consolidation.countSession(folder);
     const isDue = yield* consolidation.isDue(folder);
     const captured = isFresh && Option.isNone(outcome) ? capture.run(folder) : Effect.void;
-    yield* isDue ? consolidation.detach(folder) : captured;
+    yield* isDue ? consolidation.runInBackground(folder) : captured;
 });
 
 const undo = Effect.fnUntraced(function* (folder: string) {
     const { reverted, report, summary } = yield* MemoryIndex.use((index) => index.undo(folder));
-    return Option.match(reverted, { onNone: () => Option.getOrElse(report, () => ''), onSome: (commit) => [`dream undo: reverted ${commit}`, ...Option.toArray(summary).map(Activity.plain)].join(' — ') });
+    return Option.match(reverted, { onNone: () => Option.getOrElse(report, () => ''), onSome: (commit) => [`dream undo: reverted ${commit}`, ...Option.toArray(summary).map(Activity.toText)].join(' — ') });
 });
 
 const answerDream = Effect.fnUntraced(function* (args: string) {
@@ -62,7 +62,7 @@ const answerDream = Effect.fnUntraced(function* (args: string) {
         onSome: (at) =>
             Match.value(args.trim().toLowerCase()).pipe(
                 Match.withReturnType<Effect.Effect<string, unknown, MemoryIndex>>(),
-                Match.when('', () => Effect.map(consolidation.run(at), ({ line }) => Activity.plain(line))),
+                Match.when('', () => Effect.map(consolidation.run(at), ({ line }) => Activity.toText(line))),
                 Match.when('undo', () => undo(at)),
                 Match.orElse(() => Effect.succeed('usage: /dream [undo]')),
             ),
@@ -104,7 +104,7 @@ const register = (on: On, options: PluginOptions) => {
         commands: { dream: { description: 'Consolidate auto-memory, or undo the latest consolidation', argumentHint: '[undo]', run: ({ args }) => answerDream(args) } },
         layer: Layer.mergeAll(tools, Activity.layer, MemoryFolder.layer, MemoryIndex.layer, Recall.layer, SkillTexts.layer, Capture.layer, Consolidation.layer),
         render: {
-            state: Stream.unwrap(Activity.use(({ shown }) => Effect.succeed(shown))),
+            state: Stream.unwrap(Activity.use(({ state }) => Effect.succeed(state))),
             SessionMode: (_, { marks }, next) => Array.match(marks, { onEmpty: () => next(), onNonEmpty: (held) => Effect.map(next(), (modes) => ModElement.Box({ gap: 1, children: [modes, ...held.map(({ line, color }) => ModElement.Text({ children: draw(line, { color }) }))] })) }),
             Placed: ({ props: { id, plugin } }, { notices }, next) => notices.pipe(HashMap.get(id), Option.match({ onNone: () => next(), onSome: (line) => Effect.succeed(ModElement.Text({ italic: true, children: draw([`${plugin}: `, ...line], { dimColor: true }) })) })),
         },
@@ -133,7 +133,7 @@ const register = (on: On, options: PluginOptions) => {
             Effect.gen(function* () {
                 const [answer, folders, recall] = yield* Effect.all([proceed(e), MemoryFolder, Recall]);
                 const recalled = (answer.text ?? '').matchAll(RECALLED).map(({ groups }) => groups?.['stem'] ?? '');
-                yield* e.agentId === undefined ? folders.within((folder) => recall.read(folder, recalled.toArray())) : Effect.void;
+                yield* e.agentId === undefined ? folders.within((folder) => recall.countReads(folder, recalled.toArray())) : Effect.void;
                 return answer;
             }),
         ),
@@ -147,8 +147,8 @@ const register = (on: On, options: PluginOptions) => {
                 const { hits, context } = isOwner ? yield* recall.cue(e.text) : { hits: [], context: [] };
                 const answer = yield* proceed(Array.isReadonlyArrayEmpty(context) ? e : { ...e, context: [...(e.context ?? []), ...context] });
                 const isSent = answer.drop === undefined;
-                yield* isSent ? capture.prompted(isOwner, e.turnId !== undefined) : Effect.void;
-                yield* isSent && isOwner ? recall.advance(hits) : Effect.void;
+                yield* isSent ? capture.recordPrompt(isOwner, e.turnId !== undefined) : Effect.void;
+                yield* isSent && isOwner ? recall.completeTurn(hits) : Effect.void;
                 return answer;
             }),
         ),
@@ -157,7 +157,7 @@ const register = (on: On, options: PluginOptions) => {
         runHook($, mod, next, (proceed) =>
             Effect.gen(function* () {
                 const [folders, index] = yield* Effect.all([MemoryFolder, MemoryIndex]);
-                yield* e.agentId === undefined ? folders.within(index.watch) : Effect.void;
+                yield* e.agentId === undefined ? folders.within(index.recordStamps) : Effect.void;
                 return yield* proceed(e);
             }),
         ),
@@ -194,7 +194,7 @@ const register = (on: On, options: PluginOptions) => {
                 return yield* entry === undefined || !isWritten
                     ? Effect.succeed(answer)
                     : Effect.gen(function* () {
-                          yield* e.agentId === undefined ? Effect.andThen(capture.touch, recall.load(entry.folder, [entry.stem])) : Effect.void;
+                          yield* e.agentId === undefined ? Effect.andThen(capture.recordWrite, recall.markLoaded(entry.folder, [entry.stem])) : Effect.void;
                           const { report } = yield* index.reindex(entry.folder, yield* index.writer(e.agentId));
                           return { ...answer, context: [...(answer.context ?? []), ...Option.toArray(report)] };
                       });
@@ -208,7 +208,7 @@ const register = (on: On, options: PluginOptions) => {
                 const isRead = e.agentId === undefined && answer.deny === undefined && answer.isError !== true;
                 const entry = isRead ? yield* folders.entry(e.file_path) : Option.none();
                 yield* entry.pipe(
-                    Option.map(({ folder, stem }) => recall.read(folder, [stem])),
+                    Option.map(({ folder, stem }) => recall.countReads(folder, [stem])),
                     Effect.transposeOption,
                 );
                 return answer;
@@ -220,7 +220,7 @@ const register = (on: On, options: PluginOptions) => {
         runHook($, mod, next, (proceed) =>
             Effect.gen(function* () {
                 const [answer, folders, capture] = yield* Effect.all([proceed(e), MemoryFolder, Capture]);
-                const isFresh = e.agentId === undefined && (yield* capture.end);
+                const isFresh = e.agentId === undefined && (yield* capture.endTurn);
                 yield* e.agentId === undefined && e.reason === 'answer' ? folders.within((folder) => finishTurn(folder, isFresh)) : Effect.void;
                 return answer;
             }),

@@ -73,16 +73,16 @@ const endCall = Effect.fnUntraced(function* ({ limit, nextSequence }: State, { r
     );
 }, Effect.tx);
 
-const mergeResult = ({ content, ...result }: McpSchema.CallToolResult, leading: Record.ReadonlyRecord<string, Schema.Json>, blocks: readonly McpSchema.ContentBlock[]) =>
+const mergeResult = ({ content, ...result }: McpSchema.CallToolResult, serverFields: Record.ReadonlyRecord<string, Schema.Json>, blocks: readonly McpSchema.ContentBlock[]) =>
     Option.match(Option.liftPredicate(result.structuredContent, isJsonObject), {
         onNone: () => {
             const [kept, failure] = Array.partition(content, (block) => (result.isError === true && block.type === 'text' ? Result.fail(block.text) : Result.succeed(block)));
-            const opening = textBlock(Formatter.formatJson({ ...(Array.isArrayNonEmpty(failure) && { failure: failure.join('\n') }), ...leading }));
-            return McpSchema.CallToolResult.make({ ...result, content: Record.isEmptyReadonlyRecord(leading) ? [...content, ...blocks] : [opening, ...kept, ...blocks] });
+            const opening = textBlock(Formatter.formatJson({ ...(Array.isArrayNonEmpty(failure) && { failure: failure.join('\n') }), ...serverFields }));
+            return McpSchema.CallToolResult.make({ ...result, content: Record.isEmptyReadonlyRecord(serverFields) ? [...content, ...blocks] : [opening, ...kept, ...blocks] });
         },
         onSome: (stated) => {
             const mirrored = Formatter.formatJson(stated);
-            const structuredContent = { ...leading, ...stated };
+            const structuredContent = { ...serverFields, ...stated };
             return McpSchema.CallToolResult.make({ ...result, structuredContent, content: [textBlock(Formatter.formatJson(structuredContent)), ...content.filter((block) => block.type !== 'text' || block.text !== mirrored), ...blocks] });
         },
     });
@@ -121,7 +121,7 @@ const runToolCall = <E extends McpSchema.InternalError | Cause.NoSuchElementErro
         const fiber = yield* Effect.zipWith(invoke(Record.remove(payload, 'handle')), Ref.get(added), (outcome, blocks) => (isInputRequired(outcome) ? outcome : McpSchema.CallToolResult.make({ ...outcome, content: [...outcome.content, ...blocks] }))).pipe(
             Effect.provideService(ToolCall, {
                 call,
-                add: (block) => Ref.update(added, Array.append(block)),
+                addContent: (block) => Ref.update(added, Array.append(block)),
                 progress: (report) => SubscriptionRef.modify(pace, ({ offset }) => [Struct.evolve(report, { progress: Number.sum(offset), total: UndefinedOr.map(Number.sum(offset)) }), { last: report.progress + offset, offset }]).pipe(Effect.flatMap(notify)),
                 returnEarly: (ends) => SubscriptionRef.update(early, Array.append(ends)),
                 awaitRunning: Effect.flatMap(TxSubscriptionRef.get(ref), ({ running }) =>
@@ -170,14 +170,14 @@ const runToolCall = <E extends McpSchema.InternalError | Cause.NoSuchElementErro
                 const settled = state.settle();
                 return [settled, settled.with({ dropped: 0, notices: [], blocks: [] })];
             });
-            const leading = Record.getSomes<string, Schema.Json>({
+            const serverFields = Record.getSomes<string, Schema.Json>({
                 handle: issued,
-                dropped: Option.liftPredicate(delivered.dropped, Number.isGreaterThan(0)),
+                droppedNotices: Option.liftPredicate(delivered.dropped, Number.isGreaterThan(0)),
                 notices: Option.liftPredicate(delivered.notices.map(Struct.get('event')), Array.isReadonlyArrayNonEmpty),
-                early: Option.map(earlyReason, (reason) => ({ call, tool, ...Record.getSomes({ ended: reason }) })),
-                pending: Option.liftPredicate(delivered.running.filter((each) => each !== running).map(Struct.pick(['call', 'tool'])), Array.isReadonlyArrayNonEmpty),
+                early: Option.map(earlyReason, (reason) => ({ call, tool, ...Record.getSomes({ reason }) })),
+                running: Option.liftPredicate(delivered.running.filter((each) => each !== running).map(Struct.pick(['call', 'tool'])), Array.isReadonlyArrayNonEmpty),
             });
-            return mergeResult(result, leading, delivered.blocks);
+            return mergeResult(result, serverFields, delivered.blocks);
         });
         return yield* isInputRequired(outcome) ? seal(outcome) : lead(outcome);
     }).pipe(

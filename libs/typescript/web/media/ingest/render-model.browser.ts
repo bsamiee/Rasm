@@ -11,17 +11,17 @@ const renderModel = Effect.fn('renderModel')(function* (
     yield* Effect.tryPromise({ try: () => import('@google/model-viewer'), catch: WebMediaError.from({ _tag: 'Unavailable' }, '@google/model-viewer') });
     const src = yield* Effect.acquireRelease(
         Effect.sync(() => URL.createObjectURL(file)),
-        (held) => Effect.sync(() => URL.revokeObjectURL(held)),
+        (url) => Effect.sync(() => URL.revokeObjectURL(url)),
     );
     const element = yield* Effect.acquireRelease(
         Effect.sync(() => {
-            const created = Object.assign(document.createElement('model-viewer'), scene, { loading: 'eager', src });
+            const modelViewer = Object.assign(document.createElement('model-viewer'), scene, { loading: 'eager', src });
             const side = `${width / devicePixelRatio}px`;
-            Object.assign(created.style, { position: 'fixed', insetBlockStart: '0', insetInlineStart: '0', inlineSize: side, blockSize: side, opacity: '0', pointerEvents: 'none' });
-            document.body.append(created);
-            return created;
+            Object.assign(modelViewer.style, { position: 'fixed', insetBlockStart: '0', insetInlineStart: '0', inlineSize: side, blockSize: side, opacity: '0', pointerEvents: 'none' });
+            document.body.append(modelViewer);
+            return modelViewer;
         }),
-        (created) => Effect.sync(() => created.remove()),
+        (modelViewer) => Effect.sync(() => modelViewer.remove()),
     );
     const unreadable = WebMediaError.from({ _tag: 'Unreadable' }, file.name);
     yield* Effect.callback<void, WebMediaError>((resume, signal) => {

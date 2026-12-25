@@ -16,17 +16,17 @@ const SITE = EgressPolicy.make({ allowedNetworks: [IpNetwork.fromStringUnsafe('1
 // --- [TESTS] ---------------------------------------------------------------------------
 
 it.each([
-    { target: 'a plain HTTP URL', url: 'http://hooks.example.com/in', reason: { _tag: 'Protocol', protocol: 'http:' } },
-    { target: 'a username and password', url: 'https://user:pass@hooks.example.com/in', reason: { _tag: 'Credentials' } },
-    { target: 'a username alone', url: 'https://user@hooks.example.com/in', reason: { _tag: 'Credentials' } },
-    { target: 'port zero', url: 'https://hooks.example.com:0/in', reason: { _tag: 'Port', port: 0 } },
-    { target: 'the root domain', url: 'https://./', reason: { _tag: 'Host', host: '.' } },
-    { target: 'localhost with a trailing dot', url: 'https://localhost./hook', reason: { _tag: 'Host', host: 'localhost' } },
-    { target: 'a subdomain of localhost', url: 'https://api.localhost/hook', reason: { _tag: 'Host', host: 'api.localhost' } },
-    { target: 'a subdomain of local', url: 'https://printer.local/hook', reason: { _tag: 'Host', host: 'printer.local' } },
-    { target: 'a subdomain of internal', url: 'https://api.internal/hook', reason: { _tag: 'Host', host: 'api.internal' } },
-    { target: 'the metadata address of a cloud', url: 'https://169.254.169.254/latest/meta-data', reason: { _tag: 'Address', address: '169.254.169.254', range: 'linkLocal' } },
-    { target: 'loopback IPv4 written as one integer', url: 'https://2130706433/hook', reason: { _tag: 'Address', address: '127.0.0.1', range: 'loopback' } },
+    { target: 'a plain HTTP URL', url: 'http://hooks.example.com/in', reason: { _tag: 'DisallowedProtocol', protocol: 'http:' } },
+    { target: 'a username and password', url: 'https://user:pass@hooks.example.com/in', reason: { _tag: 'DisallowedCredentials' } },
+    { target: 'a username alone', url: 'https://user@hooks.example.com/in', reason: { _tag: 'DisallowedCredentials' } },
+    { target: 'port zero', url: 'https://hooks.example.com:0/in', reason: { _tag: 'DisallowedPort', port: 0 } },
+    { target: 'the root domain', url: 'https://./', reason: { _tag: 'DisallowedHost', host: '.' } },
+    { target: 'localhost with a trailing dot', url: 'https://localhost./hook', reason: { _tag: 'DisallowedHost', host: 'localhost' } },
+    { target: 'a subdomain of localhost', url: 'https://api.localhost/hook', reason: { _tag: 'DisallowedHost', host: 'api.localhost' } },
+    { target: 'a subdomain of local', url: 'https://printer.local/hook', reason: { _tag: 'DisallowedHost', host: 'printer.local' } },
+    { target: 'a subdomain of internal', url: 'https://api.internal/hook', reason: { _tag: 'DisallowedHost', host: 'api.internal' } },
+    { target: 'the metadata address of a cloud', url: 'https://169.254.169.254/latest/meta-data', reason: { _tag: 'DisallowedAddress', address: '169.254.169.254', range: 'linkLocal' } },
+    { target: 'loopback IPv4 written as one integer', url: 'https://2130706433/hook', reason: { _tag: 'DisallowedAddress', address: '127.0.0.1', range: 'loopback' } },
 ] as const)('publicOnly refuses $target', ({ url, reason }) => {
     const refused = EgressPolicy.publicOnly.check(new URL(url)).pipe(Result.flip, Result.getOrThrow);
     assert.deepStrictEqual(refused.reason, reason);
@@ -43,11 +43,11 @@ it.each(['https://hooks.bücher.example/in', 'wss://hooks.bücher.example:8443/w
 });
 
 it.each([
-    { url: 'https://bücher.example/in', reason: { _tag: 'Host', host: 'xn--bcher-kva.example' } },
-    { url: 'https://sub.exact.example/in', reason: { _tag: 'Host', host: 'sub.exact.example' } },
-    { url: 'https://exact.example:9443/in', reason: { _tag: 'Port', port: 9443 } },
-    { url: 'ws://exact.example/in', reason: { _tag: 'Protocol', protocol: 'ws:' } },
-    { url: 'https://93.184.216.34/in', reason: { _tag: 'Address', address: '93.184.216.34', range: '93.184.216.0/24' } },
+    { url: 'https://bücher.example/in', reason: { _tag: 'DisallowedHost', host: 'xn--bcher-kva.example' } },
+    { url: 'https://sub.exact.example/in', reason: { _tag: 'DisallowedHost', host: 'sub.exact.example' } },
+    { url: 'https://exact.example:9443/in', reason: { _tag: 'DisallowedPort', port: 9443 } },
+    { url: 'ws://exact.example/in', reason: { _tag: 'DisallowedProtocol', protocol: 'ws:' } },
+    { url: 'https://93.184.216.34/in', reason: { _tag: 'DisallowedAddress', address: '93.184.216.34', range: '93.184.216.0/24' } },
 ] as const)('refuses $url under listed protocols, ports, and hosts', ({ url, reason }) => {
     assert.deepStrictEqual(RESTRICTED.check(new URL(url)).pipe(Result.flip, Result.getOrThrow).reason, reason);
 });
@@ -68,7 +68,7 @@ it.each([
     ['2001:db8::1', '2001:db8::1', 'reserved'],
     ['fd00::1', 'fd00::1', 'uniqueLocal'],
 ])('checkAddress refuses %s as %s, held by %s', (given, address, range) => {
-    assert.deepStrictEqual(SITE.checkAddress(NetAddress.ipFromStringUnsafe(given)).pipe(Result.flip, Result.getOrThrow).reason, { _tag: 'Address', address, range });
+    assert.deepStrictEqual(SITE.checkAddress(NetAddress.ipFromStringUnsafe(given)).pipe(Result.flip, Result.getOrThrow).reason, { _tag: 'DisallowedAddress', address, range });
 });
 
 it('admits a name of an internal network that a policy states, on the port it states', () => {
@@ -92,7 +92,7 @@ it.effect(
         const http = HttpClient.make((request, { hostname }) => (hostname === 'hooks.example.com' ? Effect.succeed(HttpClientResponse.fromWeb(request, Response.redirect('https://127.0.0.1/secret'))) : Effect.die(hostname)));
         const refused = yield* Effect.flip(EgressPolicy.make({ redirects: 1 }).client(http).get('https://hooks.example.com/in'));
         assertInstanceOf(refused.reason.cause, HttpError);
-        assert.deepStrictEqual(refused.reason.cause.reason, { _tag: 'Address', address: '127.0.0.1', range: 'loopback' });
+        assert.deepStrictEqual(refused.reason.cause.reason, { _tag: 'DisallowedAddress', address: '127.0.0.1', range: 'loopback' });
     }),
 );
 
@@ -102,7 +102,7 @@ it.effect(
         const http = HttpClient.make((request) => Effect.succeed(HttpClientResponse.fromWeb(request, Object.defineProperty(new Response(), 'url', { value: 'https://evil.example/in' }))));
         const refused = yield* Effect.flip(EgressPolicy.publicOnly.client(http).get('https://hooks.example.com/in'));
         assertInstanceOf(refused.reason.cause, HttpError);
-        assert.deepStrictEqual(refused.reason.cause.reason, { _tag: 'Redirect', location: 'https://evil.example/in' });
+        assert.deepStrictEqual(refused.reason.cause.reason, { _tag: 'DisallowedRedirect', location: 'https://evil.example/in' });
     }),
 );
 

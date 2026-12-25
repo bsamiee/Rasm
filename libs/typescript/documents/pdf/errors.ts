@@ -15,7 +15,7 @@ class PdfError extends ReasonError.tagged<PdfError>()(
         PasswordRejected: {},
         Unsupported: { engine: Schema.NonEmptyString },
         Nonconforming: { engine: Schema.NonEmptyString, suggested: Schema.optionalKey(Standard) },
-        Engine: { engine: Schema.NonEmptyString, code: Schema.optionalKey(Schema.Int) },
+        Failed: { engine: Schema.NonEmptyString, code: Schema.optionalKey(Schema.Int) },
     },
     { severity: { Malformed: 'Warn', Missing: 'Warn', Invalid: 'Warn', Unavailable: 'Warn', PasswordRequired: 'Info', PasswordRejected: 'Info', Unsupported: 'Warn', Nonconforming: 'Info' }, describe: (value) => (isStandard(value) ? Standard.designation(value) : undefined) },
 ) {}

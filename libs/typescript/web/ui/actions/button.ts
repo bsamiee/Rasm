@@ -1,7 +1,7 @@
 import { translate } from '@rasm/intl/translate';
 import { Hold } from '@rasm/web-interaction/pointer/hold';
 import { isVirtualPress } from '@rasm/web-interaction/pointer/virtual-press';
-import { formatForAria, type RegisterableHotkey } from '@tanstack/hotkeys';
+import { type AppHotkeyBinding, formatForAria } from '@tanstack/hotkeys';
 import { Cause, Clock, Duration, Effect, MutableRef, Option, Predicate, Queue, Schema, SchemaGetter, Stream } from 'effect';
 import { AsyncResult, Atom, type AtomRegistry } from 'effect/reactivity';
 import { Mount, UiAtom, UiSchema } from 'effect/ui';
@@ -14,14 +14,7 @@ import { LocaleProvider } from '#/localization';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const texts = translate(
-    'en',
-    { succeeded: 'Done', failed: 'That did not work', hold: 'Hold to confirm' },
-    {
-        ar: { succeeded: 'تم', failed: 'لم ينجح ذلك', hold: 'اضغط مطولًا للتأكيد' },
-        fa: { succeeded: 'انجام شد', failed: 'انجام نشد', hold: 'برای تأیید نگه دارید' },
-    },
-);
+const texts = translate('en', { succeeded: 'Done', failed: 'That did not work', hold: 'Hold to confirm' }, { ar: { succeeded: 'تم', failed: 'لم ينجح ذلك', hold: 'اضغط مطولًا للتأكيد' }, fa: { succeeded: 'انجام شد', failed: 'انجام نشد', hold: 'برای تأیید نگه دارید' } });
 
 const readingTime = { minimum: Duration.seconds(1), perCharacter: Duration.millis(60) };
 
@@ -36,7 +29,7 @@ interface ActionBase<Msg, R> extends ListItem<Msg, R> {
     readonly tone?: StyleOptions['tone'];
     readonly group?: string | { readonly label: string; readonly choice: 'one' | 'none-or-one' } | undefined;
     readonly keywords?: readonly string[] | undefined;
-    readonly shortcut?: RegisterableHotkey | undefined;
+    readonly shortcut?: NonNullable<AppHotkeyBinding> | undefined;
     readonly checked?: boolean | undefined;
     readonly result?: AsyncResult.AsyncResult<string | void, string> | undefined;
     readonly hold?: { readonly for: Duration.Input; readonly instead: Msg } | undefined;
@@ -67,6 +60,8 @@ const isRun = (value: unknown): value is Run => Effect.isEffect(value);
 const isResult = (value: unknown): value is Result => AsyncResult.isAsyncResult(value);
 
 const isLink = <Msg, R>(element: ButtonElement<Msg, R> | LinkElement<Msg, R>): element is LinkElement<Msg, R> => element.tag === 'a';
+
+const EffectsById = defineOpaque((value): value is ReadonlyMap<string, Run> => value instanceof Map);
 
 // --- [RUNS] ----------------------------------------------------------------------------
 
@@ -124,10 +119,7 @@ const Outcome = Html.component({
 }).make({
     init: ({ props: { result } }) => ({ expiredAt: AsyncResult.isSuccess(result) ? result.timestamp : 0 }),
     onPropsChange: ({ result, announces = false }, previous) => (announces && previous.result.waiting && !result.waiting ? OutcomeMessage.Settled() : undefined),
-    update: {
-        Settled: ($) => $.run(...Option.toArray(formatResult($.props.result, texts($.reads.locale))).map((text) => Announcer.say({ text, urgent: AsyncResult.isFailure($.props.result) }))),
-        Expired: ($, { timestamp }) => $.set({ expiredAt: timestamp }),
-    },
+    update: { Settled: ($) => $.run(...Option.toArray(formatResult($.props.result, texts($.reads.locale))).map((text) => Announcer.say({ text, urgent: AsyncResult.isFailure($.props.result) }))), Expired: ($, { timestamp }) => $.set({ expiredAt: timestamp }) },
     view: (h, { expiredAt }) => {
         const { result, releasedAt = 0 } = h.props;
         const labels = texts(h.reads.locale);
@@ -249,11 +241,7 @@ function draw<Msg>(h: Html.H<Msg>, { key, element, type, shape, size, tone, vari
         const response =
             effect === undefined && hold === undefined
                 ? undefined
-                : Response(h, {
-                      key: instance,
-                      props: { id, disabled: isDisabled, ...(effect !== undefined && { run: effect }), ...(hold !== undefined && { hold: Duration.fromInputUnsafe(hold.for) }) },
-                      onEmit: { Confirmed: () => message, Skipped: () => hold?.instead, Released: () => undefined },
-                  });
+                : Response(h, { key: instance, props: { id, disabled: isDisabled, ...(effect !== undefined && { run: effect }), ...(hold !== undefined && { hold: Duration.fromInputUnsafe(hold.for) }) }, onEmit: { Confirmed: () => message, Skipped: () => hold?.instead, Released: () => undefined } });
         const content = ListItem(h, action, decorate(part === undefined ? base : part(base), 'button', styles), label)
             .attrs({ ...attributes, 'aria-busy': isWaiting ? 'true' : undefined, 'data-hold': hold === undefined ? undefined : '', ...(checked !== undefined && { 'aria-pressed': `${checked}`, 'data-pressed': checked ? '' : undefined }) })
             .children(outcome, response);
@@ -262,7 +250,7 @@ function draw<Msg>(h: Html.H<Msg>, { key, element, type, shape, size, tone, vari
     return href === undefined ? drawButton() : drawLink(href);
 }
 
-const ActionButton = Object.assign(draw, { Outcome, Response, runs, start });
+const ActionButton = Object.assign(draw, { EffectsById, Outcome, Response, runs, start });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

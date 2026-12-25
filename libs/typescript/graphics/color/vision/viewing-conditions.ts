@@ -49,7 +49,7 @@ const Share = Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 }));
 
 class ViewingConditions extends Schema.Class<ViewingConditions, { readonly brand: unique symbol }>('ViewingConditions')({
     white: Color,
-    adapting: Schema.Finite.check(Schema.isGreaterThan(0)),
+    adaptingLuminance: Schema.Finite.check(Schema.isGreaterThan(0)),
     background: Share,
     surround: Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0)),
     glare: Share,
@@ -61,14 +61,14 @@ class ViewingConditions extends Schema.Class<ViewingConditions, { readonly brand
 
     static readonly of = ({ white, luminance, surround, glare }: { readonly white: Color; readonly luminance: number; readonly surround: number; readonly glare: number }, background: Color): ViewingConditions => {
         const relative = background.luminance() / white.luminance();
-        return ViewingConditions.make({ white, adapting: luminance * relative, background: relative, surround: surround / luminance, glare });
+        return ViewingConditions.make({ white, adaptingLuminance: luminance * relative, background: relative, surround: surround / luminance, glare });
     };
 
     static readonly srgb = ViewingConditions.of({ white: Color.white, luminance: 80, surround: (64 * 0.2) / Math.PI, glare: 0.01 }, Color.of(spaces.sRGB_Linear, [0.2, 0.2, 0.2]));
 
     withBackground(background: Color): ViewingConditions {
         const relative = background.luminance() / this.white.luminance();
-        return ViewingConditions.make({ ...this, adapting: (this.adapting / this.background) * relative, background: relative });
+        return ViewingConditions.make({ ...this, adaptingLuminance: (this.adaptingLuminance / this.background) * relative, background: relative });
     }
 
     // --- [APPEARANCE]
@@ -82,10 +82,10 @@ class ViewingConditions extends Schema.Class<ViewingConditions, { readonly brand
     }
 
     toGamut({ J, M, h }: Pick<typeof ViewingConditions.Correlates.Type, 'J' | 'M' | 'h'>, space: ColorSpace, resolution?: number): Color {
-        const at = (colorfulness: number) => spaces.XYZ_D65.to(space, MODELS.Cam16.inverse({ J, M: colorfulness, h }, viewingEnvironment(this)));
+        const toCoords = (colorfulness: number) => spaces.XYZ_D65.to(space, MODELS.Cam16.inverse({ J, M: colorfulness, h }, viewingEnvironment(this)));
         return Option.match(
-            Color.solve(at, (coords) => space.inGamut(coords), { start: M, end: 0, resolution }),
-            { onNone: () => Color.fromPlain({ space, coords: at(0) }).toGamut({ space }), onSome: (coords) => Color.fromPlain({ space, coords }) },
+            Color.solve(toCoords, (coords) => space.inGamut(coords), { start: M, end: 0, resolution }),
+            { onNone: () => Color.fromPlain({ space, coords: toCoords(0) }).toGamut({ space }), onSome: (coords) => Color.fromPlain({ space, coords }) },
         );
     }
 
@@ -131,7 +131,7 @@ class ViewingConditions extends Schema.Class<ViewingConditions, { readonly brand
         const space = display ?? spaces.sRGB;
         const shown = display === undefined ? Function.identity<number> : (channel: number) => Math.round(channel * 255) / 255;
         const top = ink.components(space);
-        const covered = grounds.map((ground) => {
+        const shifts = grounds.map((ground) => {
             const base = ground.components(space);
             const seen = (alpha: number) => spaces.XYZ_D65.to(spaces.OKLab, veiled(space.to(spaces.XYZ_D65, triple(Array.zipWith(base, top, (from, into) => shown(from + (into - from) * alpha))))));
             const start = seen(0);
@@ -139,7 +139,7 @@ class ViewingConditions extends Schema.Class<ViewingConditions, { readonly brand
         });
         return ink.withAlpha(
             Option.getOrElse(
-                Color.solve(Function.identity<number>, (alpha) => covered.every((shift) => shift(alpha) >= minimum), { start: 0, end: 1, resolution: display === undefined ? undefined : 2 ** -10 }),
+                Color.solve(Function.identity<number>, (alpha) => shifts.every((shift) => shift(alpha) >= minimum), { start: 0, end: 1, resolution: display === undefined ? undefined : 2 ** -10 }),
                 () => 1,
             ),
         );
@@ -160,7 +160,7 @@ const optics = Function.memoize(({ white, glare }: ViewingConditions) => {
 
 const viewingEnvironment = Function.memoize((conditions: ViewingConditions): Cam16Environment => {
     const white = conditions.white.components(spaces.XYZ_D65);
-    return environment(white, conditions.adapting, conditions.background * white[1] * 100, category(conditions.surround), conditions.discounted);
+    return environment(white, conditions.adaptingLuminance, conditions.background * white[1] * 100, category(conditions.surround), conditions.discounted);
 });
 
 const triple = ([first = 0, second = 0, third = 0]: readonly number[]): [number, number, number] => [first, second, third];

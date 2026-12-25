@@ -3,7 +3,7 @@ import { parseArgs } from 'node:util';
 import { detectPackageManager, getPackageManagerCommand, hashArray, type PostTasksExecution, readCachedProjectGraph, type TaskResult } from '@nx/devkit';
 import { isCacheableTask, nxVersion } from '@nx/devkit/internal';
 import { ATTR_PROCESS_COMMAND_ARGS, ATTR_PROCESS_CREATION_TIME, ATTR_PROCESS_WORKING_DIRECTORY } from '@opentelemetry/semantic-conventions/incubating';
-import { Reach } from '@rasm/nx/reach';
+import { Traversal } from '@rasm/nx/traversal';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { OperationMetrics } from '@rasm/telemetry/metrics/operation';
 import { Telemetry } from '@rasm/telemetry/telemetry';
@@ -150,7 +150,7 @@ const handBack = Effect.fnUntraced(function* ({ argv, taskResults, workspaceRoot
         forwarded: decodeForwarded(overrides).filter((word) => word !== '--'),
         requested: words.some((word) => target.target === word || target.target.startsWith(`${word}--`)),
         named: projects.has(target.project),
-        ...NxWorkspace.runs(nodes[target.project]?.data.targets?.[target.target]?.metadata, target.configuration),
+        ...NxWorkspace.placement(nodes[target.project]?.data.targets?.[target.target]?.metadata, target.configuration),
     }));
     const { own = [], caller: returned = [], remote = [], none = [] } = Array.groupBy(rows, Struct.get('on'));
     const [asked, listed] = Array.partition(remote, (row) => (row.requested && row.named ? Result.succeed(row) : Result.fail(row)));
@@ -187,7 +187,7 @@ const handBack = Effect.fnUntraced(function* ({ argv, taskResults, workspaceRoot
                     const prepared = manager === 'pnpm' ? `{ pnpm --config.verify-deps-before-run=error exec true >/dev/null 2>&1 || ${ciInstall}; }` : ciInstall;
                     const names = Record.keys(nodes);
                     const edges = Record.values(dependencies).flatMap(Array.map(({ source, target }) => [source, target] as const));
-                    const selected = Array.intersection(Reach(names, edges).reach(held.map(Struct.get('project')), 'incoming'), rows.map(Struct.get('project')));
+                    const selected = Array.intersection(Traversal(names, edges).reachable(held.map(Struct.get('project')), 'incoming'), rows.map(Struct.get('project')));
                     const excluded = Array.min(
                         [Array.difference(names, selected), ['*', ...selected.map((name) => `!${name}`)]],
                         Order.mapInput(Order.Number, (patterns: readonly string[]) => patterns.join().length),

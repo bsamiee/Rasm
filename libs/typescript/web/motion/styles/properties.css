@@ -1,0 +1,85 @@
+@property --entrance { inherits: true; initial-value: 1; syntax: '<number>'; }
+
+@property --drag-x { inherits: true; initial-value: 0; syntax: '<length>'; }
+
+@property --drag-y { inherits: true; initial-value: 0; syntax: '<length>'; }
+
+@property --phase { inherits: true; initial-value: 0; syntax: '<number>'; }
+
+@property --pointer-x { inherits: true; initial-value: 0; syntax: '<number>'; }
+
+@property --pointer-y { inherits: true; initial-value: 0; syntax: '<number>'; }
+
+@property --pointer-proximity { inherits: true; initial-value: 0; syntax: '<number>'; }
+
+@property --pointer-velocity-x { inherits: true; initial-value: 0; syntax: '<number>'; }
+
+@property --pointer-velocity-y { inherits: true; initial-value: 0; syntax: '<number>'; }
+
+@property --pointer-presence { inherits: true; initial-value: 0; syntax: '<number>'; }
+
+@property --press-depth { inherits: true; initial-value: 0; syntax: '<number>'; }
+
+@property --press-progress { inherits: true; initial-value: 1; syntax: '<number>'; }
+
+@property --press-x { inherits: true; initial-value: 0; syntax: '<number>'; }
+
+@property --press-y { inherits: true; initial-value: 0; syntax: '<number>'; }
+
+@property --presses { inherits: true; initial-value: 0; syntax: '*'; }
+
+@property --scrub { inherits: true; initial-value: 0; syntax: '<number>'; }
+
+@property --staggered-phase { inherits: true; initial-value: 0; syntax: '<number>'; }
+
+/* --- [MOTION] ----------------------------------------------------------------------- */
+
+@layer motion {
+    [data-entrance] {
+        --entrance: 1;
+
+        animation: entrance var(--motion-spatial-slow) both;
+
+        &:is([data-starting-style], [data-starting-style] *) { --entrance: 0; animation: none; }
+    }
+
+    [data-phase] {
+        --phase-period: var(--phase-duration, var(--motion-cycle, 4s));
+
+        animation: phase var(--phase-period) var(--phase-easing, linear) calc(-1 * var(--phase-offset, 0) * var(--phase-period)) infinite var(--motion-ambient, running);
+
+        &[data-phase='alternate'] { animation-duration: calc(var(--phase-period) / 2); animation-delay: calc(-1 * var(--phase-offset, 0) * var(--phase-period) / 2); animation-direction: alternate; }
+
+        &[data-phase='once'] { animation: phase calc(var(--phase-duration, var(--motion-spatial-slow-duration, 0s)) * var(--motion-travel, 1)) var(--phase-easing, linear) both; }
+
+        &[data-phase='progress'] { animation: phase linear both; animation-timeline: view(); animation-range: var(--reveal-range, cover 0% cover 100%); }
+    }
+
+    [data-phase]:is([data-phase~='hover'], [data-phase~='focus'], [data-phase~='press'], [data-phase~='open'], [data-phase~='selected']) {
+        --phase: 0;
+
+        transition: --phase var(--phase-exit, var(--motion-spatial));
+        animation: none;
+    }
+
+    [data-phase~='focus']:is(:focus-visible, :has(:focus-visible), [data-highlighted]), [data-phase~='press']:is(:active, [data-dragging]), [data-phase~='open']:is([open], [data-open], [data-popup-open], [aria-expanded='true'], :popover-open),
+    [data-phase~='selected']:is([aria-current]:not([aria-current='false']), [aria-selected='true'], [aria-checked='true'], [aria-pressed='true'], [data-selected], [data-checked], [data-pressed]) { --phase: 1; transition: --phase var(--phase-enter, var(--motion-spatial)); }
+
+    @media (hover: hover) { [data-phase~='hover']:hover { --phase: 1; transition: --phase var(--phase-enter, var(--motion-spatial)); } }
+
+    @container style(--motion-travel: 0) { [data-phase]:is([data-phase~='hover'], [data-phase~='focus'], [data-phase~='press'], [data-phase~='open'], [data-phase~='selected']):not([data-phase~='press']:active) { transition-duration: 0s; } }
+
+    [data-staggered-phase] > * { --staggered-phase: clamp(0, var(--phase) * (1 + var(--phase-stagger, 0.5) * var(--stagger-last, calc(sibling-count() - 1))) - var(--phase-stagger, 0.5) * var(--stagger-order, calc(sibling-index() - 1)), 1); }
+
+    [data-press] {
+        --press-depth: 0;
+
+        transition: --press-depth var(--motion-spatial-fast);
+
+        &:is([data-press-held='true'], :active:not([data-press-held])) { --press-depth: var(--motion-travel); transition-timing-function: var(--press-easing, var(--motion-spatial-fast-easing)); transition-duration: var(--press-duration, var(--motion-spatial-fast-duration)); }
+    }
+
+    @keyframes entrance { 0% { --entrance: 0; } }
+
+    @keyframes phase { 100% { --phase: 1; } }
+}

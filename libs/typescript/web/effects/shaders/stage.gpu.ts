@@ -11,9 +11,9 @@ interface AsUniform extends Struct.Lambda {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const triangle = tgpu.vertexFn({ in: { index: d.builtin.vertexIndex }, out: { at: d.builtin.position } })(({ index }) => {
+const triangle = tgpu.vertexFn({ in: { index: d.builtin.vertexIndex }, out: { position: d.builtin.position } })(({ index }) => {
     'use gpu';
-    return { at: d.vec4f(std.select(-1, 3, index === 1), std.select(-1, 3, index === 2), 0, 1) };
+    return { position: d.vec4f(std.select(-1, 3, index === 1), std.select(-1, 3, index === 2), 0, 1) };
 });
 
 const print = (entry: TgpuVertexFn | TgpuFragmentFn, stage: keyof ReturnType<typeof dualGlOptions>): string => `#version 300 es\nprecision highp float;precision highp int;precision highp sampler2D;${tgpu.resolve([entry], { ...dualGlOptions()[stage], unstable_minify: true })}`;

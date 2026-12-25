@@ -14,7 +14,7 @@ class Spectrum extends Schema.Class<Spectrum, { readonly brand: unique symbol }>
 
     static readonly Observer = Schema.Literals(Spectrum.#engine.getObservers().map(({ name }) => name));
 
-    static readonly Viewing = Schema.Struct({ illuminant: Schema.optionalKey(Spectrum.Illuminant), observer: Schema.optionalKey(Spectrum.Observer), adaptation: Schema.optionalKey(Color.Adaptation) });
+    static readonly Viewing = Schema.Struct({ illuminant: Schema.optionalKey(Spectrum.Illuminant), observer: Schema.optionalKey(Spectrum.Observer), adaptationTransform: Schema.optionalKey(Color.AdaptationTransform) });
 
     static readonly fromColor = (color: Color): Spectrum =>
         Spectrum.make({
@@ -29,11 +29,11 @@ class Spectrum extends Schema.Class<Spectrum, { readonly brand: unique symbol }>
         });
 
     resample({ start, step, count }: Pick<Spectrum, 'start' | 'step'> & { readonly count: number }): Spectrum {
-        const at = interpolatorLinear([...this.values, Array.lastNonEmpty(this.values)]);
-        return Spectrum.make({ start, step, values: Array.makeBy(count, (index) => at(Color.clampUnit((start + index * step - this.start) / (this.step * this.values.length)))) });
+        const interpolate = interpolatorLinear([...this.values, Array.lastNonEmpty(this.values)]);
+        return Spectrum.make({ start, step, values: Array.makeBy(count, (index) => interpolate(Color.clampUnit((start + index * step - this.start) / (this.step * this.values.length)))) });
     }
 
-    color({ illuminant = 'D65', observer = '2', adaptation }: { readonly [Key in keyof typeof Spectrum.Viewing.Type]?: (typeof Spectrum.Viewing.Type)[Key] | undefined } = {}): Color {
+    color({ illuminant = 'D65', observer = '2', adaptationTransform }: { readonly [Key in keyof typeof Spectrum.Viewing.Type]?: (typeof Spectrum.Viewing.Type)[Key] | undefined } = {}): Color {
         const light = Spectrum.#engine.getIlluminant(illuminant);
         const eye = Spectrum.#engine.getObserver(observer);
         const first = Math.max(0, Math.ceil((Math.max(light.startnm, eye.startnm) - this.start) / this.step));
@@ -42,7 +42,7 @@ class Spectrum extends Schema.Class<Spectrum, { readonly brand: unique symbol }>
             const { X, Y, Z } = Spectrum.#engine.calculateXYZ(Spectrum.#engine.toSpectral(this.start + first * this.step, this.start + last * this.step, values.slice(first, last + 1), this.step), light, eye);
             return Color.fromPlain({ space: spaces.XYZ_D65, coords: [X, Y, Z], alpha: 1 });
         };
-        return tristimulus(this.values).adapt(tristimulus(this.values.map(Function.constant(1))), Color.of(spaces.XYZ_D65, spaces.XYZ_D65.white), adaptation);
+        return tristimulus(this.values).adapt(tristimulus(this.values.map(Function.constant(1))), Color.of(spaces.XYZ_D65, spaces.XYZ_D65.white), adaptationTransform);
     }
 
     metamerism(

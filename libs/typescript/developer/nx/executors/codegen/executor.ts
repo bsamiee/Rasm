@@ -1,18 +1,18 @@
 import { symlink } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { getOutputs, interpolate } from '@nx/devkit/internal';
+import { type BatchExecutorTaskResult, getOutputs, interpolate } from '@nx/devkit/internal';
 import { runProcess } from '@rasm/process/run';
-import { Array, Boolean, Cause, Effect, Exit, FileSystem, Match, Predicate, Record, Schema, Semaphore, Stream } from 'effect';
-import { ExecutorCommand } from '#/command';
+import { Array, Boolean, Cause, Effect, Exit, FileSystem, Function, Match, Predicate, Record, Schema, Semaphore, Stream } from 'effect';
+import { CodegenModule } from '#/codegen-module';
 import { install } from '#/delivery/install';
 import { NxError } from '#/errors';
 import { executor } from '#/executor';
-import { Generator } from '#/generator';
+import { ExecutorCommand } from '#/executor-command';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const attributeOf = ({ package: name, system }: Extract<typeof Generator.Source.Type, { readonly package: string }>) => (system === undefined ? name : `packages.${system}.${name}`);
+const attributeOf = ({ package: name, system }: Extract<typeof CodegenModule.Source.Type, { readonly package: string }>) => (system === undefined ? name : `packages.${system}.${name}`);
 
 const outputs = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Array(Schema.Struct({ outputs: Schema.Struct({ out: Schema.NonEmptyString }) }))));
 
@@ -40,7 +40,7 @@ const realize = Effect.fnUntraced(function* (root: string, attributes: readonly 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const codegen = executor.batch(
-    Schema.Struct({ generators: Schema.NonEmptyArray(Generator.Module).annotate({ description: 'Modules whose default export maps each output to its producer, or takes the options beside it and returns that map' }) }).annotate({
+    Schema.Struct({ generators: Schema.NonEmptyArray(CodegenModule.Module).annotate({ description: 'Modules whose default export maps each output to its producer, or takes the options beside it and returns that map' }) }).annotate({
         description: 'Produces every output of the generator modules in private folders, building the flake packages of a batch in one evaluation, and publishes the outputs of a task together',
     }),
     (tasks, { root, parallel, projectGraph, taskGraph }) =>
@@ -49,18 +49,18 @@ const codegen = executor.batch(
             const loaded = yield* Effect.forEach(
                 tasks,
                 ({ id, project, options: { generators } }) =>
-                    Generator.load(root, generators).pipe(
+                    CodegenModule.load(root, generators).pipe(
                         Effect.exit,
                         Effect.map((producers) => ({ id, project, producers })),
                     ),
                 { concurrency: 'unbounded' },
             );
-            const packages = yield* realize(root, Array.dedupe(loaded.flatMap(({ producers }) => Exit.match(producers, { onFailure: Array.empty<string>, onSuccess: (held) => Generator.sources(held).flatMap((source) => ('package' in source ? [attributeOf(source)] : [])) }))));
+            const packages = yield* realize(root, Array.dedupe(loaded.flatMap(({ producers }) => Exit.match(producers, { onFailure: Array.empty<string>, onSuccess: (held) => CodegenModule.sources(held).flatMap((source) => ('package' in source ? [attributeOf(source)] : [])) }))));
             const generate = Effect.fnUntraced(function* ({ project, producers }: (typeof loaded)[number]) {
                 const fs = yield* FileSystem.FileSystem;
                 const home = project.data.root;
                 const node = (name: string) => Effect.fromNullishOr(projectGraph.nodes[name]).pipe(Effect.mapError(() => new Cause.NoSuchElementError(`project ${name}`)));
-                const locate = Match.type<typeof Generator.Source.Type>().pipe(
+                const locate = Match.type<typeof CodegenModule.Source.Type>().pipe(
                     Match.when({ package: Match.string }, (source) => packages[attributeOf(source)] ?? Effect.die(source)),
                     Match.when({ file: Match.string }, ({ file }) => Effect.succeed(join(root, home, file))),
                     Match.when({ target: Match.string }, ({ project: name, target, output }) =>
@@ -77,7 +77,7 @@ const codegen = executor.batch(
                     Record.toEntries(yield* producers),
                     ([output, producer]) =>
                         Effect.gen(function* () {
-                            const at = interpolate(Generator.template(output), { projectRoot: home, projectName: project.name });
+                            const at = interpolate(CodegenModule.template(output), { projectRoot: home, projectName: project.name });
                             const workspace = join(yield* Effect.flatMap(fs.makeTempDirectoryScoped(), fs.realPath), 'workspace');
                             const stage = join(workspace, home);
                             const link = Effect.forEach(
@@ -114,20 +114,28 @@ const codegen = executor.batch(
                 );
                 yield* install(placed);
             }, Effect.scoped);
-            const attempts = new Map<string, ReturnType<typeof generate>>();
+            const attempts = new Map<string, Effect.Effect<readonly BatchExecutorTaskResult[], never, Effect.Services<ReturnType<typeof generate>>>>();
             yield* Effect.forEach(
                 loaded,
                 (task) =>
-                    Effect.suspend(() => Effect.forEach(taskGraph?.dependencies[task.id] ?? [], ({ id }) => attempts.get(id) ?? Effect.void, { concurrency: 'unbounded', discard: true })).pipe(
-                        Effect.andThen(generate(task)),
+                    Effect.suspend(() =>
+                        Effect.forEach(
+                            (taskGraph?.dependencies[task.id] ?? []).flatMap(({ id }) => Array.fromNullishOr(attempts.get(id))),
+                            Function.identity,
+                            { concurrency: 'unbounded' },
+                        ),
+                    ).pipe(
+                        Effect.flatMap((earlier) =>
+                            earlier.every((results) => results.some(({ result }) => result.success))
+                                ? Effect.matchCause(generate(task), { onSuccess: () => [{ task: task.id, result: { success: true, terminalOutput: '' } }], onFailure: (cause) => [{ task: task.id, result: { success: false, terminalOutput: Cause.pretty(cause) } }] })
+                                : Effect.succeed([]),
+                        ),
                         Effect.cached,
                         Effect.map((attempt) => attempts.set(task.id, attempt)),
                     ),
                 { discard: true },
             );
-            return Stream.fromIterable(attempts).pipe(
-                Stream.mapEffect(([task, attempt]) => Effect.matchCause(attempt, { onSuccess: () => ({ task, result: { success: true, terminalOutput: '' } }), onFailure: (cause) => ({ task, result: { success: false, terminalOutput: Cause.pretty(cause) } }) }), { concurrency: 'unbounded', unordered: true }),
-            );
+            return Stream.fromIterable(attempts.values()).pipe(Stream.mapEffect(Function.identity, { concurrency: 'unbounded', unordered: true }), Stream.flattenIterable);
         }).pipe(Stream.unwrap),
 );
 

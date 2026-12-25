@@ -2,14 +2,14 @@ import { Array, Number, Option, Order, Record, Schema, UndefinedOr } from 'effec
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const written = (value: number): { readonly significant: number; readonly decimals: number } => {
+const digitsOf = (value: number): { readonly significant: number; readonly decimals: number } => {
     const [mantissa = '', exponent = '0'] = Math.abs(value).toExponential().split('e');
     const digits = mantissa.replace('.', '').length;
     return { significant: digits, decimals: Number.max(0, digits - 1 - globalThis.Number(exponent)) };
 };
 
 const roundToStep = (base: number, count: number, step: number): number => {
-    const digits = Number.max(written(base).decimals, written(count).decimals + written(step).decimals);
+    const digits = Number.max(digitsOf(base).decimals, digitsOf(count).decimals + digitsOf(step).decimals);
     return Number.round(base + count * step, Number.min(100, digits));
 };
 
@@ -18,11 +18,11 @@ const roundToStep = (base: number, count: number, step: number): number => {
 const positive = Schema.Finite.check(Schema.isGreaterThan(0));
 
 class NumericScale extends Schema.Class<NumericScale, { readonly NumericScale: unique symbol }>('NumericScale')(
-    Schema.Struct({ minimum: Schema.optionalKey(Schema.Finite), maximum: Schema.optionalKey(Schema.Finite), step: Schema.optionalKey(positive), stride: Schema.optionalKey(positive), detents: Schema.optionalKey(Schema.Struct({ at: Schema.Array(Schema.Finite), tolerance: Schema.Finite })) }).check(
+    Schema.Struct({ minimum: Schema.optionalKey(Schema.Finite), maximum: Schema.optionalKey(Schema.Finite), step: Schema.optionalKey(positive), stride: Schema.optionalKey(positive), detents: Schema.optionalKey(Schema.Struct({ values: Schema.Array(Schema.Finite), tolerance: Schema.Finite })) }).check(
         Schema.makeFilter(({ minimum = -Infinity, maximum = Infinity }) => minimum < maximum || 'minimum below maximum'),
         Schema.makeFilter(({ minimum, maximum, step, stride = step }) => stride !== undefined || (minimum !== undefined && maximum !== undefined) || 'step or stride on a scale open at one end'),
         Schema.makeFilter(({ step = 0, stride = step }) => stride >= step || 'stride no shorter than step'),
-        Schema.makeFilter(({ minimum = -Infinity, maximum = Infinity, detents }) => detents === undefined || detents.at.every(Number.between({ minimum, maximum })) || 'detents between minimum and maximum'),
+        Schema.makeFilter(({ minimum = -Infinity, maximum = Infinity, detents }) => detents === undefined || detents.values.every(Number.between({ minimum, maximum })) || 'detents between minimum and maximum'),
     ),
 ) {
     // --- [LIMITS]
@@ -78,8 +78,8 @@ class NumericScale extends Schema.Class<NumericScale, { readonly NumericScale: u
 
     snap(value: number, direction = 1): number {
         const target = this.clamp(value);
-        const { at = [], tolerance = 0 } = this.detents ?? {};
-        const matches = at.map((detent) => ({ detent, distance: Math.abs(detent - target) })).filter(({ distance }) => distance <= tolerance);
+        const { values = [], tolerance = 0 } = this.detents ?? {};
+        const matches = values.map((detent) => ({ detent, distance: Math.abs(detent - target) })).filter(({ distance }) => distance <= tolerance);
         return Array.match(matches, {
             onEmpty: () => this.nearestTick(target, direction),
             onNonEmpty: (near) =>
@@ -112,8 +112,8 @@ class NumericScale extends Schema.Class<NumericScale, { readonly NumericScale: u
         const high = open || to === this.highest ? to : this.#tick(this.#neighbors(to).below);
         const { step, increment, detents } = this;
         const ends = Record.filter({ minimum: low, maximum: high }, globalThis.Number.isFinite);
-        const kept = UndefinedOr.map(detents, ({ at, tolerance }) => ({ at: at.filter(Number.between({ minimum: low, maximum: high })), tolerance }));
-        return low < high ? Option.some(NumericScale.make({ ...ends, stride: increment, ...(step !== undefined && { step }), ...(kept !== undefined && { detents: kept }) })) : Option.none();
+        const remainingDetents = UndefinedOr.map(detents, ({ values, tolerance }) => ({ values: values.filter(Number.between({ minimum: low, maximum: high })), tolerance }));
+        return low < high ? Option.some(NumericScale.make({ ...ends, stride: increment, ...(step !== undefined && { step }), ...(remainingDetents !== undefined && { detents: remainingDetents }) })) : Option.none();
     }
 
     // --- [CONVERSION]
@@ -122,7 +122,7 @@ class NumericScale extends Schema.Class<NumericScale, { readonly NumericScale: u
         const current = this.clamp(value);
         const text = write(current);
         const isTold = [-1, 1].map((steps) => this.advance(current, steps)).every((next) => next === current || write(next) !== text);
-        return isTold ? text : write(current, { maximumSignificantDigits: written(current).significant });
+        return isTold ? text : write(current, { maximumSignificantDigits: digitsOf(current).significant });
     }
 
     fraction(value: number): Option.Option<number> {

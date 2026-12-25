@@ -6,11 +6,13 @@ import { SearchMatcher } from '@rasm/search/matcher';
 import { DragDrop } from '@rasm/web-interaction/drag/drop';
 import { DragPlacement } from '@rasm/web-interaction/drag/placement';
 import { RovingFocus } from '@rasm/web-interaction/focus/roving';
+import { FollowEnd } from '@rasm/web-interaction/scroll/follow-end';
 import { ListSelection } from '@rasm/web-interaction/selection/list';
 import { Array, DateTime, Equal, Function, HashSet, MutableRef, Number, type Optic, Option, Order, Predicate, Record, Result, Schema, SchemaGetter, UndefinedOr } from 'effect';
-import { Mount, type Query, UiSchema, type View } from 'effect/ui';
-import { Html, HtmlMount } from 'effect/ui/html';
-import { CollectionQuery, QueryKey } from '#/collections/query';
+import { Command, Mount, type Query, UiSchema, type View } from 'effect/ui';
+import { Html, HtmlCommand, HtmlMount } from 'effect/ui/html';
+import { CollectionQuery } from '#/collections/query';
+import { QueryKey } from '#/collections/query-key';
 import { decorate, type StyleOptions } from '#/decorate';
 import { LocaleProvider, type Localized } from '#/localization';
 
@@ -23,6 +25,10 @@ const rowTags = ['article', 'div', 'li', 'tr'] as const;
 const triggerTags = ['a', 'button', 'div', 'th'] as const;
 
 const treeIndent = 24;
+
+const choosableRoles: ReadonlySet<string> = new Set(['option', 'row']);
+
+const SearchRef = Html.ref('CollectionSearch', 'input');
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -82,6 +88,7 @@ interface CollectionParts<Item, Msg, R = never> {
 interface CollectionLayout<Item, Msg, R = never> {
     readonly roles: typeof Roles.Type;
     readonly isEmptyVisible?: boolean;
+    readonly labelList?: (id: string, locale: Intl.Locale) => string;
     readonly draw: (h: Localized<Msg>, collection: CollectionParts<Item, Msg, R>) => View.Input<Msg, R>;
 }
 
@@ -118,6 +125,7 @@ interface CollectionOptions<Item, Name extends string, Msg, R, E> extends StyleO
     readonly groups?: 'stacked' | 'beside';
     readonly capacity?: number | Record.ReadonlyRecord<string, number>;
     readonly layout?: CollectionLayout<Item, Msg, NoInfer<R>>;
+    readonly anchor?: 'end';
     readonly search?: string;
     readonly filters?: (h: Localized<Msg>, options: { readonly schema: { readonly fields: Record.ReadonlyRecord<string, Schema.ConstraintCodec<unknown, unknown>> }; readonly fields: RecordFields<Values>; readonly query: CollectionQuery }) => View.Input<Msg, R>;
     readonly more?: Query.More<E>;
@@ -168,12 +176,13 @@ interface Arrangement<Item> {
 
 const Refused = Schema.Array(Schema.Struct({ place: DragPlacement.Place, refusal: DragPlacement.Refusal }));
 
-const Drag = Schema.Struct({ step: Schema.Literals(['lifted', 'moved', 'refused', 'dropped', 'cancelled']), ids: Schema.Array(Schema.String), list: Schema.String, position: Schema.Int, count: Schema.Int, refusal: Schema.UndefinedOr(DragPlacement.Refusal) });
+const Drag = Schema.Struct({ step: Schema.Literals(['lifted', 'moved', 'refused', 'dropped', 'cancelled']), ids: Schema.Array(Schema.String), list: Schema.String, position: Schema.Int, count: Schema.Int, refusal: Schema.UndefinedOr(DragPlacement.Refusal), origin: Schema.UndefinedOr(DragPlacement.Place) });
 
-const State = Schema.Struct({ query: CollectionQuery, selection: ListSelection, isAllMatching: Schema.Boolean, current: Schema.NullOr(Schema.String), focus: Schema.UndefinedOr(Schema.Struct({ id: Schema.String, request: Schema.Int })), drag: Schema.UndefinedOr(Drag), refused: Refused });
+const State = Schema.Struct({ query: CollectionQuery, selection: ListSelection, isAllMatching: Schema.Boolean, current: Schema.NullOr(Schema.String), focus: Schema.Struct({ id: Schema.UndefinedOr(Schema.String), request: Schema.Int }), drag: Schema.UndefinedOr(Drag), refused: Refused, followsEnd: Schema.Boolean });
 
 const Message = UiSchema.TaggedEnum({
     Queried: { query: CollectionQuery },
+    ClearedFilters: {},
     Reconciled: { previous: Schema.Array(Schema.String) },
     Moved: { id: Schema.String, shift: Schema.Boolean, keepSelection: Schema.Boolean },
     Pressed: { id: Schema.String, shift: Schema.Boolean, ctrl: Schema.Boolean, meta: Schema.Boolean, pointerType: Schema.String },
@@ -185,15 +194,14 @@ const Message = UiSchema.TaggedEnum({
     ChangedEndVisibility: { isVisible: Schema.Boolean },
     Dragged: { event: DragDrop.Event },
     MovedSelection: { index: Schema.Int },
+    FollowChanged: { followsEnd: Schema.Boolean },
 });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 interface Moving {
     readonly labels: readonly string[];
-    readonly list: string;
-    readonly position: number;
-    readonly count: number;
+    readonly place: string;
 }
 
 const texts = translate(
@@ -212,7 +220,7 @@ const texts = translate(
         collapse: ({ label }: { readonly label: string }) => `Close ${label}`,
         full: ({ count, capacity }: { readonly count: number; readonly capacity: number }, format: Format) => `${format.number(count)} of ${format.number(capacity)}`,
         loading: 'Loading more',
-        failed: 'More could not be source',
+        failed: 'More could not be loaded',
         retry: 'Try again',
         empty: 'Nothing here yet',
         clearFilters: 'Clear search and filters',
@@ -220,11 +228,13 @@ const texts = translate(
         moveEarlier: 'Move earlier',
         moveLater: 'Move later',
         moveTo: 'Move to position',
-        lifted: ({ labels, position, count }: Moving, format: Format) => `${format.list(labels)} picked up, position ${format.number(position)} of ${format.number(count)}. Use arrow keys to move, press again to drop, or Escape to cancel.`,
-        moved: ({ labels, list, position, count }: Moving, format: Format) => `${format.list(labels)} moved to ${list === '' ? '' : `${list}, `}position ${format.number(position)} of ${format.number(count)}.`,
-        dropped: ({ labels, list, position, count }: Moving, format: Format) => `${format.list(labels)} dropped at ${list === '' ? '' : `${list}, `}position ${format.number(position)} of ${format.number(count)}.`,
+        position: ({ list, position, count }: { readonly list: string; readonly position: number; readonly count: number }, format: Format) => `${list === '' ? '' : `${list}, `}position ${format.number(position)} of ${format.number(count)}`,
+        lifted: ({ labels, place }: Moving, format: Format) => `${format.list(labels)} picked up, ${place}. Use arrow keys to move, press again to drop, or Escape to cancel.`,
+        moved: ({ labels, place }: Moving, format: Format) => `${format.list(labels)} moved to ${place}.`,
+        dropped: ({ labels, place }: Moving, format: Format) => `${format.list(labels)} dropped at ${place}.`,
+        rows: (count: number, format: Format) => format.count(count, { one: 'row', other: 'rows' }),
         cancelled: ({ labels }: Moving, format: Format) => `${format.list(labels)} move canceled.`,
-        refused: ({ labels, list }: Moving, format: Format) => `${format.list(labels)} cannot go ${list === '' ? 'there' : `to ${list}`}.`,
+        refused: ({ labels, list }: { readonly labels: readonly string[]; readonly list: string }, format: Format) => `${format.list(labels)} cannot go ${list === '' ? 'there' : `to ${list}`}.`,
     },
     {
         ar: {
@@ -249,9 +259,11 @@ const texts = translate(
             moveEarlier: 'نقل إلى الأمام',
             moveLater: 'نقل إلى الخلف',
             moveTo: 'نقل إلى الموضع',
-            lifted: ({ labels, position, count }, format) => `تم التقاط ${format.list(labels)}، الموضع ${format.number(position)} من ${format.number(count)}. استخدم مفاتيح الأسهم للنقل، واضغط مرة أخرى للإفلات، أو Escape للإلغاء.`,
-            moved: ({ labels, list, position, count }, format) => `نُقل ${format.list(labels)} إلى ${list === '' ? '' : `${list}، `}الموضع ${format.number(position)} من ${format.number(count)}.`,
-            dropped: ({ labels, list, position, count }, format) => `أُفلت ${format.list(labels)} في ${list === '' ? '' : `${list}، `}الموضع ${format.number(position)} من ${format.number(count)}.`,
+            position: ({ list, position, count }, format) => `${list === '' ? '' : `${list}، `}الموضع ${format.number(position)} من ${format.number(count)}`,
+            lifted: ({ labels, place }, format) => `تم التقاط ${format.list(labels)}، ${place}. استخدم مفاتيح الأسهم للنقل، واضغط مرة أخرى للإفلات، أو Escape للإلغاء.`,
+            moved: ({ labels, place }, format) => `نُقل ${format.list(labels)} إلى ${place}.`,
+            dropped: ({ labels, place }, format) => `أُفلت ${format.list(labels)} في ${place}.`,
+            rows: (count, format) => format.plural(count, { zero: 'لا صفوف', one: 'صف واحد', two: 'صفان', few: `${format.number(count)} صفوف`, many: `${format.number(count)} صفًا`, other: `${format.number(count)} صف` }),
             cancelled: ({ labels }, format) => `أُلغي نقل ${format.list(labels)}.`,
             refused: ({ labels, list }, format) => `لا يمكن نقل ${format.list(labels)} إلى ${list === '' ? 'هناك' : list}.`,
         },
@@ -277,9 +289,11 @@ const texts = translate(
             moveEarlier: 'انتقال به قبل',
             moveLater: 'انتقال به بعد',
             moveTo: 'انتقال به جایگاه',
-            lifted: ({ labels, position, count }, format) => `${format.list(labels)} برداشته شد، جایگاه ${format.number(position)} از ${format.number(count)}. با کلیدهای جهت‌نما جابه‌جا کنید، برای رها کردن دوباره فشار دهید، یا برای لغو Escape را بزنید.`,
-            moved: ({ labels, list, position, count }, format) => `${format.list(labels)} به ${list === '' ? '' : `${list}، `}جایگاه ${format.number(position)} از ${format.number(count)} منتقل شد.`,
-            dropped: ({ labels, list, position, count }, format) => `${format.list(labels)} در ${list === '' ? '' : `${list}، `}جایگاه ${format.number(position)} از ${format.number(count)} رها شد.`,
+            position: ({ list, position, count }, format) => `${list === '' ? '' : `${list}، `}جایگاه ${format.number(position)} از ${format.number(count)}`,
+            lifted: ({ labels, place }, format) => `${format.list(labels)} برداشته شد، ${place}. با کلیدهای جهت‌نما جابه‌جا کنید، برای رها کردن دوباره فشار دهید، یا برای لغو Escape را بزنید.`,
+            moved: ({ labels, place }, format) => `${format.list(labels)} به ${place} منتقل شد.`,
+            dropped: ({ labels, place }, format) => `${format.list(labels)} در ${place} رها شد.`,
+            rows: (count, format) => format.count(count, { other: 'ردیف' }),
             cancelled: ({ labels }, format) => `جابه‌جایی ${format.list(labels)} لغو شد.`,
             refused: ({ labels, list }, format) => `${format.list(labels)} را نمی‌توان به ${list === '' ? 'آنجا' : list} برد.`,
         },
@@ -289,26 +303,26 @@ const texts = translate(
 // --- [READING]
 
 const toDateTime = (value: unknown): Option.Option<DateTime.DateTime> =>
-    Option.map(DateTime.isDateTime(value) ? Option.some<DateTime.DateTime>(value) : Option.map(Option.liftPredicate(value, Predicate.isDate), DateTime.fromDateUnsafe), (at) => (DateTime.isZoned(at) ? at : DateTime.setZone(at, DateTime.zoneMakeLocal())));
+    Option.map(DateTime.isDateTime(value) ? Option.some<DateTime.DateTime>(value) : Option.map(Option.liftPredicate(value, Predicate.isDate), DateTime.fromDateUnsafe), (dateTime) => (DateTime.isZoned(dateTime) ? dateTime : DateTime.setZone(dateTime, DateTime.zoneMakeLocal())));
 
-const toPresent = (value: unknown): Option.Option<unknown> => Option.filter(Option.isOption(value) ? value : Option.fromNullishOr(value), (held) => held !== '');
+const toPresent = (value: unknown): Option.Option<unknown> => Option.filter(Option.isOption(value) ? value : Option.fromNullishOr(value), (text) => text !== '');
 
-const calendarUnits: Record.ReadonlyRecord<'day' | 'week' | 'month' | 'quarter' | 'year', { readonly start: (at: DateTime.DateTime) => DateTime.DateTime; readonly title: (start: DateTime.DateTime, format: Format) => string }> = {
+const calendarUnits: Record.ReadonlyRecord<'day' | 'week' | 'month' | 'quarter' | 'year', { readonly start: (dateTime: DateTime.DateTime) => DateTime.DateTime; readonly title: (start: DateTime.DateTime, format: Format) => string }> = {
     day: { start: DateTime.startOf('day'), title: (start, format) => format.date(start, { dateStyle: 'full' }) },
     week: { start: DateTime.startOf('week'), title: (start, format) => format.dateRange(start, DateTime.add(start, { days: 6 }), { dateStyle: 'medium' }) },
     month: { start: DateTime.startOf('month'), title: (start, format) => format.date(start, { month: 'long', year: 'numeric' }) },
-    quarter: { start: (at) => DateTime.subtract(DateTime.startOf(at, 'month'), { months: (DateTime.getPart(at, 'month') - 1) % 3 }), title: (start, format) => format.dateRange(start, DateTime.add(start, { months: 2 }), { month: 'short', year: 'numeric' }) },
+    quarter: { start: (dateTime) => DateTime.subtract(DateTime.startOf(dateTime, 'month'), { months: (DateTime.getPart(dateTime, 'month') - 1) % 3 }), title: (start, format) => format.dateRange(start, DateTime.add(start, { months: 2 }), { month: 'short', year: 'numeric' }) },
     year: { start: DateTime.startOf('year'), title: (start, format) => format.date(start, { year: 'numeric' }) },
 };
 
 const toBucket = (value: unknown, by: NonNullable<NonNullable<CollectionQuery['group']>['by']>, format: Format): Option.Option<{ readonly value: string; readonly title: string }> => {
     const span = Predicate.isNumber(by) ? undefined : calendarUnits[by];
-    const dated = Option.map(Option.all([toDateTime(value), Option.fromUndefinedOr(span)]), ([at, { start, title }]) => ({ value: DateTime.formatIso(start(at)), title: title(start(at), format) }));
-    const numbered = Option.map(Option.all([Option.liftPredicate(value, Predicate.isNumber), Option.liftPredicate(by, Predicate.isNumber)]), ([amount, size]) => {
+    const dateBucket = Option.map(Option.all([toDateTime(value), Option.fromUndefinedOr(span)]), ([dateTime, { start, title }]) => ({ value: DateTime.formatIso(start(dateTime)), title: title(start(dateTime), format) }));
+    const numberBucket = Option.map(Option.all([Option.liftPredicate(value, Predicate.isNumber), Option.liftPredicate(by, Predicate.isNumber)]), ([amount, size]) => {
         const low = Math.floor(amount / size) * size;
         return { value: `${low}`, title: format.range(low, low + size) };
     });
-    return Option.orElse(dated, () => numbered);
+    return Option.orElse(dateBucket, () => numberBucket);
 };
 
 const getCollator = Function.memoize((locale: Intl.Locale) => new Intl.Collator(locale, { numeric: true, sensitivity: 'base' }));
@@ -326,7 +340,7 @@ const Collection = {
             key,
             title,
             toRecord,
-            fields: stated = {},
+            fields: fieldOptions = {},
             children,
             disabled,
         }: {
@@ -340,8 +354,8 @@ const Collection = {
     ) => {
         const record = RecordQuery<Record.ReadonlyRecord<string, Schema.ConstraintCodec<unknown, unknown>>>(schema);
         const readRequest = Schema.decodeUnknownSync(Schema.toCodecJson(record));
-        const formats: Record.ReadonlyRecord<string, FieldTexts<unknown> | undefined> = stated;
-        const fields: RecordFields<Values> = RecordFields<Record.ReadonlyRecord<string, Schema.ConstraintCodec<unknown, unknown>>>(schema, stated);
+        const formats: Record.ReadonlyRecord<string, FieldTexts<unknown> | undefined> = fieldOptions;
+        const fields: RecordFields<Values> = RecordFields<Record.ReadonlyRecord<string, Schema.ConstraintCodec<unknown, unknown>>>(schema, fieldOptions);
         const encoders = Record.map(fields, ({ text }) => Schema.encodeUnknownOption(text));
         const readValue = (item: Item, name: string): unknown => {
             const row: unknown = toRecord?.(item) ?? item;
@@ -356,8 +370,8 @@ const Collection = {
             const formatPresent = (value: unknown): string => {
                 const text = Array.ensure(Option.getOrElse(encodeText(item, name), () => '')).filter(Predicate.isString);
                 const plain = titles.size > 0 || text.length > 1 ? format.list(text.map((each) => titles.get(each) ?? each)) : (text[0] ?? '');
-                const formatted = Option.match(toDateTime(value), { onNone: () => (Predicate.isBoolean(value) ? messages[value ? 'yes' : 'no'] : plain), onSome: (date) => format.date(date, { dateStyle: 'medium' }) });
-                return Predicate.isNumber(value) && titles.size === 0 ? format.number(value) : formatted;
+                const formattedDate = Option.match(toDateTime(value), { onNone: () => (Predicate.isBoolean(value) ? messages[value ? 'yes' : 'no'] : plain), onSome: (date) => format.date(date, { dateStyle: 'medium' }) });
+                return Predicate.isNumber(value) && titles.size === 0 ? format.number(value) : formattedDate;
             };
             return Option.match(toPresent(readValue(item, name)), { onNone: () => '', onSome: (value) => formats[name]?.format?.(Predicate.isNotNullish(value) ? value : '', format) ?? formatPresent(value) });
         };
@@ -406,9 +420,9 @@ const Collection = {
                     : Option.fromUndefinedOr(ranks.get(entry.id));
         };
 
-        const arrange = ({ items, total }: Source<Item>, requested: CollectionQuery, messages: ReturnType<typeof texts>): Arrangement<Item> => {
+        const arrange = ({ items, total }: Source<Item>, requestedQuery: CollectionQuery, messages: ReturnType<typeof texts>): Arrangement<Item> => {
             const isServed = total !== undefined;
-            const query = requested.reconcile(schema);
+            const query = requestedQuery.reconcile(schema);
             const format = Format.of(messages.locale);
             const entries = [...new Map(flatten(items).map((entry) => [entry.id, entry] as const)).values()];
             const entriesById = new Map(entries.map((entry) => [entry.id, entry] as const));
@@ -445,7 +459,7 @@ const Collection = {
                 });
             const readGroup = ({ item }: Entry<Item>): { readonly value: string; readonly title: string } => {
                 const { field = '', by } = query.group ?? {};
-                const bucket = Option.flatMap(Option.all([toPresent(readValue(item, field)), Option.fromUndefinedOr(by)]), ([value, share]) => toBucket(value, share, format));
+                const bucket = Option.flatMap(Option.all([toPresent(readValue(item, field)), Option.fromUndefinedOr(by)]), ([value, interval]) => toBucket(value, interval, format));
                 const plain = Option.map(Option.filter(encodeText(item, field), Predicate.isString), (value) => ({ value, title: formatField(item, field, messages) }));
                 return Option.getOrElse(
                     Option.orElse(bucket, () => Option.filter(plain, ({ value }) => value !== '')),
@@ -509,11 +523,18 @@ const Collection = {
 
         const readBoard = (
             { entriesById, idsByList, query }: Arrangement<Item>,
-            { accept, capacity, dragType, refused, selected }: { readonly accept?: readonly string[] | undefined; readonly capacity?: number | Record.ReadonlyRecord<string, number> | undefined; readonly dragType?: string | undefined; readonly refused?: typeof Refused.Type; readonly selected: HashSet.HashSet<string> },
+            {
+                accept,
+                capacity,
+                dragType,
+                hasOwnLists,
+                refused,
+                selected,
+            }: { readonly accept?: readonly string[] | undefined; readonly hasOwnLists: boolean; readonly capacity?: number | Record.ReadonlyRecord<string, number> | undefined; readonly dragType?: string | undefined; readonly refused?: typeof Refused.Type; readonly selected: HashSet.HashSet<string> },
         ): typeof DragPlacement.Board.Type => {
             const lists = query.group === null ? idsByList : Record.remove(idsByList, '');
             const limit = (id: string) => (Predicate.isNumber(capacity) ? capacity : capacity?.[id]);
-            const shared = { operations: ['move'] as const, ...(accept !== undefined && { accept }) };
+            const shared = { operations: ['move'] as const, ...(accept !== undefined && { accept: [...accept, dragType ?? ''] }), ...(hasOwnLists && { accept: [] }) };
             return {
                 lists,
                 selected,
@@ -548,7 +569,7 @@ const Collection = {
         const readSelection = ({ entriesById, query, total }: Arrangement<Item>, selected: HashSet.HashSet<string>, isAllMatching: boolean): CollectionSelection<Item> => ({
             ids: new Set(selected),
             except: isAllMatching ? query : null,
-            count: isAllMatching ? Option.getOrNull(Option.map(Option.fromNullishOr(total), (all) => all - HashSet.size(selected))) : HashSet.size(selected),
+            count: isAllMatching ? Option.getOrNull(Option.map(Option.fromNullishOr(total), (totalCount) => totalCount - HashSet.size(selected))) : HashSet.size(selected),
             rows: entriesById
                 .values()
                 .filter(({ id }) => isAllMatching !== HashSet.has(selected, id))
@@ -577,6 +598,7 @@ const Collection = {
                 hasItemAction: Schema.Boolean,
                 hasLinks: Schema.Boolean,
                 isMovable: Schema.Boolean,
+                hasOwnLists: Schema.Boolean,
                 capacity: Schema.UndefinedOr(Schema.Union([Schema.Int, Schema.Record(Schema.String, Schema.Int)])),
                 dragType: Schema.UndefinedOr(Schema.String),
                 accept: Schema.UndefinedOr(Schema.Array(Schema.String)),
@@ -592,7 +614,7 @@ const Collection = {
             shares: { key: QueryKey, value: ({ model, props }) => props.query ?? model.query, schema: CollectionQuery, receives: ['Queried'] },
             reads: { locale: { provider: LocaleProvider, optional: true } },
         }).make({
-            init: ({ props: { query = CollectionQuery.empty, current } }) => ({ query, selection: ListSelection.empty, isAllMatching: false, current: current ?? null, focus: undefined, drag: undefined, refused: [] }),
+            init: ({ props: { query = CollectionQuery.empty, current } }) => ({ query, selection: ListSelection.empty, isAllMatching: false, current: current ?? null, focus: { id: undefined, request: 0 }, drag: undefined, refused: [], followsEnd: true }),
             onPropsChange: (props, previous) => {
                 const currentChange = props.current !== undefined && props.current !== previous.current ? Message.ChangedCurrent({ id: props.current }) : undefined;
                 return currentChange ?? (props.items === previous.items ? undefined : Message.Reconciled({ previous: flatten(previous.items).map(({ id }) => id) }));
@@ -605,7 +627,7 @@ const Collection = {
                 const selection = props.selected === undefined ? model.selection : ListSelection.make({ ...model.selection, selected: props.selected });
                 const ids = arrangement.rows.map(({ id }) => id);
                 const select = (event: typeof ListSelection.Event.Type, changes: Partial<typeof State.Type> = {}) => {
-                    const next = selection.transition(event, { ids, behavior: 'toggle', locked: isDisabledId, exists: (id) => arrangement.entriesById.has(id) || props.total !== undefined });
+                    const next = selection.transition(event, { ids, behavior: 'toggle', isLocked: isDisabledId, exists: (id) => arrangement.entriesById.has(id) || props.total !== undefined });
                     const isAllMatching = changes.isAllMatching ?? model.isAllMatching;
                     const isUnchanged = Equal.equals(next.selected, selection.selected) && isAllMatching === model.isAllMatching;
                     return $.evolve({ ...changes, selection: next }).emit(...(isUnchanged ? [] : [Events.Selected({ selection: readSelection(arrangement, next.selected, isAllMatching) })]));
@@ -622,43 +644,47 @@ const Collection = {
                     const number = arrangement.findPage(id);
                     return changeQuery(query.page === null || number === null ? expandedQuery : expandedQuery.with({ page: { ...query.page, number } }), { current: id, ...changes });
                 };
+                const requestFocus = (id: string) => ({ current: id, focus: { id, request: model.focus.request + 1 } });
                 const board = readBoard(arrangement, { ...props, refused: model.refused, selected: selection.selected });
+                const findDestination = (place: typeof DragPlacement.Place.Type): Option.Option<Pick<CollectionMove<Item>, 'list' | 'before'>> =>
+                    DragPlacement.Place.match(place, { Between: ({ list, before }) => Option.some({ list, before }), On: ({ id }) => Option.some({ list: id, before: null }).pipe(Option.filter(({ list }) => !arrangement.entriesById.has(list))), At: () => Option.none() });
                 const describeDrag = (step: (typeof Drag.Type)['step'], payload: typeof DragPlacement.Payload.Type, place: Option.Option<typeof DragPlacement.Place.Type>, refusal?: typeof DragPlacement.Refusal.Type): typeof Drag.Type => {
                     const target = Option.filter(place, DragPlacement.Place.guards.Between);
                     const { position, count } = Option.getOrElse(
                         Option.flatMap(target, (between) => DragPlacement.position(board.lists, { payload, place: between, operation: 'move' })),
                         () => ({ position: 0, count: 0 }),
                     );
-                    return { step, ids: payload.ids, list: Option.match(target, { onNone: () => payload.from ?? '', onSome: ({ list }) => list }), position, count, refusal };
+                    return { step, ids: payload.ids, list: Option.match(Option.flatMap(place, findDestination), { onNone: () => payload.from ?? '', onSome: ({ list }) => list }), position, count, refusal, origin: model.drag?.origin };
+                };
+                const checkDrop = (payload: typeof DragPlacement.Payload.Type, list: string): Option.Option<boolean | string> => {
+                    const items = payload.ids.flatMap((id) => Array.fromNullishOr(arrangement.entriesById.get(id))).map(({ item }) => item);
+                    return Array.findFirst(
+                        items.map((item) => props.canDrop?.(item, { list }) ?? true),
+                        (answer) => answer !== true,
+                    );
                 };
                 const drop = (payload: typeof DragPlacement.Payload.Type, place: typeof DragPlacement.Place.Type) => {
                     const rules = DragPlacement.of(board);
                     const isUnchanged = Option.exists(
-                        Option.flatMap(Array.head(payload.ids), (id) => rules.origin(payload, id)),
+                        Option.orElse(Option.fromUndefinedOr(model.drag?.origin), () => Option.flatMap(Array.head(payload.ids), (id) => rules.origin(payload, id))),
                         Equal.equals(place),
                     );
-                    return DragPlacement.Place.guards.Between(place) && !isUnchanged && Option.isNone(rules.refusal(payload, place))
-                        ? $.evolve({ drag: describeDrag('dropped', payload, Option.some(place)), refused: [] }).emit(
-                              Events.Moved({ move: { ids: payload.ids, from: payload.from, list: place.list, before: place.before, items: moveItems(props.items, arrangement, { ids: payload.ids, list: place.list, before: place.before }) } }),
-                          )
-                        : $.evolve({ drag: undefined, refused: [] });
-                };
-                const refuse = (payload: typeof DragPlacement.Payload.Type): typeof Refused.Type => {
-                    const items = payload.ids.flatMap((id) => Array.fromNullishOr(arrangement.entriesById.get(id))).map(({ item }) => item);
-                    return Array.fromNullishOr(props.canDrop).flatMap((canDrop) =>
-                        DragPlacement.of(board)
-                            .places(payload)
-                            .flat()
-                            .filter(DragPlacement.Place.guards.Between)
-                            .flatMap((place) =>
-                                items
-                                    .map((item) => canDrop(item, { list: place.list }))
-                                    .filter((answer) => answer !== true)
-                                    .slice(0, 1)
-                                    .map((answer) => ({ place, refusal: DragPlacement.Refusal.cases.Refused.make({ reason: Predicate.isString(answer) ? answer : '' }) })),
+                    const destination = Option.filter(findDestination(place), ({ list }) => !isUnchanged && Option.isNone(checkDrop(payload, list)) && Option.isNone(rules.refusal(payload, place)));
+                    return Option.match(destination, {
+                        onNone: () => $.evolve({ drag: undefined, refused: [] }),
+                        onSome: ({ list, before }) =>
+                            $.evolve({ drag: props.hasOwnLists || Record.has(board.lists, list) ? { ...describeDrag('dropped', payload, Option.some(place)), origin: undefined } : undefined, refused: [] }).emit(
+                                Events.Moved({ move: { ids: payload.ids, from: payload.from, list, before, items: Record.has(board.lists, list) ? moveItems(props.items, arrangement, { ids: payload.ids, list, before }) : props.items } }),
                             ),
-                    );
+                    });
                 };
+                const findRefusal = (payload: typeof DragPlacement.Payload.Type, list: string) => Option.map(checkDrop(payload, list), (answer) => DragPlacement.Refusal.cases.Refused.make({ reason: Predicate.isString(answer) ? answer : '' }));
+                const refuse = (payload: typeof DragPlacement.Payload.Type): typeof Refused.Type =>
+                    DragPlacement.of(board)
+                        .places(payload)
+                        .flat()
+                        .filter(DragPlacement.Place.guards.Between)
+                        .flatMap((place) => Option.toArray(Option.map(findRefusal(payload, place.list), (refusal) => ({ place, refusal }))));
                 const reportCurrent = (id: string) => (id === model.current ? [] : [Events.ChangedCurrent({ id })]);
                 const activate = (id: string) =>
                     Option.match(
@@ -666,7 +692,13 @@ const Collection = {
                         { onNone: () => $.model, onSome: ({ item }) => (props.hasItemAction ? $.evolve({ current: id }).emit(...reportCurrent(id), Events.Opened({ item })) : select(ListSelection.Event.Toggled({ ids: [id] }), { current: id }).emit(...reportCurrent(id))) },
                     );
                 return Message.match(message, {
-                    Queried: ({ query: next }) => changeQuery(next),
+                    Queried: ({ query: next }) => changeQuery(next, { focus: { ...model.focus, id: undefined } }),
+                    ClearedFilters: () => {
+                        const cleared = query.with({ text: '', conditions: [] });
+                        const hasFocusableRows = props.isSelectable || props.hasItemAction || props.roles.root === 'treegrid';
+                        const [first] = hasFocusableRows ? arrangeCached(props, cleared, texts($.reads.locale)).rows : [];
+                        return first === undefined ? changeQuery(cleared).run(Command.asNoop(HtmlCommand.Focus.make({ ref: SearchRef }))) : changeQuery(cleared, requestFocus(first.id)).emit(...reportCurrent(first.id));
+                    },
                     Reconciled: ({ previous }) => select(ListSelection.Event.Reconciled({ previous })),
                     Moved: ({ id, shift, keepSelection }) => (props.isSelectable ? select(ListSelection.ofMove({ id, shift, keepSelection }, { behavior: 'toggle' }), { current: id }) : $.evolve({ current: id })).emit(...reportCurrent(id)),
                     Pressed: ({ id, ...press }) => {
@@ -675,30 +707,39 @@ const Collection = {
                     },
                     Picked: ({ id }) => activate(id),
                     Selected: ({ event }) => select(event),
-                    SelectedResults: ({ isAllMatching }) => select(ListSelection.Event.Replaced({ ids: [] }), { isAllMatching }),
+                    SelectedResults: ({ isAllMatching }) => {
+                        const focusId = isAllMatching ? undefined : (ids.find((id) => id === model.current) ?? ids[0]);
+                        return select(ListSelection.Event.Replaced({ ids: [] }), { isAllMatching, ...(focusId !== undefined && requestFocus(focusId)) });
+                    },
                     ChangedCurrent: ({ id }) => showRow(id),
-                    RequestedFocus: ({ id }) => showRow(id, { focus: { id, request: (model.focus?.request ?? 0) + 1 } }).emit(...reportCurrent(id)),
+                    RequestedFocus: ({ id }) => showRow(id, requestFocus(id)).emit(...reportCurrent(id)),
                     Dragged: ({ event }) =>
                         DragDrop.Event.match(event, {
-                            Lifted: ({ payload }) =>
-                                $.evolve({
-                                    refused: refuse(payload),
-                                    drag: describeDrag(
-                                        'lifted',
-                                        payload,
-                                        Option.flatMap(Array.head(payload.ids), (id) => DragPlacement.of(board).origin(payload, id)),
-                                    ),
-                                }),
+                            Lifted: ({ payload }) => {
+                                const origin = props.hasOwnLists ? Option.none() : Option.flatMap(Array.head(payload.ids), (id) => DragPlacement.of(board).origin(payload, id));
+                                return $.evolve({ refused: refuse(payload), drag: { ...describeDrag('lifted', payload, origin), origin: Option.getOrUndefined(origin) } });
+                            },
                             Targeted: ({ payload, place, refusal }) => {
-                                const next = Option.match(refusal, { onNone: () => (Option.isNone(place) ? model.drag : describeDrag('moved', payload, place)), onSome: (reason) => describeDrag('refused', payload, place, reason) });
-                                const isAtOrigin = model.drag?.step === 'lifted' && Option.isNone(refusal) && next?.list === model.drag.list && next.position === model.drag.position;
-                                return isAtOrigin ? $.model : $.evolve({ drag: next });
+                                const drawnList = Option.filter(place, DragPlacement.Place.guards.On).pipe(
+                                    Option.filter(({ id }) => props.hasOwnLists && !arrangement.entriesById.has(id)),
+                                    Option.map(({ id }) => id),
+                                );
+                                const isDescribed = Option.isSome(drawnList) || Option.exists(place, DragPlacement.Place.guards.Between);
+                                const next = Option.match(
+                                    Option.orElse(refusal, () => Option.flatMap(drawnList, (list) => findRefusal(payload, list))),
+                                    { onNone: () => (isDescribed ? describeDrag('moved', payload, place) : model.drag), onSome: (reason) => describeDrag('refused', payload, place, reason) },
+                                );
+                                const lifted = Option.filter(Option.fromUndefinedOr(model.drag), ({ step }) => step === 'lifted' && Option.isNone(refusal));
+                                const isAtOrigin = Option.exists(lifted, ({ list, position }) => next?.list === list && next.position === position);
+                                const isFirstPlace = Option.isSome(drawnList) && Option.exists(lifted, ({ origin }) => origin === undefined);
+                                const changed = isFirstPlace ? { ...describeDrag('lifted', payload, place), origin: Option.getOrUndefined(place) } : next;
+                                return isAtOrigin ? $.model : $.evolve({ drag: changed });
                             },
                             Rested: ({ place }) => (DragPlacement.Place.guards.Between(place) && query.isCollapsed(place.list) ? changeQuery(query.toggleCollapsed(place.list, false)) : $.model),
                             Dropped: ({ payload, place }) => drop(payload, place),
                             Received: () => $.evolve({ drag: undefined, refused: [] }),
                             Exited: () => $.evolve({ drag: undefined, refused: [] }),
-                            Cancelled: () => $.evolve({ drag: model.drag && { ...model.drag, step: 'cancelled' }, refused: [] }),
+                            Cancelled: () => $.evolve({ drag: model.drag && { ...model.drag, step: 'cancelled', origin: undefined }, refused: [] }),
                         }),
                     MovedSelection: ({ index }) =>
                         Option.match(
@@ -715,6 +756,7 @@ const Collection = {
                                 },
                             },
                         ),
+                    FollowChanged: ({ followsEnd }) => $.evolve({ followsEnd }),
                     ChangedEndVisibility: ({ isVisible }) => $.emit(...(isVisible ? [Events.Ended()] : [])),
                 });
             },
@@ -742,7 +784,7 @@ const Collection = {
                     const leave = row !== undefined && row.depth > 0 ? Message.RequestedFocus({ id: row.list }) : undefined;
                     return Record.get({ [inward]: expand ?? enter, [outward]: collapse ?? leave }, event.key).pipe(Option.getOrUndefined);
                 };
-                const canReorder = props.isMovable && !arrangement.isFiltered && query.sort.length === 0;
+                const canReorder = props.isMovable && !props.hasOwnLists && !arrangement.isFiltered && query.sort.length === 0;
                 const movable = canReorder
                     ? Array.findFirst(arrangement.rows, ({ id }) => isSelected(id)).pipe(
                           Option.flatMap(({ id }) => DragPlacement.of(readBoard(arrangement, { ...props, selected })).payload(id)),
@@ -780,21 +822,26 @@ const Collection = {
                     drag: model.drag,
                     container: p.part('div', (b) => {
                         const element = b.attr('data-interactive', isInteractive ? '' : undefined).style({ '--indent': `${treeIndent}px` });
-                        return props.isMovable ? element.onMount(DragDrop({ ...readBoard(arrangement, { ...props, refused: model.refused, selected }), disabled: !canReorder }).pipe(Mount.map((event) => Message.Dragged({ event })))) : element;
+                        return props.isMovable ? element.onMount(DragDrop({ ...readBoard(arrangement, { ...props, refused: model.refused, selected }), disabled: !canReorder && !props.hasOwnLists }).pipe(Mount.map((event) => Message.Dragged({ event })))) : element;
                     }),
                     dragHandle: p.part('button', (b, id: string) => b.attrs({ type: 'button', 'aria-label': messages.move({ label: getLabel(id) }), [DragDrop.handle]: '', [RovingFocus.widget]: 'inner' })),
                     moveTrigger: p.part('button', (b, index: number) => b.on('click', Message.MovedSelection({ index }))),
                     movePosition: p.part('select', (b, index: number) => b.value(`${index}`).on('change', ({ value }) => Message.MovedSelection({ index: globalThis.Number(value) }))),
                     root: p.part(containerTags, (b) =>
                         b
-                            .attrs({ [DragDrop.zone]: props.isMovable && query.group === null ? '' : undefined, role: props.roles.root === 'list' && query.group !== null ? 'group' : props.roles.root, 'aria-label': props.label, 'aria-multiselectable': props.isSelectable ? 'true' : undefined })
+                            .attrs({
+                                [DragDrop.zone]: props.isMovable && !props.hasOwnLists && query.group === null ? '' : undefined,
+                                role: props.roles.root === 'list' && query.group !== null ? 'group' : props.roles.root,
+                                'aria-label': props.label,
+                                'aria-multiselectable': props.isSelectable && choosableRoles.has(props.roles.row) ? 'true' : undefined,
+                            })
                             .onMount(
-                                RovingFocus({ current: model.current ?? undefined, typeahead: true, focus: model.focus }).pipe(
+                                RovingFocus({ current: model.current ?? undefined, typeahead: true, focus: model.focus.id === undefined ? undefined : { ...model.focus, id: model.focus.id } }).pipe(
                                     Mount.map((event) => RovingFocus.Event.match(event, { Moved: Message.Moved, Picked: Message.Picked, Toggled: ({ id, shift }) => Message.Selected({ event: ListSelection.ofPress(id, { shift }, { behavior: 'toggle' }) }), RequestedScroll: ({ id }) => Message.RequestedFocus({ id }) })),
                                 ),
                             ),
                     ),
-                    list: p.part(containerTags, (b, id: string) => b.attrs({ role: props.roles.list, [DragDrop.zone]: props.isMovable ? id : undefined, 'aria-label': getLabel(id) === '' ? undefined : getLabel(id) })),
+                    list: p.part(containerTags, (b, id: string) => b.attrs({ role: props.roles.list, [DragDrop.zone]: props.isMovable ? id : undefined, 'data-drop': model.drag?.step === 'moved' && model.drag.list === id ? '' : undefined, 'aria-label': getLabel(id) === '' ? undefined : getLabel(id) })),
                     row: p.part(rowTags, (b, id: string) => {
                         const row = rows.get(id);
                         const isDisabled = UndefinedOr.map(row, ({ item }) => readDisabled(item)) ?? false;
@@ -803,7 +850,7 @@ const Collection = {
                             'aria-label': isInteractive || isTree ? getLabel(id) : undefined,
                             [RovingFocus.item]: isInteractive || isTree ? id : undefined,
                             [DragDrop.item]: props.isMovable ? id : undefined,
-                            'aria-selected': props.isSelectable ? `${isSelected(id)}` : undefined,
+                            'aria-selected': props.isSelectable && choosableRoles.has(props.roles.row) ? `${isSelected(id)}` : undefined,
                             'aria-current': props.current === id ? 'true' : undefined,
                             'aria-disabled': isDisabled === false ? undefined : 'true',
                             'aria-description': Predicate.isString(isDisabled) ? isDisabled : undefined,
@@ -816,7 +863,7 @@ const Collection = {
                     }),
                     cell: p.part((b) => b.attr('role', props.roles.cell)),
                     expandButton: p.part('button', (b, id: string) => {
-                        const isCollapsed = query.isCollapsed(id);
+                        const isCollapsed = !(rows.get(id)?.expanded ?? !query.isCollapsed(id));
                         return b.attrs({ type: 'button', 'aria-expanded': `${!isCollapsed}`, 'aria-label': messages[isCollapsed ? 'expand' : 'collapse']({ label: getLabel(id) }), [RovingFocus.widget]: 'inner' }).on('click', Message.Queried({ query: query.toggleCollapsed(id) }));
                     }),
                     checkbox: p.part('button', (b, ids: readonly string[], label: string) => {
@@ -828,8 +875,10 @@ const Collection = {
                     rowTrigger: p.part(triggerTags, (b, id: string) => b.on('click', Message.RequestedFocus({ id }))),
                     queryTrigger: p.part(triggerTags, (b, next: CollectionQuery) => b.on('click', Message.Queried({ query: next }))),
                     queryMount: p.part(triggerTags, (b, changes: Mount.Issued<CollectionQuery, never, HTMLElement, never>) => b.onMount(Mount.map(changes, (next) => Message.Queried({ query: next })))),
+                    clearFiltersButton: p.part('button', (b) => b.on('click', Message.ClearedFilters())),
                     search: p.part('input', (b) =>
                         b
+                            .ref(SearchRef)
                             .value(query.text)
                             .on('input', ({ value }) => Message.Queried({ query: query.with({ text: value }) }))
                             .on(
@@ -846,6 +895,9 @@ const Collection = {
                                 { preventDefault: true },
                             ),
                     ),
+                    followsEnd: model.followsEnd,
+                    scroller: p.part('div', (b) => (isInteractive || isTree ? b : b.attrs({ tabindex: '0', role: 'group', 'aria-label': props.label })).onMount(FollowEnd({ followsEnd: model.followsEnd }).pipe(Mount.map((followsEnd) => Message.FollowChanged({ followsEnd }))))),
+                    endButton: p.part('button', (b) => b.on('click', Message.FollowChanged({ followsEnd: true }))),
                     endSentinel: p.part('div', (b) => b.onMount(HtmlMount.OnScreen({ rootMargin: '100%' }).pipe(Mount.map((isVisible) => Message.ChangedEndVisibility({ isVisible }))))),
                 };
             },
@@ -853,7 +905,7 @@ const Collection = {
         const DecoratedRows = decorate(Rows);
 
         return <Msg, R = never, E = never>(h: Localized<Msg>, options: CollectionOptions<Item, keyof F & string, Msg, R, E>) => {
-            const { key: instance, label, items, item: draw, lanes, groups = 'stacked', capacity, layout, search, filters, more, onEnd, actions, dragType, accept, canDrop, onMove, query, onQuery, selected, onSelect, itemAction, current, onCurrent, empty, ...look } = options;
+            const { key: instance, label, items, item: draw, lanes, groups = 'stacked', capacity, layout, anchor, search, filters, more, onEnd, actions, dragType, accept, canDrop, onMove, query, onQuery, selected, onSelect, itemAction, current, onCurrent, empty, ...look } = options;
             const source = Predicate.hasProperty(items, 'rows') ? items : { rows: items, total: undefined };
             const isSelectable = onMove !== undefined || actions !== undefined || onSelect !== undefined || selected !== undefined;
             const readHref = (item: Item) => Option.flatMap(Option.fromUndefinedOr(itemAction?.(item)), (action) => ('href' in action ? Option.some(action.href) : Option.none()));
@@ -868,6 +920,7 @@ const Collection = {
                     hasLinks: source.rows.some((item) => Option.isSome(readHref(item))),
                     isSelectable,
                     isMovable: onMove !== undefined,
+                    hasOwnLists: layout?.labelList !== undefined,
                     capacity,
                     dragType,
                     accept,
@@ -929,15 +982,29 @@ const Collection = {
                     const visibleLists = lists.filter(({ count }) => groups === 'beside' || count > 0);
                     const isEmpty = parts.rows.length === 0 && visibleLists.every(({ count }) => count === 0);
                     const emptyContent: readonly View.Input<Msg, R>[] = parts.isFiltered
-                        ? [h.p(sharedMessages.noResults), parts.queryTrigger(button('clear-filters'), parts.query.with({ text: '', conditions: [] })).children(messages.clearFilters)]
+                        ? [h.p(sharedMessages.noResults), parts.clearFiltersButton(button('clear-filters')).children(messages.clearFilters)]
                         : [h.p(empty?.label ?? messages.empty), empty?.description === undefined ? undefined : h.p(empty.description), empty?.trailing];
                     const dragMessage = UndefinedOr.match(parts.drag, {
                         onUndefined: () => '',
                         onDefined: ({ step, ids, list, position, count: total, refusal }) => {
                             const reason = refusal !== undefined && DragPlacement.Refusal.guards.Refused(refusal) ? refusal.reason : '';
-                            return reason === '' ? messages[step]({ labels: ids.map(parts.getLabel), list: parts.getLabel(list), position, count: total }) : reason;
+                            const listLabel = layout?.labelList === undefined || list === '' ? parts.getLabel(list) : layout.labelList(list, messages.locale);
+                            const place = total === 0 ? listLabel : messages.position({ list: listLabel, position, count: total });
+                            return reason === '' ? messages[step]({ labels: ids.every((id) => parts.getItem(id) !== undefined) ? ids.map(parts.getLabel) : [messages.rows(ids.length)], list: listLabel, place }) : reason;
                         },
                     });
+                    const drawEntries = (): View.Input<Msg, R> =>
+                        layout?.draw(h, collection) ??
+                        parts
+                            .root(
+                                h.div
+                                    .key('rows')
+                                    .attrs({ 'data-groups': isGrouped ? groups : undefined, 'data-lanes': lanes === undefined ? undefined : `${lanes}` })
+                                    .style(lanes === undefined ? {} : { '--lanes': `${lanes}` }),
+                            )
+                            .children(isGrouped ? visibleLists.map(renderList) : parts.rows.map(renderRow));
+                    const drawRows = (): View.Input<Msg, R> =>
+                        anchor === 'end' ? [parts.scroller(h.div.key('scroller')).children(h.div.children(drawEntries())), parts.followsEnd ? undefined : parts.endButton(button('scroll-to-end').attr('part', 'Collection-scrollToEnd')).children(sharedMessages.scrollToEnd)] : drawEntries();
                     const count = selection.count ?? 0;
                     const hasSelection = isSelectable && (selection.except !== null || selection.ids.size > 0);
                     const resultCount = parts.total ?? 0;
@@ -960,7 +1027,7 @@ const Collection = {
                                   .key('selection')
                                   .attrs({ part: 'Collection-selection', role: 'group', 'aria-label': messages.selected(count) })
                                   .children(
-                                      parts.checkbox(h.button, parts.ids, messages.selectAll),
+                                      parts.checkbox(h.button, parts.ids, messages.selectAll).children(messages.selectAll),
                                       h.span.attrs({ role: 'status' }).children(hasSelection ? [messages.selected(count), parts.hidden > 0 ? messages.hidden(parts.hidden) : undefined].filter(Predicate.isNotUndefined).join(', ') : ''),
                                       hasSelection && source.total !== undefined && resultCount > parts.ids.length && selection.except === null ? parts.allMatchingButton(button('select-all-matching'), true).children(messages.selectResults(resultCount)) : undefined,
                                       parts.movable === undefined
@@ -969,8 +1036,8 @@ const Collection = {
                                                 .key('moves')
                                                 .attr('part', 'Collection-actions')
                                                 .children(
-                                                    parts.moveTrigger(button('move-earlier').attr('disabled', parts.movable.index === 0 ? '' : undefined), parts.movable.index - 1).children(messages.moveEarlier),
-                                                    parts.moveTrigger(button('move-later').attr('disabled', parts.movable.index === parts.movable.count - 1 ? '' : undefined), parts.movable.index + 1).children(messages.moveLater),
+                                                    parts.moveTrigger(button('move-earlier').attr('aria-disabled', parts.movable.index === 0 ? 'true' : undefined), Math.max(parts.movable.index - 1, 0)).children(messages.moveEarlier),
+                                                    parts.moveTrigger(button('move-later').attr('aria-disabled', parts.movable.index === parts.movable.count - 1 ? 'true' : undefined), Math.min(parts.movable.index + 1, parts.movable.count - 1)).children(messages.moveLater),
                                                     parts.movePosition(h.select.key('position').attrs({ part: 'Collection-movePosition', 'aria-label': messages.moveTo }), parts.movable.index).children(
                                                         Array.makeBy(parts.movable.count, (index) =>
                                                             h.option
@@ -989,15 +1056,7 @@ const Collection = {
                                   .key('empty')
                                   .attr('part', 'Collection-empty')
                                   .children(...emptyContent)
-                            : (layout?.draw(h, collection) ??
-                                  parts
-                                      .root(
-                                          h.div
-                                              .key('rows')
-                                              .attrs({ 'data-groups': isGrouped ? groups : undefined, 'data-lanes': lanes === undefined ? undefined : `${lanes}` })
-                                              .style(lanes === undefined ? {} : { '--lanes': `${lanes}` }),
-                                      )
-                                      .children(isGrouped ? visibleLists.map(renderList) : parts.rows.map(renderRow))),
+                            : drawRows(),
                         more?._tag === 'Available' ? parts.endSentinel(h.div.key(`end:${parts.rows.length}`)) : undefined,
                         more?._tag === 'Loading' ? h.div.key('loading').attrs({ part: 'Collection-more', role: 'status', 'aria-busy': 'true' }).children(messages.loading) : undefined,
                         more?._tag === 'Failed'

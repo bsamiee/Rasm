@@ -12,8 +12,8 @@ import { Option, Schema } from 'effect';
 
 const CANVAS = Box.make({ x: 0, y: 0, width: 24, height: 24 });
 const CURRENT = Ink.Paint.cases.Current.make({});
-const UNIT = PixelFit.make({ scale: 1, origin: Point.zero, minimum: 1 });
-const OFFSET = PixelFit.make({ scale: 2, origin: Point.of(0.25, 0.25), minimum: 2 });
+const UNIT = PixelFit.make({ scale: 1, origin: Point.zero, minimumStemWidth: 1 });
+const OFFSET = PixelFit.make({ scale: 2, origin: Point.of(0.25, 0.25), minimumStemWidth: 2 });
 const stroked = (d: string, stroke: Parameters<typeof Stroke.make>[0]) => Ink.Layer.cases.Stroke.make({ path: Schema.decodeSync(Path.Svg)(d), stroke: Stroke.make(stroke), paint: CURRENT, opacity: 1 });
 const filled = (d: string) => Ink.Layer.cases.Fill.make({ region: Region.of(Schema.decodeSync(Path.Svg)(d)), paint: CURRENT, opacity: 1 });
 

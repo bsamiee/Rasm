@@ -7,7 +7,7 @@ import { GithubRemoteReleaseClient } from 'nx/src/command-line/release/utils/rem
 import { ReleaseVersion } from 'nx/src/command-line/release/utils/shared';
 import type { BUMP_TYPE_REASON_TEXT } from 'nx/src/command-line/release/version/release-group-processor';
 import { NxError } from '#/errors';
-import { Runtime } from '#/runtime';
+import { NxRuntime } from '#/runtime';
 import { NxWorkspace } from '#/workspace';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -16,7 +16,7 @@ const DEPENDENCY_REASONS: ReadonlySet<string> = new Set(['DEPENDENCY_WAS_BUMPED'
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Answer<A> = A | Effect.Effect<A, Error | readonly Error[], Runtime['Services']>;
+type Answer<A> = A | Effect.Effect<A, Error | readonly Error[], NxRuntime['Services']>;
 type Edit = { readonly file: string; readonly text: string };
 type Manifest<A> = Edit & { readonly manifest: A };
 type Release<O, A> = {
@@ -25,7 +25,7 @@ type Release<O, A> = {
     readonly options: O;
     readonly root: string;
     readonly preserved: ReadonlySet<PackageJsonDependencySection>;
-    readonly read: (file?: string) => Effect.Effect<Manifest<A>, Cause.NoSuchElementError | NxError, Runtime['Services']>;
+    readonly read: (file?: string) => Effect.Effect<Manifest<A>, Cause.NoSuchElementError | NxError, NxRuntime['Services']>;
     readonly readText: (file: string) => Effect.Effect<string, Cause.NoSuchElementError>;
     readonly tag: (version: string) => string;
     readonly assetUrl: (version: string, asset: string) => Effect.Effect<string, NxError>;
@@ -52,13 +52,13 @@ const versionActions = <O, E, A>({
 }: {
     readonly options: Schema.Codec<O, E>;
     readonly manifests: readonly string[] | ((options: O, actions: VersionActions) => readonly string[]);
-    readonly manifest: Schema.Decoder<A, Runtime['Services']> | ((source: Edit) => Effect.Effect<A, Error | readonly Error[], Runtime['Services']>);
+    readonly manifest: Schema.Decoder<A, NxRuntime['Services']> | ((source: Edit) => Effect.Effect<A, Error | readonly Error[], NxRuntime['Services']>);
     readonly stable?: boolean | undefined;
 }) => {
     const decodeOptions = Schema.decodeUnknownSync(options);
     const decode = Schema.isSchema(stated) ? ({ file, text }: Edit) => NxWorkspace.decode<typeof stated, unknown>(stated, file)(text) : stated;
     const parsed = new Map<string, Manifest<A>>();
-    const parse = (edit: Edit): Effect.Effect<Manifest<A>, NxError, Runtime['Services']> => {
+    const parse = (edit: Edit): Effect.Effect<Manifest<A>, NxError, NxRuntime['Services']> => {
         const held = parsed.get(edit.file);
         return held?.text === edit.text
             ? Effect.succeed(held)
@@ -116,8 +116,8 @@ const versionActions = <O, E, A>({
                 const release = this.#release(tree);
                 return Effect.map(release.read(file), (source) => ({ ...release, ...source }));
             }
-            #edit(tree: Tree, change: (release: Manifest<A> & Release<O, A>) => Effect.Effect<readonly Edit[], Error | readonly Error[], Runtime['Services']>) {
-                return Runtime(
+            #edit(tree: Tree, change: (release: Manifest<A> & Release<O, A>) => Effect.Effect<readonly Edit[], Error | readonly Error[], NxRuntime['Services']>) {
+                return NxRuntime(
                     Effect.map(
                         Effect.forEach(this.manifestsToUpdate, ({ manifestPath }) => Effect.flatMap(this.#open(tree, manifestPath), change)),
                         (edits) => commit(tree, edits.flat()),
@@ -140,16 +140,16 @@ const versionActions = <O, E, A>({
                 );
             }
             override validate(tree: Tree) {
-                return super.validate(tree).then(() => (validate === undefined ? undefined : Runtime(settle(validate(this.#release(tree))))));
+                return super.validate(tree).then(() => (validate === undefined ? undefined : NxRuntime(settle(validate(this.#release(tree))))));
             }
 
             // --- [VERSION]
 
             override readCurrentVersionFromSourceManifest(tree: Tree) {
-                return readVersion === undefined ? Promise.resolve(null) : Runtime(Effect.flatMap(this.#open(tree), (release) => Effect.map(settle(readVersion(release)), (version) => (Predicate.isString(version) ? { currentVersion: version, manifestPath: release.file } : version))));
+                return readVersion === undefined ? Promise.resolve(null) : NxRuntime(Effect.flatMap(this.#open(tree), (release) => Effect.map(settle(readVersion(release)), (version) => (Predicate.isString(version) ? { currentVersion: version, manifestPath: release.file } : version))));
             }
             override readCurrentVersionFromRegistry(tree: Tree, metadata: Record<string, unknown> = {}) {
-                return Runtime(
+                return NxRuntime(
                     Effect.map(settle(readRegistry?.(this.#release(tree), metadata) ?? null), (found) =>
                         found !== null && 'versions' in found ? { currentVersion: Array.match(Array.filterMap(found.versions, SemVer.parse), { onEmpty: () => null, onNonEmpty: flow(Array.max(SemVer.Order), SemVer.format) }), logText: found.logText } : found,
                     ),
@@ -181,10 +181,15 @@ const versionActions = <O, E, A>({
                 const release = this.#release(tree);
                 return readDependency === undefined
                     ? super.readDependencies(tree, graph)
-                    : Runtime(Effect.filter(graph.dependencies[this.projectGraphNode.name] ?? [], ({ target }) => Effect.match(settle(readDependency(release, graph, target)), { onFailure: Function.constTrue, onSuccess: Option.isSome }), { concurrency: 'unbounded' }));
+                    : NxRuntime(Effect.filter(graph.dependencies[this.projectGraphNode.name] ?? [], ({ target }) => Effect.match(settle(readDependency(release, graph, target)), { onFailure: Function.constTrue, onSuccess: Option.isSome }), { concurrency: 'unbounded' }));
             }
             override readCurrentVersionOfDependency(tree: Tree, graph: ProjectGraph, name: string) {
-                return Runtime(Effect.map(settle(readDependency?.(this.#release(tree), graph, name) ?? Option.none()), Option.getOrElse(() => ({ currentVersion: null, dependencyCollection: null }))));
+                return NxRuntime(
+                    Effect.map(
+                        settle(readDependency?.(this.#release(tree), graph, name) ?? Option.none()),
+                        Option.getOrElse(() => ({ currentVersion: null, dependencyCollection: null })),
+                    ),
+                );
             }
             override updateProjectDependencies(tree: Tree, graph: ProjectGraph, versions: Record<string, string>, resolveVersion?: ResolveVersionForDependency) {
                 return updateDependencies === undefined || Record.isEmptyRecord(versions) ? Promise.resolve([]) : this.#edit(tree, (release) => settle(updateDependencies(release, { graph, versions, resolveVersion })));

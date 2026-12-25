@@ -13,7 +13,7 @@ import { reconciliationCases } from '#/reconciliation-cases';
 
 const person = { id: Schema.String, label: Schema.String, rank: Schema.Int };
 const people = Table.make('people', person);
-const numbered = Table.make('people', { ...person, label: Schema.Int }, { retype: ['label'] });
+const peopleLabelRetyped = Table.make('people', { ...person, label: Schema.Int }, { retype: ['label'] });
 const measures = Table.make('measures', {
     id: Table.Uuid,
     label: Schema.String,
@@ -38,11 +38,11 @@ const measures = Table.make('measures', {
 });
 const reading = { id: Schema.String, at: Schema.DateTimeUtcFromString, version: Schema.Int, value: Schema.Finite };
 const readings = Table.make('readings', reading, { mergeTree: { ttl: { column: 'at', after: '30 days' }, version: 'version', codecs: { value: ['Gorilla', 'ZSTD(3)'] } } });
-const relaxed = Table.make('readings', reading, { mergeTree: { ttl: { column: 'at', after: '7 days' }, version: 'version' } });
+const readingsShortTtl = Table.make('readings', reading, { mergeTree: { ttl: { column: 'at', after: '7 days' }, version: 'version' } });
 const visit = { id: Schema.String, tenant: Schema.Int, at: Schema.DateTimeUtcFromString, email: Schema.String, version: Schema.Int };
 const versioned = { version: 'version' } as const;
 const visits = Table.make('visits', visit, { mergeTree: versioned });
-const sought = Table.make('visits', visit, {
+const indexedVisits = Table.make('visits', visit, {
     mergeTree: versioned,
     indexes: [
         { columns: ['tenant', 'at'], include: ['email'] },
@@ -51,7 +51,7 @@ const sought = Table.make('visits', visit, {
     ],
 });
 const released = Table.make('visits', { id: Schema.String, at: Schema.DateTimeUtcFromString, revision: Schema.Int, ratio: Schema.Finite }, { mergeTree: { ttl: { column: 'at', after: '30 days' }, version: 'revision', codecs: { ratio: ['Gorilla', 'ZSTD(3)'] } }, indexes: [{ columns: ['at'], method: 'brin' }] });
-const unsought = Table.make('visits', visit, {
+const visitsWithoutIndexes = Table.make('visits', visit, {
     mergeTree: versioned,
     indexes: [{ columns: ['tenant', 'at'], include: ['email'] }],
     retiredIndexes: [
@@ -81,7 +81,7 @@ class Server extends Context.Service<Server, { readonly container: StartedClickH
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const described = (table: string) =>
+const describeTable = (table: string) =>
     SqlClient.SqlClient.use((sql) =>
         Effect.all({
             table: sql`SELECT engine, partition_key AS partition, primary_key AS key, sorting_key AS sorting FROM system.tables WHERE database = currentDatabase() AND name = ${table}`,
@@ -179,7 +179,7 @@ const database = Layer.unwrap(
         return Clickhouse.layer({ ...container.getClientOptions(), database: name });
     }),
 );
-const surviving = Effect.fnUntraced(function* (ages: readonly number[]) {
+const survivingIds = Effect.fnUntraced(function* (ages: readonly number[]) {
     const sql = yield* SqlClient.SqlClient;
     yield* Effect.forEach(ages, (age) => clickhouse.command(sql`INSERT INTO readings SELECT ${`${age} days`} AS id, now64(3) - toIntervalDay(${sql.literal(`${age}`)}) AS at, 1 AS version, 1.5 AS value`), { discard: true });
     yield* clickhouse.command(sql`OPTIMIZE TABLE readings FINAL`);
@@ -263,7 +263,7 @@ layer(server, { excludeTestServices: true, concurrent: true })('ClickHouse', (sh
                     (inserted) => clickhouse.command(sql`INSERT INTO readings ${sql.insert(inserted)}`),
                     { discard: true },
                 );
-                assert.deepStrictEqual(yield* Effect.all({ people: Effect.map(described('people'), Struct.pick(['table', 'codecs'])), readings: Effect.map(described('readings'), Struct.pick(['table', 'codecs'])), newest: sql`SELECT value FROM readings FINAL`, surviving: surviving([29, 31]) }), {
+                assert.deepStrictEqual(yield* Effect.all({ people: Effect.map(describeTable('people'), Struct.pick(['table', 'codecs'])), readings: Effect.map(describeTable('readings'), Struct.pick(['table', 'codecs'])), newest: sql`SELECT value FROM readings FINAL`, surviving: survivingIds([29, 31]) }), {
                     people: { table: [{ engine: 'MergeTree', partition: '', key: '(id)', sorting: '(id)' }], codecs: [] },
                     readings: { table: [{ engine: 'ReplacingMergeTree', partition: 'toDate(at)', key: '(id)', sorting: '(id)' }], codecs: [{ name: 'value', codec: 'CODEC(Gorilla(8), ZSTD(3))' }] },
                     newest: [{ value: 2.5 }],
@@ -300,11 +300,11 @@ layer(server, { excludeTestServices: true, concurrent: true })('ClickHouse', (sh
                 const row = { id: 'a', at: '2099-01-01 00:00:00.000', version: 1, value: 1.5 };
                 yield* Database.make({ tables: [readings] }).reconcile();
                 yield* clickhouse.command(sql`INSERT INTO readings ${sql.insert(row)}`);
-                const before = yield* surviving([10]);
-                yield* Database.make({ tables: [relaxed] }).reconcile();
-                const changed = yield* described('readings');
+                const before = yield* survivingIds([10]);
+                yield* Database.make({ tables: [readingsShortTtl] }).reconcile();
+                const changed = yield* describeTable('readings');
                 assert.deepStrictEqual(
-                    { before, codecs: changed.codecs, after: yield* surviving([5]), stored: yield* sql`SELECT * FROM readings WHERE id = 'a'`, pending: yield* Effect.map(Database.make({ tables: [relaxed] }).plan(), Struct.pick(['statements', 'concurrent'])) },
+                    { before, codecs: changed.codecs, after: yield* survivingIds([5]), stored: yield* sql`SELECT * FROM readings WHERE id = 'a'`, pending: yield* Effect.map(Database.make({ tables: [readingsShortTtl] }).plan(), Struct.pick(['statements', 'concurrent'])) },
                     { before: ['10 days', 'a'], codecs: [], after: ['5 days', 'a'], stored: [row], pending: { statements: [], concurrent: [] } },
                 );
             }),
@@ -317,11 +317,11 @@ layer(server, { excludeTestServices: true, concurrent: true })('ClickHouse', (sh
                 const row = { id: 'a', tenant: 1, at: '2026-01-01 00:00:00.000', email: 'a@example.com', version: 1 };
                 yield* Database.make({ tables: [visits] }).reconcile();
                 yield* clickhouse.command(sql`INSERT INTO visits ${sql.insert(row)}`);
-                yield* Database.make({ tables: [sought] }).reconcile();
-                const added = yield* Effect.map(described('visits'), Struct.pick(['skipping', 'projections']));
-                yield* Database.make({ tables: [unsought] }).reconcile();
+                yield* Database.make({ tables: [indexedVisits] }).reconcile();
+                const added = yield* Effect.map(describeTable('visits'), Struct.pick(['skipping', 'projections']));
+                yield* Database.make({ tables: [visitsWithoutIndexes] }).reconcile();
                 assert.deepStrictEqual(
-                    { added, retired: yield* Effect.map(described('visits'), Struct.pick(['skipping', 'projections'])), stored: yield* sql`SELECT * FROM visits`, pending: yield* Effect.map(Database.make({ tables: [unsought] }).plan(), Struct.pick(['statements', 'concurrent'])) },
+                    { added, retired: yield* Effect.map(describeTable('visits'), Struct.pick(['skipping', 'projections'])), stored: yield* sql`SELECT * FROM visits`, pending: yield* Effect.map(Database.make({ tables: [visitsWithoutIndexes] }).plan(), Struct.pick(['statements', 'concurrent'])) },
                     {
                         added: {
                             skipping: [
@@ -345,7 +345,7 @@ layer(server, { excludeTestServices: true, concurrent: true })('ClickHouse', (sh
                 const row = { id: 'p', label: 'Parent', rank: 1 };
                 yield* Database.make({ tables: [people] }).reconcile();
                 yield* clickhouse.command(sql`INSERT INTO people ${sql.insert(row)}`);
-                const failed = yield* Effect.flip(Database.make({ tables: [numbered] }).reconcile());
+                const failed = yield* Effect.flip(Database.make({ tables: [peopleLabelRetyped] }).reconcile());
                 const left = yield* sql`SELECT * FROM people`;
                 yield* Database.make({ tables: [people] }).reconcile();
                 assert.deepStrictEqual({ failed: clickhouse.fault(failed), left, settled: yield* Effect.all({ tables: clickhouse.tables, stored: sql`SELECT * FROM people` }) }, { failed: '6', left: [row], settled: { tables: ['people'], stored: [row] } });
@@ -402,9 +402,11 @@ layer(server, { excludeTestServices: true, concurrent: true })('ClickHouse', (sh
                         nullNotes: metrics.select({ note: [null] }, { order: ['count'] }),
                         nullOrKeep: metrics.select({ note: [null, 'keep'] }, { order: ['count'] }),
                         excluded: metrics.select({ groupName: { not: ['b'] }, note: { not: [null] } }, { order: ['count'] }),
+                        absentLast: metrics.select({}, { order: ['bigCount'] }),
+                        absentLastDescending: metrics.select({}, { order: [{ descending: 'bigCount' }] }),
                         ranged: metrics.select({ createdAt: { between: [DateTime.add(start, { seconds: 5 }), DateTime.add(start, { seconds: 25 })] }, active: [null, false] }, { order: ['count'] }),
                     }).pipe(Effect.map(Record.map(Array.map(Struct.get('count'))))),
-                    { nullNotes: [1], nullOrKeep: [1, 2], excluded: [2], ranged: [2, 3] },
+                    { nullNotes: [1], nullOrKeep: [1, 2], excluded: [2], absentLast: [3, 2, 1], absentLastDescending: [2, 3, 1], ranged: [2, 3] },
                 );
             }),
         );

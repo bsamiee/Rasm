@@ -4,7 +4,7 @@ import { escapeGlob } from '@nx/devkit';
 import { quoteShellArg } from '@nx/devkit/internal';
 import { SwiftPackage } from '@rasm/nx-swift/swift-package';
 import { Plugin } from '@rasm/nx/plugin';
-import { Reach } from '@rasm/nx/reach';
+import { Traversal } from '@rasm/nx/traversal';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { Array, Effect, Option, Record, Schema, Struct } from 'effect';
 
@@ -54,11 +54,11 @@ const plugin = Plugin({
         const libraries = targets
             .filter(({ targetDependencies, productDependencies }) => [...targetDependencies, ...productDependencies.map(Struct.get('used'))].includes('MetalShaderPlugin'))
             .map((entry) => {
-                const reachable = Reach.from([entry], direct);
+                const reachable = Traversal.from([entry], direct);
                 const imported = reachable.filter((dep) => dep !== entry && dep.moduleType === 'SwiftTarget' && statSync(join(workspaceRoot, dep.metal), { throwIfNoEntry: false })?.isDirectory() === true);
                 const inherited = new Set(imported.flatMap(direct).filter(isNative));
                 const linked = direct(entry).filter((dep) => isNative(dep) && !inherited.has(dep));
-                const native = [entry, ...Reach.from([...linked, ...inherited], direct)].filter(isNative);
+                const native = [entry, ...Traversal.from([...linked, ...inherited], direct)].filter(isNative);
                 const declared = entry.sources.filter((at) => extname(at) === '.metal').map((at) => posix.join(entry.at, at));
                 const found = [entry.metal, ...linked.map(Struct.get('at'))].flatMap((at) => globSync('**/*.metal', { cwd: join(workspaceRoot, at) }).map((unit) => posix.join(at, unit)));
                 const owned = new Set([entry.metal, ...declared.map((at) => posix.dirname(at)), ...native.flatMap(({ headerRoot }) => Array.fromNullishOr(headerRoot)), ...imported.map(Struct.get('metal'))]);
@@ -107,7 +107,7 @@ const plugin = Plugin({
                                         { env: 'MACOSX_DEPLOYMENT_TARGET' },
                                         ...members.flatMap(({ pkgConfig }) => pkgConfig.map((library) => ({ runtime: ['--modversion', '--cflags'].map((option) => ['pkg-config', option, library].map(quoteShellArg).join(' ')).join(' && ') }))),
                                         ...[configFile, ...members.flatMap(Struct.get('units'))].map((at) => NxWorkspace.fileset(at)),
-                                        ...[...members.flatMap((group) => group.manifests.flatMap(SwiftPackage.manifestSources)), ...members.flatMap(Struct.get('headers')).filter(NxWorkspace.isWorkspacePath)].map((pattern) => posix.join('{workspaceRoot}', pattern)),
+                                        ...[...members.flatMap((group) => group.manifests.flatMap(SwiftPackage.manifestGlobs)), ...members.flatMap(Struct.get('headers')).filter(NxWorkspace.isWorkspacePath)].map((pattern) => posix.join('{workspaceRoot}', pattern)),
                                     ],
                                     options: { config: configFile, groups: members.map(Struct.pick(['units', 'includes', 'pkgConfig'])) },
                                     metadata: { description: 'Runs Metal static analysis and LLVM AIR recursion and instruction limit checks over shader translation units' },
@@ -120,7 +120,7 @@ const plugin = Plugin({
             return {
                 projects,
                 warnings: [...warnings, ...empty],
-                sources: [escapeGlob(configFile), ...manifests.flatMap(SwiftPackage.manifestSources)],
+                sources: [escapeGlob(configFile), ...manifests.flatMap(SwiftPackage.manifestGlobs)],
                 listings: [...options.manifests, ...options.checks, ...packages.flatMap(Struct.get('listings'))],
                 installed: reader.installed,
                 environment: [...INCLUDE_ENVIRONMENT, ...SwiftPackage.environment],

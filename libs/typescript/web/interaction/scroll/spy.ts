@@ -1,10 +1,10 @@
 import { Array, Equal, Number, Option, Schema, Stream } from 'effect';
 import { Mount } from 'effect/ui';
-import { scrollers } from '#/scroll/scrollers';
+import { scrollContainers } from '#/scroll/containers';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const Args = Schema.Struct({ item: Schema.String, ids: Schema.String.pipe(Schema.Array, Schema.optional), axis: Schema.optional(Schema.Literals(['inline', 'block'])), requested: Schema.optional(Schema.String) });
+const Args = Schema.Struct({ item: Schema.String, ids: Schema.String.pipe(Schema.Array, Schema.optional), axis: Schema.optional(Schema.Literals(['inline', 'block'])), requestedSection: Schema.optional(Schema.String) });
 
 const Event = Schema.Struct({ id: Schema.Option(Schema.String), scrolled: Schema.Boolean });
 
@@ -15,7 +15,7 @@ const sides = {
     inline: { margin: 'scrollMarginInlineStart', extent: 'clientWidth', content: 'scrollWidth', offset: 'scrollLeft', start: 'left', end: 'right', free: 'x' },
 } as const;
 
-const findCurrentId = (node: HTMLElement, { item, ids, axis = 'block', requested }: typeof Args.Type): Option.Option<string> => {
+const findCurrentId = (node: HTMLElement, { item, ids, axis = 'block', requestedSection }: typeof Args.Type): Option.Option<string> => {
     const allowedIds = ids && new Set(ids);
     const items = Array.fromIterable((ids === undefined ? node : node.ownerDocument).querySelectorAll(`[${CSS.escape(item)}]`)).flatMap((element) => {
         const id = element.getAttribute(item) ?? '';
@@ -24,18 +24,19 @@ const findCurrentId = (node: HTMLElement, { item, ids, axis = 'block', requested
     return Option.gen(function* () {
         const side = sides[axis];
         const { element: first } = yield* Array.head(items);
-        const ancestorScrollers = scrollers(first.parentElement ?? first);
-        const { element: scroller, frame } = yield* Option.orElse(
-            Array.findFirst(ancestorScrollers, ({ free }) => free[side.free]),
-            () => Array.last(ancestorScrollers),
+        const containers = scrollContainers(first.parentElement ?? first);
+        const { element: container, snapport } = yield* Option.orElse(
+            Array.findFirst(containers, ({ free }) => free[side.free]),
+            () => Array.last(containers),
         );
-        const isMirrored = axis === 'inline' && getComputedStyle(scroller).direction === 'rtl';
-        const extent = scroller[side.extent];
-        const box = frame();
-        const isAtEnd = Math.ceil(Math.abs(scroller[side.offset]) + extent) >= scroller[side.content];
+        const isMirrored = axis === 'inline' && getComputedStyle(container).direction === 'rtl';
+        const extent = container[side.extent];
+        const box = snapport();
+        const travelled = Math.abs(container[side.offset]);
+        const isAtEnd = Math.ceil(travelled + extent) >= container[side.content];
         const positions = items.map(({ id, element }) => {
             const rect = element.getBoundingClientRect();
-            return { id, isRequested: requested === undefined ? element.matches(':target, :has(:target)') : id === requested, start: (isMirrored ? box[side.end] - rect[side.end] : rect[side.start] - box[side.start]) - (globalThis.Number.parseFloat(getComputedStyle(element)[side.margin]) || 0) };
+            return { id, isRequested: requestedSection === undefined ? element.matches(':target, :has(:target)') : id === requestedSection, start: (isMirrored ? box[side.end] - rect[side.end] : rect[side.start] - box[side.start]) - (globalThis.Number.parseFloat(getComputedStyle(element)[side.margin]) || 0) };
         });
         const visiblePositions = positions.filter(({ start }) => start > -1 && start < extent - 1);
         const reachedPositions = Array.sortWith(
@@ -43,7 +44,7 @@ const findCurrentId = (node: HTMLElement, { item, ids, axis = 'block', requested
             ({ start }) => start,
             Number.Order,
         );
-        const { id } = yield* Option.firstSomeOf([...(isAtEnd ? [Array.findFirst(visiblePositions, ({ isRequested }) => isRequested), Array.last(visiblePositions)] : []), Array.last(reachedPositions)]);
+        const { id } = yield* Option.firstSomeOf([isAtEnd ? Array.findFirst(visiblePositions, ({ isRequested }) => isRequested) : Option.none(), isAtEnd && travelled > 0 ? Array.last(visiblePositions) : Option.none(), Array.last(reachedPositions)]);
         return id;
     });
 };

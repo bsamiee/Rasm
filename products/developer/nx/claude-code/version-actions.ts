@@ -3,7 +3,7 @@ import { NxError } from '@rasm/nx/errors';
 import { versionActions } from '@rasm/nx/release/version-actions';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { Array, Effect, Option, Schema } from 'effect';
-import { Manifest } from '#/manifest';
+import { ClaudeCodeManifest } from '#/manifest';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -11,13 +11,13 @@ const decodeArchive = Schema.decodeUnknownOption(Schema.Struct({ source: Schema.
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-const ClaudeCodeVersionActions = versionActions({ options: Schema.Struct({ marketplace: Manifest.MarketplaceFile }), manifests: [Manifest.file], manifest: Manifest.Json, stable: true })({
+const ClaudeCodeVersionActions = versionActions({ options: Schema.Struct({ marketplace: ClaudeCodeManifest.MarketplaceFile }), manifests: [ClaudeCodeManifest.file], manifest: ClaudeCodeManifest.Json, stable: true })({
     readVersion: ({ manifest, file }) => Effect.fromNullishOr(manifest.version).pipe(Effect.mapError(NxError.from({ _tag: 'Missing', expected: 'version' }, file))),
     writeVersion: ({ text }, version) => NxWorkspace.editJson(text, [[['version'], version]]),
     updateVersion: Effect.fnUntraced(
         function* ({ manifest: { name }, options: { marketplace }, readText, assetUrl }, version) {
             const text = yield* readText(marketplace);
-            const { plugins } = yield* NxWorkspace.decode(Manifest.Marketplace, marketplace)(text);
+            const { plugins } = yield* NxWorkspace.decode(ClaudeCodeManifest.Marketplace, marketplace)(text);
             const { index, archive } = yield* Effect.fromOption(Array.findFirst(plugins, (row, at) => (row.name === name ? Option.map(decodeArchive(row.source), ({ url }) => ({ index: at, archive: decodeURIComponent(posix.basename(url.pathname)) })) : Option.none())));
             const url = yield* assetUrl(version, archive);
             return [

@@ -1,8 +1,8 @@
 import { Array, Effect, HashSet, Number, Option, Order, Predicate, Schema, Struct } from 'effect';
 import type { Data } from 'effect';
 import type { PDFDocument, PDFObject } from 'mupdf';
-import type { Document } from '#/document';
-import { PdfObject } from '#/engines/pdf-object';
+import type { PdfDocument } from '#/document';
+import { PdfObject } from '#/engines/object';
 import { PdfError } from '#/errors';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -11,15 +11,15 @@ const Text = Schema.Option(Schema.String);
 
 const Group = Schema.Struct({ object: Schema.Int, name: Schema.String, intents: Schema.Array(Schema.String), visible: Schema.Boolean, locked: Schema.Boolean, radio: Schema.Option(Schema.Int) });
 
-type OptionalContentEntry = Data.TaggedEnum<{ Label: { readonly text: string }; Group: { readonly group: typeof Group.Type }; Nested: { readonly label: Option.Option<string>; readonly entries: readonly OptionalContentEntry[] } }>;
+type OptionalContentEntry = Data.TaggedEnum<{ Label: { readonly text: string }; Group: { readonly group: typeof Group.Type }; Order: { readonly label: Option.Option<string>; readonly entries: readonly OptionalContentEntry[] } }>;
 
-const Entry = Schema.TaggedUnion({ Label: { text: Schema.String }, Group: { group: Group }, Nested: { label: Text, entries: Schema.Array(Schema.suspend((): Schema.Codec<OptionalContentEntry, unknown> => Entry)) } });
+const Entry = Schema.TaggedUnion({ Label: { text: Schema.String }, Group: { group: Group }, Order: { label: Text, entries: Schema.Array(Schema.suspend((): Schema.Codec<OptionalContentEntry, unknown> => Entry)) } });
 
 class OptionalContent extends Schema.Class<OptionalContent, { readonly brand: unique symbol }>('OptionalContent')({ groups: Schema.Array(Group), configurations: Schema.Array(Schema.Struct({ name: Text, creator: Text, order: Schema.Array(Entry) })) }) {
     static readonly Group = Group;
     static readonly Entry = Entry;
 
-    static readonly read = Effect.fn('OptionalContent.read')((document: Document) =>
+    static readonly read = Effect.fn('OptionalContent.read')((document: PdfDocument) =>
         document.use('optional content', (pdf) => {
             const groups = PdfObject.elements(properties(pdf, 'OCGs'));
             const [defaults, ...alternates] = configurations(pdf);
@@ -35,7 +35,7 @@ class OptionalContent extends Schema.Class<OptionalContent, { readonly brand: un
         }),
     );
 
-    static readonly create = Effect.fn('OptionalContent.create')((document: Document, { name, intents = ['View'], visible = true }: Pick<typeof Group.Type, 'name'> & Partial<Pick<typeof Group.Type, 'intents' | 'visible'>>) =>
+    static readonly create = Effect.fn('OptionalContent.create')((document: PdfDocument, { name, intents = ['View'], visible = true }: Pick<typeof Group.Type, 'name'> & Partial<Pick<typeof Group.Type, 'intents' | 'visible'>>) =>
         document
             .use(`optional content group ${name}`, (pdf) => {
                 const held = PdfObject.ensure(pdf.getTrailer().get('Root'), 'OCProperties', () => pdf.newDictionary());
@@ -49,7 +49,7 @@ class OptionalContent extends Schema.Class<OptionalContent, { readonly brand: un
             .pipe(Effect.flatMap((group) => OptionalContent.show(document, group, visible))),
     );
 
-    static readonly show = Effect.fn('OptionalContent.show')(function* (document: Document, { object }: Pick<typeof Group.Type, 'object'>, visible: boolean) {
+    static readonly show = Effect.fn('OptionalContent.show')(function* (document: PdfDocument, { object }: Pick<typeof Group.Type, 'object'>, visible: boolean) {
         const subject = `optional content group ${object}`;
         const placed = yield* document.use(subject, (pdf) => {
             const groups = PdfObject.elements(properties(pdf, 'OCGs'));
@@ -67,7 +67,7 @@ class OptionalContent extends Schema.Class<OptionalContent, { readonly brand: un
         return group.visible === visible ? group : yield* Effect.as(document.bytes, { ...group, visible });
     });
 
-    static readonly select = Effect.fn('OptionalContent.select')((document: Document, configuration: number) =>
+    static readonly select = Effect.fn('OptionalContent.select')((document: PdfDocument, configuration: number) =>
         document
             .use(`optional content configuration ${configuration}`, (pdf) => {
                 const known = Number.between(configuration, { minimum: 0, maximum: configurations(pdf).length - 1 });
@@ -80,7 +80,7 @@ class OptionalContent extends Schema.Class<OptionalContent, { readonly brand: un
             ),
     );
 
-    static readonly flatten = Effect.fn('OptionalContent.flatten')((document: Document) =>
+    static readonly flatten = Effect.fn('OptionalContent.flatten')((document: PdfDocument) =>
         document.use('optional content', (pdf) => {
             pdf.getTrailer().get('Root').delete('OCProperties');
             Array.allocate(pdf.countLayers())
@@ -143,7 +143,7 @@ const entries = (groups: ReadonlyMap<number, typeof Group.Type>, order: PDFObjec
             ...Option.toArray(label).map((text) => Entry.cases.Label.make({ text })),
             ...nested.map((held) => {
                 const heading = PdfObject.text(item.get(0));
-                return Entry.cases.Nested.make({ label: heading, entries: Option.isSome(heading) ? held.slice(1) : held });
+                return Entry.cases.Order.make({ label: heading, entries: Option.isSome(heading) ? held.slice(1) : held });
             }),
             ...Array.fromNullishOr(groups.get(item.asIndirect())).map((group) => Entry.cases.Group.make({ group })),
         ];

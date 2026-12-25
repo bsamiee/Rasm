@@ -24,9 +24,9 @@ type MatchedTable<L extends ObservedTable> = ReturnType<typeof diffTable<L>>;
 
 class Reconciliation<L extends ObservedTable = ObservedTable> {
     static readonly #isPopulated = SqlSchema.findOne({ Request: Schema.String, Result: Schema.Struct({ populated: Schema.BooleanFromBit }), execute: (name) => SqlClient.SqlClient.use((sql) => sql`SELECT EXISTS (SELECT 1 FROM ${sql(name)}) AS populated`) });
-    static readonly literal = (text: string) => `'${text.replaceAll("'", "''")}'`;
+    static readonly quoteLiteral = (text: string) => `'${text.replaceAll("'", "''")}'`;
     static readonly digest = (text: string): Effect.Effect<string> => Digest.Digest.use((digest) => digest.digestHex(Digest.sha256, new TextEncoder().encode(text))).pipe(Effect.provide(Digest.layerWebCrypto));
-    static readonly validate = (driver: string, ddl: DdlCompiler, { tables }: ReturnType<Database['define']>) =>
+    static readonly verify = (driver: string, ddl: DdlCompiler, { tables }: ReturnType<Database['define']>) =>
         DatabaseError.refuse('Unsupported', driver, [
             ...Record.values(Array.groupBy(tables, Struct.get('name'))).map((group) => ({ table: group[0].name, option: 'tables' as const, columns: group.length > 1 ? group.flatMap(Struct.get('key')) : [], detail: 'belong to two tables of one name' })),
             ...tables.flatMap((table) => {
@@ -36,7 +36,7 @@ class Reconciliation<L extends ObservedTable = ObservedTable> {
                 const conditions = Map.groupBy([...table.indexes, ...computed].flatMap(Struct.get('where')), Struct.get('column'));
                 const namesWhere = (test: Predicate.Predicate<Column>) => all.filter(test).map(Struct.get('name'));
                 const duplicatesOf = <A>(items: readonly A[], claimOf: (item: A) => string) => Record.values(Array.groupBy(items, claimOf)).flatMap((group) => (group.length > 1 ? group : []));
-                const refused: ReturnType<DdlCompiler['refusals']> = [
+                const refused: ReturnType<DdlCompiler['verify']> = [
                     {
                         option: 'fields',
                         columns: [
@@ -48,8 +48,8 @@ class Reconciliation<L extends ObservedTable = ObservedTable> {
                         ].map(Struct.get('name')),
                         detail: 'share a name',
                     },
-                    { option: 'fields', columns: namesWhere(({ refusals }) => refusals.includes('unbounded')), detail: 'admit NaN and infinity which Schema.Finite and Schema.Int exclude' },
-                    { option: 'fields', columns: namesWhere(({ refusals }) => refusals.includes('mixed')), detail: 'mix types one column stores apart' },
+                    { option: 'fields', columns: namesWhere(({ findings }) => findings.includes('unbounded')), detail: 'admit NaN and infinity which Schema.Finite and Schema.Int exclude' },
+                    { option: 'fields', columns: namesWhere(({ findings }) => findings.includes('mixed')), detail: 'mix types one column stores apart' },
                     {
                         option: 'defaults',
                         columns: namesWhere(({ name, schema, default: defaultValue }) => [...Option.toArray(defaultValue), ...(conditions.get(name) ?? []).flatMap(({ values }) => Option.getOrElse(values, Array.empty))].some((value) => Option.isNone(Schema.decodeOption(schema)(value)))),
@@ -61,7 +61,7 @@ class Reconciliation<L extends ObservedTable = ObservedTable> {
                     { option: 'tenant', columns: ddl.policy === undefined ? Option.toArray(table.tenant).map(({ column }) => column.name) : [], detail: 'needs row policies which PostgreSQL alone has' },
                     { option: 'fulltext', columns: ddl.fulltext === undefined ? Option.toArray(table.fulltext).flatMap(({ columns }) => columns.map(Struct.get('name'))) : [], detail: 'needs text search this driver lacks' },
                     { option: 'mergeTree', columns: ddl.mergeTree === undefined ? [...Option.toArray(table.mergeTree.ttl).map(Struct.get('column')), ...Option.toArray(table.mergeTree.version), ...Record.keys(table.mergeTree.codecs)] : [], detail: 'needs ClickHouse' },
-                    ...ddl.refusals(table),
+                    ...ddl.verify(table),
                 ];
                 return refused.map((refusal) => ({ table: table.name, ...refusal }));
             }),
@@ -99,10 +99,10 @@ class Reconciliation<L extends ObservedTable = ObservedTable> {
                                         return sql.join(' ', false)([measured === 'codePoints' ? ddl.codePoints(sql, subject) : subject, op, Predicate.isNumber(value) ? limit : ddl.constant(entry, limit)]);
                                     },
                                     MultipleOf: ({ divisor }) => sql.join(' ', false)([subject, '%', `${divisor}`, '= 0']),
-                                    Cased: ({ case: casing }) => ddl.cased(sql, subject, casing),
+                                    Cased: ({ case: casing }) => ddl.caseCheck(sql, subject, casing),
                                 }),
                             ),
-                            ...ddl.domain(sql, subject, entry.kind),
+                            ...ddl.domainChecks(sql, subject, entry.kind),
                         ],
                         (clauses) => Option.isNone(entry.generated) && Array.isReadonlyArrayNonEmpty(clauses),
                     ).pipe(
@@ -116,7 +116,7 @@ class Reconciliation<L extends ObservedTable = ObservedTable> {
                         const parts = [...reference.columns, 'fkey'];
                         return { ...reference, name: identifier([declared.name, ...parts]), parts, text: sql.join(' ', false)(['FOREIGN KEY', sql`(${sql.csv(reference.columns.map(quoted))})`, 'REFERENCES', target(reference.target), sql`(${sql.csv(key.map(quoted))})`, `ON DELETE ${reference.onDelete}`]) };
                     });
-                const fulltext = Option.flatMapNullishOr(declared.fulltext, (searched) => ddl.fulltext?.(sql, declared.name, searched));
+                const fulltext = Option.flatMapNullishOr(declared.fulltext, (fulltextDefinition) => ddl.fulltext?.(sql, declared.name, fulltextDefinition));
                 const definitions = yield* Effect.forEach(
                     entries,
                     Effect.fnUntraced(function* (entry) {
@@ -132,7 +132,7 @@ class Reconciliation<L extends ObservedTable = ObservedTable> {
                         const identity = { origin: Option.getOrElse(entry.renamedFrom, () => entry.name), generation: entry.generation };
                         const comment = ddl.comment(sql, entry.name, { ...identity, digest });
                         const render = ({ inline = sql.literal(''), trailing = [] }: typeof comment) => sql.join(' ', false)([sql`${name}${inline}`, ...clauses, ...constraints, ...trailing]);
-                        return { column: entry, type, check, defaultSql, identity, digest, comment, text: render(comment), textFor: (held: ObjectIdentity) => render(ddl.comment(sql, entry.name, { ...held, digest })) };
+                        return { column: entry, type, check, defaultSql, identity, digest, comment, text: render(comment), textFor: (objectIdentity: ObjectIdentity) => render(ddl.comment(sql, entry.name, { ...objectIdentity, digest })) };
                     }),
                     { concurrency: 'unbounded' },
                 );
@@ -146,7 +146,7 @@ class Reconciliation<L extends ObservedTable = ObservedTable> {
                     foreignKeys: foreignKeysFor(quoted),
                     indexes: [
                         ...declared.indexes
-                            .filter(({ method }) => ddl.methods.includes(method))
+                            .filter(({ method }) => ddl.indexMethods.includes(method))
                             .map((index): TableIndex => {
                                 const { keys, unique, where, method, parts } = index;
                                 const name = identifier([declared.name, ...parts]);
@@ -191,7 +191,7 @@ class Reconciliation<L extends ObservedTable = ObservedTable> {
                             .filter(inline)
                             .flatMap(({ name, text }) => ddl.constraint?.(sql, name, text) ?? []);
                         const comment = ddl.comment(sql, declared.name, claimed.identity);
-                        return sql`${sql.join(' ', false)([sql`CREATE TABLE ${target(declared.name)}${comment.inline ?? sql.literal('')} (${sql.csv([...columns, ...elements, primary, ...constraints])})${ddl.suffix?.(sql, declared) ?? sql.literal('')}`, ...(comment.trailing ?? [])])}`;
+                        return sql`${sql.join(' ', false)([sql`CREATE TABLE ${target(declared.name)}${comment.inline ?? sql.literal('')} (${sql.csv([...columns, ...elements, primary, ...constraints])})${ddl.tableOptions?.(sql, declared) ?? sql.literal('')}`, ...(comment.trailing ?? [])])}`;
                     },
                 };
             }),
@@ -234,7 +234,7 @@ class Reconciliation<L extends ObservedTable = ObservedTable> {
 
     plan({
         preamble,
-        opening,
+        prerequisites,
         statements,
         concurrent,
         runConcurrent,
@@ -244,7 +244,7 @@ class Reconciliation<L extends ObservedTable = ObservedTable> {
         undeclared,
         drifted,
     }: Omit<Plan, 'undeclared'> & {
-        readonly opening: Plan['statements'];
+        readonly prerequisites: Plan['statements'];
         readonly findings: Parameters<typeof DatabaseError.refuse>[2];
         readonly replaced: readonly string[];
         readonly populated: readonly string[];
@@ -255,11 +255,11 @@ class Reconciliation<L extends ObservedTable = ObservedTable> {
         const populatedSet = new Set(populated);
         const removedSet = new Set(this.removed);
         const dropped = removedSet.union(replacedSet);
-        const orphaned = (table: string, columns: readonly string[], target: string) => ({ table, option: 'references' as const, columns, target, detail: `name the retired table ${target}` });
+        const referenceFinding = (table: string, columns: readonly string[], target: string) => ({ table, option: 'references' as const, columns, target, detail: `name the retired table ${target}` });
         const planned = {
             preamble,
             statements: [
-                ...opening,
+                ...prerequisites,
                 ...this.removed.map((name) => this.#sql`DROP TABLE ${this.#sql(name)}`),
                 ...orderRenames(
                     this.matched.filter(({ live, declared }) => live.name !== declared.name).map(({ live, declared }) => ({ from: live.name, to: declared.name })),
@@ -277,13 +277,13 @@ class Reconciliation<L extends ObservedTable = ObservedTable> {
             ...this.matched.flatMap((entry) =>
                 entry.owned ? [{ table: entry.declared.name, option: 'retype' as const, columns: entry.fields.flatMap((field) => (field.owned && !field.definition.column.retype && drifted(entry, field) ? [field.definition.column.name] : [])), detail: 'misses columns stored under another definition' }] : [],
             ),
-            ...this.#undeclaredTables.flatMap(({ name, references }) => references.flatMap(({ columns, target }) => (dropped.has(target) ? [orphaned(name, columns, target)] : []))),
+            ...this.#undeclaredTables.flatMap(({ name, references }) => references.flatMap(({ columns, target }) => (dropped.has(target) ? [referenceFinding(name, columns, target)] : []))),
             ...this.matched.flatMap((entry) => {
                 const declaredLinks = HashSet.fromIterable(entry.foreignKeys.map(Struct.get('columns')));
                 const dropping = new Set(entry.dropping.map(Struct.get('name')));
                 return entry.live.references.flatMap(({ columns, target }) => {
                     const linked = Array.map(columns, entry.renamed);
-                    return removedSet.has(target) && dropping.isDisjointFrom(new Set(columns)) && !HashSet.has(declaredLinks, linked) ? [orphaned(entry.declared.name, linked, target)] : [];
+                    return removedSet.has(target) && dropping.isDisjointFrom(new Set(columns)) && !HashSet.has(declaredLinks, linked) ? [referenceFinding(entry.declared.name, linked, target)] : [];
                 });
             }),
             ...findings,
@@ -320,10 +320,10 @@ const matchLive = <R extends ObservedTable['columns'][number], D extends { reado
         own,
     ];
     const [claimed, resolved] = passes.reduce(
-        ([held, items], candidates) =>
-            Array.mapAccum(items, held, (taken, { item, choice }) => {
-                const pick = Option.orElse(choice, () => Array.findFirst(candidates(item, taken), ({ row }) => !HashSet.has(taken, row.name)));
-                return [Option.match(pick, { onNone: () => taken, onSome: ({ row }) => HashSet.add(taken, row.name) }), { item, choice: pick }];
+        ([claimedNames, items], candidates) =>
+            Array.mapAccum(items, claimedNames, (taken, { item, choice }) => {
+                const candidate = Option.orElse(choice, () => Array.findFirst(candidates(item, taken), ({ row }) => !HashSet.has(taken, row.name)));
+                return [Option.match(candidate, { onNone: () => taken, onSome: ({ row }) => HashSet.add(taken, row.name) }), { item, choice: candidate }];
             }),
         [HashSet.empty<string>(), declared.map((item) => ({ item, choice: Option.none<(typeof rows)[number]>() }))],
     );

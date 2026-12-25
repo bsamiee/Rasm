@@ -21,7 +21,7 @@ Packages keep image sources as SVG masters in `icons/` at their package root:
 Builds derive every host form from masters into build output, and no painted or raster form is tracked:
 - `resvg` rasterizes and `usvg` writes themed SVG
 - Build theming writes each host color over `currentColor` and part classes as a stylesheet both CLIs read, for all hosts but Grasshopper 2
-- `IconFamily` of `@rasm/iconography` loads a drawing with the optical sizes beside it (`IconFamily.load`) or a folder as one family per stem (`IconFamily.library`)
+- `IconFamily` of `@rasm/iconography` loads a drawing with the optical sizes beside it (`IconFamily.load`) or a folder as one family per stem (`IconFamily.loadLibrary`)
 - `IconTheme` and `Frame` style and place an icon, and `Renderer` draws it as PNG, bitmap, SVG or vector ink over `Resvg.layer`
 - Themes hold a light and a dark color per paint, `mode` draws one of them, and an SVG drawn without a mode follows the page
 - `Renderer.driver` turns any program's own drawing functions into a `Renderer`, as `resvg-napi/helpers` in a browser, which no package here builds
@@ -68,7 +68,7 @@ UXP plugins draw every icon in Spectrum 2 outline, whatever set a host's own gly
 - Glyphs are `currentColor` outlines at one 1.5-unit stroke, round caps and joins, and 1.5-unit corner rounding, with no fill, color, plate, or text
 - Stroke centerlines sit on quarter units, the subdivision Spectrum 2 states for its 1.5-pixel stroke
 - Marks draw on Spectrum 2's 20-unit canvas inside its 1-unit safe area, panel glyphs on the host's 23-unit grid around it
-- `UxpManifest.grid` sets bounds per species; `@rasm/uxp/vite.node` fails builds on `IconGrid.verify` (`@rasm/iconography/rendering/grid`) findings
+- `UxpManifest.iconGrids` sets bounds per species; `@rasm/uxp/vite.node` fails builds on `IconGrid.verify` (`@rasm/iconography/rendering/grid`) findings
 - Plugin list icons are `pluginList` PNGs at 24 and 48 pixels of the mark, its 20-unit canvas centred at 1 and 2 pixels per unit
 - Panel icons are `toolbar` PNGs at 23 and 46 pixels from `icons/<entrypoint id>.svg` of the plugin package, and a panel without one fails its build
 - Icons paint black on light and white on dark at each host's glyph opacity, declared in `UxpManifest.hosts` of `@rasm/uxp/manifest`

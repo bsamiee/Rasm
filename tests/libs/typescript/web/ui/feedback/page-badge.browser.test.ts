@@ -10,7 +10,7 @@ import { vi } from 'vitest';
 const Site = Html.component({ name: 'BadgeSite', props: Schema.Struct({ badge: Schema.Union([Schema.Literals(['none', 'attention']), Schema.Int]) }), model: Schema.Null, message: Schema.Never }).make({
     init: () => null,
     update: ($) => $.model,
-    view: (h) => h.div.children(PageBadge(h, { badge: h.props.badge, mark: '<svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="8"/></svg>', colors: { light: '#111', dark: '#eee' } })),
+    view: (h) => h.div.children(PageBadge(h, { badge: h.props.badge, icon: '<svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="8"/></svg>', colors: { light: '#111', dark: '#eee' } })),
 });
 
 const parseIcon = () => new DOMParser().parseFromString(decodeURIComponent(document.querySelector<HTMLLinkElement>('link[rel=icon][sizes=any]')?.href.split(',').slice(1).join(',') ?? ''), 'image/svg+xml');

@@ -24,8 +24,8 @@ const reservations = Atom.make<readonly Reservation[]>([]).pipe(Atom.keepAlive);
 
 const safeArea = Atom.make((get): OpenTui.Rect => {
     const { width, height } = get(viewport);
-    const taken = (side: Reservation['side']) => Number.sumAll(get(reservations).flatMap((reservation) => (reservation.side === side ? [reservation.extent] : [])));
-    return { x: taken('left'), y: taken('top'), width: Math.max(0, width - taken('left') - taken('right')), height: Math.max(0, height - taken('top') - taken('bottom')) };
+    const reservedExtent = (side: Reservation['side']) => Number.sumAll(get(reservations).flatMap((reservation) => (reservation.side === side ? [reservation.extent] : [])));
+    return { x: reservedExtent('left'), y: reservedExtent('top'), width: Math.max(0, width - reservedExtent('left') - reservedExtent('right')), height: Math.max(0, height - reservedExtent('top') - reservedExtent('bottom')) };
 });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

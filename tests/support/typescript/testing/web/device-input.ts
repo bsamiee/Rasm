@@ -29,14 +29,14 @@ const DeviceInput = {
         const place = Effect.sync(() => center(locator));
         const press = place.pipe(Effect.flatMap((at) => send('touchStart', [at])));
         const release = send('touchEnd', []);
-        const travel = Effect.fnUntraced(function* ({ x, y }: Point) {
+        const move = Effect.fnUntraced(function* ({ x, y }: Point) {
             const from = yield* place;
             yield* Effect.forEach(
                 Array.makeBy(12, (step) => (step + 1) / 12),
                 (share) => Effect.andThen(send('touchMove', [{ x: from.x + x * share, y: from.y + y * share }]), Effect.sleep('16 millis')),
             );
         });
-        return { press, travel, release, tap: Effect.andThen(press, release), swipe: (offset: Point, rested: Duration.Input = 0) => Effect.all([press, Effect.sleep(rested), travel(offset), release], { discard: true }) };
+        return { press, move, release, tap: Effect.andThen(press, release), swipe: (offset: Point, holdFor: Duration.Input = 0) => Effect.all([press, Effect.sleep(holdFor), move(offset), release], { discard: true }) };
     },
     pen: (locator: Locator) => {
         const send =
@@ -50,12 +50,12 @@ const DeviceInput = {
                 );
         return { hover: send('mouseMoved', 0), press: send('mousePressed', 1), move: send('mouseMoved', 1), release: send('mouseReleased', 0) };
     },
-    files: (locator: Locator, files: readonly string[]) => {
+    dragFiles: (locator: Locator, files: readonly string[]) => {
         const send = (type: 'dragEnter' | 'dragOver' | 'drop' | 'dragCancel') => Effect.asVoid(Effect.promise(() => session().send('Input.dispatchDragEvent', { type, ...toPagePoint(center(locator)), data: { items: [], files: [...files], dragOperationsMask: 1 } })));
         return { over: Effect.andThen(send('dragEnter'), send('dragOver')), leave: send('dragCancel'), drop: send('drop') };
     },
     compose: (text: string) => ({ begin: Effect.asVoid(Effect.promise(() => session().send('Input.imeSetComposition', { text, selectionStart: text.length, selectionEnd: text.length }))), end: Effect.asVoid(Effect.promise(() => session().send('Input.insertText', { text }))) }),
-    press: ({ key, code, modifiers = [] }: { readonly key: string; readonly code: `Key${Uppercase<string>}` | `Digit${number}`; readonly modifiers?: readonly ('Alt' | 'Control' | 'Meta' | 'Shift')[] }) =>
+    pressKey: ({ key, code, modifiers = [] }: { readonly key: string; readonly code: `Key${Uppercase<string>}` | `Digit${number}`; readonly modifiers?: readonly ('Alt' | 'Control' | 'Meta' | 'Shift')[] }) =>
         Effect.andThen(
             Effect.sync(() => window.focus()),
             Effect.forEach(

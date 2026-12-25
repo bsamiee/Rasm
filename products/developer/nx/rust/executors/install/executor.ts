@@ -17,7 +17,7 @@ const installPrograms = executor(
             Effect.map(Array.filter((file) => names.has(basename(file, '.exe')))),
             Effect.filterOrFail(Array.isReadonlyArrayNonEmpty, () => NxError.of({ _tag: 'Missing', expected: programs.join(' ') }, project.name)),
         );
-        const [{ installRoot }, built] = yield* Effect.all([CargoConfig.load(root, cwd), written], { concurrency: 'unbounded' });
+        const [{ installRoot }, built] = yield* Effect.all([CargoConfig.read(root, cwd), written], { concurrency: 'unbounded' });
         yield* install(built.map((file) => [resolve(root, file), join(installRoot, 'bin', basename(file))] as const));
     },
 );

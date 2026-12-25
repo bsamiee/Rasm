@@ -37,8 +37,8 @@ const rank = SearchMatcher.default.rank({ fields: { label: { value: Struct.get('
 const isMarked = Function.memoize((items: readonly (typeof Item.Type)[]) => items.some(({ checked, disabled }) => checked === true || disabled === true));
 
 const shownBy = ({ items, filter, state }: typeof Props.Type, model: typeof Model.Type) => {
-    const loaded = AsyncResult.isAsyncResult(items) ? items : AsyncResult.success(items);
-    const all = Option.getOrElse(AsyncResult.value(loaded), Array.empty<typeof Item.Type>);
+    const result = AsyncResult.isAsyncResult(items) ? items : AsyncResult.success(items);
+    const all = Option.getOrElse(AsyncResult.value(result), Array.empty<typeof Item.Type>);
     const { highlighted, query = '', selected = [] } = { ...model, ...state };
     const rows = rank(all, filter?.ranked === false ? '' : query);
     const last = Math.max(0, rows.length - 1);
@@ -51,7 +51,7 @@ const shownBy = ({ items, filter, state }: typeof Props.Type, model: typeof Mode
         const at = Number.clamp(target, { minimum: 0, maximum: last });
         return { ...model, highlighted: rows[at]?.item.id, at, offset: scrolled(Virtualizer.alignedStart(at, at + 1, offset, model.height, 'nearest')) };
     };
-    return { all, index, lit, loaded, moved, offset, query, rows, scrolled, selected };
+    return { all, index, lit, result, moved, offset, query, rows, scrolled, selected };
 };
 
 const TuiList = OpenTui.component({ name: 'List', props: Props, model: Model, message: Message, events: Event, reads: TuiTheme.reads }).make({
@@ -102,7 +102,7 @@ const TuiList = OpenTui.component({ name: 'List', props: Props, model: Model, me
     subscriptions: ({ props, model }) => {
         const { index, lit, rows } = shownBy(props, model);
         return [
-            Subscription.make('@rasm/tui/List/Highlighted', Option.match(lit, { onNone: () => null, onSome: Struct.get('id') }), () => Stream.succeed(Message.Highlighted())),
+            Subscription.make('@rasm/tui/List/Highlighted', Option.match(lit, { onNone: () => null, onSome: ({ id }) => [id, index] }), () => Stream.succeed(Message.Highlighted())),
             props.focused !== false &&
                 TuiKeymap.subscribe([
                     { on: 'down', message: Message.Moved({ by: 1 }) },
@@ -121,8 +121,8 @@ const TuiList = OpenTui.component({ name: 'List', props: Props, model: Model, me
         const theme = TuiTheme.from(h.reads);
         const { title, empty, loading, filter, columns, multiple, focused = true, framed = true } = h.props;
         const { height } = model;
-        const { all, index, loaded, offset, query, rows, selected } = shownBy(h.props, model);
-        const settled = AsyncResult.isSuccess(loaded) && !loaded.waiting;
+        const { all, index, result, offset, query, rows, selected } = shownBy(h.props, model);
+        const settled = AsyncResult.isSuccess(result) && !result.waiting;
         const marked = multiple === true || isMarked(all);
         const line = { ...theme.stack('row', 'item'), paddingX: theme.space('inset').x, flexShrink: 0 };
         const bold = theme.text('secondary', { bold: true });
@@ -160,8 +160,8 @@ const TuiList = OpenTui.component({ name: 'List', props: Props, model: Model, me
                     marked && h.text(' '),
                     columns.map((heading, column) => cell(column, heading.grow).children(h.text.style(bold).children(heading.title))),
                 ),
-            loaded.pipe(AsyncResult.cause, Option.toArray).map((cause) => note(Cause.pretty(cause), theme.text('danger-text', { bold: true }))),
-            loaded.waiting && note(loading ?? theme.glyphs.more),
+            result.pipe(AsyncResult.cause, Option.toArray).map((cause) => note(Cause.pretty(cause), theme.text('danger-text', { bold: true }))),
+            result.waiting && note(loading ?? theme.glyphs.more),
             settled && rows.length === 0 && note(empty),
             rows.length > 0 &&
                 h.box

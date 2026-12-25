@@ -183,8 +183,8 @@ const make = Effect.fnUntraced(function* (options: Partial<Omit<ModelCompleteReq
     const { effort, from, model, thinking = false, maxTokens = thinking ? 16_384 : 1024 } = options;
     const engine = yield* Engine;
     const provide = Effect.provideContext(yield* Effect.context<HttpClient.HttpClient>());
-    const named = model === undefined ? undefined : { ...options, model, maxTokens };
-    const target = from === undefined ? named : { ...options, from };
+    const modelOptions = model === undefined ? undefined : { ...options, model, maxTokens };
+    const target = from === undefined ? modelOptions : { ...options, from };
     const isNamed = from === undefined && model !== undefined;
     const mapRefusal = ({ message }: ModError) => (isNamed ? invalidRequest(message) : invalidInput(message));
     const readShape = Effect.fnUntraced(function* (request: LanguageModel.ProviderOptions) {

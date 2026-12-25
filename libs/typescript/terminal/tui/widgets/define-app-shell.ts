@@ -16,7 +16,7 @@ const Pane = Schema.Struct({ title: Schema.optional(Schema.String), toggleKey: S
 const defineAppShell = <const Names extends Array.NonEmptyReadonlyArray<string>>(names: Names & ([Extract<Names[number], 'header' | 'status'>] extends [never] ? unknown : { readonly 'the shell itself draws header and status': never })) => {
     const Name = Schema.Literals<Names>(names);
     const Event = UiSchema.TaggedEnum({ Focused: { pane: Name }, Toggled: { pane: Name } });
-    const Props = Schema.Struct({ title: Schema.String, subtitle: Schema.optional(Schema.String), focus: Name, panes: Schema.optional(Schema.Record(Name, Schema.optional(Pane))), breakpoint: Schema.optional(Schema.Int), barGround: Schema.optional(ColorScheme.Ground) });
+    const Props = Schema.Struct({ title: Schema.String, subtitle: Schema.optional(Schema.String), focus: Name, panes: Schema.optional(Schema.Record(Name, Schema.optional(Pane))), breakpoint: Schema.optional(Schema.Int), barGround: Schema.optional(ColorScheme.Background) });
     const outlet = (name: Names[number] | 'header' | 'status'): View.Outlet => ({ _tag: 'Outlet', name });
     const paneLayout = ({ focus, panes }: (typeof Props)['Type']) => {
         const all = names.map((name: Names[number]) => {

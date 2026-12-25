@@ -1,13 +1,13 @@
 import type { webcrypto } from 'node:crypto';
 import { assert, describe, it } from '@effect/vitest';
 import { CryptoKeySigner, SignatureError } from '@libpdf/core';
-import { Document } from '@rasm/pdf/document';
+import { PdfDocument } from '@rasm/pdf/document';
 import { FormField } from '@rasm/pdf/interactive/form-field';
 import { Signature } from '@rasm/pdf/protection/signature';
 import { Box } from '@rasm/vector/primitives/box';
 import { Bytes, DateTime, Effect, Option, Struct } from 'effect';
 import { BasicConstraints, Certificate, CertificateRevocationList, ContentInfo, EncapsulatedContentInfo, Extension, id_BasicConstraints, IssuerAndSerialNumber, RelativeDistinguishedNames, RevokedCertificate, SignedData, SignerInfo, Time } from 'pkijs';
-import { qpdf } from '#/qpdf';
+import { readWithQpdf } from '#/read-with-qpdf';
 import { samplePdf } from '#/sample-pdf';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
@@ -78,7 +78,7 @@ const signers = Effect.promise(async () => {
     };
 });
 
-const store = (document: Document, key: 'Certs' | 'CRLs', held: Uint8Array) =>
+const store = (document: PdfDocument, key: 'Certs' | 'CRLs', held: Uint8Array) =>
     document.use('security store', (pdf) => {
         pdf.getTrailer()
             .get('Root')
@@ -87,9 +87,9 @@ const store = (document: Document, key: 'Certs' | 'CRLs', held: Uint8Array) =>
 
 const certifications = (fields: readonly (typeof Signature.Type)[]) => fields.map((field) => ('certification' in field ? field.certification : undefined));
 
-const reopened = (document: Document) => Effect.flatMap(document.bytes, (bytes) => Document.open(bytes));
+const reopened = (document: PdfDocument) => Effect.flatMap(document.bytes, (bytes) => PdfDocument.open(bytes));
 
-const turned = (document: Document) =>
+const turned = (document: PdfDocument) =>
     document.page(0).pipe(
         Effect.flatMap((page) => page.rotate(90)),
         Effect.scoped,
@@ -103,7 +103,7 @@ describe('document signatures', () => {
         Effect.fnUntraced(function* () {
             const { root, chained } = yield* signers;
             const certified = yield* Signature.sign(yield* samplePdf({}), { signer: chained, fieldName: 'Certified', certification: { permissions: 1 } });
-            const read = yield* qpdf(yield* certified.bytes);
+            const read = yield* readWithQpdf(yield* certified.bytes);
             const reference = ['trailer', '/Root', '/Perms', '/DocMDP', '/Reference', 0] as const;
             assert.deepStrictEqual([read(...reference, '/TransformMethod'), read(...reference, '/TransformParams', '/P'), read(...reference, '/TransformParams', '/V')], ['/DocMDP', 1, '/1.2']);
             assert.deepStrictEqual(certifications(yield* Signature.list(certified)), [Option.some(1 as const)]);
@@ -137,8 +137,8 @@ describe('document signatures', () => {
                 Effect.fnUntraced(function* (index) {
                     yield* Effect.scoped(Effect.flatMap(signed.page(index), (page) => page.rotate(90)));
                     const bytes = yield* signed.save();
-                    const read = yield* qpdf(bytes);
-                    const { signatures } = yield* Effect.flatMap(Document.open(bytes), (saved) => Signature.verify(saved, { anchors: [root] }));
+                    const read = yield* readWithQpdf(bytes);
+                    const { signatures } = yield* Effect.flatMap(PdfDocument.open(bytes), (saved) => Signature.verify(saved, { anchors: [root] }));
                     return [Bytes.Equivalence(bytes.subarray(0, original.length), original), signatures.map(({ intact }) => intact), [0, 1, 2].map((page) => read('pages', page, 'object', '/Rotate') ?? 0)];
                 }),
             );
@@ -157,7 +157,7 @@ describe('document signatures', () => {
             const signed = yield* Signature.sign(yield* samplePdf({}), { signer: chained, fieldName: 'Approval' });
             const { cause, reason } = yield* Signature.sign(signed, { signer: chained, fieldName: 'Late', certification: { permissions: 1 } }).pipe(Effect.flip);
             assert.instanceOf(cause, SignatureError);
-            assert.deepStrictEqual([cause.code, reason], ['CERTIFICATION_NOT_FIRST', { _tag: 'Engine', engine: 'libpdf' }]);
+            assert.deepStrictEqual([cause.code, reason], ['CERTIFICATION_NOT_FIRST', { _tag: 'Failed', engine: 'libpdf' }]);
         }),
     );
 
@@ -256,7 +256,7 @@ describe('document signatures', () => {
             const padding = new TextDecoder('latin1').decode(signed).indexOf(`${'0'.repeat(64)}>`);
             const hiding = signed.map((byte, offset) => '>/Name(Mallory)  '.charCodeAt(offset - padding - 48) || byte);
             const verified = yield* Effect.forEach([signed, signed.with(10, (signed[10] ?? 0) ^ 1), hiding], (bytes) =>
-                Document.open(bytes).pipe(
+                PdfDocument.open(bytes).pipe(
                     Effect.flatMap((document) => Signature.verify(document, { anchors: [root] })),
                     Effect.map(({ signatures }) => signatures.map(({ intact, signer }) => [intact, signer])),
                 ),
@@ -290,7 +290,7 @@ describe('document signatures', () => {
                     { field: 'Second', revision: { signed: 6, total: 6 }, laterRevisions: [] },
                 ],
             );
-            assert.deepStrictEqual(yield* Signature.revision(countersigned, 'First'), original);
+            assert.deepStrictEqual(yield* Signature.signedRevision(countersigned, 'First'), original);
         }),
     );
 
@@ -298,17 +298,17 @@ describe('document signatures', () => {
         { change: 'a turned page', edit: turned },
         {
             change: 'a script the document opens with',
-            edit: (document: Document) =>
+            edit: (document: PdfDocument) =>
                 document.use('script', (pdf) => {
                     pdf.getTrailer()
                         .get('Root')
                         .put('OpenAction', { S: 'JavaScript', JS: pdf.newString('app.alert(1)') });
                 }),
         },
-        { change: 'another value of a form field', edit: (document: Document) => FormField.fill(document, { sum: '9000' }) },
+        { change: 'another value of a form field', edit: (document: PdfDocument) => FormField.fill(document, { sum: '9000' }) },
         {
             change: 'a script a page opens with',
-            edit: (document: Document) =>
+            edit: (document: PdfDocument) =>
                 document.use('script', (pdf) => {
                     pdf.findPage(0).put('AA', { O: { S: 'JavaScript', JS: pdf.newString('app.alert(1)') } });
                 }),
@@ -337,7 +337,7 @@ describe('document signatures', () => {
                 field.put('Kids', [field]);
             });
             assert.deepStrictEqual(yield* Signature.list(document), [Signature.cases.Unsigned.make({ field: 'Blank' })]);
-            const refusals = yield* Effect.forEach(['Blank', 'Absent'], (name) => Effect.flip(Signature.revision(document, name)));
+            const refusals = yield* Effect.forEach(['Blank', 'Absent'], (name) => Effect.flip(Signature.signedRevision(document, name)));
             assert.deepStrictEqual(
                 refusals.map(({ reason }) => reason._tag),
                 ['Missing', 'Missing'],
@@ -350,8 +350,8 @@ describe('document signatures', () => {
         Effect.fnUntraced(function* () {
             const { chained } = yield* signers;
             const signed = yield* Signature.sign(yield* samplePdf({}), { signer: chained, fieldName: 'Approval' });
-            const assembled = yield* Document.assemble([{ document: signed }]);
-            assert.deepStrictEqual([yield* Signature.list(assembled), (yield* qpdf(assembled))('trailer', '/Root', '/AcroForm', '/SigFlags')], [[Signature.cases.Unsigned.make({ field: 'Approval' })], undefined]);
+            const assembled = yield* PdfDocument.assemble([{ document: signed }]);
+            assert.deepStrictEqual([yield* Signature.list(assembled), (yield* readWithQpdf(assembled))('trailer', '/Root', '/AcroForm', '/SigFlags')], [[Signature.cases.Unsigned.make({ field: 'Approval' })], undefined]);
         }),
     );
 

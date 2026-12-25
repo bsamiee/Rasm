@@ -12,12 +12,12 @@ const byClass = <A, I>(member: Schema.Codec<A, I>) =>
         Schema.decodeTo(
             Schema.declare((held): held is Record.ReadonlyRecord<string, Record.ReadonlyRecord<string, A>> => Predicate.isObject(held)),
             SchemaTransformation.transform({
-                decode: ({ members, classes }) => Record.map(classes, (positions) => Record.fromEntries(Array.flatMapNullishOr(positions, (at) => members[at]))),
+                decode: ({ members, classes }) => Record.map(classes, (positions) => Record.fromEntries(Array.flatMapNullishOr(positions, (index) => members[index]))),
                 encode: (classes) => {
                     const keyed = Record.map(classes, (members) => Record.toEntries(members).map((entry) => [Formatter.formatJson(entry), entry] as const));
                     const uses = Array.groupBy(Record.values(keyed).flat(), ([key]) => key);
                     const byUse = Array.sortWith(Record.toEntries(uses), ([, held]) => held.length, Order.flip(Number.Order));
-                    const positions = new Map(byUse.map(([key], at) => [key, at]));
+                    const positions = new Map(byUse.map(([key], index) => [key, index]));
                     return { members: byUse.map(([, [[, entry]]]) => entry), classes: Record.map(keyed, (entries) => Array.flatMapNullishOr(entries, ([key]) => positions.get(key))) };
                 },
             }),

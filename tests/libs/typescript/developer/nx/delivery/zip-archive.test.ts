@@ -2,7 +2,7 @@ import { chmodSync, readFileSync, utimesSync } from 'node:fs';
 import { join } from 'node:path';
 import { ZipFile } from 'node:zlib';
 import { ZipArchive } from '@rasm/nx/delivery/zip-archive';
-import { Runtime } from '@rasm/nx/runtime';
+import { NxRuntime } from '@rasm/nx/runtime';
 import { matchError } from '@rasm/testing-nx/match-error';
 import { Workspace } from '@rasm/testing-nx/workspace';
 import { describe, expect } from 'vitest';
@@ -21,7 +21,7 @@ describe('ZipArchive.read', () => {
     ])('reads $member', async ({ member, read, reason }, { workspace }) => {
         await workspace.zip('bundle.zip', { 'info.txt': 'basename decoy', 'nested/info.txt': 'packed', 'nested/missing.txt.bak': 'suffix decoy' });
 
-        const outcome = await Runtime(ZipArchive.read(join(workspace.root, 'bundle.zip'), member))
+        const outcome = await NxRuntime(ZipArchive.read(join(workspace.root, 'bundle.zip'), member))
             .then((bytes) => ({ read: new TextDecoder().decode(bytes), failed: false }))
             .catch((error: unknown) => ({ read: undefined, failed: reason !== undefined && matchError(reason)(error) }));
 
@@ -31,7 +31,7 @@ describe('ZipArchive.read', () => {
     it('refuses a file that is no archive, naming it', async ({ workspace }) => {
         workspace.write({ 'bundle.zip': 'plain text' });
 
-        await expect(Runtime(ZipArchive.read(join(workspace.root, 'bundle.zip'), 'info.txt'))).rejects.toSatisfy(matchError(/bundle\.zip: /v));
+        await expect(NxRuntime(ZipArchive.read(join(workspace.root, 'bundle.zip'), 'info.txt'))).rejects.toSatisfy(matchError(/bundle\.zip: /v));
     });
 });
 
@@ -59,9 +59,9 @@ describe('ZipArchive.write', () => {
             ['a/index.js', at('src/lib/index.js')],
         ] as const;
 
-        await Runtime(ZipArchive.write(at('first.zip'), entries));
+        await NxRuntime(ZipArchive.write(at('first.zip'), entries));
         utimesSync(at('src/run.sh'), 1000, 1000);
-        await Runtime(ZipArchive.write(at('second.zip'), entries));
+        await NxRuntime(ZipArchive.write(at('second.zip'), entries));
         await using zip = await ZipFile.open(at('first.zip'));
         const written = await Promise.all(
             [...zip.keys()].map(async (name) => {

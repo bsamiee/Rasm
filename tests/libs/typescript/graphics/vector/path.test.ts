@@ -216,7 +216,7 @@ describe(Path, () => {
     });
 
     it('grows a line of many points out of the one it starts with', () => {
-        const morph = Result.getOrThrow(Path.morph(Path.through([Point.of(5, 5)]), polyline([0, 0], [5, 8], [10, 0])));
+        const morph = Result.getOrThrow(Path.morph(Path.fromPoints([Point.of(5, 5)]), polyline([0, 0], [5, 8], [10, 0])));
         assert.deepStrictEqual(
             [0, 0.5, 1].map((factor) => Option.map(morph(factor).bounds(), ({ x, y, width, height }) => [x, y, width, height])),
             [Option.some([5, 5, 0, 0]), Option.some([2.5, 2.5, 5, 4]), Option.some([0, 0, 10, 8])],
@@ -239,12 +239,12 @@ describe(Path, () => {
     });
 
     it('refuses to match paths at one point', () => {
-        assert.strictEqual(Path.morph(TRIANGLE, SQUARE, { points: 1 }).pipe(Result.flip, Result.getOrThrow).reason._tag, 'Refused');
+        assert.strictEqual(Path.morph(TRIANGLE, SQUARE, { points: 1 }).pipe(Result.flip, Result.getOrThrow).reason._tag, 'InvalidArgument');
     });
 
     it('draws a curve through each point without passing the highest and lowest', () => {
         const points = [Point.of(0, 0), Point.of(1, 8), Point.of(2, 8), Point.of(5, -3), Point.of(6, 0)];
-        const curve = Path.through(points, curveMonotoneX);
+        const curve = Path.fromPoints(points, curveMonotoneX);
         const { minY, maxY } = Option.getOrThrow(curve.bounds());
         assert.deepStrictEqual(curve.toPolygons(), [points]);
         assert.deepStrictEqual(

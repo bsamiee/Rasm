@@ -8,7 +8,7 @@ import { queryObjects } from 'node:v8';
 import { Array, identity, Number, Schema } from 'effect';
 import { assert, type BenchFnOptions, type BenchRunOptions, describe, expect, it, type TestContext, vi } from 'vitest';
 import { nodeProvider } from '#/node-provider';
-import { openInstructions } from '#/open-instructions';
+import { openInstructionCounter } from '#/open-instruction-counter';
 import { Workload } from '#/workload';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -23,7 +23,7 @@ const samplesOf = ({ task }: TestContext, name: string, metric: string) => Array
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const instructions = openInstructions();
+const instructions = openInstructionCounter();
 
 const measuredBy =
     ({ task }: TestContext, provider = nodeProvider(instructions)) =>

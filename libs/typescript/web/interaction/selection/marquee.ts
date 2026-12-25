@@ -55,7 +55,7 @@ const paint = (node: HTMLElement, box: Partial<Record<'x' | 'y' | 'width' | 'hei
     });
 
 const stream = (node: HTMLElement, args: typeof Args.Type, changes: Stream.Stream<typeof Args.Type> = Stream.succeed(args)): Stream.Stream<typeof ListSelection.Event.Type> => {
-    const moveArgs = ({ item, ignore = `[${CSS.escape(item)}]`, threshold, hold = Duration.millis(250), disabled }: typeof Args.Type) => ({ threshold, ignore, hold, disabled });
+    const moveArgs = ({ item, ignore = `:is([${CSS.escape(item)}], :any-link, button, input, select, textarea, label, summary, :read-write)`, threshold, hold = Duration.millis(250), disabled }: typeof Args.Type) => ({ threshold, ignore, hold, disabled });
     const moves = EdgeScroll.stream(node, Move.stream(node, moveArgs(args), Stream.map(changes, moveArgs)), (move) => (Move.Event.guards.Started(move) || Move.Event.guards.Moved(move) ? { x: move.x, y: move.y, over: node } : undefined));
     const startAt = (point: Point): Drawing => {
         const space = new CoordinateSpace(node);

@@ -27,7 +27,7 @@ it.effect.each(Struct.keys(PaginationCases))(
 it.effect(
     'keeps its arrows in place and its focus on the button pressed, to the last page and no further',
     Effect.fnUntraced(function* () {
-        const { focused } = yield* openCase(PaginationCases.middle);
+        const { expectFocus } = yield* openCase(PaginationCases.middle);
         const nextLeft = measureLeft('Next page');
         yield* press('Page 7');
 
@@ -35,7 +35,7 @@ it.effect(
 
         expect(measureLeft('Next page')).toBe(nextLeft);
 
-        yield* focused(page.getByRole('button', { name: 'Page 7' }));
+        yield* expectFocus(page.getByRole('button', { name: 'Page 7' }));
 
         yield* press('Page 12');
         yield* Effect.promise(() => expect.element(page.getByRole('button', { name: 'Next page' })).toHaveAttribute('aria-disabled', 'true'));
@@ -58,7 +58,6 @@ it.effect(
         yield* press('Next page');
         yield* Effect.promise(() => expect.element(page.getByText('7 of 12')).toBeVisible());
     }),
-
 );
 
 it.effect(

@@ -2,7 +2,7 @@ import { Array, Context, DateTime, Duration, Effect, Exit, Match, Option, Record
 import type { KuraOptions } from 'kura-pdf-wasm';
 import { Finding } from '#/conformance/finding';
 import { Standard } from '#/conformance/standard';
-import { PdfObject } from '#/engines/pdf-object';
+import { PdfObject } from '#/engines/object';
 import { PdfError } from '#/errors';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -61,7 +61,7 @@ class ConformanceEngine extends Context.Reference<(input: Uint8Array, job: Job) 
         const subject = Option.match(Option.filter(job.level, isStandard), { onNone: () => 'document', onSome: Standard.designation });
         const raw = yield* execute(input, job);
         return yield* Option.match(decodeRejected(raw), {
-            onNone: () => decodeAccepted(raw).pipe(Effect.mapBoth({ onFailure: PdfError.from({ _tag: 'Engine', engine: 'kura' }, subject), onSuccess: ({ issues, analysis, ...outcome }) => ({ ...outcome, findings: [...issues, ...analysis] }) })),
+            onNone: () => decodeAccepted(raw).pipe(Effect.mapBoth({ onFailure: PdfError.from({ _tag: 'Failed', engine: 'kura' }, subject), onSuccess: ({ issues, analysis, ...outcome }) => ({ ...outcome, findings: [...issues, ...analysis] }) })),
             onSome: (rejected) => Effect.fail(PdfError.of(reason(rejected, job.options.password), subject, rejected)),
         });
     }, Effect.scoped);
@@ -76,11 +76,11 @@ const decodeRejected = Schema.decodeUnknownOption(Rejection);
 const decodeAccepted = Schema.decodeUnknownEffect(Accepted);
 
 const reason = ({ errorCode, suggestedLevel }: typeof Rejection.Type, password: string | undefined): PdfError['reason'] =>
-    Match.value(REJECTIONS.get(errorCode) ?? 'Engine').pipe(
+    Match.value(REJECTIONS.get(errorCode) ?? 'Failed').pipe(
         Match.withReturnType<PdfError['reason']>(),
         Match.when('PasswordRequired', () => ({ _tag: password === undefined ? 'PasswordRequired' : 'PasswordRejected' })),
         Match.when('Nonconforming', (_tag) => ({ _tag, engine: 'kura', ...Record.getSomes({ suggested: decodeStandard(suggestedLevel) }) })),
-        Match.whenOr('Unsupported', 'Engine', (_tag) => ({ _tag, engine: 'kura' })),
+        Match.whenOr('Unsupported', 'Failed', (_tag) => ({ _tag, engine: 'kura' })),
         Match.orElse((_tag) => ({ _tag })),
     );
 
@@ -104,7 +104,7 @@ const wasm = Effect.fnUntraced(function* (input: Uint8Array, { level, options: {
                 Option.getOrElse(level, () => ''),
                 given,
             ),
-        catch: PdfError.from({ _tag: 'Engine', engine: 'kura' }, 'document'),
+        catch: PdfError.from({ _tag: 'Failed', engine: 'kura' }, 'document'),
     });
 });
 

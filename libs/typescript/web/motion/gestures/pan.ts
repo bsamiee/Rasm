@@ -1,5 +1,5 @@
 import type { CoordinateSpace } from '@rasm/web-interaction/coordinate-space';
-import { Effect, Function, MutableRef, Record, Result, Schema } from 'effect';
+import { Array, Effect, Function, MutableRef, Record, Result, Schema } from 'effect';
 import { Renderer } from 'effect/ui';
 import { type PanInfo, PanSession, time } from 'motion-dom';
 
@@ -19,25 +19,25 @@ const Args = Schema.Struct({
 });
 
 interface Press {
-    readonly started?: (slack: typeof Point.Type) => void;
-    readonly moved: (pan: PanInfo) => void;
-    readonly released: (pan: PanInfo) => void;
-    readonly cancelled: (hasMoved: boolean) => void;
+    readonly onStart?: (slack: typeof Point.Type) => void;
+    readonly onMove: (pan: PanInfo) => void;
+    readonly onRelease: (pan: PanInfo) => void;
+    readonly onCancel: (hasMoved: boolean) => void;
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const lands = (node: HTMLElement, event: PointerEvent, { handle, ignore, pointerTypes = Pointer.literals, disabled = false }: typeof Args.Type) => {
+const canStart = (node: HTMLElement, event: PointerEvent, { handle, ignore, pointerTypes = Pointer.literals, disabled = false }: typeof Args.Type) => {
     const path = event.composedPath();
-    const inside = path.slice(0, path.indexOf(node) + 1).filter((element) => element instanceof Element);
-    const on = (selector: string) => inside.some((element) => element.matches(selector));
-    return !disabled && event.button === 0 && pointerTypes.some((pointerType) => pointerType === event.pointerType) && (handle === undefined || on(handle)) && (ignore === undefined || !on(ignore));
+    const elements = path.slice(0, path.indexOf(node) + 1).filter((element) => element instanceof Element);
+    const matches = (selector: string) => elements.some((element) => element.matches(selector));
+    return !disabled && event.button === 0 && pointerTypes.some((pointerType) => pointerType === event.pointerType) && (handle === undefined || matches(handle)) && (ignore === undefined || !matches(ignore));
 };
 
-const take = (event: globalThis.Event, mine: boolean) => {
-    const taken = mine ? event : undefined;
-    taken?.preventDefault();
-    taken?.stopImmediatePropagation();
+const consume = (event: globalThis.Event, isOwn: boolean) => {
+    const ownEvent = isOwn ? event : undefined;
+    ownEvent?.preventDefault();
+    ownEvent?.stopImmediatePropagation();
 };
 
 const toLocal = (space: CoordinateSpace, point: DOMPointInit): typeof Point.Type => {
@@ -47,52 +47,60 @@ const toLocal = (space: CoordinateSpace, point: DOMPointInit): typeof Point.Type
 
 const Pan = Object.assign(Args, {
     Point,
-    lands,
+    canStart,
     toLocal,
     listen: Effect.fnUntraced(function* ({
         node,
         space,
         latest,
         press,
-        pinches = Function.constFalse,
-        holds = () => node.matches('[data-dragging]'),
-        dropped = Function.constVoid,
+        canPinch = Function.constFalse,
+        isActive = () => node.matches('[data-dragging]'),
+        onHalt = Function.constVoid,
     }: {
         readonly node: HTMLElement;
         readonly space: () => CoordinateSpace;
         readonly latest: () => typeof Args.Type & { readonly pan?: boolean };
         readonly press: (down: PointerEvent, box: CoordinateSpace) => Press;
-        readonly pinches?: () => boolean;
-        readonly holds?: () => boolean;
-        readonly dropped?: () => void;
+        readonly canPinch?: () => boolean;
+        readonly isActive?: () => boolean;
+        readonly onHalt?: () => void;
     }) {
         const signal = yield* Effect.abortSignal;
         const page = node.ownerDocument;
         const contextWindow = page.defaultView ?? globalThis.window;
-        const held = MutableRef.make<{ readonly session: PanSession; readonly cancelled: Press['cancelled'] } | undefined>(undefined);
-        const dragged = MutableRef.make<number | undefined>(undefined);
+        const activePress = MutableRef.make<{ readonly session: PanSession; readonly onCancel: Press['onCancel'] } | undefined>(undefined);
+        const draggedPointerId = MutableRef.make<number | undefined>(undefined);
         const end = () => {
             const hasMoved = node.matches('[data-dragging]');
-            const ended = MutableRef.getAndSet(held, undefined);
+            const previousPress = MutableRef.getAndSet(activePress, undefined);
             node.toggleAttribute('data-dragging', false);
-            ended?.session.end();
-            return () => ended?.cancelled(hasMoved);
+            previousPress?.session.end();
+            return () => previousPress?.onCancel(hasMoved);
         };
         const cancel = () => end()();
         const halt = () => {
             cancel();
-            dropped();
+            onHalt();
         };
         const start = (down: PointerEvent) => {
             const { axis, threshold = 3 } = latest();
             const box = space();
-            const { started, moved, released, cancelled } = press(down, box);
-            const free = MutableRef.make(axis);
-            const along = (point: typeof Point.Type) => Record.map(toLocal(box, { ...point, w: 0 }), (value, each) => ((MutableRef.get(free) ?? each) === each ? value : 0));
+            const { onStart, onMove, onRelease, onCancel } = press(down, box);
+            const lockedAxis = MutableRef.make(axis);
+            const projectToAxis = (point: typeof Point.Type) => Record.map(toLocal(box, { ...point, w: 0 }), (value, key) => ((MutableRef.get(lockedAxis) ?? key) === key ? value : 0));
+            const lastMove = MutableRef.make<PanSession['history'][number] | undefined>(undefined);
+            const recordMove = ({ pageX, pageY, pointerId, timeStamp }: PointerEvent) => {
+                MutableRef.update(lastMove, (previous) => (pointerId === down.pointerId ? { x: pageX, y: pageY, timestamp: timeStamp } : previous));
+            };
+            contextWindow.addEventListener('pointermove', recordMove, { signal, capture: true });
             contextWindow.addEventListener(
                 'pointerup',
                 ({ pageX, pageY }) => {
-                    session.history.push({ x: pageX, y: pageY, timestamp: time.now() });
+                    const drawnUntil = session.history.at(-1)?.timestamp ?? 0;
+                    const undrawnMoves = Array.fromNullishOr(MutableRef.get(lastMove)).filter(({ timestamp }) => timestamp > drawnUntil);
+                    contextWindow.removeEventListener('pointermove', recordMove, { capture: true });
+                    session.history.push(...undrawnMoves, { x: pageX, y: pageY, timestamp: time.now() });
                 },
                 { signal, capture: true, once: true },
             );
@@ -103,66 +111,66 @@ const Pan = Object.assign(Args, {
                         const { x, y } = toLocal(box, { ...offset, w: 0 });
                         const share = Math.min(1, threshold / (Math.hypot(offset.x, offset.y) || 1));
                         const dominant = Math.abs(x) >= Math.abs(y) ? 'x' : 'y';
-                        MutableRef.set(free, axis === 'dominant' ? dominant : axis);
-                        MutableRef.set(dragged, down.pointerId);
+                        MutableRef.set(lockedAxis, axis === 'dominant' ? dominant : axis);
+                        MutableRef.set(draggedPointerId, down.pointerId);
                         node.toggleAttribute('data-dragging', true);
                         Result.try(() => node.setPointerCapture(down.pointerId));
-                        started?.(Record.map(along(offset), (value) => value * share));
+                        onStart?.(Record.map(projectToAxis(offset), (value) => value * share));
                     },
-                    onMove: (_, pan) => moved({ ...pan, offset: along(pan.offset), velocity: along(pan.velocity) }),
+                    onMove: (_, pan) => onMove({ ...pan, offset: projectToAxis(pan.offset), velocity: projectToAxis(pan.velocity) }),
                     onEnd: ({ type }, pan) => {
-                        const last = { ...pan, offset: along(pan.offset), velocity: along(pan.velocity) };
-                        const drop = end();
-                        const finish = type === 'pointercancel' ? drop : () => released(last);
+                        const lastPan = { ...pan, offset: projectToAxis(pan.offset), velocity: projectToAxis(pan.velocity) };
+                        const cancelPress = end();
+                        const finish = type === 'pointercancel' ? cancelPress : () => onRelease(lastPan);
                         finish();
                     },
                     resumeAnimation: cancel,
                 },
                 { element: node, contextWindow, distanceThreshold: threshold },
             );
-            MutableRef.set(held, { session, cancelled });
+            MutableRef.set(activePress, { session, onCancel });
         };
-        const touchActions = new Map<HTMLElement, { readonly own: string; readonly written: string }>();
+        const touchActions = new Map<HTMLElement, { readonly originalAction: string; readonly appliedAction: string }>();
         const guard = () => {
             const { axis, handle, pointerTypes = Pointer.literals, pan = true, disabled = false } = latest();
             const grips = handle === undefined ? [node] : [...node.querySelectorAll<HTMLElement>(handle)];
-            const free = [...(axis === 'y' ? ['pan-x'] : []), ...(axis === 'x' ? ['pan-y'] : []), ...(pinches() ? [] : ['pinch-zoom'])].join(' ') || 'none';
+            const gestureAction = [...(axis === 'y' ? ['pan-x'] : []), ...(axis === 'x' ? ['pan-y'] : []), ...(canPinch() ? [] : ['pinch-zoom'])].join(' ') || 'none';
             grips.forEach((grip) => {
                 const { touchAction } = grip.style;
-                const { own = touchAction, written } = touchActions.get(grip) ?? {};
-                const kept = touchAction === written ? own : touchAction;
-                const left = kept === '' && pinches() ? 'pan-x pan-y' : kept;
-                const panned = pan && pointerTypes.includes('touch') ? free : left;
-                const taken = disabled ? kept : panned;
-                grip.style.setProperty('touch-action', taken);
-                touchActions.set(grip, { own: kept, written: grip.style.touchAction });
+                const { originalAction: savedAction = touchAction, appliedAction } = touchActions.get(grip) ?? {};
+                const originalAction = touchAction === appliedAction ? savedAction : touchAction;
+                const idleAction = originalAction === '' && canPinch() ? 'pan-x pan-y' : originalAction;
+                const panAction = pan && pointerTypes.includes('touch') ? gestureAction : idleAction;
+                const nextAction = disabled ? originalAction : panAction;
+                grip.style.setProperty('touch-action', nextAction);
+                touchActions.set(grip, { originalAction, appliedAction: grip.style.touchAction });
             });
         };
-        const refuse = (event: globalThis.Event) => take(event, MutableRef.get(held) !== undefined);
-        const always = { signal, capture: true };
-        page.addEventListener('dragstart', refuse, always);
-        page.addEventListener('selectstart', refuse, always);
+        const refuse = (event: globalThis.Event) => consume(event, MutableRef.get(activePress) !== undefined);
+        const captureOptions = { signal, capture: true };
+        page.addEventListener('dragstart', refuse, captureOptions);
+        page.addEventListener('selectstart', refuse, captureOptions);
         page.addEventListener(
             'click',
             (event) => {
-                const pointerId = MutableRef.get(dragged);
-                take(event, pointerId !== undefined && event.detail > 0 && (!('pointerId' in event) || event.pointerId === pointerId));
+                const pointerId = MutableRef.get(draggedPointerId);
+                consume(event, pointerId !== undefined && event.detail > 0 && (!('pointerId' in event) || event.pointerId === pointerId));
             },
-            always,
+            captureOptions,
         );
-        page.addEventListener('visibilitychange', halt, always);
+        page.addEventListener('visibilitychange', halt, captureOptions);
         contextWindow.addEventListener('blur', halt, { signal });
         page.addEventListener(
             'pointerdown',
             () => {
-                MutableRef.set(dragged, undefined);
+                MutableRef.set(draggedPointerId, undefined);
             },
-            always,
+            captureOptions,
         );
         node.addEventListener(
             'pointerdown',
             (down) => {
-                if (down.isPrimary && latest().pan !== false && lands(node, down, latest())) {
+                if (down.isPrimary && latest().pan !== false && canStart(node, down, latest())) {
                     cancel();
                     start(down);
                 }
@@ -172,26 +180,26 @@ const Pan = Object.assign(Args, {
         page.addEventListener(
             'keydown',
             (event) => {
-                const mine = event.key === 'Escape' && holds();
-                take(event, mine);
-                if (mine) {
+                const isOwn = event.key === 'Escape' && isActive();
+                consume(event, isOwn);
+                if (isOwn) {
                     halt();
                 }
             },
-            always,
+            captureOptions,
         );
         yield* Effect.addFinalizer(() =>
             Effect.sync(() => {
                 cancel();
-                touchActions.forEach(({ own, written }, grip) => {
-                    grip.style.setProperty('touch-action', grip.style.touchAction === written ? own : grip.style.touchAction);
+                touchActions.forEach(({ originalAction, appliedAction }, grip) => {
+                    grip.style.setProperty('touch-action', grip.style.touchAction === appliedAction ? originalAction : grip.style.touchAction);
                 });
             }),
         );
         yield* Renderer.onFlush({ after: guard });
         return {
             cancel,
-            isHeld: () => MutableRef.get(held) !== undefined,
+            isPressed: () => MutableRef.get(activePress) !== undefined,
             follow: (): void => {
                 guard();
                 if (latest().disabled === true) {

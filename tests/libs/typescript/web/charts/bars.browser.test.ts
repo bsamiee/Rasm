@@ -7,7 +7,7 @@ import { page, userEvent } from 'vitest/browser';
 import { BarsCases } from '#/bars.cases';
 import { CandlesCases } from '#/candles.cases';
 import { bars } from '#/fixtures/bars.browser';
-import { drawChart } from '#/fixtures/drawn-chart.browser';
+import { drawChart } from '#/fixtures/draw-chart.browser';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -23,7 +23,7 @@ const paintedAt = ({ at, height }: Effect.Success<ReturnType<typeof pixelsOf>>, 
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-it.effect(
+it.live(
     'stands every bar of a logarithmic axis on one foot, each as long as its logarithm',
     Effect.fnUntraced(function* () {
         const { marks } = yield* drawChart(BarsCases.logarithmic);
@@ -36,22 +36,23 @@ it.effect(
     }),
 );
 
-it.effect(
+it.live(
     'keeps bars of a date axis as wide as a day allows when two rows are a millisecond apart',
     Effect.fnUntraced(function* () {
-        const widthsOf = ({ marks }: { readonly marks: () => readonly { readonly tag: string; readonly width: number }[] }) =>
-            marks()
-                .filter(({ tag }) => tag === 'rect')
-                .map(({ width }) => width);
-        const [expected = 0] = yield* Effect.map(drawChart(CandlesCases.autumn), widthsOf);
-        const corrected = yield* Effect.map(drawChart(CandlesCases.corrected), widthsOf);
+        const widthsIn = (state: (typeof CandlesCases)['autumn' | 'corrected']) =>
+            drawChart(state).pipe(
+                Effect.map(({ marks }) => marks().flatMap(({ tag, width }) => (tag === 'rect' ? [width] : []))),
+                Effect.scoped,
+            );
+        const [expected = 0] = yield* widthsIn(CandlesCases.autumn);
+        const corrected = yield* widthsIn(CandlesCases.corrected);
 
         assert.isAbove(expected, 5);
         corrected.forEach((width) => assert.approximately(width, expected, 0.5));
     }),
 );
 
-it.effect(
+it.live(
     'paints bars between the ends of a stated range alone',
     Effect.fnUntraced(function* () {
         const { marks, surface, ticks, valueAt } = yield* drawChart(BarsCases.cut);
@@ -68,7 +69,7 @@ it.effect(
     }),
 );
 
-it.effect.each([
+it.live.each([
     { stack: 'an upright', isUpright: true, drawn: drawChart(BarsCases.thin), at: (depth: number, inward: number) => ({ down: depth, right: inward }) },
     { stack: 'a lying', isUpright: false, drawn: drawChart(BarsCases.lying), at: (depth: number, inward: number) => ({ down: inward, right: -depth }) },
 ])(
@@ -99,7 +100,7 @@ it.effect.each([
     }),
 );
 
-it.effect(
+it.live(
     'leads a bar from value to value without a jump, also when the next value comes on its way',
     Effect.fnUntraced(function* () {
         const { act, container, hold, marks, surface, valueAt } = yield* drawChart(BarsCases.single);
@@ -124,7 +125,7 @@ it.effect(
     }),
 );
 
-it.effect(
+it.live(
     'grows a new bar from its foot and takes a gone one back to it',
     Effect.fnUntraced(function* () {
         const { act, container, hold, marks, surface } = yield* drawChart(BarsCases.single);
@@ -146,7 +147,7 @@ it.effect(
     }),
 );
 
-it.effect(
+it.live(
     'switches a series off and on, and leaves the others, their colors and the axis where they are',
     Effect.fnUntraced(function* () {
         const { act, container, marks, ticks, tooltips, point } = yield* drawChart(BarsCases.stacked);

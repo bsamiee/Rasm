@@ -55,8 +55,8 @@ const nodeServer = ({ entry, external = [] }: { readonly entry: string; readonly
         filter: VIRTUAL_ENTRY_FILTER,
         handler() {
             const entryPath = resolve(this.environment.config.root, entry);
-            return this.resolve('@rasm/process/main.node', entryPath).then((resolved) => ({
-                code: `import { main } from ${Formatter.formatJson(resolved?.id ?? fileURLToPath(import.meta.resolve('@rasm/process/main.node')))};\nimport served from ${Formatter.formatJson(entryPath)};\nmain()(served);`,
+            return this.resolve('@rasm/process/main.node', entryPath).then((resolution) => ({
+                code: `import { main } from ${Formatter.formatJson(resolution?.id ?? fileURLToPath(import.meta.resolve('@rasm/process/main.node')))};\nimport server from ${Formatter.formatJson(entryPath)};\nmain()(server);`,
                 moduleType: 'js' as const,
             }));
         },

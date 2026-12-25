@@ -10,7 +10,7 @@ const FOLDER = '.claude-plugin';
 
 const Table = Schema.Record(Schema.String, Schema.Unknown);
 
-const Manifest = {
+const ClaudeCodeManifest = {
     file: posix.join(FOLDER, 'plugin.json'),
     root: (file: string) => posix.dirname(posix.dirname(file)),
     Json: Schema.fromJsonString(Schema.Struct({ name: Schema.NonEmptyString, version: Schema.optionalKey(Schema.NonEmptyString) })),
@@ -20,4 +20,4 @@ const Manifest = {
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Manifest };
+export { ClaudeCodeManifest };

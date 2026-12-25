@@ -371,7 +371,7 @@ layer(InstalledDialects.layer, { excludeTestServices: true })('analyze', (it) =>
         }),
     );
 
-    it.layer(Shell.layer({ processor, programs: [{ name: 'rec', flags: '-r -o|--out=', values: { '-o': { roles: ['write'] } }, operands: [{ roles: ['delete'], count: 'rest', tree: true }], abbreviates: true }] }))('with a caller row', (extended) => {
+    it.layer(Shell.layer({ processor, programs: [{ name: 'rec', flags: '-r -o|--out=', values: { '-o': { roles: ['write'] } }, operands: [{ roles: ['delete'], count: 'rest', isRecursive: true }], abbreviates: true }] }))('with a caller row', (extended) => {
         extended.effect.each([
             { shell: 'bash', source: 'cd dir && rec -r -o out --out=o2 -- a -b < ../a.txt > log', args: ['-r', '-o', 'out', '--out=o2', '--', 'a', '-b'], deletes: ['a', '-b'], writes: ['out', 'o2', 'log'], reads: ['../a.txt'], opaque: false },
             { shell: 'zsh', source: 'f=c.txt; rec -ro"$f" --o=o2 x y', args: ['-roc.txt', '--o=o2', 'x', 'y'], deletes: ['x', 'y'], writes: ['c.txt', 'o2'], reads: [], opaque: false },
@@ -386,7 +386,7 @@ layer(InstalledDialects.layer, { excludeTestServices: true })('analyze', (it) =>
                 assert.deepStrictEqual(records.map(Struct.get('args')), [args]);
                 assert.deepStrictEqual(unmatched(), []);
                 assert.deepStrictEqual(
-                    calls.map((invocation) => ({ deletes: texts(invocation.deletes), writes: texts(invocation.writes), reads: texts(invocation.reads), recursive: invocation.has('-r'), opaque: invocation.opaque })),
+                    calls.map((invocation) => ({ deletes: texts(invocation.deletes), writes: texts(invocation.writes), reads: texts(invocation.reads), recursive: invocation.hasFlag('-r'), opaque: invocation.opaque })),
                     [{ deletes: resolve(deletes), writes: resolve(writes), reads: resolve(reads), recursive: true, opaque }],
                 );
             }),

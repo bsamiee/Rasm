@@ -29,7 +29,7 @@ const Boards = Html.component({ name: 'Boards', props: Boarded, model: Schema.St
                             .style({ inlineSize: '300px' })
                             .children(Carousel(h, { label: 'Boards', slides: Array.map(names, (name) => ({ id: name, children: h.p.style({ blockSize: '80px' }).children(h.button.children(name)) })), current: controlled ? current : undefined, onCurrent: (id) => Message.Moved({ id }), slidesPerView, dots, wrap })),
                         h.button.on('click', Message.Reversed()).children('Reverse the order'),
-                    h.button.on('click', Message.RequestedLast()).children('Show the last'),
+                        h.button.on('click', Message.RequestedLast()).children('Show the last'),
                         h.output.attr('aria-label', 'Reports').children(log.join(' ')),
                     ),
         });
@@ -45,8 +45,8 @@ const locale = new Intl.Locale('en');
 const CarouselCases = Case.make(Boards, {
     english: { props: { names, current: 'Detail', locale } },
     persian: { props: { names, current: 'Detail', locale: new Intl.Locale('fa') } },
-    held: { props: { names, controlled: false, wrap: true, locale } },
-    ten: { props: { names: ['One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine', 'Ten'], current: 'One', locale } },
+    uncontrolled: { props: { names, controlled: false, wrap: true, locale } },
+    tenSlides: { props: { names: ['One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine', 'Ten'], current: 'One', locale } },
     pages: { props: { names: ['One', 'Two', 'Three', 'Four', 'Five'], slidesPerView: 2, dots: true, locale } },
 } as const);
 

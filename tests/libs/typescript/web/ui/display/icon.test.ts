@@ -8,7 +8,7 @@ import { Locator } from 'effect/ui/testing';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const Signs = Html.component({ name: 'Signs', props: Schema.Struct({ sign: Schema.Literals(['sprite', 'lines', 'mask']) }), model: Schema.Null, message: Schema.Never }).make({
+const Signs = Html.component({ name: 'Signs', props: Schema.Struct({ source: Schema.Literals(['sprite', 'lines', 'mask']) }), model: Schema.Null, message: Schema.Never }).make({
     init: () => null,
     update: ($) => $.model,
     view: (h) =>
@@ -17,27 +17,27 @@ const Signs = Html.component({ name: 'Signs', props: Schema.Struct({ sign: Schem
                 sprite: () => Icon(h, SpriteSymbol.make({ id: 'sheet-mark', viewBox: [-2, 3, 40, 15] }), { label: 'Sheet mark' }),
                 lines: () => Icon(h, [['path', { d: 'M 1 3 L 8 9', 'stroke-width': 3 }]], { directional: true }),
                 mask: () => Icon(h, Icon.Mask.make({ url: String.raw`/icons/pin"2\left.svg` }), { label: 'Pinned' }),
-            }[h.props.sign](),
+            }[h.props.source](),
         ),
 });
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
 it('references a sprite in its own view box and announces its label', () => {
-    const scene = HtmlScene.start(Signs, { sign: 'sprite' });
+    const scene = HtmlScene.start(Signs, { source: 'sprite' });
     scene.expect(HtmlLocator.role('img', { name: 'Sheet mark' })).toHaveAttributes({ viewBox: '-2 3 40 15', 'aria-hidden': false });
     scene.expect(Locator.tag('use')).toHaveAttribute('href', '#sheet-mark');
 });
 
 it('marks unlabelled line art as directional and hides it from assistive technology', () => {
-    const scene = HtmlScene.start(Signs, { sign: 'lines' });
+    const scene = HtmlScene.start(Signs, { source: 'lines' });
     scene.expect(Locator.tag('svg')).toHaveAttributes({ 'aria-hidden': 'true', 'data-directional': '' });
     scene.expect(Locator.tag('path')).toHaveAttributes({ d: 'M 1 3 L 8 9', 'stroke-width': '3' });
     scene.expect(HtmlLocator.role('img')).toBeAbsent();
 });
 
 it('keeps a quote and a backslash of an address inside the mask', () => {
-    const scene = HtmlScene.start(Signs, { sign: 'mask' });
+    const scene = HtmlScene.start(Signs, { source: 'mask' });
     scene.expect(HtmlLocator.role('img', { name: 'Pinned' })).toHaveStyle({ maskImage: 'url("/icons/pin%222%5Cleft.svg")' });
 });
 

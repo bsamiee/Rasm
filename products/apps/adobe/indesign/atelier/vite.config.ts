@@ -1,4 +1,4 @@
-import { ServerConfig } from '@rasm/mcp/server-config';
+import { McpConfig } from '@rasm/mcp/config';
 import { uxpVite } from '@rasm/uxp/vite.node';
 import { defineConfig } from 'vite';
 
@@ -8,4 +8,4 @@ const SERVERS = new URL('../../../../../plugins/shared/adobe/.mcp.json', import.
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-export default defineConfig(uxpVite({ link: ServerConfig.serverUrl(SERVERS, 'atelier'), watch: [SERVERS] }));
+export default defineConfig(uxpVite({ link: McpConfig.serverUrl(SERVERS, 'atelier'), watch: [SERVERS] }));

@@ -3,16 +3,16 @@ import { join, posix, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { DependencyType, detectPackageManager, escapeGlob, hashArray, readJsonFile, type TargetConfiguration } from '@nx/devkit';
 import { findProjectForPath, getCatalogManager, getLockFileName, type PackageJson } from '@nx/devkit/internal';
+import { CodegenModule } from '@rasm/nx/codegen-module';
 import { evaluate } from '@rasm/nx/evaluate';
-import { Generator } from '@rasm/nx/generator';
 import { Plugin } from '@rasm/nx/plugin';
-import { Reach } from '@rasm/nx/reach';
+import { Traversal } from '@rasm/nx/traversal';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { Array, Cause, Effect, Function, Match, Option, Order, Predicate, Record, Result, Schema, Struct, UndefinedOr } from 'effect';
 import { matchGlobPaths } from 'nx/src/native';
-import { openSolution } from '#/programs';
-import { Supported } from '#/supported';
-import { handle } from '#/worker';
+import { openSolution } from '#/open-solution';
+import { resolveConfig } from '#/resolve-config';
+import { SupportedVersions } from '#/supported-versions';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -34,7 +34,7 @@ const Options = Schema.Struct({
     ...Struct.Record(['outputPath', 'oxlintConfig', 'stylelintConfig', 'knipConfig', 'jscpdConfig'], Schema.optionalKey(Schema.NonEmptyString)),
     compiler: Schema.NonEmptyString.pipe(Schema.withDecodingDefaultKey(Effect.succeed('typescript'))),
     outDir: Schema.NonEmptyString.pipe(Schema.withDecodingDefaultKey(Effect.succeed('dist'))),
-    supported: Schema.optionalKey(Supported.Source),
+    supported: Schema.optionalKey(SupportedVersions.Source),
     aligned: Schema.optionalKey(Schema.Record(Schema.String, Schema.String.pipe(Schema.Array))),
     benchHarness: Schema.optionalKey(Schema.Struct({ package: Schema.NonEmptyString, entry: Schema.NonEmptyString })),
 });
@@ -62,7 +62,7 @@ const plugin = Plugin({
     options: Options,
     nodes: Effect.fnUntraced(function* (missed, context) {
         const { workspaceRoot, isProject, relativize, glob, executor, targetName, resolveOutput } = context;
-        const evaluateConfig = <K extends keyof typeof handle.replies>(kind: K, file: string) => evaluate({ worker: import.meta.resolve('#/worker'), reply: handle.replies[kind], source: { workspaceRoot, file }, task: { kind } });
+        const evaluateConfig = <K extends keyof typeof resolveConfig.replies>(kind: K, file: string) => evaluate({ module: import.meta.resolve('#/resolve-config'), reply: resolveConfig.replies[kind], source: { workspaceRoot, file }, task: { kind } });
         const manager = detectPackageManager(workspaceRoot);
         const managerCommands = context.commands();
         const publishBin = managerCommands.publishArgv('{args.file}', undefined, 'registry', '{args.distTag}').command;
@@ -78,7 +78,7 @@ const plugin = Plugin({
         const present = (config: string) => existsSync(join(workspaceRoot, config));
         const sourcesOf = Map.groupBy(present(SOLUTION) ? (yield* glob(['**/*.{ts,tsx,mts,cts}'])).flat() : [], owner);
         const compiles = missed.some((file) => sourcesOf.has(posix.dirname(file)));
-        const programs = compiles ? yield* openSolution(workspaceRoot, context.options.compiler, SOLUTION).pipe(Effect.map(Struct.get('programs')), Effect.scoped) : [];
+        const programs = compiles ? yield* openSolution(workspaceRoot, context.options.compiler, SOLUTION).pipe(Effect.map(Struct.get('parsedConfigs')), Effect.scoped) : [];
         const runtimes = programs.map(({ files, options, path, references }) => {
             const extended = Plugin.extendedConfigs(path);
             return {
@@ -185,12 +185,12 @@ const plugin = Plugin({
             Struct.get('parent'),
         );
         const backends = ['tsrs', 'oxlint-tsgolint'].filter((name) => NxWorkspace.findManifest(name, base) !== undefined);
-        const hasBuildTarget = (at: string) => at !== '.' && members.get(at)?.publishable === true && sourcesOf.get(at)?.some((file) => file !== posix.join(at, Generator.file)) === true;
+        const hasBuildTarget = (at: string) => at !== '.' && members.get(at)?.publishable === true && sourcesOf.get(at)?.some((file) => file !== posix.join(at, CodegenModule.file)) === true;
         const byPath = new Map(runtimes.map((runtime) => [runtime.path, runtime]));
         const programOf = (root: string) => `program:${root}`;
         const typedRows = (root: string) => {
             const active = runtimes.filter(({ projects }) => projects.has(root));
-            const consumed = Reach.from(active, ({ references }) => references.flatMap((file) => Array.fromNullishOr(byPath.get(file))));
+            const consumed = Traversal.from(active, ({ references }) => references.flatMap((file) => Array.fromNullishOr(byPath.get(file))));
             const reads = Array.dedupe([SOLUTION, ...consumed.flatMap(Struct.get('read')).map(relativize)]).filter(NxWorkspace.isWorkspacePath);
             const configInputs = (...unread: readonly string[]) => [...reads.map((at) => ({ json: NxWorkspace.fileset(at), excludeFields: [...FILE_LISTS, ...unread] })), { externalDependencies: [programOf(root)] }];
             const ambient = Array.dedupe(consumed.flatMap(Struct.get('types')));
@@ -200,7 +200,7 @@ const plugin = Plugin({
                     linked.flatMap((at) => [...(!isPlatformLimited(at) && generates(at) ? [{ at, target: codegen }] : []), ...(sourcesOf.has(at) ? [{ at, target: hasBuildTarget(at) ? targetName('build') : targetName('check', 'typescript') }] : [])]),
                     Struct.get('target'),
                 ),
-                (target, producers) => ({ projects: producers.map(({ at }) => NxWorkspace.projectAt(at)), target }),
+                (target, producers) => ({ projects: producers.map(({ at }) => NxWorkspace.projectSelector(at)), target }),
             );
             const commonInputs = [
                 ...[SCRIPTS, '**/*.json'].map((files) => posix.join('{projectRoot}', files)),
@@ -308,9 +308,9 @@ const plugin = Plugin({
                     .entries()
                     .flatMap(([root, { name }]) => (root === '.' || name === undefined ? [] : [root]))
                     .toArray();
-                const generating = workspaces.filter((root) => !isPlatformLimited(root) && generates(root)).map(NxWorkspace.projectAt);
+                const generating = workspaces.filter((root) => !isPlatformLimited(root) && generates(root)).map(NxWorkspace.projectSelector);
                 const declaring = workspaces.flatMap((root) =>
-                    sourcesOf.has(root) && members.get(root)?.publishable === true && Record.keys({ ...manifests.get(root)?.dependencies, ...manifests.get(root)?.devDependencies }).some((name) => !Record.has(manifests.get(root)?.peerDependencies ?? {}, name)) ? [NxWorkspace.projectAt(root)] : [],
+                    sourcesOf.has(root) && members.get(root)?.publishable === true && Record.keys({ ...manifests.get(root)?.dependencies, ...manifests.get(root)?.devDependencies }).some((name) => !Record.has(manifests.get(root)?.peerDependencies ?? {}, name)) ? [NxWorkspace.projectSelector(root)] : [],
                 );
                 const knipManifest = NxWorkspace.findManifest('knip', base);
                 const knip = yield* Effect.forEach(Array.fromNullishOr(knipManifest), (manifest) =>
@@ -345,7 +345,7 @@ const plugin = Plugin({
                 const own = sourcesOf.has('.') ? typedRows('.') : { rows: [], externalNodes: {}, edges: [], folders: [], listings: [], sources: [], installed: [] };
                 const tracked = trackFolders(own.folders);
                 const replacements = yield* Effect.forEach(Array.fromNullishOr(context.options.supported), (source) =>
-                    Effect.map(Supported.replaced(source, [...(members.get('.')?.names ?? [])], base), ({ version, files }) =>
+                    Effect.map(SupportedVersions.patched(source, [...(members.get('.')?.names ?? [])], base), ({ version, files }) =>
                         Record.collect(Array.groupBy(files, Struct.get('dependency')), (tool, entries) => {
                             const packageName = posix.join(source.package, 'replacements', tool);
                             const name = `npm:${packageName}` as const;
@@ -423,7 +423,7 @@ const plugin = Plugin({
                     const themeConfig = posix.join(root, 'theme.config.ts');
                     const themes: readonly Pick<ReturnType<typeof Plugin.imports>, 'workspace' | 'packages' | 'installed'>[] = present(themeConfig) ? [Plugin.imports({ workspaceRoot, file: themeConfig })] : dynamic.filter(({ name }) => manifest?.name === name || member?.names.has(name) === true);
                     const themeRoots = Array.dedupe(themes.flatMap(({ workspace }) => workspace.map(Struct.get('root'))));
-                    const generating = roots.filter(generates).map(NxWorkspace.projectAt);
+                    const generating = roots.filter(generates).map(NxWorkspace.projectSelector);
                     const command = Array.make('stylelint', '--config', posix.relative(root, config), ...(descendants.get(root) ?? []).flatMap(({ child }) => ['--ignore-pattern', posix.join(posix.relative(root, child), '**')]));
                     const row = (verb: string, flags: readonly string[], rest: Pick<TargetConfiguration, 'cache'>, description: string): Plugin['TargetRow'] => ({
                         verb,

@@ -14,8 +14,8 @@ const looksOf = (changes: readonly (typeof RecentTabs.Change.Type)[]) =>
             RecentTabs.Change.match(change, {
                 Activated: ({ tabId, windowId }) => ({ focused, active: new Map([...active, [windowId, tabId]]), looks: windowId === focused ? [...looks, tabId] : looks }),
                 Focused: ({ windowId }) => ({ active, focused: windowId, looks: [...looks, ...Array.fromNullishOr(active.get(windowId))] }),
-                Removed: ({ tabId }) => ({ focused, active: new Map([...active].filter(([, held]) => held !== tabId)), looks: looks.filter((look) => look !== tabId) }),
-                Replaced: ({ removed, added }) => ({ focused, active: new Map([...active].map(([windowId, held]) => [windowId, held === removed ? added : held])), looks: looks.map((look) => (look === removed ? added : look)) }),
+                Removed: ({ tabId }) => ({ focused, active: new Map([...active].filter(([, activeId]) => activeId !== tabId)), looks: looks.filter((look) => look !== tabId) }),
+                Replaced: ({ removed, added }) => ({ focused, active: new Map([...active].map(([windowId, activeId]) => [windowId, activeId === removed ? added : activeId])), looks: looks.map((look) => (look === removed ? added : look)) }),
             }),
         { active: new Map(), focused: undefined, looks: [] },
     ).looks;

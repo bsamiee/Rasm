@@ -20,9 +20,9 @@ const middle = (name: string) => {
 it.live(
     'lays its actions around the press in the order of a clock, keeps the place of a gap, and picks by direction alone',
     Effect.fnUntraced(function* () {
-        const { heard, reads } = yield* openCase(MenuCases.english);
+        const { recordEvents, expectStatus } = yield* openCase(MenuCases.english);
         const area = page.getByText('Ring');
-        const presses = yield* heard('contextmenu');
+        const presses = yield* recordEvents('contextmenu');
         yield* Effect.promise(() => area.click({ button: 'right', position: { x: 420, y: 160 } }));
         yield* Effect.promise(() => expect.element(row('North')).toBeVisible());
         yield* Effect.sleep('400 millis');
@@ -40,6 +40,6 @@ it.live(
         yield* Effect.promise(() => userEvent.pointer({ coords: { x: center.x + 160, y: center.y + 20 } }));
         yield* Effect.promise(() => expect.element(row('East')).toHaveAttribute('data-highlighted'));
         yield* Effect.promise(() => userEvent.pointer({ keys: '[MouseLeft]' }));
-        yield* reads('Done', 'East');
+        yield* expectStatus('Done', 'East');
     }),
 );

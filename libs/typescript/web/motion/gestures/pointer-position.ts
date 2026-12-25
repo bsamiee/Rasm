@@ -8,7 +8,7 @@ import { MotionValue } from '#/value';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const GOLDEN = (1 + Math.sqrt(5)) / 2;
+const GOLDEN_RATIO = (1 + Math.sqrt(5)) / 2;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -19,8 +19,8 @@ const Args = Schema.Struct({
     range: Schema.optionalKey(Positive),
     during: Schema.optionalKey(Schema.Literals(['hover', 'press', 'any'])),
     transition: Schema.optionalKey(Transition),
-    leave: Schema.optionalKey(Transition),
-    wander: Schema.optionalKey(Schema.Struct({ distance: Schema.optionalKey(Positive), cycle: Schema.optionalKey(Schema.Duration), after: Schema.optionalKey(Schema.Duration) })),
+    exitTransition: Schema.optionalKey(Transition),
+    wander: Schema.optionalKey(Schema.Struct({ distance: Schema.optionalKey(Positive), period: Schema.optionalKey(Schema.Duration), delay: Schema.optionalKey(Schema.Duration) })),
 });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -30,14 +30,14 @@ const stream = attach<typeof Args.Type, never>(
         const signal = yield* Effect.abortSignal;
         const frames = yield* HtmlSubscription.AnimationFrames;
         const schedule = yield* FiberHandle.makeRuntime<never>();
-        const values = MutableRef.make(Record.map({ x: 0, y: 0, near: 0, present: 0 }, MotionValue.rest));
+        const values = MutableRef.make(Record.map({ x: 0, y: 0, proximity: 0, presence: 0 }, MotionValue.rest));
         const wandering = MutableRef.make(Option.none<number>());
         const drawing = MutableRef.make(Option.none<() => void>());
         const pace = MutableRef.make(MotionToken.transition(node, 'spatial'));
         const region = () => UndefinedOr.map(latest().area, (selector) => node.closest<HTMLElement>(selector)) ?? node;
-        const over = (to: number, name: string) => {
-            const { transition = MutableRef.get(pace), leave = transition } = latest();
-            return to === 0 && (name === 'near' || name === 'present') ? leave : transition;
+        const transitionOf = (to: number, name: string) => {
+            const { transition = MutableRef.get(pace), exitTransition = transition } = latest();
+            return to === 0 && (name === 'proximity' || name === 'presence') ? exitTransition : transition;
         };
         const stop = () => {
             drawing.pipe(
@@ -51,20 +51,20 @@ const stream = attach<typeof Args.Type, never>(
                 Option.filter(() => MotionToken.hasTravel(node)),
             );
             Option.map(since, (start) => wander(now, start));
-            const { x, y, near, present } = Record.map(MutableRef.get(values), (value) => value.sample(now));
-            const rests = Option.isNone(since) && [x, y, near, present].every(({ settled }) => settled);
-            const next = rests ? stop : Function.constVoid;
-            Object.entries({ x: x.value, y: y.value, near: near.value, present: present.value, 'velocity-x': x.velocity, 'velocity-y': y.velocity }).forEach(([name, value]) => {
+            const { x, y, proximity, presence } = Record.map(MutableRef.get(values), (value) => value.sample(now));
+            const isSettled = Option.isNone(since) && [x, y, proximity, presence].every(({ settled }) => settled);
+            const next = isSettled ? stop : Function.constVoid;
+            Object.entries({ x: x.value, y: y.value, proximity: proximity.value, presence: presence.value, 'velocity-x': x.velocity, 'velocity-y': y.velocity }).forEach(([name, value]) => {
                 node.style.setProperty(`--pointer-${name}`, `${value}`);
             });
             next();
         };
-        const aim = (now: number, target: Partial<Readonly<Record<'x' | 'y' | 'near' | 'present', number>>>) => {
+        const retarget = (now: number, target: Partial<Readonly<Record<'x' | 'y' | 'proximity' | 'presence', number>>>) => {
             MutableRef.update(
                 values,
                 Record.map((value, name) => {
                     const { [name]: to = value.to } = target;
-                    return value.retarget(to, now, over(to, name));
+                    return value.retarget(to, now, transitionOf(to, name));
                 }),
             );
             MutableRef.update(
@@ -73,42 +73,42 @@ const stream = attach<typeof Args.Type, never>(
             );
         };
         const wander = (now: number, since: number) => {
-            const { distance = 0.6, cycle = Duration.seconds(17) } = latest().wander ?? {};
-            const turn = (2 * Math.PI * (now - since)) / Duration.toMillis(cycle);
-            const wave = (rate: number) => (distance * (Math.sin(turn * rate) + Math.sin(turn * rate * GOLDEN))) / 2;
-            aim(now, { x: wave(1), y: wave(Math.sqrt(GOLDEN)) });
+            const { distance = 0.6, period = Duration.seconds(17) } = latest().wander ?? {};
+            const turn = (2 * Math.PI * (now - since)) / Duration.toMillis(period);
+            const wave = (rate: number) => (distance * (Math.sin(turn * rate) + Math.sin(turn * rate * GOLDEN_RATIO))) / 2;
+            retarget(now, { x: wave(1), y: wave(Math.sqrt(GOLDEN_RATIO)) });
         };
-        const wait = (isSeen = true) => {
-            const { after = Duration.millis(1200) } = latest().wander ?? {};
+        const scheduleWander = (isSeen = true) => {
+            const { delay = Duration.millis(1200) } = latest().wander ?? {};
             const start = Effect.sync(() => {
                 MutableRef.set(wandering, Option.some(frames.now()));
-                aim(frames.now(), {});
+                retarget(frames.now(), {});
             });
             MutableRef.set(wandering, Option.none());
-            schedule(isSeen && latest().wander !== undefined ? Effect.delay(start, after) : Effect.void);
+            schedule(isSeen && latest().wander !== undefined ? Effect.delay(start, delay) : Effect.void);
         };
         const fade = () => {
-            aim(frames.now(), { near: 0, present: 0 });
-            wait();
+            retarget(frames.now(), { proximity: 0, presence: 0 });
+            scheduleWander();
         };
-        const arrive = (clientX: number, clientY: number) => {
+        const moveTo = (clientX: number, clientY: number) => {
             const now = frames.now();
             const { left, top, width, height } = node.getBoundingClientRect();
             const { range = Math.hypot(width, height) / 2, wander: wanders } = latest();
             const place = { x: (2 * (clientX - left)) / width - 1, y: (2 * (clientY - top)) / height - 1 };
-            const { present } = MutableRef.get(values);
-            const appears = wanders === undefined && present.sample(now).value === 0;
-            MutableRef.update(pace, (held) => (Option.isNone(MutableRef.get(drawing)) ? MotionToken.transition(node, 'spatial') : held));
-            MutableRef.update(values, (held) => (appears ? { ...held, ...Record.map(place, MotionValue.rest) } : held));
-            aim(now, { ...place, near: Math.max(0, 1 - Math.hypot(place.x * width, place.y * height) / (2 * range)), present: 1 });
-            wait();
+            const { presence } = MutableRef.get(values);
+            const isEntering = wanders === undefined && presence.sample(now).value === 0;
+            MutableRef.update(pace, (previousTransition) => (Option.isNone(MutableRef.get(drawing)) ? MotionToken.transition(node, 'spatial') : previousTransition));
+            MutableRef.update(values, (previousValues) => (isEntering ? { ...previousValues, ...Record.map(place, MotionValue.rest) } : previousValues));
+            retarget(now, { ...place, proximity: Math.max(0, 1 - Math.hypot(place.x * width, place.y * height) / (2 * range)), presence: 1 });
+            scheduleWander();
         };
         const move = ({ clientX, clientY, currentTarget, pointerType, buttons }: PointerEvent) => {
             const { during = 'any' } = latest();
             const hover = pointerType !== 'touch';
             const press = buttons > 0;
             if (currentTarget === region() && { hover, press, any: hover || press }[during] && MotionToken.hasTravel(node)) {
-                arrive(clientX, clientY);
+                moveTo(clientX, clientY);
             }
         };
         const lift = () => {
@@ -119,7 +119,7 @@ const stream = attach<typeof Args.Type, never>(
         const focus = ({ target }: FocusEvent) => {
             if (target instanceof Element && target.matches(':focus-visible') && MotionToken.hasTravel(node)) {
                 const { x, y, width, height } = target.getBoundingClientRect();
-                arrive(x + width / 2, y + height / 2);
+                moveTo(x + width / 2, y + height / 2);
             }
         };
         const blur = ({ relatedTarget }: FocusEvent) => {
@@ -131,19 +131,19 @@ const stream = attach<typeof Args.Type, never>(
         yield* HtmlMount.onScreen(node, {}).pipe(
             Stream.prepend([true]),
             Stream.changes,
-            Stream.runForEach((isSeen) => Effect.sync(() => wait(isSeen))),
+            Stream.runForEach((isSeen) => Effect.sync(() => scheduleWander(isSeen))),
             Effect.forkScoped({ startImmediately: true }),
         );
         node.ownerDocument.defaultView?.addEventListener('blur', fade, { signal });
         draw(frames.now());
         return () => {
-            const heard = region();
-            heard.addEventListener('pointerdown', move, { signal });
-            heard.addEventListener('pointermove', move, { signal });
-            heard.addEventListener('pointerup', lift, { signal });
-            heard.addEventListener('pointerleave', fade, { signal });
-            heard.addEventListener('focusin', focus, { signal });
-            heard.addEventListener('focusout', blur, { signal });
+            const area = region();
+            area.addEventListener('pointerdown', move, { signal });
+            area.addEventListener('pointermove', move, { signal });
+            area.addEventListener('pointerup', lift, { signal });
+            area.addEventListener('pointerleave', fade, { signal });
+            area.addEventListener('focusin', focus, { signal });
+            area.addEventListener('focusout', blur, { signal });
         };
     }),
 );

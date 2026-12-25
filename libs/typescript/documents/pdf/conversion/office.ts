@@ -1,18 +1,18 @@
 import { Context, Effect, Match, Option, Record, Redacted, Schema, UndefinedOr } from 'effect';
 import { HttpClient, type HttpClientError, HttpClientRequest } from 'effect/http';
 import { Standard } from '#/conformance/standard';
-import { Document } from '#/document';
+import { PdfDocument } from '#/document';
 import { PdfError } from '#/errors';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const Conformance = Schema.TaggedUnion({ Archive: { standard: Standard.pick(['1b', '2b', '3b', '4']) }, Accessible: { archive: Schema.Option(Standard.pick(['1b', '2b', '3b'])) } });
+const Conformance = Schema.TaggedUnion({ Archival: { standard: Standard.pick(['1b', '2b', '3b', '4']) }, Accessible: { archival: Schema.Option(Standard.pick(['1b', '2b', '3b'])) } });
 
-class Office extends Context.Service<Office>()('@rasm/pdf/conversion/office', {
+class OfficeConversion extends Context.Service<OfficeConversion>()('@rasm/pdf/conversion/office/OfficeConversion', {
     make: Effect.fnUntraced(function* (service: URL) {
         const http = HttpClient.filterStatusOk(yield* HttpClient.HttpClient);
         return {
-            convert: Effect.fn('Office.convert')(function* (
+            convert: Effect.fn('OfficeConversion.convert')(function* (
                 { bytes, name }: { readonly name: string; readonly bytes: Uint8Array<ArrayBuffer> },
                 { password, tagged, conformance }: { readonly password?: Redacted.Redacted<string> } & ({ readonly tagged?: true; readonly conformance?: typeof Conformance.Type } | { readonly tagged: false; readonly conformance?: never }) = {},
             ) {
@@ -22,7 +22,7 @@ class Office extends Context.Service<Office>()('@rasm/pdf/conversion/office', {
                         Effect.flatMap((response) => response.arrayBuffer),
                         Effect.mapError((error) => PdfError.of(reason(error), name, error)),
                     );
-                return yield* Document.open(new Uint8Array(converted));
+                return yield* PdfDocument.open(new Uint8Array(converted));
             }),
         } as const;
     }),
@@ -32,15 +32,15 @@ class Office extends Context.Service<Office>()('@rasm/pdf/conversion/office', {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const formats = Conformance.match({ Archive: ({ standard }) => ({ nativePdfa: Standard.designation(standard) }), Accessible: ({ archive }) => ({ nativePdfua: Standard.designation('ua1'), ...Record.getSomes({ nativePdfa: Option.map(archive, Standard.designation) }) }) });
+const formats = Conformance.match({ Archival: ({ standard }) => ({ nativePdfa: Standard.designation(standard) }), Accessible: ({ archival }) => ({ nativePdfua: Standard.designation('ua1'), ...Record.getSomes({ nativePdfa: Option.map(archival, Standard.designation) }) }) });
 
 const reason = Match.type<HttpClientError.HttpClientError>().pipe(
     Match.withReturnType<PdfError['reason']>(),
     Match.when(HttpClient.isTransientError, () => ({ _tag: 'Unavailable' })),
-    Match.when({ reason: { _tag: 'StatusCodeError' } }, ({ reason: { response } }) => (response.status === 400 ? { _tag: 'Malformed' } : { _tag: 'Engine', engine: 'gotenberg', code: response.status })),
-    Match.orElse(() => ({ _tag: 'Engine', engine: 'gotenberg' })),
+    Match.when({ reason: { _tag: 'StatusCodeError' } }, ({ reason: { response } }) => (response.status === 400 ? { _tag: 'Malformed' } : { _tag: 'Failed', engine: 'gotenberg', code: response.status })),
+    Match.orElse(() => ({ _tag: 'Failed', engine: 'gotenberg' })),
 );
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Office };
+export { OfficeConversion };

@@ -2,7 +2,7 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { layerUndici } from '@effect/platform-node/NodeHttpClient';
 import { layer } from '@effect/platform-node/NodeServices';
-import { ServerConfig } from '@rasm/mcp/server-config';
+import { McpConfig } from '@rasm/mcp/config';
 import { SearchError } from '@rasm/search/errors';
 import { Context, Effect, Layer, Record, Schema, Struct } from 'effect';
 import { McpClient, McpProtocol } from 'effect/ai';
@@ -16,7 +16,7 @@ const Reply = Schema.Struct({ result: Schema.optionalKey(Schema.Json) });
 class AtelierSession extends Context.Service<AtelierSession>()('@rasm/testing-adobe/atelier-session/AtelierSession', {
     make: Effect.fnUntraced(function* (application: string) {
         const config = pathToFileURL(join(searchForWorkspaceRoot(import.meta.dirname), 'plugins', 'shared', 'adobe', '.mcp.json'));
-        const url = yield* ServerConfig.serverUrl(config, 'atelier').pipe(Effect.provide(layer), Effect.orDie);
+        const url = yield* McpConfig.serverUrl(config, 'atelier').pipe(Effect.provide(layer), Effect.orDie);
         const client = yield* McpClient.layerHttp({ name: '@rasm/testing-adobe', version: '0.1.0', url: url.href, protocol: McpProtocol.v2026_07_28 }).pipe(Layer.provide(layerUndici), Layer.build, Effect.map(Context.get(McpClient.McpClient)));
         const tools = Record.fromIterableBy(yield* client.listTools(), Struct.get('name'));
         const tool = (name: string) => Effect.fromOption(Record.get(tools, name), () => SearchError.from({ _tag: 'Missing' }, 'Atelier tool', { query: name, candidates: Record.keys(tools) })());

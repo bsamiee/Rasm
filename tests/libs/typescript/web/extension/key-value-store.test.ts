@@ -23,7 +23,7 @@ it.for([
     { prefix: 'layer/', left: ['ink', 'old/page/1', 'page', 'page/1', 'page/2'] },
     { prefix: '', left: [] },
 ])('keeps $left when a key-value store clears prefix "$prefix"', async ({ prefix, left }, { page }) => {
-    const kept = await page.evaluate((cleared) => {
+    const remaining = await page.evaluate((cleared) => {
         const { modules } = globalThis.window;
         return modules.Effect.gen(function* () {
             const store = yield* modules.KeyValueStore.KeyValueStore;
@@ -33,5 +33,5 @@ it.for([
         }).pipe(modules.Effect.provide(modules.ExtensionKeyValueStore.layer('local')), modules.Effect.runPromise);
     }, prefix);
 
-    expect(kept).toStrictEqual({ keys: left, size: left.length });
+    expect(remaining).toStrictEqual({ keys: left, size: left.length });
 });

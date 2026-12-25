@@ -14,14 +14,14 @@ import { SampleServer } from '#/sample-server';
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Call = Schema.Struct({ call: Schema.Int, tool: Schema.String });
-const Early = Schema.fromJsonString(Schema.Struct({ early: Schema.Struct({ ...Call.fields, ended: Schema.Json }), pending: Schema.Array(Call).pipe(Schema.optionalKey) }));
-const Pending = Schema.fromJsonString(Schema.Struct({ pending: Schema.Array(Call) }));
+const Early = Schema.fromJsonString(Schema.Struct({ early: Schema.Struct({ ...Call.fields, reason: Schema.Json }), running: Schema.Array(Call).pipe(Schema.optionalKey) }));
+const Pending = Schema.fromJsonString(Schema.Struct({ running: Schema.Array(Call) }));
 const Finished = Schema.fromJsonString(Schema.Struct({ notices: Schema.Array(Schema.Struct({ finished: Schema.Struct({ ...Call.fields, isError: Schema.optionalKey(Schema.Boolean), text: Schema.Array(Schema.String).pipe(Schema.optionalKey), interrupted: Schema.optionalKey(Schema.Boolean) }) })) }));
 const Jobs = Toolkit.make(Tool.make('work', { success: Schema.String }), Tool.make('await_work', { success: Schema.String }));
 const Selection = Context.Reference<string>('test/mcp/selection', { defaultValue: () => 'unselected' });
 const Counter = Context.Reference<number>('test/mcp/counter', { defaultValue: () => 0 });
 class Notice extends Schema.Opaque<Notice>()(Schema.Struct({ value: Schema.String, key: Schema.optionalKey(Schema.String), target: Schema.optionalKey(Schema.String), increment: Schema.optionalKey(Schema.Boolean) })) {}
-const Leading = Schema.fromJsonString(Schema.Struct({ notices: Schema.Array(Schema.String), dropped: Schema.optionalKey(Schema.Int) }));
+const Leading = Schema.fromJsonString(Schema.Struct({ notices: Schema.Array(Schema.String), droppedNotices: Schema.optionalKey(Schema.Int) }));
 const NoticeTools = Toolkit.make(
     Tool.make('select', { parameters: Schema.Struct({ value: Schema.String }), success: Schema.String, dependencies: [Handle] }),
     Tool.make('read_selection', { success: Schema.String, dependencies: [Handle] }),
@@ -83,7 +83,7 @@ const begin = Effect.fnUntraced(function* (client: Effect.Success<ReturnType<typ
     const result = yield* client.callTool({ name: 'test_value', arguments: { value: 'started' } });
     const [line, value] = SampleServer.lines(result);
     assert.deepStrictEqual([result.isError, value], [false, 'started']);
-    return yield* Effect.fromOption(SampleServer.issued(line));
+    return yield* Effect.fromOption(SampleServer.readHandle(line));
 });
 
 const noticeSession = Effect.fnUntraced(function* (notices: number) {
@@ -115,7 +115,7 @@ const noticeSession = Effect.fnUntraced(function* (notices: number) {
             const result = yield* client.callTool({ name: 'select', arguments: { value } });
             const [line, selected] = SampleServer.lines(result);
             assert.deepStrictEqual([result.isError, selected], [false, value]);
-            return yield* Effect.fromOption(SampleServer.issued(line));
+            return yield* Effect.fromOption(SampleServer.readHandle(line));
         }),
         read: (handle: string) => client.callTool({ name: 'read_selection', arguments: { handle } }),
     };
@@ -125,7 +125,7 @@ const noticeSession = Effect.fnUntraced(function* (notices: number) {
 
 describe('detached calls', () => {
     it.effect('returns early at the configured answer deadline even without an end signal', () =>
-        SampleServer.supervised(
+        SampleServer.withSupervisor(
             Effect.fnUntraced(function* (settle: Effect.Effect<void>) {
                 const job = yield* jobs();
                 const { client } = yield* SampleServer.connect(job.registrations, { answerWithin: Duration.seconds(2) });
@@ -149,7 +149,7 @@ describe('detached calls', () => {
     );
 
     it.effect('returns early with the end signal, lists the outstanding call and later delivers its completed result once', () =>
-        SampleServer.supervised(
+        SampleServer.withSupervisor(
             Effect.fnUntraced(function* (settle: Effect.Effect<void>) {
                 const job = yield* jobs();
                 const { client } = yield* SampleServer.connect(job.registrations);
@@ -158,9 +158,9 @@ describe('detached calls', () => {
                 yield* Deferred.await(job.started);
                 yield* Queue.offer(job.ended, 'window changed');
                 const early = yield* Fiber.join(call);
-                assert.deepStrictEqual([early.isError === true, yield* Schema.decodeUnknownEffect(Early)(SampleServer.lines(early)[0])], [false, { early: { call: 2, tool: 'work', ended: 'window changed' } }]);
+                assert.deepStrictEqual([early.isError === true, yield* Schema.decodeUnknownEffect(Early)(SampleServer.lines(early)[0])], [false, { early: { call: 2, tool: 'work', reason: 'window changed' } }]);
                 const pending = yield* client.callTool({ name: 'test_value', arguments: { handle, value: 'checking' } });
-                assert.deepStrictEqual([yield* Schema.decodeUnknownEffect(Pending)(SampleServer.lines(pending)[0]), SampleServer.lines(pending)[1]], [{ pending: [{ call: 2, tool: 'work' }] }, 'checking']);
+                assert.deepStrictEqual([yield* Schema.decodeUnknownEffect(Pending)(SampleServer.lines(pending)[0]), SampleServer.lines(pending)[1]], [{ running: [{ call: 2, tool: 'work' }] }, 'checking']);
                 const waiter = yield* Effect.forkChild(client.callTool({ name: 'await_work', arguments: { handle } }));
                 yield* Deferred.await(job.waiting);
                 yield* settle;
@@ -202,7 +202,7 @@ describe('notices delivered through handle results', () => {
             yield* emit({ value: 'latest progress', key: 'progress' });
             yield* emit({ value: 'completed' });
             const [leading, selection] = SampleServer.lines(yield* read(handle));
-            assert.deepStrictEqual([yield* Schema.decodeUnknownEffect(Leading)(leading), selection], [{ dropped: 1, notices: ['latest progress', 'completed'] }, 'alpha']);
+            assert.deepStrictEqual([yield* Schema.decodeUnknownEffect(Leading)(leading), selection], [{ droppedNotices: 1, notices: ['latest progress', 'completed'] }, 'alpha']);
             assert.deepStrictEqual(SampleServer.lines(yield* read(handle)), ['alpha']);
         }),
     );
@@ -344,7 +344,7 @@ describe('keep-alive progress', () => {
 
 describe('visibility of registrations', () => {
     it.effect.each(Registrations)('announces $changed at each change of visibility of a registered $registered, the first included, and stays silent while it holds', ({ changed, registrations }) =>
-        SampleServer.supervised(
+        SampleServer.withSupervisor(
             Effect.fnUntraced(function* (settle: Effect.Effect<void>) {
                 const shown = yield* Ref.make(true);
                 const { client, server } = yield* SampleServer.connect(registrations(Context.make(Annotations.Visibility, Ref.get(shown))));
@@ -458,7 +458,7 @@ describe('server over standard streams', () => {
                     Stream.splitLines,
                     Stream.take(1),
                     Stream.runCollect,
-                    (lines) => SampleServer.awaited(lines, 'no line answers'),
+                    (lines) => SampleServer.withDeadline(lines, 'no line answers'),
                 );
                 return yield* Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown))(answer);
             });
@@ -466,7 +466,7 @@ describe('server over standard streams', () => {
             assert.strictEqual(result.instructions, 'Read one line at a time');
             yield* Queue.offer(input, '{"jsonrpc":"2.0","method":"notifications/initialized"}\n');
             const [line, text] = SampleServer.lines((yield* Effect.flatMap(asked({ jsonrpc: '2.0', id: 'call', method: 'tools/call', params: { name: 'toggled', arguments: {} } }), readAnswer)).result);
-            assert.deepStrictEqual([Option.isSome(SampleServer.issued(line)), text], [true, 'ok']);
+            assert.deepStrictEqual([Option.isSome(SampleServer.readHandle(line)), text], [true, 'ok']);
         }),
     );
 });
@@ -528,7 +528,7 @@ describe('calls held open at once', () => {
             const opened = yield* begin(client);
             const beside = apart ? yield* begin(client) : opened;
             const met = Effect.all([client.callTool({ name: 'meet', arguments: { as: 'first', handle: opened } }), client.callTool({ name: 'meet', arguments: { as: 'second', handle: beside } })], { concurrency: 'unbounded' });
-            assert.deepStrictEqual(Array.map(yield* SampleServer.awaited(met, 'one call waits for the other to end'), SampleServer.lines), [['first'], ['second']]);
+            assert.deepStrictEqual(Array.map(yield* SampleServer.withDeadline(met, 'one call waits for the other to end'), SampleServer.lines), [['first'], ['second']]);
         }),
     );
 });

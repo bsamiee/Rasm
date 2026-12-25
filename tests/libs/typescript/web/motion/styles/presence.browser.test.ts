@@ -63,3 +63,21 @@ it.effect.each([
         assert.deepStrictEqual([held, place(node)], ['90px -8px', leaving]);
     }),
 );
+
+it.effect.each([
+    { holder: 'an element that enters', enters: true, leaving: '0px' },
+    { holder: 'a plain element', enters: false, leaving: '114px -8px' },
+])(
+    'moves what enters inside $holder to $leaving',
+    Effect.fnUntraced(function* ({ enters, leaving }) {
+        const node = yield* thrown('system');
+        node.toggleAttribute('data-presence', enters);
+        const content = document.createElement('p');
+        content.dataset['presence'] = '';
+        content.dataset['endingStyle'] = '';
+        node.append(content);
+        yield* animationsOf(node).finish;
+
+        assert.strictEqual(place(content), leaving);
+    }),
+);

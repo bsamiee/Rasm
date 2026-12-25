@@ -48,7 +48,8 @@ const read = (key: string, options?: Parameters<ObjectStorage['Service']['get']>
         Effect.map((body) => new TextDecoder().decode(body)),
     );
 const list = (options: Parameters<ObjectStorage['Service']['list']>[0]) => ObjectStorage.use((storage) => storage.list(options).pipe(Stream.map(Struct.get('key')), Stream.runCollect));
-const folder = (options: Parameters<ObjectStorage['Service']['folder']>[0]) => ObjectStorage.use((storage) => Stream.runCollect(storage.folder(options))).pipe(Effect.map((entries) => entries.map(ObjectStorage.Entry.match({ Folder: ({ prefix }) => ({ prefix }), Object: ({ info }) => ({ key: info.key }) }))));
+const listFolder = (options: Parameters<ObjectStorage['Service']['listFolder']>[0]) =>
+    ObjectStorage.use((storage) => Stream.runCollect(storage.listFolder(options))).pipe(Effect.map((entries) => entries.map(ObjectStorage.Entry.match({ Folder: ({ prefix }) => ({ prefix }), Object: ({ info }) => ({ key: info.key }) }))));
 const serve = (key: string, init: RequestInit = {}) =>
     ObjectStorage.use((storage) => storage.serve({ key, mime: 'text/plain' })).pipe(
         Effect.provideService(HttpServerRequest.HttpServerRequest, HttpServerRequest.fromWeb(new Request(`https://storage.test/${key}`, init))),
@@ -353,8 +354,8 @@ const storageCases = <R = never>(it: Vitest.MethodsNonLive<ObjectStorage | R>, p
             const storage = yield* ObjectStorage;
             yield* Effect.forEach(['listed/b', 'listed/sub/c', 'listed/a', 'listed-beside', 'listed/sub/d'], (key) => storage.put(key, key), { discard: true });
             assert.deepStrictEqual(yield* list({ prefix: 'listed/' }), ['listed/a', 'listed/b', 'listed/sub/c', 'listed/sub/d']);
-            assert.sameDeepMembers([...(yield* folder({ prefix: 'listed/' }))], [{ key: 'listed/a' }, { key: 'listed/b' }, { prefix: 'listed/sub/' }]);
-            assert.sameDeepMembers([...(yield* folder({ prefix: 'listed', delimiter: '-' }))], [{ key: 'listed/a' }, { key: 'listed/b' }, { key: 'listed/sub/c' }, { key: 'listed/sub/d' }, { prefix: 'listed-' }]);
+            assert.sameDeepMembers([...(yield* listFolder({ prefix: 'listed/' }))], [{ key: 'listed/a' }, { key: 'listed/b' }, { prefix: 'listed/sub/' }]);
+            assert.sameDeepMembers([...(yield* listFolder({ prefix: 'listed', delimiter: '-' }))], [{ key: 'listed/a' }, { key: 'listed/b' }, { key: 'listed/sub/c' }, { key: 'listed/sub/d' }, { prefix: 'listed-' }]);
             assert.deepStrictEqual(yield* list({ prefix: 'listed/', limit: 3 }), ['listed/a', 'listed/b', 'listed/sub/c']);
         }),
     );
@@ -366,7 +367,7 @@ const storageCases = <R = never>(it: Vitest.MethodsNonLive<ObjectStorage | R>, p
             const keys = ['paged/a/1', 'paged/a/2', 'paged/b', 'paged/c', 'paged/d'];
             yield* Effect.forEach(keys, (key) => storage.put(key, key), { concurrency: keys.length, discard: true });
             assert.deepStrictEqual(yield* list({ prefix: 'paged/', pageSize: 2 }), keys);
-            assert.sameDeepMembers([...(yield* folder({ prefix: 'paged/', pageSize: 1 }))], [{ prefix: 'paged/a/' }, { key: 'paged/b' }, { key: 'paged/c' }, { key: 'paged/d' }]);
+            assert.sameDeepMembers([...(yield* listFolder({ prefix: 'paged/', pageSize: 1 }))], [{ prefix: 'paged/a/' }, { key: 'paged/b' }, { key: 'paged/c' }, { key: 'paged/d' }]);
         }),
     );
 

@@ -98,7 +98,7 @@ public sealed class PostgresCluster : PostgresServer {
 
     private sealed class Pooler(IMessageSink sink, PostgresCluster cluster) : ContainerFixture<ContainerBuilder, IContainer>(sink) {
         protected override ContainerBuilder Configure()
-            => new ContainerBuilder(ContainerImages.Pinned("pg-bouncer"))
+            => new ContainerBuilder(ContainerImages.Pinned("pgbouncer"))
                 .DependsOn(cluster.Container)
                 .WithPortBinding(PostgreSqlBuilder.PostgreSqlPort, assignRandomHostPort: true)
                 .WithEnvironment("DB_HOST", cluster.Container.IpAddress)

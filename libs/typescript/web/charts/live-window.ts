@@ -37,6 +37,8 @@ class LiveWindow<Row> {
 
     static readonly pause = (state: typeof State.Type, now: number): typeof State.Type => ({ ...state, paused: state.paused ?? (state.time === null ? now : state.time + state.stopped), pace: 'resting' });
 
+    static readonly nowOf = ({ time, clock, lag }: Pick<typeof State.Type, 'time' | 'clock' | 'lag'>): number => clock - lag.sample(time ?? 0).value;
+
     readonly #feed: Feed<Row>;
 
     readonly #window: number;
@@ -98,7 +100,7 @@ class LiveWindow<Row> {
     frame({ time, clock, lag, span, low, high, latest }: typeof State.Type) {
         const { x, y } = this.#feed;
         const read = (value: MotionValue) => value.sample(time ?? 0).value;
-        const now = clock - read(lag);
+        const now = LiveWindow.nowOf({ time, clock, lag });
         const since = now - Math.exp(read(span));
         const end = DateTime.toDateUtc(DateTime.makeUnsafe(now));
         const linesByName = Record.map(this.#since(since), (line, name) => {
@@ -132,14 +134,14 @@ class LiveWindow<Row> {
         return State.make({ ...state, ...axes, latest, pace: settled ? running : 'moving' });
     }
 
-    #trend(line: readonly Row[], held: -1 | 0 | 1 = 0): -1 | 0 | 1 {
+    #trend(line: readonly Row[], previous: -1 | 0 | 1 = 0): -1 | 0 | 1 {
         const { trend } = this.#feed;
         const { readings = 10, deviations = 2.58 } = trend ?? {};
         const recent = line.slice(-readings).map((row) => this.#value(row));
         const { length } = recent;
-        const rises = trend === undefined ? 0 : Number.sumAll(recent.flatMap((later, index) => recent.slice(0, index).map((earlier) => Math.sign(later - earlier))));
-        const leans = Number.sign(rises);
-        return leans === held || Math.abs(rises) > deviations * Math.sqrt((length * (length - 1) * (2 * length + 5)) / 18) ? leans : 0;
+        const riseCount = trend === undefined ? 0 : Number.sumAll(recent.flatMap((later, index) => recent.slice(0, index).map((earlier) => Math.sign(later - earlier))));
+        const direction = Number.sign(riseCount);
+        return direction === previous || Math.abs(riseCount) > deviations * Math.sqrt((length * (length - 1) * (2 * length + 5)) / 18) ? direction : 0;
     }
 
     #time(row: Row): number {

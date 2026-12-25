@@ -8,7 +8,8 @@ import { Autocomplete, AutocompleteProps, Combobox, ComboboxItem, ComboboxProps 
 import { decorate } from '#/decorate';
 import { ListItem } from '#/display/list-item';
 import { InputField } from '#/input/field';
-import { joinSlots, type OptionInput, type Options, OptionSelection } from '#/input/option-selection';
+import { joinSlots } from '#/input/join-slots';
+import { type OptionInput, type Options, OptionSelection } from '#/input/option-selection';
 import { LocaleProvider, type Localized } from '#/localization';
 import { popup } from '#/popup';
 
@@ -96,8 +97,8 @@ const readOptions = <Value, Msg, R>(options: Options<Value, Msg, R> | OptionSear
 
 const describeStatus = (locale: Intl.Locale | undefined, result: AsyncResult.AsyncResult<unknown, unknown> | undefined, count: number) => {
     const text = texts(locale);
-    const shared = LocaleProvider.text(locale);
-    const summary = count === 0 ? shared.noResults : shared.results(count);
+    const commonText = LocaleProvider.text(locale);
+    const summary = count === 0 ? commonText.noResults : commonText.results(count);
     return Match.value(result).pipe(
         Match.when(Match.undefined, () => summary),
         Match.when(AsyncResult.isWaiting, () => text.loading),
@@ -108,14 +109,14 @@ const describeStatus = (locale: Intl.Locale | undefined, result: AsyncResult.Asy
 
 const drawAutocomplete = <Msg, R>(h: Localized<Msg>, { allowsCustomValue: _allowsCustomValue, options, placeholder, autocomplete = 'list', value, onUpdate, onCommit, onClear, key, size, tone, variant, density, scheme, ...frame }: SuggestedInput<Msg, R>) => {
     const { available, search } = readOptions(options);
-    const selection = new OptionSelection<string, Msg, R>({ label: frame.label, disabled: frame.disabled, value: value === '' ? null : value, onClear }, available, h.reads.locale);
+    const selection = new OptionSelection<string, Msg, R>({ label: frame.label, disabled: frame.disabled, busy: frame.busy, value: value === '' ? null : value, onClear }, available, h.reads.locale);
     const text = value ?? '';
     return Suggested(h, {
         ...(key !== undefined && { key }),
-        props: { value: text, items: selection.items, mode: autocomplete, autoHighlight: autocomplete === 'both', filter: search === undefined ? 'contains' : 'none', locale: h.reads.locale?.baseName, disabled: (frame.disabled ?? false) !== false, required: frame.required, openOnInputClick: true },
+        props: { value: text, items: selection.items, mode: autocomplete, autoHighlight: autocomplete === 'both', filter: search === undefined ? 'contains' : 'none', locale: h.reads.locale?.baseName, disabled: (frame.disabled ?? false) !== false, readOnly: frame.busy, required: frame.required, openOnInputClick: true },
         onEmit: (event) => (event._tag === 'Updated' ? (search?.onSearch(event.value) ?? onUpdate?.(event.value)) : undefined),
         view: (field) =>
-            InputField(h, { ...frame, named: 'label', filled: text !== '', onLeave: value === null ? undefined : onCommit?.(value) }, (parts) =>
+            InputField(h, { ...frame, labelElement: 'label', filled: text !== '', onBlur: value === null ? undefined : onCommit?.(value) }, (parts) =>
                 h.div
                     .attr('part', 'choice')
                     .children(
@@ -157,13 +158,14 @@ const drawCombobox = <Value, Msg, R>(h: Localized<Msg>, input: OptionInput<Value
             creatable: creatable !== undefined,
             autoHighlight: true,
             disabled: (frame.disabled ?? false) !== false,
+            readOnly: frame.busy,
             required: frame.required,
             removedLabel: text.removed,
             dismissLabel: LocaleProvider.text(h.reads.locale).close,
         },
         onEmit: (event) => (event._tag === 'Created' ? creatable?.(event.text) : (notifySearch(event) ?? selection.respond(event, onHighlight))),
         view: (combobox) =>
-            InputField(h, { ...frame, named: 'label', filled: selectedRows.length > 0 }, (field) => {
+            InputField(h, { ...frame, labelElement: 'label', filled: selectedRows.length > 0 }, (field) => {
                 const control = combobox.input(field.control(h.input.attr('type', 'text'))).attr('placeholder', selectedRows.length === 0 || !isMultiple ? placeholder : undefined);
                 const chip = ({ id, label, leading, disabled = false }: (typeof selectedRows)[number]) =>
                     decorate(combobox.chip({ element: h.div, value: id }), 'badge').children(leading, h.span(label), disabled === false ? combobox.chipRemove({ element: h.button.attr('aria-label', text.remove(label)), value: id }).children(h.span.attrs({ part: 'cross', 'aria-hidden': 'true' })) : undefined);

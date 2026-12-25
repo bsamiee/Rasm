@@ -23,9 +23,9 @@ interface Entry {
 
 const HostName = Context.Reference<string>('@rasm/web-ui/overlay/HostName', { defaultValue: () => 'page' });
 
-const entriesOf = Atom.family((_hostName: string) => Atom.make<readonly Entry[]>([]).pipe(Atom.keepAlive));
+const entriesByHost = Atom.family((_hostName: string) => Atom.make<readonly Entry[]>([]).pipe(Atom.keepAlive));
 
-const Entries = UiAtom.family(entriesOf, { name: 'Overlay' });
+const Entries = UiAtom.family(entriesByHost, { name: 'Overlay' });
 
 const RunEffect = Command.make('OverlayEffect', { args: { effect: Schema.Any } }, ({ effect }: { readonly effect: Effect.Effect<void> }) => effect);
 
@@ -63,13 +63,19 @@ const awaitFrame =
 const open = <Answer>(
     draw: (
         h: Localized<typeof Message.Type>,
-        overlay: { readonly open: boolean; readonly complete: (value: Answer) => Effect.Effect<void>; readonly answer: (value: Answer) => typeof Message.Type; readonly onOpen: (open: boolean, reason: DrawerDismissReason | PopoverDismissReason) => typeof Message.Type; readonly onSettled: (open: boolean) => typeof Message.Type },
+        overlay: {
+            readonly open: boolean;
+            readonly complete: (value: Answer) => Effect.Effect<void>;
+            readonly answer: (value: Answer) => typeof Message.Type;
+            readonly onOpen: (open: boolean, reason: DrawerDismissReason | PopoverDismissReason) => typeof Message.Type;
+            readonly onSettled: (open: boolean) => typeof Message.Type;
+        },
     ) => Drawing,
-    { dismiss = () => Effect.fail(UiError.of({ _tag: 'Refused' }, 'overlay')), lane }: { readonly dismiss?: ((reason: DrawerDismissReason | PopoverDismissReason) => Effect.Effect<Option.Option<Answer>, UiError>) | undefined; readonly lane?: Semaphore.Semaphore | undefined } = {},
+    { dismiss = () => Effect.fail(UiError.of({ _tag: 'Rejected' }, 'overlay')), semaphore }: { readonly dismiss?: ((reason: DrawerDismissReason | PopoverDismissReason) => Effect.Effect<Option.Option<Answer>, UiError>) | undefined; readonly semaphore?: Semaphore.Semaphore | undefined } = {},
 ): Effect.Effect<Answer, UiError, AtomRegistry.AtomRegistry> => {
     const present = Effect.gen(function* () {
         const registry = yield* AtomRegistry.AtomRegistry;
-        const entries = entriesOf(yield* HostName);
+        const entries = entriesByHost(yield* HostName);
         const result = yield* Deferred.make<Answer, UiError>();
         const mounted = yield* Deferred.make<void>();
         const updateEntries = (update: (current: readonly Entry[]) => readonly Entry[]) =>
@@ -90,7 +96,7 @@ const open = <Answer>(
                     open: isOpen,
                     complete,
                     answer: (value) => Message.Requested({ effect: complete(value) }),
-                    onOpen: (requestsOpen, reason) => (requestsOpen ? Message.Opened() : Message.Requested({ effect: requestDismissal(reason) })),
+                    onOpen: (isOpening, reason) => (isOpening ? Message.Opened() : Message.Requested({ effect: requestDismissal(reason) })),
                     onSettled: (hasOpened) => (hasOpened ? Message.Opened() : Message.Requested({ effect: remove })),
                 }),
         };
@@ -98,7 +104,7 @@ const open = <Answer>(
         yield* Effect.raceFirst(Deferred.await(mounted), Effect.repeat(awaitFrame, { times: 1 }).pipe(Effect.andThen(Effect.fail(UiError.of({ _tag: 'Unhosted' }, 'overlay')))));
         return yield* Deferred.await(result);
     }).pipe(Effect.scoped);
-    return lane === undefined ? present : lane.withPermit(present);
+    return semaphore === undefined ? present : semaphore.withPermit(present);
 };
 
 const Overlay = Object.assign(OverlayHost, { open, HostName });

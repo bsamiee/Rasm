@@ -101,7 +101,7 @@ describe('page text', () => {
         'finds $query $found times under $matching',
         Effect.fnUntraced(function* ({ query, matching, found }) {
             const document = yield* samplePdf({ lines: ['Cafe summary RESUME'], draw: (page) => page.drawText('#4291 and #8820', { x: 72, y: 792 - 72 - 14 }) });
-            yield* Annotation.stamp(document, [0], { content: Annotation.Content.cases.Text.make({ text: '\u{130}', font: 'Helvetica', size: 24 }), placement: Box.make({ x: 72, y: 400, width: 100, height: 60 }) });
+            yield* Annotation.stamp(document, [0], { content: Annotation.StampContent.cases.Text.make({ text: '\u{130}', font: 'Helvetica', size: 24 }), placement: Box.make({ x: 72, y: 400, width: 100, height: 60 }) });
             const layout = yield* Effect.flatMap(document.page(0), (page) => TextLayout.of(page));
             assert.strictEqual(layout.search(query, matching).length, found);
         }),

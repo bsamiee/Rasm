@@ -66,7 +66,7 @@ type Item = typeof Item.Type;
 
 const Reason = Schema.Literals(['type', 'large', 'surplus', 'unreadable']);
 
-const Refusal = Schema.Struct({ name: Schema.String, reason: Reason });
+const Rejection = Schema.Struct({ name: Schema.String, reason: Reason });
 
 const Messages = UiSchema.TaggedEnum({ Dragged: { event: ExternalDrop.Event }, RequestedPicker: {}, Selected: { files: Schema.Array(Schema.instanceOf(File)) }, Removed: { id: Schema.String } });
 
@@ -74,7 +74,7 @@ const Events = UiSchema.TaggedEnum({ Updated: { value: Schema.Array(Item) } });
 
 const Props = Schema.Struct({ value: Schema.Array(Item), accept: Schema.Array(Schema.String), directories: Schema.Boolean, multiple: Schema.Boolean, maximumSize: Schema.optional(Schema.ByteSize), maximumCount: Schema.optional(Schema.Int), locked: Schema.Boolean });
 
-const Model = Schema.Struct({ isDraggedOver: Schema.Boolean, refusals: Schema.Array(Refusal) });
+const Model = Schema.Struct({ isDraggedOver: Schema.Boolean, rejections: Schema.Array(Rejection) });
 
 interface Limits {
     readonly accept?: readonly string[] | undefined;
@@ -105,21 +105,21 @@ const Preview = Mount.makeStream('InputFilePreview', { args: { file: Schema.inst
 
 const toItem = (file: File, path: string): Item => ({ id: `${path}:${file.size}:${file.lastModified}`, name: path, type: file.type, size: file.size, file });
 
-const toRefusals = (names: readonly string[], reason: typeof Reason.Type): readonly (typeof Refusal.Type)[] => names.map((name) => ({ name, reason }));
+const toRejections = (names: readonly string[], reason: typeof Reason.Type): readonly (typeof Rejection.Type)[] => names.map((name) => ({ name, reason }));
 
-const addItems = ($: Component.Update<typeof Model.Type, typeof Messages.Type, typeof Events.Type, typeof Props.Type>, added: readonly Item[], refusals: readonly (typeof Refusal.Type)[]) => {
+const addItems = ($: Component.Update<typeof Model.Type, typeof Messages.Type, typeof Events.Type, typeof Props.Type>, added: readonly Item[], rejections: readonly (typeof Rejection.Type)[]) => {
     const { value, multiple, maximumSize, maximumCount = added.length + value.length } = $.props;
     const currentItems = multiple ? value : [];
     const isTooLarge = ({ size = 0 }: Item) => maximumSize !== undefined && ByteSize.isGreaterThan(ByteSize.fromInputUnsafe(size), maximumSize);
     const newItems = Array.dedupeWith(added, (first, second) => first.id === second.id).filter((item) => !isTooLarge(item) && !currentItems.some(({ id }) => id === item.id));
     const [accepted, surplus] = Array.splitAt(newItems, multiple ? Math.max(0, maximumCount - currentItems.length) : 1);
     const listNames = (items: readonly Item[]) => items.map(({ name }) => name);
-    const nextModel = $.set({ isDraggedOver: false, refusals: [...refusals, ...toRefusals(listNames(added.filter(isTooLarge)), 'large'), ...toRefusals(listNames(surplus), 'surplus')] });
+    const nextModel = $.set({ isDraggedOver: false, rejections: [...rejections, ...toRejections(listNames(added.filter(isTooLarge)), 'large'), ...toRejections(listNames(surplus), 'surplus')] });
     return accepted.length === 0 ? nextModel : nextModel.emit(Events.Updated({ value: [...currentItems, ...accepted] }));
 };
 
 const FilePicker = Html.component({ name: 'InputFile', props: Props, model: Model, message: Messages, events: Events, reads: { locale: { provider: LocaleProvider, optional: true } }, restore: false }).make({
-    init: () => ({ isDraggedOver: false, refusals: [] }),
+    init: () => ({ isDraggedOver: false, rejections: [] }),
     update: {
         Dragged: ($, { event }) =>
             ExternalDrop.Event.match(event, {
@@ -129,7 +129,7 @@ const FilePicker = Html.component({ name: 'InputFile', props: Props, model: Mode
                     addItems(
                         $,
                         files.map(({ file, path }) => toItem(file, path)),
-                        [...toRefusals(rejected, 'type'), ...toRefusals(surplus, 'surplus'), ...toRefusals(unreadable, 'unreadable')],
+                        [...toRejections(rejected, 'type'), ...toRejections(surplus, 'surplus'), ...toRejections(unreadable, 'unreadable')],
                     ),
             }),
         RequestedPicker: ($) => ($.props.locked ? $.model : $.run(HtmlFiles.pick(({ files }) => Messages.Selected({ files }), { accept: $.props.accept, multiple: $.props.multiple }))),
@@ -138,27 +138,27 @@ const FilePicker = Html.component({ name: 'InputFile', props: Props, model: Mode
             return addItems(
                 $,
                 files.filter(isAccepted).map((file) => toItem(file, file.name)),
-                toRefusals(
+                toRejections(
                     files.filter((file) => !isAccepted(file)).map(({ name }) => name),
                     'type',
                 ),
             );
         },
         Removed: ($, { id }) =>
-            $.set({ isDraggedOver: false, refusals: [] })
+            $.set({ isDraggedOver: false, rejections: [] })
                 .run(Command.asNoop(HtmlCommand.Focus.make({ ref: BrowseButton })))
                 .emit(Events.Updated({ value: $.props.value.filter((item) => item.id !== id) })),
     },
-    parts: (p, { isDraggedOver, refusals }) => {
+    parts: (p, { isDraggedOver, rejections }) => {
         const { accept, directories, multiple, maximumSize, maximumCount, locked } = p.props;
         const { locale } = p.reads;
-        const words = texts(locale);
+        const labels = texts(locale);
         const format = Format.of(locale ?? new Intl.Locale('en'));
         return {
-            words,
+            labels,
             format,
-            limits: [maximumSize === undefined ? undefined : words.size(format.bytes(maximumSize)), maximumCount === undefined ? undefined : words.count(maximumCount)].filter(Predicate.isNotUndefined),
-            errors: refusals.map(({ name, reason }) => words[reason](name)),
+            limits: [maximumSize === undefined ? undefined : labels.size(format.bytes(maximumSize)), maximumCount === undefined ? undefined : labels.count(maximumCount)].filter(Predicate.isNotUndefined),
+            errors: rejections.map(({ name, reason }) => labels[reason](name)),
             target: p.part('div', (b) =>
                 b
                     .attr('data-dragging-over', isDraggedOver ? '' : undefined)
@@ -183,7 +183,7 @@ const draw = <Msg, R = never>(h: Html.H<Msg>, { value, accept = [], directories 
         key: frame.key,
         props: { value: value ?? [], accept, directories, multiple, maximumSize: maximumSize === undefined ? undefined : ByteSize.fromInputUnsafe(maximumSize), maximumCount, locked: frame.busy === true || (frame.disabled !== undefined && frame.disabled !== false) },
         onEmit: { Updated: (event) => (onCommit ?? onUpdate)?.(event.value) },
-        view: ({ words, format, limits, errors, target, browse, remove }) => {
+        view: ({ labels, format, limits, errors, target, browse, remove }) => {
             const iconButton = { variant: 'ghost', size: 'xs', shape: 'square' } as const;
             const drawItem = (item: Item) => {
                 const { progress, failed } = status?.(item) ?? {};
@@ -196,16 +196,16 @@ const draw = <Msg, R = never>(h: Html.H<Msg>, { value, accept = [], directories 
                         description: failed ?? (item.size === undefined ? undefined : format.bytes(ByteSize.fromInputUnsafe(item.size))),
                         leading: isPicture ? thumbnail : Icon(h, FileText),
                         trailing: [
-                            progress === undefined || failed !== undefined ? undefined : h.progress.key('progress').attrs({ value: `${progress}`, 'aria-label': words.progress(item.name) }),
+                            progress === undefined || failed !== undefined ? undefined : h.progress.key('progress').attrs({ value: `${progress}`, 'aria-label': labels.progress(item.name) }),
                             renderItem === undefined ? undefined : h.span.key('content').children(renderItem(item)),
                             failed === undefined || onRetry === undefined
                                 ? undefined
                                 : decorate(h.button.key('retry'), 'button', iconButton)
-                                      .attrs({ type: 'button', 'aria-label': words.retry(item.name) })
+                                      .attrs({ type: 'button', 'aria-label': labels.retry(item.name) })
                                       .on('click', () => onRetry(item))
                                       .children(Icon(h, RotateCw)),
                             remove(decorate(h.button.key('remove'), 'button', iconButton), item.id)
-                                .attr('aria-label', words.remove(item.name))
+                                .attr('aria-label', labels.remove(item.name))
                                 .disabled(frame.busy === true)
                                 .children(Icon(h, X)),
                         ],
@@ -213,10 +213,10 @@ const draw = <Msg, R = never>(h: Html.H<Msg>, { value, accept = [], directories 
                     decorate(h.li.key(item.id), 'item', { tone: failed === undefined ? undefined : 'danger' }),
                 );
             };
-            return InputField(h, { ...frame, description: [frame.description, ...limits].filter(Predicate.isNotUndefined).join('. ') || undefined, errors: [...(frame.errors ?? []), ...errors], named: 'legend', filled: (value ?? []).length > 0 }, (field) =>
+            return InputField(h, { ...frame, description: [frame.description, ...limits].filter(Predicate.isNotUndefined).join('. ') || undefined, errors: [...(frame.errors ?? []), ...errors], labelElement: 'legend', filled: (value ?? []).length > 0 }, (field) =>
                 target(field.group(h.div))
                     .attr('part', 'files')
-                    .children(h.div.attr('part', 'dropZone').children(browse(field.member(decorate(h.button, 'button'))).children(words.choose(multiple)), h.span.children(words.hint(multiple))), value === null || value.length === 0 ? undefined : h.ul.attr('aria-label', frame.label).children(value.map(drawItem))),
+                    .children(h.div.attr('part', 'dropZone').children(browse(field.member(decorate(h.button, 'button'))).children(labels.choose(multiple)), h.span.children(labels.hint(multiple))), value === null || value.length === 0 ? undefined : h.ul.attr('aria-label', frame.label).children(value.map(drawItem))),
             );
         },
     });

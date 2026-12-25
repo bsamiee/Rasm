@@ -2,6 +2,7 @@ import { join, posix, resolve } from 'node:path';
 import { detectPackageManager } from '@nx/devkit';
 import { getCatalogManager, getLockFileName, globWithWorkspaceContext } from '@nx/devkit/internal';
 import { executor } from '@rasm/nx/executor';
+import { newestRelease } from '@rasm/nx/release/newest-release';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { runProcess } from '@rasm/process/run';
 import { Array, Boolean, Cache, Cause, Console, DateTime, Effect, FileSystem, HashSet, Match, Option, Order, pipe, Record, Result, Schema, Semaphore, SemVer, Struct, UndefinedOr } from 'effect';
@@ -10,7 +11,7 @@ import { installPackageToTmpAsync } from 'nx/src/devkit-internals';
 import { fetchRegistryMetadata } from 'nx/src/utils/min-release-age/packument';
 import { packageRegistryView, parseRegistryViewJson } from 'nx/src/utils/package-manager';
 import { CST, Parser } from 'yaml';
-import { Supported } from '#/supported';
+import { SupportedVersions } from '#/supported-versions';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -60,7 +61,7 @@ const upgrade = executor(
     Schema.Struct({
         dryRun: executor.dryRun,
         lock: Schema.String.pipe(Schema.NonEmptyArray, Schema.Array).annotate({ description: 'Commands run in order from the workspace root once a pin moves' }),
-        supported: Supported.Source.pipe(Schema.optionalKey).annotate({ description: 'JSON file of an installed package, or of its optional dependency, whose object at path keys registry names to objects keyed by the versions each name is limited to' }),
+        supported: SupportedVersions.Source.pipe(Schema.optionalKey).annotate({ description: 'JSON file of an installed package, or of its optional dependency, whose object at path keys registry names to objects keyed by the versions each name is limited to' }),
         aligned: executor.defaulted(Schema.Record(Schema.String, Schema.String.pipe(Schema.Array)), {}, 'Named groups of package names or globs whose pins move together, each member taking the versions a supported member is limited to'),
     }).annotate({
         description:
@@ -101,7 +102,7 @@ const upgrade = executor(
             Effect.forEach(
                 paths,
                 Effect.fnUntraced(function* (file) {
-                    const tokens = Option.toArray(yield* NxWorkspace.read(join(root, file))).flatMap((text) => [...new Parser().parse(text)]);
+                    const tokens = Option.toArray(yield* NxWorkspace.readOptional(join(root, file))).flatMap((text) => [...new Parser().parse(text)]);
                     return tokens.flatMap(pinRows).map((row) => ({ ...row, file, outside, tokens }));
                 }),
                 { concurrency: 'unbounded' },
@@ -131,7 +132,7 @@ const upgrade = executor(
                     const candidates = Option.match(bounds, { onNone: () => Record.toEntries(distTags), onSome: (held) => (held[registry] ?? []).map((text) => ['supported', text] as const) });
                     const newer = candidates
                         .flatMap(([tag, text]) => Option.toArray(Option.all({ tag: Option.some(tag), version: Result.getSuccess(SemVer.parse(text)), published: Record.get(time, text) })))
-                        .filter((head) => releaseOrder(head, { version, published }) > 0 && DateTime.isGreaterThanOrEqualTo(head.published, published))
+                        .filter((head) => releaseOrder(head, { version, published }) > 0 && DateTime.isGreaterThanOrEqualTo(head.published, published) && (Option.isSome(bounds) || Option.isSome(newestRelease([{ version, published }, head], version))))
                         .toSorted(Order.flip(releaseOrder));
                     const head = yield* Effect.findFirst(
                         newer,
@@ -214,7 +215,7 @@ const upgrade = executor(
             UndefinedOr.match(supported, {
                 onUndefined: () => Effect.succeed(Record.empty<string, readonly string[]>()),
                 onDefined: (source) =>
-                    Effect.map(Supported.read(source, join(base, 'package.json')), ({ versions }) => {
+                    Effect.map(SupportedVersions.read(source, join(base, 'package.json')), ({ versions }) => {
                         const grouped = pinned.flatMap(({ registry }) =>
                             Record.values(aligned)
                                 .filter((globs) => globs.some((glob) => posix.matchesGlob(registry, glob)))

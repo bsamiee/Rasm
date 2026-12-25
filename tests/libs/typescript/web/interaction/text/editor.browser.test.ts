@@ -14,9 +14,9 @@ const focus = Effect.sync(() => field.element().focus());
 
 const open = Effect.fnUntraced(function* (state: Parameters<typeof openCase>[0]) {
     const opened = yield* openCase(state);
-    yield* opened.keys('{Tab}');
-    yield* opened.focused(field);
-    return { ...opened, value: (markup: string) => opened.reads('Value', markup), caret: (at: string) => opened.reads('Selection', at) };
+    yield* opened.keyboard('{Tab}');
+    yield* opened.expectFocus(field);
+    return { ...opened, value: (markup: string) => opened.expectStatus('Value', markup), caret: (at: string) => opened.expectStatus('Selection', at) };
 });
 
 const shows = (text: string) => Effect.promise(() => expect.poll(() => field.element().textContent).toBe(text));
@@ -65,14 +65,14 @@ describe('typing', () => {
         'writes, moves, selects and deletes in a line as a text area does',
         { strokes: Schema.Array(Stroke).check(Schema.isMinLength(1), Schema.isMaxLength(30)) },
         Effect.fnUntraced(function* ({ strokes }) {
-            const { container, keys, mod } = yield* open(EditorCases.plain);
+            const { container, keyboard, mod } = yield* open(EditorCases.plain);
             const area = document.createElement('textarea');
             const written = strokes.map(({ held, key }) => (held === '' ? key : `{${held === 'Mod' ? mod : held}>}${key}{/${held === 'Mod' ? mod : held}}`)).join('');
             area.wrap = 'off';
             container.append(area);
-            yield* keys(written);
+            yield* keyboard(written);
             area.focus();
-            yield* keys(written);
+            yield* keyboard(written);
             yield* matches(area);
         }),
         { arbitrary: { runs: 50 }, timeout: 60_000 },
@@ -81,17 +81,17 @@ describe('typing', () => {
     it.live(
         'goes to both ends of a line, an empty last one included',
         Effect.fnUntraced(function* () {
-            const { caret, chord, keys } = yield* open(EditorCases.plain);
-            yield* keys('ab{Enter}cd{Enter}{Home}');
+            const { caret, pressShortcut, keyboard } = yield* open(EditorCases.plain);
+            yield* keyboard('ab{Enter}cd{Enter}{Home}');
             yield* caret('6-6');
-            yield* keys('{End}');
+            yield* keyboard('{End}');
             yield* caret('6-6');
-            yield* chord('{ArrowRight}');
-            yield* keys('{Shift>}{ArrowLeft}{/Shift}');
+            yield* pressShortcut('{ArrowRight}');
+            yield* keyboard('{Shift>}{ArrowLeft}{/Shift}');
             yield* caret('5-6');
-            yield* keys('{ArrowRight}{ArrowUp}{End}');
+            yield* keyboard('{ArrowRight}{ArrowUp}{End}');
             yield* caret('5-5');
-            yield* keys('{Home}');
+            yield* keyboard('{Home}');
             yield* caret('3-3');
         }),
     );
@@ -99,14 +99,14 @@ describe('typing', () => {
     it.live(
         'is taken back word by word, and put back',
         Effect.fnUntraced(function* () {
-            const { chord, keys, value } = yield* open(EditorCases.empty);
-            yield* keys('plan the roof');
+            const { pressShortcut, keyboard, value } = yield* open(EditorCases.empty);
+            yield* keyboard('plan the roof');
             yield* value('plan the roof');
-            yield* chord('z');
+            yield* pressShortcut('z');
             yield* value('plan the ');
-            yield* chord('z');
+            yield* pressShortcut('z');
             yield* value('plan ');
-            yield* chord('{Shift>}z{/Shift}');
+            yield* pressShortcut('{Shift>}z{/Shift}');
             yield* value('plan the ');
         }),
     );
@@ -114,10 +114,10 @@ describe('typing', () => {
     it.live(
         'starts a new step where the caret moved',
         Effect.fnUntraced(function* () {
-            const { chord, keys, value } = yield* open(EditorCases.empty);
-            yield* keys('roof{ArrowLeft}{ArrowLeft}xy');
+            const { pressShortcut, keyboard, value } = yield* open(EditorCases.empty);
+            yield* keyboard('roof{ArrowLeft}{ArrowLeft}xy');
             yield* value('roxyof');
-            yield* chord('z');
+            yield* pressShortcut('z');
             yield* value('roof');
         }),
     );
@@ -125,13 +125,13 @@ describe('typing', () => {
     it.live(
         'sends on Enter, breaks the line with Shift, and gives the sent text back on undo',
         Effect.fnUntraced(function* () {
-            const { chord, keys, reads, value } = yield* open(EditorCases.empty);
-            yield* keys('one{Shift>}{Enter}{/Shift}two');
+            const { pressShortcut, keyboard, expectStatus, value } = yield* open(EditorCases.empty);
+            yield* keyboard('one{Shift>}{Enter}{/Shift}two');
             yield* value('one\ntwo');
-            yield* keys('{Enter}');
-            yield* reads('Sent', 'one\ntwo');
+            yield* keyboard('{Enter}');
+            yield* expectStatus('Sent', 'one\ntwo');
             yield* value('');
-            yield* chord('z');
+            yield* pressShortcut('z');
             yield* value('one\ntwo');
         }),
     );
@@ -139,27 +139,27 @@ describe('typing', () => {
     it.live(
         'keeps one line where the field has one',
         Effect.fnUntraced(function* () {
-            const { keys, reads, value } = yield* open(EditorCases.singleLine);
+            const { keyboard, expectStatus, value } = yield* open(EditorCases.singleLine);
             yield* paste(carrying({ 'text/plain': 'one\ntwo' }));
             yield* value('one two');
-            yield* keys(' and a line much longer than its field');
+            yield* keyboard(' and a line much longer than its field');
 
             expect(field.element().scrollLeft).toBeGreaterThan(0);
 
-            yield* keys('{Enter}');
-            yield* reads('Sent', 'one two and a line much longer than its field');
+            yield* keyboard('{Enter}');
+            yield* expectStatus('Sent', 'one two and a line much longer than its field');
         }),
     );
 
     it.live(
         'can be rewritten by its owner without losing the caret or a step',
         Effect.fnUntraced(function* () {
-            const { chord, keys, value } = yield* open(EditorCases.empty);
-            yield* keys('done :tada:');
+            const { pressShortcut, keyboard, value } = yield* open(EditorCases.empty);
+            yield* keyboard('done :tada:');
             yield* value('done 🎉');
-            yield* keys('!');
+            yield* keyboard('!');
             yield* value('done 🎉!');
-            yield* chord('zz');
+            yield* pressShortcut('zz');
             yield* value('done :tada:');
         }),
     );
@@ -167,16 +167,16 @@ describe('typing', () => {
     it.live(
         'keeps the caret, its steps and the changes of its owner on a page busier than the keys',
         Effect.fnUntraced(function* () {
-            const { caret, chord, keys, value } = yield* open(EditorCases.busy);
-            yield* keys('plan');
+            const { caret, pressShortcut, keyboard, value } = yield* open(EditorCases.busy);
+            yield* keyboard('plan');
             yield* value('plan');
-            yield* chord('z');
+            yield* pressShortcut('z');
             yield* value('');
-            yield* keys('roof{ArrowLeft}{ArrowLeft}xy');
+            yield* keyboard('roof{ArrowLeft}{ArrowLeft}xy');
             yield* value('roxyof');
-            yield* chord('z');
+            yield* pressShortcut('z');
             yield* value('roof');
-            yield* keys('{End} :tada:!');
+            yield* keyboard('{End} :tada:!');
             yield* value('roof 🎉!');
             yield* caret('8-8');
         }),
@@ -185,15 +185,15 @@ describe('typing', () => {
     it.live(
         'gives back what its owner refuses, and no step for it',
         Effect.fnUntraced(function* () {
-            const { chord, keys, value } = yield* open(EditorCases.limited);
-            yield* keys('plan');
+            const { pressShortcut, keyboard, value } = yield* open(EditorCases.limited);
+            yield* keyboard('plan');
             yield* value('pla');
             yield* shows('pla');
-            yield* keys('n');
+            yield* keyboard('n');
             yield* shows('pla');
-            yield* keys('{Backspace}');
+            yield* keyboard('{Backspace}');
             yield* value('pl');
-            yield* chord('zz');
+            yield* pressShortcut('zz');
             yield* value('');
             yield* shows('');
         }),
@@ -202,8 +202,8 @@ describe('typing', () => {
     it.live(
         'changes nothing in a field that is read only',
         Effect.fnUntraced(function* () {
-            const { keys, value } = yield* open(EditorCases.readOnly);
-            yield* keys('x{Backspace}');
+            const { keyboard, value } = yield* open(EditorCases.readOnly);
+            yield* keyboard('x{Backspace}');
             yield* paste(carrying({ 'text/plain': 'one' }));
             yield* value('Ask [@Ada](person:ada)');
         }),
@@ -214,20 +214,20 @@ describe('token', () => {
     it.live(
         'is one step for an arrow',
         Effect.fnUntraced(function* () {
-            const { caret, keys, value } = yield* open(EditorCases.addressed);
+            const { caret, keyboard, value } = yield* open(EditorCases.addressed);
             yield* caret('14-14');
-            yield* keys(times('ArrowLeft', 9));
+            yield* keyboard(times('ArrowLeft', 9));
             yield* caret('5-5');
-            yield* keys('{ArrowLeft}');
+            yield* keyboard('{ArrowLeft}');
             yield* caret('4-4');
-            yield* keys('{ArrowRight}');
+            yield* keyboard('{ArrowRight}');
             yield* caret('5-5');
-            yield* keys('{Shift>}{ArrowLeft}{/Shift}');
+            yield* keyboard('{Shift>}{ArrowLeft}{/Shift}');
             yield* caret('4-5');
 
             expect(field.element().querySelector('[data-selected]')?.textContent).toBe('Ada person');
 
-            yield* keys('Bo');
+            yield* keyboard('Bo');
             yield* value('Ask Bo about it');
         }),
     );
@@ -235,13 +235,13 @@ describe('token', () => {
     it.live(
         'goes whole by one key from either side, and comes back',
         Effect.fnUntraced(function* () {
-            const { chord, keys, value } = yield* open(EditorCases.addressed);
-            yield* keys(times('ArrowLeft', 9));
-            yield* keys('{Backspace}');
+            const { pressShortcut, keyboard, value } = yield* open(EditorCases.addressed);
+            yield* keyboard(times('ArrowLeft', 9));
+            yield* keyboard('{Backspace}');
             yield* value('Ask  about it');
-            yield* chord('z');
+            yield* pressShortcut('z');
             yield* value('Ask [@Ada](person:ada) about it');
-            yield* keys('{ArrowLeft}{Delete}');
+            yield* keyboard('{ArrowLeft}{Delete}');
             yield* value('Ask  about it');
         }),
     );
@@ -249,8 +249,8 @@ describe('token', () => {
     it.live(
         'keeps text typed on both of its sides',
         Effect.fnUntraced(function* () {
-            const { keys, value } = yield* open(EditorCases.selecting);
-            yield* keys('!{ArrowLeft}{ArrowLeft}the ');
+            const { keyboard, value } = yield* open(EditorCases.selecting);
+            yield* keyboard('!{ArrowLeft}{ArrowLeft}the ');
             yield* value('Ask the [@Ada](person:ada)!');
         }),
     );
@@ -258,11 +258,11 @@ describe('token', () => {
     it.live(
         'is selected before it goes',
         Effect.fnUntraced(function* () {
-            const { caret, keys, value } = yield* open(EditorCases.selecting);
-            yield* keys('{Backspace}');
+            const { caret, keyboard, value } = yield* open(EditorCases.selecting);
+            yield* keyboard('{Backspace}');
             yield* caret('4-5');
             yield* value('Ask [@Ada](person:ada)');
-            yield* keys('{Backspace}');
+            yield* keyboard('{Backspace}');
             yield* value('Ask ');
         }),
     );
@@ -270,24 +270,24 @@ describe('token', () => {
     it.live(
         'turns back into what was typed, with its suggestions',
         Effect.fnUntraced(function* () {
-            const { keys, reads, value } = yield* open(EditorCases.reverting);
-            yield* keys('{Backspace}');
+            const { keyboard, expectStatus, value } = yield* open(EditorCases.reverting);
+            yield* keyboard('{Backspace}');
             yield* value('Ask @ada');
-            yield* reads('Offered', '*Ada');
+            yield* expectStatus('Offered', '*Ada');
         }),
     );
 
     it.live(
         'travels through the clipboard, and leaves its label to other fields',
         Effect.fnUntraced(function* () {
-            const { chord, keys, value } = yield* open(EditorCases.addressed);
+            const { pressShortcut, keyboard, value } = yield* open(EditorCases.addressed);
             yield* select(0, 0);
             yield* Effect.promise(() => userEvent.cut());
             yield* value(' about it');
-            yield* keys(times('ArrowRight', 9));
+            yield* keyboard(times('ArrowRight', 9));
             yield* Effect.promise(() => userEvent.paste());
             yield* value(' about itAsk [@Ada](person:ada)');
-            yield* chord('z');
+            yield* pressShortcut('z');
             yield* value(' about it');
         }),
     );
@@ -297,32 +297,32 @@ describe('trigger', () => {
     it.live(
         'offers what fits while it is typed, and puts the choice in its place',
         Effect.fnUntraced(function* () {
-            const { chord, keys, reads, value } = yield* open(EditorCases.empty);
-            yield* keys('Ask @a');
-            yield* reads('Offered', '*Ada Alan');
-            yield* reads('Query', 'a placed');
-            yield* keys('{ArrowDown}');
-            yield* reads('Offered', 'Ada *Alan');
-            yield* keys('{Enter>3/}');
+            const { pressShortcut, keyboard, expectStatus, value } = yield* open(EditorCases.empty);
+            yield* keyboard('Ask @a');
+            yield* expectStatus('Offered', '*Ada Alan');
+            yield* expectStatus('Query', 'a placed');
+            yield* keyboard('{ArrowDown}');
+            yield* expectStatus('Offered', 'Ada *Alan');
+            yield* keyboard('{Enter>3/}');
             yield* value('Ask [@Alan](person:alan) ');
-            yield* reads('Sent', '');
-            yield* reads('Query', 'none');
-            yield* chord('z');
+            yield* expectStatus('Sent', '');
+            yield* expectStatus('Query', 'none');
+            yield* pressShortcut('z');
             yield* value('Ask @a');
-            yield* reads('Query', 'none');
+            yield* expectStatus('Query', 'none');
         }),
     );
 
     it.live(
         'goes on with the same query after a choice with Shift',
         Effect.fnUntraced(function* () {
-            const { keys, reads, value } = yield* open(EditorCases.empty);
-            yield* keys('@a');
-            yield* reads('Offered', '*Ada Alan');
-            yield* keys('{Shift>}{Enter}{/Shift}');
+            const { keyboard, expectStatus, value } = yield* open(EditorCases.empty);
+            yield* keyboard('@a');
+            yield* expectStatus('Offered', '*Ada Alan');
+            yield* keyboard('{Shift>}{Enter}{/Shift}');
             yield* value('[@Ada](person:ada) @a');
-            yield* reads('Offered', '*Ada Alan');
-            yield* keys('{Tab}');
+            yield* expectStatus('Offered', '*Ada Alan');
+            yield* keyboard('{Tab}');
             yield* value('[@Ada](person:ada) [@Ada](person:ada) ');
         }),
     );
@@ -330,54 +330,54 @@ describe('trigger', () => {
     it.live(
         'stays closed after Escape until its sign is typed again, it is asked for, or the field is left',
         Effect.fnUntraced(function* () {
-            const { focused, keys, reads } = yield* open(EditorCases.empty);
-            yield* keys('@a');
-            yield* reads('Query', 'a placed');
-            yield* keys('{Escape}');
-            yield* reads('Query', 'none');
-            yield* focused(field);
-            yield* keys('l');
-            yield* reads('Query', 'none');
-            yield* keys('{Control>} {/Control}');
-            yield* reads('Query', 'al placed');
-            yield* keys('{Escape}{Backspace}{Backspace}{Backspace}@');
-            yield* reads('Query', ' placed');
-            yield* keys('{Escape}');
+            const { expectFocus, keyboard, expectStatus } = yield* open(EditorCases.empty);
+            yield* keyboard('@a');
+            yield* expectStatus('Query', 'a placed');
+            yield* keyboard('{Escape}');
+            yield* expectStatus('Query', 'none');
+            yield* expectFocus(field);
+            yield* keyboard('l');
+            yield* expectStatus('Query', 'none');
+            yield* keyboard('{Control>} {/Control}');
+            yield* expectStatus('Query', 'al placed');
+            yield* keyboard('{Escape}{Backspace}{Backspace}{Backspace}@');
+            yield* expectStatus('Query', ' placed');
+            yield* keyboard('{Escape}');
             yield* Effect.sync(() => field.element().blur());
             yield* focus;
-            yield* keys('a');
-            yield* reads('Query', 'a placed');
+            yield* keyboard('a');
+            yield* expectStatus('Query', 'a placed');
         }),
     );
 
     it.live(
         'closes when the caret leaves it, and opens for no caret that comes back',
         Effect.fnUntraced(function* () {
-            const { keys, reads } = yield* open(EditorCases.empty);
-            yield* keys('x @a');
-            yield* reads('Query', 'a placed');
-            yield* keys(times('ArrowLeft', 3));
-            yield* reads('Query', 'none');
-            yield* keys(times('ArrowRight', 3));
-            yield* reads('Selection', '4-4');
-            yield* reads('Query', 'none');
+            const { keyboard, expectStatus } = yield* open(EditorCases.empty);
+            yield* keyboard('x @a');
+            yield* expectStatus('Query', 'a placed');
+            yield* keyboard(times('ArrowLeft', 3));
+            yield* expectStatus('Query', 'none');
+            yield* keyboard(times('ArrowRight', 3));
+            yield* expectStatus('Selection', '4-4');
+            yield* expectStatus('Query', 'none');
         }),
     );
 
     it.live(
         'opens from a button beside the field, once the field has focus',
         Effect.fnUntraced(function* () {
-            const { keys, reads } = yield* openCase(EditorCases.empty);
+            const { keyboard, expectStatus } = yield* openCase(EditorCases.empty);
             const mention = Effect.promise(() => userEvent.click(page.getByRole('button', { name: 'Mention' })));
             yield* mention;
-            yield* reads('Value', '@');
-            yield* reads('Query', 'none');
+            yield* expectStatus('Value', '@');
+            yield* expectStatus('Query', 'none');
             yield* focus;
-            yield* reads('Offered', '*Ada Alan');
-            yield* keys('{Enter}');
+            yield* expectStatus('Offered', '*Ada Alan');
+            yield* keyboard('{Enter}');
             yield* mention;
-            yield* reads('Value', '[@Ada](person:ada) @');
-            yield* reads('Offered', '*Ada Alan');
+            yield* expectStatus('Value', '[@Ada](person:ada) @');
+            yield* expectStatus('Offered', '*Ada Alan');
         }),
     );
 });

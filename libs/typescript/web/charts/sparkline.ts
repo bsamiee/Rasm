@@ -3,7 +3,7 @@ import { Schema } from 'effect';
 import { Html } from 'effect/ui/html';
 import { ChartProvider } from '#/provider';
 import { compileScene } from '#/scene/compile';
-import { Drawing } from '#/scene/draw';
+import { Drawing } from '#/scene/drawing';
 
 // --- [VALUES] --------------------------------------------------------------------------
 

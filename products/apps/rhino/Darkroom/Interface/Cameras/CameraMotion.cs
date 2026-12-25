@@ -55,7 +55,7 @@ internal static class CameraMotion {
                 .Map(static held => held.FrameCount).Bracket().OnMainThread
             let inherited = entry.Series
             let sequence = new AnimationSequence(authored, int.Max(MinimumFrames(authored), inherited.Map(static series => series.Count)
-                .IfNone(nativeFrames > 1 ? nativeFrames : 96)), "", None, None, AnimationQuality.Rendered)
+                .IfNone(nativeFrames > 1 ? nativeFrames : 96)), None, None, None, AnimationQuality.Rendered)
             let series = inherited.Map(value => value with { Sequence = sequence }).IfNone(() => new AnimationSeries(sequence))
             from saved in existing.IsSome ? Changed(room, entry, series, Some(camera))
                 : Validated(room.Document, entry, camera, series).Bind(_ => ViewRows.SavedCamera(room,

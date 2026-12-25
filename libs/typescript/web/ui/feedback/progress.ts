@@ -103,11 +103,11 @@ const FeedbackProgress = <Msg>(h: Localized<Msg>, options: Options<Msg>) => {
         legendRanges.length === 0
             ? undefined
             : h.ul.attr('part', 'FeedbackProgress-legend').children(
-                  legendRanges.map(({ id, label: itemLabel, text: itemText, tone: itemTone, fraction: rounded }) =>
+                  legendRanges.map(({ id, label: itemLabel, text: itemText, tone: itemTone, fraction: roundedFraction }) =>
                       h.li
                           .key(id)
                           .attr('data-tone', itemTone)
-                          .children(h.span.attrs({ part: 'FeedbackProgress-swatch', 'aria-hidden': 'true' }), h.span.children(itemLabel), h.span.attr('part', 'FeedbackProgress-share').children(itemText ?? formatPercent(rounded))),
+                          .children(h.span.attrs({ part: 'FeedbackProgress-swatch', 'aria-hidden': 'true' }), h.span.children(itemLabel), h.span.attr('part', 'FeedbackProgress-share').children(itemText ?? formatPercent(roundedFraction))),
                   ),
               ),
         status === undefined ? undefined : decorate(h.p.attrs({ role: 'status', 'aria-live': role === 'progressbar' && !isComplete ? 'off' : undefined }), 'description').children(status),

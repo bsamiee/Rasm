@@ -1,6 +1,6 @@
 import { d, std } from 'typegpu';
+import { ShaderInputs } from '#/shaders/inputs.gpu';
 import { Program } from '#/shaders/program.gpu';
-import { Site } from '#/shaders/site.gpu';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -14,9 +14,9 @@ const Waves = Program.field({
         let crest = d.f32(0);
         let tint = d.f32(0);
         for (let layer = 0; layer < d.i32(params.layers); layer += 1) {
-            const at = d.f32(layer);
-            const heading = std.radians(params.angle + at * params.fan);
-            const phase = std.dot(p, d.vec2f(std.cos(heading), std.sin(heading))) * params.frequency * (1 + at * 0.31) + at * 0.37 - Site.time() * params.speed;
+            const index = d.f32(layer);
+            const heading = std.radians(params.angle + index * params.fan);
+            const phase = std.dot(p, d.vec2f(std.cos(heading), std.sin(heading))) * params.frequency * (1 + index * 0.31) + index * 0.37 - ShaderInputs.time() * params.speed;
             const height = std.pow(0.5 + 0.5 * std.cos(Math.PI * 2 * phase), params.sharpness);
             tint = std.select(tint, std.fract(phase * 0.5), height > crest);
             crest = std.max(crest, height);

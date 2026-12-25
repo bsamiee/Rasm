@@ -1,18 +1,18 @@
 import { assert, describe, it } from '@effect/vitest';
 import { Raster } from '@rasm/pdf/content/raster';
 import { TextLayout } from '@rasm/pdf/content/text-layout';
-import { Document } from '@rasm/pdf/document';
+import { PdfDocument } from '@rasm/pdf/document';
 import { Annotation } from '@rasm/pdf/interactive/annotation';
 import { FormField } from '@rasm/pdf/interactive/form-field';
 import { Box } from '@rasm/vector/primitives/box';
 import { Effect, Option } from 'effect';
 import { pageTexts } from '#/page-texts';
-import { qpdf } from '#/qpdf';
+import { readWithQpdf } from '#/read-with-qpdf';
 import { samplePdf } from '#/sample-pdf';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const values = (document: Document) =>
+const values = (document: PdfDocument) =>
     FormField.list(document).pipe(
         Effect.map((fields) =>
             Object.fromEntries(
@@ -62,7 +62,7 @@ describe('form fields', () => {
         'creates a field of every kind at its place on the page',
         Effect.fnUntraced(function* () {
             const document = yield* form;
-            const read = yield* qpdf(yield* document.bytes);
+            const read = yield* readWithQpdf(yield* document.bytes);
             const fields = yield* FormField.list(document);
             assert.deepStrictEqual(
                 [0, 1, 2, 3, 4, 5].map((index) => [read('trailer', '/Root', '/AcroForm', '/Fields', index, '/T'), read('trailer', '/Root', '/AcroForm', '/Fields', index, '/FT')]),
@@ -86,8 +86,8 @@ describe('form fields', () => {
             const document = yield* form;
             yield* FormField.fill(document, FILLED);
             const bytes = yield* document.save();
-            const read = yield* qpdf(bytes);
-            assert.deepStrictEqual(yield* Effect.flatMap(Document.open(bytes), values), FILLED);
+            const read = yield* readWithQpdf(bytes);
+            assert.deepStrictEqual(yield* Effect.flatMap(PdfDocument.open(bytes), values), FILLED);
             assert.deepStrictEqual(
                 [0, 3, 4].map((index) => read('trailer', '/Root', '/AcroForm', '/Fields', index, '/V')),
                 ['u:A1B2C', 'u:DE', ['u:alpha', 'u:gamma']],
@@ -100,7 +100,7 @@ describe('form fields', () => {
         Effect.fnUntraced(function* () {
             const document = yield* samplePdf({});
             const { reason } = yield* Effect.flip(document.transact('Add', FormField.create(document, [FormField.Definition.Signature({ name: 'approval' })])));
-            assert.deepStrictEqual([reason, (yield* qpdf(document))('trailer', '/Root', '/AcroForm')], [{ _tag: 'Invalid' }, undefined]);
+            assert.deepStrictEqual([reason, (yield* readWithQpdf(document))('trailer', '/Root', '/AcroForm')], [{ _tag: 'Invalid' }, undefined]);
         }),
     );
 
@@ -125,7 +125,7 @@ describe('form fields', () => {
             yield* Annotation.flatten(document, { widgets: false });
             const alive = yield* FormField.list(document);
             yield* Annotation.flatten(document);
-            yield* qpdf(document);
+            yield* readWithQpdf(document);
             const [text = ''] = yield* pageTexts(document);
             assert.deepStrictEqual([alive.length, yield* FormField.list(document), ['A1B2C', 'US', 'DE', 'JP'].filter((value) => text.includes(value))], [5, [], ['A1B2C', 'DE']]);
         }),

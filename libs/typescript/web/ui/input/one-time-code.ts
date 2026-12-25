@@ -152,7 +152,7 @@ const InputOneTimeCode = <Msg, R = never>(h: Localized<Msg>, { value, onUpdate, 
     const code = value ?? Redacted.make('');
     const { position } = LocaleProvider.text(h.reads.locale);
     const groups = Array.chunksOf(Array.makeBy(length, Function.identity), groupEvery);
-    return InputField(h, { ...options, named: 'legend', filled: Redacted.value(code) !== '' }, (field) =>
+    return InputField(h, { ...options, labelElement: 'legend', filled: Redacted.value(code) !== '' }, (field) =>
         DirectionProvider(h, {
             props: { direction: 'ltr' },
             view: () =>

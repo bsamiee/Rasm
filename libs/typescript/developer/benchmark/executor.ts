@@ -1,8 +1,8 @@
 import { join, resolve } from 'node:path';
 import process from 'node:process';
-import { checkouts } from '@rasm/nx/checkouts';
+import { checkOutMergeBase } from '@rasm/nx/check-out-merge-base';
 import { executor } from '@rasm/nx/executor';
-import type { Runtime } from '@rasm/nx/runtime';
+import type { NxRuntime } from '@rasm/nx/runtime';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { Array, type Cause, Effect, FileSystem, Record, Schema, Struct, UndefinedOr } from 'effect';
 import { Comparison } from '#/comparison';
@@ -17,19 +17,19 @@ const METAL_DIAGNOSTICS = ['MTL_DEBUG_LAYER', 'MTL_SHADER_VALIDATION', 'MTL_CAPT
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Run = Parameters<typeof Comparison.measure<Error, Runtime['Services']>>[0];
+type Run = Parameters<typeof Comparison.measure<Error, NxRuntime['Services']>>[0];
 type Benchmarks = Pick<Run, 'ecosystem' | 'host'> & {
     readonly suites?: Array.NonEmptyReadonlyArray<string>;
     readonly outputPath?: string;
     readonly compared?: boolean;
-    readonly prepare: (checkout: { readonly root: string; readonly environment: Record.ReadonlyRecord<string, string> }, suite: string) => Effect.Effect<Run['head'], Error, Runtime['Services']>;
+    readonly prepare: (checkout: { readonly root: string; readonly environment: Record.ReadonlyRecord<string, string> }, suite: string) => Effect.Effect<Run['head'], Error, NxRuntime['Services']>;
 };
 
 const limits = Record.map(Thresholds.fields, (field) => field.pipe(Schema.toType, Schema.optionalKey));
 const Session = Schema.Struct({
     outputPath: Schema.optionalKey(Schema.NonEmptyString).annotate({ description: 'Folder relative to the workspace root holding one <suite>.bench.json per suite, those of an earlier run removed as a run starts' }),
     suite: Schema.optionalKey(Schema.NonEmptyString).annotate({ description: 'Suite to measure among those a plugin names, else the suite name of the report, defaulting to the Nx project name' }),
-    ...checkouts.options,
+    ...checkOutMergeBase.options,
 });
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
@@ -38,7 +38,7 @@ const decodeSession = Schema.decodeUnknownEffect(Session.mapFields(Struct.assign
 
 const benchmarkExecutor = <const F extends Record.ReadonlyRecord<string, Schema.Top & { readonly DecodingServices: never }>>(
     { description, options, distorting = METAL_DIAGNOSTICS, thresholds = {} }: { readonly description: string; readonly options: F; readonly distorting?: readonly string[]; readonly thresholds?: typeof Thresholds.Encoded },
-    body: (...task: Parameters<Parameters<typeof executor<Schema.Struct<F & typeof Session.fields>>>[1]>) => Effect.Effect<Benchmarks | undefined, Error | readonly Error[] | Cause.Done<string>, Runtime['Services']>,
+    body: (...task: Parameters<Parameters<typeof executor<Schema.Struct<F & typeof Session.fields>>>[1]>) => Effect.Effect<Benchmarks | undefined, Error | readonly Error[] | Cause.Done<string>, NxRuntime['Services']>,
 ) => {
     const defaulted = Record.map(limits, (field, name) => (thresholds[name] === undefined ? field : field.annotate({ default: thresholds[name] })));
     const fields: F & typeof Session.fields = { ...options, ...Session.fields, ...Record.filter(defaulted, (_, name) => thresholds.tailRatio !== 0 || !TAIL_LIMITS.has(name)) };
@@ -52,7 +52,7 @@ const benchmarkExecutor = <const F extends Record.ReadonlyRecord<string, Schema.
         const distorted = distorting.filter((name) => !['', '0', undefined].includes(process.env[name])).map((name) => `${name}=${process.env[name]}`);
         yield* distorted.length === 0 ? Effect.void : BenchmarkError.of({ _tag: 'Refused', detail: 'variables of the environment distort a measured run', findings: distorted }, project.name);
         yield* Effect.forEach(Array.fromNullishOr(reports), (at) => fs.glob(`*${ENDING}`, { root: at }).pipe(Effect.flatMap(Effect.forEach((file) => fs.remove(join(at, file))))));
-        const { head, base: prior } = compared ? yield* checkouts(context, { base }) : { head: { root, environment: {} }, base: undefined };
+        const { head, base: prior } = compared ? yield* checkOutMergeBase(context, { base }) : { head: { root, environment: {} }, base: undefined };
         yield* Effect.validate(
             selected,
             Effect.fnUntraced(function* (name) {

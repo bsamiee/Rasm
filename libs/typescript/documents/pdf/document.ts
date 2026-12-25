@@ -1,9 +1,9 @@
 import { Box } from '@rasm/vector/primitives/box';
 import { Transform } from '@rasm/vector/primitives/transform';
 import { Array, Effect, Exit, Filter, Function, HashSet, Number, Option, Order, Predicate, Record, Schema, type Scope, Stream, Struct, UndefinedOr } from 'effect';
-import type { DocumentPermission, Document as Opened, PageBox, PDFDocument, PDFGraftMap, PDFObject, PDFPage } from 'mupdf';
+import type { DocumentPermission, Document, PageBox, PDFDocument, PDFGraftMap, PDFObject, PDFPage } from 'mupdf';
 import { Mupdf } from '#/engines/mupdf';
-import { PdfObject } from '#/engines/pdf-object';
+import { PdfObject } from '#/engines/object';
 import { Qpdf } from '#/engines/qpdf';
 import { PdfError } from '#/errors';
 import { StructureElement } from '#/interchange/structure-element';
@@ -45,7 +45,7 @@ const Extent = Schema.Struct({ width: Positive, height: Positive });
 
 const OpenOptions = Schema.Struct({
     password: Schema.optionalKey(Schema.String),
-    media: Schema.optionalKey(Schema.String),
+    mime: Schema.optionalKey(Schema.String),
     layout: Schema.optionalKey(Schema.Struct({ ...Extent.fields, em: Positive })),
     style: Schema.optionalKey(Schema.Struct({ publisher: Schema.Boolean, css: Schema.optionalKey(Schema.String) })),
     page: Schema.optionalKey(Schema.Struct({ ...Extent.fields, alignment: Schema.optionalKey(Transform.Alignment) })),
@@ -74,11 +74,11 @@ const SaveOptions = Schema.Struct({
     ignorePermissions: Schema.optionalKey(Schema.Boolean),
 });
 
-const Label = Schema.Struct({ start: Schema.Natural, style: Schema.optionalKey(Schema.Literals(Struct.keys(STYLES))), prefix: Schema.optionalKey(Schema.String), first: Schema.Int.check(Schema.isGreaterThan(0)).pipe(Schema.optionalKey) });
+const Label = Schema.Struct({ startPage: Schema.Natural, style: Schema.optionalKey(Schema.Literals(Struct.keys(STYLES))), prefix: Schema.optionalKey(Schema.String), startValue: Schema.Int.check(Schema.isGreaterThan(0)).pipe(Schema.optionalKey) });
 
-const Labels = Schema.Array(Label).check(Schema.makeFilter((ranges) => new Set(ranges.map(Struct.get('start'))).size === ranges.length || 'page label ranges starting on distinct pages'));
+const Labels = Schema.Array(Label).check(Schema.makeFilter((ranges) => new Set(ranges.map(Struct.get('startPage'))).size === ranges.length || 'page label ranges starting on distinct pages'));
 
-class Document {
+class PdfDocument {
     static readonly OpenOptions = OpenOptions;
     static readonly SaveOptions = SaveOptions;
     static readonly Permission = Permission;
@@ -86,39 +86,39 @@ class Document {
 
     // --- [ACQUISITION]
 
-    static readonly open: (source: Uint8Array | RandomAccess, options?: typeof OpenOptions.Type) => Effect.Effect<Document, PdfError, Scope.Scope> = Effect.fn('Document.open')(function* (source: Uint8Array | RandomAccess, options: typeof OpenOptions.Type = {}) {
-        const { password, media, ...conversion } = yield* decodeOpenOptions(options).pipe(Effect.mapError(PdfError.from({ _tag: 'Invalid' }, 'open options')));
+    static readonly open: (source: Uint8Array | RandomAccess, options?: typeof OpenOptions.Type) => Effect.Effect<PdfDocument, PdfError, Scope.Scope> = Effect.fn('PdfDocument.open')(function* (source: Uint8Array | RandomAccess, options: typeof OpenOptions.Type = {}) {
+        const { password, mime, ...conversion } = yield* decodeOpenOptions(options).pipe(Effect.mapError(PdfError.from({ _tag: 'Invalid' }, 'open options')));
         const engine = yield* Mupdf.load;
         const from = Predicate.isUint8Array(source) ? source : yield* engine.acquire('document source', ({ Stream: Reader }) => new Reader({ fileSize: () => source.size, read: source.read, close: Function.constVoid }));
-        const opened: Opened = yield* engine.acquire(
-            media ?? 'document',
-            (library) => library.Document.openDocument(from, media),
+        const loaded: Document = yield* engine.acquire(
+            mime ?? 'document',
+            (library) => library.Document.openDocument(from, mime),
             (cause) => (isRefusal(cause) ? { _tag: 'Unsupported', engine: 'mupdf' } : MALFORMED),
         );
-        const access = password === undefined ? 0 : opened.authenticatePassword(password);
-        yield* access === 0 && opened.needsPassword() ? PdfError.of({ _tag: password === undefined ? 'PasswordRequired' : 'PasswordRejected' }, 'document') : Effect.void;
-        const pdf = opened.asPDF();
-        yield* pdf === null && media === undefined ? PdfError.of(MALFORMED, 'document') : Effect.void;
+        const access = password === undefined ? 0 : loaded.authenticatePassword(password);
+        yield* access === 0 && loaded.needsPassword() ? PdfError.of({ _tag: password === undefined ? 'PasswordRequired' : 'PasswordRejected' }, 'document') : Effect.void;
+        const pdf = loaded.asPDF();
+        yield* pdf === null && mime === undefined ? PdfError.of(MALFORMED, 'document') : Effect.void;
         yield* pdf !== null && (conversion.layout !== undefined || conversion.style !== undefined) ? PdfError.of({ _tag: 'Invalid' }, 'layout and style of a PDF') : Effect.void;
-        return yield* pdf === null || conversion.page !== undefined ? Document.#draw(engine, opened, conversion) : Document.#held(new Document(engine, pdf, source, access >= USER_ACCESS ? password : undefined));
+        return yield* pdf === null || conversion.page !== undefined ? PdfDocument.#draw(engine, loaded, conversion) : PdfDocument.#held(new PdfDocument(engine, pdf, source, access >= USER_ACCESS ? password : undefined));
     });
 
-    static readonly create: Effect.Effect<Document, PdfError, Scope.Scope> = Effect.flatMap(Mupdf.load, (engine) =>
+    static readonly create: Effect.Effect<PdfDocument, PdfError, Scope.Scope> = Effect.flatMap(Mupdf.load, (engine) =>
         Effect.flatMap(
             engine.acquire('document', ({ PDFDocument: Created }) => new Created()),
-            (pdf) => Document.#held(new Document(engine, pdf)),
+            (pdf) => PdfDocument.#held(new PdfDocument(engine, pdf)),
         ),
     );
 
-    static readonly assemble = Effect.fn('Document.assemble')(function* (parts: Array.NonEmptyReadonlyArray<{ readonly document: Document; readonly pages?: Array.NonEmptyReadonlyArray<number> }>) {
+    static readonly assemble = Effect.fn('PdfDocument.assemble')(function* (parts: Array.NonEmptyReadonlyArray<{ readonly document: PdfDocument; readonly pages?: Array.NonEmptyReadonlyArray<number> }>) {
         yield* Effect.forEach(parts, ({ document, pages = [] }) => document.#present(pages), { discard: true });
-        const output = yield* Document.create;
+        const output = yield* PdfDocument.create;
         const labels = yield* Effect.forEach(parts, ({ document, pages = document.indices }) => Effect.map(document.labels, (ranges) => pages.map((page) => ({ document, page, label: labelOf(ranges, page) }))));
         const placed = labels.flat().map((entry, at) => ({ ...entry, at }));
         const sources = yield* Effect.forEach(
             Map.groupBy(placed, ({ document }) => document),
             Effect.fnUntraced(function* ([document, taken]) {
-                const copy = yield* Document.open(yield* document.decrypted);
+                const copy = yield* PdfDocument.open(yield* document.decrypted);
                 yield* Effect.forEach(Option.toArray(Option.liftPredicate(taken.map(Struct.get('page')), Array.isArrayNonEmpty)), (order) => copy.arrange(order));
                 const tags = yield* copy.#tags;
                 return yield* output.use('page assembly', (target, _, own) => {
@@ -130,15 +130,15 @@ class Document {
         );
         yield* output.use('page assembly', (target) => joinSources(target, sources));
         yield* Effect.forEach(Option.toArray(Option.liftPredicate(joinTags(sources.map(Struct.get('tags'))), Array.isReadonlyArrayNonEmpty)), (roots) => StructureElement.write(output, roots));
-        yield* Effect.when(output.setLabels(rangesOf(placed.map(({ label, page }) => Option.getOrElse(label, () => ({ style: 'Decimal' as const, first: page + 1 }))))), Effect.succeed(placed.some(({ label }) => Option.isSome(label))));
+        yield* Effect.when(output.setPageLabels(rangesOf(placed.map(({ label, page }) => Option.getOrElse(label, () => ({ style: 'Decimal' as const, startValue: page + 1 }))))), Effect.succeed(placed.some(({ label }) => Option.isSome(label))));
         return output;
     });
 
-    static readonly #held = (document: Document): Effect.Effect<Document, never, Scope.Scope> => Effect.acquireRelease(Effect.succeed(document), () => Effect.sync(() => document.#release()));
+    static readonly #held = (document: PdfDocument): Effect.Effect<PdfDocument, never, Scope.Scope> => Effect.acquireRelease(Effect.succeed(document), () => Effect.sync(() => document.#release()));
 
-    static readonly #draw: (engine: Mupdf, source: Opened, conversion: Pick<typeof OpenOptions.Type, 'layout' | 'style' | 'page'>) => Effect.Effect<Document, PdfError, Scope.Scope> = Effect.fnUntraced(function* (
+    static readonly #draw: (engine: Mupdf, source: Document, conversion: Pick<typeof OpenOptions.Type, 'layout' | 'style' | 'page'>) => Effect.Effect<PdfDocument, PdfError, Scope.Scope> = Effect.fnUntraced(function* (
         engine: Mupdf,
-        source: Opened,
+        source: Document,
         { layout, style, page }: Pick<typeof OpenOptions.Type, 'layout' | 'style' | 'page'>,
     ) {
         const output = yield* engine.acquire('converted document', (library) => new library.Buffer());
@@ -178,7 +178,7 @@ class Document {
             },
             { discard: true },
         );
-        return yield* Document.open(
+        return yield* PdfDocument.open(
             yield* engine.attempt('converted document', () => {
                 writer.close();
                 return output.asUint8Array().slice();
@@ -274,7 +274,7 @@ class Document {
         return this.use('page insertion', (pdf) => pdf.insertPage(at, pdf.addPage([0, 0, width, height], 0, {}, '')));
     }
 
-    embed(source: Document, indices: readonly number[], box: PageBox = 'CropBox'): Effect.Effect<readonly { readonly form: number; readonly bounds: Box; readonly transform: Transform }[], PdfError> {
+    embed(source: PdfDocument, indices: readonly number[], box: PageBox = 'CropBox'): Effect.Effect<readonly { readonly form: number; readonly bounds: Box; readonly transform: Transform }[], PdfError> {
         return source.#present(indices).pipe(
             Effect.andThen(
                 this.use('page embedding', (pdf, { Buffer, Matrix, Rect }, own) => {
@@ -355,34 +355,34 @@ class Document {
             });
             const kept = StructureElement.relocate(tags, { page: (index) => Option.liftPredicate(order.indexOf(index), (at) => at >= 0), object: Function.identity });
             yield* Effect.forEach(Option.toArray(Option.liftPredicate(kept, Array.isReadonlyArrayNonEmpty)), (roots) => StructureElement.write(this, roots));
-            yield* ranges.length === 0 ? Effect.void : this.setLabels(rangesOf(order.map((page) => Option.getOrElse(labelOf(ranges, page), () => ({ style: 'Decimal' as const, first: page + 1 })))));
+            yield* ranges.length === 0 ? Effect.void : this.setPageLabels(rangesOf(order.map((page) => Option.getOrElse(labelOf(ranges, page), () => ({ style: 'Decimal' as const, startValue: page + 1 })))));
         });
     }
 
     get labels(): Effect.Effect<readonly (typeof Label.Type)[], PdfError> {
         return this.use('page labels', (pdf) =>
-            PdfObject.numberTree(pdf.getTrailer().get('Root', 'PageLabels')).map(([start, range]) =>
+            PdfObject.numberTree(pdf.getTrailer().get('Root', 'PageLabels')).map(([startPage, range]) =>
                 Label.make({
-                    start,
+                    startPage,
                     ...Option.match(
                         Record.findFirst(STYLES, (code) => code === range.get('S').asName()),
                         { onNone: () => ({}), onSome: ([style]) => ({ style }) },
                     ),
                     ...Option.match(PdfObject.text(range.get('P')), { onNone: () => ({}), onSome: (prefix) => ({ prefix }) }),
-                    ...(range.get('St').isNumber() && { first: range.get('St').asNumber() }),
+                    ...(range.get('St').isNumber() && { startValue: range.get('St').asNumber() }),
                 }),
             ),
         );
     }
 
-    setLabels(ranges: readonly (typeof Label.Type)[]): Effect.Effect<void, PdfError> {
+    setPageLabels(ranges: readonly (typeof Label.Type)[]): Effect.Effect<void, PdfError> {
         return decodeLabels(ranges).pipe(
             Effect.mapError(PdfError.from({ _tag: 'Invalid' }, 'page labels')),
-            Effect.tap((labels) => this.#present(labels.map(Struct.get('start')))),
+            Effect.tap((labels) => this.#present(labels.map(Struct.get('startPage')))),
             Effect.flatMap((labels) =>
                 this.use('page labels', (pdf, { PDFDocument: statics }) => {
                     pdf.getTrailer().get('Root').delete('PageLabels');
-                    labels.forEach(({ start, style, prefix, first }) => pdf.setPageLabels(start, style === undefined ? statics.PAGE_LABEL_NONE : STYLES[style], prefix, first));
+                    labels.forEach(({ startPage, style, prefix, startValue }) => pdf.setPageLabels(startPage, style === undefined ? statics.PAGE_LABEL_NONE : STYLES[style], prefix, startValue));
                 }),
             ),
         );
@@ -458,13 +458,13 @@ class Document {
         return this.use('signature flags', (pdf) => (pdf.getTrailer().get('Root', 'AcroForm', 'SigFlags').asNumber() & APPEND_ONLY) !== 0).pipe(Effect.flatMap((isAppendOnly) => (options === undefined && isAppendOnly ? this.bytes : this.#rewrite(options ?? {}))));
     }
 
-    readonly #rewrite: (options: typeof SaveOptions.Type) => Effect.Effect<Uint8Array, PdfError> = Effect.fn('Document.save')(
+    readonly #rewrite: (options: typeof SaveOptions.Type) => Effect.Effect<Uint8Array, PdfError> = Effect.fn('PdfDocument.save')(
         { self: this },
-        function* (this: Document, options: typeof SaveOptions.Type) {
+        function* (this: PdfDocument, options: typeof SaveOptions.Type) {
             const { subsetFonts = false, linearize = false, protection, ignorePermissions = false, streams, garbage = 'collect', appearance, ...flags } = yield* decodeSaveOptions(options).pipe(Effect.mapError(PdfError.from({ _tag: 'Invalid' }, 'save options')));
             const withheld = yield* this.use('document protection', (pdf) => protection !== undefined && !ignorePermissions && !pdf.hasPermission('edit'));
             yield* withheld ? PdfError.of({ _tag: 'PasswordRequired' }, 'owner password') : Effect.void;
-            const copy = yield* Document.open(yield* this.bytes, this.password === undefined ? {} : { password: this.password });
+            const copy = yield* PdfDocument.open(yield* this.bytes, this.password === undefined ? {} : { password: this.password });
             const written = yield* copy.use('document write', (pdf, _, own) => {
                 [pdf].filter(() => subsetFonts).forEach((embedded) => embedded.subsetFonts());
                 const settings = {
@@ -514,16 +514,16 @@ const encryption = ({ ownerPassword, userPassword = '', algorithm = 'AES-256', p
 
 // --- [PAGE_LABELS]
 
-const labelOf = (ranges: readonly (typeof Label.Type)[], page: number): Option.Option<Omit<typeof Label.Type, 'start' | 'first'> & { readonly first: number }> =>
+const labelOf = (ranges: readonly (typeof Label.Type)[], page: number): Option.Option<Omit<typeof Label.Type, 'startPage' | 'startValue'> & { readonly startValue: number }> =>
     Option.map(
-        Array.findLast(ranges, ({ start }) => start <= page),
-        ({ start, first = 1, ...range }) => ({ ...range, first: first + page - start }),
+        Array.findLast(ranges, ({ startPage }) => startPage <= page),
+        ({ startPage, startValue = 1, ...range }) => ({ ...range, startValue: startValue + page - startPage }),
     );
 
-const rangesOf = (labels: readonly (Omit<typeof Label.Type, 'start' | 'first'> & { readonly first: number })[]): readonly (typeof Label.Type)[] =>
-    labels.flatMap((label, start) => {
-        const before = labels[start - 1];
-        return before !== undefined && before.first + 1 === label.first && before.style === label.style && before.prefix === label.prefix ? [] : [{ ...label, start }];
+const rangesOf = (labels: readonly (Omit<typeof Label.Type, 'startPage' | 'startValue'> & { readonly startValue: number })[]): readonly (typeof Label.Type)[] =>
+    labels.flatMap((label, startPage) => {
+        const before = labels[startPage - 1];
+        return before !== undefined && before.startValue + 1 === label.startValue && before.style === label.style && before.prefix === label.prefix ? [] : [{ ...label, startPage }];
     });
 
 // --- [ASSEMBLY]
@@ -551,7 +551,7 @@ const clearEntries = (object: PDFObject): readonly (readonly [string, PDFObject]
 const graftCleared = (graft: PDFGraftMap, objects: readonly PDFObject[], omitted: readonly string[]) =>
     objects.map((object) => {
         const entries = clearEntries(object);
-        return { copied: graft.graftObject(object), entries: entries.filter(([key]) => !omitted.includes(key)) };
+        return { copy: graft.graftObject(object), entries: entries.filter(([key]) => !omitted.includes(key)) };
     });
 
 const graftSource = (graft: PDFGraftMap, source: PDFDocument) => {
@@ -562,13 +562,13 @@ const graftSource = (graft: PDFGraftMap, source: PDFDocument) => {
         ['Parent', 'B'],
     );
     const items = graftCleared(graft, listBookmarks(catalog.get('Outlines', 'First')), ['SE']);
-    [...pages, ...items].forEach(({ copied, entries }) =>
+    [...pages, ...items].forEach(({ copy, entries }) =>
         PdfObject.put(
-            copied,
+            copy,
             Record.map(Record.fromEntries(entries), (value) => graft.graftObject(value)),
         ),
     );
-    return { pages: pages.map(Struct.get('copied')), items: items.map(Struct.get('copied')), entries: Record.getSomes(Record.fromIterableWith(CARRIED, (key) => [key, Option.map(PdfObject.present(catalog.get(key)), (value) => graft.graftObject(value))])) };
+    return { pages: pages.map(Struct.get('copy')), items: items.map(Struct.get('copy')), entries: Record.getSomes(Record.fromIterableWith(CARRIED, (key) => [key, Option.map(PdfObject.present(catalog.get(key)), (value) => graft.graftObject(value))])) };
 };
 
 const nextName = (used: HashSet.HashSet<string>, name: string, at = 2): string => {
@@ -663,7 +663,7 @@ const joinNames = (target: PDFDocument, sources: readonly Omit<ReturnType<typeof
         const holders = [...items, ...pages.flatMap((page) => PdfObject.items(page.get('Annots')))];
         [...holders.map((holder) => [holder, 'Dest'] as const), ...holders.filter((holder) => holder.get('A', 'S').asName() === 'GoTo').map((holder) => [holder.get('A'), 'D'] as const)].forEach(([holder, key]) => {
             const given = holder.get(key);
-            Option.toArray(Option.orElse(PdfObject.text(given), () => PdfObject.named(given)))
+            Option.toArray(Option.orElse(PdfObject.text(given), () => PdfObject.name(given)))
                 .flatMap((from) => Array.fromNullishOr(renamed.get(from)).filter((name) => given.isName() || name !== from))
                 .forEach((name) => {
                     holder.put(key, target.newString(name));
@@ -710,8 +710,8 @@ const joinLayers = (held: readonly PDFObject[]): Readonly<Record<string, unknown
     const layered = held.filter((properties) => properties.isDictionary()).map((properties) => ({ groups: PdfObject.elements(properties.get('OCGs')), defaults: properties.get('D'), alternates: PdfObject.elements(properties.get('Configs')) }));
     const alternates = layered.flatMap(({ groups, alternates: configurations }) =>
         configurations.map((dictionary) => {
-            const { base, off } = visibility(dictionary);
-            const [hidden, shown] = Array.partition(groups, Filter.fromPredicate(off));
+            const { base, isHidden } = visibility(dictionary);
+            const [hidden, shown] = Array.partition(groups, Filter.fromPredicate(isHidden));
             PdfObject.put(dictionary, Option.isSome(base) ? { BaseState: 'Unchanged' satisfies keyof typeof BASE_STATES, ON: shown, OFF: hidden } : {});
             return dictionary;
         }),
@@ -723,7 +723,10 @@ const joinLayers = (held: readonly PDFObject[]): Readonly<Record<string, unknown
                   OCGs: layered.flatMap(Struct.get('groups')),
                   D: {
                       ...Record.getSomes(Record.fromIterableWith(['Name', 'Creator', 'Intent', 'ListMode'], (key) => [key, sharedValue(layered.map(({ defaults }) => defaults.get(key)))])),
-                      ...Record.filter({ ...Record.fromIterableWith(['Order', 'RBGroups', 'Locked', 'AS'], (key) => [key, layered.flatMap(({ defaults }) => PdfObject.elements(defaults.get(key)))]), OFF: layered.flatMap(({ groups, defaults }) => groups.filter(visibility(defaults).off)) }, Array.isReadonlyArrayNonEmpty),
+                      ...Record.filter(
+                          { ...Record.fromIterableWith(['Order', 'RBGroups', 'Locked', 'AS'], (key) => [key, layered.flatMap(({ defaults }) => PdfObject.elements(defaults.get(key)))]), OFF: layered.flatMap(({ groups, defaults }) => groups.filter(visibility(defaults).isHidden)) },
+                          Array.isReadonlyArrayNonEmpty,
+                      ),
                   },
                   ...(alternates.length > 0 && { Configs: alternates }),
               },
@@ -731,7 +734,7 @@ const joinLayers = (held: readonly PDFObject[]): Readonly<Record<string, unknown
 };
 
 const joinTags = (forests: readonly (readonly StructureElement[])[]): readonly StructureElement[] => {
-    const elements = forests.map(StructureElement.flatten);
+    const elements = forests.map(StructureElement.elementsOf);
     const scoped = ({ name, namespace }: Pick<StructureElement, 'name' | 'namespace'>) => `${Option.getOrElse(namespace, () => '')} ${name}`;
     const mapped = new Map(
         elements
@@ -766,11 +769,11 @@ const visibility = (dictionary: PDFObject) => {
     const shown = listed('ON');
     const hidden = listed('OFF');
     const base = Option.match(decodeBaseState(dictionary.get('BaseState').asName()), { onNone: () => BASE_STATES.ON, onSome: (state) => BASE_STATES[state] });
-    return { base, off: (group: PDFObject): boolean => hidden.has(group.asIndirect()) || (!shown.has(group.asIndirect()) && Option.getOrElse(base, Function.constFalse)) };
+    return { base, isHidden: (group: PDFObject): boolean => hidden.has(group.asIndirect()) || (!shown.has(group.asIndirect()) && Option.getOrElse(base, Function.constFalse)) };
 };
 
 const restore = (target: PDFObject, held: PDFObject): void => PdfObject.put(target, Record.fromEntries(PdfObject.entries(held).filter(([key]) => target.get(key).isNull())));
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Document };
+export { PdfDocument };

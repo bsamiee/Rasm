@@ -30,7 +30,7 @@ class WebStoreDashboard extends Data.Class<{ readonly page: DevTools; readonly p
         const item = page.find(([{ url }]) => Option.flatMapNullishOr(Option.fromNullishOr(url), (address) => new URLPattern({ pathname: ITEM_PATH }).exec(address)?.pathname.groups['item']), 'an item page');
         return page.click('button', 'Add a new item', { _tag: 'Attached', value: MODAL_SELECTOR }).pipe(
             Effect.andThen(Effect.exit(page.upload((name) => name === 'Select file', archive, { _tag: 'Located', value: ITEM_PATH }))),
-            Effect.flatMap((uploaded) => Effect.catch(item, (error) => Effect.andThen(uploaded, Effect.fail(error)))),
+            Effect.flatMap((uploadExit) => Effect.catch(item, (error) => Effect.andThen(uploadExit, Effect.fail(error)))),
         );
     }
 
@@ -124,15 +124,15 @@ class WebStoreDashboard extends Data.Class<{ readonly page: DevTools; readonly p
                     const { name, ext } = parse(file);
                     return ext === '.png' && (name === key || name.startsWith(`${key}-`));
                 });
-                const current = controls.filter(({ role, name = '' }) => role === 'image' && (name === group || name.startsWith(`${group} `)));
+                const currentImages = controls.filter(({ role, name = '' }) => role === 'image' && (name === group || name.startsWith(`${group} `)));
                 const isSame = Effect.fnUntraced(function* ([{ id, url }, file]: [AccessibilityNode, string]) {
                     const address = yield* Effect.fromOption(Option.fromNullishOr(url), () => ExtensionError.of({ _tag: 'Missing', expected: 'a URL' }, `image ${id}`));
-                    const served = HttpClient.get(address.replace(/[=][\w\-]+$/v, '=s0')).pipe(Effect.flatMap(HttpClientResponse.filterStatusOk), Effect.flatMap(Struct.get('arrayBuffer')));
-                    const [original, replacement] = yield* Effect.all([Effect.flatMap(served, (bytes) => pixels(bytes, address)), Effect.flatMap(fs.readFile(file), (bytes) => pixels(bytes, file))], { concurrency: 'unbounded' });
+                    const download = HttpClient.get(address.replace(/[=][\w\-]+$/v, '=s0')).pipe(Effect.flatMap(HttpClientResponse.filterStatusOk), Effect.flatMap(Struct.get('arrayBuffer')));
+                    const [original, replacement] = yield* Effect.all([Effect.flatMap(download, (bytes) => pixels(bytes, address)), Effect.flatMap(fs.readFile(file), (bytes) => pixels(bytes, file))], { concurrency: 'unbounded' });
                     return Equal.equals(original, replacement);
                 });
-                const isUnchanged = current.length === files.length && (yield* Effect.forEach(Array.zip(current, files), isSame, { concurrency: 'unbounded' })).every(Function.identity);
-                const removals = current.toReversed().map(({ name = '' }) => ({ description: `remove image ${name}`, apply: Effect.andThen(page.click('button', `Remove image ${name}`, { _tag: 'Attached', value: MODAL_SELECTOR }), page.click('button', 'Remove', { _tag: 'Detached', value: imageOf(name) })) }));
+                const isUnchanged = currentImages.length === files.length && (yield* Effect.forEach(Array.zip(currentImages, files), isSame, { concurrency: 'unbounded' })).every(Function.identity);
+                const removals = currentImages.toReversed().map(({ name = '' }) => ({ description: `remove image ${name}`, apply: Effect.andThen(page.click('button', `Remove image ${name}`, { _tag: 'Attached', value: MODAL_SELECTOR }), page.click('button', 'Remove', { _tag: 'Detached', value: imageOf(name) })) }));
                 const uploads = files.map((file, index) => ({ description: `upload ${file} as image ${alt(index)}`, apply: page.upload((name) => name.startsWith(dropTarget) && name.endsWith('Drop image here'), file, { _tag: 'Attached', value: imageOf(alt(index)) }) }));
                 return isUnchanged ? [] : [...removals, ...uploads];
             }),

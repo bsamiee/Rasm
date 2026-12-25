@@ -17,7 +17,7 @@ const pixelsOf = Effect.fnUntraced(function* (element: Element) {
         Array.chunksOf([...data], 4).map(([red, green = 0, blue = 0]) => [red, green, blue] as const),
         columns,
     );
-    return { width, height, at: (x: number, y: number) => Array.getUnsafe(Array.getUnsafe(rows, y), x), every: (step: number) => Array.chunksOf(rows, step).flatMap(([row]) => Array.chunksOf(row, step).map(([pixel]) => pixel)) };
+    return { width, height, at: (x: number, y: number) => Array.getUnsafe(Array.getUnsafe(rows, y), x), sample: (step: number) => Array.chunksOf(rows, step).flatMap(([row]) => Array.chunksOf(row, step).map(([pixel]) => pixel)) };
 }, Effect.orDie);
 
 // --- [EXPORTS] -------------------------------------------------------------------------

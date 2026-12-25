@@ -29,7 +29,7 @@ const placements = Schema.revealCodec(
         placementSchema('image', { role: Schema.Literal('drawing') }),
         placementSchema('image', { role: Schema.Literal('photograph'), framing: Schema.Union([Schema.Struct({ mode: Schema.Literal('contain') }), Schema.Struct({ mode: Schema.Literal('cover'), x: percentage, y: percentage })]) }),
         placementSchema('pdf', { page: Asset.Sheet.fields.number }).pipe(
-            Schema.decodeTo(Schema.Struct({ ...text, kind: Schema.Literal('pdf'), asset: Schema.toType(Asset.cases.pdf), page: Asset.Sheet }), {
+            Schema.decodeTo(Schema.Struct({ ...text, kind: Schema.Literal('pdf'), asset: Schema.toType(Asset.cases.pdf), page: Schema.toType(Asset.Sheet) }), {
                 decode: SchemaGetter.transformEffect((placement, options) =>
                     Array.get(Asset.sheets(placement.asset), placement.page - 1).pipe(
                         Effect.fromOption(() => new SchemaIssue.InvalidValue({ message: `${placement.asset.name} sheet ${placement.page} is outside 1–${placement.asset.pages.length}` }, placement, options)),
@@ -56,8 +56,8 @@ const Placement = Object.assign(placements, {
     describe: (placement: typeof placements.Type) => placement.alt ?? title(placement),
     descriptionLabel: ({ kind }: typeof placements.Type) => (kind === 'video' ? 'Description or transcript' : 'Detailed description'),
     focalPointRange,
-    fromAsset: (placed: typeof Asset.Type) =>
-        Asset.match(placed, {
+    fromAsset: (file: typeof Asset.Type) =>
+        Asset.match(file, {
             image: (asset): Array.NonEmptyReadonlyArray<typeof placements.Type> => [{ kind: 'image', asset, role: 'drawing' }],
             video: (asset): Array.NonEmptyReadonlyArray<typeof placements.Type> => [{ kind: 'video', asset }],
             pdf: (asset): Array.NonEmptyReadonlyArray<typeof placements.Type> => Array.map(Asset.sheets(asset), (page) => ({ kind: 'pdf', asset, page })),

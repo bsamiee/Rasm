@@ -15,7 +15,7 @@ const display = (command: ChildProcess.Command): string => Match.valueTags(comma
 
 const runProcess: <E = never, R = never>(target: ChildProcess.Command | readonly [program: string, ...args: readonly CommandLine.Word[]], options?: Options<E, R>) => Effect.Effect<ProcessResult, ProcessError | PlatformError.PlatformError | NoInfer<E>, ChildProcessSpawner.ChildProcessSpawner | NoInfer<R>> = Effect.fn(
     'runProcess',
-)(function* <E, R>(target: ChildProcess.Command | readonly [program: string, ...args: readonly CommandLine.Word[]], { timeout = Duration.infinity, accepts = (result) => result.exited(0), onLine, stdin = 'ignore', extendEnv = true, forceKillAfter = '5 seconds', ...options }: Options<E, R> = {}) {
+)(function* <E, R>(target: ChildProcess.Command | readonly [program: string, ...args: readonly CommandLine.Word[]], { timeout = Duration.infinity, accepts = (result) => result.hasExitCode(0), onLine, stdin = 'ignore', extendEnv = true, forceKillAfter = '5 seconds', ...options }: Options<E, R> = {}) {
     const command = ChildProcess.isCommand(target) ? target : ChildProcess.make(target[0], target.slice(1));
     const { cwd = options.cwd } = ChildProcess.isStandardCommand(command) ? command.options : options;
     const subject = display(command);
@@ -44,7 +44,7 @@ const runProcess: <E = never, R = never>(target: ChildProcess.Command | readonly
     yield* Effect.annotateCurrentSpan(ProcessError.attributes({ reason }));
     const { stdout, stderr } = yield* Effect.all(Record.map(output, flow(Ref.get, Effect.map(flow(Chunk.toReadonlyArray, Bytes.concat)))));
     const fields = { stderr: new TextDecoder().decode(stderr), ...(cwd !== undefined && { cwd }) };
-    return yield* 'after' in reason ? ProcessError.of(reason, subject, undefined, { ...fields, stdout: new TextDecoder().decode(stdout) }) : Effect.filterOrFail(Effect.succeed(new ProcessResult({ ...fields, subject, status: reason, bytes: stdout })), accepts, (refused) => refused.toError());
+    return yield* 'after' in reason ? ProcessError.of(reason, subject, undefined, { ...fields, stdout: new TextDecoder().decode(stdout) }) : Effect.filterOrFail(Effect.succeed(new ProcessResult({ ...fields, subject, status: reason, stdoutBytes: stdout })), accepts, (refused) => refused.toError());
 }, Effect.scoped);
 
 // --- [EXPORTS] -------------------------------------------------------------------------

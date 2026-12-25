@@ -3,7 +3,7 @@ import { assert, it, vi } from '@effect/vitest';
 import { emulateMedia } from '@rasm/testing/web/emulate-media';
 import { pixelsOf } from '@rasm/testing/web/pixels-of';
 import { Array, Effect, Number } from 'effect';
-import { drawChart } from '#/fixtures/drawn-chart.browser';
+import { drawChart } from '#/fixtures/draw-chart.browser';
 import { ScatterCases } from '#/scatter.cases';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
@@ -26,7 +26,7 @@ const drawnAsSvg = Effect.gen(function* () {
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-it.effect(
+it.live(
     'paints marks over the element budget as SVG shows them, and again once the page turns dark',
     Effect.fnUntraced(function* () {
         const expected = yield* drawnAsSvg;
@@ -45,7 +45,7 @@ it.effect(
     }),
 );
 
-it.effect(
+it.live(
     'draws marks over the element budget as SVG where a browser gives no canvas',
     Effect.fnUntraced(function* () {
         yield* Effect.acquireRelease(

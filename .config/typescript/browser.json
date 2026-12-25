@@ -1,7 +1,7 @@
 {
     "extends": "./base.json",
     "compilerOptions": { "lib": ["esnext", "dom"], "types": ["vite/client"] },
-    "include": ["../../libs/typescript/documents/pdf/viewer", "../../libs/typescript/web", "../../products/web", "../../tests/libs/typescript/web/ui/code/grammars.ts", "../../tests/support/typescript/bench/workload.ts", "../../tests/support/typescript/testing/web", "../../**/*.browser.*", "../../**/*.cases.ts"],
+    "include": ["../../libs/typescript/web", "../../products/web", "../../tests/libs/typescript/web/ui/code/grammars.ts", "../../tests/support/typescript/bench/workload.ts", "../../tests/support/typescript/testing/web", "../../**/*.browser.*", "../../**/*.cases.ts"],
     "exclude": ["../../libs/typescript/web/extension", "../../libs/typescript/web/hosting/cloudflare", "../../products/web/*/server", "../../tests/benchmarks/typescript/varaq", "../../**/*.config.ts", "../../**/*.node.ts", "../../**/*.workerd.ts", "../../**/codegen.ts", "../../**/dist"],
     "references": [{ "path": "./universal.json" }]
 }

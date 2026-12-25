@@ -1,6 +1,6 @@
 import { Array, Schema, Struct } from 'effect';
 import { Endpoint } from '#/endpoint';
-import { Scheme } from '#/signing/scheme';
+import { HeaderScheme } from '#/signing/header-scheme';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -23,7 +23,7 @@ const Event = Schema.Union([
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const Tailscale = Endpoint.make({ scheme: Scheme.hmac('tailscale-webhook-signature', { label: 'v1', timestamp: { entry: 't' } }), payload: Schema.Array(Event), eventType: (events) => (Array.isReadonlyArrayNonEmpty(events) && events.every(({ type }) => type === events[0].type) ? events[0].type : undefined) });
+const Tailscale = Endpoint.make({ scheme: HeaderScheme.hmac('tailscale-webhook-signature', { label: 'v1', timestamp: { entry: 't' } }), payload: Schema.Array(Event), eventType: (events) => (Array.isReadonlyArrayNonEmpty(events) && events.every(({ type }) => type === events[0].type) ? events[0].type : undefined) });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

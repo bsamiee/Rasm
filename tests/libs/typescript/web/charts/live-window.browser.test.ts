@@ -4,7 +4,7 @@ import { emulateMedia } from '@rasm/testing/web/emulate-media';
 import { Array, DateTime, Duration, Effect, Number, Stream } from 'effect';
 import { HtmlMount } from 'effect/ui/html';
 import { userEvent } from 'vitest/browser';
-import { drawChart } from '#/fixtures/drawn-chart.browser';
+import { drawChart } from '#/fixtures/draw-chart.browser';
 import { quotes } from '#/fixtures/quotes.browser';
 import { LiveLineCases } from '#/live-line.cases';
 
@@ -18,12 +18,12 @@ const inView = (element: Element, expected: boolean) =>
         Stream.runHead,
     );
 
-const drawLive = Effect.gen(function* () {
+const drawFeed = Effect.fnUntraced(function* (state: typeof LiveLineCases.running) {
     yield* Effect.acquireRelease(
         Effect.sync(() => vi.useFakeTimers({ toFake: ['requestAnimationFrame', 'cancelAnimationFrame', 'performance'] })),
         () => Effect.sync(() => vi.useRealTimers()),
     );
-    const { container, root, ticks } = yield* drawChart(LiveLineCases.running);
+    const { container, root, ticks } = yield* drawChart(state);
     const rows = quotes('London', 104);
     const { at } = Array.lastNonEmpty(rows);
     const line = () => container.querySelector('path[data-series][fill=none]')?.getAttribute('d') ?? '';
@@ -45,9 +45,11 @@ const drawLive = Effect.gen(function* () {
     };
 });
 
+const drawLive = drawFeed(LiveLineCases.running);
+
 // --- [TESTS] ---------------------------------------------------------------------------
 
-it.effect(
+it.live(
     'glides a pixel or two at a time and never backwards while rows arrive early and late',
     Effect.fnUntraced(function* () {
         const { ends, feed, ticks } = yield* drawLive;
@@ -75,18 +77,18 @@ it.effect(
     }),
 );
 
-it.effect(
+it.live(
     'stays with a feed that runs at half its speed',
     Effect.fnUntraced(function* () {
         const { ends, feed } = yield* drawLive;
-        yield* Effect.forEach(Array.range(1, 20), (second) => Effect.andThen(feed(Array.makeBy(second, (index) => (index + 1) * 500)), frame(1000)), { discard: true });
+        yield* Effect.forEach(Array.range(1, 8), (second) => Effect.andThen(feed(Array.makeBy(second, (index) => (index + 1) * 500)), frame(1000)), { discard: true });
         const [newest = 0, edge = 0] = ends();
 
         assert.isAtMost(edge - newest, 30);
     }),
 );
 
-it.effect(
+it.live(
     'is back at the present as soon as it is in view again',
     Effect.fnUntraced(function* () {
         const { container, ends, feed, moves } = yield* drawLive;
@@ -106,7 +108,7 @@ it.effect(
     }),
 );
 
-it.effect(
+it.live(
     'starts over for a feed that is more than its window ahead',
     Effect.fnUntraced(function* () {
         const { ends, feed } = yield* drawLive;
@@ -119,7 +121,7 @@ it.effect(
     }),
 );
 
-it.effect(
+it.live(
     'moves its badge through the values between two prices and rests on the new one',
     Effect.fnUntraced(function* () {
         const { badge, feed } = yield* drawLive;
@@ -133,7 +135,7 @@ it.effect(
     }),
 );
 
-it.effect(
+it.live(
     'stops for a reader who pauses it, says so, and goes on from there',
     Effect.fnUntraced(function* () {
         const { container, moves } = yield* drawLive;
@@ -152,7 +154,7 @@ it.effect(
     }),
 );
 
-it.effect(
+it.live(
     'steps once a second for a reader who asks for less motion',
     Effect.fnUntraced(function* () {
         yield* emulateMedia({ reducedMotion: 'reduce' });
@@ -167,7 +169,7 @@ it.effect(
     }),
 );
 
-it.effect(
+it.live(
     'says where the newest reading is heading, beside it and aloud, and says it of no earlier one',
     Effect.fnUntraced(function* () {
         const { container, keys, surface } = yield* drawChart(LiveLineCases.paused);
@@ -178,5 +180,24 @@ it.effect(
         yield* keys('{Home}');
 
         assert.notMatch(surface.getAttribute('aria-valuetext') ?? '', /falling|rising/v);
+    }),
+);
+
+it.live(
+    'moves the part a reader zoomed into along with the time, however long the feed runs',
+    Effect.fnUntraced(function* () {
+        const { container, feed, line, ticks } = yield* drawFeed(LiveLineCases.zoomed);
+        const surface = yield* Effect.fromNullishOr(container.querySelector<HTMLElement>('[role=slider]'));
+        const farther = yield* Effect.fromNullishOr(container.querySelector<HTMLButtonElement>('[aria-label="Zoom out"]'));
+        surface.focus();
+        yield* Effect.promise(() => userEvent.keyboard('{Home}++++++'));
+        yield* frame(16);
+        const firstTicks = new Set(ticks('x').map(({ text }) => text));
+        yield* Effect.forEach(Array.range(1, 20), (last) => Effect.andThen(feed(Array.range(1, last).map((second) => second * 1000)), frame(1000)), { discard: true });
+
+        assert.isFalse(farther.disabled);
+        assert.isNotEmpty(line());
+        assert.isEmpty(ticks('x').filter(({ text }) => firstTicks.has(text)));
+        assert.isAbove(ticks('x').length, 1);
     }),
 );

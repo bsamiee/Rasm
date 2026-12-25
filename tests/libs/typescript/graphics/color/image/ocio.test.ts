@@ -35,13 +35,13 @@ describe(Ocio, () => {
         { name: 'a cube from one such space to another', transform: mixed, input: spaces.sRGB, output: spaces.P3, reference: 'aces2065-1', space: 'sRGB' },
     ] as const)('lets OpenColorIO apply $name as the lattice does', ({ transform, input, output, reference, space }) => {
         const lut = Result.getOrThrow(Lut.of(transform, { input, output }));
-        const { yaml, files } = Result.getOrThrow(Ocio.config({ looks: { Graded: lut }, reference }));
+        const { yaml, files } = Result.getOrThrow(Ocio.fromLooks({ looks: { Graded: lut }, reference }));
         using folder = mkdtempDisposableSync(join(tmpdir(), 'ocio-'));
         const config = join(folder.path, 'config.ocio');
         Record.toEntries({ ...files, 'config.ocio': yaml }).forEach(([path, text]) => {
             writeFileSync(join(folder.path, path), text);
         });
-        const { error, samples } = decodeAnswer(execFileSync('uv', ['run', '--no-config', '--locked', '--script', join(import.meta.dirname, 'ocio_look.py')], { input: encodeQuestion({ config, look: 'Graded', space, samples: SAMPLES }), encoding: 'utf-8' }));
+        const { error, samples } = decodeAnswer(execFileSync('uv', ['run', '--quiet', '--no-config', '--locked', '--script', join(import.meta.dirname, 'ocio_look.py')], { input: encodeQuestion({ config, look: 'Graded', space, samples: SAMPLES }), encoding: 'utf-8' }));
         const expected = SAMPLES.map((sample) => lut.apply(Color.of(input, sample)).to(input).coords);
         assert.strictEqual(error, '');
         assert.deepStrictEqual(
@@ -51,7 +51,7 @@ describe(Ocio, () => {
     });
 
     it('refuses a look without a name', () => {
-        const error = Result.flatMap(Lut.of(halfGreen, { input: spaces.sRGB, output: spaces.sRGB }), (unnamed) => Ocio.config({ looks: { '': unnamed } })).pipe(Result.flip, Result.getOrThrow);
+        const error = Result.flatMap(Lut.of(halfGreen, { input: spaces.sRGB, output: spaces.sRGB }), (unnamed) => Ocio.fromLooks({ looks: { '': unnamed } })).pipe(Result.flip, Result.getOrThrow);
         assert.deepStrictEqual([error.reason._tag, error.subject], ['Domain', 'looks']);
     });
 });

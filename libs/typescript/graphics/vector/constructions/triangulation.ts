@@ -19,7 +19,7 @@ const ORIENT_ERROR = (3 + 8 * globalThis.Number.EPSILON) * (globalThis.Number.EP
 
 type Face = readonly [number, number, number];
 type Mesh = Pick<Triangulation, 'vertices' | 'indices' | 'constraints'>;
-type Edit = { readonly at: Point; readonly cuts: readonly number[]; readonly faces: readonly number[] };
+type Edit = { readonly position: Point; readonly cuts: readonly number[]; readonly faces: readonly number[] };
 
 const Quality = Schema.Struct({ minAngle: Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: RUPPERT })).pipe(Schema.withDecodingDefaultKey(Effect.succeed(RUPPERT))), maxArea: Schema.optionalKey(Schema.Finite.check(Schema.isGreaterThan(0))) });
 
@@ -42,14 +42,14 @@ class Triangulation extends Schema.Class<Triangulation, { readonly brand: unique
             return [base + vertices.length / dimensions, earcut(vertices, holes, dimensions).map(Number.sum(base))];
         });
         const rings = shapes.flat();
-        const [, constraints] = Array.mapAccum(rings, 0, (start, ring) => [start + ring.length, ring.map((_, at) => start + at)]);
+        const [, constraints] = Array.mapAccum(rings, 0, (start, ring) => [start + ring.length, ring.map((_, index) => start + index)]);
         return seal(legalize(conform({ vertices: rings.flat(), indices: indices.flat(), constraints })));
     };
 
     refine(quality: typeof Quality.Encoded = {}): Result.Result<Triangulation, VectorError> {
         return decodeQuality(quality).pipe(
             Result.map((decoded) => seal(insert(this, decoded))),
-            Result.mapError(VectorError.from({ _tag: 'Refused' }, 'triangulation quality')),
+            Result.mapError(VectorError.from({ _tag: 'InvalidArgument' }, 'triangulation quality')),
         );
     }
 }
@@ -111,7 +111,7 @@ const conform = (mesh: Mesh): Mesh => {
 const insert = (mesh: Mesh, quality: typeof Quality.Type): Mesh => {
     const { point, key, triangles, directed, constrained } = topology(mesh);
     const segments = mesh.constraints.flatMap((ring) => {
-        const sharp = Array.zipWith(Array.zip(Array.rotate(ring, 1), ring), Array.rotate(ring, -1), ([before, at], after) => Point.dot(Point.subtract(point(before), point(at)), Point.subtract(point(after), point(at))) > 0);
+        const sharp = Array.zipWith(Array.zip(Array.rotate(ring, 1), ring), Array.rotate(ring, -1), ([before, vertex], after) => Point.dot(Point.subtract(point(before), point(vertex)), Point.subtract(point(after), point(vertex))) > 0);
         return Array.zip(sides(ring), sides(sharp)).map(([[from, to], [fromSharp, toSharp]]) => {
             const ends = [point(from), point(to)] as const;
             const inside = directed.get(key(from, to)) ?? directed.get(key(to, from));
@@ -119,23 +119,23 @@ const insert = (mesh: Mesh, quality: typeof Quality.Type): Mesh => {
             const reach = 2 ** Math.floor(Math.log2((2 * length) / 3)) / length;
             const shifted = fromSharp ? reach : 1 - reach;
             const along = fromSharp === toSharp ? 0.5 : shifted;
-            return { ends, apex: UndefinedOr.map(inside, ({ apex }) => point(apex)), at: Point.lerp(...ends, along), cuts: [key(from, to), key(to, from)], faces: Array.fromNullishOr(inside?.index) };
+            return { ends, apex: UndefinedOr.map(inside, ({ apex }) => point(apex)), position: Point.lerp(...ends, along), cuts: [key(from, to), key(to, from)], faces: Array.fromNullishOr(inside?.index) };
         });
     });
     const boundary = new Map(segments.flatMap((segment) => segment.cuts.map((cut) => [cut, segment] as const)));
-    const locate = (index: number, at: Point): Edit | undefined => {
+    const locate = (index: number, position: Point): Edit | undefined => {
         const face = Array.getUnsafe(triangles, index);
         const area = orient2d(point(face[0]), point(face[1]), point(face[2]));
         const exit = Array.min(
-            Array.map(turns(face), ([u, w]) => ({ u, w, depth: (u < w ? orient2d(point(u), point(w), at) : -orient2d(point(w), point(u), at)) / area })),
+            Array.map(turns(face), ([u, w]) => ({ u, w, depth: (u < w ? orient2d(point(u), point(w), position) : -orient2d(point(w), point(u), position)) / area })),
             BY_DEPTH,
         );
         return exit.depth >= 0
             ? Option.match(
-                  Array.findFirst(turns(face), ([u, w]) => collinear(point(u), point(w), at)),
-                  { onNone: () => ({ at, cuts: [], faces: [index] }), onSome: ([u, w]) => ({ at, cuts: [key(u, w), key(w, u)], faces: [index, ...Array.fromNullishOr(directed.get(key(w, u))?.index)] }) },
+                  Array.findFirst(turns(face), ([u, w]) => collinear(point(u), point(w), position)),
+                  { onNone: () => ({ position, cuts: [], faces: [index] }), onSome: ([u, w]) => ({ position, cuts: [key(u, w), key(w, u)], faces: [index, ...Array.fromNullishOr(directed.get(key(w, u))?.index)] }) },
               )
-            : UndefinedOr.match(directed.get(key(exit.w, exit.u)), { onUndefined: () => boundary.get(key(exit.u, exit.w)), onDefined: (next) => locate(next.index, at) });
+            : UndefinedOr.match(directed.get(key(exit.w, exit.u)), { onUndefined: () => boundary.get(key(exit.u, exit.w)), onDefined: (next) => locate(next.index, position) });
     };
     const flawed = triangles.flatMap((face, index) => {
         const a = point(face[0]);
@@ -169,7 +169,7 @@ const insert = (mesh: Mesh, quality: typeof Quality.Type): Mesh => {
                 const inserted = new Map(appliedEdits.flatMap(({ cuts, vertex }) => cuts.map((cut) => [cut, vertex] as const)));
                 return insert(
                     legalize({
-                        vertices: [...mesh.vertices, ...appliedEdits.map(Struct.get('at'))],
+                        vertices: [...mesh.vertices, ...appliedEdits.map(Struct.get('position'))],
                         indices: triangles.flatMap((face, index) =>
                             UndefinedOr.match(owner.get(index), {
                                 onUndefined: () => face,

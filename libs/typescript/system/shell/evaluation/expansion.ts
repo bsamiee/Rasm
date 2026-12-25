@@ -192,7 +192,7 @@ const assign: Operator = ({ value, scope, splice }, { exp, name }, frame) => {
     const isNamed = Scope.identifier.test(name);
     const isWhole = isNamed && exp.index === null;
     const written = isWhole ? Parameter.from(spelled, value.origins) : next.get(name).toUnknown({ list: true });
-    const unnamed = next.dialect.isZsh ? next.position(Option.none()) : next.fail(variableOrigin(name), true);
+    const unnamed = next.dialect.isZsh ? next.withPositional(Option.none()) : next.fail(variableOrigin(name), true);
     return { value: value.set(isWhole ? spelled : Option.none()), scope: isNamed ? next.set(name, written) : unnamed, splice };
 };
 const test =
@@ -305,11 +305,11 @@ const forms: Record.ReadonlyRecord<string, (written: string, dialect: Dialect) =
         const rest = written.slice(1 + digits.length);
         const spelled = code < 0x1_00_00 ? `u${code.toString(16).toUpperCase().padStart(4, '0')}` : `U${code.toString(16).toUpperCase().padStart(8, '0')}`;
         const character = Option.filter(Option.liftThrowable(globalThis.String.fromCodePoint)(code), String.isWellFormed);
-        return Match.value({ known: dialect.supports('unicode'), converts: code <= 0x7f || dialect.supports('wide'), narrow: dialect.supports('narrow') }).pipe(
+        return Match.value({ known: dialect.supports('unicode'), converts: code <= 0x7f || dialect.supports('nonAsciiUnicode'), literalUnicode: dialect.supports('literalUnicode') }).pipe(
             Match.withReturnType<Option.Option<string | readonly number[]>>(),
             Match.when({ known: false }, () => Option.some(`\\${written}`)),
             Match.when({ converts: true }, () => Option.some(Option.match(character, { onNone: () => [0xff], onSome: (text) => `${text}${rest}` }))),
-            Match.when({ narrow: true }, () => (dialect.isZsh ? Option.none() : Option.some(`\\${spelled}${rest}`))),
+            Match.when({ literalUnicode: true }, () => (dialect.isZsh ? Option.none() : Option.some(`\\${spelled}${rest}`))),
             Match.orElse(() => Option.some([0xff])),
         );
     },

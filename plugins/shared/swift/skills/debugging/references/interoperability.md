@@ -20,6 +20,7 @@ xcrun lldb --no-lldbinit --batch -o 'breakpoint set -E objc' -o 'run <args>' -o 
 ```
 
 - `breakpoint set -E c++` stops in `__cxa_throw` with the throwing line at frame 1, and sessions arm `objc_throw` or `cpp_throw`
+- `EXC_BAD_ACCESS` below `SerialExecutor._isSameExecutor` in `MainActor.assumeIsolated` follows an exception AppKit caught inside an earlier main actor task, whose executor record stays behind. `log show --predicate 'process == "<name>" AND category == "General" AND subsystem == "com.apple.AppKit"'` prints that exception with its stack
 - Lock that never opens again after a caught exception lost its unlock this way, inside a `withLock` the exception crossed
 - Fix sits in the native wrapper: catch there and return `NSError **` or a result type, as no Swift `catch` ever sees an exception
 

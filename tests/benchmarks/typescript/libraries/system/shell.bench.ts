@@ -55,7 +55,7 @@ describe('@rasm/shell', () => {
                             const copies = invocations.filter((invocation) => invocation.runs('cp'));
                             assert.deepStrictEqual(Array.getSomes(invocations.map(Struct.get('argv'))), argv);
                             assert.deepStrictEqual(
-                                copies.map((invocation) => [invocation.has('-R'), invocation.arguments.operands.length]),
+                                copies.map((invocation) => [invocation.hasFlag('-R'), invocation.arguments.operands.length]),
                                 Array.replicate([true, 2], argv.length / 2),
                             );
                         },

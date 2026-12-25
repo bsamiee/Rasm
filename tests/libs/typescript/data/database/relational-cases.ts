@@ -9,7 +9,7 @@ import { SqlClient, SqlResolver, Statement } from 'effect/sql';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const volume = 501;
+const rowCount = 501;
 const rowsPerTenant = 2;
 const int64 = { minimum: -(2n ** 63n), maximum: 2n ** 63n - 1n };
 const ids = ['01900000-0000-7000-8000-000000000000', '01900000-0000-7000-8000-000000000001', '01900000-0000-7000-8000-000000000002', '01900000-0000-7000-8000-000000000003'] as const;
@@ -161,7 +161,7 @@ const relationalCases = {
         it.effect(
             'writes, reads and deletes any number of rows in the statements one row takes',
             Effect.fnUntraced(function* () {
-                const batch = Array.makeBy(volume, (index) => event(`e${index}`, index % 3, index));
+                const batch = Array.makeBy(rowCount, (index) => event(`e${index}`, index % 3, index));
                 const cost = (rows: Array.NonEmptyReadonlyArray<typeof events.schema.Type>) => {
                     const id = Array.map(rows, Struct.get('id'));
                     return Effect.all({
@@ -400,9 +400,24 @@ const relationalCases = {
                         either: selectIds(events.select({ note: [null, 'kept'], tenant: [1] })),
                         neither: selectIds(events.select({ note: { not: [null, 'kept'] } })),
                         descending: selectIds(events.select({ tenant: [0] }, { order: [{ descending: 'at' }] })),
+                        absentLast: selectIds(events.select({}, { order: ['note'] })),
+                        absentLastDescending: selectIds(events.select({}, { order: [{ descending: 'note' }], limit: 3 })),
                         newest: selectIds(events.select({ tenant: [0, 1, 2] }, { order: [{ descending: 'at' }], limit: rowsPerTenant, per: 'tenant' })),
                     }),
-                    { one: ['f'], listed: ['a', 'b', 'c', 'f'], excluded: ['d', 'e', 'f', 'g'], excludedList: ['f', 'g'], absent: ['a', 'b'], present: ['e', 'g'], either: ['d', 'e'], neither: ['g'], descending: ['c', 'b', 'a'], newest: ['c', 'b', 'e', 'd', 'g', 'f'] },
+                    {
+                        one: ['f'],
+                        listed: ['a', 'b', 'c', 'f'],
+                        excluded: ['d', 'e', 'f', 'g'],
+                        excludedList: ['f', 'g'],
+                        absent: ['a', 'b'],
+                        present: ['e', 'g'],
+                        either: ['d', 'e'],
+                        neither: ['g'],
+                        descending: ['c', 'b', 'a'],
+                        absentLast: ['e', 'g', 'a', 'b', 'c', 'd', 'f'],
+                        absentLastDescending: ['g', 'e', 'a'],
+                        newest: ['c', 'b', 'e', 'd', 'g', 'f'],
+                    },
                 );
             }),
         );

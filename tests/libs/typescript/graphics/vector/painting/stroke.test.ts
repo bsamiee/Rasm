@@ -14,8 +14,8 @@ const TAPERED = Stroke.make({
     width: 4,
     profile: Stroke.Profile.cases.Variable.make({
         stops: [
-            { at: 0, width: 0.25, smooth: true },
-            { at: 1, width: 1, smooth: true },
+            { position: 0, width: 0.25, smooth: true },
+            { position: 1, width: 1, smooth: true },
         ],
     }),
 });

@@ -36,7 +36,7 @@ const open = Effect.fnUntraced(function* (state: (typeof PanZoomCases)[keyof typ
 
 const touch = (sheet: Element, type: string, finger: number, at: { readonly clientX: number; readonly clientY: number }) => sheet.dispatchEvent(new PointerEvent(type, { ...at, pointerId: finger + 10, pointerType: 'touch', isPrimary: finger === 1, bubbles: true, cancelable: true }));
 
-const settles = (read: () => unknown, value: unknown) => Effect.promise(() => expect.poll(read).toStrictEqual(value));
+const expectEventually = (read: () => unknown, value: unknown) => Effect.promise(() => expect.poll(read).toStrictEqual(value));
 
 const nears = (read: () => readonly number[], place: readonly number[]) => Effect.promise(() => expect.poll(() => Number.ReducerMax.combineAll(Array.zipWith(read(), place, (shown, expected) => Math.abs(shown - expected)))).toBeLessThan(2));
 
@@ -55,11 +55,11 @@ it.effect(
             return { coords: { x: clientX, y: clientY } };
         };
         yield* Effect.promise(() => userEvent.pointer([{ target: sheet, ...point(100, 100) }, { keys: '[MouseLeft>]' }, point(130, 90), point(160, 60)]));
-        yield* settles(shown, [60, -40, 1]);
+        yield* expectEventually(shown, [60, -40, 1]);
         assert.strictEqual(committed(), '0');
         yield* Effect.promise(() => userEvent.pointer([{ keys: '[/MouseLeft]' }]));
 
-        yield* settles(committed, '1');
+        yield* expectEventually(committed, '1');
         assert.deepStrictEqual(shown(), [60, -40, 1]);
         assert.strictEqual(tapped(), '0');
     }),
@@ -74,9 +74,9 @@ it.effect(
         touch(sheet, 'pointermove', 1, at([80, 140]));
         touch(sheet, 'pointermove', 2, at([280, 140]));
 
-        yield* settles(shown, [-120, -60, 2]);
+        yield* expectEventually(shown, [-120, -60, 2]);
         touch(sheet, 'pointerup', 2, at([280, 140]));
-        yield* settles(committed, '1');
+        yield* expectEventually(committed, '1');
         assert.deepStrictEqual(shown(), [-120, -60, 2]);
     }),
 );
@@ -87,10 +87,10 @@ it.effect(
         const { sheet, shown, at } = yield* open(PanZoomCases.moving);
         touch(sheet, 'pointerdown', 1, at([100, 100]));
         touch(sheet, 'pointermove', 1, at([150, 100]));
-        yield* settles(shown, [50, 0, 1]);
+        yield* expectEventually(shown, [50, 0, 1]);
         touch(sheet, 'pointerdown', 2, at([250, 100]));
 
-        yield* settles(committed, '1');
+        yield* expectEventually(committed, '1');
         assert.deepStrictEqual(shown(), [50, 0, 1]);
     }),
 );
@@ -101,10 +101,10 @@ it.effect(
         const { sheet, shown, at } = yield* open(PanZoomCases.moving);
         touch(sheet, 'pointerdown', 1, at([100, 100]));
         touch(sheet, 'pointermove', 1, at([150, 100]));
-        yield* settles(shown, [50, 0, 1]);
+        yield* expectEventually(shown, [50, 0, 1]);
         touch(sheet, 'pointercancel', 1, at([150, 100]));
 
-        yield* settles(shown, [0, 0, 1]);
+        yield* expectEventually(shown, [0, 0, 1]);
         assert.strictEqual(committed(), '0');
     }),
 );
@@ -121,9 +121,9 @@ it.effect(
             sheet.dispatchEvent(turn);
         });
 
-        yield* settles(shown, [-200, -100, 2]);
+        yield* expectEventually(shown, [-200, -100, 2]);
         assert.isTrue(turns.every(({ defaultPrevented }) => defaultPrevented));
-        yield* settles(committed, '1');
+        yield* expectEventually(committed, '1');
         assert.deepStrictEqual(shown(), [-200, -100, 2]);
     }),
 );
@@ -137,13 +137,13 @@ it.effect(
         touch(sheet, 'pointerdown', 2, at([200, 100]));
         touch(sheet, 'pointermove', 1, at([150, 50]));
         touch(sheet, 'pointermove', 2, at([150, 150]));
-        yield* settles(() => {
+        yield* expectEventually(() => {
             const { a, b, e, f } = new DOMMatrix(getComputedStyle(drawing).transform);
             return [a, b, e, f].map((value) => Number.round(value, 2) + 0);
         }, [0, 1, 250, -50]);
         touch(sheet, 'pointerup', 2, at([150, 150]));
 
-        yield* settles(committed, '1');
+        yield* expectEventually(committed, '1');
     }),
 );
 
@@ -159,11 +159,11 @@ it.effect(
         assert.isFalse(turn(-40));
         yield* TestClock.adjust('150 millis');
         assert.deepStrictEqual([turn(40), turn(-10)], [true, true]);
-        yield* settles(shown, [0, -30, 1]);
+        yield* expectEventually(shown, [0, -30, 1]);
         assert.strictEqual(committed(), '0');
         yield* TestClock.adjust('150 millis');
 
-        yield* settles(committed, '1');
+        yield* expectEventually(committed, '1');
         assert.deepStrictEqual(shown(), [0, -30, 1]);
     }),
 );
@@ -183,9 +183,9 @@ it.effect(
         );
         touch(sheet, 'pointerdown', 1, at([100, 100]));
         touch(sheet, 'pointermove', 1, at([150, 100]));
-        yield* settles(shown, [50, 0, 1]);
+        yield* expectEventually(shown, [50, 0, 1]);
         yield* Effect.promise(() => userEvent.keyboard('{Escape}'));
-        yield* settles(shown, [0, 0, 1]);
+        yield* expectEventually(shown, [0, 0, 1]);
         touch(sheet, 'pointermove', 1, at([180, 100]));
         touch(sheet, 'pointerup', 1, at([180, 100]));
         assert.strictEqual(MutableRef.get(heard), 0);
@@ -223,8 +223,8 @@ it.effect.each([{ key: 'ctrlKey' }, { key: 'metaKey' }])(
         const { sheet, shown, at } = yield* open(PanZoomCases.moving);
         sheet.dispatchEvent(new WheelEvent('wheel', { ...at([0, 0]), [key]: true, deltaY: -120, bubbles: true, cancelable: true }));
 
-        yield* settles(shown, [0, 0, Number.round(Math.sqrt(Math.E), 2)]);
-        yield* settles(committed, '1');
+        yield* expectEventually(shown, [0, 0, Number.round(Math.sqrt(Math.E), 2)]);
+        yield* expectEventually(committed, '1');
     }),
 );
 
@@ -234,7 +234,7 @@ it.effect(
         const { sheet } = yield* open(PanZoomCases.zooming);
         yield* Effect.promise(() => userEvent.dblClick(sheet));
 
-        yield* settles(tapped, '2');
+        yield* expectEventually(tapped, '2');
         assert.strictEqual(committed(), '0');
     }),
 );
@@ -246,12 +246,12 @@ it.effect(
         touch(sheet, 'pointerdown', 1, at([100, 100]));
         yield* Effect.forEach([20, 40, 60, 80], (x) => {
             touch(sheet, 'pointermove', 1, at([100 + x, 100]));
-            return settles(shown, [x, 0, 1]);
+            return expectEventually(shown, [x, 0, 1]);
         });
         touch(sheet, 'pointerup', 1, at([200, 100]));
         assert.strictEqual(committed(), '0');
 
-        yield* settles(committed, '1');
+        yield* expectEventually(committed, '1');
         assert.isAbove(shown()[0] ?? 0, 100);
     }),
 );

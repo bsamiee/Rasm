@@ -26,16 +26,16 @@ it.live.each([
     'paints $meanwhile over $first while $next loads, then $next',
     Effect.fnUntraced(function* ({ state, first, next, meanwhile, after }) {
         const { answer } = yield* holdRequests('https://pictures.test');
-        const { reads } = yield* openCase(state);
+        const { expectStatus } = yield* openCase(state);
         yield* answer(first, painted(first));
-        yield* reads('Heard', 'Loaded');
+        yield* expectStatus('Heard', 'Loaded');
         yield* Effect.promise(() => page.getByRole('button', { name: 'Show the edited version' }).click());
-        yield* reads('Heard', 'Loaded Reloaded');
+        yield* expectStatus('Heard', 'Loaded Reloaded');
 
         assert.deepStrictEqual(yield* drawn, meanwhile);
 
         yield* answer(next, painted(next));
-        yield* reads('Heard', 'Loaded Reloaded Loaded');
+        yield* expectStatus('Heard', 'Loaded Reloaded Loaded');
 
         assert.deepStrictEqual(yield* drawn, after);
     }),
@@ -45,7 +45,7 @@ it.live(
     'loads a picture that failed again once the connection returns, and at no other time',
     Effect.fnUntraced(function* () {
         const { answer, asked, connection, refuse } = yield* holdRequests('https://pictures.test');
-        const { reads } = yield* openCase(PictureCases.interrupted);
+        const { expectStatus } = yield* openCase(PictureCases.interrupted);
         yield* refuse('purple');
         yield* Effect.promise(() => expect.element(page.getByRole('status').getByText('Courtyard facade', { exact: true })).toBeVisible());
         yield* connection(true);
@@ -54,9 +54,9 @@ it.live(
         assert.deepStrictEqual(asked(), ['purple']);
 
         yield* connection(false);
-        yield* reads('Heard', 'FailedLoad Reloaded');
+        yield* expectStatus('Heard', 'FailedLoad Reloaded');
         yield* answer('purple', painted('purple'));
-        yield* reads('Heard', 'FailedLoad Reloaded Loaded');
+        yield* expectStatus('Heard', 'FailedLoad Reloaded Loaded');
 
         assert.deepStrictEqual(
             [asked(), yield* drawn],

@@ -7,11 +7,11 @@ type Progress = Omit<Parameters<McpServer.McpServer['Service']['notifications'][
 
 class ToolCall extends Context.Reference<{
     readonly call: number;
-    readonly add: (block: McpSchema.ContentBlock) => Effect.Effect<void>;
+    readonly addContent: (block: McpSchema.ContentBlock) => Effect.Effect<void>;
     readonly progress: (report: Progress) => Effect.Effect<void>;
     readonly returnEarly: (ends: Stream.Stream<Schema.Json>) => Effect.Effect<void>;
     readonly awaitRunning: Effect.Effect<void>;
-}>('@rasm/mcp/tool-call', { defaultValue: () => ({ call: 0, add: () => Effect.void, progress: () => Effect.void, returnEarly: () => Effect.void, awaitRunning: Effect.void }) }) {
+}>('@rasm/mcp/tool-call', { defaultValue: () => ({ call: 0, addContent: () => Effect.void, progress: () => Effect.void, returnEarly: () => Effect.void, awaitRunning: Effect.void }) }) {
     static readonly invalidParams = (issue: SchemaIssue.Issue) => McpSchema.InvalidParams.make({ message: formatLines(issue, []).join('\n') });
 
     static readonly progress =

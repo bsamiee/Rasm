@@ -1,4 +1,4 @@
-import { Array, Effect, Match, Number, Option, Order, Queue, Schema, Stream } from 'effect';
+import { Array, Effect, Equal, Match, MutableRef, Number, Option, Order, Queue, Schema, Stream } from 'effect';
 import { Mount, UiSchema } from 'effect/ui';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -21,21 +21,21 @@ type RowSizes = { readonly sizes: readonly number[]; readonly gap: number; reado
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const totalSize = (sizes: readonly number[], gap: number) => Number.sumAll(sizes) + gap * Math.max(0, sizes.length - 1);
+const sumSizes = (sizes: readonly number[], gap: number) => Number.sumAll(sizes) + gap * Math.max(0, sizes.length - 1);
 
 const priorities = { first: (count: number) => Array.makeBy(count, (index) => index), last: (count: number) => Array.makeBy(count, (index) => count - 1 - index), both: (count: number) => [0, ...Array.makeBy(Math.max(0, count - 1), (index) => count - 1 - index)] } as const;
 
-const visibleIndexes = ({ sizes, gap, availableSize }: RowSizes, menuSize: number, keep: NonNullable<(typeof Row.Type)['keep']>): ReadonlySet<number> => {
+const findVisibleIndexes = ({ sizes, gap, availableSize }: RowSizes, menuSize: number, keep: NonNullable<(typeof Row.Type)['keep']>): ReadonlySet<number> => {
     const priority = priorities[keep](sizes.length).slice(0, sizes.length);
-    const cumulativeSizes = Array.scan(priority, menuSize === 0 ? -gap : menuSize, (used, index) => used + gap + (sizes[index] ?? 0));
-    return new Set(totalSize(sizes, gap) <= availableSize ? priority : priority.filter((_, position) => (cumulativeSizes[position + 1] ?? 0) <= availableSize));
+    const cumulativeSizes = Array.scan(priority, menuSize === 0 ? -gap : menuSize, (size, index) => size + gap + (sizes[index] ?? 0));
+    return new Set(sumSizes(sizes, gap) <= availableSize ? priority : priority.filter((_, position) => (cumulativeSizes[position + 1] ?? 0) <= availableSize));
 };
 
 const countLines = ({ sizes, gap }: RowSizes, width: number) => Array.reduce(sizes, { lines: 0, remaining: 0 }, ({ lines, remaining }, size) => (lines > 0 && size + gap <= remaining ? { lines, remaining: remaining - size - gap } : { lines: lines + 1, remaining: width - size })).lines;
 
-const narrowestWidth = (row: RowSizes) => {
+const findNarrowestWidth = (row: RowSizes) => {
     const lines = countLines(row, row.availableSize);
-    const lineWidths = row.sizes.flatMap((_, from) => row.sizes.slice(from).map((_last, count) => totalSize(row.sizes.slice(from, from + count + 1), row.gap)));
+    const lineWidths = row.sizes.flatMap((_, start) => row.sizes.slice(start).map((_last, count) => sumSizes(row.sizes.slice(start, start + count + 1), row.gap)));
     return Array.match(
         lineWidths.filter((width) => width <= row.availableSize && countLines(row, width) === lines),
         { onEmpty: () => row.availableSize, onNonEmpty: Array.min(Order.Number) },
@@ -73,13 +73,13 @@ const applyOptions = (node: HTMLElement) =>
             Object.assign(node.dataset, { overflowLines: lines });
             node.style.removeProperty(sizeProperty);
             const row = measureRow(node, [...node.children]);
-            node.style.setProperty(sizeProperty, `${Math.ceil(lines === 'equal' ? Array.reduce(row.sizes, 0, Number.max) : narrowestWidth(row))}px`);
+            node.style.setProperty(sizeProperty, `${Math.ceil(lines === 'equal' ? Array.reduce(row.sizes, 0, Number.max) : findNarrowestWidth(row))}px`);
             return Message.Fitted({ visibleCount: row.sizes.length });
         }),
         Match.orElse(({ keep = 'first' }) => {
             const menuTriggers = [...node.children].filter((child) => child.matches('[data-overflow-more]'));
             const children = [...node.children].filter((child) => !menuTriggers.includes(child));
-            const visible = visibleIndexes(measureRow(node, children), Number.sumAll(menuTriggers.map(measureWidth)), keep);
+            const visible = findVisibleIndexes(measureRow(node, children), Number.sumAll(menuTriggers.map(measureWidth)), keep);
             children.forEach((child, index) => {
                 setHidden(child, !visible.has(index));
             });
@@ -95,12 +95,25 @@ const OverflowMount = Mount.makeStream('Overflow', { args: { options: Options } 
         Effect.acquireRelease(
             Effect.sync(() => {
                 const apply = applyOptions(node);
+                const frame = MutableRef.make(0);
+                const watched = () => [node, ...Array.fromNullishOr(node.parentElement), ...node.children];
+                const measure = () =>
+                    watched()
+                        .map((element) => element.getBoundingClientRect())
+                        .map(({ width, height }) => [width, height]);
                 const resizeObserver = new ResizeObserver(() => {
+                    const before = measure();
                     Queue.offerUnsafe(queue, apply(options));
+                    [observeChildren]
+                        .filter(() => !Equal.equals(before, measure()))
+                        .forEach((observe) => {
+                            resizeObserver.disconnect();
+                            MutableRef.set(frame, requestAnimationFrame(observe));
+                        });
                 });
                 const observeChildren = () => {
                     resizeObserver.disconnect();
-                    [node, ...Array.fromNullishOr(node.parentElement), ...node.children].forEach((element) => {
+                    watched().forEach((element) => {
                         resizeObserver.observe(element);
                     });
                 };
@@ -108,6 +121,7 @@ const OverflowMount = Mount.makeStream('Overflow', { args: { options: Options } 
                 mutationObserver.observe(node, { childList: true });
                 observeChildren();
                 return () => {
+                    cancelAnimationFrame(MutableRef.get(frame));
                     mutationObserver.disconnect();
                     resizeObserver.disconnect();
                 };

@@ -101,9 +101,9 @@ class CodeHighlighter extends Context.Service<CodeHighlighter, { readonly highli
             const { highlight } = yield* CodeHighlighter;
             const change = ({ language, previous, code }: { readonly language: string; readonly previous: string; readonly code: string }) =>
                 Effect.zipWith(highlight(language, previous), highlight(language, code), (before, after) => {
-                    const shared = Math.min(before.length, after.length);
-                    const prefixLength = countMatches(shared, (index) => before[index] === after[index]);
-                    const suffixLength = countMatches(shared - prefixLength, (index) => before.at(-1 - index) === after.at(-1 - index));
+                    const sharedLength = Math.min(before.length, after.length);
+                    const prefixLength = countMatches(sharedLength, (index) => before[index] === after[index]);
+                    const suffixLength = countMatches(sharedLength - prefixLength, (index) => before.at(-1 - index) === after.at(-1 - index));
                     return { prefixLength, suffixLength, lines: after.slice(prefixLength, after.length - suffixLength) };
                 });
             return server.layer(group).pipe(Layer.provide(group.toLayer(Effect.succeed({ change }))));
@@ -121,9 +121,9 @@ class CodeHighlighter extends Context.Service<CodeHighlighter, { readonly highli
                         .flatMap((selector) => Array.fromNullishOr(foreground).map((color) => ({ selector: selector.trim(), color }))),
                 );
                 const bySize = Array.sortWith(rules, ({ selector }) => selector.length, Order.Number).toReversed();
-                const colorOf = (scope: string) => Option.fromUndefinedOr(bySize.find(({ selector }) => selector !== '' && `${scope}.`.startsWith(`${selector}.`))?.color);
+                const findColor = (scope: string) => Option.fromUndefinedOr(bySize.find(({ selector }) => selector !== '' && `${scope}.`.startsWith(`${selector}.`))?.color);
                 const roleColors = Record.map(scopes, (names) =>
-                    Array.findFirst(names, colorOf).pipe(
+                    Array.findFirst(names, findColor).pipe(
                         Option.map((color) => colorReplacements[color.toLowerCase()] ?? color),
                         Option.getOrElse(() => fg),
                     ),

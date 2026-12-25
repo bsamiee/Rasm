@@ -7,7 +7,7 @@ import { HttpServerRespondable } from 'effect/http';
 
 class WebhookError extends ReasonError.tagged<WebhookError>()(
     'WebhookError',
-    { UnsupportedMediaType: { received: Schema.OptionFromOptionalKey(Schema.String), expected: Schema.String }, DisallowedOrigin: { origin: Schema.OptionFromOptionalKey(Schema.String) }, DisallowedRate: {}, DisallowedCallback: { callback: Schema.String }, DisallowedMethod: { allow: Schema.Array(Schema.String) } },
+    { UnsupportedMediaType: { contentType: Schema.OptionFromOptionalKey(Schema.String), expected: Schema.String }, DisallowedOrigin: { origin: Schema.OptionFromOptionalKey(Schema.String) }, DisallowedRate: {}, DisallowedCallback: { callback: Schema.String }, DisallowedMethod: { allow: Schema.Array(Schema.String) } },
     { severity: { UnsupportedMediaType: 'Info', DisallowedOrigin: 'Warn', DisallowedRate: 'Warn', DisallowedCallback: 'Warn', DisallowedMethod: 'Warn' } },
 ) {
     [HttpServerRespondable.symbol]() {

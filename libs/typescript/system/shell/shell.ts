@@ -5,8 +5,8 @@ import type { Processor } from 'sh-syntax/sync';
 import { analyze } from '#/analysis/analyze';
 import { ShellError } from '#/errors';
 import { Scope } from '#/evaluation/scope';
-import { lookup } from '#/programs/lookup';
 import type { Usage } from '#/programs/usage';
+import { makeUsageLookup } from '#/programs/usage-lookup';
 import { Dialect } from '#/syntax/dialect';
 import { Editor } from '#/syntax/editor';
 import { Script } from '#/syntax/script';
@@ -17,8 +17,8 @@ import { Tree } from '#/syntax/tree';
 type Request = Pick<ShParserOptions, 'recoverErrors' | 'stopAt'> & { readonly dialect: Dialect; readonly cwd?: string; readonly operands?: readonly string[] };
 
 class Shell extends Context.Service<Shell>()('@rasm/shell/shell', {
-    make: Effect.fnUntraced(function* ({ processor, programs: rows = [], maxLoopedCommands = 1024 }: { readonly processor: Processor; readonly programs?: readonly (typeof Usage.Encoded)[]; readonly maxLoopedCommands?: number }) {
-        const [fs, spawner, programs] = yield* Effect.all([FileSystem.FileSystem, ChildProcessSpawner.ChildProcessSpawner, lookup(rows)]);
+    make: Effect.fnUntraced(function* ({ processor, programs = [], maxLoopedCommands = 1024 }: { readonly processor: Processor; readonly programs?: readonly (typeof Usage.Encoded)[]; readonly maxLoopedCommands?: number }) {
+        const [fs, spawner, findUsage] = yield* Effect.all([FileSystem.FileSystem, ChildProcessSpawner.ChildProcessSpawner, makeUsageLookup(programs)]);
         const attempt = <A>(dialect: Dialect, source: string, work: () => A) =>
             Effect.try({
                 try: work,
@@ -41,7 +41,7 @@ class Shell extends Context.Service<Shell>()('@rasm/shell/shell', {
         const timeToLiveOf = <A, E>(exit: Exit.Exit<A, E>) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero);
         const dialects = yield* Cache.makeWith(detect, { capacity: Infinity, timeToLive: timeToLiveOf });
         const services = {
-            programs,
+            findUsage,
             maxLoopedCommands,
             parse: (source: string, dialect: Dialect) => assemble({ source, redacted: [] }, Scope.start({ dialect })),
             probe: (binary: string, environment: Dialect['environment']) => Effect.option(Cache.get(dialects, { binary, environment })),
@@ -81,7 +81,7 @@ class Shell extends Context.Service<Shell>()('@rasm/shell/shell', {
                     after: Effect.map(analysis, ({ after }) => after),
                     edit: Effect.fn('Script.edit')(function* (edits) {
                         const changes = yield* Effect.fromResult(Result.all(edits(new Editor({ script }))));
-                        return yield* Editor.settle(script, changes.flat(), { assemble: (edited) => assemble(edited, scope), programs });
+                        return yield* Editor.settle(script, changes.flat(), { assemble: (edited) => assemble(edited, scope), findUsage });
                     }),
                     format: Effect.fn('Script.format')(function* (options = {}) {
                         const printed = yield* attempt(dialect, source, () => processor(source, { ...options, variant: dialect.variant, print: true }));
@@ -98,8 +98,8 @@ class Shell extends Context.Service<Shell>()('@rasm/shell/shell', {
             return Scope.start({ dialect, operands, pwd: Option.isSome(physical) && Equal.equals(physical, linked) ? Option.fromUndefinedOr(logical) : physical });
         });
         return {
-            dialect: Effect.fn('Shell.dialect')((request: Parameters<typeof detect>[0]) => (request.startup === undefined && request.timeout === undefined ? Cache.get(dialects, request) : detect(request))),
-            usage: Effect.fn('Shell.usage')(programs),
+            probeDialect: Effect.fn('Shell.probeDialect')((request: Parameters<typeof detect>[0]) => (request.startupFile === undefined && request.timeout === undefined ? Cache.get(dialects, request) : detect(request))),
+            usage: Effect.fn('Shell.usage')(findUsage),
             parse: Effect.fn('Shell.parse')(function* (source: string, request: Request) {
                 return yield* assemble({ source, redacted: [] }, yield* start(request), request);
             }),
@@ -130,7 +130,7 @@ class Shell extends Context.Service<Shell>()('@rasm/shell/shell', {
                 ),
             script: (base: Dialect | Script) => {
                 const [dialect, origin] = base instanceof Script ? [base.dialect, Option.some(base)] : [base, Option.none<Script>()];
-                const host = { assemble: (text: Pick<Script, 'source' | 'redacted'>) => assemble(text, Scope.start({ dialect })), programs };
+                const host = { assemble: (text: Pick<Script, 'source' | 'redacted'>) => assemble(text, Scope.start({ dialect })), findUsage };
                 return Effect.fn('Shell.script')((strings: TemplateStringsArray, ...expressions: Parameters<typeof Editor.interpolate>[3]) => Editor.interpolate(host, origin, strings, expressions));
             },
         } as const;

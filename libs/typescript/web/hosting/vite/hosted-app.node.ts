@@ -16,10 +16,10 @@ import { nodeServer } from '#/vite/node-server.node';
 const WORKER_ENTRY = 'virtual:@rasm/web-hosting/worker';
 const RESOLVED_ENTRY = `\0${WORKER_ENTRY}`;
 const addedFlags = [
-    { flag: 'enable_request_signal', builtInFrom: '2026-11-17', refusedBy: 'disable_request_signal' },
-    { flag: 'nodejs_compat', builtInFrom: '2026-08-04', refusedBy: 'no_nodejs_compat' },
+    { flag: 'enable_request_signal', builtInFrom: '2026-11-17', disabledBy: 'disable_request_signal' },
+    { flag: 'nodejs_compat', builtInFrom: '2026-08-04', disabledBy: 'no_nodejs_compat' },
 ] as const;
-const clustered: ReadonlySet<App['env'][string]['_tag']> = new Set(['Queue', 'Workflow', 'DurableObject'] as const);
+const clusteredTags: ReadonlySet<App['env'][string]['_tag']> = new Set(['Queue', 'Workflow', 'DurableObject'] as const);
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -51,39 +51,39 @@ const workerBinding = (app: App, variable: string, dev: HyperdriveBindingOptions
 };
 
 const isAssets = ({ type }: WorkerEnv[string]) => type === 'assets';
-const isClustered = ({ _tag }: App['env'][string]) => clustered.has(_tag);
+const isClustered = ({ _tag }: App['env'][string]) => clusteredTags.has(_tag);
 
 const workerConfig = <const E extends App['env']>(app: App<E>, { devBindings, env = {}, compatibilityFlags, ...worker }: Omit<WorkerOptions<E>, 'vite'>): Omit<WorkerConfig, 'entrypoint'> =>
     Result.gen(function* () {
         const name = app.resourceName('production');
         const dev: Record.ReadonlyRecord<string, HyperdriveBindingOptions['dev'] | undefined> = devBindings ?? {};
         const flags: readonly string[] = compatibilityFlags ?? [];
-        const missing = addedFlags.filter(({ flag, builtInFrom, refusedBy }) => worker.compatibilityDate < builtInFrom && !flags.includes(flag) && !flags.includes(refusedBy)).map(({ flag }) => flag);
+        const missingFlags = addedFlags.filter(({ flag, builtInFrom, disabledBy }) => worker.compatibilityDate < builtInFrom && !flags.includes(flag) && !flags.includes(disabledBy)).map(({ flag }) => flag);
         const { binding } = ReservedNames.workerAssets;
-        const stated: WorkerEnv = { ...(worker.assets !== undefined && !Record.some(env, isAssets) && { [binding]: bindings.assets() }), ...env };
-        const [assetsBinding, ...surplus] = Record.keys(Record.filter(stated, isAssets));
-        const refused = [...Record.keys(stated).filter((variable) => Record.has(app.env, variable) || variable === ReservedNames.variables.assetsBinding || variable === ReservedNames.variables.environment), ...surplus, ...(worker.assets !== undefined && assetsBinding === undefined ? [binding] : [])];
-        const secondly = Record.keys(Record.filter(app.schedules, ({ seconds }) => seconds.size !== 1 || !seconds.has(0)));
-        yield* Array.match(refused, { onEmpty: () => Result.void, onNonEmpty: ([variable]) => Result.fail(HostingError.of({ _tag: 'Invalid' }, `env.${variable}`)) });
-        yield* Array.match(secondly, { onEmpty: () => Result.void, onNonEmpty: (fields) => Result.fail(HostingError.of({ _tag: 'Unsupported', fields }, 'schedules')) });
+        const workerEnv: WorkerEnv = { ...(worker.assets !== undefined && !Record.some(env, isAssets) && { [binding]: bindings.assets() }), ...env };
+        const [assetsBinding, ...surplus] = Record.keys(Record.filter(workerEnv, isAssets));
+        const invalidVariables = [...Record.keys(workerEnv).filter((variable) => Record.has(app.env, variable) || variable === ReservedNames.variables.assetsBinding || variable === ReservedNames.variables.environment), ...surplus, ...(worker.assets !== undefined && assetsBinding === undefined ? [binding] : [])];
+        const subMinuteSchedules = Record.keys(Record.filter(app.schedules, ({ seconds }) => seconds.size !== 1 || !seconds.has(0)));
+        yield* Array.match(invalidVariables, { onEmpty: () => Result.void, onNonEmpty: ([variable]) => Result.fail(HostingError.of({ _tag: 'Invalid' }, `env.${variable}`)) });
+        yield* Array.match(subMinuteSchedules, { onEmpty: () => Result.void, onNonEmpty: (fields) => Result.fail(HostingError.of({ _tag: 'Unsupported', fields }, 'schedules')) });
         return {
             observability: { enabled: true, traces: { enabled: true } },
             ...(Record.some(Struct.pick(app.cache, ['document', 'api']), ({ isShared }) => isShared) && { cache: { enabled: true } }),
             ...worker,
-            ...(Record.some(app.env, isClustered) && { exports: { ...Record.fromIterableWith(Record.values(ReservedNames.clusterObjects), (exported) => [exported, exports.durableObject({ storage: 'sqlite' })]), ...worker.exports } }),
+            ...(Record.some(app.env, isClustered) && { exports: { ...Record.fromIterableWith(Record.values(ReservedNames.clusterObjects), (className) => [className, exports.durableObject({ storage: 'sqlite' })]), ...worker.exports } }),
             ...(Array.isReadonlyArrayNonEmpty(app.domains) && { domains: [...app.domains] }),
             ...(!Record.isEmptyRecord(app.schedules) && { triggers: [...(worker.triggers ?? []), ...Record.keys(app.cronTriggers).map((schedule) => triggers.scheduled({ schedule }))] }),
-            ...((compatibilityFlags !== undefined || missing.length > 0) && { compatibilityFlags: Array.dedupe([...flags, ...missing]) }),
+            ...((compatibilityFlags !== undefined || missingFlags.length > 0) && { compatibilityFlags: Array.dedupe([...flags, ...missingFlags]) }),
             name,
             env: {
-                ...(Record.some(app.env, (declared, variable) => App.Binding.$is('Bucket')(declared) && dev[variable]?.remote !== true) && {
+                ...(Record.some(app.env, (appBinding, variable) => App.Binding.$is('Bucket')(appBinding) && dev[variable]?.remote !== true) && {
                     AWS_ENDPOINT_URL_S3: bindings.text<string>(CorePaths.R2_S3),
                     AWS_REGION: bindings.text<string>('auto'),
                     AWS_ACCESS_KEY_ID: bindings.text<string>(name),
                     AWS_SECRET_ACCESS_KEY: bindings.text<string>(name),
                 }),
-                ...Record.getSomes(Record.map(app.env, (declared, variable) => workerBinding(app, variable, dev[variable])(declared))),
-                ...stated,
+                ...Record.getSomes(Record.map(app.env, (appBinding, variable) => workerBinding(app, variable, dev[variable])(appBinding))),
+                ...workerEnv,
                 [ReservedNames.variables.assetsBinding]: assetsBinding === undefined ? bindings.json(null) : bindings.text(assetsBinding),
                 [ReservedNames.variables.environment]: bindings.text<keyof typeof App.environments>('production'),
             },
@@ -130,8 +130,8 @@ const workerServer = <const E extends App['env'], const A extends App['access'],
             ...vite,
             types: { generate: false },
             config: () => {
-                const configured = workerConfig(app, { ...(state.page && { assets: { runWorkerFirst: ['/'] } }), ...worker });
-                return { worker: { ...configured, entrypoint: WORKER_ENTRY, env: { ...configured.env, ...(state.development && { [ReservedNames.variables.development]: { type: 'text', value: 'true' } }) } } };
+                const baseConfig = workerConfig(app, { ...(state.page && { assets: { runWorkerFirst: ['/'] } }), ...worker });
+                return { worker: { ...baseConfig, entrypoint: WORKER_ENTRY, env: { ...baseConfig.env, ...(state.development && { [ReservedNames.variables.development]: { type: 'text', value: 'true' } }) } } };
             },
         }),
     ];

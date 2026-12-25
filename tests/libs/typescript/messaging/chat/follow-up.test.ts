@@ -14,7 +14,7 @@ const commands = ChatInteraction.group(ChatInteraction.command('review', { descr
 const defer = Effect.gen(function* () {
     const fake = yield* ChatTest.ChatTest;
     const reply = yield* fake.interact(yield* fake.command(yield* fake.makeThread(), 'review', { userId: 'reviewer', text: 'summary' }));
-    return yield* Effect.flatMap(Schema.decodeUnknownEffect(ChatInteraction.Defer)(reply), FollowUp.of);
+    return yield* Effect.flatMap(Schema.decodeUnknownEffect(ChatInteraction.Defer)(reply), FollowUp.create);
 });
 const outcomes = ChatTest.ChatTest.use(({ calls }) => Effect.map(calls, (all) => all.filter(({ op }) => op === 'followUp').map(({ outcome }) => outcome)));
 
@@ -46,11 +46,11 @@ layer(Layer.merge(ChatTest.layer({ limits: { followUpAge: Duration.seconds(5) } 
             yield* TestClock.adjust('4999 millis');
             const codec = Schema.fromJsonString(Schema.toCodecJson(FollowUp));
             const received = yield* Effect.flatMap(Schema.encodeEffect(codec)(followUp), Schema.decodeEffect(codec));
-            assert.deepStrictEqual(yield* received.remaining(), Duration.millis(1));
+            assert.deepStrictEqual(yield* received.timeRemaining(), Duration.millis(1));
             const sent = yield* Effect.forEach(['complete', 'duplicate'], (markdown) => received.send({ markdown }), { concurrency: 'unbounded' });
             assert.deepStrictEqual([sent, yield* outcomes], [[true, false], ['ok']]);
             yield* TestClock.adjust('1 minute');
-            assert.deepStrictEqual(yield* received.remaining(), Duration.zero);
+            assert.deepStrictEqual(yield* received.timeRemaining(), Duration.zero);
         }),
     );
 
@@ -82,7 +82,7 @@ layer(Layer.merge(ChatTest.layer({ limits: { followUpAge: Duration.seconds(5) } 
         Effect.fnUntraced(function* ({ print }) {
             const fake = yield* ChatTest.ChatTest;
             const command = yield* fake.command(yield* fake.makeThread(), 'review', { userId: 'reviewer', text: 'salary list' });
-            const printed = yield* Effect.flatMap(FollowUp.of(ChatInteraction.defer({ ...command, raw: { token: 'aW50ZXJhY3Rpb24' } })), print);
+            const printed = yield* Effect.flatMap(FollowUp.create(ChatInteraction.defer({ ...command, raw: { token: 'aW50ZXJhY3Rpb24' } })), print);
             assert.deepStrictEqual(
                 ['review', 'reviewer', 'salary list', 'aW50ZXJhY3Rpb24'].map((text) => printed.includes(text)),
                 [true, true, false, false],

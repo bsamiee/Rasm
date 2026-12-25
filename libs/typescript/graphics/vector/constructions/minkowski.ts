@@ -16,7 +16,7 @@ const decodeTolerance = Schema.decodeResult(Path.Tolerance);
 
 const minkowski = (subject: Region | Path, pattern: Region, { tolerance, operation = 'sum' }: { readonly tolerance: typeof Path.Tolerance.Type; readonly operation?: keyof typeof OPERATIONS }): Result.Result<Region, VectorError> =>
     decodeTolerance(tolerance).pipe(
-        Result.mapError(VectorError.from({ _tag: 'Refused' }, 'Minkowski tolerance')),
+        Result.mapError(VectorError.from({ _tag: 'InvalidArgument' }, 'Minkowski tolerance')),
         Result.map((fine) => {
             const { sweep, sign } = OPERATIONS[operation];
             const { magnitude } = Path.concat(pattern.path, isRegion(subject) ? subject.path : subject);

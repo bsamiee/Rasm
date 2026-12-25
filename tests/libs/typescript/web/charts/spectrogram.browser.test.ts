@@ -35,6 +35,7 @@ const Page = Html.component({ name: 'SpectrogramPage', props: Schema.Struct({ so
 });
 
 const drawTone = Effect.fnUntraced(function* (hertz: number) {
+    vi.stubGlobal('PressureObserver', undefined);
     const source = yield* listening(hertz);
     const { container } = yield* openCase(Case.make(Page, { tone: { props: { source } } }).tone);
     const canvas = yield* Effect.fromNullishOr(container.querySelector('canvas'));
@@ -104,10 +105,6 @@ it.effect(
 it.effect(
     'draws once a second for a reader who asked for less motion',
     Effect.fnUntraced(function* () {
-        yield* Effect.acquireRelease(
-            Effect.sync(() => vi.stubGlobal('PressureObserver', undefined)),
-            () => Effect.sync(() => vi.unstubAllGlobals()),
-        );
         yield* emulateMedia({ reducedMotion: 'reduce' });
         const { painter } = yield* drawTone(1000);
         const paint = vi.spyOn(painter, 'putImageData');

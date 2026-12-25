@@ -19,6 +19,7 @@ Shared tools and package selection belong to the workspace root.
 - `libs/typescript/web/` holds browser and web-server capabilities naming no vendor, one concept per folder named `@rasm/web-<concept>`
 - `@rasm/web-motion` moves HTML boxes and `<svg>` roots, which lays out no frame. Moving a mark inside an `<svg>` lays out each one
 - Such marks animate `opacity`, `clip-path`, colors or `stroke-dashoffset`
+- `track` of `@rasm/web-interaction` listens for every pointer event of a page at its first use, as WebKit styles all elements again once another type joins
 - Declare imported or resolved dependencies in each member's `package.json`, including test tools
 - Keep shared versions in `pnpm-workspace.yaml` and project targets under `nx` in `package.json`
 - Root `devDependencies` hold shared tools, workspace Nx plugins, and `types` packages root config files load
@@ -169,6 +170,7 @@ export default vitestConfig(import.meta.dirname, {
 - `isolate: false` stays unset, as a module mock (`vi.mock`) binds only modules loaded after it and stays bound in the files that follow
 - Shared settings restrict snapshot writes and restore mocks, stubs, and randomness
 - Tests and hooks have 30 seconds, and 5 minutes in packages declaring `testcontainers`, whose first run pulls an image
+- Lines a passing case, Vite or a process of the run prints fail that run, so a case expecting one reads it (`TestConsole.logLines`, `vi.spyOn`). The test clock's warning of a case that may hang is left out, as a passing case did not
 - `expect.poll` waits half of those 30 seconds, so its message arrives before the case is stopped
 - `provideScoped(key, start)` of `@rasm/testing/provide-scoped` is a `setup` holding one scoped effect for a run (a container, a compiler server)
 - Files read its value by `inject(key)`, typed `Effect.Success<typeof start>` in `ProvidedContext` of `vitest`, and open a database or bucket each
@@ -229,8 +231,8 @@ it.effect.prop(
 - Apps run one list of cases on each built host, as Vitest's own pool loads an app into a Worker already running
 - `builtApp(import.meta.resolve('<package>/package.json'))` of `@rasm/testing/built-app` answers the `root` of an app or extension and the `outDir` of its build
 - `startApp({ outDir, bundle: App.bundle, env })` starts a built Node server on a free port
-- `startWorker({ root, state, env })` starts a built Worker in `workerd` over a copy of its output
-- Both answer a `client` for that address and the lines their app wrote (`written`), and a line no case reads fails its case
+- `startWorkerd({ root, state, env })` starts a built Worker in `workerd` over a copy of its output
+- Both answer a `client` for that address and the lines their app wrote (`takeLines`), and a line no case reads fails its case
 - `implicitDependencies` of a suite names its app, so `test` builds that app first
 
 [CLAUDE_CODE]: `@rasm/testing-claude-mods/<name>` runs a built plugin in Claude Code itself, headless and without an account:
@@ -279,7 +281,7 @@ it.effect.prop(
 - Taraz plugins derive rule links from their source repository fields
 - `pnpm-workspace.yaml` sets public access. Keep `publishConfig` for package-specific behavior such as `executableFiles` on the Swift analyzer
 - Import `defineConfig` from `vite` for inline configs and presets so TypeScript names `UserConfig` through the local package
-- `@rasm/vite/checks` fails a build on any warning Rolldown or Vite raises while bundling and its `allow` does not accept
+- `@rasm/vite/build-defaults` fails a build on any warning Rolldown or Vite raises while bundling and its `allow` does not accept
 - `@rasm/vite/emit-files` fails a build where one pattern of a selection matches no file
 - Configs add `@rasm/vite/workspace` for a cache under `CACHE_DIR`
 - Its source maps name workspace files from the root and installed files from their `node_modules`, so every machine writes one map

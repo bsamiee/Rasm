@@ -1,7 +1,7 @@
 import { type ExecutorsJson, formatFiles, getProjects, readJson, type Tree, updateJson, writeJson } from '@nx/devkit';
 import { loadTsFile, type PackageJson, requireWithTsconfigFallback, resolveImplementation, type SyncGeneratorResult } from '@nx/devkit/internal';
 import { Array, Cause, Effect, Equal, JsonSchema, Option, Path, Predicate, Record, Schema, Struct, UndefinedOr } from 'effect';
-import { Runtime } from '#/runtime';
+import { NxRuntime } from '#/runtime';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -10,7 +10,7 @@ const WORDS = Schema.String.pipe(Schema.Array, Schema.optionalKey).annotate({ $d
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const generate = (tree: Tree) =>
-    Runtime(
+    NxRuntime(
         Effect.gen(function* () {
             const path = yield* Path.Path;
             const projects = Record.fromEntries(getProjects(tree));

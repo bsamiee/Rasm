@@ -25,14 +25,14 @@ const highlights = (name: string, texts: readonly string[]) => Effect.promise(()
 it.live(
     'marks each match in the text it reads, also over elements, and brings the active one into view',
     Effect.fnUntraced(function* () {
-        const { keys, focused } = yield* openCase(FindBarCases.prose);
-        yield* focused(pattern);
-        yield* keys('wall');
+        const { keyboard, expectFocus } = yield* openCase(FindBarCases.prose);
+        yield* expectFocus(pattern);
+        yield* keyboard('wall');
         yield* hasStatus('3 results');
         yield* highlights('find', ['wall', 'wall', 'wall']);
-        yield* keys('{Enter}');
+        yield* keyboard('{Enter}');
         yield* hasStatus('1 of 3');
-        yield* keys('{Shift>}{Enter}{/Shift}');
+        yield* keyboard('{Shift>}{Enter}{/Shift}');
         yield* hasStatus('3 of 3');
         yield* highlights('find-active', ['wall']);
         const article = page.getByRole('article').element().getBoundingClientRect();
@@ -53,52 +53,66 @@ it.live(
 it.live(
     'empties its field on the first Escape, closes on the second and leaves no mark',
     Effect.fnUntraced(function* () {
-        const { keys, reads } = yield* openCase(FindBarCases.prose);
-        yield* keys('wall{Escape}');
+        const { keyboard, expectStatus } = yield* openCase(FindBarCases.prose);
+        yield* keyboard('wall{Escape}');
         yield* Effect.promise(() => expect.element(pattern).toHaveValue(''));
         yield* highlights('find', []);
-        yield* reads('State', 'open');
-        yield* keys('{Escape}');
-        yield* reads('State', 'closed');
+        yield* expectStatus('State', 'open');
+        yield* keyboard('{Escape}');
+        yield* expectStatus('State', 'closed');
     }),
 );
 
 it.live(
     'replaces one match, then all, and keeps focus on the button that has nothing left to do',
     Effect.fnUntraced(function* () {
-        const { keys, reads, focused } = yield* openCase(FindBarCases.draft);
-        yield* keys('wall{Enter}');
+        const { keyboard, expectStatus, expectFocus } = yield* openCase(FindBarCases.draft);
+        yield* keyboard('wall{Enter}');
         yield* hasStatus('1 of 2');
         yield* Effect.promise(() => page.getByRole('textbox', { name: 'Replace with' }).fill('partition'));
-        yield* keys('{Enter}');
-        yield* reads('Text', 'partition A, wall B, floor');
+        yield* keyboard('{Enter}');
+        yield* expectStatus('Text', 'partition A, wall B, floor');
         yield* hasStatus('1 of 1');
         yield* click('Replace all');
-        yield* reads('Text', 'partition A, partition B, floor');
+        yield* expectStatus('Text', 'partition A, partition B, floor');
         yield* hasStatus('No results');
-        yield* focused(page.getByRole('button', { name: 'Replace all' }));
+        yield* expectFocus(page.getByRole('button', { name: 'Replace all' }));
     }),
 );
 
 it.live(
     'shows the count of another engine, and asks it for the next match',
     Effect.fnUntraced(function* () {
-        const { keys } = yield* openCase(FindBarCases.remote);
-        yield* keys('wall');
+        const { keyboard } = yield* openCase(FindBarCases.remote);
+        yield* keyboard('wall');
         yield* hasStatus('1 of 7');
         yield* click('Next match');
         yield* hasStatus('2 of 7');
-        yield* keys('{Shift>}{Tab}{/Shift}');
+        yield* keyboard('{Shift>}{Tab}{/Shift}');
         yield* click('Next match');
         yield* hasStatus('Searching…');
     }),
 );
 
 it.live(
+    'steps and takes focus back by keys, also in a dialog that holds every key of the page',
+    Effect.fnUntraced(function* () {
+        const { keyboard, pressShortcut, expectFocus } = yield* openCase(FindBarCases.dialog);
+        yield* keyboard('wall{Enter}');
+        yield* hasStatus('1 of 2');
+        yield* pressShortcut('g');
+        yield* hasStatus('2 of 2');
+        yield* keyboard('{Tab}');
+        yield* pressShortcut('f');
+        yield* expectFocus(pattern);
+    }),
+);
+
+it.live(
     'passes the accessibility rules with matches and with a broken expression',
     Effect.fnUntraced(function* () {
-        const { keys } = yield* openCase(FindBarCases.draft);
-        yield* keys('wall{Enter}');
+        const { keyboard } = yield* openCase(FindBarCases.draft);
+        yield* keyboard('wall{Enter}');
         yield* hasStatus('1 of 2');
 
         expect(yield* Effect.promise(() => scanAccessibility(document.body))).toStrictEqual([]);
