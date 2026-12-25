@@ -1,5 +1,6 @@
-import { assert, expect, it } from '@effect/vitest';
+import { assert, expect, it, vi } from '@effect/vitest';
 import { attachElement } from '@rasm/testing/web/attach-element';
+import { nextFrame } from '@rasm/testing/web/next-frame';
 import { Overflow } from '@rasm/web-ui/overflow';
 import { Array, Effect, Schema } from 'effect';
 import { BrowserHost, Html } from 'effect/ui/html';
@@ -15,7 +16,7 @@ const Row = Html.component({ name: 'Row', props: Schema.Struct({ options: Overfl
             .style({ display: 'flex', gap: '10px' })
             .onMount(Overflow(h.props.options))
             .children(
-                Array.makeBy(5, (index) => h.span.key(`${index}`).style({ flex: 'none', width: '100px' }).children(`${index}`)),
+                Array.makeBy(5, (index) => h.span.key(`${index}`).style({ flex: 'none', minWidth: '100px' }).children(`${index}`)),
                 h.button.attr('data-overflow-more', '').style({ flex: 'none', width: '50px' }).children('More'),
             ),
 });
@@ -56,6 +57,34 @@ it.live(
 
         container.style.width = '700px';
         yield* Effect.promise(() => expect.poll(layout).toBe('row'));
+    }),
+);
+
+it.live(
+    'takes another layout as a text of the row grows, and tells the area below its new height in that frame',
+    Effect.fnUntraced(function* () {
+        const reports = vi.fn<(event: ErrorEvent) => void>();
+        const signal = yield* Effect.abortSignal;
+        globalThis.addEventListener('error', reports, { signal });
+        yield* attachElement('style', { textContent: '[data-layout=column] { flex-wrap: wrap }' });
+        const { container, row } = yield* attachRow({ layouts: ['row', 'column'] }, 650);
+        Object.assign(container.style, { display: 'flex', flexDirection: 'column', height: '300px' });
+        const area = document.createElement('div');
+        area.style.flex = '1';
+        container.append(area);
+        const told = vi.fn<ResizeObserverCallback>();
+        const observer = new ResizeObserver(told);
+        const height = () => told.mock.lastCall?.[0][0]?.contentRect.height;
+        observer.observe(area);
+        yield* Effect.promise(() => expect.poll(() => [row.dataset['layout'], height()]).toStrictEqual(['row', area.clientHeight]));
+
+        row.querySelector('span')?.replaceChildren('Sections of the harbour library');
+        yield* Effect.andThen(nextFrame, nextFrame);
+        observer.disconnect();
+
+        assert.deepStrictEqual([row.dataset['layout'], height()], ['column', area.getBoundingClientRect().height]);
+
+        expect(reports).not.toHaveBeenCalled();
     }),
 );
 

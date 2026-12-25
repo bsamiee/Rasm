@@ -45,8 +45,9 @@ const KeyboardScroll = Mount.makeStream('OverlayKeyboardScroll', { args: { label
         Effect.acquireRelease(
             Effect.sync(() => {
                 const attributes = Object.entries({ role: 'group', tabindex: '0', 'aria-label': label });
-                const observer = new ResizeObserver(() => {
-                    const needsFocus = node.scrollHeight > node.clientHeight && node.querySelector('a[href], button, input, select, textarea, [tabindex]') === null;
+                const observer = new ResizeObserver((entries) => {
+                    const isDrawn = entries.every(({ target, contentRect }) => target !== node || contentRect.width > 0);
+                    const needsFocus = isDrawn && node.scrollHeight > node.clientHeight && node.querySelector('a[href], button, input, select, textarea, [tabindex]') === null;
                     attributes.forEach(([name, value]) => {
                         (needsFocus ? node.setAttribute.bind(node, name, value) : node.removeAttribute.bind(node, name))();
                     });

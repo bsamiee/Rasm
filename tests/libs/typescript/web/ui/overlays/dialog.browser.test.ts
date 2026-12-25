@@ -87,6 +87,31 @@ it.live.each([{ kind: 'dialog' }, { kind: 'drawer' }] as const)(
     }),
 );
 
+it.live(
+    'waits with a text too long for a dialog until the browser draws it, where a stylesheet still loads',
+    Effect.fnUntraced(function* () {
+        yield* Effect.promise(() => page.viewport(900, 600));
+        const container = yield* attachElement('div');
+        yield* BrowserHost.mountEffect(Page, { kind: 'dialog', lines: 80 }, container, { head: false });
+        const button = yield* Effect.fromNullishOr(container.querySelector('button'));
+        const reports = vi.fn<(event: ErrorEvent) => void>();
+        const signal = yield* Effect.abortSignal;
+        globalThis.addEventListener('error', reports, { signal });
+        const chained = Array.from({ length: 60 }).reduce<string>((next) => URL.createObjectURL(new Blob([next === '' ? '' : `@import url('${next}');`], { type: 'text/css' })), '');
+        const link = Object.assign(document.createElement('link'), { rel: 'stylesheet', href: chained });
+        yield* Effect.addFinalizer(() => Effect.sync(() => link.remove()));
+        yield* Effect.callback<void>((resume) => {
+            link.addEventListener('load', () => resume(Effect.void), { once: true });
+            document.head.append(link);
+            button.click();
+        });
+
+        yield* Effect.promise(() => expect.element(page.getByRole('dialog').getByRole('group', { name: 'Export drawing' })).toHaveAttribute('tabindex', '0'));
+
+        expect(reports).not.toHaveBeenCalled();
+    }),
+);
+
 it.live.each([{ kind: 'dialog' }, { kind: 'drawer' }] as const)(
     'scrolls the text of a $kind without a footer to its lower edge, and keeps the space under the last line inside the scroll',
     Effect.fnUntraced(function* ({ kind }) {

@@ -118,7 +118,7 @@ const OverflowMount = Mount.makeStream('Overflow', { args: { options: Options } 
                     });
                 };
                 const mutationObserver = new MutationObserver(observeChildren);
-                mutationObserver.observe(node, { childList: true });
+                mutationObserver.observe(node, { childList: true, characterData: true, subtree: true });
                 observeChildren();
                 return () => {
                     cancelAnimationFrame(MutableRef.get(frame));
