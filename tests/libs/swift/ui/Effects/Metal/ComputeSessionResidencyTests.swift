@@ -75,23 +75,27 @@ internal import Testing
         await #expect(throws: RenderingError.unmet(.sameRing)) { _ = try await ringB.submit(encode: encode) }
     }
 
-    @Test func deduplicatesRootStorageAndSkipsMemorylessTextures() throws {
+    @Test func aTextureStaysResidentWhileItOrAViewOfItIsTracked() throws {
+        let session = ComputeEffectSession(device: try GPU.current.device, residencyPolicy: .resident, label: "Tests.Views")
+        let texture = try session.makeTexture(width: 32, height: 32, pixelFormat: .rgba16Float, label: "Tests.Texture")
+        let view = try #require(texture.makeTextureView(pixelFormat: texture.pixelFormat))
+        try session.track([texture])
+        try session.track([view])
+        let shared = session.residency.residentAllocationCount
+        session.untrack([texture])
+        let viewed = session.residency.residentAllocationCount
+        session.untrack([view])
+        expectNoDifference([shared, viewed, session.residency.residentAllocationCount], [1, 1, 0])
+    }
+
+    @Test(arguments: [(.private, 1), (.memoryless, 0)] as [(MTLStorageMode, Int)]) func aTextureWithoutMemoryIsNotMadeResident(storage: MTLStorageMode, resident: Int) throws {
         let device = try GPU.current.device
-        let session = ComputeEffectSession(device: device, residencyPolicy: .resident, label: "Tests.Deduplication")
-        let parent = try session.makeTexture(width: 32, height: 32, pixelFormat: .rgba16Float, label: "Tests.Parent")
-        let view = try #require(parent.makeTextureView(pixelFormat: parent.pixelFormat))
-        let memorylessDescriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba16Float, width: 16, height: 16, mipmapped: false)
-        memorylessDescriptor.storageMode = .memoryless
-        memorylessDescriptor.usage = .renderTarget
-        let memoryless = try #require(device.makeTexture(descriptor: memorylessDescriptor))
-
-        try session.track([parent, view, memoryless])
-        expectNoDifference(session.residency.trackedAllocationCount, 1)
-        expectNoDifference(session.residency.residentAllocationCount, 1)
-
-        session.untrack([parent, view])
-        expectNoDifference(session.residency.trackedAllocationCount, 0)
-        expectNoDifference(session.residency.residentAllocationCount, 0)
+        let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba16Float, width: 16, height: 16, mipmapped: false)
+        (descriptor.storageMode, descriptor.usage) = (storage, .renderTarget)
+        let texture = try #require(device.makeTexture(descriptor: descriptor))
+        let session = ComputeEffectSession(device: device, residencyPolicy: .resident, label: "Tests.Memoryless")
+        try session.track([texture])
+        expectNoDifference(session.residency.residentAllocationCount, resident)
     }
 
     @Test func supportsReentrantAllocatorWithoutDeadlock() async throws {
