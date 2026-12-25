@@ -26,6 +26,7 @@ public import SwiftUI
     public var progress: ProgressMetrics = .init()
     public var steps: StepProgressMetrics = .init()
     public var glyphSize: CGFloat? = nil
+    public var calendar: CalendarMetrics = .init()
     public var board: BoardMetrics = .init()
     public var carousel: CarouselMetrics = .init()
     public var grid: GridMetrics = .init()
