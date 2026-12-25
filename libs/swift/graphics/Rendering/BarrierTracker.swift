@@ -2,7 +2,7 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public struct FencePool: ~Copyable, Sendable {
+struct FencePool: ~Copyable, Sendable {
     private let device: any MTLDevice
     private var pooled: [any MTLFence] = []
     private var nextIndex = 0

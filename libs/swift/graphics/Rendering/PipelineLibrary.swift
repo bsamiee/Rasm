@@ -1,5 +1,6 @@
 internal import Algorithms
 internal import Concurrency
+internal import Containers
 public import Foundation
 @unsafe @preconcurrency public import Metal
 internal import Synchronization
@@ -201,7 +202,9 @@ struct PipelineCache<Key: Hashable & Sendable, Value: Sendable>: ~Copyable, Send
         case ready(Value)
     }
 
-    private let entries = Mutex<[Key: Entry]>([:])
+    private let entries: Mutex<BoundedCache<Key, Entry>>
+
+    init(limit: Int? = nil) { entries = Mutex(BoundedCache(capacity: limit)) }
 
     func value(for key: Key, start: () -> Task<Result<Value, RenderingError>, Never>) async throws(RenderingError) -> Value {
         let entry = entries.withLock { cache in
@@ -267,7 +270,7 @@ public actor PipelineLibrary {
     private nonisolated let renderCache = PipelineCache<RenderPipelineKey, any MTLRenderPipelineState>()
     private let specializedRenderCache = PipelineCache<SpecializationKey, (base: any MTLRenderPipelineState, pipeline: any MTLRenderPipelineState)>()
     private let mlCache = PipelineCache<MachineLearningPipelineKey, any MTL4MachineLearningPipelineState>()
-    nonisolated let colorPrograms = PipelineCache<[String], any MTLComputePipelineState>()
+    nonisolated let colorPrograms = PipelineCache<[String], any MTLComputePipelineState>(limit: 64)
 
     public init(device: any MTLDevice, bundle: ShaderBundle? = nil, capture: MTL4PipelineDataSetSerializerConfiguration = [], lookupArchives: [any MTL4Archive] = []) throws(RenderingError) {
         let bundle = bundle ?? .rendering
