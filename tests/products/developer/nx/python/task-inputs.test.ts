@@ -41,9 +41,9 @@ const it = test.extend('repository', { scope: 'file' }, async ({ fileWorkspace, 
 // --- [TESTS] ---------------------------------------------------------------------------
 
 it.for<{ readonly file: string; readonly edit: string; readonly text: string; readonly apart: Record.ReadonlyRecord<string, boolean> }>([
-    { file: '.python-version', edit: 'the interpreter the uv root pins', text: '3.13\n', apart: { 'application:check--mypy': true, 'uv-tutorial:check--ty': true, 'application:build': false } },
+    { file: '.python-version', edit: 'the interpreter the uv root pins', text: '3.13\n', apart: { 'application:check--mypy': true, 'uv-tutorial:check--ty': true, 'uv-tutorial:check--uv': true, 'application:build': false } },
     { file: 'proj/library/mypy.ini', edit: 'the settings Refurb runs mypy with', text: '[mypy]\ndisallow_untyped_defs = True\n', apart: { 'library:check--refurb': true } },
-    { file: 'proj/library/pyproject.toml', edit: 'a member manifest, which ty reads through uv', text: '\n[project.urls]\nSource = "https://example.invalid"\n', apart: { 'uv-tutorial:check--ty': true } },
+    { file: 'proj/library/pyproject.toml', edit: 'a member manifest, which ty and the lock check read through uv', text: '\n[project.urls]\nSource = "https://example.invalid"\n', apart: { 'uv-tutorial:check--ty': true, 'uv-tutorial:check--uv': true } },
     { file: 'proj/application/pyproject.toml', edit: 'the manifest of a sibling', text: '\n[project.urls]\nSource = "https://example.invalid"\n', apart: { 'library:test': true } },
     { file: 'proj/library/README.md', edit: 'the README of the member', text: 'updated\n', apart: { 'library:test': false } },
     { file: 'proj/conftest.py', edit: 'a conftest.py in a folder above the member', text: '', apart: { 'library:test': true } },
