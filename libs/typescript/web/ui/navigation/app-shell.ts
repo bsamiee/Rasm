@@ -3,12 +3,11 @@ import { isForeground } from '@rasm/web-interaction/focus/is-foreground';
 import { Shortcuts } from '@rasm/web-interaction/keyboard/shortcuts';
 import { scrollContainers } from '@rasm/web-interaction/scroll/containers';
 import { Array, Duration, Effect, MutableRef, Option, Queue, Record, Schema, Stream } from 'effect';
-import { Component, Mount, Router, UiSchema, View } from 'effect/ui';
+import { Mount, Router, UiSchema, View } from 'effect/ui';
 import { Html } from 'effect/ui/html';
 import { Progress, VirtualKeyboard } from 'effect/ui/kit';
 import { decorate } from '#/decorate';
 import { Icon } from '#/display/icon';
-import { Resize } from '#/interaction/resize';
 import type { Localized } from '#/localization';
 import { Preference } from '#/preference';
 
@@ -188,31 +187,6 @@ const Follow = Mount.makeStream('AppShellFollow', { args: { path: Props.fields.p
     Stream.mergeAll([followLayout(node), followKeyboard(node), followScroll(node), followFocus(node), followPresses(node, path), followLoading(loadingDelay)], { concurrency: 'unbounded' }),
 );
 
-const sticky = Mount.make('AppShellSticky', { args: { selector: Schema.optionalKey(Schema.String), property: Schema.optionalKey(Schema.String), target: Schema.optionalKey(Schema.Literals(['parent', 'document'])) } }, (node: HTMLElement, { selector, property = '--app-shell-sticky', target = 'document' }) => {
-    const observed = selector === undefined ? Option.some(node) : Option.fromNullOr(node.querySelector<HTMLElement>(selector));
-    const host = target === 'parent' ? node.parentElement : node.ownerDocument.documentElement;
-    return Option.match(observed, {
-        onNone: () => Effect.succeed(Component.noop),
-        onSome: (measured) =>
-            Effect.acquireRelease(Effect.succeed(host), (el) =>
-                Effect.sync(() => {
-                    el?.style.removeProperty(property);
-                }),
-            ).pipe(
-                Effect.andThen(
-                    Resize.observe(measured).pipe(
-                        Stream.runForEach(({ height }) =>
-                            Effect.sync(() => {
-                                host?.style.setProperty(property, `${height}px`);
-                            }),
-                        ),
-                    ),
-                ),
-                Effect.as(Component.noop),
-            ),
-    });
-});
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const forms = Preference.of('AppShell', { schema: Schema.Record(Schema.String, Form), initial: {} });
@@ -273,91 +247,88 @@ const Frame = decorate(
 
 const LoadingLine = decorate(Progress);
 
-const AppShell = Object.assign(
-    <Msg, R = never>(
-        h: Localized<Msg>,
-        {
-            key,
-            current,
-            path = 'address',
-            header,
-            pinned,
-            sidebars = {},
-            main,
-            minimum = 'var(--measure)',
-            loadingDelay = Duration.millis(500),
-            fills = false,
-            footer,
-        }: {
-            readonly key?: string;
-            readonly current?: string | undefined;
-            readonly path?: 'address' | 'own';
-            readonly header?: View.Input<Msg, R> | ((shell: { readonly trigger: (name: string) => View.Input<Msg, R> }) => View.Input<Msg, R>);
-            readonly pinned?: View.Input<Msg, R>;
-            readonly sidebars?: Readonly<Record<string, SidebarOptions<Msg, R>>>;
-            readonly main: View.Input<Msg, R>;
-            readonly minimum?: string;
-            readonly loadingDelay?: Duration.Input;
-            readonly fills?: boolean;
-            readonly footer?: View.Input<Msg, R>;
-        },
-    ) => {
-        const text = texts(h.reads.locale);
-        const entries = Record.toEntries(sidebars);
-        const [starts, ends] = (['start', 'end'] as const).map((edge) => entries.filter(([, { side = 'start' }]) => side === edge));
-        return Frame<Msg, R>(h, {
-            ...(key !== undefined && { key }),
-            props: { current, path, minimum, loadingDelay: Duration.fromInputUnsafe(loadingDelay), sidebars: Record.map(sidebars, ({ forms: allowed = ['expanded'] as const, width = '16rem' }) => ({ forms: allowed, width })) },
-            view: (shell) => {
-                const trigger = (name: string) =>
-                    Array.fromNullishOr(sidebars[name]).map(({ label, side, narrow = 'drawer', forms: allowed = [] }) => {
-                        const icon = () =>
-                            Icon(
-                                h,
-                                [
-                                    ['rect', { x: 3, y: 3, width: 18, height: 18, rx: 2 }],
-                                    ['path', { d: side === 'end' ? 'M15 3v18' : 'M9 3v18' }],
-                                ],
-                                { directional: true },
-                            );
-                        return shell.region(h.div.key(`trigger ${name}`).attr('data-narrow', narrow), name).children(
-                            shell
-                                .opener(decorate(h.button, 'button', { shape: 'square', variant: 'ghost' }), name)
-                                .attr('aria-label', label)
-                                .children(icon()),
-                            allowed.length > 1
-                                ? shell
-                                      .folder(decorate(h.button, 'button', { shape: 'square', variant: 'ghost' }), name)
-                                      .attr('aria-label', label)
-                                      .children(icon())
-                                : undefined,
-                        );
-                    });
-                const drawSidebars = (group: typeof entries = [], offset = 1) =>
-                    group.map(([name, { label, side, narrow, children }], index) => shell.region(h.div.key(`sidebar ${name}`), name, index + offset).children(shell.sidebar(h.nav.attrs({ 'aria-label': label, 'data-side': side, 'data-narrow': narrow }), name).children(children)));
-                const skipLink = (href: string, label: string) => h.a.attrs({ href, 'data-skip-link': '', 'data-visually-hidden': 'focusable' }).children(label);
-                const headerContent = typeof header === 'function' ? header({ trigger }) : View.children<Msg>([...entries.map(([name]) => trigger(name)), header]);
-                const mainColumn = (starts?.length ?? 0) + 1;
-                return shell.root(h.div.attr('data-fills', fills ? '' : undefined)).children(
-                    h.div.key('skip').children(
-                        skipLink(shell.mainHref, text.skip).key('main'),
-                        entries.map(([name, { label, narrow }]) => shell.region(h.div.key(name).attrs({ part: 'AppShell-skip', 'data-narrow': narrow }), name).children(skipLink(shell.sidebarHref(name), text.skipTo({ label })))),
-                    ),
-                    shell.loading ? LoadingLine(h, { key: 'loading', props: { value: null }, view: (progress) => progress.root(h.div.attr('part', 'AppShell-loading')).children(progress.label(h.span.attr('data-visually-hidden', '')).children(text.loading), progress.indicator(h.div)) }) : undefined,
-                    header === undefined && entries.length === 0 ? undefined : shell.header(h.header.key('header')).children(headerContent),
-                    pinned === undefined ? undefined : h.div.key('pinned').attrs({ part: 'AppShell-pinned', 'data-pinned': '' }).children(pinned),
-                    h.div
-                        .key('body')
-                        .attr('part', 'AppShell-body')
-                        .style({ gridTemplateColumns: [...Array.map(starts ?? [], () => 'auto'), 'minmax(0, 1fr)'].join(' ') })
-                        .children(drawSidebars(starts), shell.main(h.main.key('main').style({ '--column': `${mainColumn}` })).children(main), drawSidebars(ends, mainColumn + 1)),
-                    footer === undefined ? undefined : shell.footer(h.footer.key('footer')).children(footer),
-                );
-            },
-        });
+const AppShell = <Msg, R = never>(
+    h: Localized<Msg>,
+    {
+        key,
+        current,
+        path = 'address',
+        header,
+        pinned,
+        sidebars = {},
+        main,
+        minimum = 'var(--measure)',
+        loadingDelay = Duration.millis(500),
+        fills = false,
+        footer,
+    }: {
+        readonly key?: string;
+        readonly current?: string | undefined;
+        readonly path?: 'address' | 'own';
+        readonly header?: View.Input<Msg, R> | ((shell: { readonly trigger: (name: string) => View.Input<Msg, R> }) => View.Input<Msg, R>);
+        readonly pinned?: View.Input<Msg, R>;
+        readonly sidebars?: Readonly<Record<string, SidebarOptions<Msg, R>>>;
+        readonly main: View.Input<Msg, R>;
+        readonly minimum?: string;
+        readonly loadingDelay?: Duration.Input;
+        readonly fills?: boolean;
+        readonly footer?: View.Input<Msg, R>;
     },
-    { sticky },
-);
+) => {
+    const text = texts(h.reads.locale);
+    const entries = Record.toEntries(sidebars);
+    const [starts, ends] = (['start', 'end'] as const).map((edge) => entries.filter(([, { side = 'start' }]) => side === edge));
+    return Frame<Msg, R>(h, {
+        ...(key !== undefined && { key }),
+        props: { current, path, minimum, loadingDelay: Duration.fromInputUnsafe(loadingDelay), sidebars: Record.map(sidebars, ({ forms: allowed = ['expanded'] as const, width = '16rem' }) => ({ forms: allowed, width })) },
+        view: (shell) => {
+            const trigger = (name: string) =>
+                Array.fromNullishOr(sidebars[name]).map(({ label, side, narrow = 'drawer', forms: allowed = [] }) => {
+                    const icon = () =>
+                        Icon(
+                            h,
+                            [
+                                ['rect', { x: 3, y: 3, width: 18, height: 18, rx: 2 }],
+                                ['path', { d: side === 'end' ? 'M15 3v18' : 'M9 3v18' }],
+                            ],
+                            { directional: true },
+                        );
+                    return shell.region(h.div.key(`trigger ${name}`).attr('data-narrow', narrow), name).children(
+                        shell
+                            .opener(decorate(h.button, 'button', { shape: 'square', variant: 'ghost' }), name)
+                            .attr('aria-label', label)
+                            .children(icon()),
+                        allowed.length > 1
+                            ? shell
+                                  .folder(decorate(h.button, 'button', { shape: 'square', variant: 'ghost' }), name)
+                                  .attr('aria-label', label)
+                                  .children(icon())
+                            : undefined,
+                    );
+                });
+            const drawSidebars = (group: typeof entries = [], offset = 1) =>
+                group.map(([name, { label, side, narrow, children }], index) => shell.region(h.div.key(`sidebar ${name}`), name, index + offset).children(shell.sidebar(h.nav.attrs({ 'aria-label': label, 'data-side': side, 'data-narrow': narrow }), name).children(children)));
+            const skipLink = (href: string, label: string) => h.a.attrs({ href, 'data-skip-link': '', 'data-visually-hidden': 'focusable' }).children(label);
+            const headerContent = typeof header === 'function' ? header({ trigger }) : View.children<Msg>([...entries.map(([name]) => trigger(name)), header]);
+            const mainColumn = (starts?.length ?? 0) + 1;
+            return shell.root(h.div.attr('data-fills', fills ? '' : undefined)).children(
+                h.div.key('skip').children(
+                    skipLink(shell.mainHref, text.skip).key('main'),
+                    entries.map(([name, { label, narrow }]) => shell.region(h.div.key(name).attrs({ part: 'AppShell-skip', 'data-narrow': narrow }), name).children(skipLink(shell.sidebarHref(name), text.skipTo({ label })))),
+                ),
+                shell.loading ? LoadingLine(h, { key: 'loading', props: { value: null }, view: (progress) => progress.root(h.div.attr('part', 'AppShell-loading')).children(progress.label(h.span.attr('data-visually-hidden', '')).children(text.loading), progress.indicator(h.div)) }) : undefined,
+                header === undefined && entries.length === 0 ? undefined : shell.header(h.header.key('header')).children(headerContent),
+                pinned === undefined ? undefined : h.div.key('pinned').attrs({ part: 'AppShell-pinned', 'data-pinned': '' }).children(pinned),
+                h.div
+                    .key('body')
+                    .attr('part', 'AppShell-body')
+                    .style({ gridTemplateColumns: [...Array.map(starts ?? [], () => 'auto'), 'minmax(0, 1fr)'].join(' ') })
+                    .children(drawSidebars(starts), shell.main(h.main.key('main').style({ '--column': `${mainColumn}` })).children(main), drawSidebars(ends, mainColumn + 1)),
+                footer === undefined ? undefined : shell.footer(h.footer.key('footer')).children(footer),
+            );
+        },
+    });
+};
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

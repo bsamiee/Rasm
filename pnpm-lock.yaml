@@ -3276,9 +3276,6 @@ importers:
       lightningcss:
         specifier: 'catalog:'
         version: 1.33.0
-      motion-dom:
-        specifier: 'catalog:'
-        version: 15.0.3
       utopia-core:
         specifier: 'catalog:'
         version: 1.6.0

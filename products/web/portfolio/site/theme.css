@@ -16,7 +16,6 @@
         --media-card: 11.25rem;
         --media-preview: 17.5rem;
         --page-gutter: var(--space-l);
-        --sticky-height: 0px;
         --target: 2.75rem;
 
         @media (forced-colors: active) { --accent-active: Highlight; }
@@ -36,11 +35,11 @@
 /* --- [BASE] ------------------------------------------------------------------------- */
 
 @layer base {
-    html { scroll-padding-block-start: calc(var(--sticky-height) + var(--space-m)); }
-
     :is(h1, h2, h3, h4, p, figcaption), :is(.caption, .site-name, .chapter-meta, .work-index [part~='item']) { min-inline-size: 0; overflow-wrap: anywhere; }
 
     svg[part~='icon'] { stroke-width: 1.5; stroke-linecap: butt; stroke-linejoin: miter; }
+
+    :where(.site-content [id]) { scroll-margin-block-start: var(--space-m); }
 
     summary { align-content: center; min-block-size: var(--target); }
 
@@ -169,10 +168,6 @@
     }
 
     .sticky-bar {
-        position: sticky;
-        inset-block-start: 0;
-        z-index: var(--z-index-sticky);
-
         label[data-surface] {
             display: none;
             gap: var(--space-s);

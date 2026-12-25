@@ -77,11 +77,9 @@
         "./input/unsaved-changes-guard": "./input/unsaved-changes-guard.ts",
         "./input/xy-pad": "./input/xy-pad.ts",
         "./input/shortcut": "./input/shortcut.ts",
-        "./interaction/resize": "./interaction/resize.ts",
         "./localization": "./localization.ts",
         "./navigation/app-shell": "./navigation/app-shell.ts",
         "./navigation/list": "./navigation/list.ts",
-        "./navigation/skip-link": "./navigation/skip-link.ts",
         "./navigation/tabs": "./navigation/tabs.ts",
         "./overflow": "./overflow.ts",
         "./overlay": "./overlay.ts",
@@ -141,7 +139,6 @@
         "@rolldown/pluginutils": "catalog:",
         "@tanstack/hotkeys": "catalog:",
         "lightningcss": "catalog:",
-        "motion-dom": "catalog:",
         "utopia-core": "catalog:"
     },
     "devDependencies": {

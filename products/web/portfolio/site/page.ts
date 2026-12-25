@@ -3,7 +3,6 @@ import { AppearancePreference } from '@rasm/web-ui/appearance/preference';
 import { Icon } from '@rasm/web-ui/display/icon';
 import { LocaleProvider } from '@rasm/web-ui/localization';
 import { AppShell } from '@rasm/web-ui/navigation/app-shell';
-import { SkipLink } from '@rasm/web-ui/navigation/skip-link';
 import { OverlayDialog } from '@rasm/web-ui/overlays/dialog';
 import { Array, Effect, Match, Option, Record, Schema, UndefinedOr } from 'effect';
 import { Command, Component, Head, Renderer, Router, UiSchema } from 'effect/ui';
@@ -87,8 +86,7 @@ const layerOf = (route: typeof SiteRoute.Type) => {
     return { editing: edit !== undefined, overviewed, picture: viewed, open: edit !== undefined || overviewed !== null || viewed !== undefined };
 };
 
-const slotOf = (viewed: (typeof SiteModel.Type)['picture']) =>
-    Array.findFirstIndex(slots, (slot) => slot === viewed).pipe(Option.getOrUndefined);
+const slotOf = (viewed: (typeof SiteModel.Type)['picture']) => Array.findFirstIndex(slots, (slot) => slot === viewed).pipe(Option.getOrUndefined);
 
 const showLayer = (model: typeof SiteModel.Type, route: typeof SiteRoute.Type) => {
     const { editing, overviewed, picture: viewed, open } = layerOf(route);
@@ -224,58 +222,56 @@ const Site = Html.component({ name: 'Site', props: SiteProps, model: SiteModel, 
             .ref(RootRef)
             .attr('data-scroll', 'false')
             .children(
-                SkipLink(h, { key: 'skip', props: { target: 'work' } }),
-                h.header
-                    .class('site-header')
-                    .attrs({ id: 'top', tabindex: '-1', 'data-row': 'between' })
-                    .children(
-                        h.a
-                            .class('site-name')
-                            .attrs({ 'data-row': '', href: topHref })
-                            .children(portfolio.name ?? Labels.siteName, Icon(h, Plus)),
-                        model.route._tag === 'Work' &&
-                            (
-                                {
-                                    allowed: () => [
-                                        DialogTrigger(h, { element: h.button.ref(OpenerRef).class('quiet-link'), props: { open: editing, popupId }, onPress: editing ? SiteMessage.ClosedLayer() : SiteMessage.OpenedEditor() }).children('Edit portfolio'),
-                                        model.editor.loaded &&
-                                            LazyEditor(h, {
-                                                key: `${popupId}-${model.editor.attempt}`,
-                                                props: { open: editing, popupId, published: (model.revised ?? h.props.published).portfolio },
-                                                onEmit: { Published: SiteMessage.Published, Previewed: SiteMessage.Previewed, RequestedClose: () => SiteMessage.ClosedLayer() },
-                                                fallback: (result) =>
-                                                    result._tag === 'Failure'
-                                                        ? OverlayDialog(h, {
-                                                              key: 'editor-error-dialog',
-                                                              open: editing,
-                                                              id: popupId,
-                                                              title: 'Editor failed to open',
-                                                              description: 'Published portfolio is unaffected',
-                                                              onOpen: () => SiteMessage.ClosedLayer(),
-                                                              children: () => MediaStatus.retry(h, { attempt: model.editor.attempt, onRetry: SiteMessage.RetriedEditor() }),
-                                                          })
-                                                        : h.output.class('chapter-empty').attr('data-surface', 'canvas').children('Opening editor…'),
-                                            }),
-                                    ],
-                                    signedIn: () => h.a.class('quiet-link').attrs({ href: Session.paths.signOut, rel: 'external' }).children('Sign out'),
-                                    signedOut: () =>
-                                        h.a
-                                            .class('quiet-link')
-                                            .attrs({ href: Session.signInHref(SiteRoute.Work.href({ search: { edit: 'true' } })), rel: 'external' })
-                                            .children('Owner sign-in'),
-                                } as const
-                            )[session](),
-                    ),
-                SiteRoute.match(model.route, {
-                    NotFound: () =>
-                        h.main
-                            .class('site-content')
-                            .children(workSection.children(h.h1.class('work-title').attr('id', workTitleId).children('Page not found'), h.p.class('hint').children('Nothing is published at this address'), h.a.class('plain-link').attr('href', workHref).children('See the work', Icon(h, ArrowDown)))),
-                    Work: () => [
-                        h.div
-                            .class('sticky-bar')
-                            .onMount(AppShell.sticky({ property: '--sticky-height' }))
-                            .children(
+                AppShell(h, {
+                    header: h.div
+                        .class('site-header')
+                        .attrs({ id: 'top', tabindex: '-1', 'data-row': 'between' })
+                        .children(
+                            h.a
+                                .class('site-name')
+                                .attrs({ 'data-row': '', href: topHref })
+                                .children(portfolio.name ?? Labels.siteName, Icon(h, Plus)),
+                            model.route._tag === 'Work' &&
+                                (
+                                    {
+                                        allowed: () => [
+                                            DialogTrigger(h, { element: h.button.ref(OpenerRef).class('quiet-link'), props: { open: editing, popupId }, onPress: editing ? SiteMessage.ClosedLayer() : SiteMessage.OpenedEditor() }).children('Edit portfolio'),
+                                            model.editor.loaded &&
+                                                LazyEditor(h, {
+                                                    key: `${popupId}-${model.editor.attempt}`,
+                                                    props: { open: editing, popupId, published: (model.revised ?? h.props.published).portfolio },
+                                                    onEmit: { Published: SiteMessage.Published, Previewed: SiteMessage.Previewed, RequestedClose: () => SiteMessage.ClosedLayer() },
+                                                    fallback: (result) =>
+                                                        result._tag === 'Failure'
+                                                            ? OverlayDialog(h, {
+                                                                  key: 'editor-error-dialog',
+                                                                  open: editing,
+                                                                  id: popupId,
+                                                                  title: 'Editor failed to open',
+                                                                  description: 'Published portfolio is unaffected',
+                                                                  onOpen: () => SiteMessage.ClosedLayer(),
+                                                                  children: () => MediaStatus.retry(h, { attempt: model.editor.attempt, onRetry: SiteMessage.RetriedEditor() }),
+                                                              })
+                                                            : h.output.class('chapter-empty').attr('data-surface', 'canvas').children('Opening editor…'),
+                                                }),
+                                        ],
+                                        signedIn: () => h.a.class('quiet-link').attrs({ href: Session.paths.signOut, rel: 'external' }).children('Sign out'),
+                                        signedOut: () =>
+                                            h.a
+                                                .class('quiet-link')
+                                                .attrs({ href: Session.signInHref(SiteRoute.Work.href({ search: { edit: 'true' } })), rel: 'external' })
+                                                .children('Owner sign-in'),
+                                    } as const
+                                )[session](),
+                        ),
+                    ...SiteRoute.match(model.route, {
+                        NotFound: () => ({
+                            main: h.div
+                                .class('site-content')
+                                .children(workSection.children(h.h1.class('work-title').attr('id', workTitleId).children('Page not found'), h.p.class('hint').children('Nothing is published at this address'), h.a.class('plain-link').attr('href', workHref).children('See the work', Icon(h, ArrowDown)))),
+                        }),
+                        Work: () => ({
+                            pinned: h.div.class('sticky-bar').children(
                                 model.preview === null
                                     ? undefined
                                     : h.div
@@ -288,8 +284,7 @@ const Site = Html.component({ name: 'Site', props: SiteProps, model: SiteModel, 
                                           ),
                                 WorkIndex(h, { entries: portfolio.entries, active, workHref, href: (entry) => SiteRoute.entry(entry, model.selections[entry.id]), onPick: (href) => SiteMessage.PickedEntry({ href }), onRest: (rested) => SiteMessage.RestedEntry({ rested }) }),
                             ),
-                        h.div.class('site-content').children(
-                            h.main(
+                            main: h.div.class('site-content').children(
                                 active === undefined || portfolio.entries.some(({ id }) => id === active) ? undefined : h.p.class('missing-project', 'caption').attr('data-surface', 'panel').children('This project is not published'),
                                 h.section.class('site-introduction').children(
                                     h.div
@@ -303,7 +298,13 @@ const Site = Html.component({ name: 'Site', props: SiteProps, model: SiteModel, 
                                         : h.div
                                               .class('hero-media')
                                               .attr('data-center', '')
-                                              .children(PlacementFigure(h, { key: `hero-${portfolio.hero.asset.id}`, props: { active: true, placement: portfolio.hero, presentation: 'expandable', priority: true, open: model.picture === 'hero' }, onEmit: { RequestedOpen: () => SiteMessage.OpenedHero(), RequestedClose: () => SiteMessage.ClosedLayer() } })),
+                                              .children(
+                                                  PlacementFigure(h, {
+                                                      key: `hero-${portfolio.hero.asset.id}`,
+                                                      props: { active: true, placement: portfolio.hero, presentation: 'expandable', priority: true, open: model.picture === 'hero' },
+                                                      onEmit: { RequestedOpen: () => SiteMessage.OpenedHero(), RequestedClose: () => SiteMessage.ClosedLayer() },
+                                                  }),
+                                              ),
                                 ),
                                 workSection.attr('data-populated', hasEntries ? '' : undefined).children(
                                     h.div(
@@ -333,17 +334,19 @@ const Site = Html.component({ name: 'Site', props: SiteProps, model: SiteModel, 
                                     hasEntries ? undefined : h.div.class('work-empty').children(h.h3('No work published yet')),
                                 ),
                             ),
-                            h.footer
-                                .class('site-footer', 'caption')
-                                .attr('data-row', 'between')
-                                .children(
-                                    portfolio.name === undefined ? undefined : h.span(portfolio.name),
-                                    portfolio.email === undefined ? undefined : h.a.class('plain-link').attr('href', `mailto:${portfolio.email}`).children('Contact'),
-                                    AppearancePreference(h, { key: 'appearance', slots: { content: LazyAppearanceChoice(h, { key: 'choice' }) } }),
-                                    h.a.class('plain-link').attr('href', topHref).children('Back to top', Icon(h, ArrowUp)),
-                                ),
-                        ),
-                    ],
+                            footer: h.div.class('site-content').children(
+                                h.div
+                                    .class('site-footer', 'caption')
+                                    .attr('data-row', 'between')
+                                    .children(
+                                        portfolio.name === undefined ? undefined : h.span(portfolio.name),
+                                        portfolio.email === undefined ? undefined : h.a.class('plain-link').attr('href', `mailto:${portfolio.email}`).children('Contact'),
+                                        AppearancePreference(h, { key: 'appearance', slots: { content: LazyAppearanceChoice(h, { key: 'choice' }) } }),
+                                        h.a.class('plain-link').attr('href', topHref).children('Back to top', Icon(h, ArrowUp)),
+                                    ),
+                            ),
+                        }),
+                    }),
                 }),
             );
     },
