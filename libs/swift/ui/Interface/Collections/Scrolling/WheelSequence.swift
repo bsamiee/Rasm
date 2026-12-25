@@ -217,7 +217,7 @@ package enum WheelDelivery {
 
     private func candidates(for event: NSEvent, sample: WheelEvent) -> Candidates? {
         let hitView = hitView(of: event)
-        let targets = receivers(under: hitView, at: sample.locationInWindow)
+        let targets = receivers(under: hitView, at: sample.locationInWindow).filter { receiver in receiver.view?.onDelivery != nil }
         let fallback = sample.timing.stage == .gesture(.began) && !sample.hasMotion ? hitView.map { NativeRoute(begin: event, responder: $0) } : nil
         return targets.isEmpty ? nil : Candidates(onset: sample, receivers: targets, fallback: fallback)
     }
