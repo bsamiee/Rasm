@@ -6,7 +6,7 @@ import { NxError } from '@rasm/nx/errors';
 import { executor } from '@rasm/nx/executor';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { runProcess } from '@rasm/process/run';
-import { Array, Cause, Config, Console, Effect, FileSystem, Function, Iterable, Option, Record, Result, Schema, SchemaTransformation, String, Struct } from 'effect';
+import { Array, Cause, Config, Console, Effect, FileSystem, Filter, Function, Iterable, Option, Record, Schema, SchemaTransformation, String, Struct } from 'effect';
 import { runDeveloperTool } from '#/run-developer-tool';
 import { SwiftPackage } from '#/swift-package';
 import { Xcconfig } from '#/xcconfig';
@@ -90,7 +90,10 @@ const joined = (rows: readonly Effect.Success<ReturnType<typeof decodePhase>>[nu
     return {
         benchmarks: Record.collect(cases, (name, metrics) => {
             const missing = phases.flatMap((phase) => {
-                const [absent, held] = Array.partition(NATIVE[phase], (metric) => ((metrics[metric] ?? []).some((row) => row.phase === phase) ? Result.succeed(metric) : Result.fail(metric)));
+                const [held, absent] = Array.partition(
+                    NATIVE[phase],
+                    Filter.fromPredicate((metric) => (metrics[metric] ?? []).some((row) => row.phase === phase)),
+                );
                 return held.length === 0 ? [] : absent.map((metric) => `${metric} missing from ${phase} export`);
             });
             const repeated = Record.collect(metrics, (metric, held) => (held.length > 1 ? [`${metric} exported more than once, by ${held.map(Struct.get('phase')).join(', ')}`] : [])).flat();

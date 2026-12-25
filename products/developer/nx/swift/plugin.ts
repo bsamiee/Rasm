@@ -18,7 +18,7 @@ const XCODE_VERSION = { runtime: 'xcodebuild -version' };
 const APPLE_TOOLCHAIN = [{ runtime: `xcrun --sdk ${SDK} swift-frontend -print-target-info | plutil -extract compilerVersion raw - && xcrun --sdk ${SDK} --show-sdk-build-version && uname -sm` }, { env: 'TOOLCHAINS' }, { env: 'EXTERNAL_TOOLCHAINS_DIR' }] as const;
 const SANITIZERS = { asan: ['-enableAddressSanitizer', 'YES', '-enableUndefinedBehaviorSanitizer', 'YES'], tsan: ['-enableThreadSanitizer', 'YES'] } as const;
 const SANITIZED_ALLOWANCE = ['-default-test-execution-time-allowance', '600'] as const;
-const GPU_SUITE_LIMIT = 600;
+const RUN_LIMIT = 600;
 const CXX_HEADERS = ['.H', '.hh', '.hpp', '.hxx', '.h++'];
 const UNCACHED_TIDY_FLAGS = ['@', '-M', '-save-temps', '-fmodule', '-fcxx-modules', '-fimplicit-modules', '-fprebuilt-module-path', '--precompile'] as const;
 
@@ -463,6 +463,7 @@ const plugin = Plugin({
                 const runTests = (rows: readonly Row[], variant?: string) => ({
                     runs: [],
                     checks: rows.map(({ product, plan, selection }): Argv => ['xcodebuild', 'test-without-building', ...destination, '-testProductsPath', productsOf(product, variant), ...planned(plan), ...selection, ...(sanitizerOf(variant) === undefined ? [] : SANITIZED_ALLOWANCE)]),
+                    ...(sanitizerOf(variant) === undefined && { within: RUN_LIMIT }),
                     ...(output !== undefined && { results: rows.map(({ bundle }) => posix.join(output, 'results', `${joinDefined(bundle, variant)}.xcresult`)), stage: posix.join(xcodeCache, 'Results') }),
                 });
                 const buildTests = (rows: readonly Row[], added: readonly string[] = [], variant?: string) => {
@@ -681,7 +682,7 @@ const plugin = Plugin({
                         const hosting = defaulted.length > 0 ? defaulted : eligible;
                         const variants = byPlan(Array.difference(eligible, hosting));
                         const reached = reachable([member]);
-                        const selected = (rows: readonly Row[]) => ({ ...runTests(rows.map((row) => ({ ...row, bundle: joinDefined(row.bundle, member.name), selection: [`-only-testing:${member.name}`] }))), ...(member.host === 'metal' && { within: GPU_SUITE_LIMIT }) });
+                        const selected = (rows: readonly Row[]) => runTests(rows.map((row) => ({ ...row, bundle: joinDefined(row.bundle, member.name), selection: [`-only-testing:${member.name}`] })));
                         return {
                             file,
                             root: member.at,

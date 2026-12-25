@@ -276,8 +276,9 @@ Commands:
 - `nx build Rasm-Package` -> compiles the library and tool targets of the root package
 - `nx test Rasm-Package` -> runs the root test plan, with optional `-c asan` or `-c tsan`
 - `nx test Rasm-Package -- '-only-testing:<Target>/<Suite>/<test>()'` -> runs one test
-- `nx test-host <Target>MetalTests` -> runs GPU cases uncached through plan `Rasm-Package-Metal`, ending the run after 600 seconds
+- `nx test-host <Target>MetalTests` -> runs GPU cases uncached through plan `Rasm-Package-Metal`
 - `nx test-host DarwinExportsVisionTests` -> runs text and document recognition uncached
+- Runs of a test plan end after 600 seconds, as one blocked test holds its whole suite, and sanitizer runs end by the allowance of each test
 - `nx check <container>` -> analyzes each scheme, then runs the `check` of each Swift module
 - `nx build <App>` / `nx archive <App>` -> builds the launch configuration, or archives into `.artifacts/swift/<App>/archives/<scheme>/`
 - `nx install <App>` -> stages an app and symbols using intermediates in `.artifacts/swift/<App>/installation/<scheme>/<configuration>`
