@@ -68,7 +68,7 @@
 
         &:is([aria-checked='true'], [aria-checked='mixed'])::before { background: var(--color-accent-fill); border-color: var(--color-accent-fill); }
 
-        &::after { position: absolute; inline-size: 0.5rem; block-size: 0.25rem; content: ''; border: solid var(--color-accent-on-fill); border-block-width: 0 2px; border-inline-width: 2px 0; opacity: 0; rotate: -45deg; }
+        &::after { position: absolute; inline-size: 0.5rem; block-size: 0.25rem; content: ''; border: solid var(--color-accent-on-fill); direction: ltr; border-block-width: 0 2px; border-inline-width: 2px 0; opacity: 0; rotate: -45deg; }
 
         &[aria-checked='true']::after { opacity: 1; }
 
@@ -99,11 +99,9 @@
         background: none;
         border: 0;
 
-        &::before { inline-size: 0.375rem; block-size: 0.375rem; content: ''; border: solid currentcolor; border-block-width: 0 1.5px; border-inline-width: 0 1.5px; rotate: -45deg; transition: rotate var(--motion-spatial-fast); }
+        &::before { inline-size: 0.375rem; block-size: 0.375rem; content: ''; border: solid currentcolor; border-block-width: 0 1.5px; border-inline-width: 0 1.5px; rotate: calc(-45deg * var(--inline-direction, 1)); transition: rotate var(--motion-spatial-fast); }
 
-        &:dir(rtl)::before { rotate: 135deg; }
-
-        &[aria-expanded='true']::before { rotate: 45deg; }
+        &[aria-expanded='true']::before { rotate: calc(45deg * var(--inline-direction, 1)); }
     }
 
     :is([part~='Collection-empty'], [part~='Collection-emptyList'], [part~='Collection-more']) { padding: var(--space-s); color: var(--color-secondary); }
@@ -177,7 +175,7 @@
 
         > [part~='item'] { min-block-size: var(--target-minimum); text-align: start; }
 
-        > [aria-checked]::before { inline-size: 0.5rem; block-size: 0.25rem; content: ''; border: solid currentcolor; border-block-width: 0 2px; border-inline-width: 2px 0; opacity: 0; rotate: -45deg; }
+        > [aria-checked]::before { inline-size: 0.5rem; block-size: 0.25rem; content: ''; border: solid currentcolor; direction: ltr; border-block-width: 0 2px; border-inline-width: 2px 0; opacity: 0; rotate: -45deg; }
 
         > [aria-checked='true']::before { opacity: 1; }
     }

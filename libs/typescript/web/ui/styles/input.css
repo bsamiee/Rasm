@@ -211,7 +211,7 @@
 
     :is([part~='Select-groupLabel'], [part~='Combobox-groupLabel']) { padding-block: var(--space-3xs); padding-inline: var(--space-2xs); font: var(--text--1) / var(--leading--1) var(--font-body); color: var(--color-muted); }
 
-    :is([part~='Select-itemIndicator'], [part~='Combobox-itemIndicator'])::before { display: block; inline-size: 0.375em; block-size: 0.75em; content: ''; border-block-end: 2px solid; border-inline-end: 2px solid; rotate: 45deg; translate: 0 -0.125em; }
+    :is([part~='Select-itemIndicator'], [part~='Combobox-itemIndicator'])::before { display: block; inline-size: 0.375em; block-size: 0.75em; content: ''; direction: ltr; border-block-end: 2px solid; border-inline-end: 2px solid; rotate: 45deg; translate: 0 -0.125em; }
 
     [part~='status-row'] { display: flex; gap: var(--space-2xs); align-items: center; justify-content: space-between; padding-block: var(--space-3xs); padding-inline: var(--space-2xs); font: var(--text--1) / var(--leading--1) var(--font-body); color: var(--color-muted); }
 
