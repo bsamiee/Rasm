@@ -31,6 +31,7 @@ interface TableOptions<F extends Fields = Fields> {
     readonly retired?: readonly string[];
     readonly retiredIndexes?: readonly Array.NonEmptyReadonlyArray<string>[];
 }
+type UnknownOptions<O> = Readonly<Record<Exclude<keyof O, keyof TableOptions>, never>>;
 type Declared<F extends Fields, O, Option extends string> = Option extends keyof O ? keyof O[Option] & keyof F & string : never;
 type KeyRow<F extends Fields, O> = Schema.Struct.Type<Pick<F, keyof F & (O extends { readonly key: Array.NonEmptyReadonlyArray<infer Part> } ? Part : 'id')>>;
 type InsertRow<F extends Fields, O> = Schema.Struct.Type<Omit<F, Declared<F, O, 'generated' | 'defaults'>>> & Partial<Schema.Struct.Type<Pick<F, Declared<F, O, 'defaults'>>>>;
@@ -49,7 +50,7 @@ class Table<const Shape extends Fields = Fields, Options = object> {
         Schema.decodeTo(Schema.Uint8Array, { decode: SchemaGetter.transform((bytes) => (Predicate.isUint8Array(bytes) ? bytes : new Uint8Array(bytes))), encode: SchemaGetter.passthroughSubtype() }),
     );
     static readonly Uuid = Schema.String.check(Schema.isUUID(7), Schema.isLowercased());
-    static readonly make = <const F extends Fields, const O extends TableOptions<F> = object>(name: string, fields: F, ...[options]: 'id' extends NonNullKey<F> ? readonly [options?: O] : readonly [options: O & { readonly key: Array.NonEmptyReadonlyArray<NonNullKey<F>> }]) =>
+    static readonly make = <const F extends Fields, const O extends TableOptions<F> = object>(name: string, fields: F, ...[options]: 'id' extends NonNullKey<F> ? readonly [options?: O & UnknownOptions<O>] : readonly [options: O & UnknownOptions<O> & { readonly key: Array.NonEmptyReadonlyArray<NonNullKey<F>> }]) =>
         new Table<F, O>(name, Schema.Struct(fields), options ?? {});
 
     readonly name: string;
