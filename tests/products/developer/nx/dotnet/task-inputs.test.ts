@@ -1,4 +1,3 @@
-import { execFileSync } from 'node:child_process';
 import { readFileSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ProjectGraph } from '@nx/devkit';
@@ -20,7 +19,7 @@ const nugetConfig = (feed: string) => `<configuration><packageSources><clear /><
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-describe('task hashes', () => {
+describe.concurrent('task hashes', () => {
     test.for(['build', 'test'])('hashes in %s each variable an NxEnvironmentInput item names, and no other', async (target, { workspace, report }) => {
         const graph = await workspace.write(report({ 'libs/Lib/Lib.csproj': { test: true, environment: ['HOST_INSTALLER'] } })).graph(plugin);
         const task = { graph, project: 'Lib', target };
@@ -132,7 +131,7 @@ describe('task hashes', () => {
     });
 });
 
-describe('central package versions', () => {
+describe.concurrent('central package versions', () => {
     test.for([
         { reference: '<ProjectReference Include="../../libs/Shared/Shared.csproj" />', lock: 'packages.lock.json', scope: 'direct reference' },
         { reference: `<ProjectReference Include="../../libs/Shared/Shared.csproj" Condition="'$(SolutionName)' == 'First'" />`, lock: 'first.lock.json', scope: 'solution-conditioned reference and lock path' },
@@ -199,7 +198,7 @@ describe('central package versions', () => {
             })
             .graph(plugin);
         const restoreGraph = join(workspace.root, 'restore-graph.json');
-        execFileSync(...workspace.spawned('dotnet', ['msbuild', 'First.slnx', '-t:GenerateRestoreGraphFile', `-p:RestoreGraphOutputPath=${restoreGraph}`, '-p:RestoreLockedMode=true'], { cwd: join(workspace.root, 'solutions/First') }));
+        await workspace.run('dotnet', ['msbuild', 'First.slnx', '-t:GenerateRestoreGraphFile', `-p:RestoreGraphOutputPath=${restoreGraph}`, '-p:RestoreLockedMode=true'], { cwd: join(workspace.root, 'solutions/First') });
         const layout = Schema.fromJsonString(Schema.Struct({ projects: Schema.Record(Schema.String, Schema.Struct({ restore: Schema.Struct({ configFilePaths: Schema.Array(Schema.String) }) })) }));
         const decoded = Schema.decodeSync(layout)(readFileSync(restoreGraph, 'utf-8'));
         const configs = decoded.projects[join(workspace.root, projectPath)]?.restore.configFilePaths ?? [];

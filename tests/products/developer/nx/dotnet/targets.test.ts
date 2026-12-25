@@ -50,7 +50,7 @@ const it = test.extend('discovered', { scope: 'file' }, async ({ fileWorkspace }
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-describe('format project', () => {
+describe.concurrent('format project', () => {
     it('reports unused imports and implicit locals through the build that check depends on, and lets fix run on a failing project', async ({ workspace }) => {
         const { graph, compile, format } = await formatProject(workspace, {
             '.editorconfig': 'root = true\n\n[*.cs]\ndotnet_diagnostic.IDE0005.severity = error\ndotnet_diagnostic.IDE0008.severity = error\n',
