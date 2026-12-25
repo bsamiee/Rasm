@@ -30,7 +30,7 @@ public struct SeriesSamples: Sendable {
     }
 
     fileprivate func plot(
-        _ range: Range<Int>?, into target: any MTLTexture, load: MTLLoadAction, bucketWidth: Double? = nil, peak: Float = 0, _ draw: (any MTLBuffer, UInt32) throws(RenderingError) -> Pass
+        _ range: Range<Int>?, into target: any MTLTexture, load: MTLLoadAction, bucketWidth: Double? = nil, peak: Float = 0, _ draw: (Pass.Argument, UInt32) throws(RenderingError) -> Pass
     ) throws(RenderingError) -> [Pass] {
         try target.validateWrite(usage: .renderTarget)
         try RenderingError.require(target.device === buffer.device, .sameDevice)
@@ -49,10 +49,8 @@ public struct SeriesSamples: Sendable {
                 let block = Int(bucketSize)
                 let columns = block == 0 ? min(target.width, requested.count) : (requested.upperBound - 1) / block - requested.lowerBound / block + 1
                 let plan = SeriesReductionRecord(samples: SIMD2(UInt32(requested.lowerBound), UInt32(requested.upperBound)), columns: UInt32(columns), bucketSize: bucketSize, peak: peak)
-                let pipeline = try EffectLibrary.computePipeline("chart_reduce", device: buffer.device)
-                let grid = Pass.Grid.threadgroups(RasterVisualization.grid(columns), threadsPerThreadgroup: RasterVisualization.grid(pipeline.threadExecutionWidth))
-                let output = try buffer.device.buffer(of: SeriesColumnRecord.self, count: columns, label: "SeriesColumns")
-                let pass = Pass(pipeline: pipeline, bindings: Pass.bindings(buffers: [.buffer(buffer, offset: offset), .buffer(output), .value(plan)]), grid: grid)
+                let output = Pass.Argument.transient(Pass.Transient(bytes: columns * MemoryLayout<SeriesColumnRecord>.stride, label: "SeriesColumns"))
+                let pass = EffectLibrary.pass("chart_reduce", buffers: [.buffer(buffer, offset: offset), output, .value(plan)], grid: .cooperative(RasterVisualization.grid(columns), simdgroups: 1))
                 return [pass, try draw(output, plan.columns)]
             }()
         }
@@ -137,9 +135,7 @@ public enum ChartVisualization: Sendable {
             Pass(
                 vertex: "viewport_fullscreen_vertex", fragment: "series_line", into: target, vertexCount: 3, primitive: .triangle, blend: .premultipliedAlpha, load: load,
                 library: .bundle(EffectLibrary.bundle),
-                fragmentBindings: Pass.bindings(buffers: [
-                    .buffer(columns), .value(uniforms), .buffer(try target.device.buffer(copying: fill.stops.span, label: "SeriesRamp")), .value(SIMD2(count, fill.count))
-                ]))
+                fragmentBindings: Pass.bindings(buffers: [columns, .value(uniforms), .array(fill.stops, accesses: []), .value(SIMD2(count, fill.count))]))
         }
     }
 
@@ -161,7 +157,7 @@ public enum ChartVisualization: Sendable {
         return try samples.plot(range, into: target, load: load, bucketWidth: bar, peak: peak) { columns, count in
             Pass(
                 vertex: "viewport_fullscreen_vertex", fragment: "waveform_strip", into: target, vertexCount: 3, primitive: .triangle, blend: .premultipliedAlpha, load: load,
-                library: .bundle(EffectLibrary.bundle), fragmentBindings: Pass.bindings(buffers: [.buffer(columns), .value(uniforms), .value(count)]))
+                library: .bundle(EffectLibrary.bundle), fragmentBindings: Pass.bindings(buffers: [columns, .value(uniforms), .value(count)]))
         }
     }
 
@@ -180,8 +176,7 @@ public enum ChartVisualization: Sendable {
         let render = EffectLibrary.pass(
             "density_resolve", textures: [target],
             buffers: [
-                .buffer(reduced.bins), .value(uniforms), .value(SIMD4(grid.dimensions.x, grid.dimensions.y, ramp.count, scale.rawValue)),
-                .buffer(try target.device.buffer(copying: ramp.stops.span, label: "DensityRamp"))
+                reduced.bins, .value(uniforms), .value(SIMD4(grid.dimensions.x, grid.dimensions.y, ramp.count, scale.rawValue)), .array(ramp.stops, accesses: [])
             ])
         return reduced.passes + [render]
     }
@@ -206,7 +201,7 @@ public enum ChartVisualization: Sendable {
                     vertex: "scatter_vertex", fragment: "scatter_marks", into: target, vertexCount: 4, primitive: .triangleStrip, instances: packed.count, blend: .premultipliedAlpha, load: load,
                     library: .bundle(EffectLibrary.bundle),
                     vertexBindings: Pass.bindings(buffers: [
-                        .buffer(buffer), .value(uniforms), .buffer(try target.device.buffer(copying: palette.stops.span, label: "ScatterPalette")), .buffer(reduced.bins), .value(grid.dimensions)
+                        .buffer(buffer), .value(uniforms), .array(palette.stops, accesses: []), reduced.bins, .value(grid.dimensions)
                     ]))
                 return reduced.passes + [render]
             }()
@@ -233,15 +228,14 @@ public enum ChartVisualization: Sendable {
 }
 
 extension ChartVisualization.DensityGrid {
-    fileprivate func accumulate(_ points: any MTLBuffer, count: Int, packedMarks: Bool = false) throws(RenderingError) -> (passes: [Pass], bins: any MTLBuffer) {
-        let device = points.device
+    fileprivate func accumulate(_ points: any MTLBuffer, count: Int, packedMarks: Bool = false) throws(RenderingError) -> (passes: [Pass], bins: Pass.Argument) {
         let cells = UInt64(dimensions.x) * UInt64(dimensions.y)
         let (stride, kernel) = packedMarks ? (MemoryLayout<ScatterMarkRecord>.stride, "density_accumulate_marks") : (MemoryLayout<SIMD2<Float>>.stride, "density_accumulate")
         try RenderingError.require(cells <= UInt32.max, .capacity(Int(clamping: cells), limit: Int(UInt32.max)))
         try RenderingError.require(count >= 0 && count <= Int(UInt32.max) && count <= points.length / stride, .parameters)
-        let buffer = try device.buffer(of: UInt32.self, count: Int(cells), label: "DensityBins")
-        let clear = Pass.fill(buffer, range: 0..<buffer.length, value: 0)
-        let deposit = EffectLibrary.pass(kernel, buffers: [.buffer(points), .buffer(buffer), .value(packed), .value(dimensions)], grid: .threads(RasterVisualization.grid(count)))
-        return (count == 0 ? [clear] : [clear, deposit], buffer)
+        let bins = Pass.Transient(bytes: Int(cells) * MemoryLayout<UInt32>.stride, label: "DensityBins")
+        let clear = Pass.fill(bins, value: 0)
+        let deposit = EffectLibrary.pass(kernel, buffers: [.buffer(points), .transient(bins), .value(packed), .value(dimensions)], grid: .threads(RasterVisualization.grid(count)))
+        return (count == 0 ? [clear] : [clear, deposit], .transient(bins))
     }
 }

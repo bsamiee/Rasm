@@ -70,7 +70,7 @@ struct ReflectedArguments: Sendable {
                 case .bytes(let bytes, _, _, _): bufferValues[index] = try graph.scratch.allocate(bytes.span, alignment: binding.alignment).binding
                 case .textures(let textures): textureValues.replaceSubrange(index..<(index + textures.count), with: textures)
                 case .sampler(let sampler): samplerValues[index] = sampler
-                case .threadgroupMemory: ()
+                case .threadgroupMemory, .transient: ()
                 }
                 binding.value.references.samplers.forEach { graph.residency.retain(sampler: $0) }
             }

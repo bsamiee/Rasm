@@ -87,9 +87,20 @@ public struct Pass: Sendable {
         case pipeline(PipelineLibrary)
     }
 
+    public final class Transient: Sendable {
+        public let bytes: Int
+        public let label: String?
+
+        public init(bytes: Int, label: String? = nil) {
+            self.bytes = bytes
+            self.label = label
+        }
+    }
+
     public enum Argument: Sendable {
         case textures([(any MTLTexture)?])
         case buffer(any MTLBuffer, offset: Int = 0, layout: RecordLayout? = nil, accesses: [PassResourceUsage]? = nil, samplers: [any MTLSamplerState] = [])
+        case transient(Transient)
         case sampler(any MTLSamplerState)
         case tensor(any MTLTensor)
         case accelerationStructure(any MTLAccelerationStructure, accesses: [PassResourceUsage]? = nil)
@@ -108,6 +119,13 @@ public struct Pass: Sendable {
 
         public static func texture(_ texture: (any MTLTexture)?) -> Self { .textures([texture]) }
 
+        fileprivate var unplaced: Transient? {
+            switch self {
+            case .transient(let transient): transient
+            default: nil
+            }
+        }
+
         var references: (accesses: [PassResourceUsage]?, samplers: [any MTLSamplerState]) {
             switch self {
             case .buffer(_, _, _, let accesses, let samplers), .bytes(_, _, let accesses, let samplers): (accesses, samplers)
@@ -125,7 +143,7 @@ public struct Pass: Sendable {
             case .accelerationStructure(let structure, _): [PassResourceUsage(resource: structure, access: access)]
             case .visibleFunctionTable(let table): [PassResourceUsage(resource: table, access: access)]
             case .intersectionFunctionTable(let table, _, _): [PassResourceUsage(resource: table, access: access)]
-            case .sampler, .threadgroupMemory, .bytes: []
+            case .sampler, .threadgroupMemory, .bytes, .transient: []
             }
         }
 
@@ -278,6 +296,7 @@ public struct Pass: Sendable {
         case copy(source: any MTLTexture, target: any MTLTexture)
         case copyBuffer(source: any MTLBuffer, sourceOffset: Int, target: any MTLBuffer, targetOffset: Int, size: Int)
         case fill(buffer: any MTLBuffer, range: Range<Int>, value: UInt8)
+        case fillTransient(Transient, value: UInt8)
         case spatial(source: any MTLTexture, target: any MTLTexture, mode: MTLFXSpatialScalerColorProcessingMode)
         case temporal(TemporalUpscaler.Frame, TemporalUpscaler)
         case model(name: String, arguments: [Binding: Argument], dimensions: [Int: [Int]], library: Library?)
@@ -329,6 +348,8 @@ public struct Pass: Sendable {
 
     public static func fill(_ buffer: any MTLBuffer, range: Range<Int>, value: UInt8) -> Self { Self(.fill(buffer: buffer, range: range, value: value)) }
 
+    public static func fill(_ transient: Transient, value: UInt8) -> Self { Self(.fillTransient(transient, value: value)) }
+
     public static func upscale(_ source: any MTLTexture, to target: any MTLTexture, mode: MTLFXSpatialScalerColorProcessingMode = .linear) -> Self {
         Self(.spatial(source: source, target: target, mode: mode))
     }
@@ -347,6 +368,44 @@ public struct Pass: Sendable {
     ) -> Self {
         let usages = reads.map { PassResourceUsage(resource: $0, access: .read(stages: stages)) } + writes.map { PassResourceUsage(resource: $0, access: .write(stages: stages)) }
         return Self(.native(label: label, usages: usages, body: body))
+    }
+
+    // --- [TRANSIENTS]
+
+    private var transients: [Transient] {
+        switch operation {
+        case .compute(_, let arguments, _): arguments.values.compactMap(\.unplaced)
+        case .render(_, let commands): commands.flatMap { command in chain(command.stageArguments.values.flatMap(\.values), command.sharedArguments.values).compactMap(\.unplaced) }
+        case .fillTransient(let transient, _): [transient]
+        default: []
+        }
+    }
+
+    static func placing(_ passes: [Self], in allocate: (Transient) throws(RenderingError) -> any MTLBuffer) throws(RenderingError) -> [Self] {
+        let shared = passes.flatMap(\.transients).uniqued(on: ObjectIdentifier.init)
+        let buffers = try shared.map { transient throws(RenderingError) in (ObjectIdentifier(transient), try allocate(transient)) }
+        let placed = Dictionary(uniqueKeysWithValues: buffers)
+        return placed.isEmpty ? passes : passes.map { pass in pass.placed(in: placed) }
+    }
+
+    private func placed(in buffers: [ObjectIdentifier: any MTLBuffer]) -> Self {
+        func bound(_ arguments: [Binding: Argument]) -> [Binding: Argument] {
+            arguments.mapValues { argument in argument.unplaced.flatMap { buffers[ObjectIdentifier($0)] }.map { buffer in Argument.buffer(buffer) } ?? argument }
+        }
+        return switch operation {
+        case .compute(let shader, let arguments, let grid): Self(.compute(shader, bound(arguments), grid: grid))
+        case .render(let render, let commands):
+            Self(
+                .render(
+                    render,
+                    commands.map { command in
+                        RenderCommand(
+                            invocation: command.invocation, stageArguments: command.stageArguments.mapValues(bound), sharedArguments: bound(command.sharedArguments), depthStencil: command.depthStencil)
+                    }))
+        case .fillTransient(let transient, let value):
+            buffers[ObjectIdentifier(transient)].map { buffer in Self(.fill(buffer: buffer, range: 0..<transient.bytes, value: value)) } ?? self
+        default: self
+        }
     }
 
     package static func bindings(_ textures: [(any MTLTexture)?] = [], buffers: [Argument?] = []) -> [Binding: Argument] {

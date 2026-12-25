@@ -392,6 +392,7 @@ public final class Renderer: Sendable {
         try RenderingError.require(ring.device === device, .sameDevice)
         try await GPUSubmission.awaitSuccess(of: producers)
         try validate()
+        let passes = try Pass.placing(passes) { transient throws(RenderingError) in try device.buffer(of: UInt8.self, count: transient.bytes, label: transient.label) }
         let ordered: [PreparedPass]
         switch passes.count {
         case 0: ordered = []
@@ -435,7 +436,8 @@ public final class Renderer: Sendable {
     fileprivate static func encode(_ passes: [Pass], into graph: inout PassGraph, using library: PipelineLibrary?, bundle: ShaderBundle?, preparedOnly: Bool, label: String?) throws(RenderingError) {
         let device = graph.commandQueue.device
         let history = graph.history
-        let ordered = try passes.map { pass throws(RenderingError) in try prepareSync(pass.operation, device: device, history: history, library: library, bundle: bundle, preparedOnly: preparedOnly) }
+        let placed = try Pass.placing(passes) { transient throws(RenderingError) in try graph.buffer(of: UInt8.self, count: transient.bytes, label: transient.label) }
+        let ordered = try placed.map { pass throws(RenderingError) in try prepareSync(pass.operation, device: device, history: history, library: library, bundle: bundle, preparedOnly: preparedOnly) }
         try encodePrepared(ordered, into: &graph, label: label)
     }
 
@@ -487,7 +489,7 @@ public final class Renderer: Sendable {
             return .spatial(source: source, target: target, scaler: try history.metalFX.spatial(source: source, target: target, mode: mode, device: device))
         case .temporal(let frame, let upscaler): return .temporal(frame, upscaler)
         case .native(let label, let usages, let body): return .native(label: label, usages: usages, body: body)
-        case .compute, .render, .model, .vector: throw .unmet(.parameters)
+        case .compute, .render, .model, .vector, .fillTransient: throw .unmet(.parameters)
         }
     }
 
