@@ -20,16 +20,20 @@ public struct ViewportAcceleration: Sendable {
     fileprivate var argument: Pass.Argument { .accelerationStructure(structure, accesses: dependencies.map { PassResourceUsage(resource: $0, access: .read(stages: .dispatch)) }) }
 }
 
-extension RayOptions: ViewportRecord {
+extension RayOptions {
     public static let standard = Self(normalBias: 0.01, maximumDistance: 1_000, mask: UInt32(UInt8.max), sequence: 0)
 
-    fileprivate func reaching(_ scene: ViewportAcceleration) -> Self { with { $0.mask = ($0.mask & UInt32(UInt8.max)) | (scene.includesCurves ? 1 << UInt32(UInt8.bitWidth) : 0) } }
+    fileprivate func reaching(_ scene: ViewportAcceleration, from sample: Int = 0) -> Self {
+        let curves: UInt32 = scene.includesCurves ? 1 << UInt32(UInt8.bitWidth) : 0
+        return Self(
+            normalBias: normalBias, maximumDistance: maximumDistance, mask: (mask & UInt32(UInt8.max)) | curves, sequence: sequence &+ UInt32(truncatingIfNeeded: sample))
+    }
 }
 
-extension SunShadowRecord: ViewportRecord {}
-extension SunlightRecord: ViewportRecord {}
-extension SkyExposureRecord: ViewportRecord {}
-extension DaylightRampRecord: ViewportRecord {}
+extension SunShadowRecord: ViewportRecord { public static let function = "viewport_sun_shadow" }
+extension SunlightRecord: ViewportRecord { public static let function = "viewport_sunlight_hours" }
+extension SkyExposureRecord: ViewportRecord { public static let function = "viewport_sky_exposure" }
+extension DaylightRampRecord: ViewportRecord { public static let function = "viewport_daylight_ramp" }
 
 @MemberwiseInit(.public) public struct ViewportDaylight: Sendable {
     public enum SolarMeasure: Sendable {
@@ -53,7 +57,7 @@ extension DaylightRampRecord: ViewportRecord {}
 
     public func sunShadow(from direction: SIMD3<Float>, angularRadius: Float = 0.00465, into target: any MTLTexture) throws(RenderingError) -> Pass {
         let record = SunShadowRecord(sun: try viewportDirection(direction), up: try viewportDirection(up), rays: rays.reaching(scene), angularRadius: angularRadius)
-        return try record.pass("viewport_sun_shadow", into: target, reading: surface.textures, arguments: [scene.argument])
+        return try record.pass(into: target, reading: surface.textures, arguments: [scene.argument])
     }
 
     public func sunlight(
@@ -65,7 +69,7 @@ extension DaylightRampRecord: ViewportRecord {}
         on ring: FrameRing, within budget: SubmissionBudget = SubmissionBudget(ceiling: raysPerPass)
     ) async throws(RenderingError) -> SubmissionBudget {
         let positions = try Self.positions(on: path, up: up, measure: measure)
-        return try await accumulate(positions.count, in: target, on: ring, within: budget, from: previous, label: "viewport_sunlight_hours") { range, previous, target throws(RenderingError) in
+        return try await accumulate(positions.count, in: target, on: ring, within: budget, from: previous, label: SunlightRecord.function) { range, previous, target throws(RenderingError) in
             try pass(positions[range], measure: measure, into: target, adding: previous)
         }
     }
@@ -80,7 +84,7 @@ extension DaylightRampRecord: ViewportRecord {}
         rays count: Int, measure: SkyMeasure, into target: any MTLTexture, adding previous: (any MTLTexture)? = nil, on ring: FrameRing,
         within budget: SubmissionBudget = SubmissionBudget(ceiling: raysPerPass)
     ) async throws(RenderingError) -> SubmissionBudget {
-        try await accumulate(max(1, count), in: target, on: ring, within: budget, from: previous, label: "viewport_sky_exposure") { range, previous, target throws(RenderingError) in
+        try await accumulate(max(1, count), in: target, on: ring, within: budget, from: previous, label: SkyExposureRecord.function) { range, previous, target throws(RenderingError) in
             try pass(range, measure: measure, into: target, adding: previous)
         }
     }
@@ -91,7 +95,7 @@ extension DaylightRampRecord: ViewportRecord {}
         _ accumulation: any MTLTexture, positions: any MTLTexture, statistic: DaylightStatistic, range: ClosedRange<Float>, palette: any MTLTexture, into target: any MTLTexture
     ) throws(RenderingError) -> Pass {
         try DaylightRampRecord(range: SIMD2(range.lowerBound, range.upperBound), statistic: statistic).pass(
-            "viewport_daylight_ramp", into: target, reading: [accumulation, positions], tables: [palette])
+            into: target, reading: [accumulation, positions], tables: [palette])
     }
 
     // --- [ACCUMULATION]
@@ -128,7 +132,7 @@ extension DaylightRampRecord: ViewportRecord {}
     private func pass(_ positions: ArraySlice<SIMD4<Float>>, measure: SolarMeasure, into target: any MTLTexture, adding previous: (any MTLTexture)?) throws(RenderingError) -> Pass {
         try checkAccumulation(positions.count, target, previous: previous, format: .r32Float)
         return try SunlightRecord(rays: rays.reaching(scene), count: UInt32(positions.count)).pass(
-            "viewport_sunlight_hours", into: target, reading: surface.textures, masks: [previous].compactMap(\.self), constants: [0: .bool(previous != nil), 1: .bool(measure == .energy)],
+            into: target, reading: surface.textures, masks: [previous].compactMap(\.self), constants: [0: .bool(previous != nil), 1: .bool(measure == .energy)],
             arguments: [scene.argument, .array(positions.isEmpty ? [.zero] : Array(positions))])
     }
 
@@ -139,9 +143,9 @@ extension DaylightRampRecord: ViewportRecord {}
             case .visibility: (false, 0)
             case .luminanceGradient(let contrast): (true, contrast)
             }
-        let reached = rays.reaching(scene).with { $0.sequence &+= UInt32(truncatingIfNeeded: samples.lowerBound) }
+        let reached = rays.reaching(scene, from: samples.lowerBound)
         return try SkyExposureRecord(up: try viewportDirection(up), rays: reached, contrast: contrast, count: UInt32(samples.count)).pass(
-            "viewport_sky_exposure", into: target, reading: surface.textures, masks: [previous].compactMap(\.self), constants: [0: .bool(previous != nil), 1: .bool(weighted)],
+            into: target, reading: surface.textures, masks: [previous].compactMap(\.self), constants: [0: .bool(previous != nil), 1: .bool(weighted)],
             arguments: [scene.argument])
     }
 

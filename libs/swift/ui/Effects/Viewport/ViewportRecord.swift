@@ -1,7 +1,7 @@
 internal import EffectsLayout
 internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
-internal import Rendering
+public import Rendering
 internal import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -13,20 +13,14 @@ internal import simd
     var textures: [any MTLTexture] { [worldPosition, worldNormal] }
 }
 
-public protocol ViewportRecord: Sendable {}
+public protocol ViewportRecord: ShaderRecord {}
 
-extension ViewportRecord {
-    public func with(_ edit: (inout Self) -> Void) -> Self {
-        var record = self
-        edit(&record)
-        return record
-    }
-}
+extension ViewportRecord { public static var library: Pass.Library { .bundle(EffectLibrary.bundle) } }
 
 extension ViewportRecord where Self: BitwiseCopyable {
     func pass(
-        _ function: String, into target: any MTLTexture, reading screen: [any MTLTexture], tables: [any MTLTexture] = [], masks: [any MTLTexture] = [], constants: FunctionConstants = [:],
-        arguments: [Pass.Argument] = []
+        _ function: String = Self.function, into target: any MTLTexture, reading screen: [any MTLTexture], tables: [any MTLTexture] = [], masks: [any MTLTexture] = [],
+        constants: FunctionConstants = [:], arguments: [Pass.Argument] = []
     ) throws(RenderingError) -> Pass {
         try target.requireExtent(of: screen + masks)
         return EffectLibrary.pass(function, textures: [target] + screen + tables + masks, buffers: [.value(self)] + arguments, constants: constants)

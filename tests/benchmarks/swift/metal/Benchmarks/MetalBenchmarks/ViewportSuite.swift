@@ -160,7 +160,7 @@ internal enum ViewportSuite {
             let normals = try worldNormalTexture(device: device, width: resolution.width, height: resolution.height, frame: 0)
             let output = try makeTexture(device: device, width: resolution.width, height: resolution.height, pixelFormat: .r32Float, usage: [.shaderRead, .shaderWrite])
             let surface = ViewportSurfaces(worldPosition: positions, worldNormal: normals)
-            let daylight = ViewportDaylight(surface: surface, scene: scene, up: SIMD3(0, 1, 0), rays: .standard.with { $0.maximumDistance = 50 })
+            let daylight = ViewportDaylight(surface: surface, scene: scene, up: SIMD3(0, 1, 0), rays: RayOptions(normalBias: 0.01, maximumDistance: 50, mask: 0xFF, sequence: 0))
             return WorkloadDescriptor(label: "Viewport.sunShadow", outputTexture: output, trackedAllocations: [positions, normals, output] + scene.dependencies) {
                 frame, graph throws(RenderingError) in
                 var sampled = daylight
@@ -180,7 +180,7 @@ internal enum ViewportSuite {
                 let palette = try makeRampTexture(device: device)
                 let output = try makeTexture(device: device, width: resolution.width, height: resolution.height, usage: [.shaderRead, .shaderWrite])
                 let surface = ViewportSurfaces(worldPosition: positions, worldNormal: normals)
-                let daylight = ViewportDaylight(surface: surface, scene: scene, up: SIMD3(0, 1, 0), rays: .standard.with { $0.maximumDistance = 50 })
+                let daylight = ViewportDaylight(surface: surface, scene: scene, up: SIMD3(0, 1, 0), rays: RayOptions(normalBias: 0.01, maximumDistance: 50, mask: 0xFF, sequence: 0))
                 let paths = [sunPath(from: SIMD3(0.5, 0.4, 0.7), samples: samples), sunPath(from: SIMD3(-0.5, 0.4, 0.7), samples: samples)]
                 return WorkloadDescriptor(label: "Viewport.sunlight", outputTexture: output, trackedAllocations: [positions, normals, accumulation, palette, output] + scene.dependencies) {
                     frame, graph throws(RenderingError) in
@@ -200,7 +200,7 @@ internal enum ViewportSuite {
             let normals = try worldNormalTexture(device: device, width: resolution.width, height: resolution.height, frame: 0)
             let output = try makeTexture(device: device, width: resolution.width, height: resolution.height, pixelFormat: .rg32Float, usage: [.shaderRead, .shaderWrite])
             let surface = ViewportSurfaces(worldPosition: positions, worldNormal: normals)
-            let daylight = ViewportDaylight(surface: surface, scene: scene, up: SIMD3(0, 1, 0), rays: .standard.with { $0.maximumDistance = 50 })
+            let daylight = ViewportDaylight(surface: surface, scene: scene, up: SIMD3(0, 1, 0), rays: RayOptions(normalBias: 0.01, maximumDistance: 50, mask: 0xFF, sequence: 0))
             return WorkloadDescriptor(label: "Viewport.skyExposure", outputTexture: output, trackedAllocations: [positions, normals, output] + scene.dependencies) {
                 frame, graph throws(RenderingError) in
                 var sampled = daylight
