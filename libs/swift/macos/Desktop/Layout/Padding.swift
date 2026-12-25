@@ -44,6 +44,7 @@ extension Display {
         return configuration.diagonalInches >= policy.minimumDiagonalInches
             ? PaddingInsets(top: policy.outer.top + policy.externalBar, bottom: policy.outer.bottom, left: policy.outer.left + left, right: policy.outer.right + right).insetting(base) : base
     }
+
     package func measuring(stageManagerWindows windows: [CGRect], minimumThumbnail: Double = 16, last: Double? = nil) -> Self {
         let bounds = configuration.bounds
         let thumbnails = windows.filter { window in bounds.contains(window) && min(window.width, window.height) >= minimumThumbnail }

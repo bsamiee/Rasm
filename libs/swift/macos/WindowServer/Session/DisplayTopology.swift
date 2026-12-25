@@ -6,6 +6,7 @@ internal import CoreGraphics
 public import Desktop
 public import Foundation
 internal import Host
+internal import Synchronization
 public import Tagged
 
 // --- [TYPES] ---------------------------------------------------------------------------
