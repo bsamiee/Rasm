@@ -273,6 +273,7 @@ const plugin = Plugin({
                                               {
                                                   args: Array.make('nextest', 'run', '--locked', ...FEATURES, '--cargo-message-format', 'json-diagnostic-rendered-ansi', '--message-format', 'libtest-json-plus', '--message-format-version', '0.1'),
                                                   env: { NEXTEST_EXPERIMENTAL_LIBTEST_JSON: '1', NEXTEST_FAILURE_OUTPUT: 'never' },
+                                                  partition: 'slice',
                                               },
                                           ],
                                       },

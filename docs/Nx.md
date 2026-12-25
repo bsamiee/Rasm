@@ -109,6 +109,10 @@ Workspace configuration and operations for Nx plugins.
 - Run `nx sync` to write generated workspace configuration. Local tasks apply their own sync generators before Nx hashes the first task
 - `-c <configuration>` applies to each dependency declaring that configuration, and other dependencies run their default
 - `dependsOn` entries naming a `configuration` run their dependency under it, whatever the command names
+- `--shard=<index>/<count>` gives a run one part of `count`, and `@rasm/nx/executor` keeps that word from each tool
+- Batch executors state which tasks split through their runner: Vitest by `--shard`, Cargo commands stating `partition` by nextest `--partition`
+- Other tasks run whole on one shard their task ID selects, and end on every other shard as kept rows do
+- Parts holding no test pass, and Nx keys each task by its `shard` option, so no part's result stands for a whole suite
 - Nx refuses task cycles and continuous dependencies with `parallelism: false` at either end
 - `NX_PARALLEL` of the dev shell gives a run every thread of a Linux machine as slots and half a Mac's. Nx takes 3 where nothing states them
 - Tasks hold as many slots as their `weight`, 1 without one, and start while any slot is free
