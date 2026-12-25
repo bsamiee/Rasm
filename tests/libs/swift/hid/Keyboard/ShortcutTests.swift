@@ -64,6 +64,10 @@ struct ShortcutTests {
         expectNoDifference(queue.drain(), [])
     }
 
+    @Test(.timeLimit(.minutes(1))) @MainActor func eventsOfNoHotKeyEnd() async throws {
+        expectNoDifference(await Array(try GlobalHotKey.events(for: [])), [])
+    }
+
     @Test @MainActor func hotKeysStaySuspendedUntilEverySuspensionEnds() {
         withExtendedLifetime(GlobalHotKey.Suspension()) {
             withExtendedLifetime(GlobalHotKey.Suspension()) { #expect(GlobalHotKey.isSuspended) }

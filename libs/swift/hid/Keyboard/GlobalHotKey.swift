@@ -88,11 +88,10 @@ internal import Synchronization
                 continuation.yield()
             }
         }
-        switch hotKeys.isEmpty {
-        case true: continuation.finish()
-        case false: continuation.onTermination = { _ in withExtendedLifetime(hotKeys) {} }
-        }
-        return arrivals.flatMap { _ in await queue.drain().async }
+        let isServed = !hotKeys.isEmpty
+        continuation.onTermination = { _ in withExtendedLifetime(hotKeys) {} }
+        continuation.yield()
+        return arrivals.prefix { _ in isServed }.flatMap { _ in await queue.drain().async }
     }
 
     public static func retryUnavailable() { HotKeyDispatcher.shared.update() }
