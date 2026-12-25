@@ -1,3 +1,4 @@
+public import CoreGraphics
 public import ImagingLayout
 internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
@@ -40,10 +41,13 @@ public import ShadingLayout
     public var halfPlane: HalfPlane? = nil
     public var clip: SIMD4<Float> = SIMD4(0, 0, 1, 1)
 
-    public func pass(_ source: any MTLTexture, into target: any MTLTexture, color: ColorMapping? = nil, load: MTLLoadAction = .clear) throws(RenderingError) -> Pass {
+    public func pass(_ source: any MTLTexture, into target: any MTLTexture, at placement: CGRect? = nil, color: ColorMapping? = nil, load: MTLLoadAction = .clear) throws(RenderingError) -> Pass {
         let conversion = try colorRecord(color, from: source, to: target)
+        let corners = placement.map { area in SIMD4<Float>(Float(2 * area.minX - 1), Float(1 - 2 * area.minY), Float(2 * area.maxX - 1), Float(1 - 2 * area.maxY)) }
+        try RenderingError.require(corners.map { edges in edges.indices.allSatisfy { edges[$0].isFinite } } ?? true, .region)
         return Pass(
-            vertex: "present_vertex", fragment: conversion == nil ? "present_fragment" : "present_color_fragment", into: target, vertexCount: 3, blend: blend, load: load, library: .rendering,
+            vertex: corners == nil ? "present_vertex" : "present_placed_vertex", fragment: conversion == nil ? "present_fragment" : "present_color_fragment", into: target,
+            vertexCount: corners == nil ? 3 : 6, blend: blend, load: load, library: .rendering, vertexBindings: corners.map { [.buffer(1): .value($0)] } ?? [:],
             fragmentBindings: Pass.bindings([source], buffers: [.value(try uniforms(for: source)), conversion.map { .value($0) }]))
     }
 
