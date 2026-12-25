@@ -15,13 +15,13 @@ struct EditorLandmark: Equatable, Sendable {
 
         var label: LocalizedStringResource {
             switch self {
-            case .matches: LocalizedStringResource("Matches", bundle: .module)
-            case .problems: LocalizedStringResource("Problems", bundle: .module)
-            case .breakpoints: LocalizedStringResource("Breakpoints", bundle: .module)
-            case .changes: LocalizedStringResource("Changes", bundle: .module)
-            case .marks: LocalizedStringResource("Marks", bundle: .module)
-            case .folds: LocalizedStringResource("Folds", bundle: .module)
-            case .headings: LocalizedStringResource("Headings", bundle: .module)
+            case .matches: LocalizedStringResource.matches
+            case .problems: LocalizedStringResource.problems
+            case .breakpoints: LocalizedStringResource.breakpoints
+            case .changes: LocalizedStringResource.changes
+            case .marks: LocalizedStringResource.marks
+            case .folds: LocalizedStringResource.folds
+            case .headings: LocalizedStringResource.headings
             }
         }
     }

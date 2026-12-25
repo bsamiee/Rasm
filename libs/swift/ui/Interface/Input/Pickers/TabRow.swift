@@ -105,7 +105,7 @@ public struct TabRow<Item: Identifiable, Content: View, Mark: View>: View where 
             }
         }.buttonStyle(TabButtonStyle(fill: style.fill, state: state)).focused($focused, equals: item.id).focusEffectDisabled().focusVisibleRing(
             isFocused: focused == item.id, in: ConcentricRectangle()
-        ).disabled(!isAvailable && !option.isLocked).accessibilityValue(Text("Unavailable", bundle: .module), isEnabled: option.isLocked).overlay(alignment: .leading) {
+        ).disabled(!isAvailable && !option.isLocked).accessibilityValue(Text(.unavailable), isEnabled: option.isLocked).overlay(alignment: .leading) {
             Rectangle().fill(style.separator).frame(width: hairline, height: height * style.separatorHeightScale).opacity(isDivided ? 1 : 0).accessibilityHidden(true)
         }.onHoverIntent(item.id, tracking: $hovered).help(title).accessibilityLabel { existing in
             title

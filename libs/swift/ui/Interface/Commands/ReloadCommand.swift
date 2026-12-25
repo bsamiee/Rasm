@@ -25,9 +25,7 @@ public struct ReloadCommand: Commands {
 
     public init() {}
 
-    public var body: some Commands {
-        CommandGroup(before: .toolbar) { Button(LocalizedStringResource("Reload", bundle: .module)) { reload?() }.keyboardShortcut("r").disabled(reload == nil) }
-    }
+    public var body: some Commands { CommandGroup(before: .toolbar) { Button(LocalizedStringResource.reload) { reload?() }.keyboardShortcut("r").disabled(reload == nil) } }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

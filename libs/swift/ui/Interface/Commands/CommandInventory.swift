@@ -176,11 +176,7 @@ struct CommandInventory: Sendable {
         private let storage = Mutex(BoundedCache<Locale, SearchIndex<Command>>(capacity: 4))
 
         func index(of commands: IdentifiedArrayOf<Command>, locale: Locale) -> SearchIndex<Command> {
-            storage.withLock { cache in
-                cache.value(forKey: locale) {
-                    SearchIndex(commands, locale: locale) { command in command.candidate(in: locale) }
-                }
-            }
+            storage.withLock { cache in cache.value(forKey: locale) { SearchIndex(commands, locale: locale) { command in command.candidate(in: locale) } } }
         }
     }
 
@@ -257,7 +253,7 @@ struct CommandInventory: Sendable {
             let limit = scope == nil ? searched[owner].scope.limit : nil
             return (title: searched[owner].title, commands: Array(commands.prefix(max(0, limit ?? commands.count))))
         }
-        let latest = (title: LocalizedStringResource("Recent", bundle: .module), commands: recents.compactMap { commands[id: $0] })
+        let latest = (title: LocalizedStringResource.recent, commands: recents.compactMap { commands[id: $0] })
         return (scope, terms, ([latest] + groups).filter { group in !group.commands.isEmpty })
     }
 

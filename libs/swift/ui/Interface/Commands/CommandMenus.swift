@@ -167,7 +167,7 @@ private struct CommandControl: View {
         let execution = center.execution(for: id)
         let value: Text? =
             switch execution {
-            case .running: Text("In progress", bundle: .module)
+            case .running: Text(.inProgress)
             case .idle, .succeeded, .failed: nil
             }
         let shortcut = center.inventory.shortcuts(running: command).first.map { ShortcutDisplayFormatter.format($0) }

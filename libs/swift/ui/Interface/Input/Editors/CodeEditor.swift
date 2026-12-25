@@ -371,7 +371,7 @@ public struct CodeEditor: View {
                 HStack {
                     Text(title).textRole(.headline)
                     Spacer(minLength: 0)
-                    CopyButton(Text("Copy code", bundle: .module), text: session.document.text).labelStyle(.iconOnly).imageScale(.small).buttonStyle(.surface(in: .circle)).actionPresentation(.icon)
+                    CopyButton(Text(.copyCode), text: session.document.text).labelStyle(.iconOnly).imageScale(.small).buttonStyle(.surface(in: .circle)).actionPresentation(.icon)
                 }
             case .hidden: EmptyView()
             }

@@ -155,7 +155,7 @@ struct EditorDocumentDelta {
         switch joined {
         case let joined?: typing?.edit = joined
         case nil:
-            let step = UndoStep(session: session, actionName: isKey ? String(localized: "Typing", bundle: .module) : actionName, edit: reverse)
+            let step = UndoStep(session: session, actionName: isKey ? String(localized: LocalizedStringResource.typing) : actionName, edit: reverse)
             registerUndo(of: step)
             typing = isKey ? step : nil
         }
@@ -319,7 +319,7 @@ struct EditorDocumentDelta {
                 let changed = lines.moving(lines.covering(selectedRanges), down: command == .moveLinesDown, in: text, selections: selectedRanges, folds: folds)
                 document.commit(
                     changed.text, edit: changed.edit, selection: Position(selections: changed.selections, folds: changed.folds, affinity: position.affinity), in: self, at: document.version,
-                    actionName: String(localized: "Move Lines", bundle: .module))
+                    actionName: String(localized: LocalizedStringResource.moveLines))
                 reveals += 1
             case .indentLines, .outdentLines:
                 let source = text as NSString
@@ -337,7 +337,7 @@ struct EditorDocumentDelta {
                 }
                 let edit = EditorSourceEdit(replacements)
                 let selection = Position(selections: selectedRanges.map(edit.translate), folds: edit.translate(folds, affinity: .before), affinity: position.affinity)
-                let actionName = command == .indentLines ? String(localized: "Indent Lines", bundle: .module) : String(localized: "Outdent Lines", bundle: .module)
+                let actionName = command == .indentLines ? String(localized: LocalizedStringResource.indentLines) : String(localized: LocalizedStringResource.outdentLines)
                 document.commit(edit.applying(to: text), edit: edit, selection: selection, in: self, at: document.version, actionName: actionName)
             }
         }

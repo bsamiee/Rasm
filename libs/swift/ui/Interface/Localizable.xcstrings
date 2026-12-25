@@ -118,6 +118,64 @@
         }
       }
     },
+    "%@ (%@)": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ (%2$@)"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ (%2$@)"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ (%2$@)"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ (%2$@)"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@（%2$@）"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@(%2$@)"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ (%2$@)"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ (%2$@)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@（%2$@）"
+          }
+        }
+      }
+    },
     "%@ +%@": {
       "localizations": {
         "de": {
@@ -2527,6 +2585,7 @@
       }
     },
     "Added": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -3653,6 +3712,7 @@
       }
     },
     "Breakpoints": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -4238,6 +4298,7 @@
       }
     },
     "Changed": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -4296,6 +4357,7 @@
       }
     },
     "Changes": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -6550,6 +6612,7 @@
       }
     },
     "Copied": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -6609,6 +6672,7 @@
     },
     "Copy": {
       "comment": "Standard Edit menu item to copy the current selection.",
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -6727,6 +6791,7 @@
     },
     "Copy code": {
       "comment": "Copy the displayed source code.",
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -6785,6 +6850,7 @@
       }
     },
     "Copy secret": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -6962,6 +7028,7 @@
     },
     "Cut": {
       "comment": "Standard Edit menu item to cut the current selection.",
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -7313,6 +7380,7 @@
     },
     "Delete": {
       "comment": "Standard Edit menu item to delete the current selection.",
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -8602,6 +8670,7 @@
       }
     },
     "Drop": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -10382,6 +10451,7 @@
       }
     },
     "Folds": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -10910,6 +10980,7 @@
       }
     },
     "Headings": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -11204,6 +11275,7 @@
     },
     "Hide value": {
       "comment": "Conceal the field value.",
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -11562,6 +11634,7 @@
     },
     "In progress": {
       "comment": "Running status of an operation.",
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -11739,6 +11812,7 @@
       }
     },
     "Indent Lines": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -13145,6 +13219,7 @@
       }
     },
     "Marks": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -13442,6 +13517,7 @@
       }
     },
     "Matches": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -13735,6 +13811,7 @@
       }
     },
     "Move Lines": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -14805,6 +14882,7 @@
       }
     },
     "Next Problem": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -16512,6 +16590,7 @@
       }
     },
     "Outdent Lines": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -17097,6 +17176,7 @@
     },
     "Paste": {
       "comment": "Standard Edit menu item to paste from the clipboard.",
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -17928,6 +18008,7 @@
       }
     },
     "Previous Problem": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -18455,6 +18536,7 @@
       }
     },
     "Problems": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -18812,6 +18894,7 @@
     },
     "Recent": {
       "comment": "Title over the commands used last in the command palette.",
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -19408,6 +19491,7 @@
     },
     "Reload": {
       "comment": "Menu command that runs the refresh of the view in focus.",
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -19650,6 +19734,7 @@
       }
     },
     "Removed": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -20296,6 +20381,7 @@
     },
     "Restore Default": {
       "comment": "Button returning the shortcut of one command to the one it declares.",
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -20355,6 +20441,7 @@
     },
     "Restore Defaults": {
       "comment": "Button returning every shortcut to the one its command declares.",
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -21705,6 +21792,7 @@
     },
     "Show value": {
       "comment": "Reveal the field value.",
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -22411,6 +22499,7 @@
     },
     "Stop": {
       "comment": "Spoken before the name of a button while its action runs and a press stops it.",
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -24103,6 +24192,7 @@
       }
     },
     "Toggle Breakpoint": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -24161,6 +24251,7 @@
       }
     },
     "Toggle Fold": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -24570,6 +24661,7 @@
     },
     "Typing": {
       "comment": "Undo menu name of a run of typed or deleted letters.",
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -24982,6 +25074,7 @@
       }
     },
     "Unfold All": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {

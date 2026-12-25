@@ -300,11 +300,10 @@ internal import os
         gutterView.folds = presentation.position.folds
         nativeFolds = presentation.position.folds
         let actions: [(title: LocalizedStringResource, isOffered: Bool, act: @MainActor (EditorTextController) -> Bool)] = [
-            (LocalizedStringResource("Toggle Breakpoint", bundle: .module), requested.isEnabled && requested.breakpoints != nil, { $0.toggleBreakpoint() }),
-            (LocalizedStringResource("Toggle Fold", bundle: .module), true, { $0.perform(.toggleFold) }),
-            (LocalizedStringResource("Unfold All", bundle: .module), !presentation.position.folds.isEmpty, { $0.perform(.unfoldAll) }),
-            (LocalizedStringResource("Next Problem", bundle: .module), !presentation.diagnostics.isEmpty, { $0.perform(.nextProblem) }),
-            (LocalizedStringResource("Previous Problem", bundle: .module), !presentation.diagnostics.isEmpty, { $0.perform(.previousProblem) })
+            (LocalizedStringResource.toggleBreakpoint, requested.isEnabled && requested.breakpoints != nil, { $0.toggleBreakpoint() }),
+            (LocalizedStringResource.toggleFold, true, { $0.perform(.toggleFold) }), (LocalizedStringResource.unfoldAll, !presentation.position.folds.isEmpty, { $0.perform(.unfoldAll) }),
+            (LocalizedStringResource.nextProblem, !presentation.diagnostics.isEmpty, { $0.perform(.nextProblem) }),
+            (LocalizedStringResource.previousProblem, !presentation.diagnostics.isEmpty, { $0.perform(.previousProblem) })
         ]
         textView.setAccessibilityCustomActions(
             actions.filter(\.isOffered).map { action in
@@ -886,9 +885,9 @@ struct EditorHost: NSViewRepresentable {
 extension CodeDiffMarker {
     fileprivate var label: LocalizedStringResource {
         switch self {
-        case .addition: LocalizedStringResource("Added", bundle: .module)
-        case .removal: LocalizedStringResource("Removed", bundle: .module)
-        case .modification: LocalizedStringResource("Changed", bundle: .module)
+        case .addition: LocalizedStringResource.added
+        case .removal: LocalizedStringResource.removed
+        case .modification: LocalizedStringResource.changed
         }
     }
 }

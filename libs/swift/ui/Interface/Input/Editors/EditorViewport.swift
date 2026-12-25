@@ -199,17 +199,17 @@ final class EditorTextView: NSTextView {
         actionName = nil
     }
 
-    override func paste(_ sender: Any?) { naming(LocalizedStringResource("Paste", bundle: .module)) { super.paste(sender) } }
+    override func paste(_ sender: Any?) { naming(LocalizedStringResource.paste) { super.paste(sender) } }
 
-    override func pasteAsPlainText(_ sender: Any?) { naming(LocalizedStringResource("Paste", bundle: .module)) { super.pasteAsPlainText(sender) } }
+    override func pasteAsPlainText(_ sender: Any?) { naming(LocalizedStringResource.paste) { super.pasteAsPlainText(sender) } }
 
-    override func cut(_ sender: Any?) { naming(LocalizedStringResource("Cut", bundle: .module)) { super.cut(sender) } }
+    override func cut(_ sender: Any?) { naming(LocalizedStringResource.cut) { super.cut(sender) } }
 
-    override func delete(_ sender: Any?) { naming(LocalizedStringResource("Delete", bundle: .module)) { super.delete(sender) } }
+    override func delete(_ sender: Any?) { naming(LocalizedStringResource.delete) { super.delete(sender) } }
 
     override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
         var isAccepted = false
-        naming(LocalizedStringResource("Drop", bundle: .module)) { isAccepted = super.performDragOperation(sender) }
+        naming(LocalizedStringResource.drop) { isAccepted = super.performDragOperation(sender) }
         return isAccepted
     }
 

@@ -273,7 +273,7 @@ public struct AsyncActionButton<Label: View, Failure: Error>: View {
             case (.idle, _), (.succeeded, _): nil
             case (.running, let message?), (.failed, let message?): Text(verbatim: message)
             case (.running(let fraction?), nil): Text(fraction, format: .percent.precision(.fractionLength(0)).rounded(rule: .down))
-            case (.running(nil), nil): Text("In progress", bundle: .module)
+            case (.running(nil), nil): Text(.inProgress)
             case (.failed, nil): nil
             }
         let start: @MainActor () -> Bool = { [weak run, isEnabled, concurrency, action, onFailure, reportActionFailure] in
@@ -293,7 +293,7 @@ public struct AsyncActionButton<Label: View, Failure: Error>: View {
         return Button(role: role, action: press) { ActionLabel(run: run, isIndicated: isIndicated, isStoppable: isStoppable, isHovered: isHovered, title: label) }.accessibilityAddTraits(
             run.isRunning ? .updatesFrequently : []
         ).accessibilityLabel { existing in
-            isStoppable ? Text("Stop", bundle: .module) : nil
+            isStoppable ? Text(.stop) : nil
             switch presentation.indicator?.placement {
             case .inPlaceOfLabel? where isIndicated: label
             case .inPlaceOfLabel?, .beside?, nil: existing

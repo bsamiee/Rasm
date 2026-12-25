@@ -13,7 +13,7 @@ public struct CopyButton: View {
     @State private var copied: UUID?
 
     public init(_ title: Text? = nil, symbols: (copy: String, copied: String) = ("doc.on.doc", "checkmark"), feedbackDuration: Duration = .seconds(2), copy: @escaping @MainActor () -> Bool) {
-        self.title = title ?? Text("Copy", bundle: .module)
+        self.title = title ?? Text(.copy)
         self.symbols = symbols
         self.feedbackDuration = feedbackDuration
         self.copy = copy
@@ -37,7 +37,7 @@ public struct CopyButton: View {
             } icon: {
                 SystemSymbol(copied == nil ? symbols.copy : symbols.copied).resolved
             }
-        }.help(title).accessibilityValue(Text("Copied", bundle: .module), isEnabled: copied != nil).task(id: copied) {
+        }.help(title).accessibilityValue(Text(.copied), isEnabled: copied != nil).task(id: copied) {
             switch copied {
             case let token?:
                 switch await Result(catching: { try await Task.sleep(for: feedbackDuration) }) {

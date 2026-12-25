@@ -23,7 +23,7 @@ public struct ShortcutSettings: View {
                     Text(section.title)
                 }
             }
-            Section { Button(LocalizedStringResource("Restore Defaults", bundle: .module)) { shortcuts = [:] }.disabled(shortcuts.isEmpty) }
+            Section { Button(LocalizedStringResource.restoreDefaults) { shortcuts = [:] }.disabled(shortcuts.isEmpty) }
         }.formStyle(.grouped)
     }
 
@@ -40,8 +40,8 @@ public struct ShortcutSettings: View {
                     CommandShortcut(chord).flatMap(inventory.command(runBy:)).flatMap { other in other.id == command.id ? nil : ShortcutRecorderValidation.conflict(String(localized: other.title)) }
                         ?? .valid
                 }.fieldValidation(owner.map { owner in ShortcutRecorderValidation.conflict(String(localized: owner.title)).fieldValidation } ?? .valid)
-                Button(LocalizedStringResource("Restore Default", bundle: .module), systemImage: "arrow.uturn.backward") { shortcuts[command.id] = nil }.labelStyle(.iconOnly).buttonStyle(.borderless)
-                    .disabled(shortcuts[command.id] == nil)
+                Button(LocalizedStringResource.restoreDefault, systemImage: "arrow.uturn.backward") { shortcuts[command.id] = nil }.labelStyle(.iconOnly).buttonStyle(.borderless).disabled(
+                    shortcuts[command.id] == nil)
             }
         } label: {
             CommandLabel(command: command)
