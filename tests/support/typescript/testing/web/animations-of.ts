@@ -1,34 +1,26 @@
-import { Array, Effect } from 'effect';
+import { Array, Cause, Duration, Effect } from 'effect';
+import { nextFrame } from '#/web/next-frame';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const animationsOf = (root: Element) => {
-    const timed = Effect.sync(() =>
-        root.getAnimations({ subtree: true }).flatMap((animation) => {
-            const { delay = 0, duration, endTime, iterations } = animation.effect?.getComputedTiming() ?? {};
-            const endless = iterations === Infinity;
-            return animation.timeline === root.ownerDocument.timeline ? [{ animation, endless, delay, end: endless ? delay + Number(duration) : Number(endTime) }] : [];
-        }),
-    );
+    const running = Effect.sync(() => root.getAnimations({ subtree: true }).filter(({ timeline }) => timeline === root.ownerDocument.timeline));
     return {
-        seek: (at: (timing: { readonly delay: number; readonly end: number }) => number) =>
-            Effect.map(
-                timed,
-                Array.map(({ animation, delay, end }) => {
-                    animation.pause();
-                    return Object.assign(animation, { currentTime: at({ delay, end }) });
-                }),
-            ),
-        finish: Effect.flatMap(timed, (held) =>
-            Effect.forEach(
-                held.filter(({ endless }) => !endless),
-                ({ animation }) =>
-                    Effect.promise(() => {
-                        animation.finish();
-                        return animation.finished;
+        seek: (at: { readonly progress: number } | { readonly elapsed: Duration.Input }) =>
+            running.pipe(
+                Effect.filterOrFail(Array.isReadonlyArrayNonEmpty, () => new Cause.NoSuchElementError(`No animation runs in <${root.localName}> to seek`)),
+                Effect.map(
+                    Array.map((animation) => {
+                        const { delay = 0, duration, activeDuration, iterations } = animation.effect?.getComputedTiming() ?? {};
+                        const length = Number(iterations === Infinity ? duration : activeDuration);
+                        animation.pause();
+                        return Object.assign(animation, { currentTime: 'progress' in at ? delay + length * at.progress : Duration.toMillis(at.elapsed) });
                     }),
-                { concurrency: 'unbounded', discard: true },
+                ),
             ),
+        finish: running.pipe(
+            Effect.map((animations) => animations.filter(({ effect, playbackRate }) => playbackRate !== 0 && Number.isFinite(effect?.getComputedTiming().endTime)).forEach((animation) => animation.finish())),
+            Effect.andThen(nextFrame),
         ),
     };
 };

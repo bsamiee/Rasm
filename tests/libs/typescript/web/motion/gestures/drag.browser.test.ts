@@ -98,7 +98,7 @@ it.effect(
         yield* settles(at, [300, 0]);
         yield* settles(heard, 'Started Released Settled');
         yield* Effect.promise(() => userEvent.click(page.getByRole('button', { name: 'Return the card' })));
-        yield* flight.seek(() => 0);
+        yield* flight.seek({ elapsed: 0 });
         assert.deepStrictEqual(at(), [300, 0]);
         yield* flight.finish;
 
@@ -114,7 +114,7 @@ it.effect(
         touch('pointermove', 0, -90);
         yield* settles(at, [0, -40]);
         touch('pointerup', 0, -90);
-        yield* flight.seek(() => 0);
+        yield* flight.seek({ elapsed: 0 });
         assert.deepStrictEqual(at(), [0, -40]);
         touch('pointerdown', 0, 0);
         touch('pointermove', 0, 4);
@@ -131,7 +131,7 @@ it.effect(
         touch('pointermove', 200, 0);
         yield* settles(at, [200, 0]);
         touch('pointerup', 200, 0);
-        yield* flight.seek(() => 0);
+        yield* flight.seek({ elapsed: 0 });
         touch('pointerdown', 0, 0);
         assert.deepStrictEqual(at(), [200, 0]);
         touch('pointerup', 0, 0);

@@ -30,7 +30,7 @@ it.effect.each([
         const { phase, moves } = yield* open(state, 'system');
         const read = yield* Effect.forEach([1000, 2000, 3500], (time) =>
             Effect.map(
-                moves.seek(() => time),
+                moves.seek({ elapsed: time }),
                 phase,
             ),
         );
@@ -44,7 +44,7 @@ it.effect(
         const { phase, moves } = yield* open(SignalCases.once, 'system');
         const read = yield* Effect.forEach([0, 0.25, 1, 2], (share) =>
             Effect.map(
-                moves.seek(({ end }) => end * share),
+                moves.seek({ progress: share }),
                 phase,
             ),
         );

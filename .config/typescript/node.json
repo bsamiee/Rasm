@@ -7,7 +7,11 @@
         "../../tests/libs/typescript/adobe/applications/acrobat/script.test.ts",
         "../../tests/libs/typescript/adobe/applications/acrobat/suppress-dialogs.test.ts",
         "../../tests/libs/typescript/ai/claude-harness/plugin/vite.node.test.ts",
-        "../../tests/support/typescript/adobe/contracts/acrobat.ts"
+        "../../tests/support/typescript/adobe/contracts/acrobat.ts",
+        "../../tests/support/typescript/testing/web/collect-lines.ts",
+        "../../tests/support/typescript/testing/web/report-address.ts",
+        "../../tests/support/typescript/testing/web/start-app.ts",
+        "../../tests/support/typescript/testing/web/start-worker.ts"
     ],
     "include": [
         "../../*.ts",
@@ -55,13 +59,7 @@
         "../../tests/products/apps/chrome",
         "../../tests/support/typescript/adobe/contracts",
         "../../tests/support/typescript/testing/playwright",
-        "../../tests/support/typescript/testing/web/scan-accessibility.ts",
-        "../../tests/support/typescript/testing/web/animations-of.ts",
-        "../../tests/support/typescript/testing/web/attach-element.ts",
-        "../../tests/support/typescript/testing/web/device-input.ts",
-        "../../tests/support/typescript/testing/web/emulate-media.ts",
-        "../../tests/support/typescript/testing/web/open-case.ts",
-        "../../tests/support/typescript/testing/web/pixels-of.ts",
+        "../../tests/support/typescript/testing/web",
         "../../tests/support/typescript/workbench/root-attributes.ts",
         "../../**/*.browser.bench.ts",
         "../../**/*.browser.test.ts",

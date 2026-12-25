@@ -28,8 +28,6 @@ const open = Effect.fnUntraced(function* (state: (typeof LayoutTransitionCases)[
 
 const press = (name: string) => Effect.promise(() => userEvent.click(page.getByRole('button', { name, exact: true })));
 
-const start = () => 0;
-
 // --- [TESTS] ---------------------------------------------------------------------------
 
 it.effect(
@@ -37,7 +35,7 @@ it.effect(
     Effect.fnUntraced(function* () {
         const { box, tile, moves } = yield* open(LayoutTransitionCases.reorder, 'system');
         yield* press('Reverse');
-        yield* moves.seek(start);
+        yield* moves.seek({ elapsed: 0 });
         const before = ['Plan', 'Section', 'Elevation', 'Detail'].map((name) => box(tile(name))[0]);
         yield* moves.finish;
 
@@ -54,7 +52,7 @@ it.effect(
     Effect.fnUntraced(function* () {
         const { box, tile, moves } = yield* open(LayoutTransitionCases.reorder, 'system');
         yield* press('Reverse');
-        yield* moves.seek(({ end }) => end / 4);
+        yield* moves.seek({ progress: 0.25 });
         const reached = box(tile('Plan'))[0] ?? 0;
         yield* press('Reverse');
         const turned = box(tile('Plan'))[0] ?? 0;
@@ -70,7 +68,7 @@ it.effect(
         const { list, box, tile, moves } = yield* open(LayoutTransitionCases.reorder, 'system');
         const leaving = tile('Plan');
         yield* press('Remove the first');
-        yield* moves.seek(start);
+        yield* moves.seek({ elapsed: 0 });
         assert.deepStrictEqual(
             [box(leaving), box(tile('Section'))],
             [
@@ -91,12 +89,12 @@ it.effect(
         const { box, moves } = yield* open(LayoutTransitionCases.reorder, 'system');
         const marker = () => page.getByRole('img', { name: 'Chosen' }).element();
         yield* press('Detail');
-        yield* moves.seek(start);
+        yield* moves.seek({ elapsed: 0 });
         assert.deepStrictEqual(box(marker()), [0, 56, 100, 4]);
         yield* moves.finish;
         assert.deepStrictEqual(box(marker()), [360, 56, 100, 4]);
         yield* press('Reverse');
-        yield* moves.seek(start);
+        yield* moves.seek({ elapsed: 0 });
 
         assert.deepStrictEqual(box(marker()), [360, 56, 100, 4]);
     }),
@@ -110,7 +108,7 @@ it.effect.each([
     Effect.fnUntraced(function* ({ state }) {
         const { box, tile, moves } = yield* open(state, 'system');
         yield* press('Grow the plan');
-        yield* moves.seek(start);
+        yield* moves.seek({ elapsed: 0 });
         assert.deepStrictEqual(
             [box(tile('Plan')), box(tile('Section'))],
             [

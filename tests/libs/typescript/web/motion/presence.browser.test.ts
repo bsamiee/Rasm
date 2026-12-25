@@ -22,11 +22,6 @@ const animate = Effect.fnUntraced(function* (policy: string) {
 
 const open = (state: (typeof PresenceCases)[keyof typeof PresenceCases], policy = 'system') => Effect.tap(animate(policy), (container) => BrowserCase.mount(state, container));
 
-const share =
-    (part: number) =>
-    ({ delay, end }: { readonly delay: number; readonly end: number }) =>
-        delay + (end - delay) * part;
-
 const press = (name: string) => Effect.promise(() => userEvent.click(page.getByRole('button', { name, exact: true })));
 
 const room = (title: string) => page.getByRole('listitem', { includeHidden: true }).filter({ hasText: title });
@@ -45,7 +40,7 @@ it.effect(
         assert(first !== undefined && closing !== undefined);
         yield* press('Close Reading room');
         const exit = animationsOf(closing);
-        yield* exit.seek(share(0.2));
+        yield* exit.seek({ progress: 0.2 });
 
         assert.isTrue(closing.inert);
         assert.isTrue(opacity(closing) > 0 && opacity(closing) < 1);
@@ -63,10 +58,10 @@ it.effect(
         const leaving = room('Reading room').element();
         yield* press('Close Reading room');
         const moves = animationsOf(leaving);
-        yield* moves.seek(share(0.1));
+        yield* moves.seek({ progress: 0.1 });
         const reached = opacity(leaving);
         yield* press('Open a room');
-        yield* moves.seek(share(0));
+        yield* moves.seek({ progress: 0 });
 
         assert.approximately(opacity(leaving), reached, 0.01);
         yield* moves.finish;
@@ -83,7 +78,7 @@ it.effect(
         assert.deepStrictEqual(container.getAnimations({ subtree: true }), []);
         yield* press('Open a room');
         const added = room('Archive').element();
-        yield* animationsOf(added).seek(share(0));
+        yield* animationsOf(added).seek({ progress: 0 });
 
         assert.strictEqual(opacity(added), 0);
         assert.deepStrictEqual(room('Courtyard').element().getAnimations(), []);
@@ -106,7 +101,7 @@ it.effect(
         const container = yield* open(PresenceCases.slide, 'reduced');
         const closing = room('Reading room').element();
         yield* press('Close Reading room');
-        yield* animationsOf(container).seek(share(0.2));
+        yield* animationsOf(container).seek({ progress: 0.2 });
 
         assert.isTrue(opacity(closing) > 0 && opacity(closing) < 1);
         assert.strictEqual(Number.parseFloat(getComputedStyle(closing).translate), 0);
@@ -122,7 +117,7 @@ it.effect(
         yield* press('Structure');
         yield* Effect.promise(() => expect.poll(() => element.matches('[data-ending-style]')).toBe(true));
         const exit = animationsOf(element);
-        yield* exit.seek(share(0.3));
+        yield* exit.seek({ progress: 0.3 });
 
         assert.isTrue(element.clientHeight > 0 && element.clientHeight < 120);
         assert.deepStrictEqual(page.getByRole('button', { name: 'Structure' }).element().getAnimations(), []);

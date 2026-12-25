@@ -14,19 +14,22 @@
         "../../products/web",
         "../../tests/libs/typescript/web/media/sample-media.ts",
         "../../tests/support/typescript/bench/workload.ts",
-        "../../tests/support/typescript/testing/web/scan-accessibility.ts",
-        "../../tests/support/typescript/testing/web/animations-of.ts",
-        "../../tests/support/typescript/testing/web/attach-element.ts",
-        "../../tests/support/typescript/testing/web/device-input.ts",
-        "../../tests/support/typescript/testing/web/emulate-media.ts",
-        "../../tests/support/typescript/testing/web/open-case.ts",
-        "../../tests/support/typescript/testing/web/pixels-of.ts",
-        "../../tests/support/typescript/testing/web/validate-html.ts",
+        "../../tests/support/typescript/testing/web",
         "../../tests/support/typescript/workbench/root-attributes.ts",
         "../../**/*.browser.bench.ts",
         "../../**/*.browser.test.ts",
         "../../**/*.cases.ts"
     ],
-    "exclude": ["../../products/web/*/server", "../../**/*.config.ts", "../../**/*.node.ts", "../../**/codegen.ts", "../../**/dist"],
+    "exclude": [
+        "../../products/web/*/server",
+        "../../tests/support/typescript/testing/web/collect-lines.ts",
+        "../../tests/support/typescript/testing/web/report-address.ts",
+        "../../tests/support/typescript/testing/web/start-app.ts",
+        "../../tests/support/typescript/testing/web/start-worker.ts",
+        "../../**/*.config.ts",
+        "../../**/*.node.ts",
+        "../../**/codegen.ts",
+        "../../**/dist"
+    ],
     "references": [{ "path": "./universal.json" }]
 }

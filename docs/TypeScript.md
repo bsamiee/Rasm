@@ -158,8 +158,11 @@ Each check compiles the files one project owns under each runtime listing them:
 - Named states of a component sit in `<module>.cases.ts` beside its suites, as `Case.make` of `effect/ui/testing`
 - `openCase(state)` mounts a named state and drives it by pointer, keys, focus and its outputs
 - `DeviceInput` sends touch and keys of other layouts through Chromium's protocol, so its cases sit in a file naming that engine
-- `emulateMedia` sets color scheme, reduced motion, contrast or forced colors in every engine until its scope ends
-- `animationsOf(root)` pauses transitions and animations under an element at a time (`seek`) or ends them (`finish`)
+- `emulateMedia` sets color scheme, reduced motion, contrast or forced colors until its scope ends, then gives an outer scope its values back
+- It goes on once the page has heard the change, and fails where an engine keeps its answer
+- `animationsOf(root).seek` pauses what moves under an element at `{ progress: 0.5 }` or `{ elapsed: '120 millis' }`, and fails where nothing moves
+- `animationsOf(root).finish` ends it and returns once the page has its events (`transitionend`)
+- `pixelsOf(element)` reads drawn colors by `at(x, y)`, and refuses an element `page.viewport` cannot hold
 - `scanAccessibility(target)` answers WCAG 2.2 AA violations of an element (Vitest) or a locator (Playwright)
 - Scans end every finite animation first, so a case pauses one that closes what its scan reads
 - `tests/support/typescript/workbench` serves each state under `tests/libs/typescript/web` at `/__workbench/<Component>/<state>`
