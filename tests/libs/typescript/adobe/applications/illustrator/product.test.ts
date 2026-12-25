@@ -37,23 +37,23 @@ it.layer(layer)('IllustratorProduct', (suite) => {
     );
 
     suite.effect.each([
-        { modifiers: 0, code: 126, held: { shortcut: { key: '~', modifiers: [] } } },
-        { modifiers: 0, code: 32, held: { shortcut: { key: ' ', modifiers: [] } } },
-        { modifiers: 32, code: 68, held: { shortcut: { key: 'd', modifiers: ['shift'] } } },
-        { modifiers: 64, code: 67, held: { shortcut: { key: 'c', modifiers: ['command'] } } },
-        { modifiers: 128, code: 120, held: { shortcut: { key: 'x', modifiers: ['option'] } } },
-        { modifiers: 224, code: 9, held: { shortcut: { key: 'tab', modifiers: ['shift', 'command', 'option'] } } },
-        { modifiers: 0, code: 14, held: { shortcut: { key: 'f1', modifiers: [] } } },
-        { modifiers: 0, code: 25, held: { shortcut: { key: 'f12', modifiers: [] } } },
-        { modifiers: 0, code: 63_253, held: { shortcut: { key: 'f18', modifiers: [] } } },
-        { modifiers: 64, code: 201, held: { shortcut: { key: 'é', modifiers: ['command'] } } },
-        { modifiers: 0, code: 0, held: {} },
-        { modifiers: 225, code: 67, held: {} },
-        { modifiers: 0, code: 1, held: {} },
-        { modifiers: 0, code: 127, held: {} },
-        { modifiers: 0, code: 63_232, held: {} },
-    ] as const)('reads modifiers $modifiers and key $code as $expected', ({ modifiers, code, held }) =>
-        Effect.map(readTools({ ...CUSTOM_CHOSEN, 'MySets.kys': `/Tools { /Adobe\\ Brush\\ Tool { /Modifiers ${modifiers} /Key ${code} } }` }), (tools) => assert.deepStrictEqual<readonly unknown[]>(tools, [['Adobe Brush Tool', held]])),
+        { modifiers: 0, code: 126, expected: { shortcut: { key: '~', modifiers: [] } } },
+        { modifiers: 0, code: 32, expected: { shortcut: { key: ' ', modifiers: [] } } },
+        { modifiers: 32, code: 68, expected: { shortcut: { key: 'd', modifiers: ['shift'] } } },
+        { modifiers: 64, code: 67, expected: { shortcut: { key: 'c', modifiers: ['command'] } } },
+        { modifiers: 128, code: 120, expected: { shortcut: { key: 'x', modifiers: ['option'] } } },
+        { modifiers: 224, code: 9, expected: { shortcut: { key: 'tab', modifiers: ['shift', 'command', 'option'] } } },
+        { modifiers: 0, code: 14, expected: { shortcut: { key: 'f1', modifiers: [] } } },
+        { modifiers: 0, code: 25, expected: { shortcut: { key: 'f12', modifiers: [] } } },
+        { modifiers: 0, code: 63_253, expected: { shortcut: { key: 'f18', modifiers: [] } } },
+        { modifiers: 64, code: 201, expected: { shortcut: { key: 'é', modifiers: ['command'] } } },
+        { modifiers: 0, code: 0, expected: {} },
+        { modifiers: 225, code: 67, expected: {} },
+        { modifiers: 0, code: 1, expected: {} },
+        { modifiers: 0, code: 127, expected: {} },
+        { modifiers: 0, code: 63_232, expected: {} },
+    ] as const)('reads modifiers $modifiers and key $code as $expected', ({ modifiers, code, expected }) =>
+        Effect.map(readTools({ ...CUSTOM_CHOSEN, 'MySets.kys': `/Tools { /Adobe\\ Brush\\ Tool { /Modifiers ${modifiers} /Key ${code} } }` }), (tools) => assert.deepStrictEqual<readonly unknown[]>(tools, [['Adobe Brush Tool', expected]])),
     );
 
     suite.effect('reads no tools from a chosen set whose file is missing', () => Effect.map(readTools(CUSTOM_CHOSEN), (tools) => assert.isEmpty(tools)));
