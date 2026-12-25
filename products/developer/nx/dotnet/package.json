@@ -30,6 +30,7 @@
         "@rasm/benchmark": "workspace:*",
         "@rasm/nx": "workspace:*",
         "@rasm/process": "workspace:*",
+        "@rgrove/parse-xml": "catalog:",
         "effect": "catalog:",
         "which": "catalog:"
     },

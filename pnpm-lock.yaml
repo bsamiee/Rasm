@@ -501,6 +501,9 @@ catalogs:
     '@renovatebot/pep440':
       specifier: 6.0.1
       version: 6.0.1
+    '@rgrove/parse-xml':
+      specifier: 5.2.0
+      version: 5.2.0
     '@rolldown/pluginutils':
       specifier: 1.1.2
       version: 1.1.2
@@ -3661,6 +3664,9 @@ importers:
       '@rasm/process':
         specifier: workspace:*
         version: link:../../../../libs/typescript/system/process
+      '@rgrove/parse-xml':
+        specifier: 'catalog:'
+        version: 5.2.0
       effect:
         specifier: 'catalog:'
         version: 4.2.2(patch_hash=7f4dac840de0d7c635eec74813ac3cdb1cf7e323c73e33ed63bf9358ca3d1d5b)
@@ -11225,6 +11231,10 @@ packages:
   '@renovatebot/pep440@6.0.1':
     resolution: {integrity: sha512-+pt8ngwl68ZqsTp5nhNwx3XxgfD+BIL+0tsH9vkEEFzrF5X0B//O7Vd1VInhwmcCjwOMNptjaL9HBA84++ZPrw==}
     engines: {node: '>=24.10.0', pnpm: '>=10.0.0'}
+
+  '@rgrove/parse-xml@5.2.0':
+    resolution: {integrity: sha512-UDu4Ha/ZAEI0O/Vw869KWwMM0gksSO6GY217cPO9MsEeAq9Nkj3ISB5gVZZimoUAy0NOPurf4zTMNJg4njEz2w==}
+    engines: {node: '>=22.12.0'}
 
   '@rolldown/binding-android-arm-eabi@1.6.0':
     resolution: {integrity: sha512-YMjMgmqf/nk+tzo2uKPmggduG4Ep9PU55Q9neFpo1b22ptLEl0+Ojww4pPh9uFaI7En7ylfX/RUh9WU6RBGq6w==}
@@ -20268,6 +20278,8 @@ snapshots:
       '@redis/client': 6.3.1(@opentelemetry/api@1.10.0)
 
   '@renovatebot/pep440@6.0.1': {}
+
+  '@rgrove/parse-xml@5.2.0': {}
 
   '@rolldown/binding-android-arm-eabi@1.6.0':
     optional: true
