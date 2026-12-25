@@ -295,4 +295,4 @@ extension SurfaceEffect where Self == ColorGradeEffect.Vignette { public static 
 extension SurfaceEffect where Self == ColorGradeEffect.ChromaKey { public static var chromaKey: Self { Self() } }
 extension SurfaceEffect where Self == ColorGradeEffect.Threshold { public static var threshold: Self { Self() } }
 
-extension CGFloat { fileprivate func held(_ range: ClosedRange<CGFloat>) -> Float { Float(Swift.min(Swift.max(self, range.lowerBound), range.upperBound)) } }
+private func held(_ value: CGFloat, _ range: ClosedRange<CGFloat>) -> Float { Float(min(max(range.lowerBound, value), range.upperBound)) }
