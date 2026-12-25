@@ -84,12 +84,13 @@ enum DesktopEvent: Equatable, Sendable {
     case interactionCancelled
     case workspacePlacementExpired(revision: UInt64)
     case stashRevealDue(windowID: WindowSnapshot.ID)
+    case hoverFocusDue(windowID: WindowSnapshot.ID, isReachable: Bool)
     case shutdown
 }
 
 @CasePathable enum DesktopEffect: Equatable, Sendable {
     case writeFrames([FrameWriteRequest])
-    case focusWindow(windowID: WindowSnapshot.ID, pid: pid_t, sameAppHandoff: Bool)
+    case focusWindow(windowID: WindowSnapshot.ID, pid: pid_t, sameAppHandoff: Bool, raises: Bool = true)
     case activateApplication(pid: pid_t)
     case hideApplication(pid: pid_t)
     case quitApplication(pid: pid_t)
@@ -106,8 +107,19 @@ enum DesktopEvent: Equatable, Sendable {
     case reconcileHotKeys
 }
 
+enum FocusCause: Sendable {
+    case command
+    case pointer(raises: Bool)
+}
+
+struct HoveredWindow: Equatable, Sendable {
+    var window: WindowSnapshot.ID?
+    var spaces: [UUID: Tagged<Space, UInt64>] = [:]
+}
+
 enum DesktopTimer: Hashable, Sendable {
     case stashReveal(WindowSnapshot.ID)
+    case hoverFocus(WindowSnapshot.ID)
     case placementExpiry(revision: UInt64)
     case stripMotion(LogicalWorkspaceKey, revision: UInt64)
 }
@@ -200,6 +212,13 @@ public struct StashInteractionPolicy: Hashable, Codable, Sendable {
     public init() {}
 }
 
+public struct HoverFocusPolicy: Hashable, Codable, Sendable {
+    @Seconds public var delay = Duration.milliseconds(150)
+    public var raises = false
+
+    public init() {}
+}
+
 public struct DesktopPolicy: Hashable, Codable, Sendable {
     public static let standard = Self()
 
@@ -238,6 +257,7 @@ public struct DesktopPolicy: Hashable, Codable, Sendable {
     public var undoDepth = 128
     public var openWindowOnActiveMonitor = false
     public var cursorFollowFocus = false
+    public var hoverFocus: HoverFocusPolicy?
     public var cooperativeResizeTolerance = 6.0
     public var minimumWindowSize = CGSize(width: 100, height: 100)
     @Seconds public var flashDuration = Duration.milliseconds(1_200)
@@ -275,6 +295,7 @@ public struct DesktopPolicy: Hashable, Codable, Sendable {
         windowReadinessTimeout = max(.zero, windowReadinessTimeout)
         stash.hoverRevealDebounce = max(.zero, stash.hoverRevealDebounce)
         stash.hoverThrottle = max(.zero, stash.hoverThrottle)
+        hoverFocus?.delay = max(.zero, hoverFocus?.delay ?? .zero)
     }
 }
 
@@ -305,6 +326,7 @@ struct DesktopState: Equatable, Sendable {
     var zoneTabs: [ZoneSlotKey: InZoneTabGroup] = [:]
     var consumedOneShotRuleIDs: Set<UUID> = []
     var scratchpads: [String: WindowSnapshot.ID] = [:]
+    var hover = HoveredWindow()
     var workspaceLayouts: [WorkspaceLayoutSnapshot.ID: WorkspaceLayoutSnapshot] = [:]
     var workspacePlacementRevision: UInt64 = 0
     var pendingWorkspacePlacement: WorkspacePlacementPlan?
@@ -380,7 +402,7 @@ extension DesktopState {
     var timers: Set<DesktopTimer> {
         let motions = layoutWorkspaces.compactMap { key, workspace in workspace.stripMotion.map { motion in DesktopTimer.stripMotion(key, revision: motion.revision) } }
         let placement = pendingWorkspacePlacement.flatMap { plan in plan.hasPending ? DesktopTimer.placementExpiry(revision: plan.revision) : nil }
-        return Set(pendingStashReveals.map(DesktopTimer.stashReveal) + motions + [placement].compactMap(\.self))
+        return Set(pendingStashReveals.map(DesktopTimer.stashReveal) + motions + [placement, hover.window.map(DesktopTimer.hoverFocus)].compactMap(\.self))
     }
 
     mutating func endHiddenMotions() {
@@ -390,7 +412,8 @@ extension DesktopState {
     var readsPointer: Bool {
         switch interactionMode {
         case .radial: true
-        case .idle, .swiping: !stash.isEmpty
+        case .idle: !stash.isEmpty || policy.hoverFocus != nil
+        case .swiping: !stash.isEmpty
         case .dragging, .switcher, .zoneEditing, .capturingWorkspace: false
         }
     }

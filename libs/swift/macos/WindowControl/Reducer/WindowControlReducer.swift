@@ -41,6 +41,7 @@ extension DesktopState {
         case .tabSelected(let key, let member): selectTab(member, in: key)
         case .interactionCancelled: exitInteractionMode()
         case .stashRevealDue(let windowID): revealDueStash(windowID)
+        case .hoverFocusDue(let windowID, let isReachable): focusHovered(windowID, isReachable: isReachable)
         case .workspacePlacementExpired(let revision): expireWorkspacePlacement(revision: revision)
         case .shutdown: shutdown()
         }
@@ -114,7 +115,8 @@ extension DesktopState {
         case (.mouseTrigger(let mouse), _): steerRadial(mouse.phase, at: mouse.location, movement: mouse.delta, modifiers: mouse.modifiers)
         case (.trackpadGesture(let gesture), _): steer(gesture)
         case (.pointerMoved(let location, _), .radial): moveRadial(to: location)
-        case (.pointerMoved(let location, let timestamp), .idle), (.pointerMoved(let location, let timestamp), .swiping): hoverStash(at: location, time: timestamp)
+        case (.pointerMoved(let location, let timestamp), .idle): hoverStash(at: location, time: timestamp) + hoverWindow(at: location)
+        case (.pointerMoved(let location, let timestamp), .swiping): hoverStash(at: location, time: timestamp)
         case (.pointerMoved, .dragging), (.pointerMoved, .switcher), (.pointerMoved, .zoneEditing), (.pointerMoved, .capturingWorkspace): []
         case (.dragHover(let hover), _): dragHover(hover)
         }

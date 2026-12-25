@@ -6,6 +6,7 @@ internal import Desktop
 internal import Foundation
 internal import Host
 internal import IdentifiedCollections
+internal import Keyboard
 internal import Tagged
 internal import WindowServer
 internal import os
@@ -140,11 +141,41 @@ extension WindowSnapshot {
             tabGroupID: tabGroupID, process: identity?.process ?? prior?.process, documentURL: identity.map(\.documentURL) ?? prior?.documentURL)
     }
 
+    var asksBeforeOthers: Bool { role == NSAccessibility.Role.sheet.rawValue || [NSAccessibility.Subrole.dialog, .systemDialog].map(\.rawValue).contains(subrole) }
+
     fileprivate var identity: WindowIdentity {
         WindowIdentity(
             ownerPID: pid, process: process, title: title, role: role.map(NSAccessibility.Role.init(rawValue:)), subrole: subrole.map(NSAccessibility.Subrole.init(rawValue:)), tabGroupID: tabGroupID,
             documentURL: documentURL)
     }
+}
+
+extension ServerConnection {
+    func isReachedByPointer(_ id: CGWindowID, from front: pid_t?) async -> Bool {
+        let pointer = CGEvent(source: nil)?.location
+        let record = window(id: id, reading: [])
+        let target = isPointerFree && pointer.flatMap(hit(at:))?.id == id ? record : nil
+        switch target {
+        case let target? where target.isOrderedIn:
+            let focused: Result<CGWindowID?, WindowServerError> =
+                switch front {
+                case let pid?: await Result(catching: { () async throws(WindowServerError) in try await focusedWindow(of: pid) })
+                case nil: .success(nil)
+                }
+            let isListed = await identities(of: [target]).identities[id] != nil
+            return switch focused {
+            case .success(let focused): isListed && isPointerFree && focused.map { focused in root(of: focused) != root(of: id) } ?? true
+            case .failure: false
+            }
+        case .some, nil: return false
+        }
+    }
+
+    private var isPointerFree: Bool {
+        CGEventSource.flagsState(.hidSystemState).modifiers.isEmpty && ![CGMouseButton.left, .right, .center].contains { button in CGEventSource.buttonState(.hidSystemState, button: button) }
+    }
+
+    private func root(of id: CGWindowID) -> CGWindowID { sequence(first: id) { id in self.window(id: id, reading: [])?.parentID }.prefix(8).reduce(id) { _, ancestor in ancestor } }
 }
 
 extension WindowRecord {

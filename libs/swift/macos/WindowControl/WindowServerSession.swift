@@ -49,9 +49,9 @@ struct WindowServerSession: Sendable {
     func perform(_ effect: DesktopEffect, settings: WindowSettings, on display: Display?) async throws(WindowControlError) {
         try await WindowControlError.catching { [clock] in
             switch effect {
-            case .focusWindow(let windowID, let pid, let sameAppHandoff):
+            case .focusWindow(let windowID, let pid, let sameAppHandoff, let raises):
                 try await connection.focus(
-                    window(windowID, of: pid), handoffDelay: sameAppHandoff ? settings.policy.focusHandoffDelay : nil, verifying: settings.policy.focusVerification, clock: clock)
+                    window(windowID, of: pid), raises: raises, handoffDelay: sameAppHandoff ? settings.policy.focusHandoffDelay : nil, verifying: settings.policy.focusVerification, clock: clock)
             case .activateApplication(let pid): try await connection.activateApplication(pid, verifying: settings.policy.focusVerification, clock: clock)
             case .hideApplication(let pid), .performSystemCommand(_, let pid, .hide): try NSRunningApplication.request(pid) { application in application.isHidden || application.hide() }
             case .quitApplication(let pid), .performSystemCommand(_, let pid, .quit): try NSRunningApplication.request(pid) { application in application.terminate() }

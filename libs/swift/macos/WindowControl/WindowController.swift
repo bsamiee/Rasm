@@ -954,7 +954,7 @@ public actor WindowController: Service {
                 case .launchTarget(let target, let bundleID) where effects == nil:
                     let owner = try await liveSession().launch(target, bundleID: bundleID)
                     next.acceptWorkspaceLaunch(target, bundleID: bundleID, owner: owner)
-                case .focusWindow(let id, let pid, _):
+                case .focusWindow(let id, let pid, _, _):
                     focusAccepted = false
                     switch next.windows[id] {
                     case let window? where window.pid == pid && !next.layoutParkedWindows.contains(id) && window.nativeMembershipConfirmed:
@@ -971,7 +971,7 @@ public actor WindowController: Service {
                 }
             } catch {
                 switch effect {
-                case .focusWindow(let id, _, _):
+                case .focusWindow(let id, _, _, _):
                     unconfirmedFocus.append(id.rawValue)
                     switch next.rejectFocus(id, restoring: state) {
                     case let key?: restored.append(key)
@@ -1096,6 +1096,7 @@ public actor WindowController: Service {
     private func start(_ timer: DesktopTimer) -> Task<Void, Never>? {
         switch timer {
         case .stashReveal(let id): fire(.stashRevealDue(windowID: id), after: state.policy.stash.hoverRevealDebounce)
+        case .hoverFocus(let id): Task { [weak self, clock, policy = state.policy.hoverFocus] in await clock.ticks(every: policy?.delay ?? .zero, limit: 1) { await self?.arriveHover(at: id) } }
         case .placementExpiry(let revision): fire(.workspacePlacementExpired(revision: revision), after: state.policy.windowReadinessTimeout)
         case .stripMotion(let key, _): effects == nil ? state.layoutWorkspaces[key]?.stripMotion.map { motion in animate(motion, of: key, on: state.display(uuid: key.surface.displayUUID)?.id) } : nil
         }
@@ -1104,6 +1105,15 @@ public actor WindowController: Service {
     private func fire(_ event: DesktopEvent, after delay: Duration) -> Task<Void, Never> { Task { [weak self, clock] in await clock.ticks(every: delay, limit: 1) { await self?.carryOut(event) } } }
 
     private func carryOut(_ event: DesktopEvent) async { _ = await withTaskCancellationShield { await dispatch(event) } }
+
+    private func arriveHover(at id: WindowSnapshot.ID) async {
+        let isReachable =
+            switch session {
+            case let session? where effects == nil: await session.connection.isReachedByPointer(id.rawValue, from: state.frontmostPID)
+            case .some, nil: effects != nil
+            }
+        await carryOut(.hoverFocusDue(windowID: id, isReachable: isReachable))
+    }
 
     private func animate(_ motion: StripMotion, of key: LogicalWorkspaceKey, on display: Display.ID?) -> Task<Void, Never> {
         Task { @MainActor [weak self] in

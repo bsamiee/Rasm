@@ -1,3 +1,4 @@
+internal import AppKit
 internal import CoreGraphics
 internal import CustomDump
 internal import Desktop
@@ -60,5 +61,39 @@ struct WindowObservationTests {
         _ = state.reduce(.windowsReordered([3, 900, 1]))
         expectNoDifference(state.windows.values.sorted { lhs, rhs in lhs.stackingOrder < rhs.stackingOrder }.map(\.id), [3, 1, 2, 4])
         expectNoDifference(state.resolveWindow(for: .frontmost)?.id, 3)
+    }
+
+    @Test(arguments: [false, true]) func focusFollowsAPointerThatStaysOverAWindow(raises: Bool) {
+        var policy = DesktopPolicy.standard
+        var hover = HoverFocusPolicy()
+        hover.raises = raises
+        (policy.hoverFocus, policy.cursorFollowFocus) = (hover, true)
+        let windows = [
+            DesktopFixtures.makeWindow(id: 1, frame: CGRect(x: 0, y: 40, width: 400, height: 400)), DesktopFixtures.makeWindow(id: 2, pid: 200, frame: CGRect(x: 500, y: 40, width: 400, height: 400))
+        ]
+        var state = DesktopFixtures.makeState(windows: windows, policy: policy)
+        let move = { (x: CGFloat) in DesktopEvent.input(.pointerMoved(location: CGPoint(x: x, y: 100), timestamp: .zero)) }
+        #expect(state.readsPointer)
+        _ = state.reduce(move(600))
+        expectNoDifference(state.timers, [])
+        _ = state.reduce(move(601))
+        expectNoDifference(state.timers, [.hoverFocus(2)])
+        expectNoDifference(state.reduce(.hoverFocusDue(windowID: 2, isReachable: false)), [])
+        _ = state.reduce(move(602))
+        expectNoDifference(state.reduce(.hoverFocusDue(windowID: 2, isReachable: true)), [.focusWindow(windowID: 2, pid: 200, sameAppHandoff: false, raises: raises)])
+        expectNoDifference(state.focusedWindowID, 2)
+        state.activeSpaceByDisplay[DesktopFixtures.primaryUUID] = 11
+        _ = state.reduce(move(100))
+        expectNoDifference(state.timers, [])
+    }
+
+    @Test func aDialogKeepsTheFocusFromAPointer() {
+        var policy = DesktopPolicy.standard
+        policy.hoverFocus = HoverFocusPolicy()
+        let dialog = DesktopFixtures.makeWindow(id: 1, frame: CGRect(x: 0, y: 40, width: 400, height: 400)).with { window in window.subrole = NSAccessibility.Subrole.dialog.rawValue }
+        var state = DesktopFixtures.makeState(windows: [dialog, DesktopFixtures.makeWindow(id: 2, frame: CGRect(x: 500, y: 40, width: 400, height: 400))], policy: policy)
+        [600.0, 601].forEach { x in _ = state.reduce(.input(.pointerMoved(location: CGPoint(x: x, y: 100), timestamp: .zero))) }
+        expectNoDifference(state.reduce(.hoverFocusDue(windowID: 2, isReachable: true)), [])
+        expectNoDifference(state.focusedWindowID, 1)
     }
 }

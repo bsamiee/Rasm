@@ -283,7 +283,21 @@ extension DesktopState {
 
     // --- [INTERACTION]
 
-    mutating func focus(_ id: WindowSnapshot.ID?, _ patch: (inout WindowSnapshot) -> Void = { _ in }) -> [DesktopEffect] {
+    mutating func hoverWindow(at cursor: CGPoint) -> [DesktopEffect] {
+        let isSettled = policy.hoverFocus != nil && hover.spaces == activeSpaceByDisplay
+        let target = isSettled ? resolveWindow(for: .underCursor(point: cursor))?.id : nil
+        hover = HoveredWindow(window: target == focusedWindowID ? nil : target, spaces: activeSpaceByDisplay)
+        return []
+    }
+
+    mutating func focusHovered(_ id: WindowSnapshot.ID, isReachable: Bool) -> [DesktopEffect] {
+        let isDue = hover.window == id && isReachable && interactionMode == .idle
+        let asksFirst = focusedWindowID.flatMap { id in windows[id] }?.asksBeforeOthers == true
+        hover.window = nil
+        return policy.hoverFocus.flatMap { hover in isDue && !asksFirst ? focus(id, by: .pointer(raises: hover.raises)) : nil } ?? []
+    }
+
+    mutating func focus(_ id: WindowSnapshot.ID?, by cause: FocusCause = .command, _ patch: (inout WindowSnapshot) -> Void = { _ in }) -> [DesktopEffect] {
         id.flatMap { id in windows[id] }.map { (window: WindowSnapshot) -> [DesktopEffect] in
             let handoff = focusedWindowID.flatMap { id in windows[id]?.pid } == window.pid && focusedWindowID != window.id
             nextMRURank += 1
@@ -292,7 +306,12 @@ extension DesktopState {
                 patch(&focused)
                 focused.mruRank = -nextMRURank
             }
-            return [.focusWindow(windowID: window.id, pid: window.pid, sameAppHandoff: handoff)] + (policy.cursorFollowFocus ? [.warpCursor(CGPoint(x: window.frame.midX, y: window.frame.midY))] : [])
+            let (raises, warps) =
+                switch cause {
+                case .command: (true, policy.cursorFollowFocus)
+                case .pointer(let raises): (raises, false)
+                }
+            return [.focusWindow(windowID: window.id, pid: window.pid, sameAppHandoff: handoff, raises: raises)] + (warps ? [.warpCursor(CGPoint(x: window.frame.midX, y: window.frame.midY))] : [])
         } ?? []
     }
 
