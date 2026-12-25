@@ -5,7 +5,7 @@ import { openCase } from '@rasm/testing/web/open-case';
 import { Array, Effect, MutableRef } from 'effect';
 import { expect } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
-import { BlockCases, source } from '#/code/block.cases';
+import { BlockCases } from '#/code/block.cases';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -15,7 +15,7 @@ const waitUntil = (read: () => unknown, expected: unknown) => Effect.promise(() 
 
 const click = (name: string) => Effect.promise(() => userEvent.click(page.getByRole('button', { name })));
 
-const clean = source.replace(' // [!code highlight]', '').replace(' // [!code --]', '');
+const clean = 'const total = items.reduce((sum, { price }) => sum + price, 0);\n\nexport const label = `Total ${total}`;\nconst old = 1;';
 
 const selected = (container: HTMLElement) => {
     const code = container.querySelector('code');

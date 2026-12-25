@@ -5,9 +5,11 @@ import { openCase } from '@rasm/testing/web/open-case';
 import { Effect } from 'effect';
 import { expect } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
-import { after, before, DiffCases } from '#/code/diff.cases';
+import { DiffCases } from '#/code/diff.cases';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
+
+const lines = Array.from({ length: 24 }, (_, index) => `const value${index + 1} = ${index + 1};`);
 
 const waitUntil = (read: () => unknown, expected: unknown) => Effect.promise(() => expect.poll(read, { timeout: 15_000 }).toEqual(expected));
 
@@ -39,7 +41,7 @@ it.live.each([
                 ? rows(container, [undefined, side === 'before' ? 'delete' : 'insert'])
                 : [...container.querySelectorAll<HTMLElement>('.part-CodeDiff-row')].filter((row, index) => index % 2 === (side === 'before' ? 0 : 1) && row.dataset['change'] !== 'none').map((row) => row.querySelector('code')?.textContent);
 
-        assert.deepStrictEqual([getTexts('before').join('\n'), getTexts('after').join('\n')], [before, after]);
+        assert.deepStrictEqual([getTexts('before').join('\n'), getTexts('after').join('\n')], [lines.join('\n'), lines.toSpliced(11, 1, 'const value12 = 120;', 'const extra = true;').join('\n')]);
     }),
 );
 
@@ -93,7 +95,7 @@ it.live.each([
         yield* keyboard('{Control>}{Backspace}{/Control}');
         yield* waitUntil(() => read('Decision'), 'undone, 0 left');
         yield* expectFocus(page.getByRole('group', { name: 'total.ts' }));
-        const decided = `${before.split('\n').toSpliced(23, 1, 'const last = 0;').toSpliced(19, 1).join('\n')}\n`;
+        const decided = `${lines.toSpliced(23, 1, 'const last = 0;').toSpliced(19, 1).join('\n')}\n`;
 
         assert.deepStrictEqual([read('Before'), read('After')], [decided, decided]);
     }),

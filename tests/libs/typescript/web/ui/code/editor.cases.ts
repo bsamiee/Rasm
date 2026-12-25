@@ -3,7 +3,7 @@ import { Layer, Schema, Struct } from 'effect';
 import { UiSchema } from 'effect/ui';
 import { Html } from 'effect/ui/html';
 import { Case } from 'effect/ui/testing';
-import { codeLayer } from '#/code/grammars';
+import { codeLayer } from '#/code/layer';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -58,4 +58,4 @@ const EditorCases = Case.make(EditedText, {
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { code, EditorCases };
+export { EditorCases };

@@ -5,9 +5,10 @@ import dracula from '@shikijs/themes/dracula';
 import nord from '@shikijs/themes/nord';
 import { Terminal } from '@xterm/headless';
 import { Array, Effect, Schema } from 'effect';
-import { grammars } from '#/code/grammars';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
+
+const grammars = { typescript: () => import('@shikijs/langs/typescript') };
 
 const Edit = Schema.Struct({
     position: Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 })),

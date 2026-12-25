@@ -9,7 +9,7 @@ import { Array, Effect } from 'effect';
 import { Ssr } from 'effect/ui/html/testing';
 import { TestHost } from 'effect/ui/testing';
 import { type Locator, page, userEvent } from 'vitest/browser';
-import { MaterialForm, OptionsCases } from '#/input/options.cases';
+import { OptionsCases } from '#/input/options.cases';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -245,7 +245,7 @@ it.live(
 it.effect.each(['choice', 'select', 'combobox'] as const)(
     'server-renders %s as valid HTML that hydrates without being replaced',
     Effect.fnUntraced(function* (control) {
-        const { html, adopted } = yield* Ssr.ssr(MaterialForm, { control });
+        const { html, adopted } = yield* Ssr.ssr(OptionsCases.choice.component, { control });
         yield* validateHtml(`<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Material</title></head><body>${html}</body></html>`);
         assert.include(adopted, '/MaterialForm');
     }, Effect.provide(TestHost.layer())),

@@ -1,10 +1,9 @@
 import { expect, it } from '@effect/vitest';
 import { openCase } from '@rasm/testing/web/open-case';
-import { Deferred, Effect, MutableRef, Option } from 'effect';
+import { Effect } from 'effect';
 import { page, userEvent } from 'vitest/browser';
 import 'virtual:@rasm/web-ui/theme.css';
 import '@rasm/web-ui/styles/ui.css';
-import { Server } from '#/input/schema-form.cases';
 import { UnsavedChangesGuardCases } from '#/input/unsaved-changes-guard.cases';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
@@ -67,11 +66,11 @@ it.live(
     Effect.fnUntraced(function* () {
         yield* leaveAfterTyping('Eve');
         yield* press('Save and leave');
-        yield* Effect.promise(() => expect.poll(() => Option.isSome(MutableRef.get(Server.answer))).toBe(true));
+        yield* Effect.promise(() => expect.element(page.getByRole('status', { name: 'Sent' })).toHaveTextContent('customer'));
 
         expect(members.query()).toBeNull();
 
-        yield* Option.match(MutableRef.get(Server.answer), { onNone: () => Effect.void, onSome: Deferred.succeed({ ...Server.stored, customer: 'Eve' }) });
+        yield* press('Answer');
         yield* Effect.promise(() => expect.element(members).toBeVisible());
     }, Effect.scoped),
 );

@@ -3,7 +3,7 @@ import { Schema } from 'effect';
 import { UiSchema } from 'effect/ui';
 import { Html } from 'effect/ui/html';
 import { Case } from 'effect/ui/testing';
-import { codeLayer } from '#/code/grammars';
+import { codeLayer } from '#/code/layer';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -63,4 +63,4 @@ const DiffCases = {
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { after, before, DiffCases };
+export { DiffCases };

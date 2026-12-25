@@ -1,15 +1,16 @@
 import { assert, it } from '@effect/vitest';
 import { Hierarchy } from '@rasm/web-charts/hierarchy';
 import { nestedTreemap } from '@rasm/web-charts/nested-treemap';
+import { ChartTheme } from '@rasm/web-charts/theme';
 import { findNearestPoint } from '@tanstack/charts/scene';
 import { Array, Schema } from 'effect';
-import { compileScene, theme } from '#/fixtures/compile-scene';
+import { compileScene } from '#/fixtures/compile-scene';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const Leaf = Schema.Struct({ folder: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 3 })), letters: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 18 })), size: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 500 })) });
 
-const tree = (rows: readonly { readonly path: string; readonly size: number }[], { root, levels = Infinity }: { readonly root?: string; readonly levels?: number } = {}) => nestedTreemap(Hierarchy.of(rows, { path: ({ path }) => path, value: 'size' }).open(root), { theme, levels });
+const tree = (rows: readonly { readonly path: string; readonly size: number }[], { root, levels = Infinity }: { readonly root?: string; readonly levels?: number } = {}) => nestedTreemap(Hierarchy.of(rows, { path: ({ path }) => path, value: 'size' }).open(root), { theme: ChartTheme.make({}), levels });
 
 const boxesOf = ({ leaves }: ReturnType<typeof compileScene>) => new Map(leaves.flatMap(({ node }) => (node.kind === 'rect' ? [[node.key, node] as const] : [])));
 
