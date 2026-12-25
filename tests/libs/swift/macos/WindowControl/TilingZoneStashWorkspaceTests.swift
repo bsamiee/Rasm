@@ -57,6 +57,7 @@ struct TilingZoneStashWorkspaceTests {
         let motion = try #require(state.layoutWorkspaces[centered]?.stripMotion)
         expectNoDifference(state.timers, [.stripMotion(centered, revision: motion.revision)])
         var ended = state
+        ended.hover.window = 2
         _ = ended.reduce(.shutdown)
         expectNoDifference(ended.timers, [])
 
