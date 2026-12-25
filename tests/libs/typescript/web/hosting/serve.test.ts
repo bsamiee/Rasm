@@ -4,7 +4,7 @@ import { layerNodeHttp } from '@effect/platform-node/NodeHttpClient';
 import { layer } from '@effect/platform-node/NodeServices';
 import { assert, it } from '@effect/vitest';
 import { startApp } from '@rasm/testing/server/start-app';
-import { startWorker } from '@rasm/testing/server/start-worker';
+import { startWorkerd } from '@rasm/testing/server/start-workerd';
 import { validateHtml } from '@rasm/testing/web/validate-html';
 import { App } from '@rasm/web-hosting/app';
 import { Identity } from '@rasm/web-hosting/auth/identity';
@@ -14,11 +14,11 @@ import { HttpClient, type HttpClientResponse } from 'effect/http';
 import { CorePaths } from 'miniflare';
 import { createBuilder, createServer, type InlineConfig, type Plugin } from 'vite';
 import { vi } from 'vitest';
-import { hosting } from '#/drawing/hosting';
+import { hosting } from '#/sample-app/hosting';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const root = join(import.meta.dirname, 'drawing');
+const root = join(import.meta.dirname, 'sample-app');
 const PLAN = 'A+B: plan #1*.txt';
 const COUNTING_SERVER = `
 import { DurableObject } from 'cloudflare:workers';
@@ -63,7 +63,7 @@ class Bundle extends Context.Service<Bundle, string>()('@rasm/test-web-hosting/s
 const forwarded = { _tag: 'ForwardAuth', id: 'x-forwarded-user', email: 'x-forwarded-email', logout: '/' } as const;
 const hosts = {
     Node: (state: string, identity: Readonly<Record<string, string>>) => Bundle.use((outDir) => startApp({ outDir, bundle: App.bundle, env: { LOG_LEVEL: 'warning', NOTES: join(state, 'notes.sqlite'), EXPORTS: join(state, 'exports.sqlite'), ...identity } })),
-    workerd: (state: string, identity: Readonly<Record<string, string>>) => startWorker({ root, state, env: { LOG_LEVEL: 'warning', ...identity } }),
+    workerd: (state: string, identity: Readonly<Record<string, string>>) => startWorkerd({ root, state, env: { LOG_LEVEL: 'warning', ...identity } }),
 };
 const start = Effect.fnUntraced(function* (host: keyof typeof hosts, state: string) {
     const identity = yield* Identity.encodeEnv(forwarded);
@@ -189,7 +189,7 @@ it.layer(Layer.provideMerge(Bundle.layer, [layerNodeHttp, layer]), { excludeTest
             yield* files.symlink(join(import.meta.dirname, 'node_modules'), join(dated, 'node_modules'));
             yield* files.writeFileString(join(dated, 'server.js'), COUNTING_SERVER);
             yield* build({ root: dated }, { server: join(dated, 'server.js'), node: false, worker: { compatibilityDate: '2026-08-03', exports: { SheetCounter: { type: 'durable-object', storage: 'sqlite' } } } });
-            const { client } = yield* startWorker({ root: dated, state, env: { LOG_LEVEL: 'warning', ...(yield* Identity.encodeEnv(forwarded)) } });
+            const { client } = yield* startWorkerd({ root: dated, state, env: { LOG_LEVEL: 'warning', ...(yield* Identity.encodeEnv(forwarded)) } });
             assert.strictEqual((yield* client.get(App.probes.liveness)).status, 204);
             assert.deepStrictEqual(yield* Effect.all([read(client.post('/sheets')), read(client.post('/sheets'))]), ['1', '2']);
         }),
@@ -252,7 +252,7 @@ it.layer(Layer.merge(layerNodeHttp, layer), { excludeTestServices: true, timeout
                 [200, '<form method="post">'],
             ];
             assert.deepStrictEqual(yield* answers, expected);
-            yield* FileSystem.FileSystem.use((files) => Effect.flatMap(DateTime.now, (now) => files.utimes(fileURLToPath(import.meta.resolve('#/drawing/server/main')), DateTime.toDateUtc(now), DateTime.toDateUtc(now))));
+            yield* FileSystem.FileSystem.use((files) => Effect.flatMap(DateTime.now, (now) => files.utimes(fileURLToPath(import.meta.resolve('#/sample-app/server/main')), DateTime.toDateUtc(now), DateTime.toDateUtc(now))));
             assert.deepStrictEqual(yield* answers, expected);
         }),
     );

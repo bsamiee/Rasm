@@ -11,7 +11,7 @@ import { KeyValueStore } from 'effect/persistence';
 import { Route } from 'effect/ui';
 import { Html } from 'effect/ui/html';
 import { Workflow } from 'effect/workflow';
-import { hosting } from '#/drawing/hosting';
+import { hosting } from '#/sample-app/hosting';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

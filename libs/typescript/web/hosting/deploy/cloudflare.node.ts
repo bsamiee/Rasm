@@ -165,14 +165,14 @@ const stageWorker = Effect.fnUntraced(function* ({ config, bundleDir, assetsDir 
         const absent = yield* Effect.filter(names, (name) => Effect.map(fs.exists(path.join(modulesDir, name)), (isPresent) => !isPresent)).pipe(Effect.mapError(unavailable));
         const downloaded = (absent.length === 0 ? [] : yield* downloadModules(accountId, version)).filter(({ name }) => absent.includes(name));
         yield* Effect.forEach(downloaded, ({ name, content_base64 }) => writeModule(name, (file) => fs.writeFile(file, content_base64)), { concurrency: 'unbounded', discard: true });
-        const lost = new Set(Array.difference(absent, downloaded.map(Struct.get('name'))));
+        const missingModules = new Set(Array.difference(absent, downloaded.map(Struct.get('name'))));
         const relocate = <P extends typeof version.outputs>(properties: P) => ({
             ...properties,
-            ...UndefinedOr.map(properties.modules, (staged) => ({ modules: staged.filter(({ name }) => !lost.has(name)).map((module) => (module.contentFile === undefined ? module : { ...module, contentFile: path.join(modulesDir, module.name) })) })),
+            ...UndefinedOr.map(properties.modules, (staged) => ({ modules: staged.filter(({ name }) => !missingModules.has(name)).map((module) => (module.contentFile === undefined ? module : { ...module, contentFile: path.join(modulesDir, module.name) })) })),
             ...(properties.assets?.directory !== undefined && { assets: { ...properties.assets, directory: stagedAssetsDir } }),
         });
         const outputs = relocate(version.outputs);
-        const relocated = { ...version, inputs: relocate(version.inputs), outputs: lost.size === 0 ? outputs : Record.remove(outputs, '__pulumi_raw_state_delta') };
+        const relocated = { ...version, inputs: relocate(version.inputs), outputs: missingModules.size === 0 ? outputs : Record.remove(outputs, '__pulumi_raw_state_delta') };
         yield* version.inputs.assets?.directory === undefined ? Effect.void : fs.makeDirectory(stagedAssetsDir, { recursive: true }).pipe(Effect.mapError(unavailable));
         return Equal.equals(relocated, version) ? undefined : { newState: [relocated, ...children] };
     });

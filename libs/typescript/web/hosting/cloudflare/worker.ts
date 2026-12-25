@@ -27,7 +27,7 @@ class CloudflareWorker extends Context.Service<CloudflareWorker, ExecutionContex
             readonly scheduled?: (controller: ScheduledController) => Effect.Effect<unknown, ES, R | CloudflareWorker | Scope.Scope>;
             readonly queue?: {
                 readonly schema: S;
-                readonly work: (body: S['Type'], delivery: Pick<Message, 'id' | 'attempts' | 'timestamp'> & { readonly queue: string; readonly retry: (options?: QueueRetryOptions) => void; readonly ack: () => void }) => Effect.Effect<unknown, EQ, R | CloudflareWorker | Scope.Scope>;
+                readonly handle: (body: S['Type'], message: Pick<Message, 'id' | 'attempts' | 'timestamp'> & { readonly queue: string; readonly retry: (options?: QueueRetryOptions) => void; readonly ack: () => void }) => Effect.Effect<unknown, EQ, R | CloudflareWorker | Scope.Scope>;
                 readonly concurrency?: Types.Concurrency;
                 readonly onDecodeError?: (error: Schema.SchemaError, message: Message) => Effect.Effect<void, EQ, R | CloudflareWorker | Scope.Scope>;
             };
@@ -119,7 +119,7 @@ class CloudflareWorker extends Context.Service<CloudflareWorker, ExecutionContex
                                 Schema.decodeUnknownEffect(queue.schema)(message.body).pipe(
                                     Effect.matchEffect({
                                         onFailure: (error) => error.pipe(Cause.fail, Effect.logError, Effect.andThen(Effect.scoped(queue.onDecodeError?.(error, message) ?? Effect.sync(() => message.ack())))),
-                                        onSuccess: (body) => queue.work(body, { id: message.id, attempts: message.attempts, timestamp: message.timestamp, queue: batch.queue, ack: () => message.ack(), retry: (options) => message.retry(options) }).pipe(Effect.scoped, Effect.andThen(Effect.sync(() => message.ack()))),
+                                        onSuccess: (body) => queue.handle(body, { id: message.id, attempts: message.attempts, timestamp: message.timestamp, queue: batch.queue, ack: () => message.ack(), retry: (options) => message.retry(options) }).pipe(Effect.scoped, Effect.andThen(Effect.sync(() => message.ack()))),
                                     }),
                                     Effect.catchCause((cause) => Effect.logError(cause).pipe(Effect.andThen(Effect.sync(() => message.retry())))),
                                     Effect.withSpan(`process ${batch.queue}`, {

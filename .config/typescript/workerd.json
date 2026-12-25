@@ -1,7 +1,7 @@
 {
     "extends": "./base.json",
     "compilerOptions": { "customConditions": ["workerd"], "types": ["@cloudflare/vitest-plugin/types", "@cloudflare/workers-types", "vite/client"] },
-    "include": ["../../libs/typescript/web/hosting/cloudflare", "../../products/web/*/server", "../../tests/libs/typescript/web/hosting/drawing", "../../tests/**/cloudflare.config.ts", "../../tests/libs/typescript/**/*-cases.ts", "../../**/*.workerd.*"],
+    "include": ["../../libs/typescript/web/hosting/cloudflare", "../../products/web/*/server", "../../tests/libs/typescript/web/hosting/sample-app", "../../tests/**/cloudflare.config.ts", "../../tests/libs/typescript/**/*-cases.ts", "../../**/*.workerd.*"],
     "exclude": ["../../**/*.node.ts", "../../**/codegen.ts", "../../**/dist"],
     "references": [{ "path": "./browser.json" }, { "path": "./node.json" }, { "path": "./universal.json" }]
 }
