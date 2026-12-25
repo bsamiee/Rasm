@@ -15,7 +15,11 @@ const dialog = page.getByRole('dialog', { name: 'Project gallery' });
 
 const button = (name: string) => page.getByRole('button', { name, exact: true });
 
-const stands = (position: string) => Effect.promise(() => expect.element(page.getByRole('status')).toHaveTextContent(position));
+const stands = (position: string) =>
+    Effect.promise(async () => {
+        await expect.element(page.getByText(position, { exact: true })).toBeVisible();
+        await expect.poll(() => document.activeViewTransition ?? null).toBeNull();
+    });
 
 const picture = page.getByRole('img', { name: 'Courtyard facade' }).first();
 
@@ -67,7 +71,7 @@ it.live.each([
 ])('stands at $position after a drag $by', ({ x, y, position }) =>
     Effect.gen(function* () {
         const { point } = yield* openCase(LightboxCases.gallery);
-        yield* Effect.promise(() => expect.element(picture).toBeVisible());
+        yield* Effect.promise(() => expect.element(page.getByRole('group', { name: 'Project gallery' })).not.toHaveAttribute('data-pannable'));
         yield* drag(point, { x, y });
         yield* Effect.sleep('100 millis');
         yield* stands(position);

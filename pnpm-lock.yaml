@@ -3194,6 +3194,9 @@ importers:
       '@mediabunny/mp3-encoder':
         specifier: 'catalog:'
         version: 1.66.8(mediabunny@1.66.8(patch_hash=c89cd87238e89d9d41386caa6f55541bb3bc871c14712ef1ea4fd170c3ce2f7c))
+      '@rasm/vector':
+        specifier: workspace:*
+        version: link:../../graphics/vector
       '@rasm/web-effects':
         specifier: workspace:*
         version: link:../effects

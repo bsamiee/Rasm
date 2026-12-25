@@ -77,6 +77,7 @@
         "@mediabunny/aac-encoder": "catalog:",
         "@mediabunny/flac-encoder": "catalog:",
         "@mediabunny/mp3-encoder": "catalog:",
+        "@rasm/vector": "workspace:*",
         "@rasm/web-interaction": "workspace:*",
         "@rasm/web-motion": "workspace:*",
         "@rasm/web-ui": "workspace:*",
@@ -101,6 +102,7 @@
         "@mediabunny/aac-encoder": "catalog:peers",
         "@mediabunny/flac-encoder": "catalog:peers",
         "@mediabunny/mp3-encoder": "catalog:peers",
+        "@rasm/vector": "workspace:^",
         "@rasm/web-interaction": "workspace:^",
         "@rasm/web-motion": "workspace:^",
         "@rasm/web-ui": "workspace:^",
@@ -133,9 +135,6 @@
         "@jsquash/webp": {
             "optional": true
         },
-        "@rasm/web-interaction": {
-            "optional": true
-        },
         "@mediabunny/aac-encoder": {
             "optional": true
         },
@@ -143,6 +142,12 @@
             "optional": true
         },
         "@mediabunny/mp3-encoder": {
+            "optional": true
+        },
+        "@rasm/vector": {
+            "optional": true
+        },
+        "@rasm/web-interaction": {
             "optional": true
         },
         "@rasm/web-motion": {
