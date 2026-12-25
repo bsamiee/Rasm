@@ -145,21 +145,14 @@ extension DesktopState {
     }
 
     mutating func place(_ id: WindowSnapshot.ID, at placement: WindowPlacement, on display: Display, history: FrameHistoryPolicy = .record) -> [DesktopEffect] {
-        let before = windows[id]
-        let moved = move(id, to: placement.frame, on: display, history: history, placement: placement)
-        return written([moved], affecting: before == windows[id] ? [] : [id])
+        written([move(id, to: placement.frame, on: display, history: history, placement: placement)])
     }
 
     mutating func commitFrames(
         _ frames: [WindowSnapshot.ID: CGRect], on display: Display? = nil, history: FrameHistoryPolicy = .record, reasserting forced: Set<WindowSnapshot.ID> = [],
         accepting fit: (WindowSnapshot.ID, CGRect) -> WindowPlacement? = { _, _ in nil }
     ) -> [DesktopEffect] {
-        let moved = frames.sorted { lhs, rhs in lhs.key < rhs.key }.map { id, frame in
-            let before = windows[id]
-            let write = move(id, to: frame, on: display, history: history, placement: fit(id, frame), reasserting: forced.contains(id))
-            return (write: write, change: before == windows[id] ? nil : id)
-        }
-        return written(moved.map(\.write), affecting: Set(moved.compactMap(\.change)))
+        written(frames.sorted { lhs, rhs in lhs.key < rhs.key }.map { id, frame in move(id, to: frame, on: display, history: history, placement: fit(id, frame), reasserting: forced.contains(id)) })
     }
 
     mutating func move(
@@ -276,9 +269,9 @@ extension DesktopState {
         }
     }
 
-    func written(_ requests: [FrameWriteRequest?], affecting changed: Set<WindowSnapshot.ID> = []) -> [DesktopEffect] {
+    func written(_ requests: [FrameWriteRequest?]) -> [DesktopEffect] {
         let writes = requests.compactMap(\.self)
-        return (writes.isEmpty ? [] : [.writeFrames(writes)]) + focusBorder(affecting: changed.union(writes.map { write in WindowSnapshot.ID(rawValue: write.windowID) }))
+        return writes.isEmpty ? [] : [.writeFrames(writes)]
     }
 
     // --- [INTERACTION]
@@ -292,20 +285,17 @@ extension DesktopState {
                 patch(&focused)
                 focused.mruRank = -nextMRURank
             }
-            return [.focusWindow(windowID: window.id, pid: window.pid, sameAppHandoff: handoff), focusBorder]
-                + (policy.cursorFollowFocus ? [.warpCursor(CGPoint(x: window.frame.midX, y: window.frame.midY))] : [])
+            return [.focusWindow(windowID: window.id, pid: window.pid, sameAppHandoff: handoff)] + (policy.cursorFollowFocus ? [.warpCursor(CGPoint(x: window.frame.midX, y: window.frame.midY))] : [])
         } ?? []
     }
 
     mutating func exitInteractionMode() -> [DesktopEffect] {
         switch interactionMode {
-        case .idle: []
-        case .radial: cancelRadial()
-        case .dragging(let session): cancelDrag(session)
-        case .switcher: cancelSwitcher()
-        case .zoneEditing: cancelZoneEditing()
-        case .capturingWorkspace: cancelWorkspaceCapture()
-        case .swiping: cancelStripSwipe()
+        case .dragging(let session): return cancelDrag(session)
+        case .swiping: return cancelStripSwipe()
+        case .idle, .radial, .switcher, .zoneEditing, .capturingWorkspace:
+            interactionMode = .idle
+            return []
         }
     }
 

@@ -32,7 +32,7 @@ extension DesktopState {
         let joined = slot.map { slot in [slot: zoneTabs[slot, default: InZoneTabGroup(windowIDs: [])].adding(window.id)] } ?? [:]
         zones = zones.remembering(zoned.indices, for: AppZoneKey(bundleID: window.bundleID, surface: surface, role: window.role, subrole: window.subrole))
         zoneTabs = zoneTabs.compactMapValues { group in group.retaining { id in id != window.id } }.merging(joined) { _, joined in joined }
-        return commitFrames([window.id: zoned.frame], on: display) + [.refreshWorkspaceNavigation(workspaceKey(on: surface))]
+        return commitFrames([window.id: zoned.frame], on: display)
     }
 
     mutating func placeNewWindow(_ id: WindowSnapshot.ID) -> [DesktopEffect] {
@@ -64,6 +64,7 @@ extension DesktopState {
 
     mutating func assignZoneLayout(_ layout: ZoneLayout, to surface: ZoneSurfaceKey, announcing subtitle: String = String(localized: "Zone layout applied")) -> [DesktopEffect] {
         zones = zones.registering(layout).assigning(layout.id, to: surface)
+        interactionMode = interactionMode[case: \.zoneEditing]?.surface == surface ? .idle : interactionMode
         return [.flashToast(title: layout.name, subtitle: subtitle, displayID: display(uuid: surface.displayUUID)?.id ?? activeDisplayID)]
     }
 
@@ -79,7 +80,7 @@ extension DesktopState {
     mutating func cycleZoneTab(on surface: ZoneSurfaceKey, zone: Int, order: SortOrder) -> [DesktopEffect] {
         let slot = ZoneSlotKey(surface: surface, zoneIndex: zone)
         zoneTabs[slot] = zoneTabs[slot]?.retaining { id in windows[id]?.isVisible == true }?.cycling(order)
-        return focus(zoneTabs[slot]?.activeWindowID) + [.refreshWorkspaceNavigation(workspaceKey(on: surface))]
+        return focus(zoneTabs[slot]?.activeWindowID)
     }
 
     mutating func selectTab(_ member: WindowSnapshot, in key: LogicalWorkspaceKey) -> [DesktopEffect] {
@@ -89,7 +90,7 @@ extension DesktopState {
             case (.some, _): return cancelStripSwipe() + selectLayoutMember(member.id)
             case (nil, let slot?) where shown.floatingFrames[member.id] != nil:
                 zoneTabs[slot] = zoneTabs[slot]?.adding(member.id)
-                return cancelStripSwipe() + focus(member.id) + [.refreshWorkspaceNavigation(key)]
+                return cancelStripSwipe() + focus(member.id)
             default: return []
             }
         default: return []
@@ -100,27 +101,13 @@ extension DesktopState {
 
     mutating func beginZoneEditing(_ surface: ZoneSurfaceKey) -> [DesktopEffect] {
         (display(uuid: surface.displayUUID) ?? activeDisplay).map { display in
-            exitInteractionMode()
-                + showZoneEditor(
-                    ZoneEditState(
-                        surface: surface, displayID: display.id, displayBounds: display.bounds,
-                        layout: zones.layout(for: surface) ?? ZoneLayout(name: String(localized: "Custom Grid"), kind: .columns(count: 2), spacing: policy.padding.windowGap)))
+            let teardown = exitInteractionMode()
+            interactionMode = .zoneEditing(
+                ZoneEditState(
+                    surface: surface, displayID: display.id, displayBounds: display.bounds,
+                    layout: zones.layout(for: surface) ?? ZoneLayout(name: String(localized: "Custom Grid"), kind: .columns(count: 2), spacing: policy.padding.windowGap)))
+            return teardown
         } ?? []
-    }
-
-    mutating func updateZoneEditing(layout: ZoneLayout, selectedIndices: Set<Int>) -> [DesktopEffect] {
-        interactionMode[case: \.zoneEditing].map { edit in
-            showZoneEditor(ZoneEditState(surface: edit.surface, displayID: edit.displayID, displayBounds: edit.displayBounds, layout: layout, selectedZoneIndices: selectedIndices))
-        } ?? []
-    }
-
-    mutating func commitZoneEditing() -> [DesktopEffect] { interactionMode[case: \.zoneEditing].map { edit in showZoneEditor(nil) + assignZoneLayout(edit.layout, to: edit.surface) } ?? [] }
-
-    mutating func cancelZoneEditing() -> [DesktopEffect] { interactionMode[case: \.zoneEditing].map { _ in showZoneEditor(nil) } ?? [] }
-
-    private mutating func showZoneEditor(_ edit: ZoneEditState?) -> [DesktopEffect] {
-        interactionMode = edit.map(InteractionMode.zoneEditing) ?? .idle
-        return [edit.map(DesktopEffect.presentZoneEditor) ?? .hideZoneEditor]
     }
 
     // --- [DISPLAY_CHANGES]
@@ -142,9 +129,8 @@ extension DesktopState {
                 }
                 return written(moved)
             } ?? []
-        let removed = previous.keys.contains { id in !next.contains { $0.id == id } }
         let activated = completeWorkspaceActivation()
-        return (removed ? [.hideWorkspaceNavigation] : []) + unstashed + repositioned + activated.effects + reconcileVisibleWorkspaces(excluding: activated.surface)
+        return unstashed + repositioned + activated.effects + reconcileVisibleWorkspaces(excluding: activated.surface)
     }
 
     private mutating func relocate(_ window: WindowSnapshot, to display: Display, after previous: [Display.ID: Display]) -> FrameWriteRequest? {

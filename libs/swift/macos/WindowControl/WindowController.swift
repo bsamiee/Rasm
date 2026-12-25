@@ -79,6 +79,7 @@ public actor WindowController: Service {
     private let lock = AsyncLock()
     private var published: DesktopSnapshot?
     private var session: WindowServerSession?
+    private var shown = DesktopOverlays()
     private var registrar: Task<HotkeyRegistrar, Never>?
     private var shortcutError: WindowControlError?
     private var eventTapError: WindowControlError?
@@ -216,6 +217,7 @@ public actor WindowController: Service {
         let restoration = await withTaskCancellationShield { () async -> [WindowControlError?] in
             let desktop = await WindowControlError.failure { () async throws(WindowControlError) in try await shutdown() }
             await hud.shutdown()
+            shown = DesktopOverlays()
             let shortcuts = await hotkeys.restoreSymbolicHotKeys().failures
             let parked = WindowControlError.failure { () throws(WindowControlError) in try WindowControlError.catching { try session.parkRegistry.shutdown() } }
             return [desktop, parked] + shortcuts.map(Optional.some)
@@ -807,6 +809,11 @@ public actor WindowController: Service {
             }
         }
         try await prepare(required, in: &next, saving: settingsToSave)
+        let interaction = next.overlays
+        let unshown = await WindowControlError.failure { () async throws(WindowControlError) in
+            try await show(DesktopOverlays(panel: interaction.panel, preview: interaction.preview, border: shown.border, navigation: shown.navigation), in: next)
+        }
+        failures += [unshown].compactMap(\.self)
         var focusAccepted = false
         var unconfirmedFocus: [CGWindowID] = []
         var restored: OrderedSet<LogicalWorkspaceKey> = []
@@ -861,7 +868,6 @@ public actor WindowController: Service {
                     default: throw WindowControlError.windowNotFound
                     }
                 case .warpCursor where !focusAccepted, .flashToast where !failures.isEmpty: ()
-                case .presentFocusBorder: try await perform(next.focusBorder, in: next)
                 default: try await perform(effect, in: next)
                 }
             } catch {
@@ -888,6 +894,10 @@ public actor WindowController: Service {
         default: workspacePlacementExpiry.take()?.cancel()
         }
         let previous = exchange(&state, with: next)
+        let unsettled = await WindowControlError.failure { () async throws(WindowControlError) in try await show(next.overlays, in: next) }
+        failures += [unsettled].compactMap(\.self)
+        let live = previous.windows.keys == next.windows.keys ? nil : session
+        live?.connection.setObservedWindows(next.windows.keys.sorted().lazy.map(\.rawValue))
         switch session {
         case let session? where !unconfirmedFocus.isEmpty:
             let front = await MainActor.run { NSWorkspace.shared.frontmostApplication?.processIdentifier }
@@ -962,6 +972,13 @@ public actor WindowController: Service {
         }
     }
 
+    private func show(_ overlays: DesktopOverlays, in desktop: DesktopState) async throws(WindowControlError) {
+        let isNeeded = effects == nil && (session != nil || overlays != DesktopOverlays())
+        let live = isNeeded ? try liveSession() : nil
+        shown = overlays
+        await live?.show(overlays, in: desktop)
+    }
+
     private func perform(_ effect: DesktopEffect, in desktop: DesktopState) async throws(WindowControlError) {
         switch (effect, effects) {
         case (.persistWorkspaceLayout(let layout), _): try await layoutPersistence?.save(layout)
@@ -974,7 +991,6 @@ public actor WindowController: Service {
                 &workspacePlacementExpiry, with: Task { [weak self, clock] in await clock.ticks(every: delay, limit: 1) { _ = await self?.dispatch(.workspacePlacementExpired(revision: revision)) } })?
                 .cancel()
         case (_, let injected?): await injected(effect)
-        case (.refreshWorkspaceNavigation(let key), nil): try await liveSession().refreshNavigation(key, in: desktop)
         case (.animateStrip(let key, let motion), nil):
             let display = desktop.display(uuid: key.surface.displayUUID)?.id
             let task = Task { @MainActor [weak self] in

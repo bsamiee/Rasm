@@ -231,7 +231,7 @@ let exported: [(target: Target, suite: Suite?)] = [
         Suite(
             [
                 "Concurrency", "Desktop", "Effects", "Encoding", "Interface", "JSONRPC", "Keyboard", "OverlayLayout", "Pointer", "Rendering", "Trackpad", "WindowServer", "AsyncAlgorithms",
-                "CasePaths", "CasePathsCore", "IdentifiedCollections", "OrderedCollections", "Tagged"
+                "CasePaths", "CasePathsCore", "IdentifiedCollections", "OrderedCollections", "PropertyBased", "Tagged"
             ], metal: ["Color", "Desktop", "Effects", "OverlayLayout", "Rendering", "AsyncAlgorithms"])
     ),
     (

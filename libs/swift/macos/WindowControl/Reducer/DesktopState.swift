@@ -78,10 +78,7 @@ enum DesktopEvent: Equatable, Sendable {
     case stripMotionTick(workspace: LogicalWorkspaceKey, motion: StripMotion, elapsed: Double)
     case stripCentered(workspace: LogicalWorkspaceKey, columnID: UUID)
     case tabSelected(workspace: LogicalWorkspaceKey, member: WindowSnapshot)
-    case zoneEditUpdate(layout: ZoneLayout, selectedIndices: Set<Int>)
-    case zoneEditCommit
-    case zoneEditCancel
-    case workspaceCaptureCancel
+    case interactionCancelled
     case workspacePlacementExpired(revision: UInt64)
     case stashRevealDue(windowID: WindowSnapshot.ID)
     case shutdown
@@ -100,26 +97,11 @@ enum DesktopEvent: Equatable, Sendable {
     case parkWindow(windowID: WindowSnapshot.ID, displayBounds: CGRect, requiringSpace: Bool = false)
     case unparkWindow(windowID: WindowSnapshot.ID, targetSpaceID: Tagged<Space, UInt64>?)
     case switchNativeSpace(NativeSpaceTarget)
-    case presentRadialMenu(state: RadialState, selection: WindowCommand?, canAdvance: Bool)
-    case hideRadialMenu
-    case presentZonePreview(snapshot: ZonePreviewSnapshot, cursor: CGPoint?)
-    case hideZonePreview
-    case presentFocusBorder(WindowSnapshot)
-    case hideFocusBorder
-    case refreshWorkspaceNavigation(LogicalWorkspaceKey)
-    case hideWorkspaceNavigation
-    case presentSwitcher(SwitcherState)
-    case hideSwitcher
-    case presentZoneEditor(ZoneEditState)
-    case hideZoneEditor
-    case presentWorkspaceCapture(DesktopCaptureEditorModel<WindowSnapshot.ID>)
-    case hideWorkspaceCapture
     case flashToast(title: String, subtitle: String?, displayID: Display.ID?)
     case launchTarget(target: WorkspaceLaunchTarget, bundleID: String)
     case scheduleWorkspacePlacementExpiry(revision: UInt64, delay: Duration)
     case persistWorkspaceLayout(WorkspaceLayoutSnapshot)
     case deleteWorkspaceLayout(id: WorkspaceLayoutSnapshot.ID)
-    case syncWindowNotifications([WindowSnapshot.ID])
     case reconcileHotKeys
     case scheduleStashReveal(windowID: WindowSnapshot.ID, delay: Duration)
     case cancelStashReveal(windowID: WindowSnapshot.ID)
@@ -165,7 +147,6 @@ struct ZoneEditState: Equatable, Sendable {
     let displayID: Display.ID
     let displayBounds: CGRect
     let layout: ZoneLayout
-    var selectedZoneIndices: Set<Int> = []
 }
 
 struct ZoneSlotKey: Hashable, Sendable {
@@ -292,10 +273,12 @@ struct DesktopState: Equatable, Sendable {
     var activeDisplayID: Display.ID?
     var managedSurfaces: Set<ZoneSurfaceKey> = []
     var activeSpaceByDisplay: [UUID: Tagged<Space, UInt64>] = [:]
+    var isMissionControlActive = false
     var windows: [WindowSnapshot.ID: WindowSnapshot] = [:]
     var applications: [SwitcherApplication] = []
     var focusedWindowID: WindowSnapshot.ID?
     var frontmostPID: pid_t?
+    var unresponsive: Set<pid_t> = []
     var switcherGeneration: UInt64 = 0
     var pendingActivation: WorkspaceActivation?
     var layoutWorkspaces: [LogicalWorkspaceKey: LogicalWorkspace] = [:]
@@ -379,12 +362,6 @@ struct DesktopState: Equatable, Sendable {
     }
 
     private func firstWindow(where predicate: (WindowSnapshot) -> Bool) -> WindowSnapshot? { projectedWindows(where: predicate).min { lhs, rhs in lhs.stackingOrder < rhs.stackingOrder } }
-
-    var focusBorder: DesktopEffect {
-        focusedWindowID.flatMap { id in windows[id] }.flatMap { window in isProjectedVisible(window) ? DesktopEffect.presentFocusBorder(window) : nil } ?? .hideFocusBorder
-    }
-
-    func focusBorder(affecting windowIDs: Set<WindowSnapshot.ID>) -> [DesktopEffect] { focusedWindowID.map { id in windowIDs.contains(id) } == true ? [focusBorder] : [] }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

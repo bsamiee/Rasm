@@ -334,11 +334,7 @@ extension DesktopState {
             let preferred = focused ?? current.focused ?? (mode == .strip ? projection(for: key)?.strip?.activeMember : nil)
             layoutWorkspaces[key] = preferred.map { id in rememberingLayoutFocus(id, in: current, on: key) } ?? current
             let visible = workspaceKey(on: key.surface)
-            return switch visible {
-            case key: reconcile(key) + (focused.flatMap { id in windows[id] }.map { isProjectedVisible($0) } == false ? observeFocus(nil) : [])
-            case _ where isWorkspaceVisible(visible): [.refreshWorkspaceNavigation(visible)]
-            default: []
-            }
+            return visible == key ? reconcile(key) + (focused.flatMap { id in windows[id] }.map { isProjectedVisible($0) } == false ? observeFocus(nil) : []) : []
         }
     }
 
@@ -378,7 +374,7 @@ extension DesktopState {
             let writes = commitFrames(frames.filter { id, _ in id != dragging && !restoring.contains(id) }, on: shown.display, history: .skip, reasserting: transferred)
             let selection = member.flatMap { id in explicitly || shown.frames[id] != nil || shown.floatingFrames[id] != nil ? id : nil }
             let focused = explicitly || selection != focusedWindowID ? focus(selection) : []
-            return unparked + writes + focused + parked + [.refreshWorkspaceNavigation(key)]
+            return unparked + writes + focused + parked
         case .some, nil: return []
         }
     }
@@ -572,7 +568,6 @@ extension DesktopState {
                         || prior.isSticky != window.isSticky
                 } ?? true
             let needsLayout = previous == nil || home != currentHome || changed || previous?.ruleTarget != window.ruleTarget || previous?.nativeMembershipConfirmed != window.nativeMembershipConfirmed
-            let outlined = previous.map { prior in prior.frame != window.frame || prior.cornerRadii != window.cornerRadii || changed } == true
             let resizing: [DesktopEffect] =
                 switch interactionMode {
                 case .dragging(let drag)
@@ -583,7 +578,7 @@ extension DesktopState {
                 }
             let departed = oldHome.flatMap { key in key.surface == currentHome?.surface ? nil : key.surface }
             let arrival = needsLayout ? currentHome : nil
-            return (id: window.id, arrival: arrival, obsolete: [observation.retiredSurface, departed].compactMap(\.self), outlined: outlined, effects: ruled + resizing)
+            return (id: window.id, arrival: arrival, obsolete: [observation.retiredSurface, departed].compactMap(\.self), effects: ruled + resizing)
         }
         let priorPlacements = pendingWorkspacePlacement?.usedWindows ?? [:]
         let placement = reconcileWorkspacePlacement()
@@ -616,8 +611,6 @@ extension DesktopState {
             }
         }
         let layout = affected.flatMap { surface in reconcile(workspaceKey(on: surface), retainingFramesOf: restoring) }
-        let notifications: [DesktopEffect] = inserted.isEmpty ? [] : [.syncWindowNotifications(windows.keys.sorted())]
-        let outline = focusBorder(affecting: Set(updates.filter(\.outlined).map(\.id)))
         let effects = updates.flatMap(\.effects).compactMap { effect -> DesktopEffect? in
             switch effect {
             case .writeFrames(let requests) where !restoring.isEmpty:
@@ -626,7 +619,7 @@ extension DesktopState {
             default: return effect
             }
         }
-        return observations.flatMap(\.retirement) + effects + notifications + placement + defaults + layout + outline
+        return observations.flatMap(\.retirement) + effects + placement + defaults + layout
     }
 
     private mutating func ingest(_ snapshot: WindowSnapshot) -> WindowObservation {
@@ -699,7 +692,7 @@ extension DesktopState {
         switch event {
         case .windowDestroyed(let number): forget(.init(rawValue: number))
         case .windowHidden(let number): conceal(.init(rawValue: number))
-        case .windowShown(let number): admit(.init(rawValue: number)) { window in window.isHidden = false } + focusBorder(affecting: [.init(rawValue: number)])
+        case .windowShown(let number): admit(.init(rawValue: number)) { window in window.isHidden = false }
         case .windowAddedToSpace(let space, let number):
             (windows[.init(rawValue: number)].map { current in
                 observe(
@@ -709,18 +702,26 @@ extension DesktopState {
                     })
             } ?? []) + restoreDeferredStash()
         case .windowRemovedFromSpace(let space, let number): loseNativeMembership(of: .init(rawValue: number), in: .init(rawValue: space))
-        case .windowCreated(let number): [.syncWindowNotifications(windows.keys.sorted())] + admit(.init(rawValue: number))
-        case .windowMoved(let number), .windowResized(let number), .windowTitleChanged(let number): focusBorder(affecting: [.init(rawValue: number)])
-        case .windowReordered: []
+        case .windowCreated(let number): admit(.init(rawValue: number))
+        case .windowMoved, .windowResized, .windowTitleChanged, .windowReordered: []
         case .activeSpaceChanged: cancelStripSwipe() + restoreDeferredStash() + reconcileVisibleWorkspaces()
         case .frontmostApplicationChanged(let pid): revealStash(of: pid, bundleID: windows.values.first { window in window.pid == pid }?.bundleID)
-        case .missionControlChanged(active: true): exitInteractionMode() + [.hideFocusBorder, .hideWorkspaceNavigation]
-        case .missionControlChanged(active: false): [focusBorder] + reconcileVisibleWorkspaces()
+        case .missionControlChanged(let isActive): cover(isActive)
         case .secureInputChanged(enabled: true): exitInteractionMode()
         case .secureInputChanged(enabled: false): []
-        case .applicationUnresponsive(let pid): focusedWindowID.flatMap { id in windows[id]?.pid } == pid ? [.hideFocusBorder] : []
-        case .applicationResponsive(let pid): focusedWindowID.flatMap { id in windows[id]?.pid } == pid ? [focusBorder] : []
+        case .applicationUnresponsive(let pid): mark(pid, isResponsive: false)
+        case .applicationResponsive(let pid): mark(pid, isResponsive: true)
         }
+    }
+
+    private mutating func cover(_ isMissionControlActive: Bool) -> [DesktopEffect] {
+        self.isMissionControlActive = isMissionControlActive
+        return isMissionControlActive ? exitInteractionMode() : reconcileVisibleWorkspaces()
+    }
+
+    private mutating func mark(_ pid: pid_t, isResponsive: Bool) -> [DesktopEffect] {
+        unresponsive = isResponsive ? unresponsive.subtracting([pid]) : unresponsive.union([pid])
+        return []
     }
 
     private mutating func admit(_ windowID: WindowSnapshot.ID, _ patch: (inout WindowSnapshot) -> Void = { _ in }) -> [DesktopEffect] {
@@ -809,7 +810,7 @@ extension DesktopState {
 
     private mutating func forget(_ windowID: WindowSnapshot.ID, reconciling: Bool = true) -> [DesktopEffect] {
         let released = forgetStash([windowID])
-        let removed = windows.removeValue(forKey: windowID)
+        windows[windowID] = nil
         histories[windowID] = nil
         cycles[windowID] = nil
         zoneTabs = zoneTabs.compactMapValues { group in group.retaining { id in id != windowID } }
@@ -822,8 +823,7 @@ extension DesktopState {
                 return reconciling ? reconcile(workspaceKey(on: key.surface)) : []
             } ?? []
         let focus = focusedWindowID == windowID ? observeFocus(nil) : []
-        let notifications: [DesktopEffect] = removed == nil || !reconciling ? [] : [.syncWindowNotifications(windows.keys.sorted())]
-        return released + focus + notifications + layout
+        return released + focus + layout
     }
 
     // --- [FOCUS]
@@ -879,7 +879,7 @@ extension DesktopState {
                     }
                 }
             } ?? []
-        return (previous == selected ? [] : (previous.map { id in revealStash([(id, .hidden)]) } ?? []) + [focusBorder]) + layout
+        return (previous == selected ? [] : previous.map { id in revealStash([(id, .hidden)]) } ?? []) + layout
     }
 
     func rememberingLayoutFocus(_ id: WindowSnapshot.ID, in current: LogicalWorkspace, on key: LogicalWorkspaceKey) -> LogicalWorkspace {

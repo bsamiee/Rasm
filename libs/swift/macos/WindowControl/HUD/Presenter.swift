@@ -65,6 +65,8 @@ final class ActiveGlassPanel: GlassVariantPanel {
     private let send: @Sendable (DesktopEvent) -> Void
     private let logger = Logger(subsystem: "WindowControl", category: "HUD")
     private var settings: WindowSettings.Overlays
+    private var shown = DesktopOverlays()
+    private var style: (policy: DesktopPolicy, settings: WindowSettings.Overlays)?
     private var lockScreen: LockScreenSpace?
     private lazy var managedPanels = NSHashTable<GlassVariantPanel>.weakObjects()
     private lazy var radial = RadialMenuOverlayController(configuration: settings.radial, makePanel: makePanel, spaceBinder: bindSpace, onTap: { [send] in send(.input(.radialCycleAdvance)) })
@@ -74,8 +76,8 @@ final class ActiveGlassPanel: GlassVariantPanel {
     private lazy var switcher: SurfacePanel<SwitcherPanelView?> = panel(SwitcherPanelView.profile)
     private var switcherPresentation: (session: UInt64, columns: Int, display: Display.ID?)?
     private var latestSwitcherSession: UInt64?
-    private lazy var zoneEditor: SurfacePanel<ZoneEditorPanel?> = panel(Self.editorProfile, cancelling: .zoneEditCancel)
-    private lazy var workspaceCapture: SurfacePanel<DesktopCapturePanel?> = panel(Self.editorProfile, cancelling: .workspaceCaptureCancel)
+    private lazy var zoneEditor: SurfacePanel<ZoneEditorPanel?> = panel(Self.editorProfile, cancelling: .interactionCancelled)
+    private lazy var workspaceCapture: SurfacePanel<DesktopCapturePanel?> = panel(Self.editorProfile, cancelling: .interactionCancelled)
     private lazy var toast: SurfacePanel<FlashToast?> = panel(.hud)
     private var menuSample: MenuBarClearance?
     private lazy var notchBehavior = NotchBehavior { [weak self] screen in
@@ -158,63 +160,94 @@ final class ActiveGlassPanel: GlassVariantPanel {
     func shutdown() {
         latestSwitcherSession = nil
         dismissToast()
+        let last = exchange(&shown, with: DesktopOverlays())
+        remove(last.panel, unlessIn: nil)
+        (last.preview == nil ? nil : zonePreview)?.dismiss()
+        (last.border == nil ? nil : focusBorder)?.hide()
+        exchange(&navigation, with: [:]).values.forEach { overlay in overlay.hide() }
         lockScreen = nil
     }
 
     // --- [PRESENTATION]
 
-    func perform(_ effect: DesktopEffect, policy: DesktopPolicy, connection: ServerConnection, accent: PerceptualColor? = nil, clearance: MenuBarClearance? = nil) throws(WindowServerError) {
-        switch effect {
-        case .presentRadialMenu(let state, let selection, let canAdvance):
-            radial.show(state, selection: selection, metrics: policy.radialMetrics, canAdvance: canAdvance, accent: accent.map(AdaptiveColor.init(uniform:)))
-        case .hideRadialMenu: radial.hide()
-        case .presentZonePreview(let snapshot, let cursor): zonePreview.present(snapshot, cursor: cursor, accent: accent.map(AdaptiveColor.init(uniform:)))
-        case .hideZonePreview: zonePreview.dismiss()
-        case .presentFocusBorder(let window): try focusBorder.show(window, on: connection, accent: accent)
-        case .hideFocusBorder: focusBorder.hide()
-        case .hideWorkspaceNavigation: exchange(&navigation, with: [:]).values.forEach { $0.hide() }
-        case .presentSwitcher(let state):
-            latestSwitcherSession = state.id
-            switch toastSwitcherSession {
-            case let session? where session != state.id: dismissToast()
-            default: ()
-            }
-            let view = SwitcherPanelView(state: state, policy: policy, configuration: settings.switcher, capture: CaptureService(connection: connection), send: send)
-            switcher.updateContent(view)
-            switch switcherPresentation {
-            case let current? where current == (state.id, policy.switcherColumns, state.displayID): ()
-            default:
-                switcherPresentation = (state.id, policy.switcherColumns, state.displayID)
-                switcher.onInteractiveDismissRequest = { [send, id = state.id] _ in send(.switcherInteraction(session: id, action: .cancel)) }
-                let screen = NSScreen.screens.first { $0.cgDirectDisplayID == state.displayID?.rawValue } ?? NSScreen.main
-                let size = SwitcherPanelView.preferredSize(in: screen?.visibleFrame.size ?? .zero, columns: policy.switcherColumns, configuration: settings.switcher)
-                switcher.show(at: .screen(displayID: state.displayID?.rawValue), size: size, referenceScreen: screen)
-            }
-        case .hideSwitcher:
-            switcherPresentation = nil
-            switcher.onInteractiveDismissRequest = nil
-            hide(switcher)
-        case .presentZoneEditor(let edit):
-            show(
-                zoneEditor, ZoneEditorPanel(model: ZoneEditorModel(layout: edit.layout, referenceSize: edit.displayBounds.size, selection: edit.selectedZoneIndices), send: send),
-                at: .screen(displayID: edit.displayID.rawValue))
-        case .hideZoneEditor: hide(zoneEditor)
-        case .presentWorkspaceCapture(let capture): show(workspaceCapture, DesktopCapturePanel(draft: capture, send: send), at: .screen())
-        case .hideWorkspaceCapture: hide(workspaceCapture)
-        case .flashToast(let title, let subtitle, let displayID): flash(FlashToast(title: title, subtitle: subtitle), on: displayID, for: policy.flashDuration, clearance: clearance)
-        case .animateStrip, .refreshWorkspaceNavigation, .writeFrames, .focusWindow, .activateApplication, .hideApplication, .quitApplication, .warpCursor, .setWindowAlpha, .performSystemCommand,
-            .parkWindow, .unparkWindow, .switchNativeSpace, .launchTarget, .persistWorkspaceLayout, .deleteWorkspaceLayout, .syncWindowNotifications, .reconcileHotKeys, .scheduleStashReveal,
-            .cancelStashReveal, .scheduleWorkspacePlacementExpiry:
-            ()
+    func show(_ next: DesktopOverlays, policy: DesktopPolicy, on connection: ServerConnection, activeDisplay: Display?, accent: (Display?) async -> PerceptualColor?) async {
+        let isRestyled = style.map { style in style != (policy, settings) } ?? false
+        let previous = exchange(&shown, with: next)
+        style = (policy, settings)
+        let isTinted = next.panel != previous.panel || next.preview != previous.preview || next.border != previous.border
+        let tint = isRestyled || isTinted ? await accent(activeDisplay) : nil
+        switch isRestyled || next.panel != previous.panel {
+        case true:
+            remove(previous.panel, unlessIn: next.panel)
+            present(next.panel, policy: policy, on: connection, accent: tint.map(AdaptiveColor.init(uniform:)))
+        case false: ()
+        }
+        switch (previous.preview, next.preview) {
+        case (nil, nil): ()
+        case (let old, let new) where old == new && !isRestyled: ()
+        case (_, let preview?): zonePreview.present(preview, cursor: preview.cursor, accent: tint.map(AdaptiveColor.init(uniform:)))
+        case (.some, nil): zonePreview.dismiss()
+        }
+        switch (previous.border, next.border) {
+        case (nil, nil): ()
+        case (let old, let new) where old == new && !isRestyled: ()
+        case (_, let window?): do throws(WindowServerError) { try focusBorder.show(window, on: connection, accent: tint) } catch { logger.error("\(String(describing: error), privacy: .public)") }
+        case (.some, nil): focusBorder.hide()
+        }
+        for display in Set(previous.navigation.keys).union(next.navigation.keys) where isRestyled || next.navigation[display] != previous.navigation[display] {
+            await present(next.navigation[display], on: display, accent: accent)
         }
     }
 
-    func refreshNavigation(_ projection: WorkspaceNavigation?, on display: UUID, accent: PerceptualColor?) {
+    private func remove(_ panel: DesktopOverlays.Panel?, unlessIn next: DesktopOverlays.Panel?) {
+        switch (panel, next) {
+        case (.radial, .radial), (.switcher, .switcher), (.zoneEditor, .zoneEditor), (.capture, .capture), (nil, _): ()
+        case (.radial, _): radial.hide()
+        case (.zoneEditor, _): hide(zoneEditor)
+        case (.capture, _): hide(workspaceCapture)
+        case (.switcher, _):
+            switcherPresentation = nil
+            switcher.onInteractiveDismissRequest = nil
+            hide(switcher)
+        }
+    }
+
+    private func present(_ panel: DesktopOverlays.Panel?, policy: DesktopPolicy, on connection: ServerConnection, accent: AdaptiveColor?) {
+        switch panel {
+        case .radial(let state, let selection, let canAdvance): radial.show(state, selection: selection, metrics: policy.radialMetrics, canAdvance: canAdvance, accent: accent)
+        case .switcher(let state): present(state, policy: policy, on: connection)
+        case .zoneEditor(let edit):
+            let model = ZoneEditorModel(layout: edit.layout, referenceSize: edit.displayBounds.size, selection: [])
+            show(zoneEditor, ZoneEditorPanel(model: model, surface: edit.surface, send: send), at: .screen(displayID: edit.displayID.rawValue))
+        case .capture(let draft): show(workspaceCapture, DesktopCapturePanel(draft: draft, send: send), at: .screen())
+        case nil: ()
+        }
+    }
+
+    private func present(_ state: SwitcherState, policy: DesktopPolicy, on connection: ServerConnection) {
+        latestSwitcherSession = state.id
+        switch toastSwitcherSession {
+        case let session? where session != state.id: dismissToast()
+        default: ()
+        }
+        switcher.updateContent(SwitcherPanelView(state: state, policy: policy, configuration: settings.switcher, capture: CaptureService(connection: connection), send: send))
+        switch switcherPresentation {
+        case let current? where current == (state.id, policy.switcherColumns, state.displayID): ()
+        default:
+            switcherPresentation = (state.id, policy.switcherColumns, state.displayID)
+            switcher.onInteractiveDismissRequest = { [send, id = state.id] _ in send(.switcherInteraction(session: id, action: .cancel)) }
+            let screen = NSScreen.screens.first { $0.cgDirectDisplayID == state.displayID?.rawValue } ?? NSScreen.main
+            let size = SwitcherPanelView.preferredSize(in: screen?.visibleFrame.size ?? .zero, columns: policy.switcherColumns, configuration: settings.switcher)
+            switcher.show(at: .screen(displayID: state.displayID?.rawValue), size: size, referenceScreen: screen)
+        }
+    }
+
+    private func present(_ projection: WorkspaceNavigation?, on display: UUID, accent: (Display?) async -> PerceptualColor?) async {
         switch projection {
         case let projection?:
             let overlay = navigation[display] ?? WorkspaceNavigationController(makePanel: makePanel, spaceBinder: bindSpace, send: send)
             navigation[display] = overlay
-            overlay.show(projection, configuration: settings.navigation, accent: accent.map(AdaptiveColor.init(uniform:)))
+            overlay.show(projection, configuration: settings.navigation, accent: await accent(projection.display).map(AdaptiveColor.init(uniform:)))
         case nil: navigation.removeValue(forKey: display)?.hide()
         }
     }
@@ -282,6 +315,10 @@ final class ActiveGlassPanel: GlassVariantPanel {
         case let subtitle?: flash(FlashToast(title: String(localized: "Couldn’t switch"), subtitle: subtitle), on: displayID, for: duration, clearance: clearance, switcherSession: session)
         case nil: ()
         }
+    }
+
+    func flash(title: String, subtitle: String?, on displayID: Display.ID?, for duration: Duration, clearance: MenuBarClearance?) {
+        flash(FlashToast(title: title, subtitle: subtitle), on: displayID, for: duration, clearance: clearance)
     }
 
     private func flash(_ content: FlashToast, on displayID: Display.ID?, for duration: Duration, clearance: MenuBarClearance?, switcherSession: UInt64? = nil) {
@@ -357,6 +394,7 @@ private struct FlashToast: View {
 
 private struct ZoneEditorPanel: View {
     let model: ZoneEditorModel
+    let surface: ZoneSurfaceKey
     let send: @Sendable (DesktopEvent) -> Void
 
     @State private var draft: ZoneEditorModel?
@@ -365,12 +403,8 @@ private struct ZoneEditorPanel: View {
         VStack {
             ZoneLayoutEditorView(model: Binding(get: { draft ?? model }, set: { edited in draft = edited }))
             HStack {
-                Button("Cancel", role: .cancel) { send(.zoneEditCancel) }
-                Button("Apply") {
-                    let edited = draft ?? model
-                    send(.zoneEditUpdate(layout: edited.layout, selectedIndices: edited.selection))
-                    send(.zoneEditCommit)
-                }.keyboardShortcut(.defaultAction)
+                Button("Cancel", role: .cancel) { send(.interactionCancelled) }
+                Button("Apply") { send(.execute(command: .zones(action: .assign(layout: (draft ?? model).layout, surface: surface)))) }.keyboardShortcut(.defaultAction)
             }
         }.onChange(of: model) { draft = nil }
     }
@@ -390,7 +424,7 @@ private struct DesktopCapturePanel: View {
         VStack {
             DesktopCaptureEditorView(model: $draft)
             HStack {
-                Button("Cancel", role: .cancel) { send(.workspaceCaptureCancel) }
+                Button("Cancel", role: .cancel) { send(.interactionCancelled) }
                 Button("Save") { send(.execute(command: .workspace(action: .save(layout: draft.snapshot)))) }.disabled(!canSave).keyboardShortcut(.defaultAction)
             }
         }

@@ -10,28 +10,34 @@ extension DesktopState {
     // --- [EVENTS]
 
     mutating func reduce(_ event: DesktopEvent) -> [DesktopEffect] {
+        let effects = transition(on: event)
+        switch event {
+        case .input, .switcherInteraction, .stripMotionTick, .execute: ()
+        default: refreshSwitcher()
+        }
+        return effects
+    }
+
+    private mutating func transition(on event: DesktopEvent) -> [DesktopEffect] {
         switch event {
         case .execute(let command, let target, let shiftHeld): cancelStripSwipe() + execute(command, on: target, shiftHeld: shiftHeld)
         case .input(let input): reduce(input)
-        case .windowServer(let serverEvent): observe(serverEvent) + reconcileWorkspacePlacement() + refreshSwitcher()
-        case .windowObserved(let snapshot): observe(snapshot) + refreshSwitcher()
-        case .windowsObserved(let snapshots): observe(snapshots) + refreshSwitcher()
-        case .applicationsObserved(let applications): (exchange(&self.applications, with: applications) == applications ? [] : refreshSwitcher())
+        case .windowServer(let serverEvent): observe(serverEvent) + reconcileWorkspacePlacement()
+        case .windowObserved(let snapshot): observe(snapshot)
+        case .windowsObserved(let snapshots): observe(snapshots)
+        case .applicationsObserved(let applications): observe(applications)
         case .settingsChanged(let settings): reconfigure(settings)
         case .keyboardLayoutChanged: (interactionMode[case: \.switcher]?.input.hold == nil ? [] : cancelSwitcher()) + [.reconcileHotKeys]
         case .frontmostChanged(let pid): observeFrontmost(pid)
-        case .focusObserved(let windowID): observeFocus(windowID) + refreshSwitcher()
+        case .focusObserved(let windowID): observeFocus(windowID)
         case .displaysChanged(let displays, let activeDisplayID, let spacesByDisplay, let managed):
-            cancelStripSwipe() + updateDisplays(displays, active: activeDisplayID, spaces: spacesByDisplay, managed: managed) + reconcileWorkspacePlacement() + refreshSwitcher()
+            cancelStripSwipe() + updateDisplays(displays, active: activeDisplayID, spaces: spacesByDisplay, managed: managed) + reconcileWorkspacePlacement()
         case .cooperativeResize(let windowID, let proposedFrame): cooperativeResize(windowID, to: proposedFrame)
         case .switcherInteraction(let session, let action): switcherInteraction(action, in: session)
         case .stripMotionTick(let key, let motion, let elapsed): advanceStripMotion(for: key, expected: motion, elapsed: elapsed)
         case .stripCentered(let key, let columnID): isWorkspaceVisible(key) ? cancelStripSwipe() + centerStripColumn(columnID, in: key) : []
         case .tabSelected(let key, let member): selectTab(member, in: key)
-        case .zoneEditUpdate(let layout, let selectedIndices): updateZoneEditing(layout: layout, selectedIndices: selectedIndices)
-        case .zoneEditCommit: commitZoneEditing()
-        case .zoneEditCancel: cancelZoneEditing()
-        case .workspaceCaptureCancel: cancelWorkspaceCapture()
+        case .interactionCancelled: exitInteractionMode()
         case .stashRevealDue(let windowID): revealDueStash(windowID)
         case .workspacePlacementExpired(let revision): expireWorkspacePlacement(revision: revision)
         case .shutdown: shutdown()
@@ -64,27 +70,24 @@ extension DesktopState {
             seed(workspaceMembers(key), in: key)
         }
         let layout = layoutChanged ? reconcileVisibleWorkspaces() : []
-        let accentChanged = previous.overlays.accent != next.overlays.accent
-        let navigation =
-            !layoutChanged && (accentChanged || previous.overlays.navigation != next.overlays.navigation)
-            ? displays.map { display in DesktopEffect.refreshWorkspaceNavigation(workspaceKey(on: surfaceKey(for: display))) } : []
-        let border = accentChanged || previous.overlays.focusBorder != next.overlays.focusBorder ? [focusBorder] : []
-        let preview = interactionMode[case: \.radial].map { showRadial($0) } ?? []
-        let switcher = previous.policy == next.policy ? [] : refreshSwitcher(force: true)
-        return steering + layout + navigation + border + preview + switcher
+        return steering + layout
+    }
+
+    private mutating func observe(_ applications: [SwitcherApplication]) -> [DesktopEffect] {
+        self.applications = applications
+        return []
     }
 
     private mutating func observeFrontmost(_ pid: pid_t?) -> [DesktopEffect] {
-        let previous = exchange(&frontmostPID, with: pid)
-        let clear = focusedWindowID.flatMap { windows[$0]?.pid } == pid ? [] : observeFocus(nil)
-        return clear + (previous == pid ? [] : refreshSwitcher())
+        frontmostPID = pid
+        return focusedWindowID.flatMap { windows[$0]?.pid } == pid ? [] : observeFocus(nil)
     }
 
     private mutating func shutdown() -> [DesktopEffect] {
         pendingWorkspacePlacement = nil
         activeGesture = nil
         pendingActivation = nil
-        return exitInteractionMode() + restoreStashOnShutdown() + [.hideFocusBorder, .hideWorkspaceNavigation]
+        return exitInteractionMode() + restoreStashOnShutdown()
     }
 
     // --- [INPUT]

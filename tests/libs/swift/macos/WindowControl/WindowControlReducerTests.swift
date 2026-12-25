@@ -26,12 +26,12 @@ struct WindowControlReducerTests {
         expectNoDifference(state.windows[1]?.frame, expectedLeft)
         let placement = WindowPlacement(.region(rect: WindowPlacement.gridRegion(columns: 2)), in: DesktopFixtures.primaryDisplay.usableBounds)
         #expect(snapEffects.contains(.writeFrames([FrameWriteRequest(windowID: 1, pid: 100, targetFrame: expectedLeft, placement: placement)])))
-        #expect(snapEffects.contains { effect in effect.is(\.presentFocusBorder) })
+        expectNoDifference(state.overlays.border?.frame, expectedLeft)
 
         let undoEffects = state.reduce(.execute(command: .undo))
         expectNoDifference(state.windows[1]?.frame, initialFrame)
         #expect(undoEffects.contains(.writeFrames([FrameWriteRequest(windowID: 1, pid: 100, targetFrame: initialFrame)])))
-        #expect(undoEffects.contains { effect in effect.is(\.presentFocusBorder) })
+        expectNoDifference(state.overlays.border?.frame, initialFrame)
 
         _ = state.reduce(.execute(command: .place(action: .region(rect: WindowPlacement.gridRegion(columns: 2, column: 1)))))
         _ = state.reduce(.execute(command: .initial))
@@ -182,22 +182,21 @@ struct WindowControlReducerTests {
         var state = DesktopFixtures.makeState(windows: [DesktopFixtures.makeWindow(id: 11)], policy: policy)
         let origin = CGPoint(x: 600, y: 500)
 
-        let openEffects = state.reduce(.input(.modifierTrigger(ModifierTriggerEvent(modifier: .function, phase: .began, cursorLocation: origin))))
-        #expect(state.interactionMode.is(\.radial))
-        #expect(openEffects.contains { effect in effect.is(\.presentRadialMenu) })
-        #expect(openEffects.contains { effect in effect.is(\.presentZonePreview) })
+        _ = state.reduce(.input(.modifierTrigger(ModifierTriggerEvent(modifier: .function, phase: .began, cursorLocation: origin))))
+        expectNoDifference(state.overlays.panel?.radial?.selection, policy.radialCenterCommand)
+        expectNoDifference(state.overlays.preview?.zoneRects, [DesktopFixtures.primaryDisplay.usableBounds])
 
-        let moveEffects = state.reduce(.input(.pointerMoved(location: CGPoint(x: origin.x + 50, y: origin.y), timestamp: .zero)))
-        #expect(moveEffects.contains { effect in effect.is(\.presentZonePreview) })
+        _ = state.reduce(.input(.pointerMoved(location: CGPoint(x: origin.x + 50, y: origin.y), timestamp: .zero)))
+        expectNoDifference(state.overlays.panel?.radial?.canAdvance, true)
+        expectNoDifference(state.overlays.preview?.zoneRects, [CGRect(x: 960, y: 40, width: 960, height: 1_040)])
 
-        let clickAdvanceEffects = state.reduce(.input(.radialCycleAdvance))
-        #expect(clickAdvanceEffects.contains { effect in effect.is(\.presentZonePreview) })
+        _ = state.reduce(.input(.radialCycleAdvance))
+        expectNoDifference(state.overlays.preview?.zoneRects, [CGRect(x: 1_280, y: 40, width: 640, height: 1_040)])
 
         _ = state.reduce(.input(.pointerMoved(location: CGPoint(x: origin.x + 90, y: origin.y), timestamp: .zero)))
-        let commitEffects = state.reduce(.input(.modifierTrigger(ModifierTriggerEvent(modifier: .function, phase: .ended))))
+        _ = state.reduce(.input(.modifierTrigger(ModifierTriggerEvent(modifier: .function, phase: .ended))))
         expectNoDifference(state.interactionMode, .idle)
-        #expect(commitEffects.contains(.hideRadialMenu))
-        #expect(commitEffects.contains(.hideZonePreview))
+        expectNoDifference(state.overlays, DesktopOverlays(border: state.windows[11]))
         expectNoDifference(state.windows[11]?.frame.width, 640)
     }
 
@@ -219,13 +218,13 @@ struct WindowControlReducerTests {
         #expect(beginEffects.contains(.setWindowAlpha(windowID: 15, alpha: 0.6)))
         expectNoDifference(state.windows[15]?.frame.size, CGSize(width: 600, height: 500))
 
-        let spanEffects = state.reduce(.input(.dragHover(DragHoverEvent(windowID: 15, cursor: CGPoint(x: 960, y: 300), phase: .changed, multiZoneSpanningRequested: true, zonePreview: span))))
-        #expect(spanEffects.contains { effect in effect.is(\.presentZonePreview) })
+        _ = state.reduce(.input(.dragHover(DragHoverEvent(windowID: 15, cursor: CGPoint(x: 960, y: 300), phase: .changed, multiZoneSpanningRequested: true, zonePreview: span))))
+        expectNoDifference(state.overlays.preview?.target, span.frame)
 
         let endEffects = state.reduce(.input(.dragHover(DragHoverEvent(windowID: 15, cursor: CGPoint(x: 960, y: 300), phase: .ended, multiZoneSpanningRequested: true, zonePreview: span))))
         expectNoDifference(state.interactionMode, .idle)
         #expect(endEffects.contains(.setWindowAlpha(windowID: 15, alpha: 0.85)))
-        #expect(endEffects.contains(.hideZonePreview))
+        expectNoDifference(state.overlays.preview, nil)
         expectNoDifference(state.windows[15]?.frame, span.frame)
     }
 
@@ -235,11 +234,11 @@ struct WindowControlReducerTests {
         var state = DesktopFixtures.makeState(windows: [first, second], focusedWindowID: 1)
 
         _ = state.reduce(.execute(command: .switcherOpen(slot: 1)))
-        #expect(state.interactionMode.is(\.switcher))
+        let opened = try #require(state.overlays.panel?.switcher)
 
-        let switchProfileEffects = state.reduce(.execute(command: .switcherOpen(slot: 2)))
-        #expect(!switchProfileEffects.contains(.hideSwitcher))
-        #expect(switchProfileEffects.contains { effect in effect.is(\.presentSwitcher) })
+        _ = state.reduce(.execute(command: .switcherOpen(slot: 2)))
+        expectNoDifference(state.overlays.panel?.switcher?.id, opened.id)
+        expectNoDifference(state.overlays.panel?.switcher?.items.map(\.id), [.window(1)])
 
         _ = state.reduce(.execute(command: .switcherOpen(slot: 1)))
         let session = try #require(state.interactionMode[case: \.switcher]?.id)
@@ -250,15 +249,15 @@ struct WindowControlReducerTests {
         let inlineEffects = state.reduce(.execute(command: .switcherAction(action: .minimize)))
         expectNoDifference(inlineEffects, [.performSystemCommand(windowID: 2, pid: 102, command: .minimize)])
 
-        let observedEffects = state.reduce(.windowObserved(second.with { window in window.isMinimized = true }))
+        _ = state.reduce(.windowObserved(second.with { window in window.isMinimized = true }))
         let refreshed = try #require(state.interactionMode[case: \.switcher])
         expectNoDifference(refreshed.selectedCandidate?.isMinimized, true)
-        #expect(observedEffects.contains(.presentSwitcher(refreshed)))
+        expectNoDifference(state.overlays.panel, .switcher(refreshed))
 
         let commitEffects = state.reduce(.switcherInteraction(session: session, action: .commit))
         expectNoDifference(state.interactionMode, .idle)
         expectNoDifference(state.focusedWindowID, 2)
-        #expect(commitEffects.contains(.hideSwitcher))
+        expectNoDifference(state.overlays.panel, nil)
         #expect(commitEffects.contains(.focusWindow(windowID: 2, pid: 102, sameAppHandoff: false)))
     }
 
@@ -296,25 +295,5 @@ struct WindowControlReducerTests {
         expectNoDifference(state.items.map(\.id), [.window(2)])
         expectNoDifference(state.groupCounts, [.window(2): 2])
         expectNoDifference(state.navigating(.next).groupCounts, [.window(2): 2])
-    }
-
-    @Test func interactionModesEnforceMutualExclusionAcrossAllFiveModes() {
-        var state = DesktopFixtures.makeState(windows: [DesktopFixtures.makeWindow(id: 21)])
-        let surface = ZoneSurfaceKey(displayUUID: DesktopFixtures.primaryUUID, spaceID: 10)
-
-        _ = state.reduce(.input(.modifierTrigger(ModifierTriggerEvent(modifier: .function, phase: .began, cursorLocation: CGPoint(x: 500, y: 500)))))
-        #expect(state.interactionMode.is(\.radial))
-
-        let toSwitcher = state.reduce(.execute(command: .switcherOpen(slot: 1)))
-        #expect(state.interactionMode.is(\.switcher))
-        #expect(toSwitcher.contains(.hideRadialMenu))
-
-        let toEditor = state.reduce(.execute(command: .zones(action: .edit(surface: surface))))
-        #expect(state.interactionMode.is(\.zoneEditing))
-        #expect(toEditor.contains(.hideSwitcher))
-
-        let securePause = state.reduce(.windowServer(.secureInputChanged(enabled: true)))
-        expectNoDifference(state.interactionMode, .idle)
-        #expect(securePause.contains(.hideZoneEditor))
     }
 }

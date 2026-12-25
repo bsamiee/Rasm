@@ -99,35 +99,6 @@ public struct ZonePreviewConfiguration: Codable, Equatable, Sendable {
     }
 }
 
-public struct ZonePreviewSnapshot: Equatable, Sendable {
-    public let displayID: Display.ID
-    public let canvasBounds: CGRect
-    public let zoneRects: [CGRect]
-    public let activeIndices: Set<Int>
-    public var spannedIndices: Set<Int> = []
-    var guide: DragDropTarget?
-    var windowFrame: CGRect?
-    var windowCornerRadii: BezelRadii?
-    var displays: [Display] = []
-    var isSnapping = false
-
-    var target: CGRect {
-        let union = (spannedIndices.isEmpty ? activeIndices : spannedIndices).filter(zoneRects.indices.contains).reduce(CGRect.null) { union, index in union.union(zoneRects[index]) }
-        return union.isNull ? canvasBounds : union
-    }
-
-    func surfaces(from entrance: CGRect, padding: CGFloat) -> [(Display.ID, CGRect)] {
-        let coverage = zoneRects.reduce(entrance) { bounds, zone in bounds.union(zone) }.union(target).union(guide?.bounds ?? .null)
-        let footprint = coverage.insetBy(dx: -padding, dy: -padding)
-        return displays.isEmpty
-            ? [(displayID, footprint)]
-            : displays.compactMap { display in
-                let bounds = footprint.intersection(display.bounds)
-                return bounds.isFiniteNonEmpty ? (display.id, bounds) : nil
-            }
-    }
-}
-
 struct ZonePreviewEntrance {
     let id = UUID()
     let displayID: Display.ID

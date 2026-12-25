@@ -53,18 +53,12 @@ struct WindowServerSession: Sendable {
             case .performSystemCommand(let windowID, let pid, .close): try await connection.perform(.close, on: window(windowID, of: pid))
             case .parkWindow(let windowID, let displayBounds, let requiringSpace): _ = try parkRegistry.park(windowID: windowID.rawValue, displayBounds: displayBounds, requiringSpace: requiringSpace)
             case .unparkWindow(let windowID, let spaceID): _ = try parkRegistry.unpark(windowID: windowID.rawValue, targetSpaceID: spaceID?.rawValue)
-            case .presentRadialMenu, .presentZonePreview, .presentFocusBorder:
-                try await hud.perform(effect, policy: settings.policy, connection: connection, accent: accent(settings.overlays.accent, on: display))
-            case .flashToast(_, _, let displayID):
+            case .flashToast(let title, let subtitle, let displayID):
                 let clearance = settings.overlays.avoidsOccupiedMenuBar ? await menuBar.clearances() : []
-                try await hud.perform(effect, policy: settings.policy, connection: connection, clearance: clearance.first { area in area.displayID == displayID ?? display?.id })
-            case .hideRadialMenu, .hideZonePreview, .hideFocusBorder, .hideWorkspaceNavigation, .presentSwitcher, .hideSwitcher, .presentZoneEditor, .hideZoneEditor, .presentWorkspaceCapture,
-                .hideWorkspaceCapture:
-                try await hud.perform(effect, policy: settings.policy, connection: connection)
+                await hud.flash(title: title, subtitle: subtitle, on: displayID, for: settings.policy.flashDuration, clearance: clearance.first { area in area.displayID == displayID ?? display?.id })
             case .launchTarget(let target, let bundleID): _ = try await launch(target, bundleID: bundleID)
-            case .syncWindowNotifications(let windowIDs): connection.setObservedWindows(windowIDs.lazy.map(\.rawValue))
-            case .switchNativeSpace, .writeFrames, .animateStrip, .refreshWorkspaceNavigation, .persistWorkspaceLayout, .deleteWorkspaceLayout, .scheduleWorkspacePlacementExpiry, .scheduleStashReveal,
-                .cancelStashReveal, .reconcileHotKeys:
+            case .switchNativeSpace, .writeFrames, .animateStrip, .persistWorkspaceLayout, .deleteWorkspaceLayout, .scheduleWorkspacePlacementExpiry, .scheduleStashReveal, .cancelStashReveal,
+                .reconcileHotKeys:
                 ()
             }
         }
@@ -112,10 +106,8 @@ struct WindowServerSession: Sendable {
 
     // --- [HUD]
 
-    func refreshNavigation(_ key: LogicalWorkspaceKey, in desktop: DesktopState) async {
-        let projection = WorkspaceNavigation(key, in: desktop)
-        let tint = projection == nil ? nil : await accent(desktop.settings.overlays.accent, on: projection?.display)
-        await hud.refreshNavigation(projection, on: key.surface.displayUUID, accent: tint)
+    func show(_ overlays: DesktopOverlays, in desktop: DesktopState) async {
+        await hud.show(overlays, policy: desktop.policy, on: connection, activeDisplay: desktop.activeDisplay) { display in await accent(desktop.settings.overlays.accent, on: display) }
     }
 
     func presentSwitcherActivationFailure(_ failure: WindowControlError, session: UInt64, on displayID: Display.ID?, settings: WindowSettings) async {

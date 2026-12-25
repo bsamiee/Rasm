@@ -19,22 +19,20 @@ extension DesktopState {
         } ?? []
     }
 
-    mutating func refreshSwitcher(force: Bool = false) -> [DesktopEffect] {
-        interactionMode[case: \.switcher].map { current in
-            switcherProfile(current.profile.slot).map { profile in
-                let next = SwitcherState(profile, query: current.query, input: current.input, displayID: current.displayID, in: self, previous: current)
-                return show(next, force: force)
-            } ?? cancelSwitcher()
-        } ?? []
+    mutating func refreshSwitcher() {
+        interactionMode =
+            interactionMode[case: \.switcher].map { current in
+                switcherProfile(current.profile.slot).map { profile in
+                    .switcher(SwitcherState(profile, query: current.query, input: current.input, displayID: current.displayID, in: self, previous: current))
+                } ?? .idle
+            } ?? interactionMode
     }
 
     mutating func stepSwitcher(_ direction: SwitcherNavigation) -> [DesktopEffect] { interactionMode[case: \.switcher].map { current in show(current.navigating(direction)) } ?? openSwitcher(slot: 1) }
 
     mutating func cancelSwitcher() -> [DesktopEffect] {
-        interactionMode[case: \.switcher].map { (_: SwitcherState) -> [DesktopEffect] in
-            interactionMode = .idle
-            return [.hideSwitcher]
-        } ?? []
+        interactionMode = interactionMode.is(\.switcher) ? .idle : interactionMode
+        return []
     }
 
     private func switcherProfile(_ slot: Int) -> SwitcherProfile? { policy.switcherProfiles.first { profile in profile.slot == slot } ?? policy.switcherProfiles.first }
@@ -44,9 +42,9 @@ extension DesktopState {
         return SwitcherState.Input(session: switcherGeneration, focus: hold.map(SwitcherState.Input.Focus.navigation) ?? .search)
     }
 
-    private mutating func show(_ next: SwitcherState, force: Bool = false) -> [DesktopEffect] {
-        let previous = exchange(&interactionMode, with: .switcher(next))
-        return !force && previous == .switcher(next) ? [] : [.presentSwitcher(next)]
+    private mutating func show(_ next: SwitcherState) -> [DesktopEffect] {
+        interactionMode = .switcher(next)
+        return []
     }
 
     // --- [INPUT]
@@ -142,12 +140,10 @@ extension DesktopState {
             switch activeSpaceByDisplay[key.surface.displayUUID] {
             case key.surface.spaceID:
                 pendingActivation = nil
-                let effects: [DesktopEffect] =
-                    switch activation.target {
-                    case let target?: switcherWindow(target).flatMap { window in workspaceKey(for: window) == key ? revealSwitcherWindow(window, in: key) : nil } ?? []
-                    case nil: activateWorkspace(key)
-                    }
-                return (effects.contains(.refreshWorkspaceNavigation(key)) ? key.surface : nil, effects)
+                let window = activation.target.flatMap(switcherWindow).flatMap { window in workspaceKey(for: window) == key ? window : nil }
+                let reconciles = activation.target == nil ? workspaceKey(on: key.surface) != key : window.map { window in !isSetAside(window) } == true
+                let effects = activation.target == nil ? activateWorkspace(key) : window.map { window in revealSwitcherWindow(window, in: key) } ?? []
+                return (reconciles ? key.surface : nil, effects)
             default: return (nil, [])
             }
         case .some, nil:
@@ -163,12 +159,12 @@ extension DesktopState {
         }
     }
 
+    private func isSetAside(_ window: WindowSnapshot) -> Bool { scratchpads.values.contains(window.id) || stash[id: window.id] != nil }
+
     private mutating func revealSwitcherWindow(_ window: WindowSnapshot, in key: LogicalWorkspaceKey?) -> [DesktopEffect] {
         windows[window.id]?.isHidden = false
         windows[window.id]?.isMinimized = false
-        let scratch = scratchpads.values.contains(window.id)
-        let stashed = stash[id: window.id] != nil
-        let dedicated = key.flatMap { key in !scratch && !stashed && isWorkspaceVisible(workspaceKey(on: key.surface)) ? key : nil }
+        let dedicated = key.flatMap { key in !isSetAside(window) && isWorkspaceVisible(workspaceKey(on: key.surface)) ? key : nil }
         return dedicated.map { key in
             let tabs = zoneTabs.filter { slot, group in slot.surface == key.surface && group.windowIDs.contains(window.id) }
             tabs.forEach { slot, group in zoneTabs[slot] = group.adding(window.id) }

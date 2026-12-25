@@ -20,6 +20,8 @@ enum DesktopFixtures {
         configuration: .init(id: 2, bounds: CGRect(x: 1_920, y: 0, width: 1_440, height: 900), uuid: secondaryUUID, scale: 2, diagonalInches: 24, isMain: false),
         usableBounds: CGRect(x: 1_920, y: 40, width: 1_440, height: 860))
 
+    static let displays = [primaryDisplay, secondaryDisplay]
+
     static func makeWindow(
         id: WindowSnapshot.ID, pid: pid_t = 100, bundleID: String = "com.example.Editor", appName: String = "Editor", title: String = "Document",
         frame: CGRect = CGRect(x: 100, y: 100, width: 800, height: 600), displayID: Display.ID = 1, spaceID: Tagged<Space, UInt64> = 10, isSticky: Bool = false, opacity: Float = 1, mruRank: Int = 1
@@ -31,7 +33,7 @@ enum DesktopFixtures {
 
     static func makeState(windows: [WindowSnapshot] = [], focusedWindowID: WindowSnapshot.ID? = nil, policy: DesktopPolicy = .standard) -> DesktopState {
         DesktopState(
-            displays: [primaryDisplay, secondaryDisplay], activeDisplayID: primaryDisplay.id, activeSpaceByDisplay: [primaryUUID: 10, secondaryUUID: 20],
+            displays: displays, activeDisplayID: primaryDisplay.id, activeSpaceByDisplay: [primaryUUID: 10, secondaryUUID: 20],
             windows: Dictionary(uniqueKeysWithValues: windows.map { window in (window.id, window) }), focusedWindowID: focusedWindowID ?? windows.first?.id, settings: WindowSettings(policy: policy))
     }
 }

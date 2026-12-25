@@ -2,6 +2,7 @@ internal import Algorithms
 internal import CoreGraphics
 internal import Desktop
 internal import IdentifiedCollections
+internal import OrderedCollections
 internal import Tagged
 internal import WindowServer
 
@@ -33,8 +34,7 @@ extension DesktopState {
                 deferredStashEdges[window.id] = nil
                 deferredUnstashFrames[window.id] = nil
                 let timers = ([window.id] + evicted.ids.sorted()).compactMap { id in cancelReveal(id) }
-                let writes = settle(evicted.restoredFrames, animates: true, within: Set(activeSpaceByDisplay.values)) + [park(window.id, animates: false)]
-                return timers + written(writes)
+                return timers + release(evicted.restoredFrames, parking: window.id)
             }
         } ?? []
     }
@@ -43,8 +43,16 @@ extension DesktopState {
         let released = stash.filter { stashed in stashed.edge == edge }.restoredFrames
         deferredStashEdges = deferredStashEdges.filter { _, pendingEdge in pendingEdge != edge }
         let timers = forgetStash(released.keys.sorted())
-        let writes = settle(released, animates: true, within: Set(activeSpaceByDisplay.values))
-        return timers + written(writes)
+        return timers + release(released)
+    }
+
+    private mutating func release(_ frames: [WindowSnapshot.ID: CGRect], parking parked: WindowSnapshot.ID? = nil) -> [DesktopEffect] {
+        let homes = OrderedSet(([parked].compactMap(\.self) + frames.keys.sorted()).compactMap { id in windowMembership[id] })
+        let arranged = homes.filter(isWorkspaceVisible).compactMap { key in projection(for: key) }.map(\.frames)
+        let loose = frames.filter { id, _ in !arranged.contains { shown in shown[id] != nil } }
+        let parking = parked.map { id in park(id, animates: false) } ?? nil
+        let writes = [parking] + settle(loose, animates: true, within: Set(activeSpaceByDisplay.values))
+        return written(writes) + homes.flatMap { key in reconcile(key) }
     }
 
     mutating func forgetStash(_ ids: [WindowSnapshot.ID]) -> [DesktopEffect] {

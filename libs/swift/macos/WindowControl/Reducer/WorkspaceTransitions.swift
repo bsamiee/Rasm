@@ -635,7 +635,8 @@ extension DesktopState {
 
     mutating func saveWorkspaceLayout(_ layout: WorkspaceLayoutSnapshot) -> [DesktopEffect] {
         workspaceLayouts[layout.id] = layout
-        return [.persistWorkspaceLayout(layout)] + (interactionMode[case: \.capturingWorkspace]?.snapshotID == layout.id ? cancelWorkspaceCapture() : [])
+        interactionMode = interactionMode[case: \.capturingWorkspace]?.snapshotID == layout.id ? .idle : interactionMode
+        return [.persistWorkspaceLayout(layout)]
     }
 
     mutating func captureWorkspaceLayout(named name: String, id: WorkspaceLayoutSnapshot.ID) -> [DesktopEffect] {
@@ -648,14 +649,7 @@ extension DesktopState {
         let teardown = exitInteractionMode()
         let capture = captureModel(named: name, id: id)
         interactionMode = .capturingWorkspace(capture)
-        return teardown + [.presentWorkspaceCapture(capture)]
-    }
-
-    mutating func cancelWorkspaceCapture() -> [DesktopEffect] {
-        interactionMode[case: \.capturingWorkspace].map { _ in
-            interactionMode = .idle
-            return [.hideWorkspaceCapture]
-        } ?? []
+        return teardown
     }
 
     private func captureModel(named name: String, id: WorkspaceLayoutSnapshot.ID) -> DesktopCaptureEditorModel<WindowSnapshot.ID> {

@@ -73,16 +73,18 @@ extension DesktopState {
     }
 
     mutating func cancelRadial() -> [DesktopEffect] {
-        interactionMode[case: \.radial].map { (_: RadialState) -> [DesktopEffect] in
-            interactionMode = .idle
-            return [.hideRadialMenu, .hideZonePreview]
-        } ?? []
+        interactionMode = interactionMode.is(\.radial) ? .idle : interactionMode
+        return []
     }
 
     // --- [SELECTION]
 
-    mutating func showRadial(_ radial: RadialState) -> [DesktopEffect] {
+    private mutating func showRadial(_ radial: RadialState) -> [DesktopEffect] {
         interactionMode = .radial(radial)
+        return []
+    }
+
+    func radialOverlay(_ radial: RadialState) -> (panel: DesktopOverlays.Panel?, preview: ZonePreviewSnapshot?) {
         let target = locate(.focused)
         let command = radialCommand(radial)
         let selection = command.map { command in
@@ -94,15 +96,14 @@ extension DesktopState {
         }
         let preview = target.flatMap { window, display in
             selection.flatMap { command in frame(of: command, for: window, on: display) }.map { rect in
-                DesktopEffect.presentZonePreview(
-                    snapshot: ZonePreviewSnapshot(
-                        displayID: display.id, canvasBounds: display.bounds, zoneRects: [rect], activeIndices: [0], windowFrame: window.frame, windowCornerRadii: window.cornerRadii, displays: displays
-                    ), cursor: radial.virtualPointer)
+                ZonePreviewSnapshot(
+                    displayID: display.id, canvasBounds: display.bounds, zoneRects: [rect], activeIndices: [0], windowFrame: window.frame, windowCornerRadii: window.cornerRadii, displays: displays,
+                    cursor: radial.virtualPointer)
             }
         }
         let canAdvance = target != nil && command.flatMap(Self.radialCycle) != nil
-        return selection == nil && (radial.cancelled || policy.hideOnNoSelection)
-            ? [.hideRadialMenu, .hideZonePreview] : [.presentRadialMenu(state: radial, selection: selection, canAdvance: canAdvance), preview ?? .hideZonePreview]
+        let isHidden = selection == nil && (radial.cancelled || policy.hideOnNoSelection)
+        return isHidden ? (nil, nil) : (.radial(radial, selection: selection, canAdvance: canAdvance), preview)
     }
 
     private func radialCommand(_ radial: RadialState) -> WindowCommand? {

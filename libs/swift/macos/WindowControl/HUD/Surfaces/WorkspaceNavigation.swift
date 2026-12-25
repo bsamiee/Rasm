@@ -10,12 +10,6 @@ internal import Tagged
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-struct StripEdgePeek: Hashable, Sendable {
-    let column: UUID
-    let index: Int
-    let edge: DisplayDirection
-}
-
 public struct WorkspaceNavigationConfiguration: Codable, Equatable, Sendable {
     public var tabHeight: CGFloat?
     public var peekSize: CGFloat
@@ -52,69 +46,6 @@ public struct WorkspaceNavigationConfiguration: Codable, Equatable, Sendable {
     }
 
     func hitBand(along edge: DisplayDirection, of size: CGSize) -> CGRect { band(along: edge, of: size).insetBy(dx: -hitOutset, dy: -hitOutset).intersection(CGRect(origin: .zero, size: size)) }
-}
-
-struct WorkspaceNavigation: Equatable, Sendable {
-    struct Tabs: Equatable, Identifiable, Sendable {
-        enum ID: Hashable, Sendable {
-            case layout(WindowSnapshot.ID)
-            case zone(ZoneSlotKey)
-        }
-
-        let id: ID
-        let active: WindowSnapshot
-        let members: [WindowSnapshot]
-        let region: CGRect
-    }
-
-    let workspace: LogicalWorkspaceKey
-    let workspaces: [LogicalWorkspaceKey]
-    let display: Display
-    let peeks: [StripEdgePeek]
-    let tabs: [Tabs]
-
-    init?(_ key: LogicalWorkspaceKey, in desktop: DesktopState) {
-        switch desktop.projection(for: key) {
-        case let shown? where desktop.isWorkspaceVisible(key):
-            workspace = key
-            workspaces = desktop.workspaceKeys.filter { $0.surface == key.surface }.sorted { lhs, rhs in lhs.slot < rhs.slot }
-            display = shown.display
-            let settings = desktop.settings.overlays.navigation
-            peeks = settings.peekSize > 0 && settings.marginRatio < 0.5 ? shown.strip?.edgePeeks(parked: shown.offscreen) ?? [] : []
-            let order = shown.strip?.columns.flatMap(\.members) ?? shown.tree?.windowIDs ?? []
-            let tiled = Dictionary(grouping: order) { shown.backgroundTabs[$0] ?? $0 }.compactMap { owner, ids -> Tabs? in
-                let members = ids.compactMap { desktop.windows[$0] }
-                return switch (members.first, desktop.windows[owner], shown.frames[owner]) {
-                case (let first?, let active?, let region?) where members.count > 1: Tabs(id: .layout(first.id), active: active, members: members, region: region)
-                default: nil
-                }
-            }
-            let zoned = desktop.zoneTabs.compactMap { slot, group -> Tabs? in
-                let members = group.windowIDs.compactMap { id in shown.floatingFrames[id].flatMap { _ in desktop.windows[id] } }
-                let active = members.first { $0.id == group.activeWindowID } ?? members.first
-                return switch (active, active.flatMap { shown.floatingFrames[$0.id] }) {
-                case (let active?, let region?) where slot.surface == key.surface && members.count > 1: Tabs(id: .zone(slot), active: active, members: members, region: region)
-                default: nil
-                }
-            }
-            tabs =
-                settings.tabHeight == 0
-                ? []
-                : (tiled + zoned).sorted { lhs, rhs in
-                    switch (lhs.id, rhs.id) {
-                    case (.layout(let left), .layout(let right)): left < right
-                    case (.zone(let left), .zone(let right)): left.zoneIndex < right.zoneIndex
-                    case (.layout, .zone): true
-                    case (.zone, .layout): false
-                    }
-                }
-            switch (peeks.isEmpty, tabs.isEmpty, workspaces.count) {
-            case (true, true, ...1): return nil
-            default: ()
-            }
-        default: return nil
-        }
-    }
 }
 
 @MainActor final class WorkspaceNavigationController {
@@ -277,21 +208,5 @@ struct WorkspaceNavigationView: View {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension StripWorkspace {
-    func edgePeeks(parked: Set<WindowID> = []) -> [StripEdgePeek] {
-        zip(columns.indexed(), tracks).compactMap { column, track -> StripEdgePeek? in
-            let start = track.start - viewport.offset
-            let edge: DisplayDirection? =
-                switch start {
-                case ...(-track.length): axis.lanes.edges.near
-                case viewportLength...: axis.lanes.edges.far
-                case _ where column.element.members.allSatisfy(parked.contains): start + track.length / 2 < viewportLength / 2 ? axis.lanes.edges.near : axis.lanes.edges.far
-                default: nil
-                }
-            return edge.map { side in StripEdgePeek(column: column.element.id, index: column.index, edge: side) }
-        }
-    }
-}
 
 extension LogicalWorkspaceKey { fileprivate var navigationTitle: String { String(localized: "Workspace \(slot.rawValue)") } }
