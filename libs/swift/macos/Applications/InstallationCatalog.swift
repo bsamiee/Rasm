@@ -85,7 +85,7 @@ extension Installation {
             }
             var gathering = NotificationCenter.default.messages(of: query, for: .didFinishGathering, bufferSize: bufferCapacity).makeAsyncIterator()
             let named = name.map { name in NSPredicate(format: "%K CONTAINS[cd] %@ OR %K CONTAINS[cd] %@", NSMetadataItemDisplayNameKey, name, NSMetadataItemFSNameKey, name) }
-            query.predicate = NSCompoundPredicate(andPredicateWithSubpredicates: [applications, named].compactMap(\.self))
+            query.predicate = named.map { named in NSCompoundPredicate(andPredicateWithSubpredicates: [applications, named]) } ?? applications
             query.searchScopes = searchScopes
             query.sortDescriptors = [NSSortDescriptor(key: NSMetadataItemDisplayNameKey, ascending: true)]
             query.operationQueue = .main
