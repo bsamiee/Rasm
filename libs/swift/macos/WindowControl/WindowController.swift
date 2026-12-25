@@ -198,6 +198,10 @@ public actor WindowController: Service {
                 await self.followConsole()
                 return nil
             }
+            group.addTask {
+                await self.followAccessibility()
+                return nil
+            }
             switch socket.enabled ? stateDirectory : nil {
             case let directory?:
                 group.addTask { [logger] in
@@ -451,6 +455,7 @@ public actor WindowController: Service {
 
     private func monitorEventTap() async {
         await clock.ticks(every: state.settings.input.eventTap.recoveryDelay) {
+            tap?.setCondition(.accessible, isMet: Permission.accessibility.status() == .granted)
             switch tap {
             case let tap? where tap.isAdmitted && (!tap.isRunning || eventTapError.map({ error in error[case: \.eventTapCutOff] == nil }) == true):
                 switch Result(catching: { () throws(WindowControlError) in try tap.start(policy: state.settings.input.eventTap) }) {
@@ -472,6 +477,14 @@ public actor WindowController: Service {
                 admitEventTap(where: .onConsole, isMet: onConsole)
             }
         case .failure(let error): logger.warning("Input is filtered for other login sessions too: \(error)")
+        }
+        _ = await Deferred<Void, Never>().outcome()
+    }
+
+    private func followAccessibility() async {
+        switch Result(catching: { () throws(PrivacyError) in try Permission.changes(of: [.accessibility]) }) {
+        case .success(let changes): await changes.forEach { statuses in admitEventTap(where: .accessible, isMet: statuses[.accessibility] == .granted) }
+        case .failure(let error): logger.warning("A change of the accessibility permission is noticed late: \(error)")
         }
         _ = await Deferred<Void, Never>().outcome()
     }

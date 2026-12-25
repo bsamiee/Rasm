@@ -19,7 +19,10 @@ enum TapRouting: Sendable {
     case swallow
 }
 
-enum TapCondition: CaseIterable, Hashable, Sendable { case onConsole }
+enum TapCondition: CaseIterable, Hashable, Sendable {
+    case accessible
+    case onConsole
+}
 
 public struct EventTapPolicy: Codable, Equatable, Sendable {
     public static let `default` = Self()
