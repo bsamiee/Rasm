@@ -4,6 +4,7 @@
     "include": [
         "../../libs/typescript/documents/pdf/viewer",
         "../../libs/typescript/observability/telemetry/telemetry.browser.ts",
+        "../../libs/typescript/web/charts",
         "../../libs/typescript/web/effects",
         "../../libs/typescript/web/hosting/html/hydrate.ts",
         "../../libs/typescript/web/interaction",
@@ -13,6 +14,7 @@
         "../../libs/typescript/web/ui",
         "../../products/web",
         "../../tests/benchmarks/typescript/libraries/web/hosting.bench.ts",
+        "../../tests/libs/typescript/web/charts/fixtures",
         "../../tests/libs/typescript/web/media/sample-media.ts",
         "../../tests/support/typescript/bench/workload.ts",
         "../../tests/support/typescript/testing/web",

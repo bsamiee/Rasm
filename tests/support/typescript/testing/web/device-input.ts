@@ -29,21 +29,14 @@ const DeviceInput = {
         const place = Effect.sync(() => center(locator));
         const press = place.pipe(Effect.flatMap((at) => send('touchStart', [at])));
         const release = send('touchEnd', []);
-        return {
-            press,
-            release,
-            tap: Effect.andThen(press, release),
-            swipe: Effect.fnUntraced(function* ({ x, y }: Point, rested: Duration.Input = 0) {
-                const from = yield* place;
-                yield* press;
-                yield* Effect.sleep(rested);
-                yield* Effect.forEach(
-                    Array.makeBy(12, (step) => (step + 1) / 12),
-                    (share) => Effect.andThen(send('touchMove', [{ x: from.x + x * share, y: from.y + y * share }]), Effect.sleep('16 millis')),
-                );
-                yield* release;
-            }),
-        };
+        const travel = Effect.fnUntraced(function* ({ x, y }: Point) {
+            const from = yield* place;
+            yield* Effect.forEach(
+                Array.makeBy(12, (step) => (step + 1) / 12),
+                (share) => Effect.andThen(send('touchMove', [{ x: from.x + x * share, y: from.y + y * share }]), Effect.sleep('16 millis')),
+            );
+        });
+        return { press, travel, release, tap: Effect.andThen(press, release), swipe: (offset: Point, rested: Duration.Input = 0) => Effect.all([press, Effect.sleep(rested), travel(offset), release], { discard: true }) };
     },
     files: (locator: Locator, files: readonly string[]) => {
         const send = (type: 'dragEnter' | 'dragOver' | 'drop' | 'dragCancel') => Effect.asVoid(Effect.promise(() => session().send('Input.dispatchDragEvent', { type, ...onScreen(center(locator)), data: { items: [], files: [...files], dragOperationsMask: 1 } })));

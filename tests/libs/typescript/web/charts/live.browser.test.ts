@@ -1,0 +1,147 @@
+import 'virtual:@rasm/web-ui/theme.css';
+import { assert, it, vi } from '@effect/vitest';
+import { emulateMedia } from '@rasm/testing/web/emulate-media';
+import { Array, DateTime, Duration, Effect, Number } from 'effect';
+import { TestClock } from 'effect/testing';
+import { drawChart } from '#/fixtures/drawn-chart';
+import { quotes } from '#/fixtures/quotes';
+import { LiveLineCases } from '#/live-line.cases';
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+const frame = (elapsed: number) =>
+    Effect.andThen(
+        Effect.promise(() => vi.advanceTimersByTimeAsync(elapsed)),
+        TestClock.withLive(Effect.sleep('1 millis')),
+    );
+
+const drawLive = Effect.gen(function* () {
+    yield* Effect.acquireRelease(
+        Effect.sync(() => vi.useFakeTimers({ toFake: ['requestAnimationFrame', 'cancelAnimationFrame', 'performance'] })),
+        () => Effect.sync(() => vi.useRealTimers()),
+    );
+    const { container, root, ticks } = yield* drawChart(LiveLineCases.running);
+    const rows = quotes('London', 104);
+    const { at } = Array.lastNonEmpty(rows);
+    const line = () => container.querySelector('path[data-series][fill=none]')?.getAttribute('d') ?? '';
+    return {
+        container,
+        moves: (expected: boolean) =>
+            Effect.gen(function* () {
+                const before = line();
+                yield* frame(100);
+                yield* TestClock.withLive(Effect.sleep('20 millis'));
+                return line() !== before;
+            }).pipe(Effect.repeat({ until: (moved) => moved === expected })),
+        line,
+        ticks,
+        ends: () => Array.map(line().split('C').slice(-2), (segment) => globalThis.Number(segment.split(',').at(-2))),
+        badge: () => globalThis.Number(container.querySelector('[data-chart-latest]')?.textContent),
+        feed: (times: readonly number[], price = 104) =>
+            Effect.sync(() => {
+                root.send({ _tag: 'Supplied', data: { seconds: 60, quotes: [...rows, ...times.map((time) => ({ at: DateTime.fromDateUnsafe(at).pipe(DateTime.addDuration(Duration.millis(time)), DateTime.toDateUtc), price, market: 'London' }))] } });
+            }),
+    };
+});
+
+// --- [TESTS] ---------------------------------------------------------------------------
+
+it.effect(
+    'glides a pixel or two at a time and never backwards while rows arrive early and late',
+    Effect.fnUntraced(function* () {
+        const { ends, feed, ticks } = yield* drawLive;
+        const label = ticks('x').at(-1)?.text;
+        const seen = yield* Effect.forEach(
+            Array.range(1, 240),
+            Effect.fnUntraced(function* (tick) {
+                yield* feed(
+                    [400, -300, 200, 0]
+                        .map((late, index) => ({ time: (index + 1) * 1000, late }))
+                        .filter(({ time, late }) => time + late <= tick * 16)
+                        .map(({ time }) => time),
+                );
+                yield* frame(16);
+                return { x: ticks('x').find(({ text }) => text === label)?.x ?? 0, end: ends().at(-1) ?? 0 };
+            }),
+        );
+        const strides = Array.zipWith(seen, seen.slice(1), (before, after) => before.x - after.x);
+        const edges = seen.map(({ end }) => end);
+
+        assert.isAbove(Number.sumAll(strides), 30);
+        assert.isAtLeast(Number.ReducerMin.combineAll(strides), -0.2);
+        assert.isAtMost(Number.ReducerMax.combineAll(strides), 2);
+        assert.isAtLeast(Number.ReducerMin.combineAll(edges), (edges[0] ?? 0) - 1);
+    }),
+);
+
+it.effect(
+    'stays with a feed that runs at half its speed',
+    Effect.fnUntraced(function* () {
+        const { ends, feed } = yield* drawLive;
+        yield* Effect.forEach(Array.range(1, 20), (second) => Effect.andThen(feed(Array.makeBy(second, (index) => (index + 1) * 500)), frame(1000)), { discard: true });
+        const [newest = 0, edge = 0] = ends();
+
+        assert.isAtMost(edge - newest, 30);
+    }),
+);
+
+it.effect(
+    'is back at the present as soon as it is in view again',
+    Effect.fnUntraced(function* () {
+        const { container, ends, feed, moves } = yield* drawLive;
+        yield* moves(true);
+        const since = performance.now();
+        container.style.translate = '0 300vh';
+        yield* moves(false);
+        yield* frame(5000);
+        yield* feed([performance.now() - since]);
+        yield* moves(false);
+        container.style.translate = '';
+        yield* moves(true);
+        const [newest = 0, edge = 0] = ends();
+
+        assert.approximately(newest, edge, 12);
+    }),
+);
+
+it.effect(
+    'starts over for a feed that is more than its window ahead',
+    Effect.fnUntraced(function* () {
+        const { ends, feed } = yield* drawLive;
+        yield* frame(200);
+        const before = ends().at(-1) ?? 0;
+        yield* feed([120_000, 121_000]);
+        yield* frame(100);
+
+        assert.approximately(ends().at(-1) ?? 0, before, 12);
+    }),
+);
+
+it.effect(
+    'moves its badge through the values between two prices and rests on the new one',
+    Effect.fnUntraced(function* () {
+        const { badge, feed } = yield* drawLive;
+        yield* frame(16);
+        const before = badge();
+        yield* feed([500], before + 10);
+        const values = yield* Effect.forEach(Array.range(1, 80), () => Effect.map(frame(16), badge));
+
+        assert.isAbove(values.filter((value) => value > before + 1 && value < before + 9).length, 3);
+        assert.approximately(values.at(-1) ?? 0, before + 10, 0.01);
+    }),
+);
+
+it.effect(
+    'steps once a second for a reader who asks for less motion',
+    Effect.fnUntraced(function* () {
+        yield* emulateMedia({ reducedMotion: 'reduce' });
+        const { line } = yield* drawLive;
+        yield* frame(200);
+        const drawn = line();
+        yield* frame(800);
+        assert.strictEqual(line(), drawn);
+        yield* frame(400);
+
+        assert.notStrictEqual(line(), drawn);
+    }),
+);

@@ -1,14 +1,16 @@
 {
     "name": "@rasm/bench-web",
     "private": true,
-    "description": "Benchmarks of a published page's response, UI layout, Chromium collection rendering, and image probes",
+    "description": "Benchmarks of a published page's response, UI layout, Chromium collection and chart rendering, and image probes",
     "type": "module",
     "devDependencies": {
         "@rasm/bench": "workspace:*",
         "@rasm/portfolio": "workspace:*",
+        "@rasm/web-charts": "workspace:*",
         "@rasm/web-hosting": "workspace:*",
         "@rasm/web-media": "workspace:*",
         "@rasm/web-ui": "workspace:*",
+        "@tanstack/charts": "catalog:",
         "@types/node": "catalog:",
         "effect": "catalog:",
         "vitest": "catalog:"

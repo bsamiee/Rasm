@@ -1,7 +1,11 @@
 {
     "extends": "./base.json",
     "compilerOptions": { "allowArbitraryExtensions": true, "checkJs": true, "types": ["node"] },
-    "files": ["../../tests/libs/typescript/adobe/applications/acrobat/contract.test.ts", "../../tests/libs/typescript/adobe/applications/acrobat/script.test.ts", "../../tests/libs/typescript/adobe/applications/acrobat/suppress-dialogs.test.ts", "../../tests/support/typescript/adobe/contracts/acrobat.ts",
+    "files": [
+        "../../tests/libs/typescript/adobe/applications/acrobat/contract.test.ts",
+        "../../tests/libs/typescript/adobe/applications/acrobat/script.test.ts",
+        "../../tests/libs/typescript/adobe/applications/acrobat/suppress-dialogs.test.ts",
+        "../../tests/support/typescript/adobe/contracts/acrobat.ts",
         "../../tests/support/typescript/testing/web/collect-lines.ts",
         "../../tests/support/typescript/testing/web/report-address.ts",
         "../../tests/support/typescript/testing/web/start-app.ts",
@@ -46,6 +50,7 @@
         "../../tests/libs/typescript/observability/telemetry/telemetry.worker.test.ts",
         "../../tests/libs/typescript/system/shell/module-loads.ts",
         "../../tests/libs/typescript/typography/harfbuzz/subsetter.test.ts",
+        "../../tests/libs/typescript/web/charts/fixtures",
         "../../tests/libs/typescript/web/extension",
         "../../tests/libs/typescript/web/hosting/drawing/server/main.worker.ts",
         "../../tests/libs/typescript/web/media/ingest/wasm-encoders.test.ts",

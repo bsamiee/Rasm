@@ -1,0 +1,51 @@
+{
+    "name": "@rasm/web-charts",
+    "version": "0.1.0",
+    "description": "Charts for effect/ui: marks over scales drawn as SVG or canvas, with live windows, inspection by pointer, key and screen reader, and server rendering",
+    "files": [
+        "dist/**/*.js",
+        "dist/**/*.d.ts",
+        "*.css"
+    ],
+    "type": "module",
+    "sideEffects": [
+        "./charts.css"
+    ],
+    "imports": {
+        "#/*": "./*.ts"
+    },
+    "exports": {
+        "./chart": "./chart.ts",
+        "./charts.css": "./charts.css",
+        "./context": "./context.ts",
+        "./downsample": "./downsample.ts",
+        "./inspection": "./inspection.ts",
+        "./sparkline": "./sparkline.ts",
+        "./theme": "./theme.ts",
+        "./with-symbol": "./with-symbol.ts",
+        "./package.json": "./package.json"
+    },
+    "dependencies": {
+        "@rasm/format": "workspace:*",
+        "@rasm/web-effects": "workspace:*",
+        "@rasm/web-interaction": "workspace:*",
+        "@rasm/web-motion": "workspace:*",
+        "@types/d3-shape": "catalog:",
+        "d3-shape": "catalog:"
+    },
+    "devDependencies": {
+        "@rasm/web-ui": "workspace:*",
+        "@tanstack/charts": "catalog:",
+        "effect": "catalog:"
+    },
+    "peerDependencies": {
+        "@rasm/web-ui": "workspace:^",
+        "@tanstack/charts": "catalog:peers",
+        "effect": "catalog:peers"
+    },
+    "peerDependenciesMeta": {
+        "@rasm/web-ui": {
+            "optional": true
+        }
+    }
+}

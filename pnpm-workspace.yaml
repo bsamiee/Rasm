@@ -55,6 +55,12 @@ catalog:
     unplugin-macros: 0.23.6
     vite: 8.4.6
 
+    # --- [CHARTS]
+
+    '@tanstack/charts': 1.6.1 # Marks, scales and axes compiled to a scene of plain values
+    '@types/d3-scale': 4.0.9
+    d3-scale: 4.0.3 # Color ramps by step, threshold and quantile
+
     # --- [CHAT]
 
     '@effect/chat-discord': 4.2.2
@@ -473,6 +479,7 @@ catalogs:
         '@pulumi/docker': ^5.4.0-0
         '@pulumi/docker-build': ^0.1.0-0
         '@pulumi/pulumi': ^3.284.0-0
+        '@tanstack/charts': ^1.6.1
         '@types/chrome': ^0.3.10
         '@types/node': ^26.6.12
         '@types/photoshop': ^27.11.0
@@ -549,6 +556,8 @@ overrides:
     '@google/model-viewer@4.4.0>three:peer': '^0.183.0 || ^0.188.0' # Loads, renders, and captures glTF models on Three.js 0.188
     '@opentelemetry/api': 'catalog:' # `@pulumi/pulumi` and the OpenTelemetry packages under it hold an older API, and a second copy splits every `vitest` snapshot
     '@pulumi/pulumi': 'catalog:'
+    '@tanstack/charts>d3-scale': 'catalog:' # One copy of each beside the ones charts and their applications import
+    '@tanstack/charts>d3-shape': 'catalog:'
     '@types/node': 'catalog:' # Single patched Node 27 declaration copy across transitive deps (apache-arrow, @types/ssh2)
     'bun-ffi-structs@0.3.1>typescript:peer': '^5 || ^6' # Its declarations type-check with the catalog's TypeScript 6 compiler alias
     rimraf@5: 'catalog:'
