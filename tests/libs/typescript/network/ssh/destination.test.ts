@@ -40,7 +40,7 @@ it.layer(layer, { excludeTestServices: true })('Destination', (methods) => {
                 identityfile: ['/keys/id'],
                 certificatefile: ['/keys/id-cert.pub'],
                 controlmaster: ['auto'],
-                controlpath: [connection.control],
+                controlpath: [connection.controlPath],
                 controlpersist: ['90'],
                 connecttimeout: ['7'],
                 serveraliveinterval: ['4'],
@@ -69,7 +69,7 @@ it.layer(layer, { excludeTestServices: true })('Destination', (methods) => {
             const config = path.join(yield* fs.makeTempDirectoryScoped(), 'config');
             yield* fs.writeFileString(config, text, { mode: 0o600 });
             const ssh = yield* SshClient.make(yield* fs.makeTempDirectoryScoped({ directory: '/tmp' }));
-            const { control, configuration } = yield* ssh.connect({ name: 'prod', config: [config] });
+            const { controlPath, configuration } = yield* ssh.connect({ name: 'prod', config: [config] });
             const { lines } = yield* runProcess(['ssh', '-F', config, '-G', 'prod']);
             const ours = yield* configuration;
             const theirs = Array.groupBy(lines, (line) => line.split(' ', 1).join(''));
@@ -80,7 +80,7 @@ it.layer(layer, { excludeTestServices: true })('Destination', (methods) => {
                         theirs[name],
                     ),
             );
-            assert.deepStrictEqual<unknown>(Object.fromEntries(differing.map((name) => [name, ours[name]])), { controlmaster: ['auto'], controlpath: [control], batchmode: ['yes'], exitonforwardfailure: ['yes'], streamlocalbindunlink: ['yes'], ...needed });
+            assert.deepStrictEqual<unknown>(Object.fromEntries(differing.map((name) => [name, ours[name]])), { controlmaster: ['auto'], controlpath: [controlPath], batchmode: ['yes'], exitonforwardfailure: ['yes'], streamlocalbindunlink: ['yes'], ...needed });
         }),
     );
 
@@ -150,7 +150,7 @@ it.layer(layer, { excludeTestServices: true })('Destination', (methods) => {
             const [fs, path, { privateKey }] = yield* Effect.all([FileSystem.FileSystem, Path.Path, SshKey.generate()]);
             const hop = { name: 'hop', identity: { _tag: 'PrivateKey', key: privateKey } } as const;
             const { connection, resolved } = yield* connected({ identity: { ...base.identity, key }, route: { _tag: 'Jump', hops: [hop] } });
-            const state = path.dirname(connection.control);
+            const state = path.dirname(connection.controlPath);
             const files = Array.sort(yield* fs.readDirectory(state), Order.String);
             const modes = yield* Effect.forEach(['.', ...files], (file) => Effect.map(fs.stat(path.join(state, file)), ({ mode }) => (mode & 0o777).toString(8)));
             assert.deepStrictEqual(
@@ -199,8 +199,8 @@ it.layer(layer, { excludeTestServices: true })('Destination', (methods) => {
                 user: [user],
                 identityfile: Array.dedupe([file, other]),
                 certificatefile: [certificate],
-                controlpath: [connection.control],
-                userknownhostsfile: [path.join(path.dirname(connection.control), 'somehost.known')],
+                controlpath: [connection.controlPath],
+                userknownhostsfile: [path.join(path.dirname(connection.controlPath), 'somehost.known')],
             });
         }),
         { arbitrary: { runs: 15, concurrency: 8 } },
@@ -213,7 +213,7 @@ it.layer(layer, { excludeTestServices: true })('Destination', (methods) => {
             const parent = yield* fs.makeTempDirectoryScoped({ directory: '/tmp' });
             const host = yield* Schema.decodeEffect(Destination)(base);
             const inside = (folder: string) => Effect.flatMap(SshClient.make(path.join(parent, folder)), ({ connect }) => connect(host));
-            const shortest = (yield* inside('f')).control;
+            const shortest = (yield* inside('f')).controlPath;
             const outcomes = yield* Effect.forEach(
                 Array.range(80, 112),
                 (length) =>

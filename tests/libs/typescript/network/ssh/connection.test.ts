@@ -248,10 +248,10 @@ Sshd.describe('SshConnection', (it) => {
         Effect.fnUntraced(function* () {
             const sshd = yield* Sshd;
             const { connection } = yield* sshd.client('attached');
-            const attached = SshConnection.attach(connection.control, { name: 'attached' });
+            const attached = SshConnection.attach(connection.controlPath, { name: 'attached' });
             const words = Array.make('sh', '-c', 'echo "$SSH_CONNECTION"');
             const mine = yield* sshd.runForStdout(connection)(words);
-            const absent = yield* Effect.flip(SshConnection.attach(`${connection.control}.absent`, { name: 'absent' }).start);
+            const absent = yield* Effect.flip(SshConnection.attach(`${connection.controlPath}.absent`, { name: 'absent' }).start);
             assert.deepStrictEqual([yield* sshd.runForStdout(attached)(words), (yield* attached.info('connection')).length > 0, absent.reason._tag], [mine, true, 'Unreachable']);
         }),
     );
@@ -271,11 +271,11 @@ Sshd.describe('SshConnection', (it) => {
     // --- [FORWARDS]
 
     it.effect(
-        'tunnels a local port this system chooses to an address the server dials, and stops listening on it with its scope',
+        'forwards a local port this system chooses to an address the server dials, and stops listening on it with its scope',
         Effect.fnUntraced(function* () {
             const sshd = yield* Sshd;
             const { connection } = yield* sshd.client('local');
-            const [boundAddress, open] = yield* connection.tunnel(`127.0.0.1:${sshd.sshEndpoint.containerPort}`).pipe(
+            const [boundAddress, open] = yield* connection.forwardLocal(`127.0.0.1:${sshd.sshEndpoint.containerPort}`).pipe(
                 Effect.map(({ host, port }) => ({ host: Host.formatHost(host), port })),
                 Effect.flatMap((bound) => Effect.map(probe(bound), (banner) => [bound, banner] as const)),
                 Effect.scoped,

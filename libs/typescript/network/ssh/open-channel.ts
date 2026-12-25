@@ -53,7 +53,7 @@ const openChannel = Effect.fnUntraced(function* ({ timeout, wire, rest, writer }
     const openRef = SynchronizedRef.makeUnsafe(true);
     const put = (frames: Array.NonEmptyReadonlyArray<Uint8Array>) => Effect.mapError(writer.writeAll(frames), toDisconnected('connection lost'));
     const emit = (...frames: Array.NonEmptyReadonlyArray<Uint8Array>) => SynchronizedRef.updateEffect(openRef, (isOpen) => (isOpen ? Effect.as(put(frames), true) : toDisconnected('channel closed')()));
-    const close = SynchronizedRef.updateEffect(openRef, (open) => Effect.as(open ? Effect.ignore(put([encode(MESSAGE.close, peer.senderChannel)])) : Effect.void, false));
+    const close = SynchronizedRef.updateEffect(openRef, (isOpen) => Effect.as(isOpen ? Effect.ignore(put([encode(MESSAGE.close, peer.senderChannel)])) : Effect.void, false));
 
     const initial: Result.Result<number, SshError> = Result.succeed(peer.windowSize);
     const credit = TxRef.makeUnsafe(initial);
