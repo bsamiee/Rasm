@@ -292,7 +292,7 @@ enum ShortcutDisplayFormatter: Sendable {
     @MainActor static func keyLabel(for keyCode: CGKeyCode) -> String {
         let printed = KeyboardLayout.current(from: .asciiCapable)?.legend(for: keyCode)?.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
         return specialSymbols[keyCode]?.label ?? printed.flatMap { label in label.isEmpty ? nil : Key.keypad.contains(keyCode) ? "\(label)\u{20E3}" : label }
-            ?? String(localized: "Key \(keyCode)", bundle: .module)
+            ?? String(localized: "Key \(Int(keyCode))", bundle: .module)
     }
 
     @MainActor static func format(_ shortcut: SystemShortcut) -> String { format(shortcut.chord) }
