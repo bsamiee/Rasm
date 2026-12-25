@@ -59,8 +59,8 @@ class Corpus extends Schema.Class<Corpus, { readonly brand: unique symbol }>('Co
                 const { part: typed = '', number, surah = text, from, open, last, to } = SELECTION.exec(Digits.fold(text))?.groups ?? {};
                 const part = PARTS.find((name) => name.toLowerCase() === typed.toLowerCase());
                 const bounds = { from: UndefinedOr.map(from, Number), to: UndefinedOr.map(open === undefined ? from : to, Number) };
-                const within = part === undefined ? { _tag: 'Surah' as const, surah: surah.trim(), ...bounds } : { _tag: 'Part' as const, part, number: Number(number), ...bounds };
-                return last === undefined ? within : { _tag: 'Range' as const, from: [Number(surah), Number(from)] as const, to: [Number(last), Number(to)] as const };
+                const selection = part === undefined ? { _tag: 'Surah' as const, surah: surah.trim(), ...bounds } : { _tag: 'Part' as const, part, number: Number(number), ...bounds };
+                return last === undefined ? selection : { _tag: 'Range' as const, from: [Number(surah), Number(from)] as const, to: [Number(last), Number(to)] as const };
             }),
             encode: SchemaGetter.transform(Corpus.#format),
         }),
@@ -176,8 +176,8 @@ class Corpus extends Schema.Class<Corpus, { readonly brand: unique symbol }>('Co
         }).pipe(
             Effect.flatMap(({ references, from, to }) => {
                 const isCounted = [from, to].every((end) => references.some(([surah, number]) => surah === end?.[0] && number >= end[1]));
-                const chosen = from === undefined || to === undefined || !isCounted ? [] : references.filter(Order.isBetween(REFERENCE_ORDER)({ minimum: from, maximum: to }));
-                return Array.isReadonlyArrayEmpty(chosen) ? SearchError.of({ _tag: 'Missing' }, 'ayah', undefined, { query: Corpus.#format(selection), candidates: references.map((reference) => reference.join(':')) }) : Effect.succeed(chosen);
+                const selected = from === undefined || to === undefined || !isCounted ? [] : references.filter(Order.isBetween(REFERENCE_ORDER)({ minimum: from, maximum: to }));
+                return Array.isReadonlyArrayEmpty(selected) ? SearchError.of({ _tag: 'Missing' }, 'ayah', undefined, { query: Corpus.#format(selection), candidates: references.map((reference) => reference.join(':')) }) : Effect.succeed(selected);
             }),
             Effect.flatMap(Effect.validate((reference) => this.ayah(reference))),
             Effect.mapError((missing) => (Array.isArray(missing) ? SearchError.of({ _tag: 'Missing' }, 'ayah text', undefined, { query: missing.map(Struct.get('query')).join(', ') }) : missing)),
