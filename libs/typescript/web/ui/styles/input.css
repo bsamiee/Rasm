@@ -301,3 +301,257 @@
 
     [part~='suggestion'] { flex: 1; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; color: var(--color-muted); white-space: pre; cursor: pointer; }
 }
+
+/* --- [HANDLES] ---------------------------------------------------------------------- */
+
+@layer components {
+    [part~='Field-group']:has(> :is([part~='InputSlider-control'], [part~='InputXyPad-control'], [part~='InputColor-editor'], [part~='InputGradient-editor'])) { display: grid; grid-template-columns: minmax(0, 1fr); inline-size: 100%; }
+
+    :is([part~='InputSlider-control'], [part~='InputXyPad-control'], [part~='InputGradient-track']) {
+        --handle: calc(var(--control-size) / 2);
+
+        position: relative;
+        touch-action: none;
+
+        > input { inset-block-start: 50%; inset-inline-start: 50%; pointer-events: none; }
+
+        &[data-disabled] { cursor: not-allowed; }
+    }
+
+    :is([part~='InputSlider-thumb'], [part~='InputXyPad-handle'], [part~='InputGradient-stop']) {
+        position: absolute;
+        box-sizing: border-box;
+        inline-size: var(--handle);
+        block-size: var(--handle);
+        pointer-events: none;
+        background: var(--color-canvas);
+        border: var(--focus-ring) solid var(--tone-fill, var(--color-accent-fill));
+        border-radius: 50%;
+        box-shadow: var(--shadow-raised);
+
+        [data-disabled] > & { background: var(--color-panel); border-color: var(--color-disabled); }
+
+        @media (forced-colors: active) { background: Canvas; border-color: ButtonText; }
+    }
+
+    :is([part~='InputSlider-control'], [part~='InputXyPad-control'], [part~='InputGradient-track']):has(> input:focus-visible) { outline: var(--focus-ring) solid var(--tone-border); outline-offset: var(--focus-ring); border-radius: var(--radius-control); }
+
+    /* --- [SLIDER] */
+
+    [part~='InputSlider-control'] {
+        --line: calc(var(--handle) / 4);
+
+        block-size: var(--control-size);
+        margin-inline: calc(var(--handle) / 2);
+
+        &::before { position: absolute; inset-block: 0; inset-inline: calc(var(--handle) / -2); content: ''; }
+
+        &[data-axis='block'] { inline-size: var(--control-size); block-size: var(--slider-length, 10rem); margin-block: calc(var(--handle) / 2); margin-inline: 0; }
+    }
+
+    [part~='InputSlider-track'] {
+        position: absolute;
+        inset-block: calc(50% - var(--line) / 2);
+        inset-inline: calc(var(--handle) / -2);
+        overflow: clip;
+        pointer-events: none;
+        background: var(--slider-paint, var(--color-neutral-tint-pressed));
+        border-radius: var(--line);
+
+        [data-axis='block'] > & { inset-block: calc(var(--handle) / -2); inset-inline: calc(50% - var(--line) / 2); }
+
+        @media (forced-colors: active) { background: Canvas; border: 1px solid CanvasText; }
+    }
+
+    [part~='InputSlider-range'] {
+        position: absolute;
+        inset-block: 0;
+        inset-inline: calc(var(--handle) / 2 + var(--range-start, 0) * (100% - var(--handle))) calc(var(--handle) / 2 + (1 - var(--range-end, 0)) * (100% - var(--handle)));
+        background: var(--slider-fill, var(--tone-fill, var(--color-accent-fill)));
+
+        [data-axis='block'] & { inset-block: calc(var(--handle) / 2 + (1 - var(--range-end, 0)) * (100% - var(--handle))) calc(var(--handle) / 2 + var(--range-start, 0) * (100% - var(--handle))); inset-inline: 0; }
+
+        [data-empty] & { background: none; }
+
+        @media (forced-colors: active) { background: Highlight; }
+    }
+
+    [part~='InputSlider-thumb'] {
+        inset-block-start: calc(50% - var(--handle) / 2);
+        inset-inline-start: calc(var(--handle-inline, 0) * 100% - var(--handle) / 2);
+
+        [data-axis='block'] > & { inset-block: auto calc(var(--handle-block, 0) * 100% - var(--handle) / 2); inset-inline-start: calc(50% - var(--handle) / 2); }
+    }
+
+    [part~='InputSlider-mark'] {
+        position: absolute;
+        inset-block-start: calc(50% + var(--handle) / 2);
+        inset-inline-start: calc(var(--mark, 0) * 100%);
+        display: grid;
+        justify-items: center;
+        inline-size: 0;
+        font-size: var(--text--1);
+        color: var(--color-muted);
+        white-space: nowrap;
+        pointer-events: none;
+
+        &::before { inline-size: var(--border-width); block-size: var(--line); content: ''; background: currentcolor; }
+
+        [data-axis='block'] > & { inset-block: auto calc(var(--mark, 0) * 100%); inset-inline-start: calc(50% + var(--handle) / 2); grid-auto-flow: column; align-items: center; block-size: 0; inline-size: auto; }
+    }
+
+    [part~='InputSlider-control']:has(> [part~='InputSlider-mark']:not(:empty)) { margin-block-end: 1lh; }
+
+    /* --- [RULER] */
+
+    [part~='InputSlider-control'][data-presentation='ruler'] {
+        margin-inline: 0;
+        overflow: clip;
+        cursor: ew-resize;
+
+        &[data-axis='block'] { cursor: ns-resize; }
+    }
+
+    [part~='InputSlider-ticks'] {
+        --tick: var(--border-width);
+        --toward: to right;
+        --origin: calc(50% - var(--tick) / 2 - var(--ruler-value, 0) * var(--ruler-spacing, 1ch));
+
+        position: absolute;
+        inset: 0;
+        pointer-events: none;
+        background:
+            repeating-linear-gradient(var(--toward), var(--color-neutral-text) var(--origin) calc(var(--origin) + var(--tick)), transparent 0 calc(var(--origin) + var(--ruler-spacing, 1ch) * var(--ruler-major, 5))) bottom / 100% 60% no-repeat,
+            repeating-linear-gradient(var(--toward), var(--color-muted) var(--origin) calc(var(--origin) + var(--tick)), transparent 0 calc(var(--origin) + var(--ruler-spacing, 1ch))) bottom / 100% 35% no-repeat;
+
+        &:dir(rtl) { --toward: to left; }
+
+        [data-axis='block'] > & {
+            --toward: to top;
+
+            background-position: right;
+            background-size: 60% 100%, 35% 100%;
+        }
+
+        [data-bounded] > & {
+            --minimum: calc(50% - var(--tick) / 2 + (var(--ruler-minimum, 0) - var(--ruler-value, 0)) * var(--ruler-spacing, 1ch));
+            --maximum: calc(50% + var(--tick) / 2 + (var(--ruler-maximum, 0) - var(--ruler-value, 0)) * var(--ruler-spacing, 1ch));
+
+            mask: linear-gradient(var(--toward), transparent var(--minimum), currentcolor 0 var(--maximum), transparent 0);
+        }
+
+        @media (forced-colors: active) { forced-color-adjust: none; background-color: Canvas; --color-neutral-text: CanvasText; --color-muted: CanvasText; }
+    }
+
+    [part~='InputSlider-needle'] {
+        position: absolute;
+        inset-block: 0;
+        inset-inline-start: calc(50% - var(--focus-ring) / 2);
+        inline-size: var(--focus-ring);
+        pointer-events: none;
+        background: var(--tone-fill, var(--color-accent-fill));
+
+        [data-axis='block'] > & { inset-block: calc(50% - var(--focus-ring) / 2) auto; inset-inline: 0; inline-size: auto; block-size: var(--focus-ring); }
+
+        @media (forced-colors: active) { background: Highlight; }
+    }
+
+    /* --- [STARS] */
+
+    [part~='InputSlider-control'][data-presentation='stars'] {
+        display: flex;
+        inline-size: fit-content;
+        margin-inline: 0;
+
+        &::before { content: none; }
+    }
+
+    [part~='InputSlider-star'] {
+        inline-size: var(--control-size);
+        block-size: var(--control-size);
+        pointer-events: none;
+        background: linear-gradient(to right, var(--tone-fill, var(--color-accent-fill)) calc(var(--star-fill, 0) * 100%), var(--color-neutral-border) 0);
+        clip-path: var(--star-shape, polygon(50% 8%, 61% 38%, 93% 39%, 68% 58%, 77% 89%, 50% 71%, 23% 89%, 32% 58%, 7% 39%, 39% 38%));
+
+        &:dir(rtl) { background: linear-gradient(to left, var(--tone-fill, var(--color-accent-fill)) calc(var(--star-fill, 0) * 100%), var(--color-neutral-border) 0); }
+
+        @media (forced-colors: active) { forced-color-adjust: none; background: linear-gradient(to right, Highlight calc(var(--star-fill, 0) * 100%), GrayText 0); }
+    }
+
+    /* --- [XY_PAD] */
+
+    [part~='InputXyPad-control'] { block-size: var(--xy-pad-size, 10rem); cursor: crosshair; background: var(--color-panel); border: var(--border-width) solid var(--color-neutral-border); border-radius: var(--radius-control); }
+
+    [part~='InputXyPad-content'] {
+        position: absolute;
+        inset: 0;
+        overflow: clip;
+        pointer-events: none;
+        border-radius: inherit;
+
+        > * { position: absolute; inset: 0; inline-size: 100%; block-size: 100%; object-fit: cover; }
+    }
+
+    [part~='InputXyPad-handle'] { inset-block-end: calc(var(--handle-block, 0) * 100% - var(--handle) / 2); inset-inline-start: calc(var(--handle-inline, 0) * 100% - var(--handle) / 2); }
+
+    [part~='InputXyPad-region'] {
+        position: absolute;
+        inset-block: calc(var(--region-top, 0) * 100%) calc(var(--region-bottom, 0) * 100%);
+        inset-inline: calc(var(--region-left, 0) * 100%) calc(var(--region-right, 0) * 100%);
+        cursor: move;
+        outline: var(--border-width) solid var(--color-canvas);
+        box-shadow: 0 0 0 100vmax var(--color-scrim);
+    }
+
+    [part~='InputXyPad-control']:has(> [part~='InputXyPad-region']) { clip-path: inset(calc(var(--handle) / -2) round var(--radius-control)); }
+
+    /* --- [COLOR] */
+
+    :is([part~='InputColor-editor'], [part~='InputGradient-editor']) { display: grid; gap: var(--space-2xs); min-inline-size: 0; }
+
+    [part~='InputColor-gamutEdge'] { mix-blend-mode: difference; stroke: var(--color-canvas); stroke-width: 1px; }
+
+    [part~='InputColor-editor'] [part~='InputXyPad-handle'] { outline: var(--border-width) solid var(--color-neutral-text); background: var(--swatch, transparent); border-color: var(--color-canvas); }
+
+    [part~='InputColor-hue'] { --slider-fill: none; --slider-paint: var(--hue-gradient, none); }
+
+    [part~='InputColor-opacity'] { --slider-fill: none; --slider-paint: linear-gradient(to right, transparent, var(--swatch, transparent)), repeating-conic-gradient(var(--color-neutral-border) 0 25%, var(--color-canvas) 0 50%) 0 0 / 10px 10px; }
+
+    :is([part~='InputColor-hue'], [part~='InputColor-opacity']) [part~='InputSlider-track']:dir(rtl) { scale: -1 1; }
+
+    :is([part~='InputColor-details'], [part~='InputColor-swatches'], [part~='InputGradient-actions']) { display: flex; flex-wrap: wrap; gap: var(--space-3xs); align-items: center; }
+
+    [part~='InputColor-details'] > input { inline-size: 12ch; font-family: var(--font-code); }
+
+    [part~='swatch'] {
+        flex: none;
+        inline-size: var(--control-size);
+        block-size: var(--control-size);
+        padding: 0;
+        forced-color-adjust: none;
+        background:
+            linear-gradient(var(--swatch, transparent) 0 0),
+            repeating-conic-gradient(var(--color-neutral-border) 0 25%, var(--color-canvas) 0 50%) 0 0 / 10px 10px;
+        border: var(--border-width) solid var(--color-neutral-border);
+        border-radius: var(--radius-control);
+
+        &[aria-pressed='true'] { outline: var(--focus-ring) solid var(--color-accent-fill); outline-offset: var(--border-width); }
+    }
+
+    /* --- [GRADIENT] */
+
+    [part~='InputGradient-track'] { block-size: var(--control-size); margin-inline: calc(var(--handle) / 2); cursor: copy; }
+
+    [part~='InputGradient-bar'] { position: absolute; inset-block: 0; inset-inline: calc(var(--handle) / -2); forced-color-adjust: none; background: var(--gradient, none); border: var(--border-width) solid var(--color-neutral-border); border-radius: var(--radius-control); }
+
+    [part~='InputGradient-stop'] {
+        inset-block-start: calc(50% - var(--handle) / 2);
+        inset-inline-start: calc(var(--handle-inline, 0) * 100% - var(--handle) / 2);
+        outline: var(--border-width) solid var(--color-neutral-text);
+        forced-color-adjust: none;
+        background: var(--swatch, transparent);
+        border-color: var(--color-canvas);
+
+        &[data-selected] { z-index: 1; border-color: var(--color-accent-fill); }
+    }
+}
