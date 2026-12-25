@@ -525,7 +525,12 @@
             }
             {
               name = "codegen";
-              key_files = [ "infra/Pulumi.json" ];
+              key_files = [
+                "infra/Pulumi.json"
+              ]
+              ++ map (lib.path.removePrefix ../..) (
+                lib.fileset.toList (lib.fileset.fileFilter (file: file.name == "codegen.ts") ../..)
+              );
               timeout_seconds = 1800;
               run = "flakenv exec -- nx run-many -t codegen -p 'tag:npm:*' || echo 'codegen failed, so type-aware rules of `hk` read the sources generated before' >&2";
             }
