@@ -257,12 +257,12 @@ public static class PromptOptions {
                     .Bind(pick => Committed(point, state, pick.Point, doc, changed))))),
             (Property<TState, System.Drawing.Color> color, Option<System.Drawing.Color> start, _, _) => Some(Row(property, current, (getter, doc, name) =>
                 use(() => new OptionColor(Conversions.Unset(start), allowAlpha: true)).Bind(holder =>
-                    IO.lift(() => Indexed(getter.AddOptionColor(name, ref holder)))
+                    IO.lift(() => Indexed(name, getter.AddOptionColor(name, ref holder)))
                         .Map(index => new PromptOption<T>(index, _ => IO.lift(() => holder.CurrentValue)
                             .Bind(value => Committed(color, state, value, doc, changed))))))),
             (Property<TState, string> text, Option<string> start, Domain<string>.Text, _) => Some(Row(property, current, (getter, doc, name) =>
                 use(() => new OptionString(Conversions.Unset(start))).Bind(holder =>
-                    IO.lift(() => Indexed(getter.AddOptionString(name, ref holder)))
+                    IO.lift(() => Indexed(name, getter.AddOptionString(name, ref holder)))
                         .Map(index => new PromptOption<T>(index, _ => IO.lift(() => holder.CurrentValue)
                             .Bind(value => IO.lift(text.Domain(state).Entered(value, text.Name)))
                             .Bind(value => Committed(text, state, value, doc, changed))))))),
@@ -324,7 +324,7 @@ public static class PromptOptions {
         GetBaseClass getter, LocalizeStringPair name, (TValue Cleared, TValue Set) values, bool current, Func<TValue, IO<T>> chosen) where TValue : notnull
         => IO.lift((Worded(values.Cleared), Worded(values.Set)).Apply(static (no, yes) => (No: no, Yes: yes)).As())
             .Bind(words => use(() => new OptionToggle(current, words.No, words.Yes)))
-            .Bind(holder => IO.lift(() => Indexed(getter.AddOptionToggle(name, ref holder)))
+            .Bind(holder => IO.lift(() => Indexed(name, getter.AddOptionToggle(name, ref holder)))
                 .Map(index => new PromptOption<T>(index, _ => IO.lift(() => holder.CurrentValue).Bind(flag => chosen(flag ? values.Set : values.Cleared)))));
 
     private static IO<PromptOption<T>> ListedValues<TValue, T>(GetBaseClass getter, LocalizeStringPair name, Seq<TValue> items, Option<TValue> current, Func<TValue, IO<T>> chosen)
@@ -335,11 +335,11 @@ public static class PromptOptions {
            select option;
 
     private static IO<PromptOption<T>> Listed<T>(GetBaseClass getter, LocalizeStringPair name, Seq<LocalizeStringPair> words, Option<int> current, Func<int, IO<T>> chosen)
-        => IO.lift(() => Indexed(getter.AddOptionList(name, words, current.IfNone(0))))
+        => IO.lift(() => Indexed(name, getter.AddOptionList(name, words, current.IfNone(0))))
             .Map(index => new PromptOption<T>(index, option => chosen(option.CurrentListOptionIndex)));
 
     private static IO<PromptOption<T>> Plain<T>(GetBaseClass getter, LocalizeStringPair name, Option<string> shown, bool hidden, Func<IO<T>> chosen)
-        => IO.lift(() => Indexed(getter.AddOption(name, shown.Filter(CommandLineOption.IsValidOptionValueName)
+        => IO.lift(() => Indexed(name, getter.AddOption(name, shown.Filter(CommandLineOption.IsValidOptionValueName)
             .Map(static text => new LocalizeStringPair(text, text)).ValueUnsafe(), hidden)))
             .Map(index => new PromptOption<T>(index, _ => chosen()));
 
@@ -354,10 +354,10 @@ public static class PromptOptions {
                     int.CreateSaturating(double.Round(seed, MidpointRounding.ToEven)),
                     low.Map(static lower => int.CreateSaturating(double.Ceiling(lower))).IfNone(int.MinValue),
                     high.Map(static upper => int.CreateSaturating(double.Floor(upper))).IfNone(int.MaxValue)))
-                .Bind(holder => IO.lift(() => Indexed(getter.AddOptionInteger(name, ref holder)))
+                .Bind(holder => IO.lift(() => Indexed(name, getter.AddOptionInteger(name, ref holder)))
                     .Map(index => new PromptOption<T>(index, _ => IO.lift(() => scale.Notation.Based(holder.CurrentValue, length)).Bind(chosen)))),
             _ => use(() => low.IsNone && high.IsNone ? new OptionDouble(seed) : new OptionDouble(seed, Conversions.Unset(low), Conversions.Unset(high)))
-                .Bind(holder => IO.lift(() => Indexed(getter.AddOptionDouble(
+                .Bind(holder => IO.lift(() => Indexed(name, getter.AddOptionDouble(
                         name, ref holder, scale.Notation.Symbol(length).Map(symbol => string.Create(LocalText.Culture, $"{name.Local} ({symbol})")).ValueUnsafe())))
                     .Map(index => new PromptOption<T>(index, _ => IO.lift(() => scale.Notation.Based(holder.CurrentValue, length)).Bind(chosen)))),
         };
@@ -390,7 +390,7 @@ public static class PromptOptions {
             .Filter(_ => end.Refusal.IsNone && !scale.Signed && scale.Curve is not ScaleCurve.Periodic)
             .Bind(value => Conversions.Present(scale.Notation.Shown(value, length)));
 
-    private static Fin<int> Indexed(int index) => Fault.Unless(index > 0, RhinoReason.Declined, index).Map(_ => index);
+    private static Fin<int> Indexed(LocalizeStringPair name, int index) => Fault.Unless(index > 0, RhinoReason.Declined, name.English).Map(_ => index);
 
     // --- [WORDS]
 
