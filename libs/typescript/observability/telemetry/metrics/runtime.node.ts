@@ -165,7 +165,7 @@ const readSystem = Effect.fnUntraced(function* ({ memory, interfaces }: SystemSt
                     [METRIC_SYSTEM_NETWORK_IO, size(transfer.bytes), attributes],
                     [METRIC_SYSTEM_NETWORK_PACKET_COUNT, transfer.packets, attributes],
                     [METRIC_SYSTEM_NETWORK_ERRORS, transfer.errors, attributes],
-                    [METRIC_SYSTEM_NETWORK_PACKET_DROPPED, transfer.dropped, attributes],
+                    [METRIC_SYSTEM_NETWORK_PACKET_DROPPED, transfer.drops, attributes],
                 ];
             }),
         ),
@@ -175,13 +175,13 @@ const readSystem = Effect.fnUntraced(function* ({ memory, interfaces }: SystemSt
 const readHeap = Effect.sync((): Readings => getHeapSpaceStatistics().flatMap((space) => Record.collect(SPACES, (metric, field) => [metric, space[field], { [ATTR_V8JS_HEAP_SPACE_NAME]: space.space_name }] as const)));
 
 const watchResources = Effect.sync(() => {
-    const seen = new Set<string>();
+    const observedTypes = new Set<string>();
     return (): Readings => {
         const active = Array.groupBy(process.getActiveResourcesInfo(), Function.identity);
         Record.keys(active).forEach((type) => {
-            seen.add(type);
+            observedTypes.add(type);
         });
-        return Array.fromIterable(seen).map((type) => [METRIC_V8JS_RESOURCE_ACTIVE, active[type]?.length ?? 0, { [ATTR_V8JS_RESOURCE_TYPE]: type }]);
+        return Array.fromIterable(observedTypes).map((type) => [METRIC_V8JS_RESOURCE_ACTIVE, active[type]?.length ?? 0, { [ATTR_V8JS_RESOURCE_TYPE]: type }]);
     };
 });
 
@@ -244,8 +244,8 @@ const runtimeMetrics = (
     return Effect.gen(function* () {
         const statistics = yield* SystemStatistics;
         yield* garbageCollection === false ? Effect.void : recordCollections(garbageCollection);
-        const watched = yield* Effect.all([...(resources ? [watchResources] : []), ...(eventLoop === false ? [] : [watchEventLoop(eventLoop)])]);
-        const reads = [...((options.process ?? true) ? [readProcess(statistics)] : []), ...(heap ? [readHeap] : []), ...(system ? [readSystem(statistics)] : []), ...watched.map(Effect.sync<Readings>)];
+        const samplers = yield* Effect.all([...(resources ? [watchResources] : []), ...(eventLoop === false ? [] : [watchEventLoop(eventLoop)])]);
+        const reads = [...((options.process ?? true) ? [readProcess(statistics)] : []), ...(heap ? [readHeap] : []), ...(system ? [readSystem(statistics)] : []), ...samplers.map(Effect.sync<Readings>)];
         const read = Effect.map(Effect.all(reads), Array.flatten);
         return Layer.merge(observableMetrics(INSTRUMENTS, read), fibers ? Metric.enableRuntimeMetricsLayer : Layer.empty);
     }).pipe(Layer.unwrap);

@@ -55,11 +55,11 @@ class SystemStatistics extends Context.Service<
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const traffic = Schema.decodeUnknownResult(Schema.Tuple([Schema.NonEmptyString, Transfer, Transfer]));
-const transfer = ([bytes, packets, errors, dropped]: typeof Transfer.Type) => ({ bytes, packets, errors, dropped });
+const transfer = ([bytes, packets, errors, drops]: typeof Transfer.Type) => ({ bytes, packets, errors, drops });
 const network = (rows: Iterable<string>) =>
     Array.filterMap(rows, (line) => {
         const [device, ...values] = line.trim().split(/:\s*|\s+/v);
-        return traffic([device, ...Array.chunksOf(values, Transfer.elements.length)]).pipe(Result.map(([name, received, sent]) => ({ name, traffic: { [NETWORK_IO_DIRECTION_VALUE_RECEIVE]: transfer(received), [NETWORK_IO_DIRECTION_VALUE_TRANSMIT]: transfer(sent) } })));
+        return traffic([device, ...Array.chunksOf(values, Transfer.elements.length)]).pipe(Result.map(([name, inbound, outbound]) => ({ name, traffic: { [NETWORK_IO_DIRECTION_VALUE_RECEIVE]: transfer(inbound), [NETWORK_IO_DIRECTION_VALUE_TRANSMIT]: transfer(outbound) } })));
     });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

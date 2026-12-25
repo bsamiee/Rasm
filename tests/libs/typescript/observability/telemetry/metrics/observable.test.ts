@@ -31,14 +31,14 @@ layer(
                     ),
                 ),
             );
-            const before = yield* Ref.get(reads);
+            const initialReads = yield* Ref.get(reads);
             const expected = (read: number) => [
                 { id: 'pool.requests', attributes: { unit: '{request}' }, state: { count: read * 10, incremental: true } },
                 { id: 'pool.connections', attributes: { unit: '{connection}', pool: 'primary' }, state: { count: 5 - read, incremental: false } },
                 { id: 'pool.wait', attributes: { unit: 's' }, state: { value: read / 2 } },
             ];
-            assert.sameDeepMembers(yield* snapshot, expected(before + 1));
-            assert.sameDeepMembers(yield* snapshot, expected(before + 2));
+            assert.sameDeepMembers(yield* snapshot, expected(initialReads + 1));
+            assert.sameDeepMembers(yield* snapshot, expected(initialReads + 2));
         }),
     );
 
@@ -55,8 +55,8 @@ layer(
                     ),
                 ),
             );
-            const seen = Effect.map(snapshot, (entries) => entries.map(({ attributes }) => attributes?.['pool']));
-            assert.sameMembers(yield* seen, ['primary', 'replica']);
+            const poolNames = Effect.map(snapshot, (entries) => entries.map(({ attributes }) => attributes?.['pool']));
+            assert.sameMembers(yield* poolNames, ['primary', 'replica']);
             yield* Ref.set(pools, { primary: 1, replica: undefined, archive: 3 });
             yield* snapshot;
             yield* Ref.set(pools, { archive: 5, primary: 2 });
@@ -73,8 +73,8 @@ layer(
     it.effect(
         'leaves no series behind its scope',
         Effect.fnUntraced(function* () {
-            const during = yield* snapshot.pipe(Effect.provide(observableMetrics(instruments, Effect.succeed([['pool.wait', 1]]))));
-            assert.lengthOf(during, 1);
+            const scopedSnapshot = yield* snapshot.pipe(Effect.provide(observableMetrics(instruments, Effect.succeed([['pool.wait', 1]]))));
+            assert.lengthOf(scopedSnapshot, 1);
             assert.deepStrictEqual(yield* snapshot, []);
         }),
     );

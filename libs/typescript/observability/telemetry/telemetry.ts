@@ -105,7 +105,7 @@ const Telemetry = {
     countDropped,
     environment: <Options extends Pick<TelemetryOptions, 'level' | 'filter' | 'refused'>>(options: Options) =>
         Config.all({ level: LogRecord.setting('level', (name) => Config.schema(Level, name)), filter: LogRecord.setting('filter', (name) => Config.Record(Schema.String, Level, name, { trim: true })) }).pipe(
-            Config.map(({ level, filter }) => ({ ...options, level: level.stated ?? options.level, filter: { ...options.filter, ...filter.stated }, refused: [...level.refused, ...filter.refused] })),
+            Config.map(({ level, filter }) => ({ ...options, level: level.value ?? options.level, filter: { ...options.filter, ...filter.value }, refused: [...level.refused, ...filter.refused] })),
         ),
     isExported: (signal: 'LOGS' | 'METRICS' | 'TRACES', options: TelemetryOptions = {}) =>
         Config.all({

@@ -88,11 +88,11 @@ const LogRecord = {
     setting: <A>(name: string, config: (name: string) => Config.Config<A>) =>
         config(name).pipe(
             Config.option,
-            Config.map((value) => ({ stated: Option.getOrUndefined(value), refused: [] })),
+            Config.map((value) => ({ value: Option.getOrUndefined(value), refused: [] })),
             Config.orElse((error) =>
                 Config.String(name).pipe(
                     Config.option,
-                    Config.map((value) => ({ stated: undefined, refused: [{ setting: `log.${name}`, value, error }] })),
+                    Config.map((value) => ({ value: undefined, refused: [{ setting: `log.${name}`, value, error }] })),
                 ),
             ),
             Config.nested('log'),

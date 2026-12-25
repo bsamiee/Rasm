@@ -4,7 +4,7 @@ import process from 'node:process';
 import { DatabaseSync } from 'node:sqlite';
 import { systemError } from '@rasm/process/system-error';
 import { Array, ByteSize, Clock, Console, Duration, Effect, Exit, Formatter, Logger, MutableRef, Option, type PlatformError, Schema, SchemaTransformation, Scope } from 'effect';
-import { LogFile } from '#/logs/log-file';
+import { LogFile } from '#/logs/file';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -54,7 +54,7 @@ const RotatingFile = {
                 oldestFirst(1),
                 Array.filter(({ info }) => now - Number(info.mtimeMs) >= lifetime),
             );
-        const expire = (now: number) => Effect.flatMap(findExpired(now), (expired) => attempt('expire', () => expired.forEach(({ index }) => rmSync(LogFile.backup(file, index), { force: true }))));
+        const expire = (now: number) => Effect.flatMap(findExpired(now), (files) => attempt('expire', () => files.forEach(({ index }) => rmSync(LogFile.backup(file, index), { force: true }))));
         const rotate = oldestFirst(0).pipe(Effect.flatMap((existing) => attempt('rotate', () => existing.forEach(({ index }) => (index === policy.backups ? rmSync(LogFile.backup(file, index), { force: true }) : renameSync(LogFile.backup(file, index), LogFile.backup(file, index + 1)))))));
         const append = Effect.fnUntraced(function* (records: Uint8Array) {
             const now = yield* Clock.currentTimeMillis;

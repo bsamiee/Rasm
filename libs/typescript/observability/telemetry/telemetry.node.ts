@@ -149,10 +149,10 @@ const reportEnd = Effect.fnUntraced(function* (path: Option.Option<string>, refu
         process.removeListener('uncaughtExceptionMonitor', logUncaught).removeListener('uncaughtException', endAfterExport);
     };
     const endAfterExport = (error: Error) => {
-        Array.liftPredicate(() => process.listenerCount('uncaughtException') === 1)(error).forEach((lost) => {
+        Array.liftPredicate(() => process.listenerCount('uncaughtException') === 1)(error).forEach((uncaught) => {
             Effect.runCallbackWith(services)(flush.pipe(Effect.andThen(Effect.sync(detach)), Effect.andThen(Effect.yieldNow)), {
                 onExit: () => {
-                    throw lost;
+                    throw uncaught;
                 },
             });
         });
@@ -192,13 +192,7 @@ const start = Effect.fnUntraced(function* <R>(options: NodeOptions, systemLog: (
     const record = LogRecord.make({ ...resource, attributes: { [ATTR_PROCESS_PID]: process.pid, ...resource.attributes } });
     const json = Logger.map(record, Formatter.formatJson);
     const pretty = Logger.consolePrettyTty();
-    const terminal = process.stderr.isTTY
-        ? [
-              Logger.make((entry: Logger.Options<unknown>) => {
-                  Array.liftPredicate(({ logLevel }: Logger.Options<unknown>) => LogLevel.isGreaterThanOrEqualTo(logLevel, 'Warn'))(entry).forEach(pretty.log);
-              }),
-          ]
-        : [];
+    const terminal = process.stderr.isTTY ? [Logger.make((entry: Logger.Options<unknown>) => (LogLevel.isGreaterThanOrEqualTo(entry.logLevel, 'Warn') ? pretty.log(entry) : undefined))] : [];
     const loggers = options.loggers ?? (file === undefined ? [Logger.withConsoleError(json)] : [...Option.toArray(path).map((logPath) => RotatingFile.toLogger(json, logPath, rotation)), ...terminal]);
     return Layer.effectDiscard(reportEnd(path, refused)).pipe(
         Layer.provideMerge(quietFor === undefined ? Layer.empty : watchFibers(quietFor)),
@@ -233,10 +227,10 @@ const NodeTelemetry = {
             backups: LogRecord.setting('backups', (name) => Config.schema(RotatingFile.Backups, name)),
         }).pipe(
             Config.map(({ shared, target, size, age, backups }) => {
-                const rotatedFile = { ...file, size: size.stated ?? file?.size, age: age.stated ?? file?.age, backups: backups.stated ?? file?.backups };
+                const rotatedFile = { ...file, size: size.value ?? file?.size, age: age.value ?? file?.age, backups: backups.value ?? file?.backups };
                 return {
                     ...shared,
-                    ...Match.value(target.stated).pipe(
+                    ...Match.value(target.value).pipe(
                         Match.when('file', () => ({ file: { ...rotatedFile, whileExported: true } })),
                         Match.when('stderr', Function.constant({})),
                         Match.orElse(() => (file === undefined ? { loggers } : { file: rotatedFile })),

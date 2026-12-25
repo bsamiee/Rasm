@@ -18,7 +18,7 @@ it.live(
                 yield* Effect.withSpan(Effect.void, `span ${moment}`);
                 yield* Metric.update(Metric.counter('worker.messages'), 1);
             });
-            const refused = yield* Effect.gen(function* () {
+            const droppedLogCounts = yield* Effect.gen(function* () {
                 yield* record('before');
                 yield* BrowserTelemetry.use(({ enable }) => enable);
                 yield* record('during');
@@ -34,7 +34,7 @@ it.live(
                     ['/otlp/v1/metrics', 'Bearer page', 'worker.messages'],
                 ],
             );
-            assert.deepStrictEqual(refused, [2]);
+            assert.deepStrictEqual(droppedLogCounts, [2]);
         },
         Effect.provideService(Metric.MetricRegistry, new Map()),
     ),

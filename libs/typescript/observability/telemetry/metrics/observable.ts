@@ -40,13 +40,12 @@ const observableMetrics = <const Name extends string, R = never>(instruments: In
                                 MutableHashMap.remove(currentReadings, key);
                                 return value;
                             });
+                        const incremental = kind === 'counter';
                         const noopHooks = { update: Function.constVoid, modify: Function.constVoid };
                         MutableHashMap.set(
                             series,
                             key,
-                            kind === 'gauge'
-                                ? Metric.registerUnsafe(Metric.gauge(name, options), context, { ...noopHooks, get: () => ({ value: next() }) })
-                                : Metric.registerUnsafe(Metric.counter(name, { ...options, incremental: kind === 'counter' }), context, { ...noopHooks, get: () => ({ count: next(), incremental: kind === 'counter' }) }),
+                            kind === 'gauge' ? Metric.registerUnsafe(Metric.gauge(name, options), context, { ...noopHooks, get: () => ({ value: next() }) }) : Metric.registerUnsafe(Metric.counter(name, { ...options, incremental }), context, { ...noopHooks, get: () => ({ count: next(), incremental }) }),
                         );
                         MutableHashMap.remove(pendingReadings, key);
                     });
