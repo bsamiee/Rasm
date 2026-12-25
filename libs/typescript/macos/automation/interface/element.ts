@@ -1,4 +1,4 @@
-import { Schema, Struct } from 'effect';
+import { Option, Schema, Struct } from 'effect';
 import { Shortcut } from '#/interface/shortcut';
 import { omitDefault } from '#/omit-default';
 
@@ -24,20 +24,11 @@ const scalars = [
     Schema.TaggedStruct('refused', { error: Schema.Int }),
 ] as const;
 
-type AttributeValue<Reference> =
-    | (typeof scalars)[number]['Type']
-    | { readonly _tag: 'element'; readonly id: Reference }
-    | { readonly _tag: 'list'; readonly values: readonly AttributeValue<Reference>[] }
-    | { readonly _tag: 'record'; readonly fields: Readonly<Record<string, AttributeValue<Reference>>> };
+type AttributeValue<Reference> = (typeof scalars)[number]['Type'] | { readonly _tag: 'element'; readonly id: Reference } | { readonly _tag: 'list'; readonly values: readonly AttributeValue<Reference>[] } | { readonly _tag: 'record'; readonly fields: Readonly<Record<string, AttributeValue<Reference>>> };
 
 const attributeValue = <Reference>(reference: Schema.Codec<Reference>): Schema.Codec<AttributeValue<Reference>> => {
     const nested = Schema.suspend((): Schema.Codec<AttributeValue<Reference>> => value);
-    const value: Schema.Codec<AttributeValue<Reference>> = Schema.Union([
-        ...scalars,
-        Schema.TaggedStruct('element', { id: reference }),
-        Schema.TaggedStruct('list', { values: Schema.Array(nested) }),
-        Schema.TaggedStruct('record', { fields: Schema.Record(Schema.String, nested) }),
-    ]);
+    const value: Schema.Codec<AttributeValue<Reference>> = Schema.Union([...scalars, Schema.TaggedStruct('element', { id: reference }), Schema.TaggedStruct('list', { values: Schema.Array(nested) }), Schema.TaggedStruct('record', { fields: Schema.Record(Schema.String, nested) })]);
     return value;
 };
 const AttributeValue = attributeValue(Schema.Int);
@@ -70,8 +61,7 @@ const control = {
     valueDescription: Schema.optionalKey(Schema.String),
     orientation: Schema.optionalKey(Schema.Literals(['horizontal', 'vertical'])),
     composing: Schema.optionalKey(TextRange),
-    enabled: Schema.optionalKey(Schema.Boolean),
-    focused: Schema.optionalKey(Schema.Boolean),
+    ...Struct.Record(['enabled', 'focused'], Schema.optionalKey(Schema.Boolean)),
     selected: Schema.optionalKey(Schema.Literals(['attribute', 'marked'])),
     frame: Schema.optionalKey(Frame),
     opens: Schema.optionalKey(Ref),
@@ -79,8 +69,7 @@ const control = {
     popup: Schema.optionalKey(Schema.Literals(['menu', 'listbox', 'tree', 'grid', 'dialog'])),
     alternate: Schema.optionalKey(Ref),
     placeholder: Schema.optionalKey(Schema.String),
-    level: Schema.optionalKey(Schema.Finite),
-    index: Schema.optionalKey(Schema.Finite),
+    ...Struct.Record(['level', 'index'], Schema.optionalKey(Schema.Finite)),
     expanded: Schema.optionalKey(Schema.Boolean),
     actions: Schema.String.pipe(Schema.Array, Schema.optionalKey),
     alternateUIVisible: Schema.optionalKey(Schema.Boolean),
@@ -90,8 +79,7 @@ const control = {
     column: Schema.optionalKey(Schema.String),
     scroll: Schema.optionalKey(Schema.Struct({ contentSize: Schema.optionalKey(Point), horizontalScrollBar: Schema.optionalKey(Schema.Finite), verticalScrollBar: Schema.optionalKey(Schema.Finite) })),
     selectedTextRanges: TextRange.pipe(Schema.Array, Schema.optionalKey),
-    numberOfCharacters: Schema.optionalKey(Schema.Finite),
-    insertionPointLineNumber: Schema.optionalKey(Schema.Finite),
+    ...Struct.Record(['numberOfCharacters', 'insertionPointLineNumber'], Schema.optionalKey(Schema.Finite)),
     runs,
     invalid: Schema.optionalKey(Schema.Literals(['true', 'grammar', 'spelling'])),
     required: Schema.optionalKey(Schema.Boolean),
@@ -101,22 +89,15 @@ const container = {
     ref: Ref,
     locator: Locator,
     kind: Schema.Literals(['window', 'dialog', 'panel', 'sheet', 'popover', 'drawer', 'prompt', 'menuBar', 'statusItem', 'menu', 'toolbar', 'web']),
-    title: Schema.optionalKey(Schema.String),
-    help: Schema.optionalKey(Schema.String),
-    document: Schema.optionalKey(Schema.String),
-    edited: Schema.optionalKey(Schema.Boolean),
-    fullScreen: Schema.optionalKey(Schema.Boolean),
-    minimized: Schema.optionalKey(Schema.Boolean),
-    loaded: Schema.optionalKey(Schema.Boolean),
+    ...Struct.Record(['title', 'help', 'document'], Schema.optionalKey(Schema.String)),
+    ...Struct.Record(['edited', 'fullScreen', 'minimized', 'loaded'], Schema.optionalKey(Schema.Boolean)),
     loadingProgress: Schema.optionalKey(Schema.Finite),
     window: Schema.optionalKey(WindowNumber),
     frame: Schema.optionalKey(Frame),
     layer: Schema.optionalKey(Schema.Int),
     ...Struct.Record(['closed', 'modal', 'prompting', 'truncated', 'opaque'], omitDefault(Schema.Boolean, false)),
     focused: Schema.optionalKey(Schema.Boolean),
-    default: Schema.optionalKey(Ref),
-    cancel: Schema.optionalKey(Ref),
-    close: Schema.optionalKey(Ref),
+    ...Struct.Record(['default', 'cancel', 'close'], Schema.optionalKey(Ref)),
     windowButtons: Ref.pipe(Schema.Array, Schema.optionalKey),
     text: omitDefault(Schema.Array(Schema.String), []),
     runs,
@@ -130,7 +111,19 @@ interface Branch<Tag extends string> {
 type InterfaceElement = (Schema.Struct.Type<typeof container> & Branch<'container'>) | (Schema.Struct.Type<typeof control> & Branch<'control'>) | (Schema.Struct.Type<typeof option> & Branch<'option'>);
 
 const children = omitDefault(Schema.Array(Schema.suspend((): Schema.Codec<InterfaceElement, Schema.Json> => InterfaceElement)), []);
-const InterfaceElement = Object.assign(Schema.TaggedUnion({ container: { ...container, children }, control: { ...control, children }, option: { ...option, children } }), { AttributeValue, attributeValue, Description: Schema.Struct(description), Frame, Locator, Point, Ref, Scalar, TextRange, WindowNumber });
+const InterfaceElement = Object.assign(Schema.TaggedUnion({ container: { ...container, children }, control: { ...control, children }, option: { ...option, children } }), {
+    AttributeValue,
+    attributeValue,
+    Description: Schema.Struct(description),
+    Frame,
+    Locator,
+    Point,
+    Ref,
+    Scalar,
+    TextRange,
+    textOf: (value: typeof AttributeValue.Type | undefined): Option.Option<string> => (value?._tag === 'text' ? Option.some(value.value) : Option.none()),
+    WindowNumber,
+});
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

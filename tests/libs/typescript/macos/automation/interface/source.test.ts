@@ -12,19 +12,14 @@ import { Spy, TestConsole } from 'effect/testing';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const stated = (failure: unknown) => {
+const searchFacts = (failure: unknown) => {
     assertInstanceOf(failure, SearchError);
     return Struct.pick(failure, ['subject', 'reason', 'query', 'candidates']);
 };
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const TOOLBAR = [['toolbar', 'tool']] as const;
-const CHOICE = Array.append(TOOLBAR, ['choice', 'tool'] as const);
-const SELECT = Array.append(TOOLBAR, ['tool', 'select'] as const);
-const PEN = Array.append(TOOLBAR, ['tool', 'pen'] as const);
-const HAND = Array.append(TOOLBAR, ['tool', 'hand'] as const);
-const CANVAS = Array.append(TOOLBAR, ['region', 'canvas'] as const);
+const { Toolbar } = InterfaceDescription;
 const PANEL = [['panel', 'options']] as const;
 const MENU = [['menu', 'document']] as const;
 const FILE = Array.append(MENU, ['action', 'new'] as const);
@@ -35,18 +30,18 @@ const TOOLS = [
     { id: 'hand', label: 'Hand', shortcut: { key: 'h', modifiers: [] }, help: 'Pan the view' },
 ] as const;
 const toolbarSource = Effect.fnUntraced(function* (script: readonly (typeof TOOLS)[number][] = []) {
-    const held = yield* Ref.make<(typeof TOOLS)[number]>(TOOLS[0]);
+    const current = yield* Ref.make<(typeof TOOLS)[number]>(TOOLS[0]);
     return {
-        held,
+        current,
         source: InterfaceSource.toolbar({
-            activeTool: Ref.get(held),
+            activeTool: Ref.get(current),
             tools: Effect.succeed(TOOLS),
             selectTool: (id) =>
                 Array.findFirst(TOOLS, (tool) => tool.id === id && id !== 'hand').pipe(
-                    Option.map((tool) => Ref.set(held, tool)),
+                    Option.map((tool) => Ref.set(current, tool)),
                     Effect.transposeOption,
                 ),
-            changes: Stream.mapEffect(Stream.fromIterable(script), (tool) => Ref.set(held, tool)),
+            changes: Stream.mapEffect(Stream.fromIterable(script), (tool) => Ref.set(current, tool)),
             pointer: Effect.succeed({ holding: HOLDING }),
         }),
     };
@@ -66,23 +61,23 @@ describe('InterfaceSource.toolbar', () => {
         'describes the active tool as the host reads it, over its listing',
         Effect.fnUntraced(function* () {
             const source = InterfaceSource.toolbar({ activeTool: Effect.succeed({ id: 'pen', label: 'Live Pen', shortcut: { key: 'b', modifiers: ['option'] } }), tools: Effect.succeed(TOOLS), selectTool: () => Effect.void, pointer: Effect.succeed({ holding: HOLDING }) });
-            assert.deepStrictEqual(yield* source.roots, [TOOLBAR]);
-            assert.deepStrictEqual(yield* source.describe({ within: TOOLBAR }), {
+            assert.deepStrictEqual(yield* source.roots, [Toolbar.root]);
+            assert.deepStrictEqual(yield* source.describe({ within: Toolbar.root }), {
                 containers: [
                     {
-                        locator: TOOLBAR,
+                        locator: Toolbar.root,
                         kind: 'toolbar',
                         controls: [
                             {
-                                locator: CHOICE,
+                                locator: Toolbar.choice,
                                 label: { text: 'tool' },
                                 kind: 'choice',
                                 selected: 'attribute',
                                 value: { _tag: 'text', value: 'Live Pen' },
                                 options: [
-                                    { locator: SELECT, label: 'Selection', shortcut: { key: 'v', modifiers: ['shift'] }, help: 'Select a shape' },
-                                    { locator: PEN, label: 'Live Pen', shortcut: { key: 'b', modifiers: ['option'] }, help: 'Draw a path' },
-                                    { locator: HAND, label: 'Hand', shortcut: { key: 'h', modifiers: [] }, help: 'Pan the view' },
+                                    { locator: Toolbar.tool('select'), label: 'Selection', shortcut: { key: 'v', modifiers: ['shift'] }, help: 'Select a shape' },
+                                    { locator: Toolbar.tool('pen'), label: 'Live Pen', shortcut: { key: 'b', modifiers: ['option'] }, help: 'Draw a path' },
+                                    { locator: Toolbar.tool('hand'), label: 'Hand', shortcut: { key: 'h', modifiers: [] }, help: 'Pan the view' },
                                 ],
                             },
                         ],
@@ -97,19 +92,19 @@ describe('InterfaceSource.toolbar', () => {
         'refuses a description within another root',
         Effect.fnUntraced(function* () {
             const { source } = yield* toolbarSource();
-            assert.deepStrictEqual(stated(yield* Effect.flip(source.describe({ within: PANEL }))), { subject: 'toolbar container', reason: { _tag: 'Missing' }, query: Formatter.format(PANEL), candidates: [Formatter.format(TOOLBAR)] });
+            assert.deepStrictEqual(searchFacts(yield* Effect.flip(source.describe({ within: PANEL }))), { subject: 'toolbar container', reason: { _tag: 'Missing' }, query: Formatter.format(PANEL), candidates: [Formatter.format(Toolbar.root)] });
         }),
     );
 
     it.effect.each([
-        { name: 'its option', press: { _tag: 'press', locator: PEN } },
-        { name: 'its label in the choice', press: { _tag: 'press', locator: CHOICE, to: 'Pen' } },
+        { name: 'its option', press: { _tag: 'press', locator: Toolbar.tool('pen') } },
+        { name: 'its label in the choice', press: { _tag: 'press', locator: Toolbar.choice, to: 'Pen' } },
     ] as const)(
         'selects a listed tool by $name',
         Effect.fnUntraced(function* ({ press }) {
-            const { held, source } = yield* toolbarSource();
+            const { current, source } = yield* toolbarSource();
             yield* source.operate(press);
-            assert.strictEqual((yield* Ref.get(held)).id, 'pen');
+            assert.strictEqual((yield* Ref.get(current)).id, 'pen');
         }),
     );
 
@@ -117,37 +112,37 @@ describe('InterfaceSource.toolbar', () => {
         'refuses a selection the host reads back as another tool',
         Effect.fnUntraced(function* () {
             const { source } = yield* toolbarSource();
-            assert.deepStrictEqual(stated(yield* Effect.flip(source.operate({ _tag: 'press', locator: HAND }))), { subject: 'active tool', reason: { _tag: 'Missing' }, query: 'hand', candidates: ['select', 'Selection'] });
+            assert.deepStrictEqual(searchFacts(yield* Effect.flip(source.operate({ _tag: 'press', locator: Toolbar.tool('hand') }))), { subject: 'active tool', reason: { _tag: 'Missing' }, query: 'hand', candidates: ['select', 'Selection'] });
         }),
     );
 
     it.effect.each([
-        { name: 'a number as the tool of a choice', press: { _tag: 'press', locator: CHOICE, to: 5 }, tag: 'IllegalArgumentError' },
-        { name: 'a value for a tool', press: { _tag: 'press', locator: PEN, to: 'Pen' }, tag: 'IllegalArgumentError' },
+        { name: 'a number as the tool of a choice', press: { _tag: 'press', locator: Toolbar.choice, to: 5 }, tag: 'IllegalArgumentError' },
+        { name: 'a value for a tool', press: { _tag: 'press', locator: Toolbar.tool('pen'), to: 'Pen' }, tag: 'IllegalArgumentError' },
         { name: 'a press outside its toolbar', press: { _tag: 'press', locator: PANEL }, tag: 'SearchError' },
     ] as const)(
         'refuses $name',
         Effect.fnUntraced(function* ({ press, tag }) {
-            const { held, source } = yield* toolbarSource();
+            const { current, source } = yield* toolbarSource();
             assert.strictEqual((yield* Effect.flip(source.operate(press)))._tag, tag);
-            assert.strictEqual((yield* Ref.get(held)).id, 'select');
+            assert.strictEqual((yield* Ref.get(current)).id, 'select');
         }),
     );
 
     it.effect(
         'states and selects a tool by its id when the host lists none',
         Effect.fnUntraced(function* () {
-            const held = yield* Ref.make('pen');
+            const current = yield* Ref.make('pen');
             const source = InterfaceSource.toolbar({
-                activeTool: held.pipe(
+                activeTool: current.pipe(
                     Ref.get,
                     Effect.map((id) => ({ id, label: 'Displayed tool' })),
                 ),
-                selectTool: (id) => Ref.set(held, id),
+                selectTool: (id) => Ref.set(current, id),
             });
-            assert.deepStrictEqual((yield* source.describe({})).containers[0]?.controls, [{ locator: CHOICE, label: { text: 'tool' }, kind: 'choice', selected: 'attribute', value: { _tag: 'text', value: 'pen' } }]);
-            yield* source.operate({ _tag: 'press', locator: CHOICE, to: 'select' });
-            assert.strictEqual(yield* Ref.get(held), 'select');
+            assert.deepStrictEqual((yield* source.describe({})).containers[0]?.controls, [{ locator: Toolbar.choice, label: { text: 'tool' }, kind: 'choice', selected: 'attribute', value: { _tag: 'text', value: 'pen' } }]);
+            yield* source.operate({ _tag: 'press', locator: Toolbar.choice, to: 'select' });
+            assert.strictEqual(yield* Ref.get(current), 'select');
         }),
     );
 
@@ -157,9 +152,9 @@ describe('InterfaceSource.toolbar', () => {
             const source = InterfaceSource.toolbar({
                 activeTool: Effect.succeed(TOOLS[1]),
                 selectTool: () => Effect.die('unexpected selection'),
-                options: { describe: (at) => Effect.succeed([{ locator: Array.append(at, ['number', 'thickness'] as const), kind: 'number', value: { _tag: 'integer', value: 3 } }]), operate: () => Effect.die('unexpected operation') },
+                options: { describe: (tool) => Effect.succeed([{ locator: Array.append(tool, ['number', 'thickness'] as const), kind: 'number', value: { _tag: 'integer', value: 3 } }]), operate: () => Effect.die('unexpected operation') },
             });
-            assert.deepStrictEqual((yield* source.describe({})).containers[0]?.controls[1], { locator: [...PEN, ['number', 'thickness']], kind: 'number', value: { _tag: 'integer', value: 3 } });
+            assert.deepStrictEqual((yield* source.describe({})).containers[0]?.controls[1], { locator: [...Toolbar.tool('pen'), ['number', 'thickness']], kind: 'number', value: { _tag: 'integer', value: 3 } });
         }),
     );
 
@@ -171,7 +166,7 @@ describe('InterfaceSource.toolbar', () => {
         Effect.fnUntraced(function* ({ tool, outcome, calls }) {
             const operate = Spy.effect((_id: string, _path: readonly string[], _to: unknown) => Effect.void);
             const source = InterfaceSource.toolbar({ activeTool: Effect.succeed(tool), selectTool: () => Effect.die('unexpected selection'), options: { describe: () => Effect.succeed([]), operate } });
-            const read = yield* Effect.match(source.operate({ _tag: 'press', locator: [...PEN, ['group', 'stroke'], ['number', 'thickness']], to: 27 }), { onSuccess: () => 'set', onFailure: stated });
+            const read = yield* Effect.match(source.operate({ _tag: 'press', locator: [...Toolbar.tool('pen'), ['group', 'stroke'], ['number', 'thickness']], to: 27 }), { onSuccess: () => 'set', onFailure: searchFacts });
             assert.deepStrictEqual<unknown>(read, outcome);
             assert.deepStrictEqual<unknown>(Spy.runs(operate).map(Struct.get('args')), calls);
         }),
@@ -186,10 +181,10 @@ describe('InterfaceSource.toolbar', () => {
             ] as const;
             const apply = Spy.effect((_input: typeof Action.PointerInput.Type) => Effect.succeed({ member: 'draw', approximated: ['pressure'] }));
             const source = InterfaceSource.toolbar({ activeTool: Effect.succeed(TOOLS[0]), selectTool: () => Effect.void, canvas: { view: Effect.succeedSome({ frame, transform: [2, -1, 3, 4, 7, -9] }), apply } });
-            assert.deepStrictEqual((yield* source.describe({})).containers[0]?.controls[1], { locator: CANVAS, kind: 'region', label: { text: 'canvas' }, frame });
+            assert.deepStrictEqual((yield* source.describe({})).containers[0]?.controls[1], { locator: Toolbar.canvas, kind: 'region', label: { text: 'canvas' }, frame });
             const route = yield* source.operate({
                 _tag: 'pointer',
-                locator: CANVAS,
+                locator: Toolbar.canvas,
                 input: {
                     pointer: [13, 25, 0.25, -0.5, 0.7],
                     path: [
@@ -219,12 +214,12 @@ describe('InterfaceSource.toolbar', () => {
         'describes no canvas without an open document',
         Effect.fnUntraced(function* () {
             const source = InterfaceSource.toolbar({ activeTool: Effect.succeed(TOOLS[0]), selectTool: () => Effect.void, canvas: { view: Effect.succeedNone, apply: () => Effect.die('unexpected drawing') } });
-            assert.deepStrictEqual((yield* source.describe({})).containers[0]?.controls.map(Struct.get('locator')), [CHOICE]);
+            assert.deepStrictEqual((yield* source.describe({})).containers[0]?.controls.map(Struct.get('locator')), [Toolbar.choice]);
         }),
     );
 
     it.effect.each([
-        { name: 'without an open document', locator: CANVAS, tag: 'NoSuchElementError' },
+        { name: 'without an open document', locator: Toolbar.canvas, tag: 'NoSuchElementError' },
         { name: 'outside the canvas', locator: PANEL, tag: 'SearchError' },
     ] as const)(
         'refuses a pointer $name',
@@ -287,7 +282,7 @@ describe('InterfaceSource.merge', () => {
             const calls = yield* Ref.make<readonly (typeof InterfaceDescription.Operation.Type)[]>([]);
             const merged = recordingSource(PANEL, 'panel', calls).merge(recordingSource(MENU, 'menuBar', calls));
             assert.deepStrictEqual(yield* merged.roots, [PANEL, MENU]);
-            assert.deepStrictEqual(stated(yield* Effect.flip(merged.operate({ _tag: 'press', locator: CHOICE }))), { subject: 'interface source root', reason: { _tag: 'Missing' }, query: Formatter.format(TOOLBAR), candidates: [Formatter.format(PANEL), Formatter.format(MENU)] });
+            assert.deepStrictEqual(searchFacts(yield* Effect.flip(merged.operate({ _tag: 'press', locator: Toolbar.choice }))), { subject: 'interface source root', reason: { _tag: 'Missing' }, query: Formatter.format(Toolbar.root), candidates: [Formatter.format(PANEL), Formatter.format(MENU)] });
             assert.deepStrictEqual(yield* Ref.get(calls), []);
         }),
     );
@@ -348,7 +343,7 @@ describe('InterfaceSource.protocol', () => {
             const failure = yield* Effect.flip(client.describe({}));
             assertInstanceOf(failure, AutomationError);
             assert.strictEqual(failure.message, 'server offline');
-            assert.deepStrictEqual(yield* client.operate({ _tag: 'press', locator: PEN }), { _tag: 'source', member: 'draw', approximated: [] });
+            assert.deepStrictEqual(yield* client.operate({ _tag: 'press', locator: Toolbar.tool('pen') }), { _tag: 'source', member: 'draw', approximated: [] });
         }),
     );
 

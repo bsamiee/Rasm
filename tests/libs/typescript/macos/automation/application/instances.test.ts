@@ -27,7 +27,7 @@ describe(Instances, () => {
         { name: 'leaves out exited instances and other applications', entries: [exited, unrelated], sameBundle: [], otherBundles: [] },
     ])('$name', ({ entries, sameBundle, otherBundles }) => {
         assert.deepStrictEqual(
-            Record.map(new Instances({ entries }).ofApplication(target), (found) => found.map(Struct.get('instance'))),
+            Record.map(new Instances({ entries }).ofApplication(target), (matches) => matches.map(Struct.get('instance'))),
             { sameBundle, otherBundles },
         );
     });

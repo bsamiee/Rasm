@@ -24,7 +24,7 @@ class InterfaceTree extends Schema.Opaque<InterfaceTree>()(Schema.Struct({ seque
     static readonly nest = Function.memoize((containers: readonly Placed[]): InterfaceTree['elements'] => {
         const refs = new Set(containers.map(Struct.get('ref')));
         const inner = Map.groupBy(containers, ({ parent }) => (parent !== undefined && refs.has(parent) ? parent : undefined));
-        const beneath = (at?: Placed['parent']): readonly Container[] => Array.map(inner.get(at) ?? [], ({ parent: _, ...container }) => ({ ...container, children: [...container.children, ...beneath(container.ref)] }));
+        const beneath = (parentRef?: Placed['parent']): readonly Container[] => Array.map(inner.get(parentRef) ?? [], ({ parent: _, ...container }) => ({ ...container, children: [...container.children, ...beneath(container.ref)] }));
         return beneath();
     });
 }

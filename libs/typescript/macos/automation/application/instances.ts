@@ -1,4 +1,4 @@
-import { Array, Data, Function, Record, Result, Struct } from 'effect';
+import { Array, Data, Function, Option, Record, Result, Struct } from 'effect';
 import { Instance } from '#/application/instance';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -17,8 +17,7 @@ class Instances extends Data.Class<{ readonly entries: readonly Instance[] }> {
     }
 
     isRunning(instance: Instance['instance']) {
-        const found = Instances.#byInstance(this)[instance];
-        return found !== undefined && Instance.isRunning(found);
+        return Option.exists(this.get(instance), Instance.isRunning);
     }
 
     ofApplication({ url, identifier }: Pick<Instance, 'url' | 'identifier'>) {

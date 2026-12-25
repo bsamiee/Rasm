@@ -11,9 +11,9 @@ import { AutomationClient } from '#/client';
 
 const Location: Schema.Codec<URL, string> = Schema.String.pipe(
     Schema.decodeTo(Schema.instanceOf(URL), {
-        decode: SchemaGetter.transformEffect((given: string, options) => {
-            const parsed = URL.parse(given) ?? (isAbsolute(given) ? pathToFileURL(given) : undefined);
-            return parsed === undefined ? Effect.fail(new SchemaIssue.InvalidValue({ message: `${given}: expected URL or absolute path` }, given, options)) : Effect.succeed(parsed);
+        decode: SchemaGetter.transformEffect((text: string, options) => {
+            const parsed = URL.parse(text) ?? (isAbsolute(text) ? pathToFileURL(text) : undefined);
+            return parsed === undefined ? Effect.fail(new SchemaIssue.InvalidValue({ message: `${text}: expected URL or absolute path` }, text, options)) : Effect.succeed(parsed);
         }),
         encode: SchemaGetter.transform((url: URL) => url.href),
     }),
@@ -62,18 +62,18 @@ const lookup = Effect.fnUntraced(function* <E, R>({
         return all.filter((application) => ranked.has(application));
     });
     const first = Array.groupBy(all, Struct.get('product'));
-    const found = matched.some(isExactName)
+    const results = matched.some(isExactName)
         ? matched
         : Array.dedupeWith(
               matched.map((application) => first[application.product]?.[0] ?? application),
               sameProduct,
           );
-    const names = Array.groupBy(found, Struct.get('name'));
-    const refusal = Array.match(found, {
+    const names = Array.groupBy(results, Struct.get('name'));
+    const refusal = Array.match(results, {
         onEmpty: () => SearchError.from({ _tag: 'Missing' }, 'application installed or running', { query, candidates: Array.dedupe(all.map(Struct.get('name'))) })(),
         onNonEmpty: (several) => SearchError.from({ _tag: 'Ambiguous' }, 'application', { query, candidates: several.map((application) => (names[application.name]?.length === 1 ? application.name : `${application.name} (${application.url.href})`)) })(),
     });
-    return yield* Predicate.isTupleOf(found, 1) ? Effect.succeed(found[0]) : refusal;
+    return yield* Predicate.isTupleOf(results, 1) ? Effect.succeed(results[0]) : refusal;
 });
 const make = Effect.fnUntraced(function* <E extends Error = never, R = never>({
     identify = (offered) => Effect.succeed(offered.map((installation) => ({ ...installation, product: installation.identifier, channel: Option.none() }))),
@@ -88,7 +88,7 @@ const make = Effect.fnUntraced(function* <E extends Error = never, R = never>({
                 return applications.map((application) => ({ ...application, drivenBy: claimedBy(application.identifier) }));
             }),
         );
-    const [state, departed] = yield* Effect.all([SubscriptionRef.make(toListing(yield* list(initial.installations), [])), SubscriptionRef.make(HashMap.empty<string, URL>())]);
+    const [state, urlsByInstance] = yield* Effect.all([SubscriptionRef.make(toListing(yield* list(initial.installations), [])), SubscriptionRef.make(HashMap.empty<string, URL>())]);
     yield* client.installed.changes.pipe(
         Stream.dropWhile((current) => current === initial),
         Stream.mapEffect(({ installations }) => Effect.result(list(installations))),
@@ -107,21 +107,22 @@ const make = Effect.fnUntraced(function* <E extends Error = never, R = never>({
         Effect.forkScoped,
     );
     yield* client.instances.changes.pipe(
-        Stream.runForEach((instances) => SubscriptionRef.update(departed, HashMap.setMany(instances.entries.map(({ instance, url }): readonly [string, URL] => [instance, url])))),
+        Stream.runForEach((instances) => SubscriptionRef.update(urlsByInstance, HashMap.setMany(instances.entries.map(({ instance, url }): readonly [string, URL] => [instance, url])))),
         Effect.forkScoped({ startImmediately: true }),
     );
     const find = Effect.fnUntraced(function* (query: string, prefer?: HashSet.HashSet<string>) {
-        const [{ entries, byBundle }, { installations }, instances, seen] = yield* Effect.all([SubscriptionRef.get(state), client.installed.get, client.instances.get, SubscriptionRef.get(departed)]);
-        const identifyFound = (found: readonly Installation[]) => list(found, [...installations, ...found]);
-        const remember = (application: typeof Application.Type) => SubscriptionRef.updateSome(state, ({ listed, unlisted, byBundle: known }) => (Record.has(known, application.url.href) ? Option.none() : Option.some(toListing(listed, [...unlisted, application])))).pipe(Effect.as(application));
-        const bundle = Option.firstSomeOf([HashMap.get(seen, query), decodeLocation(query)]).pipe(
+        const [{ entries, byBundle }, { installations }, instances, urls] = yield* Effect.all([SubscriptionRef.get(state), client.installed.get, client.instances.get, SubscriptionRef.get(urlsByInstance)]);
+        const identifyFound = (unlisted: readonly Installation[]) => list(unlisted, [...installations, ...unlisted]);
+        const remember = (application: typeof Application.Type) =>
+            SubscriptionRef.updateSome(state, ({ listed, unlisted, byBundle: applicationsByBundle }) => (Record.has(applicationsByBundle, application.url.href) ? Option.none() : Option.some(toListing(listed, [...unlisted, application])))).pipe(Effect.as(application));
+        const bundle = Option.firstSomeOf([HashMap.get(urls, query), decodeLocation(query)]).pipe(
             Option.filter(({ protocol }) => protocol === 'file:'),
             Option.map((url) => (url.pathname.endsWith('/') ? url : new URL(`${url.pathname}/`, url))),
         );
         const search = Effect.suspend(() => {
             const running = rankInstances(Array.dedupeWith(Array.differenceWith<Pick<Instance, 'url' | 'identifier' | 'name'>>(sameBundle)(instances.entries, entries), sameBundle), query);
             return Effect.all([Effect.map(client.installations({ name: query }), Struct.get('installations')), Effect.filterMapEffect(running, ({ item: { url } }) => client.installation({ url }).pipe(Effect.tapError(Effect.logWarning), Effect.result), { concurrency: 'unbounded' })], { concurrency: 'unbounded' }).pipe(
-                Effect.map(([named, active]) => Array.dedupeWith([...named, ...active], sameBundle)),
+                Effect.map(([matching, active]) => Array.dedupeWith([...matching, ...active], sameBundle)),
                 Effect.map(Array.differenceWith<Installation>(sameBundle)(entries)),
                 Effect.flatMap(identifyFound),
             );
@@ -149,7 +150,7 @@ const make = Effect.fnUntraced(function* <E extends Error = never, R = never>({
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 class ApplicationCatalog extends Context.Service<ApplicationCatalog>()('@rasm/macos-automation/application/catalog.node/ApplicationCatalog', { make }) {
-    static readonly layer = <E extends Error = never, R = never>(...given: Parameters<typeof make<E, R>>) => Layer.effect(ApplicationCatalog, make(...given));
+    static readonly layer = <E extends Error = never, R = never>(...args: Parameters<typeof make<E, R>>) => Layer.effect(ApplicationCatalog, make(...args));
     static readonly Location = Location;
     static readonly Application = Application;
 }

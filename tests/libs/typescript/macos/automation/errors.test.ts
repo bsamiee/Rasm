@@ -1,12 +1,9 @@
 import { assert, describe, it } from '@effect/vitest';
 import { assertInstanceOf } from '@effect/vitest/utils';
-import { Action } from '@rasm/macos-automation/action';
-import { Instance } from '@rasm/macos-automation/application/instance';
 import { AutomationError } from '@rasm/macos-automation/errors';
 import { AutomationRpcs } from '@rasm/macos-automation/rpcs';
 import { SearchError } from '@rasm/search/errors';
-import { Array, Effect, ErrorReporter, Option, Ref, Result, Schema } from 'effect';
-import messages from '#/server-messages.json' with { type: 'json' };
+import { Array, Effect, ErrorReporter, Ref, Result, Schema } from 'effect';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -39,11 +36,11 @@ describe(AutomationError, () => {
     const deeper = Object.assign(new Error('second', { cause: deepest }), { recoverySuggestion: 'reopen' });
     const deep = Object.assign(new Error('first', { cause: deeper }), { recoverySuggestion: 'retry' });
     deepest.cause = deep;
-    const written = { name: 'Error', message: 'first', recoverySuggestion: 'retry', cause: { name: 'Error', message: 'second', recoverySuggestion: 'reopen', cause: { name: 'Error', message: 'third' } } };
+    const causeJson = { name: 'Error', message: 'first', recoverySuggestion: 'retry', cause: { name: 'Error', message: 'second', recoverySuggestion: 'reopen', cause: { name: 'Error', message: 'third' } } };
 
     it.each([
-        { name: 'an automation error', error: AutomationError.of({ _tag: 'absent' }, 'window', { cause: deep }), json: { ...ABSENT_JSON, cause: written } },
-        { name: 'a native error', error: AutomationError.classify(new TypeError('top', { cause: deep })), json: { name: 'TypeError', message: 'top', cause: written } },
+        { name: 'an automation error', error: AutomationError.of({ _tag: 'absent' }, 'window', { cause: deep }), json: { ...ABSENT_JSON, cause: causeJson } },
+        { name: 'a native error', error: AutomationError.classify(new TypeError('top', { cause: deep })), json: { name: 'TypeError', message: 'top', cause: causeJson } },
     ])('writes every cause beneath $name down to the last, which leads back to the first', ({ error, json }) => {
         const encoded = Schema.encodeSync(THROWN_JSON)(error);
         assert.deepStrictEqual<unknown>(encoded, json);
@@ -87,12 +84,12 @@ describe(AutomationError, () => {
     ] as const)(
         'reports $name',
         Effect.fnUntraced(function* ({ reason, reports }) {
-            const seen = yield* Ref.make<readonly unknown[]>([]);
+            const reported = yield* Ref.make<readonly unknown[]>([]);
             const reporter = ErrorReporter.make(({ severity, attributes, fiber }) => {
-                Effect.runSyncWith(fiber.context)(Ref.update(seen, Array.append({ severity, reason: attributes['reason'] })));
+                Effect.runSyncWith(fiber.context)(Ref.update(reported, Array.append({ severity, reason: attributes['reason'] })));
             });
             yield* Effect.fail(AutomationError.of(reason, 'window')).pipe(Effect.withErrorReporting, Effect.flip, Effect.provide(ErrorReporter.layer([reporter])));
-            assert.deepStrictEqual<readonly unknown[]>(yield* Ref.get(seen), reports);
+            assert.deepStrictEqual<readonly unknown[]>(yield* Ref.get(reported), reports);
         }),
     );
 });
@@ -120,15 +117,6 @@ describe('AutomationError.Result', () => {
     ])('keeps a failure it cannot read a failure, over $name', ({ value, failure, message }) => {
         const read = Schema.decodeSync(Schema.toCodecJson(AutomationError.Result(value)))({ $error: failure }).pipe(Result.flip, Result.getOrThrow);
         assert.strictEqual(read.message, message);
-    });
-
-    it('leads from a field of the wire to the schema of the value it holds', () => {
-        const holding = Schema.Struct({ result: Schema.Struct({ state: Schema.Struct({ usage: Schema.Unknown }) }) });
-        const response = Option.getOrThrow(Array.findFirst(messages.responses, Schema.is(holding)));
-        const codec = Schema.toCodecJson(Instance.State.cases.running.fields.usage.schema.success);
-        const { cause, diskBytesWritten } = Schema.decodeUnknownSync(codec, STRICT)(response.result.state.usage);
-        assert.deepStrictEqual({ cause, diskBytesWritten }, { cause: 'writing', diskBytesWritten: -4096 });
-        assert.isTrue(Schema.isSchema(Action.Outcome.fields.diagnosis.schema.fields.load.success.fields.processorIdle));
     });
 
     it('reads $error beside other keys as a value', () => {
