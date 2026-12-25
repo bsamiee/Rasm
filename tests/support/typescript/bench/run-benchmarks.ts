@@ -1,10 +1,10 @@
-import { basename, join } from 'node:path';
+import { basename, join, resolve } from 'node:path';
 import { versions } from 'node:process';
 import { Comparison } from '@rasm/benchmark/comparison';
 import type { Suite } from '@rasm/benchmark/suite';
 import { checkouts } from '@rasm/nx/checkouts';
 import { run } from '@rasm/process/child/run';
-import { Array, Cause, Effect, flow, Option, Schema, Struct } from 'effect';
+import { Array, Cause, Config, Effect, flow, Option, Schema, Struct } from 'effect';
 import { Command, Flag } from 'effect/cli';
 import { searchForWorkspaceRoot } from 'vite';
 
@@ -33,7 +33,7 @@ const runBenchmarks = <const Name extends string, const Modes extends readonly s
         },
         Effect.fnUntraced(function* ({ suite, mode, base }) {
             const root = searchForWorkspaceRoot(project);
-            const artifacts = join(root, '.artifacts/bench', ecosystem);
+            const artifacts = resolve(root, yield* Config.NonEmptyString('ARTIFACTS_DIR').pipe(Config.withDefault('.artifacts')), 'bench', ecosystem);
             const profiles = join(artifacts, 'profiles');
             const prior = yield* base.pipe(
                 Option.map((tree) => Effect.andThen(prepare?.(tree) ?? Effect.void, run(['git', 'rev-parse', 'HEAD'], { cwd: tree })).pipe(Effect.map(({ stdout }) => ({ root: tree, sha: stdout.trim() })))),
