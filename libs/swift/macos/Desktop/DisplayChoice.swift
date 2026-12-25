@@ -24,7 +24,7 @@ public enum DisplayChoice: Hashable, Sendable {
 }
 
 extension DisplayChoice: Codable {
-    public init(from decoder: any Decoder) throws {
+    public init(from decoder: any Decoder) throws(any Error) {
         let text = try decoder.singleValueContainer().decode(String.self)
         self =
             switch text {
@@ -34,7 +34,7 @@ extension DisplayChoice: Codable {
             }
     }
 
-    public func encode(to encoder: any Encoder) throws {
+    public func encode(to encoder: any Encoder) throws(any Error) {
         let text =
             switch self {
             case .housing: "housing"
