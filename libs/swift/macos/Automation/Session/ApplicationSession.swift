@@ -169,7 +169,7 @@ public actor ApplicationSession {
 
     public nonisolated let instance: RunningApplication
     let connection: ServerConnection
-    let axWorkers: ProcessAXWorkerPool
+    let accessibility: AccessibilityService
     let acting = AsyncLock()
     let updating = AsyncLock()
     let referenceScope = UUID()
@@ -229,7 +229,7 @@ public actor ApplicationSession {
         language = localization.map { localization in Locale.Language(identifier: Locale.canonicalLanguageIdentifier(from: localization)) } ?? Locale.current.language
         build = bundle?.object(forInfoDictionaryKey: kCFBundleVersionKey as String) as? String
         applicationElement = AXUIElementCreateApplication(instance.process.pid)
-        axWorkers = ProcessAXWorkerPool(connectionID: connection.sharedConnectionID, policy: AXWorkerPolicy(messagingTimeout: policy.messagingTimeout))
+        accessibility = AccessibilityService(connection: connection, policy: .init(messagingTimeout: policy.messagingTimeout))
         activation = (instance.isActive, instance.isHidden)
         state = .running(InstanceState.Activity(status: .launching, active: instance.isActive, windows: [], usage: nil, statusItems: nil))
         serial = ProcessSerial.of(instance.process.pid)

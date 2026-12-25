@@ -12,11 +12,8 @@ internal import WindowServer
 
 extension ActionStep {
     private static let bars: [NSAccessibility.Attribute] = [.horizontalScrollBar, .verticalScrollBar]
-    private static let rowRequest = AXElementRequest(
-        attributes: [.position, .size, .index, .title, .description, .attributedDescription, .filename, .children], includeActions: false, includeSettableValue: false, includeRowCount: false,
-        includeWindowID: false)
-    private static let cellRequest = AXElementRequest(
-        attributes: [.title, .description, .attributedDescription, .filename, .value, .children], includeActions: false, includeSettableValue: false, includeRowCount: false, includeWindowID: false)
+    private static let rowRequest = AccessibilityElement.Request(attributes: [.position, .size, .index, .title, .description, .attributedDescription, .filename, .children], details: [])
+    private static let cellRequest = AccessibilityElement.Request(attributes: [.title, .description, .attributedDescription, .filename, .value, .children], details: [])
 
     // --- [LOOKUPS]
 
@@ -65,10 +62,10 @@ extension ActionStep {
 
     private static func hit(at sample: ActionStep.Sample, in root: AXUIElement?) throws(AutomationError) -> AXUIElement? {
         try root.flatMap { root throws(AutomationError) -> AXUIElement? in
-            let found = root.element(at: CGPoint(x: sample.at.x, y: sample.at.y))
-            return switch found.answer {
-            case .cannotComplete: nil
-            default: try root.answered(found.answer, found.element)
+            switch Result(catching: { () throws(WindowServerError) in try root.element(at: CGPoint(x: sample.at.x, y: sample.at.y)) }) {
+            case .success(let found): found
+            case .failure(let failure) where failure == .unanswered || failure == .noSuchProcess: nil
+            case .failure(let failure): throw AutomationError(failure)
             }
         }
     }
@@ -117,17 +114,9 @@ extension ActionStep {
                         return try area.map { area throws(AutomationError) in
                             let moving = asked.filter { axis in area.span.map { span in span[axis] > 0 } ?? true }
                             let barAttributes = moving.map { axis in Self.bars[axis] }
-                            let barBatch = barAttributes.isEmpty ? nil : area.element.attributeBatch(barAttributes)
-                            let barValues: [NSAccessibility.Attribute: AttributeValue] =
-                                switch barBatch?.answer {
-                                case .success?: barBatch?.values ?? [:]
-                                case let refused? where refused.isAbsent: [:]
-                                case let refused?: throw area.element.failure(refused)
-                                case nil: [:]
-                                }
+                            let bars = try area.element.readAttributes(barAttributes)
                             let scrollers = try moving.map { axis throws(AutomationError) in
-                                try barValues[Self.bars[axis]]?.elements.first.flatMap { id in barBatch?.handles[id.rawValue] }.flatMap { bar throws(AutomationError) in
-                                    try bar.value(.value)?.number.map { before in (axis: axis, bar: bar, before: before) }
+                                try bars.elements(Self.bars[axis]).first.flatMap { bar throws(AutomationError) in try bar.value(.value)?.number.map { before in (axis: axis, bar: bar, before: before) }
                                 }
                             }.compactMap(\.self)
                             let pending = (scrollers.count == moving.count ? area.span : nil).map { span in
@@ -166,7 +155,7 @@ extension ActionStep {
             }
             let scrolled: StepOutcome.Scrolled? =
                 switch step.reporting {
-                case let reporting?: try await Self.report(of: reporting.area.element, clipping: reporting.frame, within: policy.rowSearchBudget, using: session.axWorkers)
+                case let reporting?: try await Self.report(of: reporting.area.element, clipping: reporting.frame, within: policy.rowSearchBudget, using: session.accessibility)
                 case nil: nil
                 }
             return (step.window, step.host, step.position, step.proof, scrolled)
@@ -185,19 +174,14 @@ extension ActionStep {
         let refusal = { (answer: AXError, refusing: AXUIElement) -> StepOutcome.Attempt in
             StepOutcome.Attempt(route: .accessibility, failure: AutomationError(answer, process: refusing.process, call: .action))
         }
-        let initial = element.attributeBatch([.activationPoint, .position, .size, .window])
-        let initialValues: [NSAccessibility.Attribute: AttributeValue] =
-            switch initial.answer {
-            case .success: initial.values
-            case let answer: throw element.failure(answer)
-            }
-        let revealed = try (revealing ? initialValues.frame : nil).flatMap { aimed throws(AutomationError) in
+        let initial = try element.readAttributes([.activationPoint, .position, .size, .window])
+        let revealed = try (revealing ? initial.values.frame : nil).flatMap { aimed throws(AutomationError) in
             try nearest(along: element.parentChain.dropFirst()) { ancestor throws(AutomationError) in
                 try geometry(of: ancestor).flatMap { shape in
                     shape.frame.flatMap { frame in shape.span.flatMap { span in frame.contains(CGPoint(x: aimed.midX, y: aimed.midY)) ? nil : (element: ancestor, frame: frame, span: span) } }
                 }
             }.map { area throws(AutomationError) -> (tried: [StepOutcome.Attempt], scrolled: StepOutcome.Scrolled?) in
-                let shown: AXError = area.element.parameterized(.scrollToShowDescendant, element).answer
+                let shown = area.element.answer(to: .scrollToShowDescendant, passing: element).answer
                 let offset = SIMD2<Double>(aimed.midX - area.frame.midX, aimed.midY - area.frame.midY)
                 let tried: [StepOutcome.Attempt] =
                     switch shown {
@@ -205,15 +189,9 @@ extension ActionStep {
                     case .illegalArgument, .parameterizedAttributeUnsupported, .attributeUnsupported, .notImplemented: [refusal(shown, area.element)]
                     case let answer: throw refusal(answer, area.element).failure
                     }
-                let barBatch = area.element.attributeBatch(bars)
-                let barValues: [NSAccessibility.Attribute: AttributeValue] =
-                    switch barBatch.answer {
-                    case .success: barBatch.values
-                    case let answer where answer.isAbsent: [:]
-                    case let answer: throw area.element.failure(answer)
-                    }
+                let read = try area.element.readAttributes(bars)
                 let moved = try bars.indices.map { axis throws(AutomationError) in
-                    try barValues[bars[axis]]?.elements.first.map { id in barBatch.handles[id.rawValue] }.flatMap { bar throws(AutomationError) in
+                    try read.elements(bars[axis]).first.flatMap { bar throws(AutomationError) in
                         try bar.value(.value)?.number.flatMap { value throws(AutomationError) -> Double? in
                             switch shown {
                             case .success: value
@@ -225,23 +203,14 @@ extension ActionStep {
                 return (tried: tried, scrolled: moved.contains { value in value != nil } ? StepOutcome.Scrolled(horizontal: moved[0], vertical: moved[1], rows: nil, showing: []) : nil)
             }
         }
-        let currentFrame: CGRect? = revealed == nil ? initialValues.frame : element.frame
+        let currentFrame: CGRect? = revealed == nil ? initial.values.frame : element.frame
         let surfaced: AXError? =
             switch currentFrame {
             case .some: nil
             case nil where revealing: try element.offers(.scrollToVisibleAction) ? element.performAction(.scrollToVisibleAction) : nil
             case nil: nil
             }
-        let values: [NSAccessibility.Attribute: AttributeValue]
-        switch (revealed, surfaced) {
-        case (nil, nil): values = initialValues
-        default:
-            let read = element.attributeBatch([.activationPoint, .position, .size])
-            switch read.answer {
-            case .success: values = read.values
-            case let answer: throw element.failure(answer)
-            }
-        }
+        let values = try revealed == nil && surfaced == nil ? initial.values : element.readAttributes([.activationPoint, .position, .size]).values
         let sample =
             switch ActionStep.Sample.aimed(within: values.frame, at: values[.activationPoint]?.point) {
             case let sample?: sample
@@ -257,39 +226,29 @@ extension ActionStep {
         let window: CGWindowID? =
             switch element.drawingWindowID {
             case let number?: number
-            case nil: initialValues[.window]?.elements.first.map { id in initial.handles[id.rawValue] }?.drawingWindowID
+            case nil: initial.elements(.window).first?.drawingWindowID
             }
         return (sample, window, (revealed?.tried ?? []) + refused, revealed?.scrolled)
     }
 
     private static func geometry(of element: AXUIElement) throws(AutomationError) -> (frame: CGRect?, span: SIMD2<Double>?)? {
-        let read = element.attributeBatch([.role, .position, .size, .contentSize])
-        return switch (read.answer, read.values[.role]?.text.map(NSAccessibility.Role.init(rawValue:))) {
-        case (.success, .some(.scrollArea)):
-            (read.values.frame, read.values[.contentSize]?.size.flatMap { content in read.values.frame.map { frame in SIMD2<Double>(content.width - frame.width, content.height - frame.height) } })
-        case (.success, _): nil
-        case (let refused, _) where refused.isAbsent: nil
-        case (let refused, _): throw element.failure(refused)
-        }
+        let values = try element.readAttributes([.role, .position, .size, .contentSize]).values
+        let span = values[.contentSize]?.size.flatMap { content in values.frame.map { frame in SIMD2<Double>(content.width - frame.width, content.height - frame.height) } }
+        return values.role == .scrollArea ? (values.frame, span) : nil
     }
 
-    private static func report(of area: AXUIElement, clipping clip: CGRect?, within budget: Int, using axWorkers: ProcessAXWorkerPool) async throws(AutomationError) -> StepOutcome.Scrolled {
-        let areaRead = area.attributeBatch([.horizontalScrollBar, .verticalScrollBar, .contents])
-        let areaValues = try area.answered(areaRead.answer, areaRead.values) ?? [:]
-        let scrollBars: [AXUIElement?] = bars.map { attribute in areaValues[attribute]?.elements.first.map { id in areaRead.handles[id.rawValue] } }
+    private static func report(of area: AXUIElement, clipping clip: CGRect?, within budget: Int, using service: AccessibilityService) async throws(AutomationError) -> StepOutcome.Scrolled {
+        let areaRead = try area.readAttributes([.horizontalScrollBar, .verticalScrollBar, .contents])
+        let scrollBars: [AXUIElement?] = bars.map { attribute in areaRead.elements(attribute).first }
         let liveBars = scrollBars.compactMap(\.self)
-        let barReads = liveBars.isEmpty ? [] : await axWorkers.readAttributes(of: liveBars, attributes: [.value])
+        let barReads = await service.attributes([.value], of: liveBars)
         let barValues: [AXUIElement: Double] = Dictionary(
             try zip(liveBars, barReads).map { bar, outcome throws(AutomationError) -> (AXUIElement, Double)? in
-                switch outcome {
-                case .success(let read): read.values[.value]?.number.map { value in (bar, value) }
-                case .failure(let failure) where failure == .notOpen || failure.isAbsent: nil
-                case .failure(let failure): throw AutomationError(failure)
-                }
+                try outcome.available(as: AutomationError.init)?.values[.value]?.number.map { value in (bar, value) }
             }.compactMap(\.self)
         ) { first, _ in first }
         let values = scrollBars.map { bar in bar.flatMap { bar in barValues[bar] } }
-        let contents = (areaValues[.contents]?.elements ?? []).map { id in areaRead.handles[id.rawValue] }
+        let contents = areaRead.elements(.contents)
         let list: (document: AXUIElement, rows: [AXUIElement])? = try contents.lazy.map { document in
             Result { () throws(AutomationError) in (document: document, rows: try document.elements(.visibleRows)) }
         }.first { outcome in
@@ -298,40 +257,31 @@ extension ActionStep {
             case .failure: true
             }
         }.flatMap { outcome throws(AutomationError) in try outcome.get() }
-        let total: Int? =
-            switch list?.document.valueCount(.rows) {
-            case .some((.success, let count)): count
-            case .some, nil: nil
-            }
+        let total = list.flatMap { list in try? list.document.count(of: .rows) }
         let visibleRows = list?.rows ?? []
-        let rowReads = visibleRows.isEmpty ? [] : await axWorkers.readElements(visibleRows, requesting: { _ in Self.rowRequest })
+        let rowReads = await service.read(visibleRows, requesting: { _ in Self.rowRequest })
         let rows: [StepOutcome.Scrolled.Row] = try zip(visibleRows, rowReads).map { row, outcome throws(AutomationError) -> StepOutcome.Scrolled.Row? in
-            switch outcome {
-            case .success(let read):
-                let placed = read.element
-                let visible = placed.frame.map { frame in clip?.intersects(frame) ?? true } ?? true
-                return try (visible ? placed.values[.index]?.index : nil).map { index throws(AutomationError) in
-                    StepOutcome.Scrolled.Row(index: index, label: try label(of: row, read: placed, handles: read.handles, within: budget)?.text)
+            try outcome.available(as: AutomationError.init).flatMap { read throws(AutomationError) in
+                let visible = read.element.frame.map { frame in clip?.intersects(frame) ?? true } ?? true
+                return try (visible ? read.element.values[.index]?.index : nil).map { index throws(AutomationError) in
+                    StepOutcome.Scrolled.Row(index: index, label: try label(of: row, read: read, within: budget)?.text)
                 }
-            case .failure(let failure) where failure == .notOpen || failure.isAbsent: return nil
-            case .failure(let failure): throw AutomationError(failure)
             }
         }.compactMap(\.self)
         return StepOutcome.Scrolled(horizontal: values[0], vertical: values[1], rows: total, showing: rows)
     }
 
-    private static func label(of row: AXUIElement, read placed: AccessibilityElement, handles: [AXUIElement], within budget: Int) throws(AutomationError) -> Control.Label? {
-        switch placed.label(recognized: nil) {
-        case let label?: return label
+    private static func label(of row: AXUIElement, read placed: AccessibilityElement.Read, within budget: Int) throws(AutomationError) -> Control.Label? {
+        switch placed.element.label(recognized: nil) {
+        case let label?: label
         case nil:
-            let initial = placed.children.map { id in handles[id.rawValue] }
-            return try sequence(state: (pending: Array(initial.reversed()), seen: Set([row]))) { state -> Result<Control.Label?, AutomationError>? in
+            try sequence(state: (pending: Array(placed.attributes.elements(.children).reversed()), seen: Set([row]))) { state -> Result<Control.Label?, AutomationError>? in
                 state.pending.popLast().map { next in
                     Result { () throws(AutomationError) in
                         state.seen.insert(next)
-                        let (cell, cellHandles) = try next.element(requesting: Self.cellRequest)
-                        let label = cell.cellLabel()
-                        let children = (label == nil ? cell.children.map { id in cellHandles[id.rawValue] } : []).filter { child in !state.seen.contains(child) }
+                        let cell = try next.element(requesting: Self.cellRequest)
+                        let label = cell.element.cellLabel()
+                        let children = (label == nil ? cell.attributes.elements(.children) : []).filter { child in !state.seen.contains(child) }
                         state.pending.append(contentsOf: children.reversed())
                         return label
                     }

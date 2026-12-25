@@ -4,6 +4,7 @@ internal import AppKit
 internal import CasePathsCore
 @unsafe @preconcurrency internal import CoreFoundation
 internal import CoreGraphics
+internal import Encoding
 internal import Foundation
 internal import IdentifiedCollections
 internal import OrderedCollections
@@ -15,19 +16,6 @@ internal import WindowServer
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension AXUIElement {
-    func failure(_ error: AXError) -> AutomationError { AutomationError(error, process: process) { status in AutomationError.accessibility(status) } }
-
-    func answered<Value>(_ answer: AXError, _ value: Value?) throws(AutomationError) -> Value? {
-        switch answer {
-        case .success: value
-        case let absent where absent.isAbsent: nil
-        case let refused: throw failure(refused)
-        }
-    }
-
-    static func listed(_ payload: CFTypeRef?) -> [AXUIElement] {
-        (payload as? [AnyObject]).map { items in items.compactMap(Self.decode) } ?? payload.flatMap(Self.decode).map { element in [element] } ?? []
-    }
 
     // --- [IDENTITY]
 
@@ -55,93 +43,70 @@ extension AXUIElement {
 
     // --- [READING]
 
-    func element(requesting request: AXElementRequest = .standard) throws(AutomationError) -> (element: AccessibilityElement, handles: [AXUIElement]) {
+    func element(requesting request: AccessibilityElement.Request = .standard) throws(AutomationError) -> AccessibilityElement.Read {
         let read = snapshot(requesting: request)
-        return (try answered(read.answer, read.element) ?? read.element, read.handles)
+        _ = try AutomationError.catching { try read.attributes.answered() }
+        return read
     }
 
-    func value(_ attribute: NSAccessibility.Attribute) throws(AutomationError) -> AttributeValue? {
-        let read: (answer: AXError, value: AttributeValue?) = value(attribute)
-        return try answered(read.answer, read.value)
+    func readAttributes(_ names: [NSAccessibility.Attribute]) throws(AutomationError) -> AccessibilityElement.Attributes { try AutomationError.catching { try attributes(names).answered() } }
+
+    func value(_ attribute: NSAccessibility.Attribute) throws(AutomationError) -> AttributeValue? { try AutomationError.catching { try self.WindowServer::value(attribute) } }
+
+    func value(_ attribute: NSAccessibility.ParameterizedAttribute, passing parameter: CFTypeRef) throws(AutomationError) -> CFTypeRef? {
+        try AutomationError.catching { try self.WindowServer::value(attribute, passing: parameter) }
     }
 
-    func elements(_ attribute: NSAccessibility.Attribute) throws(AutomationError) -> [AXUIElement] {
-        let read = rawAttribute(attribute)
-        return Self.listed(try answered(read.answer, read.value))
+    func value<Value>(_ projection: AccessibilityElement.Projection<Value>) throws(AutomationError) -> Value? { try AutomationError.catching { try self.WindowServer::value(projection) } }
+
+    func elements(_ attribute: NSAccessibility.Attribute, in range: Range<Int>? = nil) throws(AutomationError) -> [AXUIElement] {
+        try AutomationError.catching { try self.WindowServer::elements(attribute, in: range) }
     }
 
-    func elements(_ attribute: NSAccessibility.Attribute, in window: Range<Int>) throws(AutomationError) -> [AXUIElement] {
-        let read: (answer: AXError, elements: [AXUIElement]) = elements(attribute, in: window)
-        return try answered(read.answer, read.elements) ?? []
-    }
-
-    func nativeSearch(_ keys: [NSAccessibilitySearchKey], limit: Int, containing text: String? = nil, visibleOnly: Bool = false) -> (answer: AXError, elements: [AXUIElement]) {
+    func nativeSearch(_ keys: [NSAccessibilitySearchKey], limit: Int, containing text: String? = nil, visibleOnly: Bool = false) throws(WindowServerError) -> [AXUIElement]? {
         let selector = NSAccessibility.ParameterizedAttribute.uiElementsForSearchPredicateParameterizedAttribute
-        let offered = parameterizedAttributes()
-        switch (offered.answer, offered.attributes.contains(selector), limit > 0) {
-        case (.success, true, true):
-            let predicate: [String: Any?] = [
-                NSAccessibilitySearchIdentifiersKey: keys.map(\.rawValue), NSAccessibilitySearchResultsLimitKey: UInt32(clamping: limit), NSAccessibilitySearchCurrentElementKey: self,
-                NSAccessibilitySearchDirectionKey: NSAccessibilitySearchDirectionNext, kAXVisibleOnlyKey: visibleOnly ? true : nil, NSAccessibilitySearchTextKey: text
-            ]
-            let read: (answer: AXError, value: CFTypeRef?) = parameterized(selector, predicate.compactMapValues(\.self) as CFDictionary)
-            return (read.answer, Array(Self.listed(read.value).prefix(limit)))
-        case (.success, _, _): return (.parameterizedAttributeUnsupported, [])
-        case (let refused, _, _): return (refused, [])
-        }
+        let predicate: [String: Any?] = [
+            NSAccessibilitySearchIdentifiersKey: keys.map(\.rawValue), NSAccessibilitySearchResultsLimitKey: UInt32(clamping: limit), NSAccessibilitySearchCurrentElementKey: self,
+            NSAccessibilitySearchDirectionKey: NSAccessibilitySearchDirectionNext, kAXVisibleOnlyKey: visibleOnly ? true : nil, NSAccessibilitySearchTextKey: text
+        ]
+        let offered = try limit > 0 ? parameterizedAttributes() : []
+        let found = try offered.contains(selector) ? self.WindowServer::value(selector, passing: predicate.compactMapValues(\.self) as CFDictionary) : nil
+        return found.map { found in Array(Self.referenced(in: found).prefix(limit)) }
     }
 
-    func parameterized(_ attribute: NSAccessibility.ParameterizedAttribute, _ parameter: CFTypeRef) throws(AutomationError) -> CFTypeRef? {
-        let read = (self as AXUIElement).parameterized(attribute, parameter) as (answer: AXError, value: CFTypeRef?)
-        return try answered(read.answer, read.value)
-    }
-
-    func parameterized<Parameter, Value>(_ attribute: AXParameterizedAttribute<Parameter, Value>, _ parameter: Parameter) throws(AutomationError) -> Value? {
-        let read: (answer: AXError, value: Value?) = parameterized(attribute, parameter)
-        return try answered(read.answer, read.value)
-    }
-
-    func readParameterizedAttributes() throws(AutomationError) -> Set<NSAccessibility.ParameterizedAttribute> {
-        let read = parameterizedAttributes()
-        return try answered(read.answer, read.attributes) ?? []
-    }
-
-    func offers(_ action: NSAccessibility.Action) throws(AutomationError) -> Bool {
-        let read = actions()
-        return try answered(read.answer, read.actions)?.contains(action) == true
-    }
+    func offers(_ action: NSAccessibility.Action) throws(AutomationError) -> Bool { try AutomationError.catching { try actions().contains(action) } }
 
     // --- [TEXT]
 
     func runs(of read: AccessibilityElement) throws(AutomationError) -> (runs: [Control.Run], handles: [AXUIElement]) {
-        let offered: Set<NSAccessibility.ParameterizedAttribute> = try read.subrole == .secureTextField ? [] : readParameterizedAttributes()
+        let offered: Set<NSAccessibility.ParameterizedAttribute> = try AutomationError.catching { try read.subrole == .secureTextField ? [] : parameterizedAttributes() }
         let visible = read.values[.visibleCharacterRange]?.range.flatMap { range in range.length > 0 ? range.location..<(range.location + range.length) : nil }
         let counted = read.values[.numberOfCharacters]?.index.flatMap { count in count > 0 ? 0..<count : nil }
         let offsets = offered.contains(.attributedStringForRange) ? visible ?? counted : nil
-        let indexed: NSAttributedString? = try offsets.flatMap { range throws(AutomationError) in try parameterized(.attributedStringForRange, range) }
+        let indexed: NSAttributedString? = try offsets.flatMap { range throws(AutomationError) in try value(.attributedString(in: range)) }
         let source: (start: Int, styled: NSAttributedString?, indexed: Set<NSAccessibility.ParameterizedAttribute>) =
             switch (offsets, indexed) {
             case (let range?, let styled?): (range.lowerBound, styled, offered)
             case (_, _):
                 (
                     0,
-                    try (offered.isSuperset(of: [.textMarkerRangeForUIElement, .attributedStringForTextMarkerRange]) ? parameterized(.textMarkerRangeForUIElement, self) : nil).flatMap {
-                        (whole: CFTypeRef) throws(AutomationError) -> CFTypeRef? in try parameterized(.attributedStringForTextMarkerRange, whole)
+                    try (offered.isSuperset(of: [.textMarkerRangeForUIElement, .attributedStringForTextMarkerRange]) ? value(.textMarkerRangeForUIElement, passing: self) : nil).flatMap {
+                        (whole: CFTypeRef) throws(AutomationError) -> CFTypeRef? in try value(.attributedStringForTextMarkerRange, passing: whole)
                     } as? NSAttributedString, []
                 )
             }
         let styled: NSAttributedString? = source.styled.flatMap { styled in styled.length > 0 ? styled : nil }
         return try styled.map { (styled: NSAttributedString) throws(AutomationError) -> (runs: [Control.Run], handles: [AXUIElement]) in
             let end = source.start.addingReportingOverflow(styled.length)
-            let bounds = try (end.overflow ? Result<Range<Int>, AutomationError>.failure(failure(.illegalArgument)) : .success(source.start..<end.partialValue)).get()
+            let bounds = try (end.overflow ? Result<Range<Int>, AutomationError>.failure(AutomationError(.illegalArgument, process: process)) : .success(source.start..<end.partialValue)).get()
             let ends = source.indexed.isSuperset(of: [.lineForIndex, .rangeForLine]) ? [bounds.lowerBound, bounds.upperBound - 1] : []
-            let lines: [Int?] = try ends.map { (index: Int) throws(AutomationError) -> Int? in try parameterized(AXParameterizedAttribute<Int, Int>.lineForIndex, index) }
+            let lines: [Int?] = try ends.map { (index: Int) throws(AutomationError) -> Int? in try value(.line(containing: index)) }
             let following =
                 switch (lines.first.flatMap(\.self), lines.last.flatMap(\.self)) {
                 case (let first?, let last?) where last > first && last - first <= styled.length: (first + 1)..<(last + 1)
                 default: 0..<0
                 }
-            let starts: [Int?] = try following.map { (line: Int) throws(AutomationError) -> Int? in try parameterized(AXParameterizedAttribute<Int, Range<Int>>.rangeForLine, line).map(\.lowerBound) }
+            let starts: [Int?] = try following.map { (line: Int) throws(AutomationError) -> Int? in try value(.range(ofLine: line))?.lowerBound }
             let breaks = Set(starts.compactMap(\.self).filter(bounds.contains)).map { start in start - source.start }.sorted()
             let segments = sequence(state: 0) { (next: inout Int) -> (range: NSRange, attributes: [NSAttributedString.Key: Any])? in
                 (next < styled.length ? next : nil).map { index in
@@ -166,7 +131,7 @@ extension AXUIElement {
             let text = styled.string as NSString
             let runs = try pieces.map { piece throws(AutomationError) -> Control.Run in
                 let bounds = (source.start + piece.range.location)..<(source.start + NSMaxRange(piece.range))
-                let frame = try source.indexed.contains(.boundsForRange) ? parameterized(AXParameterizedAttribute<Range<Int>, CGRect>.boundsForRange, bounds) : nil
+                let frame = try source.indexed.contains(.boundsForRange) ? value(.bounds(of: bounds)) : nil
                 return Control.Run(
                     range: Control.TextRange(location: bounds.lowerBound, length: bounds.count), text: text.substring(with: piece.range), attributes: piece.attributes,
                     frame: frame.flatMap { rect in rect.isEmpty ? nil : rect })
@@ -177,10 +142,7 @@ extension AXUIElement {
 
     // --- [WRITING]
 
-    func settable(_ attribute: NSAccessibility.Attribute) throws(AutomationError) -> Bool {
-        let status = isSettable(attribute)
-        return try answered(status.answer, status.settable) ?? false
-    }
+    func settable(_ attribute: NSAccessibility.Attribute) throws(AutomationError) -> Bool { try AutomationError.catching { try isSettable(attribute) } }
 
     func becomeMain() throws(AutomationError) -> AXError {
         switch try (value(.main)?.bool, settable(.main)) {

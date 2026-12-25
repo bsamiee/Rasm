@@ -71,12 +71,12 @@ extension ApplicationSession {
         let id = open[ref].flatMap { _ in handleStore.located[ref] }
         let element = try window(ref, held: id)
         let worker = try worker(for: element)
-        let read = await worker.readAttributes(of: [element], attributes: [.role, .enabled, .position, .size])[0]
+        let read = await worker.attributes([.role, .enabled, .position, .size], of: [element])[0]
         let values: [NSAccessibility.Attribute: AttributeValue] = read[case: \.success]?.values ?? [:]
         let (number, before, display): (CGWindowID, CGRect, Display) =
             switch (
-                element.process == instance.process.pid ? element.drawingWindow(using: connection.windows()) : nil, read, values[.role]?.text.map(NSAccessibility.Role.init(rawValue:)),
-                values[.enabled], values.frame, values.frame.flatMap { frame in Display.greatestOverlap(for: frame, in: displays) }
+                element.process == instance.process.pid ? element.drawingWindow(using: connection.windows()) : nil, read, values.role, values[.enabled], values.frame,
+                values.frame.flatMap { frame in Display.greatestOverlap(for: frame, in: displays) }
             ) {
             case (nil, _, _, _, _, _): throw .notOpen(nearest: nil)
             case (.some, .failure(let failure), _, _, _, _): throw AutomationError(failure)
@@ -111,7 +111,7 @@ extension ApplicationSession {
         let reached: (frame: CGRect?, failure: AutomationError?, arrangement: ArrangementState?) =
             switch (written, current) {
             case (.failure(let failure), .success(let held)):
-                (await withTaskCancellationShield { await worker.readAttributes(of: [held], attributes: [.position, .size]) }[0][case: \.success]?.values.frame, failure, nil)
+                (await withTaskCancellationShield { await worker.attributes([.position, .size], of: [held]) }[0][case: \.success]?.values.frame, failure, nil)
             case (.failure(let failure), .failure): (nil, failure, nil)
             case (.success(let settled), .failure(let failure)): (settled, failure, nil)
             case (.success(let settled), .success):

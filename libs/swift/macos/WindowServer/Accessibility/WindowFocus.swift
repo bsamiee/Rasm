@@ -140,35 +140,22 @@ extension ServerConnection {
     public func focusedWindow(of pid: pid_t) async throws(WindowServerError) -> CGWindowID? { try await focusedWindow(of: pid, within: nil) }
 
     public func focusedWindowChanges(of pid: pid_t) async throws(WindowServerError) -> some AsyncSequence<Result<CGWindowID?, WindowServerError>, Never> & Sendable {
-        try await workers.worker(for: pid).notifications(for: [.focusedWindowChanged]).map(\.window)
+        try await accessibility.notifications(of: pid, for: [.focusedWindowChanged]).map(\.window)
     }
 
     private func focusedWindow(of pid: pid_t, within remaining: (@Sendable () -> Duration)?) async throws(WindowServerError) -> CGWindowID? {
-        let worker = try workers.worker(for: pid)
+        let worker = try accessibility.worker(for: pid)
         return try await worker.perform(priority: .high) { () throws(WindowServerError) -> CGWindowID? in
             let application = worker.application
             let allowance = remaining?()
-            func proceeds(_ answer: AXError) throws(WindowServerError) -> Bool {
-                switch answer {
-                case .success: return true
-                case .noValue: return false
-                default:
-                    let failure = WindowServerError(answer, process: pid)
-                    return switch (failure, allowance) {
-                    case (.unanswered, _?): false
-                    default: throw failure
-                    }
+            do throws(WindowServerError) {
+                switch allowance {
+                case let allowance? where allowance <= .zero: return nil
+                case let allowance?: try worker.bounded(application, within: allowance).check(process: pid)
+                case nil: ()
                 }
-            }
-            func focused() throws(WindowServerError) -> CGWindowID? {
-                let (answer, value) = application.rawAttribute(.focusedWindow)
-                return try proceeds(answer) ? value.flatMap(AXUIElement.decode)?.drawingWindowID : nil
-            }
-            return switch allowance {
-            case let allowance? where allowance <= .zero: nil
-            case let allowance?: try proceeds(worker.bounded(application, within: allowance)) ? focused() : nil
-            case nil: try focused()
-            }
+                return try application.elements(.focusedWindow).first?.drawingWindowID
+            } catch where error == .unanswered && allowance != nil { return nil }
         }
     }
 }

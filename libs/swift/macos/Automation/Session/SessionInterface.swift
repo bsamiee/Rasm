@@ -47,7 +47,7 @@ extension ApplicationSession {
             }
         }
 
-        fileprivate var request: AXElementRequest {
+        fileprivate var request: AccessibilityElement.Request {
             switch self {
             case .application: .windowHeader
             case .leaf: .leaf
@@ -68,14 +68,16 @@ extension ApplicationSession {
 
     // --- [SNAPSHOTS]
 
-    func read(_ element: AXUIElement, requesting request: AXElementRequest = .standard) async -> Result<AccessibilityElement, WindowServerError> { await readBatch([(element, request)])[0] }
+    func read(_ element: AXUIElement, requesting request: AccessibilityElement.Request = .standard) async -> Result<AccessibilityElement, WindowServerError> {
+        await readBatch([(element, request)])[0]
+    }
 
-    func readBatch(_ requests: [(element: AXUIElement, request: AXElementRequest)]) async -> [Result<AccessibilityElement, WindowServerError>] {
+    func readBatch(_ requests: [(element: AXUIElement, request: AccessibilityElement.Request)]) async -> [Result<AccessibilityElement, WindowServerError>] {
         let asked: ContinuousClock.Instant = .now
         let ids = requests.map { item in intern(item.element) }
         let profile = Dictionary(requests.map { item in (item.element, item.request) }) { first, _ in first }
-        let outcomes = await axWorkers.readElements(requests.map(\.element), requesting: { element in profile[element] ?? .tree })
-        let mapped = zip(ids, outcomes).map { id, outcome in outcome.map { observation in remap(observation.element, source: observation.handles, to: id) } }
+        let outcomes = await accessibility.read(requests.map(\.element), requesting: { element in profile[element] ?? .tree })
+        let mapped = zip(ids, outcomes).map { id, outcome in outcome.map { read in remap(read.element, source: read.attributes.handles, to: id) } }
         let owned = zip(requests, mapped).compactMap { request, outcome in request.element.process == instance.process.pid ? outcome : nil }
         let answered = owned.contains { read in read[case: \.success] != nil }
         _ = answered || owned.contains(where: { read in read[case: \.failure] == .unanswered }) ? recordAccessibilityReply(answered, asked: asked) : nil
@@ -89,12 +91,8 @@ extension ApplicationSession {
             rows: node.rows)
     }
 
-    func readAvailable(_ element: AXUIElement, requesting request: AXElementRequest = .standard) async throws(AutomationError) -> AccessibilityElement? {
-        switch await read(element, requesting: request) {
-        case .success(let shown): shown
-        case .failure(let failure) where failure == .notOpen || failure.isAbsent: nil
-        case .failure(let failure): throw AutomationError(failure)
-        }
+    func readAvailable(_ element: AXUIElement, requesting request: AccessibilityElement.Request = .standard) async throws(AutomationError) -> AccessibilityElement? {
+        try await read(element, requesting: request).available(as: AutomationError.init)
     }
 
     func application() async throws(AutomationError) -> AccessibilityElement { try await read(applicationElement, requesting: .application).mapError(AutomationError.init).get() }
@@ -126,7 +124,7 @@ extension ApplicationSession {
         let merged = OrderedDictionary(frontier.map { entry in (entry.id, entry) }) { prior, entry in (prior.reach.rank, prior.depth) >= (entry.reach.rank, entry.depth) ? prior : entry }
         let eligible = merged.values.filter { entry in elements[entry.id] == nil || (entry.reach != .application && (expanded[entry.id].map { $0 < entry.depth } ?? true)) }
         let room = max(0, policy.walkBudget - elements.count)
-        let stalled = unanswered >= axWorkers.policy.circuitBreakerFailureThreshold
+        let stalled = unanswered >= accessibility.policy.circuitBreakerFailureThreshold
         switch (eligible.isEmpty, Task.isCancelled || stalled, room) {
         case (true, _, _): return (elements, expanded, stamped, truncated, prioritized)
         case (_, true, _), (_, _, ...0): return (elements, expanded, stamped, truncated + eligible.map { entry in entry.parent ?? entry.id }, prioritized)
@@ -147,42 +145,31 @@ extension ApplicationSession {
                 case (.menu, _), (.window, _), (.leaf, _), (.application, _): (entry.reach, entry.depth)
                 }
             }
-            let remoteQueries: [(id: AccessibilityElement.ID, handle: AXElementHandle)] = zip(resolvable, batch).compactMap { item, result in
+            let remoteQueries: [(id: AccessibilityElement.ID, element: AXUIElement)] = zip(resolvable, batch).compactMap { item, result in
                 result[case: \.success].flatMap { node in
-                    reaching(item.entry, node).reach == .window && node.role == .webAreaRole && item.element.isRemoteWebContent ? (item.entry.id, AXElementHandle(item.element)) : nil
+                    reaching(item.entry, node).reach == .window && node.role == .webAreaRole && item.element.isRemoteWebContent ? (item.entry.id, item.element) : nil
                 }
             }
-            let remoteResults: [AccessibilityElement.ID: Result<(answer: AXError, elements: [AXElementHandle]), WindowServerError>] = Dictionary(
-                await remoteQueries.concurrentMap { [axWorkers] query in
-                    let searched = await Result { () async throws(WindowServerError) -> (answer: AXError, elements: [AXElementHandle]) in
-                        switch query.handle.element.process {
-                        case let pid?:
-                            let found = try await axWorkers.worker(for: pid).access(query.handle.element) { target in target.nativeSearch([.anyTypeSearchKey], limit: capacity, visibleOnly: true) }
-                            return (found.answer, found.elements.map(AXElementHandle.init))
-                        case nil: return (.invalidUIElement, [])
-                        }
-                    }
-                    return (query.id, searched)
-                }
-            ) { first, _ in first }
+            let remoteReads = await accessibility.access(remoteQueries.map(\.element)) { target throws(WindowServerError) in
+                try target.nativeSearch([.anyTypeSearchKey], limit: capacity, visibleOnly: true) ?? []
+            }
+            let remoteResults: [AccessibilityElement.ID: Result<[AXUIElement], WindowServerError>] = Dictionary(zip(remoteQueries, remoteReads).map { query, read in (query.id, read) }) { first, _ in
+                first
+            }
             let absorbed: [(stored: AccessibilityElement?, depth: Int?, next: [WalkEntry], truncated: [AccessibilityElement.ID])] = zip(resolvable, batch).map {
                 item, result -> (stored: AccessibilityElement?, depth: Int?, next: [WalkEntry], truncated: [AccessibilityElement.ID]) in
                 switch result {
                 case .success(let node):
                     let (reach, depth) = reaching(item.entry, node)
                     let remote = remoteResults[item.entry.id]
-                    let found: [AXElementHandle] =
-                        switch remote {
-                        case .success(let found)? where found.answer == .success: found.elements
-                        case .success?, .failure?, nil: []
-                        }
-                    let visible: [AccessibilityElement.ID] = found.map { child in intern(child.element) }.filter { child in child != node.id }
+                    let found = remote?[case: \.success] ?? []
+                    let visible: [AccessibilityElement.ID] = found.map(intern).filter { child in child != node.id }
                     let stored: AccessibilityElement = visible.isEmpty ? node : node.merging([.children: .list(values: visible.map(AttributeValue.element(id:)))])
                     let cut: [AccessibilityElement.ID] =
                         switch remote {
-                        case .failure?: [node.id]
+                        case .failure(let failure)? where failure[case: \.accessibility] == nil: [node.id]
                         case .success? where found.count == capacity && !found.isEmpty: [node.id]
-                        case .success?, nil: []
+                        case .success?, .failure?, nil: []
                         }
                     let expansion: (children: [AccessibilityElement.ID], below: Reach)? =
                         switch reach {
@@ -263,17 +250,13 @@ extension ApplicationSession {
         let remote: [InstanceState.Window] = read.windows.filter { row in row.remote != nil && !described.contains(row.number) && (row.container == nil || hosts[row.number] != nil) }
         let records: IdentifiedArrayOf<WindowRecord> = remote.isEmpty ? [] : connection.windows()
         let servedElements: [(handle: AXElementHandle, host: AccessibilityElement.ID?)] =
-            (try await remote.isEmpty
-            ? []
-            : remote.concurrentMap { [connection, axWorkers] row async throws(AutomationError) -> (handle: AXElementHandle, host: AccessibilityElement.ID?)? in
+            (try await remote.concurrentMap { [connection, accessibility] row async throws(AutomationError) -> (handle: AXElementHandle, host: AccessibilityElement.ID?)? in
                 let owner = row.remote.flatMap { number in InstanceState.Window.described(number, in: connection)?.owner }
                 return switch owner {
                 case let owner?:
                     try await AutomationError.catching { () async throws(any Error) -> (handle: AXElementHandle, host: AccessibilityElement.ID?)? in
-                        let worker = try axWorkers.worker(for: owner)
-                        return try await worker.perform { () throws(WindowServerError) -> (handle: AXElementHandle, host: AccessibilityElement.ID?)? in
-                            let listed: (answer: AXError, elements: [AXUIElement]?) = worker.application.elements(.windows)
-                            return try listed.answer.answered(listed.elements, process: owner)?.first { element in element.drawingWindow(using: records) == row.number }.map { element in
+                        try await accessibility.access(AXUIElementCreateApplication(owner)) { application throws(WindowServerError) -> (handle: AXElementHandle, host: AccessibilityElement.ID?)? in
+                            try application.attributes([.windows]).answered().elements(.windows).first { element in element.drawingWindow(using: records) == row.number }.map { element in
                                 (AXElementHandle(element), hosts[row.number])
                             }
                         }
@@ -354,19 +337,10 @@ extension ApplicationSession {
                 return container.kind != .menu && current[container.ref] == nil && (vanished || scoped)
             })
         reconciliation.listedWindows = snapshot.listedWindows ?? reconciliation.listedWindows
-        let secureChecks: [(container: Int, field: Control, handle: AXElementHandle)] = fresh.values.filter { container in container.prompting && secured[container.ref] == nil }.compactMap {
-            container in
-            container.controls.first { control in control.subrole == .secureTextField }.flatMap { field in
-                handleStore.element(field.ref).map { element in (container.ref, field, AXElementHandle(element)) }
-            }
+        let secureChecks: [(container: Int, field: Control, element: AXUIElement)] = fresh.values.filter { container in container.prompting && secured[container.ref] == nil }.compactMap { container in
+            container.controls.first { control in control.subrole == .secureTextField }.flatMap { field in handleStore.element(field.ref).map { element in (container.ref, field, element) } }
         }
-        let secureReads: [Result<Bool, WindowServerError>] =
-            secureChecks.isEmpty
-            ? []
-            : await axWorkers.accessBatch(of: secureChecks.map(\.handle.element)) { target throws(WindowServerError) in
-                let status = target.isSettable(.value)
-                return try status.answer.answered(status.settable, process: target.process) ?? false
-            }
+        let secureReads = await accessibility.access(secureChecks.map(\.element)) { target throws(WindowServerError) in try target.isSettable(.value) }
         let answers: [(Int, InstanceEvent.Answer)?] = try zip(secureChecks, secureReads).map { check, read throws(AutomationError) -> (Int, InstanceEvent.Answer)? in
             switch read {
             case .success(true): nil
@@ -515,12 +489,8 @@ extension ApplicationSession {
                     Result { () throws(AutomationError) -> ([(bar: AXElementHandle, before: Double)], [AXElementHandle]) in
                         let positions: [(bar: AXElementHandle, before: Double)] = try Array(
                             target.ancestors.prefix(limit).prefix { ancestor in ancestor != applicationElement }.map { ancestor throws(AutomationError) -> [AXUIElement] in
-                                let batch = ancestor.attributeBatch([.verticalScrollBar, .horizontalScrollBar])
-                                return try ancestor.answered(
-                                    batch.answer,
-                                    [NSAccessibility.Attribute.verticalScrollBar, .horizontalScrollBar].flatMap { attribute in
-                                        (batch.values[attribute]?.elements ?? []).map { id in batch.handles[id.rawValue] }
-                                    }) ?? []
+                                let read = try ancestor.readAttributes([.verticalScrollBar, .horizontalScrollBar])
+                                return read.elements(.verticalScrollBar) + read.elements(.horizontalScrollBar)
                             }.joined()
                         ).map { bar throws(AutomationError) in try bar.value(.value)?.number.map { before in (bar: AXElementHandle(bar), before: before) } }.compactMap(\.self)
                         let rows: [AXElementHandle] = try

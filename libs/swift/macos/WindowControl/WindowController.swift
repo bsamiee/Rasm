@@ -222,7 +222,7 @@ public actor WindowController: Service {
             let parked = WindowControlError.failure { () throws(WindowControlError) in try WindowControlError.catching { try session.parkRegistry.shutdown() } }
             return [desktop, parked] + shortcuts.map(Optional.some)
         }
-        session.connection.workers.shutdown()
+        session.connection.accessibility.shutdown()
         self.session = nil
         state.layoutParkedWindows.removeAll()
         switch WindowControlError([outcome, remapping] + restoration) {

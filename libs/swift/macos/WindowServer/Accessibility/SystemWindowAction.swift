@@ -9,14 +9,18 @@ public enum SystemWindowAction: CaseIterable, Hashable, Sendable {
         case attribute(NSAccessibility.Attribute, Bool)
         case button(NSAccessibility.Attribute)
 
-        func perform(on element: AXUIElement) -> AXError {
+        func perform(on element: AXUIElement, timing timed: (AXUIElement) -> AXUIElement) -> AXError {
             switch self {
-            case .attribute(let attribute, let enabled): element.writeAttribute(attribute, value: enabled as NSNumber)
+            case .attribute(let attribute, let enabled): return element.writeAttribute(attribute, value: enabled as NSNumber)
             case .button(let button):
-                switch element.rawAttribute(button) {
-                case (.success, let value): value.flatMap(AXUIElement.decode)?.performAction(.press) ?? .noValue
-                case (let refused, _): refused
-                }
+                let read = element.attributes([button])
+                let missing: AXError =
+                    switch read.observations[button] {
+                    case .refused(let refusal)?: refusal
+                    case .unanswered?: .cannotComplete
+                    case .value?, .malformed?, nil: .noValue
+                    }
+                return read.elements(button).first.map(timed)?.performAction(.press) ?? missing
             }
         }
     }

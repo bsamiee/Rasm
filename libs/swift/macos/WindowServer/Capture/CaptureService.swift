@@ -204,18 +204,16 @@ package struct WindowCaptureSource: Sendable {
     let markTransient: @Sendable (CGImage) -> Void
 }
 
-private final class StreamOutput: NSObject, SCStreamOutput, SCStreamDelegate, Sendable {
+@MemberwiseInit(.internal) private final class StreamOutput: NSObject, SCStreamOutput, SCStreamDelegate, Sendable {
     private enum Lifetime: Sendable {
         case running
         case ended(WindowServerError?)
     }
 
     private let terminal = Mutex<Lifetime>(.running)
-    private let scope: StreamedWindowFrame.Scope
-    private let sound: (@Sendable (CMSampleBuffer, SCStreamOutputType) -> Void)?
+    @Init(.internal) private let scope: StreamedWindowFrame.Scope
+    @Init(.internal) private let sound: (@Sendable (CMSampleBuffer, SCStreamOutputType) -> Void)?
     private let output = ResultStream<StreamedWindowFrame, WindowServerError>.makeStream(bufferingPolicy: .bufferingNewest(1))
-
-    init(scope: StreamedWindowFrame.Scope, sound: (@Sendable (CMSampleBuffer, SCStreamOutputType) -> Void)?) { (self.scope, self.sound) = (scope, sound) }
 
     var frames: ResultStream<StreamedWindowFrame, WindowServerError> { output.stream }
 
@@ -263,7 +261,10 @@ private final class StreamOutput: NSObject, SCStreamOutput, SCStreamDelegate, Se
     func disconnect(from stream: SCStream, types: [SCStreamOutputType], receiving: DispatchQueue) async -> [WindowServerError] {
         let stopped: WindowServerError?
         do {
-            try await (stream.isCapturing ? stream : nil)?.stopCapture()
+            switch stream.isCapturing {
+            case true: try await stream.stopCapture()
+            case false: ()
+            }
             stopped = nil
         } catch let error as SCStreamError where error.code == .attemptToStopStreamState && !stream.isCapturing { stopped = nil } catch { stopped = .init(error) }
         let detached = types.compactMap { type -> WindowServerError? in
@@ -574,14 +575,14 @@ private func composite(_ layers: [(image: CGImage, frame: CGRect)], in frame: CG
         let place = CGAffineTransform(scaleX: CGFloat(size.width) / frame.width, y: CGFloat(size.height) / frame.height)
         let floating = layers.contains { layer in layer.image.bitsPerComponent > 8 || layer.image.colorSpace.map(CGColorSpaceUsesExtendedRange) == true }
         let wide = layers.contains { layer in layer.image.colorSpace?.isWideGamutRGB == true }
-        let color =
+        let integral = (bits: 8, info: CGBitmapInfo(alpha: .premultipliedLast))
+        let (color, layout): (CGColorSpace?, (bits: Int, info: CGBitmapInfo)) =
             switch (floating, wide && layers.count > 1) {
-            case (true, _): CGColorSpace(name: CGColorSpace.extendedLinearSRGB)
-            case (false, true): CGColorSpace(name: CGColorSpace.displayP3)
-            case (false, false): base.image.colorSpace.flatMap { space in space.model == .rgb ? space : nil } ?? CGColorSpace(name: CGColorSpace.sRGB)
+            case (true, _): (CGColorSpace(name: CGColorSpace.extendedLinearSRGB), (32, CGBitmapInfo(alpha: .premultipliedLast, component: .float, byteOrder: .order32Little)))
+            case (false, true): (CGColorSpace(name: CGColorSpace.displayP3), integral)
+            case (false, false): (base.image.colorSpace.flatMap { space in space.model == .rgb ? space : nil } ?? CGColorSpace(name: CGColorSpace.sRGB), integral)
             }
-        let bitmap = floating ? CGBitmapInfo(alpha: .premultipliedLast, component: .float, byteOrder: .order32Little) : CGBitmapInfo(alpha: .premultipliedLast)
-        return color.flatMap { space in unsafe CGContext(data: nil, width: size.width, height: size.height, bitsPerComponent: floating ? 32 : 8, bytesPerRow: 0, space: space, bitmapInfo: bitmap) }
+        return color.flatMap { space in unsafe CGContext(data: nil, width: size.width, height: size.height, bitsPerComponent: layout.bits, bytesPerRow: 0, space: space, bitmapInfo: layout.info) }
             .flatMap { canvas in
                 layers.forEach { layer in
                     let target = layer.frame.flippedTopLeft(in: frame).applying(place)

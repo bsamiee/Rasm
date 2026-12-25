@@ -44,33 +44,13 @@ extension ApplicationSession {
 
     private func menu(of element: AXUIElement) async throws(AutomationError) -> AXUIElement? {
         let worker = try worker(for: element)
-        let found: (menu: AXElementHandle?, children: [AXElementHandle]) = try await AutomationError.catching {
-            try await worker.access(element) { target throws(WindowServerError) in
-                let batch = target.attributeBatch([.role, .children])
-                let values = try batch.answer.answered(batch.values, process: target.process)
-                let role = values?[.role]?.text.map(NSAccessibility.Role.init(rawValue:))
-                let children = (values?[.children]?.elements ?? []).map { id in batch.handles[id.rawValue] }
-                return switch (role, children.count) {
-                case (.menu?, _): (AXElementHandle(target), [])
-                case (_, 1): (children[0].role == .menu ? AXElementHandle(children[0]) : nil, [])
-                default: (nil, children.map(AXElementHandle.init))
-                }
-            }
+        let read = try await AutomationError.catching {
+            try await worker.access(element) { target throws(WindowServerError) in try target.attributes([.role, .children]).answered() }
         }
-        switch (found.menu, found.children.isEmpty) {
-        case (let menu?, _): return menu.element
-        case (nil, true): return nil
-        case (nil, false):
-            let roles = await axWorkers.readAttributes(of: found.children.map(\.element), attributes: [.role])
-            let menus = try zip(found.children, roles).map { handle, outcome throws(AutomationError) -> AXUIElement? in
-                switch outcome {
-                case .success(let read): read.values[.role]?.text == NSAccessibility.Role.menu.rawValue ? handle.element : nil
-                case .failure(let failure) where failure == .notOpen || failure.isAbsent: nil
-                case .failure(let failure): throw AutomationError(failure)
-                }
-            }
-            return menus.lazy.compactMap(\.self).first
-        }
+        let children = read.values.role == .menu ? [] : read.elements(.children)
+        let roles = await accessibility.attributes([.role], of: children)
+        let menus = try zip(children, roles).map { child, outcome throws(AutomationError) -> AXUIElement? in try outcome.available(as: AutomationError.init)?.values.role == .menu ? child : nil }
+        return read.values.role == .menu ? element : menus.lazy.compactMap(\.self).first
     }
 
     func track(_ menu: AXUIElement, openedBy control: Control? = nil) async throws(AutomationError) -> InterfaceTree? {
@@ -412,10 +392,10 @@ extension ApplicationSession {
         let children: [AccessibilityElement.ID] = shown?.elementChildren ?? []
         let related = OrderedSet(children + (shown?.values[.linkedUIElements]?.elements ?? []))
         let relatedElements = related.compactMap { id in handleStore.handles[id] }
-        let relatedRoles = relatedElements.isEmpty ? [] : await axWorkers.readAttributes(of: relatedElements, attributes: [.role])
+        let relatedRoles = await accessibility.attributes([.role], of: relatedElements)
         let expandedPopover = collapsed && shown?.flag(.expanded) == true
         let menus: [AXUIElement] = zip(relatedElements, relatedRoles).compactMap { element, outcome in
-            switch outcome[case: \.success]?.values[.role]?.text.map(NSAccessibility.Role.init(rawValue:)) {
+            switch outcome[case: \.success]?.values.role {
             case .menu?: element
             case .popover? where expandedPopover: element
             default: nil
@@ -444,7 +424,7 @@ extension ApplicationSession {
 
     private func menuFrames(for containers: some Collection<Container>) async -> [Int: CGRect] {
         let entries = containers.compactMap { container in container.kind == .menu ? handleStore.element(container.ref).map { element in (ref: container.ref, element: element) } : nil }
-        let reads = entries.isEmpty ? [] : await axWorkers.readAttributes(of: entries.map(\.element), attributes: [.position, .size])
+        let reads = await accessibility.attributes([.position, .size], of: entries.map(\.element))
         return Dictionary(zip(entries, reads).compactMap { entry, read in read[case: \.success]?.values.frame.map { frame in (entry.ref, frame) } }) { first, _ in first }
     }
 
@@ -519,14 +499,11 @@ extension ApplicationSession {
         case (_?, _?, nil, (let index, let list)?, _):
             let worker = try worker(for: list)
             let scrolled: AXError? = try await AutomationError.catching {
-                try await worker.access(list) { target throws(WindowServerError) in
-                    let page: (answer: AXError, elements: [AXUIElement]) = target.elements(.rows, in: index..<(index + 1))
-                    return try page.answer.answered(page.elements, process: target.process)?.first?.performAction(.scrollToVisibleAction)
-                }
+                try await worker.access(list) { target throws(WindowServerError) in try target.WindowServer::elements(.rows, in: index..<(index + 1)).first?.performAction(.scrollToVisibleAction) }
             }
             switch scrolled {
             case .success, nil: reached = try await interface(scope).located[ref].flatMap { id in handleStore.handles[id] }
-            case let answer?: throw list.failure(answer)
+            case let answer?: throw AutomationError(answer, process: list.process, call: .action)
             }
         case (_?, _?, nil, nil, _): reached = try await interface(scope).located[ref].flatMap { id in handleStore.handles[id] }
         case (_?, nil, nil, _, false): throw stale(ref)

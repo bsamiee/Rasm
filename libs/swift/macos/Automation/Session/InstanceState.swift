@@ -179,15 +179,12 @@ extension InstanceState.Activity: Encodable {
 }
 
 extension InstanceState.Activity {
-    static func statusItems(using workers: ProcessAXWorkerPool) async throws(AutomationError) -> [pid_t: Int] {
-        let hosts = Array(await workers.statusItems())
+    static func statusItems(using service: AccessibilityService) async throws(AutomationError) -> [pid_t: Int] {
+        let hosts = await service.statusItems().map { host, items in (host: host, items: items.map { items in items.map(AXElementHandle.init) }) }
         let perHost: [[pid_t: Int]] = try await hosts.concurrentMap { entry async throws(AutomationError) -> [pid_t: Int] in
             let counted = await Result { () async throws(WindowServerError) -> [pid_t: Int] in
-                let worker = try workers.worker(for: entry.key)
-                let items = try entry.value.get()
-                let owners: [pid_t?] = try await worker.accessBatch(of: items.map(\.element)) { target throws(WindowServerError) in
-                    let page = target.elementPage(.children, limit: 1)
-                    return (try page.answer.answered(page.elements, process: entry.key)?.first ?? target).process
+                let owners: [pid_t?] = try await service.worker(for: entry.host).access(entry.items.get().map(\.element)) { target throws(WindowServerError) in
+                    (try target.elements(.children, limit: 1).elements.first ?? target).process
                 }.map { outcome throws(WindowServerError) in try outcome.get() }
                 return Dictionary(grouping: owners.compactMap(\.self), by: \.self).mapValues(\.count)
             }

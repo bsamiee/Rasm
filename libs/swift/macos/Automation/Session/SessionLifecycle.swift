@@ -117,7 +117,7 @@ extension ApplicationSession {
         case nil: await relinquish()
         }
         observer?[case: \.success]?.invalidate()
-        axWorkers.shutdown()
+        accessibility.shutdown()
         observer = nil
         observations = []
         _ = pendingNotifications.withLock { queued in exchange(&queued, with: [:]) }
@@ -250,7 +250,7 @@ extension ApplicationSession {
     func register() async {
         let ready = instance.isFinishedLaunching
         let launched = !registrationReady && ready
-        _ = launched ? axWorkers.resetCircuit(for: instance.process.pid) : nil
+        _ = launched ? accessibility.resetCircuit(for: instance.process.pid) : nil
         rejected = launched ? rejected.filter { _, answer in answer == .cannotComplete } : rejected
         supportsEventReceipts = launched ? nil : supportsEventReceipts
         assistance = launched && assistance == .unmanaged ? .undecided : assistance
@@ -266,7 +266,7 @@ extension ApplicationSession {
         let target = applicationElement
         let needsReceiptCheck = tracking == .active && supportsEventReceipts == nil && session != nil
         let appAttributes: [NSAccessibility.Attribute] = (launched ? [.preferredLanguage] : []) + (needsReceiptCheck ? [.supportsEventProcessedNotification] : [])
-        let appRead: Result<AXAttributeBatch, WindowServerError>? = appAttributes.isEmpty ? nil : await axWorkers.readAttributes(of: [target], attributes: appAttributes)[0]
+        let appRead = appAttributes.isEmpty ? nil : await accessibility.attributes(appAttributes, of: [target])[0]
         switch appRead {
         case .success(let read)?:
             language =
@@ -338,7 +338,7 @@ extension ApplicationSession {
             updates.continuation.yield()
             _ = await update(reconciling: false)
         case .appResponsive:
-            axWorkers.resetCircuit(for: instance.process.pid)
+            accessibility.resetCircuit(for: instance.process.pid)
             updates.continuation.yield()
             _ = await update(reconciling: false)
         case .created, .shown:
@@ -616,14 +616,12 @@ extension ApplicationSession {
     // --- [ASSISTANCE]
 
     private func enableManualAccessibility() async -> Result<Assistance, AutomationError> {
-        let pid = instance.process.pid
         let ready = instance.isFinishedLaunching
         return switch Result(catching: { () throws(AutomationError) in try worker(for: applicationElement) }) {
         case .success(let worker):
             switch await Result(catching: { () async throws(WindowServerError) -> (settable: Bool, written: AXError?) in
                 try await worker.access(applicationElement) { target throws(WindowServerError) in
-                    let status = target.isSettable(.manualAccessibility)
-                    let settable = try status.answer.answered(status.settable, process: pid) ?? false
+                    let settable = try target.isSettable(.manualAccessibility)
                     return (settable, settable ? target.writeAttribute(.manualAccessibility, value: true as CFBoolean) : nil)
                 }
             }) {
@@ -660,7 +658,7 @@ extension ApplicationSession {
     }
 
     func shifted() async -> Bool {
-        let read = await axWorkers.readAttributes(of: [applicationElement], attributes: [.enhancedUserInterface, .manualAccessibility])[0]
+        let read = await accessibility.attributes([.enhancedUserInterface, .manualAccessibility], of: [applicationElement])[0]
         switch read {
         case .failure(let failure) where !failure.isAbsent: send(.failure(AutomationError(failure)))
         case .success, .failure: ()

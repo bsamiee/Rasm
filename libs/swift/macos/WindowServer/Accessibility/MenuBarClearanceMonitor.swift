@@ -11,15 +11,13 @@ internal import Encoding
 
 public final class MenuBarClearanceMonitor: Sendable {
     private let connection: ServerConnection
-    private let workers: ProcessAXWorkerPool
+    private let accessibility: AccessibilityService
     private let maximumStatusItemWidthFraction: Double
 
     public init(connection: ServerConnection, messagingTimeout: Duration = .milliseconds(250), maximumStatusItemWidthFraction: Double = 0.5) {
         (self.connection, self.maximumStatusItemWidthFraction) = (connection, maximumStatusItemWidthFraction)
-        workers = ProcessAXWorkerPool(connectionID: connection.sharedConnectionID, policy: AXWorkerPolicy(messagingTimeout: max(.milliseconds(1), messagingTimeout)))
+        accessibility = AccessibilityService(connection: connection, policy: .init(messagingTimeout: max(.milliseconds(1), messagingTimeout)))
     }
-
-    deinit { workers.shutdown() }
 
     public func clearances(menusOf owner: pid_t? = nil) async -> [MenuBarClearance] {
         let (displays, active) = await MainActor.run { (Display.screens(), NSWorkspace.shared.menuBarOwningApplication?.processIdentifier) }
@@ -45,28 +43,18 @@ public final class MenuBarClearanceMonitor: Sendable {
 
     private func occupancy(owner: pid_t?) async -> (menus: [CGRect], statusItems: [CGRect]) {
         let readMenus: @Sendable () async -> [CGRect] = { [self] in
-            let handles = await Result { () async throws(WindowServerError) -> [AXElementHandle] in
-                switch owner {
-                case let pid?:
-                    let worker = try workers.worker(for: pid)
-                    return try await worker.perform(priority: .low) { () throws(WindowServerError) -> [AXElementHandle] in
-                        let bar = worker.application.rawAttribute(.menuBar)
-                        let items = try bar.answer.answered(bar.value, process: pid).flatMap(AXUIElement.decode).map { menu in worker.timed(menu).elements(.children) }
-                        return try (items.flatMap { read throws(WindowServerError) in try read.answer.answered(read.elements, process: pid) } ?? []).map(AXElementHandle.init)
-                    }
-                case nil: return []
-                }
-            }
-            return await frames(of: (handles[case: \.success] ?? []).map(\.element))
+            let applications = owner.map { pid in [AXUIElementCreateApplication(pid)] } ?? []
+            let bars = await accessibility.attributes([.menuBar], of: applications, priority: .low).flatMap { read in read[case: \.success]?.elements(.menuBar) ?? [] }
+            let items = await accessibility.attributes([.children], of: bars, priority: .low).flatMap { read in read[case: \.success]?.elements(.children) ?? [] }
+            return await frames(of: items)
         }
-        let readStatusItems: @Sendable () async -> [CGRect] = { [self] in await frames(of: workers.statusItems(priority: .low).values.flatMap { items in items[case: \.success] ?? [] }.map(\.element))
-        }
+        let readStatusItems: @Sendable () async -> [CGRect] = { [self] in await frames(of: accessibility.statusItems(priority: .low).values.flatMap { items in items[case: \.success] ?? [] }) }
         async let menus = readMenus()
         async let statusItems = readStatusItems()
         return await (menus, statusItems)
     }
 
     private func frames(of elements: [AXUIElement]) async -> [CGRect] {
-        await workers.readAttributes(of: elements, attributes: [.position, .size], priority: .low).compactMap { outcome in outcome[case: \.success]?.values.frame }
+        await accessibility.attributes([.position, .size], of: elements, priority: .low).compactMap { read in read[case: \.success]?.values.frame }
     }
 }

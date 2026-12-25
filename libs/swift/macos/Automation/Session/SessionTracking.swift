@@ -34,16 +34,13 @@ extension RunningApplication {
 extension ApplicationSession {
     private enum AncestorScope: Sendable {
         case open(Int)
-        case surface(AXElementHandle)
+        case surface(AXUIElement)
     }
 
     private static let surfaceRoles: Set<NSAccessibility.Role> = [.sheet, .drawer, .popover]
     private static let dialogSubroles: Set<NSAccessibility.Subrole> = [.dialog, .systemDialog, .applicationDialog, .applicationAlertDialog]
-    private static let unplacedRequest = AXElementRequest(
-        attributes: [.role, .subrole, .parent, .topLevelUIElement, .window, .modal], includeActions: false, includeSettableValue: false, includeRowCount: false, includeWindowID: false)
-    private static let valueChangedRequest = AXElementRequest(
-        attributes: [.role, .topLevelUIElement, .value, .visibleCharacterRange, .numberOfCharacters], includeActions: false, includeSettableValue: false, includeRowCount: false, includeWindowID: false
-    )
+    private static let unplacedRequest = AccessibilityElement.Request(attributes: [.role, .subrole, .parent, .topLevelUIElement, .window, .modal], details: [])
+    private static let valueChangedRequest = AccessibilityElement.Request(attributes: [.role, .topLevelUIElement, .value, .visibleCharacterRange, .numberOfCharacters], details: [])
 
     // --- [EVENTS]
 
@@ -196,27 +193,14 @@ extension ApplicationSession {
             let tracked = Set(openedBy.values.map(\.control.ref))
             let unread = openers.filter { opener in opener.opens.flatMap { ref in open[ref] } == nil && !tracked.contains(opener.ref) }
             let handles = unread.compactMap { opener in handleStore.element(opener.ref).map { element in (opener: opener, element: element) } }
-            let menus =
-                handles.isEmpty
-                ? []
-                : await axWorkers.accessBatch(of: handles.map(\.element)) { target throws(WindowServerError) -> AXElementHandle? in
-                    let batch = target.attributeBatch([.role, .children])
-                    let values = try batch.answer.answered(batch.values, process: target.process)
-                    let role = values?[.role]?.text.map(NSAccessibility.Role.init(rawValue:))
-                    let children = (values?[.children]?.elements ?? []).lazy.map { id in batch.handles[id.rawValue] }
-                    return switch role {
-                    case .menu?: AXElementHandle(target)
-                    default: children.first { child in child.role == .menu }.map(AXElementHandle.init)
-                    }
-                }
-            try await zip(handles, menus).async.forEach { pair, outcome async throws(AutomationError) in
-                switch outcome {
-                case .success(let menu?): _ = try await self.track(menu.element, openedBy: pair.opener)
-                case .success(nil): ()
-                case .failure(let failure) where failure == .notOpen || failure.isAbsent: ()
-                case .failure(let failure): throw AutomationError(failure)
-                }
+            let menus = await accessibility.access(handles.map(\.element)) { target throws(WindowServerError) -> AXUIElement? in
+                let read = try target.attributes([.role, .children]).answered()
+                return read.values.role == .menu ? target : read.elements(.children).first { child in child.role == .menu }
             }
+            let found: [(menu: AXUIElement, opener: Control)] = try zip(handles, menus).map { pair, outcome throws(AutomationError) in
+                try outcome.available(as: AutomationError.init).flatMap(\.self).map { menu in (menu: menu, opener: pair.opener) }
+            }.compactMap(\.self)
+            try await found.async.forEach { menu, opener async throws(AutomationError) in _ = try await self.track(menu, openedBy: opener) }
             return find()
         }
     }
@@ -302,30 +286,16 @@ extension ApplicationSession {
         reconciliation.notifiedWindows.removeAll { _, element in marked[element]?.names.contains(.uiElementDestroyed) == true }
         let candidateWindows: [AXUIElement] = noticed(windowNamingNotifications).filter { element in !reconciliation.notifiedWindows.values.contains(element) }
         let records: IdentifiedArrayOf<WindowRecord> = candidateWindows.isEmpty ? [] : connection.windows()
-        let namedResults: [Result<CGWindowID?, WindowServerError>] =
-            candidateWindows.isEmpty
-            ? []
-            : await axWorkers.accessBatch(of: candidateWindows) { target throws(WindowServerError) -> CGWindowID? in
-                let role: (answer: AXError, value: AttributeValue?) = target.value(.role)
-                let isWindow = try role.answer.answered(role.value, process: target.process)?.text == NSAccessibility.Role.window.rawValue
-                return isWindow ? target.drawingWindow(using: records) : nil
-            }
+        let namedResults = await accessibility.access(candidateWindows) { target throws(WindowServerError) -> CGWindowID? in
+            try target.attributes([.role]).answered().values.role == .window ? target.drawingWindow(using: records) : nil
+        }
         let namedWindows: [(CGWindowID, AXUIElement)] = try zip(candidateWindows, namedResults).map { element, outcome throws(AutomationError) -> (CGWindowID, AXUIElement)? in
-            switch outcome {
-            case .success(let number?): (number, element)
-            case .success(nil): nil
-            case .failure(let failure) where failure == .notOpen || failure.isAbsent: nil
-            case .failure(let failure): throw AutomationError(failure)
-            }
+            try outcome.available(as: AutomationError.init).flatMap(\.self).map { number in (number, element) }
         }.compactMap(\.self)
         reconciliation.notifiedWindows.merge(namedWindows) { _, element in element }
         let moved = referenced(movingNotifications)
-        let movedFrames: [CGRect?] = try await axWorkers.readAttributes(of: moved.map(\.element), attributes: [.position, .size]).map { outcome throws(AutomationError) -> CGRect? in
-            switch outcome {
-            case .success(let read): read.values.frame
-            case .failure(let failure) where failure == .notOpen || failure.isAbsent: nil
-            case .failure(let failure): throw AutomationError(failure)
-            }
+        let movedFrames: [CGRect?] = try await accessibility.attributes([.position, .size], of: moved.map(\.element)).map { outcome throws(AutomationError) in
+            try outcome.available(as: AutomationError.init)?.values.frame
         }
         zip(moved, movedFrames).compactMap { pair, frame in
             open[pair.ref].flatMap { container in frame.map { frame in InstanceEvent.Change.moved(container: pair.ref, kind: container.kind, frame: frame) } }
@@ -389,7 +359,7 @@ extension ApplicationSession {
             }
         let forgotten: [AXUIElement] = Array(destroyed)
         forgotten.forEach { element in handleStore.forget(element) }
-        Dictionary(grouping: forgotten) { element in element.process ?? instance.process.pid }.forEach { pid, elements in axWorkers.forget(elements, of: pid) }
+        Dictionary(grouping: forgotten) { element in element.process ?? instance.process.pid }.forEach { pid, elements in accessibility.forget(elements, of: pid) }
         return left
     }
 
@@ -444,7 +414,7 @@ extension ApplicationSession {
             return (element, shown, parent, freshSurface, within, top, topIsNew, parentElement)
         }
         let climbTargets: [AXUIElement] = decoded.compactMap(\.parentElement)
-        let climbed = await axWorkers.accessBatch(of: climbTargets) {
+        let climbed = await accessibility.access(climbTargets) {
             [table = handleStore.table, owners = handleStore.owners, containers = open, limit = policy.lineageLimit, surfaceRoles = Self.surfaceRoles, dialogSubroles = Self.dialogSubroles] target
                 throws(WindowServerError) -> AncestorScope? in
             Swift.sequence(state: (next: Optional(target), seen: Set<AXUIElement>(), steps: limit)) { state -> AncestorScope?? in
@@ -456,14 +426,11 @@ extension ApplicationSession {
                         state.next = nil
                         return .some(.open(ref))
                     case nil:
-                        let batch = current.attributeBatch([.role, .subrole, .modal, .parent])
-                        let values = batch.values
-                        let role = values[.role]?.text.map(NSAccessibility.Role.init(rawValue:))
-                        let subrole = values[.subrole]?.text.map(NSAccessibility.Subrole.init(rawValue:))
-                        let isSurface = role.map(surfaceRoles.contains) == true || (role == .window && (values[.modal]?.bool == true || subrole.map(dialogSubroles.contains) == true))
-                        let nextParent = values[.parent]?.element.map { id in batch.handles[id.rawValue] }
-                        state.next = isSurface || role == .application ? nil : nextParent
-                        return isSurface ? .some(.surface(AXElementHandle(current))) : .some(nil)
+                        let read = current.attributes([.role, .subrole, .modal, .parent])
+                        let role = read.values.role
+                        let isSurface = role.map(surfaceRoles.contains) == true || (role == .window && (read.values[.modal]?.bool == true || read.values.subrole.map(dialogSubroles.contains) == true))
+                        state.next = isSurface || role == .application ? nil : read.elements(.parent).first
+                        return isSurface ? .some(.surface(current)) : .some(nil)
                     }
                 default: return nil
                 }
@@ -480,7 +447,7 @@ extension ApplicationSession {
             case (let shown?, _, _, _, _): (entry.element, shown.id, entry.parent.map(enclosing) ?? [], true)
             case (nil, let top?, _, _, _): (entry.element, top, [], true)
             case (nil, nil, let within?, _, _): (entry.element, within.scope, Array(enclosing(within.ref).dropFirst()), false)
-            case (nil, nil, nil, .surface(let surface)?, _): (entry.element, intern(surface.element), [], true)
+            case (nil, nil, nil, .surface(let surface)?, _): (entry.element, intern(surface), [], true)
             case (nil, nil, nil, .open(let ref)?, _): handleStore.located[ref].map { scope in (entry.element, scope, Array(enclosing(ref).dropFirst()), false) }
             case (nil, nil, nil, nil, let top?): (entry.element, top, handleStore.owners[top].flatMap(holder).map { ref in Array(enclosing(ref).dropFirst()) } ?? [], false)
             case (nil, nil, nil, nil, nil): nil

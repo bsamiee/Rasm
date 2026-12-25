@@ -116,15 +116,13 @@ extension Standing {
         let front = raises.isEmpty ? nil : landed.front
         let read: [(pid: pid_t, windows: [CGWindowID: AXUIElement], focused: CGWindowID?)] = holders.map { pid in
             let app = AXUIElementCreateApplication(pid)
-            let batch = app.attributeBatch(pid == front ? [.windows, .focusedWindow] : [.windows])
-            let listed = (batch.values[.windows]?.elements ?? []).map { id in batch.handles[id.rawValue] }
-            let byID = Dictionary(listed.compactMap { window in window.drawingWindowID.map { id in (id, window) } }) { first, _ in first }
-            let focused = pid == front ? batch.values[.focusedWindow]?.elements.first.map { id in batch.handles[id.rawValue] }?.drawingWindowID : nil
-            return (pid, byID, focused)
+            let read = app.attributes(pid == front ? [.windows, .focusedWindow] : [.windows])
+            let byID = Dictionary(read.elements(.windows).compactMap { window in window.drawingWindowID.map { id in (id, window) } }) { first, _ in first }
+            return (pid, byID, read.elements(.focusedWindow).first?.drawingWindowID)
         }
         let windows: [pid_t: [CGWindowID: AXUIElement]] = Dictionary(uniqueKeysWithValues: read.map { entry in (entry.pid, entry.windows) })
         let owner = front.map(AXUIElementCreateApplication)
-        let key = { owner.flatMap { owner in AXUIElement.listed(owner.rawAttribute(.focusedWindow).value).first?.drawingWindowID } }
+        let key = { owner?.attributes([.focusedWindow]).elements(.focusedWindow).first?.drawingWindowID }
         let held: CGWindowID? =
             switch front.flatMap({ pid in read.first { entry in entry.pid == pid } }) {
             case let entry?: entry.focused

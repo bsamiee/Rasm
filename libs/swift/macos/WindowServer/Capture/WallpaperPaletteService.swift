@@ -5,13 +5,14 @@ public import Desktop
 internal import Encoding
 internal import Foundation
 internal import ImageIO
+internal import MemberwiseInit
 internal import Privacy
 public import Rendering
 internal import Synchronization
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public final class WallpaperPaletteService: Sendable {
+@MemberwiseInit(.package) public final class WallpaperPaletteService: Sendable {
     private struct Sample {
         let id = UUID()
         let bounds: CGRect?
@@ -20,13 +21,9 @@ public final class WallpaperPaletteService: Sendable {
         var windowID: CGWindowID?
     }
 
-    private let read: @Sendable (Display?) async throws(WindowServerError) -> (windowID: CGWindowID?, palette: ImagePalette?)
-    private let currentInstant: @Sendable () -> ContinuousClock.Instant
+    @Init(.package, escaping: true) private let currentInstant: @Sendable () -> ContinuousClock.Instant
+    @Init(.package, escaping: true) private let read: @Sendable (Display?) async throws(WindowServerError) -> (windowID: CGWindowID?, palette: ImagePalette?)
     private let samples = Mutex<[Display.ID?: Sample]>([:])
-
-    package init(
-        currentInstant: @escaping @Sendable () -> ContinuousClock.Instant, read: @escaping @Sendable (Display?) async throws(WindowServerError) -> (windowID: CGWindowID?, palette: ImagePalette?)
-    ) { (self.currentInstant, self.read) = (currentInstant, read) }
 
     public convenience init(capture: CaptureService, swatchCount: Int = 5) {
         self.init(

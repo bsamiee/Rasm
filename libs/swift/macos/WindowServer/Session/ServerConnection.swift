@@ -8,6 +8,7 @@ internal import Encoding
 public import Foundation
 internal import Host
 internal import MacOSSPI
+internal import MemberwiseInit
 internal import Processes
 internal import Synchronization
 
@@ -112,21 +113,17 @@ public enum SpaceLayout: Equatable, Sendable {
     case shared(primary: UUID?)
 }
 
-package struct ProcessSerial: Hashable, Sendable {
-    package struct FrontOptions: OptionSet, Hashable, Sendable {
+@MemberwiseInit(.package) package struct ProcessSerial: Hashable, Sendable {
+    @MemberwiseInit(.package) package struct FrontOptions: OptionSet, Hashable, Sendable {
         package static let allWindows = Self(rawValue: 1 << 8)
         package static let causedByUser = Self(rawValue: 1 << 9)
         package static let noWindows = Self(rawValue: 1 << 10)
         package static let dontUnhide = Self(rawValue: 1 << 11)
 
         package let rawValue: UInt32
-
-        package init(rawValue: UInt32) { self.rawValue = rawValue }
     }
 
     package let number: UInt64
-
-    package init(number: UInt64) { self.number = number }
 
     private init(_ psn: ProcessSerialNumber) { number = UInt64(psn.highLongOfPSN) << 32 | UInt64(psn.lowLongOfPSN) }
 
@@ -347,7 +344,7 @@ public final class ServerConnection: Sendable {
     @TaskLocal private static var activeTransactions: [ObjectIdentifier: ServerTransaction] = [:]
 
     let transport: ServerTransport
-    package let workers: ProcessAXWorkerPool
+    public let accessibility: AccessibilityService
     package let windowAccess: AXWindowAccess
     package let frameWriter: FrameWriter
     private let eventThread: DedicatedRunLoopThread
@@ -356,16 +353,20 @@ public final class ServerConnection: Sendable {
     private let eventConnection: OwnedConnection
     package let sharedConnectionID: Int32
 
-    public convenience init() throws(WindowServerError) { try self.init(transport: .live) }
+    public convenience init(accessibility policy: AccessibilityService.Policy = .init(), frames: FrameWritePolicy = .init()) throws(WindowServerError) {
+        try self.init(transport: .live, accessibility: policy, frames: frames)
+    }
 
-    package init(transport: ServerTransport, eventThread: DedicatedRunLoopThread = .notifications) throws(WindowServerError) {
+    package init(
+        transport: ServerTransport, accessibility policy: AccessibilityService.Policy = .init(), frames: FrameWritePolicy = .init(), eventThread: DedicatedRunLoopThread = .notifications
+    ) throws(WindowServerError) {
         self.transport = transport
         self.eventThread = eventThread
         let mainConnection = try transport.mainConnectionID()
         sharedConnectionID = mainConnection
-        workers = ProcessAXWorkerPool(connectionID: mainConnection)
-        windowAccess = .live(in: workers)
-        frameWriter = FrameWriter(accessor: windowAccess, policy: FrameWritePolicy())
+        accessibility = AccessibilityService(connectionID: mainConnection, policy: policy)
+        windowAccess = .live(in: accessibility)
+        frameWriter = FrameWriter(accessor: windowAccess, policy: frames)
         queryConnection = Mutex(OwnedConnection(id: try transport.openConnection(), release: transport.releaseConnection))
         eventConnection = OwnedConnection(
             id: try eventThread.runLoop.run(transport.openConnection), release: { [eventThread] connection in eventThread.runLoop.run { transport.releaseConnection(connection) } })

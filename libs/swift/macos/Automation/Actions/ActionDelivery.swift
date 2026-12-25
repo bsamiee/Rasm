@@ -29,8 +29,8 @@ extension ActionStep {
             let confirmed: StepOutcome =
                 switch prepared.planned.plan {
                 case .posting(let entry, let inputs, let readBack): try await deliver(inputs, along: entry, readBack, prepared)
-                case .pressing(let handle, let action, let readBack, let expectation):
-                    try await press(handle.element, action: action, readBack: readBack, expectation: expectation, prepared: prepared, amid: changes)
+                case .pressing(let element, let action, let readBack, let expectation):
+                    try await press(element, action: action, readBack: readBack, expectation: expectation, prepared: prepared, amid: changes)
                 case .proven(.accepted): await acceptedOutcome(activation: prepared.activation, amid: changes)
                 case .proven(let proof): StepOutcome(proof: proof)
                 case .answered(let readBack): await confirmAccessibility(readBack, seeing: changes)

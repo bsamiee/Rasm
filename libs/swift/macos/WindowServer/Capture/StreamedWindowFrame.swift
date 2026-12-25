@@ -82,7 +82,7 @@ public struct StreamedWindowFrame: Sendable {
                 var session: VTPixelTransferSession?
                 let created = unsafe VTPixelTransferSessionCreate(allocator: nil, pixelTransferSessionOut: &session)
                 let copied = destination.withUnsafeBuffer { target in
-                    CVBufferCopyAttachments(source, .shouldNotPropagate).map { attachments in CVBufferSetAttachments(target, attachments, .shouldNotPropagate) }
+                    CVBufferSetAttachments(target, CVBufferCopyAttachments(source, .shouldNotPropagate) ?? [:] as CFDictionary, .shouldNotPropagate)
                     return session.map { session in
                         defer { VTPixelTransferSessionInvalidate(session) }
                         return VTPixelTransferSessionTransferImage(session, from: source, to: target)

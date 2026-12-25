@@ -1,6 +1,6 @@
 @unsafe @preconcurrency public import ApplicationServices.HIServices
 public import CasePaths
-@unsafe @preconcurrency internal import CoreFoundation
+@unsafe @preconcurrency public import CoreFoundation
 internal import CoreGraphics
 internal import Desktop
 public import Encoding
@@ -47,7 +47,7 @@ public import Tagged
             }
         }
 
-        package var number: Double? {
+        public var number: Double? {
             switch self {
             case .number(let number): number
             case .text(let text): Double(text.trimmingCharacters(in: .whitespaces))
@@ -55,7 +55,7 @@ public import Tagged
             }
         }
 
-        package var text: String? {
+        public var text: String? {
             switch self {
             case .text(let text): text
             case .number: description
@@ -63,7 +63,7 @@ public import Tagged
             }
         }
 
-        package var accessibility: CFTypeRef? {
+        public var accessibility: CFTypeRef? {
             switch self {
             case .bool(let flag): flag as NSNumber
             case .number(let number): number as NSNumber
@@ -92,19 +92,19 @@ public import Tagged
 
     // --- [PROJECTIONS]
 
-    package var number: Double? {
+    public var number: Double? {
         switch scalar {
         case .number(let number)?: number
         case .bool?, .text?, .date?, .rect?, nil: nil
         }
     }
 
-    package var index: Int? {
+    public var index: Int? {
         let position = self.integer ?? self.real.flatMap(Int.init(exactly:))
         return position.flatMap { (0..<NSNotFound).contains($0) ? $0 : nil }
     }
 
-    package var elements: [AccessibilityElement.ID] {
+    public var elements: [AccessibilityElement.ID] {
         switch self {
         case .list(let values): values.compactMap(\.element)
         case .element(let id): [id]
@@ -112,7 +112,7 @@ public import Tagged
         }
     }
 
-    package var scalar: Scalar? {
+    public var scalar: Scalar? {
         switch self {
         case .bool(let flag): .bool(flag)
         case .integer(let number): .number(Double(number))
@@ -125,7 +125,22 @@ public import Tagged
         }
     }
 
-    package func referring(to refs: [AccessibilityElement.ID: Int]) -> Self? {
+    public var accessibility: CFTypeRef? {
+        switch self {
+        case .integer(let number): return number as NSNumber
+        case .url(let url): return url as CFURL
+        case .point(let point): return AXValue.encode(point)
+        case .size(let size): return AXValue.encode(size)
+        case .range(let location, let length): return AXValue.encode(CFRange(location: location, length: length))
+        case .list(let values):
+            let encoded = values.compactMap(\.accessibility)
+            return encoded.count == values.count ? encoded as CFArray : nil
+        case .bool, .real, .text, .date, .rect: return scalar?.accessibility
+        case .color, .element, .record, .refused: return nil
+        }
+    }
+
+    public func referring(to refs: [AccessibilityElement.ID: Int]) -> Self? {
         switch self {
         case .element(let id): refs[id].map { ref in .element(id: AccessibilityElement.ID(rawValue: ref)) }
         case .list(let values): .list(values: values.compactMap { value in value.referring(to: refs) })
@@ -136,17 +151,17 @@ public import Tagged
 
     // --- [DECODING]
 
-    static func observe(_ value: CFTypeRef, interning intern: (AXUIElement) -> AccessibilityElement.ID?) -> AXAttributeBatch.Observation {
+    static func observe(_ value: CFTypeRef, interning intern: (AXUIElement) -> AccessibilityElement.ID?) -> AccessibilityElement.Observation {
         let type = CFGetTypeID(value)
         let boxed = type == AXValueGetTypeID() ? unsafe unsafeDowncast(value, to: AXValue.self) : nil
         return switch (type, boxed.map(AXValueGetType)) {
         case (CFNullGetTypeID(), _): .unanswered
-        case (_, .axError): boxed?.decode(AXError.success).map(AXAttributeBatch.Observation.refused) ?? .malformed
-        default: decode(value, interning: intern).map(AXAttributeBatch.Observation.value) ?? .malformed
+        case (_, .axError): boxed?.decode(AXError.success).map(AccessibilityElement.Observation.refused) ?? .malformed
+        default: decode(value, interning: intern).map(AccessibilityElement.Observation.value) ?? .malformed
         }
     }
 
-    package static func decode(_ value: CFTypeRef, interning intern: (AXUIElement) -> AccessibilityElement.ID? = { _ in nil }) -> Self? {
+    public static func decode(_ value: CFTypeRef, interning intern: (AXUIElement) -> AccessibilityElement.ID? = { _ in nil }) -> Self? {
         switch CFGetTypeID(value) {
         case CFBooleanGetTypeID(): .bool(value: CFBooleanGetValue(unsafe unsafeDowncast(value, to: CFBoolean.self)))
         case CFNumberGetTypeID(): (value as? NSNumber).flatMap(numeric)

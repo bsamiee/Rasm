@@ -53,21 +53,18 @@ extension ActionStep.PressSurface {
         switch window {
         case nil: return nil
         case let window?:
-            let batch = window.attributeBatch([.subrole, .position, .size, .children] + Self.chrome)
-            let values = try window.answered(batch.answer, batch.values) ?? [:]
-            switch values.frame {
+            let read = try window.readAttributes([.subrole, .position, .size, .children] + Self.chrome)
+            switch read.values.frame {
             case nil: return nil
             case let frame?:
-                let framed = values[.subrole]?.text.map { subrole in NSAccessibility.Subrole(rawValue: subrole) != .unknown } ?? false
+                let framed = read.values.subrole.map { subrole in subrole != .unknown } ?? false
                 let titled = framed ? await Self.titleBar : 0
-                let chrome = Self.chrome.compactMap { attribute in values[attribute]?.elements.first.map { id in batch.handles[id.rawValue] } }
-                let children = (values[.children]?.elements ?? []).map { id in batch.handles[id.rawValue] }
+                let chrome = Self.chrome.compactMap { attribute in read.elements(attribute).first }
+                let children = read.elements(.children)
                 let inspected = Array(OrderedSet(chrome + children))
-                let reads = inspected.isEmpty ? [] : await session.axWorkers.readAttributes(of: inspected, attributes: [.role, .position, .size])
+                let reads = await session.accessibility.attributes([.role, .position, .size], of: inspected)
                 let shapes: [AXUIElement: (role: NSAccessibility.Role?, frame: CGRect?)] = Dictionary(
-                    zip(inspected, reads).compactMap { element, outcome in
-                        outcome[case: \.success].map { read in (element, (read.values[.role]?.text.map(NSAccessibility.Role.init(rawValue:)), read.values.frame)) }
-                    }
+                    zip(inspected, reads).compactMap { element, outcome in outcome[case: \.success].map { read in (element, (read.values.role, read.values.frame)) } }
                 ) { first, _ in first }
                 let parts = chrome.compactMap { element in shapes[element]?.frame }
                 let bars = children.compactMap { child in shapes[child]?.role == .toolbar ? shapes[child]?.frame : nil }
@@ -77,7 +74,7 @@ extension ActionStep.PressSurface {
                             switch (ancestor == window, (shapes[ancestor]?.role ?? ancestor.role).map(Self.stops.contains) == true) {
                             case (true, _), (_, true): return false
                             case (false, false):
-                                let active = ancestor.actions().actions.contains { action in !Self.passive.contains(action) }
+                                let active = (try? ancestor.actions())?.contains { action in !Self.passive.contains(action) } == true
                                 let found: Result<Bool, AutomationError>? =
                                     active
                                     ? nil
@@ -126,11 +123,10 @@ extension ActionStep {
             case .button, .hover, .wheel: nil
             }
         let focus = try focusApp.flatMap { application throws(AutomationError) -> (window: CGWindowID, drawing: CGWindowID)? in
-            let appBatch = application.attributeBatch([.focusedUIElement, .focusedWindow, .mainWindow])
-            let appValues = try application.answered(appBatch.answer, appBatch.values) ?? [:]
-            let held: AXUIElement? = appValues[.focusedUIElement]?.elements.first.map { id in appBatch.handles[id.rawValue] }
-            let focusedWindow: CGWindowID? = (appValues[.focusedWindow]?.elements ?? []).lazy.map { id in appBatch.handles[id.rawValue] }.compactMap(\.drawingWindowID).first(where: shown)
-            let mainWindow: CGWindowID? = (appValues[.mainWindow]?.elements ?? []).lazy.map { id in appBatch.handles[id.rawValue] }.compactMap(\.drawingWindowID).first(where: shown)
+            let read = try application.readAttributes([.focusedUIElement, .focusedWindow, .mainWindow])
+            let held = read.elements(.focusedUIElement).first
+            let focusedWindow: CGWindowID? = read.elements(.focusedWindow).compactMap(\.drawingWindowID).first(where: shown)
+            let mainWindow: CGWindowID? = read.elements(.mainWindow).compactMap(\.drawingWindowID).first(where: shown)
             let resting: CGWindowID? = mainWindow ?? windowRecords.first { row in row.isDocumentWindow(of: process) && shown(row.id) }?.id
             let heldRaw: CGWindowID? =
                 switch held {

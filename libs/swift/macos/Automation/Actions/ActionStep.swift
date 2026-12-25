@@ -407,7 +407,7 @@ public struct ActionStep: Decodable, Sendable, CustomStringConvertible {
     @CasePathable enum ExecutionPlan {
         case proven(StepOutcome.Proof)
         case answered(ReadBack)
-        case pressing(element: AXElementHandle, action: NSAccessibility.Action, readBack: ReadBack?, expectation: PressExpectation)
+        case pressing(element: AXUIElement, action: NSAccessibility.Action, readBack: ReadBack?, expectation: PressExpectation)
         case posting(route: InputRoute, inputs: [Input], readBack: ReadBack)
         case opening(action: NSAccessibility.Action)
     }

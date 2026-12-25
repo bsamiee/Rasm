@@ -19,47 +19,7 @@ public enum InterfaceCondition: Sendable {
     case value(AttributeValue.Scalar)
 }
 
-public struct TextProjection<Value: Sendable>: Sendable {
-    let name: NSAccessibility.ParameterizedAttribute
-    let read: @Sendable (AXUIElement) -> (answer: AXError, value: Value?)
-
-    private init<Parameter: Sendable>(_ attribute: AXParameterizedAttribute<Parameter, Value>, _ parameter: Parameter) {
-        name = attribute.name
-        read = { element in element.parameterized(attribute, parameter) }
-    }
-
-    public static func line(containing index: Int) -> Self where Value == Int { Self(.lineForIndex, index) }
-
-    public static func range(ofLine line: Int) -> Self where Value == Range<Int> { Self(.rangeForLine, line) }
-
-    public static func string(in range: Range<Int>) -> Self where Value == String { Self(.stringForRange, range) }
-
-    public static func bounds(of range: Range<Int>) -> Self where Value == CGRect { Self(.boundsForRange, range) }
-}
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension AXParameterizedAttribute where Parameter == Int {
-    static var lineForIndex: AXParameterizedAttribute<Int, Int> { .init(.lineForIndex, encoding: Self.index, decoding: { raw in AttributeValue.decode(raw)?.index }) }
-
-    static var rangeForLine: AXParameterizedAttribute<Int, Range<Int>> {
-        .init(.rangeForLine, encoding: Self.index, decoding: { raw in AttributeValue.decode(raw)?.range.map { range in range.location..<(range.location + range.length) } })
-    }
-
-    private static func index(_ number: Int) -> CFTypeRef? { number >= 0 && number != NSNotFound ? number as NSNumber : nil }
-}
-
-extension AXParameterizedAttribute where Parameter == Range<Int> {
-    static var boundsForRange: AXParameterizedAttribute<Range<Int>, CGRect> { .init(.boundsForRange, encoding: Self.range, decoding: { raw in AttributeValue.decode(raw)?.rect }) }
-
-    static var stringForRange: AXParameterizedAttribute<Range<Int>, String> { .init(.stringForRange, encoding: Self.range, decoding: { raw in raw as? String }) }
-
-    static var attributedStringForRange: AXParameterizedAttribute<Range<Int>, NSAttributedString> {
-        .init(.attributedStringForRange, encoding: Self.range, decoding: { raw in raw as? NSAttributedString })
-    }
-
-    private static func range(_ span: Range<Int>) -> CFTypeRef? { span.lowerBound >= 0 && span.upperBound != NSNotFound ? AXValue.encode(CFRange(location: span.lowerBound, length: span.count)) : nil }
-}
 
 extension ApplicationSession {
     public func wait(for condition: InterfaceCondition, on reference: ElementReference, within deadline: Duration, clock: some Clock<Duration> = SuspendingClock()) async throws(AutomationError) {
@@ -128,41 +88,29 @@ extension ApplicationSession {
         }
     }
 
-    public func text<Value: Sendable>(_ projection: TextProjection<Value>, on reference: ElementReference) async throws(AutomationError) -> Value? {
+    public func text<Value: Sendable>(_ projection: AccessibilityElement.Projection<Value>, on reference: ElementReference) async throws(AutomationError) -> Value? {
         try requireOpen()
         let target = try scopedElement(reference)
-        let result = try await AutomationError.catching {
-            try await target.read(in: instance.process, via: axWorkers) { element -> Result<Value?, AutomationError> in
-                let role: (answer: AXError, value: AttributeValue?) = element.value(.subrole)
-                return switch (role.answer, role.value?.text) {
-                case (.success, let subrole?) where subrole == NSAccessibility.Subrole.secureTextField.rawValue: .failure(.secureField)
-                case (.success, nil): .failure(.absent)
-                case (let answer, _) where answer == .success || answer.isAbsent:
-                    Result { () throws(AutomationError) in
-                        let shown = projection.read(element)
-                        return try element.answered(shown.answer, shown.value)
-                    }
-                case (let refused, _): .failure(element.failure(refused))
-                }
+        let read = try await AutomationError.catching {
+            try await target.read(in: instance.process, via: accessibility) { element throws(WindowServerError) -> (secure: Bool, value: Value?) in
+                let secure = try element.attributes([.subrole]).answered().values.subrole == .secureTextField
+                return (secure, try secure ? nil : element.WindowServer::value(projection))
             }
         }
         try requireOpen()
-        return try result.get()
+        return switch read.secure {
+        case true: throw .secureField
+        case false: read.value
+        }
     }
 
     public func cell(column: Int, row: Int, in table: ElementReference) async throws(AutomationError) -> ElementReference? {
         try requireOpen()
         let target = try scopedElement(table)
-        let cell = AXParameterizedAttribute<(Int, Int), AXUIElement>(
-            .cellForColumnAndRow, encoding: { column, row in column >= 0 && row >= 0 && column != NSNotFound && row != NSNotFound ? [column as NSNumber, row as NSNumber] as CFArray : nil },
-            decoding: AXUIElement.decode)
-        let result = try await AutomationError.catching {
-            try await target.read(in: instance.process, via: axWorkers) { element -> Result<AXUIElement?, AutomationError> in
-                Result { () throws(AutomationError) -> AXUIElement? in try element.parameterized(cell, (column, row)) }
-            }
+        let related = try await AutomationError.catching {
+            try await target.read(in: instance.process, via: accessibility) { element throws(WindowServerError) in try element.WindowServer::value(.cell(column: column, row: row)) }
         }
         try requireOpen()
-        let related = try result.get()
         let reference = related.flatMap(bind)
         pruneHandles()
         return reference

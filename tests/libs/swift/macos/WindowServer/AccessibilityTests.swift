@@ -15,9 +15,9 @@ internal import Testing
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension ProcessAXWorker {
-    fileprivate func outcome<Value: Sendable>(priority: AXCallPriority = .medium, _ operation: @escaping @Sendable () throws(WindowServerError) -> Value) async -> Result<Value, WindowServerError> {
-        await Result { () async throws(WindowServerError) in try await perform(priority: priority, operation: operation) }
-    }
+    fileprivate func outcome<Value: Sendable>(
+        priority: AccessibilityService.Priority = .medium, _ operation: @escaping @Sendable () throws(WindowServerError) -> Value
+    ) async -> Result<Value, WindowServerError> { await Result { () async throws(WindowServerError) in try await perform(priority: priority, operation: operation) } }
 }
 
 // --- [FIXTURES] ------------------------------------------------------------------------
@@ -84,10 +84,10 @@ struct AccessibilityTests {
 
     @Test func circuitBreakerTripsOnUnresponsiveStallsAndRecoversAfterCooldown() async {
         let clock = ScheduledClock()
-        let policy = AXWorkerPolicy(circuitBreakerFailureThreshold: 2, circuitBreakerCooldown: .seconds(5))
+        let policy = AccessibilityService.Policy(circuitBreakerFailureThreshold: 2, circuitBreakerCooldown: .seconds(5))
         let stall = Mutex<Duration?>(.milliseconds(1500))
 
-        let worker = ProcessAXWorker(pid: 500, connectionID: 1, policy: policy, responsivenessProbe: { _, _ in stall.withLock { $0 } }, startObserver: { _, _, _ in {} }, currentInstant: { clock.now })
+        let worker = ProcessAXWorker(pid: 500, connectionID: 1, policy: policy, stall: { stall.withLock { $0 } }, currentInstant: { clock.now })
 
         let first = await worker.outcome { 1 }
         let second = await worker.outcome { 2 }
@@ -107,9 +107,9 @@ struct AccessibilityTests {
 
     @Test func circuitBreakerIgnoresFastUnansweredFailuresAndTripsOnTimeouts() async {
         let clock = ScheduledClock()
-        let policy = AXWorkerPolicy(messagingTimeout: .seconds(1), unresponsiveStallThreshold: .seconds(1), circuitBreakerFailureThreshold: 2, circuitBreakerCooldown: .seconds(5))
+        let policy = AccessibilityService.Policy(messagingTimeout: .seconds(1), unresponsiveStallThreshold: .seconds(1), circuitBreakerFailureThreshold: 2, circuitBreakerCooldown: .seconds(5))
         let stall = Mutex<Duration?>(nil)
-        let worker = ProcessAXWorker(pid: 500, connectionID: 1, policy: policy, responsivenessProbe: { _, _ in stall.withLock { $0 } }, startObserver: { _, _, _ in {} }, currentInstant: { clock.now })
+        let worker = ProcessAXWorker(pid: 500, connectionID: 1, policy: policy, stall: { stall.withLock { $0 } }, currentInstant: { clock.now })
         let unanswered = WindowServerError.unanswered
 
         let fastResults = await Array(
@@ -150,14 +150,14 @@ struct AccessibilityTests {
     }
 
     @Test func processAXWorkerShutdownCancelsQueuedWorkWithoutLeakingContinuations() async {
-        let worker = ProcessAXWorker(pid: 999, connectionID: 1, responsivenessProbe: { _, _ in nil }, startObserver: { _, _, _ in {} })
+        let worker = ProcessAXWorker(pid: 999, connectionID: 1, stall: { nil })
         worker.shutdown()
         let outcome = await worker.outcome { 42 }
         expectNoDifference(outcome, .failure(WindowServerError.cancelled))
     }
 
     @Test(.timeLimit(.minutes(1))) func processAXWorkerExecutesConcurrentCallsInParallel() async {
-        let worker = ProcessAXWorker(pid: 500, connectionID: 1, responsivenessProbe: { _, _ in nil }, startObserver: { _, _, _ in {} })
+        let worker = ProcessAXWorker(pid: 500, connectionID: 1, stall: { nil })
         let firstArrived = DispatchSemaphore(value: 0)
         let secondArrived = DispatchSemaphore(value: 0)
         async let first = worker.outcome {
@@ -176,7 +176,7 @@ struct AccessibilityTests {
 
     @Test(.timeLimit(.minutes(1))) func processAXWorkerBoundsConcurrencyAndCancelsQueuedWorkImmediately() async {
         let limit = 2
-        let worker = ProcessAXWorker(pid: 500, connectionID: 1, policy: AXWorkerPolicy(maxConcurrentRequests: limit), responsivenessProbe: { _, _ in nil }, startObserver: { _, _, _ in {} })
+        let worker = ProcessAXWorker(pid: 500, connectionID: 1, policy: AccessibilityService.Policy(maxConcurrentRequests: limit), stall: { nil })
         let state = Mutex<(active: Int, peak: Int)>((0, 0))
         let (started, entered) = AsyncStream<Void>.makeStream()
         let release = DispatchSemaphore(value: 0)
@@ -220,7 +220,7 @@ struct AccessibilityTests {
 
     @Test(.timeLimit(.minutes(1))) func callersCancelledBeforeTheyStartGiveTheirPlaceBack() async {
         let limit = 2
-        let worker = ProcessAXWorker(pid: 500, connectionID: 1, policy: AXWorkerPolicy(maxConcurrentRequests: limit), responsivenessProbe: { _, _ in nil }, startObserver: { _, _, _ in {} })
+        let worker = ProcessAXWorker(pid: 500, connectionID: 1, policy: AccessibilityService.Policy(maxConcurrentRequests: limit), stall: { nil })
         let cancelled = await Array(
             (0..<limit).async.map { index in
                 await Task {
@@ -233,10 +233,32 @@ struct AccessibilityTests {
         expectNoDifference(later, .success(42))
     }
 
+    @Test(.timeLimit(.minutes(1))) func aCancelledCallEndsWithItsWorkWhichSeesTheCancellation() async {
+        let worker = ProcessAXWorker(pid: 500, connectionID: 1, stall: { nil })
+        let (started, entered) = AsyncStream<Void>.makeStream()
+        let release = DispatchSemaphore(value: 0)
+        let ended = Mutex(false)
+        let call = Task {
+            let outcome = await worker.outcome {
+                entered.yield(())
+                release.wait()
+                ended.withLock { value in value = true }
+                return Task.isCancelled
+            }
+            return (outcome: outcome, ended: ended.withLock { $0 })
+        }
+        _ = await started.contains { _ in true }
+        call.cancel()
+        release.signal()
+        let settled = await call.value
+        expectNoDifference(settled.outcome, .success(true))
+        #expect(settled.ended)
+    }
+
     @Test func performBatchDeduplicatesPreservesOrderAndTripsCircuitOnBatchSlowFailures() async {
         let clock = ScheduledClock()
-        let policy = AXWorkerPolicy(messagingTimeout: .seconds(1), circuitBreakerFailureThreshold: 2, circuitBreakerCooldown: .seconds(5))
-        let worker = ProcessAXWorker(pid: 500, connectionID: 1, policy: policy, responsivenessProbe: { _, _ in nil }, startObserver: { _, _, _ in {} }, currentInstant: { clock.now })
+        let policy = AccessibilityService.Policy(messagingTimeout: .seconds(1), circuitBreakerFailureThreshold: 2, circuitBreakerCooldown: .seconds(5))
+        let worker = ProcessAXWorker(pid: 500, connectionID: 1, policy: policy, stall: { nil }, currentInstant: { clock.now })
         let subjects = [1, 2]
         let calls = Mutex(0)
         let requested = subjects + subjects.prefix(1)
@@ -353,8 +375,9 @@ struct AccessibilityTests {
             [FrameWriteRequest(windowID: 42, pid: 50, targetFrame: CGRect(x: 100, y: 0, width: 100, height: 100))], from: [42: CGRect(x: 0, y: 0, width: 100, height: 100)],
             motion: .eased(.linear, over: .milliseconds(32), every: .milliseconds(16)), displays: [], clock: clock)
         let replaced = try #require(later.withLock { held in held })
+        let landed = await replaced.value
         expectNoDifference(animated.outcomes, [42: .superseded])
-        expectNoDifference(await replaced.value.outcomes, [42: .applied(replacement)])
+        expectNoDifference(landed.outcomes, [42: .applied(replacement)])
         expectNoDifference(Set(double.state.withLock(\.writeCalls).map(\.frame)), [replacement])
     }
 
