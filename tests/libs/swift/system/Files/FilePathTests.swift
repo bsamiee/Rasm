@@ -14,10 +14,11 @@ internal import Testing
         let folder = try TemporaryFolder.current.path
         let (source, copy) = (folder.appending("source"), folder.appending("copy"))
         try Data("text".utf8).write(to: source.url)
-        let open = { (path: FilePath) throws in OwnedFileDescriptor(try FileDescriptor.open(path, .readOnly)) }
-        try ["user.kept", "user.left"].forEach { name in try open(source).descriptor.setExtendedAttribute(name, to: Data("value".utf8)) }
+        let file = try FileDescriptor.open(source, .readOnly)
+        try file.closeAfter { try ["user.kept", "user.left"].forEach { name in try file.setExtendedAttribute(name, to: Data("value".utf8)) } }
         try await source.copy(to: copy, options: [.data, .extendedAttributes], ignoringExtendedAttributes: { name in name == "user.left" })
-        expectNoDifference(try open(copy).descriptor.extendedAttributeNames().filter { name in name.hasPrefix("user.") }, ["user.kept"])
+        let copied = try FileDescriptor.open(copy, .readOnly)
+        expectNoDifference(try copied.closeAfter { try copied.extendedAttributeNames().filter { name in name.hasPrefix("user.") } }, ["user.kept"])
         expectNoDifference(try String(contentsOf: copy.url, encoding: .utf8), "text")
     }
 
@@ -70,8 +71,8 @@ internal import Testing
         let seen = Mutex<[Double]>([])
         try await source.copy(
             to: folder.appending("copy"), options: [.data, .extendedAttributes, .recursive],
-            ignoringExtendedAttributes: { _ in
-                seen.withLock { fractions in fractions.append(progress.fractionCompleted) }
+            ignoringExtendedAttributes: { name in
+                seen.withLock { fractions in fractions += name == "user.note" ? [progress.fractionCompleted] : [] }
                 return false
             }, subprogress: progress.subprogress(assigningCount: 1))
         expectNoDifference(seen.withLock(\.self), [0, 0.5])
@@ -86,8 +87,8 @@ internal import Testing
         try file.descriptor.setExtendedAttribute("user.note", to: Data("value".utf8))
         let copying = Task {
             await Result { () async throws(FileError) in
-                try await source.copy(to: copy, options: [.data, .extendedAttributes, .recursive]) { _ in
-                    unsafe withUnsafeCurrentTask { task in unsafe task?.cancel() }
+                try await source.copy(to: copy, options: [.data, .extendedAttributes, .recursive]) { name in
+                    unsafe withUnsafeCurrentTask { task in unsafe (name == "user.note" ? task : nil)?.cancel() }
                     return false
                 }
             }

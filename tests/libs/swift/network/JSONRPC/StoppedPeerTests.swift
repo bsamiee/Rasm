@@ -161,7 +161,7 @@ private struct Host: Sendable {
         _ = await started.outcome()
         connection.close()
         _ = await running
-        var holders = pollfd(fd: reader.descriptor.rawValue, events: 0, revents: 0)
+        var holders = pollfd(fd: reader.descriptor.rawValue, events: Int16(POLLHUP), revents: 0)
         let ended = unsafe poll(&holders, 1, 2_000)
         expectNoDifference(ended, 1)
     }
@@ -251,7 +251,7 @@ private struct Host: Sendable {
     }
 
     @Test func aClientThatLeavesEndsTheCallsNobodyWillRead() async throws {
-        try await Host.serving(clock: HeldClock.passing([])) { host, url in
+        try await Host.serving(clock: HeldClock.passing([Server.Configuration().inputEndGrace])) { host, url in
             try await Client.connected(to: url) { client in
                 try await client.call(1, "hold", "{}")
                 _ = await host.performed.first { _ in true }

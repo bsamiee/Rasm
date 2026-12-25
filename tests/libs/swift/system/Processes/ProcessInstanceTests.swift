@@ -221,9 +221,9 @@ private struct HeldChild: ~Copyable {
         expectNoDifference(ended, .success(.exited(.signaled(SIGKILL), detail: [])))
     }
 
-    @Test func seesTheEndOfAnotherProcessesChildWithoutItsStatus() async throws {
+    @Test func readsTheStatusOfAnotherProcessesChild() async throws {
         let gate = try Gate()
-        let parent = Configuration(executable: .path("/bin/sh"), arguments: ["-c", #"(read -r _ < "$0") & echo $!; wait"#, gate.path.string])
+        let parent = Configuration(executable: .path("/bin/sh"), arguments: ["-c", #"(read -r _ < "$0"; exit 3) & echo $!; wait"#, gate.path.string])
         let ended = try await parent.lines { lines async throws(ProcessError) in
             var lines = lines.makeAsyncIterator()
             let line = try await lines.next(isolation: #isolation)
@@ -234,7 +234,7 @@ private struct HeldChild: ~Copyable {
                 return try await exit.value.get()
             }
         }
-        expectNoDifference(ended, .statusWithheld(detail: []))
+        expectNoDifference(ended, .exited(.exited(3), detail: []))
     }
 
     @Test(arguments: [SIGTERM, SIGINT, SIGHUP, SIGUSR2]) func aSignalItsParentBlocksOrIgnoresEndsAChild(signal: Int32) async throws {
