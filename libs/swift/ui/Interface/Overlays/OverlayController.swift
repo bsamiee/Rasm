@@ -85,7 +85,14 @@ extension Overlay {
     isolated deinit {
         wake?.task.cancel()
         closing.values.forEach { $0.cancel() }
-        send(.ownerReleased)
+        openPanels([])
+        Task { @MainActor [presentations, broadcast] in
+            presentations.values.forEach { presentation in
+                let reason = presentation.phase.endReason ?? .ownerReleased
+                broadcast.yield(.finished(presentation.id, in: presentation.overlay.lane, reason))
+                presentation.enter(.finished(reason))
+            }
+        }
     }
 
     // --- [READING]

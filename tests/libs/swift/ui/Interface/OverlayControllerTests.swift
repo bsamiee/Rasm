@@ -172,6 +172,53 @@ internal import Testing
     expectNoDifference(presentation?.phase, .finished(.dismissed(.programmatic)))
 }
 
+@MainActor @Test func nearerDeadlineMovesTheAlarm() async {
+    let clock = TestClock()
+    let controller = attachedController(clock: clock)
+    let shown = [10, 1].map { seconds in controller.present(Overlay(.hud) { ($0.lane.capacity, $0.timeout) = (2, .seconds(seconds)) }) { Text("Volume") } }
+    await clock.advance(by: .seconds(1))
+    expectNoDifference(shown.map(\.phase.endReason), [nil, .timedOut])
+}
+
+@MainActor @Test func answerIsLostWhereTheCardIsTakenBeforeItMayClose() async {
+    let controller = attachedController()
+    let presentation = controller.present(Overlay(.dialog) { $0.shouldClose = { _ in (try? await Task.sleep(for: .seconds(60))) != nil } }) { Text("Draft") }
+    let reply = Overlay.Reply<Int>(presentation: presentation)
+    reply(1)
+    expectNoDifference(presentation.phase, .confirmingClose(.programmatic))
+    controller.invalidate()
+    await expectNoDifference(reply.value(), nil)
+}
+
+@MainActor @Test(.timeLimit(.minutes(1))) func requestTakenBackBeforeItsTurnWasNeverPresented() async {
+    let controller = OverlayController(presenter: .headless)
+    let presentation = controller.present(.dialog) { Text("Pick") }
+    presentation.dismiss()
+    await expectNoDifference(presentation.isPresented(), false)
+}
+
+@MainActor @Test func contentOfAnotherControllerOwnsNothingHere() {
+    let (outer, controller) = (attachedController(), attachedController())
+    let presentation = controller.present(.toast, from: outer.present(.dialog) { Text("Pick") }) { Text("Saved") }
+    expectNoDifference(presentation.phase.isLive, true)
+}
+
+@MainActor @Test(.timeLimit(.minutes(1))) func releasedControllerEndsEveryCardOnceItsOwnerIsDone() async {
+    var opened: [Overlay.Presentation] = []
+    var controller: OverlayController? = attachedController()
+    func open(_: Overlay.EndReason) {
+        controller.map { controller in opened.append(controller.present(.toast, onEnd: open) { Text("Again") }) }
+        opened.last?.dismiss(animated: false)
+        controller.map { controller in opened.append(controller.present(.toast) { Text("Saved") }) }
+    }
+    open(.replaced)
+    controller = nil
+    #expect(opened.count > 2)
+    expectNoDifference(opened.last?.phase.endReason, nil)
+    _ = await opened.last?.ended()
+    expectNoDifference(opened.count(where: { $0.phase.endReason == nil }), 0)
+}
+
 @Test func shortScrollsDoNotAddUp() {
     let swipe = Overlay.Swipe(toward: .bottom, distance: 40)
     let samples = [
