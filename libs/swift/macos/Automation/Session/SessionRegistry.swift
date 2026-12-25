@@ -9,6 +9,7 @@ internal import Desktop
 public import Encoding
 internal import Files
 internal import Foundation
+internal import Host
 internal import Hosting
 internal import IdentifiedCollections
 internal import Logging
