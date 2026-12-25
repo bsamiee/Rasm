@@ -123,7 +123,12 @@ extension ProcessInstance {
         var attributes: posix_spawnattr_t?
         try checkPOSIX(unsafe posix_spawnattr_init(&attributes))
         defer { _ = unsafe posix_spawnattr_destroy(&attributes) }
-        try checkPOSIX(unsafe posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_CLOEXEC_DEFAULT) | (createSession ? Int16(POSIX_SPAWN_SETSID) : 0)))
+        var (blocked, reset) = (sigset_t(), sigset_t())
+        _ = unsafe (sigemptyset(&blocked), sigfillset(&reset), sigdelset(&reset, SIGKILL), sigdelset(&reset, SIGSTOP))
+        try checkPOSIX(unsafe posix_spawnattr_setsigmask(&attributes, &blocked))
+        try checkPOSIX(unsafe posix_spawnattr_setsigdefault(&attributes, &reset))
+        let flags = POSIX_SPAWN_CLOEXEC_DEFAULT | POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_SETSIGDEF | (createSession ? POSIX_SPAWN_SETSID : 0)
+        try checkPOSIX(unsafe posix_spawnattr_setflags(&attributes, Int16(flags)))
         var actions: posix_spawn_file_actions_t?
         try checkPOSIX(unsafe posix_spawn_file_actions_init(&actions))
         defer { _ = unsafe posix_spawn_file_actions_destroy(&actions) }

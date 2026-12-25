@@ -28,6 +28,18 @@ private func bindLoopback(_ socket: Int32) throws(Errno) -> in_port_t {
     return unsafe withLoopback { address, length in unsafe getsockname(socket, address, length) }.port
 }
 
+private func shieldedFromSignals<Value>(_ body: () throws -> Value) throws -> Value {
+    var (every, earlier) = (sigset_t(), sigset_t())
+    _ = unsafe sigfillset(&every)
+    _ = unsafe pthread_sigmask(SIG_BLOCK, &every, &earlier)
+    let ignored = Darwin.signal(SIGUSR2, SIG_IGN)
+    defer {
+        _ = Darwin.signal(SIGUSR2, ignored)
+        _ = unsafe pthread_sigmask(SIG_SETMASK, &earlier, nil)
+    }
+    return try body()
+}
+
 private struct HeldChild: ~Copyable {
     let process: ProcessInstance
     private let gate: OwnedFileDescriptor
@@ -103,6 +115,13 @@ private struct HeldChild: ~Copyable {
         let ended = await exit.value
         withExtendedLifetime(held) {}
         expectNoDifference(ended, .success(.exited(.signaled(SIGKILL), detail: [])))
+    }
+
+    @Test(arguments: [SIGTERM, SIGINT, SIGHUP, SIGUSR2]) func aSignalItsParentBlocksOrIgnoresEndsAChild(signal: Int32) async throws {
+        let child = try shieldedFromSignals { try ProcessInstance.spawn(executable: "/bin/sleep", arguments: ["5"]) }
+        try child.signal(signal)
+        let ended = await Result(catching: child.waitForExit)
+        expectNoDifference(ended, .success(.exited(.signaled(signal), detail: [])))
     }
 
     private static let crashReportCases: [(ProcessExit, Bool?)] = [
