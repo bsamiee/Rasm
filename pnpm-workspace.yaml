@@ -318,7 +318,8 @@ catalog:
 
     # --- [QURAN]
 
-    '@quran.ws/tajwid-annotations': 0.1.0 # Tajweed spans pinned to a Mushaf edition
+    '@quran.ws/tajweed': 0.4.0 # Tajweed rulings found in any text of the Hafs riwayah
+    '@quran.ws/tajweed-rules': 0.3.0 # Rule corpus the tajweed engine compiles
     '@quran.ws/text': 0.1.0 # Mushaf text, marks, pages, lines, and words
     quran-meta: 7.1.0 # Quran divisions per riwayah
 

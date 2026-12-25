@@ -1,10 +1,10 @@
+import type { Label, Corpus as RuleCorpus, Span, TajweedOptions } from '@quran.ws/tajweed';
 import { fold, type MarkKind, Mushaf } from '@quran.ws/text';
 import { Digits } from '@rasm/format/digits';
 import { SearchError } from '@rasm/search/errors';
 import { lookup } from '@rasm/search/lookup';
 import { SearchMatcher } from '@rasm/search/matcher';
-import { Array, Effect, Equivalence, flow, Function, Number, Option, Order, Record, Schema, SchemaGetter, Stream, Struct, UndefinedOr } from 'effect';
-import { Digest } from 'effect/crypto';
+import { Array, Effect, Equivalence, flow, Function, Number, Option, Order, Predicate, Record, Schema, SchemaGetter, Stream, Struct, UndefinedOr } from 'effect';
 import { Csv } from 'effect/encoding';
 import { type AyahMeta, ayahsInPart, checkValidSurahAyahPair, convertAyahSpan, findAyahIdBySurah, generatePartBlocks, getAyahMeta, getListsOfRiwaya, isValidSurah, isValidSurahAyah, partNames, type RiwayaName, type SurahAyahSegment, surahNamesAr, surahNamesEn } from 'quran-meta';
 import { Ayah } from '#/ayah';
@@ -13,6 +13,7 @@ import { QuranError } from '#/errors';
 // --- [VALUES] --------------------------------------------------------------------------
 
 const MUSHAF_RIWAYAH = { bazzi: 'Bazzi', duri: 'Douri', hafs: 'Hafs', qalun: 'Qalun', qunbul: 'Qunbul', shubah: 'Shuba', susi: 'Sousi', warsh: 'Warsh' } as const satisfies Record.ReadonlyRecord<string, RiwayaName>;
+const EVERY_RULE: TajweedOptions = {};
 const PARTS = [...partNames, 'hizb'] as const;
 const SELECTION = new RegExp(`^(?:(?<part>${PARTS.join('|')}) (?<number>\\d+)|(?<surah>.+?))(?::(?<from>\\d+)(?:(?<open>-)(?:(?:(?<last>\\d+):)?(?<to>\\d+))?)?)?$`, 'v');
 
@@ -26,8 +27,8 @@ const Bounds = Schema.Struct({ from: Schema.optional(Ordinal), to: Schema.option
 const Reference = Schema.Tuple([Ordinal, Ordinal]);
 const Riwayah = Schema.Literals(Record.values(MUSHAF_RIWAYAH));
 const Line = Schema.Struct({ text: Schema.String, ayahs: Schema.Struct({ reference: Reference, start: Schema.Natural, end: Schema.Natural }).pipe(Schema.Array) });
-const Annotations = Schema.Struct({ edition: Schema.Struct({ id: Schema.String, sha256: Schema.String }), ruleIds: Schema.Array(Schema.String), spans: Schema.Record(Schema.String, Schema.Array(Schema.Tuple([Schema.Natural, Schema.Natural, Schema.Natural]))) });
-const annotationsUnreadable = QuranError.from({ _tag: 'Unreadable' }, 'tajweed annotations');
+const rulesUnreadable = QuranError.from({ _tag: 'Unreadable' }, 'tajweed rules');
+const isRuleCorpus = (value: unknown): value is RuleCorpus => Predicate.hasProperty(value, 'rules');
 
 class Corpus extends Schema.Class<Corpus, { readonly brand: unique symbol }>('Corpus')(
     Schema.Struct({ riwayah: Schema.OptionFromOptionalKey(Riwayah), surahs: Schema.Array(Schema.Struct({ number: Schema.Int, names: Schema.NonEmptyArray(Schema.String) })), ayahs: Schema.Array(Ayah), pages: Line.pipe(Schema.Array, Schema.Array) }).check(
@@ -201,29 +202,21 @@ class Corpus extends Schema.Class<Corpus, { readonly brand: unique symbol }>('Co
         });
     }
 
-    static readonly #annotations = Effect.tryPromise({ try: () => import('@quran.ws/tajwid-annotations', { with: { type: 'json' } }), catch: annotationsUnreadable }).pipe(
-        Effect.flatMap(({ default: annotations }) => Effect.mapError(Schema.decodeUnknownEffect(Annotations)(annotations), annotationsUnreadable)),
+    static readonly #rules = Effect.all([Effect.tryPromise({ try: () => import('@quran.ws/tajweed'), catch: rulesUnreadable }), Effect.tryPromise({ try: () => import('@quran.ws/tajweed-rules', { with: { type: 'json' } }), catch: rulesUnreadable })]).pipe(
+        Effect.flatMap(([{ Tajweed }, { default: held }]) =>
+            Effect.map(Effect.fromOption(Option.liftPredicate(held, isRuleCorpus), rulesUnreadable), (rules) => ({ engineOf: Function.memoize((options: TajweedOptions) => new Tajweed(rules, options)), labels: new Map(rules.hukums.map(({ id, label }) => [id, label])) })),
+        ),
         Effect.cached,
         Effect.runSync,
     );
-    readonly #edition = Digest.Digest.use((digest) =>
-        digest.digestHex(
-            Digest.sha256,
-            new TextEncoder().encode(
-                Array.sort(this.ayahs, ayahOrder)
-                    .map(({ reference, text }) => `${reference.join(':')}\u{0}${text}`)
-                    .join('\u{1}'),
-            ),
-        ),
-    ).pipe(Effect.cached, Effect.runSync);
 
-    tajweed(reference: Ayah['reference']): Effect.Effect<readonly { readonly start: number; readonly end: number; readonly rule: string }[], SearchError | QuranError, Digest.Digest> {
+    tajweed(reference: Ayah['reference'], options: TajweedOptions = EVERY_RULE): Effect.Effect<readonly (Span & { readonly label: Label | undefined })[], SearchError | QuranError> {
         return Effect.gen({ self: this }, function* () {
-            const key = reference.join(':');
-            const [{ text }, { edition, ruleIds, spans }, actual] = yield* Effect.all([this.ayah(reference), Corpus.#annotations, this.#edition]);
-            yield* actual === edition.sha256 ? Effect.void : QuranError.of({ _tag: 'Mismatched', expected: edition.sha256, actual }, `tajweed of edition ${edition.id}`);
-            const offsets = Array.scan(Array.fromIterable(text), 0, (offset, point) => offset + point.length);
-            return yield* Effect.forEach(spans[key] ?? [], ([start, finish, rule]) => Effect.fromOption(Option.all({ start: Array.get(offsets, start), end: Array.get(offsets, finish), rule: Array.get(ruleIds, rule) }), QuranError.from({ _tag: 'Unreadable' }, `tajweed span ${start}-${finish} of ${key}`)));
+            yield* Option.contains(this.riwayah, 'Hafs') ? Effect.void : SearchError.of({ _tag: 'Missing' }, 'riwayah with tajweed rules', undefined, { query: Option.getOrUndefined(this.riwayah), candidates: ['Hafs'] });
+            const [{ text }, { engineOf, labels }] = yield* Effect.all([this.ayah(reference), Corpus.#rules]);
+            return engineOf(options)
+                .analyze(text)
+                .map((span) => ({ ...span, label: labels.get(span.hukumId) }));
         });
     }
 }

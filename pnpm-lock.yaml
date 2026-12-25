@@ -495,9 +495,12 @@ catalogs:
     '@pulumi/tls':
       specifier: 5.7.0-alpha.1798097170
       version: 5.7.0-alpha.1798097170
-    '@quran.ws/tajwid-annotations':
-      specifier: 0.1.0
-      version: 0.1.0
+    '@quran.ws/tajweed':
+      specifier: 0.4.0
+      version: 0.4.0
+    '@quran.ws/tajweed-rules':
+      specifier: 0.3.0
+      version: 0.3.0
     '@quran.ws/text':
       specifier: 0.1.0
       version: 0.1.0
@@ -1969,9 +1972,12 @@ importers:
 
   libs/typescript/data/quran:
     dependencies:
-      '@quran.ws/tajwid-annotations':
+      '@quran.ws/tajweed':
         specifier: 'catalog:'
-        version: 0.1.0
+        version: 0.4.0
+      '@quran.ws/tajweed-rules':
+        specifier: 'catalog:'
+        version: 0.3.0
       '@quran.ws/text':
         specifier: 'catalog:'
         version: 0.1.0
@@ -5436,9 +5442,6 @@ importers:
       '@effect/vitest':
         specifier: 'catalog:'
         version: 4.2.2(effect@4.2.2(patch_hash=7f4dac840de0d7c635eec74813ac3cdb1cf7e323c73e33ed63bf9358ca3d1d5b))(vitest@5.2.0-beta.3)
-      '@quran.ws/tajwid-annotations':
-        specifier: 'catalog:'
-        version: 0.1.0
       '@quran.ws/text':
         specifier: 'catalog:'
         version: 0.1.0
@@ -11022,9 +11025,11 @@ packages:
   '@quansync/fs@1.1.0':
     resolution: {integrity: sha512-qAPG/t3HqML1TlN7sY/pTbEjzFVAKsMjNNMGheyDosro+kT4iw2KCUoHcVdmliwWjorm4elZbgNQyU2eD97eDg==}
 
-  '@quran.ws/tajwid-annotations@0.1.0':
-    resolution: {integrity: sha512-EZL2h9SB4L3KE1OHwWbSk71NeW0dbg3tmU6iJmTlC+XO7/6IwRkIAX+Xq+OgisnR6/YHRSogHOn1w+3ydE+oHQ==}
-    deprecated: 'Renamed: use @quran.ws/tajweed-annotations'
+  '@quran.ws/tajweed-rules@0.3.0':
+    resolution: {integrity: sha512-XjAJ93woogPlre2ne4IwWHDVa+OyBgU7x95zdIBDPYeF4KzVzIA/5rKOXbgIIeq43q0e+oeAkI+F3KSstwkjMg==}
+
+  '@quran.ws/tajweed@0.4.0':
+    resolution: {integrity: sha512-SzLXHKKN1vtSADJFDSJo4HtBRWX7CPKQVupc2CCi9FIiJPbFeldK+MW9JePCYiiGjH47ea3rWZLrnggG6jajpw==}
 
   '@quran.ws/text@0.1.0':
     resolution: {integrity: sha512-CWr2Kp4h1CknaTgSE/OUZ0E0v22AlKPMey7CZPOo4/Juh2cYGj/P2cTX1VJgPGodCnrNP8ucWopwEiCWENR8aA==}
@@ -19836,7 +19841,9 @@ snapshots:
     dependencies:
       quansync: 1.0.0
 
-  '@quran.ws/tajwid-annotations@0.1.0': {}
+  '@quran.ws/tajweed-rules@0.3.0': {}
+
+  '@quran.ws/tajweed@0.4.0': {}
 
   '@quran.ws/text@0.1.0': {}
 

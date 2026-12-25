@@ -18,7 +18,8 @@
         "./package.json": "./package.json"
     },
     "dependencies": {
-        "@quran.ws/tajwid-annotations": "catalog:",
+        "@quran.ws/tajweed": "catalog:",
+        "@quran.ws/tajweed-rules": "catalog:",
         "@quran.ws/text": "catalog:",
         "@rasm/errors": "workspace:*",
         "@rasm/format": "workspace:*",

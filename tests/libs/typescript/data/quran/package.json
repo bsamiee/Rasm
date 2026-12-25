@@ -5,7 +5,6 @@
     "type": "module",
     "devDependencies": {
         "@effect/vitest": "catalog:",
-        "@quran.ws/tajwid-annotations": "catalog:",
         "@quran.ws/text": "catalog:",
         "@rasm/format": "workspace:*",
         "@rasm/quran": "workspace:*",

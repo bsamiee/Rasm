@@ -1,14 +1,10 @@
-import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { assert, it } from '@effect/vitest';
-import annotations from '@quran.ws/tajwid-annotations' with { type: 'json' };
 import { Digits } from '@rasm/format/digits';
 import { Corpus } from '@rasm/quran/corpus';
 import { QuranError } from '@rasm/quran/errors';
 import { SearchError } from '@rasm/search/errors';
 import { Array, Effect, Option, Schema, Struct } from 'effect';
-import { Digest } from 'effect/crypto';
-import { vi } from 'vitest';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -31,44 +27,6 @@ const hafs = Corpus.decode({ _tag: 'Mushaf' }).pipe(Effect.cached, Effect.runSyn
 const edited = Effect.fnUntraced(function* (edit: (document: typeof MushafJson.Type) => typeof MushafJson.Type) {
     const json = yield* Effect.promise((signal) => readFile(new URL('./data/hafs.json', import.meta.resolve('@quran.ws/text')), { encoding: 'utf-8', signal }));
     return yield* Schema.encodeEffect(MushafJson)(edit(yield* Schema.decodeEffect(MushafJson)(json)));
-});
-const annotated = Effect.gen(function* () {
-    yield* Effect.acquireRelease(
-        Effect.sync(() => {
-            vi.resetModules();
-            return vi.doMock<unknown>(import('@quran.ws/tajwid-annotations', { with: { type: 'json' } }), () => ({
-                default: {
-                    edition: { id: 'test', sha256: createHash('sha256').update('1:1\0first\u{1}1:2\0A😀ب𞸀C\u{1}2:1\0last').digest('hex') },
-                    ruleIds: ['ghunnah', 'qalqalah'],
-                    spans: {
-                        '1:1': [[0, 6, 0]],
-                        '1:2': [
-                            [1, 3, 0],
-                            [3, 5, 1],
-                        ],
-                    },
-                },
-            }));
-        }),
-        (mock) =>
-            Effect.sync(() => {
-                mock[Symbol.dispose]();
-                vi.resetModules();
-            }),
-    );
-    const module = yield* Effect.promise(() => import('@rasm/quran/corpus'));
-    return yield* Schema.decodeEffect(module.Corpus)({
-        surahs: [
-            { number: 2, names: ['Second'] },
-            { number: 1, names: ['First'] },
-        ],
-        ayahs: [
-            { surah: 2, number: 1, text: 'last' },
-            { surah: 1, number: 2, text: 'A😀ب𞸀C' },
-            { surah: 1, number: 1, text: 'first' },
-        ],
-        pages: [],
-    });
 });
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -420,38 +378,31 @@ it.effect(
 
 // --- [TAJWEED]
 
-it.effect.each([
-    {
-        reference: [1, 2] as const,
-        spans: [
-            { start: 1, end: 4, rule: 'ghunnah' },
-            { start: 4, end: 7, rule: 'qalqalah' },
-        ],
-    },
-    { reference: [2, 1] as const, spans: [] },
-])(
-    'reads UTF-16 tajweed spans for verse $reference',
-    Effect.fnUntraced(function* ({ reference, spans }) {
-        const corpus = yield* annotated;
-        assert.deepStrictEqual(yield* corpus.tajweed(reference), spans);
-    }, Effect.provide(Digest.layerWebCrypto)),
-);
-
 it.effect(
-    'refuses a tajweed span that ends past its verse',
-    Effect.fnUntraced(function* () {
-        const corpus = yield* annotated;
-        const failure = yield* Effect.flip(corpus.tajweed([1, 1]));
-        assert.deepInclude(failure, { reason: { _tag: 'Unreadable' }, subject: 'tajweed span 0-6 of 1:1' });
-    }, Effect.provide(Digest.layerWebCrypto)),
-);
-
-it.effect(
-    'refuses tajweed annotations measured on another edition than the bundled text',
+    'finds a ruling in the text of a verse, with the letters it is on and its name',
     Effect.fnUntraced(function* () {
         const corpus = yield* hafs;
+        const { text } = yield* corpus.ayah([112, 1]);
+        const [found, ...others] = yield* corpus.tajweed([112, 1], { only: ['qalqalah'] });
+        assert.deepStrictEqual(others, []);
+        assert.deepInclude(found, { ruleId: 'qalqalah-kubra.1', topicId: 'qalqalah', label: { ar: 'القلقلة الكبرى' } });
+        assert.deepStrictEqual([text.slice(found?.start, found?.end), text.slice(found?.focusStart, found?.focusEnd)], ['دٌ', 'د']);
+    }),
+);
+
+it.effect.each([{}, { marks: true, lines: true }])(
+    'finds the 91 rulings `@quran.ws/tajweed-annotations` 0.3.0 publishes for verse 2:255 in a text rendered with $0',
+    Effect.fnUntraced(function* (render) {
+        const corpus = yield* Corpus.decode({ _tag: 'Mushaf', render });
+        assert.lengthOf(yield* corpus.tajweed([2, 255]), 91);
+    }),
+);
+
+it.effect.each([{ riwayah: undefined }, { riwayah: 'Warsh' as const }])(
+    'refuses the tajweed of a corpus of riwayah $riwayah, whose recitation the rules leave out',
+    Effect.fnUntraced(function* ({ riwayah }) {
+        const corpus = yield* csv({ riwayah });
         const failure = yield* Effect.flip(corpus.tajweed([1, 1]));
-        assert.instanceOf(failure, QuranError);
-        assert.deepInclude(failure.reason, { _tag: 'Mismatched', expected: annotations.edition.sha256 });
-    }, Effect.provide(Digest.layerWebCrypto)),
+        assert.deepInclude(failure, { subject: 'riwayah with tajweed rules', reason: { _tag: 'Missing' }, query: riwayah, candidates: ['Hafs'] });
+    }),
 );
