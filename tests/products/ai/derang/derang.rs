@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::{io, panic};
 
-use backon::{BlockingRetryable as _, ConstantBuilder};
+use backon::{BlockingRetryable as _, ConstantBuilder, Retryable as _};
 use futures::FutureExt as _;
 use itertools::Itertools as _;
 use rasm_testing::process::isolated;
@@ -36,6 +36,7 @@ enum Language {
     Dotnet,
     Cpp,
     Rust,
+    #[cfg_attr(not(target_os = "macos"), expect(dead_code, reason = "Xcode compiles and debugs Swift"))]
     Swift,
 }
 
@@ -143,6 +144,7 @@ impl Fixture<'_> {
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const WAIT: Duration = Duration::from_mins(1);
+const RETRIES: ConstantBuilder = ConstantBuilder::new().with_delay(Duration::from_millis(250)).with_max_times(80);
 
 struct Fixture<'run> {
     peer: &'run Peer<RoleClient>,
@@ -175,7 +177,6 @@ async fn with_server(folder: PathBuf, language: Language, exercise: impl AsyncFn
 }
 
 fn drained(folder: &Path, language: Language) -> Result<(), TestError> {
-    const RETRIES: ConstantBuilder = ConstantBuilder::new().with_delay(Duration::from_millis(250)).with_max_times(80);
     let mut system = System::new()?;
     let from_fixture = |process: &&Process| process.cwd().is_some_and(|cwd| cwd.starts_with(folder));
     let ended = || {
@@ -199,7 +200,7 @@ fn drained(folder: &Path, language: Language) -> Result<(), TestError> {
 #[case::dotnet(Language::Dotnet, "Program.cs", "int following = value + names.Length;")]
 #[case::cpp(Language::Cpp, "main.cpp", "// @breakpoint")]
 #[case::rust(Language::Rust, "main.rs", "let following = step_index + names.len();")]
-#[case::swift(Language::Swift, "main.swift", "// @breakpoint")]
+#[cfg_attr(target_os = "macos", case::swift(Language::Swift, "main.swift", "// @breakpoint"))]
 #[tokio::test(flavor = "multi_thread")]
 async fn statement_breakpoint(
     #[case] language: Language,
@@ -234,8 +235,12 @@ async fn launched_program_stops_at_its_statement_continues_and_restarts(fixture:
     fixture.assert_stop(session, &launched, "0").await?;
 
     let continued = fixture.call("resume", object!({ "session": session, "action": "continue", "wait_seconds": WAIT.as_secs() })).await?;
-    assert!(continued.values("output").contains("3"), "the first pass writing 3:\n{continued}");
     fixture.assert_stop(session, &continued, "10").await?;
+    let first_pass = async || {
+        let output = fixture.call("read", object!({ "session": session, "of": "output" })).await?;
+        output.text().flat_map(str::lines).any(|line| line.trim_start().split(", ").next() == Some("output: 3")).then_some(()).ok_or_else(|| TestError::Missing(Location::caller()))
+    };
+    first_pass.retry(RETRIES).await?;
 
     let restarted = fixture.call("session", object!({ "session": session, "action": "restart" })).await?;
     fixture.assert_stop(session, &restarted, "0").await?;
