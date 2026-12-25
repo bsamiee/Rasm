@@ -1,6 +1,7 @@
 internal import CasePathsCore
 internal import CustomDump
 internal import Foundation
+internal import Processes
 internal import Synchronization
 internal import Testing
 
@@ -66,6 +67,13 @@ private final class Person: Sendable {
     @Test(arguments: [(true, .denied, .notDetermined), (false, .denied, .denied), (false, .granted, .notDetermined)] as [(Bool, Permission.Status, Permission.Status)])
     func asksAboutANamedApplicationAfterARefusalForAll(isNamed: Bool, stored: Permission.Status, status: Permission.Status) {
         expectNoDifference(Permission.accessibilityStatus(isTrusted: false, isNamed: isNamed, stored: stored), status)
+    }
+
+    @Test func resetsOneApplicationAndNeverAll() throws {
+        let known = Permission("tests", title: "Tests", pane: "Tests", service: "kTCCServiceTests") { .denied }
+        expectNoDifference(try known.resetArguments(for: "com.example.app"), ["reset", "Tests", "com.example.app"])
+        #expect(throws: ProcessError.self) { try known.resetArguments(for: "") }
+        #expect(throws: ProcessError.self) { try Permission("own", title: "Tests", pane: "Tests") { .denied }.resetArguments(for: "com.example.app") }
     }
 
     @Test func namesTheListOfSystemSettingsAPersonLooksFor() throws {

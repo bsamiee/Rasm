@@ -14,7 +14,8 @@ public import Foundation
 internal import Host
 internal import IOKit.hidsystem
 internal import MacOSSPI
-internal import Processes
+public import Processes
+internal import Subprocess
 internal import System
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -247,6 +248,20 @@ extension Permission {
         }
         return try PrivacyError.catching(
             DarwinNotification.readings(after: Set(names)) { Dictionary(uniqueKeysWithValues: permissions.map { permission in (permission, permission.status()) }) }, as: PrivacyError.host)
+    }
+
+    // --- [RESETTING]
+
+    func resetArguments(for application: String) throws(ProcessError) -> [String] {
+        switch (service, application.isEmpty) {
+        case (nil, _): throw .system(.notSupported)
+        case (_?, true): throw .system(.invalidArgument)
+        case (let service?, false): ["reset", String(service.trimmingPrefix("kTCCService")), application]
+        }
+    }
+
+    public func reset(for application: String, within limit: Duration = .seconds(5)) async throws(ProcessError) {
+        try await Configuration(executable: .path("/usr/bin/tccutil"), arguments: Arguments(resetArguments(for: application))).output(within: limit)
     }
 
     // --- [REQUESTS]
