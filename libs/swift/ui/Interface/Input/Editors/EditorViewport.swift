@@ -238,7 +238,7 @@ final class EditorTextView: NSTextView {
     }
 
     override func performTextFinderAction(_ sender: Any?) {
-        let command: (@MainActor () -> Void)? = usesFindBar ? { super.performTextFinderAction(sender) } : finding(sender)
+        let command: (@MainActor () -> Void)? = usesFindBar ? { @MainActor in super.performTextFinderAction(sender) } : finding(sender)
         command?()
     }
 
