@@ -149,6 +149,7 @@ Swift states a concept once through its type: synthesis and attached macros writ
 
 [SYNTHESIS]:
 - Memberwise: structs take an `init` over stored fields at `internal` or narrower, and an `init` in an extension keeps it
+- Limits: clamps and refusals of a removed `init` or decoder move to each field's type or reader, as a synthesized one stores what a file holds
 - Codable: synthesized coders read `CodingKeys`, with raw values holding wire names apart from field names and a case subset leaving fields out
 - Strategies: `keyEncodingStrategy` and `keyDecodingStrategy` convert every key a coder writes, in place of a raw value per key
 - Conformances: `Equatable`, `Hashable`, `Comparable` for enums, and `CaseIterable.allCases` synthesize on a type or its extension in the same file

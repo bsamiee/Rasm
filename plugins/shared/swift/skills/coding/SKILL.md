@@ -47,7 +47,7 @@ Signatures state failure, isolation, and ownership. A function taking a closure 
 
 - Values a body would read from its process (`Date`, `Locale`, `Calendar`, `UUID`, clock, random generator) are parameters a composition root fills
 - `NonisolatedNonsendingByDefault` makes caller isolation the default for nonisolated async functions
-- `Dictionary` and `Set` order and `hashValue` change per process, so output and effects sort their keys or read an `OrderedDictionary`
+- `Dictionary` and `Set` order differs between equal values, `hashValue` between processes, so output and effects sort keys or read `OrderedDictionary`
 - Key path literals convert to `@Sendable` functions, and a stored path crossing isolation is `any KeyPath<Root, Value> & Sendable`
 - Enum constructors are functions of their associated values, so `zip(ids, dates).map(Event.placed)` builds cases without a closure
 - Function references keep every parameter, so `map(parse)` fails where `parse` defaults its second
@@ -249,6 +249,9 @@ enum Wire<Known: RawRepresentable & Sendable>: Codable, Sendable where Known.Raw
 - `RawRepresentable` structs decode through `init?(rawValue:)` for `String`, `Bool`, integer, `Float`, and `Double` raw values alone
 - Other raw types (`UUID`, `Date`, `Decimal`) synthesize a `{"rawValue": ...}` object that skips `init?`, so each states both coder members
 - Synthesized decoding requires keys for nonoptional fields it initializes, defaults included, and an optional reads a missing key or `null` as `nil`
+- Equal sets encode to different JSON, so a coder writes their elements sorted, and a change is found by comparing decoded values
+- JSON holds no NaN or infinity, so a type refuses one where it is read, as a 0 written for it states a measurement nobody made
+- `nestedContainer`, `nestedUnkeyedContainer`, and `superEncoder(forKey:)` cannot throw, and `JSONEncoder` traps on one over a key it already wrote
 - Settings a person edits decode each field over `Self()` through `decodeIfPresent`, as a file naming one field otherwise fails whole
 - `prefix(_:)`, `suffix(_:)`, `a..<b`, and `repeatElement(_:count:)` trap on negative or reversed numbers, so the type decoding them clamps
 - `container.contains(.field)` tells `null` from a missing key where both mean something
@@ -300,6 +303,7 @@ func firstMatch<Element, Match, E: Error>(
 ```
 
 - Read typed values from a pack of results with `(repeat try (each results).get())`
+- Loops of cleanup catch per item, as one `try` around them leaves every item after the first failure behind
 - Catches recovering a value name their reason (`catch where error.isMissing`), as `try?` over an untyped body swallows `CancellationError` too
 
 ### [04.1]-[WIDENING]
@@ -323,6 +327,7 @@ Forms below turn `E` into `any Error`, which `throws(E)` then refuses:
 - `??`, `&&`, and `||` take a `rethrows` autoclosure, so a throwing right operand converts as `Result { try a ?? b() }.mapError(Failure.init).get()`
 - Errors of modules calling an SDK adopt a protocol whose `init(_ error: any Error)` returns an error already `Self` and classifies any other
 - Libraries add a typed overload where a widening member recurs, never a cast at its call site
+- Widening `throws(E)` to `any Error` keeps each `case let failure as E` compiling, and errors once wrapped as `E` fall to `default`
 - `Task` initializers fix `Failure` at `Never` or `any Error`, so a stored handle is `Task<Result<T, E>, Never>`
 - `catch` after a body failing with `E` holds `error` as `E`, where `catch let error as E` warns and an arm per case never counts as exhaustive
 - `catch let code as Errno` over an untyped body compiles under `throws(E)` only beside a final `catch` for every other error
@@ -367,6 +372,8 @@ extension ArchiveError: LocalizedError, CustomNSError {
 
 - `try ArchiveError.catching(as: { .unreadable($0, at: path) }) { () throws(Errno) in try Stat(path) }` keeps `Errno` in the case it builds
 - Match a caught error by pattern (`catch .truncated`, `case .failure(.truncated)`), as `DecodingError` and framework payloads have no `==`
+- `NSError` equality reads domain and case position, so `.missing(1)` equals `.missing(2)`, and errors synthesize `Equatable` from their payloads
+- Cases witness static requirements (`static var cancelled: Self { get }`), so a generic operation throws its caller's error without an argument
 - Conversion between own errors names its function (`as: AppError.init`), as an `init(_: any Error)` full of casts compiles without a type added later
 - `Codable` permits arbitrary errors. Wrap a failure as `DecodingError` or `EncodingError` when it needs a coding path or an encoding context
 - Spell `throws(any Error)` when a boundary intentionally forwards an open set of errors
@@ -443,6 +450,7 @@ Shared state takes its owner from who reads it and whether an update suspends, a
 |  [07]   | Non-`Sendable` value held to send | `Disconnected` in a `Mutex` or actor   | `consume()` ends it, returning `sending Value`  |
 
 - `Mutex` locked again on one thread kills the process, so `withLock` returns the effects of a transition for its caller to perform unlocked
+- Status of blocking work takes a lock apart from the work, as one lock over both holds each reader, the main thread included, until the disk answers
 - Cancellation runs `onCancel` and `onTermination` under the task's own lock, which `yield` and `resume` take to wake that task
 - Locks a cancellation handler takes are released ahead of every `yield` and `resume`, as holding one across them deadlocks under load
 - Actor state can change across an `await`. Re-read state after suspension or match the initiating revision before publishing
@@ -525,6 +533,7 @@ public struct Session<Link: Transport>: Sendable {
 - Defaults replace overloads that add a parameter, and a public default expression names public symbols alone
 - Overloads differing only in a defaulted label stay ambiguous at a call omitting both, and an overload with no default wins over one with it
 - Overloads differing only in `async` resolve to the `async` one inside every `async` function, so a synchronous call there needs `await`
+- Options some mode refuses stay optional, as a default value hides that a caller stated one and the refusal never comes
 - Concrete defaults infer types that appear in one parameter and share constraints only with types inferred from the same default
 - Use a constrained initializer to select a default specialization when other arguments also infer its types
 - Group options that share units, invariants, or reuse. Supply defaults where the operation owns the policy

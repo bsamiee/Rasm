@@ -101,6 +101,7 @@ func diagnosticEvents<Event>(from manager: MetricManager, as event: @escaping @S
 - Set `queueDepth` (3 to 8) above the frames a reader holds at once, as a stream out of surfaces stalls
 - Carry the buffer owner through every deferred image render or GPU use that reads its pixels
 - Convert `contentRect` from surface points with `scaleFactor`. Map `dirtyRects` from surface pixels through the same pixel-to-destination transform
+- Flip rectangles between AppKit and Core Graphics by one screen's `frame` and `CGDisplayBounds`, as each learns of a display change at its own time
 - Apply `contentScale` when relating original content to the captured surface. It describes a separate conversion from point-to-pixel scaling
 - Keep display time in its Mach host timebase for ordering. Project to wall time through one captured anchor when a timestamp needs a calendar date
 

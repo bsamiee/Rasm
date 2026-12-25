@@ -25,6 +25,9 @@ func isSameFile(_ descriptor: FileDescriptor, at path: FilePath) throws(Errno) -
 - `O_RESOLVE_BENEATH` refuses a path leaving its root by `..`, symlink, or absolute name (`ENOTCAPABLE`), as `O_NOFOLLOW` reads the last part alone
 - `*at` calls other than `openat` take `AT_RESOLVE_BENEATH`, and `System` `Stat` takes `Stat.Flags.resolveBeneath`
 - `O_EXLOCK` locks inside `open`, with no window ahead of a separate `flock`, and blocks its thread until the holder closes unless `O_NONBLOCK` is set
+- Decide and change a shared file under one lock once `isSameFile` holds, as a lock follows its inode through a rename and guards nobody at the path
+- Duplicated descriptors share one `flock`, so `LOCK_UN` goes ahead of `close` where a dispatch source holds another
+- Numbered files shift from the oldest, removed first, as removing a path after its rename deletes what another process created there
 - Replacing a file orders its bytes ahead of the rename with `F_BARRIERFSYNC`, as `F_FULLFSYNC` empties the whole drive's cache
 - `FSEvents` holds the first event after a pause for its whole latency unless `kFSEventStreamCreateFlagNoDefer` is set
 - Paths from `proc_pidpath` resolve via `realpath` before comparing with `URL` paths because `resolvingSymlinksInPath()` strips `/private`
@@ -74,7 +77,7 @@ struct ProcessIdentity: Hashable, Sendable {
 - Set `createSession` and `.gracefulShutDown(toProcessGroup: true, ...)` when child tools spawn grandchildren so cancellation cleans up the tree
 - `toProcessGroup: true` without `createSession` or a `processGroupID` signals the inherited group, the calling process included
 - Derive the child environment with `Environment.inherit.updating(_:)` over `Environment.Key`. Set an entry to `nil` to remove it
-- Children `posix_spawn` starts from a Swift task inherit blocked SIGTERM, SIGINT, and SIGHUP, so `POSIX_SPAWN_SETSIGMASK` states an empty mask
+- Children `posix_spawn` starts from a Swift task inherit blocked SIGTERM, SIGINT, and SIGHUP, so `POSIX_SPAWN_SETSIGMASK` empties the mask
 - Own reaping from the instant a child spawns, including when later setup fails. `Subprocess.run` owns its child through termination
 - Use `DispatchSource.makeProcessSource` for exit notification. Read `EVFILT_PROC` from a watched `kqueue` when the caller also needs status
 - `NOTE_EXITSTATUS` can fail with `EACCES`. Observe exit separately from status availability, and bind the observation to the process generation

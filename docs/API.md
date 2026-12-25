@@ -27,6 +27,7 @@ Keep construction of a host-issued identifier private when callers obtain it thr
 - Give mutually exclusive modes separate cases, each holding the inputs its mode requires
 - Keep independent options composable. Distinguish an omitted choice, an explicit empty selection and a request for the host default
 - Carry units, coordinate spaces and identity in values crossing the call. Derive counts, offsets and formats from the data determining them
+- Take the form callers hold (a duration over a deadline read from their clock). State a missing limit as absence and give zero its own meaning
 - Resolve a default where its meaning is known. Pass the resolved choice through every step that uses it
 
 For a list, showing all items, showing a supplied selection and ranking by a query are competing modes. Whether a row can be selected is independent of the mode. Filtering and ranking change positions while each row keeps its original identity.
