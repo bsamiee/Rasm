@@ -40,7 +40,7 @@ internal sealed partial class NodeTrait {
     [UseDelegateFromConstructor]
     internal partial bool Marks(LayoutNode layout);
 
-    internal static uint Evaluate(LayoutNode layout) => toSeq(Items).Fold(0u, (mask, trait) => trait.Marks(layout) ? mask | trait.Key : mask);
+    internal static uint Evaluate(LayoutNode layout) => Items.Aggregate(0u, (mask, trait) => trait.Marks(layout) ? mask | trait.Key : mask);
 }
 
 internal sealed record LayoutPass(HashMap<Seq<Key>, LayoutNode> Prior,
