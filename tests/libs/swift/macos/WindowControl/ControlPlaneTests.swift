@@ -162,6 +162,34 @@ private struct SocketReply<Result: Decodable>: Decodable {
         #expect(await controller.state.stash.isEmpty)
     }
 
+    enum Ending: CaseIterable { case expiry, shutdown }
+
+    @Test(arguments: Ending.allCases) func applyingALayoutLastsUntilItsLastWindowIsPlacedOrGivenUp(ending: Ending) async throws {
+        let apps = ["com.example.Editor", "com.example.Missing"].map { bundleID in
+            WorkspaceAppSnapshot(bundleID: bundleID, displayUUID: DesktopFixtures.primaryUUID, normalizedFrame: CGRect(x: 0, y: 0, width: 0.5, height: 1))
+        }
+        let layout = WorkspaceLayoutSnapshot(id: WorkspaceLayoutSnapshot.ID(UUID()), name: "Studio", displays: DesktopFixtures.displays, apps: apps)
+        var state = DesktopFixtures.makeState(windows: [DesktopFixtures.makeWindow(id: 77)])
+        state.workspaceLayouts = [layout.id: layout]
+        let (pauses, pause) = Call<Duration, Void>.held()
+        let controller = WindowController(initialState: state, effects: { _ in }, clock: HeldClock(pause: pause))
+        let (reports, report) = AsyncStream<WorkspacePlacementProgress>.makeStream()
+        let applying = Task { () async throws(any Error) in
+            defer { report.finish() }
+            try await controller.applyWorkspaceLayout(layout.id) { progress in report.yield(progress) }
+        }
+        var progress = reports.makeAsyncIterator()
+        let waiting = await progress.next(isolation: #isolation)
+        expectNoDifference([waiting?.placed, waiting?.failed, waiting?.pending], [1, 0, 1])
+        switch ending {
+        case .expiry: try #require(await pauses.first { _ in true }).answer()
+        case .shutdown: try await controller.shutdown()
+        }
+        let ended = await progress.next(isolation: #isolation)
+        expectNoDifference([ended?.placed, ended?.failed, ended?.pending], [1, 1, 0])
+        try await applying.value
+    }
+
     @Test func windowControllerExecutesAndSnapshotsDesktop() async throws {
         let controller = WindowController(initialState: DesktopFixtures.makeState(windows: [DesktopFixtures.makeWindow(id: 88)]), effects: { _ in })
 

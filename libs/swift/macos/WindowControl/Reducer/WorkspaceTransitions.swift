@@ -273,6 +273,12 @@ struct WorkspacePlacementPlan: Equatable, Sendable {
 
     var progress: WorkspacePlacementProgress { summarize(supersededBy: nil) }
 
+    var expired: Self {
+        var next = self
+        next.phases = phases.map { phase in phase.pending ? .expired : phase }
+        return next
+    }
+
     fileprivate func summarize(supersededBy revision: UInt64?) -> WorkspacePlacementProgress {
         let initial = (placed: 0, failed: 0, expired: 0)
         let (placed, failed, expired) = phases.reduce(initial) { counts, phase in
@@ -767,7 +773,7 @@ extension DesktopState {
 
     mutating func expireWorkspacePlacement(revision: UInt64) -> [DesktopEffect] {
         switch pendingWorkspacePlacement {
-        case let plan? where plan.revision == revision: pendingWorkspacePlacement?.phases = plan.phases.map { phase in phase.pending ? .expired : phase }
+        case let plan? where plan.revision == revision: pendingWorkspacePlacement = plan.expired
         default: ()
         }
         return []
@@ -777,6 +783,7 @@ extension DesktopState {
         switch (previous.pendingWorkspacePlacement, pendingWorkspacePlacement) {
         case (let prior?, let current?) where prior.revision != current.revision && prior.hasPending: [prior.summarize(supersededBy: current.revision), current.progress]
         case (let prior, let current?) where prior?.progress != current.progress: [current.progress]
+        case (let prior?, nil) where prior.hasPending: [prior.expired.progress]
         default: []
         }
     }

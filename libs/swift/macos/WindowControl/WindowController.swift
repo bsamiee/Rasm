@@ -756,6 +756,22 @@ public actor WindowController: Service {
         }
     }
 
+    public func applyWorkspaceLayout(_ id: WorkspaceLayoutSnapshot.ID, onProgress: @Sendable (WorkspacePlacementProgress) -> Void = { _ in }) async throws(WindowControlError) {
+        _ = try await execute(.workspace(action: .apply(id: id)))
+        switch state.pendingWorkspacePlacement?.layout.id {
+        case id:
+            _ = await workspacePlacements().first { placement in
+                switch placement.layoutID {
+                case id:
+                    onProgress(placement)
+                    return placement.pending == 0
+                default: return true
+                }
+            }
+        default: ()
+        }
+    }
+
     private func validate(_ command: WindowCommand, window: WindowSnapshot?, shiftHeld: Bool) throws(WindowControlError) {
         switch command {
         case .paired(let primary, let opposite): try validate(shiftHeld ? opposite : primary, window: window, shiftHeld: false)
