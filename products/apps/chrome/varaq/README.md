@@ -13,7 +13,7 @@ Varaq's shortcuts open a frosted glass monolith over the page holding keyboard f
 - Presses before the panel draws each count as one step
 - Taps released before the panel draws switch straight to the target tab without flashing
 - Toolbar button presses open the panel latched with no modifier held
-- Shortcuts on pages that cannot host content scripts open the latched vertical popup (`popup.html`), or switch MRU directly when it cannot open:
+- Shortcuts and toolbar button presses over a page Chrome keeps from extensions open the latched vertical popup, or switch MRU directly when it cannot open:
   - `chrome://`, Chrome Web Store, `view-source:`, and other extensions' pages
   - `file:` pages while Allow access to file URLs is off
 - Focus in the address bar, developer tools, other browser UI, or a non-HTML document (SVG, XML) degrades Varaq to MRU switching without trapping keys

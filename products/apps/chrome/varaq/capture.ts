@@ -17,12 +17,12 @@ const storeThumb = Effect.fnUntraced(function* (url: string, copy: Blob, tabs: r
 });
 
 const Capture = {
-    make: Effect.fnUntraced(function* (capturable: (url: string | undefined) => boolean) {
+    make: Effect.gen(function* () {
         const scope = yield* Effect.scope;
         const fibers = yield* FiberMap.make<number>();
         const quota = yield* Semaphore.make(browser.tabs.MAX_CAPTURE_VISIBLE_TAB_CALLS_PER_SECOND);
-        const schedule = ({ id, windowId, status, url }: chrome.tabs.Tab) =>
-            id === undefined || status !== 'complete' || !capturable(url)
+        const schedule = ({ id, windowId, status }: chrome.tabs.Tab) =>
+            id === undefined || status !== 'complete'
                 ? Effect.void
                 : FiberMap.run(
                       fibers,
@@ -46,7 +46,10 @@ const Capture = {
                               Option.map((href) => storeThumb(href, copy, tabs)),
                               Effect.transposeOption,
                           );
-                      }).pipe(Effect.ignoreCause({ log: 'Warn' })),
+                      }).pipe(
+                          Effect.catchReason('ExtensionError', 'Unreadable', () => Effect.void),
+                          Effect.ignoreCause({ log: 'Warn' }),
+                      ),
                   ).pipe(Effect.asVoid);
         return {
             schedule,

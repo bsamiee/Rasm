@@ -16,8 +16,6 @@ const storage = openStorage('session', Schema.Struct({ visits: Schema.optionalKe
 const read = <A>(op: string, fn: () => Promise<A>) => ExtensionError.call(op, fn, { _tag: 'Unreadable' });
 const readTab = (tabId: number) => read('read tab', () => browser.tabs.get(tabId));
 const focusedTabs = read('active tab', () => browser.tabs.query({ active: true, lastFocusedWindow: true, windowType: 'normal' }));
-const allowedWeb = ({ hostname, pathname }: URL): boolean => hostname !== 'chromewebstore.google.com' && (hostname !== 'chrome.google.com' || !pathname.startsWith('/webstore'));
-const INJECTABLE_PROTOCOLS: Record.ReadonlyRecord<string, (parsed: URL, fileAllowed: boolean) => boolean> = { 'http:': allowedWeb, 'https:': allowedWeb, 'file:': (_parsed, fileAllowed) => fileAllowed };
 const withSessions = <A>(fallback: A, run: (sessions: typeof browser.sessions) => Effect.Effect<A, ExtensionError>) => Option.fromNullishOr(browser.sessions).pipe(Option.match({ onNone: () => Effect.succeed(fallback), onSome: (sessions) => run(sessions).pipe(Effect.orElseSucceed(() => fallback)) }));
 
 const updateTab = (tabId: number, label: string, patch: (tab: chrome.tabs.Tab) => chrome.tabs.UpdateProperties) =>
@@ -65,7 +63,6 @@ const ACTION_HANDLERS = {
 } as const satisfies Record<typeof Message.ActionKind.Type, (tabId: number, hostTabId: number) => Effect.Effect<void, ExtensionError>>;
 
 const Tabs = {
-    isInjectableUrl: (url: string | undefined, fileAllowed: boolean): boolean => Option.fromNullishOr(URL.parse(url ?? '')).pipe(Option.exists((parsed) => Record.get(INJECTABLE_PROTOCOLS, parsed.protocol).pipe(Option.exists((check) => check(parsed, fileAllowed))))),
     track: Effect.all(
         [
             listen(browser.tabs.onReplaced, (added, removed) => {
