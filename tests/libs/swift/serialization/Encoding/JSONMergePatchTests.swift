@@ -25,8 +25,13 @@ struct JSONMergePatchTests {
 
     @Test(arguments: documents, documents) func aPatchLeadsFromOneDocumentToTheOther(from: String, to: String) throws {
         let (original, target) = try (json(from), json(to))
-        let patch = original.patch(to: target)
+        let patch = try original.patch(to: target)
         #expect((patch == nil) == (original == target))
         expectNoDifference(original.applying(patch ?? .object([:])), target)
+    }
+
+    @Test(arguments: [("{}", #"{"a":null}"#), (#"{"a":"b"}"#, #"{"a":null}"#), (#"{"a":1}"#, #"{"a":{"b":null}}"#)]) func refusesATargetWhoseNullAPatchReadsAsRemoval(from: String, to: String) throws {
+        let (original, target) = try (json(from), json(to))
+        #expect(throws: CodingError.self) { try original.patch(to: target) }
     }
 }

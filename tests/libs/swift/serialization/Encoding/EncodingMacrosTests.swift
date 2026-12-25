@@ -24,6 +24,7 @@ private let refusals: [(String, [String])] = [
     ("@TaggedCodable enum Event { case open(_tag: Int) }", ["Case 'open' writes key '_tag' twice"]),
     (#"@TaggedCodable(tag: "kind") enum Event { case open(kind: Int) }"#, ["Case 'open' writes key 'kind' twice"]),
     ("@TaggedCodable(tag: key) enum Event { case open }", ["The tag key must be a string literal"]),
+    ("@TaggedCodable(cases: casing) enum Event { case open }", ["The casing must be .declared or .capitalized"]),
     ("@TaggedCodable enum Event { case open(_tag: Int), Open }", ["Case 'open' writes key '_tag' twice"]), ("@TaggedCodable enum Event { case open, Open }", []),
     ("extension Outer { @DomainError fileprivate enum Failure { case ended } }", []), ("@DefaultedCodable enum Event { case open }", ["@DefaultedCodable can only be attached to a struct"]),
     ("@DefaultedCodable struct Policy { var (low, high) = (0, 1) }", ["Each field needs a name of its own"])

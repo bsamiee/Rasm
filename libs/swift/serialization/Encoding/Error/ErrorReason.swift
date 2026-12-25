@@ -28,19 +28,21 @@ public struct ErrorReason: CustomStringConvertible, Equatable, Sendable {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-private func parts(of value: Any) -> (values: [Any], separator: String, isOrdered: Bool)? {
+private func parts(of value: Any) -> (values: [Any], separator: String)? {
     switch value {
-    case let errors as [any Error]: (errors, "\n", true)
-    case let list as [Any?]: (list.compactMap(\.self), ", ", true)
-    case let set as Set<AnyHashable>: (set.map(\.base), ", ", false)
-    case let fields as [AnyHashable: Any]: (fields.map { ($0.key.base, $0.value) }, ", ", false)
+    case let errors as [any Error]: (errors, "\n")
+    case let list as [Any?]: (list.compactMap(\.self), ", ")
+    case let set as Set<AnyHashable>: (sorted(set.map(\.base)), ", ")
+    case let fields as [AnyHashable: Any]: (sorted(fields.map { ($0.key.base, $0.value) }), ", ")
     default:
         switch Mirror(reflecting: value) {
-        case let tuple where tuple.displayStyle == .tuple: (tuple.children.map(\.value), " ", true)
+        case let tuple where tuple.displayStyle == .tuple: (tuple.children.map(\.value), " ")
         default: nil
         }
     }
 }
+
+private func sorted(_ values: [Any]) -> [Any] { values.map { value in (value: value, text: text(of: value) ?? "") }.sorted { $0.text < $1.text }.map(\.value) }
 
 private func errors(in value: Any) -> [any Error] {
     switch value {
@@ -54,8 +56,8 @@ private func text(of value: Any) -> String? {
         switch (value, parts(of: value)) {
         case (Optional<Any>.none, _): ""
         case (let error as any Error, _): message(of: error)
-        case (let duration as Duration, _): duration.formatted(.units(allowed: [.hours, .minutes, .seconds, .milliseconds], width: .narrow).locale(Locale(identifier: "en")))
-        case (_, let (values, separator, isOrdered)?): (isOrdered ? values.compactMap(text) : values.compactMap(text).sorted()).joined(separator: separator)
+        case (let duration as Duration, _): text(of: duration)
+        case (_, let (values, separator)?): values.compactMap(text).joined(separator: separator)
         case (let described as any CustomStringConvertible, nil): described.description
         case (let raw as any RawRepresentable, nil): String(describing: raw.rawValue)
         case (_, nil): String(describing: value)
@@ -63,12 +65,22 @@ private func text(of value: Any) -> String? {
     return text.isEmpty ? nil : text
 }
 
+private func text(of duration: Duration) -> String {
+    let isBrief = duration != .zero && (.milliseconds(-1)...(.milliseconds(1))).contains(duration)
+    let units: Set<Duration.UnitsFormatStyle.Unit> = isBrief ? [.milliseconds, .microseconds, .nanoseconds] : [.hours, .minutes, .seconds, .milliseconds]
+    return duration.formatted(.units(allowed: units, width: .narrow).locale(Locale(identifier: "en")))
+}
+
 private func isEqual(_ lhs: Any?, _ rhs: Any?) -> Bool {
     func matches<Value: Equatable>(_ value: Value) -> Bool { rhs as? Value == value }
     return switch (lhs, rhs) {
     case (let value as any Equatable, _): matches(value)
     case (let error as any Error, let other as any Error): type(of: error) == type(of: other) && message(of: error) == message(of: other)
-    case (let value?, let other?): parts(of: value).flatMap { parts in Encoding::parts(of: other).map { parts.values.elementsEqual($0.values, by: isEqual) } } ?? false
+    case (let value?, let other?):
+        switch (parts(of: value), parts(of: other)) {
+        case (let left?, let right?): left.values.elementsEqual(right.values, by: isEqual)
+        case (nil, _), (_, nil): type(of: value) == type(of: other) && text(of: value) == text(of: other)
+        }
     case (nil, nil): true
     case (.some, nil), (nil, .some): false
     }

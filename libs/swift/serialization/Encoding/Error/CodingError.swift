@@ -9,6 +9,7 @@ public import CasePaths
     case unexpectedByte(UInt8, offset: Int)
     case oddLength(Int)
     case prettyPrinted
+    case nullInMergePatch
 
     public init(classifying error: any Error) {
         self =

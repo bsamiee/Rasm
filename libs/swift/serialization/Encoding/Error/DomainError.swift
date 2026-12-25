@@ -20,14 +20,13 @@ extension DomainError {
         }
     }
 
-    public var underlyingRecoverySuggestion: String? { underlyingErrors.lazy.compactMap { ($0 as NSError).localizedRecoverySuggestion }.first }
+    public var underlyingRecoverySuggestion: String? { underlyingErrors.lazy.map { ($0 as NSError).localizedRecoverySuggestion }.first { $0 != nil } ?? nil }
 
-    public func encode(to encoder: any Encoder) throws(any Error) { try EncodedError(self, causes: .nested).encode(to: encoder) }
+    public func encode(to encoder: any Encoder) throws(any Error) { try EncodedError(self, causes: .nested).encodeFields(to: encoder) }
 
     public static func catching<Value: ~Copyable, Failure: Error>(_ call: @autoclosure () throws(Failure) -> Value, as failure: (Failure) -> Self) throws(Self) -> Value {
         do throws(Failure) { return try call() } catch { throw failure(error) }
     }
-
 }
 
 public protocol ClassifyingError: DomainError { init(classifying error: any Error) }

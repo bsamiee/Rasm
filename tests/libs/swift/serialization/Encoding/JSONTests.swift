@@ -23,6 +23,30 @@ private struct Item: Codable, Equatable {
     case account(id: Int)
 }
 
+private enum Side: String, Codable { case left, right }
+
+private struct Moded: Codable, Equatable {
+    enum CodingKeys: CodingKey { case mode, extra }
+
+    var mode: String
+    var size: Int?
+
+    init(from decoder: any Decoder) throws {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        mode = try fields.decode(forKey: .mode)
+        size = mode == "nested" ? try fields.nestedContainer(keyedBy: StringCodingKey.self, forKey: .extra).decode(Int.self, forKey: "size") : nil
+    }
+
+    func encode(to encoder: any Encoder) throws {
+        var fields = encoder.container(keyedBy: CodingKeys.self)
+        try fields.encode(mode, forKey: .mode)
+        try size.map { size in
+            var extra = fields.nestedContainer(keyedBy: StringCodingKey.self, forKey: .extra)
+            try extra.encode(size, forKey: "size")
+        }
+    }
+}
+
 private struct Extensions: Codable, Equatable {
     var values: [String: Int]
 
@@ -89,6 +113,20 @@ struct JSONDocumentTests {
         expectNoDifference(try decoder.decode(JSONDocument<Token>.self, from: Data(#"{"accessToken":"a","theme":"dark"}"#.utf8)).unknown, ["theme": .string("dark")])
     }
 
+    @Test func writesAModelThatIsNoObjectUnderAPositionOfItsOwn() throws {
+        expectNoDifference(try json(JSONDocument([1])), #"{"_0":[1]}"#)
+        var document = try decoded(JSONDocument<Side>.self, #"{"_0":"left","x":2}"#)
+        document.known = .right
+        expectNoDifference(try json(document), #"{"_0":"right","x":2}"#)
+    }
+
+    @Test func writesTheFieldOfItsModelOverTheOneItKept() throws {
+        var document = try decoded(JSONDocument<Moded>.self, #"{"mode":"plain","extra":7,"theme":"dark"}"#)
+        document.known.mode = "nested"
+        document.known.size = 3
+        expectNoDifference(try json(document), #"{"extra":{"size":3},"mode":"nested","theme":"dark"}"#)
+    }
+
     @Test func dropsTheFieldsOfTheCaseItReplaces() throws {
         var document = try decoded(JSONDocument<Login>.self, #"{"_tag":"key","value":"a","note":"kept"}"#)
         document.known = .account(id: 2)
@@ -113,6 +151,11 @@ struct JSONValueTests {
         expectNoDifference(try json(value), text)
     }
 
+    @Test(arguments: [0, 5, -7, Int128(Int64.max), Int128(UInt64.max)]) func keepsAnIntegerOfAPropertyList(value: Int128) throws {
+        let written = try PropertyListEncoder().encode(["value": JSONValue.integer(value)])
+        expectNoDifference(try PropertyListDecoder().decode([String: JSONValue].self, from: written), ["value": .integer(value)])
+    }
+
     @Test(arguments: [("[", "]"), (#"{"entry":"#, "}")]) func refusesTheLevelPastOneHundredTwentyEight(open: String, close: String) throws {
         func nested(_ levels: Int) -> String { String(repeating: open, count: levels) + "0" + String(repeating: close, count: levels) }
         _ = try decoded(JSONValue.self, nested(128))
@@ -129,7 +172,7 @@ struct JSONValueTests {
 
             init(from decoder: any Decoder) throws { numbers = try decoder.singleValueContainer().decodeIfMatching([Int].self) }
         }
-        expectNoDifference(try decoded([Matched].self, #"[[1],"text",true,{}]"#).map(\.numbers), [[1], nil, nil, nil])
+        expectNoDifference(try decoded([Matched].self, #"[[1],"text",true,{},null]"#).map(\.numbers), [[1], nil, nil, nil, nil])
         #expect(throws: DecodingError.self) { try decoded([Matched].self, #"[["text"]]"#) }
     }
 }
@@ -144,6 +187,13 @@ struct JSONLineTests {
     @Test func writesFractionsOfASecond() throws {
         let encoder = JSONEncoder(outputFormatting: .withoutEscapingSlashes, dateEncodingStrategy: .fractionalISO8601)
         expectNoDifference(String(decoding: try encoder.encode([Date(timeIntervalSince1970: 0.25)]), as: UTF8.self), #"["1970-01-01T00:00:00.250Z"]"#)
+    }
+
+    @Test func takesEveryStrategyItIsGiven() throws {
+        let decoder = JSONDecoder(dateDecodingStrategy: .iso8601, keyDecodingStrategy: .convertFromSnakeCase)
+        expectNoDifference(try decoder.decode(Token.self, from: Data(#"{"access_token":"a"}"#.utf8)), Token(accessToken: "a"))
+        let encoder = JSONEncoder(outputFormatting: [], nonConformingFloatEncodingStrategy: .convertToString(positiveInfinity: "inf", negativeInfinity: "-inf", nan: "nan"))
+        expectNoDifference(String(decoding: try encoder.encode([Double.infinity]), as: UTF8.self), #"["inf"]"#)
     }
 
     @Test func refusesAnEncoderThatSplitsLines() {

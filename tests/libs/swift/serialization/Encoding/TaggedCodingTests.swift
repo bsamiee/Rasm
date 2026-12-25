@@ -35,6 +35,17 @@ private final class Tree: Plant {
 
 private enum Direction: String, Codable { case left }
 
+@TaggedCodable private enum Dated: Equatable {
+    case at(Date)
+    case blob(Data)
+    case link(URL)
+    case paid(Decimal)
+}
+
+@TaggedCodable private enum Sizing: Equatable { case sized(ratio: Double = 0.5, note: String? = "a") }
+
+@available(macOS 99, *) @TaggedCodable private enum Later { case open(Numbered) }
+
 private struct WideOptional: Codable, Equatable {
     let signed: Int128?
     let unsigned: UInt128?
@@ -51,6 +62,7 @@ private struct WideOptional: Codable, Equatable {
     case labeled(Numbered, note: String)
     case mapped([String: String])
     case paired(Int, Int)
+    case both(Numbered, Numbered)
     case closed
     case `default`
     #if os(macOS)
@@ -89,7 +101,8 @@ private let events: [(Event, String)] = [
     (.prompting(default: nil, switch: true), #"{"_tag":"prompting","switch":true}"#),
     (.measured(WideOptional(signed: .min, unsigned: .max)), #"{"_tag":"measured","signed":-170141183460469231731687303715884105728,"unsigned":340282366920938463463374607431768211455}"#),
     (.turned(.left), #"{"_0":"left","_tag":"turned"}"#), (.listed([1, 2]), #"{"_0":[1,2],"_tag":"listed"}"#), (.labeled(Numbered(number: 3), note: "a"), #"{"_tag":"labeled","note":"a","number":3}"#),
-    (.mapped(["a": "b"]), #"{"_tag":"mapped","a":"b"}"#), (.paired(1, 2), #"{"_0":1,"_1":2,"_tag":"paired"}"#), (.closed, #"{"_tag":"closed"}"#), (.default, #"{"_tag":"default"}"#)
+    (.mapped(["a": "b"]), #"{"_tag":"mapped","a":"b"}"#), (.paired(1, 2), #"{"_0":1,"_1":2,"_tag":"paired"}"#),
+    (.both(Numbered(number: 1), Numbered(number: 2)), #"{"_0":{"number":1},"_1":{"number":2},"_tag":"both"}"#), (.closed, #"{"_tag":"closed"}"#), (.default, #"{"_tag":"default"}"#)
 ]
 
 private func json(_ value: some Encodable) throws -> String { String(decoding: try JSONEncoder(outputFormatting: [.sortedKeys, .withoutEscapingSlashes]).encode(value), as: UTF8.self) }
@@ -102,6 +115,21 @@ struct TaggedCodingTests {
     @Test(arguments: events) private func writesACaseBesideItsFieldsAndReadsItBack(event: Event, text: String) throws {
         expectNoDifference(try json(event), text)
         expectNoDifference(try decoded(Event.self, text), event)
+    }
+
+    @Test(
+        arguments: [
+            (.at(Date(timeIntervalSince1970: 0)), #"{"_0":"1970-01-01T00:00:00Z","_tag":"at"}"#), (.blob(Data([1, 2, 3])), #"{"_0":"AQID","_tag":"blob"}"#),
+            (.link(URL(filePath: "/a")), #"{"_0":"file:///a","_tag":"link"}"#), (.paid(12.5), #"{"_0":12.5,"_tag":"paid"}"#)
+        ] as [(Dated, String)]) private func codesAPayloadByTheStrategiesOfItsCoder(value: Dated, text: String) throws
+    {
+        let (encoder, decoder) = (JSONEncoder(outputFormatting: [.sortedKeys, .withoutEscapingSlashes], dateEncodingStrategy: .iso8601), JSONDecoder(dateDecodingStrategy: .iso8601))
+        expectNoDifference(String(decoding: try encoder.encode(value), as: UTF8.self), text)
+        expectNoDifference(try decoder.decode(Dated.self, from: Data(text.utf8)), value)
+    }
+
+    @Test func aFieldTheTextLeavesOutTakesTheDefaultOfItsCase() throws {
+        expectNoDifference(try decoded([Sizing].self, #"[{"_tag":"sized"},{"_tag":"sized","ratio":2,"note":null}]"#), [.sized(), .sized(ratio: 2, note: nil)])
     }
 
     @Test func takesTheKeyAndCasingOfTheTagFromItsArguments() throws {
@@ -181,10 +209,13 @@ struct DecodingTests {
         let read = try decoded([OpenEnum<Direction>].self, #"["left","up"]"#)
         expectNoDifference(read, [.known(.left), .unknown("up")])
         expectNoDifference(try json(read), #"["left","up"]"#)
+        expectNoDifference(try json([OpenEnum<Direction>.known(.left): 1, .unknown("up"): 2]), #"{"left":1,"up":2}"#)
+        expectNoDifference(try decoded([OpenEnum<Direction>: Int].self, #"{"left":1,"up":2}"#), [.known(.left): 1, .unknown("up"): 2])
     }
 
     @Test func readsOneElementOrAList() throws {
         expectNoDifference(try decoded([OneOrMany<String>].self, #"["a",["b","c"],[]]"#).map(\.elements), [["a"], ["b", "c"], []])
         expectNoDifference(try decoded([OneOrMany<Int?>].self, "[null,[null,1]]").map(\.elements), [[nil], [nil, 1]])
+        expectNoDifference(try json([OneOrMany(["a"]), OneOrMany(["b", "c"]), OneOrMany([])]), #"["a",["b","c"],[]]"#)
     }
 }

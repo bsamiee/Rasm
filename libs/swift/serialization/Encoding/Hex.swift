@@ -3,7 +3,7 @@
 extension Sequence<UInt8> {
     public func hexEncodedString(uppercase: Bool = false) -> String {
         let digits = Array((uppercase ? "0123456789ABCDEF" : "0123456789abcdef").utf8)
-        let text = reduce(into: [UInt8]()) { text, byte in
+        let text = Array(self).reduce(into: [UInt8]()) { text, byte in
             text.append(digits[Int(byte >> 4)])
             text.append(digits[Int(byte & 0x0F)])
         }

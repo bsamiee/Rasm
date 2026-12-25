@@ -15,6 +15,16 @@ private struct CodedFailure: Error { let code: Int }
 
 private struct OtherFailure: LocalizedError { let errorDescription: String? }
 
+private struct Advice: LocalizedError { let recoverySuggestion: String? }
+
+private struct Opaque: Sendable { let value: Int }
+
+private struct Refusal: StatusCode {
+    let code: Int32
+
+    var name: String { "refused" }
+}
+
 private struct DebuggedFailure: CustomNSError, LocalizedError {
     var errorDescription: String? { "refused" }
     var errorUserInfo: [String: Any] { [NSDebugDescriptionErrorKey: "by policy"] }
@@ -50,6 +60,9 @@ private final class CountedText: CustomStringConvertible, Sendable {
     case unavailable(Resource)
     case counted(CountedText)
     case caused(any Error)
+    case opaque(Opaque)
+    case failed([String: PlainFailure])
+    case aggregate(function: String)
     case cancelled
 
     static func == (lhs: Self, rhs: Self) -> Bool { lhs.reason == rhs.reason }
@@ -79,6 +92,14 @@ private final class CountedText: CustomStringConvertible, Sendable {
 
 private enum Session { @DomainError enum Failure { case ended } }
 
+@DomainError private enum Stepped: RepresentativeError { case ended }
+
+@DomainError private enum Routed {
+    case undelivered
+
+    var underlyingErrors: [any Error] { [PlainFailure(errorDescription: "offline")] }
+}
+
 private final class CyclicFailure: CustomNSError, Sendable {
     private let underlying = Mutex<CyclicFailure?>(nil)
 
@@ -101,20 +122,29 @@ private let statedErrors: [(any DomainError, String)] = [
     (SampleError.unavailable(.texture(width: 3, height: 4)), #"{"_tag":"SampleError","message":"unavailable texture 3, 4","reason":"unavailable","values":["texture 3, 4"]}"#),
     (
         SampleError.grouped(("a", PlainFailure(errorDescription: "offline"))),
-        #"{"_tag":"SampleError","cause":{"message":"offline","name":"\#((PlainFailure(errorDescription: nil) as NSError).domain)"},"message":"grouped a offline","reason":"grouped","values":["a offline"]}"#
+        #"{"_tag":"SampleError","cause":{"message":"offline","name":"PlainFailure"},"message":"grouped a offline","reason":"grouped","values":["a offline"]}"#
     ),
     (
         SampleError.caused(SampleError.pair(3, "items")),
         #"{"_tag":"SampleError","cause":{"_tag":"SampleError","message":"pair 3, items","reason":"pair","values":["3","items"]},"message":"caused pair 3, items","reason":"caused","values":["pair 3, items"]}"#
     ), (StatedError.denied(403), #"{"_tag":"StatedError","message":"denied 403","reason":"denied","recoverySuggestion":"Sign in again","values":["403"]}"#),
-    (Session.Failure.ended, #"{"_tag":"Session.Failure","message":"ended","reason":"ended","values":[]}"#)
+    (Session.Failure.ended, #"{"_tag":"Session.Failure","message":"ended","reason":"ended","values":[]}"#),
+    (Stepped.ended, #"{"_tag":"Stepped","message":"ended","reason":"ended","values":[]}"#),
+    (Routed.undelivered, #"{"_tag":"Routed","cause":{"message":"offline","name":"PlainFailure"},"message":"undelivered","reason":"undelivered","values":[]}"#),
+    (SampleError.waited(.microseconds(300), optional: nil), #"{"_tag":"SampleError","message":"waited 300μs","reason":"waited","values":["300μs"]}"#),
+    (SampleError.aggregate(function: "max"), #"{"_tag":"SampleError","message":"aggregate max","reason":"aggregate","values":["max"]}"#)
 ]
+
+private let failures = Dictionary(uniqueKeysWithValues: (0..<20).map { index in ("\(index)", PlainFailure(errorDescription: "\(index)")) })
+
+private let roomyFailures = failures.reduce(into: [String: PlainFailure](minimumCapacity: 1_000)) { fields, field in fields[field.key] = field.value }
 
 private let comparedErrors: [(SampleError, SampleError, Bool)] = [
     (.notOnConsole, .notOnConsole, true), (.notOnConsole, .cancelled, false), (.pair(1, "a"), .pair(1, "a"), true), (.pair(1, "a"), .pair(1, "b"), false), (.bounded(1, nil), .bounded(1, nil), true),
     (.bounded(1, nil), .bounded(nil, 1), false), (.titled(["a", "b"]), .titled(["b", "a"]), true), (.titled(["a, b"]), .titled(["a", "b"]), false),
     (.caused(NSError(domain: "Test", code: 1)), .caused(NSError(domain: "Test", code: 1)), true), (.caused(NSError(domain: "Test", code: 1)), .caused(NSError(domain: "Test", code: 2)), false),
     (.caused(CodedFailure(code: 1)), .caused(CodedFailure(code: 2)), false), (.caused(CodedFailure(code: 1)), .caused(CodedFailure(code: 1)), true),
+    (.opaque(Opaque(value: 1)), .opaque(Opaque(value: 1)), true), (.opaque(Opaque(value: 1)), .opaque(Opaque(value: 2)), false), (.failed(failures), .failed(roomyFailures), true),
     (.caused(PlainFailure(errorDescription: "offline")), .caused(OtherFailure(errorDescription: "offline")), false), (.caused(SampleError.pair(1, "a")), .caused(SampleError.pair(1, "a")), true)
 ]
 
@@ -173,6 +203,17 @@ struct DomainErrorTests {
         expectNoDifference((SampleError.pair(1, "a") as NSError).underlyingErrors.count, 0)
     }
 
+    @Test func suggestsWhatTheErrorBehindItSuggests() {
+        let suggested = SampleError.failed(["a": PlainFailure(errorDescription: "offline")]).recoverySuggestion ?? SampleError.caused(Advice(recoverySuggestion: "Sign in again")).recoverySuggestion
+        expectNoDifference(suggested, "Sign in again")
+    }
+
+    @Test func statesTheNameAndCodeOfAStatus() {
+        let error = Refusal(code: 5) as NSError
+        expectNoDifference(error.code, 5)
+        expectNoDifference(error.localizedDescription, "refused")
+    }
+
     @Test func classifiesForeignErrorsAndKeepsItsOwn() {
         expectNoDifference(#expect(throws: SampleError.self) { try SampleError.catching { () throws -> Int in throw CancellationError() } }, .cancelled)
         expectNoDifference(#expect(throws: SampleError.self) { try SampleError.catching { () throws -> Int in throw SampleError.pair(1, "a") } }, .pair(1, "a"))
@@ -197,6 +238,8 @@ struct ErrorCauseTests {
         defer { first.setUnderlying(nil) }
         expectNoDifference(first.causes(maximumDepth: 8).map { found in (found.error as AnyObject) === first }, [true, false])
     }
+
+    @Test(.timeLimit(.minutes(1))) func endsWithTheLastCauseWhateverItsDepth() { expectNoDifference(NSError(domain: "Test", code: 1).causes(maximumDepth: .max).count, 1) }
 
     @Test(arguments: encodedCauses) private func encodesTheNearestRepresentativeOrTheNestedCauses(error: any Error, causes: EncodedError.Causes, expected: String) throws {
         expectNoDifference(try json(EncodedError(error, causes: causes)), expected)

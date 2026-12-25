@@ -21,9 +21,9 @@ public struct DomainErrorMacro: ExtensionMacro, Sendable {
             "errorUserInfo": "var errorUserInfo: [Swift::String: Any] { foundationUserInfo }",
             "errors": "var errors: [Self] {\nswitch self {\ncase .aggregate(let errors): errors\ndefault: [self]\n}\n}"
         ]
-        let holdsAggregate = target.cases.contains { $0.name == "aggregate" }
+        let holdsAggregate = target.cases.contains(where: \.holdsErrors)
         return extensionDeclaration(
-            of: type, conformingTo: protocols.isEmpty ? [] : ["Encoding::DomainError"],
+            of: type, attachedTo: declaration, conformingTo: protocols.isEmpty ? [] : ["Encoding::DomainError"],
             members.filter { !target.properties.contains($0.key) && ($0.key != "errors" || holdsAggregate) }.map { target.access + $0.value })
     }
 }
@@ -35,7 +35,7 @@ public struct CaseDescriptionMacro: ExtensionMacro, Sendable {
     ) throws(DiagnosticsError) -> [ExtensionDeclSyntax] {
         let target = try AnnotatedEnum(declaration, annotatedBy: attribute, in: context)
         return extensionDeclaration(
-            of: type, conformingTo: protocols.isEmpty ? [] : ["Swift::CustomStringConvertible"],
+            of: type, attachedTo: declaration, conformingTo: protocols.isEmpty ? [] : ["Swift::CustomStringConvertible"],
             ["\(target.access)var description: Swift::String { let reason: Encoding::ErrorReason = \(target.reasonSwitch); return reason.description }"])
     }
 }
@@ -44,7 +44,7 @@ extension AnnotatedEnum {
     fileprivate var reasonSwitch: String {
         let arms = cases.map { entry in
             let payload = entry.parameters.map(\.binding).joined(separator: ", ")
-            return "case \(entry.pattern): Encoding::ErrorReason(\(StringLiteralExprSyntax(content: entry.name)), \(entry.name == "aggregate" ? "aggregating: \(payload)" : "[\(payload)]"))"
+            return "case \(entry.pattern): Encoding::ErrorReason(\(StringLiteralExprSyntax(content: entry.name)), \(entry.holdsErrors ? "aggregating: \(payload)" : "[\(payload)]"))"
         }
         return "switch self {\n\(arms.joined(separator: "\n"))\n}"
     }

@@ -33,7 +33,10 @@ public enum JSONValue: Codable, Hashable, Sendable {
             case .failure: nil
             }
         }
-        return try value.decodeIfMatching(Double.self).map { number in exact(Int128.self).map(Self.integer) ?? exact(UInt128.self).map(Self.unsignedInteger) ?? .number(number) }
+        func integer() -> Self? {
+            exact(Int64.self).map { .integer(Int128($0)) } ?? exact(UInt64.self).map { .integer(Int128($0)) } ?? exact(Int128.self).map(Self.integer) ?? exact(UInt128.self).map(Self.unsignedInteger)
+        }
+        return try value.decodeIfMatching(Double.self).map { number in (number.rounded(.towardZero) == number ? integer() : nil) ?? .number(number) }
     }
 
     public func encode(to encoder: any Encoder) throws(any Error) {
@@ -41,7 +44,12 @@ public enum JSONValue: Codable, Hashable, Sendable {
         switch self {
         case .null: try container.encodeNil()
         case .bool(let value): try container.encode(value)
-        case .integer(let value): try container.encode(value)
+        case .integer(let value):
+            switch (Int64(exactly: value), UInt64(exactly: value)) {
+            case (let value?, _): try container.encode(value)
+            case (nil, let value?): try container.encode(value)
+            case (nil, nil): try container.encode(value)
+            }
         case .unsignedInteger(let value): try container.encode(value)
         case .number(let value): try container.encode(value)
         case .string(let value): try container.encode(value)
@@ -69,11 +77,19 @@ extension JSONValue {
         }
     }
 
-    public func patch(to target: Self) -> Self? {
+    public func patch(to target: Self) throws(CodingError) -> Self? {
+        switch difference(to: target) {
+        case nil: nil
+        case let patch? where applying(patch) == target: patch
+        case .some: throw .nullInMergePatch
+        }
+    }
+
+    private func difference(to target: Self) -> Self? {
         switch (self, target) {
         case _ where self == target: nil
         case (.object(let fields), .object(let edited)):
-            .object(Dictionary(uniqueKeysWithValues: Set(fields.keys).union(edited.keys).compactMap { key in (fields[key] ?? .null).patch(to: edited[key] ?? .null).map { change in (key, change) } }))
+            .object(Dictionary(uniqueKeysWithValues: Set(fields.keys).union(edited.keys).compactMap { key in (fields[key] ?? .null).difference(to: edited[key] ?? .null).map { change in (key, change) } }))
         default: target
         }
     }

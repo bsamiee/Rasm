@@ -8,7 +8,7 @@ public struct JSONDocument<Known: Codable>: Codable {
 
     public init(from decoder: any Decoder) throws(any Error) {
         var read: Set<String> = []
-        known = try Known(from: PayloadDecoder(base: decoder, position: "_0", didRead: { key in read.insert(key) }))
+        known = try decoder.decodePayload(Known.self, besides: []) { key in read.insert(key) }
         let fields = try decoder.container(keyedBy: StringCodingKey.self)
         unknown =
             switch try decoder.objectKeys().subtracting(fields.allKeys.map(\.stringValue)).min() {
@@ -19,9 +19,9 @@ public struct JSONDocument<Known: Codable>: Codable {
     }
 
     public func encode(to encoder: any Encoder) throws(any Error) {
+        let written = try encoder.encodePayload(known)
         var fields = encoder.container(keyedBy: StringCodingKey.self)
-        try unknown.forEach { try fields.encode($0.value, forKey: StringCodingKey(stringValue: $0.key)) }
-        try known.encode(to: encoder)
+        try unknown.filter { !written.contains($0.key) }.forEach { try fields.encode($0.value, forKey: StringCodingKey(stringValue: $0.key)) }
     }
 }
 

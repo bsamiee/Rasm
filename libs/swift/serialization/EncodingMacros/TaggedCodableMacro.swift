@@ -19,7 +19,14 @@ public struct TaggedCodableMacro: ExtensionMacro, Sendable {
                 case nil: throw DiagnosticsError(diagnostics: [Diagnostic(at: argument, "The tag key must be a string literal")])
                 }
             } ?? "_tag"
-        let isCapitalized = attribute.argument(named: "cases")?.as(MemberAccessExprSyntax.self)?.declName.baseName.text == "capitalized"
+        let isCapitalized =
+            try attribute.argument(named: "cases").map { argument throws(DiagnosticsError) in
+                switch argument.as(MemberAccessExprSyntax.self)?.declName.baseName.text {
+                case "capitalized": true
+                case "declared": false
+                case .some, nil: throw DiagnosticsError(diagnostics: [Diagnostic(at: argument, "The casing must be .declared or .capitalized")])
+                }
+            } ?? false
         let entries = target.cases.map { entry in (entry, tag: isCapitalized ? entry.name.prefix(1).uppercased() + entry.name.dropFirst() : entry.name) }
         let repeatedTags = entries.indices.filter { index in entries[..<index].contains { $0.tag == entries[index].tag } }.map { index in
             Diagnostic(at: entries[index].0.syntax, "Tag '\(entries[index].tag)' names more than one case")
@@ -35,17 +42,17 @@ public struct TaggedCodableMacro: ExtensionMacro, Sendable {
         case let refused where !refused.isEmpty: throw DiagnosticsError(diagnostics: refused)
         default:
             extensionDeclaration(
-                of: type, conformingTo: protocols.map { "Swift::\($0.trimmedDescription)" }, bounds: target.bounds(to: requirement),
+                of: type, attachedTo: declaration, conformingTo: protocols.map { "Swift::\($0.trimmedDescription)" }, bounds: target.bounds(to: requirement),
                 directions.map { _, member in target.access + member(entries, key) })
         }
     }
 
     private static func encodeMethod(_ entries: [(AnnotatedEnum.Case, tag: String)], key: String) -> String {
         let arms = entries.map { entry, tag in
-            let writes = entry.parameters.enumerated().map { position, parameter in
-                switch parameter.label {
-                case let label?: "try fields.\(isOptional(parameter.type) ? "encodeIfPresent" : "encode")(\(parameter.binding), forKey: \(literal(label)))"
-                case nil: "try encoder.encodePayload(\(parameter.binding), at: \(position), besides: \(keys(beside: entry, key: key)))"
+            let writes = entry.parameters.map { parameter in
+                switch parameter.key {
+                case let name?: "try fields.encodeIfPresent(\(parameter.binding), forKey: \(literal(name)))"
+                case nil: "try encoder.encodePayload(\(parameter.binding), besides: \(keys(beside: entry, key: key)))"
                 }
             }
             return (["case \(entry.pattern):", "try fields.encode(\(literal(tag)), forKey: \(literal(key)))"] + writes).joined(separator: "\n")
@@ -62,11 +69,13 @@ public struct TaggedCodableMacro: ExtensionMacro, Sendable {
 
     private static func decodeInitializer(_ entries: [(AnnotatedEnum.Case, tag: String)], key: String) -> String {
         let arms = entries.map { entry, tag in
-            let values = entry.parameters.enumerated().map { position, parameter in
-                switch (parameter.label, optionalPayload(parameter.type)) {
-                case (let label?, let wrapped?): "\(label): fields.decodeIfPresent((\(wrapped)).self, forKey: \(literal(label)))"
-                case (let label?, nil): "\(label): fields.decode((\(parameter.type)).self, forKey: \(literal(label)))"
-                case (nil, _): "(\(parameter.type))(from: decoder.payload(at: \(position), besides: \(keys(beside: entry, key: key))))"
+            let values = entry.parameters.map { parameter in
+                let label = parameter.isLabeled ? "\(parameter.key ?? ""): " : ""
+                return switch (parameter.key, parameter.standard, optionalPayload(parameter.type)) {
+                case (let name?, let standard?, _): "\(label)fields.decode(forKey: \(literal(name)), default: (\(standard)) as \(parameter.type))"
+                case (let name?, nil, let wrapped?): "\(label)fields.decodeIfPresent((\(wrapped)).self, forKey: \(literal(name)))"
+                case (let name?, nil, nil): "\(label)fields.decode((\(parameter.type)).self, forKey: \(literal(name)))"
+                case (nil, _, _): "decoder.decodePayload((\(parameter.type)).self, besides: \(keys(beside: entry, key: key)))"
                 }
             }
             let built = ".\(entry.syntax.name.trimmed)"
@@ -94,7 +103,5 @@ private func optionalPayload(_ type: TypeSyntax) -> TypeSyntax? {
     default: nil
     }
 }
-
-private func isOptional(_ type: TypeSyntax) -> Bool { optionalPayload(type) != nil }
 
 extension AttributeSyntax { fileprivate func argument(named label: String) -> ExprSyntax? { arguments?.as(LabeledExprListSyntax.self)?.first { $0.label?.text == label }?.expression } }

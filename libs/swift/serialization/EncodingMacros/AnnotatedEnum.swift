@@ -9,10 +9,11 @@ internal import SwiftSyntaxMacros
 struct AnnotatedEnum {
     struct Case {
         let syntax: EnumCaseElementSyntax
-        let parameters: [(label: String?, type: TypeSyntax, binding: String)]
+        let parameters: [(key: String?, isLabeled: Bool, type: TypeSyntax, binding: String, standard: ExprSyntax?)]
 
         var name: String { unescape(syntax.name) }
-        var keys: [String] { parameters.compactMap(\.label) }
+        var keys: [String] { parameters.compactMap(\.key) }
+        var holdsErrors: Bool { name == "aggregate" && parameters.count == 1 && parameters.allSatisfy { $0.type.is(ArrayTypeSyntax.self) } }
         var pattern: String { ".\(syntax.name.trimmed)" + (parameters.isEmpty ? "" : "(\(parameters.map { "let \($0.binding)" }.joined(separator: ", ")))") }
     }
 
@@ -30,10 +31,14 @@ extension AnnotatedEnum {
         let (target, access, active) = try declaration.members(as: EnumDeclSyntax.self, kind: "an enum", annotatedBy: attribute, in: context)
         let cases = active.all(EnumCaseDeclSyntax.self).flatMap(\.elements).map { element -> Case in
             let parameters = element.parameterClause.map { clause in Array(clause.parameters) } ?? []
+            let labels = parameters.map { parameter in parameter.firstName.flatMap { $0.tokenKind == .wildcard ? nil : unescape($0) } }
+            let isPositional = labels.count { $0 == nil } > 1
             return Case(
                 syntax: element,
-                parameters: parameters.map { parameter in
-                    (parameter.firstName.flatMap { $0.tokenKind == .wildcard ? nil : unescape($0) }, parameter.type.trimmed, context.makeUniqueName("value").text)
+                parameters: zip(labels, parameters).enumerated().map { position, field in
+                    let (label, parameter) = field
+                    let key = label ?? (isPositional ? "_\(position)" : nil)
+                    return (key, label != nil, parameter.type.trimmed, context.makeUniqueName("value").text, parameter.defaultValue?.value.trimmed)
                 })
         }
         let patterns = active.all(VariableDeclSyntax.self).flatMap(\.bindings).compactMap { $0.pattern.as(IdentifierPatternSyntax.self) }
@@ -78,8 +83,11 @@ func literal(_ text: String) -> String { StringLiteralExprSyntax(content: text).
 
 func unescape(_ token: TokenSyntax) -> String { token.identifier?.name ?? token.trimmedDescription }
 
-func extensionDeclaration(of type: some TypeSyntaxProtocol, conformingTo protocols: [String], bounds: String = "", _ members: [String]) -> [ExtensionDeclSyntax] {
+func extensionDeclaration(
+    of type: some TypeSyntaxProtocol, attachedTo declaration: some DeclGroupSyntax, conformingTo protocols: [String], bounds: String = "", _ members: [String]
+) -> [ExtensionDeclSyntax] {
+    let availability = declaration.attributes.compactMap { $0.as(AttributeSyntax.self) }.filter { $0.attributeName.trimmedDescription == "available" }.map { "\($0.trimmed)\n" }.joined()
     let inheritance = protocols.isEmpty ? "" : ": \(protocols.joined(separator: ", "))"
-    let declaration: DeclSyntax = "nonisolated extension \(type.trimmed)\(raw: inheritance)\(raw: bounds) {\n\(raw: members.joined(separator: "\n\n"))\n}"
+    let declaration: DeclSyntax = "\(raw: availability)nonisolated extension \(type.trimmed)\(raw: inheritance)\(raw: bounds) {\n\(raw: members.joined(separator: "\n\n"))\n}"
     return [declaration.as(ExtensionDeclSyntax.self)].compactMap(\.self)
 }

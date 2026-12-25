@@ -42,7 +42,7 @@ public struct ErrorCause: Sendable {
             }
         }
 
-        private func encodeFields(to encoder: any Encoder) throws(any Error) {
+        func encodeFields(to encoder: any Encoder) throws(any Error) {
             var fields = encoder.container(keyedBy: CodingKeys.self)
             switch error {
             case let failure as any DomainError:
@@ -53,7 +53,8 @@ public struct ErrorCause: Sendable {
                 try fields.encode(reason.sentence(stating: values), forKey: .message)
                 try fields.encodeIfPresent(failure.recoverySuggestion, forKey: .recoverySuggestion)
             default:
-                try fields.encode((error as NSError).domain, forKey: .name)
+                let isBridged = type(of: error) is NSError.Type || error is any CustomNSError
+                try fields.encode(isBridged ? (error as NSError).domain : String(describing: type(of: error)), forKey: .name)
                 try fields.encode(message(of: error), forKey: .message)
                 try fields.encodeIfPresent((error as NSError).localizedRecoverySuggestion, forKey: .recoverySuggestion)
             }
@@ -66,11 +67,16 @@ public struct ErrorCause: Sendable {
     @Init(default: 2) public let maximumDepth: Int
 
     public func encode(to encoder: any Encoder) throws(any Error) {
-        let found = error.causes(maximumDepth: maximumDepth) { ($0 as? any DomainError)?.reason.underlyingErrors ?? $0.underlyingErrors }
+        let found = error.causes(maximumDepth: maximumDepth)
         let representative = causes == .promoted ? found.lazy.compactMap { $0.error as? any RepresentativeError }.first : nil
+        try (representative ?? statement(over: found) as any Encodable).encode(to: encoder)
+    }
+
+    func encodeFields(to encoder: any Encoder) throws(any Error) { try statement(over: error.causes(maximumDepth: maximumDepth)).encodeFields(to: encoder) }
+
+    private func statement(over found: [ErrorCause]) -> Statement {
         let chain = sequence(first: found.startIndex) { index in found.firstIndex { $0.parent == index } }.map { found[$0].error }
-        let nested = chain.dropLast().reversed().reduce(Statement(error: chain.last ?? error, cause: [])) { cause, error in Statement(error: error, cause: [cause]) }
-        try (representative ?? nested as any Encodable).encode(to: encoder)
+        return chain.dropLast().reversed().reduce(Statement(error: chain.last ?? error, cause: [])) { cause, error in Statement(error: error, cause: [cause]) }
     }
 }
 
@@ -105,16 +111,18 @@ extension Error {
         }
     }
 
-    public func causes(maximumDepth: Int = 2, underlying: (any Error) -> [any Error] = \.underlyingErrors) -> [ErrorCause] {
+    public func causes(maximumDepth: Int = 2, underlying: @escaping (any Error) -> [any Error] = { $0.underlyingErrors }) -> [ErrorCause] {
         let root = ErrorCause(error: self, parent: nil, depth: 0)
-        return (0..<max(0, maximumDepth)).reduce(into: (found: [root], frontier: 0..<1)) { walk, depth in
-            let (found, frontier) = walk
-            let next = frontier.flatMap { parent in
+        let levels = sequence(state: (found: [root], frontier: 0..<1, depth: 0)) { walk -> [ErrorCause]? in
+            let (found, frontier, depth) = walk
+            let next = (depth < maximumDepth ? frontier : 0..<0).flatMap { parent in
                 underlying(found[parent].error).filter { error in !sequence(first: parent, next: { found[$0].parent }).contains { found[$0].isSame(as: error) } }.map { error in
                     ErrorCause(error: error, parent: parent, depth: depth + 1)
                 }
             }
-            walk = (found + next, found.endIndex..<(found.endIndex + next.count))
-        }.found
+            walk = (found + next, found.endIndex..<(found.endIndex + next.count), depth + 1)
+            return next.isEmpty ? nil : next
+        }
+        return [root] + levels.joined()
     }
 }
