@@ -159,9 +159,7 @@ public import UnixSignals
         }
         var configuration = ServiceGroupConfiguration(services: held + background + managed, gracefulShutdownSignals: gracefulShutdownSignals, logger: logger)
         let executable = Bundle.main.executableURL?.resolvingSymlinksInPath().standardizedFileURL
-        let ownTimeouts = declared.compactMap { service in
-            service.declaration?.executable.url.resolvingSymlinksInPath().standardizedFileURL == executable ? service.declaration?.plist.exitTimeout : nil
-        }
+        let ownTimeouts = declared.filter { service in service.starts(executable) }.compactMap { service in service.declaration?.plist.exitTimeout }
         configuration.maximumGracefulShutdownDuration = (ownTimeouts + [maximumShutdownDuration].compactMap(\.self)).min()
         let context: InstrumentationContext =
             InstrumentationContext.current
@@ -194,6 +192,10 @@ public import UnixSignals
                 logger.notice("Login item approval required", metadata: ["registrations": .stringConvertible(approvals)])
             } : nil
         notifyApproval?()
+        let executable = Bundle.main.executableURL?.resolvingSymlinksInPath().standardizedFileURL
+        let startsAtLogin = services.contains { service in service.starts(executable) && service.status == .enabled }
+        let relaunched: NSApplication? = startsAtLogin ? NSApp : nil
+        relaunched?.disableRelaunchOnLogin()
         let failures = result.compactMap { outcome in outcome[case: \.failure] }
         failures.forEach { logger.error("Launchd service registration failed", error: $0) }
         _ = try result.mapCollectingErrors { outcome throws(HostingError) in try outcome.get() }

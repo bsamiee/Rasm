@@ -20,6 +20,7 @@ public import System
     case file(FileError)
     case system(Errno)
     case noExecutable(URL)
+    case temporaryPlace(URL)
     case requiresApproval(LaunchdService.Kind, (any Error)?)
     case registrationStatus(LaunchdService.Kind, SMAppService.Status, underlying: (any Error)?)
     case activationRefused(NSApplication.ActivationPolicy)
@@ -27,6 +28,13 @@ public import System
     case source(any Error)
     indirect case at(URL, HostingError)
     case aggregate([Self])
+
+    public var recoverySuggestion: String? {
+        switch self {
+        case .temporaryPlace(let bundle): "Move \(bundle.lastPathComponent) to the Applications folder and open it again."
+        default: underlyingRecoverySuggestion
+        }
+    }
 
     public init(classifying error: any Error) {
         self =

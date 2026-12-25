@@ -41,7 +41,6 @@ public struct LaunchdService: Sendable {
 
     private static let logger = Logger(label: String(reflecting: Self.self))
     private static let locks = AsyncLock(keyedBy: Kind.self)
-    private static let fingerprintKeyPrefix = "launchd.registered."
 
     public let kind: Kind
     public let label: String
@@ -74,6 +73,16 @@ public struct LaunchdService: Sendable {
 
     public var status: SMAppService.Status { kind.service.status }
 
+    private var fingerprintKey: String { "launchd.registered.\(label)" }
+
+    func starts(_ executable: URL?) -> Bool {
+        switch (kind, declaration) {
+        case (.mainApp, _): true
+        case (_, let declared?): declared.executable.url.resolvingSymlinksInPath().standardizedFileURL == executable
+        case (_, nil): false
+        }
+    }
+
     @MainActor public func statuses(whenActivating application: NSApplication = .shared) -> some AsyncSequence<SMAppService.Status, Never> {
         let (stream, updates) = AsyncStream.makeStream(of: SMAppService.Status.self, bufferingPolicy: .bufferingNewest(1))
         let center = NotificationCenter.default
@@ -95,7 +104,6 @@ public struct LaunchdService: Sendable {
 
     private func register(_ service: SMAppService) async throws(HostingError) -> Registration {
         let initial = service.status
-        let key = "\(Self.fingerprintKeyPrefix)\(label)"
         let defaults = UserDefaults.standard
         let fingerprint: Data? =
             switch initial {
@@ -112,7 +120,7 @@ public struct LaunchdService: Sendable {
                 }
             @unknown default: throw refusal(initial)
             }
-        let stored = defaults.data(forKey: key)
+        let stored = defaults.data(forKey: fingerprintKey)
         let result: Registration =
             switch initial {
             case .requiresApproval: .awaitingApproval
@@ -120,17 +128,33 @@ public struct LaunchdService: Sendable {
             case .enabled, .notRegistered, .notFound: try await reconcileRegistration(of: service, replacing: initial == .enabled)
             @unknown default: throw refusal(initial)
             }
-        let persist: (() -> Void)? = ([.registered, .requestedApproval].contains(result) ? fingerprint : nil).map { fingerprint in { defaults.set(fingerprint, forKey: key) } }
+        let persist: (() -> Void)? = ([.registered, .requestedApproval].contains(result) ? fingerprint : nil).map { fingerprint in { defaults.set(fingerprint, forKey: fingerprintKey) } }
         persist?()
         return result
     }
 
     private func unregister(_ service: SMAppService) async throws(HostingError) {
         Self.logger.info("Unregistering launchd service", metadata: ["label": .string(label)])
-        do { try await service.unregister() } catch { throw refusal(service.status, error) }
+        do { try await service.unregister() } catch {
+            switch service.status {
+            case .notRegistered, .notFound: ()
+            case let status: throw refusal(status, error)
+            }
+        }
+        UserDefaults.standard.removeObject(forKey: fingerprintKey)
+    }
+
+    static func requirePermanentPlace(of bundle: URL) throws(HostingError) {
+        let isTemporary: Bool =
+            try bundle.pathComponents.contains("AppTranslocation") ? true : HostingError.catching(at: bundle) { try bundle.resourceValues(forKeys: [.volumeIsReadOnlyKey]).volumeIsReadOnly == true }
+        switch isTemporary {
+        case true: throw .temporaryPlace(bundle)
+        case false: ()
+        }
     }
 
     private func reconcileRegistration(of service: SMAppService, replacing: Bool) async throws(HostingError) -> Registration {
+        try Self.requirePermanentPlace(of: Bundle.main.bundleURL)
         let removePrevious: (() async throws(HostingError) -> Void)? = replacing ? { () async throws(HostingError) in try await unregister(service) } : nil
         try await removePrevious?()
         let attempted = Result(catching: service.register)
