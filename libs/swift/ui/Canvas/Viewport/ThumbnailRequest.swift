@@ -1,12 +1,14 @@
 internal import AVFoundation
 internal import Concurrency
+internal import Containers
 internal import CoreFoundation
 public import CoreGraphics
 internal import Desktop
 internal import Foundation
-internal import OrderedCollections
+internal import Host
 public import Rendering
 internal import SwiftUI
+internal import Synchronization
 internal import System
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -136,15 +138,16 @@ public struct ThumbnailRequest: Hashable, Sendable {
         self.init(raster: raster, maximumPixelDimension: bucket.maximumPixelDimension, region: region, colorSpace: colorSpace, range: range)
     }
 
-    func image(scale: CGFloat) async throws(RenderingError) -> Image {
-        let payload = try await DecodedImageCoalescer.shared.load(for: self)
-        return Image(decorative: payload.cgImage, scale: scale).allowedDynamicRange(payload.dynamicRange)
-    }
+    func image(scale: CGFloat) async throws(RenderingError) -> Image { try await DecodedImageCoalescer.shared.load(for: self).image(scale: scale) }
+
+    func heldImage(scale: CGFloat) -> Image? { DecodedImageCoalescer.decoded.withLock { cache in cache[self] }?.image(scale: scale) }
 }
 
 private struct DecodedImagePayload: Sendable {
     let cgImage: CGImage
     let dynamicRange: Image.DynamicRange?
+
+    func image(scale: CGFloat) -> Image { Image(decorative: cgImage, scale: scale).allowedDynamicRange(dynamicRange) }
 }
 
 private actor DecodedImageCoalescer {
@@ -153,21 +156,20 @@ private actor DecodedImageCoalescer {
         var subscribers: [UUID: AsyncStream<Result<DecodedImagePayload, RenderingError>>.Continuation] = [:]
     }
 
-    static let shared = DecodedImageCoalescer(capacity: 64)
+    static let decoded = Mutex(
+        BoundedCache<ThumbnailRequest, DecodedImagePayload>(capacity: 256, costLimit: 256 << 20) { _, payload in (cost: payload.cgImage.bytesPerRow * payload.cgImage.height, pinned: false) })
+    static let shared: DecodedImageCoalescer = {
+        Task { await MemoryPressure.levels().filter { level in level >= .warning }.forEach { _ in decoded.withLock { cache in cache.removeAll() } } }
+        return DecodedImageCoalescer()
+    }()
 
-    private let capacity: Int
-    private var cache: OrderedDictionary<ThumbnailRequest, DecodedImagePayload> = [:]
     private var inFlight: [ThumbnailRequest: InFlight] = [:]
-
-    init(capacity: Int) { self.capacity = max(1, capacity) }
 
     func load(for request: ThumbnailRequest) async throws(RenderingError) -> DecodedImagePayload {
         try RenderingError.checkCancellation()
         let key = request
-        switch cache.removeValue(forKey: key) {
-        case let cached?:
-            cache[key] = cached
-            return cached
+        switch Self.decoded.withLock({ cache in cache[key] }) {
+        case let cached?: return cached
         case nil:
             let id = UUID()
             let (results, subscriber) = AsyncStream.makeStream(of: Result<DecodedImagePayload, RenderingError>.self)
@@ -179,9 +181,7 @@ private actor DecodedImageCoalescer {
                         switch Task.isCancelled ? nil : inFlight.removeValue(forKey: key) {
                         case let flight?:
                             switch result {
-                            case .success(let payload):
-                                cache[key] = payload
-                                cache.removeFirst(max(0, cache.count - capacity))
+                            case .success(let payload): Self.decoded.withLock { cache in _ = cache.insert(payload, forKey: key) }
                             case .failure: break
                             }
                             flight.subscribers.values.forEach { continuation in

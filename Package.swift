@@ -223,12 +223,12 @@ let exported: [(target: Target, suite: Suite?)] = [
                 "UnixSignals"
             ]),
         ["Encoding", "Files", "Processes", "CasePathsCore", "Clocks", "Configuration", "InMemoryLogging", "InMemoryTracing", "Instrumentation", "Logging", "OTel", "ServiceLifecycle", "Tracing"]
-    ), (
+    ),
+    (
         library(
             "Privacy", "libs/swift/macos/Privacy", ["Concurrency", "Encoding", "Host", "MacOSSPI", "Processes", "Algorithms", "AsyncAlgorithms", "CasePaths", "CasePathsCore"],
             swift: resourceSwiftSettings), ["CasePathsCore"]
-    ),
-    (library("VisionRecognition", "libs/swift/macos/VisionRecognition", ["Encoding", "CasePaths"]), []),
+    ), (library("VisionRecognition", "libs/swift/macos/VisionRecognition", ["Encoding", "CasePaths"]), []),
     (
         library(
             "WindowControl", "libs/swift/macos/WindowControl",
@@ -302,8 +302,9 @@ let exported: [(target: Target, suite: Suite?)] = [
 
     (
         library(
-            "Canvas", "libs/swift/ui/Canvas", ["Color", "Concurrency", "Desktop", "Effects", "Interface", "Pointer", "Rendering", "Algorithms", "HeapModule", "OrderedCollections"],
-            swift: resourceSwiftSettings), Suite(["Pointer"], metal: [])
+            "Canvas", "libs/swift/ui/Canvas",
+            ["Color", "Concurrency", "Containers", "Desktop", "Effects", "Host", "Interface", "Pointer", "Rendering", "Algorithms", "HeapModule", "OrderedCollections"], swift: resourceSwiftSettings),
+        Suite(["Pointer"], metal: [])
     ),
     (
         library(

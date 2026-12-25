@@ -62,6 +62,7 @@ public struct FetchedImage<Request: Equatable & Sendable, Failure: Error, Conten
     private let retainsPreviousImage: Bool
     private let fetchScale: ImageFetchScale
     private let isSameFamily: (@Sendable (Request, Request) -> Bool)?
+    private let held: ((Request, CGFloat?) -> Image?)?
     private let fetch: @Sendable (Request, CGFloat?) async throws(Failure) -> Image
     private let content: (FetchedImagePhase<Failure>) -> Content
 
@@ -83,13 +84,14 @@ public struct FetchedImage<Request: Equatable & Sendable, Failure: Error, Conten
     }
 
     private init(
-        request: Request?, retainsPreviousImage: Bool, fetchScale: ImageFetchScale, isSameFamily: (@Sendable (Request, Request) -> Bool)?,
+        request: Request?, retainsPreviousImage: Bool, fetchScale: ImageFetchScale, isSameFamily: (@Sendable (Request, Request) -> Bool)?, held: ((Request, CGFloat?) -> Image?)? = nil,
         fetch: @escaping @Sendable (Request, CGFloat?) async throws(Failure) -> Image, @ContentBuilder content: @escaping (FetchedImagePhase<Failure>) -> Content
     ) {
         self.request = request
         self.retainsPreviousImage = retainsPreviousImage
         self.fetchScale = fetchScale
         self.isSameFamily = isSameFamily
+        self.held = held
         self.fetch = fetch
         self.content = content
     }
@@ -104,7 +106,8 @@ public struct FetchedImage<Request: Equatable & Sendable, Failure: Error, Conten
         let phase: FetchedImagePhase<Failure> =
             switch (key, response) {
             case (let requested?, let cached?) where requested == cached.key: cached.phase
-            case (let requested?, let cached?): cached.ready.flatMap { acceptsRetainedImage($0.key, for: requested) ? .success($0.image) : nil } ?? .empty
+            case (let requested?, let cached):
+                (held?(requested.request, requested.scale) ?? cached?.ready.flatMap { acceptsRetainedImage($0.key, for: requested) ? $0.image : nil }).map(FetchedImagePhase.success) ?? .empty
             default: .empty
             }
         let crossfadeAnimation = theme.motion.animation(.micro, policy: max(motionPolicy, .reduced))
@@ -185,6 +188,7 @@ extension FetchedImage where Request == ThumbnailRequest, Failure == RenderingEr
         let validOverride = scale.flatMap { value in value.isFinite && value > 0 ? value : nil }
         self.init(
             request: request, retainsPreviousImage: retainsPreviousImage, fetchScale: .display(override: validOverride), isSameFamily: { lhs, rhs in lhs.sourceFamily == rhs.sourceFamily },
+            held: { requested, effectiveScale in requested.heldImage(scale: effectiveScale ?? 1) },
             fetch: { requested, effectiveScale throws(RenderingError) in try await requested.image(scale: effectiveScale ?? 1) }, content: phaseContent)
     }
 }
