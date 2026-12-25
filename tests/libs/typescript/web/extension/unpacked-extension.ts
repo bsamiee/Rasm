@@ -51,9 +51,9 @@ const it = test.extend<{ $file: { readonly chrome: Effect.Success<typeof launchC
         });
         await use(page);
     },
-    website: async ({ chrome: { context }, page }, use) => {
+    website: async ({ chrome: { context }, page, task }, use) => {
         await using website = await context.newPage();
-        await website.goto('/');
+        await website.goto(`/${task.id}`);
         await page.evaluate(async (url) => browser.tabs.setZoomSettings(await globalThis.window.modules.findTab(url), { scope: 'per-tab' }), website.url());
         await use(website);
     },

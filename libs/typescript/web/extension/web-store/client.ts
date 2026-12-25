@@ -1,18 +1,16 @@
-import { Array, Config, Data, DateTime, Effect, Function, Option, Predicate, Schedule, Schema, SchemaTransformation, Stream, Struct } from 'effect';
-import { HttpBody, HttpClient, type HttpClientError, HttpClientRequest, HttpClientResponse } from 'effect/http';
+import { Array, type Config, Context, DateTime, Effect, Function, Layer, Option, Predicate, type Redacted, Schedule, Schema, SchemaTransformation, Stream, Struct } from 'effect';
+import { HttpBody, HttpClient, HttpClientRequest, HttpClientResponse } from 'effect/http';
 import { ExtensionError } from '#/errors';
 import { ExtensionManifest } from '#/manifest';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const absent = <S extends Schema.Top>(schema: S, value: S['Encoded']) => schema.pipe(Schema.withDecodingDefaultKey(Effect.succeed(value)));
-const variable = (description: string, value: string) => absent(Schema.String.annotate({ description, default: value }), value);
-const Count = absent(Schema.FiniteFromString, '0');
+const withDefault = <S extends Schema.Top>(schema: S, value: S['Encoded']) => schema.pipe(Schema.withDecodingDefaultKey(Effect.succeed(value)));
+const Count = withDefault(Schema.FiniteFromString, '0');
 const CalendarDate = Schema.Struct({ year: Schema.Int, month: Schema.Int, day: Schema.Int }).pipe(Schema.decodeTo(Schema.DateTimeUtc, SchemaTransformation.transform({ decode: (date) => DateTime.makeUnsafe(date), encode: (date) => Struct.pick(DateTime.toPartsUtc(date), ['year', 'month', 'day']) })));
 const Revision = Schema.optionalKey(Schema.Struct({ state: Schema.String, distributionChannels: Schema.Array(Schema.Struct({ crxVersion: ExtensionManifest.fields.version, deployPercentage: Schema.optionalKey(Schema.Finite) })) }));
-const Page = { nextPageToken: Schema.OptionFromOptionalKey(Schema.String) };
 
-class Status extends Schema.Class<Status, { readonly brand: unique symbol }>('Status')({ publishedItemRevisionStatus: Revision, submittedItemRevisionStatus: Revision, takenDown: absent(Schema.Boolean, false), warned: absent(Schema.Boolean, false), lastAsyncUploadState: Schema.optionalKey(Schema.String) }) {
+class Status extends Schema.Class<Status, { readonly brand: unique symbol }>('Status')({ publishedItemRevisionStatus: Revision, submittedItemRevisionStatus: Revision, takenDown: withDefault(Schema.Boolean, false), warned: withDefault(Schema.Boolean, false), lastAsyncUploadState: Schema.optionalKey(Schema.String) }) {
     get revisions() {
         return [this.publishedItemRevisionStatus, this.submittedItemRevisionStatus].filter(Predicate.isNotUndefined);
     }
@@ -30,120 +28,76 @@ class Status extends Schema.Class<Status, { readonly brand: unique symbol }>('St
     }
 }
 
-class WebStoreClient extends Data.Class<{ readonly client: HttpClient.HttpClient.With<HttpClientError.HttpClientError | ExtensionError>; readonly publisher: string }> {
-    static readonly dashboard = 'https://chrome.google.com/webstore/devconsole';
-    static readonly Variables = Schema.Struct({ credential: variable('Environment variable holding the Chrome Web Store OAuth access token', 'CHROME_WEB_STORE_TOKEN'), publisher: variable('Environment variable holding the Chrome Web Store publisher ID', 'CHROME_WEB_STORE_PUBLISHER') });
-    static readonly connect = Effect.fnUntraced(function* (variables: typeof WebStoreClient.Variables.Type) {
-        const [stated, client] = yield* Effect.all([Config.option(Config.all({ token: Config.NonEmptyString(variables.credential), publisher: Config.NonEmptyString(variables.publisher) })), HttpClient.HttpClient]);
-        return Option.map(
-            stated,
-            ({ token, publisher }) =>
-                new WebStoreClient({
-                    publisher,
-                    client: client.pipe(
-                        HttpClient.mapRequest(Function.flow(HttpClientRequest.prependUrl('https://chromewebstore.googleapis.com'), HttpClientRequest.bearerToken(token))),
-                        HttpClient.filterStatusOk,
-                        HttpClient.transformResponse(Effect.catchReason('HttpClientError', 'StatusCodeError', ({ response }, error) => Effect.flatMap(response.text, (answer) => Effect.fail(ExtensionError.of({ _tag: 'Refused', detail: answer }, response.request.url, error))))),
-                    ),
-                }),
+const Upload = Schema.Struct({ uploadState: Schema.optionalKey(Schema.String) });
+const Publication = Schema.Struct({ state: Schema.String, warningInfo: withDefault(Schema.Struct({ warnings: withDefault(Schema.Array(Schema.Struct({ description: Schema.String })), []) }), {}) });
+const Ratings = Schema.Struct({ rating: withDefault(Schema.Finite, 0), ...Struct.Record(['ratingCount', 'nonEmptyReviewCount', 'oneStarRatingCount', 'twoStarRatingCount', 'threeStarRatingCount', 'fourStarRatingCount', 'fiveStarRatingCount'], Count) });
+const Review = Schema.Struct({ name: Schema.String, createTime: Schema.DateTimeUtcFromString, rating: Schema.Int, comment: withDefault(Schema.String, ''), authorInfo: withDefault(Schema.Struct({ displayName: withDefault(Schema.String, '') }), {}) });
+const Metrics = Schema.Struct({ date: CalendarDate, dimensionValues: withDefault(Schema.Array(Schema.String), []), metricValues: withDefault(Schema.Array(Schema.Struct({ metric: Schema.String, value: Count, uniqueUserCount: Schema.optionalKey(Schema.FiniteFromString) })), []) });
+
+interface Credentials {
+    readonly publisher: string;
+    readonly token: Redacted.Redacted;
+}
+
+class WebStoreClient extends Context.Service<WebStoreClient>()('@rasm/web-extension/web-store/client/WebStoreClient', {
+    make: Effect.fnUntraced(function* ({ publisher, token }: Credentials) {
+        const client = (yield* HttpClient.HttpClient).pipe(
+            HttpClient.mapRequest(Function.flow(HttpClientRequest.prependUrl('https://chromewebstore.googleapis.com'), HttpClientRequest.bearerToken(token))),
+            HttpClient.filterStatusOk,
+            HttpClient.transformResponse(Effect.catchReason('HttpClientError', 'StatusCodeError', ({ response }, error) => Effect.flatMap(response.text, (detail) => Effect.fail(ExtensionError.of({ _tag: 'Refused', detail }, response.request.url, error))))),
         );
-    });
-    static readonly #answer = {
-        status: HttpClientResponse.schemaBodyJson(Status),
-        upload: HttpClientResponse.schemaBodyJson(Schema.Struct({ uploadState: Schema.optionalKey(Schema.String) })),
-        publish: HttpClientResponse.schemaBodyJson(Schema.Struct({ state: Schema.String, warningInfo: absent(Schema.Struct({ warnings: absent(Schema.Array(Schema.Struct({ description: Schema.String })), []) }), {}) })),
-        ratings: HttpClientResponse.schemaBodyJson(Schema.Struct({ rating: absent(Schema.Finite, 0), ...Struct.Record(['ratingCount', 'nonEmptyReviewCount', 'oneStarRatingCount', 'twoStarRatingCount', 'threeStarRatingCount', 'fourStarRatingCount', 'fiveStarRatingCount'], Count) })),
-        reviews: HttpClientResponse.schemaBodyJson(
-            Schema.Struct({ ...Page, reviews: absent(Schema.Array(Schema.Struct({ name: Schema.String, createTime: Schema.DateTimeUtcFromString, rating: Schema.Int, comment: absent(Schema.String, ''), authorInfo: absent(Schema.Struct({ displayName: absent(Schema.String, '') }), {}) })), []) }),
-        ),
-        metrics: HttpClientResponse.schemaBodyJson(
-            Schema.Struct({
-                ...Page,
-                metricRows: absent(Schema.Array(Schema.Struct({ date: CalendarDate, dimensionValues: absent(Schema.Array(Schema.String), []), metricValues: absent(Schema.Array(Schema.Struct({ metric: Schema.String, value: Count, uniqueUserCount: Schema.optionalKey(Schema.FiniteFromString) })), []) })), []),
+        const pathOf = (itemId: string, operation: string) => `v2/publishers/${encodeURIComponent(publisher)}/items/${encodeURIComponent(itemId)}${operation}`;
+        const read = <A, I, R>(itemId: string, operation: string, body: Schema.Codec<A, I, R>, urlParams: readonly (readonly [string, string | number | undefined])[] = []) => Effect.flatMap(client.get(`/${pathOf(itemId, operation)}`, { urlParams }), HttpClientResponse.schemaBodyJson(body));
+        const change = (itemId: string, operation: string, body?: object) => client.post(`/${pathOf(itemId, operation)}`, body && { body: HttpBody.jsonUnsafe(body) });
+        const pages = <A, I, R>(itemId: string, operation: string, key: string, row: Schema.Codec<A, I, R>, urlParams: readonly (readonly [string, string | number | undefined])[]) => {
+            const page = Schema.Struct({ nextPageToken: Schema.OptionFromOptionalKey(Schema.String), rows: withDefault(Schema.Array(row), []) }).pipe(Schema.encodeKeys({ rows: key }));
+            return Stream.paginate(Option.none<string>(), (pageToken) => Effect.map(read(itemId, operation, page, [...urlParams, ['pageToken', Option.getOrUndefined(pageToken)]]), ({ rows, nextPageToken }) => [rows, Option.map(nextPageToken, Option.some)] as const));
+        };
+        const status = (itemId: string) => read(itemId, ':fetchStatus', Status);
+        return {
+            status,
+            upload: Effect.fnUntraced(function* (itemId: string, archive: string) {
+                const request = yield* HttpClientRequest.bodyFile(HttpClientRequest.post(`/upload/${pathOf(itemId, ':upload')}`), archive, { contentType: 'application/zip' });
+                const { uploadState } = yield* Effect.flatMap(client.execute(request), HttpClientResponse.schemaBodyJson(Upload));
+                const processed = status(itemId).pipe(Effect.repeat({ schedule: Schedule.spaced('2 seconds'), until: ({ lastAsyncUploadState }) => lastAsyncUploadState !== 'IN_PROGRESS' }), Effect.map(Struct.get('lastAsyncUploadState')));
+                const state = uploadState === 'IN_PROGRESS' ? yield* processed : uploadState;
+                return yield* state === 'SUCCEEDED' ? Effect.void : Effect.fail(ExtensionError.of({ _tag: 'Refused', detail: state ?? 'UNKNOWN' }, `${archive} upload`));
             }),
-        ),
-    };
+            publish: (itemId: string, options?: { readonly publishType?: 'DEFAULT_PUBLISH' | 'STAGED_PUBLISH'; readonly deployInfos?: readonly { readonly deployPercentage: number }[]; readonly skipReview?: boolean; readonly blockOnWarnings?: boolean }) =>
+                change(itemId, ':publish', options).pipe(
+                    Effect.flatMap(HttpClientResponse.schemaBodyJson(Publication)),
+                    Effect.map(({ state, warningInfo }) => ({ state, warnings: warningInfo.warnings.map(Struct.get('description')) })),
+                ),
+            cancelSubmission: (itemId: string) => Effect.asVoid(change(itemId, ':cancelSubmission')),
+            rollOut: (itemId: string, deployPercentage: number) => Effect.asVoid(change(itemId, ':setPublishedDeployPercentage', { deployPercentage })),
+            rollBack: (itemId: string, options: { readonly targetCrxVersion: string; readonly newVersion: string; readonly rollbackReason: string; readonly validateOnly?: boolean }) => Effect.asVoid(change(itemId, ':rollback', options)),
+            ratings: (itemId: string) => read(itemId, '/ratingSummary', Ratings),
+            reviews: (itemId: string, options: { readonly filter?: string; readonly orderBy?: string } = {}) => pages(itemId, ':fetchReviews', 'reviews', Review, Object.entries(options)),
+            metrics: (
+                itemId: string,
+                {
+                    metrics,
+                    dimension,
+                    from,
+                    to,
+                }: {
+                    readonly metrics: Array.NonEmptyReadonlyArray<'installs' | 'installs-7d' | 'uninstalls' | 'users' | 'users-7d' | 'impressions' | 'page-views'>;
+                    readonly dimension?: 'os' | 'app-version' | 'country' | 'install-source' | 'install-type' | 'language' | 'enabled' | `utm-${'campaign' | 'content' | 'medium' | 'source' | 'term'}`;
+                    readonly from: DateTime.Utc;
+                    readonly to: DateTime.Utc;
+                },
+            ) => {
+                const dates = Object.entries({ firstDate: from, lastDate: to }).flatMap(([name, date]) => Object.entries(encodeDate(date)).map(([part, value]) => [`timeSpec.${name}.${part}`, value] as const));
+                return pages(itemId, ':queryMetrics', 'metricRows', Metrics, [...metrics.map((metric) => ['metrics', metric] as const), ['dimensions', dimension], ...dates]);
+            },
+        };
+    }),
+}) {
+    static readonly dashboardUrl = 'https://chrome.google.com/webstore/devconsole';
 
-    #path(itemId: string) {
-        return `publishers/${encodeURIComponent(this.publisher)}/items/${encodeURIComponent(itemId)}`;
-    }
+    static readonly layer = (credentials: Credentials) => Layer.effect(this, this.make(credentials));
 
-    #post(itemId: string, verb: string, body?: object) {
-        return this.client.post(`/v2/${this.#path(itemId)}:${verb}`, body && { body: HttpBody.jsonUnsafe(body) });
-    }
-
-    status(itemId: string) {
-        return Effect.flatMap(this.client.get(`/v2/${this.#path(itemId)}:fetchStatus`), WebStoreClient.#answer.status);
-    }
-
-    upload(itemId: string, archive: string) {
-        return HttpClientRequest.bodyFile(HttpClientRequest.post(`/upload/v2/${this.#path(itemId)}:upload`), archive, { contentType: 'application/zip' }).pipe(
-            Effect.flatMap((request) => this.client.execute(request)),
-            Effect.flatMap(WebStoreClient.#answer.upload),
-            Effect.map(Struct.get('uploadState')),
-            Effect.filterOrElse(
-                (state) => state !== 'IN_PROGRESS',
-                () => this.status(itemId).pipe(Effect.repeat({ schedule: Schedule.spaced('2 seconds').pipe(Schedule.upTo({ duration: '5 minutes' })), until: ({ lastAsyncUploadState }) => lastAsyncUploadState !== 'IN_PROGRESS' }), Effect.map(Struct.get('lastAsyncUploadState'))),
-            ),
-            Effect.filterOrFail(
-                (state) => state === 'SUCCEEDED',
-                (state) => ExtensionError.of({ _tag: 'Refused', detail: state ?? 'UNKNOWN' }, `${archive} upload`),
-            ),
-            Effect.asVoid,
-        );
-    }
-
-    publish(itemId: string, options?: { readonly publishType?: 'DEFAULT_PUBLISH' | 'STAGED_PUBLISH'; readonly deployInfos?: readonly { readonly deployPercentage: number }[]; readonly skipReview?: boolean; readonly blockOnWarnings?: boolean }) {
-        return Effect.flatMap(this.#post(itemId, 'publish', options), WebStoreClient.#answer.publish).pipe(Effect.map(({ state, warningInfo }) => ({ state, warnings: warningInfo.warnings.map(Struct.get('description')) })));
-    }
-
-    cancelSubmission(itemId: string) {
-        return Effect.asVoid(this.#post(itemId, 'cancelSubmission'));
-    }
-
-    rollOut(itemId: string, deployPercentage: number) {
-        return Effect.asVoid(this.#post(itemId, 'setPublishedDeployPercentage', { deployPercentage }));
-    }
-
-    rollBack(itemId: string, options: { readonly targetCrxVersion: string; readonly newVersion: string; readonly rollbackReason: string; readonly validateOnly?: boolean }) {
-        return Effect.asVoid(this.#post(itemId, 'rollback', options));
-    }
-
-    ratings(itemId: string) {
-        return Effect.flatMap(this.client.get(`/v2/${this.#path(itemId)}/ratingSummary`), WebStoreClient.#answer.ratings);
-    }
-
-    reviews(itemId: string, options: { readonly filter?: string; readonly orderBy?: string } = {}) {
-        return Stream.paginate(Option.none<string>(), (pageToken) =>
-            this.client.get(`/v2/${this.#path(itemId)}:fetchReviews`, { urlParams: { ...options, pageToken: Option.getOrUndefined(pageToken) } }).pipe(
-                Effect.flatMap(WebStoreClient.#answer.reviews),
-                Effect.map(({ reviews, nextPageToken }) => [reviews, Option.map(nextPageToken, Option.some)] as const),
-            ),
-        );
-    }
-
-    metrics(
-        itemId: string,
-        {
-            metrics,
-            dimension,
-            from,
-            to,
-        }: {
-            readonly metrics: Array.NonEmptyReadonlyArray<'installs' | 'installs-7d' | 'uninstalls' | 'users' | 'users-7d' | 'impressions' | 'page-views'>;
-            readonly dimension?: 'os' | 'app-version' | 'country' | 'install-source' | 'install-type' | 'language' | 'enabled' | `utm-${'campaign' | 'content' | 'medium' | 'source' | 'term'}`;
-            readonly from: DateTime.Utc;
-            readonly to: DateTime.Utc;
-        },
-    ) {
-        const dates = Object.entries({ firstDate: from, lastDate: to }).flatMap(([name, date]) => Object.entries(encodeDate(date)).map(([part, value]) => [`timeSpec.${name}.${part}`, value] as const));
-        return Stream.paginate(Option.none<string>(), (pageToken) =>
-            this.client.get(`/v2/${this.#path(itemId)}:queryMetrics`, { urlParams: [...metrics.map((metric) => ['metrics', metric] as const), ['dimensions', dimension], ...dates, ['pageToken', Option.getOrUndefined(pageToken)]] }).pipe(
-                Effect.flatMap(WebStoreClient.#answer.metrics),
-                Effect.map(({ metricRows, nextPageToken }) => [metricRows, Option.map(nextPageToken, Option.some)] as const),
-            ),
-        );
-    }
+    static readonly layerConfig = (credentials: Config.Config<Credentials>) => credentials.pipe(Effect.flatMap(this.make), Layer.effect(this));
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

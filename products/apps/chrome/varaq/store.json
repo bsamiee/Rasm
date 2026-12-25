@@ -12,5 +12,5 @@
         "tabGroups": "Shows the name and color of the group a tab belongs to.",
         "tabs": "Lists each open tab's title and address, Chrome's own pages included, to show, order, split, and manage them in the switcher."
     },
-    "data": ["Web history", "Website content"]
+    "dataUsage": ["Web history", "Website content"]
 }

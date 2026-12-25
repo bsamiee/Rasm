@@ -4,8 +4,11 @@
     "type": "object",
     "properties": {
         "dryRun": { "type": "boolean", "description": "Default from NX_DRY_RUN" },
-        "credential": { "type": "string", "description": "Environment variable holding the Chrome Web Store OAuth access token", "default": "CHROME_WEB_STORE_TOKEN" },
-        "publisher": { "type": "string", "description": "Environment variable holding the Chrome Web Store publisher ID", "default": "CHROME_WEB_STORE_PUBLISHER" },
+        "credential": { "type": "string", "minLength": 1, "description": "Environment variable holding the Chrome Web Store OAuth access token", "default": "CHROME_WEB_STORE_TOKEN" },
+        "publisher": { "type": "string", "minLength": 1, "description": "Environment variable holding the Chrome Web Store publisher ID", "default": "CHROME_WEB_STORE_PUBLISHER" },
+        "staged": { "type": "boolean", "description": "Holds the approved version until the publisher releases it, in place of releasing it on approval", "default": false },
+        "deployPercentage": { "type": "integer", "minimum": 0, "maximum": 100, "description": "Percentage of users the version reaches first, the value the dashboard holds where omitted" },
+        "blockOnWarnings": { "type": "boolean", "description": "Fails the submission on any warning of the Chrome Web Store", "default": false },
         "__unparsed__": { "type": "array", "$default": { "$source": "unparsed" }, "hidden": true, "x-priority": "internal", "items": { "type": "string" } }
     },
     "additionalProperties": true,

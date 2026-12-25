@@ -38,7 +38,7 @@ const deploy = executor(
             ),
         ).pipe(Effect.flatMap(Effect.fromOption(() => new Cause.NoSuchElementError(`${project.name}:${targetName} finds no ${ExtensionManifest.file} it takes in what its builds wrote`))));
         const declared = yield* fs.readFileString(storeFile);
-        const stated = yield* NxWorkspace.decode(WebStoreItem.Json, storeFile, WebStoreItem.decoding)(declared);
+        const stated = yield* NxWorkspace.decode(WebStoreItem.Json, storeFile, WebStoreItem.decodeOptions)(declared);
         const iconPath = yield* Effect.fromOption(Record.get(manifest.icons, '128'), () => new Cause.NoSuchElementError(`${archive} names no 128 icon, the store icon`));
         const [urls, stage] = yield* Effect.all([resolveUrls(projectDir), fs.makeTempDirectoryScoped()], { concurrency: 'unbounded' });
         const icon = join(stage, 'store-icon.png');

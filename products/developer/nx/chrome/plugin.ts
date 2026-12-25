@@ -3,9 +3,9 @@ import type { TargetConfiguration } from '@nx/devkit';
 import { Plugin } from '@rasm/nx/plugin';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { ExtensionManifest } from '@rasm/web-extension/manifest';
-import { WebStoreClient } from '@rasm/web-extension/web-store/client';
 import { WebStoreItem } from '@rasm/web-extension/web-store/item';
 import { Array, Effect, Option, Schema, Struct } from 'effect';
+import { StoreCredentials } from '#/store-credentials';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -22,7 +22,7 @@ const PackageJson = Schema.Struct({ name: Schema.NonEmptyString });
 const plugin = Plugin({
     module: import.meta.url,
     glob: `**/${ExtensionManifest.file}`,
-    options: Schema.Struct({ outputPath: Plugin.outputPath, mediaGlob: Schema.NonEmptyString.pipe(Schema.withDecodingDefaultKey(Effect.succeed('**/*.media.{ts,mts,js,mjs}'))), ...WebStoreClient.Variables.fields }),
+    options: Schema.Struct({ outputPath: Plugin.outputPath, mediaGlob: Schema.NonEmptyString.pipe(Schema.withDecodingDefaultKey(Effect.succeed('**/*.media.{ts,mts,js,mjs}'))), ...StoreCredentials.fields }),
     technology: 'chrome',
     versionActions: true,
     nodes: Effect.fnUntraced(function* (_missed, context) {

@@ -28,7 +28,7 @@ const ID = 'jpignaibiiemhngfjkcpokkamffknabf';
 const DASHBOARD = '/webstore/devconsole';
 const IMAGES = 'https://chrome.google.com/images';
 const URLS = { homepage: 'https://drawings.test/tools', support: 'https://drawings.test/issues', privacy: 'https://drawings.test/PRIVACY.md' };
-const ITEM = WebStoreItem.make({ category: 'Developer Tools', description: 'Measures a drawing', purpose: 'Measure drawings', justifications: { storage: 'Keeps the last scale' }, data: ['Web history'] });
+const ITEM = WebStoreItem.make({ category: 'Developer Tools', description: 'Measures a drawing', purpose: 'Measure drawings', justifications: { storage: 'Keeps the last scale' }, dataUsage: ['Web history'] });
 const SHOWN: typeof Shown.Type = {
     status: 'Draft',
     listing: {

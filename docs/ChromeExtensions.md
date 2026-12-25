@@ -39,7 +39,8 @@ Extension code shares `@rasm/web-extension`, one operation per subpath:
 - Style sheets, rule files, the managed storage schema and web resources stated by name are copied, while a pattern (`images/*`) names what the build or `public/` writes
 - `import { path } from './ruler?script'` builds a classic script for `files` of `executeScript`, and `?function` each export of a module for `func`
 - `UnpackedExtension` of `unpacked.node` loads a built folder into Chromium through Playwright, and starts, reads and stops it
-- `WebStoreClient` calls the Chrome Web Store API: upload, publish, staged rollout, rollback, ratings, reviews, and metrics
+- `WebStoreClient` is the Chrome Web Store API as a service: upload, publish, staged rollout, rollback, ratings, reviews, and metrics
+- `WebStoreClient.layer` takes a publisher ID and an access token, and `layerConfig` both as Effect `Config`, which names the setting a deployment lacks
 - `WebStoreDashboard` sets what that API cannot: a new item, its listing, privacy answers, and images
 
 Suites sit in `tests/products/apps/chrome/<name>/`, and `*.media.ts` files of a suite write store images:
@@ -65,6 +66,11 @@ Suites sit in `tests/products/apps/chrome/<name>/`, and `*.media.ts` files of a 
 |  [05]   | `nx-release-publish` | Tagged package uploaded through Chrome Web Store API, then submitted      |
 |  [06]   | `attach`             | Package and store images attached to tag's GitHub release                 |
 
+Releases state how a version goes out as options of `nx-release-publish`, in `nx.targets` of the extension's `package.json` or on the command line:
+- `deployPercentage` — share of users the version reaches first, the dashboard's own value where omitted
+- `staged` — approved version waits for its publisher, in place of going out on approval
+- `blockOnWarnings` — any warning of the store fails the submission
+
 ## [03]-[STORE]
 
 `store.json` states what no other file states, and `deploy` derives every other field:
@@ -72,7 +78,7 @@ Suites sit in `tests/products/apps/chrome/<name>/`, and `*.media.ts` files of a 
 - `category` and `description` — listing tab values
 - `purpose` — single purpose description of the privacy tab
 - `justifications` — answers to privacy tab fields `<key> justification*` by permission name, which `deploy` alone sets as the store API sets none
-- `data` — data usage categories handled, each category box checked only where listed and every other box checked
+- `dataUsage` — data usage categories handled, each category box checked only where listed and every other box checked
 - Homepage and support URLs come from `gh browse`, privacy policy URL from `PRIVACY.md`, and store icon from manifest icon `128`
 
 ## [04]-[DEPLOY]
