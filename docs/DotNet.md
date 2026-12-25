@@ -372,7 +372,8 @@ Project kinds under `tests/` derive from names in `tests/Directory.Build.props`:
 - `tests/support/dotnet/Rasm.Testing` owns test scope and assertions, and `Rasm.Benchmarking` owns benchmark execution and profiles
 - `Rasm.Testing.Containers` owns image pins and shared server fixtures, and its cases hand out connection strings, buckets, and clients
 - Suites referencing a plug-in set `ReferenceOutputAssembly="false"`, `Private="false"`, and `OutputItemType="RhinoPlugIn"`
-- `ResolvePlugInBody="true"` on a plug-in `ProjectReference` references the plug-in's body assembly in place of its `.rhp` and copies the body's native package assets for the test's runtime identifier beside it
+- `ResolvePlugInBody="true"` on a plug-in `ProjectReference` references the plug-in's body assembly in place of its `.rhp`
+- That reference copies the body's native package assets for the suite's runtime identifier beside it
 
 Register `Fixtures` as an xunit assembly fixture and take resources inside the test body. `TakeAsync` registers result-aware settlement and `OwnAsync` registers async disposal. The test scope settles resources in reverse registration order and attempts every settlement after cancellation or failure. Use `Expect.FailedReason` for an expected reason and `Expect.Close` for a numerical tolerance with its units and norm chosen by the case. Build image expectations from an independent sample function through `PixelSamples` so the implementation under test cannot generate its own oracle.
 
@@ -380,16 +381,22 @@ Rhino host harness:
 - Harness kinds: in-process suite, in-process benchmark, and installed-app driver (`tests/e2e/rhino/`, `RhinoInProcess` false)
 - `RhinoHost.props` sets project defaults. `RhinoHost.targets` adds harness references in each C# inner build
 - Installed-app drivers use ordinary solution entries, direct SDK references and `NxTestPackage` for the plug-ins under test
-- Rhino.Inside boots the target framework form matching this OS, and on macOS in-process projects run on Rhino's bundled `dotnet`
+- Rhino.Inside boots the target framework form matching this OS, the plain form on macOS and Linux
+- In-process projects run on Rhino's bundled `dotnet` on macOS and on the .NET host `/etc/dotnet/install_location` names on Linux
 - In-process runs refuse output holding a copy of a Rhino assembly
 - Configurations are `Interface`, `Headless`, `Debug`, `guard-malloc`, and `xcode-asan` from root targets
-- `guard-malloc` and `xcode-asan` state macOS in `NxPlatforms`
+- `guard-malloc` and `xcode-asan` state macOS in `NxPlatforms`, and `Interface` states macOS and Windows
 - Suites default to `Interface` and benchmarks to `Headless`, and `Optimize` holds for `Interface` and `Headless` alone
+- Rhino on Linux opens headless documents alone, so every configuration runs it headless there and suites default to `Headless`
+- Rhino on Linux runs in-process suites that reference no plug-in, licensed by `RHINO_TOKEN`, and benchmarks stay on macOS
+- Suites on Linux filter out tests with trait `UnsupportedOSPlatformAttribute=Linux`, which marks what Rhino cannot run there
+- Builds on Linux keep no runtime identifier, so locks hold no Linux target
 - `Interface`, `Headless`, and `guard-malloc` build workspace libraries as `Release`, and host modes share one build of each library
 - `Headless` suites filter out tests with trait `RhinoMode=Interface`, and `Interface` benchmarks run `--anyCategories Interface`
 - `xcode-asan` and `guard-malloc` insert their runtime libraries through `DYLD_INSERT_LIBRARIES` on macOS
-- `RhinoHost.props` alone resolves `RhinoApplication`: `~/Applications`, then `/Applications`, `Rhino <major>.app`, or the Windows registry
-- Hosts require the same major as `RhinoSdkLine` and a build at least as recent as its lower bound
+- `RhinoHost.props` alone resolves `RhinoApplication`: `Rhino <major>.app` in `~/Applications`, then `/Applications`, or the Windows registry
+- `RhinoApplication` on Linux is `/usr/lib/rhino3d`, the folder of McNeel's `rhino3d` package
+- Hosts require the same major as `RhinoSdkLine` and a build of its lower bound's day or later, as revisions count per platform
 - Hosted projects compile against SDK packages
 - In-process `net10.0` builds take `System.Drawing.Common` from `RhinoMacAssemblies`, as NuGet's assembly supports Windows alone
 - Launchers on macOS pass the account's Application Support folder in `HOST_APPLICATION_SUPPORT` before moving `HOME`

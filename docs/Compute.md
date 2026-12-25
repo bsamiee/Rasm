@@ -111,7 +111,7 @@ Work only one system or machine can do reaches it inside the same call:
 - Calls naming no such target (`nx affected -t check`) list Mac targets with the command that runs each, so a wide run from Linux loads no Mac
 - Status 125 of `run-on` means the Mac gave no result, and a call whose Linux targets ran keeps their status then
 - `run-on darwin <command>` runs any other program there (`xcodebuild`, `xcrun`)
-- Host suites of an application Linux runs (Blender) run in a sandbox, where drawing uses CPU and software Vulkan
+- Host suites of an application Linux runs (Blender, headless Rhino) run in a sandbox, where drawing uses CPU and software Vulkan
 - Benchmarks of suites that run on Linux run in a sandbox as any linked `nx` call does
 - Instruction counts are exact in a sandbox, and wall times compare inside one sandbox alone, as sandboxes of one size differ in speed
 - `git bisect run boatparty run --commit BISECT_HEAD -- <command>` searches history with no checkout, and status 125 skips a commit

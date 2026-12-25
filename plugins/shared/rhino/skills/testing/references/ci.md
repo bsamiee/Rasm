@@ -9,7 +9,7 @@ Rhino tests need a runner that allows both a Rhino install and a license.
 |  [01]   | GitHub-hosted Windows       | Silent installer            | `RHINO_TOKEN`   | Core-hour billing while Rhino runs             |
 |  [02]   | Self-hosted macOS           | Machine owner               | Signed-in Rhino | Template host, runner in the signed-in session |
 |  [03]   | Self-hosted Windows desktop | Machine owner               | Signed-in Rhino | Rhino processes and plug-in files persist      |
-|  [04]   | Linux container             | `rhino3d` apt package       | `RHINO_TOKEN`   | Headless Rhino geometry only                   |
+|  [04]   | Linux container             | `rhino3d` apt package       | `RHINO_TOKEN`   | Hosted suites in `Headless`, no view or skin   |
 |  [05]   | GitHub-hosted macOS         | `setup-rhino3d@v4` dmg copy | None            | No license route for an ephemeral Mac          |
 |  [06]   | GitHub-hosted Linux         | None                        | None            | Rhino-free projects                            |
 
@@ -55,6 +55,7 @@ apt-get update && apt-get install -y "rhino3d=<version>" && apt-mark hold rhino3
 
 - `stable main` resolves to the newest nightly build, so images pin `rhino3d=<version>` and hold it
 - Rhino.Inside finds Rhino at `/usr/lib/rhino3d`
+- Rhino on Linux includes no .NET runtime, so images install `aspnetcore-runtime-10.0`, which `rhino-compute` runs on too
 
 ## [04]-[SEQUENCE]
 
