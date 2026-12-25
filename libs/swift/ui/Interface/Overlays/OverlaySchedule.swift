@@ -316,8 +316,10 @@ extension OverlaySchedule {
             entries[id: id]?.presence?.isReadingHeld = isHeld
             return []
         case .renewed(let id):
-            let budget = entries[id: id]?.request.fullTime.map(Budget.paused)
-            entries[id: id]?.presence?.budget = budget
+            let fullTime = entries[id: id]?.request.fullTime ?? waiting[id: id]?.fullTime
+            entries[id: id]?.request.overlay.timeout = fullTime
+            entries[id: id]?.presence?.budget = fullTime.map(Budget.paused)
+            waiting[id: id]?.overlay.timeout = fullTime
             return []
         case .escape(let id): return escape(id ?? topInteractive?.id)
         case .disarm(let id): return disarm(id)

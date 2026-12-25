@@ -145,6 +145,23 @@ func strongerRequestTakesAFullLane(_ arrival: Overlay.Lane.Arrival, weak: Overla
     #expect(stage.phase(volume) == .dismissing(.timedOut))
 }
 
+@Test(arguments: [false, true]) func messageRenewedBehindAStrongerOneReturnsWithItsWholeTime(leftTheScreen: Bool) {
+    let stage = Stage()
+    let lane = Overlay.Lane(id: "levels", arrival: .postponesWeaker)
+    let volume = stage.show(overlay(lane) { $0.timeout = .seconds(3) })
+    stage.advance(by: .seconds(2))
+    let urgent = stage.show(overlay(lane) { $0.priority = 1 })
+    let steps = [OverlaySchedule.Input.removed(volume), .renewed(volume)]
+    (leftTheScreen ? steps : steps.reversed()).forEach { stage.send($0) }
+    stage.send(.dismiss(urgent, .programmatic, animated: true))
+    stage.send(.removed(urgent))
+    stage.send(.presented(volume))
+    stage.advance(by: .seconds(2))
+    #expect(stage.phase(volume) == .presented)
+    stage.advance(by: .seconds(1))
+    #expect(stage.phase(volume) == .dismissing(.timedOut))
+}
+
 @Test func postponedReplacementReturnsAfterItsTargetIsGone() {
     let stage = Stage()
     let lane = Overlay.Lane(id: "claims", arrival: .postponesWeaker)
