@@ -4390,6 +4390,9 @@ importers:
       '@rasm/web-hosting':
         specifier: workspace:*
         version: link:../../../libs/typescript/web/hosting
+      '@rasm/web-interaction':
+        specifier: workspace:*
+        version: link:../../../libs/typescript/web/interaction
       '@rasm/web-media':
         specifier: workspace:*
         version: link:../../../libs/typescript/web/media

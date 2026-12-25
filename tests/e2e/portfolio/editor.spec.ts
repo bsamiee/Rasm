@@ -179,12 +179,33 @@ portfolio('turns from the entries to the profile, each focal point thumb standin
         }),
     );
 
+// --- [LIBRARY]
+
+portfolio('walks the files by arrow and by letter with one stop for Tab, and chooses one by Enter', ENGINES, async ({ owner }) => {
+    await edit(owner);
+    await editing(owner).getByRole('tab', { name: 'Files' }).click();
+    const files = editing(owner).getByRole('listbox', { name: 'Source files' }).getByRole('option');
+    const third = files.nth(2);
+    await files.first().focus();
+
+    await owner.keyboard.press('ArrowRight');
+    await expect(files.nth(1)).toBeFocused();
+    await owner.keyboard.press('Home');
+    await owner.keyboard.press('ArrowDown');
+    await expect(third).toBeFocused();
+    await expect(editing(owner).locator('.library-file[tabindex="0"]')).toHaveCount(1);
+    await owner.keyboard.press('Enter');
+
+    await expect(third).toHaveAttribute('aria-selected', 'true');
+    await expect(editing(owner).getByRole('button', { name: 'Use as hero' })).toBeVisible();
+});
+
 // --- [MENUS]
 
 portfolio('offers a file to each entry in a menu over the editor, and opens the entry picked', ENGINES, async ({ owner }) => {
     await edit(owner);
     await editing(owner).getByRole('tab', { name: 'Files' }).click();
-    await editing(owner).getByRole('row', { name: 'harbour-section.png' }).getByRole('button').click();
+    await editing(owner).getByRole('option', { name: 'harbour-section.png' }).click();
 
     await editing(owner).getByRole('button', { name: 'Add to entry' }).click();
 

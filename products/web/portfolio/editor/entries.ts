@@ -14,7 +14,7 @@ import { Portfolio } from '#/model/portfolio';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const entryRemoval = Labels.confirm('Remove entry');
+const removeConfirmation = Labels.confirm('Remove entry');
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -71,9 +71,9 @@ const Entries = {
                                                 .class('entry-open')
                                                 .attr('aria-pressed', `${last === item.id}`)
                                                 .children(Labels.entryTitle(item), h.span.class('meta', 'meta-line').children(Labels.format.count(item.compositions.length, { one: 'composition', other: 'compositions' }))),
-                                            Button(h, { props: { disabled: isLocked(new Set([item.id])) }, onPress: onRemove(entryRemoval, [item.id]) })
+                                            Button(h, { props: { disabled: isLocked(new Set([item.id])) }, onPress: onRemove(removeConfirmation, [item.id]) })
                                                 .class('button', 'button-ghost')
-                                                .children(entryRemoval.title),
+                                                .children(removeConfirmation.title),
                                         ),
                                 ),
                             ),

@@ -17,7 +17,7 @@ import { type Portfolio, PortfolioComposition } from '#/model/portfolio';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const compositionRemoval = Labels.confirm('Remove composition');
+const removeConfirmation = Labels.confirm('Remove composition');
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -157,9 +157,9 @@ const Compositions = <Msg>(
                                               .class('button', 'button-outline')
                                               .children('Unpair'),
                                       ],
-                                Button(h, { onPress: onRemove(compositionRemoval, remaining(new Set([current.id]))) })
+                                Button(h, { onPress: onRemove(removeConfirmation, remaining(new Set([current.id]))) })
                                     .class('button', 'button-ghost')
-                                    .children(compositionRemoval.title),
+                                    .children(removeConfirmation.title),
                             ),
                         );
                 },

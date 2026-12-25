@@ -75,7 +75,7 @@ const EditorModel = Schema.Struct({
     leaving: Schema.Boolean,
 });
 
-const confirmed = {
+const confirmedCases = {
     ConfirmedReplaceDraft: { revision: Schema.Natural },
     ConfirmedReloadDraft: {},
     ConfirmedSignOut: {},
@@ -85,11 +85,11 @@ const confirmed = {
     ConfirmedDiscardUpload: { upload: Api.Recovery },
 };
 
-const Confirmed = UiSchema.TaggedEnum(confirmed);
+const ConfirmedAction = UiSchema.TaggedEnum(confirmedCases);
 
 const EditorMessage = UiSchema.TaggedEnum({
-    ...confirmed,
-    Confirming: { prompt: OverlayConfirm.args, action: Confirmed },
+    ...confirmedCases,
+    Confirming: { prompt: OverlayConfirm.args, action: ConfirmedAction },
     OpenedDialog: {},
     RequestedClose: {},
     RetriedLoad: {},
@@ -402,7 +402,7 @@ const Panel = Html.component({ name: 'Editor', props: EditorProps, model: Editor
     },
     view: (h, model) => {
         const { open, popupId } = h.props;
-        const working = model.busy !== null;
+        const isBusy = model.busy !== null;
         const pendingCount = model.uploads.filter(EditorState.isPendingUpload).length;
         const formId = h.id(FormRef.name);
         const uploadsHintId = pendingCount > 0 ? h.id('pending-uploads') : undefined;
@@ -423,7 +423,7 @@ const Panel = Html.component({ name: 'Editor', props: EditorProps, model: Editor
                 isLocked: (keys) => model.uploads.some((item) => EditorState.isPendingUpload(item) && EditorState.UploadDestination.guards.Entry(item.destination) && keys.has(item.destination.id)),
                 onSelect: (entry) => EditorMessage.OpenedEntry({ entry, composition: null }),
                 onReorder: (entries) => EditorMessage.ReorderedEntries({ entries }),
-                onRemove: (prompt, keys) => EditorMessage.Confirming({ prompt, action: Confirmed.RemovedEntries({ keys }) }),
+                onRemove: (prompt, keys) => EditorMessage.Confirming({ prompt, action: ConfirmedAction.RemovedEntries({ keys }) }),
             }),
             draft.portfolio.entries.length === 0 ? h.p.class('panel-empty', 'hint').children('Create a project or study to add files') : undefined,
         ];
@@ -462,33 +462,33 @@ const Panel = Html.component({ name: 'Editor', props: EditorProps, model: Editor
                                             key: 'draft-toolbar',
                                             props: {
                                                 items: [
-                                                    { value: 'save', disabled: working },
-                                                    { value: 'preview', disabled: working },
-                                                    { value: 'publish', disabled: working || pendingCount > 0 },
+                                                    { value: 'save', disabled: isBusy },
+                                                    { value: 'preview', disabled: isBusy },
+                                                    { value: 'publish', disabled: isBusy || pendingCount > 0 },
                                                 ],
                                             },
                                             view: (toolbar) =>
                                                 toolbar.root(h.div.attrs({ 'aria-label': 'Draft', 'data-row': '' })).children(
                                                     toolbar
                                                         .button({ element: h.button.ref(SaveRef).class('button', 'button-ghost'), value: 'save' })
-                                                        .attrs({ form: formId, type: 'submit', disabled: working ? '' : undefined })
+                                                        .attrs({ form: formId, type: 'submit', disabled: isBusy ? '' : undefined })
                                                         .on('click', EditorMessage.ArmedSubmit({ publish: false }))
                                                         .children('Save draft'),
                                                     toolbar
                                                         .button({ element: h.button.class('button', 'button-ghost'), value: 'preview' })
-                                                        .attrs({ type: 'button', disabled: working ? '' : undefined })
+                                                        .attrs({ type: 'button', disabled: isBusy ? '' : undefined })
                                                         .on('click', EditorMessage.ClickedPreview())
                                                         .children('Preview draft'),
                                                     toolbar
                                                         .button({ element: h.button.class('button'), value: 'publish' })
-                                                        .attrs({ 'aria-describedby': uploadsHintId, form: formId, type: 'submit', disabled: working || pendingCount > 0 ? '' : undefined })
+                                                        .attrs({ 'aria-describedby': uploadsHintId, form: formId, type: 'submit', disabled: isBusy || pendingCount > 0 ? '' : undefined })
                                                         .on('click', EditorMessage.ArmedSubmit({ publish: true }))
                                                         .children('Publish'),
                                                 ),
                                         }),
                                         h.output(draftStatus({ ...Struct.pick(model, ['busy', 'online', 'restored']), dirty: draft.portfolio !== draft.saved, saved: model.saveResult })),
                                         model.restored
-                                            ? Button(h, { props: { disabled: working }, onPress: EditorMessage.Confirming({ prompt: discard, action: Confirmed.ConfirmedReloadDraft() }) })
+                                            ? Button(h, { props: { disabled: isBusy }, onPress: EditorMessage.Confirming({ prompt: discard, action: ConfirmedAction.ConfirmedReloadDraft() }) })
                                                   .class('button', 'button-ghost')
                                                   .children(discard.title)
                                             : undefined,
@@ -501,14 +501,14 @@ const Panel = Html.component({ name: 'Editor', props: EditorProps, model: Editor
                                                         error,
                                                         {
                                                             PreconditionFailedError: ({ revision }) => {
-                                                                const replacement = Labels.confirm('Replace newer draft', `Saves these edits over draft revision ${revision}. Published work changes on next publish`);
+                                                                const replaceConfirmation = Labels.confirm('Replace newer draft', `Saves these edits over draft revision ${revision}. Published work changes on next publish`);
                                                                 return h.div.attr('data-row', '').children(
-                                                                    Button(h, { props: { disabled: working || pendingCount > 0 }, onPress: EditorMessage.Confirming({ prompt: reload, action: Confirmed.ConfirmedReloadDraft() }) })
+                                                                    Button(h, { props: { disabled: isBusy || pendingCount > 0 }, onPress: EditorMessage.Confirming({ prompt: reload, action: ConfirmedAction.ConfirmedReloadDraft() }) })
                                                                         .class('button', 'button-ghost')
                                                                         .children(reload.title),
-                                                                    Button(h, { props: { disabled: working }, onPress: EditorMessage.Confirming({ prompt: replacement, action: Confirmed.ConfirmedReplaceDraft({ revision }) }) })
+                                                                    Button(h, { props: { disabled: isBusy }, onPress: EditorMessage.Confirming({ prompt: replaceConfirmation, action: ConfirmedAction.ConfirmedReplaceDraft({ revision }) }) })
                                                                         .class('button', 'button-ghost')
-                                                                        .children(replacement.title),
+                                                                        .children(replaceConfirmation.title),
                                                                 );
                                                             },
                                                         },
@@ -527,10 +527,10 @@ const Panel = Html.component({ name: 'Editor', props: EditorProps, model: Editor
                                             ),
                                         ),
                                     ),
-                                h.fieldset.attr('disabled', working ? '' : undefined).children(
+                                h.fieldset.attr('disabled', isBusy ? '' : undefined).children(
                                     Tabs(h, {
                                         key: 'editor-tabs',
-                                        props: { value: model.tab, tabs: EditorState.Tab.literals.map((value) => ({ value, disabled: working, keepMounted: value !== 'files' })) },
+                                        props: { value: model.tab, tabs: EditorState.Tab.literals.map((value) => ({ value, disabled: isBusy, keepMounted: value !== 'files' })) },
                                         onEmit: { Selected: ({ value }) => (isTab(value) ? EditorMessage.SelectedTab({ tab: value }) : undefined) },
                                         view: (tabs) =>
                                             tabs.root(h.div).children(
@@ -588,7 +588,7 @@ const Panel = Html.component({ name: 'Editor', props: EditorProps, model: Editor
                                                                                       onPlace: EditorMessage.OpenedPlace({ entry: entry.id, asset: null }),
                                                                                       onUnpair: (composition) => EditorMessage.RequestedUnpair({ entry: entry.id, composition }),
                                                                                       onUpdateCompositions: (compositions) => EditorMessage.UpdatedCompositions({ entry: entry.id, compositions }),
-                                                                                      onRemove: (prompt, compositions) => EditorMessage.Confirming({ prompt, action: Confirmed.UpdatedCompositions({ entry: entry.id, compositions }) }),
+                                                                                      onRemove: (prompt, compositions) => EditorMessage.Confirming({ prompt, action: ConfirmedAction.UpdatedCompositions({ entry: entry.id, compositions }) }),
                                                                                       onUseHero: (placement) => EditorMessage.SetHero({ placement }),
                                                                                       onUseCover: (placement) => EditorMessage.SetEntryCover({ entry: entry.id, placement }),
                                                                                   }),
@@ -625,7 +625,7 @@ const Panel = Html.component({ name: 'Editor', props: EditorProps, model: Editor
                                                             discardError: model.discardError,
                                                             queued: model.uploads,
                                                             onRefresh: EditorMessage.RefreshedRecovery(),
-                                                            onDiscard: (prompt, upload) => EditorMessage.Confirming({ prompt, action: Confirmed.ConfirmedDiscardUpload({ upload }) }),
+                                                            onDiscard: (prompt, upload) => EditorMessage.Confirming({ prompt, action: ConfirmedAction.ConfirmedDiscardUpload({ upload }) }),
                                                         }),
                                                         Library(h, {
                                                             assets: draft.assets,
@@ -637,7 +637,7 @@ const Panel = Html.component({ name: 'Editor', props: EditorProps, model: Editor
                                                             onChoose: (id) => EditorMessage.ChoseLibraryAsset({ id }),
                                                             onPlace: (entry, asset) => EditorMessage.OpenedPlace({ entry, asset }),
                                                             onUseHero: (placement) => EditorMessage.SetHero({ placement }),
-                                                            onDelete: (prompt, id) => EditorMessage.Confirming({ prompt, action: Confirmed.ConfirmedDeleteAsset({ id }) }),
+                                                            onDelete: (prompt, id) => EditorMessage.Confirming({ prompt, action: ConfirmedAction.ConfirmedDeleteAsset({ id }) }),
                                                         }),
                                                     ),
                                                 tabs
@@ -658,7 +658,7 @@ const Panel = Html.component({ name: 'Editor', props: EditorProps, model: Editor
                                                                             onField: (name, value) => EditorMessage.UpdatedProfileField({ name, value }),
                                                                             onHero: (placement) => EditorMessage.SetHero({ placement: placement ?? null }),
                                                                             onChooseHero: EditorMessage.RequestedChooseHero(),
-                                                                            onSignOut: isUnsaved(model) ? EditorMessage.Confirming({ prompt: signOut, action: Confirmed.ConfirmedSignOut() }) : undefined,
+                                                                            onSignOut: isUnsaved(model) ? EditorMessage.Confirming({ prompt: signOut, action: ConfirmedAction.ConfirmedSignOut() }) : undefined,
                                                                         }),
                                                                     ),
                                                         }),

@@ -75,10 +75,10 @@ const toRequestError = Match.type<(typeof Api extends HttpApi.HttpApi<string, in
     Match.orElse(({ _tag }) => ({ _tag })),
 );
 
-const request = <A, B>(run: (api: Effect.Success<typeof client>) => Effect.Effect<A, Parameters<typeof toRequestError>[0]>, failed: (error: typeof RequestError.Type) => B) =>
+const request = <A, B>(run: (api: Effect.Success<typeof client>) => Effect.Effect<A, Parameters<typeof toRequestError>[0]>, onFailure: (error: typeof RequestError.Type) => B) =>
     client.pipe(
         Effect.flatMap(run),
-        Effect.catch((error) => Effect.succeed(failed(toRequestError(error)))),
+        Effect.catch((error) => Effect.succeed(onFailure(toRequestError(error)))),
         Effect.provide(FetchHttpClient.layer),
     );
 

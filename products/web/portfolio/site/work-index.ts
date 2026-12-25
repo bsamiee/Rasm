@@ -25,11 +25,11 @@ const WorkIndex = <Msg>(
                 h.a.class('eyebrow', 'hint').attr('href', options.workHref).children('Index'),
                 Array.match(options.entries, {
                     onEmpty: () => h.a.class('quiet-link').attr('href', options.workHref).children('Selected work'),
-                    onNonEmpty: (listed) =>
+                    onNonEmpty: (entries) =>
                         SectionNav(h, {
                             key: 'sections',
-                            props: { sections: Array.map(listed, (entry) => ({ id: SiteRoute.anchor(entry), label: Labels.entryTitle(entry), href: options.href(entry) })), orientation: 'vertical' },
-                            onEmit: { Navigated: ({ id }) => options.onRest(listed.find((entry) => Option.contains(id, SiteRoute.anchor(entry)))?.id) },
+                            props: { sections: Array.map(entries, (entry) => ({ id: SiteRoute.anchor(entry), label: Labels.entryTitle(entry), href: options.href(entry) })), orientation: 'vertical' },
+                            onEmit: { Navigated: ({ id }) => options.onRest(entries.find((entry) => Option.contains(id, SiteRoute.anchor(entry)))?.id) },
                         }),
                 }),
             ),

@@ -7,6 +7,7 @@ import { Button, DialogTrigger, Toolbar } from 'effect/ui/kit';
 import { ArrowLeft, ArrowRight, Grid2x2 } from 'lucide';
 import { CompositionGrid } from '#/media/composition-grid';
 import { MediaFigure } from '#/media/figure';
+import { MediaStatus } from '#/media/status';
 import { Labels } from '#/model/labels';
 import { Portfolio, PortfolioComposition } from '#/model/portfolio';
 import { SiteRoute } from '#/site/route';
@@ -15,37 +16,38 @@ import { SiteRoute } from '#/site/route';
 
 const entrySchema: Schema.Codec<typeof Portfolio.Entry.Type> = Schema.toType(Portfolio.Entry);
 
-const ChapterProps = Schema.Struct({ entry: entrySchema, selected: Schema.optional(PortfolioComposition.fields.id) });
+const ChapterProps = Schema.Struct({ entry: entrySchema, selected: Schema.optional(PortfolioComposition.fields.id), overview: Schema.Literals(['idle', 'open', 'closed']) });
 
-const ChapterModel = Schema.Struct({ near: Schema.Boolean, visible: Schema.Boolean, overview: Schema.Literals(['idle', 'open', 'closed']) });
+const ChapterModel = Schema.Struct({ near: Schema.Boolean, visible: Schema.Boolean, attempt: Schema.Int });
 
-const ChapterMessage = UiSchema.TaggedEnum({ ChangedNear: { near: Schema.Boolean }, ChangedVisible: { visible: Schema.Boolean }, MovedSlide: { slide: Schema.Int }, OpenedOverview: {}, ClosedOverview: {}, PickedOverviewSlide: { slide: Schema.Int } });
+const ChapterMessage = UiSchema.TaggedEnum({ ChangedNear: { near: Schema.Boolean }, ChangedVisible: { visible: Schema.Boolean }, MovedSlide: { slide: Schema.Int }, PressedOverview: {}, RequestedClose: {}, PickedOverviewSlide: { slide: Schema.Int }, ClickedRetry: {} });
 
-const ChapterEvents = UiSchema.TaggedEnum({ SelectedComposition: { project: Portfolio.Entry.fields.id, composition: Schema.optional(PortfolioComposition.fields.id) } });
+const ChapterEvents = UiSchema.TaggedEnum({ SelectedComposition: { project: Portfolio.Entry.fields.id, composition: Schema.optional(PortfolioComposition.fields.id) }, OpenedOverview: { project: Portfolio.Entry.fields.id, composition: Schema.optional(PortfolioComposition.fields.id) }, ClosedOverview: {} });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const LazyOverview = Component.lazy('Overview', () => import('#/site/overview').then((module) => module.Overview));
 
-const slideOf = ({ entry, selected }: typeof ChapterProps.Type) => Array.findFirstIndex(entry.compositions, ({ id }) => id === selected).pipe(Option.getOrElse(() => 0));
+const findSlide = ({ entry, selected }: typeof ChapterProps.Type) => Array.findFirstIndex(entry.compositions, ({ id }) => id === selected).pipe(Option.getOrElse(() => 0));
 
-const selection = (props: typeof ChapterProps.Type, slide: number) => (slide === slideOf(props) ? [] : [ChapterEvents.SelectedComposition({ project: props.entry.id, composition: props.entry.compositions[slide]?.id })]);
+const slideAt = ({ entry }: typeof ChapterProps.Type, slide: number) => ({ project: entry.id, composition: entry.compositions[slide]?.id });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const Chapter = Html.component({ name: 'Chapter', props: ChapterProps, model: ChapterModel, message: ChapterMessage, events: ChapterEvents }).make({
-    init: () => ({ near: false, visible: false, overview: 'idle' as const }),
+    init: () => ({ near: false, visible: false, attempt: 0 }),
     update: {
         ChangedNear: ($, { near }) => $.evolve({ near }),
         ChangedVisible: ($, { visible }) => $.evolve({ visible }),
-        MovedSlide: ($, { slide }) => $.set($.model).emit(...selection($.props, slide)),
-        OpenedOverview: ($) => $.evolve({ overview: 'open' as const }),
-        ClosedOverview: ($) => $.evolve({ overview: 'closed' as const }),
-        PickedOverviewSlide: ($, { slide }) => $.evolve({ overview: 'closed' as const }).emit(...selection($.props, slide)),
+        MovedSlide: ($, { slide }) => $.emit(...(slide === findSlide($.props) ? [] : [ChapterEvents.SelectedComposition(slideAt($.props, slide))])),
+        PressedOverview: ($) => $.emit(ChapterEvents.OpenedOverview(slideAt($.props, findSlide($.props)))),
+        RequestedClose: ($) => $.emit(ChapterEvents.ClosedOverview()),
+        PickedOverviewSlide: ($, { slide }) => $.emit(slide === findSlide($.props) ? ChapterEvents.ClosedOverview() : ChapterEvents.SelectedComposition(slideAt($.props, slide))),
+        ClickedRetry: ($) => $.evolve({ attempt: $.model.attempt + 1 }),
     },
     view: (h, model) => {
-        const { entry } = h.props;
-        const selected = slideOf(h.props);
+        const { entry, overview } = h.props;
+        const selected = findSlide(h.props);
         const headingId = SiteRoute.heading(entry);
         const overviewId = `overview-${entry.id}`;
         const title = Labels.entryTitle(entry);
@@ -88,7 +90,7 @@ const Chapter = Html.component({ name: 'Chapter', props: ChapterProps, model: Ch
                                                               .root(h.div.class('carousel-toolbar'))
                                                               .attr('aria-label', `${title} composition controls`)
                                                               .children(
-                                                                  DialogTrigger(h, { element: toolbar.button({ element: h.button.class('overview-trigger').key('overview'), value: 'overview' }), props: { open: model.overview === 'open', popupId: overviewId }, onPress: ChapterMessage.OpenedOverview() }).children(
+                                                                  DialogTrigger(h, { element: toolbar.button({ element: h.button.class('overview-trigger').key('overview'), value: 'overview' }), props: { open: overview === 'open', popupId: overviewId }, onPress: ChapterMessage.PressedOverview() }).children(
                                                                       Icon(h, { key: 'overview', props: { icon: Grid2x2 } }),
                                                                       'Overview',
                                                                   ),
@@ -100,13 +102,16 @@ const Chapter = Html.component({ name: 'Chapter', props: ChapterProps, model: Ch
                                                                   ),
                                                               ),
                                                   }),
-                                                  model.overview === 'idle'
+                                                  overview === 'idle'
                                                       ? undefined
                                                       : LazyOverview(h, {
-                                                            key: 'overview',
-                                                            props: { open: model.overview === 'open', popupId: overviewId, title, compositions, selected },
-                                                            onEmit: { RequestedClose: () => ChapterMessage.ClosedOverview(), Selected: ({ slide }) => ChapterMessage.PickedOverviewSlide({ slide }) },
-                                                            fallback: (result) => (result._tag === 'Failure' ? h.p.attr('role', 'alert').children('Contact sheet failed to load') : h.output.attr('data-visually-hidden', '').children('Opening contact sheet…')),
+                                                            key: `overview-${model.attempt}`,
+                                                            props: { open: overview === 'open', popupId: overviewId, title, compositions, selected },
+                                                            onEmit: { RequestedClose: () => ChapterMessage.RequestedClose(), Selected: ({ slide }) => ChapterMessage.PickedOverviewSlide({ slide }) },
+                                                            fallback: (result) =>
+                                                                result._tag === 'Failure'
+                                                                    ? h.div.attrs({ role: 'alert', 'data-row': '', hidden: overview === 'open' ? undefined : '' }).children(h.span('Contact sheet failed to load'), MediaStatus.retry(h, { attempt: model.attempt, onRetry: ChapterMessage.ClickedRetry() }))
+                                                                    : h.output.attr('data-visually-hidden', '').children('Opening contact sheet…'),
                                                         }),
                                                   carousel.status(h.span.attr('data-visually-hidden', '')),
                                               ]

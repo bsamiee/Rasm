@@ -24,11 +24,11 @@ const PlaceFileEvents = UiSchema.TaggedEnum({ SelectedAsset: { assetId: Schema.N
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const selection = ({ assets, assetId }: typeof PlaceFileProps.Type, order: readonly string[]) => {
+const readPlacements = ({ assets, assetId }: typeof PlaceFileProps.Type, order: readonly string[]) => {
     const file = Option.fromNullOr(assetId).pipe(Option.flatMap((id) => Record.get(assets, id)));
     const placements = Option.toArray(file).flatMap(Placement.fromAsset);
     const pages = placements.filter((placement) => placement.kind === 'pdf');
-    return { file, pages, chosen: Array.isReadonlyArrayNonEmpty(pages) ? Array.getSomes(Array.map(order, (number) => Array.get(pages, Number(number) - 1))) : placements };
+    return { file, pages, placements: Array.isReadonlyArrayNonEmpty(pages) ? Array.getSomes(Array.map(order, (number) => Array.get(pages, Number(number) - 1))) : placements };
 };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -40,12 +40,12 @@ const PlaceFile = Html.component({ name: 'PlaceFile', props: PlaceFileProps, mod
     update: {
         SelectedAsset: ($, { assetId }) => $.evolve({ order: [] }).emit(PlaceFileEvents.SelectedAsset({ assetId })),
         UpdatedOrder: ($, { order }) => $.evolve({ order }),
-        ClickedAdd: ($) => $.run(Command.map(EditorState.MakeIds.make({ count: selection($.props, $.model.order).chosen.length }), (ids) => PlaceFileMessage.MadeIds({ ids }))),
-        MadeIds: ($, { ids }) => $.evolve({ order: [] }).emit(PlaceFileEvents.AddedCompositions({ compositions: Array.zipWith(ids, selection($.props, $.model.order).chosen, (id, placement) => PortfolioComposition.make({ id: PortfolioComposition.fields.id.make(id), items: [placement] })) })),
+        ClickedAdd: ($) => $.run(Command.map(EditorState.MakeIds.make({ count: readPlacements($.props, $.model.order).placements.length }), (ids) => PlaceFileMessage.MadeIds({ ids }))),
+        MadeIds: ($, { ids }) => $.evolve({ order: [] }).emit(PlaceFileEvents.AddedCompositions({ compositions: Array.zipWith(ids, readPlacements($.props, $.model.order).placements, (id, placement) => PortfolioComposition.make({ id: PortfolioComposition.fields.id.make(id), items: [placement] })) })),
     },
     view: (h, model) => {
         const { assets } = h.props;
-        const { file, pages, chosen } = selection(h.props, model.order);
+        const { file, pages, placements } = readPlacements(h.props, model.order);
         const allValues = pages.map(({ page }) => `${page.number}`);
         const files = Record.values(assets);
         return h.div.attr('data-stack', '').children(
@@ -57,10 +57,10 @@ const PlaceFile = Html.component({ name: 'PlaceFile', props: PlaceFileProps, mod
                     onEmit: { Picked: ({ value }) => PlaceFileMessage.SelectedAsset({ assetId: value.id }) },
                 }),
             h.div.attr('data-row', 'between').children(
-                h.p.class('hint').children(Labels.joinDetails([Labels.format.count(chosen.length, { other: 'selected' }), pages.length > 0 ? Labels.format.count(pages.length, { one: 'sheet', other: 'sheets' }) : undefined])),
-                Button(h, { props: { disabled: chosen.length === 0 }, onPress: PlaceFileMessage.ClickedAdd() })
+                h.p.class('hint').children(Labels.joinDetails([Labels.format.count(placements.length, { other: 'selected' }), pages.length > 0 ? Labels.format.count(pages.length, { one: 'sheet', other: 'sheets' }) : undefined])),
+                Button(h, { props: { disabled: placements.length === 0 }, onPress: PlaceFileMessage.ClickedAdd() })
                     .class('button', 'button-outline')
-                    .children(`Add ${Labels.format.count(chosen.length, { one: 'composition', other: 'compositions' })}`),
+                    .children(`Add ${Labels.format.count(placements.length, { one: 'composition', other: 'compositions' })}`),
             ),
             pages.length > 0
                 ? CheckboxGroup(h, {
@@ -99,7 +99,7 @@ const PlaceFile = Html.component({ name: 'PlaceFile', props: PlaceFileProps, mod
                               }),
                           ),
                   })
-                : chosen.map((placement) =>
+                : placements.map((placement) =>
                       h.div
                           .key(placement.asset.id)
                           .class('place-preview')

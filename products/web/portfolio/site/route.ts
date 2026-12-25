@@ -6,7 +6,7 @@ import { Portfolio, PortfolioComposition } from '#/model/portfolio';
 
 type Entry = (typeof Portfolio.Entry)['Type'];
 
-const routes = Route.union({ Work: Route.make('/', { search: { project: Schema.optional(Portfolio.Entry.fields.id), composition: Schema.optional(PortfolioComposition.fields.id), edit: Schema.optional(Schema.Literal('true')) } }), NotFound: Route.make('/*') });
+const routes = Route.union({ Work: Route.make('/', { search: { project: Schema.optional(Portfolio.Entry.fields.id), composition: Schema.optional(PortfolioComposition.fields.id), overview: Schema.optional(Schema.Literal('true')), edit: Schema.optional(Schema.Literal('true')) } }), NotFound: Route.make('/*') });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

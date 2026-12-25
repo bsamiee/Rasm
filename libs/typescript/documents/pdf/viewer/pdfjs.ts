@@ -2,10 +2,10 @@ import { Array, type Cause, Deferred, Duration, Effect, Exit, FiberSet, Function
 import { Atom } from 'effect/reactivity';
 import { HtmlMount } from 'effect/ui/html';
 import { AnnotationEditorType, getDocument, InvalidPDFException, PasswordException, PasswordResponses, PDFDataRangeTransport, PDFWorker, ResponseException } from 'pdfjs-dist/legacy/build/pdf.mjs';
+import type { PDFViewer } from 'pdfjs-dist/legacy/web/pdf_viewer.mjs';
 import type { DocumentInitParameters } from 'pdfjs-dist/types/src/display/api.js';
 import type { PDFViewerOptions } from 'pdfjs-dist/types/web/pdf_viewer.js';
 import type { DEFAULT_SCALE_VALUE, MAX_SCALE, MIN_SCALE, TextLayerMode } from 'pdfjs-dist/types/web/ui_utils.js';
-import type { PDFViewer } from 'pdfjs-dist/legacy/web/pdf_viewer.mjs';
 import { PdfError } from '#/errors';
 import { PdfjsAssets } from '#/viewer/pdfjs-assets';
 

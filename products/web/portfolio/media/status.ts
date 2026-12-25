@@ -6,6 +6,7 @@ import { Asset } from '#/model/asset';
 
 const MediaStatus = {
     loading: <Msg>(h: Html.H<Msg>) => h.output.class('media-loading', 'meta').attr('data-center', '').children('Loading…'),
+    retry: <Msg>(h: Html.H<Msg>, { attempt, onRetry }: { readonly attempt: number; readonly onRetry: Msg }) => (attempt === 0 ? Button(h, { onPress: onRetry }).class('button').children('Retry') : h.a.class('button').attrs({ href: '', rel: 'external' }).children('Load page again')),
     failure: <Msg>(h: Html.H<Msg>, { asset, message, onRetry }: { readonly asset: typeof Asset.Type; readonly message: string; readonly onRetry?: Msg | undefined }) =>
         h.output
             .class('media-failure', 'caption')

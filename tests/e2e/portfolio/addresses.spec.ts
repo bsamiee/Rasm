@@ -167,9 +167,11 @@ portfolio('keeps the page whole, its links working and its drawings open without
             [Error, ['captureStackTrace']],
             [Math, ['sumPrecise']],
         ];
-        late.forEach(([holder, names]) => names.forEach((name) => {
-            Reflect.deleteProperty(holder, name);
-        }));
+        late.forEach(([holder, names]) =>
+            names.forEach((name) => {
+                Reflect.deleteProperty(holder, name);
+            }),
+        );
     });
     await page.setViewportSize({ width: 1280, height: 900 });
     await page.goto(`/?project=${projects.quay}`);
@@ -207,6 +209,11 @@ portfolio('closes the editor on Back, and takes it out of the address when it cl
     await owner.goBack();
     await expect(editing(owner)).toBeHidden();
     await expect(owner).toHaveURL('/');
+    await opener.click();
+    await editing(owner).getByRole('button', { name: 'Close', exact: true }).click();
+    await expect(owner).toHaveURL('/');
+    await owner.goBack();
+    await expect(owner).toHaveURL('about:blank');
 
     await owner.goto('/?edit=true');
     await editing(owner).getByRole('button', { name: 'Close', exact: true }).click();
@@ -215,4 +222,48 @@ portfolio('closes the editor on Back, and takes it out of the address when it cl
     await owner.reload();
     await expect(opener).toBeVisible();
     await expect(editing(owner)).toBeHidden();
+});
+
+portfolio('closes the contact sheet on Back, opens it from its address, and leaves no step behind once it closes', { tag: ['@engines', '@webkit'] }, async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.goto('/');
+    await page.goto(`/?project=${projects.harbour}`);
+    const sheet = page.getByRole('dialog', { name: 'Contact sheet' });
+    const opener = page.getByRole('region', { name: 'Harbour Library compositions' }).getByRole('button', { name: 'Overview' });
+    const close = sheet.getByRole('button', { name: 'Close' });
+    await opener.click();
+    await expect(sheet).toBeVisible();
+    await expect(page).toHaveURL(/overview=true/v);
+    await page.goBack();
+    await expect(sheet).toBeHidden();
+    await expect(opener).toBeFocused();
+    await expect(page).not.toHaveURL(/overview/v);
+
+    await opener.click();
+    await close.click();
+    await expect(sheet).toBeHidden();
+    await expect(page).not.toHaveURL(/overview/v);
+    await page.goBack();
+    await expect(page).toHaveURL('/');
+
+    await page.goto(`/?project=${projects.harbour}&overview=true`);
+    await expect(sheet).toBeVisible();
+    await sheet.getByRole('option', { name: 'Composition 02' }).click();
+    await expect(sheet).toBeHidden();
+    await expect(page).toHaveURL(`/?project=${projects.harbour}&composition=${compositions.second}`);
+});
+
+portfolio('loads the contact sheet again on Retry, and offers the whole page once that fails too', ENGINES, async ({ page, problems }) => {
+    const chunk = /\/assets\/overview-[^\/]+\.js/v;
+    problems.expect(chunk);
+    await page.goto(`/?project=${projects.harbour}`);
+    await page.route(chunk, (route) => route.abort());
+    const failure = page.getByRole('alert');
+    await page.getByRole('region', { name: 'Harbour Library compositions' }).getByRole('button', { name: 'Overview' }).click();
+    await expect(failure).toContainText('Contact sheet failed to load');
+    await failure.getByRole('button', { name: 'Retry' }).click();
+    await expect(failure.getByRole('link', { name: 'Load page again' })).toBeVisible();
+    await page.unroute(chunk);
+    await failure.getByRole('link', { name: 'Load page again' }).click();
+    await expect(page.getByRole('dialog', { name: 'Contact sheet' })).toBeVisible();
 });
