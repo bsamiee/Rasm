@@ -245,7 +245,7 @@ final class ActiveGlassPanel: GlassVariantPanel {
             radial.show(state, selection: selection, metrics: policy.radialMetrics, canAdvance: canAdvance, accent: accent, commands: policy.radialSlotCommands)
         case .switcher(let state): present(state, policy: policy, on: connection)
         case .zoneEditor(let edit):
-            let editor = EditorPanel(source: ZoneEditorModel(layout: edit.layout, referenceSize: edit.displayBounds.size), title: "Apply") { [send] edited in
+            let editor = EditorPanel(source: ZoneEditorModel(layout: edit.layout, referenceSize: edit.displayBounds.size), title: LocalizedStringResource("Apply", bundle: .module)) { [send] edited in
                 send(.execute(command: .zones(action: .assign(layout: edited.layout, surface: edit.surface))))
             } cancel: { [send] in
                 send(.interactionCancelled)
@@ -254,7 +254,7 @@ final class ActiveGlassPanel: GlassVariantPanel {
             }
             show(zoneEditor, editor, at: .screen(displayID: edit.displayID.rawValue))
         case .capture(let capture):
-            let editor = EditorPanel(source: capture, title: "Save", canSave: \.canSave) { [send] edited in
+            let editor = EditorPanel(source: capture, title: LocalizedStringResource("Save", bundle: .module), canSave: \.canSave) { [send] edited in
                 send(.execute(command: .workspace(action: .save(layout: edited.snapshot))))
             } cancel: { [send] in
                 send(.interactionCancelled)
@@ -350,11 +350,12 @@ final class ActiveGlassPanel: GlassVariantPanel {
             switch (failure, failure[case: \.windowServer]) {
             case _ where latestSwitcherSession != session: nil
             case (.cancelled, _), (_, .cancelled): nil
-            case (.windowNotFound, _), (_, .absent), (_, .noSuchProcess): String(localized: "The selected target is no longer available.")
+            case (.windowNotFound, _), (_, .absent), (_, .noSuchProcess): String(localized: "The selected target is no longer available.", bundle: .module)
             default: failure.localizedDescription
             }
         switch detail {
-        case let subtitle?: flash(FlashToast(title: String(localized: "Couldn’t switch"), subtitle: subtitle), on: displayID, under: policy, clearance: clearance, switcherSession: session)
+        case let subtitle?:
+            flash(FlashToast(title: String(localized: "Couldn’t switch", bundle: .module), subtitle: subtitle), on: displayID, under: policy, clearance: clearance, switcherSession: session)
         case nil: ()
         }
     }
@@ -454,7 +455,7 @@ struct Draft<Model: Equatable> {
 
 private struct EditorPanel<Model: Equatable, Editor: View>: View {
     let source: Model
-    let title: LocalizedStringKey
+    let title: LocalizedStringResource
     var canSave: (Model) -> Bool = { _ in true }
     let save: (Model) -> Void
     let cancel: () -> Void
@@ -467,7 +468,7 @@ private struct EditorPanel<Model: Equatable, Editor: View>: View {
         VStack {
             editor(Binding(get: { draft[of: source] }, set: { edited in draft[of: source] = edited }))
             HStack {
-                Button("Cancel", role: .cancel, action: cancel)
+                Button(LocalizedStringResource("Cancel", bundle: .module), role: .cancel, action: cancel)
                 Button(title) { save(draft[of: source]) }.disabled(!canSave(draft[of: source])).keyboardShortcut(.defaultAction)
             }
         }.onChange(of: source) { undoManager?.removeAllActions() }.onDisappear { undoManager?.removeAllActions() }

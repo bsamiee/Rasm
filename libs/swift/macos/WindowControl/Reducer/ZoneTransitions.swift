@@ -63,7 +63,7 @@ extension DesktopState {
 
     // --- [LAYOUTS]
 
-    mutating func assignZoneLayout(_ layout: ZoneLayout, to surface: ZoneSurfaceKey, announcing subtitle: String = String(localized: "Zone layout applied")) -> [DesktopEffect] {
+    mutating func assignZoneLayout(_ layout: ZoneLayout, to surface: ZoneSurfaceKey, announcing subtitle: String = String(localized: "Zone layout applied", bundle: .module)) -> [DesktopEffect] {
         zones = zones.registering(layout).assigning(layout.id, to: surface)
         interactionMode = interactionMode[case: \.zoneEditing]?.surface == surface ? .idle : interactionMode
         return [.flashToast(title: layout.name, subtitle: subtitle, displayID: display(uuid: surface.displayUUID)?.id ?? activeDisplayID)]
@@ -71,7 +71,7 @@ extension DesktopState {
 
     mutating func switchZoneLayout(hotkey: Int, on displayID: Display.ID?) -> [DesktopEffect] {
         switch (zones.layout(forQuickHotkey: hotkey), displayID.flatMap { id in display(id: id) } ?? activeDisplay) {
-        case (let layout?, let display?): assignZoneLayout(layout, to: surfaceKey(for: display), announcing: String(localized: "Quick layout \(hotkey)"))
+        case (let layout?, let display?): assignZoneLayout(layout, to: surfaceKey(for: display), announcing: String(localized: "Quick layout \(hotkey)", bundle: .module))
         case (nil, _), (_, nil): []
         }
     }
@@ -106,7 +106,7 @@ extension DesktopState {
             interactionMode = .zoneEditing(
                 ZoneEditState(
                     surface: surface, displayID: display.id, displayBounds: display.bounds,
-                    layout: zones.layout(for: surface) ?? ZoneLayout(name: String(localized: "Custom Grid"), kind: .columns(count: 2), spacing: policy.padding.windowGap)))
+                    layout: zones.layout(for: surface) ?? ZoneLayout(name: String(localized: "Custom Grid", bundle: .module), kind: .columns(count: 2), spacing: policy.padding.windowGap)))
             return teardown
         } ?? []
     }

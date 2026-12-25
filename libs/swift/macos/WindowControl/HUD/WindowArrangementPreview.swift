@@ -24,7 +24,7 @@ public import SwiftUI
         let heightText = Double(min(max(normalized.height, 0), 1)).formatted(style)
         let leftText = Double(min(max(normalized.minX, 0), 1)).formatted(style)
         let topText = Double(min(max(normalized.minY, 0), 1)).formatted(style)
-        return String(localized: "\(widthText) wide, \(heightText) high, \(leftText) from left, \(topText) from top")
+        return String(localized: "\(widthText) wide, \(heightText) high, \(leftText) from left, \(topText) from top", bundle: .module)
     }
 }
 
@@ -85,8 +85,8 @@ public struct WindowArrangementPreview<WindowID: Hashable & Sendable>: View {
     @State private var hoveredID: WindowID?
 
     public init(
-        displayFrame: CGRect, windows: some Sequence<WindowArrangementItem<WindowID>>, selectedID: Binding<WindowID?> = .constant(nil), emptyTitle: LocalizedStringResource = "No windows",
-        onActivate: ((WindowID) -> Void)? = nil
+        displayFrame: CGRect, windows: some Sequence<WindowArrangementItem<WindowID>>, selectedID: Binding<WindowID?> = .constant(nil),
+        emptyTitle: LocalizedStringResource = LocalizedStringResource("No windows", bundle: .module), onActivate: ((WindowID) -> Void)? = nil
     ) {
         self.displayFrame = displayFrame
         self.windows = IdentifiedArray(windows, uniquingIDsWith: { _, latest in latest })

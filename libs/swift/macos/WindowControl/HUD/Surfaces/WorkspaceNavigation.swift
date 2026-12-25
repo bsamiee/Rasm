@@ -167,7 +167,7 @@ struct WorkspaceNavigationView: View {
                     case nil: ()
                     }
                 }.onHoverIntent { admitted in hovered = admitted ? peek.id : hovered == peek.id ? nil : hovered }.position(x: hit.midX, y: hit.midY).help(peek.item.titles.formatted())
-                    .accessibilityLabel("Center \(peek.item.titles.formatted())")
+                    .accessibilityLabel(Text("Center \(peek.item.titles.formatted())", bundle: .module))
             }
             ForEach(tabs) { tab in
                 let group = tab.group
@@ -179,13 +179,14 @@ struct WorkspaceNavigationView: View {
                     }
                 }
                 ViewThatFits(in: .horizontal) {
-                    OptionControl("Windows", items: items, selection: .single(selection), presentation: .segmented).fixedSize(horizontal: true, vertical: false)
-                    OptionControl("Windows", items: items, selection: .single(selection))
+                    OptionControl(LocalizedStringResource("Windows", bundle: .module), items: items, selection: .single(selection), presentation: .segmented).fixedSize(
+                        horizontal: true, vertical: false)
+                    OptionControl(LocalizedStringResource("Windows", bundle: .module), items: items, selection: .single(selection))
                 }.environment(\.layoutDirection, layoutDirection).frame(width: tab.band.width, height: tab.band.height).position(x: tab.band.midX, y: tab.band.midY)
             }
             workspaceBand.map { workspaceBand in
                 Picker(
-                    "Workspace",
+                    LocalizedStringResource("Workspace", bundle: .module),
                     selection: Binding(get: { navigation.workspace }, set: { destination in send(.execute(command: .workspace(action: .switchTo(slot: destination.slot, on: destination.surface)))) })
                 ) { ForEach(navigation.workspaces, id: \.self) { workspace in Text(workspace.navigationTitle).tag(workspace) } }.labelsHidden().pickerStyle(.menu).environment(
                     \.layoutDirection, layoutDirection
@@ -197,4 +198,4 @@ struct WorkspaceNavigationView: View {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension LogicalWorkspaceKey { fileprivate var navigationTitle: String { String(localized: "Workspace \(slot.rawValue)") } }
+extension LogicalWorkspaceKey { fileprivate var navigationTitle: String { String(localized: "Workspace \(slot.rawValue)", bundle: .module) } }

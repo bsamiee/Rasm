@@ -175,7 +175,9 @@ struct SwitcherPanelView: View {
         let shape = theme.surfaceShape(.control)
         return HStack(spacing: theme.spacing.sm) {
             Image(systemName: "magnifyingglass").foregroundStyle(theme.colors.secondary).accessibilityHidden(true)
-            TextField("Filter windows", text: query).textFieldStyle(.plain).focused($field, equals: .search).onKeyPress(keys: [.upArrow, .downArrow], phases: [.down, .repeat]) { press in
+            TextField(LocalizedStringResource("Filter windows", bundle: .module), text: query).textFieldStyle(.plain).focused($field, equals: .search).onKeyPress(
+                keys: [.upArrow, .downArrow], phases: [.down, .repeat]
+            ) { press in
                 switch (press.heldModifiers.isEmpty && !isComposing && selected != nil, press.key) {
                 case (true, .upArrow):
                     dispatch(.navigate(.up))
@@ -214,7 +216,7 @@ struct SwitcherPanelView: View {
                         }.buttonStyle(.plain).id(profile.slot).accessibilityAddTraits(isCurrent ? .isSelected : [])
                     }
                 }
-            }.scrollIndicators(.hidden).scrollBounceBehavior(.basedOnSize).fixedSize(horizontal: false, vertical: true).accessibilityLabel("Window filters").onChange(
+            }.scrollIndicators(.hidden).scrollBounceBehavior(.basedOnSize).fixedSize(horizontal: false, vertical: true).accessibilityLabel(Text("Window filters", bundle: .module)).onChange(
                 of: state.profile.slot, initial: true
             ) { _, slot in position.scrollTo(slot) }
         }
@@ -223,15 +225,15 @@ struct SwitcherPanelView: View {
     private func previewPane(_ candidate: SwitcherCandidate?) -> some View {
         let outcome = candidate.flatMap(previewOutcome)
         let shape = theme.surfaceShape(.panel)
-        let empty: LocalizedStringKey = state.query.isEmpty ? "No windows" : "No matching windows"
+        let empty: LocalizedStringResource = state.query.isEmpty ? LocalizedStringResource("No windows", bundle: .module) : LocalizedStringResource("No matching windows", bundle: .module)
         return shape.fill(theme.colors.surface).overlay {
             switch candidate {
             case let candidate?: SwitcherPicture(candidate: candidate, outcome: outcome, quality: .preview)
-            case nil: ContentUnavailableView(empty, systemImage: state.query.isEmpty ? "macwindow" : "magnifyingglass")
+            case nil: ContentUnavailableView { Label(empty, systemImage: state.query.isEmpty ? "macwindow" : "magnifyingglass") }
             }
         }.clipShape(shape).hairlineBorder(theme.colors.borderSubtle, in: shape).onGeometryChange(for: CGSize.self, of: \.size) { size in previewSize = size }.layoutPriority(-1).accessibilityElement(
             children: .ignore
-        ).accessibilityLabel(candidate.map { item in Text("Preview of \(item.label)") } ?? Text(empty)).accessibilityValue(outcome?.status ?? Text("")).allowsHitTesting(false)
+        ).accessibilityLabel(candidate.map { item in Text("Preview of \(item.label)", bundle: .module) } ?? Text(empty)).accessibilityValue(outcome?.status ?? Text("")).allowsHitTesting(false)
     }
 
     private func roster(_ items: [SwitcherCandidate], layout: SwitcherTileLayout) -> some View {
@@ -248,7 +250,8 @@ struct SwitcherPanelView: View {
             }.scrollTargetLayout()
         }.scrollPosition($scroll).onScrollTargetVisibilityChange(idType: SwitcherCandidate.Target.self) { visible = Set($0) }.scrollIndicators(.hidden).scrollBounceBehavior(.basedOnSize).fixedSize(
             horizontal: false, vertical: true
-        ).focusable(!items.isEmpty).focusEffectDisabled().focused($field, equals: .selection).accessibilityLabel("Window results").onChange(of: selected?.target, initial: true) { _, target in
+        ).focusable(!items.isEmpty).focusEffectDisabled().focused($field, equals: .selection).accessibilityLabel(Text("Window results", bundle: .module)).onChange(of: selected?.target, initial: true)
+        { _, target in
             switch target {
             case let item?: scroll.scrollTo(id: item, anchor: .center)
             case nil: ()
@@ -264,17 +267,17 @@ struct SwitcherPanelView: View {
                     Menu {
                         SwitcherActions(candidate: candidate, session: state.id, send: send)
                     } label: {
-                        Label("Window actions", systemImage: "ellipsis.circle").labelStyle(.iconOnly)
+                        Label(LocalizedStringResource("Window actions", bundle: .module), systemImage: "ellipsis.circle").labelStyle(.iconOnly)
                     }.menuStyle(.button).buttonStyle(.borderless)
                 }
             }
             Spacer(minLength: 0)
             thumbnails.isDenied
-                ? Button("Show Window Previews…") {
+                ? Button(LocalizedStringResource("Show Window Previews…", bundle: .module)) {
                     dispatch(.cancel)
                     openURL(Permission.screenCapture.settingsURL)
-                }.buttonStyle(.borderless).help("Opens the Screen Recording settings, where this app can be turned on.") : nil
-            Text("^[\(count) result](inflect: true)").fixedSize().monospacedDigit().foregroundStyle(theme.colors.secondary)
+                }.buttonStyle(.borderless).help(Text("Opens the Screen Recording settings, where this app can be turned on.", bundle: .module)) : nil
+            Text("^[\(count) result](inflect: true)", bundle: .module).fixedSize().monospacedDigit().foregroundStyle(theme.colors.secondary)
         }.font(theme.typography.caption)
     }
 
@@ -370,11 +373,11 @@ private struct SwitcherTile: View {
 
     var body: some View {
         let facts: [Text?] = [
-            candidate.subtitle.map { name in Text(verbatim: name) }, desktop?.title, count > 1 ? Text("^[\(count) window](inflect: true)") : nil, candidate.isMinimized ? Text("Minimized") : nil,
-            candidate.isHidden ? Text("Hidden") : nil
+            candidate.subtitle.map { name in Text(verbatim: name) }, desktop?.title, count > 1 ? Text("^[\(count) window](inflect: true)", bundle: .module) : nil,
+            candidate.isMinimized ? Text("Minimized", bundle: .module) : nil, candidate.isHidden ? Text("Hidden", bundle: .module) : nil
         ]
         let stated = facts.compactMap(\.self)
-        let summary = stated.dropFirst().reduce(stated.first ?? Text(verbatim: "")) { text, value in Text("\(text), \(value)") }
+        let summary = stated.dropFirst().reduce(stated.first ?? Text(verbatim: "")) { text, value in Text("\(text), \(value)", bundle: .module) }
         let shape = theme.surfaceShape(.card)
         let imageShape = theme.surfaceShape(.control)
         Button {
@@ -477,8 +480,8 @@ extension SwitcherThumbnails.Outcome {
 
     fileprivate var status: Text? {
         switch self {
-        case .noPermission: Text("Screen recording access required")
-        case .noFrame: Text("Preview unavailable")
+        case .noPermission: Text("Screen recording access required", bundle: .module)
+        case .noFrame: Text("Preview unavailable", bundle: .module)
         case .captured: nil
         }
     }
@@ -487,22 +490,22 @@ extension SwitcherThumbnails.Outcome {
 extension SwitcherState.Desktop {
     fileprivate var title: Text {
         switch self {
-        case .ordinal(let ordinal): Text("Desktop \(ordinal)")
-        case .fullscreen: Text("Full Screen")
+        case .ordinal(let ordinal): Text("Desktop \(ordinal)", bundle: .module)
+        case .fullscreen: Text("Full Screen", bundle: .module)
         }
     }
 }
 
 extension SystemWindowCommand {
-    fileprivate var presentation: (title: LocalizedStringKey, shortcut: KeyboardShortcut, role: ButtonRole?) {
-        let name: LocalizedStringKey =
+    fileprivate var presentation: (title: LocalizedStringResource, shortcut: KeyboardShortcut, role: ButtonRole?) {
+        let name: LocalizedStringResource =
             switch self {
-            case .close: "Close"
-            case .minimize: "Minimize"
-            case .minimizeOthers: "Minimize Others"
-            case .fullscreen: "Fullscreen"
-            case .hide: "Hide App"
-            case .quit: "Quit App"
+            case .close: LocalizedStringResource("Close", bundle: .module)
+            case .minimize: LocalizedStringResource("Minimize", bundle: .module)
+            case .minimizeOthers: LocalizedStringResource("Minimize Others", bundle: .module)
+            case .fullscreen: LocalizedStringResource("Fullscreen", bundle: .module)
+            case .hide: LocalizedStringResource("Hide App", bundle: .module)
+            case .quit: LocalizedStringResource("Quit App", bundle: .module)
             }
         let binding = switcherShortcut
         let shortcut = KeyboardShortcut(KeyEquivalent(binding.key), modifiers: EventModifiers(binding.modifiers))

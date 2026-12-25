@@ -30,23 +30,31 @@ struct ZoneLayoutEditorView: View {
         let zones = model.layout.resolvedZoneRects(in: reference)
         let outline = theme.surfaceShape(.panel)
         VStack(alignment: .leading, spacing: theme.spacing.section) {
-            TextField("Layout Name", text: $model.name).textFieldStyle(.bordered)
+            TextField(LocalizedStringResource("Layout Name", bundle: .module), text: $model.name).textFieldStyle(.bordered)
             HStack(spacing: theme.spacing.item) {
-                Picker("Mode", selection: Binding(get: { model.mode.kind }, set: { apply(.convert(to: $0)) })) {
+                Picker(LocalizedStringResource("Mode", bundle: .module), selection: Binding(get: { model.mode.kind }, set: { apply(.convert(to: $0)) })) {
                     ForEach(ZoneEditorMode.Kind.allCases, id: \.self) { kind in Text(ZoneEdit.convert(to: kind).traits.title).tag(kind) }
                 }.pickerStyle(.segmented)
                 switch model.mode {
                 case .grid: EmptyView()
                 case .canvas:
                     actions([.add(reference.insetBy(dx: reference.width / 4, dy: reference.height / 4))])
-                    Menu("Select Zone") { ForEach(zones.indices, id: \.self) { zone in Button("Zone \(zone + 1)") { model.selection = [zone] } } }.disabled(zones.isEmpty)
+                    Menu(LocalizedStringResource("Select Zone", bundle: .module)) {
+                        ForEach(zones.indices, id: \.self) { zone in Button(LocalizedStringResource("Zone \(zone + 1)", bundle: .module)) { model.selection = [zone] } }
+                    }.disabled(zones.isEmpty)
                 }
                 let selected = model.selection.sorted()
                 let merge = [ZoneEdit.merge(model.selection)].filter(model.offers)
                 let groups = selected.map { (zone: $0, edits: zoneActions($0)) }.filter { !$0.edits.isEmpty }
-                Menu("Zone Actions") {
+                Menu(LocalizedStringResource("Zone Actions", bundle: .module)) {
                     actions(merge)
-                    ForEach(groups, id: \.zone) { group in Section("Zone \(group.zone + 1)") { actions(group.edits) } }
+                    ForEach(groups, id: \.zone) { group in
+                        Section {
+                            actions(group.edits)
+                        } header: {
+                            Text("Zone \(group.zone + 1)", bundle: .module)
+                        }
+                    }
                 }.disabled(merge.isEmpty && groups.isEmpty)
             }
             HUDCanvasLayout(referenceSize: reference.size, minimumTileEdge: theme.spacing.xl) {
@@ -58,21 +66,23 @@ struct ZoneLayoutEditorView: View {
             }.coordinateSpace(.named(canvasSpace)).environment(\.layoutDirection, .leftToRight)
             Grid(alignment: .leading, horizontalSpacing: theme.spacing.item, verticalSpacing: theme.spacing.item) {
                 GridRow {
-                    Toggle("Show Spacing", isOn: $model.showSpacing)
+                    Toggle(LocalizedStringResource("Show Spacing", bundle: .module), isOn: $model.showSpacing)
                     NumericScale(in: metrics.spacingRange, step: metrics.spacingStep).map { scale in
                         ValueSlider(LocalizedStringResource("Spacing", bundle: .module), value: $model.spacing, scale: scale, unit: Text("pt", bundle: .module))
                     }
                 }
                 GridRow {
-                    Picker("Overlap", selection: $model.overlappingAlgorithm) { ForEach(OverlappingZonesAlgorithm.allCases, id: \.self) { algorithm in Text(algorithm.title).tag(algorithm) } }
+                    Picker(LocalizedStringResource("Overlap", bundle: .module), selection: $model.overlappingAlgorithm) {
+                        ForEach(OverlappingZonesAlgorithm.allCases, id: \.self) { algorithm in Text(algorithm.title).tag(algorithm) }
+                    }
                     NumericScale(in: metrics.sensitivityRange, step: metrics.sensitivityStep).map { scale in
                         ValueSlider(LocalizedStringResource("Sensitivity", bundle: .module), value: $model.sensitivityRadius, scale: scale, unit: Text("pt", bundle: .module))
                     }
                 }
                 GridRow {
-                    Picker("Hotkey", selection: $model.quickHotkey) {
-                        Text("None").tag(Int?.none)
-                        ForEach(0...9, id: \.self) { digit in Text("\(digit)").tag(Int?.some(digit)) }
+                    Picker(LocalizedStringResource("Hotkey", bundle: .module), selection: $model.quickHotkey) {
+                        Text("None", bundle: .module).tag(Int?.none)
+                        ForEach(0...9, id: \.self) { digit in Text(verbatim: "\(digit)").tag(Int?.some(digit)) }
                     }
                 }
             }
@@ -88,7 +98,7 @@ struct ZoneLayoutEditorView: View {
                 ForEach(grid.dividers(along: axis), id: \.index) { divider in
                     let isAcross = axis == .horizontal
                     let unit = isAcross ? CGPoint(x: divider.position, y: divider.crossPosition) : CGPoint(x: divider.crossPosition, y: divider.position)
-                    let title: Text = isAcross ? Text("Column divider \(divider.index + 1)") : Text("Row divider \(divider.index + 1)")
+                    let title: Text = isAcross ? Text("Column divider \(divider.index + 1)", bundle: .module) : Text("Row divider \(divider.index + 1)", bundle: .module)
                     ZoneGeometryHandle(kind: .divider(axis), space: canvasSpace, title: title, value: Text(divider.position, format: .percent.precision(.fractionLength(1)))) { translation, isFinal in
                         let delta = translation[keyPath: axis.lanes.length] / size[keyPath: axis.lanes.length]
                         apply(.moveDivider(divider.index, along: axis, to: divider.position + delta), undoingTo: isFinal ? origin : nil)
@@ -99,13 +109,13 @@ struct ZoneLayoutEditorView: View {
             let frame = canvas.fitting(canvas.zones[zone], minimumSize: minimumSize)
             let scale = CGSize(width: size.width / reference.width, height: size.height / reference.height)
             ZoneGeometryHandle(
-                kind: .move, space: canvasSpace, title: Text("Move zone \(zone + 1)"),
-                value: Text("\(frame.minX, format: .number.precision(.fractionLength(0))) from left, \(frame.minY, format: .number.precision(.fractionLength(0))) from top")
+                kind: .move, space: canvasSpace, title: Text("Move zone \(zone + 1)", bundle: .module),
+                value: Text("\(frame.minX, format: .number.precision(.fractionLength(0))) from left, \(frame.minY, format: .number.precision(.fractionLength(0))) from top", bundle: .module)
             ) { translation, isFinal in apply(.reshape(zone, to: frame.offsetBy(dx: translation.width / scale.width, dy: translation.height / scale.height)), undoingTo: isFinal ? origin : nil) }
             .position(x: frame.midX * scale.width, y: frame.midY * scale.height)
             ZoneGeometryHandle(
-                kind: .resize, space: canvasSpace, title: Text("Resize zone \(zone + 1)"),
-                value: Text("\(frame.width, format: .number.precision(.fractionLength(0))) wide, \(frame.height, format: .number.precision(.fractionLength(0))) high")
+                kind: .resize, space: canvasSpace, title: Text("Resize zone \(zone + 1)", bundle: .module),
+                value: Text("\(frame.width, format: .number.precision(.fractionLength(0))) wide, \(frame.height, format: .number.precision(.fractionLength(0))) high", bundle: .module)
             ) { translation, isFinal in
                 let width = min(max(minimumSize.width, frame.width + translation.width / scale.width), reference.maxX - frame.minX)
                 let height = min(max(minimumSize.height, frame.height + translation.height / scale.height), reference.maxY - frame.minY)
@@ -121,7 +131,7 @@ struct ZoneLayoutEditorView: View {
         let toggle = ZoneEdit.toggle(zone)
         let edits = zoneActions(zone) + [.merge(model.selection)].filter(model.offers)
         let primary = edits.first ?? toggle
-        let title = Text("Zone \(zone + 1)")
+        let title = Text("Zone \(zone + 1)", bundle: .module)
         let selected = model.selection.contains(zone)
         let tile = theme.surfaceShape(.control)
         let halo = selected ? theme.colors.accent : theme.colors.borderSubtle
@@ -304,12 +314,12 @@ private struct WorkspaceLaunchDraft: Equatable, Sendable {
         case url
         case executable
 
-        var traits: (title: LocalizedStringKey, field: LocalizedStringKey) {
+        var traits: (title: LocalizedStringResource, field: LocalizedStringResource) {
             switch self {
-            case .application: ("Application", "Bundle Identifier")
-            case .document: ("Document", "File Path")
-            case .url: ("URL", "URL")
-            case .executable: ("Executable", "Executable Path")
+            case .application: (LocalizedStringResource("Application", bundle: .module), LocalizedStringResource("Bundle Identifier", bundle: .module))
+            case .document: (LocalizedStringResource("Document", bundle: .module), LocalizedStringResource("File Path", bundle: .module))
+            case .url: (LocalizedStringResource("URL", bundle: .module), LocalizedStringResource("URL", bundle: .module))
+            case .executable: (LocalizedStringResource("Executable", bundle: .module), LocalizedStringResource("Executable Path", bundle: .module))
             }
         }
     }
@@ -372,7 +382,7 @@ struct DesktopCaptureEditorView<WindowID: Hashable & Sendable>: View {
     var body: some View {
         let rowHeight = Typography.Role.body.defaultPointSize + theme.spacing.lg
         VStack(alignment: .leading, spacing: theme.spacing.item) {
-            TextField("Workspace Snapshot Name", text: $model.name).textFieldStyle(.bordered)
+            TextField(LocalizedStringResource("Workspace Snapshot Name", bundle: .module), text: $model.name).textFieldStyle(.bordered)
             ViewThatFits(in: .horizontal) {
                 previews
                 ScrollView(.horizontal) { previews }
@@ -382,7 +392,7 @@ struct DesktopCaptureEditorView<WindowID: Hashable & Sendable>: View {
                     Toggle(candidate.title.isEmpty ? candidate.bundleID : candidate.title, isOn: $candidate.isIncluded)
                     Spacer()
                     Text(candidate.bundleID).font(.caption.monospaced()).foregroundStyle(.secondary)
-                    Text(candidate.zones.map { zone in String(localized: "Zone \(zone + 1)") }.formatted()).font(.caption2.monospacedDigit())
+                    Text(candidate.zones.map { zone in String(localized: "Zone \(zone + 1)", bundle: .module) }.formatted()).font(.caption2.monospacedDigit())
                 }.tag(candidate.id)
             }.frame(minHeight: rowHeight, idealHeight: rowHeight * CGFloat(min(metrics.maxVisibleCandidateRows, max(1, model.candidates.count))))
             model.candidates.first(where: { $0.id == model.selectedID }).map { selected in
@@ -419,13 +429,15 @@ private struct WorkspaceLaunchTargetEditor: View {
 
     var body: some View {
         let traits = draft.kind.traits
-        GroupBox("Launch Target") {
+        GroupBox(LocalizedStringResource("Launch Target", bundle: .module)) {
             VStack(alignment: .leading, spacing: theme.spacing.item) {
-                Picker("Kind", selection: $draft.kind) { ForEach(WorkspaceLaunchDraft.Kind.allCases, id: \.self) { kind in Text(kind.traits.title).tag(kind) } }
+                Picker(LocalizedStringResource("Kind", bundle: .module), selection: $draft.kind) {
+                    ForEach(WorkspaceLaunchDraft.Kind.allCases, id: \.self) { kind in Text(kind.traits.title).tag(kind) }
+                }
                 HStack {
                     TextField(traits.field, text: $draft.value).textFieldStyle(.bordered)
                     switch draft.kind {
-                    case .document, .executable: Button("Choose File…") { isChoosingFile = true }
+                    case .document, .executable: Button(LocalizedStringResource("Choose File…", bundle: .module)) { isChoosingFile = true }
                     case .application, .url: EmptyView()
                     }
                 }
@@ -443,21 +455,22 @@ private struct WorkspaceLaunchTargetEditor: View {
                                         } set: { value in
                                             draft.arguments[id: argument.id]?.value = value
                                         }
-                                        TextField("Argument \(index + 1)", text: value, axis: .vertical).textFieldStyle(.bordered).lineLimit(metrics.argumentLineLimit)
+                                        TextField(LocalizedStringResource("Argument \(index + 1)", bundle: .module), text: value, axis: .vertical).textFieldStyle(.bordered).lineLimit(
+                                            metrics.argumentLineLimit)
                                         Button(role: .destructive) {
                                             draft.arguments.remove(id: argument.id)
                                         } label: {
-                                            Label("Remove Argument \(index + 1)", systemImage: "minus.circle")
+                                            Label(LocalizedStringResource("Remove Argument \(index + 1)", bundle: .module), systemImage: "minus.circle")
                                         }.labelStyle(.iconOnly)
                                     }
                                 }
                             }
                         }.frame(idealHeight: CGFloat(min(draft.arguments.count, metrics.maxVisibleArgumentRows)) * (Typography.Role.body.defaultPointSize + theme.spacing.lg))
-                    Button("Add Argument", systemImage: "plus") { draft.addArgument() }
+                    Button(LocalizedStringResource("Add Argument", bundle: .module), systemImage: "plus") { draft.addArgument() }
                 }
                 Group {
                     fileError.map { Text($0) }
-                    draft.target == nil ? Text("Enter a valid \(Text(traits.field)) to save this launch target.") : nil
+                    draft.target == nil ? Text("Enter a valid \(Text(traits.field)) to save this launch target.", bundle: .module) : nil
                 }.font(theme.typography.caption).foregroundStyle(.secondary)
             }
         }.fileImporter(isPresented: $isChoosingFile, allowedContentTypes: [.item]) { result in
@@ -521,12 +534,12 @@ extension GridZoneModel {
 }
 
 extension OverlappingZonesAlgorithm {
-    fileprivate var title: LocalizedStringKey {
+    fileprivate var title: LocalizedStringResource {
         switch self {
-        case .smallest: "Smallest"
-        case .largest: "Largest"
-        case .positional: "Positional"
-        case .closestCenter: "Closest Center"
+        case .smallest: LocalizedStringResource("Smallest", bundle: .module)
+        case .largest: LocalizedStringResource("Largest", bundle: .module)
+        case .positional: LocalizedStringResource("Positional", bundle: .module)
+        case .closestCenter: LocalizedStringResource("Closest Center", bundle: .module)
         }
     }
 }
@@ -541,12 +554,12 @@ extension DisplayDirection {
         }
     }
 
-    fileprivate var editorTitle: LocalizedStringKey {
+    fileprivate var editorTitle: LocalizedStringResource {
         switch self {
-        case .left: "Adjust Left"
-        case .right: "Adjust Right"
-        case .up: "Adjust Up"
-        case .down: "Adjust Down"
+        case .left: LocalizedStringResource("Adjust Left", bundle: .module)
+        case .right: LocalizedStringResource("Adjust Right", bundle: .module)
+        case .up: LocalizedStringResource("Adjust Up", bundle: .module)
+        case .down: LocalizedStringResource("Adjust Down", bundle: .module)
         }
     }
 }

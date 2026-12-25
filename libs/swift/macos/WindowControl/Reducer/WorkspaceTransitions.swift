@@ -595,7 +595,7 @@ extension DesktopState {
                 let focusID =
                     preferred ?? layoutWorkspaces[destination]?.focused.flatMap { id in windows[id].map({ isProjectedVisible($0) }) == true ? id : nil }
                     ?? arrivals.first { isProjectedVisible($0) }?.id
-                let toast = DesktopEffect.flashToast(title: String(localized: "Workspace \(destination.slot.rawValue)"), subtitle: nil, displayID: display.id)
+                let toast = DesktopEffect.flashToast(title: String(localized: "Workspace \(destination.slot.rawValue)", bundle: .module), subtitle: nil, displayID: display.id)
                 return cancelled + reconcile(destination, focusing: focusID, explicitly: preferred != nil) + (leavesFocus && focusID == nil ? observeFocus(nil) : []) + (switching ? [toast] : [])
             } ?? []
         default: return accepts(destination) ? requestSpace(for: destination) : []
@@ -632,7 +632,7 @@ extension DesktopState {
 
     mutating func captureWorkspaceLayout(named name: String, id: WorkspaceLayoutSnapshot.ID) -> [DesktopEffect] {
         let snapshot = captureModel(named: name, id: id).snapshot
-        let toast: DesktopEffect = .flashToast(title: name, subtitle: String(localized: "Captured \(snapshot.apps.count) windows"), displayID: activeDisplayID)
+        let toast: DesktopEffect = .flashToast(title: name, subtitle: String(localized: "Captured \(snapshot.apps.count) windows", bundle: .module), displayID: activeDisplayID)
         return saveWorkspaceLayout(snapshot) + [toast]
     }
 
@@ -785,8 +785,9 @@ extension DesktopState {
         pendingWorkspacePlacement.flatMap { plan in
             let progress = plan.progress
             return previous.pendingWorkspacePlacement?.progress != progress
-                ? .flashToast(title: plan.layout.name, subtitle: String(localized: "\(progress.placed) placed, \(progress.pending) pending, \(progress.failed) failed"), displayID: activeDisplayID)
-                : nil
+                ? .flashToast(
+                    title: plan.layout.name, subtitle: String(localized: "\(progress.placed) placed, \(progress.pending) pending, \(progress.failed) failed", bundle: .module),
+                    displayID: activeDisplayID) : nil
         }
     }
 }
