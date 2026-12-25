@@ -51,11 +51,11 @@ ${body}`,
                 ...Struct.Record(['testResults', 'artifactsName'], ''),
                 assets: posix.join(posix.dirname(file), 'obj/project.assets.json'),
                 ...Struct.Record(['benchmarks', 'declared', 'references', 'inputs', 'imports', 'testInputs', 'supplied', 'assemblies', 'bases', 'packages', 'locks', 'restored', 'platforms', 'implicit', 'nativeAssets', 'nativeRuntimes', 'testPackages', 'environment', 'runtime', 'externalPaths', 'checks'], []),
+                lookups: Struct.Record(['missing', 'present', 'variables'], []),
                 ...node,
             })),
             solutions: {},
             failures: [],
-            ...Struct.Record(['missing', 'present', 'variables'], []),
         }),
     }));
 

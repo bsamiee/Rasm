@@ -7,7 +7,7 @@ import { test } from '#/msbuild-analyzer';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const Report = Schema.fromJsonString(Schema.Struct({ nodes: Schema.Array(Schema.StructWithRest(Schema.Struct({ file: Schema.String }), [Schema.Record(Schema.String, Schema.Unknown)])), variables: Schema.Array(Schema.String) }));
+const Report = Schema.fromJsonString(Schema.Struct({ nodes: Schema.Array(Schema.StructWithRest(Schema.Struct({ file: Schema.String, lookups: Schema.Struct(Struct.Record(['missing', 'present', 'variables'], Schema.Array(Schema.String))) }), [Schema.Record(Schema.String, Schema.Unknown)])) }));
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -129,29 +129,35 @@ const CASES: Record.ReadonlyRecord<string, readonly [text: string, node: Record.
     'requested/App/App.csproj': [project(properties({ Stamp: '$(ProofSchemaRoot)$(ProofSchemaEdition)' }), '<ItemGroup><ProjectReference Include="../Core/Core.csproj" /></ItemGroup>'), { environment: expect.arrayContaining(['ProofSchemaRoot']) }],
 };
 
-const it = test.extend('evaluated', { scope: 'file' }, ({ fileWorkspace }) => {
-    const { root } = fileWorkspace.write({ ...SUPPORT, ...Record.map(CASES, ([text]) => text) });
-    const analyzer = join(fileURLToPath(import.meta.resolve('@rasm/nx-dotnet/package.json')), '../msbuild/dist/MsbuildAnalyzer.dll');
-    execFileSync(...fileWorkspace.spawned('dotnet', ['restore', 'apps/Lib/Lib.csproj'], { stdio: 'ignore' }));
-    const [command, words, options] = fileWorkspace.spawned('dotnet', [analyzer, root], { encoding: 'utf-8', input: Record.keys(CASES).join('\n') });
-    return Schema.decodeSync(Report)(execFileSync(command, words, { ...options, env: { ...options.env, ProofSchemaRoot: 'schemas', ProofUnrelated: 'other' } }));
-});
+const it = test
+    .extend('evaluate', { scope: 'file' }, ({ fileWorkspace }) => {
+        const { root } = fileWorkspace.write({ ...SUPPORT, ...Record.map(CASES, ([text]) => text) });
+        const analyzer = join(fileURLToPath(import.meta.resolve('@rasm/nx-dotnet/package.json')), '../msbuild/dist/MsbuildAnalyzer.dll');
+        execFileSync(...fileWorkspace.spawned('dotnet', ['restore', 'apps/Lib/Lib.csproj'], { stdio: 'ignore' }));
+        return (input: string) => {
+            const [command, words, options] = fileWorkspace.spawned('dotnet', [analyzer, root], { encoding: 'utf-8', input });
+            return Schema.decodeSync(Report)(execFileSync(command, words, { ...options, env: { ...options.env, ProofSchemaRoot: 'schemas', ProofUnrelated: 'other' } })).nodes;
+        };
+    })
+    .extend('nodes', { scope: 'file' }, ({ evaluate }) => evaluate(Record.keys(CASES).join('\n')));
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
 describe('MsbuildAnalyzer', () => {
-    it.for(Record.toEntries(CASES))('evaluates %s', ([file, [, node]], { evaluated }) => {
-        expect(evaluated.nodes.find((held) => held.file === file)).toMatchObject(node);
+    it.for(Record.toEntries(CASES))('evaluates %s', ([file, [, node]], { nodes }) => {
+        expect(nodes.find((held) => held.file === file)).toMatchObject(node);
     });
 
-    it('evaluates the requested projects and those they reference, naming the variables evaluation read', ({ evaluated: { nodes, variables } }) => {
-        expect(
-            nodes
-                .map(Struct.get('file'))
-                .filter((file) => file.startsWith('requested/'))
-                .toSorted(),
-        ).toStrictEqual(['requested/App/App.csproj', 'requested/Core/Core.csproj']);
-        expect(variables).toStrictEqual(expect.arrayContaining(['ProofSchemaRoot', 'ProofSchemaEdition']));
-        expect(variables).not.toContain('ProofUnrelated');
+    it('names for each project the variables its own evaluation read, those of one it references apart', ({ nodes }) => {
+        const read = Record.fromIterableWith(nodes, ({ file, lookups }) => [file, lookups.variables.filter((name) => name.startsWith('Proof')).toSorted()]);
+
+        expect([read['requested/App/App.csproj'], read['requested/Core/Core.csproj']]).toStrictEqual([['ProofSchemaEdition', 'ProofSchemaRoot'], []]);
+    });
+
+    it.for([
+        { held: 'none', input: 'requested/App/App.csproj', evaluated: ['requested/App/App.csproj', 'requested/Core/Core.csproj'] },
+        { held: 'the project it references', input: 'requested/App/App.csproj\n\nrequested/Core/Core.csproj', evaluated: ['requested/App/App.csproj'] },
+    ])('evaluates a project with those it references, holding $held', ({ input, evaluated }, { evaluate }) => {
+        expect(evaluate(input).map(Struct.get('file')).toSorted()).toStrictEqual(evaluated);
     });
 });

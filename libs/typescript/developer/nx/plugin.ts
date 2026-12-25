@@ -158,7 +158,7 @@ const createGraphMemory = () => ({
     bins: new Map<string, string | null>(),
     workspaces: new Map<string, WorkspacePatterns>(),
     closures: new Map<string, ReturnType<typeof implementation>>(),
-    answers: new Map<string, Map<string, Effect.Effect<ReadonlyMap<string, Result.Result<unknown, Error>>, Error | readonly Error[], Runtime['Services']>>>(),
+    answers: new Map<string, Map<string, Effect.Effect<ReadonlyMap<string, Result.Result<unknown, Error>>, Error>>>(),
     imports: { scans: new Map<string, { readonly static: readonly string[]; readonly dynamic: readonly string[] }>(), targets: new Map<string, Map<string, Result.Result<string, string | undefined>>>(), manifests: new Map<string, Map<string, string | undefined>>(), walks: new Map<string, ImportResult>() },
 });
 
@@ -235,7 +235,12 @@ const answerFiles = Effect.fnUntraced(function* <A, I>(workspaceRoot: string, { 
         const stamps = yield* stampTracked(workspaceRoot, stored.map(Struct.get('tracked')));
         const held = stored.filter(({ stamp }, index) => stamp === stamps[index]);
         const stale = Array.difference(claimed, held.map(Struct.get('file')));
-        const answered: Record.ReadonlyRecord<string, Result.Result<A, Error>> = Array.isReadonlyArrayNonEmpty(stale) ? yield* answer(stale) : {};
+        const answered: Record.ReadonlyRecord<string, Result.Result<A, Error>> = Array.isReadonlyArrayNonEmpty(stale)
+            ? yield* Effect.flatMap(
+                  Effect.promise(() => import('#/runtime')),
+                  ({ Runtime }) => Runtime.provide(answer(stale)),
+              )
+            : {};
         const unanswered = Array.difference(stale, Record.keys(answered)).map((file) => [file, Result.fail(new Cause.NoSuchElementError(`${name} answered nothing for ${file}`))] as const);
         const results = [...Record.toEntries(answered), ...unanswered].map(([file, result]) => [file, Result.flatMap(result, (stated) => Result.map(encode(stated), (encoded) => ({ file, answer: encoded, tracked: track(stated, file) })))] as const);
         const kept = Array.filterMap(results, ([, result]) => result);

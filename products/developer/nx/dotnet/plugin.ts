@@ -1,5 +1,5 @@
 import { readdirSync, statSync } from 'node:fs';
-import { basename, posix, resolve } from 'node:path';
+import { basename, posix } from 'node:path';
 import { platform } from 'node:process';
 import { DependencyType, escapeGlob, type ProjectGraphExternalNode, type RawProjectGraphDependency, type TargetConfiguration } from '@nx/devkit';
 import { hashObject } from '@nx/devkit/internal';
@@ -34,11 +34,11 @@ const plugin = Plugin({
     technology: 'dotnet',
     versionActions: true,
     dependencies: true,
-    nodes: Effect.fnUntraced(function* (missed, context) {
-        const { options, workspaceRoot } = context;
+    nodes: Effect.fnUntraced(function* (_missed, context) {
+        const { options } = context;
         const [{ MSBuild }, { MsbuildAnalyzer }] = yield* Effect.promise(() => Promise.all([import('#/msbuild'), import('#/msbuild-analyzer')]));
         const solutions = context.configFiles.filter((file) => !isProject(file));
-        const evaluation = yield* MSBuild.evaluate(context, missed);
+        const evaluation = yield* MSBuild.evaluate(context);
         const { stamp } = evaluation;
         const buildWeight = Option.getOrElse(yield* MsbuildAnalyzer.maxCpuCount, () => context.cores);
         const nodes = evaluation.nodes.map((node) => {
@@ -86,7 +86,8 @@ const plugin = Plugin({
             },
         });
         const results = {
-            ...Record.map(evaluation.solutions, ({ members: stated, inputs, upgrade, configurations }, file) => () => {
+            ...Record.map(evaluation.solutions, (answer, file) => () => {
+                const { members: stated, inputs, upgrade, configurations } = answer;
                 const members = stated.filter(NxWorkspace.isContained);
                 const root = posix.dirname(file);
                 const solution = posix.basename(file);
@@ -107,7 +108,7 @@ const plugin = Plugin({
                             ],
                         },
                     },
-                    ...stamp(root, { files: [...members, ...inputs, ...upgrade] }),
+                    ...stamp(answer, file),
                 };
             }),
             ...Record.fromIterableWith(nodes, (node) => [
@@ -327,7 +328,7 @@ const plugin = Plugin({
                             ...node.references.map((reference): RawProjectGraphDependency => ({ source: node.root, target: reference.root, ...(reference.declared === node.file && reference.linked ? { type: DependencyType.static, sourceFile: node.file } : { type: DependencyType.implicit }) })),
                             ...node.implicit.map(({ name }): RawProjectGraphDependency => ({ source: node.root, target: named.get(name) ?? name, type: DependencyType.implicit })),
                         ],
-                        ...stamp(node.root, { files: [...closure.map(Struct.get('file')), ...ownImports, ...node.locks], listings: releases.flatMap((notes) => Record.values(notes)), installed: [...installed, ...node.restored.map((at) => resolve(workspaceRoot, at))] }),
+                        ...stamp(node, node.file, { files: [...closure.map(Struct.get('file')), ...ownImports], listings: releases.flatMap((notes) => Record.values(notes)), installed }),
                     };
                 },
             ]),
