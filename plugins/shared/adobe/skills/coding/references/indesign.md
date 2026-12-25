@@ -373,6 +373,7 @@ InDesign runs `main` of every enabled plugin at startup regardless of panel visi
 - Plugins register `target.eventListeners.add(type, handler, false, { name })` after removing a valid `itemByName(name)`, with no release
 - Panel menu toggles invoke neither `show` nor `hide`; hidden panel listeners keep executing
 - Reading `enabled` or `checked` on Character panel actions 26996 to 27015 crashes InDesign (bulk reads included)
+- Opening a document window while Content Collector is the active tool crashes InDesign 22.1.0.51 in its `ContentDropper Tool`, a quit keeps that tool, and a write of `UITools.SELECTION_TOOL` to `toolBoxTools.currentTool` ends it
 - Once user `ID.json` exists, InDesign loads only its rows (absolute `path` rows load nothing)
 - `UnifiedPluginInstallerAgent --remove` runs while InDesign is quit
 
