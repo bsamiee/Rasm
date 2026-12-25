@@ -1,9 +1,11 @@
 import { assert, it } from '@effect/vitest';
 import { validateHtml } from '@rasm/testing/web/validate-html';
 import { Array, Effect } from 'effect';
+import { vi } from 'vitest';
 import { DonutCases } from '#/donut.cases';
 import { servedChart } from '#/fixtures/served-chart';
 import { HeatmapCases } from '#/heatmap.cases';
+import { LineCases } from '#/line.cases';
 import { LiveLineCases } from '#/live-line.cases';
 import { ScatterCases } from '#/scatter.cases';
 import { SparklineCases } from '#/sparkline.cases';
@@ -46,5 +48,17 @@ it.effect(
         const many = yield* servedChart(ScatterCases.canvas).rendered;
 
         assert.deepStrictEqual(many.state, few.state);
+    }),
+);
+
+it.effect(
+    'builds no date formatter to draw a chart again',
+    Effect.fnUntraced(function* () {
+        const { rendered } = servedChart(LineCases.persian);
+        yield* rendered;
+        const formatters = vi.spyOn(Intl, 'DateTimeFormat');
+        yield* rendered;
+
+        assert.strictEqual(formatters.mock.calls.length, 0);
     }),
 );

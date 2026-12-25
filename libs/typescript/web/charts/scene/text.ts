@@ -1,6 +1,6 @@
 import type { Format } from '@rasm/format/format';
 import type { ChartValue } from '@tanstack/charts/types';
-import { Match } from 'effect';
+import { Function, Match } from 'effect';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -8,8 +8,13 @@ const SETTINGS: ReadonlySet<string> = new Set<keyof Intl.DateTimeFormatOptions>(
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const textOf = (format: Format) => {
-    const { timeZone } = new Intl.DateTimeFormat(format.locales, format.dateTimeFormat).resolvedOptions();
+const calendarOf = Function.memoize((format: Format) => {
+    const { timeZone, calendar, locale } = new Intl.DateTimeFormat(format.locales, format.dateTimeFormat).resolvedOptions();
+    return { timeZone, calendar, firstDay: new Intl.Locale(locale).getWeekInfo().firstDay };
+});
+
+const textOf = Function.memoize((format: Format) => {
+    const { timeZone } = calendarOf(format);
     const stated = Object.keys(format.dateTimeFormat ?? {}).some((option) => !SETTINGS.has(option));
     return Match.type<ChartValue>().pipe(
         Match.when(Match.string, (value) => value),
@@ -20,8 +25,8 @@ const textOf = (format: Format) => {
             return format.date(at, stated ? undefined : { dateStyle: 'medium', ...(!zoned.equals(zoned.startOfDay()) && { timeStyle: 'medium' }) });
         }),
     );
-};
+});
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { textOf };
+export { calendarOf, textOf };
