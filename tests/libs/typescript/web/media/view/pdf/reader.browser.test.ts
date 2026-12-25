@@ -8,7 +8,7 @@ import { openCase } from '@rasm/testing/web/open-case';
 import { scanAccessibility } from '@rasm/testing/web/scan-accessibility';
 import { Pdfjs } from '@rasm/web-media/view/pdf/pdfjs';
 import { PdfReader } from '@rasm/web-media/view/pdf/reader';
-import { Effect, Predicate, Schema } from 'effect';
+import { Effect, Fiber, Predicate, Schema, Stream } from 'effect';
 import { AtomRegistry } from 'effect/reactivity';
 import { Component, UiSchema } from 'effect/ui';
 import { BrowserHost, Html } from 'effect/ui/html';
@@ -38,10 +38,35 @@ const isDocument = (value: object | null): value is PDFDocumentProxy => Predicat
 
 const documents = Effect.map(Pdfjs.open({ url: samplePdf({ pages: ['Any'] }) }, 'sample'), (opened) => Reflect.getPrototypeOf(opened)).pipe(Effect.filterOrFail(isDocument), Effect.orDie, Effect.scoped, Effect.provide(AtomRegistry.layer));
 
-const Library = Html.component({ name: 'Library', model: Schema.Struct({ url: Schema.String }), message: UiSchema.TaggedEnum({ Chosen: {} }) }).make({
-    init: () => ({ url: samplePdf({ pages: ['First document'] }) }),
-    update: { Chosen: ($) => $.evolve({ url: samplePdf({ pages: ['Second document'] }) }) },
-    view: (h, { url }) => h.div.style({ display: 'flex', blockSize: '600px' }).children(h.button.on('click', { _tag: 'Chosen' }).children('Next document'), PdfReader(h, { props: { source: { url }, page: 1, mode: PdfReader.Mode.cases.Full.make({}) } })),
+const LibraryMessage = UiSchema.TaggedEnum({ Chosen: {}, Toggled: { shown: Schema.Boolean } });
+
+const Library = Html.component({ name: 'Library', model: Schema.Struct({ url: Schema.String, shown: Schema.Boolean }), message: LibraryMessage }).make({
+    init: () => ({ url: samplePdf({ pages: ['First document', 'Its second page', 'Its third page'] }), shown: true }),
+    update: { Chosen: ($) => $.evolve({ url: samplePdf({ pages: ['Second document'] }) }), Toggled: ($, { shown }) => $.evolve({ shown }) },
+    view: (h, model) => h.div.style({ display: 'flex', blockSize: '600px' }).children(h.button.on('click', LibraryMessage.Chosen()).children('Next document'), model.shown ? PdfReader(h, { props: { source: { url: model.url }, page: 2, mode: PdfReader.Mode.cases.Full.make({}) } }) : undefined),
+});
+
+const overhear = Effect.sync(() => {
+    const said = new Set<string>();
+    const note = (text: string) => {
+        said.add(text);
+    };
+    const spies = (['error', 'warn'] as const).map((level) =>
+        vi.spyOn(console, level).mockImplementation((...parts) => {
+            note(parts.join(' '));
+        }),
+    );
+    const hear = ({ reason }: PromiseRejectionEvent) => {
+        note(`unhandled ${reason}`);
+    };
+    globalThis.addEventListener('unhandledrejection', hear);
+    onTestFinished(() => {
+        spies.forEach((spy) => {
+            spy.mockRestore();
+        });
+        globalThis.removeEventListener('unhandledrejection', hear);
+    });
+    return said;
 });
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -209,12 +234,82 @@ it.live(
 );
 
 it.live(
-    'shows another document when it is given one',
+    'shows another document when it is given one, at its last page where it has fewer',
     Effect.fnUntraced(function* () {
         const container = yield* attachElement('main');
         yield* BrowserHost.mountEffect(Component.provide(Library, AtomRegistry.layer), {}, container, { head: false });
-        yield* sees('First document');
+        yield* sees('Its second page');
         yield* act(() => button('Next document').click());
         yield* sees('Second document');
+        yield* act(() => expect.element(field).toHaveAttribute('aria-valuenow', '1'));
+    }),
+);
+
+it.live(
+    'says nothing when it is closed at any step of its start',
+    Effect.fnUntraced(function* () {
+        const said = yield* overhear;
+        const received = new EventTarget();
+        const original = globalThis.Worker;
+        vi.stubGlobal(
+            'Worker',
+            class extends original {
+                constructor(url: string | URL, options?: WorkerOptions) {
+                    super(url, options);
+                    this.addEventListener('message', () => {
+                        received.dispatchEvent(new Event('step'));
+                    });
+                }
+            },
+        );
+        onTestFinished(() => {
+            vi.unstubAllGlobals();
+        });
+        const container = yield* attachElement('main');
+        const root = yield* BrowserHost.mountEffect(Component.provide(Library, AtomRegistry.layer), {}, container, { head: false });
+        yield* sees('Its third page');
+        const close = Effect.andThen(
+            Effect.sync(() => root.send(LibraryMessage.Toggled({ shown: false }))),
+            Effect.sleep('60 millis'),
+        );
+        yield* close;
+
+        const closeAt = Effect.fnUntraced(function* (step: number) {
+            const closed = yield* Stream.fromEventListener(received, 'step').pipe(
+                Stream.take(step),
+                Stream.runDrain,
+                Effect.andThen(Effect.sync(() => root.send(LibraryMessage.Toggled({ shown: false })))),
+                Effect.as(true),
+                Effect.timeoutOrElse({ duration: '2 seconds', orElse: () => Effect.succeed(false) }),
+                Effect.forkChild({ startImmediately: true }),
+            );
+            root.send(LibraryMessage.Toggled({ shown: true }));
+            const reached = yield* Fiber.join(closed);
+            yield* close;
+            return reached;
+        });
+        const steps = yield* Stream.range(1, 200).pipe(
+            Stream.mapEffect(closeAt),
+            Stream.takeWhile((reached) => reached),
+            Stream.runCount,
+        );
+
+        assert.isAbove(steps, 5);
+        assert.deepStrictEqual([...said], []);
+    }),
+);
+
+it.live(
+    'starts at the page asked for once it is shown, and says nothing while it is not',
+    Effect.fnUntraced(function* () {
+        const said = yield* overhear;
+        const container = yield* attachElement('main', { hidden: true });
+        yield* BrowserHost.mountEffect(Component.provide(Library, AtomRegistry.layer), {}, container, { head: false });
+        yield* act(() => expect.poll(() => container.querySelectorAll('.page').length).toBe(3));
+        yield* Effect.sync(() => Object.assign(container, { hidden: false }));
+
+        yield* act(() => expect.element(field).toHaveAttribute('aria-valuenow', '2'));
+        yield* sees('Its second page');
+        assert.deepStrictEqual([...said], []);
     }),
 );

@@ -40,7 +40,7 @@ const PageRef = Html.ref('PdfReaderPage', 'input');
 
 const readNumber = Schema.decodeOption(Digits.Numeral);
 
-const label = (written: string, format: Format) => Option.match(readNumber(written), { onNone: () => written, onSome: (page) => format.number(page, { useGrouping: false }) });
+const label = (pageLabel: string, format: Format) => Option.match(readNumber(pageLabel), { onNone: () => pageLabel, onSome: (page) => format.number(page, { useGrouping: false }) });
 
 const messages = translate(
     'en',
@@ -259,7 +259,7 @@ const PdfReader = Object.assign(
                 Match.valueTags(event, {
                     Ready: ({ pageLabels, snapshot }) => $.evolve({ state: State.cases.Showing.make({ pageLabels, snapshot }) }).emit(event),
                     ViewChanged: ({ snapshot }) => $.evolve({ state: (state) => (State.guards.Showing(state) ? State.cases.Showing.make({ pageLabels: state.pageLabels, snapshot }) : state) }).emit(event),
-                    FindUpdated: ({ matchesCount, progress }) => $.evolve({ find: Option.map((held) => (progress === undefined || progress.query === held.query.pattern ? { ...held, matches: matchesCount, status: progress?.status ?? held.status } : held)) }).emit(event),
+                    FindUpdated: ({ matchesCount, progress }) => $.evolve({ find: Option.map((current) => (progress === undefined || progress.query === current.query.pattern ? { ...current, matches: matchesCount, status: progress?.status ?? current.status } : current)) }).emit(event),
                     PageRendered: () => $.emit(event),
                     Saved: () => $.emit(event),
                     SaveFailed: () => $.evolve({ saveFailed: true }).emit(event),
@@ -277,12 +277,12 @@ const PdfReader = Object.assign(
             FindChanged: ($, { query }) =>
                 Option.match($.model.find, {
                     onNone: () => $.model,
-                    onSome: (held) => {
-                        const next = { ...held, query, status: 'Pending' as const };
-                        return $.evolve({ find: Option.some(next) }).run(search(next, held.query.pattern === query.pattern ? 'Refine' : 'Find'));
+                    onSome: (current) => {
+                        const next = { ...current, query, status: 'Pending' as const };
+                        return $.evolve({ find: Option.some(next) }).run(search(next, current.query.pattern === query.pattern ? 'Refine' : 'Find'));
                     },
                 }),
-            FindStepped: ($, { previous }) => Option.match($.model.find, { onNone: () => $.model, onSome: (held) => $.run(search(held, 'Again', previous)) }),
+            FindStepped: ($, { previous }) => Option.match($.model.find, { onNone: () => $.model, onSome: (current) => $.run(search(current, 'Again', previous)) }),
             PasswordEdited: ($, { draft }) => $.evolve({ state: (state) => (State.guards.Locked(state) ? State.cases.Locked.make({ failure: state.failure, draft }) : state) }),
             PasswordSubmitted: ($) => State.matchOrElse($.model.state, { Locked: ({ failure, draft }) => $.evolve({ attempt: $.model.attempt + 1, password: Option.some(draft), state: State.cases.Unlocking.make({ failure }) }) }, () => $.model),
             PasswordDismissed: ($) => (prompting($.model.state) ? $.evolve({ state: State.cases.Opening.make({}) }).emit($.model.state.failure) : $.model),
@@ -305,8 +305,8 @@ const PdfReader = Object.assign(
                                       Showing: ({ pageLabels, snapshot }) => {
                                           const count = pageLabels.length;
                                           const current = snapshot.currentPageNumber;
-                                          const shown = text.label(Option.getOrElse(Array.get(pageLabels, current - 1), () => `${current}`));
-                                          const typed = Option.match(model.pageText, { onNone: () => shown, onSome: (entry) => entry.text });
+                                          const currentLabel = text.label(Option.getOrElse(Array.get(pageLabels, current - 1), () => `${current}`));
+                                          const typed = Option.match(model.pageText, { onNone: () => currentLabel, onSome: (entry) => entry.text });
                                           const go = (target: number) => request(Pdfjs.Action.cases.GoToPage.make({ page: Number.clamp(target, { minimum: 1, maximum: count }) }));
                                           const square = <const Id extends string>(id: Id, icon: IconNode, name: string) => ({ id, label: name, leading: Icon(h, icon), shape: 'square' as const });
                                           return ActionToolbar(h, {
@@ -339,7 +339,7 @@ const PdfReader = Object.assign(
                                                                               'aria-valuenow': `${current}`,
                                                                               'aria-valuemin': '1',
                                                                               'aria-valuemax': `${count}`,
-                                                                              'aria-valuetext': shown,
+                                                                              'aria-valuetext': currentLabel,
                                                                               'aria-invalid': missing ? 'true' : undefined,
                                                                               size: `${Array.max(Array.map(pageLabels, String.length), Number.Order)}`,
                                                                               autocomplete: 'off',

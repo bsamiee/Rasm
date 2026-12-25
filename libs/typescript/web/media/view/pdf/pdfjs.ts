@@ -96,18 +96,34 @@ const spellings = (query: string) =>
     Array.dedupe([
         query,
         ...KAF_AND_YEH.flatMap(([kaf, yeh]) => {
-            const written = query.replaceAll(/[كک]/gv, kaf).replaceAll(/[ىيی]/gv, yeh);
-            return [Digits.fold(written), ...arabicDigits.map((digits) => digits.format(written))];
+            const respelled = query.replaceAll(/[كک]/gv, kaf).replaceAll(/[ىيی]/gv, yeh);
+            return [Digits.fold(respelled), ...arabicDigits.map((digits) => digits.format(respelled))];
         }),
     ]);
 
 const pageLabel = (labels: readonly string[] | null, index: number) => Array.get(labels ?? [], index).pipe(Option.filter(String.isNonEmpty));
 
+const untilClosed = <Source extends object>(source: Source, closed: AbortSignal): Source => {
+    const { promise } = Promise.withResolvers<never>();
+    const answer = (result: Promise<unknown>) => Promise.allSettled([result]).then(() => (closed.aborted ? promise : result));
+    return new Proxy(source, {
+        get: (target, key): unknown => {
+            const member: unknown = Reflect.get(target, key, target);
+            return Predicate.isFunction(member)
+                ? (...args: readonly unknown[]): unknown => {
+                      const result: unknown = Reflect.apply(member, target, args);
+                      return result instanceof Promise ? answer(key === 'getPage' ? result.then((page: object) => untilClosed(page, closed)) : result) : result;
+                  }
+                : member;
+        },
+    });
+};
+
 const open = Effect.fn('Pdfjs.open')(function* (source: DocumentInitParameters, subject: string) {
     const pool = yield* Atom.getResult(worker);
     const task = yield* Effect.acquireRelease(
         Effect.sync(() => getDocument({ ...Record.map(PdfjsAssets.folders, (folder) => `${import.meta.env.BASE_URL}${PdfjsAssets.base}/${folder}/`), ...source, worker: pool })),
-        (loading) => Effect.forkDetach(Effect.promise(() => loading.destroy())),
+        (loading) => Effect.forkDetach(Effect.exit(Effect.promise(() => loading.destroy()))),
     );
     return yield* Effect.tryPromise({ try: () => task.promise, catch: (cause) => WebMediaError.from(classifyOpenError(cause), subject)(cause) });
 });
@@ -168,29 +184,32 @@ const Pdfjs = {
             (created) => Effect.sync(() => created.setDocument(null)),
         );
         const ready = yield* Deferred.make<void>();
-        yield* Deferred.await(ready).pipe(
-            Effect.andThen(
-                HtmlMount.size(container).pipe(
-                    Stream.runForEach(() =>
-                        Effect.sync(() => {
-                            Object.assign(viewer, { currentScaleValue: viewer.currentScaleValue }).update();
-                        }),
-                    ),
-                ),
-            ),
-            Effect.forkScoped,
-        );
+        const within = (page: number) => Number.clamp(page, { minimum: 1, maximum: document.numPages });
+        const begin = () =>
+            Queue.offerAllUnsafe(
+                updates,
+                Result.try({
+                    try: () => {
+                        viewer.setPageLabels(labels);
+                        Object.assign(viewer, Record.filter({ currentScaleValue: initialScale, scrollMode, spreadMode, currentPageNumber: UndefinedOr.map(initialPage, within) }, Predicate.isNotUndefined));
+                        return Option.toArray(decodeSnapshot(viewer)).map((snapshot) => Event.cases.Ready.make({ pageLabels, snapshot }));
+                    },
+                    catch: WebMediaError.from({ _tag: 'Unsupported' }, 'PDF viewer view'),
+                }).pipe(Result.getOrElse(({ reason, message }) => [Event.cases.Failed.make({ reason, message })])),
+            );
+        const arrange = () => container.checkVisibility() && (Predicate.isNullish(viewer.currentScaleValue) ? begin() : Object.assign(viewer, { currentScaleValue: viewer.currentScaleValue }).update());
+        yield* Deferred.await(ready).pipe(Effect.andThen(HtmlMount.size(container).pipe(Stream.runForEach(() => Effect.sync(arrange)))), Effect.forkScoped);
         yield* Option.fromUndefinedOr(gestures).pipe(
             Option.map(({ bounds = DEFAULTS.bounds, drawingDelay, ...gesture }) => {
                 const delay = UndefinedOr.map(drawingDelay, Duration.toMillis);
-                const scroll = (held: Option.Option<{ readonly left: number; readonly top: number }>, { x, y }: { readonly x: number; readonly y: number }) => {
-                    const start = Option.getOrElse(held, () => ({ left: container.scrollLeft, top: container.scrollTop }));
+                const scroll = (origin: Option.Option<{ readonly left: number; readonly top: number }>, { x, y }: { readonly x: number; readonly y: number }) => {
+                    const start = Option.getOrElse(origin, () => ({ left: container.scrollLeft, top: container.scrollTop }));
                     container.scrollTo({ left: start.left - x, top: start.top - y, behavior: 'instant' });
                     return start;
                 };
                 return Effect.tryPromise({ try: () => import('@rasm/web-motion/gestures/pan-zoom'), catch: unavailable }).pipe(
                     Effect.flatMap(({ PanZoom }) =>
-                        PanZoom.stream(container, { ...gesture, pan }, SubscriptionRef.changes(panning).pipe(Stream.map((held) => ({ ...gesture, pan: held })))).pipe(
+                        PanZoom.stream(container, { ...gesture, pan }, SubscriptionRef.changes(panning).pipe(Stream.map((isPanning) => ({ ...gesture, pan: isPanning })))).pipe(
                             Stream.runFoldEffect(
                                 () => ({ start: Option.none<{ readonly left: number; readonly top: number }>(), zoom: Option.none<{ readonly target: number; readonly landed: number }>() }),
                                 (state, event) =>
@@ -205,11 +224,11 @@ const Pdfjs = {
                                             Committed: ({ change: { origin, factor, delta } }) => {
                                                 scroll(state.start, delta);
                                                 const current = viewer.currentScale;
-                                                const held = Option.filter(state.zoom, ({ landed }) => landed === current).pipe(
+                                                const baseScale = Option.filter(state.zoom, ({ landed }) => landed === current).pipe(
                                                     Option.map(({ target }) => target),
                                                     Option.getOrElse(() => current),
                                                 );
-                                                const target = factor === 1 ? current : Number.clamp(held * factor, bounds);
+                                                const target = factor === 1 ? current : Number.clamp(baseScale * factor, bounds);
                                                 viewer.updateScale({ scaleFactor: target / current, origin: Array.zipWith(viewer.containerTopLeft.toReversed(), [origin.x + delta.x, origin.y + delta.y], Number.sum), drawingDelay: delay });
                                                 return { start: Option.none(), zoom: factor === 1 ? state.zoom : Option.some({ target, landed: viewer.currentScale }) };
                                             },
@@ -225,19 +244,10 @@ const Pdfjs = {
         );
         eventBus.on(
             'pagesinit',
-            () =>
-                Queue.offerAllUnsafe(
-                    updates,
-                    Result.try({
-                        try: () => {
-                            viewer.setPageLabels(labels);
-                            Object.assign(viewer, Record.filter({ currentScaleValue: initialScale, scrollMode, spreadMode, currentPageNumber: initialPage }, Predicate.isNotUndefined));
-                            Deferred.doneUnsafe(ready, Exit.void);
-                            return Option.toArray(decodeSnapshot(viewer)).map((snapshot) => Event.cases.Ready.make({ pageLabels, snapshot }));
-                        },
-                        catch: WebMediaError.from({ _tag: 'Unsupported' }, 'PDF viewer view'),
-                    }).pipe(Result.getOrElse(({ reason, message }) => [Event.cases.Failed.make({ reason, message })])),
-                ),
+            () => {
+                Deferred.doneUnsafe(ready, Exit.void);
+                arrange();
+            },
             { signal },
         );
         yield* Effect.forEach(
@@ -275,8 +285,9 @@ const Pdfjs = {
         );
         eventBus.on('pagerendered', ({ pageNumber, error }: { readonly pageNumber: number; readonly error: unknown }) => Queue.offerAllUnsafe(updates, Option.toArray(Event.cases.PageRendered.makeOption({ pageNumber, failed: !Predicate.isNullish(error) }))), { signal });
         linkService.setViewer(viewer);
-        linkService.setDocument(document);
-        viewer.setDocument(document);
+        const guardedDocument = untilClosed(document, signal);
+        linkService.setDocument(guardedDocument);
+        viewer.setDocument(guardedDocument);
         return {
             events: Stream.fromQueue(updates),
             dispatch: Function.flow(
@@ -284,7 +295,7 @@ const Pdfjs = {
                     StepScale: ({ delta }) => Effect.sync(() => viewer.updateScale({ steps: delta })),
                     SetScale: ({ value }) => Effect.sync(() => Object.assign(viewer, { currentScaleValue: value })),
                     StepPage: ({ delta }) => Effect.sync(() => (delta > 0 ? viewer.nextPage() : viewer.previousPage())),
-                    GoToPage: ({ page }) => Effect.sync(() => Object.assign(viewer, { currentPageNumber: page })),
+                    GoToPage: ({ page }) => Effect.sync(() => Object.assign(viewer, { currentPageNumber: within(page) })),
                     Rotate: () => Effect.sync(() => Object.assign(viewer, { pagesRotation: viewer.pagesRotation + 90 })),
                     SetPan: (action) => SubscriptionRef.set(panning, action.pan),
                     SetEditor: ({ editor }) =>
@@ -294,8 +305,8 @@ const Pdfjs = {
                         ),
                     Find: ({ query, options: conditions, kind, previous }) =>
                         Effect.sync(() => {
-                            const written = spellings(query);
-                            viewer.eventBus.dispatch('find', { source: viewer, query: written.length === 1 ? query : written, type: FIND_TYPES[kind], highlightAll: true, findPrevious: previous, ...conditions });
+                            const forms = spellings(query);
+                            viewer.eventBus.dispatch('find', { source: viewer, query: forms.length === 1 ? query : forms, type: FIND_TYPES[kind], highlightAll: true, findPrevious: previous, ...conditions });
                         }),
                     CloseFind: () => Effect.sync(() => viewer.eventBus.dispatch('findbarclose', { source: viewer })),
                 }),
