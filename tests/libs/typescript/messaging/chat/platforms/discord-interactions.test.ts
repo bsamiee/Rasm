@@ -1,7 +1,7 @@
 import { DiscordChat } from '@effect/chat-discord';
 import { assert, it } from '@effect/vitest';
 import { DiscordInteractions } from '@rasm/chat/platforms/discord-interactions';
-import { Scheme } from '@rasm/webhooks/signing/scheme';
+import { Discord } from '@rasm/webhooks/providers/discord';
 import { DiscordConfig, DiscordRESTMemoryLive } from 'dfx';
 import { Array, Clock, Config, Context, Effect, Layer, Redacted, Ref, Schema } from 'effect';
 import { Chat, ChatInteraction } from 'effect/chat';
@@ -36,7 +36,7 @@ const openBot = Effect.gen(function* () {
     );
     const clock = Context.make(Clock.Clock, yield* Clock.Clock);
     const send = Effect.fnUntraced(function* (payload: unknown, { privateKey }: { readonly privateKey: Signature.PrivateKey<Signature.Ed25519> } = keys) {
-        const { sign } = yield* Scheme.discord.loadSigner([privateKey]);
+        const { sign } = yield* Discord.scheme.loadSigner([privateKey]);
         const signed = yield* HttpClientRequest.post('https://bot.example/discord').pipe(HttpClientRequest.bodyJsonUnsafe(payload), (request) => sign(request, { nonce: 'interaction' }), Effect.flatMap(HttpClientRequest.toWeb));
         return yield* Effect.promise(async () => {
             const response = await handler(signed, clock);

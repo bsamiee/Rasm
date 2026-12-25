@@ -1,0 +1,223 @@
+import { layer } from '@effect/platform-node/NodeCrypto';
+import { assert, it } from '@effect/vitest';
+import type { Endpoint } from '@rasm/webhooks/endpoint';
+import { CloudEvents } from '@rasm/webhooks/providers/cloudevents';
+import { Cloudflare } from '@rasm/webhooks/providers/cloudflare';
+import { CloudflareStream } from '@rasm/webhooks/providers/cloudflare-stream';
+import { Discord } from '@rasm/webhooks/providers/discord';
+import { Doppler } from '@rasm/webhooks/providers/doppler';
+import { GitHub } from '@rasm/webhooks/providers/github';
+import { GitLab } from '@rasm/webhooks/providers/gitlab';
+import { Linear } from '@rasm/webhooks/providers/linear';
+import { Paddle } from '@rasm/webhooks/providers/paddle';
+import { Pulumi } from '@rasm/webhooks/providers/pulumi';
+import { Shopify } from '@rasm/webhooks/providers/shopify';
+import { Slack } from '@rasm/webhooks/providers/slack';
+import { Stripe } from '@rasm/webhooks/providers/stripe';
+import { Tailscale } from '@rasm/webhooks/providers/tailscale';
+import { Twilio } from '@rasm/webhooks/providers/twilio';
+import { Vercel } from '@rasm/webhooks/providers/vercel';
+import { DateTime, Effect, Layer, Option, Record, Redacted, Schema, Struct } from 'effect';
+import { Signature } from 'effect/crypto';
+import { FetchHttpClient, Headers, HttpClient, HttpClientRequest, HttpServerRequest } from 'effect/http';
+import { TestClock } from 'effect/testing';
+import { outcome } from '#/outcome';
+import { serve } from '#/serve';
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const encoder = new TextEncoder();
+const decoder = new TextDecoder();
+const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
+const parseJson = Schema.decodeOption(Schema.fromJsonString(Schema.Json));
+const wireOf = (text: string) => Option.getOrElse(parseJson(text), () => text);
+
+const rewrite = Effect.fnUntraced(function* <S extends Schema.Top, K, R>(endpoint: Endpoint<S, K, R>, wire: string) {
+    const event = yield* Schema.decodeEffect(endpoint.codec())(encoder.encode(wire));
+    const written = decoder.decode(yield* Schema.encodeEffect(endpoint.codec())(event));
+    return { stated: [endpoint.eventType?.(event, Headers.empty), endpoint.deliveryId?.(event, Headers.empty), endpoint.handshake?.(event)], written: wireOf(written) };
+});
+
+const exchange = Effect.fnUntraced(function* <S extends Schema.Top, K, R>(endpoint: Endpoint<S, K, R>, secret: K, sent: Record.ReadonlyRecord<string, string>, wire: string, { url = 'https://hooks.test/in', headers = {} }: { readonly url?: string; readonly headers?: Record.ReadonlyRecord<string, string> } = {}) {
+    const [receiver, { sign }] = yield* Effect.all([endpoint.receiver({ secrets: [secret] }), endpoint.scheme.loadSigner([secret])]);
+    const request = HttpClientRequest.post(url, { headers }).pipe(HttpClientRequest.bodyText(wire, endpoint.contentType));
+    const delivery = yield* receiver.verify(HttpServerRequest.fromClientRequest(HttpClientRequest.setHeaders(request, sent)));
+    const signed = yield* sign(request, { nonce: 'delivery-1' });
+    const { written } = yield* rewrite(endpoint, wire);
+    return { delivery, resent: { signature: Struct.pick(signed.headers, Struct.keys(sent)), wire: written }, sent: { signature: sent, wire: wireOf(wire) } };
+});
+
+const staleness = Effect.fnUntraced(function* <S extends Schema.Top, K, R>(endpoint: Endpoint<S, K, R>, secret: K, sent: Record.ReadonlyRecord<string, string>, wire: string, offsets: readonly number[]) {
+    const receiver = yield* endpoint.receiver({ secrets: [secret] });
+    const request = HttpServerRequest.fromClientRequest(HttpClientRequest.post('https://hooks.test/in', { headers: sent }).pipe(HttpClientRequest.bodyText(wire, endpoint.contentType)));
+    return yield* Effect.forEach(offsets, (seconds) => Effect.andThen(TestClock.setTime(DateTime.toEpochMillis(at) + seconds * 1000), outcome(receiver.verify(request))));
+});
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+const at = DateTime.makeUnsafe('2023-11-14T22:13:20.000Z');
+const services = Layer.merge(layer, FetchHttpClient.layer);
+const paddle = [
+    Paddle,
+    Redacted.make('paddle-secret'),
+    { 'paddle-signature': 'ts=1700000000;h1=0c32ccc2dd0489634ad16dedfa2997cf09d70ac56d1e5cb194579a1133687676' },
+    '{"event_id":"evt_paddle_1","event_type":"transaction.completed","notification_id":"ntf_1","occurred_at":"2023-11-14T22:13:20.000Z","data":{"id":"txn_1"}}',
+] as const;
+const linear = [
+    Linear,
+    Redacted.make('linear-secret'),
+    { 'linear-signature': '66a183c2cf74856fe538b13ccdf2010114cc050ea59c6079c2f148ef4c8c506d' },
+    '{"type":"Issue","action":"create","data":{"id":"iss-1"},"actor":null,"updatedFrom":null,"url":null,"organizationId":"org-1","webhookId":"wh-1","createdAt":"2023-11-14T22:13:20.000Z","webhookTimestamp":1700000000000}',
+] as const;
+const vercel = [Vercel, Redacted.make('vercel-secret'), { 'x-vercel-signature': '9c3b099dfa5c6bf2141978e1c2f48429f2c2c30f' }, '{"id":"uev_1","type":"deployment.created","createdAt":1700000000000,"payload":{"deploymentId":"dpl_1"}}'] as const;
+const fixture = '{"fixture": "café", "count": 17}\n';
+
+// --- [TESTS] ---------------------------------------------------------------------------
+
+// --- [DELIVERIES]
+
+it.effect.each([
+    {
+        provider: 'Twilio, published form (https://www.twilio.com/docs/usage/security)',
+        exchanged: exchange(Twilio, Redacted.make('12345'), { 'x-twilio-signature': 'L/OH5YylLD5NRKLltdqwSvS0BnU=' }, 'Digits=1234&To=%2B18005551212&From=%2B14158675310&Caller=%2B14158675310&CallSid=CA1234567890ABCDE', {
+            url: 'https://example.com/myapp.php?foo=1&bar=2',
+            headers: { 'i-twilio-idempotency-token': 'tw-1' },
+        }),
+        expected: { id: 'tw-1', type: Option.none(), event: { Digits: '1234', To: '+18005551212', From: '+14158675310', Caller: '+14158675310', CallSid: 'CA1234567890ABCDE' } },
+    },
+    {
+        provider: 'GitHub, its published secret over a push (Python hmac)',
+        exchanged: exchange(GitHub, Redacted.make("It's a Secret to Everybody"), { 'x-hub-signature-256': 'sha256=81d4467cd711960fd12573cf2634e52051154994c8a653ef482b05d43eaa24bd' }, '{"ref":"refs/heads/main","after":"6dcb09b5b57875f334f61aebed695e2e4193db5e"}', { headers: { 'x-github-event': 'push' } }),
+        expected: { type: Option.some('push'), event: { ref: 'refs/heads/main', after: '6dcb09b5b57875f334f61aebed695e2e4193db5e' } },
+    },
+    {
+        provider: 'Shopify (Python hmac)',
+        exchanged: exchange(Shopify, Redacted.make('shopify-fixture-secret'), { 'x-shopify-hmac-sha256': 'Wwdzc0FbYx/va83gNIp16P/cfL2n9ruTgHTrEbNAdKs=', 'x-shopify-webhook-id': 'delivery-1' }, fixture, { headers: { 'x-shopify-topic': 'products/update' } }),
+        expected: { id: 'delivery-1', type: Option.some('products/update') },
+    },
+    {
+        provider: 'Pulumi (Python hmac)',
+        exchanged: exchange(Pulumi, Redacted.make('pulumi-fixture-secret'), { 'pulumi-webhook-signature': 'ed561bc80ac06f67637f5c8992742e0b94333bd79af59de7932090f4eebfc668', 'pulumi-webhook-id': 'delivery-1' }, fixture, { headers: { 'pulumi-webhook-kind': 'stack_update' } }),
+        expected: { type: Option.some('stack_update') },
+    },
+    {
+        provider: 'Cloudflare notifications',
+        exchanged: exchange(Cloudflare, Redacted.make('token'), { 'cf-webhook-auth': 'token' }, '{"text":"Origin is down","alert_type":"http_alert_origin_error","ts":1700000000}'),
+        expected: { type: Option.some('http_alert_origin_error'), event: { text: 'Origin is down', alert_type: 'http_alert_origin_error', ts: at } },
+    },
+    {
+        provider: 'Cloudflare Stream (Python hmac)',
+        exchanged: exchange(CloudflareStream, Redacted.make('stream-secret'), { 'webhook-signature': 'time=1700000000,sig1=f2732cf1b5fd079cf020e274533162718d93d10f5fef644f3e95abb8d16c0c8f' }, '{"uid":"6b9e68b07dfee8cc2d116e4c51d6a957","readyToStream":true,"status":{"state":"ready"}}'),
+        expected: { type: Option.some('ready') },
+    },
+    { provider: 'Paddle (Python hmac)', exchanged: exchange(...paddle), expected: { id: 'evt_paddle_1', type: Option.some('transaction.completed') } },
+    { provider: 'Linear (Python hmac)', exchanged: exchange(...linear), expected: { type: Option.some('Issue.create') } },
+    { provider: 'Vercel (Python hmac)', exchanged: exchange(...vercel), expected: { id: 'uev_1', type: Option.some('deployment.created'), event: { id: 'uev_1', type: 'deployment.created', createdAt: at, payload: { deploymentId: 'dpl_1' } } } },
+    {
+        provider: 'Stripe (Python hmac)',
+        exchanged: exchange(
+            Stripe,
+            Redacted.make('stripe-secret'),
+            { 'stripe-signature': 't=1700000000,v1=51b7a448bdb6aa1de49496346a4578b6809fa335ab861642854a928fc1797efa' },
+            '{"id":"evt_stripe_1","object":"event","api_version":"2026-01-01","created":1700000000,"data":{"object":{"id":"pi_1"}},"livemode":false,"pending_webhooks":1,"request":null,"type":"payment_intent.succeeded"}',
+        ),
+        expected: { id: 'evt_stripe_1', type: Option.some('payment_intent.succeeded') },
+    },
+    {
+        provider: 'Doppler (Python hmac)',
+        exchanged: exchange(
+            Doppler,
+            Redacted.make('doppler-secret'),
+            { 'x-doppler-signature': 'sha256=d90ae88c7466d76373b61476996a6b1c9eafbe2c541b8a7d8eb25061bd59e419' },
+            '{"type":"config.secrets.update","config":{"name":"prd","root":true,"locked":false,"initial_fetch_at":null,"last_fetch_at":"2023-11-14T22:13:20.000Z","created_at":"2023-11-14T22:13:20.000Z","environment":"prd","project":"app","slug":"slug"},"project":{"id":"app","slug":"app","name":"App","description":null,"created_at":"2023-11-14T22:13:20.000Z"},"workplace":{"id":"wp_1","name":"Workspace"},"diff":{"added":["NEW_KEY"],"removed":["OLD_KEY"],"updated":["API_URL"]}}',
+        ),
+        expected: { type: Option.some('config.secrets.update') },
+    },
+])(
+    'reads a delivery of $provider, and writes the same event under the same signature',
+    Effect.fnUntraced(function* ({ exchanged, expected }) {
+        yield* TestClock.setTime(DateTime.toEpochMillis(at));
+        const { delivery, resent, sent } = yield* exchanged;
+        assert.deepInclude<object>(delivery, expected);
+        assert.deepStrictEqual<unknown>(resent, sent);
+    }, Effect.provide(services)),
+);
+
+it.effect.each([
+    { provider: 'Linear', answers: staleness(...linear, [-61, -60, 60, 61]) },
+    { provider: 'Paddle', answers: staleness(...paddle, [-6, -5, 5, 6]) },
+    { provider: 'Vercel', answers: staleness(...vercel, [-301, -300, 300, 301]) },
+])(
+    'refuses a $provider delivery one second past the age it allows',
+    Effect.fnUntraced(function* ({ answers }) {
+        assert.deepStrictEqual(yield* answers, ['Stale', 'accepted', 'accepted', 'Stale']);
+    }, Effect.provide(services)),
+);
+
+// --- [HANDSHAKES]
+
+it.effect(
+    'answers the signed url_verification of Slack (Python hmac) with its challenge and hands nothing on',
+    Effect.fnUntraced(function* () {
+        yield* TestClock.setTime(DateTime.toEpochMillis(at));
+        const base = yield* serve(Slack.layerReceiver({ path: '/in', secrets: [Redacted.make('slack-secret')], handle: () => Effect.die('handshake reached the handler') }));
+        const request = HttpClientRequest.post(new URL('/in', base), { headers: { 'x-slack-request-timestamp': '1700000000', 'x-slack-signature': 'v0=694351ef955b2cc2b543cade5191cf7e9dccabeaf0a219bf02b178b3fcf8823b' } });
+        const response = yield* request.pipe(HttpClientRequest.bodyText('{"type":"url_verification","token":"tok","challenge":"slack-challenge-99"}', 'application/json'), HttpClient.execute);
+        assert.deepStrictEqual([response.status, yield* response.json], [200, { challenge: 'slack-challenge-99' }]);
+    }, Effect.provide(services)),
+);
+
+it.effect(
+    'answers the signed ping of Discord with 204 and hands nothing on',
+    Effect.fnUntraced(function* () {
+        const { privateKey, publicKey } = yield* Signature.Signature.use((signer) => signer.generateKeyPair(Signature.ed25519));
+        const base = yield* serve(Discord.layerReceiver({ path: '/in', secrets: [publicKey], handle: () => Effect.die('ping reached the handler') }));
+        const { sign } = yield* Discord.scheme.loadSigner([privateKey]);
+        const ping = HttpClientRequest.post(new URL('/in', base)).pipe(HttpClientRequest.bodyText('{"version":1,"application_id":"app-1","type":0}', 'application/json'));
+        assert.strictEqual((yield* HttpClient.execute(yield* sign(ping, { nonce: 'ping' }))).status, 204);
+    }, Effect.provide(services)),
+);
+
+// --- [EVENTS]
+
+it.effect.each([
+    { event: 'app_mention', id: 'Ev1', wire: '{"type":"event_callback","token":"tok","api_app_id":"A1","event_id":"Ev1","event_time":1700000000,"event":{"type":"app_mention","user":"U1"},"team_id":null,"enterprise_id":"E123"}', read: (wire: string) => rewrite(Slack, wire) },
+    { event: 'app_rate_limited', id: undefined, wire: '{"type":"app_rate_limited","token":"tok","team_id":"T1","api_app_id":"A1","minute_rate_limited":1700000000}', read: (wire: string) => rewrite(Slack, wire) },
+    { event: 'IssueSLA.breach', id: undefined, wire: '{"type":"IssueSLA","action":"breach","issueData":{"id":"iss-2"},"url":null,"organizationId":"org-1","webhookId":"wh-1","createdAt":"2023-11-14T22:13:20.000Z","webhookTimestamp":1700000000000}', read: (wire: string) => rewrite(Linear, wire) },
+    { event: 'APPLICATION_AUTHORIZED', id: undefined, wire: '{"version":1,"application_id":"app-1","type":1,"event":{"type":"APPLICATION_AUTHORIZED","timestamp":"2023-11-14T22:13:20.000Z","data":null}}', read: (wire: string) => rewrite(Discord, wire) },
+    { event: 'com.example.order', id: 'ce-2', wire: '{"specversion":"1.0","id":"ce-2","source":"/orders","type":"com.example.order","data":{"tracking":"TRK-1"}}', read: (wire: string) => rewrite(CloudEvents, wire) },
+])(
+    'names $event, its id and no handshake, and writes it back as it came',
+    Effect.fnUntraced(function* ({ event, id, wire, read }) {
+        assert.deepStrictEqual<unknown>(yield* read(wire), { stated: [event, id, undefined], written: wireOf(wire) });
+    }),
+);
+
+it.effect(
+    'reads a GitLab delivery under its signing token and names it by its header',
+    Effect.fnUntraced(function* () {
+        const secret = Redacted.make('whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw');
+        const [receiver, { sign }] = yield* Effect.all([GitLab.receiver({ secrets: [secret] }), GitLab.scheme.loadSigner([secret])]);
+        const request = HttpClientRequest.post('https://hooks.test/in', { headers: { 'x-gitlab-event': 'Push Hook' } }).pipe(HttpClientRequest.bodyText('{"object_kind":"push"}', 'application/json'));
+        const { id, type } = yield* receiver.verify(HttpServerRequest.fromClientRequest(yield* sign(request, { nonce: 'gl-1' })));
+        assert.deepStrictEqual([id, type], ['gl-1', Option.some('Push Hook')]);
+    }, Effect.provide(services)),
+);
+
+const node = { nodeID: 'nFJw3SRKTM59', deviceName: 'alice-workstation1.yak-bebop.ts.net', managedBy: 'alice@example.com', actor: 'alice@example.com', url: 'https://console.tailscale.com/admin/machines/100.12.345.67' };
+
+it.effect.each([
+    { events: { nodeCreated: node }, tags: ['Node'], type: 'nodeCreated' },
+    { events: { nodeCreated: { nodeID: node.nodeID } }, tags: ['Other'], type: 'nodeCreated' },
+    { events: { nodeKeyExpired: { ...node, expiration: '2022-11-08T18:44:46.979Z' }, policyUpdate: { newPolicy: '{}', oldPolicy: '{}', url: node.url, actor: node.actor } }, tags: ['KeyExpiry', 'Policy'], type: undefined },
+    { events: { userRoleUpdated: { user: node.actor, url: node.url, actor: node.actor, oldRoles: ['Member'], newRoles: ['Admin'] }, futureEvent: null, test: null, webhookUpdated: undefined }, tags: ['Role', 'Other', 'Webhook', 'Webhook'], type: undefined },
+    { events: { subnetIPForwardingNotEnabled: null, nodeNeedsSignature: null, userCreated: null }, tags: ['Misconfiguration', 'TailnetLock', 'User'], type: undefined },
+    { events: {}, tags: [], type: undefined },
+])(
+    'sorts a Tailscale batch into $tags and names it by the type its events share, $type',
+    Effect.fnUntraced(function* ({ events, tags, type }) {
+        const wire = Record.toEntries<string, unknown>(events).map(([name, data]) => ({ timestamp: '2022-09-21T13:59:02.949217-04:00', version: 1, tailnet: 'example.com', message: 'Documented event', type: name, data }));
+        const batch = yield* Schema.decodeEffect(Tailscale.codec())(encoder.encode(encodeJson(wire)));
+        assert.deepStrictEqual([batch.map(Struct.get('_tag')), Tailscale.eventType?.(batch, Headers.empty)], [tags, type]);
+    }),
+);
