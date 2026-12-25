@@ -14,6 +14,7 @@ import { LiveLineCases } from '#/live-line.cases';
 import { RadarCases } from '#/radar.cases';
 import { ScatterCases } from '#/scatter.cases';
 import { StackedBarCases } from '#/stacked-bar.cases';
+import { SunburstCases } from '#/sunburst.cases';
 import { TreemapCases } from '#/treemap.cases';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
@@ -279,5 +280,43 @@ it.live.each([
         );
 
         assert.deepStrictEqual(rows.slice(0, table.length), table);
+    }),
+);
+
+it.live(
+    'gives an amount below zero no slice, and its real amount in the legend, in the table and aloud',
+    Effect.fnUntraced(function* () {
+        const { act, container, keys, surface } = yield* drawChart(DonutCases.refunded);
+        const texts = (parts: string) => [...container.querySelectorAll(parts)].map(({ textContent }) => textContent);
+        yield* act(() => userEvent.click(container.querySelector('summary') ?? container));
+        surface.focus();
+        const walked = yield* Effect.forEach(['{Home}', '{ArrowRight}', '{ArrowRight}'], (key) => Effect.map(keys(key), () => surface.getAttribute('aria-valuetext')));
+
+        assert.sameMembers(texts('[part~=Chart-marks] text'), ['Sales 80%', 'Fees 20%']);
+        assert.deepStrictEqual(texts('[part~=Chart-legendItem]'), ['Sales', 'Refunds', 'Fees']);
+        assert.deepStrictEqual(texts('tbody tr'), ['Sales800', 'Refunds-300', 'Fees200']);
+        assert.sameMembers(walked, ['Sales: 800', 'Refunds: -300', 'Fees: 200']);
+    }),
+);
+
+it.live(
+    'says that there is no data where no amount is above zero',
+    Effect.fnUntraced(function* () {
+        const { container, marks, surface } = yield* drawChart(DonutCases.onlyRefunds);
+
+        assert.isEmpty(marks());
+        assert.strictEqual(container.querySelector('[part~=Chart-empty]')?.textContent, 'No data');
+        assert.strictEqual(surface.getAttribute('aria-valuetext'), 'No data');
+    }),
+);
+
+it.live(
+    'keeps the rings of teams when the number of one is below zero',
+    Effect.fnUntraced(function* () {
+        const { keys, surface } = yield* drawChart(SunburstCases.corrected);
+        surface.focus();
+        yield* keys('{Home}{ArrowRight}');
+
+        assert.strictEqual(surface.getAttribute('aria-valuetext'), 'Design: 8');
     }),
 );

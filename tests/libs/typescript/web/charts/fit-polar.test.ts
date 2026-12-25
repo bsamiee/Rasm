@@ -1,12 +1,13 @@
 import { assert, it } from '@effect/vitest';
 import { fitPolar } from '@rasm/web-charts/fit-polar';
-import { pie, polar, radialArc } from '@tanstack/charts/polar';
+import { pieSlices } from '@rasm/web-charts/pie-slices';
+import { polar, radialArc } from '@tanstack/charts/polar';
 import { Array, Number, Schema } from 'effect';
 import { compileScene, overlaps } from '#/fixtures/compile-scene';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const Slice = Schema.Struct({ letters: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 24 })), value: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 400 })) });
+const Slice = Schema.Struct({ letters: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 24 })), value: Schema.Int.check(Schema.isBetween({ minimum: -400, maximum: 400 })) });
 
 const Side = Schema.Int.check(Schema.isBetween({ minimum: 180, maximum: 900 }));
 
@@ -15,7 +16,7 @@ const slices = (rows: readonly (typeof Slice.Type)[], { hole = 0, sweep: [startA
         polar({
             marks: [
                 radialArc(
-                    pie(
+                    pieSlices(
                         rows.map(({ letters, value }, index) => ({ name: 'n'.repeat(letters), value, index })),
                         { value: 'value', startAngle, endAngle },
                     ),
@@ -128,7 +129,7 @@ it.each([
         { browser: 'Safari', visits: 30 },
         { browser: 'Firefox', visits: 10 },
     ];
-    const named = fitPolar(polar({ marks: [radialArc(pie(rows, { value: 'visits' }), { key: 'browser' })], scales: { angle: null, radius: null } }), { name: ({ browser }) => browser, value: ({ visits }) => visits, detail: ({ visits }) => `${visits}%`, place: 'outside' });
+    const named = fitPolar(polar({ marks: [radialArc(pieSlices(rows, { value: 'visits' }), { key: 'browser' })], scales: { angle: null, radius: null } }), { name: ({ browser }) => browser, value: ({ visits }) => visits, detail: ({ visits }) => `${visits}%`, place: 'outside' });
 
     assert.sameMembers(
         compileScene(named, { width, height: 300 }).names.map(({ text }) => text),

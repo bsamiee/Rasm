@@ -1,5 +1,6 @@
 import { chart } from '@rasm/web-charts/chart';
 import { fitPolar } from '@rasm/web-charts/fit-polar';
+import { positiveAmount } from '@rasm/web-charts/positive-amount';
 import { sunburst } from '@tanstack/charts/hierarchy/sunburst';
 import { polar } from '@tanstack/charts/polar';
 import { defineChart } from '@tanstack/charts/scene';
@@ -21,7 +22,7 @@ const SunburstChart = chart({
             marks: [
                 fitPolar(
                     polar({
-                        marks: [sunburst(rows, { path: 'path', value: 'people', color: ({ branchId }) => branchId?.slice(1), innerRadius: ({ radius }) => radius * 0.25, ringPadding: 2, stroke: theme.background, strokeWidth: 1, ...(root !== undefined && { rootId: root }) })],
+                        marks: [sunburst(rows, { path: 'path', value: positiveAmount('people'), color: ({ branchId }) => branchId?.slice(1), innerRadius: ({ radius }) => radius * 0.25, ringPadding: 2, stroke: theme.background, strokeWidth: 1, ...(root !== undefined && { rootId: root }) })],
                         scales: { angle: null, radius: null },
                     }),
                     { name: ({ name }) => name, value: ({ value }) => value },
@@ -40,6 +41,7 @@ const company = teams({ 'Engineering/Backend/API': 14, 'Engineering/Backend/Stor
 
 const SunburstCases = Case.make(examplePage('Sunburst', Teams, SunburstChart), {
     teams: { props: { data: { rows: company }, label: 'People by team' } },
+    corrected: { props: { data: { rows: teams({ 'Design/Product': 8, 'Design/Moved': -3, Finance: 5 }) }, label: 'People by team' } },
     opened: { props: { data: { rows: company, root: '/Engineering' }, label: 'People by team' } },
     persian: { props: { data: { rows: teams({ 'مهندسی/زیرساخت': 14, 'مهندسی/وب': 11, 'مهندسی/موبایل': 7, 'طراحی/محصول': 8, 'طراحی/برند': 3, 'فروش/تهران': 12, 'فروش/شیراز': 6 }) }, label: 'نفرات هر تیم', locale: new Intl.Locale('fa') } },
 });

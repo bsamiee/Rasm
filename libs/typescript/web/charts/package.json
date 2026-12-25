@@ -31,6 +31,8 @@
         "./series": "./series.ts",
         "./sound": "./sound.ts",
         "./packed-scale": "./packed-scale.ts",
+        "./pie-slices": "./pie-slices.ts",
+        "./positive-amount": "./positive-amount.ts",
         "./reference": "./reference.ts",
         "./sparkline": "./sparkline.ts",
         "./spectrogram": "./spectrogram.ts",
