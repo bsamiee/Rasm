@@ -22,4 +22,13 @@ struct DiagramTests {
         expectNoDifference(route(GraphStyle.Edge(maximumRouteSteps: 10)).failure, .stepLimitReached)
         #expect(route(.standard).route != nil)
     }
+
+    @Test func aRoundedCornerOfAnEdgeIsAnArcOfItsRadius() {
+        var path = Path()
+        path.move(to: .zero)
+        GraphEdgeGeometry.appendOrthogonal([.zero, CGPoint(x: 40, y: 0), CGPoint(x: 40, y: 40)], cornerRadius: 10, to: &path)
+        let middle = CGPoint(x: 30 + 10 * cos(CGFloat.pi / 4), y: 10 - 10 * sin(CGFloat.pi / 4))
+        let stroke = path.strokedPath(StrokeStyle(lineWidth: 0.2))
+        #expect(stroke.contains(middle))
+    }
 }

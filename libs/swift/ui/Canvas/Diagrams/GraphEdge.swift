@@ -242,8 +242,10 @@ struct GraphEdgeGeometry: Equatable, Sendable {
                     let radius = min(cornerRadius, before / 2, after / 2)
                     let start = CGPoint(x: corner.x - incoming.dx / before * radius, y: corner.y - incoming.dy / before * radius)
                     let end = CGPoint(x: corner.x + outgoing.dx / after * radius, y: corner.y + outgoing.dy / after * radius)
+                    let handle = 4 * (CGFloat(2).squareRoot() - 1) / 3
+                    let toward = { (point: CGPoint) in CGPoint(x: point.x + (corner.x - point.x) * handle, y: point.y + (corner.y - point.y) * handle) }
                     path.addLine(to: start)
-                    path.addQuadCurve(to: end, control: corner)
+                    path.addCurve(to: end, control1: toward(start), control2: toward(end))
                 default: path.addLine(to: corner)
                 }
             }
