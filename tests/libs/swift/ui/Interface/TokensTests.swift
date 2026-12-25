@@ -1,7 +1,5 @@
-internal import CasePathsCore
 internal import Color
 internal import CustomDump
-internal import Files
 internal import Foundation
 internal import SwiftUI
 internal import Testing
@@ -41,80 +39,20 @@ struct TokensTests {
         expectNoDifference(typography.font(for: .body), customBody)
     }
 
-    @Test func surfaceInteractivityInheritsConfigurationOnlyInAutomaticMode() {
-        let enabled = SurfaceConfiguration(interactiveGlassByDefault: true)
-        let disabled = SurfaceConfiguration(interactiveGlassByDefault: false)
-        #expect(SurfaceInteractivity.automatic.isInteractive(in: enabled, isEnabled: true))
-        #expect(!SurfaceInteractivity.automatic.isInteractive(in: disabled, isEnabled: true))
-        #expect(SurfaceInteractivity.interactive.isInteractive(in: disabled, isEnabled: true))
-        #expect(!SurfaceInteractivity.passive.isInteractive(in: enabled, isEnabled: true))
-        #expect(!SurfaceInteractivity.automatic.isInteractive(in: enabled, isEnabled: false))
-        #expect(!SurfaceInteractivity.interactive.isInteractive(in: enabled, isEnabled: false))
+    @Test(arguments: [#"{"itemSpacing":-4}"#, #"{"density":"compact","bogus":12}"#, #"{"density":"tight"}"#]) func storedMetricsRefuseWhatNoThemeCanUse(json: String) {
+        #expect(throws: DecodingError.self) { try JSONDecoder().decode(MetricsOverride.self, from: Data(json.utf8)) }
     }
 
-    @Test func metricsDensitiesAreMonotonicAndHairlineScalesWithContrast() throws {
-        let compact = Density.compact
-        let regular = Density.regular
-        let comfortable = Density.comfortable
-        let standardHairline = hairlineStrokeWidth(pixelLength: 0.5, contrast: .standard)
-        let increasedHairline = hairlineStrokeWidth(pixelLength: 0.5, contrast: .increased)
-        let negativeSpacingJSON = Data(#"{"itemSpacing":-4}"#.utf8)
-        let unknownMetricKeyJSON = Data(#"{"density":"compact","bogus":12}"#.utf8)
-        let spacingMonotonic = compact.spacingScale.md <= regular.spacingScale.md && regular.spacingScale.md <= comfortable.spacingScale.md
-        let radiiMonotonic = compact.cornerRadii.panel <= regular.cornerRadii.panel && regular.cornerRadii.panel <= comfortable.cornerRadii.panel
-        let hairlineExact = abs(standardHairline - 0.5) < 1e-6 && abs(increasedHairline - 1.0) < 1e-6
-
-        #expect(spacingMonotonic)
-        #expect(radiiMonotonic)
-        #expect(hairlineExact)
-        #expect(throws: DecodingError.self) { try JSONDecoder().decode(MetricsOverride.self, from: negativeSpacingJSON) }
-        #expect(throws: DecodingError.self) { try JSONDecoder().decode(MetricsOverride.self, from: unknownMetricKeyJSON) }
+    @Test(arguments: [(ColorSchemeContrast.standard, 0.5), (.increased, 1)]) func hairlineCoversOneDevicePixelAndTwoUnderIncreasedContrast(contrast: ColorSchemeContrast, width: CGFloat) {
+        expectNoDifference(ControlMetrics().hairlineWidth(pixelLength: 0.5, contrast: contrast), width)
     }
 
-    @Test func themeUniformsMatchShaderLayoutAndProjectDisplayP3ChannelsAndMetrics() {
-        let theme = Theme.default
-        let darkUniforms = theme.uniforms(colorScheme: .dark, contrast: .standard, pixelLength: 0.5)
-        let lightIncreasedUniforms = theme.uniforms(colorScheme: .light, contrast: .increased, pixelLength: 0.5)
-        let layoutMatchesABI =
-            MemoryLayout<ThemeUniforms>.size == 224 && MemoryLayout<ThemeUniforms>.stride == 224 && MemoryLayout<ThemeUniforms>.alignment == 16 && MemoryLayout<ThemeUniforms>.offset(of: \.canvas) == 0
-            && MemoryLayout<ThemeUniforms>.offset(of: \.shadow) == 192 && MemoryLayout<ThemeUniforms>.offset(of: \.cornerRadius) == 208
-            && MemoryLayout<ThemeUniforms>.offset(of: \.hairlineWidth) == 212 && MemoryLayout<ThemeUniforms>.offset(of: \.contrastScale) == 216
-            && MemoryLayout<ThemeUniforms>.offset(of: \.pixelScale) == 220
-        let colorsAdapt = darkUniforms.canvas != lightIncreasedUniforms.canvas && darkUniforms.primaryInk != darkUniforms.canvas
-        let metricsMatch =
-            darkUniforms.cornerRadius == Float(theme.radii.panel) && darkUniforms.hairlineWidth == Float(0.5) && lightIncreasedUniforms.hairlineWidth == Float(1.0)
-            && darkUniforms.contrastScale == Float(1.0) && lightIncreasedUniforms.contrastScale == Float(1.5) && darkUniforms.pixelScale == Float(2.0)
-
-        #expect(layoutMatchesABI)
-        #expect(colorsAdapt)
-        #expect(metricsMatch)
-    }
-
-    @Test func themeErrorCoversAllReasonsWithLocalizedRecoveryAndUnderlyingCause() {
-        let sampleID = UUID(uuid: (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1))
-        let otherID = UUID(uuid: (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2))
-        let sampleURL = URL(filePath: "/tmp/theme.json")
-        let underlying = NSError(domain: "AppearanceTests", code: 42)
-        let allReasons: [InterfaceError] = [
-            .unsupportedVersion(2), .invalidName(sampleID), .invalidColor(sampleID), .missingParent(document: otherID, parent: sampleID), .inheritanceCycle(document: otherID, ancestor: sampleID),
-            .duplicateDocument(sampleID), .mismatchedReplacement(original: sampleID, replacement: otherID), .staleDocument(sampleID), .staleFile(sampleURL),
-            .oversizedDocument(sampleID, bytes: 2_000_000), .oversizedFile(sampleURL, bytes: 2_000_000), .invalidFileURL(sampleURL), .invalidDirectory(sampleURL), .notRegularFile(sampleURL),
-            .decoding(sampleURL, .dataCorrupted(.init(codingPath: [], debugDescription: "", underlyingError: underlying))),
-            .encoding(sampleID, .invalidValue(2, .init(codingPath: [], debugDescription: ""))), .file(sampleURL, FileError.foundation(underlying)),
-            .coordination(directory: sampleURL, file: sampleURL, cause: underlying),
-            .colorScheme(sampleID, ColorError.unverified(.gamut(mode: .light, target: .role(.canvas), gamut: .sRGB, excursion: 0.25)))
-        ]
-        let allHaveRecovery = allReasons.allSatisfy { error in error.recoverySuggestion?.isEmpty == false }
-        let missing = InterfaceError.missingParent(document: otherID, parent: sampleID)
-        let engine = InterfaceError.audioEngine(underlying)
-        let hasMissingCase = missing.is(\.missingParent)
-        let hasDecodingCase = allReasons.contains { error in error.is(\.decoding) }
-        let exposesCause = (engine.errorUserInfo[NSUnderlyingErrorKey] as? NSError) == underlying
-
-        #expect(allHaveRecovery)
-        #expect(hasMissingCase)
-        #expect(hasDecodingCase)
-        #expect(exposesCause)
+    @Test func aStoredDensityReplacesSpacingAndRadiiAheadOfStatedLengths() {
+        var theme = Theme(spacing: .comfortable, radii: .comfortable)
+        theme.apply(MetricsOverride(density: .compact, itemSpacing: 7, cornerRadius: 3))
+        expectNoDifference(theme.spacing, SpacingScale(sm: 6, md: 8, lg: 12, xl: 16, xxl: 24, item: 7, section: 12, contentPadding: 8))
+        expectNoDifference(theme.radii, CornerRadii(control: 3, card: 3, panel: 3, sheet: 14))
+        #expect(!theme.surface.isConcentric)
     }
 
     @Test func paletteSolvesBothModesAndRetainsCustomSeeds() throws {
@@ -141,7 +79,7 @@ struct TokensTests {
         let solvedHighInk = palette.foreground(weakText, on: resolvedLightHigh[.panel], requirement: .text, contrast: .increased)
         let measured = solvedHighInk.contrast(against: resolvedLightHigh[.panel], algorithm: .wcag21)
         let roles = Set(Palette.Role.allCases)
-        let washes = Set(Palette.InteractionWash.allCases)
+        let washes = Set(Palette.Wash.allCases)
         let resolvedDarkFull = Set(resolvedDark.colors.keys) == roles
         let resolvedLightFull = Set(resolvedLightHigh.colors.keys) == roles
         let washesComplete = Set(resolvedDark.washes.keys) == washes

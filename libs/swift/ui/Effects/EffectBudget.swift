@@ -23,14 +23,14 @@ public struct EffectFrameDemand: Equatable, Hashable, Sendable {
     public var windowVisibility: WindowVisibility?
     public var scenePhase: ScenePhase
     public var preferredFrameRate: Int?
-    public var motionPolicy: MotionPolicy
+    public var motionPolicy: Motion.Policy
     public var reducedResourceUsage: Bool
     public var capabilities: SurfaceCapabilities?
     public var requiresInteractiveMetal: Bool
 
     public init(
         renderActivity: RenderActivity = .active, isVisible: Bool = true, windowVisibility: WindowVisibility? = nil, scenePhase: ScenePhase = .active, preferredFrameRate: Int? = nil,
-        motionPolicy: MotionPolicy = .system, reducedResourceUsage: Bool = false, capabilities: SurfaceCapabilities? = nil, requiresInteractiveMetal: Bool = false
+        motionPolicy: Motion.Policy = .system, reducedResourceUsage: Bool = false, capabilities: SurfaceCapabilities? = nil, requiresInteractiveMetal: Bool = false
     ) {
         self.renderActivity = renderActivity
         self.isVisible = isVisible
@@ -83,8 +83,8 @@ public struct EffectBudget: Hashable, Sendable {
 
     public static let full = Self()
     public static let balanced = Self(activity: .throttled(hz: 60), maxBlurTaps: 6, sampleScale: 0.75, transitionDuration: 0.22)
-    public static let paused = Self(activity: .paused, maxBlurTaps: 6, sampleScale: 0.75, transitionDuration: MotionScale.reducedDuration)
-    public static let reduced = Self(activity: .paused, maxBlurTaps: 4, sampleScale: 0.5, transitionDuration: MotionScale.reducedDuration, prefersTransitionCrossfade: true)
+    public static let paused = Self(activity: .paused, maxBlurTaps: 6, sampleScale: 0.75, transitionDuration: Motion().reducedDuration)
+    public static let reduced = Self(activity: .paused, maxBlurTaps: 4, sampleScale: 0.5, transitionDuration: Motion().reducedDuration, prefersTransitionCrossfade: true)
     public static let still = Self(activity: .paused, maxBlurTaps: 6, sampleScale: 0.75, transitionDuration: 0, prefersTransitionCrossfade: true)
     public static let minimal = Self(activity: .paused, permitsShaders: false, maxBlurTaps: 0, sampleScale: 0, transitionDuration: 0)
 
@@ -116,7 +116,7 @@ public struct EffectBudget: Hashable, Sendable {
     }
 
     public static func resolve(
-        renderActivity: RenderActivity = .active, motionPolicy: MotionPolicy = .system, thermalState: ProcessInfo.ThermalState = ProcessInfo.processInfo.thermalState,
+        renderActivity: RenderActivity = .active, motionPolicy: Motion.Policy = .system, thermalState: ProcessInfo.ThermalState = ProcessInfo.processInfo.thermalState,
         lowPowerMode: Bool = ProcessInfo.processInfo.isLowPowerModeEnabled, reducedResourceUsage: Bool = false, configuration: Configuration = .standard
     ) -> Self {
         let base =

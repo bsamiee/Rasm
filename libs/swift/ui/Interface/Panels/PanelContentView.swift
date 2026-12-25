@@ -55,7 +55,7 @@ internal import SwiftUI
             case .fixed(let radius), .concentricMinimum(let radius): max(0, radius)
             case .themed, .concentric, .capsule: 0
             }
-        effectIsInteractive = chrome.interaction == .interactive
+        effectIsInteractive = chrome.isInteractive == true
         tintColor = chrome.tint.map { NSColor($0) }
         refreshCornerGeometry()
     }

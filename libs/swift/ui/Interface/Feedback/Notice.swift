@@ -69,10 +69,10 @@ public struct NoticeMetrics: Equatable, Hashable, Sendable {
     public var automaticTimeout: Duration
     public var slideOffset: CGFloat
 
-    public init(overlayMaxWidth: CGFloat = 360, automaticTimeout: Duration = .seconds(4), slideOffset: CGFloat = MotionScale.defaultSlideFadeOffset) {
+    public init(overlayMaxWidth: CGFloat = 360, automaticTimeout: Duration = .seconds(4), slideOffset: CGFloat = Motion().slideFadeOffset) {
         self.overlayMaxWidth = overlayMaxWidth.isFinite && overlayMaxWidth > 0 ? overlayMaxWidth : 360
         self.automaticTimeout = max(.zero, automaticTimeout)
-        self.slideOffset = slideOffset.isFinite && slideOffset >= 0 ? slideOffset : MotionScale.defaultSlideFadeOffset
+        self.slideOffset = slideOffset.isFinite && slideOffset >= 0 ? slideOffset : Motion().slideFadeOffset
     }
 }
 
@@ -107,7 +107,7 @@ public struct NoticeBanner: View {
         let traits = notice.severity.traits
         let (colors, fonts, spacing) = (theme.colors, theme.typography, theme.spacing.item)
         let isReading = isEnabled && (isExpanded || keyboardFocus != nil || accessibilityFocus != nil)
-        let (tier, dismiss, complete): (SurfaceTier, (@MainActor () -> Void)?, (@MainActor () -> Void)?) =
+        let (tier, dismiss, complete): (SurfaceStyle.Tier, (@MainActor () -> Void)?, (@MainActor () -> Void)?) =
             switch presentation {
             case .inline(let onDismiss): (.opaque(.raisedSurface), onDismiss, nil)
             case .overlay: (.panel, overlayContext.map { context in { @MainActor in context.dismiss() } }, overlayContext.map { context in { @MainActor in context.dismissUnlessBeingReplaced() } })

@@ -22,11 +22,11 @@ public enum ControlShape: Hashable, CaseIterable, Sendable {
 }
 
 public struct ControlFeedback: Hashable, Sendable {
-    public var hovered: SurfaceTier?
-    public var pressed: SurfaceTier?
-    public var release: MotionScale.Token
+    public var hovered: SurfaceStyle.Tier?
+    public var pressed: SurfaceStyle.Tier?
+    public var release: Motion.Timing
 
-    public init(hovered: SurfaceTier? = .selection(strength: .hover), pressed: SurfaceTier? = .selection(strength: .pressed), release: MotionScale.Token = .micro) {
+    public init(hovered: SurfaceStyle.Tier? = .wash(.hover), pressed: SurfaceStyle.Tier? = .wash(.pressed), release: Motion.Timing = .micro) {
         self.hovered = hovered
         self.pressed = pressed
         self.release = release
@@ -39,13 +39,13 @@ public struct ActionPresentation: Equatable, Hashable, Sendable {
 
     public var prominence: ControlProminence
     public var shape: ControlShape
-    public var surface: SurfaceTier?
+    public var surface: SurfaceStyle.Tier?
     public var feedback: ControlFeedback
     public var preservesWidthWhileLoading: Bool
     public var showsProgress: Bool
 
     public init(
-        prominence: ControlProminence = .standard, shape: ControlShape = .automatic, surface: SurfaceTier? = nil, feedback: ControlFeedback = ControlFeedback(),
+        prominence: ControlProminence = .standard, shape: ControlShape = .automatic, surface: SurfaceStyle.Tier? = nil, feedback: ControlFeedback = ControlFeedback(),
         preservesWidthWhileLoading: Bool = true, showsProgress: Bool = true
     ) {
         self.prominence = prominence
@@ -70,7 +70,7 @@ public struct ButtonMetrics: Equatable, Sendable {
 }
 
 public struct SurfaceButtonStyle: ButtonStyle {
-    private let explicitTier: SurfaceTier?
+    private let explicitTier: SurfaceStyle.Tier?
     private let explicitShape: ControlShape?
 
     @Environment(\.theme) private var theme
@@ -83,7 +83,7 @@ public struct SurfaceButtonStyle: ButtonStyle {
     @Environment(\.motionPolicy) private var motionPolicy
     @State private var isHovered = false
 
-    public init(tier: SurfaceTier? = nil, shape: ControlShape? = nil) {
+    public init(tier: SurfaceStyle.Tier? = nil, shape: ControlShape? = nil) {
         explicitTier = tier
         explicitShape = shape
     }
@@ -111,27 +111,27 @@ public struct SurfaceButtonStyle: ButtonStyle {
             case let tier?: label.surface(tier, in: outline)
             }
         }.contentShape([.interaction, .focusEffect], outline).surfaceInteractionScope(phase: isPressed ? .pressed : .idle, followsPress: false) { isHovered = $0 }.focusEffectDisabled()
-            .focusVisibleRing(isFocused: isFocused, in: outline).scaleEffect(isPressed && motionPolicy.permitsSpatialMotion ? theme.controls.pressScaleFactor : 1.0).motionAnimation(
+            .focusVisibleRing(isFocused: isFocused, in: outline).scaleEffect(isPressed && motionPolicy.permitsMotion ? theme.controls.pressScaleFactor : 1.0).motionAnimation(
                 configuration.isPressed ? .instant : presentation.feedback.release, value: configuration.isPressed)
     }
 
-    private func appearance(for configuration: Configuration) -> (resting: SurfaceTier?, wash: SurfaceTier?, foreground: SwiftUI.Color) {
+    private func appearance(for configuration: Configuration) -> (resting: SurfaceStyle.Tier?, wash: SurfaceStyle.Tier?, foreground: SwiftUI.Color) {
         let prominence: ControlProminence =
             switch (configuration.role, presentation.prominence) {
             case (.some(.destructive), _): .destructive
             case (.some(.confirm), .standard): .prominent
             default: presentation.prominence
             }
-        let resting: SurfaceTier? =
+        let resting: SurfaceStyle.Tier? =
             switch (explicitTier ?? presentation.surface, isEnabled, prominence) {
             case (let explicit?, _, _): explicit
             case (nil, _, .subtle): nil
-            case (nil, false, _): .control(interactivity: .passive)
+            case (nil, false, _): .control(isInteractive: false)
             case (nil, true, .destructive): .accent(theme.colors.destructive)
             case (nil, true, .prominent): .accent(theme.colors.accent)
             case (nil, true, .standard): .control()
             }
-        let wash: SurfaceTier? =
+        let wash: SurfaceStyle.Tier? =
             switch (resting, isEnabled, configuration.isPressed, isHovered) {
             case (nil, true, true, _): presentation.feedback.pressed
             case (nil, true, false, true): presentation.feedback.hovered
@@ -504,5 +504,5 @@ extension View {
 extension ButtonStyle where Self == SurfaceButtonStyle {
     public static var surface: Self { Self() }
 
-    public static func surface(_ tier: SurfaceTier, shape: ControlShape = .automatic) -> Self { Self(tier: tier, shape: shape) }
+    public static func surface(_ tier: SurfaceStyle.Tier, shape: ControlShape = .automatic) -> Self { Self(tier: tier, shape: shape) }
 }

@@ -67,7 +67,7 @@ struct NotchCompanionLayerLayout: Layout {
     public var bottomCornerRadius: CGFloat
     @AnimatableIgnored var viewport: CGRect?
 
-    public init(topCornerRadius: CGFloat = SurfaceConfiguration.Notch.hardware.concaveTopCornerRadius, bottomCornerRadius: CGFloat = SurfaceConfiguration.Notch.hardware.bottomCornerRadius) {
+    public init(topCornerRadius: CGFloat = SurfaceStyle.Notch().concaveTopCornerRadius, bottomCornerRadius: CGFloat = SurfaceStyle.Notch().bottomCornerRadius) {
         self.topCornerRadius = topCornerRadius
         self.bottomCornerRadius = bottomCornerRadius
     }
@@ -143,13 +143,13 @@ public struct NotchExteriorShadowModifier: ViewModifier {
 
     public func body(content: Content) -> some View {
         let notch = theme.surface.notch
-        let resolvedRadius = isVisible ? (radius ?? notch.exteriorShadowRadius) : 0
-        let resolvedColor = color ?? Color.black.opacity(notch.exteriorShadowOpacity)
+        let resolvedRadius = isVisible ? (radius ?? notch.exteriorShadow.radius) : 0
+        let resolvedColor = color ?? Color.black.opacity(notch.exteriorShadow.opacity)
         return content.background {
             switch resolvedRadius {
             case ...0: EmptyView()
             default:
-                shape.fill(resolvedColor).shadow(color: resolvedColor, radius: resolvedRadius, y: notch.exteriorShadowYOffset).overlay { shape.blendMode(.destinationOut) }.compositingGroup()
+                shape.fill(resolvedColor).shadow(color: resolvedColor, radius: resolvedRadius, y: notch.exteriorShadow.yOffset).overlay { shape.blendMode(.destinationOut) }.compositingGroup()
                     .allowsHitTesting(false)
             }
         }

@@ -188,14 +188,14 @@ public struct SolvedForeground: ShapeStyle, Hashable, Sendable {
 
 public struct ResolvedPalette: Equatable, Hashable, Sendable {
     public let colors: [Palette.Role: PerceptualColor]
-    public let washes: [Palette.InteractionWash: PerceptualColor]
+    public let washes: [Palette.Wash: PerceptualColor]
     public let chartSeries: [PerceptualColor]
     fileprivate let unadjusted: [Palette.Role: PerceptualColor]
     let revision: UInt64
 
     public subscript(role: Palette.Role) -> PerceptualColor { colors[role] ?? .clear }
 
-    public subscript(wash: Palette.InteractionWash) -> PerceptualColor { washes[wash] ?? .clear }
+    public subscript(wash: Palette.Wash) -> PerceptualColor { washes[wash] ?? .clear }
 
     fileprivate subscript(token: Palette.Token) -> PerceptualColor {
         switch token {
@@ -269,7 +269,7 @@ public struct Palette: Equatable, Hashable, Sendable {
         }
     }
 
-    public enum InteractionWash: String, CaseIterable, Codable, CodingKeyRepresentable, Hashable, Sendable {
+    public enum Wash: String, CaseIterable, Codable, CodingKeyRepresentable, Hashable, Sendable {
         case disabledSurface
         case hover
         case pressed
@@ -300,7 +300,7 @@ public struct Palette: Equatable, Hashable, Sendable {
     fileprivate enum Token: Hashable, Sendable {
         case role(Role)
         case unadjusted(Role)
-        case wash(InteractionWash)
+        case wash(Wash)
         case chart(Int)
     }
 
@@ -341,7 +341,7 @@ public struct Palette: Equatable, Hashable, Sendable {
         let usesNativeColors: Bool
         var accentSource: Accent
         var overrides: [Role: AdaptiveColor]
-        var washOverrides: [InteractionWash: AdaptiveColor]
+        var washOverrides: [Wash: AdaptiveColor]
         var chartOverride: [AdaptiveColor]?
 
         var readsSystemColors: Bool { usesNativeColors || accentSource == .system }
@@ -401,8 +401,8 @@ public struct Palette: Equatable, Hashable, Sendable {
     private init(_ inputs: Inputs) { storage = Storage(inputs) }
 
     public init(
-        standardScheme: SolvedColorScheme, highContrastScheme: SolvedColorScheme, accent: Accent = .scheme, overrides: [Role: AdaptiveColor] = [:],
-        washOverrides: [InteractionWash: AdaptiveColor] = [:], chartOverride: [AdaptiveColor]? = nil, usesNativeColors: Bool = false
+        standardScheme: SolvedColorScheme, highContrastScheme: SolvedColorScheme, accent: Accent = .scheme, overrides: [Role: AdaptiveColor] = [:], washOverrides: [Wash: AdaptiveColor] = [:],
+        chartOverride: [AdaptiveColor]? = nil, usesNativeColors: Bool = false
     ) {
         self.init(
             Inputs(
@@ -431,7 +431,7 @@ public struct Palette: Equatable, Hashable, Sendable {
         get { inputs.overrides }
         set { inputs.overrides = newValue }
     }
-    public var washOverrides: [InteractionWash: AdaptiveColor] {
+    public var washOverrides: [Wash: AdaptiveColor] {
         get { inputs.washOverrides }
         set { inputs.washOverrides = newValue }
     }
@@ -455,7 +455,7 @@ public struct Palette: Equatable, Hashable, Sendable {
         set { overrides[role] = newValue }
     }
 
-    public subscript(wash: InteractionWash) -> AdaptiveColor {
+    public subscript(wash: Wash) -> AdaptiveColor {
         get { AdaptiveColor(.wash(wash), in: self) }
         set { washOverrides[wash] = newValue }
     }
@@ -531,20 +531,18 @@ public struct Palette: Equatable, Hashable, Sendable {
 
         let authorsGround = inputs.usesNativeColors || Self.grounds.contains { role in overrides[role] != nil }
         let authorsAccent = context.accent != nil || inputs.accentSource != .scheme
-        func solvedWash(_ wash: InteractionWash) -> PerceptualColor {
+        func solvedWash(_ wash: Wash) -> PerceptualColor {
             let distance = standard.separation(role: wash.schemeKey, ground: .canvas) ?? standard.distinction
             return authorsGround || overrides[wash.ink] != nil || (wash.ink == .accent && authorsAccent)
                 ? SightModel.reference.wash(preferred(wash.ink), minimumDistance: distance, over: backdrops) : roles[wash.schemeKey]
         }
-        let washes: [InteractionWash: PerceptualColor] = Dictionary(
-            uniqueKeysWithValues: InteractionWash.allCases.map { wash in
-                (wash, inputs.washOverrides[wash]?.color(in: environment) ?? (wash == .selected ? overrides[.selection] : nil) ?? solvedWash(wash))
-            })
+        let washes: [Wash: PerceptualColor] = Dictionary(
+            uniqueKeysWithValues: Wash.allCases.map { wash in (wash, inputs.washOverrides[wash]?.color(in: environment) ?? (wash == .selected ? overrides[.selection] : nil) ?? solvedWash(wash)) })
 
         let unadjusted: [Role: PerceptualColor] = Dictionary(
             uniqueKeysWithValues: Role.allCases.map { role in (role, grounds[role] ?? (role == .selection ? overrides[role] ?? washes[.selected] : nil) ?? preferred(role)) })
         let adjusts = authorsAccent || inputs.usesNativeColors || !overrides.isEmpty || !inputs.washOverrides.isEmpty
-        let washed = backdrops.flatMap { ground in [ground] + InteractionWash.allCases.compactMap { wash in washes[wash]?.composited(over: ground) } }
+        let washed = backdrops.flatMap { ground in [ground] + Wash.allCases.compactMap { wash in washes[wash]?.composited(over: ground) } }
         let gamut = inputs.usesNativeColors ? ColorGamut.displayP3 : standard.gamut
         func adjusted(_ color: PerceptualColor, for role: Role, requirement: ContrastRequirement) -> PerceptualColor {
             let yields = color.alpha < 1 && overrides[role] == nil && native[role] != nil && !color.meetsMinimum(against: washed, requirement: requirement)

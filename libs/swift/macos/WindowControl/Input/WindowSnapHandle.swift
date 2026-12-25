@@ -199,8 +199,7 @@ private struct DefaultZonePreviewView: View {
     @Environment(\.theme) private var theme
 
     var body: some View {
-        Color.clear.frame(maxWidth: .infinity, maxHeight: .infinity).surface(.selection(strength: .selected), in: theme.surfaceShape(.panel)).hairlineBorder(
-            theme.colors[.accent], in: theme.surfaceShape(.panel))
+        Color.clear.frame(maxWidth: .infinity, maxHeight: .infinity).surface(.wash(.selected), in: theme.surfaceShape(.panel)).hairlineBorder(theme.colors[.accent], in: theme.surfaceShape(.panel))
     }
 }
 

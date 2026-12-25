@@ -48,7 +48,7 @@ struct EffectsOracleTests {
         let disabled = EffectBudget.resolve(motionPolicy: .disabled, thermalState: .nominal, lowPowerMode: false)
         let critical = EffectBudget.resolve(motionPolicy: .disabled, thermalState: .critical, lowPowerMode: false)
         expectNoDifference(burst.passes(context: .idle, budget: reduced).count, 1)
-        expectNoDifference(burst.passes(context: EffectContext(time: MotionScale.reducedDuration), budget: reduced).count, 0)
+        expectNoDifference(burst.passes(context: EffectContext(time: Motion().reducedDuration), budget: reduced).count, 0)
         expectNoDifference(burst.passes(context: .idle, budget: disabled).count, 0)
         #expect(!critical.permitsShaders)
     }

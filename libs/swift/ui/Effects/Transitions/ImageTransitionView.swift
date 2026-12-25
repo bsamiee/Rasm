@@ -45,7 +45,7 @@ public struct ImageTransitionState<Key: Hashable & Sendable, Source: Sendable>: 
 
     public mutating func resize(to size: CGSize) { viewportSize = size.width.isFinite && size.height.isFinite && size.width >= 0 && size.height >= 0 ? size : viewportSize }
 
-    public mutating func update(key: Key, source: Source, transition: ImageTransition, at timestamp: TimeInterval, duration: TimeInterval, motionPolicy: MotionPolicy) {
+    public mutating func update(key: Key, source: Source, transition: ImageTransition, at timestamp: TimeInterval, duration: TimeInterval, motionPolicy: Motion.Policy) {
         let effectiveDuration = duration.isFinite ? max(0, duration) : 0
         switch active {
         case _ where motionPolicy == .disabled || effectiveDuration <= 0:
@@ -117,7 +117,7 @@ public struct ImageTransitionView<Key: Hashable & Sendable, Source: Sendable, Co
         let budget = policy.budget(isVisible: visible)
         let currentState = state ?? ImageTransitionState(key: key, source: source)
         let activeTransition = currentState.active
-        let usesShader = policy.motion.permitsSpatialMotion && budget.permitsShaders && !budget.prefersTransitionCrossfade
+        let usesShader = policy.motion.permitsMotion && budget.permitsShaders && !budget.prefersTransitionCrossfade
         let resolvedDuration = duration.flatMap { value in value.isFinite ? max(0, value) : nil } ?? budget.transitionDuration
         let animates = activeTransition != nil && visible && policy.motion != .disabled && resolvedDuration > 0
         TimelineView(.animation(minimumInterval: budget.activity.frameInterval, paused: !animates)) { _ in
@@ -186,7 +186,7 @@ private nonisolated struct AnimatedTransition: ViewModifier, Animatable {
     @MainActor func body(content: Content) -> some View {
         let progress = transitionProgress(animatableData)
         let budget = policy.budget
-        let spatial = policy.motion.permitsSpatialMotion && budget.permitsShaders && !budget.prefersTransitionCrossfade
+        let spatial = policy.motion.permitsMotion && budget.permitsShaders && !budget.prefersTransitionCrossfade
         let enabled = spatial && progress > 0
         let crossfadeOpacity: Double =
             switch (spatial, policy.motion == .disabled) {

@@ -84,14 +84,14 @@ public struct SettingsShell<Selection: Hashable & Sendable, Content: View>: View
     @State private var reveal: SettingsReveal?
     @State private var routes = NavigationRoutes<SettingsPane.ID>()
 
-    public init(selection: Binding<Selection>?, sidebarWidth: CGFloat = PanelMetrics.standard.sidebarDefaultWidth, isSearchable: Bool = true, @ContentBuilder content: () -> Content) {
+    public init(selection: Binding<Selection>?, sidebarWidth: CGFloat = PanelMetrics().sidebarWidth, isSearchable: Bool = true, @ContentBuilder content: () -> Content) {
         self.selection = selection
-        self.sidebarWidth = sidebarWidth.isFinite && sidebarWidth > 0 ? sidebarWidth : PanelMetrics.standard.sidebarDefaultWidth
+        self.sidebarWidth = sidebarWidth.isFinite && sidebarWidth > 0 ? sidebarWidth : PanelMetrics().sidebarWidth
         self.isSearchable = isSearchable
         self.content = content()
     }
 
-    public init(sidebarWidth: CGFloat = PanelMetrics.standard.sidebarDefaultWidth, isSearchable: Bool = true, @ContentBuilder content: () -> Content) where Selection == String {
+    public init(sidebarWidth: CGFloat = PanelMetrics().sidebarWidth, isSearchable: Bool = true, @ContentBuilder content: () -> Content) where Selection == String {
         self.init(selection: nil, sidebarWidth: sidebarWidth, isSearchable: isSearchable, content: content)
     }
 

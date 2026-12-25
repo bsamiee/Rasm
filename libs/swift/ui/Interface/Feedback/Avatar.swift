@@ -78,7 +78,7 @@ public struct Avatar<Artwork: View>: View {
     @Environment(\.theme) private var theme
     @Environment(\.avatarMetrics) private var metrics
     @Environment(\.pixelLength) private var pixelLength
-    @Environment(\.effectiveColorSchemeContrast) private var contrast
+    @Environment(\.hairlineWidth) private var hairline
     @Environment(\.accessibilityDifferentiateWithoutColor) private var differentiateWithoutColor
     private var sizing = AvatarSizing()
 
@@ -117,8 +117,7 @@ public struct Avatar<Artwork: View>: View {
             descriptor.presence.map { presence in
                 let traits = presence.traits
                 let symbol = differentiateWithoutColor ? traits.symbol : nil
-                let border = hairlineStrokeWidth(pixelLength: pixelLength, contrast: contrast)
-                let dot = min(size, max(border, VerticalTextMetrics.snappedToPixel(size * metrics.presenceIndicatorScale, pixelLength: pixelLength)))
+                let dot = min(size, max(hairline, VerticalTextMetrics.snappedToPixel(size * metrics.presenceIndicatorScale, pixelLength: pixelLength)))
                 return ZStack {
                     Circle().fill(theme.colors.surface)
                     switch symbol {

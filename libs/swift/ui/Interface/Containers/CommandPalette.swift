@@ -15,9 +15,8 @@ public struct CommandPaletteConfiguration: Sendable {
     public var onFailure: (@MainActor @Sendable (any Error) -> Void)?
 
     public init(
-        shortcut: KeyboardShortcut? = KeyboardShortcut("p", modifiers: [.command, .shift]), placeholder: LocalizedStringResource? = nil,
-        maxWidth: CGFloat = PanelMetrics.standard.commandPaletteMaxWidth, maxHeight: CGFloat = PanelMetrics.standard.commandPaletteMaxHeight, recentLimit: Int = 12, recentStorageKey: String? = nil,
-        onFailure: (@MainActor @Sendable (any Error) -> Void)? = nil
+        shortcut: KeyboardShortcut? = KeyboardShortcut("p", modifiers: [.command, .shift]), placeholder: LocalizedStringResource? = nil, maxWidth: CGFloat = PanelMetrics().commandPaletteSize.width,
+        maxHeight: CGFloat = PanelMetrics().commandPaletteSize.height, recentLimit: Int = 12, recentStorageKey: String? = nil, onFailure: (@MainActor @Sendable (any Error) -> Void)? = nil
     ) {
         self.shortcut = shortcut
         self.placeholder = placeholder
@@ -69,7 +68,7 @@ private struct WindowCommandPalette: ViewModifier {
     func body(content: Content) -> some View {
         let mount = overlays?.mountID
         let installation = Installation(mount: mount, recentLimit: configuration.recentLimit, recentStorage: configuration.recentStorageKey)
-        let fallbackWidth = theme.panels.commandPaletteMaxWidth
+        let fallbackWidth = theme.panels.commandPaletteSize.width
         let scaleFadeFactor = theme.motion.scaleFadeFactor
 
         return content.commands(LocalizedStringResource("Commands", bundle: .module)) {
@@ -136,7 +135,7 @@ struct CommandPaletteView: View {
         let eligible = Set(order)
         let activeID = activeHighlight(in: order, eligible: eligible)
         let height = configuration.maxHeight
-        let fittedHeight = height.isFinite && height > 0 ? height : theme.panels.commandPaletteMaxHeight
+        let fittedHeight = height.isFinite && height > 0 ? height : theme.panels.commandPaletteSize.height
 
         PanelSections {
             searchField(eligibleIDs: order, eligible: eligible)

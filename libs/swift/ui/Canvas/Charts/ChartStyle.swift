@@ -101,7 +101,7 @@ struct ChartAppearance<Series: Plottable & Hashable>: ViewModifier {
     @Environment(\.theme) private var theme
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.effectiveColorSchemeContrast) private var contrast
-    @Environment(\.pixelLength) private var pixelLength
+    @Environment(\.hairlineWidth) private var hairline
 
     let series: [Series]
     let overrides: [Series: Color]
@@ -117,7 +117,7 @@ struct ChartAppearance<Series: Plottable & Hashable>: ViewModifier {
 
     func body(content: Content) -> some View {
         let palette = colors
-        let axisStroke = showsAxes ? StrokeStyle(lineWidth: hairlineStrokeWidth(pixelLength: pixelLength, contrast: contrast, multiplier: chartStyle.axisLineWidthMultiplier)) : nil
+        let axisStroke = showsAxes ? StrokeStyle(lineWidth: hairline * chartStyle.axisLineWidthMultiplier) : nil
         let range = zip(series, palette.cycled()).map { id, color in overrides[id] ?? color }
         return chart(content, palette: palette, range: range).chartXAxis {
             axisStroke.map { stroke in

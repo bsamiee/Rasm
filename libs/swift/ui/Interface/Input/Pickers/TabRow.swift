@@ -54,8 +54,7 @@ public struct TabRow<ID: Hashable & Sendable, TabLabel: View, Mark: View>: View 
     @Environment(\.theme) private var theme
     @Environment(\.tabRowStyle) private var style
     @Environment(\.buttonMetrics) private var metrics
-    @Environment(\.pixelLength) private var pixelLength
-    @Environment(\.effectiveColorSchemeContrast) private var contrast
+    @Environment(\.hairlineWidth) private var hairline
     @Environment(\.fontResolutionContext) private var fontContext
     @State private var frames: [ID: CGRect] = [:]
     @State private var hovered: ID?
@@ -114,7 +113,6 @@ public struct TabRow<ID: Hashable & Sendable, TabLabel: View, Mark: View>: View 
         let selected = selection.isSelected(item.id)
         let available = canActivate(item)
         let ink: Palette.Role = !available ? .disabled : isEngaged(item.id) ? .primary : .secondary
-        let hairline = hairlineStrokeWidth(pixelLength: pixelLength, contrast: contrast)
         return Button {
             selection.toggle(item.id)
         } label: {

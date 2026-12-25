@@ -71,12 +71,12 @@ public struct Badge<Leading: View, Trailing: View>: View {
         let metrics = badgeMetrics.resolvedInsets(for: controlSize, spacing: spacing)
         let font = fonts.font(for: metrics.role)
         let mark = max(pixelLength, VerticalTextMetrics.snappedToPixel(fonts.opticalCapHeight(for: metrics.role, in: fontContext) * badgeMetrics.statusDotCapHeightScale, pixelLength: pixelLength))
-        let style: (fill: AdaptiveColor?, glass: SurfaceTier?, ink: AdaptiveColor, border: AdaptiveColor, drawsBorder: Bool) =
+        let style: (fill: AdaptiveColor?, glass: SurfaceStyle.Tier?, ink: AdaptiveColor, border: AdaptiveColor, drawsBorder: Bool) =
             switch appearance {
             case .subtle: (colors[isSelected ? .selected : wash], nil, preferred, colors.borderSubtle, differentiateWithoutColor)
             case .filled: (color, nil, colors.primary, colors.borderSubtle, false)
             case .outline: (nil, nil, preferred, color, true)
-            case .glass: (nil, .control(interactivity: .passive), preferred, colors.borderSubtle, false)
+            case .glass: (nil, .control(isInteractive: false), preferred, colors.borderSubtle, false)
             }
         let backdrop = style.fill ?? colors.surface
         let ink = colors.foreground(isEnabled ? style.ink : colors.disabled, on: backdrop)
@@ -140,7 +140,7 @@ extension Badge where Leading == EmptyView, Trailing == EmptyView {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension Palette.Role {
-    var status: (symbol: String?, wash: Palette.InteractionWash) {
+    var status: (symbol: String?, wash: Palette.Wash) {
         switch self {
         case .accent: (nil, .highlight)
         case .info: ("info.circle.fill", .disabledSurface)

@@ -59,7 +59,7 @@ public struct ThemeEditor<Preview: View>: View {
                 Button("Redo", systemImage: "arrow.uturn.forward", action: session.undoManager.redo).disabled(!session.undoManager.canRedo)
                 Button("Revert Changes", action: session.discardChanges).disabled(!session.hasChanges || session.isSaving)
                 Button("Save") { saveRequest = UUID() }.keyboardShortcut(.defaultAction).disabled(session.isSaving || saveRequest != nil)
-            }.padding(inherited.spacing.contentPadding).background(TrackMaterial.bar.swiftUIMaterial)
+            }.padding(inherited.spacing.contentPadding).background(.bar)
         }.onChange(of: session.validationError?.case) { previous, next in
             switch (previous, next) {
             case (let cleared?, nil) where saveError?.error.case == cleared: saveError = nil
@@ -116,7 +116,7 @@ public struct ThemeEditor<Preview: View>: View {
             Section("Layout") {
                 inheritedPicker("Density", selection: metrics.density, values: Density.allCases) { Text($0.title) }
                 ForEach(Self.metricFields, id: \.1) { title, field, resolved in
-                    number(title, selection: metrics[dynamicMember: field], inherited: Double(theme[keyPath: resolved]), number: { Double($0) }, value: { CGFloat($0) })
+                    number(title, selection: metrics[dynamicMember: field], inherited: Double(theme[keyPath: resolved]), number: { Double($0) }, value: { $0 < 0 ? nil : CGFloat($0) })
                 }
             }
             Section("Typography") {
@@ -203,7 +203,7 @@ public struct ThemePreview: View {
         VStack(alignment: .leading, spacing: theme.spacing.item) {
             Text("Theme Preview").font(theme.typography.title)
             Text("Secondary text").font(theme.typography.body).foregroundStyle(theme.colors.secondary)
-            Text("Selected").padding(theme.spacing.item).surface(.selection(strength: .selected), in: theme.surfaceShape(.panel))
+            Text("Selected").padding(theme.spacing.item).surface(.wash(.selected), in: theme.surfaceShape(.panel))
             HStack(spacing: theme.spacing.item) {
                 ForEach([Palette.Role.accent, .success, .warning, .destructive, .info], id: \.self) { role in
                     Circle().fill(theme.colors[role]).frame(width: theme.spacing.xl, height: theme.spacing.xl).accessibilityLabel(Text(role.title))

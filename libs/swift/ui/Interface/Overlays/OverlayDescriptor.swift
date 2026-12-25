@@ -184,7 +184,7 @@ public enum OverlayMaterialPreset: Equatable, Hashable, Sendable {
     case clear
     case opaque(Palette.Role = .overlay)
 
-    public var surfaceTier: SurfaceTier {
+    public var surfaceTier: SurfaceStyle.Tier {
         switch self {
         case .regular: .panel
         case .clear: .clearPanel
@@ -199,11 +199,11 @@ public struct OverlayBackdrop: Equatable, Sendable {
         case custom(Animation)
         case disabled
 
-        func resolve(using motion: MotionScale) -> Animation? {
+        var timing: Motion.Timing {
             switch self {
-            case .theme: motion.animation(for: .snappy)
-            case .custom(let animation): animation
-            case .disabled: nil
+            case .theme: .snappy
+            case .custom(let animation): .custom(animation)
+            case .disabled: .instant
             }
         }
     }
@@ -214,9 +214,10 @@ public struct OverlayBackdrop: Equatable, Sendable {
     public let role: Palette.Role
     public let material: OverlayMaterialPreset?
     public let animation: AnimationPolicy
-    public let motionFallback: MotionFallback
+    public let motionFallback: Motion.Fallback
 
-    public init(elevation: Elevation.Level = .modal, role: Palette.Role = .scrim, material: OverlayMaterialPreset? = nil, animation: AnimationPolicy = .theme, motionFallback: MotionFallback = .fade) {
+    public init(elevation: Elevation.Level = .modal, role: Palette.Role = .scrim, material: OverlayMaterialPreset? = nil, animation: AnimationPolicy = .theme, motionFallback: Motion.Fallback = .fade)
+    {
         self.elevation = elevation
         self.role = role
         self.material = material
@@ -227,18 +228,18 @@ public struct OverlayBackdrop: Equatable, Sendable {
 
 public enum OverlayReplacementTransition: Equatable, Hashable, Sendable {
     case crossfade
-    case slide(edge: Edge, offset: CGFloat = MotionScale.defaultSlideFadeOffset)
-    case scaleFade(scale: CGFloat = MotionScale.defaultScaleFadeFactor, anchor: UnitPoint = .center, blur: CGFloat = 0)
+    case slide(edge: Edge, offset: CGFloat = Motion().slideFadeOffset)
+    case scaleFade(scale: CGFloat = Motion().scaleFadeFactor, anchor: UnitPoint = .center, blur: CGFloat = 0)
     case materialize
     case instant
 
-    public func policyTransition(policy: MotionPolicy, fallback: MotionFallback = .fade) -> some Transition { OverlayTransitionBody(kind: self, policy: policy, fallback: fallback) }
+    public func policyTransition(policy: Motion.Policy, fallback: Motion.Fallback = .fade) -> some Transition { OverlayTransitionBody(kind: self, policy: policy, fallback: fallback) }
 }
 
 private struct OverlayTransitionBody: Transition, Sendable {
     let kind: OverlayReplacementTransition
-    let policy: MotionPolicy
-    let fallback: MotionFallback
+    let policy: Motion.Policy
+    let fallback: Motion.Fallback
 
     func body(content: Content, phase: TransitionPhase) -> some View {
         switch kind {
@@ -246,7 +247,7 @@ private struct OverlayTransitionBody: Transition, Sendable {
         case .slide(let edge, let offset): SlideFadeTransition(edge: edge, offset: offset).respectingPolicy(policy, fallback: fallback).apply(content: content, phase: phase)
         case .scaleFade(let scale, let anchor, let blur):
             ScaleFadeTransition(scale: scale, anchor: anchor, blur: blur).respectingPolicy(policy, fallback: fallback).apply(content: content, phase: phase)
-        case .materialize: ScaleFadeTransition(scale: MotionScale.defaultScaleFadeFactor).respectingPolicy(policy, fallback: fallback).apply(content: content, phase: phase)
+        case .materialize: ScaleFadeTransition(scale: Motion().scaleFadeFactor).respectingPolicy(policy, fallback: fallback).apply(content: content, phase: phase)
         case .instant: content
         }
     }

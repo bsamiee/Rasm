@@ -352,11 +352,12 @@ private struct PointerLockModifier: ViewModifier {
                     .padding(theme.spacing.sm).allowsHitTesting(false).accessibilityHidden(true).transition(.scaleFade(scale: theme.motion.scaleFadeFactor).respectingPolicy(motionPolicy))
             default: EmptyView()
             }
-        }.animation(theme.motion.animation(for: .micro, policy: motionPolicy), value: lock.isLocked).onChange(of: wantsLock, initial: true) { _, shouldLock in syncLock(shouldLock, on: lock) }
-            .onChange(of: renderActivity) { _, activity in lock.updateActivity(activity) }.onDisappear {
-                lock.unlock(reason: .viewDetached)
-                isLocked = false
-            }
+        }.animation(theme.motion.animation(.micro, policy: motionPolicy), value: lock.isLocked).onChange(of: wantsLock, initial: true) { _, shouldLock in syncLock(shouldLock, on: lock) }.onChange(
+            of: renderActivity
+        ) { _, activity in lock.updateActivity(activity) }.onDisappear {
+            lock.unlock(reason: .viewDetached)
+            isLocked = false
+        }
     }
 
     private func syncLock(_ shouldLock: Bool, on lock: PointerLock) {

@@ -181,7 +181,7 @@ private struct ProxyAnimatorOverlayView: View {
     let onPresentation: (@MainActor @Sendable () -> Void)?
 
     var body: some View {
-        let motion: WindowProxyFlags = motionPolicy.permitsSpatialMotion ? [] : .reduceMotion
+        let motion: WindowProxyFlags = motionPolicy.permitsMotion ? [] : .reduceMotion
         HUDMetalCanvas(onPresentation: onPresentation) { _, context, _ in
             let flags: WindowProxyFlags = [.continuousCorners, motion, context.reduceTransparency ? .reduceTransparency : []]
             return items.map { item, sample in .windowProxies(WindowProxyPassInput(style: style, mode: item.mode, instances: [item.instance(in: canvas)], flags: flags), texture: sample) }

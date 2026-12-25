@@ -9,7 +9,7 @@ package import SwiftUI
         let theme: Theme
         let accent: AdaptiveColor?
         let contrastOverride: ColorSchemeContrast?
-        let motion: MotionPolicy
+        let motion: Motion.Policy
         let fieldChrome: FieldChrome
         let syntax: SyntaxTheme
         let locale: Locale
@@ -29,7 +29,7 @@ package import SwiftUI
         }
     }
     var layoutDirection: LayoutDirection? { values?.layoutDirection }
-    package var requestedPanelMotion: MotionPolicy { values?.motion ?? .system }
+    package var requestedPanelMotion: Motion.Policy { values?.motion ?? .system }
 }
 
 private struct WindowScopeCapture: ViewModifier {

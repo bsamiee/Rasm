@@ -107,7 +107,7 @@ public struct FetchedImage<Request: Equatable & Sendable, Failure: Error, Conten
             case (let requested?, let cached?): cached.ready.flatMap { acceptsRetainedImage($0.key, for: requested) ? .success($0.image) : nil } ?? .empty
             default: .empty
             }
-        let crossfadeAnimation: Animation? = motionPolicy.permitsCrossfade ? theme.motion.reducedCrossfadeAnimation : nil
+        let crossfadeAnimation = theme.motion.animation(.micro, policy: max(motionPolicy, .reduced))
         return content(phase).animation(crossfadeAnimation, value: readyGeneration).task(id: key) {
             switch (Task.isCancelled, key) {
             case (false, let requested?) where response?.key != requested || response?.phase.image == nil:

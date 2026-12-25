@@ -326,9 +326,7 @@ private struct OverlayBackdropHandoff: View {
                 case .modal(let backdrop, _): backdrop
                 case .nonmodal, .passive, nil: nil
                 }
-            let animation =
-                disablesAnimations
-                ? nil : motionPolicy.resolve(style?.animation.resolve(using: theme.motion), fallback: style?.motionFallback ?? .fade, reducedAnimation: theme.motion.reducedCrossfadeAnimation)
+            let animation = disablesAnimations ? nil : theme.motion.animation(style?.animation.timing ?? .instant, policy: motionPolicy, fallback: style?.motionFallback ?? .fade)
             var transaction = Transaction(animation: animation)
             transaction.disablesAnimations = disablesAnimations || motionPolicy == .disabled
             withTransaction(transaction) { paintedOwner = owner }
@@ -336,7 +334,7 @@ private struct OverlayBackdropHandoff: View {
     }
 
     @ContentBuilder private func backdropFill(_ paint: OverlayBackdropPaint) -> some View {
-        let base = Rectangle().fill(theme.colors[paint.role].opacity(theme.elevation.metrics(for: paint.elevation).opacity))
+        let base = Rectangle().fill(theme.colors[paint.role].opacity(theme.elevation[paint.elevation]?.opacity ?? 0))
         switch paint.material {
         case let material?: base.surface(material.surfaceTier, in: Rectangle(), elevation: .flat)
         case nil: base
@@ -461,7 +459,7 @@ private struct OverlayCard: View {
             minWidth: contentID == nil ? footprint?.width : nil, maxWidth: entry.layout.maxWidth ?? OverlayCanvasClip.maximumExtent, minHeight: contentID == nil ? footprint?.height : nil,
             maxHeight: entry.layout.maxHeight ?? OverlayCanvasClip.maximumExtent
         ).disabled(!interactive).allowsHitTesting(interactive).accessibilityHidden(!exposed).onChange(of: phase, initial: true) { _, nextPhase in
-            let animation = animated ? theme.motion.animation(for: .snappy, policy: motionPolicy) : nil
+            let animation = animated ? theme.motion.animation(.snappy, policy: motionPolicy) : nil
             var transaction = Transaction(animation: animation)
             transaction.disablesAnimations = !animated
             switch (nextPhase, presentation) {

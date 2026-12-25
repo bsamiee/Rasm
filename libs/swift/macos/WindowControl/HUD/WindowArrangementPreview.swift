@@ -115,11 +115,11 @@ public struct WindowArrangementPreview<WindowID: Hashable & Sendable>: View {
     private func windowTile(for item: WindowArrangementItem<WindowID>) -> some View {
         let isSelected = selectedID == item.id
         let isHovered = hoveredID == item.id
-        let surfaceTier: SurfaceTier? =
+        let surfaceTier: SurfaceStyle.Tier? =
             switch (item.isMinimized, isSelected, isHovered || item.isFocused) {
             case (true, _, _): nil
             case (false, true, _): .accent(item.tint)
-            case (false, false, true): .control(interactivity: .interactive)
+            case (false, false, true): .control(isInteractive: true)
             case (false, false, false): .clearPanel
             }
 

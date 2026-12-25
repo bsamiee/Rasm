@@ -221,11 +221,11 @@ private struct MotionScrollTransitionModifier<ResultEffect: VisualEffect>: ViewM
     @Environment(\.motionPolicy) private var policy
     let configuration: ScrollTransitionConfiguration
     let axis: Axis?
-    let fallback: MotionFallback
+    let fallback: Motion.Fallback
     let transition: @Sendable (EmptyVisualEffect, ScrollTransitionPhase) -> ResultEffect
 
     func body(content: Content) -> some View {
-        switch policy.effectivePolicy(for: fallback) {
+        switch policy.limited(by: fallback) {
         case .system: content.scrollTransition(configuration, axis: axis, transition: transition)
         case .reduced: content.scrollTransition(.interactive, axis: axis) { effect, phase in effect.opacity(1 - abs(phase.value)) }
         case .disabled: content
@@ -392,7 +392,7 @@ package struct FramePacerState: Equatable, Sendable {
 
 extension View {
     public func motionScrollTransition(
-        _ configuration: ScrollTransitionConfiguration = .interactive, axis: Axis? = nil, reduced: MotionFallback = .fade,
+        _ configuration: ScrollTransitionConfiguration = .interactive, axis: Axis? = nil, reduced: Motion.Fallback = .fade,
         transition: @escaping @Sendable (EmptyVisualEffect, ScrollTransitionPhase) -> some VisualEffect
     ) -> some View { modifier(MotionScrollTransitionModifier(configuration: configuration, axis: axis, fallback: reduced, transition: transition)) }
 }

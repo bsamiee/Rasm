@@ -101,7 +101,7 @@ public struct LogOutputView<ID: Hashable & Sendable>: View {
     @State private var cache = LogOutputCache<ID>()
 
     public init(
-        _ lines: [LogOutputLine<ID>], title: LocalizedStringResource? = nil, maxFittedHeight: CGFloat? = PanelMetrics.standard.fallbackHeight, wrapsLines: Bool = true, isExpanded: Binding<Bool>? = nil
+        _ lines: [LogOutputLine<ID>], title: LocalizedStringResource? = nil, maxFittedHeight: CGFloat? = PanelMetrics().fallbackSize.height, wrapsLines: Bool = true, isExpanded: Binding<Bool>? = nil
     ) {
         self.lines = lines
         self.title = title ?? LocalizedStringResource("Output", bundle: .module)

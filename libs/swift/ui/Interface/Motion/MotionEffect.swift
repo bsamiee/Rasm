@@ -28,10 +28,10 @@ public struct MotionEffectPhase: Equatable, Sendable {
 
     public let progress: Double
     public let isActive: Bool
-    public let policy: MotionPolicy
+    public let policy: Motion.Policy
     public let activity: RenderActivity
 
-    public init(progress: Double, isActive: Bool, policy: MotionPolicy, activity: RenderActivity) {
+    public init(progress: Double, isActive: Bool, policy: Motion.Policy, activity: RenderActivity) {
         self.progress = progress.isFinite ? min(max(progress, 0), 1) : 0
         self.isActive = isActive
         self.policy = policy
@@ -64,7 +64,7 @@ private struct PulseEffectModifier: ViewModifier, Sendable {
     let phase: MotionEffectPhase
 
     func body(content: Content) -> some View {
-        let envelope = phase.isActive && phase.policy.permitsSpatialMotion ? sin(phase.progress * .pi) : 0
+        let envelope = phase.isActive && phase.policy.permitsMotion ? sin(phase.progress * .pi) : 0
         let factor = 1 + (scale - 1) * envelope
         content.scaleEffect(factor)
     }
@@ -98,7 +98,7 @@ private struct ShakeEffectModifier: ViewModifier, Sendable {
     let phase: MotionEffectPhase
 
     func body(content: Content) -> some View {
-        let active = phase.isActive && phase.policy.permitsSpatialMotion
+        let active = phase.isActive && phase.policy.permitsMotion
         let damping = active ? 1 - phase.progress : 0
         let offset = active ? sin(phase.progress * cycles * 2 * .pi) * amplitude * damping : 0
         content.offset(x: offset)
@@ -127,7 +127,7 @@ private struct MotionEffectPlayback: Equatable {
     let repetitions: Int?
     var cursor: ContinuousClock.Instant
 
-    func frame(at now: ContinuousClock.Instant, policy: MotionPolicy, activity: RenderActivity) -> MotionEffectPhase {
+    func frame(at now: ContinuousClock.Instant, policy: Motion.Policy, activity: RenderActivity) -> MotionEffectPhase {
         let segment = segment(at: now)
         let progress = segment.start.map { start in start.duration(to: now) / duration }
         return MotionEffectPhase(progress: progress ?? 0, isActive: progress != nil, policy: policy, activity: activity)
@@ -164,12 +164,12 @@ private struct MotionEffectHost<Effect: MotionEffect, Trigger: Equatable>: ViewM
     private struct Input: Equatable {
         let activation: Activation
         let kind: MotionEffectKind
-        let policy: MotionPolicy
+        let policy: Motion.Policy
 
         var canAnimate: Bool {
             switch activation {
             case .change: policy != .disabled
-            case .condition(let enabled, _): enabled && policy.permitsAmbientMotion
+            case .condition(let enabled, _): enabled && policy.permitsMotion
             }
         }
 
@@ -193,7 +193,7 @@ private struct MotionEffectHost<Effect: MotionEffect, Trigger: Equatable>: ViewM
     func body(content: Content) -> some View {
         let windowPaused = windowObserver.map { observer in !observer.isVisible || observer.isOccluded || observer.isMiniaturized } ?? false
         let effectiveActivity = windowPaused ? RenderActivity.paused : activity
-        let effective = effectiveActivity.isPaused ? .disabled : policy.effectivePolicy(for: effect.requiresSpatialMotion ? .cut : .fade)
+        let effective = effectiveActivity.isPaused ? .disabled : policy.limited(by: effect.requiresSpatialMotion ? .cut : .fade)
         let input = Input(activation: activation, kind: effect.kind, policy: effective)
         let current = input.canAnimate ? playback : nil
         let segment = current.map { playback in playback.segment(at: playback.cursor) }
@@ -243,17 +243,17 @@ private struct MotionEffectHost<Effect: MotionEffect, Trigger: Equatable>: ViewM
 
 public struct PolicyTransition<Base: Transition>: Transition {
     public let base: Base
-    public let policy: MotionPolicy
-    public let fallback: MotionFallback
+    public let policy: Motion.Policy
+    public let fallback: Motion.Fallback
 
-    public init(_ base: Base, policy: MotionPolicy, fallback: MotionFallback = .fade) {
+    public init(_ base: Base, policy: Motion.Policy, fallback: Motion.Fallback = .fade) {
         self.base = base
         self.policy = policy
         self.fallback = fallback
     }
 
     public func body(content: Content, phase: TransitionPhase) -> some View {
-        switch policy.effectivePolicy(for: fallback) {
+        switch policy.limited(by: fallback) {
         case .system: base.apply(content: content, phase: phase)
         case .reduced: OpacityTransition().apply(content: content, phase: phase)
         case .disabled: content
@@ -268,8 +268,8 @@ public struct ScaleFadeTransition: Transition, Sendable {
     public let anchor: UnitPoint
     public let blur: CGFloat
 
-    public init(scale: CGFloat = MotionScale.defaultScaleFadeFactor, anchor: UnitPoint = .center, blur: CGFloat = 0) {
-        self.scale = scale.isFinite && scale > 0 ? scale : MotionScale.defaultScaleFadeFactor
+    public init(scale: CGFloat = Motion().scaleFadeFactor, anchor: UnitPoint = .center, blur: CGFloat = 0) {
+        self.scale = scale.isFinite && scale > 0 ? scale : Motion().scaleFadeFactor
         self.anchor = anchor
         self.blur = blur.isFinite && blur >= 0 ? blur : 0
     }
@@ -285,9 +285,9 @@ public struct SlideFadeTransition: Transition, Sendable {
     public let edge: Edge
     public let offset: CGFloat
 
-    public init(edge: Edge, offset: CGFloat = MotionScale.defaultSlideFadeOffset) {
+    public init(edge: Edge, offset: CGFloat = Motion().slideFadeOffset) {
         self.edge = edge
-        self.offset = offset.isFinite && offset >= 0 ? offset : MotionScale.defaultSlideFadeOffset
+        self.offset = offset.isFinite && offset >= 0 ? offset : Motion().slideFadeOffset
     }
 
     public func body(content: Content, phase: TransitionPhase) -> some View {
@@ -309,12 +309,12 @@ private struct MotionContentTransitionModifier<Value: Equatable>: ViewModifier {
     @Environment(\.motionPolicy) private var policy
     let transition: ContentTransition
     let value: Value
-    let animation: MotionScale.Token
-    let fallback: MotionFallback
+    let animation: Motion.Timing
+    let fallback: Motion.Fallback
 
     func body(content: Content) -> some View {
         let resolved: ContentTransition =
-            switch policy.effectivePolicy(for: fallback) {
+            switch policy.limited(by: fallback) {
             case .system: transition
             case .reduced: .opacity
             case .disabled: .identity
@@ -326,11 +326,11 @@ private struct MotionContentTransitionModifier<Value: Equatable>: ViewModifier {
 private struct PolicyGlassTransitionModifier: ViewModifier {
     @Environment(\.motionPolicy) private var policy
     let transition: GlassEffectTransition
-    let fallback: MotionFallback
+    let fallback: Motion.Fallback
 
     func body(content: Content) -> some View {
         let effective: GlassEffectTransition =
-            switch policy.effectivePolicy(for: fallback) {
+            switch policy.limited(by: fallback) {
             case .system: transition
             case .reduced: .materialize
             case .disabled: .identity
@@ -342,16 +342,18 @@ private struct PolicyGlassTransitionModifier: ViewModifier {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension Transition where Self == ScaleFadeTransition {
-    public static func scaleFade(scale: CGFloat = MotionScale.defaultScaleFadeFactor, anchor: UnitPoint = .center, blur: CGFloat = 0) -> ScaleFadeTransition {
+    public static func scaleFade(scale: CGFloat = Motion().scaleFadeFactor, anchor: UnitPoint = .center, blur: CGFloat = 0) -> ScaleFadeTransition {
         ScaleFadeTransition(scale: scale, anchor: anchor, blur: blur)
     }
 }
 
 extension Transition where Self == SlideFadeTransition {
-    public static func slideFade(edge: Edge, offset: CGFloat = MotionScale.defaultSlideFadeOffset) -> SlideFadeTransition { SlideFadeTransition(edge: edge, offset: offset) }
+    public static func slideFade(edge: Edge, offset: CGFloat = Motion().slideFadeOffset) -> SlideFadeTransition { SlideFadeTransition(edge: edge, offset: offset) }
 }
 
-extension Transition { public func respectingPolicy(_ policy: MotionPolicy, fallback: MotionFallback = .fade) -> PolicyTransition<Self> { PolicyTransition(self, policy: policy, fallback: fallback) } }
+extension Transition {
+    public func respectingPolicy(_ policy: Motion.Policy, fallback: Motion.Fallback = .fade) -> PolicyTransition<Self> { PolicyTransition(self, policy: policy, fallback: fallback) }
+}
 
 extension CALayer {
     @MainActor public func scrub(progress: Double, duration: CFTimeInterval) {
@@ -386,11 +388,11 @@ extension View {
         modifier(MotionEffectHost<Effect, Bool>(effect: effect, activation: .condition(isActive, period: period)))
     }
 
-    public func policyGlassTransition(_ transition: GlassEffectTransition = .materialize, fallback: MotionFallback = .fade) -> some View {
+    public func policyGlassTransition(_ transition: GlassEffectTransition = .materialize, fallback: Motion.Fallback = .fade) -> some View {
         modifier(PolicyGlassTransitionModifier(transition: transition, fallback: fallback))
     }
 
-    public func motionContentTransition(_ transition: ContentTransition, value: some Equatable, animation: MotionScale.Token = .micro, fallback: MotionFallback = .fade) -> some View {
+    public func motionContentTransition(_ transition: ContentTransition, value: some Equatable, animation: Motion.Timing = .micro, fallback: Motion.Fallback = .fade) -> some View {
         modifier(MotionContentTransitionModifier(transition: transition, value: value, animation: animation, fallback: fallback))
     }
 }

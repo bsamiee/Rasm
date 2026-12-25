@@ -179,7 +179,7 @@ public struct BoardView<ColumnID: Hashable & Sendable, Card: Identifiable, CardC
             let moved = plan.sources.map { source in snapshot.columns[source.column].cards[source.row] }
             let carriedFocus = focusedCard.flatMap { focus in moved.contains { card in card.id == focus.card } ? FocusTarget(card: focus.card, column: target) : nil }
             let updated = snapshot.applying(plan)
-            let committed = withAnimation(theme.motion.animation(for: .snappy, policy: motionPolicy)) {
+            let committed = withAnimation(theme.motion.animation(.snappy, policy: motionPolicy)) {
                 board = updated
                 let accepted = board
                 let committed = moved.allSatisfy { card in accepted.location(of: card.id) == updated.location(of: card.id) && accepted.columnID(containing: card.id) == target }

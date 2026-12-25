@@ -198,13 +198,12 @@ private struct FocusVisibleRingModifier<Outline: Shape>: ViewModifier {
     @Environment(\.windowInputTracker) private var tracker
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.appearsActive) private var appearsActive
-    @Environment(\.effectiveColorSchemeContrast) private var colorSchemeContrast
+    @Environment(\.focusRingWidth) private var width
     @Environment(\.theme) private var theme
 
     func body(content: Content) -> some View {
         let isVisible = isEnabled && (tracker?.isKey ?? appearsActive) && FocusModalityState(initial: modality).showsFocusRing(isFocused: isFocused, alwaysVisible: alwaysVisible)
         let color = appearsActive ? theme.colors.accent : theme.colors.muted
-        let width = theme.controls.focusRingWidth(for: colorSchemeContrast)
         return content.overlay { (isVisible ? outline(theme) : nil).map { shape in shape.stroke(color, lineWidth: width * 2).clipShape(shape).allowsHitTesting(false).accessibilityHidden(true) } }
     }
 }
@@ -224,7 +223,7 @@ extension View {
 
     package func windowFocusScope() -> some View { modifier(WindowFocusScopeModifier()) }
 
-    public func focusVisibleRing(isFocused: Bool, alwaysVisible: Bool = false, tier: SurfaceRadiusTier = .control) -> some View {
+    public func focusVisibleRing(isFocused: Bool, alwaysVisible: Bool = false, tier: CornerRadii.Tier = .control) -> some View {
         modifier(FocusVisibleRingModifier(isFocused: isFocused, alwaysVisible: alwaysVisible) { $0.surfaceShape(tier) }).windowFocusScope()
     }
 

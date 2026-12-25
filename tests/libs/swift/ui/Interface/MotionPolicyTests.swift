@@ -7,55 +7,48 @@ internal import Testing
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-private let resolveCases: [(MotionPolicy, MotionFallback, Bool, Animation?)] = [
-    (.system, .cut, true, .bouncy), (.reduced, .fade, false, .smooth), (.reduced, .fade, true, nil), (.reduced, .cut, false, nil), (.disabled, .fade, false, nil)
-]
+private let motion = Motion(reducedDuration: 0.25)
+private let crossfade = Animation.timingCurve(.easeOut, duration: 0.25)
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct MotionPolicyTests {
-    @Test(arguments: resolveCases) func resolvesTrackingAndFallback(policy: MotionPolicy, fallback: MotionFallback, tracking: Bool, expected: Animation?) {
-        let resolved = policy.resolve(.bouncy, fallback: fallback, isTracking: tracking, reducedAnimation: .smooth)
-        expectNoDifference(resolved, expected)
+    @Test(arguments: [(Motion.Policy.system, Motion.Fallback.cut, Animation.bouncy as Animation?), (.reduced, .fade, crossfade), (.reduced, .cut, nil), (.disabled, .fade, nil)])
+    func policyDecidesWhatRunsInPlaceOfAnAnimation(policy: Motion.Policy, fallback: Motion.Fallback, expected: Animation?) {
+        expectNoDifference(motion.animation(.custom(.bouncy), policy: policy, fallback: fallback), expected)
     }
 
     @Test func aReducedCutPreventsNestedAnimation() {
         var transaction = Transaction(animation: .smooth)
-        MotionPolicy.reduced.apply(to: &transaction, fallback: .cut)
-        MotionPolicy.system.apply(to: &transaction, animation: .bouncy)
+        motion.apply(to: &transaction, policy: .reduced, fallback: .cut)
+        motion.apply(.bouncy, to: &transaction, policy: .system)
         expectNoDifference(transaction.animation, nil)
         #expect(transaction.disablesAnimations)
     }
 
-    @Test(arguments: MotionPolicy.allCases) func respectsLockedTransactions(policy: MotionPolicy) {
+    @Test(arguments: Motion.Policy.allCases) func respectsLockedTransactions(policy: Motion.Policy) {
         var locked = Transaction(animation: .smooth)
         locked.disablesAnimations = true
         locked.tracksVelocity = true
-        policy.apply(to: &locked, animation: .bouncy)
+        motion.apply(.bouncy, to: &locked, policy: policy)
         #expect(locked.disablesAnimations)
         expectNoDifference(locked.animation, .smooth)
         #expect(locked.tracksVelocity)
     }
 
-    @Test func reductionReplacesOnlyExistingAnimations() {
-        let scale = MotionScale(reducedDuration: 0.25)
-        var transaction = Transaction(animation: .bouncy)
+    @Test(arguments: [(Animation.bouncy as Animation?, crossfade as Animation?), (nil, nil)]) func reductionReplacesOnlyExistingAnimations(running: Animation?, expected: Animation?) {
+        var transaction = Transaction(animation: running)
         transaction.tracksVelocity = true
-        MotionPolicy.reduced.apply(to: &transaction, reducedAnimation: scale.reducedCrossfadeAnimation)
-        expectNoDifference(transaction.animation, .timingCurve(.easeOut, duration: 0.25))
+        motion.apply(to: &transaction, policy: .reduced)
+        expectNoDifference(transaction.animation, expected)
         #expect(transaction.tracksVelocity)
         #expect(!transaction.disablesAnimations)
-
-        var immediate = Transaction(animation: nil)
-        MotionPolicy.reduced.apply(to: &immediate)
-        expectNoDifference(immediate.animation, nil)
-        #expect(!immediate.disablesAnimations)
     }
 
     @Test func relativeVelocityFollowsTravelDirectionAndRejectsInvalidMotion() {
-        expectNoDifference(MotionScale.relativeVelocity(gestureVelocity: 200, from: 120, to: 20), -2)
-        expectNoDifference(MotionScale.relativeVelocity(gestureVelocity: 200, from: 50, to: 50), 0)
-        expectNoDifference(MotionScale.relativeVelocity(gestureVelocity: .nan, from: 0, to: 100), 0)
+        expectNoDifference(Motion.relativeVelocity(gestureVelocity: 200, from: 120, to: 20), -2)
+        expectNoDifference(Motion.relativeVelocity(gestureVelocity: 200, from: 50, to: 50), 0)
+        expectNoDifference(Motion.relativeVelocity(gestureVelocity: .nan, from: 0, to: 100), 0)
     }
 
     @Test(arguments: [
@@ -88,9 +81,9 @@ struct MotionPolicyTests {
 
     @MainActor @Test func transitionAndCoreAnimationClampInvalidInputs() {
         let scaleFade = ScaleFadeTransition(scale: -1, blur: -4)
-        expectNoDifference(scaleFade.scale, MotionScale.defaultScaleFadeFactor)
+        expectNoDifference(scaleFade.scale, Motion().scaleFadeFactor)
         expectNoDifference(scaleFade.blur, 0)
-        expectNoDifference(SlideFadeTransition(edge: .leading, offset: .nan).offset, MotionScale.defaultSlideFadeOffset)
+        expectNoDifference(SlideFadeTransition(edge: .leading, offset: .nan).offset, Motion().slideFadeOffset)
 
         let layer = CALayer()
         layer.scrub(progress: 1.5, duration: 2)

@@ -404,7 +404,7 @@ private struct MeterTrack<Fill: View>: View {
     @Environment(\.controlSize) private var controlSize
     @Environment(\.fontResolutionContext) private var fontContext
     @Environment(\.pixelLength) private var pixelLength
-    @Environment(\.effectiveColorSchemeContrast) private var contrast
+    @Environment(\.hairlineWidth) private var hairline
 
     private var natural: CGFloat {
         switch form {
@@ -416,7 +416,7 @@ private struct MeterTrack<Fill: View>: View {
     var body: some View {
         let height = max(pixelLength, VerticalTextMetrics.snappedToPixel((thickness ?? metrics.trackThickness ?? natural) * scale, pixelLength: pixelLength))
         GeometryReader { geometry in fill(geometry.size).frame(maxWidth: .infinity, alignment: .leading) }.background(alignment: .bottom) {
-            Rectangle().fill(trackStyle).frame(height: form == .track ? nil : hairlineStrokeWidth(pixelLength: pixelLength, contrast: contrast))
+            Rectangle().fill(trackStyle).frame(height: form == .track ? nil : hairline)
         }.clipShape(form.outline).frame(idealWidth: metrics.idealTrackWidth ?? theme.spacing.xxl * 4).frame(height: height)
     }
 }
@@ -461,7 +461,7 @@ private struct AmbientCycle<Content: View>: View {
 
     var body: some View {
         let windowPaused = windowObserver.map { observer in !observer.isVisible || observer.isOccluded || observer.isMiniaturized } ?? false
-        let paused = renderActivity.isPaused || windowPaused || !motionPolicy.permitsAmbientMotion
+        let paused = renderActivity.isPaused || windowPaused || !motionPolicy.permitsMotion
         TimelineView(.animation(minimumInterval: renderActivity.frameInterval, paused: paused)) { _ in
             let elapsed = start.duration(to: .now) / .seconds(1)
             content(paused ? rest : (elapsed / period + rest).truncatingRemainder(dividingBy: 1))

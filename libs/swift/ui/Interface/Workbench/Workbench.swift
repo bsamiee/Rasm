@@ -518,7 +518,7 @@ private struct WorkbenchPaneView<Pane: Hashable & Sendable>: View {
             panel.isPinned ? Image(systemName: "pin.fill").accessibilityLabel(Text("Pinned", bundle: .module)) : nil
             panel.isPinned ? nil : Button(action: onClose) { Image(systemName: "xmark").accessibilityLabel(Text(closeTitle)) }.buttonStyle(.borderless).help(Text(closeTitle))
         }.font(theme.typography.caption).padding(.horizontal, metrics.headerHorizontalPadding ?? theme.spacing.sm).padding(.vertical, metrics.headerVerticalPadding ?? theme.spacing.xs).surface(
-            .track(.bar), in: Rectangle()
+            .material(.bar), in: Rectangle()
         ).foregroundStyle(isHeaderActive ? theme.colors.primary : theme.colors.secondary).opacity(appearsActive ? 1 : theme.controls.inactiveOpacity).contextMenu {
             panel.isPinned ? nil : Button(closeTitle, action: onClose)
             destinations.isEmpty

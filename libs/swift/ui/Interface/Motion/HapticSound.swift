@@ -48,7 +48,7 @@ public struct SoundSamples: Hashable, Sendable {
     }
 
     @discardableResult public func trigger(
-        _ pattern: NSHapticFeedbackManager.FeedbackPattern = .alignment, timing: NSHapticFeedbackManager.PerformanceTime = .default, policy: MotionPolicy = .system
+        _ pattern: NSHapticFeedbackManager.FeedbackPattern = .alignment, timing: NSHapticFeedbackManager.PerformanceTime = .default, policy: Motion.Policy = .system
     ) -> Bool {
         let now = clock.now
         switch (policy, lastPerformedAt.map { last in last.duration(to: now) }) {
@@ -113,7 +113,7 @@ public actor SoundEffectPlayer {
 
     public func preload(_ source: SoundSource) throws(InterfaceError) { _ = try loadBuffer(for: source) }
 
-    public func play(_ source: SoundSource, volume: Float = 1.0, pan: Float = 0.0, policy: MotionPolicy = .system) async throws(InterfaceError) {
+    public func play(_ source: SoundSource, volume: Float = 1.0, pan: Float = 0.0, policy: Motion.Policy = .system) async throws(InterfaceError) {
         switch policy {
         case .disabled: ()
         case .system, .reduced: try await performPlay(source, volume: volume, pan: pan)

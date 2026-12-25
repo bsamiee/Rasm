@@ -63,9 +63,7 @@ public struct Drag: Equatable, Sendable {
         public let modifiers: EventModifiers
 
         public func relativeVelocity(to target: CGPoint, from current: CGPoint) -> CGVector {
-            CGVector(
-                dx: MotionScale.relativeVelocity(gestureVelocity: velocity.dx, from: current.x, to: target.x),
-                dy: MotionScale.relativeVelocity(gestureVelocity: velocity.dy, from: current.y, to: target.y))
+            CGVector(dx: Motion.relativeVelocity(gestureVelocity: velocity.dx, from: current.x, to: target.x), dy: Motion.relativeVelocity(gestureVelocity: velocity.dy, from: current.y, to: target.y))
         }
     }
 

@@ -290,7 +290,7 @@ public struct TabbedWorkbench<Pane: Hashable & Sendable, Document: Hashable & Se
                     case nil: break
                     }
                 }
-            }.surface(.track(.bar), in: Rectangle())
+            }.surface(.material(.bar), in: Rectangle())
             Group {
                 switch group.selected.flatMap({ tab in entries[tab.id].map { (id: tab.id, view: $0) } }) {
                 case let selected?: WorkbenchTabSlot(id: selected.id, content: selected.view, mounts: mounts, activates: active)

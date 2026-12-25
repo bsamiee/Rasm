@@ -135,7 +135,7 @@ struct ConfirmDialogCard: View {
     let handle: OverlayHandle<Bool>
 
     var body: some View {
-        DialogCard(title: configuration.title, message: configuration.message, width: theme.panels.dialogWidthRange) {
+        DialogCard(title: configuration.title, message: configuration.message, width: theme.panels.dialogWidth) {
             EmptyView()
         } actions: {
             DialogCancel(title: configuration.cancelLabel) { handle.complete(false) }
@@ -166,7 +166,7 @@ struct PromptDialogCard: View {
     var body: some View {
         let font = theme.typography.body.resolve(in: fontContext).ctFont as NSFont
         let ink = NSColor(cgColor: theme.colors.resolved(for: colorScheme, contrast: contrast)[.primary].cgColor) ?? .labelColor
-        DialogCard(title: configuration.title, message: configuration.message, width: theme.panels.promptWidthRange) {
+        DialogCard(title: configuration.title, message: configuration.message, width: theme.panels.promptWidth) {
             NativeSingleLineField(
                 text: $text, accessibilityLabel: configuration.title.resolved(in: locale), font: font, textColor: ink, initiallyFocused: true, isFocused: $isFocused, isComposing: $isComposing,
                 commands: NativeFieldCommands(
@@ -212,7 +212,7 @@ struct ChoiceDialogCard<Item: Identifiable & Sendable, Row: View>: View {
                     }
                 }.padding(.horizontal, theme.spacing.sm)
             }.scrollBounceBehavior(.basedOnSize).scrollEdgeEffectStyle(.soft, for: .vertical).concentricScrollIndicators(edges: .bottom).frame(maxHeight: theme.panels.choiceMaxHeight)
-        }.padding(.bottom, theme.spacing.sm).frame(minWidth: theme.panels.choiceMinWidth, maxWidth: theme.panels.choiceMaxWidth).surface(.panel, in: theme.surfaceShape(.panel))
+        }.padding(.bottom, theme.spacing.sm).frame(minWidth: theme.panels.choiceWidth.lowerBound, maxWidth: theme.panels.choiceWidth.upperBound).surface(.panel, in: theme.surfaceShape(.panel))
     }
 }
 

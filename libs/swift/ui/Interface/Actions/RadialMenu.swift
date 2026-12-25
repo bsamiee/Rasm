@@ -171,7 +171,7 @@ public struct RadialMenu<ID: Hashable & Sendable>: View {
         }.buttonStyle(.plain).disabled(!item.isEnabled).focused($focusedTarget, equals: target).accessibilityFocused($accessibilityFocus, equals: target).focusEffectDisabled().focusVisibleRing(
             isFocused: isTargetFocused, in: Capsule()
         ).accessibilityAddTraits(highlighted ? .isSelected : []).accessibilityValue(ringCount > 1 && slot != nil ? Text("Ring \(ring + 1) of \(ringCount)", bundle: .module) : Text(verbatim: ""))
-            .scaleEffect(highlighted && motionPolicy.permitsSpatialMotion ? appearance.highlightScale : 1).motionAnimation(.micro, value: highlighted)
+            .scaleEffect(highlighted && motionPolicy.permitsMotion ? appearance.highlightScale : 1).motionAnimation(.micro, value: highlighted)
     }
 
     private func centerHub(highlighted: RadialMenuItem<ID>?, activeRing: Int) -> some View {

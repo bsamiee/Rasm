@@ -51,13 +51,13 @@ public enum ZonePreviewCurve: Codable, Equatable, Sendable {
         }
     }
 
-    case spring(MotionScale.Token)
+    case spring(duration: TimeInterval = 0.26, bounce: Double = 0.15)
     case timing(Timing, duration: TimeInterval = 0.22)
 
-    func animation(in scale: MotionScale) -> Animation? {
+    var animation: Animation {
         switch self {
-        case .spring(let token): scale.animation(for: token)
-        case .timing(let timing, let duration): scale.animation(timing.curve, duration: duration)
+        case .spring(let duration, let bounce): .spring(duration: duration, bounce: bounce)
+        case .timing(let timing, let duration): .timingCurve(timing.curve, duration: duration)
         }
     }
 }
@@ -72,7 +72,7 @@ public struct ZonePreviewConfiguration: Codable, Equatable, Sendable {
     public var appearance = ZoneAppearance.glass
     public var origin = ZonePreviewOrigin.targetCenter
     public var originHalfExtent: CGFloat?
-    public var curve = ZonePreviewCurve.spring(.snappy)
+    public var curve = ZonePreviewCurve.spring()
     public var borderWidth: Float = 1.5
     public var glowRadius: Float = 14
     public var morphK: Float = 24
@@ -255,9 +255,9 @@ struct ZonePreviewOverlayView: View {
     var body: some View {
         let hasEntered = entered == entrance.id
         let zone = hasEntered ? snapshot.target : entrance.frame
-        let motion: ZoneFlags = motionPolicy.permitsSpatialMotion ? [] : .reduceMotion
+        let motion: ZoneFlags = motionPolicy.permitsMotion ? [] : .reduceMotion
         ZonePreviewCanvas(zone: zone, snapshot: snapshot, canvas: canvas, configuration: configuration, cursor: cursor, accent: accent, motion: motion).motionAnimation(
-            hasEntered ? configuration.curve.animation(in: theme.motion) : nil, value: zone, fallback: .fade
+            hasEntered ? .custom(configuration.curve.animation) : .instant, value: zone, fallback: .fade
         ).id(entrance.id).onChange(of: entrance.id, initial: true) { entered = entrance.id }.accessibilityHidden(true)
     }
 }

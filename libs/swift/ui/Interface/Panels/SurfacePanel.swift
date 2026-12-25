@@ -97,7 +97,8 @@ private struct SurfacePanelRootView<Content: View>: View {
         let allowsGlass = theme.surface.usesGlass(reduceTransparency: reduceTransparency)
         let notch = box.notchOutline
         let drawsSurface = native == nil && chrome.glassStyle != nil
-        let customGlass = allowsGlass ? theme.surface[chrome.role] : nil
+        let layer = theme.surface[keyPath: chrome.layer]
+        let customGlass = allowsGlass ? layer.glass : nil
         let resolvedRadii = box.effectiveCornerRadii ?? chrome.resolvedCornerRadii(in: theme, direction: direction)
         let containerShape = UnevenRoundedRectangle(cornerRadii: resolvedRadii, style: .continuous)
         let surfaceOutline = chrome.outline(in: direction)
@@ -105,10 +106,10 @@ private struct SurfacePanelRootView<Content: View>: View {
         let rooted = WindowRoot(overlays: overlays) { panelContent(in: direction) }.frame(maxHeight: heldHeight, alignment: .top).background {
             switch (drawsSurface, customGlass, notch) {
             case (true, let treatment?, _):
-                let glass = treatment.interactive(chrome.interaction == .interactive)
+                let glass = treatment.interactive(chrome.isInteractive == true)
                 Color.clear.glassEffect(chrome.tint.map { glass.tint($0) } ?? glass, in: surfaceOutline)
-            case (true, nil, _): surfaceOutline.fill(theme.colors[chrome.role.opaqueBacking]).overlay { chrome.tint.map { surfaceOutline.fill($0) } }
-            case (false, _, let notch?): Color.clear.surface(.notchBezel(box.notchKeepsContentVisible ? .expanded : .compact), in: notch).allowsHitTesting(false)
+            case (true, nil, _): surfaceOutline.fill(theme.colors[layer.opaqueFill]).overlay { chrome.tint.map { surfaceOutline.fill($0) } }
+            case (false, _, let notch?): Color.clear.surface(.notch(isExpanded: box.notchKeepsContentVisible), in: notch).allowsHitTesting(false)
             default: EmptyView()
             }
         }
@@ -303,8 +304,8 @@ private struct PanelDragModifier<Region: Shape>: ViewModifier {
         set { contentBox.windowScope = newValue }
     }
 
-    private var motionPolicy: MotionPolicy {
-        let system: MotionPolicy = presenter.offscreen != nil ? .disabled : NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? .reduced : .system
+    private var motionPolicy: Motion.Policy {
+        let system: Motion.Policy = presenter.offscreen != nil ? .disabled : NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? .reduced : .system
         return max(system, profile.motionPolicy, inheritedScope?.requestedPanelMotion ?? .system)
     }
 

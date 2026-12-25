@@ -34,7 +34,7 @@ public struct FileDropZone<Content: View>: View {
     }
 
     private let policy: FileDropPolicy
-    private let interactivity: SurfaceInteractivity
+    private let isInteractive: Bool
     private let onDrop: @MainActor ([URL]) -> Bool
     private let prompt: Prompt
 
@@ -45,19 +45,17 @@ public struct FileDropZone<Content: View>: View {
     @State private var isImporterPresented = false
     @FocusState private var isFocused: Bool
 
-    public init(
-        policy: FileDropPolicy = FileDropPolicy(), interactivity: SurfaceInteractivity = .interactive, onDrop: @escaping @MainActor ([URL]) -> Bool,
-        @ContentBuilder content: @escaping (_ isTargeted: Bool) -> Content
-    ) {
+    public init(policy: FileDropPolicy = FileDropPolicy(), isInteractive: Bool = true, onDrop: @escaping @MainActor ([URL]) -> Bool, @ContentBuilder content: @escaping (_ isTargeted: Bool) -> Content)
+    {
         self.policy = policy
-        self.interactivity = interactivity
+        self.isInteractive = isInteractive
         self.onDrop = onDrop
         prompt = .custom(content)
     }
 
-    private init(policy: FileDropPolicy, interactivity: SurfaceInteractivity, onDrop: @escaping @MainActor ([URL]) -> Bool, prompt: Prompt) {
+    private init(policy: FileDropPolicy, isInteractive: Bool, onDrop: @escaping @MainActor ([URL]) -> Bool, prompt: Prompt) {
         self.policy = policy
-        self.interactivity = interactivity
+        self.isInteractive = isInteractive
         self.onDrop = onDrop
         self.prompt = prompt
     }
@@ -70,8 +68,8 @@ public struct FileDropZone<Content: View>: View {
             }
         }.frame(maxWidth: .infinity).padding(metrics.contentPadding ?? theme.spacing.md)
         return Group {
-            switch interactivity {
-            case .automatic, .interactive:
+            switch isInteractive {
+            case true:
                 Button {
                     isImporterPresented = true
                 } label: {
@@ -80,25 +78,25 @@ public struct FileDropZone<Content: View>: View {
                     isImporterPresented = isEnabled
                     return isEnabled ? .handled : .ignored
                 }
-            case .passive: content
+            case false: content
             }
-        }.surface(isTargeted ? .selection(strength: .highlight) : .control(interactivity: interactivity), in: theme.surfaceShape(.card)).fileDropBorder(isTargeted: isTargeted, showsIdleBorder: true)
-            .fileDropTarget(policy: policy, isTargeted: $isTargeted, onDrop: onDrop).focusVisibleRing(isFocused: isFocused, tier: .card).fileImporter(
-                isPresented: $isImporterPresented, allowedContentTypes: policy.selectableTypes, allowsMultipleSelection: policy.allowsMultiple
-            ) { result in
-                switch result {
-                case .success(let urls): _ = policy.withAcceptedFiles(urls, url: \.self) { accepted in isEnabled && !accepted.isEmpty && onDrop(accepted) }
-                case .failure: ()
-                }
-            }.onChange(of: isEnabled) { _, enabled in isImporterPresented = enabled && isImporterPresented }.motionAnimation(.micro, value: isTargeted)
+        }.surface(isTargeted ? .wash(.highlight) : .control(isInteractive: isInteractive), in: theme.surfaceShape(.card)).fileDropBorder(isTargeted: isTargeted, showsIdleBorder: true).fileDropTarget(
+            policy: policy, isTargeted: $isTargeted, onDrop: onDrop
+        ).focusVisibleRing(isFocused: isFocused, tier: .card).fileImporter(
+            isPresented: $isImporterPresented, allowedContentTypes: policy.selectableTypes, allowsMultipleSelection: policy.allowsMultiple
+        ) { result in
+            switch result {
+            case .success(let urls): _ = policy.withAcceptedFiles(urls, url: \.self) { accepted in isEnabled && !accepted.isEmpty && onDrop(accepted) }
+            case .failure: ()
+            }
+        }.onChange(of: isEnabled) { _, enabled in isImporterPresented = enabled && isImporterPresented }.motionAnimation(.micro, value: isTargeted)
     }
 }
 
 extension FileDropZone where Content == Never {
     public init(
-        _ title: LocalizedStringResource, subtitle: LocalizedStringResource? = nil, policy: FileDropPolicy = FileDropPolicy(), interactivity: SurfaceInteractivity = .interactive,
-        onDrop: @escaping @MainActor ([URL]) -> Bool
-    ) { self.init(policy: policy, interactivity: interactivity, onDrop: onDrop, prompt: .standard(title, subtitle)) }
+        _ title: LocalizedStringResource, subtitle: LocalizedStringResource? = nil, policy: FileDropPolicy = FileDropPolicy(), isInteractive: Bool = true, onDrop: @escaping @MainActor ([URL]) -> Bool
+    ) { self.init(policy: policy, isInteractive: isInteractive, onDrop: onDrop, prompt: .standard(title, subtitle)) }
 }
 
 private struct DefaultFileDropPrompt: View {
@@ -127,10 +125,10 @@ private struct FileDropBorderModifier: ViewModifier {
 
     @Environment(\.theme) private var theme
     @Environment(\.fileDropZoneMetrics) private var metrics
-    @Environment(\.effectiveColorSchemeContrast) private var contrast
+    @Environment(\.focusRingWidth) private var focusRingWidth
 
     func body(content: Content) -> some View {
-        let targetedWidth = metrics.targetedBorderWidth ?? theme.controls.focusRingWidth(for: contrast)
+        let targetedWidth = metrics.targetedBorderWidth ?? focusRingWidth
         let style: StrokeStyle? =
             switch (isTargeted, showsIdleBorder) {
             case (true, _) where targetedWidth > 0: StrokeStyle(lineWidth: targetedWidth)

@@ -328,7 +328,7 @@ public struct SelectableList<Item: Identifiable & Sendable, SelectionID: Hashabl
             isDragging = session.phase == .active
             hoveredID = isDragging ? nil : hoveredID
         }
-        let scroll = draggable.scrollIndicators(scrollIndicators).scrollBounceBehavior(.basedOnSize).scrollPosition(position).motionAnimation(theme.motion.animation(for: .micro), value: expanded)
+        let scroll = draggable.scrollIndicators(scrollIndicators).scrollBounceBehavior(.basedOnSize).scrollPosition(position).motionAnimation(.micro, value: expanded)
         let sized = scroll.onScrollGeometryChange(
             for: CGFloat?.self,
             of: { [maxFittedHeight] geometry in

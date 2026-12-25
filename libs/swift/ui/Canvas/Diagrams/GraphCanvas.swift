@@ -6,7 +6,8 @@ public import SwiftUI
 
 public struct GraphOverview: View {
     @Environment(\.graphStyle) private var graphStyle
-    @Environment(\.resolvedTheme) private var resolvedTheme
+    @Environment(\.resolvedPalette) private var palette
+    @Environment(\.theme.radii.control) private var cornerRadius
     private let nodes: [(frame: CGRect, highlighted: Bool)]
     private let bounds: CGRect?
     private let limits: CanvasLimits
@@ -21,10 +22,10 @@ public struct GraphOverview: View {
 
     public var body: some View {
         let size = graphStyle.node.overviewSize
-        let nodeColor = resolvedTheme.palette[.border].swiftUIColor
-        let selectedColor = resolvedTheme.palette[.accent].swiftUIColor
-        let viewportStroke = resolvedTheme.palette[.primary].swiftUIColor
-        let shape = RoundedRectangle(cornerRadius: resolvedTheme.radii.control, style: .continuous)
+        let nodeColor = palette[.border].swiftUIColor
+        let selectedColor = palette[.accent].swiftUIColor
+        let viewportStroke = palette[.primary].swiftUIColor
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
 
         let overview = CanvasViewport().resized(to: size, backingScale: 1)
         let projection = bounds.flatMap { overview.fitted(to: $0, policy: CanvasFit(margin: graphStyle.node.overviewMargin, maximumScale: .infinity)) }
@@ -34,12 +35,11 @@ public struct GraphOverview: View {
                 let visible = viewport.visibleWorldBounds()
                 (!visible.isNull ? visible : nil).map { graphics.stroke(Path($0.applying(fitted.worldToViewport)), with: .color(viewportStroke), lineWidth: 1) }
             }
-        }.frame(width: size.width, height: size.height).background(resolvedTheme.palette[.panel].swiftUIColor, in: shape).hairlineBorder(resolvedTheme.palette[.border].swiftUIColor, in: shape)
-            .contentShape(Rectangle()).gesture(
-                DragGesture(minimumDistance: 0).onChanged { value in
-                    projection.map { viewport = viewport.centering(on: value.location.applying($0.viewportToWorld)).constrained(to: limits.region(around: bounds)) }
-                }
-            ).accessibilityElement(children: .ignore).accessibilityLabel(Text("Graph Overview", bundle: .module))
+        }.frame(width: size.width, height: size.height).background(palette[.panel].swiftUIColor, in: shape).hairlineBorder(palette[.border].swiftUIColor, in: shape).contentShape(Rectangle()).gesture(
+            DragGesture(minimumDistance: 0).onChanged { value in
+                projection.map { viewport = viewport.centering(on: value.location.applying($0.viewportToWorld)).constrained(to: limits.region(around: bounds)) }
+            }
+        ).accessibilityElement(children: .ignore).accessibilityLabel(Text("Graph Overview", bundle: .module))
     }
 }
 

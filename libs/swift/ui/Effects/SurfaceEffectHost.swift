@@ -93,7 +93,7 @@ private struct SurfaceEffectHostModifier<Trigger: Equatable>: ViewModifier {
         let visible = appeared && policy.scenePhase != .background && policy.isWindowVisible
         let budget = policy.budget(isVisible: visible)
         let active = isEnabled && budget.permitsShaders
-        let motionAllowed = active && visible && policy.motion.permitsAmbientMotion && !budget.isPaused
+        let motionAllowed = active && visible && policy.motion.permitsMotion && !budget.isPaused
         let effect = ripple == nil ? self.effect : EffectChain.buildExpression(WarpEffect.ripple(waves: motionAllowed ? waves : []))
         let rendersEffect = active && (ripple == nil || (motionAllowed && !waves.isEmpty))
         let requested = effect.drivers(context: colors, budget: budget).union(drivers)

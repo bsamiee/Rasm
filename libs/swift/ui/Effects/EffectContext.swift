@@ -94,8 +94,8 @@ public struct EffectContext: Equatable, Sendable {
         let validPixelLength = pixelLength.isFinite && pixelLength > 0 ? pixelLength : 1
         let resolvedAppearance = ResolvedAppearance(colorScheme: colorScheme, contrast: contrast, displayScale: 1 / validPixelLength, reduceTransparency: reduceTransparency)
         self.init(
-            interaction: interaction, time: time, theme: theme ?? Theme.default.uniforms(colorScheme: colorScheme, contrast: contrast, pixelLength: validPixelLength), appearance: resolvedAppearance,
-            pixelLength: validPixelLength, isRTL: isRTL, destination: destination, frameTiming: frameTiming, resolvedColors: [:])
+            interaction: interaction, time: time, theme: theme ?? Theme.default.uniforms(in: resolvedAppearance.environmentValues), appearance: resolvedAppearance, pixelLength: validPixelLength,
+            isRTL: isRTL, destination: destination, frameTiming: frameTiming, resolvedColors: [:])
     }
 
     public init(
@@ -103,7 +103,7 @@ public struct EffectContext: Equatable, Sendable {
         destination: PixelColorSpace = .extendedLinearDisplayP3, frameTiming: FrameTiming? = nil
     ) {
         self.init(
-            interaction: interaction, time: time, theme: theme ?? Theme.default.resolved(for: appearance).uniforms, appearance: appearance, pixelLength: appearance.pixelLength, isRTL: isRTL,
+            interaction: interaction, time: time, theme: theme ?? Theme.default.uniforms(in: appearance.environmentValues), appearance: appearance, pixelLength: appearance.pixelLength, isRTL: isRTL,
             destination: destination, frameTiming: frameTiming, resolvedColors: [:])
     }
 
@@ -131,8 +131,8 @@ public struct EffectContext: Equatable, Sendable {
         let pixel = environment.pixelLength.isFinite && environment.pixelLength > 0 ? environment.pixelLength : resolvedAppearance.pixelLength
         let colors = Dictionary(uniqueKeysWithValues: authoredColors.map { color in (color, ResolvedColor(resolvedAppearance.resolveHDR(color, in: environment))) })
         self.init(
-            interaction: interaction, time: time, theme: environment.resolvedTheme.uniforms, appearance: resolvedAppearance, pixelLength: pixel, isRTL: environment.layoutDirection == .rightToLeft,
-            destination: .extendedLinearDisplayP3, frameTiming: nil, resolvedColors: colors)
+            interaction: interaction, time: time, theme: environment.theme.uniforms(in: environment), appearance: resolvedAppearance, pixelLength: pixel,
+            isRTL: environment.layoutDirection == .rightToLeft, destination: .extendedLinearDisplayP3, frameTiming: nil, resolvedColors: colors)
     }
 
     public var colorScheme: ColorScheme { appearance.colorScheme }

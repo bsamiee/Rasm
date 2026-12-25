@@ -43,11 +43,11 @@ public struct DrawerStops: Equatable, Sendable {
     private let preferredGripDepth: CGFloat
     private let allowsDismissal: Bool
 
-    public init(_ detents: [DrawerExtent], selection: DrawerExtent, limit: CGFloat, allowsDismissal: Bool, gripDepth: CGFloat = PanelMetrics.standard.drawerGripDepth) {
+    public init(_ detents: [DrawerExtent], selection: DrawerExtent, limit: CGFloat, allowsDismissal: Bool, gripDepth: CGFloat = PanelMetrics().drawerGripDepth) {
         let safeLimit = limit.isFinite && limit > 0 ? limit : 0
         self.detents = detents
         self.selection = selection
-        self.preferredGripDepth = gripDepth.isFinite && gripDepth >= 0 ? gripDepth : PanelMetrics.standard.drawerGripDepth
+        self.preferredGripDepth = gripDepth.isFinite && gripDepth >= 0 ? gripDepth : PanelMetrics().drawerGripDepth
         self.allowsDismissal = allowsDismissal
         self.limit = safeLimit
 
@@ -108,7 +108,7 @@ public struct DrawerStops: Equatable, Sendable {
     }
 
     public func resolveDragEnd(
-        outwardOffset: CGFloat, outwardVelocity: CGFloat, canDismiss: Bool, canResize: Bool, dismissVelocity: CGFloat = PanelMetrics.standard.drawerDismissVelocity
+        outwardOffset: CGFloat, outwardVelocity: CGFloat, canDismiss: Bool, canResize: Bool, dismissVelocity: CGFloat = PanelMetrics().drawerDismissVelocity
     ) -> DrawerDragResolution {
         let current = visibleExtent(outwardOffset: outwardOffset, canDismiss: canDismiss)
         let velocity = outwardVelocity.isFinite ? outwardVelocity : 0
@@ -119,10 +119,10 @@ public struct DrawerStops: Equatable, Sendable {
         let flicksPastMinimum = velocity >= dismissVelocity && current <= minimum + dismissDistance
 
         return switch (canDismiss && (crossesThreshold || flicksPastMinimum), canResize) {
-        case (true, _): .dismiss(departureExtent: current, velocity: MotionScale.relativeVelocity(gestureVelocity: Double(-velocity), from: Double(current), to: 0))
+        case (true, _): .dismiss(departureExtent: current, velocity: Motion.relativeVelocity(gestureVelocity: Double(-velocity), from: Double(current), to: 0))
         case (false, true):
             nearestStop(to: projected).map { target in
-                .snap(detent: target.detent, velocity: MotionScale.relativeVelocity(gestureVelocity: Double(-velocity), from: Double(current), to: Double(target.extent)))
+                .snap(detent: target.detent, velocity: Motion.relativeVelocity(gestureVelocity: Double(-velocity), from: Double(current), to: Double(target.extent)))
             } ?? .snap(detent: selected.detent, velocity: 0)
         case (false, false): .snap(detent: selected.detent, velocity: 0)
         }
@@ -321,7 +321,7 @@ public struct Drawer<Content: View>: View {
             case .presenting, .presented, .awaitingCloseVeto: overlayContext?.backdropProgress = 1
             case .queued, .dismissing, .finished, nil: break
             }
-        }.trackingMotionVelocity(interaction.isTracking).transaction(value: extent) { transaction in
+        }.transaction { transaction in transaction.tracksVelocity = interaction.isTracking }.transaction(value: extent) { transaction in
             let inherited = transaction.animation
             let animation: Animation? =
                 switch interaction {
@@ -329,7 +329,7 @@ public struct Drawer<Content: View>: View {
                 case .dismissing(_, let velocity) where isDeparting: springAnimation(initialVelocity: velocity)
                 case .idle, .dismissing: inherited ?? springAnimation()
                 }
-            transaction.animation = transaction.disablesAnimations ? inherited : motionPolicy.resolve(animation, reducedAnimation: theme.motion.reducedCrossfadeAnimation)
+            transaction.animation = transaction.disablesAnimations ? inherited : theme.motion.animation(.custom(animation), policy: motionPolicy)
         }
     }
 
@@ -343,10 +343,9 @@ public struct Drawer<Content: View>: View {
 
     private func gripperView(_ controls: Controls) -> some View {
         let vertical = controls.axis.isVertical
-        let gripLength = theme.panels.drawerGripLength
-        let gripThickness = theme.panels.drawerGripThickness
+        let grip = theme.panels.drawerGripSize
         return Color.clear.overlay {
-            Capsule().fill(theme.colors.secondary).frame(maxWidth: vertical ? gripLength : gripThickness, maxHeight: vertical ? gripThickness : gripLength).allowsHitTesting(false)
+            Capsule().fill(theme.colors.secondary).frame(maxWidth: vertical ? grip.width : grip.height, maxHeight: vertical ? grip.height : grip.width).allowsHitTesting(false)
         }.contentShape(.interaction, .rect).pointerStyle(controls.canResize ? (vertical ? .rowResize : .columnResize) : nil).focusable(controls.isInteractive).focused($isGripFocused)
             .focusEffectDisabled().focusVisibleRing(isFocused: isGripFocused, tier: .pill).onKeyPress(
                 keys: [.upArrow, .downArrow, .leftArrow, .rightArrow, .home, .end, .escape], phases: [.down, .repeat]
@@ -476,7 +475,7 @@ public struct Drawer<Content: View>: View {
             outwardOffset: offset, outwardVelocity: velocity, canDismiss: controls.canDismiss, canResize: controls.canResize, dismissVelocity: theme.panels.drawerDismissVelocity)
         {
         case .snap(let detent, let velocity):
-            let animation = motionPolicy.resolve(springAnimation(initialVelocity: velocity), reducedAnimation: theme.motion.reducedCrossfadeAnimation)
+            let animation = theme.motion.animation(.custom(springAnimation(initialVelocity: velocity)), policy: motionPolicy)
             withAnimation(animation) {
                 interaction = .idle
                 selection = detent
@@ -487,7 +486,7 @@ public struct Drawer<Content: View>: View {
         }
     }
 
-    private func springAnimation(initialVelocity: Double = 0) -> Animation? { theme.motion.spring(for: .snappy).map { Animation.ballisticSpring($0, initialVelocity: initialVelocity) } }
+    private func springAnimation(initialVelocity: Double = 0) -> Animation { .interpolatingSpring(theme.motion.snappy, initialVelocity: initialVelocity) }
 }
 
 @Animatable private struct DrawerLayout: Layout {

@@ -221,7 +221,7 @@ public struct RichTextEditor: View {
                 } label: {
                     Image(systemName: command.symbolName).font(theme.typography.callout).foregroundStyle(theme.colors[isActive ? .accent : .primary]).frame(
                         width: metrics.commandButtonWidth, height: metrics.commandButtonHeight
-                    ).surface(isActive ? .selection(strength: .selected) : .opaque(.canvas), in: shape)
+                    ).surface(isActive ? .wash(.selected) : .opaque(.canvas), in: shape)
                 }.buttonStyle(.plain).focused($focusedCommand, equals: command).focusEffectDisabled().focusVisibleRing(isFocused: focusedCommand == command).accessibilityLabel(Text(command.label))
                     .accessibilityAddTraits(isActive ? .isSelected : []).keyboardShortcut(isEditorFocused || focusedCommand != nil ? command.shortcut : nil)
             }

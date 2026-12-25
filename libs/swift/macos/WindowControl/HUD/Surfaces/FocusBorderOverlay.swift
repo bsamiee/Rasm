@@ -356,11 +356,11 @@ struct FocusBorderShaderView: View {
     let tint: PerceptualColor?
 
     var body: some View {
-        let moves = motionPolicy.permitsAmbientMotion && configuration.animationSpeed > 0 && configuration.cycleRate > 0
+        let moves = motionPolicy.permitsMotion && configuration.animationSpeed > 0 && configuration.cycleRate > 0
         let ramp = configuration.rampSamples
         HUDMetalCanvas(cadence: moves ? .display : .demand, accent: tint.map(AdaptiveColor.init(uniform:))) { _, context, budget in
             let primary = tint?.linearDisplayP3SIMD4 ?? context.theme.accent
-            let motion: BorderFlags = motionPolicy.permitsAmbientMotion && !budget.isPaused ? [] : .reduceMotion
+            let motion: BorderFlags = motionPolicy.permitsMotion && !budget.isPaused ? [] : .reduceMotion
             let transparency: BorderFlags = context.reduceTransparency ? .reduceTransparency : []
             let border = FocusBorderInstance(
                 bounds: bounds.overlayBounds, cornerRadii: cornerRadii.overlayRadii, primaryColor: primary,
@@ -384,7 +384,7 @@ struct FocusBorderShaderView: View {
 
 extension OverlaySurface {
     fileprivate func fade(to opacity: Float, lasting duration: CFTimeInterval, from initial: Float? = nil) {
-        let duration = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? min(duration, MotionScale.reducedDuration) : duration
+        let duration = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? min(duration, Motion().reducedDuration) : duration
         let key = #keyPath(CALayer.opacity)
         let start = initial ?? layer.presentation()?.opacity ?? layer.opacity
         CATransaction.begin()

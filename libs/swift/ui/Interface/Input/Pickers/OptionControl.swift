@@ -108,9 +108,9 @@ public enum OptionPresentation: Hashable, Sendable {
     case menu
     case segmented
     case radioGroup
-    case inlineList(searchable: Bool = false, maxHeight: CGFloat = PanelMetrics.standard.fallbackHeight)
-    case popover(searchable: Bool = true, maxHeight: CGFloat = PanelMetrics.standard.dialogMinWidth)
-    case comboBox(maxHeight: CGFloat = PanelMetrics.standard.fallbackHeight)
+    case inlineList(searchable: Bool = false, maxHeight: CGFloat = PanelMetrics().fallbackSize.height)
+    case popover(searchable: Bool = true, maxHeight: CGFloat = PanelMetrics().choiceMaxHeight)
+    case comboBox(maxHeight: CGFloat = PanelMetrics().fallbackSize.height)
 }
 
 public struct OptionItem<ID: Hashable & Sendable>: Identifiable, Equatable, Sendable {
@@ -211,7 +211,8 @@ public struct OptionControl<ID: Hashable & Sendable, Accessory: View>: View {
                 }.buttonStyle(.plain).focused($triggerFocused).focusEffectDisabled().focusVisibleRing(isFocused: triggerFocused, in: shape).surface(.control(), in: shape).accessibilityLabel(
                     Text(title)
                 ).accessibilityValue(selectedSummary(selectedItems)).popover(isPresented: dropdownPresentation, arrowEdge: .bottom) {
-                    list(searchable: searchable, maxHeight: maxHeight, dismiss: true).frame(minWidth: theme.panels.popoverMinWidth).padding(theme.spacing.xs)
+                    list(searchable: searchable, maxHeight: maxHeight, dismiss: true).frame(minWidth: theme.panels.popoverMinWidth, idealWidth: theme.panels.popoverIdealWidth).padding(
+                        theme.spacing.xs)
                 }
             case .comboBox(let maxHeight): comboBox(maxHeight: maxHeight)
             }
@@ -375,7 +376,8 @@ public struct OptionControl<ID: Hashable & Sendable, Accessory: View>: View {
                     }, onMove: { steps, modifiers in stepHighlight(offset: steps, modifiers: modifiers, query: draft ?? "", opens: true) },
                     onDeleteWhenEmpty: { text.wrappedValue.isEmpty && removeLastToken() })
             ).popover(isPresented: dropdownPresentation, arrowEdge: .bottom) {
-                list(searchable: false, maxHeight: maxHeight, dismiss: true, showsTokens: false).frame(minWidth: theme.panels.popoverMinWidth).padding(theme.spacing.xs)
+                list(searchable: false, maxHeight: maxHeight, dismiss: true, showsTokens: false).frame(minWidth: theme.panels.popoverMinWidth, idealWidth: theme.panels.popoverIdealWidth).padding(
+                    theme.spacing.xs)
             }
         }
     }

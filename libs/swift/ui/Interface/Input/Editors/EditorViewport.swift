@@ -145,7 +145,7 @@ internal import SwiftUI
     let textView: EditorTextView
     private let textContainer: NSTextContainer
     var onBoundsChange: (@MainActor () -> Void)?
-    var motionScale = MotionScale.standard
+    var motionScale = Motion()
     var isRightToLeft = false { didSet { (oldValue == isRightToLeft ? nil : self)?.tile() } }
     var leadingGutterView: NSView? {
         didSet {
@@ -298,7 +298,7 @@ internal import SwiftUI
         }
     }
 
-    private func performScroll(to target: ScrollTargetOffset, motion: MotionScale.Token) {
+    private func performScroll(to target: ScrollTargetOffset, motion: Motion.Timing) {
         let clip = contentView
         let visible = clip.bounds
         let bounds = textView.bounds

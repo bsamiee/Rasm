@@ -179,13 +179,13 @@ private struct SelectionCue<Outline: View>: View {
 
     @Environment(\.accessibilityDifferentiateWithoutColor) private var differentiateWithoutColor
     @Environment(\.appearsActive) private var appearsActive
-    @Environment(\.effectiveColorSchemeContrast) private var contrast
+    @Environment(\.focusRingWidth) private var focusRingWidth
     @Environment(\.theme.colors) private var colors
     @Environment(\.configuredTheme.controls) private var controls
 
     var body: some View {
         (prominence == .always || differentiateWithoutColor ? appearsActive ? colors.accent : colors.muted : nil).map { color in
-            outline(color, controls.focusRingWidth(for: contrast)).allowsHitTesting(false).accessibilityHidden(true)
+            outline(color, focusRingWidth).allowsHitTesting(false).accessibilityHidden(true)
         }
     }
 }

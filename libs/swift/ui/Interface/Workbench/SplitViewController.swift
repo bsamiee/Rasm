@@ -179,8 +179,8 @@ internal import SwiftUI
     private var stack: NSStackView?
     private var rootController: NSViewController?
     private var animation: FramePacer?
-    private var motionPolicy: MotionPolicy = .system
-    private var motion: MotionScale = .standard
+    private var motionPolicy: Motion.Policy = .system
+    private var motion = Motion()
     private var metrics: WorkbenchMetrics = .standard
     private var renderActivity: RenderActivity = .active
     private var staleHiddenHosts: Set<Pane> = []
@@ -196,7 +196,7 @@ internal import SwiftUI
 
     private var paneResponders: [Pane: Responder] = [:]
 
-    init(tree: SplitTree<Pane>, initialSize: CGSize = PanelMetrics.standard.fallbackSize, @ContentBuilder content: @escaping @MainActor (Pane) -> Content) {
+    init(tree: SplitTree<Pane>, initialSize: CGSize = PanelMetrics().fallbackSize, @ContentBuilder content: @escaping @MainActor (Pane) -> Content) {
         self.tree = tree
         self.initialSize = initialSize
         contentBuilder = content
@@ -232,7 +232,7 @@ internal import SwiftUI
         rebuildHierarchy()
     }
 
-    fileprivate func configure(sizes: [Pane: PanelSize], top: [NSViewController], bottom: [NSViewController], motion: MotionScale, metrics: WorkbenchMetrics) {
+    fileprivate func configure(sizes: [Pane: PanelSize], top: [NSViewController], bottom: [NSViewController], motion: Motion, metrics: WorkbenchMetrics) {
         let resized = self.sizes != sizes
         let reordered = top != accessories.top || bottom != accessories.bottom
         let chromeChanged = self.metrics != metrics
@@ -479,7 +479,7 @@ internal import SwiftUI
 
     // --- [LAYOUT]
 
-    func applyTree(_ updated: SplitTree<Pane>, motionPolicy: MotionPolicy = .system, animated: Bool = false) {
+    func applyTree(_ updated: SplitTree<Pane>, motionPolicy: Motion.Policy = .system, animated: Bool = false) {
         self.motionPolicy = motionPolicy
         let previous = tree
         switch (updated == previous ? nil : updated, motionPolicy, animation) {
@@ -651,9 +651,9 @@ internal import SwiftUI
 struct WorkbenchRepresentable<Pane: Hashable & Sendable, Content: View>: NSViewControllerRepresentable {
     let tree: SplitTree<Pane>
     let activePane: Pane?
-    let motionPolicy: MotionPolicy
+    let motionPolicy: Motion.Policy
     let renderActivity: RenderActivity
-    let motion: MotionScale
+    let motion: Motion
     let metrics: WorkbenchMetrics
     let initialSize: CGSize
     let animated: Bool

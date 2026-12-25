@@ -102,7 +102,7 @@ public struct CollectionRow<Leading: View, Trailing: View, Accessory: View>: Vie
     public var body: some View {
         let shape = theme.surfaceShape(.control)
         let enabled = environmentEnabled && (interaction?.isSelectable ?? true)
-        let wash: Palette.InteractionWash? =
+        let wash: Palette.Wash? =
             switch (interaction?.hasNativeSelection == true, isSelected, isHighlighted && enabled) {
             case (false, true, _): .selected
             case (false, false, true): .hover

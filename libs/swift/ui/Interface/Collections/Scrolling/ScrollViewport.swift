@@ -17,7 +17,7 @@ public enum ScrollTargetOffset: Equatable, Sendable {
 public final class ScrollToken: Sendable {
     package struct Request: Sendable {
         package let target: ScrollTargetOffset
-        let motion: MotionScale.Token
+        let motion: Motion.Timing
     }
 
     private let request = Mutex<(generation: UInt64, request: Request?)>((0, nil))
@@ -27,7 +27,7 @@ public final class ScrollToken: Sendable {
 
     public var currentGeneration: UInt64 { request.withLock { pending in pending.generation } }
 
-    public func scrollTo(_ target: ScrollTargetOffset, motion: MotionScale.Token = .instant) {
+    public func scrollTo(_ target: ScrollTargetOffset, motion: Motion.Timing = .instant) {
         request.withLock { pending in
             pending.generation &+= 1
             pending.request = Request(target: target, motion: motion)

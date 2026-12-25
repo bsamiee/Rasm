@@ -121,7 +121,7 @@ public struct Carousel<Item: Identifiable, ItemContent: View>: View {
                 }
             }.disabled(next == nil)
         }.labelStyle(.iconOnly).buttonStyle(.bordered).padding(theme.spacing.sm).opacity(visible ? 1 : 0).disabled(!visible).allowsHitTesting(visible).accessibilityHidden(!visible).motionAnimation(
-            theme.motion.animation(for: .snappy), value: visible)
+            theme.motion.animation(.snappy), value: visible)
     }
 
     private func move(_ delta: RovingDelta, from current: Item.ID?, in ids: [Item.ID], selection: Binding<Item.ID?>) -> Bool {
@@ -141,10 +141,10 @@ public struct Carousel<Item: Identifiable, ItemContent: View>: View {
         }
     }
 
-    private func select(_ id: Item.ID, in selection: Binding<Item.ID?>) { withAnimation(theme.motion.animation(for: .snappy, policy: motionPolicy)) { selection.wrappedValue = id } }
+    private func select(_ id: Item.ID, in selection: Binding<Item.ID?>) { withAnimation(theme.motion.animation(.snappy, policy: motionPolicy)) { selection.wrappedValue = id } }
 
     private func automaticAdvance(from current: Item.ID?, in ids: [Item.ID], enabled: Bool) -> Advance? {
-        let paused = isHovered || isFocused || phase != .idle || renderActivity.isPaused || !motionPolicy.permitsAmbientMotion
+        let paused = isHovered || isFocused || phase != .idle || renderActivity.isPaused || !motionPolicy.permitsMotion
         return switch (enabled && !paused, advanceInterval, current) {
         case (true, let interval?, let id?): RovingFocus.step(in: ids, current: id, offset: 1, boundary: .wrap).map { Advance(from: id, to: $0, interval: interval) }
         default: nil

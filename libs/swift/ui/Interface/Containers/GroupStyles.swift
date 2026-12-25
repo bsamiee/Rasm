@@ -12,7 +12,7 @@ public struct ReadableFormMetrics: Equatable, Hashable, Sendable {
 }
 
 public struct CardGroupBoxStyle: GroupBoxStyle {
-    let tier: SurfaceTier
+    let tier: SurfaceStyle.Tier
 
     @Environment(\.theme) private var theme
 
@@ -66,7 +66,7 @@ public struct HeaderDisclosureGroupStyle: DisclosureGroupStyle {
     public func makeBody(configuration: Configuration) -> some View {
         VStack(alignment: .leading, spacing: theme.spacing.sm) {
             Button {
-                withAnimation(theme.motion.animation(for: .snappy, policy: motionPolicy)) { configuration.isExpanded.toggle() }
+                withAnimation(theme.motion.animation(.snappy, policy: motionPolicy)) { configuration.isExpanded.toggle() }
             } label: {
                 HStack(spacing: theme.spacing.xs) {
                     Image(systemName: "chevron.right").font(theme.typography.caption).foregroundStyle(theme.colors.secondary).rotationEffect(configuration.isExpanded ? .degrees(90) : .zero)
@@ -87,8 +87,7 @@ public struct DividedStack<Content: View>: View {
     private let content: Content
 
     @Environment(\.theme) private var theme
-    @Environment(\.pixelLength) private var pixelLength
-    @Environment(\.effectiveColorSchemeContrast) private var contrast
+    @Environment(\.hairlineWidth) private var hairline
 
     public init(axis: Axis = .vertical, spacing: CGFloat? = nil, @ContentBuilder content: () -> Content) {
         self.axis = axis
@@ -98,7 +97,6 @@ public struct DividedStack<Content: View>: View {
 
     public var body: some View {
         let gap = spacing ?? theme.spacing.item
-        let hairline = hairlineStrokeWidth(pixelLength: pixelLength, contrast: contrast)
         let (layout, width, height): (AnyLayout, CGFloat?, CGFloat?) =
             switch axis {
             case .vertical: (AnyLayout(VStackLayout(alignment: .leading, spacing: gap)), nil, hairline)
@@ -120,7 +118,7 @@ public struct GlassClusterControlGroupStyle: ControlGroupStyle {
     let axis: Axis
     let spacing: CGFloat?
     let shape: ControlShape
-    let interactivity: SurfaceInteractivity
+    let isInteractive: Bool?
 
     @Environment(\.theme) private var theme
     @Namespace private var cluster
@@ -138,7 +136,7 @@ public struct GlassClusterControlGroupStyle: ControlGroupStyle {
         GlassEffectContainer(spacing: gap) {
             layout {
                 ForEach(subviews: configuration.content) { subview in
-                    subview.buttonStyle(.plain).padding(.horizontal, theme.spacing.sm).padding(.vertical, theme.spacing.xs).surface(.control(interactivity: interactivity), in: outline)
+                    subview.buttonStyle(.plain).padding(.horizontal, theme.spacing.sm).padding(.vertical, theme.spacing.xs).surface(.control(isInteractive: isInteractive), in: outline)
                         .glassEffectUnion(id: cluster, namespace: cluster)
                 }
             }
@@ -157,7 +155,7 @@ extension Set {
     }
 }
 
-extension GroupBoxStyle where Self == CardGroupBoxStyle { public static func card(tier: SurfaceTier = .opaque(.raisedSurface)) -> Self { Self(tier: tier) } }
+extension GroupBoxStyle where Self == CardGroupBoxStyle { public static func card(tier: SurfaceStyle.Tier = .opaque(.raisedSurface)) -> Self { Self(tier: tier) } }
 
 extension FormStyle where Self == ReadableFormStyle { public static func readable(maxWidth: CGFloat? = nil) -> Self { Self(maxWidth: maxWidth) } }
 
@@ -166,7 +164,7 @@ extension LabeledContentStyle where Self == AdaptiveLabeledContentStyle { public
 extension DisclosureGroupStyle where Self == HeaderDisclosureGroupStyle { public static var header: Self { Self() } }
 
 extension ControlGroupStyle where Self == GlassClusterControlGroupStyle {
-    public static func glassCluster(axis: Axis = .horizontal, spacing: CGFloat? = nil, shape: ControlShape = .capsule, interactivity: SurfaceInteractivity = .automatic) -> Self {
-        Self(axis: axis, spacing: spacing, shape: shape, interactivity: interactivity)
+    public static func glassCluster(axis: Axis = .horizontal, spacing: CGFloat? = nil, shape: ControlShape = .capsule, isInteractive: Bool? = nil) -> Self {
+        Self(axis: axis, spacing: spacing, shape: shape, isInteractive: isInteractive)
     }
 }

@@ -56,8 +56,7 @@ public struct StepProgress<Steps: RandomAccessCollection, StepContent: View>: Vi
     @Environment(\.controlSize) private var controlSize
     @Environment(\.theme) private var theme
     @Environment(\.stepProgressMetrics) private var metrics
-    @Environment(\.pixelLength) private var pixelLength
-    @Environment(\.effectiveColorSchemeContrast) private var contrast
+    @Environment(\.hairlineWidth) private var hairline
     @Environment(\.fontResolutionContext) private var fontContext
     @Environment(\.accessibilityDifferentiateWithoutColor) private var differentiateWithoutColor
 
@@ -75,7 +74,7 @@ public struct StepProgress<Steps: RandomAccessCollection, StepContent: View>: Vi
 
     private var markSize: CGFloat { metrics.markSize ?? (theme.typography.font(for: MeterStyle.labelRole(for: controlSize)).resolve(in: fontContext).pointSize + 2 * theme.spacing.xxs) }
 
-    private var connectorThickness: CGFloat { metrics.connectorWidth ?? hairlineStrokeWidth(pixelLength: pixelLength, contrast: contrast) }
+    private var connectorThickness: CGFloat { metrics.connectorWidth ?? hairline }
 
     public var body: some View {
         Group {

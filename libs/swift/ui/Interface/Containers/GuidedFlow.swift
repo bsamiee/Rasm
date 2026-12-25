@@ -110,5 +110,5 @@ public struct GuidedFlow<ID: Hashable & Sendable, StepContent: View>: View {
         }
     }
 
-    private func move(to step: GuidedStep<ID>) { withAnimation(theme.motion.animation(for: .snappy, policy: motionPolicy)) { currentStepID = step.id } }
+    private func move(to step: GuidedStep<ID>) { withAnimation(theme.motion.animation(.snappy, policy: motionPolicy)) { currentStepID = step.id } }
 }

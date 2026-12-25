@@ -67,7 +67,7 @@ private struct MarqueeText: View {
             case .active(let active): active
             }
         let windowPaused = windowObserver.map { observer in !observer.isVisible || observer.isOccluded || observer.isMiniaturized } ?? false
-        let moves = activates && isEnabled && containerWidth > 0 && overflow > pixelLength && motionPolicy.permitsAmbientMotion && !renderActivity.isPaused && !windowPaused && !isVoiceOverEnabled
+        let moves = activates && isEnabled && containerWidth > 0 && overflow > pixelLength && motionPolicy.permitsMotion && !renderActivity.isPaused && !windowPaused && !isVoiceOverEnabled
         let gap: CGFloat? =
             switch travel {
             case .wrap(let gap): gap.flatMap { value in value.isFinite && value >= 0 ? value : nil } ?? defaultGap

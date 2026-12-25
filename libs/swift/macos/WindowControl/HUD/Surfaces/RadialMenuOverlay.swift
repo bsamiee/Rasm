@@ -194,8 +194,8 @@ struct RadialMenuOverlayView: View {
     let onTap: (@MainActor () -> Void)?
 
     var body: some View {
-        let spatial = motionPolicy.permitsSpatialMotion
-        let spring = theme.motion.spring(for: .snappy)
+        let spatial = motionPolicy.permitsMotion
+        let spring = theme.motion.snappy
         ZStack {
             HUDMetalCanvas(cadence: spatial ? .display : .demand, accent: accent) { viewport, context, budget in
                 let elapsed = context.frameTiming.map { max(0, $0.presentationTimestamp - appeared) } ?? context.time
@@ -222,7 +222,7 @@ struct RadialMenuOverlayView: View {
             switch icon {
             case .symbol(let name):
                 Image(systemName: name).font(.system(size: scale * ratio, weight: .semibold)).contentTransition(.symbolEffect(.replace)).symbolEffect(
-                    .drawOn, isActive: centered && motionPolicy.permitsSpatialMotion
+                    .drawOn, isActive: centered && motionPolicy.permitsMotion
                 ).accessibilityLabel(Text(title))
             case .region(let region):
                 Canvas { context, size in

@@ -102,7 +102,7 @@ struct PanelsTests {
         let reduced = SurfaceTransitionConfiguration.resolved(for: .reduced)
         let disabled = SurfaceTransitionConfiguration.resolved(for: .disabled)
         let standard = SurfaceTransitionConfiguration.resolved(for: .system)
-        expectNoDifference(reduced.openDuration, MotionScale.reducedDuration)
+        expectNoDifference(reduced.openDuration, Motion().reducedDuration)
         expectNoDifference(disabled.openDuration, 0)
         #expect(standard.closedScale < 1)
 

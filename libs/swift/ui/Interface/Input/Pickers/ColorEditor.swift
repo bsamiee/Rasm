@@ -260,8 +260,7 @@ public struct ColorEditor: View {
             contrastBackdrop.flatMap { color.contrast(against: $0) }.map { ratio in
                 Text("\(ratio, format: .number.precision(.fractionLength(2))):1", bundle: .module).font(theme.typography.caption).monospacedDigit().foregroundStyle(
                     ContrastRequirement.text.wcag21.map { ratio >= $0 } == true ? theme.colors.success : theme.colors.warning
-                ).padding(.horizontal, theme.spacing.xs).padding(.vertical, metrics.contrastBadgeVerticalPadding ?? theme.spacing.xxs).surface(
-                    .selection(strength: .hover), in: theme.surfaceShape(.pill))
+                ).padding(.horizontal, theme.spacing.xs).padding(.vertical, metrics.contrastBadgeVerticalPadding ?? theme.spacing.xxs).surface(.wash(.hover), in: theme.surfaceShape(.pill))
             }
 
             Button {
