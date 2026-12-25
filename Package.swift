@@ -32,7 +32,7 @@ let languageSwiftSettings: [SwiftSetting] = [
 ]
 let softDeprecations = SwiftSetting.unsafeFlags(["-warn-soft-deprecated"])
 let resourceSwiftSettings = languageSwiftSettings + [expressionScopes(1_000), .treatWarning("UntypedThrows", as: .error)]
-let suiteSwiftSettings = languageSwiftSettings + [expressionScopes(10_000), softDeprecations]
+let suiteSwiftSettings = languageSwiftSettings + [expressionScopes(10_000)]
 let swiftSettings = resourceSwiftSettings + [softDeprecations]
 
 let suiteDependencies = ["Fixtures", "TestSupport", "CustomDump", "IssueReportingTestSupport"]
@@ -139,8 +139,8 @@ func suites(of subject: Target, at folder: String? = nil, _ suite: Suite) -> [Ta
     let path = folder ?? subject.path.map { "tests/\($0)" }
     func target(_ name: String, at path: String?, _ dependencies: [String], exclude: [String] = [], resources: [Resource] = [], linker: [LinkerSetting] = []) -> Target {
         .testTarget(
-            name: name, dependencies: ([subject.name] + suiteDependencies + dependencies).map(dependency), path: path, exclude: exclude, resources: resources, swiftSettings: suiteSwiftSettings,
-            linkerSettings: linkerSettings + linker)
+            name: name, dependencies: ([subject.name] + suiteDependencies + dependencies).map(dependency), path: path, exclude: exclude, resources: resources,
+            swiftSettings: suiteSwiftSettings + (resources.isEmpty ? [softDeprecations] : []), linkerSettings: linkerSettings + linker)
     }
     let metal = suite.metal.map { target("\(subject.name)MetalTests", at: path.map { "\($0)/Metal" }, $0, linker: [.linkedFramework("Metal")]) }
     return [target("\(subject.name)Tests", at: path, suite.dependencies, exclude: metal.map { _ in ["Metal"] } ?? [], resources: suite.resources)] + [metal].compactMap(\.self)
