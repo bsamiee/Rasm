@@ -201,7 +201,7 @@ class Workspace {
             Option.liftPredicate((timeout > 0 ? timeout : Duration.toMillis(FILE_HOOK_TIMEOUT)) - elapsed - reserve, (span) => span > 0),
             () => new Cause.TimeoutError(`${basename(file)} would start ${elapsed} ms into a test limited to ${timeout} ms`),
         );
-        const defaults = { cwd: this.root };
+        const defaults = { cwd: this.root, stdio: 'pipe' as const };
         return [file, [...(reports ? [`--process-timeout=${left}ms`, '--process-timeout-worker-stacks'] : []), ...args], Object.assign(defaults, options, { env: this.environment(options?.env), timeout: left + reserve })] as const;
     }
 

@@ -26,9 +26,9 @@ describe(installExecutor, () => {
     ])('asks for a relaunch after an install only where the installed application $case', async ({ bundle, notices }, { workspace, onTestFinished }) => {
         const launched = join(workspace.root, 'Applications', bundle);
         mkdirSync(dirname(launched), { recursive: true });
-        execFileSync('osacompile', ['-o', launched, '-e', 'delay 60']);
+        execFileSync('osacompile', ['-o', launched, '-e', 'delay 60'], { stdio: 'pipe' });
         execFileSync('plutil', ['-replace', 'LSUIElement', '-bool', 'YES', join(launched, 'Contents', 'Info.plist')]);
-        execFileSync('codesign', ['--force', '--sign', '-', launched], { stdio: 'ignore' });
+        execFileSync('codesign', ['--force', '--sign', '-', launched], { stdio: 'pipe' });
         const log = vi.spyOn(console, 'log').mockReturnValue(undefined);
         const child = spawn(join(launched, 'Contents', 'MacOS', 'applet'), { stdio: 'ignore' });
         onTestFinished(() => {
