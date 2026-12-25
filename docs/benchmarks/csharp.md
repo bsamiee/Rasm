@@ -161,6 +161,7 @@ Each case names the production change that turns it red and the metric that show
 - `Layouts` `Open`: `Visible` stops windowing (`wall_ns`, `alloc_bytes`)
 - `Layouts` `PageDown`: rows rebuild in place of moving from `Prior` (`alloc_bytes`, `wall_ns`)
 - `Mount`: `Arranged` stops reusing `Prior` (`wall_ns`, `alloc_bytes`)
+- `View` `Drawn`: `Built` rebuilds rebound members, or `Placed` redraws a component for an offer it never read (`wall_ns`, `alloc_bytes`)
 - `Pointers` `Hover`: `Touched` stops pruning (`wall_ns`)
 - `Pointers` `Scroll`: scrolling re-arranges in place of updating `Offsets` (`wall_ns`, `alloc_bytes`)
 - `Curve` `Overview`: `Spread` scans in place of the `_levels` pyramid (`wall_ns`)

@@ -3,7 +3,7 @@
     <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
     <PropertyGroup>
-        <Description>Reconciliation, pointer routing, virtualized layout, paragraph wrapping, raster painting, and curve tracing of Rasm.Skia</Description>
+        <Description>Reconciliation, component drawing, pointer routing, virtualized layout, paragraph wrapping, raster painting, and curve tracing of Rasm.Skia</Description>
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
