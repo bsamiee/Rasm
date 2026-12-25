@@ -4,6 +4,7 @@
 - List all files in `docs/` at the start of each session. Read, follow and correct the guidance for the work
 - Every language is functional: pure expression-oriented code over few, rich algebraic types
 - Projects are alpha below 1.0, so changes break freely with no adapter, deprecation, or migration path
+- Assume the newest release of every OS, browser, app, runtime, SDK, and package. Older versions are unsupported: write no code, test, polyfill, fallback, or note for them, and delete any you find
 - Tasks and sessions end by deleting session work (scratch files, downloads, extractions, captures, conversions, probes, tabs opened, apps run)
 - Apps and windows an agent opens take no focus and stay behind user work, inside or outside the project unless requested
 - Checkers report defects, a rule flagging correct code, forcing a declaration, or naming a repo path or product is rebuilt or deleted, never obeyed
