@@ -137,10 +137,11 @@ internal import Synchronization
             throw TrackpadError.closePending
         case .closing, nil: ()
         }
-        let stream = try Result { () throws(TrackpadError) in try Stream(of: self, deliver) }.mapError { failure in
+        let stream: Stream
+        do throws(TrackpadError) { stream = try Stream(of: self, deliver) } catch {
             Self.claims.withLock { claims in claims[id] = nil }
-            return failure
-        }.get()
+            throw error
+        }
         let subscription = Subscription(stream)
         switch stream.start() {
         case KERN_SUCCESS: return subscription
@@ -148,6 +149,13 @@ internal import Synchronization
             subscription.cancel()
             throw TrackpadError.startFailed(status)
         }
+    }
+
+    public func frames(bufferingPolicy: AsyncStream<Frame>.Continuation.BufferingPolicy = .bufferingNewest(1)) throws(TrackpadError) -> AsyncStream<Frame> {
+        let (frames, continuation) = AsyncStream.makeStream(of: Frame.self, bufferingPolicy: bufferingPolicy)
+        let subscription = try subscribe { frame in continuation.yield(frame) }
+        continuation.onTermination = { _ in Task { subscription.cancel() } }
+        return frames
     }
 
     // --- [HAPTICS]
