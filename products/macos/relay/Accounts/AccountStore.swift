@@ -343,21 +343,20 @@ internal import Tracing
     private func readActiveLocked(_ client: any ProviderClient) async {
         let provider = client.provider
         do throws(AccountError) {
-            let previous = active(provider)
-            let login = try await client.activeLogin(replacing: previous?.account)
+            let login = try await client.activeLogin(replacing: active(provider)?.account)
             let selected = try login.map { login throws(AccountError) in
                 let model = matching(login.identity, provider: provider) ?? register(login.identity, provider: provider)
                 try model.update(login.identity)
                 return model
             }
-            unreadProviders.remove(provider)
+            let recovered = unreadProviders.remove(provider)
             select(selected, provider: provider).forEach(checkUsage)
             switch (selected, login?.signIn) {
             case (let selected?, let cause?): record(.signInRequired(provider, cause), of: .refresh, for: selected)
             case (let selected?, nil) where selected.signIn != nil && login?.isNew == true: checkUsage(selected)
             case (.some, nil), (nil, _): ()
             }
-            refresh([previous, selected].compactMap(\.self))
+            refresh(recovered.map(models) ?? [selected].compactMap(\.self))
             saves.continuation.yield()
         } catch where !error.isCancellation {
             unreadProviders.insert(provider)
@@ -529,7 +528,8 @@ internal import Tracing
 
     private func refresh(_ candidates: some Sequence<AccountModel>) {
         let now = now()
-        candidates.filter { model in schedule.canRefresh && !Task.isCancelled && model.needsUsage(at: now) }.forEach(checkUsage)
+        let spacing = schedule.usageSpacing(at: now)
+        candidates.filter { model in schedule.canRefresh && !Task.isCancelled && model.needsUsage(at: now, spacing: spacing) }.forEach(checkUsage)
     }
 
     func checkUsage(_ model: AccountModel) {
@@ -579,6 +579,7 @@ internal import Tracing
             }
             logger.debug("account usage read", metadata: model.account.metadata())
         } catch {
+            model.recordRefusedUsage(at: now())
             switch error.cause {
             case .activeAccountChanged, .unmanagedActiveLogin: await withTurn(model.provider, readActiveLocked)
             default: ()
@@ -586,9 +587,7 @@ internal import Tracing
             switch error.cause {
             case .cancelled: ()
             case .activeAccountChanged where !model.isActive, .unmanagedActiveLogin where !model.isActive: ()
-            default:
-                model.recordRefusedUsage(at: now())
-                record(error, of: .refresh, for: model)
+            default: record(error, of: .refresh, for: model)
             }
         }
     }
@@ -648,7 +647,12 @@ internal import Tracing
         signInsCheckedAt = now
         resetNotices = AccountNotice.resets(of: accounts, at: now).keepingDelivered(resetNotices, at: now)
         let hasReader = !accounts.isEmpty || schedule.isOverdue
-        let next = hasReader ? schedule.next(resets: accounts.compactMap(\.usage?.nextReset), signInEnds: accounts.compactMap(\.knownSignInExpiry), now: now) : nil
+        let resets = accounts.filter(canCheckUsage(_:)).compactMap(\.pendingReset)
+        let next: (wait: Duration, reads: Bool)? =
+            switch resets.min() {
+            case let reset? where schedule.canRefresh && reset <= now: (.zero, true)
+            case .some, nil: hasReader ? schedule.next(resets: resets, signInEnds: accounts.compactMap(\.knownSignInExpiry), now: now) : nil
+            }
         let wakesEarly: Bool? =
             switch next {
             case let next?: await Task.withDeadline(in: next.wait, clock: clock) { await wakes.contains { @Sendable _ in true } }

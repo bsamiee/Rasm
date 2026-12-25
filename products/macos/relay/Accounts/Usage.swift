@@ -187,7 +187,11 @@ nonisolated struct AccountUsage: Codable, Equatable, Sendable {
     private(set) var retainedRestriction: Restriction?
 
     var reportedRestriction: Restriction? { Restriction.allCases.first { restriction in blocks[restriction] == true } }
-    var nextReset: Date? { windows.lazy.filter(isCurrent).compactMap(\.resetsAt).filter { reset in reset > observedAt }.min() }
+
+    func nextReset(after attempt: Date?) -> Date? {
+        let read = max(observedAt, attempt ?? observedAt)
+        return windows.lazy.filter(isCurrent).compactMap(\.resetsAt).filter { reset in reset > read }.min()
+    }
 
     func isCurrent(_ window: RateLimitWindow) -> Bool { window.observedAt == observedAt }
 
