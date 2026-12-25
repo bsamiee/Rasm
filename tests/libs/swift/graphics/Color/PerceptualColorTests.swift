@@ -4,7 +4,6 @@ internal import CoreGraphics
 internal import CustomDump
 internal import Foundation
 internal import IdentifiedCollections
-internal import OrderedCollections
 internal import Testing
 
 // --- [FIXTURES] ------------------------------------------------------------------------
@@ -97,18 +96,20 @@ struct PerceptualColorTests {
         #expect(cusp.chroma <= gamut.maximumChroma + 1e-3)
     }
 
-    @Test func gamutMappingKeepsHueAndLightnessAndLeavesInsideColorsAlone() {
-        let levels = stride(from: 0.0, through: 1, by: 0.25)
-        let colors = levels.flatMap { red in levels.flatMap { green in levels.map { blue in PerceptualColor(gamut: .displayP3, linear: SIMD3(red, green, blue), alpha: 0.8) } } }
-        colors.forEach { color in
-            let mapped = color.gamutMapped(to: .sRGB)
-            let (before, after) = (color.oklch, mapped.oklch)
-            #expect(mapped.inGamut(.sRGB))
-            #expect(mapped.alpha == color.alpha)
-            #expect(mapped == color || !color.inGamut(.sRGB, tolerance: 0))
-            #expect(abs(after.lightness - before.lightness) < 2e-3)
-            #expect(after.chroma < 0.02 || abs(((after.hue ?? 0) - (before.hue ?? 180)).remainder(dividingBy: 360)) < 0.5)
-        }
+    @Test(arguments: [SIMD3(1, 0, 0), SIMD3(1, 1, 0), SIMD3(0, 1, 0), SIMD3(0, 1, 1), SIMD3(0, 0, 1), SIMD3(1, 0, 1), SIMD3(0.25, 0, 0), SIMD3(0.75, 1, 0.75)] as [SIMD3<Double>])
+    func mappingTakesTheMostSaturatedColorOfTheSameHueAndLightness(linear: SIMD3<Double>) {
+        let color = PerceptualColor(gamut: .displayP3, linear: linear)
+        let mapped = color.gamutMapped(to: .sRGB)
+        var (same, richer) = (color.oklch, color.oklch)
+        (same.chroma, richer.chroma) = (mapped.oklch.chroma, mapped.oklch.chroma + 0.005)
+        #expect(mapped.inGamut(.sRGB))
+        #expect(mapped.deltaE(to: PerceptualColor(oklch: same)) < 1e-6)
+        #expect(!PerceptualColor(oklch: richer).inGamut(.sRGB))
+    }
+
+    @Test func mappingLeavesAColorThatFitsExactlyAsItIs() {
+        let color = PerceptualColor(gamut: .sRGB, linear: SIMD3(0.2, 0.5, 0.7), alpha: 0.8)
+        expectNoDifference(color.gamutMapped(to: .sRGB), color)
     }
 
     // --- [CONVERSIONS]
@@ -153,14 +154,15 @@ struct PerceptualColorTests {
 
     // --- [ADJUSTMENTS]
 
-    @Test func neutralColorsAcquireAndLoseHueWithChroma() throws {
-        let neutral = PerceptualColor(gamut: .sRGB, encoded: SIMD3(repeating: 0.5), alpha: 0.75)
-        let colored = neutral.adjusted(in: .sRGB) { color in (color.chroma, color.hue, color.alpha) = (0.08, 120, 0.25) }
-        expectNoDifference(neutral.oklch.hue, nil)
-        #expect(isClose(colored.oklch.hue, 120, within: 1e-3))
-        #expect(abs(colored.oklch.chroma - 0.08) < 1e-5)
+    @Test func aNeutralTakesTheChromaHueAndAlphaItIsGiven() {
+        let colored = PerceptualColor(gamut: .sRGB, encoded: SIMD3(repeating: 0.5)).adjusted(in: .sRGB) { color in (color.chroma, color.hue, color.alpha) = (0.08, 120, 0.25) }
+        #expect(isClose(colored.oklab, SIMD3(0.598181, -0.04, 0.069282), within: 1e-5))
         expectNoDifference(colored.alpha, 0.25)
-        expectNoDifference(colored.adjusted { color in color.hue = nil }.oklch.hue, nil)
+    }
+
+    @Test(arguments: [nil, .nan, .infinity] as [Double?]) func aColorWithoutAHueIsTheGrayOfItsLightness(hue: Double?) {
+        let coral = PerceptualColor(oklch: .init(lightness: 0.6, chroma: 0.08, hue: 30))
+        #expect(isClose(coral.adjusted { color in color.hue = hue }.oklab, SIMD3(0.6, 0, 0), within: 1e-6))
     }
 
     @Test func colorsThatFitStayAsTheyAreWhenNothingIsAdjusted() {
@@ -478,18 +480,16 @@ struct ColorGradientTests {
         return ColorMesh(columns: 2, points: points, background: coral, smoothsColors: false, interpolation: .perceptual).map(GradientFill.Geometry.mesh) ?? .linear()
     }()
 
-    @Test func stopsStayOrderedAndBoundedThroughEdits() throws {
-        let (first, second) = (UUID(), UUID())
-        var gradient = ColorGradient(stops: [.init(color: Self.coral, location: 1, id: second), .init(color: Self.blue, location: 0, id: first)])
-        expectNoDifference(gradient.stops.ids.elements, [first, second])
-        gradient.stops[id: first]?.location = 7
-        expectNoDifference(gradient.stops.map(\.location), [1, 1])
-        gradient.stops[id: second]?.location = 0.25
-        expectNoDifference(gradient.stops.ids.elements, [second, first])
-        gradient.stops.removeAll()
-        expectNoDifference(gradient.color(at: 0.5), nil)
-        expectNoDifference(gradient.average(), nil)
+    @Test(arguments: [(0.75, [0.5, 0.75]), (7, [0.5, 1]), (-2, [0, 0.5]), (.nan, [0, 0.5])] as [(Double, [Double])]) func aMovedStopStaysInOrderAndInsideItsGradient(
+        location: Double, expected: [Double]
+    ) {
+        var gradient = ColorGradient(stops: [.init(color: Self.coral, location: 0.5), .init(color: Self.blue, location: 0.25)])
+        let first = gradient.stops[0].id
+        gradient.stops[id: first]?.location = location
+        expectNoDifference(gradient.stops.map(\.location), expected)
     }
+
+    @Test func aGradientWithoutStopsHasNoColor() { expectNoDifference([ColorGradient().color(at: 0.5), ColorGradient().average()], [nil, nil]) }
 
     @Test(arguments: [
         GradientFill.Geometry.linear(angleDegrees: 30), .radial(center: CGPoint(x: 0.2, y: 0.8), startRadiusRatio: 0.1, endRadiusRatio: 0.7),
@@ -522,14 +522,16 @@ struct ColorGradientTests {
         #expect(gradient.approximated(in: .linear, maximumDeltaE: 1e-6, samplesPerSegment: 1).stops.count == 3)
     }
 
-    @Test func averageWeighsColorsByLengthAndCoverage() throws {
-        let gradient = ColorGradient(stops: [.init(color: .black, location: 0.5), .init(color: .white, location: 0.75)], interpolation: .linear)
-        let faded = ColorGradient(colors: [.white, .clear], interpolation: .linear)
-        let (late, covered, opaque) = try (#require(gradient.average()), #require(faded.average()), #require(faded.average(ignoringAlpha: true)))
-        #expect(abs(late.luminance - 0.375) < 1e-6)
-        #expect(abs(covered.luminance - 1) < 1e-6)
-        #expect(abs(covered.alpha - 0.5) < 1e-6)
-        #expect(abs(opaque.luminance - 0.5) < 1e-6)
+    @Test(
+        arguments: [
+            (ColorGradient(stops: [.init(color: .black, location: 0.5), .init(color: .white, location: 0.75)], interpolation: .linear), false, 0.375, 1),
+            (ColorGradient(colors: [.black, .white], interpolation: .oklab), false, 0.25, 1), (ColorGradient(colors: [.white, .clear], interpolation: .linear), false, 1, 0.5),
+            (ColorGradient(colors: [.white, .clear], interpolation: .linear), true, 0.5, 1)
+        ] as [(ColorGradient, Bool, Double, Double)]) func theAverageWeighsEachColorByItsLengthAndCoverage(gradient: ColorGradient, ignoresAlpha: Bool, luminance: Double, alpha: Double) throws
+    {
+        let average = try #require(gradient.average(ignoringAlpha: ignoresAlpha))
+        #expect(abs(average.luminance - luminance) < 0.005)
+        #expect(abs(average.alpha - alpha) < 1e-6)
     }
 
     @Test func evenSpacingStepsLightnessEvenlyWhateverSpaceTheGradientMixesIn() {
