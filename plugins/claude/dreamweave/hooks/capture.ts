@@ -25,8 +25,8 @@ class Capture extends Context.Service<Capture>()('@rasm/dreamweave/hooks/capture
         const idle = { isPrompted: false, isTouched: false };
         const { isEnabled, isHeadless, effort } = yield* Config.all({ isEnabled: Config.Boolean('capture_enabled'), isHeadless: Config.Boolean('capture_headless'), effort: Config.Literals(['session', 'low', 'medium', 'high', 'xhigh', 'max'], 'capture_judge_effort') });
         const [engine, activity, index, judge, flight, turn] = yield* Effect.all([Engine, Activity, MemoryIndex, EngineLanguageModel.make(effort === 'session' ? {} : { effort }), Semaphore.make(1), Ref.make(idle)]);
-        const end = Ref.modify(turn, ({ isPrompted, isTouched }) => [isPrompted && !isTouched, idle]);
-        yield* engine.session.onEnd(() => end);
+        const endTurn = Ref.modify(turn, ({ isPrompted, isTouched }) => [isPrompted && !isTouched, idle]);
+        yield* engine.session.onEnd(() => endTurn);
         const write = Effect.fnUntraced(function* (folder: string, { facts, candidateStems }: typeof Verdict.Type) {
             yield* activity.track('updating memory');
             const prompt = [
@@ -35,7 +35,7 @@ class Capture extends Context.Service<Capture>()('@rasm/dreamweave/hooks/capture
                 'Verified facts to capture:',
                 ...facts.map(({ kind, claim, evidence, expiry }, at) => `${at + 1}. ${kind}: ${claim} | Evidence: ${evidence} | Expiry: ${expiry}`),
             ].join('\n');
-            const { summary, faults } = yield* index.assign(folder, 'capture', { description: 'Updating project memories', prompt });
+            const { summary, faults } = yield* index.runAgent(folder, 'capture', { description: 'Updating project memories', prompt });
             const notes = Activity.join([...Option.toArray(summary), ...faults.map(Array.of)], ' — ');
             yield* notes.pipe(
                 Option.map((line) => activity.notice(['memory capture: ', ...line])),
@@ -54,9 +54,9 @@ class Capture extends Context.Service<Capture>()('@rasm/dreamweave/hooks/capture
             Semaphore.withPermitsIfAvailable(flight, 1),
         );
         return {
-            prompted: (isOwner: boolean, isMidTurn: boolean) => Ref.update(turn, (held) => ({ ...held, isPrompted: isOwner || (isMidTurn && held.isPrompted) })),
-            touch: Ref.update(turn, (held) => ({ ...held, isTouched: true })),
-            end,
+            recordPrompt: (isOwner: boolean, isMidTurn: boolean) => Ref.update(turn, (held) => ({ ...held, isPrompted: isOwner || (isMidTurn && held.isPrompted) })),
+            recordWrite: Ref.update(turn, (held) => ({ ...held, isTouched: true })),
+            end: endTurn,
             run: Effect.fnUntraced(function* (folder: string) {
                 const [{ isBackgroundEnabled }, surfaces, turns] = yield* Effect.all([engine.agent.limits(), engine.session.surfaces(), engine.session.turns()]);
                 const isInteractive = Array.isReadonlyArrayNonEmpty(surfaces);

@@ -9,7 +9,7 @@ import { SecureRandom } from 'effect/crypto';
 type Line = readonly (string | { readonly text: string; readonly color: ThemeKey })[];
 type Mark = { readonly line: Line; readonly color: ThemeKey };
 
-const plain = (line: Line): string => line.map((run) => (Predicate.isString(run) ? run : run.text)).join('');
+const toText = (line: Line): string => line.map((run) => (Predicate.isString(run) ? run : run.text)).join('');
 
 class Activity extends Context.Service<Activity>()('@rasm/dreamweave/hooks/activity', {
     make: Effect.gen(function* () {
@@ -26,9 +26,9 @@ class Activity extends Context.Service<Activity>()('@rasm/dreamweave/hooks/activ
                     Effect.tapError((error) => Effect.logWarning('notice not placed', Cause.fail(error))),
                     Effect.orElseSucceed(() => false),
                 );
-                yield* isPlaced ? Effect.void : engine.ui.log(plain(line));
+                yield* isPlaced ? Effect.void : engine.ui.log(toText(line));
             }),
-            shown: state.pipe(
+            state: state.pipe(
                 SubscriptionRef.changes,
                 Stream.map(({ running, last, notices }) => ({ notices, marks: [...running.pipe(HashMap.keys, Array.fromIterable).map((label): Mark => ({ line: [label], color: 'remember' })), ...Option.toArray(last)] })),
             ),
@@ -36,7 +36,7 @@ class Activity extends Context.Service<Activity>()('@rasm/dreamweave/hooks/activ
     }),
 }) {
     static readonly layer = Layer.effect(this, this.make);
-    static readonly plain = plain;
+    static readonly toText = toText;
     static readonly join = (lines: readonly Line[], separator: string): Option.Option<Line> => Option.map(Option.liftPredicate(lines, Array.isReadonlyArrayNonEmpty), (held) => Array.intersperse(held, [separator]).flat());
 }
 

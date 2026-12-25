@@ -20,13 +20,13 @@ const STEPS: readonly (readonly [RegExp, string])[] = [
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Line = Parameters<typeof Activity.plain>[0];
+type Line = Parameters<typeof Activity.toText>[0];
 type Setting = PluginOptions[string] | undefined;
 type Writer = (typeof AGENTS)[number] | 'manual';
 
 const Row = Schema.TaggedUnion({
     Finding: { severity: Schema.Literals(['error', 'warning']), path: Schema.String, line: Schema.Finite, message: Schema.String },
-    Change: { path: Schema.String, stem: Schema.String, status: Schema.Literals(Struct.keys(CHANGES)), insertions: Schema.Finite, deletions: Schema.Finite, bytes: Schema.Finite, held: Schema.Boolean },
+    Change: { path: Schema.String, stem: Schema.String, status: Schema.Literals(Struct.keys(CHANGES)), insertions: Schema.Finite, deletions: Schema.Finite, bytes: Schema.Finite, uncommitted: Schema.Boolean },
     Head: { commit: Schema.String },
     Reverted: { commit: Schema.String },
     Refusal: { message: Schema.String },
@@ -49,15 +49,15 @@ class Outcome extends Data.Class<{ readonly rows: readonly (typeof Row.Type)[] }
         return Option.map(Option.liftPredicate(lines, Array.isReadonlyArrayNonEmpty), Array.join('\n'));
     }
 
-    get changes(): readonly { readonly held: boolean; readonly line: Line }[] {
+    get changes(): readonly { readonly uncommitted: boolean; readonly line: Line }[] {
         const refusals = Array.groupBy(
             this.rows.filter(Row.guards.Finding).filter(({ severity }) => severity === 'error'),
             Struct.get('path'),
         );
-        return this.rows.filter(Row.guards.Change).map(({ status, stem, path, insertions, deletions, bytes, held }) => {
+        return this.rows.filter(Row.guards.Change).map(({ status, stem, path, insertions, deletions, bytes, uncommitted }) => {
             const size: Line = status === 'modified' ? [{ text: `+${insertions}`, color: 'diffAdded' }, ' ', { text: `-${deletions}`, color: 'diffRemoved' }] : [ByteSize.format(ByteSize.bytes(bytes))];
             const reasons = Option.map(Record.get(refusals, path), (found) => found.map(Struct.get('message')).join('; '));
-            return { held, line: [`${CHANGES[status]} ${stem} (`, ...size, ...(held ? [', ', ['not committed', ...Option.toArray(reasons)].join(': ')] : []), ')'] };
+            return { uncommitted, line: [`${CHANGES[status]} ${stem} (`, ...size, ...(uncommitted ? [', ', ['not committed', ...Option.toArray(reasons)].join(': ')] : []), ')'] };
         });
     }
 
@@ -84,7 +84,7 @@ class MemoryIndex extends Context.Service<MemoryIndex>()('@rasm/dreamweave/hooks
                 Effect.map(({ indexed: held }) => Option.filter(held, (index) => index.folder === folder)),
             );
         const head = (folder: string) => Effect.map(indexed(folder), Option.flatMap(Struct.get('head')));
-        const evaluate = Effect.fnUntraced(
+        const runScript = Effect.fnUntraced(
             function* (args: readonly string[]) {
                 const CLAUDE_CODE_SESSION_ID = yield* engine.session.id();
                 const result = yield* runProcess(['uv', 'run', '--no-config', '--locked', '--script', script, ...args], { env: { CLAUDE_CODE_SESSION_ID, PYTHON_LAZY_IMPORTS: 'all', UV_CACHE_DIR: undefined }, timeout: Duration.minutes(2), accepts: Function.constTrue });
@@ -103,21 +103,21 @@ class MemoryIndex extends Context.Service<MemoryIndex>()('@rasm/dreamweave/hooks
                 Option.map(Struct.get('commit')),
                 Option.orElse(() => previousHead),
             );
-            const unresolvedRows = rows.filter((row) => row._tag === 'Finding' || (row._tag === 'Change' && row.held));
+            const unresolvedRows = rows.filter((row) => row._tag === 'Finding' || (row._tag === 'Change' && row.uncommitted));
             yield* amend({ indexed: Option.some({ folder, entries, head: commit }) });
             yield* Effect.ignore(store.set(`index:${folder}`, Stamp, { entries, script: stamp, rows: unresolvedRows, ...Record.getSomes({ head: commit }) }), { log: 'Warn', message: 'index stamp not stored' });
         });
         const refresh = Effect.fnUntraced(function* (folder: string, args: readonly string[]) {
             const before = yield* folders.stamps(folder);
-            const outcome = yield* evaluate(args);
+            const outcome = yield* runScript(args);
             yield* outcome.isRefused ? Effect.void : record(folder, before, outcome);
             yield* engine.ui.invalidate('prompt.context');
             return outcome;
         }, Semaphore.withPermit(lock));
         const announce = Effect.fnUntraced(function* ({ changes }: Outcome) {
             const news = yield* Ref.modify(session, (held) => {
-                const fresh = changes.filter((change) => !change.held || !HashSet.has(held.announced, Activity.plain(change.line)));
-                const refused = fresh.filter(Struct.get('held')).map(({ line }) => Activity.plain(line));
+                const fresh = changes.filter((change) => !change.uncommitted || !HashSet.has(held.announced, Activity.toText(change.line)));
+                const refused = fresh.filter(Struct.get('uncommitted')).map(({ line }) => Activity.toText(line));
                 return [Activity.join(fresh.map(Struct.get('line')), ', '), { ...held, announced: HashSet.union(held.announced, HashSet.fromIterable(refused)) }];
             });
             yield* news.pipe(
@@ -127,7 +127,7 @@ class MemoryIndex extends Context.Service<MemoryIndex>()('@rasm/dreamweave/hooks
         });
         const write = Effect.fnUntraced(function* (folder: string, writer: Writer, flags: readonly string[], ...operands: readonly string[]) {
             const outcome = yield* refresh(folder, [...flags, '--source', writer, '--', folder, ...operands]);
-            yield* writer !== 'dream' && outcome.changes.some(({ held }) => !held) ? amend({ hasChanged: true }) : Effect.void;
+            yield* writer !== 'dream' && outcome.changes.some(({ uncommitted }) => !uncommitted) ? amend({ hasChanged: true }) : Effect.void;
             yield* writer === 'manual' ? announce(outcome) : Effect.void;
             return outcome;
         });
@@ -139,7 +139,7 @@ class MemoryIndex extends Context.Service<MemoryIndex>()('@rasm/dreamweave/hooks
             );
         return {
             reindex,
-            check: (folder: string, root: Option.Option<string>) => evaluate(['--check', ...Option.toArray(root).flatMap((at) => ['--root', at]), folder]),
+            check: (folder: string, root: Option.Option<string>) => runScript(['--check', ...Option.toArray(root).flatMap((at) => ['--root', at]), folder]),
             undo: (folder: string) => refresh(folder, ['--undo', folder]),
             reindexDirty: Effect.fnUntraced(function* (folder: string) {
                 const [entries, held] = yield* Effect.all([folders.stamps(folder), indexed(folder)]);
@@ -161,7 +161,7 @@ class MemoryIndex extends Context.Service<MemoryIndex>()('@rasm/dreamweave/hooks
                     },
                 );
             }),
-            watch: Effect.fnUntraced(function* (folder: string) {
+            recordStamps: Effect.fnUntraced(function* (folder: string) {
                 const held = yield* indexed(folder);
                 yield* Option.isSome(held) ? Effect.void : Effect.flatMap(folders.stamps(folder), (entries) => amend({ indexed: Option.some({ folder, entries, head: Option.none() }) }));
             }),
@@ -178,7 +178,7 @@ class MemoryIndex extends Context.Service<MemoryIndex>()('@rasm/dreamweave/hooks
                     () => 'manual' as const,
                 );
             }),
-            assign: Effect.fnUntraced(function* (folder: string, agent: (typeof AGENTS)[number], task: { readonly description: string; readonly prompt: string }) {
+            runAgent: Effect.fnUntraced(function* (folder: string, agent: (typeof AGENTS)[number], task: { readonly description: string; readonly prompt: string }) {
                 const since = yield* head(folder);
                 const { answer, reason } = yield* engine.agent.run({ subagentType: agent, ...task });
                 const outcome = yield* reindex(folder, agent, since);
