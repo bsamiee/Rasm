@@ -23,7 +23,7 @@ class Digits extends Schema.Class<Digits, { readonly brand: unique symbol }>('Di
     static readonly fold = (text: string): string => text.replaceAll(/[\p{Nd}--\d]/gv, (digit) => Digits.#values.get(digit) ?? Digits.#read(digit));
 
     static #read(digit: string) {
-        const preceding = Iterable.unfold((digit.codePointAt(0) ?? 0) - 1, (point) => Option.liftPredicate([String.fromCodePoint(point), point - 1] as const, ([held]) => DECIMAL_DIGIT.test(held)));
+        const preceding = Iterable.unfold((digit.codePointAt(0) ?? 0) - 1, (point) => Option.liftPredicate([String.fromCodePoint(point), point - 1] as const, ([character]) => DECIMAL_DIGIT.test(character)));
         const value = `${Iterable.size(preceding) % 10}`;
         Digits.#values.set(digit, value);
         return value;

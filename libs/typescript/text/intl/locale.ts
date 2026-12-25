@@ -10,14 +10,14 @@ class Locale extends Schema.Opaque<Locale>()(
     }),
 ) {
     static readonly match = (requested: Iterable<Intl.Locale>, available: readonly Intl.Locale[]): Option.Option<Intl.Locale> => {
-        const held = Array.sortWith(available, ({ region }) => region !== undefined, Order.Boolean);
-        return Array.findFirst(requested, (wanted) => Array.findFirst(likenesses, (likeness) => Array.findFirst(held, (locale) => likeness(locale) === likeness(wanted))));
+        const regionlessFirst = Array.sortWith(available, ({ region }) => region !== undefined, Order.Boolean);
+        return Array.findFirst(requested, (wanted) => Array.findFirst(matchKeys, (matchKey) => Array.findFirst(regionlessFirst, (locale) => matchKey(locale) === matchKey(wanted))));
     };
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const likenesses: readonly ((locale: Intl.Locale) => string)[] = [
+const matchKeys: readonly ((locale: Intl.Locale) => string)[] = [
     ({ baseName }) => baseName,
     (locale) => locale.maximize().baseName,
     (locale) => {

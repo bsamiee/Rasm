@@ -13,7 +13,7 @@ interface Binding extends Struct.Lambda {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const translate = <Table extends Record.ReadonlyRecord<string, Text> & { readonly locale?: never }>(source: string, table: Table, translations: Record.ReadonlyRecord<string, NoInfer<Table>>) => {
+const translate = <Table extends Record.ReadonlyRecord<string, Text> & { readonly locale?: never }>(sourceTag: string, table: Table, translations: Record.ReadonlyRecord<string, NoInfer<Table>>) => {
     const bind = (texts: Table, locale: Intl.Locale, reader: Intl.Locale) => {
         const format = Format.of(reader);
         const bound = Struct.map(
@@ -22,14 +22,14 @@ const translate = <Table extends Record.ReadonlyRecord<string, Text> & { readonl
         );
         return { ...bound, locale };
     };
-    const written = new Intl.Locale(source);
-    const held = new Map([[written, table], ...Record.toEntries(translations).map(([tag, texts]) => [new Intl.Locale(tag), texts] as const)]);
-    const original = bind(table, written, written);
+    const source = new Intl.Locale(sourceTag);
+    const textsByLocale = new Map([[source, table], ...Record.toEntries(translations).map(([tag, texts]) => [new Intl.Locale(tag), texts] as const)]);
+    const original = bind(table, source, source);
     const textsFor = Function.memoize((readers: Intl.Locale | readonly Intl.Locale[]) =>
         Array.findFirst(Array.ensure(readers), (reader) =>
             Option.gen(function* () {
-                const locale = yield* Locale.match([reader], [...held.keys()]);
-                return bind(yield* Option.fromUndefinedOr(held.get(locale)), locale, reader);
+                const locale = yield* Locale.match([reader], [...textsByLocale.keys()]);
+                return bind(yield* Option.fromUndefinedOr(textsByLocale.get(locale)), locale, reader);
             }),
         ).pipe(Option.getOrElse(() => original)),
     );

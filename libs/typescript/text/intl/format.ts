@@ -81,8 +81,8 @@ class Format extends Data.Class<{
 
     bytes(size: ByteSize.ByteSize, options?: Intl.NumberFormatOptions) {
         const exponent = this.parts(size, { ...options, style: 'decimal', notation: 'engineering', numberingSystem: 'latn' }).find(({ type }) => type === 'exponentInteger')?.value;
-        const reached = Array.take(BYTE_UNITS, Number(exponent) / 3 + 1);
-        return this.number(BigDecimal.make(size, (reached.length - 1) * 3), { style: 'unit', unit: reached.at(-1), unitDisplay: 'narrow', ...options });
+        const reachedUnits = Array.take(BYTE_UNITS, Number(exponent) / 3 + 1);
+        return this.number(BigDecimal.make(size, (reachedUnits.length - 1) * 3), { style: 'unit', unit: reachedUnits.at(-1), unitDisplay: 'narrow', ...options });
     }
 
     // --- [TIMES]
@@ -137,12 +137,12 @@ class Format extends Data.Class<{
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const memoize = <Options, Formatter>(make: (options: Options) => Formatter) => {
-    const held = MutableHashMap.empty<Options, Formatter>();
+    const formatters = MutableHashMap.empty<Options, Formatter>();
     return (options: Options) =>
-        MutableHashMap.get(held, options).pipe(
+        MutableHashMap.get(formatters, options).pipe(
             Option.getOrElse(() => {
                 const formatter = make(options);
-                MutableHashMap.set(held, options, formatter);
+                MutableHashMap.set(formatters, options, formatter);
                 return formatter;
             }),
         );
