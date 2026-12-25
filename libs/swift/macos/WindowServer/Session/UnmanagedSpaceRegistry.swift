@@ -510,25 +510,23 @@ public final class UnmanagedSpaceRegistry: Sendable {
 public struct LockScreenSpace: ~Copyable, Sendable {
     private let space: SkyLightUnmanagedSpace
 
-    public init(connectionID: Int32? = nil, level: Int32 = 400, options: UInt32 = 1) throws(WindowServerError) {
-        space = try SkyLightUnmanagedSpace.acquire(on: SkyLightRegistry.connectionID(connectionID), level: level, options: options)
-    }
+    public init(level: Int32 = 400) throws(WindowServerError) { space = try SkyLightUnmanagedSpace.acquire(on: SkyLightRegistry.connectionID(), level: level) }
 
     public var spaceID: UInt64 { space.id }
 
-    public static func isAvailable(connectionID: Int32? = nil) -> Bool {
-        switch Result(catching: { () throws(WindowServerError) in try SkyLightRegistry.connectionID(connectionID) }) {
+    public static var isAvailable: Bool {
+        switch Result(catching: { () throws(WindowServerError) in try SkyLightRegistry.connectionID() }) {
         case .success(let connection): SkyLightUnmanagedSpace.isAvailable(on: connection)
         case .failure: false
         }
     }
 
-    public func bind(_ windowIDs: some Sequence<CGWindowID>, options: UInt32 = 7) throws(WindowServerError) {
+    public func bind(_ windowIDs: some Sequence<CGWindowID>) throws(WindowServerError) {
         let windows = windowIDs.filter { id in id != kCGNullWindowID }
         let backend: SkyLightSpaceBackend = space.bridged ? .fallback : .native
         let bound =
             windows.isEmpty
-            || moveSkyLightWindows(connection: space.connection, to: space.id, windows: windows.span, options: options, backend: backend)
+            || moveSkyLightWindows(connection: space.connection, to: space.id, windows: windows.span, options: 0x7, backend: backend)
                 && windows.allSatisfy { id in
                     let memberships = copySkyLightWindowSpaces(connection: space.connection, windows: [id].span, options: 0x7, backend: backend) as? [NSNumber]
                     return memberships?.contains { membership in membership.uint64Value == space.id } == true
@@ -539,8 +537,11 @@ public struct LockScreenSpace: ~Copyable, Sendable {
         }
     }
 
-    @MainActor public func bind(_ window: NSWindow, options: UInt32 = 7) throws(WindowServerError) {
-        try bind(CGWindowID(exactly: max(0, window.windowNumber)).map { id in [id] } ?? [], options: options)
+    @MainActor public func bind(_ window: NSWindow) throws(WindowServerError) {
+        switch CGWindowID(exactly: window.windowNumber) {
+        case kCGNullWindowID, nil: throw .absent
+        case let id?: try bind([id])
+        }
     }
 }
 

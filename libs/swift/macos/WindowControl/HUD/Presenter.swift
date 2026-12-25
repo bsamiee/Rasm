@@ -126,7 +126,7 @@ final class ActiveGlassPanel: GlassVariantPanel {
     // --- [LIFECYCLE]
 
     func configure(_ next: WindowSettings.Overlays) throws(WindowServerError) {
-        let supportedLevel = next.lockScreenLevel.flatMap { LockScreenSpace.isAvailable() ? $0 : nil }
+        let supportedLevel = next.lockScreenLevel.flatMap { LockScreenSpace.isAvailable ? $0 : nil }
         switch supportedLevel {
         case let level? where settings.lockScreenLevel != level || lockScreen == nil:
             let replacement = try LockScreenSpace(level: level)
