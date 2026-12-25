@@ -1,8 +1,11 @@
 import { AdobeInstallation } from '@rasm/adobe-installation/installation';
+import type { AdobeProduct } from '@rasm/adobe-installation/product';
 import { ShortcutNotation } from '@rasm/adobe-installation/shortcut-notation';
+import { uxpDeclarations } from '@rasm/uxp/declarations.node';
+import { UxpManifest } from '@rasm/uxp/manifest';
 import { readVersionAndDescriptor } from 'ag-psd/dist/descriptor.js';
 import { createReader, readSignature, readUint16 } from 'ag-psd/dist/psdReader.js';
-import { Array, Effect, FileSystem, Formatter, Option, Record, Schema, SchemaGetter, SchemaIssue, Stream } from 'effect';
+import { Array, Effect, FileSystem, Formatter, Record, Schema, SchemaGetter, SchemaIssue, Stream, Struct } from 'effect';
 import { Xml } from 'effect/encoding';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -32,26 +35,24 @@ const Toolbar = Schema.Uint8Array.pipe(
 const decodeShortcuts = Schema.decodeUnknownEffect(Schema.Array(Schema.Struct({ attributes: Schema.Struct({ name: Schema.String, key: Schema.FiniteFromString.pipe(Schema.decodeTo(CharId)) }), children: Schema.Array(ShortcutNotation) })));
 const decodeToolbar = Schema.decodeEffect(Toolbar);
 
-const readPhotoshopShortcuts = Effect.fnUntraced(function* (product: Pick<typeof AdobeInstallation.Application.Type, 'url' | 'channel'>) {
-    const [files, { settings }] = yield* Effect.all([FileSystem.FileSystem, AdobeInstallation]);
-    const [sets, toolbars] = yield* Effect.all([settings(product, 'Keyboard Shortcuts.psp'), settings(product, 'Toolbar Customization.psp')]);
-    const listed = yield* Effect.forEach(sets, (file) => files.stream(file).pipe(Stream.pipeThroughChannel(Xml.decode()), Stream.pipeThroughChannel(Xml.elements(['photoshop-keyboard-shortcuts', 'tool'])), Stream.runCollect));
-    const tools = yield* decodeShortcuts(Array.filter(Array.flatten(listed), ({ attributes }) => Record.has(attributes, 'key')));
-    const groups = yield* Effect.forEach(toolbars, (file) => Effect.flatMap(files.readFile(file), decodeToolbar));
-    return {
-        rows: Array.map(tools, ({ attributes: { name, key }, children }) => {
-            const shortcut = Option.getOrUndefined(Array.head(children));
-            return [key, { label: name, ...(shortcut !== undefined && { shortcut }) }] as const;
-        }),
-        toolbar: Array.flatMap(groups, ({ descriptor }) =>
-            Array.map(
-                descriptor.tlst,
-                Array.map(({ toolKey }) => toolKey),
-            ),
-        ),
-    };
-});
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+const PhotoshopProduct = {
+    code: UxpManifest.hosts.PS.product,
+    declarations: () => uxpDeclarations({ module: 'photoshop', root: '@types/photoshop' }),
+    tools: Effect.fnUntraced(function* (application: Pick<typeof AdobeInstallation.Application.Type, 'url' | 'urlSchemes' | 'channel'>) {
+        const [files, { settings, tools }] = yield* Effect.all([FileSystem.FileSystem, AdobeInstallation]);
+        const [sets, toolbars] = yield* Effect.all([settings(application, 'Keyboard Shortcuts.psp'), settings(application, 'Toolbar Customization.psp')]);
+        const listed = yield* Effect.forEach(sets, (file) => files.stream(file).pipe(Stream.pipeThroughChannel(Xml.decode()), Stream.pipeThroughChannel(Xml.elements(['photoshop-keyboard-shortcuts', 'tool'])), Stream.runCollect));
+        const keyed = yield* decodeShortcuts(Array.filter(Array.flatten(listed), ({ attributes }) => Record.has(attributes, 'key')));
+        const groups = yield* Effect.forEach(toolbars, (file) => Effect.flatMap(files.readFile(file), decodeToolbar));
+        return {
+            ...(yield* tools(application, { stated: Array.map(keyed, ({ attributes: { name, key }, children }) => [key, { label: name, ...Record.getSomes({ shortcut: Array.head(children) }) }] as const) })),
+            toolbar: Array.flatMap(groups, ({ descriptor }) => Array.map(descriptor.tlst, Array.map(Struct.get('toolKey')))),
+        };
+    }),
+} as const satisfies AdobeProduct;
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { readPhotoshopShortcuts };
+export { PhotoshopProduct };

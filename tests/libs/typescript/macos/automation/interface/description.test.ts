@@ -226,7 +226,10 @@ describe('InterfaceDescription.applyTools', () => {
         });
         const decorated = InterfaceDescription.applyTools(description, {
             tools: HashMap.make(['select', { label: 'Selection (static)', shortcut: { key: 'v', modifiers: [] } }], ['pen', { label: 'Pencil', shortcut: { key: 'b', modifiers: ['shift'] }, help: 'Static hint' }], ['hand', { label: 'Hand' }], ['eraser', { label: 'Eraser' }]),
-            toolbar: ['hand', 'select', 'hand', 'unknown'],
+            toolbar: [
+                ['hand', 'select'],
+                ['hand', 'unknown'],
+            ],
         });
         assert.deepStrictEqual(decorated, {
             containers: [
@@ -256,7 +259,7 @@ describe('InterfaceDescription.applyTools', () => {
 
     it('keeps the id a host without a listing selects its tool by', () => {
         const described = InterfaceDescription.make({ containers: [{ locator: TOOLBAR, kind: 'toolbar', controls: [{ locator: CHOICE, kind: 'choice', value: { _tag: 'text', value: 'pen' } }] }], pointer: { tool: 'Brush' } });
-        assert.deepStrictEqual(InterfaceDescription.applyTools(described, { tools: HashMap.make(['pen', { label: 'Static Pen', shortcut: { key: 'p', modifiers: [] } }]), toolbar: ['pen'] }), {
+        assert.deepStrictEqual(InterfaceDescription.applyTools(described, { tools: HashMap.make(['pen', { label: 'Static Pen', shortcut: { key: 'p', modifiers: [] } }]), toolbar: [['pen']] }), {
             containers: [{ locator: TOOLBAR, kind: 'toolbar', controls: [{ locator: CHOICE, kind: 'choice', value: { _tag: 'text', value: 'pen' }, options: [{ locator: PEN, label: 'Static Pen', shortcut: { key: 'p', modifiers: [] } }] }] }],
             pointer: { tool: 'Brush', shortcut: { key: 'p', modifiers: [] } },
         });
@@ -264,6 +267,6 @@ describe('InterfaceDescription.applyTools', () => {
 
     it('leaves a choice outside the toolbar as it was', () => {
         const described = InterfaceDescription.make({ containers: [{ locator: MENU, kind: 'menu', controls: [{ locator: FILE, kind: 'choice', options: [{ locator: Array.append(MENU, ['item', 'pen'] as const), label: 'pen' }] }] }] });
-        assert.deepStrictEqual(InterfaceDescription.applyTools(described, { tools: HashMap.make(['pen', { label: 'Pencil' }]), toolbar: ['pen'] }), described);
+        assert.deepStrictEqual(InterfaceDescription.applyTools(described, { tools: HashMap.make(['pen', { label: 'Pencil' }]), toolbar: [['pen']] }), described);
     });
 });

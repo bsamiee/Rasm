@@ -1424,6 +1424,9 @@ importers:
         specifier: workspace:*
         version: link:../../platform/extendscript
     devDependencies:
+      '@rasm/adobe-installation':
+        specifier: workspace:*
+        version: link:../../platform/installation
       '@types/node':
         specifier: 26.6.12
         version: 26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854)
@@ -1446,6 +1449,9 @@ importers:
       '@adobe-uxp-types/uxp':
         specifier: 'catalog:'
         version: 0.1.4
+      '@rasm/adobe-installation':
+        specifier: workspace:*
+        version: link:../../platform/installation
       '@rasm/macos-automation':
         specifier: workspace:*
         version: link:../../../macos/automation
@@ -1458,12 +1464,6 @@ importers:
 
   libs/typescript/adobe/applications/illustrator:
     dependencies:
-      '@rasm/adobe-installation':
-        specifier: workspace:*
-        version: link:../../platform/installation
-      '@rasm/extendscript':
-        specifier: workspace:*
-        version: link:../../platform/extendscript
       '@rasm/object-model':
         specifier: workspace:*
         version: link:../../platform/object-model
@@ -1477,6 +1477,12 @@ importers:
       '@adobe-uxp-types/uxp':
         specifier: 'catalog:'
         version: 0.1.4
+      '@rasm/adobe-installation':
+        specifier: workspace:*
+        version: link:../../platform/installation
+      '@rasm/extendscript':
+        specifier: workspace:*
+        version: link:../../platform/extendscript
       '@rasm/macos-automation':
         specifier: workspace:*
         version: link:../../../macos/automation
@@ -1489,9 +1495,6 @@ importers:
 
   libs/typescript/adobe/applications/indesign:
     dependencies:
-      '@rasm/adobe-installation':
-        specifier: workspace:*
-        version: link:../../platform/installation
       '@rasm/format':
         specifier: workspace:*
         version: link:../../../data/format
@@ -1511,6 +1514,12 @@ importers:
       '@adobe-uxp-types/uxp':
         specifier: 'catalog:'
         version: 0.1.4
+      '@rasm/adobe-installation':
+        specifier: workspace:*
+        version: link:../../platform/installation
+      '@rasm/extendscript':
+        specifier: workspace:*
+        version: link:../../platform/extendscript
       '@rasm/macos-automation':
         specifier: workspace:*
         version: link:../../../macos/automation
@@ -1539,6 +1548,9 @@ importers:
       '@adobe-uxp-types/uxp':
         specifier: 'catalog:'
         version: 0.1.4
+      '@rasm/adobe-installation':
+        specifier: workspace:*
+        version: link:../../platform/installation
       '@types/node':
         specifier: 26.6.12
         version: 26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854)
@@ -1548,9 +1560,6 @@ importers:
 
   libs/typescript/adobe/applications/photoshop:
     dependencies:
-      '@rasm/adobe-installation':
-        specifier: workspace:*
-        version: link:../../platform/installation
       '@rasm/object-model':
         specifier: workspace:*
         version: link:../../platform/object-model
@@ -1560,13 +1569,13 @@ importers:
       '@rasm/uxp':
         specifier: workspace:*
         version: link:../../platform/uxp
-      ag-psd:
-        specifier: 'catalog:'
-        version: 34.2.9
     devDependencies:
       '@adobe-uxp-types/uxp':
         specifier: 'catalog:'
         version: 0.1.4
+      '@rasm/adobe-installation':
+        specifier: workspace:*
+        version: link:../../platform/installation
       '@rasm/macos-automation':
         specifier: workspace:*
         version: link:../../../macos/automation
@@ -1576,6 +1585,9 @@ importers:
       '@types/photoshop':
         specifier: 'catalog:'
         version: 27.11.0
+      ag-psd:
+        specifier: 'catalog:'
+        version: 34.2.9
       effect:
         specifier: 'catalog:'
         version: 4.2.2(patch_hash=7f4dac840de0d7c635eec74813ac3cdb1cf7e323c73e33ed63bf9358ca3d1d5b)
@@ -1598,6 +1610,9 @@ importers:
       '@adobe/premierepro':
         specifier: 'catalog:'
         version: 27.1.0-beta.68
+      '@rasm/adobe-installation':
+        specifier: workspace:*
+        version: link:../../platform/installation
       '@types/node':
         specifier: 26.6.12
         version: 26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854)
@@ -4884,9 +4899,6 @@ importers:
       '@rasm/adobe-installation':
         specifier: workspace:*
         version: link:../../../../../../libs/typescript/adobe/platform/installation
-      '@rasm/extendscript':
-        specifier: workspace:*
-        version: link:../../../../../../libs/typescript/adobe/platform/extendscript
       '@rasm/illustrator':
         specifier: workspace:*
         version: link:../../../../../../libs/typescript/adobe/applications/illustrator
@@ -4923,9 +4935,9 @@ importers:
       '@effect/vitest':
         specifier: 'catalog:'
         version: 4.2.2(effect@4.2.2(patch_hash=7f4dac840de0d7c635eec74813ac3cdb1cf7e323c73e33ed63bf9358ca3d1d5b))(vitest@5.2.0-beta.3)
-      '@rasm/extendscript':
+      '@rasm/adobe-installation':
         specifier: workspace:*
-        version: link:../../../../../../libs/typescript/adobe/platform/extendscript
+        version: link:../../../../../../libs/typescript/adobe/platform/installation
       '@rasm/indesign':
         specifier: workspace:*
         version: link:../../../../../../libs/typescript/adobe/applications/indesign
@@ -4956,6 +4968,9 @@ importers:
 
   tests/libs/typescript/adobe/applications/mediaencoder:
     devDependencies:
+      '@effect/platform-node':
+        specifier: 'catalog:'
+        version: 4.2.2(effect@4.2.2(patch_hash=7f4dac840de0d7c635eec74813ac3cdb1cf7e323c73e33ed63bf9358ca3d1d5b))(redis@6.3.1(@opentelemetry/api@1.10.0))
       '@effect/vitest':
         specifier: 'catalog:'
         version: 4.2.2(effect@4.2.2(patch_hash=7f4dac840de0d7c635eec74813ac3cdb1cf7e323c73e33ed63bf9358ca3d1d5b))(vitest@5.2.0-beta.3)
@@ -4965,6 +4980,9 @@ importers:
       '@rasm/object-model':
         specifier: workspace:*
         version: link:../../../../../../libs/typescript/adobe/platform/object-model
+      '@rasm/testing':
+        specifier: workspace:*
+        version: link:../../../../../support/typescript/testing
       '@rasm/testing-adobe':
         specifier: workspace:*
         version: link:../../../../../support/typescript/adobe

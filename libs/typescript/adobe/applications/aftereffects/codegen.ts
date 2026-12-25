@@ -1,5 +1,5 @@
 import { Declaration } from '@rasm/object-model/declaration';
-import { Array, Codegen, Effect, FileSystem, Match, Option, Path, Record, Result, Schema, SchemaGetter, String, Struct } from 'effect';
+import { Array, Codegen, Effect, FileSystem, Match, Option, Path, Record, Result, Schema, String, Struct } from 'effect';
 import { Yaml } from 'effect/encoding';
 import { type Markdown, MarkdownParser } from 'effect/ui/html';
 
@@ -10,9 +10,8 @@ const PAGE = /^---\n(?<matter>.*?)\n---\n(?<markdown>.*)$/sv;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const Cell = Schema.Trim.pipe(Schema.decodeTo(Schema.Option(Schema.String), { decode: SchemaGetter.transform(Option.liftPredicate(String.isNonEmpty)), encode: SchemaGetter.forbiddenEncoding }));
-const Parameter = Schema.Struct({ name: Schema.String, type: Cell, description: Cell });
-const Field = Parameter.mapFields(Struct.assign({ readonly: Schema.Literals(['R', 'RW']).transform([true, false]), version: Cell }));
+const Parameter = Schema.Struct({ name: Schema.String, type: Declaration.TrimmedText, description: Declaration.TrimmedText });
+const Field = Parameter.mapFields(Struct.assign({ readonly: Schema.Literals(['R', 'RW']).transform([true, false]), version: Declaration.TrimmedText }));
 const HEADERS = { name: 'Name', type: 'Type', description: 'Description' } as const;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

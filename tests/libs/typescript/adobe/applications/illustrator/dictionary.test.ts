@@ -8,8 +8,8 @@ import { fakeInstallation } from '#/fake-installation';
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const readPlugins = Effect.fnUntraced(function* (source: string) {
-    const { product, library } = yield* fakeInstallation({ 'Adobe Illustrator Prefs': source });
-    return (yield* readPreferences(product).pipe(Effect.provide(AdobeInstallation.layer({ library })))).map(Struct.get('plugin'));
+    const { application, library } = yield* fakeInstallation({ 'Adobe Illustrator Prefs': source });
+    return (yield* readPreferences(application).pipe(Effect.provide(AdobeInstallation.layer({ library })))).map(Struct.get('plugin'));
 });
 
 // --- [TESTS] ---------------------------------------------------------------------------

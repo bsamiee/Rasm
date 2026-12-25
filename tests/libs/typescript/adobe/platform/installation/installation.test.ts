@@ -189,6 +189,25 @@ describe('AdobeInstallation.tools', () => {
             assert.sameDeepMembers<unknown>([...(yield* tools({ url, urlSchemes }, { locale })).tools], expected);
         }, Effect.provide(layer)),
     );
+
+    it.effect(
+        'joins what settings state of a tool to what the application ships of it, the first of two shortcuts kept',
+        Effect.fnUntraced(function* () {
+            const [{ tools }, url] = yield* Effect.all([AdobeInstallation.make(), installCatalogs]);
+            const stated = [
+                ['Adobe Brush Tool', { shortcut: { key: 'b', modifiers: [] } }],
+                ['Adobe Brush Tool', { shortcut: { key: 'x', modifiers: ['shift'] } }],
+                ['Adobe Lens Tool', { label: 'Lens Tool' }],
+            ] as const;
+            assert.sameDeepMembers<unknown>(
+                [...(yield* tools({ url, urlSchemes: Option.some(['adobe+ilst']) }, { stated })).tools],
+                [
+                    ['Adobe Brush Tool', { label: 'Paintbrush Tool', help: 'https://helpx.adobe.com/illustrator/using/tool-techniques/paintbrush-tool.html', shortcut: { key: 'b', modifiers: [] } }],
+                    ['Adobe Lens Tool', { label: 'Lens Tool' }],
+                ],
+            );
+        }, Effect.provide(layer)),
+    );
 });
 
 describe('AdobeInstallation.logs', () => {
@@ -212,5 +231,17 @@ describe('AdobeInstallation.logs', () => {
             const { found } = yield* readLogs({ name: 'AdobeIllustrator', version: '29.2.0' }, folders);
             assert.deepStrictEqual(found, Option.none());
         }),
+    );
+});
+
+describe('AdobeInstallation.dictionary', () => {
+    it.effect(
+        'reads the scripting dictionary of the newest release of one application, and names it where none is installed',
+        Effect.fnUntraced(function* () {
+            const dictionaries = yield* temporaryFolder({ 'Sketch 2026/omv.xml': '<older />', 'Sketch 2027/omv.xml': '<newest />', 'Studio 2030/omv.xml': '<other />', 'CommonFiles/javascript.xml': '<shared />' });
+            const { dictionary } = yield* AdobeInstallation.make({ dictionaries });
+            assert.strictEqual(yield* dictionary('Sketch'), '<newest />');
+            assert.include((yield* Effect.flip(dictionary('Drawing'))).message, 'Drawing');
+        }, Effect.provide(layer)),
     );
 });

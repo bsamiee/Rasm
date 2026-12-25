@@ -9,7 +9,7 @@
         "#/dist/*": "./dist/*.js"
     },
     "exports": {
-        "./script.node": "./script.node.ts",
+        "./product.node": "./product.node.ts",
         "./suppress-dialogs.es5": "./suppress-dialogs.es5.ts",
         "./package.json": "./package.json"
     },
@@ -17,6 +17,7 @@
         "@rasm/extendscript": "workspace:*"
     },
     "devDependencies": {
+        "@rasm/adobe-installation": "workspace:*",
         "@types/node": "catalog:",
         "effect": "catalog:"
     },

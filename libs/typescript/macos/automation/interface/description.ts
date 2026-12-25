@@ -55,7 +55,7 @@ class InterfaceDescription extends Schema.Opaque<InterfaceDescription>()(
     static readonly Toolbar = { root: TOOLBAR, choice: CHOICE, canvas: Array.append(TOOLBAR, ['region' satisfies (typeof Control.Type)['kind'], 'canvas'] as const), tool: (id: string) => Array.append(TOOLBAR, ['tool', id] as const) };
     static readonly concat = (descriptions: readonly InterfaceDescription[]): InterfaceDescription => InterfaceDescription.make({ containers: descriptions.flatMap(({ containers }) => containers), ...UndefinedOr.map(overlay.combineAll(descriptions.map(({ pointer }) => pointer)), (pointer) => ({ pointer })) });
 
-    static readonly applyTools = (described: InterfaceDescription, { tools, toolbar = [] }: { readonly tools: HashMap.HashMap<string, Partial<Omit<Tool, 'id'>>>; readonly toolbar?: readonly string[] }): InterfaceDescription =>
+    static readonly applyTools = (described: InterfaceDescription, { tools, toolbar = [] }: { readonly tools: HashMap.HashMap<string, Partial<Omit<Tool, 'id'>>>; readonly toolbar?: readonly (readonly string[])[] }): InterfaceDescription =>
         Option.match(Array.head(Array.flatten(Optic.getAll(choices)(described))), {
             onNone: () => described,
             onSome: ({ options = [], value }) => {
@@ -66,7 +66,7 @@ class InterfaceDescription extends Schema.Opaque<InterfaceDescription>()(
                 };
                 const text = value?._tag === 'text' ? value.value : undefined;
                 const current = Option.getOrUndefined(Array.findFirst(held, ([, option]) => option.label === text));
-                const declared = Array.map(Array.dedupe([...held.keys(), ...toolbar]), (id) => ({ ...complete(id, held.get(id)), locator: InterfaceDescription.Toolbar.tool(id) }));
+                const declared = Array.map(Array.dedupe([...held.keys(), ...toolbar.flat()]), (id) => ({ ...complete(id, held.get(id)), locator: InterfaceDescription.Toolbar.tool(id) }));
                 const choice = { ...UndefinedOr.map(current, ([id, option]) => ({ value: { _tag: 'text' as const, value: complete(id, option).label } })), ...Array.match(declared, { onEmpty: () => ({}), onNonEmpty: (known) => ({ options: known }) }) };
                 const read: typeof Pointer.Type = described.pointer ?? {};
                 return InterfaceDescription.make({

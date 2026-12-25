@@ -1,15 +1,15 @@
 import { assert, describe, it } from '@effect/vitest';
-import { AfterEffectsDeclarations } from '@rasm/aftereffects/declarations.node';
+import { AfterEffectsProduct } from '@rasm/aftereffects/product.node';
 import { Declaration } from '@rasm/object-model/declaration';
 import { Array, Effect, Option, Struct } from 'effect';
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-describe('AfterEffectsDeclarations', () => {
+describe('AfterEffectsProduct', () => {
     it.effect(
         "states a class as its page in Adobe's reference does: access, version and prose of a property, and each parameter of a method",
         Effect.fnUntraced(function* () {
-            const { declaration } = yield* AfterEffectsDeclarations;
+            const { declaration } = yield* AfterEffectsProduct.declarations();
             const { fields, methods } = yield* Effect.filterOrFail(declaration('CompItem'), Declaration.guards.Class);
             assert.deepStrictEqual(fields.filter(({ name }) => ['activeCamera', 'bgColor'].includes(name)).map(Struct.pick(['name', 'type', 'readonly', 'version', 'description'])), [
                 { name: 'activeCamera', type: Option.some('CameraLayer | null'), readonly: true, version: Option.some('27.0'), description: Option.some('The active camera, which is the front-most camera layer that is enabled. The value is null if the composition contains no enabled camera layers.') },
@@ -24,5 +24,5 @@ describe('AfterEffectsDeclarations', () => {
         }),
     );
 
-    it.effect('leaves out the overview page, which documents no property and no method', () => Effect.map(AfterEffectsDeclarations, ({ index }) => assert.deepStrictEqual([index.classes.includes('AVLayer'), index.classes.some((name) => name.startsWith('After Effects'))], [true, false])));
+    it.effect('leaves out the overview page, which documents no property and no method', () => Effect.map(AfterEffectsProduct.declarations(), ({ index }) => assert.deepStrictEqual([index.classes.includes('AVLayer'), index.classes.some((name) => name.startsWith('After Effects'))], [true, false])));
 });

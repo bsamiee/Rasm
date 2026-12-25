@@ -492,6 +492,7 @@ catalogs:
         '@uswriting/exiftool': ^1.0.9
         '@videojs/html': ^10.10.0
         '@vitest/browser-playwright': ^5.2.0-0
+        ag-psd: ^34.2.9
         avsc: ^6.0.0-0
         axe-core: ^4.14.1
         dfx: ^1.1.2

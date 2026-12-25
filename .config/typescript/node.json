@@ -3,7 +3,7 @@
     "compilerOptions": { "allowArbitraryExtensions": true, "checkJs": true, "types": ["node"] },
     "files": [
         "../../tests/libs/typescript/adobe/applications/acrobat/contract.test.ts",
-        "../../tests/libs/typescript/adobe/applications/acrobat/script.test.ts",
+        "../../tests/libs/typescript/adobe/applications/acrobat/product.test.ts",
         "../../tests/libs/typescript/adobe/applications/acrobat/suppress-dialogs.test.ts",
         "../../tests/support/typescript/adobe/contracts/acrobat.ts",
         "../../tests/support/typescript/testing/web/collect-lines.ts",

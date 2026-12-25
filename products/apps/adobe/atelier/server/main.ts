@@ -83,10 +83,9 @@ Cli.run(
                 }),
             ).pipe(
                 Layer.provide(
-                    Declarations.make.pipe(
-                        Layer.effect(Declarations),
+                    Declarations.layer.pipe(
                         Layer.provide(TypeScriptDeclarations.layerBundled(import.meta.dirname)),
-                        Layer.merge(Layer.effect(Applications, Applications.make)),
+                        Layer.merge(Applications.layer),
                         Layer.provideMerge(ApplicationCatalog.layer({ identify: (offered) => AdobeInstallation.use(({ identify }) => identify(offered)) })),
                         Layer.provideMerge(
                             Applications.Registry.pipe(

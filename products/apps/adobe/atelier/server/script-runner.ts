@@ -1,12 +1,9 @@
-import { AcrobatScript } from '@rasm/acrobat/script.node';
 import { AdobeInstallation } from '@rasm/adobe-installation/installation';
+import type { AdobeProduct } from '@rasm/adobe-installation/product';
 import type { Target } from '@rasm/automation-tools/target';
-import { host } from '@rasm/extendscript/host-script';
 import { ExtendScript } from '@rasm/extendscript/script';
-import { ScriptEngine } from '@rasm/extendscript/script-engine';
+import type { ScriptEngine } from '@rasm/extendscript/script-engine';
 import { UxpScript } from '@rasm/extendscript/uxp-script';
-import { AlertSuppression } from '@rasm/illustrator/alert-suppression.es5';
-import { InDesignScript } from '@rasm/indesign/script.node';
 import { AutomationClient } from '@rasm/macos-automation/client';
 import { ToolCall } from '@rasm/mcp/protocol/tool-call';
 import { ObjectModelError } from '@rasm/object-model/errors';
@@ -15,15 +12,14 @@ import { SearchError } from '@rasm/search/errors';
 import { UxpManifest } from '@rasm/uxp/manifest';
 import { UxpPackage } from '@rasm/uxp/package.node';
 import { UxpPeer } from '@rasm/uxp/peer';
-import { Array, Cache, Context, Data, Duration, Effect, Exit, FileSystem, Option, Order, Path, Record, Schema, Stream, Struct } from 'effect';
+import { Array, Cache, Context, Data, Duration, Effect, Exit, FileSystem, Function, Option, Order, Path, Record, Result, Schema, Stream, Struct } from 'effect';
 import type { RpcGroup } from 'effect/rpc';
 import { Declarations } from '#/declarations';
+import { products } from '#/products';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const INDESIGN = new ScriptEngine(InDesignScript.envelope({ host }));
-const SUITES: Record.ReadonlyRecord<string, ScriptEngine> = { CARO: AcrobatScript };
-const PRODUCTS: Record.ReadonlyRecord<string, ScriptEngine> = { [UxpManifest.hosts.AI.product]: new ExtendScript(AlertSuppression) };
+const SCRIPTS = Record.filterMap(products, ({ script }: AdobeProduct) => Result.fromNullishOr(script, Function.constVoid));
 const EXTENDSCRIPT = new ExtendScript();
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -48,19 +44,24 @@ const makeScriptRunner = Effect.fnUntraced(function* (links: { readonly current:
                 const plugged = Option.getOrElse(listed, Array.empty)
                     .filter(({ pluginId, status }) => pluginId.startsWith(`${identifier}.`) && status === 'enabled')
                     .some(({ hostMinVersion }) => hostMinVersion !== undefined && Option.exists(row.version, Order.isGreaterThanOrEqualTo(AdobeInstallation.VersionOrder)(hostMinVersion)));
-                const stated = yield* row.product === UxpManifest.hosts.ID.product || !plugged ? dictionaries.pipe(Cache.get({ href: row.url.href, version: Option.firstSomeOf([row.build, row.version]) }), Effect.asSome) : Effect.succeedNone;
+                const stated = yield* Option.exists(Record.get(SCRIPTS, row.product), ({ language }) => language !== undefined) || !plugged ? dictionaries.pipe(Cache.get({ href: row.url.href, version: Option.firstSomeOf([row.build, row.version]) }), Effect.asSome) : Effect.succeedNone;
                 const command = Option.flatMap(stated, ({ script }) => script);
                 const commands = Option.toArray(stated).flatMap(({ command: entries }) => entries.map(Struct.get('name')));
-                const languageParameter = Option.flatMap(command, ({ parameters }) => Array.findFirst(parameters, ({ enumerators }) => Array.contains(enumerators.map(Struct.get('code')), InDesignScript.language)));
+                const languageRoute = Option.flatMap(command, ({ parameters }) =>
+                    Array.findFirst(
+                        parameters.flatMap(({ name, enumerators }) => enumerators.map(({ code: language }) => [name, language] as const)),
+                        ([name, language]) => Array.findFirst(Record.values(SCRIPTS), (script) => script.language === language).pipe(Option.map(({ engine }) => Route.Script({ engine, given: { [name]: { _tag: 'enumerator', name: language } } }))),
+                    ),
+                );
                 return yield* Effect.fromOption(
                     Option.firstSomeOf([
-                        Option.map(languageParameter, ({ name }) => Route.Script({ engine: INDESIGN, given: { [name]: { _tag: 'enumerator', name: InDesignScript.language } } })),
+                        languageRoute,
                         plugged ? Option.some(Route.Unlinked()) : Option.none(),
                         Option.zipWith(stated, command, ({ suite }) =>
                             Route.Script({
-                                engine: Option.getOrElse(
-                                    Array.findFirst(suite, ({ code: named }) => Record.get(SUITES, named)),
-                                    () => PRODUCTS[row.product] ?? EXTENDSCRIPT,
+                                engine: Array.findFirst(Record.values(SCRIPTS), (script) => suite.some((held) => held.code === script.suite)).pipe(
+                                    Option.orElse(() => Option.filter(Record.get(SCRIPTS, row.product), ({ language }) => language === undefined)),
+                                    Option.match({ onNone: () => EXTENDSCRIPT, onSome: Struct.get('engine') }),
                                 ),
                                 given: {},
                             }),

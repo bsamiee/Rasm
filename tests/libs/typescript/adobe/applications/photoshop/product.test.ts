@@ -1,7 +1,7 @@
 import { layer } from '@effect/platform-node/NodeServices';
 import { assert, it } from '@effect/vitest';
 import { AdobeInstallation } from '@rasm/adobe-installation/installation';
-import { readPhotoshopShortcuts } from '@rasm/photoshop/shortcuts.node';
+import { PhotoshopProduct } from '@rasm/photoshop/product.node';
 import { temporaryFolder } from '@rasm/testing/temporary-folder';
 import { writeVersionAndDescriptor } from 'ag-psd/dist/descriptor.js';
 import { createWriter, getWriterBufferNoCopy, writeSignature, writeUint16 } from 'ag-psd/dist/psdWriter.js';
@@ -13,7 +13,7 @@ const readInstalled = Effect.fnUntraced(function* (settings: Parameters<typeof t
     const path = yield* Path.Path;
     const library = yield* temporaryFolder(Record.mapKeys(settings, (file) => `Preferences/${file}`));
     const url = yield* path.toFileUrl(path.join(library, 'Adobe Photoshop (Beta).app/'));
-    return yield* readPhotoshopShortcuts({ url, channel: Option.some('beta') }).pipe(Effect.provide(AdobeInstallation.layer({ library })));
+    return yield* PhotoshopProduct.tools({ url, urlSchemes: Option.none(), channel: Option.some('beta') }).pipe(Effect.provide(AdobeInstallation.layer({ library })));
 });
 
 // --- [FIXTURES] ------------------------------------------------------------------------
@@ -28,11 +28,11 @@ const toolbarFile = (signature: string, groups: readonly (readonly number[])[]) 
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-it.layer(layer)('readPhotoshopShortcuts', (suite) => {
+it.layer(layer)('PhotoshopProduct', (suite) => {
     suite.effect(
         'reads each keyed tool with its shortcut, keeps a tool without one, and leaves out commands, keyless tools, and taskspace tools',
         Effect.fnUntraced(function* () {
-            const { rows } = yield* readInstalled({
+            const { tools } = yield* readInstalled({
                 'Adobe Photoshop (Beta) Settings/Keyboard Shortcuts.psp': `<?xml version="1.0" encoding="UTF-8"?>
 <photoshop-keyboard-shortcuts version="4" filename="macOS Minimize" modified="0" multi-undo="1">
 	<command kind="dynamic" name="Liquify"><shortcut>Shift+Cmd+X</shortcut></command>
@@ -43,16 +43,19 @@ it.layer(layer)('readPhotoshopShortcuts', (suite) => {
 	<taskspace name="Select and Mask"><taskspace-tool name="Refine Edge Brush Tool" type="1" key="1397518949">R</taskspace-tool></taskspace>
 </photoshop-keyboard-shortcuts>`,
             });
-            assert.sameDeepMembers(rows, [
-                ['$lmvr', { label: 'Move Tool', shortcut: { key: 'v', modifiers: [] } }],
-                ['$srmt', { label: 'Single Row Marquee Tool' }],
-                ['$zoom', { label: 'Zoom Tool', shortcut: { key: 'z', modifiers: ['shift'] } }],
-            ]);
+            assert.sameDeepMembers<unknown>(
+                [...tools],
+                [
+                    ['$lmvr', { label: 'Move Tool', shortcut: { key: 'v', modifiers: [] } }],
+                    ['$srmt', { label: 'Single Row Marquee Tool' }],
+                    ['$zoom', { label: 'Zoom Tool', shortcut: { key: 'z', modifiers: ['shift'] } }],
+                ],
+            );
         }),
     );
 
     suite.effect(
-        'reads the toolbar groups in order as tool character ids',
+        'lists the tools of each slot of the toolbar in order, by their character ids',
         Effect.fnUntraced(function* () {
             const { toolbar } = yield* readInstalled({ 'Adobe Photoshop (Beta) Settings/Toolbar Customization.psp': toolbarFile('8BPF', [[0x61_72_77_54, 0x41_72_74_54], [0x72_67_6d_74]]) });
             assert.deepStrictEqual(toolbar, [['$arwT', '$ArtT'], ['$rgmt']]);

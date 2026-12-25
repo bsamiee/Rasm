@@ -1,17 +1,18 @@
 import { runInNewContext } from 'node:vm';
-import { assert, describe, it } from '@effect/vitest';
-import { host } from '@rasm/extendscript/host-script';
-import { ScriptEngine } from '@rasm/extendscript/script-engine';
-import { InDesignScript } from '@rasm/indesign/script.node';
+import { layer } from '@effect/platform-node/NodeServices';
+import { assert, it } from '@effect/vitest';
+import { AdobeInstallation } from '@rasm/adobe-installation/installation';
+import { InDesignProduct } from '@rasm/indesign/product.node';
 import { ObjectModelError } from '@rasm/object-model/errors';
 import { fakeRequire } from '@rasm/testing-adobe/fake-require';
-import { Array, Effect, Function, Option, Result, Schema, Struct } from 'effect';
+import { temporaryFolder } from '@rasm/testing/temporary-folder';
+import { Array, Effect, Function, Option, Path, Result, Schema, Struct } from 'effect';
 import { vi } from 'vitest';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const scripted = Effect.fnUntraced(function* (body: string, ran: (step: () => void) => void, denied: boolean = false) {
-    const script = yield* new ScriptEngine(InDesignScript.envelope({ host })).compile(body);
+    const script = yield* InDesignProduct.script.engine.compile(body);
     const undo = vi.fn<(step: { readonly options: readonly unknown[]; readonly level: unknown }) => void>();
     const setResult = vi.fn<(reply: string) => void>();
     const scriptPreferences = { userInteractionLevel: 'INTERACT_WITH_ALL' };
@@ -36,6 +37,14 @@ const scripted = Effect.fnUntraced(function* (body: string, ran: (step: () => vo
 });
 const refused = (answers: Effect.Success<ReturnType<typeof scripted>>['answers']) => Effect.fromOption(Array.head(answers)).pipe(Effect.flatMap(Effect.fromResult), Effect.flip, Effect.filterOrFail(Schema.is(ObjectModelError)));
 
+const readTools = Effect.fnUntraced(function* (sets: Parameters<typeof temporaryFolder>[0]) {
+    const path = yield* Path.Path;
+    const root = yield* temporaryFolder(sets);
+    const url = yield* path.toFileUrl(path.join(root, 'Adobe InDesign 2027 (Beta).app/'));
+    const { tools } = yield* InDesignProduct.tools({ url, urlSchemes: Option.none() });
+    return [...tools];
+}, Effect.provide(AdobeInstallation.layer()));
+
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const PAGE = { constructorName: 'Page', isValid: true, name: '1', toSpecifier: () => '/document[@id=1]//page[@id=205]' };
@@ -57,15 +66,17 @@ const ran = (step: () => void): void => {
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-describe('InDesign do script body', () => {
-    it.effect(
+it.layer(layer)('InDesignProduct', (suite) => {
+    // --- [SCRIPT]
+
+    suite.effect(
         'runs as one undo step under its caller label with dialogs off, restores interaction level, and answers its value',
         Effect.fnUntraced(function* () {
             assert.deepStrictEqual(yield* scripted('return 7;', ran), { steps: [{ options: ['UXPSCRIPT', [], 'ENTIRE_SCRIPT', 'Run return 7;'], level: 'NEVER_INTERACT' }], answers: [Result.succeed(Option.some(7))], level: 'INTERACT_WITH_ALL', restored: true });
         }),
     );
 
-    it.effect.each([
+    suite.effect.each([
         { body: "return require('indesign').app.page;", result: { type: 'Page', specifier: '/document[@id=1]//page[@id=205]', valid: true, name: '1' } },
         { body: "return require('indesign').app.closed;", result: { type: 'Page', specifier: '/document[@id=1]//page[@id=206]', valid: false } },
         { body: "return Object.defineProperty({ constructorName: 'Page', isValid: true, name: 'unknown' }, 'toSpecifier', { value() { throw new Error('stale'); } });", result: { constructorName: 'Page', isValid: true, name: 'unknown' } },
@@ -76,17 +87,17 @@ describe('InDesign do script body', () => {
         }),
     );
 
-    it.effect(
-        'answers what body threw at its body line in place of host rollback error, and restores interaction level',
+    suite.effect(
+        'answers what a function of the body threw, at the line of its throw, in place of the rollback error of the host, and restores interaction level',
         Effect.fnUntraced(function* () {
             const seen = vi.fn<(error: unknown) => void>();
-            const { answers, level, restored } = yield* scripted("const first = 1;\nthrow new Error('boom ' + first);", rolledBack(seen));
+            const { answers, level, restored } = yield* scripted("const raise = () => {\n    throw new Error('boom');\n};\nraise();", rolledBack(seen));
             const { reason, subject } = yield* refused(answers);
-            assert.deepStrictEqual([subject, reason, level, seen.mock.calls.length, restored], ['Run const first = 1;: boom 1', { _tag: 'Thrown', line: Option.some(2) }, 'INTERACT_WITH_ALL', 1, true]);
+            assert.deepStrictEqual([subject, reason, level, seen.mock.calls.length, restored], ['Run const raise = () => {: boom', { _tag: 'Thrown', line: Option.some(2) }, 'INTERACT_WITH_ALL', 1, true]);
         }),
     );
 
-    it.effect(
+    suite.effect(
         'answers error number host error carries beside its message and body line',
         Effect.fnUntraced(function* () {
             const { answers } = yield* scripted("const number = 30_477;\nthrow Object.assign(new Error('Invalid value for set property'), { number });", rolledBack());
@@ -94,7 +105,7 @@ describe('InDesign do script body', () => {
         }),
     );
 
-    it.effect(
+    suite.effect(
         'refuses a body returning a promise without leaking its rejection',
         Effect.fnUntraced(function* () {
             const { answers, restored } = yield* scripted('return Promise.reject(new Error("rejected"));', ran);
@@ -102,7 +113,7 @@ describe('InDesign do script body', () => {
         }),
     );
 
-    it.effect(
+    suite.effect(
         'answers a host module that fails to load as thrown at no line of the body, without running an undo step',
         Effect.fnUntraced(function* () {
             const { answers, steps, restored } = yield* scripted('return 7;', ran, true);
@@ -110,11 +121,36 @@ describe('InDesign do script body', () => {
         }),
     );
 
-    it.effect(
+    suite.effect(
         'refuses, with no value, when the host returns before it ran the body',
         Effect.fnUntraced(function* () {
             const { answers } = yield* scripted('return 7;', Function.constVoid);
             assert.deepStrictEqual((yield* refused(answers)).reason, { _tag: 'Thrown', line: Option.none() });
+        }),
+    );
+
+    // --- [TOOLS]
+
+    suite.effect(
+        'reads the default context bindings under their summed action id, the first where an action has two',
+        Effect.fnUntraced(function* () {
+            const tools = yield* readTools({
+                'Presets/InDesign Shortcut Sets/en_AE/Default.indk': `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<shortcut-set platform="mac" file-version="4" application-version="4.0" build-number="50">
+	<shortcut><action-id value="0x5F00 + 30" name="kPageToolActionID"></action-id><context>DefaultContext</context><string>Shift+P</string></shortcut>
+	<shortcut><action-id value="0xa500 + 8" name="kTrackChangesNextMenuMAID"></action-id><context>TextContext</context><string>Cmd+#Keyboard_Page Down</string></shortcut>
+	<shortcut><action-id value="0x2b00 + 16" name="kClearFillStrokeToolActionID"></action-id><context>DefaultContext</context><string>/</string></shortcut>
+	<shortcut><action-id value="0x2b00 + 16" name="kClearFillStrokeToolActionID"></action-id><context>DefaultContext</context><string>#Keyboard_Num /</string></shortcut>
+	<shortcut><action-id value="0x100 + 16" name="kClearActionID"></action-id><context>DefaultContext</context><string>Cmd+#Keyboard_Del_Mac</string></shortcut>
+	<shortcut><action-id value="0x5f00 + 11" name="kShowFrameEdgeActionID"></action-id><context>DefaultContext</context><string>Ctrl+Cmd+H</string></shortcut>
+</shortcut-set>`,
+            });
+            assert.sameDeepMembers<unknown>(tools, [
+                ['24350', { shortcut: { key: 'p', modifiers: ['shift'] } }],
+                ['11024', { shortcut: { key: '/', modifiers: [] } }],
+                ['272', { shortcut: { key: 'forwardDelete', modifiers: ['command'] } }],
+                ['24331', { shortcut: { key: 'h', modifiers: ['control', 'command'] } }],
+            ]);
         }),
     );
 });

@@ -11,7 +11,6 @@
         "@effect/platform-node": "catalog:",
         "@effect/vitest": "catalog:",
         "@rasm/adobe-installation": "workspace:*",
-        "@rasm/extendscript": "workspace:*",
         "@rasm/illustrator": "workspace:*",
         "@rasm/object-model": "workspace:*",
         "@rasm/search": "workspace:*",

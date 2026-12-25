@@ -10,8 +10,8 @@
     },
     "exports": {
         "./application": "./application.ts",
-        "./declarations.node": "./declarations.node.ts",
         "./interface": "./interface.ts",
+        "./product.node": "./product.node.ts",
         "./package.json": "./package.json"
     },
     "dependencies": {
@@ -21,6 +21,7 @@
     },
     "devDependencies": {
         "@adobe-uxp-types/uxp": "catalog:",
+        "@rasm/adobe-installation": "workspace:*",
         "@rasm/macos-automation": "workspace:*",
         "@types/node": "catalog:",
         "effect": "catalog:"

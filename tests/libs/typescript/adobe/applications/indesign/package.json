@@ -10,7 +10,7 @@
         "@adobe-uxp-types/uxp": "catalog:",
         "@effect/platform-node": "catalog:",
         "@effect/vitest": "catalog:",
-        "@rasm/extendscript": "workspace:*",
+        "@rasm/adobe-installation": "workspace:*",
         "@rasm/indesign": "workspace:*",
         "@rasm/object-model": "workspace:*",
         "@rasm/testing": "workspace:*",

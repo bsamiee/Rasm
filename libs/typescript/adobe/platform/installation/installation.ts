@@ -2,7 +2,7 @@ import { homedir } from 'node:os';
 import { SqliteNode } from '@rasm/database/dialects/sqlite/node';
 import { Installation } from '@rasm/macos-automation/application/installation';
 import type { InterfaceDescription } from '@rasm/macos-automation/interface/description';
-import { Array, Context, Effect, FileSystem, Glob, HashMap, Layer, Option, Order, Path, PathFilter, pipe, Record, Result, Schema, String, Struct } from 'effect';
+import { Array, Cause, Context, Effect, FileSystem, Glob, HashMap, Layer, Option, Order, Path, PathFilter, pipe, Record, Result, Schema, String, Struct } from 'effect';
 import { Url } from 'effect/http';
 import { SqlClient, SqlSchema } from 'effect/sql';
 
@@ -19,6 +19,8 @@ const VersionOrder = Order.make<string>(
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+type Tools = Parameters<typeof InterfaceDescription.applyTools>[1]['tools'];
+
 const Channel = Schema.Literals(['beta', 'release']);
 const Application = Schema.Struct({ ...Installation.fields, product: Schema.String, channel: Schema.OptionFromOptionalKey(Channel) });
 const Catalog = Schema.fromJsonString(
@@ -29,7 +31,11 @@ const Catalog = Schema.fromJsonString(
 );
 
 class AdobeInstallation extends Context.Service<AdobeInstallation>()('@rasm/adobe-installation/installation/AdobeInstallation', {
-    make: Effect.fnUntraced(function* ({ registry = '/Library/Application Support/Adobe/caps/hdpim.db', library = `${homedir()}/Library` }: { readonly registry?: string | undefined; readonly library?: string | undefined } = {}) {
+    make: Effect.fnUntraced(function* ({
+        registry = '/Library/Application Support/Adobe/caps/hdpim.db',
+        library = `${homedir()}/Library`,
+        dictionaries = '/Library/Application Support/Adobe/Scripting Dictionaries CC',
+    }: { readonly registry?: string | undefined; readonly library?: string | undefined; readonly dictionaries?: string | undefined } = {}) {
         const [files, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
         const bundleOf = (application: Pick<Installation, 'url'>) => Effect.map(path.fromFileUrl(application.url), (folder) => ({ folder, name: path.basename(folder, '.app') }));
         return {
@@ -60,12 +66,12 @@ class AdobeInstallation extends Context.Service<AdobeInstallation>()('@rasm/adob
                 const entries = yield* files.glob(PathFilter.select([PathFilter.include(`${Glob.escape(name)} *Settings/${pattern}`, { dot: true }), PathFilter.exclude({ match: (entry) => !entry.includes('/') && BETA.test(entry) !== isBeta }, { directoryOnly: true })]), { root });
                 return entries.map((entry) => path.join(root, entry));
             }),
-            tools: Effect.fn('AdobeInstallation.tools')(function* (application: Pick<Installation, 'url' | 'urlSchemes'>, { locale = 'en' }: { readonly locale?: string | undefined } = {}) {
+            tools: Effect.fn('AdobeInstallation.tools')(function* (application: Pick<Installation, 'url' | 'urlSchemes'>, { locale = 'en', stated = [] }: { readonly locale?: string | undefined; readonly stated?: readonly (readonly [id: string, tool: HashMap.HashMap.Value<Tools>])[] | undefined } = {}) {
                 const schemes = new Set(Option.getOrElse(application.urlSchemes, Array.empty).map(String.toLowerCase));
                 const root = path.join((yield* bundleOf(application)).folder, 'Contents', 'Required', 'UXP');
                 const listed = yield* schemes.size === 0 ? Effect.succeed([]) : files.glob(PathFilter.select(`**/com.adobe.unifiedpanel/locale/${Glob.escape(locale)}/*/curatedContent.json`, { dot: true }), { root });
                 const catalogs = yield* Effect.forEach(listed, (file) => files.readFileString(path.join(root, file)).pipe(Effect.flatMap(decodeCatalog)), { concurrency: 'unbounded' });
-                const shipped: Parameters<typeof InterfaceDescription.applyTools>[1]['tools'] = HashMap.fromIterable(
+                const shipped: Tools = HashMap.fromIterable(
                     catalogs
                         .filter(({ meta: { host } }) => schemes.has(String.toLowerCase(`adobe+${host}`)))
                         .flatMap(({ items }) => items)
@@ -78,7 +84,12 @@ class AdobeInstallation extends Context.Service<AdobeInstallation>()('@rasm/adob
                             return [itemId, { label: name, ...Record.getSomes({ help: Option.map(page, Struct.get('href')) }) }] as const;
                         }),
                 );
-                return { tools: shipped };
+                return { tools: Array.reduceRight(stated, shipped, (tools, [id, tool]) => HashMap.modifyAt(tools, id, (known) => Option.some({ ...Option.getOrUndefined(known), ...tool }))) };
+            }),
+            dictionary: Effect.fn('AdobeInstallation.dictionary')(function* (application: string) {
+                const releases = Array.filter(yield* files.readDirectory(dictionaries), String.startsWith(application));
+                const newest = yield* Effect.fromOption(Option.map(Option.liftPredicate(releases, Array.isArrayNonEmpty), Array.max(Order.String)), () => new Cause.NoSuchElementError(`No scripting dictionary of ${application} under ${dictionaries}: a release installs one, a beta does not`));
+                return yield* files.readFileString(path.join(dictionaries, newest, 'omv.xml'));
             }),
             logs: Effect.fn('AdobeInstallation.logs')(function* ({ name, version }: Pick<Installation, 'name' | 'version'>) {
                 const root = path.join(library, 'Logs', 'Adobe');

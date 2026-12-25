@@ -1,7 +1,5 @@
 import { runInNewContext } from 'node:vm';
-import { host } from '@rasm/extendscript/host-script';
-import { ScriptEngine } from '@rasm/extendscript/script-engine';
-import { InDesignScript } from '@rasm/indesign/script.node';
+import { InDesignProduct } from '@rasm/indesign/product.node';
 import { inDesign } from '@rasm/testing-adobe/contracts/indesign';
 import { fakeRequire } from '@rasm/testing-adobe/fake-require';
 import indesign from 'adobe:indesign';
@@ -11,7 +9,6 @@ import { FakeInDesign } from '#/fake-indesign';
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const DOCUMENT = '/document[@id=7]';
-const engine = new ScriptEngine(InDesignScript.envelope({ host }));
 
 class Scripts extends Context.Service<Scripts>()('@rasm/test-indesign/contract.test/Scripts', {
     make: Effect.gen(function* () {
@@ -24,7 +21,7 @@ class Scripts extends Context.Service<Scripts>()('@rasm/test-indesign/contract.t
         Object.assign(app, { documents: { everyItem: () => ({ id: [7] }), itemByID: (id: number) => (id === 7 ? document : { isValid: false }) }, doScript: (body: unknown, _language: unknown, given: readonly string[] = []) => (Predicate.isFunction(body) ? doScript(body) : resolved[`${given[0]}`]) });
         return {
             run: Effect.fnUntraced(function* (code: string) {
-                const compiled = yield* engine.compile(`return (${code})();`);
+                const compiled = yield* InDesignProduct.script.engine.compile(`return (${code})();`);
                 const reply = yield* Effect.callback<string>((resume) => {
                     const script = { setResult: (answer: string) => resume(Effect.succeed(answer)) };
                     runInNewContext(compiled.source.text, { require: fakeRequire({ uxp: { script }, indesign: Object.assign(Object.create(indesign), { app }) }) });
