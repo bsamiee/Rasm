@@ -12,9 +12,9 @@ public enum NavigationReturnResult: Sendable {
 }
 
 public struct NavigationCheckpoint<Value: Sendable>: Hashable, Sendable {
-    private let id: ConcurrencyExtras.AnyHashableSendable?
+    private let id: ConcurrencyExtras.AnyHashableSendable
 
-    public init(_ id: (any Hashable & Sendable)? = nil) { self.id = id.map { ConcurrencyExtras.AnyHashableSendable($0) } }
+    public init(_ id: some Hashable & Sendable = UUID()) { self.id = ConcurrencyExtras.AnyHashableSendable(id) }
 }
 
 @MainActor public struct NavigationContext {

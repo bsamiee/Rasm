@@ -41,7 +41,7 @@ private struct SwipeModifier: ViewModifier {
             }, isEnabled: isEnabled
         ).onRoutedWheel { delivery in
             switch delivery {
-            case .packet(let packet, _, _, let onset) where isEnabled: receive(WheelSample(packet, axis: swipe.axis, startsSequence: onset != nil))
+            case .packet(let packet, _, _, let onset) where isEnabled: return receive(WheelSample(packet, axis: swipe.axis, startsSequence: onset != nil))
             case .packet, .interrupted:
                 wheel = .idle
                 return false
@@ -50,18 +50,13 @@ private struct SwipeModifier: ViewModifier {
     }
 
     private func receive(_ sample: WheelSample) -> Bool {
-        let next = wheel.receiving(sample, position: wheel.pendingPosition ?? 0, advance: { (sample.startsSequence ? 0 : $0) + sample.delta }, finalize: { _ in 0 })
-        let travel = next.map { swipe.axis == .vertical ? CGSize(width: 0, height: $0.position) : CGSize(width: $0.position, height: 0) } ?? .zero
-        switch (swipe.dismisses(at: travel, layoutDirection: layoutDirection), next) {
-        case (true, _):
-            wheel = .idle
-            dismiss()
-            return true
-        case (false, let next?):
-            wheel = next.sequence
-            return next.consumed
-        case (false, nil): return false
+        let step = swipe.receiving(sample, after: wheel, layoutDirection: layoutDirection)
+        wheel = step.wheel
+        switch step.dismisses {
+        case true: dismiss()
+        case false: break
         }
+        return step.isConsumed
     }
 }
 
@@ -87,7 +82,14 @@ struct OverlayPanelContent: View {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension Overlay.Swipe {
-    fileprivate var axis: Axis { edges.isDisjoint(with: .vertical) ? .horizontal : .vertical }
+    func receiving(_ sample: WheelSample, after wheel: WheelSequence<CGFloat>, layoutDirection: LayoutDirection) -> (wheel: WheelSequence<CGFloat>, dismisses: Bool, isConsumed: Bool) {
+        let next = wheel.receiving(sample, position: wheel.pendingPosition ?? 0, advance: { (sample.startsSequence ? 0 : $0) + sample.delta }, finalize: { _ in 0 })
+        let travel = next.map { axis == .vertical ? CGSize(width: 0, height: $0.position) : CGSize(width: $0.position, height: 0) } ?? .zero
+        let isThrown = dismisses(at: travel, layoutDirection: layoutDirection)
+        return (isThrown ? .idle : next?.sequence ?? wheel, isThrown, isThrown || next?.consumed == true)
+    }
+
+    var axis: Axis { edges.isDisjoint(with: .vertical) ? .horizontal : .vertical }
 
     fileprivate func shift(for translation: CGSize, layoutDirection: LayoutDirection) -> CGSize {
         let (left, right): (Edge.Set, Edge.Set) = layoutDirection == .rightToLeft ? (.trailing, .leading) : (.leading, .trailing)

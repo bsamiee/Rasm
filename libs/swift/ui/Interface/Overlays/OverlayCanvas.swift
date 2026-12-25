@@ -1,6 +1,5 @@
 internal import Algorithms
 internal import AppKit
-public import CasePaths
 public import Foundation
 internal import Observation
 internal import OrderedCollections
@@ -128,7 +127,7 @@ private struct OverlayCanvas: View {
     var body: some View {
         let groups = OrderedDictionary(grouping: controller.cards) { OverlayGroup(band: $0.band, placement: $0.placement) }
         ZStack {
-            controller.backdrop.map { backdrop in OverlayBackdrop(controller: controller, backdrop: backdrop).zIndex(Double(Overlay.Band.backdrop.depth) - 0.5).transition(.opacity) }
+            controller.backdrop.map { backdrop in OverlayBackdrop(controller: controller, backdrop: backdrop).zIndex(Double(Overlay.Band.backdrop.rawValue) - 0.5).transition(.opacity) }
             ForEach(groups.elements, id: \.key) { group, cards in
                 PlacedStack(placement: group.placement) {
                     ForEach(OrderedDictionary(grouping: cards, by: \.slot).elements, id: \.key) { _, stacked in
@@ -138,7 +137,7 @@ private struct OverlayCanvas: View {
                             }
                         }
                     }
-                }.zIndex(Double(group.band.depth))
+                }.zIndex(Double(group.band.rawValue))
             }
         }
     }
@@ -194,7 +193,7 @@ private struct OverlayBackdrop: View {
     var body: some View {
         let style = backdrop.style
         ZStack {
-            Rectangle().fill(.theme(style.role).opacity(theme.elevation[style.elevation]?.opacity ?? 1)).background { style.surface.map { Color.clear.surface($0, in: Rectangle(), elevation: .flat) } }
+            Rectangle().fill(.theme(style.role).opacity(theme.elevation[style.elevation]?.opacity ?? 0)).background { style.surface.map { Color.clear.surface($0, in: Rectangle(), elevation: .flat) } }
                 .opacity(controller.presentation(backdrop.id)?.backdropOpacity ?? 1).id(style).transition(.opacity).allowsHitTesting(false)
             Color.clear.contentShape(.rect).onTapGesture { (style.dismissesOnTap ? controller : nil)?.dismiss(backdrop.id, reason: .backdrop) }.gesture(WindowDragGesture())
                 .allowsWindowActivationEvents().allowsHitTesting(backdrop.isLive)
@@ -222,7 +221,7 @@ private struct OverlayCard: View {
         let isExposed = controller.host.exposure.isVisible && !card.isBlocked
         let isInteractive = isExposed && overlay.interaction.acceptsInput && controller.host.exposure.acceptsInput
         let isFront = isInteractive && isModal && controller.modal == card.id
-        let transition = motionPolicy == .system ? overlay.transition?() ?? .identity : .opacity
+        let transition = overlay.transition.map { motionPolicy == .system ? $0() : motionPolicy == .reduced ? .opacity : .identity } ?? .identity
 
         OverlayBody(presentation: presentation, isInteractive: isInteractive).background { Color.clear.contentShape(.rect).onTapGesture {}.allowsHitTesting(isModal).accessibilityHidden(true) }
             .accessibilityElement(children: .contain).accessibilityAddTraits(isModal ? .isModal : []).accessibilityFocused($hasVoiceOver).focusable(isFront && takesKeys).focusEffectDisabled().focused(
@@ -241,3 +240,7 @@ private struct OverlayFocus: Equatable {
     let isFront: Bool
     let takesKeys: Bool
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension EnvironmentValues { @Entry fileprivate var overlayFocusStack: FocusRestoreStack? }

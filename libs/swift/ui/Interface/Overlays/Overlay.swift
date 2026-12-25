@@ -68,7 +68,7 @@ public struct Overlay: Sendable {
 extension Overlay {
     public enum Placement: Equatable, Sendable {
         case window(UnitPoint)
-        case panel(PanelProfile, at: PanelPlacement)
+        case panel(PanelProfile, at: PanelPlacement, size: CGSize? = nil)
 
         var isInWindow: Bool { point != nil }
 
@@ -80,7 +80,7 @@ extension Overlay {
         }
     }
 
-    public enum Band: CaseIterable, Comparable, Hashable, Sendable {
+    public enum Band: Int, CaseIterable, Comparable, Sendable {
         case background
         case floating
         case backdrop
@@ -90,41 +90,45 @@ extension Overlay {
         case hud
         case tooltip
         case notch
+
+        public static func < (lhs: Self, rhs: Self) -> Bool { lhs.rawValue < rhs.rawValue }
     }
 }
 
 // --- [LANES]
 
 extension Overlay {
-    @MemberwiseInit(.public) public struct Lane: Hashable, Sendable {
+    @MemberwiseInit(.public) public struct Lane: Identifiable, Hashable, Sendable {
         public enum Order: Hashable, Sendable {
             case fifo
             case lifo
             case priority
         }
 
-        public enum Preemption: Hashable, Sendable {
-            case never
-            case replaces
-            case postpones
+        public enum Arrival: Hashable, Sendable {
+            case waits
+            case replacesWeaker
+            case postponesWeaker
+            case replacesOldest
         }
 
-        public static let dialog = Self(name: "dialog", waitsForDeparture: true)
-        public static let palette = Self(name: "palette", waitsForDeparture: true)
-        public static let drawer = Self(name: "drawer", waitsForDeparture: true)
-        public static let toast = Self(name: "toast", band: .toast, capacity: 3, preemption: .postpones)
-        public static let banner = Self(name: "banner", band: .toast, capacity: 3, preemption: .postpones)
-        public static let hud = Self(name: "hud", band: .hud, preemption: .replaces)
-        public static let floating = Self(name: "floating", band: .floating, capacity: 2, order: .lifo)
-        public static let notch = Self(name: "notch", band: .notch, preemption: .replaces)
+        public static let dialog = Self(id: "dialog", waitsForDeparture: true)
+        public static let palette = Self(id: "palette", waitsForDeparture: true)
+        public static let drawer = Self(id: "drawer", waitsForDeparture: true)
+        public static let toast = Self(id: "toast", band: .toast, capacity: 3, arrival: .postponesWeaker)
+        public static let banner = Self(id: "banner", band: .toast, capacity: 3, arrival: .postponesWeaker)
+        public static let hud = Self(id: "hud", band: .hud, arrival: .replacesOldest)
+        public static let floating = Self(id: "floating", band: .floating, capacity: 2, order: .lifo)
+        public static let notch = Self(id: "notch", band: .notch, arrival: .replacesWeaker)
 
-        public let name: String
+        public let id: String
         public var band: Band = .modal
         public var capacity: Int = 1
         public var order: Order = .priority
-        public var preemption: Preemption = .never
+        public var arrival: Arrival = .waits
         public var waitsForDeparture: Bool = false
         public var refillDelay: Duration = .zero
+        public var waitingLimit: Int = 32
     }
 
     @MemberwiseInit(.public, optionalsDefaultNil: true) public struct Debounce: Hashable, Sendable {
@@ -162,7 +166,7 @@ extension Overlay {
     @MemberwiseInit(.public, optionalsDefaultNil: true) public struct Backdrop: Hashable, Sendable {
         public var role: Palette.Role = .scrim
         public var elevation: Elevation.Level = .modal
-        public var surface: SurfaceTier?
+        public var surface: SurfaceStyle.Tier?
         public var animation: Animation?
         public var dismissesOnTap: Bool = true
     }
@@ -183,11 +187,18 @@ extension Overlay {
 // --- [LIFECYCLE]
 
 extension Overlay {
+    public enum Extent: Hashable, Sendable {
+        case frontmost
+        case presented
+        case everything
+    }
+
     public enum EndReason: Hashable, Sendable {
         case dismissed(DismissReason)
         case replaced
         case replacementUnavailable
         case timedOut
+        case overflowed
         case ownerReleased
         case invalidated
     }
@@ -206,6 +217,8 @@ extension Overlay {
             case .queued, .dismissing, .finished: false
             }
         }
+
+        public var endReason: EndReason? { self[case: \.dismissing] ?? self[case: \.finished] }
     }
 
     @CasePathable @dynamicMemberLookup public enum Outcome<Output: Sendable>: Sendable {

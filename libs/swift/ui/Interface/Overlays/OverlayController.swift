@@ -3,7 +3,9 @@ internal import Algorithms
 public import AppKit
 internal import Clocks
 internal import Concurrency
-public import Foundation
+internal import ConcurrencyExtras
+internal import Foundation
+internal import IdentifiedCollections
 internal import Observation
 public import SwiftUI
 
@@ -12,18 +14,24 @@ public import SwiftUI
 extension Overlay {
     @MainActor public struct Hold: ~Copyable {
         public let reservation: Reservation
-        fileprivate let release: @MainActor @Sendable (UUID) -> Void
+        private var release: (@MainActor @Sendable (UUID) -> Void)?
 
-        deinit { Task { @MainActor [release, id = reservation.id] in release(id) } }
+        fileprivate init(_ reservation: Reservation, release: @escaping @MainActor @Sendable (UUID) -> Void) { (self.reservation, self.release) = (reservation, release) }
 
-        public consuming func end() {
-            release(reservation.id)
-            discard self
+        deinit {
+            switch release {
+            case let release?: Task { @MainActor [id = reservation.id] in release(id) }
+            case nil: break
+            }
         }
+
+        public consuming func end() { release.take()?(reservation.id) }
     }
 }
 
 @MainActor @Observable public final class OverlayController {
+    private static let inputsPerTurn = 256
+
     struct Card: Identifiable, Equatable {
         let id: UUID
         let slot: UUID
@@ -55,11 +63,12 @@ extension Overlay {
     @ObservationIgnored private var root: UUID?
     @ObservationIgnored private var schedule = OverlaySchedule()
     @ObservationIgnored private var presentations: [UUID: Overlay.Presentation] = [:]
-    @ObservationIgnored private var lanes: [Overlay.Lane: LaneContents] = [:]
+    @ObservationIgnored private var lanes: [Overlay.Lane.ID: LaneContents] = [:]
     @ObservationIgnored private var panels: [UUID: SurfacePanel<OverlayPanelContent>] = [:]
     @ObservationIgnored private var departing: Set<UUID> = []
     @ObservationIgnored private var closing: [UUID: Task<Void, Never>] = [:]
-    @ObservationIgnored private var inbox: [OverlaySchedule.Input] = []
+    @ObservationIgnored private var inbox: ArraySlice<OverlaySchedule.Input> = []
+    @ObservationIgnored private var isDraining = false
     @ObservationIgnored private var wake: (deadline: Duration, task: Task<Void, Never>)?
     @ObservationIgnored private let broadcast = Broadcast<Overlay.Event>()
     @ObservationIgnored private let clock: AnyClock<Duration>
@@ -88,9 +97,14 @@ extension Overlay {
         set { enter { $0.isSuspended = newValue } }
     }
 
-    public func presentations(in lane: Overlay.Lane) -> [Overlay.Presentation] { contents(of: lane).presentations }
+    public subscript(lane: Overlay.Lane) -> Overlay.Lane {
+        get { schedule.lane(lane) }
+        set { send(.configure(newValue)) }
+    }
 
-    public func events() -> AsyncStream<Overlay.Event> { schedule.isInvalidated ? .finished : broadcast.stream() }
+    public func presentations(in lane: Overlay.Lane) -> [Overlay.Presentation] { contents(of: lane.id).presentations }
+
+    public func events(bufferingNewest limit: Int = 256) -> AsyncStream<Overlay.Event> { schedule.isInvalidated ? .finished : broadcast.stream(bufferingPolicy: .bufferingNewest(limit)) }
 
     func presentation(_ id: UUID) -> Overlay.Presentation? { presentations[id] }
 
@@ -98,7 +112,7 @@ extension Overlay {
 
     func parent(_ origin: Overlay.Presentation?) -> UUID? { origin.flatMap { $0.controller === self ? $0.id : nil } }
 
-    private func contents(of lane: Overlay.Lane) -> LaneContents {
+    private func contents(of lane: Overlay.Lane.ID) -> LaneContents {
         lanes[lane]
             ?? {
                 let contents = LaneContents()
@@ -110,10 +124,10 @@ extension Overlay {
     // --- [PRESENTING]
 
     @discardableResult public func present<Content: View>(
-        _ overlay: Overlay, replacing previous: Overlay.Presentation? = nil, from origin: Overlay.Presentation? = nil, animated: Bool = true,
+        _ overlay: Overlay, replacing previous: Overlay.Presentation? = nil, from origin: Overlay.Presentation? = nil, animated: Bool = true, onEnd: (@MainActor (Overlay.EndReason) -> Void)? = nil,
         @ContentBuilder content: @escaping @MainActor () -> Content
     ) -> Overlay.Presentation {
-        let presentation = Overlay.Presentation(overlay, controller: self)
+        let presentation = Overlay.Presentation(overlay, controller: self, onEnd: onEnd)
         presentation.update(content)
         submit(presentation, replacing: previous, from: origin, animated: animated)
         return presentation
@@ -138,12 +152,12 @@ extension Overlay {
     public func reserve(_ lane: Overlay.Lane, priority: Int = 0) -> Overlay.Hold {
         let reservation = Overlay.Reservation(lane: lane, priority: priority)
         send(.reserve(reservation))
-        return Overlay.Hold(reservation: reservation) { [weak self] id in self?.send(.release(id)) }
+        return Overlay.Hold(reservation) { [weak self] id in self?.send(.release(id)) }
     }
 
     // --- [DISMISSING]
 
-    public func dismissAll(in lane: Overlay.Lane? = nil, animated: Bool = true) { send(.dismissAll(in: lane, animated: animated)) }
+    public func dismiss(_ extent: Overlay.Extent = .everything, in lane: Overlay.Lane? = nil, animated: Bool = true) { send(.dismissAll(extent, in: lane?.id, animated: animated)) }
 
     public func invalidate() { send(.invalidate) }
 
@@ -203,13 +217,22 @@ extension Overlay {
 
     private func send(_ input: OverlaySchedule.Input) {
         inbox.append(input)
-        switch inbox.count {
-        case 1:
-            sequence(state: ()) { _ in self.inbox.first }.forEach { next in
-                receive(next)
-                inbox.removeFirst()
-            }
-        default: break
+        switch isDraining {
+        case true: break
+        case false: drain()
+        }
+    }
+
+    private func drain() {
+        isDraining = true
+        sequence(state: Self.inputsPerTurn) { remaining in
+            remaining -= 1
+            return remaining < 0 ? nil : self.inbox.popFirst()
+        }.forEach(receive)
+        isDraining = !inbox.isEmpty
+        switch isDraining {
+        case true: Task { [weak self] in self?.drain() }
+        case false: break
         }
     }
 
@@ -220,8 +243,8 @@ extension Overlay {
             presentations[entry.id]?.enter(entry.phase)
             presentations[entry.id]?.isEscapeArmed = entry.isEscapeArmed
         }
-        let queued = schedule.waiting.sorted { $0.position < $1.position }.map { ($0.id, $0.overlay.lane) }
-        let shown = Dictionary(grouping: ordered.map { ($0.id, $0.overlay.lane) } + queued, by: \.1).mapValues { rows in rows.compactMap { presentations[$0.0] } }
+        let queued = schedule.waiting.sorted { $0.position < $1.position }.map { ($0.id, $0.overlay.lane.id) }
+        let shown = Dictionary(grouping: ordered.map { ($0.id, $0.overlay.lane.id) } + queued, by: \.1).mapValues { rows in rows.compactMap { presentations[$0.0] } }
         Set(lanes.keys).union(shown.keys).forEach { contents(of: $0).presentations = shown[$0] ?? [] }
         draw(ordered)
         effects.forEach(perform)
@@ -232,7 +255,7 @@ extension Overlay {
     private func draw(_ ordered: [OverlaySchedule.Entry]) {
         let next = schedule.modal?.id
         let live = ordered.filter { schedule.host.isAttached && $0.isLive }.compactMap { entry in
-            entry.overlay.placement.point.map { Card(id: entry.id, slot: entry.slot, band: entry.overlay.lane.band, placement: $0, isBlocked: schedule.isBlocked(entry.id, by: next)) }
+            entry.overlay.placement.point.map { Card(id: entry.id, slot: entry.slot, band: schedule.lane(entry.overlay.lane).band, placement: $0, isBlocked: schedule.isBlocked(entry.id, by: next)) }
         }
         let leaving = ordered.filter { !$0.isLive && $0.request.isInWindow && !departing.contains($0.id) }
         let arriving = ordered.filter { entry in entry.phase == .presenting && live.contains { $0.id == entry.id } && !cards.contains { $0.id == entry.id } }
@@ -313,14 +336,14 @@ extension Overlay {
 
     private func show(_ panel: SurfacePanel<OverlayPanelContent>, _ entry: OverlaySchedule.Entry) {
         switch entry.overlay.placement {
-        case .panel(_, let placement): panel.show(at: placement)
+        case .panel(_, let placement, let size): panel.show(at: placement, size: size)
         case .window: break
         }
     }
 
     private func makePanel(for entry: OverlaySchedule.Entry) -> SurfacePanel<OverlayPanelContent>? {
         switch (entry.overlay.placement, presentations[entry.id]) {
-        case (.panel(let base, _), let presentation?):
+        case (.panel(let base, _, _), let presentation?):
             let id = entry.id
             let nested = OverlayController(clock: clock, spaceBinder: spaceBinder, presenter: presenter)
             let transition: SurfaceTransitionConfiguration? = entry.isAnimated ? nil : .instant
@@ -350,10 +373,12 @@ extension Overlay.Presentation: Equatable { public nonisolated static func == (l
 
 extension Sequence where Element == OverlayController {
     @MainActor public var front: OverlayController? {
-        let active = [NSApp.keyWindow, NSApp.mainWindow].lazy.compacted().map { window in sequence(first: window) { $0.parent ?? $0.sheetParent }.reduce(window) { _, owner in owner } }
-        return chain(active, NSApp.orderedWindows).lazy.compactMap { window in first { $0.hostWindow === window } }.first
+        let focused = [NSApp.keyWindow, NSApp.mainWindow].compactMap(\.self).flatMap(\.owners)
+        return (focused + NSApp.orderedWindows).firstNonNil { (window: NSWindow) -> OverlayController? in first { controller in controller.hostWindow === window } }
     }
 }
+
+extension NSWindow { fileprivate var owners: [NSWindow] { Array(sequence(first: self) { (window: NSWindow) -> NSWindow? in window.parent ?? window.sheetParent }) } }
 
 extension OverlaySchedule.Entry {
     fileprivate var dismissReason: DismissReason {

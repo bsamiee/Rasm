@@ -27,7 +27,9 @@ private struct ChoiceCard<Item: Identifiable & Sendable, Row: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: theme.spacing.sm) {
             Text(title).font(theme.typography.headline).accessibilityAddTraits(.isHeader).padding([.horizontal, .top], theme.spacing.sm)
-            List(items, selection: $selection, rowContent: row).contextMenu(forSelectionType: Item.ID.self) { _ in
+            List(selection: $selection) { ForEach(items) { item in row(item).frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect).onTapGesture { choose(item) } } }.contextMenu(
+                forSelectionType: Item.ID.self
+            ) { _ in
             } primaryAction: { ids in
                 items.first { ids.contains($0.id) }.map { choose($0) }
             }.scrollContentBackground(.hidden).frame(height: theme.panels.choiceMaxHeight)
@@ -56,24 +58,21 @@ private struct HUDCard: View {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension OverlayController {
-    public func ask<Value: Sendable>(_ title: LocalizedStringResource, message: LocalizedStringResource? = nil, severity: NSAlert.Style = .warning, answers: [Overlay.Answer<Value>]) async -> Value? {
-        await run(alert(title, message: message, severity: severity), answers: answers)
-    }
+    public func ask<Value: Sendable>(
+        _ title: LocalizedStringResource, message: LocalizedStringResource? = nil, severity: NSAlert.Style = .warning, answers: [Overlay.Answer<Value>], on window: NSWindow? = nil
+    ) async -> Value? { await run(alert(title, message: message, severity: severity), answers: answers, on: window) }
 
     public func confirm(
-        _ title: LocalizedStringResource, message: LocalizedStringResource? = nil, action: LocalizedStringResource? = nil, role: ButtonRole? = nil, cancel: LocalizedStringResource? = nil
+        _ title: LocalizedStringResource, message: LocalizedStringResource? = nil, action: LocalizedStringResource? = nil, role: ButtonRole? = nil, cancel: LocalizedStringResource? = nil,
+        on window: NSWindow? = nil
     ) async -> Bool {
-        await ask(
-            title, message: message,
-            answers: [
-                .init(action ?? LocalizedStringResource("Confirm", bundle: .module), role: role, value: true),
-                .init(cancel ?? LocalizedStringResource("Cancel", bundle: .module), role: .cancel, value: false)
-            ]) == true
+        let action = Overlay.Answer(action ?? LocalizedStringResource("Confirm", bundle: .module), role: role, value: true)
+        return await ask(title, message: message, answers: [action, .init(cancel ?? LocalizedStringResource("Cancel", bundle: .module), role: .cancel, value: false)], on: window) == true
     }
 
     public func prompt(
         _ title: LocalizedStringResource, message: LocalizedStringResource? = nil, placeholder: LocalizedStringResource? = nil, text: String = "", action: LocalizedStringResource? = nil,
-        cancel: LocalizedStringResource? = nil
+        cancel: LocalizedStringResource? = nil, on window: NSWindow? = nil
     ) async -> String? {
         let alert = alert(title, message: message, severity: .informational)
         let field = NSTextField(string: text)
@@ -86,7 +85,7 @@ extension OverlayController {
             answers: [
                 Overlay.Answer(action ?? LocalizedStringResource("OK", bundle: .module), value: true),
                 Overlay.Answer(cancel ?? LocalizedStringResource("Cancel", bundle: .module), role: .cancel, value: false)
-            ])
+            ], on: window)
         return submits == true ? field.stringValue : nil
     }
 
@@ -108,7 +107,7 @@ extension OverlayController {
         return alert
     }
 
-    private func run<Value: Sendable>(_ alert: NSAlert, answers: [Overlay.Answer<Value>]) async -> Value? {
+    private func run<Value: Sendable>(_ alert: NSAlert, answers: [Overlay.Answer<Value>], on window: NSWindow?) async -> Value? {
         let (offered, cancels) = answers.partitioned { $0.role == .cancel }
         let shown = offered + cancels
         shown.forEach { answer in
@@ -116,12 +115,17 @@ extension OverlayController {
             button.hasDestructiveAction = answer.role == .destructive
             button.keyEquivalent = answer.role == .cancel ? "\u{1b}" : answer.role == .destructive && button.keyEquivalent == "\r" ? "" : button.keyEquivalent
         }
-        let response = await response(to: alert)
+        let response = await response(to: alert, on: window)
         let index = response.rawValue - NSApplication.ModalResponse.alertFirstButtonReturn.rawValue
         return shown.indices.contains(index) ? shown[index].value : nil
     }
-    private func response(to alert: NSAlert) async -> NSApplication.ModalResponse {
-        switch hostWindow ?? NSApp.keyWindow {
+    private func response(to alert: NSAlert, on window: NSWindow?) async -> NSApplication.ModalResponse {
+        let target =
+            switch window {
+            case let window?: window
+            case nil: await attachedWindow()
+            }
+        switch target {
         case let window?:
             let answered = Deferred<NSApplication.ModalResponse, Never>()
             alert.beginSheetModal(for: window) { answered.resolve($0) }
@@ -131,7 +135,14 @@ extension OverlayController {
                 window.endSheet(alert.window, returnCode: .cancel)
                 return .cancel
             }
-        case nil: return alert.runModal()
+        case nil: return .cancel
+        }
+    }
+
+    private func attachedWindow() async -> NSWindow? {
+        switch hostWindow {
+        case let window?: window
+        case nil: await events().contains(.attached) ? hostWindow : nil
         }
     }
 }

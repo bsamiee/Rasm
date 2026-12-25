@@ -11,6 +11,7 @@ private final class Stage {
     var schedule = OverlaySchedule()
     var time = Duration.zero
     var ended: [UUID: Overlay.EndReason] = [:]
+    var shown: Set<UUID> = []
 
     init(isAttached: Bool = true) { _ = send(.host(.init(isAttached: isAttached, exposure: .visible(acceptsInput: true, activity: .active)))) }
 
@@ -22,6 +23,7 @@ private final class Stage {
             case .confirmClose, .announce, .announceEscape, .publish: break
             }
         }
+        shown.formUnion(schedule.entries.ids)
         return effects
     }
 
@@ -69,16 +71,16 @@ private func overlay(_ lane: Overlay.Lane, _ change: (inout Overlay) -> Void = {
 
 @Test func newestFloatingPanelTakesTheFreePlace() {
     let stage = Stage()
-    let lane = Overlay.Lane(name: "stack", capacity: 2, order: .lifo)
+    let lane = Overlay.Lane(id: "stack", capacity: 2, order: .lifo)
     let ids = (0..<4).map { _ in stage.show(overlay(lane)) }
     stage.send(.dismiss(ids[0], .programmatic, animated: true))
     #expect(ids.dropFirst().map(stage.phase) == [.presented, .queued, .presenting])
 }
 
-@Test(arguments: [(Overlay.Lane.Preemption.never, Overlay.Phase.presented, Overlay.Phase.queued), (.replaces, .finished(.replaced), .presenting), (.postpones, .queued, .presenting)])
-func strongerRequestTakesAFullLane(_ preemption: Overlay.Lane.Preemption, weak: Overlay.Phase, strong: Overlay.Phase) {
+@Test(arguments: [(Overlay.Lane.Arrival.waits, Overlay.Phase.presented, Overlay.Phase.queued), (.replacesWeaker, .finished(.replaced), .presenting), (.postponesWeaker, .queued, .presenting)])
+func strongerRequestTakesAFullLane(_ arrival: Overlay.Lane.Arrival, weak: Overlay.Phase, strong: Overlay.Phase) {
     let stage = Stage()
-    let lane = Overlay.Lane(name: "claims", preemption: preemption)
+    let lane = Overlay.Lane(id: "claims", arrival: arrival)
     let low = stage.show(overlay(lane) { $0.priority = 1 })
     let high = UUID()
     stage.send(.submit(.init(id: high, overlay(lane) { $0.priority = 2 })))
@@ -88,7 +90,7 @@ func strongerRequestTakesAFullLane(_ preemption: Overlay.Lane.Preemption, weak: 
 
 @Test func postponedNoticeReturnsWithTheTimeItHadLeft() {
     let stage = Stage()
-    let lane = Overlay.Lane(name: "claims", preemption: .postpones)
+    let lane = Overlay.Lane(id: "claims", arrival: .postponesWeaker)
     let low = stage.show(overlay(lane) { ($0.priority, $0.timeout) = (1, .seconds(4)) })
     stage.advance(by: .seconds(3))
     let high = stage.show(overlay(lane) { $0.priority = 2 })
@@ -104,7 +106,7 @@ func strongerRequestTakesAFullLane(_ preemption: Overlay.Lane.Preemption, weak: 
 
 @Test func postponedReplacementReturnsAfterItsTargetIsGone() {
     let stage = Stage()
-    let lane = Overlay.Lane(name: "claims", preemption: .postpones)
+    let lane = Overlay.Lane(id: "claims", arrival: .postponesWeaker)
     let first = stage.show(overlay(lane))
     let update = stage.show(overlay(lane), replacing: first)
     stage.send(.removed(first))
@@ -127,7 +129,7 @@ func strongerRequestTakesAFullLane(_ preemption: Overlay.Lane.Preemption, weak: 
 
 @Test func freedPlaceStaysEmptyForTheRefillDelay() {
     let stage = Stage()
-    let lane = Overlay.Lane(name: "paced", refillDelay: .milliseconds(250))
+    let lane = Overlay.Lane(id: "paced", refillDelay: .milliseconds(250))
     let (first, second) = (stage.show(overlay(lane)), stage.show(overlay(lane)))
     stage.send(.dismiss(first, .programmatic, animated: true))
     stage.advance(by: .milliseconds(249))
@@ -146,6 +148,55 @@ func strongerRequestTakesAFullLane(_ preemption: Overlay.Lane.Preemption, weak: 
     #expect(stage.phases(first, second) == [.finished(.replaced), .queued])
     stage.advance(by: .milliseconds(1))
     #expect(stage.phase(second) == .presenting)
+}
+
+// --- [LIMITS]
+
+@Test func fullWaitingListDropsWhatWouldComeLast() {
+    let stage = Stage(isAttached: false)
+    let lane = Overlay.Lane(id: "short", waitingLimit: 2)
+    let ids = [1, 3, 2].map { priority in stage.show(overlay(lane) { $0.priority = priority }) }
+    #expect(ids.map(stage.phase) == [.finished(.overflowed), .queued, .queued])
+}
+
+@Test func laneOfNoCapacityHoldsItsRequestsUntilItIsRaised() {
+    let stage = Stage()
+    let shown = stage.show(.toast)
+    stage.send(.configure(Overlay.Lane(id: "toast", capacity: 0)))
+    let held = stage.show(.toast)
+    #expect(stage.phase(shown) == .presented)
+    stage.send(.dismiss(shown, .programmatic, animated: true))
+    #expect(stage.phase(held) == .queued)
+    stage.send(.configure(Overlay.Lane(id: "toast", capacity: 2)))
+    #expect(stage.phase(held) == .presenting)
+}
+
+@Test func laneOfTheNewestSkipsItsBacklog() {
+    let stage = Stage(isAttached: false)
+    let lane = Overlay.Lane(id: "latest", arrival: .replacesOldest)
+    let ids = (0..<4).map { _ in stage.show(overlay(lane)) }
+    stage.send(.host(.init(isAttached: true, exposure: .visible(acceptsInput: true, activity: .active))))
+    #expect(ids.map(stage.phase) == [.finished(.replaced), .finished(.replaced), .finished(.replaced), .presenting])
+    #expect(stage.shown == [ids[3]])
+}
+
+@Test(arguments: [
+    (Overlay.Extent.frontmost, [Overlay.Phase.presented, .dismissing(.dismissed(.programmatic)), .presenting]),
+    (.presented, [.dismissing(.dismissed(.programmatic)), .dismissing(.dismissed(.programmatic)), .presenting]),
+    (.everything, [.dismissing(.dismissed(.programmatic)), .dismissing(.dismissed(.programmatic)), .finished(.dismissed(.programmatic))])
+]) func dismissalReachesItsExtentAlone(_ extent: Overlay.Extent, phases: [Overlay.Phase]) {
+    let stage = Stage()
+    let lane = Overlay.Lane(id: "pair", capacity: 2)
+    let ids = (0..<3).map { _ in stage.show(overlay(lane)) }
+    stage.send(.dismissAll(extent, in: lane.id, animated: true))
+    #expect(ids.map(stage.phase) == phases)
+}
+
+@Test func dismissalOfOneLaneLeavesTheOthers() {
+    let stage = Stage()
+    let (toast, dialog) = (stage.show(.toast), stage.show(.dialog))
+    stage.send(.dismissAll(.everything, in: Overlay.Lane.toast.id, animated: true))
+    #expect(stage.phases(toast, dialog) == [.dismissing(.dismissed(.programmatic)), .presented])
 }
 
 // --- [READING]
@@ -249,7 +300,7 @@ func strongerRequestTakesAFullLane(_ preemption: Overlay.Lane.Preemption, weak: 
 @Test(arguments: UInt64(0)..<200) func everyRequestEndsOnceAndNoLaneOverflows(_ seed: UInt64) {
     var random = SeededGenerator(seed: seed)
     let stage = Stage()
-    let lanes = [Overlay.Lane.dialog, .toast, .hud, .floating, Overlay.Lane(name: "paced", capacity: 2, refillDelay: .milliseconds(200))]
+    let lanes = [Overlay.Lane.dialog, .toast, .hud, .floating, Overlay.Lane(id: "paced", capacity: 2, refillDelay: .milliseconds(200))]
     var (ids, finished): ([UUID], [UUID]) = ([], [])
     (0..<80).forEach { step in
         let id = ids.suffix(8).randomElement(using: &random) ?? UUID()
@@ -281,6 +332,7 @@ func strongerRequestTakesAFullLane(_ preemption: Overlay.Lane.Preemption, weak: 
         }
         let live = Dictionary(grouping: stage.schedule.entries.filter(\.isLive), by: \.overlay.lane)
         #expect(live.allSatisfy { lane, entries in entries.count <= lane.capacity }, "seed \(seed) step \(step)")
+        #expect(stage.schedule.deadline.map { $0 > stage.time } != false, "seed \(seed) step \(step) wakes without moving on")
         stage.advance(by: .milliseconds(Int64.random(in: 0...150, using: &random)))
         finished += ids.filter { stage.ended[$0] != nil && !finished.contains($0) }
     }

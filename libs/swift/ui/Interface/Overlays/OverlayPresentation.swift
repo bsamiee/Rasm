@@ -1,3 +1,4 @@
+internal import CasePathsCore
 internal import Concurrency
 public import Foundation
 internal import Observation
@@ -22,10 +23,11 @@ extension Overlay {
         let content = OverlayContent()
         @ObservationIgnored private(set) weak var controller: OverlayController?
         @ObservationIgnored fileprivate var answer: (any Sendable)?
+        @ObservationIgnored private var onEnd: (@MainActor (EndReason) -> Void)?
         @ObservationIgnored private let shown = Deferred<Bool, Never>()
         @ObservationIgnored private let end = Deferred<EndReason, Never>()
 
-        init(_ overlay: Overlay, controller: OverlayController) { (self.overlay, self.controller) = (overlay, controller) }
+        init(_ overlay: Overlay, controller: OverlayController, onEnd: (@MainActor (EndReason) -> Void)? = nil) { (self.overlay, self.controller, self.onEnd) = (overlay, controller, onEnd) }
 
         // --- [WAITING]
 
@@ -48,6 +50,7 @@ extension Overlay {
         func enter(_ next: Phase) {
             answer = phase.confirmingClose != nil && next.isLive && next.confirmingClose == nil ? nil : answer
             phase = next
+            next.endReason.map { onEnd.take()?($0) }
             switch next {
             case .presented: shown.resolve(true)
             case .finished(let reason):
@@ -73,7 +76,7 @@ extension Overlay {
         func value() async -> Output? {
             switch await presentation.ended() {
             case .dismissed: presentation.answer as? Output
-            case .replaced, .replacementUnavailable, .timedOut, .ownerReleased, .invalidated, nil: nil
+            case .replaced, .replacementUnavailable, .timedOut, .overflowed, .ownerReleased, .invalidated, nil: nil
             }
         }
     }

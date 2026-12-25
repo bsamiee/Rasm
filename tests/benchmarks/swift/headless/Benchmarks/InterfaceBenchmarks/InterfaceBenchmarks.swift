@@ -28,11 +28,11 @@ let benchmarks: @Sendable () -> Void = {
         }
     }
     [16, 256].forEach { overlays in
-        Benchmark("OverlayController.present", configuration: .init(tags: ["overlays": "\(overlays)"])) { _, shown in
+        Benchmark("OverlayController.waiting", configuration: .init(tags: ["overlays": "\(overlays)"])) { _, shown in
             await MainActor.run {
                 let controller = OverlayController()
                 shown.forEach { overlay in blackHole(controller.present(overlay) { EmptyView() }) }
-                controller.dismissAll(animated: false)
+                controller.dismiss(animated: false)
             }
         } setup: {
             mixedOverlays(overlays)

@@ -339,7 +339,7 @@ package struct DisplayMenuBarStrip: Equatable, Sendable {
         switch showing ? nil : panel?.overlays {
         case let controller?:
             statusItem?.expandedInterfaceSession?.cancel()
-            (controller.hostWindow == nil || controller.hostWindow === panel?.panelWindow ? controller : nil)?.dismissAll(animated: false)
+            (controller.hostWindow == nil || controller.hostWindow === panel?.panelWindow ? controller : nil)?.dismiss(animated: false)
         case nil: break
         }
     }

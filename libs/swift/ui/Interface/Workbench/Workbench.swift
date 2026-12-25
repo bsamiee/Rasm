@@ -67,17 +67,18 @@ public struct WorkbenchMetrics: Codable, Hashable, Sendable {
     var requestFocus: ((Pane) -> Void)?
 
     func permitsClose(_ panel: PanelDescriptor?, overlays: OverlayController?) async -> Bool {
-        await panel?.permitsClose { question in
+        let overlays = overlays ?? window.map { _ in OverlayController() }
+        return await panel?.permitsClose { question in
             switch overlays {
-            case let overlays?: return await overlays.ask(question.title, message: question.message, answers: question.answers)
+            case let overlays?: return await overlays.ask(question.title, message: question.message, answers: question.answers, on: window)
             case nil:
-                workbenchLogger.warning("A panel stays open, as no overlay controller is in its environment to ask with", metadata: ["panel": "\(String(localized: question.title))"])
+                workbenchLogger.warning("A panel stays open, as neither its window nor an overlay controller is there to ask with", metadata: ["panel": "\(String(localized: question.title))"])
                 return nil
             }
         } report: { error in
             _ = await overlays?.ask(
                 LocalizedStringResource("“\(String(localized: panel?.title ?? ""))” could not be saved.", bundle: .module), message: "\(error.localizedDescription)",
-                answers: [Overlay.Answer(LocalizedStringResource("OK", bundle: .module), value: ())])
+                answers: [Overlay.Answer(LocalizedStringResource("OK", bundle: .module), value: ())], on: window)
         } ?? true
     }
 }

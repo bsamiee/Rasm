@@ -197,7 +197,7 @@ final class ActiveGlassPanel: GlassVariantPanel {
         case .presentZoneEditor(let edit):
             show(
                 zoneEditor, ZoneEditorPanel(model: ZoneEditorModel(layout: edit.layout, referenceSize: edit.displayBounds.size, selection: edit.selectedZoneIndices), send: send),
-                at: .center(displayID: edit.displayID.rawValue))
+                at: .screen(displayID: edit.displayID.rawValue))
         case .hideZoneEditor: hide(zoneEditor)
         case .presentWorkspaceCapture(let capture): show(workspaceCapture, DesktopCapturePanel(draft: capture, send: send), at: .screen())
         case .hideWorkspaceCapture: hide(workspaceCapture)

@@ -1,3 +1,5 @@
+internal import Algorithms
+internal import AsyncAlgorithms
 internal import Clocks
 internal import CustomDump
 internal import Foundation
@@ -17,12 +19,12 @@ internal import Testing
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-@MainActor @Test func presentedContentAnswersItsCaller() async {
+@MainActor @Test func presentedContentAnswersItsCaller() async throws {
     let controller = attachedController()
-    let answer: Int? = await controller.present(.dialog) { reply in
-        Task { reply(42) }
-        return Text("Pick")
-    }
+    let question = Task.immediate { await controller.present(.dialog) { (_: Overlay.Reply<Int>) in Text("Pick") } }
+    let presentation = try #require(controller.presentations(in: .dialog).first)
+    Overlay.Reply<Int>(presentation: presentation)(42)
+    let answer = await question.value
     expectNoDifference(answer, 42)
 }
 
@@ -37,15 +39,16 @@ internal import Testing
     refuses.withLock { $0 = false }
     presentation.dismiss(animated: false)
     await clock.advance(by: .zero)
-    await expectNoDifference(reply.value(), nil)
+    let answer = await reply.value()
+    expectNoDifference(answer, nil)
 }
 
 @MainActor @Test func cancelledCallerTakesItsOverlayAway() async {
     let controller = attachedController()
-    let question = Task { await controller.present(.dialog) { (_: Overlay.Reply<Int>) in Text("Pick") } }
-    await Task.yield()
+    let question = Task.immediate { await controller.present(.dialog) { (_: Overlay.Reply<Int>) in Text("Pick") } }
     question.cancel()
-    await expectNoDifference(question.value, nil)
+    let answer = await question.value
+    expectNoDifference(answer, nil)
     expectNoDifference(controller.presentations(in: .dialog), [])
 }
 
@@ -60,7 +63,7 @@ internal import Testing
         changed.store(true, ordering: .relaxed)
     }
     presentation.update { Text("50%") }
-    #expect(changed.load(ordering: .relaxed))
+    expectNoDifference(changed.load(ordering: .relaxed), true)
     expectNoDifference(controller.presentations(in: .toast), [presentation])
 }
 
@@ -73,9 +76,9 @@ internal import Testing
         changed.store(true, ordering: .relaxed)
     }
     controller.present(.hud) { Text("Volume") }
-    #expect(!changed.load(ordering: .relaxed))
+    expectNoDifference(changed.load(ordering: .relaxed), false)
     controller.present(.toast) { Text("Saved") }
-    #expect(changed.load(ordering: .relaxed))
+    expectNoDifference(changed.load(ordering: .relaxed), true)
 }
 
 @MainActor @Test func panelOverlayOpensAPanelAndClosesIt() {
@@ -97,8 +100,8 @@ internal import Testing
         let hold = controller.reserve(.toast, priority: 1)
         reservation = hold.reservation
     }
-    let first = await events.first { $0 == .released(reservation) }
-    expectNoDifference(first, .released(reservation))
+    let isReleased = await events.contains(.released(reservation))
+    #expect(isReleased)
 }
 
 @MainActor @Test func eventsNameEachStepOnce() async {
@@ -108,7 +111,8 @@ internal import Testing
     let presentation = controller.present(.hud) { Text("Volume") }
     presentation.dismiss(animated: false)
     controller.invalidate()
-    await expectNoDifference(Array(events), [.attached, .presented(presentation.id, in: .hud), .finished(presentation.id, in: .hud, .dismissed(.programmatic)), .invalidated])
+    let received = await Array(events)
+    expectNoDifference(received, [.attached, .presented(presentation.id, in: .hud), .finished(presentation.id, in: .hud, .dismissed(.programmatic)), .invalidated])
 }
 
 @Test func swipeDismissesPastItsDistanceTowardItsEdgeAlone() {
@@ -118,4 +122,65 @@ internal import Testing
         (.init(toward: .leading, distance: 30), CGSize(width: -30, height: 0), .rightToLeft, false), (.init(toward: [.top, .trailing], distance: 30), CGSize(width: 30, height: 0), .leftToRight, true)
     ]
     expectNoDifference(rows.map { swipe, translation, direction, _ in swipe.dismisses(at: translation, layoutDirection: direction) }, rows.map(\.3))
+}
+
+@MainActor @Test func openerHearsTheEndOnce() {
+    let controller = attachedController()
+    var reasons: [Overlay.EndReason] = []
+    let presentation = controller.present(.dialog, onEnd: { reasons.append($0) }) { Text("Draft") }
+    presentation.dismiss(.escape)
+    expectNoDifference(reasons, [.dismissed(.escape)])
+}
+
+@MainActor @Test func callbackThatAlwaysAsksAgainEndsItsTurn() async {
+    var shows = 0
+    var controller: OverlayController?
+    let presenter = SurfacePanelPresenter(
+        offscreen: .detached,
+        present: { _, _ in
+            shows += 1
+            controller?.present(.hud) { Text("Again") }
+        })
+    controller = attachedController(presenter: presenter)
+    controller?.present(.hud) { Text("First") }
+    #expect(shows < 1000)
+    controller?.invalidate()
+}
+
+@MainActor @Test func unreadEventsKeepTheNewestAlone() async {
+    let controller = attachedController()
+    let events = controller.events(bufferingNewest: 2)
+    let ids = (0..<5).map { _ in controller.reserve(.toast).reservation }
+    controller.invalidate()
+    let kept = await Array(events)
+    #expect(kept.count == 2 && kept.last == .invalidated, "\(ids.count) reservations")
+}
+
+@MainActor @Test func presenterMayDismissWhileItPresents() {
+    let calls = Mutex<[String]>([])
+    var controller: OverlayController?
+    let presenter = SurfacePanelPresenter(
+        offscreen: .detached,
+        present: { _, _ in
+            calls.withLock { $0.append("present began") }
+            controller?.dismiss(in: .hud, animated: false)
+            calls.withLock { $0.append("present ended") }
+        }, dismiss: { _ in calls.withLock { $0.append("dismiss") } })
+    controller = attachedController(presenter: presenter)
+    let presentation = controller?.present(.hud) { Text("Volume") }
+    expectNoDifference(calls.withLock(\.self), ["present began", "present ended", "dismiss"])
+    expectNoDifference(presentation?.phase, .finished(.dismissed(.programmatic)))
+}
+
+@Test func shortScrollsDoNotAddUp() {
+    let swipe = Overlay.Swipe(toward: .bottom, distance: 40)
+    let samples = [
+        WheelSample(delta: 30, isPrecise: true, phase: .began, timestamp: 1), WheelSample(delta: 0, isPrecise: true, phase: .ended, timestamp: 1.05),
+        WheelSample(delta: 25, isPrecise: true, phase: .began, timestamp: 5), WheelSample(delta: 14, isPrecise: true, phase: .changed, timestamp: 5.02),
+        WheelSample(delta: 1, isPrecise: true, phase: .changed, timestamp: 5.04)
+    ]
+    let dismissals = samples.reductions((wheel: WheelSequence<CGFloat>.idle, dismisses: false, isConsumed: false)) { step, sample in
+        swipe.receiving(sample, after: step.wheel, layoutDirection: .leftToRight)
+    }.dropFirst().map(\.dismisses)
+    expectNoDifference(dismissals, [false, false, false, false, true])
 }
