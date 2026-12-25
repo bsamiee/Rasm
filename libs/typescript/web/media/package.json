@@ -23,6 +23,7 @@
         "./ingest/decoded-image": "./ingest/decoded-image.ts",
         "./ingest/file": "./ingest/file.ts",
         "./ingest/file-metadata": "./ingest/file-metadata.ts",
+        "./ingest/interpreter-file": "./ingest/interpreter-file.ts",
         "./ingest/media-conversion": "./ingest/media-conversion.ts",
         "./ingest/render-model.browser": "./ingest/render-model.browser.ts",
         "./ingest/rpcs": "./ingest/rpcs.ts",

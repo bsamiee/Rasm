@@ -47,14 +47,14 @@ it.effect.each([
     { mime: 'image/jpeg', offset: 0, signature: 'ffd8ff' },
     { mime: 'image/png', offset: 0, signature: '89504e470d0a1a0a' },
 ] as const)(
-    'writes $mime bytes at the requested width and reports their measured size',
+    'writes $mime bytes at the requested width and the nearest whole height, and reports their measured size',
     Effect.fnUntraced(function* ({ mime, offset, signature }) {
-        const { encode } = yield* DecodedImage.decode((yield* redThenBlue(160, 80)).canvas, 'halves');
-        const { rendition, blob } = yield* encode({ width: 40, mime });
+        const { encode } = yield* DecodedImage.decode((yield* redThenBlue(96, 54)).canvas, 'halves');
+        const { rendition, blob } = yield* encode({ width: 25, mime });
         const { width, height } = yield* pixelAt(blob, 10, 10);
         const bytes = yield* Effect.promise(() => blob.slice(offset, offset + signature.length / 2).bytes());
 
-        assert.deepStrictEqual([bytes.toHex(), rendition.mime, ByteSize.toUnit(rendition.size, 'B'), rendition.width, rendition.height, width, height], [signature, blob.type, blob.size, 40, 20, 40, 20]);
+        assert.deepStrictEqual([bytes.toHex(), rendition.mime, ByteSize.toUnit(rendition.size, 'B'), rendition.width, rendition.height, width, height], [signature, blob.type, blob.size, 25, 14, 25, 14]);
     }),
 );
 
