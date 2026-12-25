@@ -13,24 +13,41 @@ tests/
 ├── benchmarks/swift/
 │   ├── headless/Benchmarks/<Suite>/       # Suites without a window or GPU
 │   └── metal/Benchmarks/MetalBenchmarks/  # Suites on a Metal 4 device, warming one renderer
-└── support/swift/BenchmarkSupport/        # Modes, units, GPU metric
+└── support/swift/BenchmarkSupport/        # Benchmark cases, phases, and units
 ```
 
-- Cases take `<Type>.<member>` of the measured member, with parameters in `tags` under lowerCamelCase keys and values free of spaces and `/`
-- `Benchmark.defaultConfiguration` takes `Measurement.current.configuration(tags:timing:)`, which reads `BENCHMARK_MODE`
 - Benchmark manifests map trait `AllocationCounting` to the dependency's `MallocInterposer` trait and leave out `.defaults`
+- Recorded inputs sit in `Fixtures/` of their suite, beside the script that records them
 
-## [03]-[METAL]
+## [03]-[CASES]
+
+`BenchmarkCase` states an operation of a headless suite by its input, its work, and a check of its answer:
+
+```swift
+BenchmarkCase("find-nearest", "scattered", 100_000, "rectangles", moves: [.instructions, .timed], input: Lookup.init(rectangles:), run: \.nearest) { lookup, found in
+    found == lookup.nearestByScan
+}.register()
+```
+
+- Names read `<operation>/<regime>/<size>-<unit>`, and exports write `_` for `/`
+- `moves` names each phase a case runs in, so a case skips phases its named change moves nothing in
+- `check` reads one answer of a call made after the series and fails the case on a wrong one
+- Checks take their expected value from a source outside the measured code (closed formula, plain search, recorded bytes)
+- Counting phases run a case for 0.1 seconds, as a count repeats from call to call, and the timed phase for 1 second
+- Timed runs refuse a Mac in Low Power Mode or above its nominal thermal state
+
+## [04]-[METAL]
 
 `registerMetalWorkload`, `registerEffect`, and `registerSurfaceEffect` of `MetalRunner.swift` register GPU cases over a shared renderer:
 - Timed, counted, and instruction runs warm until successive medians of 8 GPU samples agree within 5% or warmup reaches its limit
 - Each measured step submits the next frame before awaiting the current frame
 - `gpu_ns` measures only the completed interval beyond its predecessor's end time. Missing and nonpositive intervals fail the case
+- Cases take `<Type>.<member>` of the measured member, with parameters in `tags` under lowerCamelCase keys and values free of spaces and `/`
 - Alternating frames must differ, and the last one must match its warmup digest unless the case `evolves`
 - `prepareOnGPU` runs setup passes (pyramids, lookup tables) once, outside measurement
 - Cold compile samples use a specialization name unique to the run and iteration
 
-## [04]-[RUNS]
+## [05]-[RUNS]
 
 `@rasm/nx-swift` infers a project per benchmark executable, hosted on `metal` where it links Metal, and targets without `BenchmarkPlugin` run without a comparison:
 
@@ -54,7 +71,7 @@ tests/
 - Swift counts depend on the compiler, so every count stays a paired metric and no case holds a counted assertion
 - Profilers attach to a built executable started directly with `BENCHMARK_MODE` and `--filter`
 
-## [05]-[SUITES]
+## [06]-[SUITES]
 
 Each case group names the production change that turns it red and the metric that change moves first:
 - `Appearance` `PerceptualColor.gamutMapped`: `Gamut.maximumChroma(lightness:hue:)` taking more steps, or `gamutMapped` dropping its in-gamut return (`instructions`)

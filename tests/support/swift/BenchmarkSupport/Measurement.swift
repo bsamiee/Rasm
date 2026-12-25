@@ -8,11 +8,19 @@ public enum Measurement: String, CaseIterable, Sendable {
 
     public static let current: Self = {
         let mode = ProcessInfo.processInfo.environment["BENCHMARK_MODE"] ?? Self.timed.rawValue
-        return switch Self(rawValue: mode) {
-        case let measurement?: measurement
+        switch Self(rawValue: mode) {
+        case .timed?:
+            hostConditions.forEach { condition in FileHandle.standardError.write(Data("refused: \(condition)\n".utf8)) }
+            return .timed
+        case let measurement?: return measurement
         case nil: preconditionFailure("Unknown BENCHMARK_MODE \(mode.debugDescription). Expected one of: \(Self.allCases.map(\.rawValue).joined(separator: ", "))")
         }
     }()
+
+    private static var hostConditions: [String] {
+        let host = ProcessInfo.processInfo
+        return (host.thermalState == .nominal ? [] : ["thermal state \(host.thermalState.rawValue) is above nominal"]) + (host.isLowPowerModeEnabled ? ["Low Power Mode is on"] : [])
+    }
 
     public func configuration(
         tags: [String: String] = [:], timing additions: [BenchmarkMetric] = [], from defaults: Benchmark.Configuration = Benchmark.defaultConfiguration
