@@ -11,6 +11,9 @@ private import Synchronization
 private enum TypographyCodingKey: String, CodingKey {
     case faces
     case scale
+    case stackingScale
+    case largeControlScale
+    case minimumPointSize
 }
 
 @MemberwiseInit(.public, optionalsDefaultNil: true) public struct Typography: Codable, Hashable, Sendable {
@@ -109,18 +112,29 @@ private enum TypographyCodingKey: String, CodingKey {
         try decoder.rejectUnknownKeys(TypographyCodingKey.self)
         let fields = try decoder.container(keyedBy: TypographyCodingKey.self)
         self = Self(faces: try fields.decodeIfPresent([Role: Face].self, forKey: .faces) ?? [:], scale: try fields.decodeIfPresent(Scale.self, forKey: .scale))
+        stackingScale = try fields.decodeIfPresent(Double.self, forKey: .stackingScale) ?? stackingScale
+        largeControlScale = try fields.decodeIfPresent(Double.self, forKey: .largeControlScale) ?? largeControlScale
+        minimumPointSize = try fields.decodeIfPresent(CGFloat.self, forKey: .minimumPointSize) ?? minimumPointSize
     }
 
     public func encode(to encoder: any Encoder) throws(any Error) {
         var fields = encoder.container(keyedBy: TypographyCodingKey.self)
+        let standard = Self()
         try fields.encodeIfPresent(faces.isEmpty ? nil : faces, forKey: .faces)
         try fields.encodeIfPresent(scale, forKey: .scale)
+        try fields.encodeIfPresent(stackingScale == standard.stackingScale ? nil : stackingScale, forKey: .stackingScale)
+        try fields.encodeIfPresent(largeControlScale == standard.largeControlScale ? nil : largeControlScale, forKey: .largeControlScale)
+        try fields.encodeIfPresent(minimumPointSize == standard.minimumPointSize ? nil : minimumPointSize, forKey: .minimumPointSize)
     }
 
     public func merging(over inherited: Self?) -> Self {
+        let standard = Self()
         var merged = inherited ?? self
         merged.faces.merge(faces) { _, own in own }
         merged.scale = scale ?? merged.scale
+        merged.stackingScale = stackingScale == standard.stackingScale ? merged.stackingScale : stackingScale
+        merged.largeControlScale = largeControlScale == standard.largeControlScale ? merged.largeControlScale : largeControlScale
+        merged.minimumPointSize = minimumPointSize == standard.minimumPointSize ? merged.minimumPointSize : minimumPointSize
         return merged
     }
 

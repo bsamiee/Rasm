@@ -21,6 +21,12 @@ struct TokensTests {
         expectNoDifference(Typography(faces: [.body: .custom(postScriptName: "NonExistentFontXYZ-Regular")]).font(for: .body), Font.system(.body))
     }
 
+    @Test func aStoredTypographyKeepsItsLimitsAndTakesTheRestFromItsParent() throws {
+        let own = Typography(stackingScale: 1.6, largeControlScale: 1.3, minimumPointSize: 12)
+        expectNoDifference(try JSONDecoder().decode(Typography.self, from: JSONEncoder().encode(own)), own)
+        expectNoDifference(Typography(minimumPointSize: 14).merging(over: own), Typography(stackingScale: 1.6, largeControlScale: 1.3, minimumPointSize: 14))
+    }
+
     @Test func customFontValidationPreservesFixedPitchRequirementAcrossRoles() {
         let typography = Typography(faces: [.body: .custom(postScriptName: "Helvetica"), .code: .custom(postScriptName: "Helvetica")])
         let customBody = Font.custom("Helvetica", size: 13, relativeTo: .body)
