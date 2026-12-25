@@ -237,7 +237,7 @@ public actor ApplicationSession {
         state = .running(InstanceState.Activity(status: .launching, active: instance.isActive, windows: [], usage: nil, statusItems: nil))
         serial = ProcessSerial.of(instance.process.pid)
         queue = DispatchSerialQueue(label: "\(String(reflecting: Self.self)) \(instance.process)")
-        handleStore = HandleStore(instance.process, tables: tables)
+        handleStore = HandleStore(table: tables.appending(component: instance.process.rawValue), limit: policy.handleLimit)
     }
 
     public nonisolated var identity: ApplicationIdentity { ApplicationIdentity(instance.process) }
@@ -273,120 +273,4 @@ public actor ApplicationSession {
     }
 
     private func stamped(_ change: InstanceEvent.Change) -> InstanceEvent { InstanceEvent(instance: instance.process, sequence: sequence, at: .now, change: change) }
-}
-
-extension ApplicationSession {
-    struct HandleStore: ~Copyable {
-        let tableFile: (url: URL, handle: Result<FileDescriptor, AutomationError>)
-        private(set) var locators: OrderedSet<Locator>
-        private(set) var table: [AXUIElement: AccessibilityElement.ID] = [:]
-        private(set) var handles: [AccessibilityElement.ID: AXUIElement] = [:]
-        private var next = 0
-        private var nextSlot = 0
-        private var liveSlots: [AccessibilityElement.ID: Int] = [:]
-        private var liveReferences: OrderedDictionary<Int, (handle: AccessibilityElement.ID, owner: ProcessInstance, receiver: ProcessInstance)> = [:]
-        var located: [Int: AccessibilityElement.ID] = [:]
-        var drawn: [Int: (window: CGWindowID, frame: CGRect)] = [:]
-        var owners: [AccessibilityElement.ID: Int] = [:]
-        var controls: [Int: (control: Control, container: Int)] = [:]
-        var optionOwners: [Int: (control: Int, container: Int)] = [:]
-        var lists: [Int: Int] = [:]
-
-        init(_ process: ProcessInstance, tables: URL) {
-            let url: URL = tables.appending(component: process.rawValue)
-            let opened = Result { () throws(AutomationError) -> (OrderedSet<Locator>, FileDescriptor) in
-                let decoder = JSONDecoder()
-                let lines: [Data] = try AutomationError.catching { try url.ifPresent { try Data(contentsOf: url) } }?.split(separator: UInt8(ascii: "\n")) ?? []
-                let seed = OrderedSet(
-                    try lines.map { line throws(AutomationError) -> Locator in Locator(steps: try AutomationError.catching { try decoder.decode([Locator.Step].self, from: line) }) })
-                try AutomationError.catching { try FileManager.default.createDirectory(at: tables, withIntermediateDirectories: true) }
-                return (
-                    seed,
-                    try AutomationError.catching {
-                        try FileDescriptor.open(FilePath(url.path(percentEncoded: false)), .writeOnly, options: [.append, .create, .closeOnExec], permissions: .ownerReadWrite)
-                    }
-                )
-            }
-            (locators, tableFile) =
-                switch opened {
-                case .success((let seed, let descriptor)): (seed, (url, .success(descriptor)))
-                case .failure(let error): ([], (url, .failure(error)))
-                }
-        }
-
-        deinit {
-            switch tableFile.handle {
-            case .success(let descriptor):
-                do { try descriptor.close() } catch { Logger(label: String(reflecting: ApplicationSession.self)).error("Failed to close locator table descriptor", error: error) }
-            case .failure: ()
-            }
-        }
-
-        // --- [INTERNING]
-
-        mutating func intern(_ element: AXUIElement) -> AccessibilityElement.ID {
-            let id = table[element] ?? AccessibilityElement.ID(rawValue: next)
-            (table[element], handles[id], next) = (id, element, max(next, id.rawValue + 1))
-            return id
-        }
-
-        mutating func intern(_ locator: Locator) -> (ref: Int, refused: AutomationError?) {
-            let (inserted, ref) = locators.append(locator)
-            return (
-                ref,
-                inserted
-                    ? Result { () throws(AutomationError) -> Int in
-                        let handle = try tableFile.handle.get()
-                        let line = try AutomationError.catching { try JSONEncoder(outputFormatting: .withoutEscapingSlashes, dateEncodingStrategy: .fractionalISO8601).encodeLine(locator.steps) }
-                        return try AutomationError.catching { try handle.writeAll(line) }
-                    }[case: \.failure] : nil
-            )
-        }
-
-        mutating func forget(_ element: AXUIElement) {
-            switch table.removeValue(forKey: element) {
-            case let id?:
-                (handles[id], owners[id]) = (nil, nil)
-                switch liveSlots.removeValue(forKey: id) {
-                case let slot?: _ = liveReferences.removeValue(forKey: slot)
-                case nil: ()
-                }
-            case nil: ()
-            }
-        }
-
-        func element(_ ref: Int) -> AXUIElement? { located[ref].flatMap { id in handles[id] } }
-
-        func locator(_ ref: Int) -> Locator? { locators.indices.contains(ref) ? locators[ref] : nil }
-
-        // --- [REFERENCES]
-
-        var liveHandleIDs: some Collection<AccessibilityElement.ID> { liveSlots.keys }
-
-        mutating func bind(_ target: ScopedQueryElement, limiting limit: Int) -> Int {
-            let handle = intern(target.element)
-            let slot =
-                switch liveSlots[handle].flatMap({ slot in liveReferences.removeValue(forKey: slot).map { (slot, $0) } }) {
-                case (let slot, let previous)? where previous.owner == target.owner && previous.receiver == target.receiver: slot
-                case .some, nil: nextSlot
-                }
-            nextSlot = max(nextSlot, slot + 1)
-            liveSlots[handle] = slot
-            liveReferences[slot] = (handle, target.owner, target.receiver)
-            let excess = max(0, liveReferences.count - limit)
-            let retired = liveReferences.values.prefix(excess).map(\.handle)
-            retired.forEach { handle in liveSlots[handle] = nil }
-            liveReferences.removeFirst(excess)
-            return slot
-        }
-
-        func target(in slot: Int, ownedBy scope: ProcessInstance) -> ScopedQueryElement? {
-            liveReferences[slot].flatMap { held in
-                switch handles[held.handle].flatMap({ element in ScopedQueryElement(element, in: scope) }) {
-                case let target? where target.owner == held.owner && target.receiver == held.receiver: target
-                case .some, nil: nil
-                }
-            }
-        }
-    }
 }

@@ -221,20 +221,18 @@ extension ApplicationSession {
 
     func intern(_ element: AXUIElement) -> AccessibilityElement.ID { handleStore.intern(element) }
 
-    func intern(_ locator: Locator) -> Int {
-        let (ref, refused) = handleStore.intern(locator)
-        switch refused {
-        case let failure?: send(.failure(failure))
-        case nil: ()
-        }
-        return ref
+    func intern(_ locator: Locator) -> Int { handleStore.intern(locator) }
+
+    func intern(_ locators: [Locator]) -> [Int] {
+        defer { saveLocators() }
+        return locators.map { locator in intern(locator.stored) }
     }
 
-    func intern(_ locators: [Locator]) -> [Int] { locators.map { locator in intern(locator.stored) } }
+    func saveLocators() { do throws(AutomationError) { try handleStore.save() } catch { send(.failure(error)) } }
 
     var pasteboardReference: Int? { handleStore.locators.firstIndex(of: Pasteboard.locator(of: .general).stored) }
 
-    func reference(of element: AXUIElement) -> Int? { handleStore.table[element].flatMap { id in handleStore.owners[id] } }
+    func reference(of element: AXUIElement) -> Int? { handleStore.identities[element].flatMap { id in handleStore.owners[id] } }
 
     func root(of locator: Locator) -> AccessibilityElement.ID? { handleStore.locators.firstIndex(of: Locator(steps: Array(locator.steps.prefix(1)))).flatMap { ref in handleStore.located[ref] } }
 
@@ -253,17 +251,18 @@ extension ApplicationSession {
             }
         }
         handleStore.lists.merge(listed) { _, read in read }
+        saveLocators()
         pruneHandles()
     }
 
     func pruneHandles() {
         let live: Set<AccessibilityElement.ID>? =
-            handleStore.table.count > policy.handleLimit
+            handleStore.identities.count > policy.handleLimit
             ? Set(handleStore.located.values).union(handleStore.liveHandleIDs).union(
-                ([applicationElement] + reconciliation.notifiedWindows.values).compactMap { element in handleStore.table[element] }) : nil
+                ([applicationElement] + reconciliation.notifiedWindows.values).compactMap { element in handleStore.identities[element] }) : nil
         switch live {
         case let live?:
-            handleStore.table.compactMap { element, id in live.contains(id) ? nil : element }.forEach { element in handleStore.forget(element) }
+            handleStore.identities.compactMap { element, id in live.contains(id) ? nil : element }.forEach { element in handleStore.forget(element) }
             reconciliation.walked = reconciliation.walked.filter { id, _ in live.contains(id) }
         case nil: ()
         }
@@ -346,7 +345,7 @@ extension ApplicationSession {
         let settled: Set<AXUIElement> = Set(scrollers.map(\.element) + restated.map(\.element))
         let rewalked: [AXUIElement] = marked.filter { element, held in
             let creation = !held.names.isDisjoint(with: passiveSessionNotifications)
-            let read: Bool = !creation && handleStore.table[element].flatMap { id in reconciliation.walked[id] }.map { walked in walked > held.since } == true
+            let read: Bool = !creation && handleStore.identities[element].flatMap { id in reconciliation.walked[id] }.map { walked in walked > held.since } == true
             let unknownFocus: Bool = reference(of: element).flatMap(holder) == nil && (held.names.contains(.focusedUIElementChanged) || !held.names.isDisjoint(with: windowSelectionNotifications))
             return !read && (!held.names.isDisjoint(with: tracking.invalidatingNotifications) || unknownFocus || (held.names.contains(.valueChanged) && !settled.contains(element)))
         }.map(\.key)
@@ -415,7 +414,7 @@ extension ApplicationSession {
         }
         let climbTargets: [AXUIElement] = decoded.compactMap(\.parentElement)
         let climbed = await accessibility.access(climbTargets) {
-            [table = handleStore.table, owners = handleStore.owners, containers = open, limit = policy.lineageLimit, surfaceRoles = Self.surfaceRoles, dialogSubroles = Self.dialogSubroles] target
+            [table = handleStore.identities, owners = handleStore.owners, containers = open, limit = policy.lineageLimit, surfaceRoles = Self.surfaceRoles, dialogSubroles = Self.dialogSubroles] target
                 throws(WindowServerError) -> AncestorScope? in
             Swift.sequence(state: (next: Optional(target), seen: Set<AXUIElement>(), steps: limit)) { state -> AncestorScope?? in
                 switch (state.next, state.steps > 0) {

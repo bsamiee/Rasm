@@ -127,8 +127,8 @@ extension ApplicationSession {
         demanded.finish()
         let retired: URL? =
             switch state {
-            case .exited: handleStore.tableFile.url
-            case .running where instance.process.hasExited, .failed where instance.process.hasExited: handleStore.tableFile.url
+            case .exited: handleStore.table.url
+            case .running where instance.process.hasExited, .failed where instance.process.hasExited: handleStore.table.url
             case .running, .failed: nil
             }
         switch retired {

@@ -577,7 +577,7 @@ extension ApplicationSession {
 
     func bind(_ element: AXUIElement) -> ElementReference? { (policy.handleLimit > 0 ? ScopedQueryElement(element, in: instance.process) : nil).map(bind) }
 
-    private func bind(_ target: ScopedQueryElement) -> ElementReference { ElementReference(session: referenceScope, slot: handleStore.bind(target, limiting: policy.handleLimit)) }
+    private func bind(_ target: ScopedQueryElement) -> ElementReference { ElementReference(session: referenceScope, slot: handleStore.bind(target)) }
 
     func element(_ reference: ElementReference) throws(AutomationError) -> AXUIElement { try scopedElement(reference).element }
 
