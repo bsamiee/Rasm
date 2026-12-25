@@ -142,7 +142,7 @@ extension ApplicationSession {
             }
             let shown: [CGWindowID: URL] = documents()
             let recognitionPolicy = policy.recognition
-            let nameless = nameControls ? shots.map { shot in namelessPictures(in: shot[case: \.success]?.windows ?? []) } : []
+            let nameless = nameControls ? shots.map { shot in namelessPictures(in: (try? shot.get())?.windows ?? []) } : []
             let frames: [Result<Capture, AutomationError>] = await Array(shots.enumerated()).concurrentMap { index, shot in
                 await Result { () async throws(AutomationError) -> Capture in
                     let (captured, windows) = try shot.get()
