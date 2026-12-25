@@ -212,11 +212,42 @@ internal sealed partial class FolderInterpreter : StoreInterpreter {
     private IO<SidecarEntry> Metadata(FilePath path, FileStream stream, long bytes, DateTime at, Option<(ulong VolumeId, ulong FileId)> fileId)
         => from meta in IO.lift(Beside(path, FolderAddress.Meta))
            from confined in IO.lift(() => _address.Confined(meta))
-           from found in FilePublication.Read(meta, Sidecar.Codec)
+           from found in Recorded(meta)
            from matched in found.Match(Some: sidecar => sidecar.Match(stream, bytes, at.Ticks, fileId), None: static () => IO.pure(Option<SidecarEntry>.None))
            from entry in matched.Map(static held => IO.pure(held)).IfNone(() => HashedStream(stream, DigestKind.Xxh128).Map(hashed =>
                new SidecarEntry(Revision.Of(hashed.Digest), None, at.ToInstant(), hashed.ByteCount, at.Ticks, hashed.Digest, new BlobHeaders()) { FileId = fileId }))
            select entry;
+
+    private IO<Option<Sidecar>> Recorded(FilePath meta)
+        => _address.Owner switch {
+            FolderOwner.Store => FilePublication.Read(meta, Sidecar.Codec),
+            FolderOwner.Caller => IO.pure(Option<Sidecar>.None),
+        };
+
+    private IO<Unit> Record(FilePath meta, Sidecar sidecar)
+        => _address.Owner switch {
+            FolderOwner.Store => FilePublication.Write(meta, sidecar, Sidecar.Codec, FileWriteMode.Overwrite, Contained),
+            FolderOwner.Caller => unitIO,
+        };
+
+    private IO<Unit> Unrecorded(FilePath meta)
+        => _address.Owner switch {
+            FolderOwner.Store => IO.lift(() => File.Delete(meta)),
+            FolderOwner.Caller => unitIO,
+        };
+
+    private Revision Revised(ContentDigest digest, Instant stamp)
+        => _address.Owner switch {
+            FolderOwner.Store => Revision.Next(stamp),
+            FolderOwner.Caller => Revision.Of(digest),
+        };
+
+    private IO<bool> Landed(FileReceipt receipt, FilePath destination)
+        => _address.Owner switch {
+            FolderOwner.Store => IO.lift(Beside(destination, FolderAddress.Meta)).Bind(Recorded).Map(sidecar =>
+                sidecar.Exists(meta => receipt.Revision == Some(meta.Current.Revision) && receipt.FileId == meta.Current.FileId)),
+            FolderOwner.Caller => IO.pure(value: true),
+        };
 
     private IO<Option<(FilePath Path, SidecarEntry Entry)>> Probed(Seq<FilePath> paths)
         => paths.FoldWhileM(Option<(FilePath Path, SidecarEntry Entry)>.None, (absent, path) => Entry(path).Map(found => found.Match(
@@ -255,9 +286,9 @@ internal sealed partial class FolderInterpreter : StoreInterpreter {
                 .Bind(_ => IO.lift(verified.Complete()))
                 .Map(static _ => unit));
 
-    private static IO<Unit> Deleted(FilePath path)
+    private IO<Unit> Deleted(FilePath path)
         => FilePublication.OffUi(IO.lift(() => File.Delete(path)).Bind(_ => FilePublication.AfterClaim(
-            IO.lift(Beside(path, FolderAddress.Meta)).Bind(static meta => IO.lift(() => File.Delete(meta))), path)));
+            IO.lift(Beside(path, FolderAddress.Meta)).Bind(meta => Unrecorded(meta)), path)));
 
     private IO<T> Digested<T>(FolderPath folder, DigestKind digest, Func<Stream, IO<Unit>> encode, Func<(FilePath Path, ContentDigest Digest, long ByteCount), IO<T>> publish)
         => IO.lift(() => _address.Confined(folder)).Bind(_ => FilePublication.Staged(
@@ -274,6 +305,7 @@ internal sealed partial class FolderInterpreter : StoreInterpreter {
         Func<SidecarEntry, IO<Unit>>? accepted = null, string? key = null, bool durable = false)
         => Locked(
             target.Folder,
+            _address.Owner,
             from found in current
             let prior = found.Map(static held => held.Entry)
             from tested in IO.lift(Tested(when, prior, target))
@@ -281,21 +313,21 @@ internal sealed partial class FolderInterpreter : StoreInterpreter {
             from fileId in FilePublication.Identity(staged.Path)
             from valid in IO.lift(Fault.Unless(seal.ForAll(receipt => fileId.IsSome && receipt.FileId == fileId), StorageReason.Corrupt, staged.Path))
             from stamp in Now
-            let revision = seal.Bind(static receipt => receipt.Revision).IfNone(() => Revision.Next(stamp))
+            let revision = seal.Bind(static receipt => receipt.Revision).IfNone(() => Revised(staged.Digest, stamp))
             let entry = new SidecarEntry(revision, schemaVersion, stamp, staged.ByteCount, written, staged.Digest, headers) { FileId = fileId }
             let receipt = entry.Receipt(key ?? target.To())
             from meta in IO.lift(Beside(target, FolderAddress.Meta))
-            from previousSidecar in FilePublication.Read(meta, Sidecar.Codec)
+            from previousSidecar in Recorded(meta)
             from touched in Touched(target.Folder)
-            from sidecar in FilePublication.Write(meta, new Sidecar(entry, prior), Sidecar.Codec, FileWriteMode.Overwrite, Contained)
+            from sidecar in Record(meta, new Sidecar(entry, prior))
             from content in FilePublication.PublishReady(
                     staged.Path,
                     target,
                     when.Exists(static held => held is Precondition.Absent) ? FileWriteMode.CreateNew : FileWriteMode.Overwrite,
                     durable || seal.IsSome ? _address.Durability : Flushing,
                     Some(previousSidecar.Match(
-                        Some: kept => FilePublication.Write(meta, kept, Sidecar.Codec, FileWriteMode.Overwrite, Contained),
-                        None: () => FilePublication.OffUi(IO.lift(() => File.Delete(meta)) | @catch(FilePublication.Missing, static _ => IO.pure(unit))))),
+                        Some: kept => Record(meta, kept),
+                        None: () => FilePublication.OffUi(Unrecorded(meta) | @catch(FilePublication.Missing, static _ => IO.pure(unit))))),
                     Some(Touched(target.Folder, receipt).Bind(_ => accepted?.Invoke(entry) ?? unitIO)),
                     receipt)
             from superseded in FilePublication.AfterClaim(found.Filter(held => held.Path != target)
@@ -313,7 +345,7 @@ internal sealed partial class FolderInterpreter : StoreInterpreter {
             .Bind(found => IO.lift(found.ToFin(Fault.Of(StorageReason.PreconditionFailed, key, inner: error))));
 
     private IO<bool> Removed(FolderPath folder, IO<Option<(FilePath Path, SidecarEntry Entry)>> current, Option<Precondition> when) {
-        return IO.lift(() => _address.Confined(folder)).Bind(_ => Locked(folder,
+        return IO.lift(() => _address.Confined(folder)).Bind(_ => Locked(folder, _address.Owner,
             from found in current
             from tested in IO.lift(Tested(when, found.Map(static held => held.Entry), folder))
             from deleted in found.Traverse(Remove).As()
@@ -325,11 +357,11 @@ internal sealed partial class FolderInterpreter : StoreInterpreter {
 
     // --- [LOCKS]
 
-    internal static IO<T> Locked<T>(FolderPath folder, IO<T> body)
+    internal static IO<T> Locked<T>(FolderPath folder, FolderOwner owner, IO<T> body)
         => Serialized(folder.To(),
             from created in FilePublication.OffUi(IO.lift(() => Directory.CreateDirectory(folder)))
             from lockPath in IO.lift(FilePath.From(Path.Join(folder.To(), FolderAddress.Lock)))
-            from value in StageLock.WaitAcquire(lockPath, unlinkOnDispose: false).Using(_ => body, static (lease, result) => Released(IO.lift(lease.Dispose), result))
+            from value in StageLock.WaitAcquire(lockPath, unlinkOnDispose: owner is FolderOwner.Caller).Using(_ => body, static (lease, result) => Released(IO.lift(lease.Dispose), result))
             select value);
 
     private static IO<T> Serialized<T>(string key, IO<T> body)

@@ -117,6 +117,7 @@ internal sealed record RenderQueue(Seq<QueuedRender> Entries, OutputCapture Outp
     public RenderQueue Duplicated(Guid id)
         => Entries.Find(entry => entry.Id == id).Map(entry => {
             string name = Enumerable.InfiniteSequence(2, 1).Select(number => string.Create(CultureInfo.InvariantCulture, $"{entry.Label} {number}"))
+                .Prepend(DarkroomWords.Write(LocalText.Culture, "Views.Copy", ("view", entry.Label)))
                 .First(label => !Entries.Exists(other => string.Equals(other.Label, label, StringComparison.OrdinalIgnoreCase)));
             QueuedRender copy = entry with { Id = Guid.CreateVersion7(), Name = Some(name) };
             return this with { Entries = Entries.Bind(held => held.Id == id ? Seq(held, copy) : Seq(held)) };

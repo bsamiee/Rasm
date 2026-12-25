@@ -82,13 +82,11 @@ public static partial class FilePublication {
             from durable in AfterClaim(Flushed(Seq(parents.Source, parents.Destination), durability), target)
             select unit).Uninterrupted;
 
-    public static IO<T> Serialized<T>(FolderPath folder, NamePart purpose, IO<T> body) {
-        FolderAddress address = new(folder);
-        return from gate in IO.lift(address.Staged<FolderPath>(purpose.To()))
-               from confined in IO.lift(() => address.Confined(gate))
-               from value in FolderInterpreter.Locked(gate, body)
-               select value;
-    }
+    public static IO<T> Serialized<T>(FolderAddress address, NamePart purpose, IO<T> body)
+        => from gate in IO.lift(address.Staged<FolderPath>(purpose.To()))
+           from confined in IO.lift(() => address.Confined(gate))
+           from value in FolderInterpreter.Locked(gate, address.Owner, body)
+           select value;
 
     internal static IO<Unit> PublishReady(FilePath staged, FilePath target, FileWriteMode mode, Durability durability, Option<IO<Unit>> refused = default,
         Option<IO<Unit>> accepted = default, object? evidence = null)

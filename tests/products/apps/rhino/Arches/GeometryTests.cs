@@ -77,13 +77,14 @@ public sealed class GeometryTests {
                 Row = new Arcade(bays) { Pier = Some(3d) },
             };
             using Shapes<Brep> openings = await RhinoHost.RunAsync(ArchGeometry.Voids(ModelGrid.Model, arch, new Interval(-1d, depth)));
-            double face = 18d * double.Pi + 12d * stilt;
+            double sill = 2d * ModelGrid.Model.Absolute;
+            double face = 18d * double.Pi + 12d * (stilt + sill);
             Assert.Equal(bays, openings.Values.Count);
             Assert.All(openings.Values, (bay, index) => {
                 BoundingBox bounds = bay.GetBoundingBox(accurate: true);
                 Assert.True(bay.IsSolid);
                 Assert.Equal(face * (depth + 1d), bay.GetVolume(), face * ModelGrid.Model.Absolute);
-                RhinoHost.PointsClose(new(13d * index - 6d, 0d, -depth), bounds.Min, ModelGrid.Model.Absolute);
+                RhinoHost.PointsClose(new(13d * index - 6d, -sill, -depth), bounds.Min, ModelGrid.Model.Absolute);
                 RhinoHost.PointsClose(new(13d * index + 6d, stilt + 6d, 1d), bounds.Max, ModelGrid.Model.Absolute);
             });
         }, iter: 8);

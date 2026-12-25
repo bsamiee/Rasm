@@ -9,10 +9,12 @@ using Rasm.Imaging.Effects;
 using Rasm.Metal.Pipelines;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Render.Frames;
 using Rasm.RhinoCommon.Render.Settings;
 using Rasm.RhinoCommon.UI.Panes;
 using Rasm.RhinoCommon.Viewport.Cameras;
+using Rasm.RhinoCommon.Viewport;
 using Rasm.Skia.Editing.Values;
 using Rasm.Skia.Editing;
 using Rasm.Skia.Layout;
@@ -128,7 +130,7 @@ public sealed class KeptFrameTests(Studio studio) {
             from shrunkDepth in proxy.Read(Depth)
             from added in IO.lift(() => doc.Objects.AddPoint(Point3d.Origin))
             from stamp in DocumentEvents.Stamp(doc)
-            from sized in IO.lift(camera.Sized(region.Size))
+            from sized in IO.lift(prior.Camera.Cropped(region))
             from tile in RenderFrame.Create(doc, sized)
             from channels in tile.Add(prior.Channels)
             from painted in tile.Write(RenderWindow.StandardChannels.RGBA, tileBounds, patch)
@@ -207,11 +209,12 @@ public sealed class KeptFrameTests(Studio studio) {
                 canvas.Write(RenderWindow.StandardChannels.RGBA, area, PixelSamples.Create(size.Width, size.Height, color)
                     .AsMemory().Cast<Vector4, float>().AsMemory2D(size.Height, size.Width * 4))
                     .Bind(_ => use(original.Patched(canvas, area, feather: 0))))
-            let picture = new PictureReading(Some(colors[0])) { Previous = Some(colors[1]) }
+            from tolerances in Tolerances.Read(doc)
+            let picture = new PictureReading(Some(colors[0])) { Previous = Some(colors[1]), Tolerance = Some(tolerances) }
             let session = new SessionView(new Stage(SKRect.Create(size.Width, size.Height), 1f), PanelState.Docked, DarkroomInterface.Picture, Hidden: false)
             from pairs in Seq(0.25f, 0.75f).MapM(position =>
                 from x in IO.lift(Fraction.Validated(position))
-                let split = new FrameKey.Line(new UnitLine(UnitPoint.Top with { X = x }, UnitPoint.Bottom with { X = x }))
+                let split = new FrameKey.Line(new UnitLine(UnitPoint.Bottom with { X = x }, UnitPoint.Top with { X = x }))
                 let view = new DarkroomView { Entry = Some(entry.Id), Tool = Some<PictureTool>(new PictureTool.Compare(split, new CompareSide.Prior())) }
                 let room = Studio.Room(doc) with { Stack = EffectChain.Empty, Picture = picture, View = view }
                 from shown in use(RenderPicture.Shown(PictureCache.Of(doc), room, colors[0], room.Shown(session))(size))
@@ -277,7 +280,9 @@ public sealed class KeptFrameTests(Studio studio) {
             let orbited = viewport.CameraLocation
             from found in KeptFrames.Find(doc, entry.Id, 0, KeptSize.Picture)
             from proxy in use(IO.lift(found.ToFin(Error.New("No kept preview"))))
-            from returned in new PictureReading(Some(proxy)).Approach(doc)
+            from returned in RhinoHost.Observed(
+                Viewports.Changed(doc).Choose(_ => viewport.CameraLocation.DistanceTo(origin) <= RhinoMath.SqrtEpsilon ? Some(unit) : None),
+                new PictureReading(Some(proxy)).Approach(doc))
             select (origin, focus, orbited, viewport.CameraLocation, viewport.CameraTarget)).OnMainThread);
 
         Assert.NotEqual(start, away);

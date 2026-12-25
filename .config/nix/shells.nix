@@ -7,6 +7,7 @@
       inherit (config.devShells.default) versions;
       sysroot = pkgs.local.llvm-sysroot;
       inherit (sysroot) llvmPackages;
+      blenderRoot = config.devEnvs.blender.python.project;
       pythonBuild = {
         nativeLibs = [
           pkgs.hdf5_2
@@ -64,17 +65,13 @@
             LANG = "en_US.UTF-8";
             NODE_OPTIONS = "--disable-warning=ExperimentalWarning";
             NX_ISOLATE_PLUGINS = "false";
-            NX_PARALLEL = "50%";
+            NX_PARALLEL = if isLinux then "100%" else "50%";
             SHELLCHECK_OPTS = "--enable=all --exclude=SC2249 --external-sources --shell=bash";
             SWIFT_BACKTRACE = "enable=yes,interactive=no,warnings=suppressed";
             TOMBI_CACHE_HOME = "$XDG_CACHE_HOME/tombi";
             TZ = "America/Chicago";
           };
-          setup.assets = ''
-            target=../Rasm-Assets
-            [[ -d $target ]] || target="$(git rev-parse --path-format=absolute --git-common-dir)/../$target"
-            [[ -e assets || -L assets || ! -d $target ]] || ln -s -- "$target" assets
-          '';
+          links.assets = ''$(git -C "$PRJ_ROOT" rev-parse --path-format=absolute --git-common-dir)/../../Rasm-Assets'';
         };
 
         # --- [TEXT]
@@ -413,8 +410,10 @@
             "dotnet-diagnostics"
             "python"
             "cpp"
+            "swift"
             "ts"
             "browser"
+            "deploy"
           ]
           ++ lib.optional isDarwin "apple";
           packages = [
@@ -423,7 +422,6 @@
             pkgs.gh-actions-lock
             pkgs.local.jscpd
             pkgs.local.pkl
-            pkgs.local.pulumi
             pkgs.local.tombi
             pkgs.nixfmt
             pkgs.shellcheck
@@ -449,6 +447,180 @@
           "dotnet-diagnostics"
           "cpp"
         ];
+      };
+
+      # --- [SANDBOX]
+
+      devSandbox = {
+        drivers = isLinux;
+        programs = [
+          "nx"
+          "npx"
+          "oxlint"
+          "tsc"
+          "vitest"
+          "pytest"
+          pkgs.local.ty
+          pkgs.local.hk
+          pkgs.local.docker-client
+        ];
+        definition = {
+          project.name = "rasm";
+          sandbox = {
+            machine = "large";
+            environment = "rasm";
+          };
+          sync.history = "full";
+          build.output_dirs = [
+            ".artifacts"
+            ".cache/.build"
+          ];
+          run = {
+            script = "flakenv exec --";
+            github_token = true;
+            pass_env = [
+              "CI"
+              "NX_BASE"
+              "NX_HEAD"
+              "NX_SKIP_NX_CACHE"
+              "NX_VERBOSE_LOGGING"
+              "BENCH_BATCHES"
+              "DOPPLER_TOKEN"
+              "GITHUB_REF"
+              "GITHUB_SHA"
+              "GOOGLE_CREDENTIALS"
+            ];
+            env = {
+              CALLER_PLATFORM = pkgs.stdenv.hostPlatform.node.platform;
+              CARGO_INCREMENTAL = "1";
+              IMAGE_ROOTS = "$HOME/.local/share/pnpm /usr/local/cargo $HOME/.nuget/packages $PWD/.venv $PWD/${blenderRoot}/.venv";
+              NODE_COMPILE_CACHE = "$HOME/.cache/node-compile-cache";
+              OTEL_EXPORTER_OTLP_TIMEOUT = "2000";
+              OTEL_RESOURCE_ATTRIBUTES = "host.name=boat,boat.sandbox.name=$BOATPARTY_MEMBER";
+              UV_LINK_MODE = "copy";
+              UV_NO_CACHE = "1";
+              __VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS = ".on.boat.dev";
+              pnpm_config_store_dir = "$HOME/.local/share/pnpm/store";
+            };
+          };
+          setup = [
+            {
+              name = "machine-id";
+              check = ''cmp -s "$HOME/.local/state/machine-id" /etc/machine-id'';
+              run = ''
+                set -eu
+                kept="$HOME/.local/state/machine-id"
+                test -s "$kept" || install -D -m 444 /etc/machine-id "$kept"
+                sudo mount --bind "$kept" /etc/machine-id
+              '';
+            }
+            {
+              name = "images";
+              check = ''find "$HOME/.local/images" -name '*.sqsh' 2>/dev/null | xargs -r -d '\n' -n1 basename -s .sqsh | xargs -r -d '\n' -n1 systemd-escape -u -p | xargs -r -d '\n' -n1 mountpoint -q'';
+              run = ''
+                set -eu
+                attach() {
+                    target="$(systemd-escape -u -p "$(basename -s .sqsh "$1")")"
+                    lower="/run/images$target"
+                    upper="/var/tmp/images$target"
+                    sudo mkdir -p "$lower" "$upper/upper" "$upper/work"
+                    mkdir -p "$target" 2>/dev/null || sudo mkdir -p "$target"
+                    mountpoint -q "$lower" || sudo mount -t squashfs -o loop,ro "$1" "$lower"
+                    sudo chown --reference="$lower" "$upper/upper"
+                    sudo chmod --reference="$lower" "$upper/upper"
+                    mountpoint -q "$target" || sudo mount -t overlay overlay -o "lowerdir=$lower,upperdir=$upper/upper,workdir=$upper/work" "$target"
+                }
+                find "$HOME/.local/images" -name '*.sqsh' | while read -r image; do attach "$image"; done
+              '';
+            }
+            {
+              name = "sysctl";
+              run = "sudo sysctl -q --system";
+            }
+            {
+              name = "docker";
+              check = "docker info >/dev/null 2>&1";
+              run = "timeout 180 sh -c 'until docker info >/dev/null 2>&1; do sleep 1; done'";
+            }
+          ];
+          ensure = [
+            {
+              name = "snapshot-scope";
+              check = ''test -f "$HOME/.boatignore" && printf "%s\n" $IMAGE_ROOTS | grep -v "^$HOME/" | xargs -r -I{} test -f {}/.boatignore'';
+              run = ''
+                set -eu
+                {
+                    printf '%s\n' $IMAGE_ROOTS | grep "^$HOME/" | sed "s|^$HOME||; s|\$|/|"
+                    printf '/%s/.cache/.build/**/incremental/\n' "''${PWD#"$HOME"/}"
+                } > "$HOME/.boatignore"
+                printf '%s\n' $IMAGE_ROOTS | grep -v "^$HOME/" | while read -r root; do
+                    sudo install -d -o "$(id -u)" -g "$(id -g)" "$root"
+                    printf '%s\n' '*' '!.boatignore' > "$root/.boatignore"
+                done
+              '';
+            }
+            {
+              name = "workspace";
+              key_files = [
+                "flake.lock"
+                "pnpm-lock.yaml"
+                "uv.lock"
+              ];
+              timeout_seconds = 3600;
+              check = ''
+                test -x .venv/bin/python && test -d node_modules && git ls-files -z -- package.json '*/package.json' |
+                    perl -MFile::Basename -0ne 'chomp; s{package\.json$}{node_modules}; for (glob("$_/* $_/\@*/*")) { my $t = readlink // next; my $p = $t =~ m{^/} ? $t : dirname("$ENV{PWD}/$_") . "/$t"; 1 while $p =~ s{/[^/]+/\.\./}{/}; index($p, "$ENV{pnpm_config_store_dir}/") or -f "$p/package.json" or exit 1 }'
+              '';
+              run = ''
+                [ "''${BOATPARTY_ENSURE_REPAIR:-0}" = 0 ] || git ls-files -z -- package.json '*/package.json' | xargs -0 dirname -z | xargs -0 -I{} rm -rf {}/node_modules
+                flakenv exec -- dev-setup
+              '';
+            }
+            {
+              name = "sysctl-file";
+              check = "test -f /etc/sysctl.d/90-sandbox.conf";
+              run = ''printf '%s\n' 'kernel.perf_event_paranoid = 1' 'kernel.yama.ptrace_scope = 0' | sudo tee /etc/sysctl.d/90-sandbox.conf >/dev/null && sudo sysctl -q --system'';
+            }
+            {
+              name = "assets";
+              check = "test -e ../Rasm-Assets/fonts/perso-arabic/corpus.toml";
+              run = ''
+                set -eu
+                test -d ../Rasm-Assets || git clone --filter=blob:none --sparse https://github.com/bsamiee/Rasm-Assets ../Rasm-Assets
+                git -C ../Rasm-Assets sparse-checkout set --no-cone /fonts/perso-arabic/corpus.toml /fonts/perso-arabic/naskh/Bawwab/Bawwab-Regular.ttf /fonts/perso-arabic/naskh/Mansub/Mansub-Regular.ttf
+                git -C ../Rasm-Assets pull --ff-only
+              '';
+            }
+            {
+              name = "blender";
+              key_files = [
+                "flake.lock"
+                "${blenderRoot}/uv.lock"
+              ];
+              timeout_seconds = 1800;
+              check = "test -x ${blenderRoot}/.venv/bin/python";
+              run = "flakenv exec --dev-shell blender -- dev-setup ${baseNameOf blenderRoot}";
+            }
+          ];
+          base = {
+            max_age_hours = 24;
+            warm = ''
+              set -eu
+              flakenv exec -- nx show projects >/dev/null
+              flakenv exec -- cargo fetch --locked
+              flakenv exec -- pnpm store prune
+              mkdir -p "$HOME/.local/images"
+              pack() {
+                  image="$HOME/.local/images/$(systemd-escape -p "$1")"
+                  sudo mksquashfs "$1" "$image.new" -comp zstd -Xcompression-level 3 -b 1M -noappend -no-progress -quiet
+                  sudo chown "$(id -u):$(id -g)" "$image.new"
+                  mv "$image.new" "$image.sqsh"
+                  mountpoint -q "$1" || sudo find "$1" -mindepth 1 ! -name .boatignore -delete
+              }
+              for root in $IMAGE_ROOTS; do pack "$root"; done
+            '';
+          };
+        };
       };
 
       # --- [PACKAGES]

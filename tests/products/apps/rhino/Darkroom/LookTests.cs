@@ -54,12 +54,15 @@ public sealed class LookTests(Fixtures fixtures) {
         Look.Stack stack = new(Guid.NewGuid(), "Paper", LookPlace.Document, EffectChain.Validated([film]).ThrowIfFail());
         LookLibrary library = LookLibrary.Validated([.. StandardLooks.All, single, stack], hasStudioFolder: false).ThrowIfFail();
         DarkroomState room = Studio.Room(doc) with { Looks = library };
-        Seq<TestBand> bands = await RhinoHost.RunAsync(IO.lift(() => new TestStrip(new StripSource.Looks()).Bands(room).Strict()).OnMainThread);
+        TestStrip strip = new(new StripSource.Looks());
+        Seq<Seq<TestBand>> pages = await RhinoHost.RunAsync(IO.lift(() =>
+            toSeq(Enumerable.Range(0, strip.PageCount(room))).Map(page => (strip with { Page = page }).Bands(room).Strict()).Strict()).OnMainThread);
+        Seq<TestBand> looks = pages.Bind(static page => page.Tail);
 
-        Assert.True(bands[0].Chain.IsNone);
-        Assert.Equal(library.Stacks.Map(static look => look.Name), bands.Tail.Map(static band => band.Label));
-        Assert.All(bands.Tail, static band => Assert.True(band.Chain.IsSome));
-        Assert.Equal(Seq(film), Assert.Single(bands[bands.Count - 1].Chain.ToSeq()).Effects);
+        Assert.All(pages, static page => Assert.True(page[0].Chain.IsNone));
+        Assert.Equal(library.Stacks.Map(static look => look.Name), looks.Map(static band => band.Label));
+        Assert.All(looks, static band => Assert.True(band.Chain.IsSome));
+        Assert.Equal(Seq(film), Assert.Single(looks[looks.Count - 1].Chain.ToSeq()).Effects);
         Assert.Contains(single, library.Fitting(film.Kind));
     }
 
@@ -96,7 +99,9 @@ public sealed class LookTests(Fixtures fixtures) {
             from afterSeeding in EffectList.Read(doc)
             from library in LookLibrary.Read(doc)
             let room = Studio.Room(doc) with { Looks = library, ActiveLook = Some(first.Id) }
-            let band = Assert.Single(new TestStrip(new StripSource.Looks()).Bands(room), item => string.Equals(item.Label, next.Name, StringComparison.Ordinal))
+            let strip = new TestStrip(new StripSource.Looks())
+            let band = Assert.Single(toSeq(Enumerable.Range(0, strip.PageCount(room))).Bind(page => (strip with { Page = page }).Bands(room)),
+                item => string.Equals(item.Label, next.Name, StringComparison.Ordinal))
             let before = doc.GetUndoRecords().Length
             let offset = RhinoApp.CommandHistoryWindowText.Length
             from changed in IO.lift(band.Pick(room)).Flatten()

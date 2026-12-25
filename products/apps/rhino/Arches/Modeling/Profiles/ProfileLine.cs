@@ -136,13 +136,15 @@ internal closed record ProfileLine {
     public static Seq<double> Sampling(double from, double to, params Seq<ProfileLine> profiles) {
         int count = int.Max(2, (int)double.Ceiling(double.Abs(to - from) * 72d)) + 1;
         double direction = double.CopySign(1d, to - from);
+        double step = (to - from) / (count - 1);
         Seq<double> stations = profiles.Bind(static profile => {
             Seq<double> cuts = profile.Stations.Add(1d);
             return cuts + 0d.Cons(cuts).Zip(cuts, static (start, end) => (start + end) / 2d);
         });
         return toSeq(Generate.LinearSpaced(count, from, to)
             .Concat(stations.Add(1d).Concat(stations.Map(static station => 2d - station))
-                .Where(station => direction * from < direction * station && direction * station < direction * to))
+                .Where(station => direction * from < direction * station && direction * station < direction * to
+                    && double.Abs(double.Ieee754Remainder(station - from, step)) > ArchProfile.Tolerance))
             .Distinct().OrderBy(station => direction * station)).Strict();
     }
 

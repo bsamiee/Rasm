@@ -23,7 +23,8 @@ internal sealed record Implicit(string Name, bool Linked, bool Copied);
 
 internal sealed record Tracking(string Shipped, string Unshipped);
 
-internal sealed record Mode(string Configuration, ImmutableArray<string> Outputs, ImmutableArray<string> Documents, string Packed);
+internal sealed record Mode(string Configuration, ImmutableArray<string> Outputs, ImmutableArray<string> Documents, string Packed, ImmutableArray<string> Platforms);
+internal sealed record Check(string Target, ImmutableArray<string> Platforms);
 
 internal sealed record Benchmark(string Configuration, string Framework, string Platform, bool Host, ImmutableArray<string> Arguments, string Suite);
 
@@ -64,7 +65,7 @@ internal sealed record Node(
     ImmutableArray<string> Environment,
     ImmutableArray<string> Runtime,
     ImmutableArray<string> ExternalPaths,
-    ImmutableArray<string> Checks,
+    ImmutableArray<Check> Checks,
     string Artifacts,
     string ArtifactsName,
     Tracking? Releases);
@@ -258,7 +259,8 @@ internal sealed partial class Workspace(string root, ProjectCollection collectio
                 .Bind(static documents => Seq(Path.Combine(documents.Directory, $"{documents.Stem}.json"), Path.Combine(documents.Directory, $"{documents.Stem}_*.json")))
                 .Filter(documents => Under(documents, root))
                 .Map(Placed)),
-            Placed(held.Head.IfNone(outer).GetPropertyValue("PackageOutputPath")));
+            Placed(held.Head.IfNone(outer).GetPropertyValue("PackageOutputPath")),
+            Sorted(held.Bind(static instance => Listed(instance, "NxPlatforms"))));
         Seq<string> imports = instances.Bind(Authored);
         Seq<string> bases = Seq("BaseOutputPath", "BaseIntermediateOutputPath").Map(name => ProjectPath(outer, name));
         Seq<string> inside = imports.Filter(import => Under(import, root)).Map(import => Relative(root, import));
@@ -403,7 +405,12 @@ internal sealed partial class Workspace(string root, ProjectCollection collectio
                 Stated("NxEnvironmentInput"),
                 Stated("NxRuntimeInput"),
                 Sorted(Items(Seq("NxExternalPath"))),
-                Stated("NxCheckTarget"),
+                [.. instances
+                    .Bind(static instance => toSeq(instance.GetItems("NxCheckTarget")))
+                    .Map(static item => new Check(item.EvaluatedInclude, [.. item.GetMetadataValue("Platforms").Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)]))
+                    .AsEnumerable()
+                    .DistinctBy(static check => check.Target, StringComparer.Ordinal)
+                    .OrderBy(static check => check.Target, StringComparer.Ordinal)],
                 Relative(root, outer.ExpandString("$([MSBuild]::NormalizeDirectory($(MSBuildProjectDirectory), $([MSBuild]::ValueOrDefault('$(ArtifactsPath)', '$(BaseOutputPath)'))))")),
                 Flag(outer, "IncludeProjectNameInArtifactsPaths") ? outer.GetPropertyValue("ArtifactsProjectName") : "",
                 Seq("Shipped", "Unshipped").Map(kept => Path.Combine(folder, $"AnalyzerReleases.{kept}.md")).Filter(_probing.FileExists).Map(at => Relative(root, at)) is [var shipped, var unshipped] ? new Tracking(shipped, unshipped) : null),
