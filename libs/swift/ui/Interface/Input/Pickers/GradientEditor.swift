@@ -163,7 +163,7 @@ public struct GradientEditor: View {
                 case true: ()
                 }
             })
-        let interpolationSpaces = PerceptualColor.Interpolation.Hue.allCases.map(PerceptualColor.Interpolation.oklch) + [.oklab, .linear, .encoded(.sRGB)]
+        let interpolationSpaces = PerceptualColor.Interpolation.Hue.allCases.map(PerceptualColor.Interpolation.oklch) + [.oklab, .linear] + Gamut.allCases.map(PerceptualColor.Interpolation.encoded)
 
         return HStack(spacing: metrics.controlSpacing ?? theme.spacing.xs) {
             Picker(selection: geometryBinding) {
