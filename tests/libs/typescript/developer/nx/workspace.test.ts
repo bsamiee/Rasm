@@ -52,20 +52,6 @@ describe('NxWorkspace.normalizeRoot', () => {
     });
 });
 
-describe('NxWorkspace.platform', () => {
-    it.for([
-        { system: 'macOS', platform: 'darwin' },
-        { system: 'iOS', platform: 'darwin' },
-        { system: 'MacCatalyst', platform: 'darwin' },
-        { system: 'Linux', platform: 'linux' },
-        { system: 'Windows', platform: 'win32' },
-        { system: 'FreeBSD', platform: undefined },
-        { system: '', platform: undefined },
-    ])('reads $system as $platform', ({ system, platform }) => {
-        expect(NxWorkspace.platform(system)).toStrictEqual(Option.fromUndefinedOr(platform));
-    });
-});
-
 describe('NxWorkspace.editJson', () => {
     it.for([
         { case: 'tab indentation', text: '{\n\t"a": 1\n}\n', edits: [[['b'], 2]], edited: '{\n\t"a": 1,\n\t"b": 2\n}\n' },

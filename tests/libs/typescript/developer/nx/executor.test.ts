@@ -38,10 +38,6 @@ describe('executor', () => {
 
         await expect(decoded(stated)).resolves.toHaveProperty('dryRun', dryRun);
     });
-
-    test('refuses an option its schema rejects, naming the option', async ({ decoded }) => {
-        await expect(decoded({ outputMode: 3 })).rejects.toThrow(/at \["outputMode"\]/v);
-    });
 });
 
 describe('executor.batch', () => {

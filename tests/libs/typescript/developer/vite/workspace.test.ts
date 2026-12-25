@@ -28,12 +28,16 @@ test('keeps source map options the build sets itself', async ({ project: { bundl
 
 test('resolves a subpath import with a query by its most specific pattern in a build and in the development server', async ({ project: { root, bundle }, onTestFinished }) => {
     const css = '.mark { color: red; }';
-    const [{ code }] = await bundle({ ...PACKAGE, 'entry.js': "import text from '#/style.css?raw'; export const styles = text; console.log(styles);", 'style.css': css }, { plugins: [workspace()] });
+    const print = vi.spyOn(console, 'log').mockReturnValue(undefined);
+    const [{ code }] = await bundle({ ...PACKAGE, 'entry.js': "import text from '#/style.css?raw'; console.log(text);", 'style.css': css }, { plugins: [workspace()] });
     const server = await createServer({ configFile: false, root, logLevel: 'silent', plugins: [workspace({ cacheDir: join(root, 'cache') })], server: { middlewareMode: true, ws: false, watch: null } });
     onTestFinished(() => server.close());
 
     expect(code).toContain(css);
-    await expect(server.ssrLoadModule('/entry.js')).resolves.toMatchObject({ styles: css });
+
+    await server.ssrLoadModule('/entry.js');
+
+    expect(print.mock.calls).toStrictEqual([[css]]);
 });
 
 test('appends the query of an import to the query its resolver returned', async ({ project: { bundle } }) => {

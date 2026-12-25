@@ -4,6 +4,7 @@ import { execPath } from 'node:process';
 import { upgrade } from '@rasm/nx/executors/upgrade/executor';
 import { matchError } from '@rasm/testing-nx/match-error';
 import { Workspace } from '@rasm/testing-nx/workspace';
+import { CommandLine } from 'effect/process';
 import { describe, expect, vi } from 'vitest';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
@@ -25,10 +26,12 @@ describe('upgrade executor', () => {
         expect([failure, readFileSync(join(workspace.root, 'sub/moved.txt'), 'utf-8'), readFileSync(join(workspace.root, 'locked.txt'), 'utf-8')]).toStrictEqual([undefined, '{root}/{projectName}-%p|', 'unset|lock']);
     });
 
-    test('runs only previews in a dry run', async ({ workspace, upgraded }) => {
+    test('runs only previews in a dry run, naming the command that has none', async ({ workspace, upgraded }) => {
+        const printed = vi.spyOn(console, 'log').mockReturnValue(undefined);
         const failure = await upgraded((recorded) => ({ dryRun: true, commands: [{ apply: recorded('unpreviewed.txt') }, { apply: recorded('applied.txt'), preview: recorded('previewed.txt') }] }));
 
         expect([failure, ...['unpreviewed.txt', 'applied.txt', 'previewed.txt'].filter((file) => existsSync(join(workspace.root, file)))]).toStrictEqual([undefined, 'previewed.txt']);
+        expect(printed.mock.calls).toStrictEqual([[`would run: ${CommandLine.display([execPath, join(workspace.root, 'record.mjs'), 'unpreviewed.txt'])}`]]);
     });
 
     test('names a step in a dry run whose executor states no preview, without running it', async ({ workspace, upgraded }) => {

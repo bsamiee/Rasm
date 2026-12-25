@@ -34,13 +34,15 @@ describe('run executor', () => {
     });
 
     test.for([
-        { code: 0, runs: true },
-        { code: 1, runs: false },
-    ])('runs a command ($runs) whose condition exits $code in the command environment, then runs the next command', async ({ code, runs }, { workspace, ran }) => {
+        { code: 0, runs: true, skipped: [] },
+        { code: 1, runs: false, skipped: [expect.stringMatching(/^skipped: .+ conditional\.txt, .+ exited 1$/v)] },
+    ])('runs a command ($runs) whose condition exits $code in the command environment, naming the one it skips, then runs the next command', async ({ code, runs, skipped }, { workspace, ran }) => {
+        const printed = vi.spyOn(console, 'log').mockReturnValue(undefined);
         const when = [execPath, '--eval', `process.exit(process.env.SCOPE === 'probe' ? ${code} : 99)`];
         const failure = await ran((recorded) => ({ commands: [{ command: recorded('conditional.txt'), when, env: { SCOPE: 'probe' } }, recorded('after.txt')] }));
 
         expect([failure, ...['conditional.txt', 'after.txt'].map((file) => existsSync(join(workspace.root, file)))]).toStrictEqual([undefined, runs, true]);
+        expect(printed.mock.calls.flat()).toStrictEqual(skipped);
     });
 
     test('runs a command holding {args.file} once per dependency output its target hashes, as an absolute path', async ({ workspace }) => {

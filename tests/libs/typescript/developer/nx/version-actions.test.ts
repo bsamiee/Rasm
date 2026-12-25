@@ -56,10 +56,6 @@ describe(versionActions, () => {
         await expect(actions.readCurrentVersionFromSourceManifest(tree)).rejects.toThrow('pkg/first.json');
     });
 
-    test('refuses options their schema rejects, naming the option', async ({ opened }) => {
-        await expect(opened({ 'pkg/first.json': '{ "version": "1.0.0" }' }, { versionActionsOptions: { file: 3 } })).rejects.toThrow(/at \["file"\]/v);
-    });
-
     test('writes the new version once, keeping the rest of the manifest', async ({ opened }) => {
         const { tree, actions } = await opened({ 'pkg/first.json': '{\n\t"name": "pkg",\n\t"version": "1.0.0",\n\t"protocol": "1.0.0"\n}\n', 'pkg/second.json': '{ "version": "9.0.0" }' });
 

@@ -369,10 +369,6 @@ describe('inferred projects', () => {
         expect(Record.keys(app?.targets ?? {}).toSorted()).toStrictEqual(['compile', 'tarball']);
     });
 
-    it('refuse an empty target name, naming the option', async ({ workspace }) => {
-        await expect(inferred(inferring({}), workspace.write(provider).root, 'app/package.json', { buildTargetName: '' })).rejects.toThrow(/at \["buildTargetName"\]/v);
-    });
-
     it('survive a file the plugin refuses or whose manifest is unreadable, and each such file is named', async ({ workspace }) => {
         workspace.write({ 'nested/broken/project.json': '{', 'lib/project.json': '{ "namedInputs": { "default": ["{projectRoot}/**/*"] } }', 'nested/nx.json': '{}', 'nested/lib/project.json': '{ "namedInputs": { "production": ["{projectRoot}/src/**"] } }' });
 

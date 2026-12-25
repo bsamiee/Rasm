@@ -4,16 +4,16 @@ import { execPath } from 'node:process';
 import { clean } from '@rasm/nx/executors/clean/executor';
 import { matchError } from '@rasm/testing-nx/match-error';
 import { Workspace } from '@rasm/testing-nx/workspace';
-import { Formatter } from 'effect';
+import { Formatter, Order } from 'effect';
 import { describe, expect, vi } from 'vitest';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const test = Workspace.it
-    .extend('log', { auto: true }, ({}) => vi.spyOn(console, 'log').mockReturnValue(undefined))
+    .extend('printed', { auto: true }, ({}) => vi.spyOn(console, 'log').mockReturnValue(undefined))
     .extend(
         'cleaned',
-        ({ workspace }) =>
+        ({ workspace, printed }) =>
             async ({ targets = {}, files = {}, options = () => ({}) }: { readonly targets?: object | undefined; readonly files?: Readonly<Record<string, string>> | undefined; readonly options?: ((recorded: (file: string, ...words: readonly string[]) => readonly [string, ...string[]]) => object) | undefined }) => {
                 workspace
                     .write({ '.gitignore': '*.out\n', 'record.mjs': "import { writeFileSync } from 'node:fs';\n\nwriteFileSync(process.argv[2], process.argv.slice(3).join(','));\n", 'lib/project.json': Formatter.formatJson({ name: 'lib', targets }), 'lib/index.ts': 'export const lib = 1;\n', ...files })
@@ -25,7 +25,7 @@ const test = Workspace.it
                 )
                     .then(() => undefined)
                     .catch((error: unknown) => error);
-                return { failure, kept: [...workspace.files('.git', '.cache', '.gitignore', 'record.mjs', 'lib/project.json', 'lib/index.ts')].toSorted() };
+                return { failure, kept: [...workspace.files('.git', '.cache', '.gitignore', 'record.mjs', 'lib/project.json', 'lib/index.ts')].toSorted(), printed: printed.mock.calls.flat().toSorted(Order.String) };
             },
     );
 
@@ -38,18 +38,44 @@ describe('clean executor', () => {
             targets: { pack: { executor: 'nx:noop', outputs: ['{projectRoot}/packed'] }, archive: { executor: 'nx:noop', outputs: ['{options.outputPath}'], options: { outputPath: '.artifacts/distribution/lib' }, configurations: { release: { outputPath: '.artifacts/release/lib' } } } },
             files: { 'lib/packed/lib.out': '', '.artifacts/distribution/lib/lib.out': '', '.artifacts/release/lib/lib.out': '', '.artifacts/other/other.out': '' },
             kept: ['.artifacts/other/other.out'],
+            printed: ['removed: .artifacts/distribution/lib', 'removed: .artifacts/release/lib', 'removed: lib/packed'],
         },
-        { case: 'a declared output beside the file its negation excludes', targets: { sign: { executor: 'nx:noop', outputs: ['{projectRoot}/packed', '!{projectRoot}/packed/lib.sig.out'] } }, files: { 'lib/packed/lib.out': '', 'lib/packed/lib.sig.out': '' }, kept: ['lib/packed/lib.sig.out'] },
-        { case: 'an extglob output among other files of its folder', targets: { emit: { executor: 'nx:noop', outputs: ['{projectRoot}/out/@(a|b).out'] } }, files: { 'lib/out/a.out': '', 'lib/out/b.out': '', 'lib/out/c.out': '' }, kept: ['lib/out/c.out'] },
-        { case: 'a declared output holding a tracked file below another output', targets: { stage: { executor: 'nx:noop', outputs: ['{projectRoot}/staged'] } }, files: { 'lib/staged/built.out': '', 'lib/staged/nested/source.txt': 'tracked', 'lib/staged/nested/built.out': '' }, kept: ['lib/staged/nested/source.txt'] },
-        { case: 'targets declaring no or empty outputs', targets: { build: { executor: 'nx:noop' }, test: { executor: 'nx:noop', outputs: [] } }, files: { 'dist/lib/kept.out': '', 'lib/dist/kept.out': '' }, kept: ['dist/lib/kept.out', 'lib/dist/kept.out'] },
-        { case: 'a workspace pattern', options: () => ({ patterns: ['lib/**/__pycache__'] }), files: { 'lib/pkg/__pycache__/a.out': '', 'lib/pkg/deep/__pycache__/b.out': '', 'other/__pycache__/c.out': '', 'lib/kept/__pycache__/tracked.py': '' }, kept: ['lib/kept/__pycache__/tracked.py', 'other/__pycache__/c.out'] },
-        { case: 'a workspace pattern and its negation', options: () => ({ patterns: ['lib/*.out', '!lib/keep.out'] }), files: { 'lib/a.out': '', 'lib/keep.out': '' }, kept: ['lib/keep.out'] },
-        { case: 'cache patterns without the cache option', options: () => ({ cachePatterns: ['lib/*.out'] }), files: { 'lib/a.out': '' }, kept: ['lib/a.out'] },
-        { case: 'cache patterns with the cache option', options: () => ({ cache: true, cachePatterns: ['lib/*.out'] }), files: { 'lib/a.out': '' }, kept: [] },
-        { case: 'a dry run', targets: { pack: { executor: 'nx:noop', outputs: ['{projectRoot}/packed'] } }, options: () => ({ dryRun: true, patterns: ['lib/*.out'] }), files: { 'lib/packed/lib.out': '', 'lib/a.out': '' }, kept: ['lib/a.out', 'lib/packed/lib.out'] },
-    ])('keeps $kept after cleaning $case', async (row, { cleaned }) => {
-        await expect(cleaned(row)).resolves.toStrictEqual({ failure: undefined, kept: row.kept });
+        {
+            case: 'a declared output beside the file its negation excludes',
+            targets: { sign: { executor: 'nx:noop', outputs: ['{projectRoot}/packed', '!{projectRoot}/packed/lib.sig.out'] } },
+            files: { 'lib/packed/lib.out': '', 'lib/packed/lib.sig.out': '' },
+            kept: ['lib/packed/lib.sig.out'],
+            printed: ['removed: lib/packed/lib.out'],
+        },
+        { case: 'an extglob output among other files of its folder', targets: { emit: { executor: 'nx:noop', outputs: ['{projectRoot}/out/@(a|b).out'] } }, files: { 'lib/out/a.out': '', 'lib/out/b.out': '', 'lib/out/c.out': '' }, kept: ['lib/out/c.out'], printed: ['removed: lib/out/a.out', 'removed: lib/out/b.out'] },
+        {
+            case: 'a declared output holding a tracked file below another output',
+            targets: { stage: { executor: 'nx:noop', outputs: ['{projectRoot}/staged'] } },
+            files: { 'lib/staged/built.out': '', 'lib/staged/nested/source.txt': 'tracked', 'lib/staged/nested/built.out': '' },
+            kept: ['lib/staged/nested/source.txt'],
+            printed: ['kept: lib/staged/nested/source.txt, tracked', 'removed: lib/staged/built.out', 'removed: lib/staged/nested/built.out'],
+        },
+        { case: 'targets declaring no or empty outputs', targets: { build: { executor: 'nx:noop' }, test: { executor: 'nx:noop', outputs: [] } }, files: { 'dist/lib/kept.out': '', 'lib/dist/kept.out': '' }, kept: ['dist/lib/kept.out', 'lib/dist/kept.out'], printed: [] },
+        {
+            case: 'a workspace pattern',
+            options: () => ({ patterns: ['lib/**/__pycache__'] }),
+            files: { 'lib/pkg/__pycache__/a.out': '', 'lib/pkg/deep/__pycache__/b.out': '', 'other/__pycache__/c.out': '', 'lib/kept/__pycache__/tracked.py': '' },
+            kept: ['lib/kept/__pycache__/tracked.py', 'other/__pycache__/c.out'],
+            printed: ['kept: lib/kept/__pycache__/tracked.py, tracked', 'removed: lib/pkg, empty', 'removed: lib/pkg/__pycache__', 'removed: lib/pkg/deep, empty', 'removed: lib/pkg/deep/__pycache__'],
+        },
+        { case: 'a workspace pattern and its negation', options: () => ({ patterns: ['lib/*.out', '!lib/keep.out'] }), files: { 'lib/a.out': '', 'lib/keep.out': '' }, kept: ['lib/keep.out'], printed: ['removed: lib/a.out'] },
+        { case: 'cache patterns without the cache option', options: () => ({ cachePatterns: ['lib/*.out'] }), files: { 'lib/a.out': '' }, kept: ['lib/a.out'], printed: [] },
+        { case: 'cache patterns with the cache option', options: () => ({ cache: true, cachePatterns: ['lib/*.out'] }), files: { 'lib/a.out': '' }, kept: [], printed: ['removed: lib/a.out'] },
+        {
+            case: 'a dry run',
+            targets: { pack: { executor: 'nx:noop', outputs: ['{projectRoot}/packed'] } },
+            options: () => ({ dryRun: true, patterns: ['lib/*.out'] }),
+            files: { 'lib/packed/lib.out': '', 'lib/a.out': '' },
+            kept: ['lib/a.out', 'lib/packed/lib.out'],
+            printed: ['would remove: lib/a.out', 'would remove: lib/packed'],
+        },
+    ])('keeps $kept after cleaning $case, naming what it did', async ({ kept, printed, ...row }, { cleaned }) => {
+        await expect(cleaned(row)).resolves.toStrictEqual({ failure: undefined, kept, printed });
     });
 
     test.for([
@@ -92,7 +118,7 @@ describe('clean executor', () => {
         { cache: false, kept: [] },
         { cache: true, kept: ['pruned.out'] },
     ])('runs cache commands only where cache is $cache', async ({ cache, kept }, { cleaned }) => {
-        await expect(cleaned({ options: (recorded) => ({ cache, cacheCommands: [recorded('pruned.out')] }) })).resolves.toStrictEqual({ failure: undefined, kept });
+        await expect(cleaned({ options: (recorded) => ({ cache, cacheCommands: [recorded('pruned.out')] }) })).resolves.toStrictEqual({ failure: undefined, kept, printed: [] });
     });
 
     test('removes every output it can and fails naming each it could not remove', async ({ workspace, cleaned }) => {
