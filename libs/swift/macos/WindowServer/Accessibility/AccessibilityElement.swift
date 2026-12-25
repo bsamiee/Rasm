@@ -98,6 +98,14 @@ package protocol CoreFoundationType: AnyObject { static var typeID: CFTypeID { g
 
 extension CoreFoundationType { package static func decode(_ value: CFTypeRef) -> Self? { unsafe CFGetTypeID(value) == typeID ? unsafeDowncast(value, to: Self.self) : nil } }
 
+extension NSAccessibility.Action {
+    public var customName: String? {
+        let lines = rawValue.split(separator: "\n", omittingEmptySubsequences: false)
+        let isCustom = lines.count == 3 && zip(lines, ["Name:", "Target:", "Selector:"]).allSatisfy { line, label in line.hasPrefix(label) }
+        return isCustom ? String(lines[0].dropFirst("Name:".count)) : nil
+    }
+}
+
 extension AXUIElement: CoreFoundationType { package static var typeID: CFTypeID { AXUIElementGetTypeID() } }
 
 extension AXTextMarker: CoreFoundationType { package static var typeID: CFTypeID { AXTextMarkerGetTypeID() } }
@@ -199,8 +207,12 @@ extension AXError: AXValueContent { package static var valueType: AXValueType { 
         public var attributes: [NSAccessibility.Attribute] = Self.standardAttributes
         public var details: Details = Details.all
 
+        private static let rolesByAttribute: [NSAccessibility.Attribute: Set<NSAccessibility.Role>] = Dictionary(
+            roleScopedAttributes.flatMap { rule in rule.attributes.map { attribute in (attribute, rule.roles) } }
+        ) { first, _ in first }
+
         func attributes(for role: NSAccessibility.Role?) -> [NSAccessibility.Attribute] {
-            role.map { role in attributes.filter { attribute in Self.roleScopedAttributes.first { rule in rule.attributes.contains(attribute) }?.roles.contains(role) ?? true } } ?? attributes
+            role.map { role in attributes.filter { attribute in Self.rolesByAttribute[attribute]?.contains(role) ?? true } } ?? attributes
         }
     }
 
@@ -557,12 +569,14 @@ extension AXUIElement {
     public func actions() throws(WindowServerError) -> [NSAccessibility.Action] { try offered { list in unsafe AXUIElementCopyActionNames(self, &list) } }
 
     public func actionDescriptions(for actions: [NSAccessibility.Action]) -> [NSAccessibility.Action: String] {
-        Dictionary(
-            actions.compactMap { action in
-                let (answer, text) = written(CFString?.none) { text in unsafe AXUIElementCopyActionDescription(self, action.rawValue as CFString, &text) }
-                return answer == .success ? text.map { text in (action, text as String) } : nil
-            }
-        ) { first, _ in first }
+        Dictionary(actions.compactMap { (action: NSAccessibility.Action) -> (NSAccessibility.Action, String)? in (action.customName ?? describedAction(action)).map { text in (action, text) } }) {
+            first, _ in first
+        }
+    }
+
+    private func describedAction(_ action: NSAccessibility.Action) -> String? {
+        let (answer, text) = written(CFString?.none) { text in unsafe AXUIElementCopyActionDescription(self, action.rawValue as CFString, &text) }
+        return answer == .success ? text.map { text in text as String } : nil
     }
 
     public func perform(_ action: NSAccessibility.Action) throws(WindowServerError) { try performAction(action).check(process: process, call: .action) }

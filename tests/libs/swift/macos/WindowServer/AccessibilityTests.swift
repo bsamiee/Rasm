@@ -515,6 +515,15 @@ struct AccessibilityTests {
         expectNoDifference(Set(double.state.withLock(\.writeCalls).map(\.frame)), [replacement])
     }
 
+    // --- [ACTIONS]
+
+    @Test(
+        arguments: [
+            ("Name:Mark as Read\nTarget:0x600\nSelector:(null)", "Mark as Read"), ("Name:\nTarget:0x600\nSelector:open:", ""), ("AXPress", nil), ("Name:Mark as Read", nil),
+            ("Name:Two\nLines\nTarget:0x600\nSelector:open:", nil)
+        ] as [(String, String?)]) func aCustomActionIsNamedByItsOwnText(text: String, expected: String?)
+    { expectNoDifference(NSAccessibility.Action(rawValue: text).customName, expected) }
+
     // --- [FOCUS]
 
     @Test func focusTransfersToTheOwnerBeforeRaisingItsWindow() async throws {
