@@ -4,7 +4,7 @@ import { DetachedProcess } from '@rasm/process/detached';
 import { ProcessTable } from '@rasm/process/table';
 import { ProcessTree } from '@rasm/process/tree';
 import { DateTime, Effect, FileSystem, Layer, Option, Schedule, Schema, Struct } from 'effect';
-import { ChildProcess } from 'effect/process';
+import { ChildProcess, ChildProcessSpawner } from 'effect/process';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -83,15 +83,33 @@ suite(Layer.provideMerge(ProcessTable.layer, layer), { excludeTestServices: true
         }),
     );
 
-    it.effect(
-        'signals no process that took over the PID of a program whose supervisor is gone',
+    it.effect.skipIf(process.platform !== 'linux')(
+        'stops a program whose supervisor is gone after the clock was set, where `ps` states another start than before',
         Effect.fnUntraced(function* () {
+            const [fs, spawner] = yield* Effect.all([FileSystem.FileSystem, ChildProcessSpawner.ChildProcessSpawner]);
+            const bin = yield* fs.makeTempDirectoryScoped();
+            yield* fs.writeFileString(`${bin}/ps`, '#!/bin/sh\necho "Thu Jan  1 00:00:00 1970"\n', { mode: 0o755 });
             const { child, left } = yield* start(`${READY}; sleep 30`);
             yield* endSupervisor(child);
-            const former = DetachedProcess.make({ ...child, start: DateTime.subtract(child.start, { minutes: 1 }) });
+            const moved = ChildProcessSpawner.make((command) => spawner.spawn(ChildProcess.setEnv(command, { PATH: `${bin}:${process.env['PATH']}` })));
+            yield* Effect.provideService(child.stop(GRACE), ChildProcessSpawner.ChildProcessSpawner, moved);
+            assert.deepStrictEqual(yield* left, []);
+        }),
+    );
+
+    it.effect.each([
+        { name: 'its own record', former: { instance: 'another-boot:1' } },
+        { name: 'a record of an earlier version', former: { instance: undefined, start: DateTime.makeUnsafe(0) } },
+    ])(
+        'signals no process that took over the PID of a program whose supervisor is gone, by $name',
+        Effect.fnUntraced(function* ({ former }) {
+            const { child, left } = yield* start(`${READY}; sleep 30`);
+            yield* endSupervisor(child);
             assert.deepStrictEqual(yield* child.wait(), Option.none());
-            yield* former.signal('SIGKILL');
-            yield* former.stop(GRACE);
+            const stored = yield* encodeJson({ ...child, start: DateTime.toEpochMillis(former.start ?? child.start), instance: former.instance });
+            const taken = yield* decodeRecord(stored);
+            yield* taken.signal('SIGKILL');
+            yield* taken.stop(GRACE);
             const alive = yield* left;
             yield* Effect.sync(() => process.kill(-child.pid, 'SIGKILL'));
             assert.include(alive, child.pid);
