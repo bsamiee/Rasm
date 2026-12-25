@@ -35,7 +35,9 @@ struct Clear_glass {
             const float rim = metal::smoothstep(-metal::max(0.5F * metal::min(half_size.x, half_size.y), feather), 0.0F, distance);
             const float3 normal = glass_dome(local, half_size, record.dome).normal;
             const float dispersion = record.dispersion * rim;
-            const float depth = metal::max(half_size.x, half_size.y) * record.bend * metal::mix(-0.8F, 1.0F, rim) + metal::abs(dispersion);
+            const float shorter = metal::min(half_size.x, half_size.y);
+            const float bent = metal::clamp(metal::max(half_size.x, half_size.y) * record.bend, -shorter, shorter);
+            const float depth = bent * metal::mix(-0.8F, 1.0F, rim) + metal::abs(dispersion);
             const float index = optical_reference_ior(record.material, record.index);
             const Optical_refraction optics{packed_float3(normal), depth, index, dispersion, record.material};
             const auto tap = at.clamped_linear();

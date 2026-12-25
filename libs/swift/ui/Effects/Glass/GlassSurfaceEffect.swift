@@ -88,7 +88,7 @@ public enum GlassEffect: DrawnEffect {
                 feather: Float(max(CGFloat(pixel), feather)), bend: Float(bend) * scale, dispersion: Float(dispersion) * scale, frost: context.reduceTransparency ? 0 : Float(max(0, frost)) * scale,
                 rim: Float(max(0, rimWidth)), index: Self.indexOverride(index), specular: Float(max(0, specular)), dome: max(0, domeHeight.map(Float.init) ?? (halfSide * abs(Float(bend)) * 4)))
             let frostReach = record.frost > 0 ? 0.75 * record.frost + 0.5 * pixel : 0
-            let reach = abs(record.bend) * Float(max(0, max(size.width, size.height))) / 2 + abs(record.dispersion) + frostReach
+            let reach = min(abs(record.bend) * Float(max(0, max(size.width, size.height))) / 2, halfSide) + abs(record.dispersion) + frostReach
             let colors = Self.colors(tint, tintOpacity, rimColor, rimOpacity, in: context) + [context.resolveRGBA(transmission.recess)]
             return EffectDraw(GlassFunction.clear, record, payload: reflection.lights, colors: colors, reach: Self.reach(reach))
         case .liquidLens(

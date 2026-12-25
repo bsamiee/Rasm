@@ -1,6 +1,8 @@
 import Fixtures
+import Foundation
 @unsafe @preconcurrency import Metal
 import Rendering
+import SwiftUI
 import TestSupport
 import Testing
 
@@ -9,11 +11,21 @@ import Testing
 // --- [TESTS] ---------------------------------------------------------------------------
 
 @Suite(.gpu) struct GlassEffectTests {
-    private static let clearTransmission = GlassEffect.Transmission(transmittance: SIMD3(repeating: 1), recessOpacity: 0)
+    private static let clear = GlassEffect.Transmission(transmittance: SIMD3(repeating: 1), recessOpacity: 0)
+
+    private static func pane(radius: Float = 0, bend: CGFloat = 0.12, refractiveIndex: CGFloat? = nil) -> GlassEffect {
+        .clearGlass(
+            cornerRadii: SIMD4(repeating: radius), tintOpacity: 0, rimOpacity: 0, bend: bend, dispersion: 0, frost: 0, refractiveIndex: refractiveIndex, specularStrength: 0, transmission: Self.clear)
+    }
+
+    private static func lens(radius: CGFloat, refractiveIndex: CGFloat? = nil) -> GlassEffect {
+        .liquidLens(
+            cornerRadius: radius, thickness: 10, refractiveIndex: refractiveIndex, dispersion: 0, fresnelStrength: 0, tintOpacity: 0, rimOpacity: 0, transmission: Self.clear)
+    }
 
     @Test(arguments: [
-        GlassEffect.clearGlass(cornerRadii: SIMD4(repeating: 24), tintOpacity: 0, rimOpacity: 0, bend: 0.18, dispersion: 4, frost: 0, specularStrength: 0, transmission: Self.clearTransmission),
-        .liquidLens(cornerRadius: 24, thickness: 10, refractiveIndex: 1.52, dispersion: 1.8, fresnelStrength: 0, tintOpacity: 0, rimOpacity: 0, transmission: Self.clearTransmission)
+        GlassEffect.clearGlass(cornerRadii: SIMD4(repeating: 24), tintOpacity: 0, rimOpacity: 0, bend: 0.18, dispersion: 4, frost: 0, specularStrength: 0, transmission: Self.clear),
+        .liquidLens(cornerRadius: 24, thickness: 10, refractiveIndex: 1.52, dispersion: 1.8, fresnelStrength: 0, tintOpacity: 0, rimOpacity: 0, transmission: Self.clear)
     ]) func refractsInteriorWhilePreservingCornersAndPremultipliedAlpha(_ effect: GlassEffect) async throws {
         let device = try GPU.current.device
         let ring = try FrameRing(device: device, depth: .double)
@@ -33,5 +45,84 @@ import Testing
         let invalidAlpha = output.indices.filter { index in Int(max(output[index].x, output[index].y, output[index].z)) > Int(output[index].w) + 1 }
         #expect(invalidAlpha.isEmpty)
         #expect(zip(input, output).contains { before, after in abs(Int(before.w) - Int(after.w)) > 2 })
+    }
+
+    @Test(arguments: [Self.pane(refractiveIndex: 1), Self.lens(radius: 8, refractiveIndex: 1)]) func glassAsThinAsAirMovesNothing(_ effect: GlassEffect) async throws {
+        let positions = try await effect.sampledPositions(width: 128, height: 64)
+        #expect(positions.farthest { _, _ in true } < 0.5)
+    }
+
+    @Test(arguments: [Self.pane(radius: 8), Self.lens(radius: 8)]) func mirroredPixelsLookAtMirroredPlaces(_ effect: GlassEffect) async throws {
+        let positions = try await effect.sampledPositions(width: 128, height: 64)
+        let (width, height) = (positions.width, positions.height)
+        #expect(positions.farthest { _, _ in true } > 1)
+        let uneven = (0..<height).flatMap { y in (0..<width).map { x in (x: x, y: y) } }.filter { at in
+            let here = positions[at.x, at.y]
+            let across = positions[width - 1 - at.x, at.y]
+            let down = positions[at.x, height - 1 - at.y]
+            let sums: SIMD4<Float> = SIMD4(here.x + across.x - Float(width), here.y - across.y, here.x - down.x, here.y + down.y - Float(height))
+            return max(sums.max(), -sums.min()) > 0.5
+        }
+        #expect(uneven.isEmpty)
+    }
+
+    @Test func aLongBarNeverShowsItsOtherHalf() async throws {
+        let positions = try await Self.pane().sampledPositions(width: 512, height: 16)
+        let crossed = (0..<positions.height).flatMap { y in (0..<positions.width).map { x in (x: x, y: y) } }.filter { at in
+            (Float(at.y) + 0.5 - 8) * (positions[at.x, at.y].y - 8) < 0
+        }
+        #expect(crossed.isEmpty)
+    }
+
+    @Test func aLensMovesNothingOutsideItsOutline() async throws {
+        let positions = try await Self.lens(radius: 32).sampledPositions(width: 64, height: 64)
+        let radius: (Int, Int) -> Float = { x, y in hypot(Float(x) + 0.5 - 32, Float(y) + 0.5 - 32) }
+        #expect(positions.farthest { x, y in radius(x, y) > 44 } < 0.5)
+        #expect(positions.farthest { x, y in radius(x, y) < 30 } > 1)
+    }
+}
+
+@Suite(.gpu) struct RippleTests {
+    private static let wave = WarpEffect.Ripple.Wave(style: .init(highlight: 0), origin: CGPoint(x: 64, y: 16))
+
+    @Test func aRippleMovesNothingAheadOfItsFront() async throws {
+        let positions = try await WarpEffect.Ripple(waves: [Self.wave]).sampledPositions(width: 128, height: 32, time: 0.1)
+        let radius: (Int, Int) -> Float = { x, y in hypot(Float(x) + 0.5 - 64, Float(y) + 0.5 - 16) }
+        #expect(positions.farthest { x, y in radius(x, y) > 25 } < 0.5)
+        #expect(positions.farthest { x, y in radius(x, y) < 23 } > 1)
+    }
+
+    @Test(arguments: [true, false]) func aRippleDentsTheEdgeWhenItMovesTheOutline(_ movesOutline: Bool) async throws {
+        let positions = try await WarpEffect.Ripple(waves: [Self.wave], movesOutline: movesOutline).sampledPositions(width: 128, height: 32, time: 0.15)
+        #expect((0..<positions.width).contains { x in positions[x, 0] == .zero } == movesOutline)
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension ComputeEffect {
+    fileprivate func sampledPositions(width: Int, height: Int, time: Double = 0) async throws -> Raster<SIMD2<Float>> {
+        let device = try GPU.current.device
+        let ring = try FrameRing(device: device, depth: .double)
+        let source = try device.texture(.rgba16, width, height) { x, y in SIMD4<Float16>((Float16(x) + 0.5) / Float16(width), (Float16(y) + 0.5) / Float16(height), 0, 1) }
+        let destination = try device.output(.rgba16, width, height)
+        let ticket = try await ring.submit { graph throws(RenderingError) in
+            try encode(source: source, destination: destination, context: EffectContext(time: time), budget: .full, session: ComputeEffectSession(device: device), into: &graph)
+        }
+        #expect(try await ring.awaitCompletion(ticket).error == nil)
+        let extent = SIMD2(Float(width), Float(height))
+        return try destination.raster(.rgba16).map { texel in SIMD2(Float(texel.x), Float(texel.y)) * extent }
+    }
+}
+
+extension Raster<SIMD2<Float>> {
+    fileprivate func farthest(where isRead: (_ x: Int, _ y: Int) -> Bool) -> Float {
+        let moves: [Float] = values.indices.map { index in
+            let (y, x) = index.quotientAndRemainder(dividingBy: width)
+            let here = SIMD2(Float(x) + 0.5, Float(y) + 0.5)
+            let move = values[index] - here
+            return isRead(x, y) ? hypot(move.x, move.y) : 0
+        }
+        return moves.max() ?? 0
     }
 }
