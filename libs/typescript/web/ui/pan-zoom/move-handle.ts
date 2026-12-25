@@ -60,38 +60,40 @@ const Handle = Mount.makeStream('MoveHandle', { args: { move: Move.Args, autoPan
         MutableRef.set(pointer, Move.Event.isAnyOf(['Started', 'Moved'])(event) ? Option.some(Point.of(event.x, event.y)) : Option.none());
         return Move.Event.match(event, { Hovered: () => [], Exited: () => [], Started: ({ x, y }) => [Message.Started({ pointer: toPlane(Point.of(x, y)) })], Moved: ({ x, y }) => [readDrag(Point.of(x, y))], Ended: () => [Message.Ended()], Cancelled: () => [Message.Cancelled()] });
     };
-    return Stream.mergeAll(
-        [
-            changes.pipe(
-                Stream.tap((next) => Effect.sync(() => MutableRef.set(latest, next))),
-                Stream.map(Struct.get('move')),
-                Stream.changesWith(Schema.toEquivalence(Move.Args)),
-                (moves) => Move.stream(node, initial.move, moves),
-                Stream.flatMap((event) => Stream.fromIterable(read(event))),
-            ),
-            plane.changes.pipe(Stream.flatMap(() => pointer.pipe(MutableRef.get, Option.map(readDrag), Option.toArray, Stream.fromIterable))),
-            Stream.callback<typeof Message.Type>(
-                Effect.fnUntraced(function* (queue) {
-                    const signal = yield* Effect.abortSignal;
-                    node.addEventListener(
-                        'keydown',
-                        (event) => {
-                            const { step, largeStep, move } = MutableRef.get(latest);
-                            Record.get(arrowDirections, event.key).pipe(
-                                Option.filter(() => move.disabled !== true && !event.ctrlKey && !event.metaKey && !event.altKey),
-                                Option.map((direction) => {
-                                    event.preventDefault();
-                                    const delta = Point.subtract(toPlane(Point.scale(direction, event.shiftKey ? largeStep : step)), toPlane(Point.zero));
-                                    return Queue.offerUnsafe(queue, Message.PressedArrow({ direction, delta }));
-                                }),
-                            );
-                        },
-                        { signal },
+    return Stream.callback<typeof Message.Type>(
+        Effect.fnUntraced(function* (queue) {
+            const signal = yield* Effect.abortSignal;
+            const sendEach = <Value>(values: Stream.Stream<Value>, toMessages: (value: Value) => readonly (typeof Message.Type)[]) =>
+                Effect.forkScoped(
+                    Stream.runForEach(values, (value) => Effect.sync(() => Queue.offerAllUnsafe(queue, toMessages(value)))),
+                    { startImmediately: true },
+                );
+            node.addEventListener(
+                'keydown',
+                (event) => {
+                    const { step, largeStep, move } = MutableRef.get(latest);
+                    Record.get(arrowDirections, event.key).pipe(
+                        Option.filter(() => move.disabled !== true && !event.ctrlKey && !event.metaKey && !event.altKey),
+                        Option.map((direction) => {
+                            event.preventDefault();
+                            const delta = Point.subtract(toPlane(Point.scale(direction, event.shiftKey ? largeStep : step)), toPlane(Point.zero));
+                            return Queue.offerUnsafe(queue, Message.PressedArrow({ direction, delta }));
+                        }),
                     );
-                }),
-            ),
-        ],
-        { concurrency: 'unbounded' },
+                },
+                { signal },
+            );
+            yield* sendEach(
+                changes.pipe(
+                    Stream.tap((next) => Effect.sync(() => MutableRef.set(latest, next))),
+                    Stream.map(Struct.get('move')),
+                    Stream.changesWith(Schema.toEquivalence(Move.Args)),
+                    (moves) => Move.stream(node, initial.move, moves),
+                ),
+                read,
+            );
+            yield* sendEach(plane.changes, () => pointer.pipe(MutableRef.get, Option.map(readDrag), Option.toArray));
+        }),
     );
 });
 
