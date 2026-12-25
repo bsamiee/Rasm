@@ -70,6 +70,7 @@ private struct SurfacePanelRootView<Content: View>: View {
     let overlays: OverlayController
     let sleepGate: SurfaceSleepGate
     let windowObserver: WindowObserver
+    let presentation: Binding<Bool>
     let pin: Binding<Bool>
     var availableSize: CGSize?
 
@@ -117,7 +118,7 @@ private struct SurfacePanelRootView<Content: View>: View {
             \.renderActivity, sleepGate.activity
         ).environment(\.windowObserver, windowObserver).modifier(WindowActivity(observer: windowObserver)).environment(\.panelAvailableSize, availableSize).environment(
             \.panelPin, isPinnable ? pin : nil
-        ).onChange(of: direction) { _, _ in onDirectionChange() }.inheritedWindowScope(scope)
+        ).environment(\.panelPresentation, presentation).onChange(of: direction) { _, _ in onDirectionChange() }.inheritedWindowScope(scope)
     }
 
     private var panelContent: some View {
@@ -258,9 +259,18 @@ private struct EditingRegionReader: ViewModifier {
         set { contentBox.theme = newValue }
     }
     public var isPresented: Bool {
-        switch phase {
-        case .presented: true
-        case .hidden, .leaving: false
+        get {
+            switch phase {
+            case .presented: true
+            case .hidden, .leaving: false
+            }
+        }
+        set {
+            switch (newValue, isPresented) {
+            case (true, false): show()
+            case (false, true): dismiss()
+            case (true, true), (false, false): break
+            }
         }
     }
     public var isPinned: Bool {
@@ -666,6 +676,11 @@ private struct EditingRegionReader: ViewModifier {
                     let windowObserver = WindowObserver.observing(panel)
                     let rootView = SurfacePanelRootView(
                         box: contentBox, overlays: overlays, sleepGate: sleepGate, windowObserver: windowObserver,
+                        presentation: Binding { [weak self] in
+                            self?.isPresented == true
+                        } set: { [weak self] isPresented in
+                            self?.isPresented = isPresented
+                        },
                         pin: Binding { [weak self] in
                             self?.isPinned == true
                         } set: { [weak self] pinned in
@@ -1085,4 +1100,5 @@ private struct EditingRegionReader: ViewModifier {
 extension EnvironmentValues {
     @Entry public var panelAvailableSize: CGSize?
     @Entry public var panelPin: Binding<Bool>?
+    @Entry public var panelPresentation: Binding<Bool>?
 }

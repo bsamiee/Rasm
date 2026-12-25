@@ -303,7 +303,6 @@ private struct WindowAttachmentView: NSViewRepresentable {
     let attachment: WindowAttachment
     let onChange: (@MainActor (NSWindow?) -> Void)?
     let onEvent: (@MainActor (WindowEvent, WindowState) -> Void)?
-    let onUpdate: (@MainActor () -> Void)?
 
     func makeNSView(context _: Context) -> Host {
         let host = Host()
@@ -315,7 +314,6 @@ private struct WindowAttachmentView: NSViewRepresentable {
     func updateNSView(_: Host, context _: Context) {
         attachment.onChange = onChange
         attachment.onEvent = onEvent
-        onUpdate?()
     }
 
     static func dismantleNSView(_ view: Host, coordinator _: ()) {
@@ -334,14 +332,13 @@ private struct WindowObserverModifier: ViewModifier {
     let chrome: WindowChromeConfiguration?
     let onChange: (@MainActor (NSWindow?) -> Void)?
     let onEvent: (@MainActor (WindowEvent, WindowState) -> Void)?
-    var onUpdate: (@MainActor () -> Void)?
 
     @State private var attachment = WindowAttachment()
 
     func body(content: Content) -> some View {
         let observer = attachment.observation?.observer
         return content.environment(\.windowObserver, observer).modifier(WindowActivity(observer: observer)).background {
-            WindowAttachmentView(attachment: attachment, onChange: onChange, onEvent: onEvent, onUpdate: onUpdate).allowsHitTesting(false).accessibilityHidden(true)
+            WindowAttachmentView(attachment: attachment, onChange: onChange, onEvent: onEvent).allowsHitTesting(false).accessibilityHidden(true)
         }.onChange(of: chrome) { _, next in
             switch (next, observer?.window) {
             case (let configuration?, let window?): configuration.apply(to: window)
@@ -356,10 +353,6 @@ private struct WindowObserverModifier: ViewModifier {
 extension View {
     public func observeWindow(onEvent: (@MainActor (WindowEvent, WindowState) -> Void)? = nil, onChange: (@MainActor (NSWindow?) -> Void)? = nil) -> some View {
         modifier(WindowObserverModifier(chrome: nil, onChange: onChange, onEvent: onEvent))
-    }
-
-    func observeWindow(onUpdate: @escaping @MainActor () -> Void, onEvent: @escaping @MainActor (WindowEvent, WindowState) -> Void, onChange: @escaping @MainActor (NSWindow?) -> Void) -> some View {
-        modifier(WindowObserverModifier(chrome: nil, onChange: onChange, onEvent: onEvent, onUpdate: onUpdate))
     }
 
     public func windowChrome(_ configuration: WindowChromeConfiguration) -> some View {
