@@ -421,11 +421,11 @@ public struct TabbedWorkbench<Pane: Hashable & Sendable, Document: Hashable & Se
         let ids = group.tabs.map(\.id)
         let others = group.selected.map { group.closable(besides: $0.id) } ?? []
         let opens = openTab.map { open in
-            [Command("interface.workbench.tabs.new", LocalizedStringResource("New Tab", bundle: .module), systemImage: "plus", shortcut: KeyboardShortcut("t")) { open(pane) }]
+            [Command("interface.workbench.tabs.new", LocalizedStringResource("New Tab", bundle: .module), systemImage: "plus", shortcuts: [.key("t")]) { open(pane) }]
         }
         let tabs: [Command] = [
             Command(
-                "interface.workbench.tabs.close", LocalizedStringResource("Close Tab", bundle: .module), systemImage: "xmark", shortcut: KeyboardShortcut("w"),
+                "interface.workbench.tabs.close", LocalizedStringResource("Close Tab", bundle: .module), systemImage: "xmark", shortcuts: [.key("w")],
                 isEnabled: group.selected.map { tab in tab.kind != .pinned && panel?.isPinned != true && !closing.contains(tab.id) } ?? false
             ) {
                 switch group.selected {
@@ -434,11 +434,11 @@ public struct TabbedWorkbench<Pane: Hashable & Sendable, Document: Hashable & Se
                 }
             },
             Command(
-                "interface.workbench.tabs.close-others", LocalizedStringResource("Close Other Tabs", bundle: .module), shortcut: KeyboardShortcut("w", modifiers: [.command, .option]),
+                "interface.workbench.tabs.close-others", LocalizedStringResource("Close Other Tabs", bundle: .module), shortcuts: [.key("w", modifiers: [.command, .option])],
                 isEnabled: !others.isEmpty
             ) { await close(others[...]) },
             Command(
-                "interface.workbench.tabs.reopen", LocalizedStringResource("Reopen Closed Tab", bundle: .module), shortcut: KeyboardShortcut("t", modifiers: [.command, .shift]),
+                "interface.workbench.tabs.reopen", LocalizedStringResource("Reopen Closed Tab", bundle: .module), shortcuts: [.key("t", modifiers: [.command, .shift])],
                 isEnabled: !layout.closed.isEmpty
             ) {
                 switch layout.reopening() {
@@ -460,15 +460,16 @@ public struct TabbedWorkbench<Pane: Hashable & Sendable, Document: Hashable & Se
             }, Command("interface.workbench.tabs.back", LocalizedStringResource("Go Back in Tabs", bundle: .module), isEnabled: group.stepping(.back) != nil) { step(.back, in: pane) },
             Command("interface.workbench.tabs.forward", LocalizedStringResource("Go Forward in Tabs", bundle: .module), isEnabled: group.stepping(.forward) != nil) { step(.forward, in: pane) },
             Command(
-                "interface.workbench.tabs.previous", LocalizedStringResource("Previous Tab", bundle: .module), shortcut: KeyboardShortcut(.tab, modifiers: [.control, .shift]),
-                physicalShortcut: PhysicalShortcut(keyCodes: [Key.Special.tab.codes.key], modifiers: [.control, .shift]), isEnabled: group.tabs.count > 1
+                "interface.workbench.tabs.previous", LocalizedStringResource("Previous Tab", bundle: .module),
+                shortcuts: [.key(.tab, modifiers: [.control, .shift]), .physical(PhysicalShortcut(SystemShortcut(keyCode: Key.Special.tab.codes.key, modifiers: [.control, .shift])))],
+                isEnabled: group.tabs.count > 1
             ) {
                 switch FocusTrap.nextTarget(in: group.tabs.map(\.id), current: group.selected?.id, backward: true) {
                 case let id?: select(id, in: pane)
                 case nil: break
                 }
             },
-            Command("interface.workbench.tabs.next", LocalizedStringResource("Next Tab", bundle: .module), shortcut: KeyboardShortcut(.tab, modifiers: .control), isEnabled: group.tabs.count > 1) {
+            Command("interface.workbench.tabs.next", LocalizedStringResource("Next Tab", bundle: .module), shortcuts: [.key(.tab, modifiers: .control)], isEnabled: group.tabs.count > 1) {
                 switch FocusTrap.nextTarget(in: group.tabs.map(\.id), current: group.selected?.id, backward: false) {
                 case let id?: select(id, in: pane)
                 case nil: break

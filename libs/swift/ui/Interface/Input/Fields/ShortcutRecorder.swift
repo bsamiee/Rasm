@@ -312,6 +312,13 @@ enum ShortcutDisplayFormatter: Sendable {
         return CGEventFlags(shortcut.modifiers).modifiers.symbols + keys
     }
 
+    @MainActor static func format(_ shortcut: CommandShortcut) -> String {
+        switch shortcut {
+        case .keyboard(let shortcut): format(shortcut)
+        case .physical(let shortcut): format(shortcut)
+        }
+    }
+
     static func format(_ shortcut: KeyboardShortcut) -> String {
         shortcut.modifiers.modifiers.symbols + (equivalents[shortcut.key].map { special in specialDisplay(for: special).label } ?? String(shortcut.key.character).uppercased())
     }

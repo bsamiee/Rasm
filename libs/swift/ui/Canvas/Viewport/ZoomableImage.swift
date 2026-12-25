@@ -176,7 +176,7 @@ public struct ZoomableImage: View {
             let actions = focused ? CanvasZoomAction.allCases.filter { shortcuts.window[$0] != nil } : []
             actions.map { action in
                 let controls = action.controls
-                return Command(controls.id, controls.title, systemImage: controls.symbol, shortcut: shortcuts.window[action], isEnabled: canPerform(action)) { perform(action) }
+                return Command(controls.id, controls.title, systemImage: controls.symbol, shortcuts: shortcuts.window[action].map { [.keyboard($0)] } ?? [], isEnabled: canPerform(action)) { perform(action) }
             }
         }.onKeyPress { event in
             switch shortcuts.action(for: event.key, event.modifiers) {

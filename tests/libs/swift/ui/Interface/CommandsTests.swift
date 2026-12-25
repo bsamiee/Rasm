@@ -76,11 +76,11 @@ struct CommandsTests {
         let sided = try #require(PhysicalShortcut(keyCodes: [], modifiers: right))
         let held = try #require(PhysicalShortcut(keyCodes: [], modifiers: left.union(right)))
         let gain = right.subtracting(left)
-        let commands = [Command("generic", "Toggle", physicalShortcut: generic) {}, Command("right", "Inspect", physicalShortcut: sided) {}]
+        let commands = [Command("generic", "Toggle", shortcuts: [.physical(generic)]) {}, Command("right", "Inspect", shortcuts: [.physical(sided)]) {}]
         let inventory = CommandInventory(commands)
         expectNoDifference(inventory.command(matching: held, requiringSideGain: gain)?.id, "right")
         expectNoDifference(inventory.command(matching: held, requiringSideGain: left.subtracting(right))?.id, nil)
-        let withBoth = CommandInventory(commands + [Command("both", "Compare", physicalShortcut: held) {}])
+        let withBoth = CommandInventory(commands + [Command("both", "Compare", shortcuts: [.physical(held)]) {}])
         expectNoDifference(withBoth.command(matching: held, requiringSideGain: gain)?.id, "both")
     }
 
@@ -88,30 +88,29 @@ struct CommandsTests {
         let space = try #require(PhysicalShortcut(keyCodes: [Key.Special.space.codes.key], modifiers: [.command]))
         let tab = try #require(PhysicalShortcut(keyCodes: [Key.Special.tab.codes.key], modifiers: [.command]))
         let inventory = CommandInventory([
-            Command("open", "Open", shortcut: KeyboardShortcut("o", modifiers: .command), physicalShortcut: space, physicalAliases: [tab]) {},
-            Command("reopen", "Reopen", shortcut: KeyboardShortcut("o", modifiers: .command), physicalShortcut: space) {},
-            Command("save", "Save", shortcut: KeyboardShortcut("s", modifiers: .command), physicalShortcut: tab, physicalAliases: [tab]) {}
+            Command("open", "Open", shortcuts: [.key("o"), .physical(space), .key("s")]) {}, Command("reopen", "Reopen", shortcuts: [.key("o"), .physical(space)]) {},
+            Command("save", "Save", shortcuts: [.key("s"), .physical(tab)]) {}
         ])
         expectNoDifference(inventory.command(matching: space, requiringSideGain: nil)?.id, "open")
+        expectNoDifference(inventory.command(matching: "s", modifiers: .command)?.id, "save")
         expectNoDifference(
-            inventory.collisions,
+            Set(inventory.collisions),
             [
-                ShortcutCollision(tier: .primary, existingCommand: "open", conflictingCommand: "reopen"), ShortcutCollision(tier: .alias, existingCommand: "open", conflictingCommand: "save"),
-                ShortcutCollision(tier: .logical, existingCommand: "open", conflictingCommand: "reopen")
+                ShortcutCollision(shortcut: .key("o"), command: "open", blocked: "reopen"), ShortcutCollision(shortcut: .physical(space), command: "open", blocked: "reopen"),
+                ShortcutCollision(shortcut: .key("s"), command: "save", blocked: "open")
             ])
     }
 
-    @MainActor @Test func commandIsLabeledWithTheShortcutThatRunsIt() throws {
+    @Test func commandIsLabeledWithTheShortcutThatRunsIt() throws {
         let (space, tab) = (
             try #require(PhysicalShortcut(keyCodes: [Key.Special.space.codes.key], modifiers: [.command])), try #require(PhysicalShortcut(keyCodes: [Key.Special.tab.codes.key], modifiers: [.command]))
         )
         let commands = [
-            Command("find", "Find", shortcut: KeyboardShortcut("k", modifiers: .command)) {}, Command("link", "Add Link", shortcut: KeyboardShortcut("k", modifiers: .command)) {},
-            Command("open", "Open", physicalShortcut: space) {}, Command("look", "Quick Look", physicalShortcut: space, physicalAliases: [tab]) {}, Command("play", "Play", physicalShortcut: space) {}
+            Command("find", "Find", shortcuts: [.key("k")]) {}, Command("link", "Add Link", shortcuts: [.key("k")]) {}, Command("open", "Open", shortcuts: [.physical(space)]) {},
+            Command("look", "Quick Look", shortcuts: [.physical(space), .physical(tab)]) {}, Command("play", "Play", shortcuts: [.physical(space)]) {}
         ]
         let inventory = CommandInventory(commands)
-        let labels = [KeyboardShortcut("k", modifiers: .command)].map { ShortcutDisplayFormatter.format($0) } + [space, tab].map { ShortcutDisplayFormatter.format($0) }
-        expectNoDifference(commands.map(inventory.shortcutLabel), [labels[0], nil, labels[1], labels[2], nil])
+        expectNoDifference(commands.map { inventory.shortcuts(running: $0).first }, [.key("k"), nil, .physical(space), .physical(tab), nil])
     }
 
     @Test(

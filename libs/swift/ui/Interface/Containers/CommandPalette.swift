@@ -8,7 +8,7 @@ public import SwiftUI
 // --- [TYPES] ---------------------------------------------------------------------------
 
 @MemberwiseInit(.public) public struct CommandPaletteConfiguration: Sendable {
-    public var shortcut: KeyboardShortcut? = nil
+    public var shortcuts: [CommandShortcut] = []
     public var placeholder: LocalizedStringResource? = nil
     public var maxWidth: CGFloat? = nil
     public var maxHeight: CGFloat? = nil
@@ -71,7 +71,7 @@ private struct WindowCommandPalette: ViewModifier {
             }
 
         return content.commands(LocalizedStringResource("Commands", bundle: .module)) {
-            Command(.palette, LocalizedStringResource("Command Palette", bundle: .module), systemImage: "command", shortcut: configuration.shortcut, isEnabled: isAttached, recordsRecent: false) {
+            Command(.palette, LocalizedStringResource("Command Palette", bundle: .module), systemImage: "command", shortcuts: configuration.shortcuts, isEnabled: isAttached, recordsRecent: false) {
                 [weak center, weak overlays, configuration] in
                 let chosen: CommandID? = await overlays?.present(palette) { choose in
                     center.map { CommandPaletteView(center: $0, configuration: configuration, onSelect: { choose($0) }, onDismiss: { choose.presentation.dismiss() }) }
@@ -143,7 +143,7 @@ private struct CommandPaletteResults: View {
 
     private func commandRow(_ command: Command, matcher: SearchMatcher, isSelected: Bool, isHighlighted: Bool) -> some View {
         let presentation = command.presentation
-        let badge = center.inventory.shortcutLabel(for: command)
+        let badge = center.inventory.shortcuts(running: command).first.map { ShortcutDisplayFormatter.format($0) }
         let candidate = SearchableCandidate(title: presentation.title.resolved(in: locale), keywords: presentation.keywords, subtitle: presentation.subtitle?.resolved(in: locale))
         let (title, subtitle) = matcher.emphasized(candidate)
         return CollectionRow(title, subtitle: subtitle, isSelected: isSelected, isHighlighted: isHighlighted) {

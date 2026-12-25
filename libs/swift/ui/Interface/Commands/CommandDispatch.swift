@@ -3,9 +3,12 @@ internal import AppKit
 internal import ConcurrencyExtras
 internal import Foundation
 internal import IdentifiedCollections
+internal import Logging
 internal import Observation
 internal import OrderedCollections
 public import SwiftUI
+
+private let commandLogger = Logger(label: "Interface.Commands")
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -61,6 +64,7 @@ enum WindowCommandAdmission: Equatable {
     fileprivate private(set) var routes: [CommandID: Route] = [:]
     @ObservationIgnored private var registrations: OrderedDictionary<Namespace.ID, CommandContribution> = [:]
     @ObservationIgnored private weak var overlays: OverlayController?
+    @ObservationIgnored private var reportedCollisions: Set<ShortcutCollision> = []
     @ObservationIgnored private var recentLimit = 0
     @ObservationIgnored private var storage: String?
     @ObservationIgnored var onFailure: (@MainActor (any Error) -> Void)?
@@ -108,6 +112,12 @@ enum WindowCommandAdmission: Equatable {
         let routed = Dictionary(uniqueKeysWithValues: ranked.map { contribution, _ in (contribution.source, contribution.commands.filter { next[$0.id]?.source == contribution.source }) })
         inventory = CommandInventory(ranked.flatMap { contribution, _ in routed[contribution.source] ?? [] })
         retired.values.forEach { $0.cancel() }
+        let collisions = Set(inventory.collisions).subtracting(reportedCollisions)
+        reportedCollisions.formUnion(collisions)
+        collisions.forEach { collision in
+            let titles = [collision.blocked, collision.command].map { id in inventory[id].map { String(localized: $0.presentation.title) } ?? id.rawValue }
+            commandLogger.warning("\(titles[0]) does not run by \(ShortcutDisplayFormatter.format(collision.shortcut)), as \(titles[1]) has that shortcut")
+        }
 
         let contributions = registrations.values.filter { $0.scopeDepth != nil }
         let titles = contributions.map(\.title)
@@ -782,7 +792,7 @@ private struct CommandControl: View {
             case .running: Text("In progress", bundle: .module)
             case .idle, .succeeded, .failed: nil
             }
-        let shortcut = center.inventory.shortcutLabel(for: command)
+        let shortcut = center.inventory.shortcuts(running: command).first.map { ShortcutDisplayFormatter.format($0) }
         return Button(role: presentation.role) {
             let current = center.routes[id] == route && (!isMenu || KeyWindowCommands.shared.owner(of: id) === center) ? center : nil
             _ = current?.submitFromWindow(id)

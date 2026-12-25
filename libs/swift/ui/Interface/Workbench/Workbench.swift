@@ -212,7 +212,7 @@ public struct Workbench<Pane: Hashable & Sendable, Content: View>: View {
             activePane.map { tree.resizing($0, toward: direction, by: metrics.dividerAccessibilityStep, in: SplitTree<Pane>.unitBounds) } ?? tree
         }
         let extendCommands = extensions.map { id, title, key, direction in
-            Command(id, title, shortcut: KeyboardShortcut(key, modifiers: [.control, .command]), isEnabled: extended(tree, direction) != tree, recordsRecent: false) {
+            Command(id, title, shortcuts: [.key(key, modifiers: [.control, .command])], isEnabled: extended(tree, direction) != tree, recordsRecent: false) {
                 animated { commit(extended(layout.tree, direction)) }
             }.targeting(activePane)
         }

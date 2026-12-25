@@ -21,6 +21,20 @@ public struct CommandID: RawRepresentable, Hashable, Codable, Sendable, Expressi
     public init(stringLiteral value: String) { self.init(rawValue: value) }
 }
 
+public enum CommandShortcut: Hashable, Sendable {
+    case keyboard(KeyboardShortcut)
+    case physical(PhysicalShortcut)
+
+    public static func key(_ key: KeyEquivalent, modifiers: EventModifiers = .command) -> Self { .keyboard(KeyboardShortcut(key, modifiers: modifiers)) }
+
+    fileprivate var chord: Self {
+        switch self {
+        case .keyboard(let shortcut): .key(shortcut.key, modifiers: shortcut.modifiers)
+        case .physical: self
+        }
+    }
+}
+
 public struct Command: Identifiable, Sendable {
     struct Presentation: Equatable, Sendable {
         let title: LocalizedStringResource
@@ -28,9 +42,7 @@ public struct Command: Identifiable, Sendable {
         let systemImage: String?
         let keywords: [String]
         let role: ButtonRole?
-        let shortcut: KeyboardShortcut?
-        let physicalShortcut: PhysicalShortcut?
-        let physicalAliases: [PhysicalShortcut]
+        let shortcuts: [CommandShortcut]
         let isEnabled: Bool
         let recordsRecent: Bool
     }
@@ -49,14 +61,13 @@ public struct Command: Identifiable, Sendable {
 
     public init<Failure: Error>(
         _ id: CommandID, _ title: LocalizedStringResource, subtitle: LocalizedStringResource? = nil, systemImage: String? = nil, keywords: [String] = [], role: ButtonRole? = nil,
-        shortcut: KeyboardShortcut? = nil, physicalShortcut: PhysicalShortcut? = nil, physicalAliases: [PhysicalShortcut] = [], isEnabled: Bool = true, recordsRecent: Bool = true,
-        action: @escaping @MainActor @Sendable () async throws(Failure) -> Void
+        shortcuts: [CommandShortcut] = [], isEnabled: Bool = true, recordsRecent: Bool = true, action: @escaping @MainActor @Sendable () async throws(Failure) -> Void
     ) {
         self.init(
             id: id,
             presentation: Presentation(
-                title: title, subtitle: subtitle, systemImage: systemImage, keywords: keywords, role: role, shortcut: shortcut, physicalShortcut: physicalShortcut, physicalAliases: physicalAliases,
-                isEnabled: isEnabled, recordsRecent: recordsRecent), target: nil, action: { () async throws(any Error) in try await action() })
+                title: title, subtitle: subtitle, systemImage: systemImage, keywords: keywords, role: role, shortcuts: shortcuts, isEnabled: isEnabled, recordsRecent: recordsRecent),
+            target: nil, action: { () async throws(any Error) in try await action() })
     }
 
     func targeting(_ target: some Hashable & Sendable) -> Self {
@@ -99,29 +110,13 @@ public struct Command: Identifiable, Sendable {
     public static func buildLimitedAvailability(_ commands: [Command]) -> [Command] { commands }
 }
 
-struct ShortcutCollision: Equatable, Sendable {
-    enum Tier: Equatable, Sendable {
-        case primary
-        case alias
-        case logical
-    }
-
-    let tier: Tier
-    let existingCommand: CommandID
-    let conflictingCommand: CommandID
+public struct ShortcutCollision: Hashable, Sendable {
+    public let shortcut: CommandShortcut
+    public let command: CommandID
+    public let blocked: CommandID
 }
 
 struct CommandInventory: Sendable {
-    private struct LogicalChord: Hashable, Sendable {
-        let key: KeyEquivalent
-        let modifiers: EventModifiers
-
-        func hash(into hasher: inout Hasher) {
-            hasher.combine(key)
-            hasher.combine(modifiers.rawValue)
-        }
-    }
-
     private final class SearchIndexes: Sendable {
         private let storage = Mutex(BoundedCache<Locale, SearchIndex<Command>>(capacity: 4))
 
@@ -138,9 +133,7 @@ struct CommandInventory: Sendable {
     }
 
     let commands: IdentifiedArrayOf<Command>
-    private let physical: [PhysicalShortcut: (id: CommandID, ordinal: Int)]
-    private let aliases: [PhysicalShortcut: (id: CommandID, ordinal: Int)]
-    private let logical: [LogicalChord: CommandID]
+    private let bindings: [CommandShortcut: (id: CommandID, rank: (Int, Int))]
     let collisions: [ShortcutCollision]
     private let searchIndexes = SearchIndexes()
 
@@ -148,26 +141,15 @@ struct CommandInventory: Sendable {
         let index = IdentifiedArray(commands, uniquingIDsWith: { _, latest in latest })
         self.commands = index
 
-        let primary = Self.register(index.compactMap { command in command.presentation.physicalShortcut.map { ($0, command.id) } }, tier: .primary)
-        let alternate = Self.register(index.flatMap { command in command.presentation.physicalAliases.map { ($0, command.id) } }, tier: .alias)
-        let keyEquivalent = Self.register(index.compactMap { command in command.presentation.shortcut.map { (LogicalChord(key: $0.key, modifiers: $0.modifiers), command.id) } }, tier: .logical)
-        physical = primary.bindings
-        aliases = alternate.bindings
-        logical = keyEquivalent.bindings.mapValues(\.id)
-        collisions = primary.collisions + alternate.collisions + keyEquivalent.collisions
-    }
-
-    private static func register<Shortcut: Hashable>(
-        _ shortcuts: [(Shortcut, CommandID)], tier: ShortcutCollision.Tier
-    ) -> (bindings: [Shortcut: (id: CommandID, ordinal: Int)], collisions: [ShortcutCollision]) {
-        let grouped = OrderedDictionary(grouping: shortcuts.enumerated(), by: \.element.0)
-        let bindings = Dictionary(uniqueKeysWithValues: grouped.compactMap { shortcut, entries in entries.first.map { first in (shortcut, (id: first.element.1, ordinal: first.offset)) } })
-        let collisions = grouped.values.flatMap { entries -> [ShortcutCollision] in
-            entries.first.map { first in
-                entries.dropFirst().map(\.element.1).uniqued().filter { $0 != first.element.1 }.map { ShortcutCollision(tier: tier, existingCommand: first.element.1, conflictingCommand: $0) }
-            } ?? []
+        let stated = index.enumerated().flatMap { ordinal, command in
+            command.presentation.shortcuts.enumerated().map { position, shortcut in (shortcut: shortcut.chord, id: command.id, rank: (min(position, 1), ordinal)) }
+        }.sorted { left, right in left.rank < right.rank }
+        let grouped = OrderedDictionary(grouping: stated, by: \.shortcut)
+        bindings = Dictionary(uniqueKeysWithValues: grouped.compactMap { shortcut, entries in entries.first.map { first in (shortcut, (id: first.id, rank: first.rank)) } })
+        collisions = grouped.flatMap { shortcut, entries in
+            let ids = Array(entries.lazy.map(\.id).uniqued())
+            return ids.dropFirst().map { blocked in ShortcutCollision(shortcut: shortcut, command: ids[0], blocked: blocked) }
         }
-        return (bindings, collisions)
     }
 
     subscript(id: CommandID) -> Command? { commands[id: id] }
@@ -175,27 +157,22 @@ struct CommandInventory: Sendable {
     // --- [BINDINGS]
 
     func command(matching shortcut: PhysicalShortcut, requiringSideGain side: NSEvent.ModifierFlags?) -> Command? {
-        let candidates = shortcut.matchModifiers.lazy.filter { flags in side.map { !flags.isDisjoint(with: $0) } ?? true }.compactMap { PhysicalShortcut(keyCodes: shortcut.keyCodes, modifiers: $0) }
-
-        func best(in tier: [PhysicalShortcut: (id: CommandID, ordinal: Int)]) -> CommandID? {
-            let matches = candidates.compactMap { candidate -> (id: CommandID, rank: (Int, Int))? in tier[candidate].map { binding in (binding.id, (-candidate.specificity, binding.ordinal)) } }
-            return matches.min { lhs, rhs in lhs.rank < rhs.rank }?.id
-        }
-
-        return (best(in: physical) ?? best(in: aliases)).flatMap { self[$0] }
+        let held = shortcut.matchModifiers.lazy.filter { flags in side.map { !flags.isDisjoint(with: $0) } ?? true }.compactMap { PhysicalShortcut(keyCodes: shortcut.keyCodes, modifiers: $0) }
+        let matches = held.compactMap { candidate in bindings[.physical(candidate)].map { binding in (id: binding.id, rank: (binding.rank.0, -candidate.specificity, binding.rank.1)) } }
+        return matches.min { left, right in left.rank < right.rank }.flatMap { self[$0.id] }
     }
 
-    func command(matching key: KeyEquivalent, modifiers: EventModifiers) -> Command? { logical[LogicalChord(key: key, modifiers: modifiers)].flatMap { self[$0] } }
+    func command(matching key: KeyEquivalent, modifiers: EventModifiers) -> Command? { bindings[.key(key, modifiers: modifiers)].flatMap { self[$0.id] } }
+
+    func shortcuts(running command: Command) -> [CommandShortcut] { command.presentation.shortcuts.filter { shortcut in bindings[shortcut.chord]?.id == command.id } }
 
     func shortcut(for command: Command) -> KeyboardShortcut? {
-        command.presentation.shortcut.flatMap { shortcut in logical[LogicalChord(key: shortcut.key, modifiers: shortcut.modifiers)] == command.id ? shortcut : nil }
-    }
-
-    @MainActor func shortcutLabel(for command: Command) -> String? {
-        let presentation = command.presentation
-        let chords = ([presentation.physicalShortcut].compactMap(\.self) + presentation.physicalAliases).lazy
-        return shortcut(for: command).map { ShortcutDisplayFormatter.format($0) }
-            ?? chords.first { chord in self.command(matching: chord, requiringSideGain: nil)?.id == command.id }.map { ShortcutDisplayFormatter.format($0) }
+        shortcuts(running: command).firstNonNil { shortcut -> KeyboardShortcut? in
+            switch shortcut {
+            case .keyboard(let shortcut): shortcut
+            case .physical: nil
+            }
+        }
     }
 
     // --- [DISCOVERY]
