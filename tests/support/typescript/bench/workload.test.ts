@@ -2,11 +2,11 @@ import { Buffer } from 'node:buffer';
 import { hash } from 'node:crypto';
 import { platform } from 'node:process';
 import { queryObjects } from 'node:v8';
-import { openInstructions } from '@rasm/bench/instructions';
-import { nodeProvider } from '@rasm/bench/provider';
-import { Workload } from '@rasm/bench/workload';
 import { Array, identity, Number } from 'effect';
 import { assert, type BenchFnOptions, type BenchRunOptions, describe, expect, it, type TestContext } from 'vitest';
+import { openInstructions } from '#/instructions';
+import { nodeProvider } from '#/provider';
+import { Workload } from '#/workload';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
