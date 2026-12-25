@@ -79,6 +79,15 @@ struct BoardTests {
     @Test func anEmptyBoardHasNoCardToFocus() throws { #expect(try board([("todo", []), ("done", [])]).card(nearest: .init(column: 0, row: 0)) == nil) }
 }
 
+struct ReorderStepTests {
+    @Test(arguments: [(1, [[2, 1, 3]]), (2, [[2, 1, 3], [1, 3, 2]]), (3, [[1, 3, 2]]), (9, [])], [Axis.horizontal, .vertical]) func aStepMovesOnePlaceAndStopsAtTheEnds(
+        row: (id: Int, orders: [[Int]]), axis: Axis
+    ) {
+        let ids = [1, 2, 3]
+        #expect(ids.steps(for: row.id, along: axis).map { step in ids.map(Card.init).moving([row.id], to: step.destination)?.map(\.id) } == row.orders)
+    }
+}
+
 struct OutlineTests {
     @Test(
         arguments: [

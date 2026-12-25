@@ -12,27 +12,41 @@ public import SwiftUI
     public let destination: ReorderDifference<ItemID, CollectionID>.Destination
 }
 
-@MemberwiseInit(.public) public struct ReorderActions<ItemID: Hashable & Sendable, CollectionID: Hashable & Sendable>: View {
-    @Init(.public, label: "_") private let steps: () -> [ReorderStep<ItemID, CollectionID>]
-    @Init(.public) private let move: (ReorderDifference<ItemID, CollectionID>.Destination) -> Void
+@MainActor struct ReorderScope {
+    struct Move {
+        let edge: Edge
+        let title: LocalizedStringResource
+        let perform: () -> Void
+    }
 
-    public var body: some View { ForEach(steps(), id: \.edge) { step in Button(step.title) { move(step.destination) } } }
+    let moves: (AnyHashable) -> [Move]
 }
 
-private struct ReorderKeys<ItemID: Hashable & Sendable, CollectionID: Hashable & Sendable>: ViewModifier {
+public struct ReorderButtons: View {
+    private let id: AnyHashable
+
+    @Environment(\.reorderScope) private var scope
+
+    public init(_ id: some Hashable) { self.id = AnyHashable(id) }
+
+    public var body: some View { ForEach(scope?.moves(id) ?? [], id: \.edge) { move in Button(move.title, action: move.perform) } }
+}
+
+private struct ReorderItem: ViewModifier {
+    let id: AnyHashable
     let modifiers: EventModifiers
-    let steps: () -> [ReorderStep<ItemID, CollectionID>]
-    let move: (ReorderDifference<ItemID, CollectionID>.Destination) -> Void
+
     @Environment(\.layoutDirection) private var layoutDirection
+    @Environment(\.reorderScope) private var scope
 
     func body(content: Content) -> some View {
-        content.onKeyPress(keys: [.upArrow, .downArrow, .leftArrow, .rightArrow], phases: [.down, .repeat]) { press in
+        ZStack(alignment: .leading) { content }.accessibilityActions(category: .edit) { ReorderButtons(id) }.onKeyPress(keys: [.upArrow, .downArrow, .leftArrow, .rightArrow], phases: [.down, .repeat])
+        { press in
             let edge = press.heldModifiers == modifiers ? press.key.edge(in: layoutDirection) : nil
-            return edge.flatMap { edge in steps().first { $0.edge == edge } }.map { step in
-                move(step.destination)
-                return .handled
-            } ?? .ignored
-        }.accessibilityActions { ReorderActions(steps, move: move) }
+            let move = edge.flatMap { edge in scope?.moves(id).first { $0.edge == edge } }
+            move?.perform()
+            return move == nil ? .ignored : .handled
+        }
     }
 }
 
@@ -54,6 +68,25 @@ extension RangeReplaceableCollection where Element: Identifiable {
             case .end: kept.endIndex
             }
         return index.map { index in Self(chain(chain(kept[..<index], arrivals), kept[index...])) }
+    }
+}
+
+extension Collection where Element: Hashable & Sendable {
+    func steps(for id: Element, along axis: Axis) -> [ReorderStep<Element, ReorderableSingleCollectionIdentifier>] {
+        let (back, forward): ((Edge, LocalizedStringResource), (Edge, LocalizedStringResource)) =
+            axis == .vertical ? ((.top, .moveUp), (.bottom, .moveDown)) : ((.leading, .moveBackward), (.trailing, .moveForward))
+        return firstIndex(of: id).map { index in
+            let previous = self[..<index].suffix(1).first.map {
+                ReorderStep(edge: back.0, title: back.1, destination: ReorderDifference<Element, ReorderableSingleCollectionIdentifier>.Destination(position: .before($0)))
+            }
+            let later = self[index...].dropFirst()
+            let next = later.first.map { _ in
+                ReorderStep(
+                    edge: forward.0, title: forward.1,
+                    destination: ReorderDifference<Element, ReorderableSingleCollectionIdentifier>.Destination(position: later.dropFirst().first.map { .before($0) } ?? .end))
+            }
+            return [previous, next].compactMap(\.self)
+        } ?? []
     }
 }
 
@@ -108,8 +141,26 @@ extension KeyEquivalent {
     }
 }
 
+extension EnvironmentValues { @Entry var reorderScope: ReorderScope? }
+
 extension View {
-    public func reorderActions<ItemID: Hashable & Sendable, CollectionID: Hashable & Sendable>(
-        _ steps: @escaping () -> [ReorderStep<ItemID, CollectionID>], modifiers: EventModifiers = .option, move: @escaping (ReorderDifference<ItemID, CollectionID>.Destination) -> Void
-    ) -> some View { modifier(ReorderKeys(modifiers: modifiers, steps: steps, move: move)) }
+    public func reorderItem(_ id: some Hashable, modifiers: EventModifiers = .option) -> some View { modifier(ReorderItem(id: AnyHashable(id), modifiers: modifiers)) }
+
+    public func reorders<ItemID: Hashable & Sendable, CollectionID: Hashable & Sendable>(
+        steps: @escaping (ItemID) -> [ReorderStep<ItemID, CollectionID>], move: @escaping ([ItemID], ReorderDifference<ItemID, CollectionID>.Destination) -> Void
+    ) -> some View {
+        environment(
+            \.reorderScope,
+            ReorderScope { id in (id.base as? ItemID).map { id in steps(id).map { step in ReorderScope.Move(edge: step.edge, title: step.title) { move([id], step.destination) } } } ?? [] })
+    }
+
+    public func reorders<Item: Identifiable>(
+        _ items: some Collection<Item>, along axis: Axis = .vertical, isEnabled: Bool = true,
+        move: @escaping ([Item.ID], ReorderDifference<Item.ID, ReorderableSingleCollectionIdentifier>.Destination) -> Void
+    ) -> some View where Item.ID: Sendable {
+        let ids = items.map(\.id)
+        return reorders(steps: { (id: Item.ID) in isEnabled ? ids.steps(for: id, along: axis) : [] }, move: move).accessibilityElement(children: .contain).reorderContainer(
+            for: Item.self, isEnabled: isEnabled
+        ) { difference in move(difference.sources, difference.destination) }
+    }
 }

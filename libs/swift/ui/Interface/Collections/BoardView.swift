@@ -51,9 +51,10 @@ public struct BoardView<ColumnID: Hashable & Sendable, Card: Identifiable, CardC
 
     public var body: some View {
         ScrollView([.horizontal, .vertical]) {
-            LazyHStack(alignment: .top, spacing: theme.spacing.md) { ForEach(board.columns) { column in columnView(column) } }.scrollTargetLayout().padding(theme.spacing.contentPadding)
-                .accessibilityElement(children: .contain).reorderContainer(for: Card.self, in: ColumnID.self, isEnabled: isEnabled) { difference in move(difference.sources, to: difference.destination)
-                }.dropConfiguration { session in
+            LazyHStack(alignment: .top, spacing: theme.spacing.md) { ForEach(board.columns) { column in columnView(column) } }.scrollTargetLayout().padding(theme.spacing.contentPadding).reorders(
+                steps: { (card: Card.ID) in board.steps(for: card, allows: allows) }, move: { cards, destination in move(cards, destination) }
+            ).accessibilityElement(children: .contain).reorderContainer(for: Card.self, in: ColumnID.self, isEnabled: isEnabled) { difference in move(difference.sources, difference.destination) }
+                .dropConfiguration { session in
                     let cards = session.localSession?.draggedItemIDs(for: Card.ID.self) ?? []
                     return destination(of: session).map { destination in
                         DropConfiguration(operation: board.canMove(cards, to: destination, allows: allows) ? .move : .forbidden, destination: destination)
@@ -109,16 +110,12 @@ public struct BoardView<ColumnID: Hashable & Sendable, Card: Identifiable, CardC
     }
 
     private func row(_ card: Card) -> some View {
-        let steps = { board.steps(for: card.id, allows: allows) }
-        let land = { (destination: ReorderDifference<Card.ID, ColumnID>.Destination) in move([card.id], to: destination) }
-        return ZStack(alignment: .leading) { content(card) }.frame(maxWidth: .infinity, alignment: .leading).contentShape([.interaction, .focusEffect], theme.surfaceShape(.control)).onTapGesture {
+        content(card).frame(maxWidth: .infinity, alignment: .leading).contentShape([.interaction, .focusEffect], theme.surfaceShape(.control)).onTapGesture {
             focused = card.id
             open?(card)
-        }.focusable(isEnabled).focused($focused, equals: card.id).onKeyPress(keys: RovingDelta.keys.union([.return]), phases: [.down, .repeat]) { press in navigate(press, from: card) }.reorderActions(
-            steps, move: land
-        ).contextMenu { ReorderActions(steps, move: land) }.accessibilityAddTraits(open == nil ? [] : .isButton).accessibilityAction { open?(card) }.onAppear {
-            focused = awaited == card.id ? card.id : focused
-        }
+        }.focusable(isEnabled).focused($focused, equals: card.id).onKeyPress(keys: RovingDelta.keys.union([.return]), phases: [.down, .repeat]) { press in navigate(press, from: card) }.reorderItem(
+            card.id
+        ).contextMenu { ReorderButtons(card.id) }.accessibilityAddTraits(open == nil ? [] : .isButton).accessibilityAction { open?(card) }.onAppear { focused = awaited == card.id ? card.id : focused }
     }
 
     private func navigate(_ press: KeyPress, from card: Card) -> KeyPress.Result {
@@ -143,7 +140,7 @@ public struct BoardView<ColumnID: Hashable & Sendable, Card: Identifiable, CardC
         }
     }
 
-    private func move(_ ids: [Card.ID], to destination: ReorderDifference<Card.ID, ColumnID>.Destination) {
+    private func move(_ ids: [Card.ID], _ destination: ReorderDifference<Card.ID, ColumnID>.Destination) {
         switch isEnabled ? board.moving(ids, to: destination, allows: allows) : nil {
         case let moved?:
             withAnimation(theme.motion.animation(.snappy, policy: motionPolicy)) { board = moved }
