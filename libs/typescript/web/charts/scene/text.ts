@@ -1,17 +1,13 @@
 import type { Format } from '@rasm/intl/format';
 import type { ChartValue } from '@tanstack/charts/types';
 import { Function, Match } from 'effect';
+import { calendarOf } from '#/scene/calendar';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
 const SETTINGS: ReadonlySet<string> = new Set<keyof Intl.DateTimeFormatOptions>(['calendar', 'hour12', 'hourCycle', 'numberingSystem', 'timeZone']);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-const calendarOf = Function.memoize((format: Format) => {
-    const { timeZone, calendar, locale } = new Intl.DateTimeFormat(format.locales, format.dateTimeFormat).resolvedOptions();
-    return { timeZone, calendar, firstDay: new Intl.Locale(locale).getWeekInfo().firstDay };
-});
 
 const textOf = Function.memoize((format: Format) => {
     const { timeZone } = calendarOf(format);
@@ -29,4 +25,4 @@ const textOf = Function.memoize((format: Format) => {
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { calendarOf, textOf };
+export { textOf };

@@ -2,7 +2,8 @@ import type { Format } from '@rasm/intl/format';
 import type { ChartAxisPresentationOptions, ChartGuideLineStyle, ChartPositionScaleOptions, ChartValue, ConfiguredScaleLike } from '@tanstack/charts/types';
 import { Array, Match, Number, Option, Order, Predicate } from 'effect';
 import { dateOf } from '#/date-of';
-import { calendarOf, textOf } from '#/scene/text';
+import { calendarOf } from '#/scene/calendar';
+import { textOf } from '#/scene/text';
 
 // --- [VALUES] --------------------------------------------------------------------------
 

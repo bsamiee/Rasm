@@ -4,7 +4,7 @@ import { Icon } from '@rasm/web-ui/display/icon';
 import { FormField } from '@rasm/web-ui/form/field';
 import { LocaleProvider } from '@rasm/web-ui/localization';
 import { OverlayDialog } from '@rasm/web-ui/overlay/dialog';
-import { Overlay, OverlayConfirm } from '@rasm/web-ui/overlay/host';
+import { Overlay } from '@rasm/web-ui/overlay/host';
 import { Array, Function, Layer, Match, Optic, Option, Predicate, Record, Schema, Struct, UndefinedOr } from 'effect';
 import { SecureRandom } from 'effect/crypto';
 import { Command, Component, type Renderer, Router, Subscription, UiSchema, type View } from 'effect/ui';
@@ -90,7 +90,7 @@ const ConfirmedAction = UiSchema.TaggedEnum(confirmedCases);
 
 const EditorMessage = UiSchema.TaggedEnum({
     ...confirmedCases,
-    Confirming: { prompt: OverlayConfirm.args, action: ConfirmedAction },
+    Confirming: { prompt: Overlay.Confirm.args, action: ConfirmedAction },
     OpenedDialog: {},
     RequestedClose: {},
     RetriedLoad: {},
@@ -228,7 +228,7 @@ const Panel = Html.component({ name: 'Editor', props: EditorProps, model: Editor
             EditorState.DraftLoad.guards.Loaded($.model.document) && $.model.busy === null
                 ? $.evolve({ busy: 'saving' as const, pendingPublish: false, saveError: null }).run(saveDraftCommand({ ...Struct.pick($.model.document.draft, ['portfolio', 'assets', 'revision']), publish: $.model.pendingPublish && !$.model.uploads.some(EditorState.isPendingUpload) }))
                 : $.model,
-        Confirming: ($, { prompt, action }) => $.run(OverlayConfirm.make(prompt).pipe(Command.map((accepted) => (accepted ? action : Component.noop)))),
+        Confirming: ($, { prompt, action }) => $.run(Overlay.Confirm.make(prompt).pipe(Command.map((accepted) => (accepted ? action : Component.noop)))),
         ConfirmedReplaceDraft: ($, { revision }) => (EditorState.DraftLoad.guards.Loaded($.model.document) && $.model.busy === null ? $.evolve({ busy: 'saving' as const, saveError: null }).run(saveDraftCommand({ ...Struct.pick($.model.document.draft, ['portfolio', 'assets']), revision, publish: false })) : $.model),
         ConfirmedReloadDraft: ($) => ($.model.busy !== null || $.model.uploads.some(EditorState.isPendingUpload) ? $.model : $.evolve({ busy: 'reloading' as const, reloadError: null }).run(Command.map(EditorState.LoadDraft.make({}), (outcome) => EditorMessage.CompletedReloadDraft({ outcome })))),
         CompletedSaveDraft: ($, { outcome }) =>

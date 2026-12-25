@@ -1,7 +1,7 @@
 import { RovingFocus } from '@rasm/web-interaction/focus/roving';
 import { ActionMenu } from '@rasm/web-ui/collection/action-menu';
 import { Icon } from '@rasm/web-ui/display/icon';
-import type { OverlayConfirm } from '@rasm/web-ui/overlay/host';
+import type { Overlay } from '@rasm/web-ui/overlay/host';
 import { Array, Option, Record, Schema } from 'effect';
 import { type Command, Component, Mount, type Renderer } from 'effect/ui';
 import type { Html } from 'effect/ui/html';
@@ -35,7 +35,7 @@ const Library = <Msg>(
         readonly onChoose: (id: typeof Asset.Id.Type | null) => Msg;
         readonly onPlace: (entryId: (typeof Portfolio.Entry)['Type']['id'], assetId: typeof Asset.Id.Type) => Msg;
         readonly onUseHero: (placement: typeof Placement.Type) => Msg;
-        readonly onDelete: (prompt: Command.ArgsOf<typeof OverlayConfirm.args>, id: typeof Asset.Id.Type) => Msg;
+        readonly onDelete: (prompt: Command.ArgsOf<typeof Overlay.Confirm.args>, id: typeof Asset.Id.Type) => Msg;
     },
 ) => {
     const { assets, portfolio, published, chosenId, filesRef, detailRef, onChoose, onPlace, onUseHero, onDelete } = options;

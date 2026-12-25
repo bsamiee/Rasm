@@ -2,7 +2,7 @@ import { ActionMenu } from '@rasm/web-ui/collection/action-menu';
 import { Reorderable } from '@rasm/web-ui/collection/reorderable';
 import { Icon } from '@rasm/web-ui/display/icon';
 import { Choice } from '@rasm/web-ui/form/choice';
-import type { OverlayConfirm } from '@rasm/web-ui/overlay/host';
+import type { Overlay } from '@rasm/web-ui/overlay/host';
 import { Array, Option, Schema, Struct } from 'effect';
 import type { Command, Renderer } from 'effect/ui';
 import type { Html } from 'effect/ui/html';
@@ -43,7 +43,7 @@ const Compositions = <Msg>(
         readonly onPlace: Msg;
         readonly onUnpair: (id: (typeof Portfolio.Composition)['Type']['id']) => Msg;
         readonly onUpdateCompositions: (next: readonly (typeof Portfolio.Composition)['Type'][]) => Msg;
-        readonly onRemove: (prompt: Command.ArgsOf<typeof OverlayConfirm.args>, next: readonly (typeof Portfolio.Composition)['Type'][]) => Msg;
+        readonly onRemove: (prompt: Command.ArgsOf<typeof Overlay.Confirm.args>, next: readonly (typeof Portfolio.Composition)['Type'][]) => Msg;
         readonly onUseHero: (placement: typeof Placement.Type) => Msg;
         readonly onUseCover: (placement: typeof Placement.Type) => Msg;
     },
