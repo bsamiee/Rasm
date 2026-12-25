@@ -12,7 +12,7 @@
         "#/*": "./*.ts"
     },
     "exports": {
-        "./checks": "./checks.ts",
+        "./build-defaults": "./build-defaults.ts",
         "./emit-files": "./emit-files.ts",
         "./macros": "./macros.ts",
         "./nx-task": "./nx-task.ts",

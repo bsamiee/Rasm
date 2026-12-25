@@ -1,5 +1,5 @@
 import { dirname } from 'node:path';
-import { checks } from '@rasm/vite/checks';
+import { buildDefaults } from '@rasm/vite/build-defaults';
 import { workspace } from '@rasm/vite/workspace';
 import { Array, Cause, Codegen, Effect } from 'effect';
 import { build, normalizePath } from 'vite';
@@ -16,7 +16,7 @@ const bundleScript = Effect.fnUntraced(function* (entries: Array.NonEmptyReadonl
                 root: dirname(Array.headNonEmpty(files)),
                 configFile: false,
                 logLevel: 'warn',
-                plugins: [checks(), workspace()],
+                plugins: [buildDefaults(), workspace()],
                 build: {
                     write: false,
                     rolldownOptions: { platform: 'neutral', input, preserveEntrySignatures: 'exports-only', treeshake: { moduleSideEffects: (path) => files.includes(path) || undefined }, output: { format: 'iife', ...(name !== undefined && { name }), generatedCode: { symbols: false }, minify: false } },

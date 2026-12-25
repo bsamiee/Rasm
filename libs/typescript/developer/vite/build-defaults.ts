@@ -8,9 +8,9 @@ const NODE_MODULES = /(?:^|[\/\\])node_modules(?:[\/\\]|$)/v;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const checks = ({ allow = () => false }: { readonly allow?: ((log: Rolldown.RolldownLog) => boolean) | undefined } = {}): Plugin => {
+const buildDefaults = ({ allow = () => false }: { readonly allow?: ((log: Rolldown.RolldownLog) => boolean) | undefined } = {}): Plugin => {
     const plugin: Plugin = {
-        name: '@rasm/vite/checks',
+        name: '@rasm/vite/build-defaults',
         apply: 'build',
         sharedDuringBuild: true,
         config: () => ({ worker: { plugins: () => [plugin] } }),
@@ -36,4 +36,4 @@ const checks = ({ allow = () => false }: { readonly allow?: ((log: Rolldown.Roll
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { checks };
+export { buildDefaults };

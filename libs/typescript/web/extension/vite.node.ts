@@ -2,7 +2,7 @@ import { join, parse, posix, resolve } from 'node:path';
 import { layer } from '@effect/platform-node/NodeServices';
 import type { Frame } from '@rasm/iconography/rendering/frame';
 import type { IconTheme } from '@rasm/iconography/rendering/theme';
-import { checks } from '@rasm/vite/checks';
+import { buildDefaults } from '@rasm/vite/build-defaults';
 import { emitFiles } from '@rasm/vite/emit-files';
 import { workspace } from '@rasm/vite/workspace';
 import { Array, Effect, FileSystem, Formatter, Number, Option, Predicate, Record, Schema, SchemaGetter, Struct, UndefinedOr } from 'effect';
@@ -89,7 +89,7 @@ const compile = (context: Rolldown.PluginContext, entry: string, plugins: () => 
             mode: config.mode,
             configFile: false,
             logLevel: 'warn',
-            plugins: [checks(), workspace(), ...plugins()],
+            plugins: [buildDefaults(), workspace(), ...plugins()],
             build: { ...Struct.pick(config.build, ['target', 'minify']), write: false, assetsInlineLimit: () => true, rolldownOptions: { input: entry, preserveEntrySignatures: output.name === undefined ? false : 'strict', output: { format: 'iife', codeSplitting: false, ...output } } },
         }),
     ).pipe(
@@ -146,7 +146,7 @@ const findSources = Effect.fnUntraced(function* (root: string, manifest: BuildMa
 
 const extensionVite = Object.assign(
     ({ plugins = Array.empty, icon: { file = 'icons/mark.svg', ...painting } = {} }: { readonly plugins?: () => readonly PluginOption[]; readonly icon?: IconOptions } = {}): PluginOption[] => [
-        checks(),
+        buildDefaults(),
         workspace(),
         emitFiles({ files: (root) => Effect.map(BuildManifest.read(root), ({ default_locale }) => ({ include: [ExtensionManifest.file, ...Array.fromNullishOr(default_locale).flatMap((locale) => ['*', locale].map((folder) => posix.join(LOCALES, folder, 'messages.json')))] })) }),
         ...plugins(),

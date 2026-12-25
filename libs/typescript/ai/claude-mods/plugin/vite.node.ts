@@ -2,7 +2,7 @@ import { createRequire } from 'node:module';
 import { dirname, join, posix } from 'node:path';
 import { layer } from '@effect/platform-node/NodeServices';
 import { runProcess } from '@rasm/process/run';
-import { checks } from '@rasm/vite/checks';
+import { buildDefaults } from '@rasm/vite/build-defaults';
 import { emitFiles } from '@rasm/vite/emit-files';
 import { nxTask } from '@rasm/vite/nx-task';
 import { workspace } from '@rasm/vite/workspace';
@@ -59,7 +59,7 @@ const modVite = Object.assign(
         oxc: { jsx: { runtime: 'classic', pragma: 'h', pragmaFrag: 'Fragment', development: false } },
         resolve: { alias: Record.collect(SHELL_PARSERS, (specifier, file) => ({ find: exactRegex(specifier), replacement: join(dirname(createRequire(import.meta.url).resolve('sh-syntax/package.json')), file) })) },
         plugins: [
-            checks(),
+            buildDefaults(),
             workspace(),
             nxTask({ inputs: [{ runtime: 'claude --version' }] }),
             emitFiles({ files: (root) => Effect.zipWith(readPlugin(root), readFiles(root), ({ types }, packed) => [[ModLayout.manifest], Array.fromNullishOr(types).map(posix.normalize), packed].filter(Array.isReadonlyArrayNonEmpty).map((include) => ({ include }))) }),

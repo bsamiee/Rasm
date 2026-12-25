@@ -1,6 +1,6 @@
 import { DevToolsVite } from '@effect/ui-devtools/node';
 import { pdfViewerAssets } from '@rasm/pdf/viewer/vite.node';
-import { checks } from '@rasm/vite/checks';
+import { buildDefaults } from '@rasm/vite/build-defaults';
 import { nxTask } from '@rasm/vite/nx-task';
 import { workspace } from '@rasm/vite/workspace';
 import { hostedApp } from '@rasm/web-hosting/vite/hosted-app.node';
@@ -40,7 +40,7 @@ export default defineConfig({
         },
     },
     plugins: [
-        checks(),
+        buildDefaults(),
         workspace(),
         uiVite(theme),
         devTools,
