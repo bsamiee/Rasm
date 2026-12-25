@@ -308,9 +308,9 @@ public actor WindowController: Service {
                 }
                 throw error.adding(rollback)
             }
-            switch keyboardChanged ? tap : nil {
-            case let router?: router.cancelSwitcher()
-            case nil: ()
+            switch keyboardChanged {
+            case true: tap?.cancelSwitcher()
+            case false: ()
             }
             state.bindings = bindings
             let rescanning = previous.input.windows == next.input.windows ? nil : session

@@ -234,7 +234,7 @@ private struct TrackpadIdentity: Hashable {
     func terminalEvents() -> AsyncStream<TrackpadTermination> { terminations.stream() }
 }
 
-@MainActor public final class TrackpadTouchView: NSView {
+public final class TrackpadTouchView: NSView {
     private let contacts = TrackpadContacts()
 
     public override init(frame: NSRect = .zero) {

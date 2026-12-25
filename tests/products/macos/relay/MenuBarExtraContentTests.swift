@@ -92,8 +92,7 @@ private struct RenderedBand: Equatable, Sendable {
         let offscreen = Offscreen()
         let host = offscreen.host(cardsView)
         expectNoDifference(host.bounds.width, 384)
-        let hasTallCards = host.bounds.height > 200
-        #expect(hasTallCards)
+        #expect(host.bounds.height > 200)
 
         let bars = try offscreen.raster(of: host).meterTrackBands(minimumRunWidth: 400)
         expectNoDifference(bars.count, 7)

@@ -86,8 +86,7 @@ struct EffectsOracleTests {
         expectNoDifference(warp, expected)
         let pigment = try base.raster(.rgba32)[samples + 1, 1]
         let surface = try properties.raster(.rgba32)[samples + 1, 1]
-        let straight = pigment.x > opacity
-        #expect(straight)
+        #expect(pigment.x > opacity)
         expectNoDifference(SIMD2(pigment.w, surface.w), SIMD2(opacity, 1))
     }
 
@@ -207,8 +206,7 @@ struct EffectsOracleTests {
         let mixed = try device.texture(.rgba16, 3, 1) { x, _ in pixels[x] }
         let weighted = try #require(try await sensor.measureLuminance(of: mixed, sampling: .exact))
         let expectedWeighted = (0.2126 + 0.7152 * 0.5) / 1.5
-        let weightedMatches = abs(weighted - expectedWeighted) < 1e-4
-        #expect(weightedMatches)
+        #expect(abs(weighted - expectedWeighted) < 1e-4)
 
         let transparent = try device.texture(.rgba8, 1, 1) { _, _ in SIMD4<UInt8>(0, 0, 0, 0) }
         #expect(try await sensor.measureLuminance(of: transparent) == nil)
@@ -260,8 +258,7 @@ struct EffectsOracleTests {
         expectNoDifference(feedback.error, nil)
         let expected = Self.signedDistances(foreground, width: width).map { SIMD4($0, max(0, $0), max(0, -$0), 1) }
         let actual = try output.raster(.rgba32).values
-        let fullField = actual.count == expected.count
-        try #require(fullField)
+        try #require(actual.count == expected.count)
         let mismatch = actual.indices.first { index in actual[index].indices.contains { !(abs(actual[index][$0] - expected[index][$0]) <= 0.002) } }
         switch mismatch {
         case let index?: Issue.record("Field sample at (\(index % width), \(index / width)) was \(actual[index]), expected \(expected[index])")
@@ -298,8 +295,7 @@ struct EffectsOracleTests {
 
         let values = try field.raster(.rgba32).values
         let expected = Self.signedDistances(foreground, width: width).map { distance in distance - (distance < 0 ? -0.5 : 0.5) }
-        let fullField = values.count == expected.count
-        try #require(fullField)
+        try #require(values.count == expected.count)
         let mismatch = values.indices.first { index in
             let distance = values[index].x
             return !distance.isFinite || abs(distance - expected[index]) >= 1e-4

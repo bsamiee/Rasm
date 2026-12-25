@@ -7,7 +7,7 @@ internal import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MainActor private final class WorkbenchDividerSplitView: NSSplitView, NSGestureRecognizerDelegate {
+private final class WorkbenchDividerSplitView: NSSplitView, NSGestureRecognizerDelegate {
     struct DividerState: Equatable {
         let extent: CGFloat
         let collapsedIndex: Int?
@@ -83,7 +83,7 @@ internal import SwiftUI
     }
 }
 
-@MainActor private final class WorkbenchNodeSplitController: NSSplitViewController {
+private final class WorkbenchNodeSplitController: NSSplitViewController {
     let divider = WorkbenchDividerSplitView()
     private let axis: LayoutAxis
     private var dividerHitHalo: CGFloat = 0
@@ -152,7 +152,7 @@ internal import SwiftUI
     }
 }
 
-@MainActor private final class WorkbenchContainerView: NSView {
+private final class WorkbenchContainerView: NSView {
     var onAttach: ((NSWindow?) -> Void)?
 
     override func viewDidMoveToWindow() {
@@ -161,7 +161,7 @@ internal import SwiftUI
     }
 }
 
-@MainActor final class WorkbenchSplitViewController<Pane: Hashable & Sendable, Content: View>: NSViewController {
+final class WorkbenchSplitViewController<Pane: Hashable & Sendable, Content: View>: NSViewController {
     private final class Responder {
         weak var view: NSView?
         init(_ view: NSView) { self.view = view }

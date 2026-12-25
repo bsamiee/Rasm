@@ -4,7 +4,7 @@ internal import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MainActor final class EditorTextView: NSTextView {
+final class EditorTextView: NSTextView {
     var onFragmentLayout: (@MainActor (NSTextRange) -> Void)?
     var onViewportLayout: (@MainActor () -> Void)?
     var currentLineColor: NSColor?
@@ -149,7 +149,7 @@ internal import SwiftUI
     }
 }
 
-@MainActor final class EditorViewport: NSScrollView {
+final class EditorViewport: NSScrollView {
     let textView: EditorTextView
     private let textContainer: NSTextContainer
     var onBoundsChange: (@MainActor () -> Void)?

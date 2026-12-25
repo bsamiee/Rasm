@@ -409,7 +409,7 @@ private struct PointerLockModifier: ViewModifier {
 
 @MainActor private final class LockHostBox { weak var view: LockHostView? }
 
-@MainActor private final class LockHostView: NSView {
+private final class LockHostView: NSView {
     weak var lock: PointerLock?
     var onWindowAvailable: (@MainActor () -> Void)?
     private var observation: WindowObservation?

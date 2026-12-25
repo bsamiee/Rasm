@@ -64,10 +64,8 @@ struct ImagingUnitTests {
         let straightPalette = try #require(try await ImagePalette.extract(from: translucent, count: 3))
         let premultipliedContext = CIContext(options: [.useSoftwareRenderer: true, .workingColorSpace: linearSpace])
         let customPalette = try #require(try await ImagePalette.extract(from: translucent, count: 3, context: premultipliedContext))
-        let straightMatches = abs(straightPalette.dominant.linearRGB.y - 0.8) < 0.03
-        let customMatches = abs(customPalette.dominant.linearRGB.y - straightPalette.dominant.linearRGB.y) < 0.03
-        #expect(straightMatches)
-        #expect(customMatches)
+        #expect(abs(straightPalette.dominant.linearRGB.y - 0.8) < 0.03)
+        #expect(abs(customPalette.dominant.linearRGB.y - straightPalette.dominant.linearRGB.y) < 0.03)
 
         let transparent = CIImage(color: CIColor(red: 0, green: 0, blue: 0, alpha: 0)).cropped(to: extent)
         expectNoDifference(try await ImagePalette.extract(from: transparent), nil)

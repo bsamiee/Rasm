@@ -83,20 +83,18 @@ struct CanvasViewportTests {
 
     @Test func decelerationCurveClosedForm() {
         let curve = CanvasCoast(initialVelocity: CGVector(dx: 1200, dy: -600))
-        let hasPositiveDuration = curve.duration > 0
-        #expect(hasPositiveDuration)
+        #expect(curve.duration > 0)
         expectNoDifference(curve.displacement(at: 0), .zero)
         expectNoDifference(curve.displacement(at: curve.duration * 2), curve.displacement(at: curve.duration))
     }
 
     @Test func logZoomSpringInterpolation() throws {
         let spring = try #require(LogZoomSpring(startScale: 1.0, targetScale: 4.0, anchor: CGPoint(x: 50, y: 50), spring: .snappy(duration: 0.3, extraBounce: 0)))
-        let positiveSettling = spring.settlingDuration > 0
-        #expect(positiveSettling)
+        #expect(spring.settlingDuration > 0)
         expectNoDifference(spring.scale(at: 0), 1.0)
         let mid = spring.scale(at: spring.settlingDuration * 0.25)
-        let midOK = mid > 1.0 && mid < 4.0
-        #expect(midOK)
+        #expect(mid > 1.0)
+        #expect(mid < 4.0)
         expectNoDifference(spring.scale(at: spring.settlingDuration), 4.0)
         #expect(spring.isSettled(at: spring.settlingDuration))
     }
@@ -123,8 +121,7 @@ struct CanvasViewportTests {
         let secondID = UUID()
         let snapping = try #require(CanvasPointSnapping(targets: [movingID: .zero, firstID: CGPoint(x: 100, y: 100), secondID: CGPoint(x: 117, y: 100)], excluding: movingID, viewportRadii: 8...12))
 
-        let noSnap = snapping.target(near: .zero, in: .identity, retaining: nil) == nil
-        #expect(noSnap)
+        #expect(snapping.target(near: .zero, in: .identity, retaining: nil) == nil)
         expectNoDifference(snapping.target(near: CGPoint(x: 105, y: 100), in: .identity, retaining: nil)?.key, firstID)
         expectNoDifference(snapping.target(near: CGPoint(x: 109, y: 100), in: .identity, retaining: firstID)?.key, firstID)
         expectNoDifference(snapping.target(near: CGPoint(x: 113, y: 100), in: .identity, retaining: firstID)?.key, secondID)

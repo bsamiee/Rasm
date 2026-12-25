@@ -107,15 +107,10 @@ struct EffectsOracleTests {
 
     @Test func lumaHysteresisDeadband() {
         var hysteresis = LumaHysteresis(initial: .dark)
-        let step1 = hysteresis.update(luminance: 0.55) == .dark
-        let step2 = hysteresis.update(luminance: 0.60) == .light
-        let step3 = hysteresis.update(luminance: 0.45) == .light
-        let step4 = hysteresis.update(luminance: 0.40) == .dark
-        let step5 = hysteresis.update(luminance: .nan) == .dark
-        #expect(step1)
-        #expect(step2)
-        #expect(step3)
-        #expect(step4)
-        #expect(step5)
+        #expect(hysteresis.update(luminance: 0.55) == .dark)
+        #expect(hysteresis.update(luminance: 0.60) == .light)
+        #expect(hysteresis.update(luminance: 0.45) == .light)
+        #expect(hysteresis.update(luminance: 0.40) == .dark)
+        #expect(hysteresis.update(luminance: .nan) == .dark)
     }
 }

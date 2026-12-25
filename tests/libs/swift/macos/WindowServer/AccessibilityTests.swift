@@ -166,16 +166,14 @@ struct AccessibilityTests {
         let secondArrived = DispatchSemaphore(value: 0)
         async let first = worker.outcome {
             firstArrived.signal()
-            secondArrived.wait()
-            return 1
+            return secondArrived.wait(timeout: .now() + 30) == .success
         }
         async let second = worker.outcome {
             secondArrived.signal()
-            firstArrived.wait()
-            return 2
+            return firstArrived.wait(timeout: .now() + 30) == .success
         }
         let outcomes = await [first, second]
-        expectNoDifference(outcomes, [.success(1), .success(2)])
+        expectNoDifference(outcomes, [.success(true), .success(true)])
     }
 
     @Test(.timeLimit(.minutes(1))) func processAXWorkerBoundsConcurrencyAndCancelsQueuedWorkImmediately() async {
@@ -192,9 +190,9 @@ struct AccessibilityTests {
                         current.peak = max(current.peak, current.active)
                     }
                     entered.yield(())
-                    release.wait()
+                    let released = release.wait(timeout: .now() + 30) == .success
                     state.withLock { current in current.active -= 1 }
-                    return index
+                    return released ? index : -1
                 }
             }
         }
@@ -245,9 +243,9 @@ struct AccessibilityTests {
         let call = Task {
             let outcome = await worker.outcome {
                 entered.yield(())
-                release.wait()
+                let released = release.wait(timeout: .now() + 30) == .success
                 ended.withLock { value in value = true }
-                return Task.isCancelled
+                return released && Task.isCancelled
             }
             return (outcome: outcome, ended: ended.withLock { $0 })
         }

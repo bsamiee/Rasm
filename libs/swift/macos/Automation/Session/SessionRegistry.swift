@@ -243,12 +243,7 @@ public actor SessionRegistry {
             stop.continuation.finish()
         }
         await managing
-        do throws(Errno) {
-            switch recovery.take() {
-            case let command?: try command.cancel()
-            case nil: ()
-            }
-        } catch { logger.error("the foreground recovery was not cancelled", error: error) }
+        do throws(Errno) { try recovery.take()?.cancel() } catch { logger.error("the foreground recovery was not cancelled", error: error) }
         return try outcome.get()
     }
 

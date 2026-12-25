@@ -26,12 +26,10 @@ struct DragAndInputTests {
         expectNoDifference(drag.lockedAxis, .horizontal)
         expectNoDifference(crossed?.sample?.translation, CGSize(width: 12, height: 0))
         expectNoDifference(crossed?.sample?.location, CGPoint(x: 22, y: 10))
-        let positiveXVelocity = (crossed?.sample?.velocity.dx ?? 0) > 0
-        #expect(positiveXVelocity)
+        #expect((crossed?.sample?.velocity.dx ?? 0) > 0)
 
         let relative = crossed?.sample?.relativeVelocity(to: CGPoint(x: 10, y: 10), from: CGPoint(x: 0, y: 10))
-        let positiveRelativeVelocity = (relative?.dx ?? 0) > 0
-        #expect(positiveRelativeVelocity)
+        #expect((relative?.dx ?? 0) > 0)
 
         let cancelled = drag.receive(.cancelled)
         expectNoDifference(cancelled?.phase, .cancelled)
@@ -107,11 +105,9 @@ struct DragAndInputTests {
             tangentialPressure: -2.5)
         expectNoDifference(sample?.pressure, 1)
         expectNoDifference(sample?.tangentialPressure, -1)
-        let wrappedAzimuth = abs((sample?.azimuth ?? 0) - 1.5 * .pi) < 1e-6
+        #expect(abs((sample?.azimuth ?? 0) - 1.5 * .pi) < 1e-6)
         let altitudeValue = sample?.altitude ?? 1
-        let flatAltitude = abs(altitudeValue) < 1e-6
-        #expect(wrappedAzimuth)
-        #expect(flatAltitude)
+        #expect(abs(altitudeValue) < 1e-6)
 
         let mouse = TabletSample(source: .primaryMouse, location: CGPoint(x: 10, y: 20), timestamp: 1.0, pressure: 0.25)
         expectNoDifference(mouse?.pressure, 1)
@@ -135,8 +131,7 @@ struct DragAndInputTests {
         let moved = reducer.receive([TrackpadTouchInput(id: 1, normalizedPosition: CGPoint(x: 0.5, y: 0.5), deviceSize: deviceSize, deviceID: 10)])
         expectNoDifference(moved?.origin, CGPoint(x: 20, y: 40))
         expectNoDifference(moved?.centroid, CGPoint(x: 50, y: 40))
-        let displacedThirty = abs((moved?.centroidDisplacement ?? 0) - 30) < 1e-6
-        #expect(displacedThirty)
+        #expect(abs((moved?.centroidDisplacement ?? 0) - 30) < 1e-6)
 
         let ended = reducer.receive([TrackpadTouchInput(id: 1, normalizedPosition: CGPoint(x: 0.5, y: 0.5), deviceSize: deviceSize, deviceID: 10, isTouching: false, isEndedOrCancelled: true)])
         expectNoDifference(ended, nil)

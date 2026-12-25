@@ -63,7 +63,7 @@ struct EditorParkingState: Equatable, Sendable {
     }
 }
 
-@MainActor final class CodeLineGutterView: NSView {
+final class CodeLineGutterView: NSView {
     private struct WidthKey: Equatable {
         let digits: Int
         let fontSize: CGFloat

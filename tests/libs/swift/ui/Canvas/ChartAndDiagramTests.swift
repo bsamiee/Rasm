@@ -62,12 +62,9 @@ struct ChartAndDiagramTests {
         let start = Date.testEpoch
         let end = try #require(calendar.date(byAdding: .day, value: 13, to: start))
         let activityCalendar = try #require(ActivityCalendar(start...end, calendar: calendar))
-        let hasAtLeastTwo = activityCalendar.weekCount >= 2
-        let firstWeekExists = activityCalendar.week(at: 0) != nil
-        let outOfBoundsNil = activityCalendar.week(at: activityCalendar.weekCount) == nil
-        #expect(hasAtLeastTwo)
-        #expect(firstWeekExists)
-        #expect(outOfBoundsNil)
+        #expect(activityCalendar.weekCount >= 2)
+        #expect(activityCalendar.week(at: 0) != nil)
+        #expect(activityCalendar.week(at: activityCalendar.weekCount) == nil)
 
         let singleDay = try #require(ActivityCalendar(start...start, calendar: calendar))
         expectNoDifference(singleDay.weekCount, 1)
@@ -75,8 +72,8 @@ struct ChartAndDiagramTests {
 
     @Test func graphEdgeRoutingGeometry() {
         let bezier = GraphEdgeGeometry(start: .zero, end: CGPoint(x: 100, y: 0), startEdge: .trailing, endEdge: .leading, style: .bezier())
-        let bezierOK = abs(bezier.midpoint.x - 50) < 1e-6 && abs(bezier.midpoint.y - 0) < 1e-6
-        #expect(bezierOK)
+        #expect(abs(bezier.midpoint.x - 50) < 1e-6)
+        #expect(abs(bezier.midpoint.y - 0) < 1e-6)
         #expect(!bezier.path.isEmpty)
 
         let orthogonal = GraphEdgeGeometry(start: .zero, end: CGPoint(x: 120, y: 80), startEdge: .trailing, endEdge: .leading, style: .orthogonal(cornerRadius: 8))
@@ -88,7 +85,7 @@ struct ChartAndDiagramTests {
 
         let corner = GraphEdgeGeometry(start: .zero, end: CGPoint(x: 100, y: 100), startEdge: .trailing, endEdge: .top, style: .orthogonal(cornerRadius: 0))
         expectNoDifference(corner.orthogonalVertices().count, 5)
-        let cornerMidOK = abs(corner.midpoint.x - 100) < 1e-6 && abs(corner.midpoint.y - 0) < 1e-6
-        #expect(cornerMidOK)
+        #expect(abs(corner.midpoint.x - 100) < 1e-6)
+        #expect(abs(corner.midpoint.y - 0) < 1e-6)
     }
 }

@@ -206,9 +206,9 @@ public struct FocusBorderConfiguration: Codable, Equatable, Sendable {
             surfaceDisplay = surface == nil ? nil : window.displayID
             let stroked = surface.map { surface in
                 Result { () throws(WindowServerError) in
-                    switch surface === previous ? nil : surface {
-                    case let fresh?: fresh.fade(to: 1, lasting: configuration.fadeDuration, from: 0)
-                    case nil: ()
+                    switch surface === previous {
+                    case false: surface.fade(to: 1, lasting: configuration.fadeDuration, from: 0)
+                    case true: ()
                     }
                     stroke(surface, configuration: configuration, radii: radii, accent: tint)
                     let layers: [WindowTransactionOperation] = level.map { [.level(surface.windowID, $0)] } ?? []

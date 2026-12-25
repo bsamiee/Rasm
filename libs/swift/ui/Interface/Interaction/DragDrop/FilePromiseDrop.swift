@@ -123,7 +123,7 @@ public final class FilePromise: NSFilePromiseProvider {
     }
 }
 
-@MainActor public final class FilePromiseDropReceiver: NSView {
+public final class FilePromiseDropReceiver: NSView {
     private enum Candidate {
         case file(URL)
         case promise(NSFilePromiseReceiver)
@@ -375,9 +375,9 @@ private struct FilePromiseDropModifier: ViewModifier {
     }
 
     private func report(_ targeted: Bool) {
-        switch isTargeted.flatMap({ binding in binding.wrappedValue == targeted ? nil : binding }) {
-        case let binding?: binding.wrappedValue = targeted
-        case nil: break
+        switch isTargeted?.wrappedValue == targeted {
+        case false: isTargeted?.wrappedValue = targeted
+        case true: ()
         }
     }
 }

@@ -31,8 +31,7 @@ struct ScrollingTests {
         let mayBegin = WheelSample(delta: -5, isPrecise: true, phase: .mayBegin, timestamp: 2.0)
         expectNoDifference(mayBegin.startsSequence, false)
         let ignoredMayBegin = sequence.receiving(mayBegin, position: 0, advance: { pos in pos + 1 }, finalize: { pos in pos })
-        let isMayBeginIgnored = ignoredMayBegin == nil
-        #expect(isMayBeginIgnored)
+        #expect(ignoredMayBegin == nil)
     }
 
     @Test func scrollSnapSolverAndOverscrollProjectionResolveDetentsAndEdges() {

@@ -271,7 +271,7 @@ package enum WheelDelivery {
     }
 }
 
-@MainActor private final class WheelReceiver: NSView {
+private final class WheelReceiver: NSView {
     var onDelivery: (@MainActor (WheelDelivery) -> Bool)?
     var isReceiverEnabled = true { didSet { isReceiverEnabled ? reconcile() : disconnect() } }
 

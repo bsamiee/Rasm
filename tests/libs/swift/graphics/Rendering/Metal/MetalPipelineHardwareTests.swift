@@ -343,8 +343,7 @@ private struct GrownColor: BitwiseCopyable {
             }
         }
         let completion = try await ring.awaitCompletion(ticket)
-        let completed = completion.error == nil
-        try #require(completed)
+        try #require(completion.error == nil)
         let expected = Raster<SIMD4<UInt8>>(width: width, height: height) { x, y in
             let backdrop = (2..<35).contains(x) && (2..<25).contains(y)
             let clipIntersection = (9..<27).contains(x) && (6..<20).contains(y)
@@ -481,13 +480,11 @@ private struct GrownColor: BitwiseCopyable {
             try graph.computePass(usages: [PassResourceUsage(resource: output, access: .read(stages: .blit))]) { pass in pass.copy(from: output, to: readback) }
         }
         let completion = try await ring.awaitCompletion(ticket)
-        let completed = completion.error == nil
-        try #require(completed)
+        try #require(completion.error == nil)
         let pixels = try readback.raster(.rgba8).values
         let mismatch = pixels.firstIndex { $0.maximumDifference(from: uniform) > 3 }.map { index in
             "First out-of-tolerance scaled texel at (\(index % readback.width), \(index / readback.width)) was \(pixels[index]), expected \(uniform)"
         }
-        let matched = mismatch == nil
-        #expect(matched)
+        #expect(mismatch == nil)
     }
 }

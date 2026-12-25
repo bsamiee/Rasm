@@ -65,8 +65,7 @@ struct FocusTests {
         regular.isFieldEditor = false
         regular.delegate = control
         #expect(FocusRestoreStack.unwrapResponder(regular) === regular)
-        let isNil = FocusRestoreStack.unwrapResponder(nil) == nil
-        #expect(isNil)
+        #expect(FocusRestoreStack.unwrapResponder(nil) == nil)
     }
 
     @Test func focusTrapNextTargetWrapsAndHandlesEmptyOrMissingCurrent() {

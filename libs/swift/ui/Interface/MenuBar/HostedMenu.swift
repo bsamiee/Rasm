@@ -66,7 +66,7 @@ struct HostedMenuCardContent<Label: View, Accessory: View>: View {
     }
 }
 
-@MainActor final class HostedMenuCardRow<Label: View, Accessory: View>: NSHostingView<HostedMenuCardContent<Label, Accessory>>, HostedMenuRow {
+final class HostedMenuCardRow<Label: View, Accessory: View>: NSHostingView<HostedMenuCardContent<Label, Accessory>>, HostedMenuRow {
     private weak var item: NSMenuItem?
 
     required init(rootView: HostedMenuCardContent<Label, Accessory>) {

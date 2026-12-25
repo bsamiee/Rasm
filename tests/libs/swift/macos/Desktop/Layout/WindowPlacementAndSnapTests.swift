@@ -20,8 +20,7 @@ struct WindowPlacementAndSnapTests {
         let target = CGRect(x: 1280, y: 0, width: 640, height: 1080)
         let region = CGRect(x: 2.0 / 3, y: 0, width: 1.0 / 3, height: 1)
         let placement = try #require(WindowPlacement(.region(rect: region), in: screen))
-        let frameMatches: Bool = placement.frame == target
-        try #require(frameMatches)
+        try #require(placement.frame == target)
         let accepted = try #require(placement.frame(accepting: size))
         expectNoDifference(accepted, CGRect(origin: origin, size: size))
     }

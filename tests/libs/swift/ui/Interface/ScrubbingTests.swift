@@ -58,8 +58,7 @@ struct ScrubbingTests {
         expectNoDifference(keyRight?.y, 0)
 
         let ignoredShortcut = ValueScrubbingMath.keyboardDelta(key: .rightArrow, modifiers: [.command], axes: [.horizontal], layoutDirection: .leftToRight)
-        let isIgnored = ignoredShortcut == nil
-        #expect(isIgnored)
+        #expect(ignoredShortcut == nil)
 
         var session = ScrubSession(origin: 42.0)
         expectNoDifference(session.update(99.0), 99.0)

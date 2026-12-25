@@ -175,19 +175,15 @@ public struct RulerDial: View {
         }
 
         let offsets = length > 0 && breadth > 0 && baseTick.isFinite ? -halfVisibleSteps...halfVisibleSteps : nil
-        switch offsets {
-        case let range?:
-            range.forEach { offset in
-                let index = baseTick + Double(offset)
-                let candidate = scale.step == nil ? origin.addingProduct(index, increment) : scale.tick(at: index)
-                let major = index.truncatingRemainder(dividingBy: Double(majorTickStride)) == 0
-                switch candidate {
-                case let tick? where tick != scale.neutralDetent?.value && (scale.boundedRange?.contains(tick) ?? tick.isFinite):
-                    drawMark(at: tick, depth: breadth * (major ? metrics.majorTickDepthRatio : metrics.minorTickDepthRatio), role: major ? .secondary : .muted, width: metrics.tickWidthMultiplier)
-                case .some, nil: ()
-                }
+        offsets?.forEach { offset in
+            let index = baseTick + Double(offset)
+            let candidate = scale.step == nil ? origin.addingProduct(index, increment) : scale.tick(at: index)
+            let major = index.truncatingRemainder(dividingBy: Double(majorTickStride)) == 0
+            switch candidate {
+            case let tick? where tick != scale.neutralDetent?.value && (scale.boundedRange?.contains(tick) ?? tick.isFinite):
+                drawMark(at: tick, depth: breadth * (major ? metrics.majorTickDepthRatio : metrics.minorTickDepthRatio), role: major ? .secondary : .muted, width: metrics.tickWidthMultiplier)
+            case .some, nil: ()
             }
-        case nil: ()
         }
         switch scale.neutralDetent {
         case let detent?: drawMark(at: detent.value, depth: breadth, role: .accent, width: metrics.detentWidthMultiplier)

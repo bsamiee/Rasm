@@ -163,7 +163,7 @@ private struct FocusTrapRepresentable<Root: View>: NSViewRepresentable {
 
     static func dismantleNSView(_ view: Host, coordinator _: Void) { view.deactivate() }
 
-    @MainActor final class Host: NSHostingView<HostedContent> {
+    final class Host: NSHostingView<HostedContent> {
         private struct Activation {
             enum InitialFocus { case pending, attempting, settled }
 

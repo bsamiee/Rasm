@@ -341,7 +341,7 @@ enum DragPress: CaseIterable, Sendable {
     }
 }
 
-@MainActor private final class DragPanRecognizer: NSGestureRecognizer {
+private final class DragPanRecognizer: NSGestureRecognizer {
     var minimumDistance: CGFloat = 2
     var button: MouseButton = .left
     var cancelsOnEscape = true

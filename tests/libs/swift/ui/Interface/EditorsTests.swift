@@ -115,8 +115,7 @@ struct EditorsTests {
 
         var invalidRegex = FindQuery(pattern: "[unterminated", options: [.regularExpression])
         invalidRegex.search(text)
-        let hasPatternError = invalidRegex.patternError?.is(\.invalidPattern) == true
-        #expect(hasPatternError)
+        #expect(invalidRegex.patternError?.is(\.invalidPattern) == true)
         #expect(invalidRegex.matches.isEmpty)
 
         wholeWord.step(by: -1)
@@ -236,7 +235,6 @@ struct EditorsTests {
             source: "abcdef", spans: [CodeSyntaxSpan(range: NSRange(location: 0, length: 3), role: .keyword), CodeSyntaxSpan(range: NSRange(location: 3, length: 3), role: .keyword)])
         expectNoDifference(adjacent.renderingSpans, [CodeSyntaxSpan(range: NSRange(location: 0, length: 6), role: .keyword)])
         let rebuilt = CodeSyntaxSnapshot(source: adjacent.source, spans: adjacent.renderingSpans)
-        let differs = rebuilt != adjacent
-        #expect(differs)
+        #expect(rebuilt != adjacent)
     }
 }

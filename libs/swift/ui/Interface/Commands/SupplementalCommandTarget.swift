@@ -5,7 +5,7 @@ public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MainActor private final class SupplementalCommandTarget: NSResponder {
+private final class SupplementalCommandTarget: NSResponder {
     struct Registration {
         weak var view: NSView?
         weak var center: CommandCenter?

@@ -161,8 +161,7 @@ struct TilingZoneStashWorkspaceTests {
         var state = DesktopFixtures.makeState(windows: [DesktopFixtures.makeWindow(id: 40, pid: 400, bundleID: "com.example.Notes", frame: initialFrame, spaceID: 10), dragged])
 
         let stashEffects = state.reduce(.execute(command: .stash(edge: .left)))
-        let isStashed = state.stash[id: 40] != nil
-        #expect(isStashed)
+        #expect(state.stash[id: 40] != nil)
         let stashWrites = stashEffects.compactMap { effect in effect[case: \.writeFrames] }.flatMap(\.self)
         expectNoDifference(stashWrites.first?.animates, false)
 

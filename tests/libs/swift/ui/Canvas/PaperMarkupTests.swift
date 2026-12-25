@@ -27,22 +27,22 @@ import Testing
             let restored = try #require(PKDrawing(paperMarkup: document))
             let actual = restored.strokes
             func preserved<Value: Equatable>(_ key: KeyPath<PKStroke, Value>) -> Bool { actual.map { stroke in stroke[keyPath: key] } == expected.map { stroke in stroke[keyPath: key] } }
-            let identity = preserved(\.id) && preserved(\.path.id)
-            let geometry = preserved(\.transform) && preserved(\.mask?.cgPath) && preserved(\.maskedPathRanges)
-            let rendering = preserved(\.renderGroupID) && preserved(\.renderState) && preserved(\.randomSeed)
-            #expect(identity)
-            #expect(geometry)
-            #expect(rendering)
+            #expect(preserved(\.id))
+            #expect(preserved(\.path.id))
+            #expect(preserved(\.transform))
+            #expect(preserved(\.mask?.cgPath))
+            #expect(preserved(\.maskedPathRanges))
+            #expect(preserved(\.renderGroupID))
+            #expect(preserved(\.renderState))
+            #expect(preserved(\.randomSeed))
         }
 
         paper.backgroundColor = .black
-        let rejectsBackgroundColor = PKDrawing(paperMarkup: paper) == nil
-        #expect(rejectsBackgroundColor)
+        #expect(PKDrawing(paperMarkup: paper) == nil)
 
         paper.backgroundColor = nil
         paper.insertNewShape(configuration: ShapeConfiguration(type: .rectangle), frame: bounds)
         expectNoDifference(paper.subelements.count, expected.count + 1)
-        let rejectsShapes = PKDrawing(paperMarkup: paper) == nil
-        #expect(rejectsShapes)
+        #expect(PKDrawing(paperMarkup: paper) == nil)
     }
 }

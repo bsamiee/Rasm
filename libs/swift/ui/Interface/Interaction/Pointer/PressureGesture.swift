@@ -68,7 +68,7 @@ public struct PressureStageMachine: Equatable, Sendable {
     }
 }
 
-@MainActor private final class PressureRecognizer: NSGestureRecognizer {
+private final class PressureRecognizer: NSGestureRecognizer {
     private(set) var sample: NSEvent?
     var minimumStage = 2
     private var observation: WindowObservation?

@@ -22,13 +22,10 @@ struct WorkbenchTests {
         var tree = SplitTree<String>(pane: "A")
         tree = tree.inserting("B", relativeTo: "A", placement: .trailing, ratio: 0.7)
         tree = tree.inserting("C", relativeTo: "B", placement: .bottom, ratio: 0.2)
-        let leavesMatch = tree.leaves == ["A", "B", "C"]
+        #expect(tree.leaves == ["A", "B", "C"])
         let pathToC = tree.path(to: "C")
-        let pathMatches = pathToC == [.second, .second]
-        let missingPathIsNil = tree.path(to: "Z") == nil
-        #expect(leavesMatch)
-        #expect(pathMatches)
-        #expect(missingPathIsNil)
+        #expect(pathToC == [.second, .second])
+        #expect(tree.path(to: "Z") == nil)
 
         let equalized = tree.equalized()
         let frames = equalized.normalizedFrames()
@@ -95,16 +92,11 @@ struct WorkbenchTests {
 
     @Test func dropZoneResolvesFiveRegionsDeterministically() {
         let bounds = CGRect(x: 0, y: 0, width: 400, height: 400)
-        let leading = SplitDropZone.resolve(point: CGPoint(x: 20, y: 200), in: bounds) == .leading
-        let trailing = SplitDropZone.resolve(point: CGPoint(x: 380, y: 200), in: bounds) == .trailing
-        let top = SplitDropZone.resolve(point: CGPoint(x: 200, y: 20), in: bounds) == .top
-        let bottom = SplitDropZone.resolve(point: CGPoint(x: 200, y: 380), in: bounds) == .bottom
-        let center = SplitDropZone.resolve(point: CGPoint(x: 200, y: 200), in: bounds) == .center
-        #expect(leading)
-        #expect(trailing)
-        #expect(top)
-        #expect(bottom)
-        #expect(center)
+        #expect(SplitDropZone.resolve(point: CGPoint(x: 20, y: 200), in: bounds) == .leading)
+        #expect(SplitDropZone.resolve(point: CGPoint(x: 380, y: 200), in: bounds) == .trailing)
+        #expect(SplitDropZone.resolve(point: CGPoint(x: 200, y: 20), in: bounds) == .top)
+        #expect(SplitDropZone.resolve(point: CGPoint(x: 200, y: 380), in: bounds) == .bottom)
+        #expect(SplitDropZone.resolve(point: CGPoint(x: 200, y: 200), in: bounds) == .center)
     }
 
     @Test func reopeningAHiddenTabRestoresItsGroupAndPreservesNavigation() throws {
@@ -143,12 +135,10 @@ struct WorkbenchTests {
 
         let permitsSplit = { (pane: String, _: SplitPlacement) in pane == "alpha" }
         let withGamma = controller.tree.inserting("gamma", relativeTo: "alpha", placement: .trailing, allows: permitsSplit)
-        let allowedSplit = withGamma != controller.tree
+        #expect(withGamma != controller.tree)
         controller.applyTree(withGamma)
-        let vetoedSplit = withGamma.inserting("delta", relativeTo: "gamma", placement: .bottom, allows: permitsSplit) != withGamma
+        #expect(withGamma.inserting("delta", relativeTo: "gamma", placement: .bottom, allows: permitsSplit) == withGamma)
         controller.applyTree(controller.tree.removing("gamma"))
-        #expect(allowedSplit)
-        #expect(!vetoedSplit)
 
         var emittedTree: SplitTree<String>?
         controller.onTreeChanged = { next in emittedTree = next }

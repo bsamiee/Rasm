@@ -49,22 +49,24 @@ struct ThemeStoreTests {
         let unsupportedVersionJSON = Data(#"{"schemaVersion":99,"id":"00000000-0000-0000-0000-000000000010","name":"Future"}"#.utf8)
         let blankNameJSON = Data(#"{"schemaVersion":1,"id":"00000000-0000-0000-0000-000000000010","name":"   "}"#.utf8)
 
-        let inheritedSpacingMatches = leafTheme.spacing.item == 6 && leafTheme.spacing.contentPadding == 14
-        let rightInheritedIndependently = rightTheme.spacing.item == 6 && rightTheme.radii.panel == 12 && rightTheme.spacing.contentPadding == SpacingScale.compact.contentPadding
-        let memoPopulatedForAll = memo.count == 4
-        let sanitizedClean = !sanitizedJSON.contains("nan") && !sanitizedJSON.contains("inf") && sanitizedDecoded.name == "Sanitized"
+        #expect(leafTheme.spacing.item == 6)
+        #expect(leafTheme.spacing.contentPadding == 14)
+        #expect(rightTheme.spacing.item == 6)
+        #expect(rightTheme.radii.panel == 12)
+        #expect(rightTheme.spacing.contentPadding == SpacingScale.compact.contentPadding)
+        #expect(memo.count == 4)
+        #expect(!sanitizedJSON.contains("nan"))
+        #expect(!sanitizedJSON.contains("inf"))
+        #expect(sanitizedDecoded.name == "Sanitized")
 
-        let metadataMatches = decoded.id == leaf.id && decoded.name == leaf.name && decoded.parent == leaf.parent
+        #expect(decoded.id == leaf.id)
+        #expect(decoded.name == leaf.name)
+        #expect(decoded.parent == leaf.parent)
         let decodedSurface = decoded.colors[.dark]?[.surface]
         let surfaceRoundTripped =
             decodedSurface.map { color in abs(color.xyz.x - darkSurface.xyz.x) < 1e-6 && abs(color.xyz.y - darkSurface.xyz.y) < 1e-6 && abs(color.xyz.z - darkSurface.xyz.z) < 1e-6 } ?? false
 
-        #expect(metadataMatches)
         #expect(surfaceRoundTripped)
-        #expect(inheritedSpacingMatches)
-        #expect(rightInheritedIndependently)
-        #expect(memoPopulatedForAll)
-        #expect(sanitizedClean)
         let selfCycleError = #expect(throws: InterfaceError.self) { try selfCycle.resolve { id in id == rootID ? selfCycle : nil } }
         let cycleError = #expect(throws: InterfaceError.self) { try cycleA.resolve { id in cycleMap[id] } }
         let missingError = #expect(throws: InterfaceError.self) { try left.resolve { _ in nil } }
@@ -87,15 +89,11 @@ struct ThemeStoreTests {
         let original = try Data(contentsOf: first)
         let second = try await store.importDocument(from: source)
         let catalog = try await store.read()
-        let distinctFiles = first != second
-        let intactOriginal = try Data(contentsOf: first) == original
-        let originalInstalled = catalog.entries[theme.id]?.document == theme
-        let bothInstalled = catalog.entries.count == 2
+        #expect(first != second)
+        #expect(try Data(contentsOf: first) == original)
+        #expect(catalog.entries[theme.id]?.document == theme)
+        #expect(catalog.entries.count == 2)
 
-        #expect(distinctFiles)
-        #expect(intactOriginal)
-        #expect(originalInstalled)
-        #expect(bothInstalled)
     }
 
     @Test(.temporaryFolder) func storeCrudConcurrentWritesStaleOverwriteAndCorruptAndOversizedTrashing() async throws {
@@ -114,17 +112,14 @@ struct ThemeStoreTests {
         let afterUpdate = try await store.read()
         let updatedSaved = try #require(afterUpdate.entries[docID])
         let applied = try #require(afterUpdate.themes[docID]).applying(to: .default)
-        let updatePersisted = updatedSaved.document == updated && applied.spacing == SpacingScale.comfortable
-
-        #expect(updatePersisted)
+        #expect(updatedSaved.document == updated)
+        #expect(applied.spacing == SpacingScale.comfortable)
 
         let staleOverwriteError = await #expect(throws: InterfaceError.self) { try await store.update(ThemeDocument(name: "Stale", id: docID), replacing: saved) }
-        let isStaleReason = staleOverwriteError?.is(\.staleDocument) == true
-        #expect(isStaleReason)
+        #expect(staleOverwriteError?.is(\.staleDocument) == true)
 
         let mismatchError = await #expect(throws: InterfaceError.self) { try await store.update(ThemeDocument(name: "Wrong", id: otherID), replacing: updatedSaved) }
-        let isMismatchReason = mismatchError?.is(\.mismatchedReplacement) == true
-        #expect(isMismatchReason)
+        #expect(mismatchError?.is(\.mismatchedReplacement) == true)
 
         let batchIDs: [UUID] = (50..<56).map { byte in UUID(uuid: (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, UInt8(byte))) }
         let concurrentResults = await withTaskGroup(of: Result<Int, InterfaceError>.self) { group in
@@ -150,9 +145,7 @@ struct ThemeStoreTests {
         let catalogWithIssues = try await store.read()
         let decodingIssue = try #require(catalogWithIssues.issues.first { issue in issue.error.is(\.decoding) })
         let oversizedIssue = try #require(catalogWithIssues.issues.first { issue in issue.error.is(\.oversizedFile) })
-        let validThemesRetained = catalogWithIssues.entries.count == batchIDs.count + 1
-
-        #expect(validThemesRetained)
+        #expect(catalogWithIssues.entries.count == batchIDs.count + 1)
 
         try await store.trash(decodingIssue)
         try await store.trash(oversizedIssue)
@@ -162,8 +155,7 @@ struct ThemeStoreTests {
 
         try await store.trash(updatedSaved)
         let afterDelete = try await store.read()
-        let deletedEntryGone = afterDelete.entries[docID] == nil
-        #expect(deletedEntryGone)
+        #expect(afterDelete.entries[docID] == nil)
     }
 
     @Test func aChangedSeedLeavesTheOthersToTheParent() throws {
@@ -212,8 +204,7 @@ struct ThemeStoreTests {
 
         try await store.trash(latestSecond)
         let afterTrash = try #require(try await iterator.next())
-        let secondRemoved = afterTrash.entries[secondID] == nil
-        #expect(secondRemoved)
+        #expect(afterTrash.entries[secondID] == nil)
         expectNoDifference(afterTrash.entries.count, 1)
     }
 }

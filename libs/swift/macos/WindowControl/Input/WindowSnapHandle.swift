@@ -16,7 +16,7 @@ public struct ZonePreviewHandle: Sendable {
     }
 }
 
-@MainActor public final class WindowSnapHandle: NSView {
+public final class WindowSnapHandle: NSView {
     private struct Move {
         weak var window: NSWindow?
         let initialOrigin: CGPoint

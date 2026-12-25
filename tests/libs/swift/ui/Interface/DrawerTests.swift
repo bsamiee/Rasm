@@ -111,22 +111,19 @@ internal import Testing
 
     let began = try #require(handoff.evaluateWheel(sample: WheelSample(delta: 20, isPrecise: true, phase: .began, timestamp: 1), sequence: sequence, outwardOffset: 0, sign: 1))
     sequence = began.sequence
-    let beganUpdated = began.step == .update(outwardOffset: 20)
-    #expect(beganUpdated)
+    #expect(began.step == .update(outwardOffset: 20))
     #expect(began.consumed)
 
     let changed = try #require(handoff.evaluateWheel(sample: WheelSample(delta: 35, isPrecise: true, phase: .changed, timestamp: 1.02), sequence: sequence, outwardOffset: 20, sign: 1))
     sequence = changed.sequence
-    let changedUpdated = changed.step == .update(outwardOffset: 55)
-    #expect(changedUpdated)
+    #expect(changed.step == .update(outwardOffset: 55))
 
     let ended = try #require(handoff.evaluateWheel(sample: WheelSample(delta: 0, isPrecise: true, phase: .ended, timestamp: 1.04), sequence: sequence, outwardOffset: 55, sign: 1))
     expectNoDifference(ended.step, .finish(outwardOffset: 55))
     expectNoDifference(ended.sequence, .idle)
 
     let cancelledStart = try #require(handoff.evaluateWheel(sample: WheelSample(delta: 15, isPrecise: true, phase: .began, timestamp: 2), sequence: .idle, outwardOffset: 55, sign: 1))
-    let restartedFromZero = cancelledStart.step == .update(outwardOffset: 15)
-    #expect(restartedFromZero)
+    #expect(cancelledStart.step == .update(outwardOffset: 15))
 
     let cancelled = try #require(
         handoff.evaluateWheel(sample: WheelSample(delta: 0, isPrecise: true, phase: .cancelled, timestamp: 2.02), sequence: cancelledStart.sequence, outwardOffset: 15, sign: 1))

@@ -4,7 +4,7 @@ internal import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MainActor final class SurfaceGlassView: NSGlassEffectView {
+final class SurfaceGlassView: NSGlassEffectView {
     private(set) var chrome: PanelChromeConfiguration
 
     var hitRegion: (@MainActor (CGPoint, CGRect) -> Bool)?
@@ -140,7 +140,7 @@ internal import SwiftUI
     }
 }
 
-@MainActor final class RegionHostingView<Content: View>: NSHostingView<Content> {
+final class RegionHostingView<Content: View>: NSHostingView<Content> {
     var acceptsFirstMouseClick = true
     var hitRegion: (@MainActor (CGPoint, CGRect) -> Bool)?
 
@@ -149,7 +149,7 @@ internal import SwiftUI
     override func hitTest(_ point: NSPoint) -> NSView? { allowsPanelHit(point, region: hitRegion) ? super.hitTest(point) : nil }
 }
 
-@MainActor final class SurfaceContentView: NSView {
+final class SurfaceContentView: NSView {
     init(hosting content: NSView) {
         super.init(frame: content.frame)
         addSubview(content)
@@ -169,7 +169,7 @@ internal import SwiftUI
     override func hitTest(_ point: NSPoint) -> NSView? { super.hitTest(point).flatMap { hit in hit === self ? nil : hit } }
 }
 
-@MainActor public final class DragInterceptingView: NSView {
+public final class DragInterceptingView: NSView {
     public var acceptsDrop: (@MainActor (any NSDraggingInfo) -> NSDragOperation)?
     public var updatesDrop: (@MainActor (any NSDraggingInfo) -> NSDragOperation)?
     public var performsDrop: (@MainActor (any NSDraggingInfo) -> Bool)?

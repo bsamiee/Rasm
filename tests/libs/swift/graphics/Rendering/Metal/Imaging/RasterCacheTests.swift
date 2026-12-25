@@ -28,13 +28,11 @@ internal import Testing
         try cache.store(texture, for: keyB)
         #expect(cache.texture(for: keyA) != nil)
         try cache.store(texture, for: keyC)
-        let evictedB = cache.texture(for: keyB) == nil
-        #expect(evictedB)
+        #expect(cache.texture(for: keyB) == nil)
         #expect(cache.texture(for: keyA) != nil)
         try cache.store(texture, for: keyA)
         try cache.store(texture, for: keyD)
-        let evictedC = cache.texture(for: keyC) == nil
-        #expect(evictedC)
+        #expect(cache.texture(for: keyC) == nil)
         #expect(cache.texture(for: keyA) != nil)
         cache.invalidate(revisionA)
         cache.invalidate(revisionD)
@@ -94,8 +92,7 @@ internal import Testing
         let coalescedWidth = try await coalesced.value
         expectNoDifference(preparedWidth, texture.width)
         expectNoDifference(coalescedWidth, texture.width)
-        let cleared = cache.texture(for: raceKey) == nil
-        #expect(cleared)
+        #expect(cache.texture(for: raceKey) == nil)
 
         let (stream, continuation) = AsyncStream<MemoryPressure>.makeStream()
         try cache.store(texture, for: raceKey)

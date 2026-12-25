@@ -46,21 +46,16 @@ public import SwiftUI
     }
 
     func retain(_ ids: Set<UUID>) {
-        hosts.elements.forEach { id, mount in
-            switch ids.contains(id) ? nil as Mount? : mount {
-            case let retired?: retired.slot?.detach()
-            case nil: break
-            }
-        }
+        hosts.elements.filter { id, _ in !ids.contains(id) }.forEach { _, mount in mount.slot?.detach() }
         hosts.removeAll { id, _ in !ids.contains(id) }
         preferredFocus = preferredFocus.flatMap { ids.contains($0) ? $0 : nil }
     }
 
     func requestFocus(_ id: UUID, alreadySelected: Bool = false) {
         preferredFocus = id
-        switch alreadySelected ? hosts[id]?.slot : nil {
-        case let slot?: slot.requestFocus { [weak self] in self?.resolveFocus(id) }
-        case nil: break
+        switch alreadySelected {
+        case true: hosts[id]?.slot?.requestFocus { [weak self] in self?.resolveFocus(id) }
+        case false: ()
         }
     }
 

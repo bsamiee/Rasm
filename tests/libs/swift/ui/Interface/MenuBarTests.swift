@@ -66,19 +66,16 @@ struct MenuBarTests {
             _ = renderer.image(for: spec)
         }
         expectNoDifference(renderer.cache.count, StatusItemGlyphRenderer.maximumCacheCount)
-        let evicted = renderer.cache[sanitized] == nil
-        #expect(evicted)
+        #expect(renderer.cache[sanitized] == nil)
 
         let baseImage = NSImage(size: CGSize(width: 16, height: 16))
         let customSpec = StatusItemGlyphSpec(artwork: .image(baseImage), badge: .pill("3"), hasStatusDot: true)
         let firstComposite = renderer.image(for: customSpec)
         let secondComposite = renderer.image(for: customSpec)
-        let sizeMatches = firstComposite.size == customSpec.pointSize
-        let customUncached = renderer.cache[customSpec] == nil
+        #expect(firstComposite.size == customSpec.pointSize)
+        #expect(renderer.cache[customSpec] == nil)
         #expect(firstComposite.isTemplate)
-        #expect(sizeMatches)
         #expect(firstComposite !== secondComposite)
-        #expect(customUncached)
     }
 
     @MainActor @Test func preferencePreservationAndHostedMenuOrdering() throws {
@@ -127,16 +124,15 @@ struct MenuBarTests {
             measureCount += 1
             return 99
         }
-        let resolvedOnce = firstMeasured == 44 && secondMeasured == 44 && measureCount == 1
-        #expect(resolvedOnce)
+        #expect(firstMeasured == 44)
+        #expect(secondMeasured == 44)
+        #expect(measureCount == 1)
         let differentLayoutHeight = cache.resolveHeight(for: "Status over two lines", in: cardRow, font: font, width: 280) { 62 }
         expectNoDifference(differentLayoutHeight, 62)
 
         cardRow.replant(into: item, width: 260) { font, width, measure in cache.resolveHeight(for: "Status", in: cardRow, font: font, width: width, measure: measure) }
-        let rowViewMounted = item.view === cardRow
-        let titlePreserved = item.title == "Inspect"
-        #expect(titlePreserved)
-        #expect(rowViewMounted)
+        #expect(item.view === cardRow)
+        #expect(item.title == "Inspect")
         cardRow.updateHighlight(true)
         #expect(cardRow.isRowHighlighted)
 
@@ -162,7 +158,6 @@ struct MenuBarTests {
         expectNoDifference(main.items.count, 1)
         #expect(main.items.first?.submenu === edit)
         expectNoDifference(copy.keyEquivalent, "c")
-        let usesResponderChain = copy.target == nil
-        #expect(usesResponderChain)
+        #expect(copy.target == nil)
     }
 }

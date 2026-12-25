@@ -1,3 +1,4 @@
+import Encoding
 import Foundation
 import Processes
 import Synchronization
@@ -47,8 +48,8 @@ struct InstallationLaunchTests {
     ) throws {
         let bundle = try TemporaryFolder.current.url.appending(component: "Single.app", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: bundle.appending(component: "Contents"), withIntermediateDirectories: true)
-        let information: [String: Any] = ["CFBundleIdentifier": "com.example.single", "LSMultipleInstancesProhibited": prohibited]
-        try PropertyListSerialization.data(fromPropertyList: information, format: .xml, options: 0).write(to: bundle.appending(components: "Contents", "Info.plist"))
+        let information: [String: JSONValue] = ["CFBundleIdentifier": .string("com.example.single"), "LSMultipleInstancesProhibited": .bool(prohibited)]
+        try PropertyListEncoder().encode(information).write(to: bundle.appending(components: "Contents", "Info.plist"))
         let instances = try running ? [#require(process)] : []
         let reused = Result { () throws(ApplicationError) in try Installation(at: bundle).reusesInstance(of: instances, creating: creating, configured: configured) }
         #expect(reused == outcome)
