@@ -125,7 +125,7 @@ public struct SurfaceCapabilities: Equatable, Hashable, Sendable {
     public var supportsInteractiveMetalSurface: Bool { supportsMetal4 }
 
     public func resolvedPixels(for requested: PixelContract) -> PixelContract {
-        let format: MTLPixelFormat = requested.drawablePixelFormat == .rgba32Float && !supports32BitFloatFiltering ? .rgba16Float : requested.drawablePixelFormat
+        let format: MTLPixelFormat = requested.drawablePixelFormat == .rgba32Float ? .rgba16Float : requested.drawablePixelFormat
         let range: DynamicRangeMode =
             switch (requested.dynamicRange, display.supportsExtendedDynamicRange) {
             case (.edr(let headroom), true): .edr(headroom: min(max(1.0, headroom), display.potentialEDRHeadroom))
@@ -158,22 +158,11 @@ public struct SurfaceCapabilities: Equatable, Hashable, Sendable {
         return CAFrameRateRange(minimum: minimum, maximum: cap, preferred: preferred)
     }
 
-    public func resolvedFrameLatency(for configuration: MetalSurfaceConfiguration, cadence: EffectPass.Cadence) -> Float {
-        let depth = Float(configuration.ringDepth.rawValue)
-        let defaultLatency: Float =
-            switch (cadence, configuration.presentsWithTransaction) {
-            case (.display, false): depth
-            case (.display, true), (.demand, _), (.request, _): 1
-            }
-        let requested = configuration.preferredFrameLatency.flatMap { value in value.isFinite && value > 0 ? value : nil } ?? defaultLatency
-        return min(max(1, requested), depth)
-    }
-
     public func fallbacks(for configuration: MetalSurfaceConfiguration) -> [SurfaceFallback] {
         let screenHz = display.maximumFramesPerSecond
         return [
             supportsMetal4 ? nil : SurfaceFallback.metal4Unavailable, configuration.pixels.dynamicRange.isExtended && !display.supportsExtendedDynamicRange ? .standardDynamicRange : nil,
-            configuration.pixels.drawablePixelFormat == .rgba32Float && !supports32BitFloatFiltering ? .reducedPrecisionIntermediate : nil, supportsResidencySets ? nil : .perSubmissionResidency,
+            configuration.pixels.drawablePixelFormat == .rgba32Float ? .reducedPrecisionIntermediate : nil, supportsResidencySets ? nil : .perSubmissionResidency,
             configuration.preferredFrameRateRange.maximum > Float(screenHz) ? .clampedFrameRate(maximumHz: screenHz) : nil
         ].compactMap(\.self)
     }

@@ -185,9 +185,7 @@ private struct SurfaceHostState: Sendable {
         let range =
             capabilities?.resolvedFrameRateRange(for: configuration, renderActivity: renderActivity, budget: budget)
             ?? configuration.resolvedFrameRateRange(renderActivity: renderActivity, budget: budget)
-        let latency =
-            capabilities?.resolvedFrameLatency(for: configuration, cadence: cadence) ?? Float(cadence != .display || configuration.presentsWithTransaction ? 1 : configuration.ringDepth.rawValue)
-        return .init(range: range, latency: latency)
+        return .init(range: range, latency: configuration.resolvedFrameLatency(for: cadence).rawValue)
     }
 
     private var framesInFlight: Int { cadence == .display ? pacing.framesInFlight(of: configuration.ringDepth.rawValue) : configuration.ringDepth.rawValue }

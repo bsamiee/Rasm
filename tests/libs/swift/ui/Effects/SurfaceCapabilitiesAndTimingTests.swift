@@ -54,7 +54,17 @@ struct SurfaceCapabilitiesAndTimingTests {
         expectNoDifference(capabilities.preferredDynamicRange(for: requested, preference: .high, budget: .minimal, isFocused: true), .standard)
         expectNoDifference(capabilities.resolvedHeadroom(for: requested, dynamicRange: .high), 4.0)
         expectNoDifference(capabilities.resolvedHeadroom(for: requested, dynamicRange: .standard), 1.0)
+        let precise = PixelContract(drawablePixelFormat: .rgba32Float, colorSpace: .extendedLinearDisplayP3, dynamicRange: .edr(headroom: 2))
+        expectNoDifference(capabilities.resolvedPixels(for: precise).drawablePixelFormat, .rgba16Float)
+        expectNoDifference(capabilities.fallbacks(for: MetalSurfaceConfiguration(pixels: precise)), [.reducedPrecisionIntermediate])
         expectNoDifference(capabilities.fallbacks(for: MetalSurfaceConfiguration(pixels: requested, preferredFrameRateRange: CAFrameRateRange(minimum: 0, maximum: 120))), [])
+    }
+
+    @Test(arguments: [(.display, false, 2), (.display, true, 1), (.demand, false, 1)] as [(EffectPass.Cadence, Bool, Float)]) func asksTheDisplayForALatencyItAccepts(
+        _ cadence: EffectPass.Cadence, _ transactional: Bool, _ frames: Float
+    ) {
+        let configuration = MetalSurfaceConfiguration(presentsWithTransaction: transactional, ringDepth: .triple)
+        expectNoDifference(configuration.resolvedFrameLatency(for: cadence).rawValue, frames)
     }
 
     @Test func surfaceRenderClockClampsHitchesAndToleratesBeatJitter() {

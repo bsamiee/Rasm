@@ -17,6 +17,11 @@ public struct MetalSurfaceConfiguration: Equatable, Sendable {
         case clear
     }
 
+    public enum FrameLatency: Float, Hashable, Sendable {
+        case oneFrame = 1
+        case twoFrames = 2
+    }
+
     public var pixels: PixelContract
     public var preferredFrameRateRange: CAFrameRateRange
     public var minimumPresentationInterval: TimeInterval
@@ -24,7 +29,7 @@ public struct MetalSurfaceConfiguration: Equatable, Sendable {
     public var ringDepth: RingDepth
     public var pacing: FramePacing.Limits
     public var drawableAccess: DrawableAccess
-    public var preferredFrameLatency: Float?
+    public var frameLatency: FrameLatency?
     public var maximumFrameDelta: TimeInterval?
     public var dynamicRangePreference: SurfaceDynamicRange?
     public var contentsGravity: CALayerContentsGravity
@@ -33,7 +38,7 @@ public struct MetalSurfaceConfiguration: Equatable, Sendable {
 
     public init(
         pixels: PixelContract = .edr, preferredFrameRateRange: CAFrameRateRange = .default, minimumPresentationInterval: TimeInterval = 0, presentsWithTransaction: Bool = false,
-        ringDepth: RingDepth = .triple, pacing: FramePacing.Limits = .init(), drawableAccess: DrawableAccess = .shaderReadWrite, preferredFrameLatency: Float? = nil,
+        ringDepth: RingDepth = .triple, pacing: FramePacing.Limits = .init(), drawableAccess: DrawableAccess = .shaderReadWrite, frameLatency: FrameLatency? = nil,
         maximumFrameDelta: TimeInterval? = 0.1, dynamicRangePreference: SurfaceDynamicRange? = nil, contentsGravity: CALayerContentsGravity = .resize, emptyFrame: EmptyFrame = .skip,
         hiddenRetention: Duration? = .seconds(10)
     ) {
@@ -44,7 +49,7 @@ public struct MetalSurfaceConfiguration: Equatable, Sendable {
         self.ringDepth = ringDepth
         self.pacing = pacing
         self.drawableAccess = drawableAccess
-        self.preferredFrameLatency = preferredFrameLatency
+        self.frameLatency = frameLatency
         self.maximumFrameDelta = maximumFrameDelta
         self.dynamicRangePreference = dynamicRangePreference
         self.contentsGravity = contentsGravity
@@ -53,6 +58,8 @@ public struct MetalSurfaceConfiguration: Equatable, Sendable {
     }
 
     var attachmentColorSpace: PixelColorSpace { pixels.drawableColorSpace.stored(in: pixels.drawablePixelFormat) }
+
+    func resolvedFrameLatency(for cadence: EffectPass.Cadence) -> FrameLatency { frameLatency ?? (cadence == .display && !presentsWithTransaction ? .twoFrames : .oneFrame) }
 
     func resolvedFrameRateRange(renderActivity: RenderActivity, budget: EffectBudget) -> CAFrameRateRange {
         let range = preferredFrameRateRange
