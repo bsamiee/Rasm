@@ -67,11 +67,16 @@ public struct GlyphOutline: Sendable {
     private static func cross(_ first: SIMD2<Float>, _ second: SIMD2<Float>) -> Float { first.x * second.y - first.y * second.x }
 
     private static func closed(_ contour: [Segment], tolerance: Float) -> [Edge] {
-        let edges = contour.flatMap { segment in segment.quadratics(tolerance: tolerance) }.filter { edge in
-            (edge.p0 != edge.p2 || edge.p0 != edge.p1) && [edge.p0, edge.p1, edge.p2].allSatisfy { point in point.x.isFinite && point.y.isFinite }
+        let pieces: [Edge] = contour.flatMap { segment in segment.quadratics(tolerance: tolerance) }
+        let edges = pieces.filter { (edge: Edge) -> Bool in
+            let points: [SIMD2<Float>] = [edge.p0, edge.p1, edge.p2]
+            return (edge.p0 != edge.p2 || edge.p0 != edge.p1) && points.allSatisfy { (point: SIMD2<Float>) -> Bool in point.x.isFinite && point.y.isFinite }
         }
         switch (edges.first, edges.last) {
-        case (let first?, let last?) where last.p2 != first.p0: return edges + [(last.p2, last.p2 * 0.5 + first.p0 * 0.5, first.p0)]
+        case (let first?, let last?) where last.p2 != first.p0:
+            let middle: SIMD2<Float> = (last.p2 + first.p0) * 0.5
+            let closing: Edge = (p0: last.p2, p1: middle, p2: first.p0)
+            return edges + CollectionOfOne(closing)
         default: return edges
         }
     }

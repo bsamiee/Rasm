@@ -77,11 +77,9 @@ public enum RasterVisualization: Sendable {
         case perceptual(tolerance: Float, gain: Float, alignmentRadius: UInt8)
         case signedLightness(tolerance: Float, gain: Float, alignmentRadius: UInt8)
 
-        internal func record(alignment: PackedFloat3x2, colors: UInt32) throws(RenderingError) -> ImageComparison {
-            let most = Int(shader_comparison_most_reach)
-            let difference = { (mode: ComparisonMode, tolerance: Float, gain: Float, reach: UInt8) throws(RenderingError) -> ImageComparison in
-                try RenderingError.require(Int(reach) <= most, .capacity(Int(reach), limit: most))
-                return ImageComparison(alignment: alignment, mode: mode, vertical: 0, divider: 0, tolerance: max(0, tolerance), gain: max(0, gain), reach: UInt32(reach), colors: colors)
+        internal func record(alignment: PackedFloat3x2, colors: UInt32) -> ImageComparison {
+            let difference = { (mode: ComparisonMode, tolerance: Float, gain: Float, reach: UInt8) in
+                ImageComparison(alignment: alignment, mode: mode, vertical: 0, divider: 0, tolerance: max(0, tolerance), gain: max(0, gain), reach: UInt32(reach), colors: colors)
             }
             let divided = { (divider: Float, axis: Axis) in
                 ImageComparison(alignment: alignment, mode: .split, vertical: axis == .vertical ? 1 : 0, divider: divider, tolerance: 0, gain: 0, reach: 0, colors: colors)
@@ -89,8 +87,8 @@ public enum RasterVisualization: Sendable {
             return switch self {
             case .split(let divider, let axis): divided(RasterVisualization.unit(divider), axis)
             case .blink(let second): divided(second ? -1 : 2, .horizontal)
-            case .perceptual(let tolerance, let gain, let reach): try difference(.perceptual, tolerance, gain, reach)
-            case .signedLightness(let tolerance, let gain, let reach): try difference(.signedLightness, tolerance, gain, reach)
+            case .perceptual(let tolerance, let gain, let reach): difference(.perceptual, tolerance, gain, reach)
+            case .signedLightness(let tolerance, let gain, let reach): difference(.signedLightness, tolerance, gain, reach)
             }
         }
     }
@@ -104,7 +102,9 @@ public enum RasterVisualization: Sendable {
         _ reference: any MTLTexture, with candidate: any MTLTexture, into target: any MTLTexture, mode: Comparison, ramp: VisualizationRamp, alignment: simd_float3x3 = matrix_identity_float3x3
     ) throws(RenderingError) -> [Pass] {
         let columns = PackedFloat3x2(rows: (SIMD2(alignment[0].x, alignment[0].y), SIMD2(alignment[1].x, alignment[1].y), SIMD2(alignment[2].x, alignment[2].y)))
-        let record = try mode.record(alignment: columns, colors: ramp.count)
+        let record = mode.record(alignment: columns, colors: ramp.count)
+        let most = Int(shader_comparison_most_reach)
+        try RenderingError.require(Int(record.reach) <= most, .capacity(Int(record.reach), limit: most))
         let compared = { (first: any MTLTexture, second: any MTLTexture) in
             EffectLibrary.pass("image_compare", textures: [target, first, second], buffers: [.value(record), .array(ramp.stops, accesses: [])])
         }

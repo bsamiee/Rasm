@@ -23,9 +23,10 @@ internal enum TransitionFunction: String, EffectFunction {
     var usage: Shader.UsageType { .layerEffect }
 }
 
-internal protocol TransitionRecord: BitwiseCopyable, Sendable {
+internal protocol TransitionRecord: Sendable {
     static var name: String { get }
 
+    var bytes: Data { get }
     var frame: EffectsLayout.TransitionFrame { get set }
 
     init()
@@ -137,7 +138,7 @@ extension PairedTransition {
             return Shader(
                 function: ShaderFunction(library: EffectLibrary.shaderLibrary, name: "transition_\(type(of: record).name)_view"),
                 arguments: [
-                    .boundingRect, .data(Data(elements: [record])), .floatArray((draw.grid?.vectors ?? []).flatMap { vector in [vector.x, vector.y] }),
+                    .boundingRect, .data(record.bytes), .floatArray((draw.grid?.vectors ?? []).flatMap { vector in [vector.x, vector.y] }),
                     .float2(Float(draw.grid?.columns ?? 0), Float(draw.grid?.rows ?? 0))
                 ] + EffectDraw.destinationColorProbes.map(Shader.Argument.color) + [.image(image), .float(destination == nil ? 0 : 1)])
         }
@@ -171,6 +172,8 @@ extension PairedTransition {
 internal func transitionProgress(_ value: CGFloat) -> Float { value.isFinite ? Float(min(max(value, 0), 1)) : 0 }
 
 // --- [RECORDS]
+
+extension TransitionRecord where Self: BitwiseCopyable { var bytes: Data { Data(elements: [self]) } }
 
 extension OrderTransition: TransitionRecord { static var name: String { TransitionFunction.order.rawValue } }
 extension CameraTransition: TransitionRecord { static var name: String { TransitionFunction.camera.rawValue } }
@@ -232,7 +235,7 @@ internal func encodePair(
     var record = stated
     record.frame.progress = frame.progress
     (record.frame.source, record.frame.destination, record.frame.output) = (from.pixels, to?.pixels ?? frame.destination, frame.output)
-    try EffectLibrary.encode([transitionPass(type(of: record).name, from: [from.texture, to?.texture, maps.0, maps.1, maps.2], into: output, buffers: [.value(record)])], into: &graph)
+    try EffectLibrary.encode([transitionPass(type(of: record).name, from: [from.texture, to?.texture, maps.0, maps.1, maps.2], into: output, buffers: [.bytes(Array(record.bytes), accesses: [])])], into: &graph)
 }
 
 internal func transitionPass(_ name: String, from inputs: [(any MTLTexture)?], into output: any MTLTexture, buffers: [Pass.Argument]) -> Pass {

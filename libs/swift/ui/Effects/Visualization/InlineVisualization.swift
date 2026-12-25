@@ -1,7 +1,9 @@
 internal import Algorithms
 public import CoreGraphics
 internal import EffectsLayout
+internal import Foundation
 internal import MemberwiseInit
+internal import ShadingLayout
 public import SwiftUI
 internal import simd
 
@@ -213,18 +215,14 @@ public struct ImageComparisonEffect: InlineSurfaceEffect {
     }
 
     public func inlinePass(in _: CGSize, context: EffectContext, budget: EffectBudget) -> InlinePass {
-        let traits = mode.traits
-        let radius = min(traits.radius, UInt32(budget.maxBlurTaps))
-        let pixel = Float(context.pixelLength)
-        let flags = traits.mode.rawValue | (traits.axis << 2) | (radius << 3)
-        let reach = CGFloat(radius) * context.pixelLength
-        let style = traits.style
-        return .layer(
-            Shader(
-                function: ShaderFunction(library: EffectLibrary.shaderLibrary, name: "image_compare_layer"),
-                arguments: [
-                    .boundingRect, .image(candidate), .float4(alignment.a, alignment.c, alignment.b, alignment.d), .float4(Float(alignment.tx), Float(alignment.ty), pixel, Float(flags)),
-                    .float4(style.x, style.y, style.z, style.w)
-                ] + EffectDraw.destinationColorProbes.map(Shader.Argument.color) + [.colorArray(ramp)]), maxSampleOffset: CGSize(width: reach, height: reach))
+        let map = PackedFloat3x2(
+            rows: (SIMD2(Float(alignment.a), Float(alignment.b)), SIMD2(Float(alignment.c), Float(alignment.d)), SIMD2(Float(alignment.tx), Float(alignment.ty))))
+        var record = mode.record(alignment: map, colors: UInt32(ramp.count))
+        record.reach = min(record.reach, UInt32(budget.maxBlurTaps), UInt32(shader_comparison_most_reach))
+        let reach = CGFloat(record.reach) * context.pixelLength
+        let shader = Shader(
+            function: ShaderFunction(library: EffectLibrary.shaderLibrary, name: "image_compare_layer"),
+            arguments: [.boundingRect, .data(Data(elements: [record])), .colorArray(EffectDraw.destinationColorProbes + ramp), .image(candidate)])
+        return .layer(shader, maxSampleOffset: CGSize(width: reach, height: reach))
     }
 }

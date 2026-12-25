@@ -1,6 +1,7 @@
 internal import Algorithms
 public import CoreGraphics
 internal import EffectsLayout
+internal import Foundation
 @unsafe @preconcurrency public import Metal
 public import Rendering
 internal import ShadingLayout
@@ -140,17 +141,22 @@ public struct ShardTransition: Equatable, Sendable {
     }
 
     private func shard(_ piece: Prepared.Piece, scale: SIMD2<Float>, side: Float) -> (shard: Shard, pose: ShardPose) {
-        let corners = piece.outline.map { point in (point - 0.5) * scale }
-        let home = corners.reduce(.zero, +) / Float(corners.count)
-        let left = 1 - piece.delay
-        let turn = piece.spin * (Float(spin.radians).isFinite ? Float(spin.radians) : 0) / left
-        let velocity = piece.velocity * Float(max(0, spread)) / (side * left)
+        let corners: [SIMD2<Float>] = piece.outline.map { (point: SIMD2<Float>) -> SIMD2<Float> in (point - 0.5) * scale }
+        let sum: SIMD2<Float> = corners.reduce(.zero) { (total: SIMD2<Float>, corner: SIMD2<Float>) -> SIMD2<Float> in total + corner }
+        let home: SIMD2<Float> = sum / Float(corners.count)
+        let left: Float = 1 - piece.delay
+        let angle = Float(spin.radians)
+        let turn: Float = piece.spin * (angle.isFinite ? angle : 0) / left
+        let velocity: SIMD2<Float> = piece.velocity * (Float(max(0, spread)) / (side * left))
+        let weight = Float(gravity)
+        let pull: Float = weight.isFinite ? max(0, weight) : 0
         var shard = Shard()
-        withUnsafeMutableBytes(of: &shard.outline) { bytes in unsafe bytes.copyBytes(from: corners.map { $0 - home }.withUnsafeBytes { unsafe Array($0) }) }
+        let outline = Data(elements: corners.map { (corner: SIMD2<Float>) -> SIMD2<Float> in corner - home })
+        unsafe withUnsafeMutableBytes(of: &shard.outline) { bytes in unsafe bytes.copyBytes(from: outline) }
         shard.home = home
-        shard.radius = corners.map { simd_distance($0, home) }.max() ?? 0
+        shard.radius = corners.map { (corner: SIMD2<Float>) -> Float in simd_distance(corner, home) }.max() ?? 0
         shard.release = piece.delay
-        shard.fall = 2 * (Float(gravity).isFinite ? max(0, Float(gravity)) : 0) / (side * left * left)
+        shard.fall = 2 * pull / (side * left * left)
         shard.corners = UInt32(corners.count)
         var pose = ShardPose()
         pose.position = PackedFloat3(x: home.x, y: home.y, z: 0)

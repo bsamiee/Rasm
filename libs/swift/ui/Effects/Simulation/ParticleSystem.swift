@@ -402,7 +402,7 @@ extension ParticleSystem {
         let slots = min(primaries, Self.mostParticles + 1) * (1 + children)
         try RenderingError.require(device === graph.commandQueue.device && session.device === device, .sameDevice)
         try RenderingError.require(destination.textureType == .type2D, .textureType(destination.textureType))
-        try RenderingError.require(stages.count <= ParticleSystemRecord.mostStages, .capacity(stages.count, limit: ParticleSystemRecord.mostStages))
+        try RenderingError.require(stages.count <= Int(shader_particle_most_stages), .capacity(stages.count, limit: Int(shader_particle_most_stages)))
         try RenderingError.require(slots <= Self.mostParticles, .capacity(slots, limit: Self.mostParticles))
         let particles = try session.resources(of: Self.self, for: (primaries, stages.map(\.count), seed), in: graph) { allocator throws(RenderingError) in
             let empty = ParticleState(positionVelocity: .zero, life: 0, size: 0, number: .max, strain: 0)
@@ -496,7 +496,7 @@ extension ParticleSystem {
         let ramps = palettes.flatMap(\.self)
         let offsets = ramps.map(\.count).reductions(0, +)
         return (
-            flights + repeatElement(unused, count: ParticleSystemRecord.mostStages - stages.count),
+            flights + repeatElement(unused, count: Int(shader_particle_most_stages) - stages.count),
             ramps.flatMap { ramp in ramp.map { color in EffectContext.convertLinearDisplayP3(color, to: context.destination) } },
             zip(offsets, ramps).map { offset, ramp in SIMD2(UInt32(offset), UInt32(ramp.count)) }
         )
@@ -573,7 +573,7 @@ extension ParticleSystem {
         try EffectLibrary.encode([EffectLibrary.pass(Self.functions.points, buffers: [.buffer(particles), .buffer(points)], grid: grid)], into: &graph)
         let cells = try SpatialCellIndex.encode(points: points, count: count, cellSize: cellSize, size: size, into: &graph, session: session)
         try EffectLibrary.encode([EffectLibrary.pass(Self.functions.neighbors, buffers: [.buffer(particles), .buffer(cells.indices), .buffer(neighbors)], grid: grid)], into: &graph)
-        let record = ParticleFlock(
+        let record = ParticleFlockRecord(
             radius: flock.radius, separation: flock.separation, alignment: flock.alignment, cohesion: flock.cohesion, grid: size, cellSize: cellSize, softening: 1 / (side * side))
         return [.value(record), .buffer(neighbors), .buffer(cells.offsets)]
     }

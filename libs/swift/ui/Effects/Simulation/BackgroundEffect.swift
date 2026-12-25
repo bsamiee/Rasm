@@ -47,11 +47,12 @@ public protocol BackgroundEffect: DrawnEffect {}
 
     private func field(in context: EffectContext) -> (record: EffectsLayout.ColorField, points: [ColorFieldPoint], colors: [SIMD4<Float>]) {
         let drawn = points.prefix(Int(shader_most_color_points))
-        let hue =
-            drawn.lazy.map { point in
-                let linear = context.resolveLinearSRGB(point.color)
-                return PerceptualColor(gamut: .sRGB, linear: SIMD3(Double(linear.x), Double(linear.y), Double(linear.z)), alpha: Double(linear.w)).oklch
-            }.filter { $0.alpha > 0 }.compactMap(\.hue).first ?? 0
+        let hues = drawn.compactMap { point -> Double? in
+            let linear = context.resolveLinearSRGB(point.color)
+            let light = SIMD3<Double>(SIMD3<Float>(linear.x, linear.y, linear.z))
+            return linear.w > 0 ? PerceptualColor(gamut: .sRGB, linear: light, alpha: Double(linear.w)).oklch.hue : nil
+        }
+        let hue: Double = hues.first ?? 0
         let placed = drawn.enumerated().map { index, point in
             let phase = context.time * Double(speed) + Double(index)
             return ColorFieldPoint(position: point.position + point.drift * SIMD2(Float(sin(phase)), Float(cos(phase))))

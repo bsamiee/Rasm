@@ -208,7 +208,7 @@ extension MaterialLibrary {
                 program: OpaquePointer(bitPattern: layer.program.address)!, center: PackedFloat3(x: layer.center.x, y: layer.center.y, z: layer.center.z), turn: layer.turn)
         }
         try RenderingError.require(!layers.isEmpty, .requiredInput)
-        try unsafe records.withUnsafeBufferPointer { records throws(RenderingError) in
+        try records.withUnsafeBufferPointer { records throws(RenderingError) in
             try withUnsafePointer(to: sheet) { sheet throws(RenderingError) in
                 try unsafe runtime.settled { error in
                     unsafe runtime.preview(records.baseAddress!, records.count, sheet, studio.flatMap { unsafe OpaquePointer(bitPattern: $0.address) }, opaque(picture), error)
