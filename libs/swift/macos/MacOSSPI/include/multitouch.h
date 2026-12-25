@@ -5,6 +5,7 @@
 #include <CoreGraphics/CGEventTypes.h>
 #include <IOKit/IOTypes.h>
 #include <ptrcheck.h>
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -66,29 +67,41 @@ typedef int32_t (*mt_contact_frame_callback)(
 
 // --- [EVENTS]
 
-SPI_WEAK_SYMBOL(CF_RETURNS_RETAINED hid_event_ref _Nullable, cg_event_copy_iohid_event, CGEventCopyIOHIDEvent, CGEventRef event);
-SPI_WEAK_SYMBOL(uint64_t, iohid_event_get_sender_id, IOHIDEventGetSenderID, hid_event_ref event);
+SPI_WEAK_IMPORT(CF_RETURNS_RETAINED hid_event_ref _Nullable, cg_event_copy_iohid_event, CGEventCopyIOHIDEvent, CGEventRef event);
+SPI_WEAK_IMPORT(uint64_t, iohid_event_get_sender_id, IOHIDEventGetSenderID, hid_event_ref event);
+
+[[gnu::nothrow]] static inline bool hid_event_is_available(void) { return &cg_event_copy_iohid_event != nullptr && &iohid_event_get_sender_id != nullptr; }
 
 // --- [DEVICES]
 
-SPI_WEAK_SYMBOL(CF_RETURNS_RETAINED CFArrayRef _Nullable, mt_device_create_list, MTDeviceCreateList, void);
-SPI_WEAK_SYMBOL(CF_RETURNS_RETAINED mt_device_ref _Nullable, mt_device_create_from_device_id, MTDeviceCreateFromDeviceID, uint64_t device_id);
-SPI_WEAK_SYMBOL(int32_t, mt_device_get_device_id, MTDeviceGetDeviceID, mt_device_ref device, uint64_t* device_id);
-SPI_WEAK_SYMBOL(bool, mt_device_is_built_in, MTDeviceIsBuiltIn, mt_device_ref device);
-SPI_WEAK_SYMBOL(bool, mt_device_supports_force, MTDeviceSupportsForce, mt_device_ref device);
-SPI_WEAK_SYMBOL(io_service_t, mt_device_get_service, MTDeviceGetService, mt_device_ref device);
-SPI_WEAK_SYMBOL(int32_t, mt_device_start, MTDeviceStart, mt_device_ref device, int32_t mode);
-SPI_WEAK_SYMBOL(int32_t, mt_device_stop, MTDeviceStop, mt_device_ref device);
-SPI_WEAK_SYMBOL(bool, mt_device_is_running, MTDeviceIsRunning, mt_device_ref device);
-SPI_WEAK_SYMBOL(bool, mt_register_contact_frame_callback_with_refcon, MTRegisterContactFrameCallbackWithRefcon, mt_device_ref device, mt_contact_frame_callback callback, void* _Nullable refcon);
-SPI_WEAK_SYMBOL(bool, mt_unregister_contact_frame_callback, MTUnregisterContactFrameCallback, mt_device_ref device, mt_contact_frame_callback callback);
+SPI_WEAK_IMPORT(CF_RETURNS_RETAINED CFArrayRef _Nullable, mt_device_create_list, MTDeviceCreateList, void);
+SPI_WEAK_IMPORT(CF_RETURNS_RETAINED mt_device_ref _Nullable, mt_device_create_from_device_id, MTDeviceCreateFromDeviceID, uint64_t device_id);
+SPI_WEAK_IMPORT(int32_t, mt_device_get_device_id, MTDeviceGetDeviceID, mt_device_ref device, uint64_t* device_id);
+SPI_WEAK_IMPORT(bool, mt_device_is_built_in, MTDeviceIsBuiltIn, mt_device_ref device);
+SPI_WEAK_IMPORT(bool, mt_device_supports_force, MTDeviceSupportsForce, mt_device_ref device);
+SPI_WEAK_IMPORT(io_service_t, mt_device_get_service, MTDeviceGetService, mt_device_ref device);
+SPI_WEAK_IMPORT(int32_t, mt_device_start, MTDeviceStart, mt_device_ref device, int32_t mode);
+SPI_WEAK_IMPORT(int32_t, mt_device_stop, MTDeviceStop, mt_device_ref device);
+SPI_WEAK_IMPORT(bool, mt_device_is_running, MTDeviceIsRunning, mt_device_ref device);
+SPI_WEAK_IMPORT(bool, mt_register_contact_frame_callback_with_refcon, MTRegisterContactFrameCallbackWithRefcon, mt_device_ref device, mt_contact_frame_callback callback, void* _Nullable refcon);
+SPI_WEAK_IMPORT(bool, mt_unregister_contact_frame_callback, MTUnregisterContactFrameCallback, mt_device_ref device, mt_contact_frame_callback callback);
+
+[[gnu::nothrow]] static inline bool mt_device_is_available(void) {
+    return &mt_device_create_list != nullptr && &mt_device_create_from_device_id != nullptr && &mt_device_get_device_id != nullptr && &mt_device_is_built_in != nullptr
+           && &mt_device_supports_force != nullptr && &mt_device_get_service != nullptr && &mt_device_start != nullptr && &mt_device_stop != nullptr && &mt_device_is_running != nullptr
+           && &mt_register_contact_frame_callback_with_refcon != nullptr && &mt_unregister_contact_frame_callback != nullptr;
+}
 
 // --- [ACTUATORS]
 
-SPI_WEAK_SYMBOL(CF_RETURNS_RETAINED mt_actuator_ref _Nullable, mt_actuator_create_from_device_id, MTActuatorCreateFromDeviceID, uint64_t device_id);
-SPI_WEAK_SYMBOL(int32_t, mt_actuator_open, MTActuatorOpen, mt_actuator_ref actuator);
-SPI_WEAK_SYMBOL(int32_t, mt_actuator_actuate, MTActuatorActuate, mt_actuator_ref actuator, int32_t actuation_id, uint32_t flags, float intensity, float duration);
-SPI_WEAK_SYMBOL(int32_t, mt_actuator_close, MTActuatorClose, mt_actuator_ref actuator);
+SPI_WEAK_IMPORT(CF_RETURNS_RETAINED mt_actuator_ref _Nullable, mt_actuator_create_from_device_id, MTActuatorCreateFromDeviceID, uint64_t device_id);
+SPI_WEAK_IMPORT(int32_t, mt_actuator_open, MTActuatorOpen, mt_actuator_ref actuator);
+SPI_WEAK_IMPORT(int32_t, mt_actuator_actuate, MTActuatorActuate, mt_actuator_ref actuator, int32_t actuation_id, uint32_t flags, float intensity, float duration);
+SPI_WEAK_IMPORT(int32_t, mt_actuator_close, MTActuatorClose, mt_actuator_ref actuator);
+
+[[gnu::nothrow]] static inline bool mt_actuator_is_available(void) {
+    return &mt_actuator_create_from_device_id != nullptr && &mt_actuator_open != nullptr && &mt_actuator_actuate != nullptr && &mt_actuator_close != nullptr;
+}
 
 CF_IMPLICIT_BRIDGING_DISABLED
 #pragma clang assume_nonnull end

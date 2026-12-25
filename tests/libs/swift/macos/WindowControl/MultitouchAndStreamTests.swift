@@ -28,7 +28,14 @@ private final class TestMultitouchState: Sendable {
 
     func makeClient() -> MultitouchClient {
         MultitouchClient(
-            attachedDevices: { [self] _ in state.withLock { current in current.available ? current.devices.map { .init(id: $0) } : nil } },
+            attachedDevices: { [self] () throws(TrackpadError) in
+                try state.withLock { current throws(TrackpadError) in
+                    switch current.available {
+                    case true: current.devices.map { id in MultitouchDevice(id: id) }
+                    case false: throw TrackpadError(.unavailable)
+                    }
+                }
+            },
             startDevice: { [self] attachment, deliver throws(WindowControlError) -> @Sendable () -> Void in
                 let deviceID = attachment.id
                 try state.withLock { current throws(WindowControlError) in
@@ -72,7 +79,7 @@ private struct GestureProbe {
 }
 
 private func makeTouches(positions: [(Double, Double)], state: MultitouchContact.State = .touching) -> [MultitouchContact] {
-    positions.enumerated().map { index, point in MultitouchContact(pathID: Int32(index + 1), fingerID: Int32(index + 1), state: state, x: point.0, y: point.1) }
+    positions.enumerated().map { index, point in MultitouchContact(pathID: Int32(index + 1), fingerID: Int32(index + 1), state: state, position: CGPoint(x: point.0, y: point.1)) }
 }
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -136,18 +143,18 @@ struct MultitouchAndStreamTests {
             MultitouchFrame(
                 deviceID: 1,
                 contacts: [
-                    MultitouchContact(pathID: 1, fingerID: 1, state: .touching, x: 0.4, y: 0.5, majorAxis: 5),
-                    MultitouchContact(pathID: 2, fingerID: 2, state: .touching, x: 0.5, y: 0.5, majorAxis: 5),
-                    MultitouchContact(pathID: 3, fingerID: 3, state: .touching, x: 0.6, y: 0.5, majorAxis: 5),
-                    MultitouchContact(pathID: 4, fingerID: 4, state: .makeTouch, x: 0.01, y: 0.5, majorAxis: 5),
-                    MultitouchContact(pathID: 5, fingerID: 5, state: .touching, x: 0.8, y: 0.5, majorAxis: 22)
+                    MultitouchContact(pathID: 1, fingerID: 1, state: .touching, position: CGPoint(x: 0.4, y: 0.5), majorAxis: 5),
+                    MultitouchContact(pathID: 2, fingerID: 2, state: .touching, position: CGPoint(x: 0.5, y: 0.5), majorAxis: 5),
+                    MultitouchContact(pathID: 3, fingerID: 3, state: .touching, position: CGPoint(x: 0.6, y: 0.5), majorAxis: 5),
+                    MultitouchContact(pathID: 4, fingerID: 4, state: .makeTouch, position: CGPoint(x: 0.01, y: 0.5), majorAxis: 5),
+                    MultitouchContact(pathID: 5, fingerID: 5, state: .touching, position: CGPoint(x: 0.8, y: 0.5), majorAxis: 22)
                 ], timestamp: .seconds(1.0), cursorDistanceFromWindowTop: 120))
         let started = await probe.send(
             MultitouchFrame(
                 deviceID: 1,
                 contacts: makeTouches(positions: [(0.5, 0.5), (0.6, 0.5), (0.7, 0.5)]) + [
-                    MultitouchContact(pathID: 4, fingerID: 4, state: .touching, x: 0.3, y: 0.5, majorAxis: 5),
-                    MultitouchContact(pathID: 5, fingerID: 5, state: .touching, x: 0.8, y: 0.5, majorAxis: 22)
+                    MultitouchContact(pathID: 4, fingerID: 4, state: .touching, position: CGPoint(x: 0.3, y: 0.5), majorAxis: 5),
+                    MultitouchContact(pathID: 5, fingerID: 5, state: .touching, position: CGPoint(x: 0.8, y: 0.5), majorAxis: 22)
                 ], timestamp: .seconds(1.05), cursorDistanceFromWindowTop: 120))
         expectNoDifference(started?.phase, .began)
 

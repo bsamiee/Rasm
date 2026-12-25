@@ -57,6 +57,22 @@
       }
     },
     {
+      "parallelizable": true,
+      "target": {
+        "containerPath": "container:../..",
+        "identifier": "PointerTests",
+        "name": "PointerTests"
+      }
+    },
+    {
+      "parallelizable": true,
+      "target": {
+        "containerPath": "container:../..",
+        "identifier": "TrackpadTests",
+        "name": "TrackpadTests"
+      }
+    },
+    {
       "target": {
         "containerPath": "container:../..",
         "identifier": "ApplicationsTests",

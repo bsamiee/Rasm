@@ -233,8 +233,8 @@ struct DragMonitor: Sendable {
 
     func capturesSpanButton(_ change: MouseButton.Change?, policy: DragMonitorPolicy) -> Bool {
         switch change {
-        case .down(let button): button != .left && button == policy.spanButton && drag != nil
-        case .dragged(let button), .up(let button): button == policy.spanButton && spanButtonHeld
+        case .button(let button, .down): button != .left && button == policy.spanButton && drag != nil
+        case .button(let button, _): button == policy.spanButton && spanButtonHeld
         default: false
         }
     }
@@ -267,17 +267,17 @@ struct DragMonitor: Sendable {
         let change = tap.buttonChange
         let captured = capturesSpanButton(change, policy: policy)
         switch change {
-        case .down(.left): drag = policy.press(tap, in: environment(tap.location)).map { Drag(origin: $0, latest: $0, targets: nil) }
-        case .down where captured: spanButtonHeld = true
-        case .up where captured: spanButtonHeld = false
+        case .button(.left, .down): drag = policy.press(tap, in: environment(tap.location)).map { Drag(origin: $0, latest: $0, targets: nil) }
+        case .button(_, .down) where captured: spanButtonHeld = true
+        case .button(_, .up) where captured: spanButtonHeld = false
         default: ()
         }
         let isModifierDrag = drag?.origin.isModifierDrag ?? false
         let (phase, swallow): (InputTriggerPhase?, Bool) =
             switch change {
-            case .down(.left): (nil, isModifierDrag)
-            case .dragged(.left): (.changed, isModifierDrag)
-            case .up(.left): (.ended, isModifierDrag)
+            case .button(.left, .down): (nil, isModifierDrag)
+            case .button(.left, .dragged): (.changed, isModifierDrag)
+            case .button(.left, .up): (.ended, isModifierDrag)
             case nil where tap.kind == .flagsChanged && isDragging: (.changed, false)
             case _ where captured: (isDragging ? .changed : nil, true)
             default: (nil, false)

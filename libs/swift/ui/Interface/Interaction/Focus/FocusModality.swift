@@ -152,13 +152,13 @@ public struct FocusModalityState: Equatable, Sendable {
         let previous = pointerInput.buttons
         let buttons: MouseButton.Mask =
             switch change {
-            case .down(let button): previous.union(MouseButton.Mask(button))
-            case .up(let button): previous.subtracting(MouseButton.Mask(button))
+            case .button(let button, .down): previous.union(MouseButton.Mask(button))
+            case .button(let button, .up): previous.subtracting(MouseButton.Mask(button))
             case .cancelled: []
-            case .dragged, nil: previous
+            case .button(_, .dragged), nil: previous
             }
         switch change {
-        case .down: record(.pointerDown)
+        case .button(_, .down): record(.pointerDown)
         default: break
         }
         publish(buttons: buttons, flags: modifiers)

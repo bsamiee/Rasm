@@ -513,7 +513,7 @@ public struct InfiniteCanvas<Content: View, Background: View>: View {
             case let active? where navigable:
                 let travel = traveled(by: sample, mode: active.mode, policy: active.policy)
                 switch (sample.timing.stage, active.mode) {
-                case (.cancel, _), (.momentumEnd, _), (.momentumCancel, _), (.release, .zoom): wheel = nil
+                case (.gesture(.cancelled), _), (.momentum(.ended), _), (.momentum(.cancelled), _), (.gesture(.ended), .zoom): wheel = nil
                 default: break
                 }
                 wheelTravel = (travel.position, travel.applied)

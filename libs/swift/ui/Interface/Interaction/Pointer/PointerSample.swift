@@ -176,7 +176,7 @@ private struct AuxiliaryButtonRecognizer<Recognizer: NSGestureRecognizer, Value:
     func updateNSGestureRecognizer(_ recognizer: Recognizer, context: Context) {
         switch (isEnabled && button.isAuxiliary && acceptsSetting, value ?? context.coordinator.nativeValue) {
         case (true, let value?):
-            let mask = button.mask
+            let mask = MouseButton.Mask(button).rawValue
             switch (recognizer[keyPath: buttonMask], recognizer[keyPath: setting]) {
             case (mask, value): break
             default:

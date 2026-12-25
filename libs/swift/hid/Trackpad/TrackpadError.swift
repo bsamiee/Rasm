@@ -11,5 +11,6 @@ public import Encoding
         case closePending
         case registrationFailed
         case startFailed(Int32)
+        case actuationFailed(Int32)
     }
 }

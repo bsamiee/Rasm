@@ -151,6 +151,49 @@ Functions:
     - Name: ca_sdf_layer_is_available
       SwiftName: 'isSDFLayerAvailable()'
 
+    # --- [MULTITOUCH]
+
+    - Name: hid_event_is_available
+      SwiftName: 'HIDEventReference.isAvailable()'
+    - Name: cg_event_copy_iohid_event
+      SwiftName: 'copyHIDEvent(of:)'
+    - Name: iohid_event_get_sender_id
+      SwiftName: 'getter:HIDEventReference.senderID(self:)'
+    - Name: mt_device_is_available
+      SwiftName: 'MTDevice.isAvailable()'
+    - Name: mt_device_create_list
+      SwiftName: 'MTDevice.copyList()'
+    - Name: mt_device_create_from_device_id
+      SwiftName: 'MTDevice.init(deviceID:)'
+    - Name: mt_device_get_device_id
+      SwiftName: 'MTDevice.getDeviceID(self:_:)'
+    - Name: mt_device_is_built_in
+      SwiftName: 'getter:MTDevice.isBuiltIn(self:)'
+    - Name: mt_device_supports_force
+      SwiftName: 'getter:MTDevice.supportsForce(self:)'
+    - Name: mt_device_get_service
+      SwiftName: 'getter:MTDevice.service(self:)'
+    - Name: mt_device_start
+      SwiftName: 'MTDevice.start(self:mode:)'
+    - Name: mt_device_stop
+      SwiftName: 'MTDevice.stop(self:)'
+    - Name: mt_device_is_running
+      SwiftName: 'getter:MTDevice.isRunning(self:)'
+    - Name: mt_register_contact_frame_callback_with_refcon
+      SwiftName: 'MTDevice.register(self:_:context:)'
+    - Name: mt_unregister_contact_frame_callback
+      SwiftName: 'MTDevice.unregister(self:_:)'
+    - Name: mt_actuator_is_available
+      SwiftName: 'MTActuator.isAvailable()'
+    - Name: mt_actuator_create_from_device_id
+      SwiftName: 'MTActuator.init(deviceID:)'
+    - Name: mt_actuator_open
+      SwiftName: 'MTActuator.open(self:)'
+    - Name: mt_actuator_actuate
+      SwiftName: 'MTActuator.actuate(self:_:flags:intensity:duration:)'
+    - Name: mt_actuator_close
+      SwiftName: 'MTActuator.close(self:)'
+
     # --- [TCC]
 
     - Name: tcc_service_identifier_get_name

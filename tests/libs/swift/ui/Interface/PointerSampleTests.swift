@@ -62,28 +62,4 @@ struct PointerSampleTests {
         expectNoDifference(mapped, [.capsLock, .shift, .control, .option, .command, .numericPad])
         expectNoDifference(EventModifiers(appKitFlags: []), [])
     }
-
-    @Test func mouseButtonBoundsMasksAndAppKitPressedBitmaskWork() throws {
-        expectNoDifference(MouseButton(rawValue: -1), nil)
-        expectNoDifference(MouseButton(rawValue: Int.bitWidth), nil)
-
-        expectNoDifference(MouseButton.left, MouseButton(CGMouseButton.left))
-        expectNoDifference(MouseButton.right, MouseButton(CGMouseButton.right))
-        expectNoDifference(MouseButton.center, MouseButton(CGMouseButton.center))
-
-        #expect(!MouseButton.left.isAuxiliary)
-        #expect(!MouseButton.right.isAuxiliary)
-        #expect(MouseButton.center.isAuxiliary)
-        let firstExtra = try #require(MouseButton(rawValue: 3))
-        let secondExtra = try #require(MouseButton(rawValue: 4))
-        #expect(firstExtra.isAuxiliary)
-        #expect(secondExtra.isAuxiliary)
-        expectNoDifference(secondExtra.mask, 1 << 4)
-
-        let mask = MouseButton.Mask(appKitPressedButtons: MouseButton.left.mask | firstExtra.mask)
-        #expect(mask.contains(MouseButton.left))
-        #expect(mask.contains(firstExtra))
-        #expect(!mask.contains(MouseButton.right))
-        #expect(!mask.contains(secondExtra))
-    }
 }

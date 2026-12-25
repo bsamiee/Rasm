@@ -80,8 +80,8 @@ public struct Drag: Equatable, Sendable {
             let matches = event.timestamp.isFinite && event.timestamp >= timestamp && (mouseNumber == nil || number == nil || number == mouseNumber)
             let modifiers = EventModifiers(appKitFlags: event.modifierFlags)
             switch (MouseButton.Change(event), location) {
-            case (.dragged(button), let point?) where matches: self = .changed(location: point, timestamp: event.timestamp, modifiers: modifiers)
-            case (.up(button), _) where matches: self = location.map { .ended(location: $0, timestamp: event.timestamp, modifiers: modifiers) } ?? .cancelled
+            case (.button(button, .dragged), let point?) where matches: self = .changed(location: point, timestamp: event.timestamp, modifiers: modifiers)
+            case (.button(button, .up), _) where matches: self = location.map { .ended(location: $0, timestamp: event.timestamp, modifiers: modifiers) } ?? .cancelled
             case (.cancelled, _) where event.timestamp >= timestamp: self = .cancelled
             default: return nil
             }
@@ -232,7 +232,7 @@ extension Drag {
             with event: NSEvent, in view: NSView, coordinateMode: CoordinateMode = .screenQuartz, onTransition: @escaping @MainActor (Drag.Transition, ReleaseReason?) -> Void
         ) -> Bool {
             switch (MouseButton.Change(event), event.window) {
-            case (.down(let button), let window?) where button == drag.configuration.button && window === (unsafe view.window) && event.timestamp.isFinite:
+            case (.button(let button, .down), let window?) where button == drag.configuration.button && window === (unsafe view.window) && event.timestamp.isFinite:
                 return point(for: event, in: view, mode: coordinateMode).map { point in
                     cancel(reason: .cancelled)
                     switch capture {
@@ -428,7 +428,7 @@ extension Drag {
         let change = event.timestamp.isFinite && event.locationInWindow.isFinite ? MouseButton.Change(event) : nil
         let start = startEvent.flatMap { start in start.window === event.window && event.timestamp >= start.timestamp ? start : nil }
         switch (state, change, start, event.window) {
-        case (.possible, .down(button), nil, let window?) where startEvent == nil:
+        case (.possible, .button(button, .down), nil, let window?) where startEvent == nil:
             startEvent = event
             currentEvent = event
             interruption = DragInterruption(in: window, since: event.timestamp, cancelsOnEscape: cancelsOnEscape) { [weak self] _ in self?.invalidateGesture() ?? false }
@@ -437,17 +437,18 @@ extension Drag {
             case .some: state = .began
             case nil: break
             }
-        case (.possible, .dragged(button), let start?, _) where hypot(event.locationInWindow.x - start.locationInWindow.x, event.locationInWindow.y - start.locationInWindow.y) >= minimumDistance:
+        case (.possible, .button(button, .dragged), let start?, _)
+        where hypot(event.locationInWindow.x - start.locationInWindow.x, event.locationInWindow.y - start.locationInWindow.y) >= minimumDistance:
             activationEvent = event
             currentEvent = event
             state = .began
-        case (.began, .dragged(button), .some, _), (.changed, .dragged(button), .some, _):
+        case (.began, .button(button, .dragged), .some, _), (.changed, .button(button, .dragged), .some, _):
             currentEvent = event
             state = .changed
-        case (.began, .up(button), .some, _), (.changed, .up(button), .some, _):
+        case (.began, .button(button, .up), .some, _), (.changed, .button(button, .up), .some, _):
             currentEvent = event
             state = .ended
-        case (.possible, .up(button), .some, _): state = .failed
+        case (.possible, .button(button, .up), .some, _): state = .failed
         default: break
         }
     }

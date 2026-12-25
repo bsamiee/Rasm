@@ -13,13 +13,13 @@ public struct WheelSample: Equatable, Sendable {
     public let isOnAxis: Bool
     public let startsSequence: Bool
 
-    let timing: WheelTiming
+    let timing: WheelEvent.Timing
 
     public init(delta: CGFloat, isPrecise: Bool, isOnAxis: Bool = true, phase: NSEvent.Phase = [], isMomentum: Bool = false, timestamp: TimeInterval = 0) {
         self.delta = delta
         self.isPrecise = isPrecise
         self.isOnAxis = isOnAxis
-        timing = WheelTiming(direct: isMomentum ? [] : phase, timestamp: timestamp, momentum: isMomentum ? phase : [])
+        timing = WheelEvent.Timing(direct: isMomentum ? [] : phase, timestamp: timestamp, momentum: isMomentum ? phase : [])
         startsSequence = timing.startsSequence
     }
 
@@ -45,40 +45,33 @@ public struct WheelSample: Equatable, Sendable {
 }
 
 public struct WheelSequence<Position: Equatable>: Equatable {
-    private let ownership: WheelOwnership<Position?>
+    private var capture: WheelCapture<Position?>?
 
-    private init(ownership: WheelOwnership<Position?>) { self.ownership = ownership }
-
-    public static var idle: Self { Self(ownership: .idle) }
+    public static var idle: Self { Self() }
     public static var handoffDelay: Duration { WheelRoutingPolicy().momentumHandoff }
 
-    public var pendingSnap: Self? { ownership.isAwaitingMomentum ? self : nil }
-    public var pendingPosition: Position? { ownership.owner.flatMap(\.self) }
-    public var withoutPosition: Self { Self(ownership: ownership.map { _ in nil }) }
+    public var pendingSnap: Self? { capture?.phase == .handoff ? self : nil }
+    public var pendingPosition: Position? { capture?.owner }
+    public var withoutPosition: Self { Self(capture: capture?.map { _ in nil }) }
 
-    var isDirect: Bool {
-        switch ownership {
-        case .direct: true
-        case .idle, .handoff, .momentum: false
-        }
-    }
+    var isDirect: Bool { capture?.phase == .gesture }
 
     public func rejectingWrite(for sample: WheelSample, committed: Bool) -> Self { sample.startsSequence && !committed ? .idle : withoutPosition }
 
     public func receiving(_ sample: WheelSample, position: Position, advance: (Position) -> Position?, finalize: (Position) -> Position) -> (sequence: Self, position: Position, consumed: Bool)? {
         let hasDelta = sample.delta.isFinite && sample.delta != 0
-        let routed = ownership.routing(sample.timing) { sample.isOnAxis && hasDelta ? advance(position).map(Optional.some) : nil }
+        let routed = sample.timing.route(capture) { _ in sample.isOnAxis && hasDelta ? advance(position).map(Optional.some) : nil }
         let ownsPosition = pendingPosition == position
         switch (routed.startsSequence, routed.owner) {
         case (true, .some(let proposed?)) where sample.timing.stage == .impulse:
             let next = finalize(proposed)
-            return next == position ? nil : (Self(ownership: routed.ownership.map { _ in nil }), next, true)
-        case (true, .some(let proposed?)): return (Self(ownership: routed.ownership), proposed, true)
+            return next == position ? nil : (Self(capture: routed.capture?.map { _ in nil }), next, true)
+        case (true, .some(let proposed?)): return (Self(capture: routed.capture), proposed, true)
         case (false, .some):
             let next = ownsPosition && hasDelta && !sample.phase.contains(.cancelled) ? advance(position) ?? position : position
-            let continued = routed.ownership.map { _ in ownsPosition ? next : nil }
-            return (Self(ownership: continued), ownsPosition && continued.owner == nil ? finalize(next) : next, true)
-        case (_, nil) where ownership.owner != nil && routed.ownership.owner == nil: return (.idle, ownsPosition ? finalize(position) : position, false)
+            let continued = routed.capture?.map { _ in ownsPosition ? next : nil }
+            return (Self(capture: continued), ownsPosition && continued == nil ? finalize(next) : next, true)
+        case (_, nil) where capture != nil && routed.capture == nil: return (.idle, ownsPosition ? finalize(position) : position, false)
         case (true, .some(nil)), (_, nil): return nil
         }
     }
@@ -143,7 +136,7 @@ package enum WheelDelivery {
 
     private weak var window: NSWindow?
     private var receivers: OrderedDictionary<ObjectIdentifier, Receiver> = [:]
-    private var ownership = WheelOwnership<Destination>.idle
+    private var capture: WheelCapture<Destination>?
     private var awaitingDirection: Candidates?
     private var observation: WindowObservation?
 
@@ -170,16 +163,16 @@ package enum WheelDelivery {
     func detach(_ view: WheelReceiver) {
         let receiver = receivers.removeValue(forKey: ObjectIdentifier(view))
         receiver?.view = nil
-        switch (receiver, ownership.owner) {
+        switch (receiver, capture?.owner) {
         case (let removed?, .receiver(let active)) where removed === active:
-            ownership = ownership.map { _ in .detached }
+            capture = capture?.map { _ in .detached }
             view.interrupt()
         default: break
         }
         retireIfIdle()
     }
 
-    private func retireIfIdle() { (receivers.isEmpty && ownership.owner == nil && awaitingDirection == nil ? window : nil).map(Self.windows.removeObject(forKey:)) }
+    private func retireIfIdle() { (receivers.isEmpty && capture == nil && awaitingDirection == nil ? window : nil).map(Self.windows.removeObject(forKey:)) }
 
     // --- [ROUTING]
 
@@ -197,28 +190,27 @@ package enum WheelDelivery {
         let pending = awaitingDirection
         let candidates: Candidates? =
             switch timing.stage {
-            case .impulse, .begin: self.candidates(for: event, sample: sample)
-            case .update: pending
+            case .impulse, .gesture(.began): self.candidates(for: event, sample: sample)
+            case .gesture(.changed): pending
             default: nil
             }
         awaitingDirection =
             switch timing.stage {
-            case .begin where candidates?.fallback != nil: candidates
+            case .gesture(.began) where candidates?.fallback != nil: candidates
             case .impulse, .preview, .ignored: awaitingDirection
-            case .update where !sample.hasMotion: awaitingDirection
+            case .gesture(.changed) where !sample.hasMotion: awaitingDirection
             default: nil
             }
 
-        let transition = ownership.routing(
-            timing, interrupt: { $0.receiver?.view?.interrupt() },
-            admit: {
-                sample.hasMotion
-                    ? candidates.flatMap { hit in
-                        let receiver = hit.receivers.first { $0.view?.receive(sample, native: event, at: hit.onset.locationInWindow, onset: hit.onset) == true }
-                        return receiver.map(Destination.receiver) ?? hit.fallback.map(Destination.native)
-                    } : nil
-            })
-        ownership = transition.ownership
+        let transition = timing.route(capture) { replaced in
+            replaced?.receiver?.view?.interrupt()
+            return sample.hasMotion
+                ? candidates.flatMap { hit in
+                    let receiver = hit.receivers.first { $0.view?.receive(sample, native: event, at: hit.onset.locationInWindow, onset: hit.onset) == true }
+                    return receiver.map(Destination.receiver) ?? hit.fallback.map(Destination.native)
+                } : nil
+        }
+        capture = transition.capture
         switch (timing.stage, transition.startsSequence, transition.owner) {
         case (_, true, .receiver): return true
         case (_, false, .receiver(let receiver)):
@@ -228,10 +220,10 @@ package enum WheelDelivery {
             route.deliver(event)
             return true
         case (_, _, .detached): return true
-        case (.release, _, nil), (.cancel, _, nil):
+        case (.gesture(.ended), _, nil), (.gesture(.cancelled), _, nil):
             pending?.fallback?.deliver(event)
             return pending?.fallback != nil
-        case (.begin, _, nil), (.update, _, nil): return awaitingDirection?.fallback != nil
+        case (.gesture(.began), _, nil), (.gesture(.changed), _, nil): return awaitingDirection?.fallback != nil
         default: return false
         }
     }
@@ -253,7 +245,7 @@ package enum WheelDelivery {
         case nil: return nil
         case _?:
             let targets = hits.sorted { lhs, rhs in Self.isInFront(lhs: (lhs.hitDepth, lhs.zPath), rhs: (rhs.hitDepth, rhs.zPath)) }.map(\.receiver)
-            let fallback = sample.timing.stage == .begin && !sample.hasMotion ? hitView.map { NativeRoute(begin: event, responder: $0) } : nil
+            let fallback = sample.timing.stage == .gesture(.began) && !sample.hasMotion ? hitView.map { NativeRoute(begin: event, responder: $0) } : nil
             return Candidates(onset: sample, receivers: targets, fallback: fallback)
         }
     }
@@ -272,10 +264,9 @@ package enum WheelDelivery {
     }
 
     private func interrupt() {
-        let owner = ownership.owner
-        ownership = .idle
+        let interrupted = capture.take()
         awaitingDirection = nil
-        owner?.receiver?.view?.interrupt()
+        interrupted?.owner.receiver?.view?.interrupt()
         retireIfIdle()
     }
 }
@@ -371,7 +362,7 @@ private struct WheelSteps: ViewModifier {
             case .packet(let wheel, _, _, let onset) where isEnabled:
                 let sample = WheelSample(wheel, axis: axis, startsSequence: onset != nil)
                 switch (sample.isOnAxis, sample.isPrecise, sample.timing.stage) {
-                case (_, _, .cancel), (_, _, .momentumCancel):
+                case (_, _, .gesture(.cancelled)), (_, _, .momentum(.cancelled)):
                     accumulator = nil
                     return false
                 case (false, _, _) where sample.startsSequence: return false
@@ -384,7 +375,7 @@ private struct WheelSteps: ViewModifier {
                     accumulator = sample.startsSequence || accumulator?.stepSize != distance ? PixelStepAccumulator(stepSize: distance) : accumulator
                     let count = accumulator?.accumulate(sample.delta)
                     switch sample.timing.stage {
-                    case .momentumEnd: accumulator = nil
+                    case .momentum(.ended): accumulator = nil
                     default: break
                     }
                     return count.map { $0 == 0 || perform($0) } ?? false

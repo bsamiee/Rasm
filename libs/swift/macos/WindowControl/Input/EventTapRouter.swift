@@ -112,8 +112,8 @@ extension TapEventSample {
             timestamp: kind == .tapDisabledByTimeout || kind == .tapDisabledByUserInput ? timestamp : .nanoseconds(event.timestamp), dockSwipe: dockSwipe)
         let replayable =
             switch buttonChange {
-            case .down(let button), .up(let button): trigger == button
-            case .dragged, .cancelled, nil: dockSwipe != nil
+            case .button(let button, .down), .button(let button, .up): trigger == button
+            case .button(_, .dragged), .cancelled, nil: dockSwipe != nil
             }
         data = replayable ? event.data.map { $0 as Data } : nil
     }
@@ -395,15 +395,15 @@ struct TapRouterState: Sendable {
         let change = sample.buttonChange
         switch (sample.kind, change) {
         case (.keyDown, _) where !sample.isAutoRepeat: capturedKeys.remove(sample.keyCode)
-        case (_, .down(let button)): capturedButtons.remove(button)
+        case (_, .button(let button, .down)): capturedButtons.remove(button)
         default: ()
         }
         let isCaptured =
             switch (sample.kind, change) {
             case (.keyDown, _): sample.isAutoRepeat && capturedKeys.contains(sample.keyCode)
             case (.keyUp, _): capturedKeys.remove(sample.keyCode) != nil
-            case (_, .dragged(let button)): capturedButtons.contains(button)
-            case (_, .up(let button)): capturedButtons.remove(button) != nil
+            case (_, .button(let button, .dragged)): capturedButtons.contains(button)
+            case (_, .button(let button, .up)): capturedButtons.remove(button) != nil
             default: false
             }
         let unclaimed: TapRouting = isCaptured ? .swallow : .passThrough
@@ -445,7 +445,7 @@ struct TapRouterState: Sendable {
         let disposition: TapRouting = dragged.swallow ? .swallow : routing
         switch (disposition, sample.kind, change) {
         case (.swallow, .keyDown, _): capturedKeys.insert(sample.keyCode)
-        case (.swallow, _, .down(let button)): capturedButtons.insert(button)
+        case (.swallow, _, .button(let button, .down)): capturedButtons.insert(button)
         default: ()
         }
         let released = systemGestures.release(at: now)
@@ -590,12 +590,12 @@ struct TapRouterState: Sendable {
     private mutating func trackButton(_ change: MouseButton.Change?, in sample: TapEventSample, unclaimed: TapRouting) -> ([InputEvent], TapRouting, [Data]) {
         let (next, phase, routing, clicks): (ButtonTrigger?, InputTriggerPhase?, TapRouting, [Data]) =
             switch (button, change, sample.data) {
-            case (nil, .down, let data?): (.pressed(origin: sample.location, click: data), .began, .swallow, [])
-            case (.pressed(let origin, _), .dragged, _) where hypot(sample.location.x - origin.x, sample.location.y - origin.y) >= policy.dragThreshold: (.dragging, .changed, .swallow, [])
-            case (.dragging, .dragged, _): (.dragging, .changed, .swallow, [])
-            case (.pressed(_, let click), .up, let data?): (nil, .cancelled, .swallow, [click, data])
-            case (.pressed, .up, nil): (nil, .cancelled, .swallow, [])
-            case (.dragging, .up, _): (nil, .ended, .swallow, [])
+            case (nil, .button(_, .down), let data?): (.pressed(origin: sample.location, click: data), .began, .swallow, [])
+            case (.pressed(let origin, _), .button(_, .dragged), _) where hypot(sample.location.x - origin.x, sample.location.y - origin.y) >= policy.dragThreshold: (.dragging, .changed, .swallow, [])
+            case (.dragging, .button(_, .dragged), _): (.dragging, .changed, .swallow, [])
+            case (.pressed(_, let click), .button(_, .up), let data?): (nil, .cancelled, .swallow, [click, data])
+            case (.pressed, .button(_, .up), nil): (nil, .cancelled, .swallow, [])
+            case (.dragging, .button(_, .up), _): (nil, .ended, .swallow, [])
             default: (button, nil, unclaimed, [])
             }
         button = next
