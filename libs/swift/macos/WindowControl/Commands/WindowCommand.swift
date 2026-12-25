@@ -4,7 +4,7 @@ public import Desktop
 internal import Encoding
 public import Foundation
 internal import Keyboard
-internal import Synchronization
+internal import Search
 public import Tagged
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -355,18 +355,18 @@ public struct RuleTarget: Hashable, Codable, Sendable {
 
 public final class RulePattern: RawRepresentable, Hashable, Codable, Sendable {
     public let rawValue: String
-    private let expression: Mutex<Regex<AnyRegexOutput>>
+    private let expression: NSRegularExpression
 
     public init?(rawValue: String) {
-        switch Result(catching: { try Regex<AnyRegexOutput>(rawValue) }) {
-        case .success(let regex):
-            self.rawValue = rawValue
-            expression = Mutex(regex)
+        switch Result(catching: { try NSRegularExpression(pattern: rawValue, options: .useUnicodeWordBoundaries) }) {
+        case .success(let expression): (self.rawValue, self.expression) = (rawValue, expression)
         case .failure: return nil
         }
     }
 
-    func matches(_ text: String?) -> Bool { text.map { text in expression.withLock { regex in text.contains(regex) } } ?? false }
+    func matches(_ text: String?, within limit: Duration) -> Bool {
+        text.map { text in !expression.matches(in: text, range: NSRange(text.startIndex..., in: text), within: limit).found.isEmpty } ?? false
+    }
 }
 
 public struct WindowRuleOutcome: Hashable, Codable, Sendable {
@@ -402,9 +402,9 @@ public struct WindowRule: Identifiable, Hashable, Codable, Sendable {
         outcome: WindowRuleOutcome, id: UUID = UUID(), appBundlePattern: RulePattern? = nil, titlePattern: RulePattern? = nil, rolePattern: RulePattern? = nil, subrolePattern: RulePattern? = nil
     ) { (self.id, self.outcome, self.appBundlePattern, self.titlePattern, self.rolePattern, self.subrolePattern) = (id, outcome, appBundlePattern, titlePattern, rolePattern, subrolePattern) }
 
-    public func matches(_ target: RuleTarget) -> Bool {
-        (appBundlePattern?.matches(target.appBundleID) ?? true) && (titlePattern?.matches(target.title) ?? true) && (rolePattern?.matches(target.role) ?? true)
-            && (subrolePattern?.matches(target.subrole) ?? true)
+    public func matches(_ target: RuleTarget, within limit: Duration = .milliseconds(50)) -> Bool {
+        let tested: [(pattern: RulePattern?, text: String?)] = [(appBundlePattern, target.appBundleID), (titlePattern, target.title), (rolePattern, target.role), (subrolePattern, target.subrole)]
+        return tested.allSatisfy { pattern, text in pattern?.matches(text, within: limit) ?? true }
     }
 }
 
@@ -414,8 +414,8 @@ public struct RuleMatcher: Hashable, Codable, Sendable {
 
     public init(rules: [WindowRule] = [], excludedApps: Set<String> = []) { (self.rules, self.excludedApps) = (rules, excludedApps) }
 
-    public func matching(_ target: RuleTarget, since previous: RuleTarget? = nil) -> [WindowRule] {
-        excludedApps.contains(target.appBundleID) ? [] : rules.filter { rule in rule.matches(target) && previous.map(rule.matches) != true }
+    public func matching(_ target: RuleTarget, since previous: RuleTarget? = nil, within limit: Duration = .milliseconds(50)) -> [WindowRule] {
+        excludedApps.contains(target.appBundleID) ? [] : rules.filter { rule in rule.matches(target, within: limit) && previous.map { previous in rule.matches(previous, within: limit) } != true }
     }
 }
 
