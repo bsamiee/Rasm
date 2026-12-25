@@ -39,8 +39,25 @@ public struct GPUSubmission: Sendable {
     public let id: GPUCommitMetrics.ID
     fileprivate let owner: FrameRing
     fileprivate let result: Deferred<GPUCommitMetrics, RenderingError>
+    private var earlier: [GPUCommitMetrics] = []
 
-    public func completion() async throws(RenderingError) -> GPUCommitMetrics { try await result.value() }
+    fileprivate init(id: GPUCommitMetrics.ID, owner: FrameRing, result: Deferred<GPUCommitMetrics, RenderingError>) {
+        self.id = id
+        self.owner = owner
+        self.result = result
+    }
+
+    public func completion() async throws(RenderingError) -> GPUCommitMetrics {
+        let last = try await result.value()
+        return GPUCommitMetrics(
+            id: last.id, gpuStartTime: earlier.first?.gpuStartTime ?? last.gpuStartTime, gpuEndTime: last.gpuEndTime, error: last.error, passTimings: earlier.flatMap(\.passTimings) + last.passTimings)
+    }
+
+    func following(_ commands: [GPUCommitMetrics]) -> Self {
+        var submission = self
+        submission.earlier = commands
+        return submission
+    }
 
     static func awaitSuccess(of producers: [Self]) async throws(RenderingError) {
         switch producers.count {
@@ -129,6 +146,8 @@ public final class FrameRing: Sendable {
     let history = FrameHistory()
     let vectors: VectorPreparation
     private let submissions = Mutex(BarrierTracker())
+    private let programs = AsyncLock()
+    private let programsWaiting = Atomic(0)
     private let schedule: FrameSchedule
     private let slots: Mutex<[3 of FrameSlot?]>
 
@@ -205,18 +224,26 @@ public final class FrameRing: Sendable {
         signaling: [QueueEventSignal] = [], encode: (inout PassGraph) throws(RenderingError) -> Void
     ) async throws(RenderingError) -> GPUSubmission {
         try await GPUSubmission.awaitSuccess(of: producers)
-        return try await submit(drawable: drawable, presentation: presentation, label: label, waitingFor: waitingFor, signaling: signaling, validate: {}, encode: encode)
+        try await waitForEvents(waitingFor)
+        return try await inTurn { () async throws(RenderingError) in
+            try await submit(drawable: drawable, presentation: presentation, label: label, signaling: signaling, validate: {}, ended: { _ in }, encode: encode)
+        }
+    }
+
+    func inTurn<Value>(_ program: () async throws(RenderingError) -> Value) async throws(RenderingError) -> Value {
+        programsWaiting.add(1, ordering: .acquiringAndReleasing)
+        defer { programsWaiting.subtract(1, ordering: .acquiringAndReleasing) }
+        return try await programs.withLock(program)
     }
 
     func submit(
-        drawable: (any CAMetalDrawable)?, presentation: DrawablePresentation, label: String?, waitingFor: [QueueEventWait], signaling: [QueueEventSignal], validate: () throws(RenderingError) -> Void,
-        encode: (inout PassGraph) throws(RenderingError) -> Void
+        drawable: (any CAMetalDrawable)?, presentation: DrawablePresentation, label: String?, signaling: [QueueEventSignal], validate: () throws(RenderingError) -> Void,
+        ended: @escaping @Sendable (TimeInterval) -> Void, encode: (inout PassGraph) throws(RenderingError) -> Void
     ) async throws(RenderingError) -> GPUSubmission {
         try await recoverFromFault()
-        try await waitForEvents(waitingFor)
         let slot = try await acquireSlot()
         return try submit(
-            slot, drawable: drawable, presentation: presentation, label: label, signaling: signaling,
+            slot, drawable: drawable, presentation: presentation, label: label, signaling: signaling, ended: ended,
             validate: { () throws(RenderingError) in
                 try RenderingError.checkCancellation()
                 try validate()
@@ -245,7 +272,7 @@ public final class FrameRing: Sendable {
         drawable: (() -> (any CAMetalDrawable)?)? = nil, presentation: DrawablePresentation = .immediate, label: String? = nil, waitingFor: [QueueEventWait] = [], signaling: [QueueEventSignal] = [],
         encode: (inout PassGraph) throws(RenderingError) -> Void
     ) throws(RenderingError) -> GPUSubmission? {
-        let slot = waitingFor.allSatisfy(\.isSatisfied) ? try tryAcquireSlot() : nil
+        let slot = programsWaiting.load(ordering: .acquiring) == 0 && waitingFor.allSatisfy(\.isSatisfied) ? try tryAcquireSlot() : nil
         switch consume slot {
         case nil: return nil
         case let slot?:
@@ -261,7 +288,7 @@ public final class FrameRing: Sendable {
 
     private func submit(
         _ slot: consuming FrameSlot, drawable: (any CAMetalDrawable)?, presentation: DrawablePresentation, label: String?, signaling: [QueueEventSignal] = [],
-        validate: () throws(RenderingError) -> Void = {}, encode: (inout PassGraph) throws(RenderingError) -> Void
+        ended: @escaping @Sendable (TimeInterval) -> Void = { _ in }, validate: () throws(RenderingError) -> Void = {}, encode: (inout PassGraph) throws(RenderingError) -> Void
     ) throws(RenderingError) -> GPUSubmission {
         precondition(slot.owner == ObjectIdentifier(commandQueue), "Frame slot belongs to another ring")
         switch drawable {
@@ -273,15 +300,15 @@ public final class FrameRing: Sendable {
         var pending: FrameSlot? = slot
         return try submissions.withLock { tracker throws(RenderingError) in
             switch pending.take() {
-            case let slot?: try submit(slot, drawable: drawable, presentation: presentation, label: label, signaling: signaling, tracker: &tracker, validate: validate, encode: encode)
+            case let slot?: try submit(slot, drawable: drawable, presentation: presentation, label: label, signaling: signaling, ended: ended, tracker: &tracker, validate: validate, encode: encode)
             case nil: preconditionFailure("Submission frame slot is absent")
             }
         }
     }
 
     private func submit(
-        _ slot: consuming FrameSlot, drawable: (any CAMetalDrawable)?, presentation: DrawablePresentation, label: String?, signaling: [QueueEventSignal], tracker: inout BarrierTracker,
-        validate: () throws(RenderingError) -> Void, encode: (inout PassGraph) throws(RenderingError) -> Void
+        _ slot: consuming FrameSlot, drawable: (any CAMetalDrawable)?, presentation: DrawablePresentation, label: String?, signaling: [QueueEventSignal],
+        ended: @escaping @Sendable (TimeInterval) -> Void, tracker: inout BarrierTracker, validate: () throws(RenderingError) -> Void, encode: (inout PassGraph) throws(RenderingError) -> Void
     ) throws(RenderingError) -> GPUSubmission {
         let commandBuffer = slot.commandBuffer
         let allocator = slot.allocator
@@ -317,8 +344,14 @@ public final class FrameRing: Sendable {
         let result = Deferred<GPUCommitMetrics, RenderingError>()
         let ticket = try schedule.begin(
             on: slotIndex,
-            answer: { id, outcome in result.resolve(with: outcome.map { GPUCommitMetrics(id: id, gpuStartTime: $0.start, gpuEndTime: $0.end, passTimings: measurements?.resolve() ?? []) }) },
-            signal: { signaling.forEach { signal in signal.event.signaledValue = max(signal.event.signaledValue, signal.value) } },
+            answer: { id, outcome in
+                let metrics = outcome.map { GPUCommitMetrics(id: id, gpuStartTime: $0.start, gpuEndTime: $0.end, passTimings: measurements?.resolve() ?? []) }
+                switch metrics {
+                case .success(let metrics): ended(metrics.gpuEndTime - metrics.gpuStartTime)
+                case .failure: ()
+                }
+                result.resolve(with: metrics)
+            }, signal: { signaling.forEach { signal in signal.event.signaledValue = max(signal.event.signaledValue, signal.value) } },
             retire: { [self] in residency.retireTransient(retentions.allocations, inFlightCount: inFlightCount) })
         switch slotToStore.take() {
         case nil: preconditionFailure("Submission frame slot is absent")

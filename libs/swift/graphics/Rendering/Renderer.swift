@@ -19,6 +19,14 @@ private struct Dispatch: Sendable {
 
     var usages: [PassResourceUsage] { arguments.usages + [indirectUsage].compactMap(\.self) }
 
+    var threadCount: Int {
+        switch grid {
+        case .threads(let threads, _): threads.width * threads.height * threads.depth
+        case .threadgroups(let groups, _), .cooperative(let groups, _): groups.width * groups.height * groups.depth * group.width * group.height * group.depth
+        case .indirect: 1
+        }
+    }
+
     func encode(table: (any MTL4ArgumentTable)?, into scope: inout ComputePassScope) {
         scope.setComputePipelineState(pipeline)
         scope.setArgumentTable(table)
@@ -135,6 +143,20 @@ private enum PreparedPass: Sendable {
         }
     }
 
+    var work: CommandCosts.Work {
+        func area(_ texture: (any MTLTexture)?) -> Int { texture.map { $0.width * $0.height * $0.depth * $0.arrayLength } ?? 1 }
+        return switch self {
+        case .dispatch(let dispatch): CommandCosts.Work(.pipeline(ObjectIdentifier(dispatch.pipeline)), dispatch.threadCount)
+        case .render(_, let attachments, _): CommandCosts.Work(.pass(label), area(attachments.usages.first?.resource as? any MTLTexture))
+        case .copy(_, let target): CommandCosts.Work(.transfer, target.allocatedSize)
+        case .copyBuffer(_, _, _, _, let size): CommandCosts.Work(.transfer, size)
+        case .fill(_, let range, _): CommandCosts.Work(.transfer, range.count)
+        case .spatial(_, let target, _), .vector(_, _, let target): CommandCosts.Work(.pass(label), area(target))
+        case .vectorRaster(let raster): CommandCosts.Work(.pass(label), area(raster.attachments.usages.first?.resource as? any MTLTexture))
+        case .temporal, .model, .native: CommandCosts.Work(.pass(label))
+        }
+    }
+
     var acceptsComputeBatch: Bool {
         switch self {
         case .dispatch, .copy, .copyBuffer, .fill: true
@@ -217,6 +239,7 @@ public final class Renderer: Sendable {
     public let device: any MTLDevice
     private let configuration: FrameRing.Configuration
     private let ring: Mutex<FrameRing>
+    private let pacer = CommandPacer()
     let imageContexts = Mutex<[Bool: ImageResources]>([:])
     private let libraries = Mutex<[ShaderBundle: PipelineLibrary]>([:])
     private let pipelineArchive: URL?
@@ -380,17 +403,33 @@ public final class Renderer: Sendable {
         case 1: ordered = [try await prepare(passes[0].operation, ring: ring, bundle: bundle)]
         default: ordered = try await passes.concurrentMap { [self] pass throws(RenderingError) in try await prepare(pass.operation, ring: ring, bundle: bundle) }
         }
-        return try await ring.submit(drawable: drawable, presentation: presentation, label: label, waitingFor: waitingFor, signaling: signaling, validate: validate) { graph throws(RenderingError) in
-            switch measurePasses && !ordered.isEmpty {
-            case true:
-                let measurements = try graph.measurePasses(labels: ordered.map(\.label))
-                graph.writeTimestamp(counterHeap: measurements.heap, index: 0)
-                _ = try ordered.enumerated().map { index, pass throws(RenderingError) in
-                    try pass.encode(into: &graph)
-                    graph.writeTimestamp(counterHeap: measurements.heap, index: index + 1)
-                }
-            case false: try Self.encodePrepared(ordered, into: &graph, label: label)
+        let works = ordered.map(\.work)
+        try await ring.waitForEvents(waitingFor)
+        return try await ring.inTurn { () async throws(RenderingError) in
+            func send(
+                _ command: Range<Int>, drawable: (any CAMetalDrawable)? = nil, presentation: DrawablePresentation = .immediate, signaling: [QueueEventSignal] = []
+            ) async throws(RenderingError) -> GPUSubmission {
+                let passes = Array(ordered[command])
+                return try await ring.submit(
+                    drawable: drawable, presentation: presentation, label: label, signaling: signaling, validate: validate, ended: { [pacer] seconds in pacer.record(works[command], in: seconds) }
+                ) { graph throws(RenderingError) in try Self.encode(passes, into: &graph, label: label, measured: measurePasses) }
             }
+            var earlier: [GPUCommitMetrics] = []
+            let last = try await pacer.sendUntilLast(of: works[...]) { command throws(RenderingError) in earlier.append(try await send(command).completion()) }
+            return try await send(last, drawable: drawable, presentation: presentation, signaling: signaling).following(earlier)
+        }
+    }
+
+    private static func encode(_ passes: [PreparedPass], into graph: inout PassGraph, label: String?, measured: Bool) throws(RenderingError) {
+        switch measured && !passes.isEmpty {
+        case true:
+            let measurements = try graph.measurePasses(labels: passes.map(\.label))
+            graph.writeTimestamp(counterHeap: measurements.heap, index: 0)
+            _ = try passes.enumerated().map { index, pass throws(RenderingError) in
+                try pass.encode(into: &graph)
+                graph.writeTimestamp(counterHeap: measurements.heap, index: index + 1)
+            }
+        case false: try encodePrepared(passes, into: &graph, label: label)
         }
     }
 
