@@ -8,7 +8,7 @@ const Delta = Struct.Record(['delta'], Schema.Int);
 
 const Message = {
     ToContentScript: Schema.TaggedUnion({ Reveal: {}, Resize }),
-    ToSwitcher: Schema.TaggedUnion({ Init: { css: Schema.String, recent: RecentTabs, held: Schema.Boolean, ...Delta }, Step: Delta, Released: {}, Previews: { previews: Schema.Record(Schema.String, Schema.NullOr(Schema.instanceOf(Blob))) } }),
+    ToSwitcher: Schema.TaggedUnion({ Init: { css: Schema.String, recent: RecentTabs, held: Schema.Boolean, ...Delta }, Step: Delta, Released: {}, Previews: { sendPreviews: Schema.Record(Schema.String, Schema.NullOr(Schema.instanceOf(Blob))) } }),
     FromSwitcher: Schema.TaggedUnion({ Painted: {}, Resize, Closed: {}, Previews: { urls: Schema.Array(Schema.String) } }),
 } as const;
 

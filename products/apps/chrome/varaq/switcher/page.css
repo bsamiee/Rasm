@@ -29,7 +29,7 @@
         --hairline: light-dark(oklch(18% 0 0deg / 0.16), oklch(100% 0 0deg / 0.15));
         --surface: light-dark(oklch(96% 0 0deg), oklch(20% 0 0deg));
         --shadow-key: oklch(0% 0 0deg / 0.22);
-        --scrim-text: oklch(99% 0 0deg);
+        --card-text: oklch(99% 0 0deg);
         --scrim-muted: oklch(88% 0 0deg);
         --scrim-background: oklch(14.5% 0 0deg / 0.76);
         --scrim-opaque: oklch(14.5% 0 0deg);
@@ -41,7 +41,7 @@
     }
 
     .group-dot {
-        --group-color-name: attr(data-group-color);
+        --group-color-name: attr(data-group-color-color);
         --group-color: if(
             style(--group-color-name: 'grey'): oklch(66% 0.015 260deg);
             style(--group-color-name: 'blue'): oklch(65% 0.18 255deg);
@@ -67,7 +67,7 @@
 
         @media (prefers-reduced-transparency: reduce) { --scrim-blur: none; --scrim-background: var(--scrim-opaque); }
 
-        @media (prefers-contrast: more), (forced-colors: active) { --scrim-blur: none; --ring: Highlight; --neutral-text: CanvasText; --muted: CanvasText; --scrim-text: CanvasText; --scrim-muted: CanvasText; --hairline: CanvasText; --scrim-tint: Canvas; --indicator-background: Highlight; }
+        @media (prefers-contrast: more), (forced-colors: active) { --scrim-blur: none; --ring: Highlight; --neutral-text: CanvasText; --muted: CanvasText; --card-text: CanvasText; --scrim-muted: CanvasText; --hairline: CanvasText; --scrim-tint: Canvas; --indicator-background: Highlight; }
     }
 
     .panel {
@@ -76,7 +76,7 @@
         overflow: clip;
 
         &[data-mode='popup'] {
-            --scrim-text: var(--neutral-text);
+            --card-text: var(--neutral-text);
             --scrim-muted: var(--muted);
             --scrim-layers: none;
             --caption-padding: 0;
@@ -140,7 +140,7 @@
         &[data-asleep='true'] .card-preview { opacity: 0.55; filter: saturate(0.28); }
     }
 
-    .badge-audio { position: absolute; inset-block-start: 8px; inset-inline-end: 8px; display: grid; place-items: center; order: 2; inline-size: 22px; block-size: 22px; color: var(--scrim-text); background: var(--scrim-background); border-radius: 999px; }
+    .badge-audio { position: absolute; inset-block-start: 8px; inset-inline-end: 8px; display: grid; place-items: center; order: 2; inline-size: 22px; block-size: 22px; color: var(--card-text); background: var(--scrim-background); border-radius: 999px; }
 
     .card-caption {
         position: absolute;
@@ -205,7 +205,7 @@
 
     .card-title {
         font: 600 0.75rem/1.25 var(--font);
-        color: var(--scrim-text);
+        color: var(--card-text);
         text-shadow: 0 1px 2px var(--shadow-key);
         unicode-bidi: plaintext;
 

@@ -84,7 +84,7 @@ const Msg = UiSchema.TaggedEnum({
 });
 
 class SwitcherPort extends Context.Service<SwitcherPort, { readonly messages: Stream.Stream<typeof Message.ToSwitcher.Type>; readonly send: (message: typeof Message.FromSwitcher.Type) => Effect.Effect<void> }>()('@rasm/varaq/switcher/view/SwitcherPort') {}
-class Send extends Command.Service<Send>()('Switcher.send', { args: { message: Message.FromSwitcher } }) {}
+class Send extends Command.Service<Send>()('SwitcherView.send', { args: { message: Message.FromSwitcher } }) {}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -92,14 +92,14 @@ const localized = (key: keyof typeof messages, ...substitutions: readonly string
 
 // --- [COMMANDS]
 
-const Perform = Command.make('Switcher.perform', { args: { entry: SwitcherEntry, action: SwitcherEntry.Action, host: Schema.optionalKey(SwitcherEntry) } }, ({ entry, action, host }) =>
+const Perform = Command.make('SwitcherView.perform', { args: { entry: SwitcherEntry, action: SwitcherEntry.Action, host: Schema.optionalKey(SwitcherEntry) } }, ({ entry, action, host }) =>
     SwitcherEntry.perform(entry, action, host).pipe(
         Effect.as(Component.noop),
         Effect.tapCause((cause) => Effect.logWarning(cause)),
         Effect.orElseSucceed(() => (action === 'copy' ? Msg.CopyRefused() : Component.noop)),
     ),
 );
-const closeWindow = Command.make('Switcher.closeWindow', {}, () => Effect.sync(() => globalThis.close()).pipe(Effect.as(Component.noop))).make({});
+const closeWindow = Command.make('SwitcherView.closeWindow', {}, () => Effect.sync(() => globalThis.close()).pipe(Effect.as(Component.noop))).make({});
 const leaving = [Send.make({ message: Message.FromSwitcher.cases.Closed.make({}) }), closeWindow];
 const focusQuery = HtmlCommand.focus(Query, () => Component.noop);
 const focusActions = HtmlCommand.focus(Actions, () => Component.noop);
@@ -201,7 +201,7 @@ const heldKeys = underAlt(['Backspace', 'Delete'].map((key) => ({ key, message: 
 
 const icon = (h: Html.H<typeof Msg.Type>, name: string, label?: string) => h.span.class(`icon icon-${name}`).attrs(label === undefined ? HIDDEN : { role: 'img', 'aria-label': label });
 
-const groupDot = (h: Html.H<typeof Msg.Type>, color: string) => h.span.class('group-dot').attr('data-group-color', color);
+const groupDot = (h: Html.H<typeof Msg.Type>, color: string) => h.span.class('group-dot').attr('data-group-color-color', color);
 
 const highlight = (h: Html.H<typeof Msg.Type>, text: string, spans: readonly (readonly [number, number])[]) => SearchMatcher.segments(text, spans).map(({ text: part, matched }, at) => (matched ? h.mark.key(`${at}`).class('match').children(part) : part));
 
@@ -237,7 +237,7 @@ const { isAnyOf } = SwitcherSession.State;
 const isStepping = isAnyOf(['Arming', 'Holding']);
 const { Holding, Latched } = SwitcherSession.State.cases;
 
-const Switcher = Html.component({ name: 'Switcher', props: Opening, model: Model, message: Msg }).make({
+const SwitcherView = Html.component({ name: 'SwitcherView', props: Opening, model: Model, message: Msg }).make({
     init: ($) => {
         const { mode, width, held, hostTabId, delta, recent, list } = $.props;
         const selected = recent.step(
@@ -312,8 +312,8 @@ const Switcher = Html.component({ name: 'Switcher', props: Opening, model: Model
             const strip = moveStrip(mode, model, FocusStrip.Action.Stepped({ delta }));
             return $.evolve({ strip, copyRefused: false, session: invoked && mode === 'overlay' ? SwitcherSession.transition(model.session, SwitcherSession.Event.Invoked()) : model.session }).run(...reveal(mode, strip));
         };
-        const act = (entry: SwitcherEntry, action: typeof SwitcherEntry.Action.Type) => (action === 'open' ? commit(entry) : $.evolve({ actions: Option.none() }).run(perform(entry, action), focusQuery));
-        const run = (action: typeof SwitcherEntry.Action.Type) => (selected === undefined ? $.evolve({ actions: Option.none() }) : act(selected, action));
+        const actionItem = (entry: SwitcherEntry, action: typeof SwitcherEntry.Action.Type) => (action === 'open' ? commit(entry) : $.evolve({ actions: Option.none() }).run(perform(entry, action), focusQuery));
+        const run = (action: typeof SwitcherEntry.Action.Type) => (selected === undefined ? $.evolve({ actions: Option.none() }) : actionItem(selected, action));
         const release = () => (isStepping(model.session) ? commit(selected) : $.evolve({ session: SwitcherSession.transition(model.session, SwitcherSession.Event.Released()) }));
         const changeActions = (query: Option.Option<string>) => {
             const open = Option.isSome(query);
@@ -321,7 +321,7 @@ const Switcher = Html.component({ name: 'Switcher', props: Opening, model: Model
             return $.evolve({ actions: query, session }).run(...(open === Option.isSome(model.actions) ? [] : [open ? focusActions : focusQuery]));
         };
         return Msg.match(message, {
-            Received: ({ message: incoming }) => Message.ToSwitcher.match(incoming, { Init: () => model, Step: ({ delta }) => step(delta, true), Released: release, Previews: ({ previews }) => $.evolve({ previews: { ...model.previews, ...previews } }) }),
+            Received: ({ message: incoming }) => Message.ToSwitcher.match(incoming, { Init: () => model, Step: ({ delta }) => step(delta, true), Released: release, Previews: ({ sendPreviews }) => $.evolve({ previews: { ...model.previews, ...sendPreviews } }) }),
             Listed: ({ list }) => sync({ list }),
             Replaced: (change) => {
                 const removed = SwitcherEntry.keyOf(change.removed);
@@ -492,7 +492,7 @@ const openSwitcher = Effect.gen(function* () {
     const hostTabId = tab?.id ?? browser.tabs.TAB_ID_NONE;
     const send = (message: typeof Message.FromSwitcher.Type) => Effect.ignoreCause(port.send(message));
     const services = Layer.merge(Layer.succeed(SwitcherPort, { messages, send }), Send.toLayer(Effect.succeed(({ message }) => send(message))));
-    yield* BrowserHost.mountEffect(Switcher, { mode, css, width: innerWidth, recent, held, delta, hostTabId, incognito: browser.extension.inIncognitoContext, rtl: document.documentElement.matches(':dir(rtl)'), list: SwitcherEntry.list(read, hostTabId, recent) }, document.body, {
+    yield* BrowserHost.mountEffect(SwitcherView, { mode, css, width: innerWidth, recent, held, delta, hostTabId, incognito: browser.extension.inIncognitoContext, rtl: document.documentElement.matches(':dir(rtl)'), list: SwitcherEntry.list(read, hostTabId, recent) }, document.body, {
         fallback: (_failure, h) => {
             Deferred.doneUnsafe(failed, Effect.void);
             return h.p();

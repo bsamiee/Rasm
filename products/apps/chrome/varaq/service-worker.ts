@@ -94,7 +94,7 @@ Effect.gen(function* () {
             ),
             Option.filter((switcher) => switcher.key === key),
         );
-    const previews = yield* openPreviews((tabId) =>
+    const sendPreviews = yield* openPreviews((tabId) =>
         Effect.map(
             Ref.get(opened),
             Option.exists(({ hostTabId }) => hostTabId === tabId),
@@ -139,7 +139,7 @@ Effect.gen(function* () {
 
     const press = Effect.fnUntraced(function* (tab: chrome.tabs.Tab, delta: number, held: boolean) {
         const { id = browser.tabs.TAB_ID_NONE, windowId } = tab;
-        yield* previews.capture(tab);
+        yield* sendPreviews.capture(tab);
         const fresh: OpenSwitcher = { key: SecureRandom.uuidV7Unsafe(), hostTabId: id, delta, held, revealed: !held, closed: Deferred.makeUnsafe<void>(), toContentScript: Function.constant(Effect.void), toPanel: Function.constant(Effect.void) };
         const shown = yield* Ref.getAndUpdate(opened, (current) => Option.some(Option.match(current, { onNone: () => fresh, onSome: (switcher) => (switcher.hostTabId === id ? { ...switcher, delta: switcher.delta + delta } : fresh) })));
         yield* Option.match(shown, { onNone: () => open(fresh, windowId), onSome: (switcher) => (switcher.hostTabId === id ? switcher.toPanel(Message.ToSwitcher.cases.Step.make({ delta })) : Effect.andThen(end(switcher), open(fresh, windowId))) });
@@ -167,8 +167,8 @@ Effect.gen(function* () {
                     Resize: toContentScript,
                     Closed: () => close(name),
                     Previews: ({ urls }) =>
-                        previews.read(urls).pipe(
-                            Effect.flatMap((stored) => toPanel(Message.ToSwitcher.cases.Previews.make({ previews: stored }))),
+                        sendPreviews.read(urls).pipe(
+                            Effect.flatMap((stored) => toPanel(Message.ToSwitcher.cases.Previews.make({ sendPreviews: stored }))),
                             Effect.ignoreCause({ log: 'Warn' }),
                         ),
                 }),
