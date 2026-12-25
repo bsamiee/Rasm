@@ -3,7 +3,7 @@ import type { Html } from 'effect/ui/html';
 import { Decoration } from '#/decoration';
 import { Paint } from '#/paint';
 import { Quantity } from '#/quantity';
-import { svgImage } from '#/svg-image';
+import { SvgNode } from '#/svg-node';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -50,21 +50,9 @@ class Connector extends Schema.Opaque<Connector>()(
                       [0, near],
                       [100, 100 - near],
                   ] as const);
-        const line = svgImage({}, [
-            {
-                name: 'foreignObject',
-                attributes: { width: '100%', height: '100%' },
-                children: [
-                    {
-                        name: 'svg',
-                        attributes: { viewBox: '0 0 100 100', preserveAspectRatio: 'none', style: `position:absolute;inset:${room}px;width:calc(100% - ${2 * room}px);height:calc(100% - ${2 * room}px);min-width:.1px;min-height:.1px;overflow:visible` },
-                        children: [
-                            { name: 'path', attributes: { d: `M0 0C${leaving.join(' ')} ${arriving.join(' ')} 100 100`, fill: 'none', stroke: '#000', 'stroke-width': width, 'stroke-linecap': dashes === undefined ? 'round' : 'butt', 'stroke-dasharray': (dashes ?? []).join(' '), 'vector-effect': 'non-scaling-stroke' } },
-                        ],
-                    },
-                ],
-            },
-        ]);
+        const path = { d: `M0 0C${leaving.join(' ')} ${arriving.join(' ')} 100 100`, fill: 'none', stroke: '#000', 'stroke-width': width, 'stroke-linecap': dashes === undefined ? 'round' : 'butt', 'stroke-dasharray': (dashes ?? []).join(' '), 'vector-effect': 'non-scaling-stroke' };
+        const inner = { viewBox: '0 0 100 100', preserveAspectRatio: 'none', style: `position:absolute;inset:${room}px;width:calc(100% - ${2 * room}px);height:calc(100% - ${2 * room}px);min-width:.1px;min-height:.1px;overflow:visible` };
+        const line = SvgNode.image({}, { name: 'foreignObject', attributes: { width: '100%', height: '100%' }, children: [{ name: 'svg', attributes: inner, children: [{ name: 'path', attributes: path }] }] });
         const place = ([x, y]: readonly [number, number]) => [x, y].map((share) => `calc(${room}px + ${share / 100} * (100% - ${2 * room}px))`).join(' ');
         const background = paint.map(Paint.toCss).join(', ');
         const shape = h.span

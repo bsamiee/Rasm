@@ -1,7 +1,6 @@
-import { Effect, Record, Schema } from 'effect';
-import type { View } from 'effect/ui';
+import { Effect, Schema } from 'effect';
 import type { Html } from 'effect/ui/html';
-import { type SvgNode, svgImage } from '#/svg-image';
+import { SvgNode } from '#/svg-node';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -24,19 +23,14 @@ class SvgFilter extends Schema.Class<SvgFilter, { readonly brand: unique symbol 
     tile: Schema.Int.pipe(Schema.withConstructorDefault(Effect.succeed(128))),
 }) {
     view<Msg>(h: Pick<Html.H<Msg>, 'el' | 'svg'>, id: string) {
-        const element = ({ name, attributes, children = [] }: SvgNode): View.BuilderRef<Msg> =>
-            h
-                .el(name)
-                .attrs(Record.map(attributes, (value) => `${value}`))
-                .children(...children.map(element));
         return h.svg
             .attrs({ width: '0', height: '0', 'aria-hidden': 'true' })
             .style({ position: 'absolute' })
-            .children(element(this.#node(id)));
+            .children(SvgNode.element(h, this.#node(id)));
     }
 
     toCss(): string {
-        return svgImage({ width: this.tile, height: this.tile }, [this.#node('filter'), { name: 'rect', attributes: { width: '100%', height: '100%', filter: 'url(#filter)' } }]);
+        return SvgNode.image({ width: this.tile, height: this.tile }, this.#node('filter'), { name: 'rect', attributes: { width: '100%', height: '100%', filter: 'url(#filter)' } });
     }
 
     #node(id: string): SvgNode {
