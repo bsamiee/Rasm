@@ -12,6 +12,16 @@ internal import MemberwiseInit
         case capsLock
     }
 
+    @safe @MainActor public final class Suspension {
+        private let token: UnsafeMutableRawPointer?
+
+        public init(includesAccessibility: Bool = false) {
+            unsafe token = PushSymbolicHotKeyMode(OptionBits(includesAccessibility ? kHIHotKeyModeAllDisabled : kHIHotKeyModeAllDisabledExceptUniversalAccess))
+        }
+
+        isolated deinit { unsafe PopSymbolicHotKeyMode(token) }
+    }
+
     private static let supported = CGEventFlags(Set(Modifier.allCases)).union(.maskAlphaShift)
 
     public let keyCode: CGKeyCode

@@ -59,8 +59,7 @@ struct ShortcutTests {
         queue.add(event(second, .pressed))
         (0..<1_000).forEach { _ in [first, second].forEach { shortcut in queue.add(event(shortcut, .repeated)) } }
         queue.add(event(first, .released))
-        expectNoDifference(
-            queue.drain(), [event(first, .pressed), event(second, .pressed), event(first, .repeated), event(second, .repeated), event(first, .released)])
+        expectNoDifference(queue.drain(), [event(first, .pressed), event(second, .pressed), event(first, .repeated), event(second, .repeated), event(first, .released)])
         expectNoDifference(queue.drain(), [])
     }
 
@@ -76,5 +75,13 @@ struct ShortcutTests {
         }
         #expect(!GlobalHotKey.isSuspended)
         #expect(GlobalHotKey.acceptsInput)
+    }
+
+    @Test @MainActor func systemShortcutsReturnWithTheLastSuspension() {
+        let modes = { (suspensions: [SystemShortcut.Suspension]) in withExtendedLifetime(suspensions) { Int(GetSymbolicHotKeyMode()) } }
+        expectNoDifference(modes([]), kHIHotKeyModeAllEnabled)
+        expectNoDifference(modes([SystemShortcut.Suspension()]), kHIHotKeyModeAllDisabledExceptUniversalAccess)
+        expectNoDifference(modes([SystemShortcut.Suspension(), SystemShortcut.Suspension(includesAccessibility: true)]), kHIHotKeyModeAllDisabled)
+        expectNoDifference(modes([]), kHIHotKeyModeAllEnabled)
     }
 }

@@ -84,7 +84,7 @@ private enum ShortcutDestination {
         var candidate: PhysicalShortcut?
     }
 
-    @ObservationIgnored private var monitors: (monitor: EventMonitor, suspension: GlobalHotKey.Suspension, center: CommandCenter?)?
+    @ObservationIgnored private var monitors: (monitor: EventMonitor, suspensions: (GlobalHotKey.Suspension, SystemShortcut.Suspension), center: CommandCenter?)?
     private var capture: Capture?
     private(set) var validation: ShortcutRecorderValidation = .valid
     private(set) var isRefused = false
@@ -121,7 +121,7 @@ private enum ShortcutDestination {
             switch monitor.isActive {
             case true:
                 commandCenter?.setShortcutSuspended(true, by: self)
-                monitors = (monitor, GlobalHotKey.Suspension(), commandCenter)
+                monitors = (monitor, (GlobalHotKey.Suspension(), SystemShortcut.Suspension()), commandCenter)
                 capture = Capture(keys: PhysicalKeys(modifiers: PhysicalKeys.heldModifiers))
                 validation = .valid
             case false: ()
@@ -291,7 +291,8 @@ enum ShortcutDisplayFormatter: Sendable {
 
     @MainActor static func keyLabel(for keyCode: CGKeyCode) -> String {
         let printed = KeyboardLayout.current(from: .asciiCapable)?.legend(for: keyCode)?.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
-        return specialSymbols[keyCode]?.label ?? printed.flatMap { label in label.isEmpty ? nil : Key.keypad.contains(keyCode) ? "\(label)\u{20E3}" : label } ?? String(localized: "Key \(keyCode)", bundle: .module)
+        return specialSymbols[keyCode]?.label ?? printed.flatMap { label in label.isEmpty ? nil : Key.keypad.contains(keyCode) ? "\(label)\u{20E3}" : label }
+            ?? String(localized: "Key \(keyCode)", bundle: .module)
     }
 
     @MainActor static func format(_ shortcut: SystemShortcut) -> String { format(shortcut.chord) }
