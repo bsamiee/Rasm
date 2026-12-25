@@ -3,6 +3,7 @@ internal import CustomDump
 internal import Encoding
 internal import Fixtures
 internal import Foundation
+internal import ImagingLayout
 @unsafe @preconcurrency internal import Metal
 internal import MetalFX
 internal import QuartzCore
@@ -22,23 +23,23 @@ private func rectangleSegments(x: Float, y: Float, width: Float, height: Float) 
     return zip(corners, Array(corners.dropFirst()) + [corners[0]]).map { start, end in .line(start, end) }
 }
 
+private struct GrownColor: BitwiseCopyable {
+    let color: SignalColor
+    let seed: UInt32
+}
+
 // --- [TESTS] ---------------------------------------------------------------------------
 
 @Suite(.gpu, .serialized) struct MetalPipelineHardwareTests {
-    @Test func reflectsEveryVectorResolveBufferAtItsShaderIndex() async throws {
+    @Test func refusesARecordGrownByOneFieldBeforeItsShaderReadsIt() async throws {
         let device = try GPU.current.device
-        let library = try PipelineLibrary.loadEffectsLibrary(device: device)
-        let pipelineLibrary = try PipelineLibrary(device: device, library: library)
-
-        let vectorResolve = try await pipelineLibrary.reflectComputeBindings(functionName: "vector_resolve_compute")
-        try vectorResolve.expectBuffer(VectorTileUniforms.self, at: 0, fields: [\.backgroundColor, \.viewportWidth, \.viewportHeight, \.tileSize, \.primitiveCount])
-        try vectorResolve.expectBuffer(
-            VectorPrimitive.self, at: 1, fields: [\.bounds, \.fillColor, \.strokeColor, \.pointOffset, \.quadCount, \.strokeWidth, \.fillRule, \.blendMode, \.fillImage, \.strokeImage])
-        try vectorResolve.expectBuffer(UInt32.self, at: 2)
-        try vectorResolve.expectBuffer(VectorTileBin.self, at: 3, fields: [\.offset, \.count])
-        try vectorResolve.expectBuffer(UInt32.self, at: 4)
-        try vectorResolve.expectBuffer(VectorClipSpan.self, at: 5, fields: [\.offset, \.count])
-        try vectorResolve.expectBuffer(VectorClipRecord.self, at: 6, fields: [\.bounds, \.pointOffset, \.quadCount, \.opacity, \.fillRule])
+        let pipeline = try await PipelineLibrary(device: device).computePipeline(functionName: "signal_color", reflection: PipelineLibrary.bindingReflection)
+        let bindings = try #require(pipeline.reflection?.bindings)
+        #expect(zip(bindings, pipeline.reflection?.bindings ?? []).allSatisfy { $0 === $1 }, "Metal makes new bindings per read, so no layout is ever found again")
+        let grown = GrownColor(color: SignalColor(color: .zero), seed: 0)
+        #expect(throws: RenderingError.unmet(.recordSize(binding: "parameters", host: 20, shader: 16))) {
+            try ReflectedArguments(bindings.filter { $0.type == .buffer && $0.index == 0 }, arguments: [.buffer(0): .value(grown)], stages: .dispatch, device: device)
+        }
     }
 
     @Test func scratchArenaAlignsNonPowerOfTwoGrowsAndResetsWithoutShrinking() throws {

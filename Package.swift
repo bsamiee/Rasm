@@ -172,7 +172,7 @@ let exported: [(target: Target, suite: Suite?)] = [
                 "Color", "Concurrency", "Containers", "Denoising", "Encoding", "Host", "ImagingLayout", "ShadingLayout", "VectorLayout", "Algorithms", "AsyncAlgorithms", "CasePaths", "DequeModule",
                 "OrderedCollections", "Tagged"
             ], exclude: ["Metal"], swift: resourceSwiftSettings, plugins: ["InterfaceDigestPlugin", "MetalShaderPlugin"]),
-        Suite(["Concurrency", "VectorLayout", "Tagged"], metal: ["Encoding", "ImagingLayout", "ShadingLayout", "VectorLayout", "Tagged"])
+        Suite(["Concurrency", "ImagingLayout", "VectorLayout", "Tagged"], metal: ["Encoding", "ImagingLayout", "ShadingLayout", "VectorLayout", "Tagged"])
     ),
 
     // --- [HID]

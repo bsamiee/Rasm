@@ -86,6 +86,8 @@ public import Tagged
         case encoderStages(MTLStages)
         case binding(name: String, index: Int)
         case argument(Pass.Binding)
+        case recordSize(binding: String, host: Int, shader: Int)
+        case recordField(binding: String, host: String?, shader: String, offset: Int)
         case functionConstant(Int)
         case preparedPipeline(String)
         case bindingReflection

@@ -88,28 +88,28 @@ public struct Pass: Sendable {
 
     public enum Argument: Sendable {
         case textures([(any MTLTexture)?])
-        case buffer(any MTLBuffer, offset: Int = 0, accesses: [PassResourceUsage]? = nil, samplers: [any MTLSamplerState] = [])
+        case buffer(any MTLBuffer, offset: Int = 0, layout: RecordLayout? = nil, accesses: [PassResourceUsage]? = nil, samplers: [any MTLSamplerState] = [])
         case sampler(any MTLSamplerState)
         case tensor(any MTLTensor)
         case accelerationStructure(any MTLAccelerationStructure, accesses: [PassResourceUsage]? = nil)
         case visibleFunctionTable(any MTLVisibleFunctionTable)
         case intersectionFunctionTable(any MTLIntersectionFunctionTable, accesses: [PassResourceUsage], samplers: [any MTLSamplerState] = [])
         case threadgroupMemory(Int)
-        case bytes([UInt8], accesses: [PassResourceUsage]? = nil, samplers: [any MTLSamplerState] = [])
+        case bytes([UInt8], layout: RecordLayout? = nil, accesses: [PassResourceUsage]? = nil, samplers: [any MTLSamplerState] = [])
 
-        public static func value(_ value: borrowing some BitwiseCopyable, accesses: [PassResourceUsage]? = nil, samplers: [any MTLSamplerState] = []) -> Self {
-            withUnsafeBytes(of: value) { bytes in unsafe .bytes(Array(bytes), accesses: accesses, samplers: samplers) }
+        public static func value<Value: BitwiseCopyable>(_ value: Value, accesses: [PassResourceUsage]? = nil, samplers: [any MTLSamplerState] = []) -> Self {
+            .array([value], accesses: accesses, samplers: samplers)
         }
 
         public static func array<Element: BitwiseCopyable>(_ values: [Element], accesses: [PassResourceUsage]? = nil, samplers: [any MTLSamplerState] = []) -> Self {
-            values.withUnsafeBytes { bytes in unsafe .bytes(Array(bytes), accesses: accesses, samplers: samplers) }
+            values.withUnsafeBytes { bytes in unsafe .bytes(Array(bytes), layout: RecordLayout(of: Element.self), accesses: accesses, samplers: samplers) }
         }
 
         public static func texture(_ texture: (any MTLTexture)?) -> Self { .textures([texture]) }
 
         var references: (accesses: [PassResourceUsage]?, samplers: [any MTLSamplerState]) {
             switch self {
-            case .buffer(_, _, let accesses, let samplers), .bytes(_, let accesses, let samplers): (accesses, samplers)
+            case .buffer(_, _, _, let accesses, let samplers), .bytes(_, _, let accesses, let samplers): (accesses, samplers)
             case .intersectionFunctionTable(_, let accesses, let samplers): (accesses, samplers)
             case .accelerationStructure(_, let accesses): (accesses, [])
             default: (nil, [])
@@ -119,7 +119,7 @@ public struct Pass: Sendable {
         func usages(for access: ResourceAccess) -> [PassResourceUsage] {
             switch self {
             case .textures(let textures): textures.compactMap { $0.map { PassResourceUsage(resource: $0, access: access) } }
-            case .buffer(let buffer, let offset, _, _): [PassResourceUsage(buffer: buffer, bytes: offset..<buffer.length, access: access)]
+            case .buffer(let buffer, let offset, _, _, _): [PassResourceUsage(buffer: buffer, bytes: offset..<buffer.length, access: access)]
             case .tensor(let tensor): [PassResourceUsage(resource: tensor, access: access)]
             case .accelerationStructure(let structure, _): [PassResourceUsage(resource: structure, access: access)]
             case .visibleFunctionTable(let table): [PassResourceUsage(resource: table, access: access)]
@@ -130,8 +130,8 @@ public struct Pass: Sendable {
 
         func declaringAccesses(_ resources: [PassResourceUsage]) -> Self {
             switch self {
-            case .buffer(let buffer, let offset, _, let samplers): .buffer(buffer, offset: offset, accesses: resources, samplers: samplers)
-            case .bytes(let bytes, _, let samplers): .bytes(bytes, accesses: resources, samplers: samplers)
+            case .buffer(let buffer, let offset, let layout, _, let samplers): .buffer(buffer, offset: offset, layout: layout, accesses: resources, samplers: samplers)
+            case .bytes(let bytes, let layout, _, let samplers): .bytes(bytes, layout: layout, accesses: resources, samplers: samplers)
             default: preconditionFailure("Only buffer arguments can declare indirect resources")
             }
         }
