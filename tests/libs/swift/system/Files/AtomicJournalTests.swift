@@ -11,7 +11,7 @@ internal import Testing
 @Suite(.temporaryFolder) struct AtomicJournalTests {
     @Test func loadsNothingFromAnAbsentFileAndNamesATornOne() throws {
         let path = try TemporaryFolder.current.path.appending("journal.json")
-        let journal = AtomicJournal<Int>(path: path, encoder: JSONEncoder(), decoder: JSONDecoder())
+        let journal = AtomicJournal<Int>(path: path)
         expectNoDifference(try journal.load(), [])
         try Data("[1, 2".utf8).write(to: path.url)
         let failure = #expect(throws: FileError.self) { try journal.load() }

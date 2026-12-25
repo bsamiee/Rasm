@@ -6,8 +6,8 @@ public import System
 
 @MemberwiseInit(.public) public struct AtomicJournal<Entry: Codable & Sendable>: Sendable {
     public let path: FilePath
-    @Init(.public) private let encoder: JSONEncoder
-    @Init(.public) private let decoder: JSONDecoder
+    @Init(.public, default: JSONEncoder()) private let encoder: JSONEncoder
+    @Init(.public, default: JSONDecoder()) private let decoder: JSONDecoder
     @Init(default: FilePermissions.ownerReadWrite) public let permissions: FilePermissions
     @Init(default: URL.Durability.content) public let durability: URL.Durability
 

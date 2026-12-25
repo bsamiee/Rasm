@@ -224,8 +224,8 @@ extension FileDescriptor {
         } catch { return ResultStream(unfolding: { () throws(Errno) in throw error }) }
     }
 
-    public func clone(to destination: FilePath, relativeTo directory: FileDescriptor? = nil, options: CloneOptions = []) throws(Errno) {
-        _ = try fileCall { unsafe destination.withPlatformString { path in unsafe fclonefileat(rawValue, directory?.rawValue ?? AT_FDCWD, path, options.rawValue) } }
+    public func clone(to destination: FilePath, relativeTo directory: FileDescriptor = .workingDirectory, options: CloneOptions = []) throws(Errno) {
+        _ = try fileCall { unsafe destination.withPlatformString { path in unsafe fclonefileat(rawValue, directory.rawValue, path, options.rawValue) } }
     }
 
     public static func synchronize(_ descriptors: some Collection<FileDescriptor>, _ flush: Flush) throws(Errno) {

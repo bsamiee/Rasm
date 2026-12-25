@@ -80,7 +80,7 @@ public final class Broadcast<Element: Sendable>: Sendable {
 
     // --- [DELIVERY]
 
-    public func yield(_ element: Element) { _ = subscribers.withLock { held in held?.streams.values.map { stream in stream.yield(element) } } }
+    public func yield(_ element: Element) { subscribers.withLock { held in held?.streams.values.forEach { stream in stream.yield(element) } } }
 
     public func finish() {
         let ended = subscribers.withLock { held in held.take() }
