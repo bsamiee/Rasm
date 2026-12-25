@@ -334,17 +334,19 @@ public struct GraphModel<NodeID: Comparable & Hashable & Sendable, PortID: Compa
         }
     }
 
+    public func rejection(from firstPortID: PortID, to secondPortID: PortID, policy: GraphConnectionPolicy<PortKind> = .standard) -> GraphConnectionRejection? {
+        switch validateConnection(from: firstPortID, to: secondPortID, policy: policy) {
+        case .success: nil
+        case .failure(let reason): reason
+        }
+    }
+
     public func rejection(
         near viewportPoint: CGPoint, from sourcePortID: PortID, in viewport: CanvasViewport, policy: GraphConnectionPolicy<PortKind> = .standard,
         radius: CGFloat = GraphStyle.Port.standard.snapViewportRadii.lowerBound
     ) -> GraphConnectionRejection? {
-        portIndex.nearest(to: viewportPoint.applying(viewport.viewportToWorld), within: radius / viewport.scale) { $0.id != sourcePortID && !isConcealed($0.id) }.flatMap {
-            nearest -> GraphConnectionRejection? in
-            switch validateConnection(from: sourcePortID, to: nearest.entry.id, policy: policy) {
-            case .success: nil
-            case .failure(let reason): reason
-            }
-        }
+        let nearest = portIndex.nearest(to: viewportPoint.applying(viewport.viewportToWorld), within: radius / viewport.scale) { $0.id != sourcePortID && !isConcealed($0.id) }
+        return nearest.flatMap { rejection(from: sourcePortID, to: $0.entry.id, policy: policy) }
     }
 
     // --- [ARRANGEMENT]

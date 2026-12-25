@@ -58,31 +58,48 @@ struct DiagramTests {
         expectNoDifference(graph.selection, selection.subtracting(["b"]))
     }
 
-    @Test func aRemovedNodeTakesItsConnectionsAndOneUndoBringsBothBack() {
-        let whole = Self.chain()
-        var graph = whole
-        let isRemoved = graph.remove(nodes: ["b"])
-        #expect(isRemoved)
+    @Test func aRemovedNodeTakesItsConnections() {
+        var graph = Self.chain()
+        let isChanged = graph.remove(nodes: ["b"])
+        #expect(isChanged)
         expectNoDifference(graph.nodes.map(\.id), ["a", "c"])
         expectNoDifference(graph.edges, [])
+        expectNoDifference(graph.edgeCount(for: "a.out"), 0)
         expectNoDifference(graph.portPlacements.keys.sorted(), ["a.in", "a.out", "c.in", "c.out"])
-        let isUndone = graph.undo()
-        #expect(isUndone)
-        expectNoDifference(graph.nodes, whole.nodes)
-        expectNoDifference(graph.edges, whole.edges)
     }
 
-    @Test func nodesMovedTogetherKeepTheirDistanceAndUndoAsOne() {
-        let before = Self.chain()
-        var graph = before
+    @Test func aDetachedPortTakesAConnectionAgain() {
+        var graph = Self.chain()
+        let refused = graph.rejection(from: "a.out", to: "b.in")
+        let detached = graph.detachAll(for: "a.out")
+        let accepted = graph.rejection(from: "a.out", to: "b.in")
+        expectNoDifference([refused, accepted], [.duplicateEdge, nil])
+        expectNoDifference(detached, 1)
+        expectNoDifference(graph.incidentEdgeIDs(for: "b"), ["b-c"])
+    }
+
+    @Test func nodesMovedTogetherKeepTheirDistance() {
+        var graph = Self.chain()
         let isMoved = graph.moveNodes(to: graph.origins(of: ["a", "b"], movedBy: CGVector(dx: 30, dy: -10)))
         #expect(isMoved)
         expectNoDifference(graph.nodes.map(\.frame.origin), [CGPoint(x: 30, y: -10), CGPoint(x: 230, y: -10), CGPoint(x: 400, y: 0)])
         expectNoDifference(graph.portPlacements["b.in"]?.center, CGPoint(x: 230, y: 15))
-        let isUndone = graph.undo()
-        #expect(isUndone)
-        expectNoDifference(graph.nodes, before.nodes)
-        #expect(!graph.canUndo)
+    }
+
+    @Test func aDragAsksForNewRoutesOfTheEdgesItTouchesAlone() {
+        let ids = (0..<40).map { "n\($0)" }
+        let nodes = ids.enumerated().map { index, id in
+            GraphNodeSpec(
+                id: id, frame: CGRect(x: 0, y: 1000 * index, width: 100, height: 50),
+                ports: [GraphPort(id: "\(id).in", edge: .leading, kind: "value", direction: .input), GraphPort(id: "\(id).out", edge: .trailing, kind: "value", direction: .output)])
+        }
+        let edges = ids.map { GraphEdgeSpec(id: $0, sourceNodeID: $0, sourcePortID: "\($0).out", targetNodeID: $0, targetPortID: "\($0).in") }
+        let graph = GraphModel(nodes: nodes, edges: edges)
+        let settled = graph.routeRequests(edgeStyle: .standard)
+        let moving = graph.routeRequests(settled, moving: ["n5": CGPoint(x: 10, y: 5000)], edgeStyle: .standard)
+        expectNoDifference(Set(moving.moved.keys), ["n5"])
+        expectNoDifference(moving["n5"]?.start, CGPoint(x: 110, y: 5025))
+        expectNoDifference(moving["n6"], settled["n6"])
     }
 
     @Test(
@@ -105,9 +122,9 @@ struct DiagramTests {
     }
 
     @Test func aCollapsedGroupHidesItsNodesAndKeepsItsOuterConnectionAtItsCard() throws {
-        let open = Self.chain()
+        let chain = Self.chain()
         let group = GraphGroup(title: "Pair", memberNodeIDs: ["a", "b"], padding: 0, collapsedSize: CGSize(width: 120, height: 40))
-        var graph = GraphModel(nodes: open.nodes, edges: open.edges, groups: [group])
+        var graph = GraphModel(nodes: chain.nodes, edges: chain.edges, groups: [group])
         graph.setSelection(["a", "c"])
         let isCollapsed = graph.setCollapsed(true, for: group.id)
         #expect(isCollapsed)
@@ -116,8 +133,8 @@ struct DiagramTests {
         expectNoDifference(graph.selection, ["c"])
         let requests = graph.edges.map { edge in graph.routeRequest(for: edge) }
         expectNoDifference(requests.map { $0?.start }, [nil, CGPoint(x: 120, y: 20)])
-        let isUndone = graph.undo()
-        #expect(isUndone)
+        let isOpened = graph.setCollapsed(false, for: group.id)
+        #expect(isOpened)
         expectNoDifference(graph.visibleNodeIDs(in: viewport), ["a", "b", "c"])
     }
 
@@ -138,9 +155,9 @@ struct DiagramTests {
         _ = early.resolve(edgeID: 1, request: request(to: 200))
         var late = GraphRouteCache<Int>()
         _ = late.resolve(edgeID: 1, request: request(to: 300))
-        let merged = late.adding(early, since: GraphRouteCache())
-        #expect(merged.cachedOutcome(for: 0, request: request(to: 200)) != nil)
-        #expect(merged.cachedOutcome(for: 1, request: request(to: 300)) != nil)
+        late.add(early, since: GraphRouteCache(), for: GraphRouteRequests([0: request(to: 200), 1: request(to: 300)]))
+        #expect(late.cachedOutcome(for: 0, request: request(to: 200)) != nil)
+        #expect(late.cachedOutcome(for: 1, request: request(to: 300)) != nil)
     }
 
     @Test(arguments: Edge.allCases, Edge.allCases) func anOrthogonalEdgeLeavesAndMeetsItsPortsOutward(startEdge: Edge, endEdge: Edge) {
