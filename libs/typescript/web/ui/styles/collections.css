@@ -1,6 +1,8 @@
-/* --- [CAROUSEL] --------------------------------------------------------------------- */
+/* --- [COMPONENTS] ------------------------------------------------------------------- */
 
 @layer components {
+    /* --- [CAROUSEL] */
+
     [part~='carousel'] { display: grid; gap: var(--space-xs); min-inline-size: 0; }
 
     [part~='slides'] { display: flex; gap: var(--space-s); align-items: start; overflow-inline: auto; overflow-block: hidden; scroll-behavior: var(--motion-scroll); overscroll-behavior-inline: contain; outline-offset: calc(-1 * var(--focus-ring)); scroll-snap-type: inline mandatory; scrollbar-width: none; }
@@ -27,5 +29,49 @@
         &::before { inline-size: 0.5rem; aspect-ratio: 1; content: ''; border: var(--border-width) solid currentcolor; border-radius: var(--radius-pill); }
 
         &[aria-current]::before { border-width: 0.25rem; }
+    }
+
+    /* --- [PAGINATION] */
+
+    :is([part~='Pagination-previous'], [part~='Pagination-next'])::after { inline-size: 0.5em; aspect-ratio: 1; content: ''; border-block-end: 2px solid; border-inline-end: 2px solid; rotate: calc(-45deg * var(--inline-direction, 1)); }
+
+    [part~='Pagination-previous']::after { rotate: calc(135deg * var(--inline-direction, 1)); }
+
+    [part~='Pagination-root'] { flex: 1 1 auto; container-type: inline-size; }
+
+    [part~='Pagination-list'] { display: flex; gap: var(--space-3xs); align-items: center; justify-content: center; }
+
+    :is([part~='Pagination-page'][data-shape='square'], [part~='Pagination-ellipsis']) { inline-size: max(var(--control-size), var(--digits, 1) * 1ch + 1em); font-variant-numeric: tabular-nums; }
+
+    [part~='Pagination-ellipsis'] { color: var(--color-muted); text-align: center; }
+
+    [part~='Pagination-position'] { display: none; padding-inline: var(--space-2xs); font-variant-numeric: tabular-nums; }
+
+    [data-presentation='dots'] > [part~='Pagination-list'] {
+        gap: 0;
+
+        [part~='Pagination-page'] {
+            background: none;
+
+            &::after { flex: none; content: ''; border: 0.25rem solid var(--color-muted); border-radius: var(--radius-pill); transition: border-color var(--motion-effects-fast), scale var(--motion-spatial-fast); }
+
+            &[aria-current]::after { border-color: var(--tone-text); scale: 1.25; }
+        }
+    }
+
+    @container (inline-size < 22rem) {
+        [data-presentation='numbers'] > [part~='Pagination-list'] {
+            > :is([part~='Pagination-ellipsis'], :has(> [part~='Pagination-page'])) { display: none; }
+
+            > [part~='Pagination-position'] { display: block; }
+        }
+    }
+
+    /* --- [FORCED_COLORS] */
+
+    @media (forced-colors: active) {
+        [part~='Pagination-page'][aria-current] { outline: 2px solid Highlight; outline-offset: -2px; }
+
+        [part~='Pagination-page'][aria-current]::after { border-color: Highlight; }
     }
 }

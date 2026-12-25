@@ -31,6 +31,7 @@
         "./commands/palette": "./commands/palette.ts",
         "./commands/registry": "./commands/registry.ts",
         "./collections/carousel": "./collections/carousel.ts",
+        "./collections/pagination": "./collections/pagination.ts",
         "./decorate": "./decorate.ts",
         "./display/avatar": "./display/avatar.ts",
         "./display/badge": "./display/badge.ts",
