@@ -13,6 +13,7 @@ class Conversion extends Schema.Class<Conversion, { readonly brand: unique symbo
     quality: Schema.optionalKey(Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 }))),
     frameRate: Schema.optionalKey(Schema.Finite.check(Schema.isGreaterThan(0))),
     muted: Schema.optionalKey(Schema.Boolean),
+    metadata: Schema.optionalKey(Schema.Literals(['strip', 'keep'])),
     trim: Schema.optionalKey(Schema.Struct({ start: Schema.optionalKey(Schema.DurationFromMillis), end: Schema.optionalKey(Schema.DurationFromMillis) })),
 }) {
     static readonly Event = Schema.TaggedUnion({ Progressed: { progress: Schema.Finite }, Written: { file: Schema.File.pipe(Transferable.schema(Array.empty)), isRoot: Schema.Boolean } });

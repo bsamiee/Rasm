@@ -64,6 +64,9 @@
         "@jsquash/avif": "catalog:",
         "@jsquash/jxl": "catalog:",
         "@jsquash/webp": "catalog:",
+        "@mediabunny/aac-encoder": "catalog:",
+        "@mediabunny/flac-encoder": "catalog:",
+        "@mediabunny/mp3-encoder": "catalog:",
         "@rasm/web-motion": "workspace:*",
         "@rasm/web-ui": "workspace:*",
         "@types/node": "catalog:",
@@ -83,6 +86,9 @@
         "@jsquash/avif": "catalog:peers",
         "@jsquash/jxl": "catalog:peers",
         "@jsquash/webp": "catalog:peers",
+        "@mediabunny/aac-encoder": "catalog:peers",
+        "@mediabunny/flac-encoder": "catalog:peers",
+        "@mediabunny/mp3-encoder": "catalog:peers",
         "@rasm/web-motion": "workspace:^",
         "@rasm/web-ui": "workspace:^",
         "@uswriting/exiftool": "catalog:peers",
@@ -111,6 +117,15 @@
             "optional": true
         },
         "@jsquash/webp": {
+            "optional": true
+        },
+        "@mediabunny/aac-encoder": {
+            "optional": true
+        },
+        "@mediabunny/flac-encoder": {
+            "optional": true
+        },
+        "@mediabunny/mp3-encoder": {
             "optional": true
         },
         "@rasm/web-motion": {

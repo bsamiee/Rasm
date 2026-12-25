@@ -26,17 +26,17 @@ const decodeColorSpace = Effect.fnUntraced(function* (file: File, type: string) 
 }, Effect.scoped);
 
 const ingestFile = Effect.fn('ingestFile')(function* (
-    file: File,
+    given: File,
     { ladder, concurrency = 1, peakCount = 1000, poster = 0.5 }: { readonly ladder: typeof Rendition.Ladder.Type; readonly concurrency?: Types.Concurrency | undefined; readonly peakCount?: number | undefined; readonly poster?: Blob | number | undefined },
 ) {
-    const unreadable = WebMediaError.from({ _tag: 'Unreadable' }, file.name);
-    const mime =
-        file.type === ''
+    const file =
+        given.type === ''
             ? yield* Effect.tryPromise({ try: () => import('effect/http'), catch: WebMediaError.from({ _tag: 'Unavailable' }, 'effect/http') }).pipe(
-                  Effect.map(({ Mime }) => Mime.getType(file.name)),
-                  Effect.map(Option.getOrElse(() => '')),
+                  Effect.map(({ Mime }) => Option.getOrElse(Mime.getType(given.name), () => '')),
+                  Effect.map((type) => new File([given], given.name, { type, lastModified: given.lastModified })),
               )
-            : file.type;
+            : given;
+    const unreadable = WebMediaError.from({ _tag: 'Unreadable' }, file.name);
     const timed = Effect.tryPromise({ try: () => import('#/ingest/timed-media'), catch: WebMediaError.from({ _tag: 'Unavailable' }, 'mediabunny') });
     const show = (image: DecodedImage, original?: File) => Effect.all({ placeholder: image.placeholder, encoded: image.renditions(ladder, { original, concurrency }) });
     const illustrate = Effect.fnUntraced(function* (still: Option.Option<DecodedImage>) {
@@ -45,7 +45,7 @@ const ingestFile = Effect.fn('ingestFile')(function* (
         const encoded = Option.match(shown, { onNone: () => [], onSome: Struct.get('encoded') });
         return { encoded, pictures: { ...Option.match(shown, { onNone: () => ({}), onSome: Struct.pick(['placeholder']) }), poster: encoded.map(Struct.get('rendition')) } };
     });
-    return yield* Match.value(mime).pipe(
+    return yield* Match.value(file.type).pipe(
         Match.when(
             kinds.image,
             Effect.fnUntraced(function* (type: typeof MediaAsset.cases.image.fields.mime.Type) {

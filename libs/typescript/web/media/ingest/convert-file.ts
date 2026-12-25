@@ -1,36 +1,40 @@
 import { Array, Duration, Effect, Option, Queue, Record, Stream, Struct } from 'effect';
-import { AdtsOutputFormat, ALL_FORMATS, BlobSource, BufferTarget, CmafOutputFormat, FlacOutputFormat, HlsOutputFormat, Input, Conversion as MediabunnyConversion, MovOutputFormat, Mp3OutputFormat, Mp4OutputFormat, OggOutputFormat, Output, PathedTarget, Quality, WavOutputFormat, WebMOutputFormat } from 'mediabunny';
+import { AdtsOutputFormat, ALL_FORMATS, BlobSource, BufferTarget, CmafOutputFormat, canEncodeAudio, FlacOutputFormat, HlsOutputFormat, Input, Conversion as MediabunnyConversion, MovOutputFormat, Mp3OutputFormat, Mp4OutputFormat, OggOutputFormat, Output, type OutputFormat, PathedTarget, Quality, WavOutputFormat, WebMOutputFormat } from 'mediabunny';
 import { WebMediaError } from '#/errors';
 import { Conversion } from '#/ingest/conversion';
 
-// --- [VALUES] --------------------------------------------------------------------------
-
-const formats = {
-    'video/mp4': new Mp4OutputFormat({ fastStart: 'in-memory' }),
-    'video/webm': new WebMOutputFormat(),
-    'video/quicktime': new MovOutputFormat({ fastStart: 'in-memory' }),
-    'audio/aac': new AdtsOutputFormat(),
-    'audio/flac': new FlacOutputFormat(),
-    'audio/mpeg': new Mp3OutputFormat(),
-    'audio/ogg': new OggOutputFormat(),
-    'audio/wav': new WavOutputFormat(),
-};
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const convertFile = (file: File, { target, quality, frameRate, muted = false, trim: { start, end } = {} }: Conversion) =>
+const withEncoder = <Format extends OutputFormat>(format: Format, subject: string, register: () => Promise<unknown>) => Effect.as(Effect.tryPromise({ try: register, catch: WebMediaError.from({ _tag: 'Unavailable' }, subject) }), format);
+
+const formats = {
+    'video/mp4': Effect.succeed(new Mp4OutputFormat({ fastStart: 'in-memory' })),
+    'video/webm': Effect.succeed(new WebMOutputFormat()),
+    'video/quicktime': Effect.succeed(new MovOutputFormat({ fastStart: 'in-memory' })),
+    'audio/aac': withEncoder(new AdtsOutputFormat(), '@mediabunny/aac-encoder', () =>
+        canEncodeAudio('aac')
+            .then((native) => (native ? undefined : import('@mediabunny/aac-encoder')))
+            .then((loaded) => loaded?.registerAacEncoder())),
+    'audio/flac': withEncoder(new FlacOutputFormat(), '@mediabunny/flac-encoder', () => import('@mediabunny/flac-encoder').then(({ registerFlacEncoder }) => registerFlacEncoder())),
+    'audio/mpeg': withEncoder(new Mp3OutputFormat(), '@mediabunny/mp3-encoder', () => import('@mediabunny/mp3-encoder').then(({ registerMp3Encoder }) => registerMp3Encoder())),
+    'audio/ogg': Effect.succeed(new OggOutputFormat()),
+    'audio/wav': Effect.succeed(new WavOutputFormat()),
+};
+
+const convertFile = (file: File, { target, quality, frameRate, muted = false, metadata = 'strip', trim: { start, end } = {} }: Conversion) =>
     Stream.callback<typeof Conversion.Event.Type, WebMediaError>(
         Effect.fnUntraced(function* (queue) {
             const unreadable = WebMediaError.from({ _tag: 'Unreadable' }, file.name);
             const input = yield* Effect.acquireDisposable(Effect.sync(() => new Input({ source: new BlobSource(file), formats: ALL_FORMATS })));
-            const { format, videos } = Conversion.fields.target.match(target, {
-                File: ({ mime, width }) => ({ format: formats[mime], videos: [{ ...(width !== undefined && { width }) }] }),
-                Hls: ({ widths, segment }) => ({ format: new HlsOutputFormat({ segmentFormat: new CmafOutputFormat(), ...(segment !== undefined && { targetDuration: Duration.toSeconds(segment) }) }), videos: widths.map((width) => ({ width })) }),
+            const { opening, videos, type } = Conversion.fields.target.match(target, {
+                File: ({ mime, width }) => ({ opening: formats[mime], videos: [{ ...(width !== undefined && { width }) }], type: mime }),
+                Hls: ({ widths, segment }) => ({ opening: Effect.succeed(new HlsOutputFormat({ segmentFormat: new CmafOutputFormat(), ...(segment !== undefined && { targetDuration: Duration.toSeconds(segment) }) })), videos: widths.map((width) => ({ width })), type: undefined }),
             });
+            const format = yield* opening;
             const tuned = quality !== undefined && { quality: new Quality(quality) };
             const written = new PathedTarget(
                 `${/^(?<stem>.+?)(?:\.[^.]*)?$/v.exec(file.name)?.groups?.['stem'] ?? file.name}${format.fileExtension}`,
-                ({ path, mimeType, isRoot }) => new BufferTarget({ onFinalize: (buffer) => Queue.offerUnsafe(queue, Conversion.Event.cases.Written.make({ file: new File([buffer], path, { type: mimeType }), isRoot })) }),
+                ({ path, mimeType, isRoot }) => new BufferTarget({ onFinalize: (buffer) => Queue.offerUnsafe(queue, Conversion.Event.cases.Written.make({ file: new File([buffer], path, { type: type ?? mimeType }), isRoot })) }),
             );
             const conversion = yield* Effect.acquireRelease(
                 Effect.tryPromise({
@@ -42,6 +46,7 @@ const convertFile = (file: File, { target, quality, frameRate, muted = false, tr
                             video: videos.map((sized) => ({ ...sized, ...tuned, ...(frameRate !== undefined && { frameRate }) })),
                             audio: { discard: muted, ...tuned },
                             trim: Record.getSomes(Record.map({ start, end }, (at) => Option.map(Option.fromUndefinedOr(at), Duration.toSeconds))),
+                            ...(metadata === 'strip' && { tags: {} }),
                             showWarnings: false,
                         }),
                     catch: unreadable,

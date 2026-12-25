@@ -31,6 +31,35 @@ index 4b5e632..2a68615 100644
              if (ModelViewerElement.meshoptDecoderLocation) {
                  CachingGLTFLoader.setMeshoptDecoderLocation(ModelViewerElement.meshoptDecoderLocation);
              }
+diff --git a/lib/model-viewer-base.js b/lib/model-viewer-base.js
+index 53890e1..a719790 100644
+--- a/lib/model-viewer-base.js
++++ b/lib/model-viewer-base.js
+@@ -554,17 +554,14 @@ export default class ModelViewerElementBase extends ReactiveElement {
+                 this.dispatchEvent(new CustomEvent('before-render'));
+             });
+             // Wait for shaders to compile and pixels to be drawn.
++            // A hidden page draws no frame until it is shown.
+             await new Promise(resolve => {
+-                const timeout = setTimeout(() => {
+-                    console.warn('rAF timed out in updateSource');
+-                    resolve();
+-                }, 500);
+-                requestAnimationFrame(() => {
+-                    requestAnimationFrame(() => {
+-                        clearTimeout(timeout);
+-                        resolve();
+-                    });
+-                });
++                const drawn = new AbortController();
++                drawn.signal.addEventListener('abort', resolve);
++                const skipHidden = () => document.hidden && drawn.abort();
++                document.addEventListener('visibilitychange', skipHidden, { signal: drawn.signal });
++                skipHidden();
++                requestAnimationFrame(() => requestAnimationFrame(() => drawn.abort()));
+             });
+             this.dispatchEvent(new CustomEvent('load', { detail: { url: heroSrc } }));
+         }
 diff --git a/lib/three-components/CachingGLTFLoader.js b/lib/three-components/CachingGLTFLoader.js
 index 5175f16..6c17639 100644
 --- a/lib/three-components/CachingGLTFLoader.js

@@ -4,8 +4,8 @@ import { DecodedImage } from '@rasm/web-media/ingest/decoded-image';
 import { ingestFile } from '@rasm/web-media/ingest/file';
 import { WebMediaMetadata } from '@rasm/web-media/metadata';
 import { Rendition } from '@rasm/web-media/rendition';
-import { Duration, Effect, Option } from 'effect';
-import { Mp3OutputFormat, WebMOutputFormat } from 'mediabunny';
+import { Array, Duration, Effect, Option } from 'effect';
+import { Mp3OutputFormat, WavOutputFormat, WebMOutputFormat } from 'mediabunny';
 import { sampleMedia } from '#/sample-media';
 import { samplePicture } from '#/sample-picture';
 
@@ -89,6 +89,18 @@ it.effect(
     }),
 );
 
+it.effect.each([new Mp3OutputFormat(), new WavOutputFormat({ metadataFormat: 'id3' })])(
+    'reads a $mimeType file with one broken tag, and names it by the others',
+    Effect.fnUntraced(function* (format) {
+        const whole = yield* sampleMedia(format, { tags: { title: 'Courtyard', artist: 'Studio' } });
+        const bytes = yield* Effect.promise(() => whole.bytes());
+        const encodingAt = new TextDecoder('latin1').decode(bytes).indexOf('TIT2') + 10;
+        const { asset } = yield* ingestFile(new File([bytes.with(encodingAt, 4)], whole.name, { type: whole.type }), options);
+
+        assert.deepInclude(asset, { kind: 'audio', metadata: WebMediaMetadata.make({ creator: 'Studio' }) });
+    }),
+);
+
 it.effect(
     'knows a model by its name where the browser knows no type for it',
     Effect.fnUntraced(function* () {
@@ -98,6 +110,25 @@ it.effect(
         assert.deepStrictEqual(
             encoded.map(({ rendition }) => rendition.width),
             [32],
+        );
+    }),
+);
+
+it.effect(
+    'takes a photo without a type for the format its name states, and copies it at no width it has',
+    Effect.fnUntraced(function* () {
+        const { canvas } = yield* samplePicture(
+            64,
+            64,
+            Array.makeBy(32, (stripe) => [stripe % 2 === 0 ? 'lime' : 'red', 2 * stripe, 0] as const),
+        );
+        const jpeg = yield* Effect.promise(() => canvas.convertToBlob({ type: 'image/jpeg', quality: 1 }));
+        const { asset, encoded } = yield* ingestFile(new File([jpeg], 'photo.jpg'), options);
+
+        assert.deepInclude(asset, { kind: 'image', mime: 'image/jpeg' });
+        assert.notInclude(
+            encoded.map(({ rendition }) => rendition.width),
+            64,
         );
     }),
 );

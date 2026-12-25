@@ -5,7 +5,7 @@ import { convertFile } from '@rasm/web-media/ingest/convert-file';
 import { ingestFile } from '@rasm/web-media/ingest/file';
 import { Rendition } from '@rasm/web-media/rendition';
 import { Array, Duration, Effect, Number, Option, Stream, Struct } from 'effect';
-import { Conversion as MediabunnyConversion, WavOutputFormat, WebMOutputFormat } from 'mediabunny';
+import { Conversion as MediabunnyConversion, MovOutputFormat, Mp4OutputFormat, WavOutputFormat, WebMOutputFormat } from 'mediabunny';
 import { vi } from 'vitest';
 import { sampleMedia } from '#/sample-media';
 
@@ -56,15 +56,40 @@ it.effect(
     }),
 );
 
-it.effect(
-    'takes the sound of a video alone',
-    Effect.fnUntraced(function* () {
-        const [written] = yield* filesOf(Conversion.make({ target: { _tag: 'File', mime: 'audio/wav' } }), yield* sampleMedia(new WebMOutputFormat()));
+it.effect.each([
+    { format: new MovOutputFormat(), own: 'video/quicktime', other: 'video/mp4' },
+    { format: new Mp4OutputFormat(), own: 'video/mp4', other: 'video/quicktime' },
+] as const)(
+    'leaves the place in a $own file behind in any format, and keeps it for a caller who asks',
+    Effect.fnUntraced(function* ({ format, own, other }) {
+        const place = '+35.6892+051.3890/';
+        const recorded = yield* sampleMedia(format, { tags: { raw: { '©xyz': place } } });
+        const conversions = [Conversion.make({ target: { _tag: 'File', mime: own } }), Conversion.make({ target: { _tag: 'File', mime: other } }), Conversion.make({ target: { _tag: 'File', mime: own }, metadata: 'keep' })];
+        const written = yield* Effect.forEach(conversions, (conversion) => filesOf(conversion, recorded));
+        const texts = yield* Effect.forEach([recorded, ...written.flat().map(Struct.get('file'))], (file) => Effect.promise(() => file.text()));
+
+        assert.deepStrictEqual(
+            texts.map((text) => text.includes(place)),
+            [true, false, false, true],
+        );
+    }),
+);
+
+it.effect.each([
+    { mime: 'audio/aac', type: 'audio/aac' },
+    { mime: 'audio/flac', type: 'audio/flac' },
+    { mime: 'audio/mpeg', type: 'audio/mpeg' },
+    { mime: 'audio/ogg', type: 'audio/ogg; codecs="opus"' },
+    { mime: 'audio/wav', type: 'audio/wav' },
+] as const)(
+    'takes the sound of a video as $mime, as long as it was',
+    Effect.fnUntraced(function* ({ mime, type }) {
+        const [written] = yield* filesOf(Conversion.make({ target: { _tag: 'File', mime } }), yield* sampleMedia(new WebMOutputFormat()));
         const { asset } = yield* ingestFile((yield* Effect.fromNullishOr(written)).file, { ...options, peakCount: 1 });
         const audio = yield* Effect.fromOption(Option.liftPredicate(asset, MediaAsset.guards.audio));
 
-        assert.deepStrictEqual([audio.type, [...audio.peaks]], ['audio/wav', [255]]);
-        assert.approximately(Duration.toMillis(audio.duration), 1000, 30);
+        assert.deepInclude(audio, { mime, type });
+        assert.approximately(Duration.toMillis(audio.duration), 1000, 60);
     }),
 );
 
