@@ -157,11 +157,16 @@ let benchmarks: @Sendable () -> Void = {
             } setup: {
                 (matcher: SearchMatcher(query, locale: Locale(identifier: "en_US_POSIX")), catalog: catalog(count))
             }
-            Benchmark("SearchMatcher.rankedMatches", configuration: .init(tags: tags)) { _, fixture in
-                blackHole(fixture.matcher.rankedMatches(fixture.catalog, limit: 25, candidate: Optional.some))
+            Benchmark("SearchIndex.ranked", configuration: .init(tags: tags)) { _, index in
+                blackHole(index.ranked(query, limit: 25))
             } setup: {
-                (matcher: SearchMatcher(query, locale: Locale(identifier: "en_US_POSIX")), catalog: catalog(count))
+                SearchIndex(catalog(count), locale: Locale(identifier: "en_US_POSIX"), candidate: Optional.some)
             }
+        }
+        Benchmark("SearchIndex.init", configuration: .init(tags: ["candidates": "\(count)"])) { _, catalog in
+            blackHole(SearchIndex(catalog, locale: Locale(identifier: "en_US_POSIX"), candidate: Optional.some))
+        } setup: {
+            catalog(count)
         }
     }
     queries.forEach { regime, query in

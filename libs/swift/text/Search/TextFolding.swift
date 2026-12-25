@@ -1,0 +1,118 @@
+internal import Algorithms
+internal import Foundation
+internal import NaturalLanguage
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+struct LetterSet: OptionSet, Sendable {
+    let rawValue: UInt64
+
+    init(rawValue: UInt64) { self.rawValue = rawValue }
+
+    init(_ characters: some Sequence<Character>) { rawValue = characters.reduce(0) { bits, character in bits | 1 << (character.asciiValue.map { UInt64($0 & 63) } ?? 0) } }
+}
+
+struct FoldedCandidate: Sendable {
+    let source: String
+    let title: String
+    let keywords: [String]
+    let subtitle: String
+    let titleLetters: LetterSet
+    let letters: LetterSet
+}
+
+struct TracedText {
+    let folded: String
+    let origins: [Range<String.Index>]
+
+    func sources(of ranges: RangeSet<String.Index>) -> [Range<String.Index>] {
+        let scalars = folded.unicodeScalars
+        let matched = ranges.ranges.flatMap { range in
+            origins.dropFirst(scalars.distance(from: scalars.startIndex, to: range.lowerBound)).prefix(scalars.distance(from: range.lowerBound, to: range.upperBound))
+        }
+        return Array(RangeSet(matched).ranges)
+    }
+}
+
+struct TextFolding: Sendable {
+    let options: String.CompareOptions
+    let locale: Locale
+
+    func folded(_ text: some StringProtocol) -> String { canonical(text).split(whereSeparator: \.isWhitespace).joined(separator: " ") }
+
+    func folded(_ candidate: SearchableCandidate, title: String) -> FoldedCandidate {
+        let (keywords, subtitle) = (candidate.keywords.map(folded), candidate.subtitle.map(folded) ?? "")
+        let titleLetters = LetterSet(title)
+        return FoldedCandidate(
+            source: candidate.title, title: title, keywords: keywords, subtitle: subtitle, titleLetters: titleLetters, letters: titleLetters.union(LetterSet(chain(keywords.joined(), subtitle))))
+    }
+
+    func traced(_ source: String) -> TracedText {
+        let units = source.trimming(while: \.isWhitespace).chunked { $0.isWhitespace && $1.isWhitespace }.map { unit in
+            (text: unit.first?.isWhitespace == true ? " " : canonical(unit), source: unit.startIndex..<unit.endIndex)
+        }
+        return TracedText(folded: units.map(\.text).joined(), origins: units.flatMap { unit in repeatElement(unit.source, count: unit.text.unicodeScalars.count) })
+    }
+
+    private func canonical(_ text: some StringProtocol) -> String {
+        let folded = text.folding(options: options, locale: locale)
+        return folded.utf8.allSatisfy { $0 < 128 } ? folded : folded.precomposedStringWithCanonicalMapping
+    }
+}
+
+final class WordBreaker {
+    private let language: NLLanguage?
+    private lazy var guessing = NLTokenizer(unit: .word)
+    private lazy var stated: NLTokenizer = {
+        let tokenizer = NLTokenizer(unit: .word)
+        language.map(tokenizer.setLanguage)
+        return tokenizer
+    }()
+
+    init(locale: Locale) { language = locale.writesIdeographs ? locale.naturalLanguage : nil }
+
+    func starts(in text: String) -> [String.Index] {
+        let boundaries = text.indices.filter { index in text[index].isWordPart && (index == text.startIndex || !text[text.index(before: index)].isWordPart) }
+        return text.utf8.allSatisfy { $0 < 128 } ? boundaries : Set(boundaries + tokens(in: text)).sorted()
+    }
+
+    private func tokens(in text: String) -> [String.Index] {
+        let tokenizer = text.contains(where: \.isIdeographic) && !text.contains { $0.isLetter && !$0.isASCII && !$0.isIdeographic } ? stated : guessing
+        tokenizer.string = text
+        return tokenizer.tokens(for: text.startIndex..<text.endIndex).map(\.lowerBound)
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension String {
+    func ranges(ofFolded phrase: String) -> some Sequence<Range<String.Index>> {
+        let last = utf8.count - phrase.utf8.count
+        return sequence(state: 0) { start in
+            let (text, sought) = (utf8Span.span, phrase.utf8Span.span)
+            return (start..<max(start, last + 1)).first { offset in sought.indices.allSatisfy { index in text[offset + index] == sought[index] } }.map { offset in
+                start = offset + max(1, sought.count)
+                let lower = utf8.index(startIndex, offsetBy: offset)
+                return lower..<utf8.index(lower, offsetBy: sought.count)
+            }
+        }.lazy.filter { range in range.lowerBound.samePosition(in: self) != nil && range.upperBound.samePosition(in: self) != nil }
+    }
+}
+
+extension Character {
+    var isWordPart: Bool { isLetter || isNumber }
+
+    fileprivate var isIdeographic: Bool { unicodeScalars.contains(where: \.properties.isIdeographic) }
+}
+
+extension Locale {
+    fileprivate var writesIdeographs: Bool { [.japanese, .hanSimplified, .hanTraditional].contains(language.script) }
+
+    var naturalLanguage: NLLanguage? {
+        switch language.script {
+        case .hanSimplified: .simplifiedChinese
+        case .hanTraditional: .traditionalChinese
+        default: language.languageCode.map { NLLanguage(rawValue: $0.identifier) }
+        }
+    }
+}

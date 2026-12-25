@@ -43,7 +43,7 @@ public struct SearchError: CustomNSError, Equatable, LocalizedError, Representat
         case nil, "": return candidates.isEmpty ? refusal : "\(refusal), candidates: \(listed(candidates, limit: candidateLimit))"
         case let text?:
             let matcher = SearchMatcher(text, locale: locale)
-            let nearest = SearchMatcher.ranked(candidates) { matcher.score(title: $0) }
+            let nearest = matcher.ranked(candidates) { SearchableCandidate(title: $0) }
             return switch (nearest.count, candidates.count) {
             case (_, 0): "\(refusal) matching \(text)"
             case (1..., _): "\(refusal) matching \(text), nearest: \(listed(nearest, limit: nearestLimit))"

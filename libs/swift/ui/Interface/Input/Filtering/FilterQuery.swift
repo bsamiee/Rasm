@@ -208,7 +208,7 @@ public struct FilterQuery<FieldID: Hashable & Sendable>: Hashable, Sendable {
         calendar: Calendar = .current, locale: Locale = .current, now: Date = .now
     ) throws(any Error) -> [Record] {
         let (matcher, predicate) = (SearchMatcher(searchText, locale: locale, matching: matching), predicate(over: fields, calendar: calendar, now: now))
-        return try records.filter { record in try predicate.evaluate(record) && matcher.score(title: text(record)) != nil }
+        return try records.filter { record in try predicate.evaluate(record) && matcher.matches(text(record)) }
     }
 }
 

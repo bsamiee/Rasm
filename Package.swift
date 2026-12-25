@@ -279,7 +279,7 @@ let exported: [(target: Target, suite: Suite?)] = [
 
     // --- [TEXT]
 
-    (library("Search", "libs/swift/text/Search", ["Encoding", "Algorithms", "CasePaths", "MemberwiseInit"]), ["Encoding"]),
+    (library("Search", "libs/swift/text/Search", ["Encoding", "Algorithms", "CasePaths", "MemberwiseInit"]), ["Encoding", "PropertyBased"]),
 
     // --- [UI]
 

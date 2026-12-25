@@ -122,19 +122,16 @@ struct CommandInventory: Sendable {
         }
     }
 
-    private final class CandidateCache: Sendable {
-        private let storage = Mutex(BoundedCache<Locale, [CommandID: SearchableCandidate]>(capacity: 4))
+    private final class SearchIndexes: Sendable {
+        private let storage = Mutex(BoundedCache<Locale, SearchIndex<Command>>(capacity: 4))
 
-        func candidates(for commands: IdentifiedArrayOf<Command>, locale: Locale) -> [CommandID: SearchableCandidate] {
+        func index(of commands: IdentifiedArrayOf<Command>, locale: Locale) -> SearchIndex<Command> {
             storage.withLock { cache in
                 cache.value(forKey: locale) {
-                    Dictionary(
-                        uniqueKeysWithValues: commands.map { command in
-                            let display = command.presentation
-                            let title = display.title.resolved(in: locale)
-                            let subtitle = display.subtitle?.resolved(in: locale)
-                            return (command.id, SearchableCandidate(title: title, keywords: display.keywords, subtitle: subtitle))
-                        })
+                    SearchIndex(commands, locale: locale) { command in
+                        let display = command.presentation
+                        return SearchableCandidate(title: display.title.resolved(in: locale), keywords: display.keywords, subtitle: display.subtitle?.resolved(in: locale))
+                    }
                 }
             }
         }
@@ -145,7 +142,7 @@ struct CommandInventory: Sendable {
     private let aliases: [PhysicalShortcut: (id: CommandID, ordinal: Int)]
     private let logical: [LogicalChord: CommandID]
     let collisions: [ShortcutCollision]
-    private let candidateCache = CandidateCache()
+    private let searchIndexes = SearchIndexes()
 
     init(_ commands: [Command]) {
         let index = IdentifiedArray(commands, uniquingIDsWith: { _, latest in latest })
@@ -206,22 +203,13 @@ struct CommandInventory: Sendable {
     func results(query: String, recent: [CommandID] = [], recentLimit: Int? = nil, limit: Int? = nil, locale: Locale = .current, including: (Command) -> Bool = { _ in true }) -> [Command] {
         let eligible = commands.filter(including)
         let maximum = min(max(0, limit ?? eligible.count), eligible.count)
-        let matcher = SearchMatcher(query, locale: locale)
-        switch (maximum, matcher.isEmpty) {
+        switch (maximum, SearchMatcher(query, locale: locale).isEmpty) {
         case (0, _): return []
         case (_, true):
             let budget = min(max(0, recentLimit ?? maximum), maximum)
             let preferred = OrderedSet(recent.lazy.filter { eligible[id: $0] != nil }.uniqued().prefix(budget))
             return Array(chain(preferred.lazy.compactMap { eligible[id: $0] }, eligible.lazy.filter { command in !preferred.contains(command.id) }).prefix(maximum))
-        case (_, false):
-            let candidates = candidateCache.candidates(for: commands, locale: locale)
-            return matcher.ranked(eligible, limit: maximum) { command in
-                candidates[command.id]
-                    ?? {
-                        let display = command.presentation
-                        return SearchableCandidate(title: display.title.resolved(in: locale), keywords: display.keywords, subtitle: display.subtitle?.resolved(in: locale))
-                    }()
-            }
+        case (_, false): return searchIndexes.index(of: commands, locale: locale).ranked(query, limit: maximum) { command in eligible[id: command.id] != nil }
         }
     }
 

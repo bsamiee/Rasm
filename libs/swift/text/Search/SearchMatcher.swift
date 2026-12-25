@@ -1,7 +1,6 @@
 internal import Algorithms
 public import Foundation
 internal import MemberwiseInit
-internal import NaturalLanguage
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -19,129 +18,151 @@ public struct SearchMatcher: Sendable {
     }
 
     public struct Match: Equatable, Sendable {
-        public let score: Double
+        public let distance: Double
         public let title: [Range<String.Index>]
         public let subtitle: [Range<String.Index>]
     }
 
-    private let locale: Locale
-    private let matching: Matching
-    private let folding: String.CompareOptions
+    enum Tier: Int {
+        case title
+        case openingWord
+        case opening
+        case word
+        case wordStart
+        case inside
+        case words
+        case keywords
+        case letters
+        case subtitle
+        case meaning
+    }
+
+    struct Hit {
+        let distance: Double
+        let title: RangeSet<String.Index>
+        let subtitle: RangeSet<String.Index>
+
+        init(_ tier: Tier, gap: Int = 0, title: RangeSet<String.Index> = RangeSet(), subtitle: RangeSet<String.Index> = RangeSet()) {
+            (distance, self.title, self.subtitle) = (Double(tier.rawValue) + Double(gap) / Double(gap + 1), title, subtitle)
+        }
+    }
+
+    private let folding: TextFolding
     private let phrase: String
     private let words: [Substring]
     private let letters: [Character]
     private let positions: [Character: [Int]]
+    private let required: LetterSet
 
     public init(_ query: some StringProtocol, locale: Locale = .current, matching: Matching = .fuzzy, folding: String.CompareOptions = [.caseInsensitive, .diacriticInsensitive, .widthInsensitive]) {
-        (self.locale, self.matching, self.folding) = (locale, matching, folding)
-        phrase = query.normalized(by: folding, in: locale)
-        words = phrase.split(separator: " ").sorted { $0.count > $1.count }
-        letters = matching == .fuzzy ? phrase.filter { $0 != " " } : []
+        self.init(query, matching: matching, folding: TextFolding(options: folding, locale: locale))
+    }
+
+    init(_ query: some StringProtocol, matching: Matching, folding: TextFolding) {
+        let phrase = folding.folded(query)
+        (self.folding, self.phrase) = (folding, phrase)
+        words = matching == .phrase ? [] : phrase.split { !$0.isWordPart }.sorted { $0.count > $1.count }
+        letters = matching == .fuzzy ? phrase.filter(\.isWordPart) : []
         positions = Dictionary(grouping: letters.indices.reversed()) { [letters] in letters[$0] }
+        required = LetterSet(words.isEmpty ? Array(phrase) : words.flatMap(\.self))
     }
 
     public var isEmpty: Bool { phrase.isEmpty }
 
     // --- [RANKING]
 
-    public static func ranked<Entry>(_ data: some Sequence<Entry>, limit: Int? = nil, score: (Entry) -> Double?) -> [Entry] {
-        withoutActuallyEscaping(score) { score in
-            let hits = data.enumerated().lazy.compactMap { offset, entry in score(entry).flatMap { $0.isFinite ? (entry: entry, score: $0, offset: offset) : nil } }
-            func precedes(_ left: (entry: Entry, score: Double, offset: Int), _ right: (entry: Entry, score: Double, offset: Int)) -> Bool { (left.score, left.offset) < (right.score, right.offset) }
+    public func ranked<Entry>(_ entries: some Sequence<Entry>, limit: Int? = nil, candidate: (Entry) -> SearchableCandidate?) -> [Entry] {
+        let breaker = WordBreaker(locale: folding.locale)
+        return ranked(entries, limit: limit) { entry in candidate(entry).flatMap { isEmpty ? 0 : hit(in: $0, title: folding.folded($0.title), breaker: breaker)?.distance } }
+    }
+
+    func ranked<Entry>(_ entries: some Sequence<Entry>, limit: Int?, distance: (Entry) -> Double?) -> [Entry] {
+        withoutActuallyEscaping(distance) { distance in
+            let hits = entries.enumerated().lazy.compactMap { offset, entry in distance(entry).map { (entry: entry, distance: $0, offset: offset) } }
+            func precedes(_ left: (entry: Entry, distance: Double, offset: Int), _ right: (entry: Entry, distance: Double, offset: Int)) -> Bool {
+                (left.distance, left.offset) < (right.distance, right.offset)
+            }
             return (limit.map { hits.min(count: max(0, $0), sortedBy: precedes) } ?? hits.sorted(by: precedes)).map(\.entry)
-        }
-    }
-
-    public func ranked<Entry>(_ data: some Sequence<Entry>, limit: Int? = nil, candidate: (Entry) -> SearchableCandidate?) -> [Entry] {
-        Self.ranked(data, limit: limit) { entry in candidate(entry).flatMap { score(title: $0.title, keywords: $0.keywords, subtitle: $0.subtitle) } }
-    }
-
-    public func rankedMatches<Entry>(_ data: some Sequence<Entry>, limit: Int? = nil, candidate: (Entry) -> SearchableCandidate?) -> [(entry: Entry, match: Match)] {
-        ranked(data.compactMap { entry in candidate(entry).map { fields in (entry: entry, fields: fields) } }, limit: limit) { found in found.fields }.compactMap { found in
-            match(found.fields).map { match in (found.entry, match) }
         }
     }
 
     // --- [MATCHING]
 
+    public func matches(_ text: String) -> Bool { hit(in: SearchableCandidate(title: text), title: folding.folded(text), breaker: WordBreaker(locale: folding.locale)) != nil }
+
     public func match(_ candidate: SearchableCandidate) -> Match? {
-        let (title, titleOrigins) = traced(candidate.title)
-        let (subtitle, subtitleOrigins) = candidate.subtitle.map(traced) ?? ("", [])
-        func sources(of ranges: RangeSet<String.Index>, in value: String, _ origins: [Range<String.Index>]) -> [Range<String.Index>] {
-            let scalars = value.unicodeScalars
-            let matched = ranges.ranges.flatMap { range in
-                origins.dropFirst(scalars.distance(from: scalars.startIndex, to: range.lowerBound)).prefix(scalars.distance(from: range.lowerBound, to: range.upperBound))
+        let (title, subtitle) = (folding.traced(candidate.title), candidate.subtitle.map(folding.traced))
+        return hit(in: candidate, title: title.folded, breaker: WordBreaker(locale: folding.locale)).map { found in
+            Match(distance: found.distance, title: title.sources(of: found.title), subtitle: subtitle?.sources(of: found.subtitle) ?? [])
+        }
+    }
+
+    func admits(_ letters: LetterSet) -> Bool { letters.isSuperset(of: required) }
+
+    private func hit(in candidate: SearchableCandidate, title: String, breaker: WordBreaker) -> Hit? {
+        nearestPhrase(in: title) ?? hit(beyondPhrase: folding.folded(candidate, title: title), starts: breaker.starts)
+    }
+
+    func hit(in candidate: FoldedCandidate, starts: (String) -> [String.Index]) -> Hit? { nearestPhrase(in: candidate.title) ?? hit(beyondPhrase: candidate, starts: starts) }
+
+    private func hit(beyondPhrase candidate: FoldedCandidate, starts: (String) -> [String.Index]) -> Hit? {
+        switch (admits(candidate.letters), words.isEmpty) {
+        case (false, _): nil
+        case (true, true): phrase(beside: candidate)
+        case (true, false): spread(over: candidate, starts: starts)
+        }
+    }
+
+    private func nearestPhrase(in title: String) -> Hit? {
+        isEmpty ? Hit(.title) : title.ranges(ofFolded: phrase).map { range in (range: range, tier: tier(of: range, in: title)) }.min { $0.tier.rawValue < $1.tier.rawValue }.map { nearest in
+            Hit(nearest.tier, title: RangeSet(nearest.range))
+        }
+    }
+
+    private func tier(of range: Range<String.Index>, in title: String) -> Tier {
+        switch (title[..<range.lowerBound].last?.isWordPart, title[range.upperBound...].first?.isWordPart) {
+        case (nil, nil): .title
+        case (nil, let continues?): continues ? .opening : .openingWord
+        case (true, _): .inside
+        case (false, let continues): continues == true ? .wordStart : .word
+        }
+    }
+
+    private func phrase(beside candidate: FoldedCandidate) -> Hit? {
+        let found = chain(candidate.keywords.lazy.map { (keyword: true, text: $0) }, [(keyword: false, text: candidate.subtitle)]).firstNonNil { field in
+            field.text.ranges(ofFolded: phrase).first { _ in true }.map { range in (field.keyword, range) }
+        }
+        return found.map { keyword, range in keyword ? Hit(.keywords) : Hit(.subtitle, subtitle: RangeSet(range)) }
+    }
+
+    private func spread(over candidate: FoldedCandidate, starts: (String) -> [String.Index]) -> Hit? {
+        let title = consume(words, in: candidate.title, starts: starts)
+        let beside = candidate.keywords.reduce(title.pending) { pending, keyword in pending.isEmpty ? pending : consume(pending, in: keyword, starts: starts).pending }
+        switch (title.pending.isEmpty, beside.isEmpty, beside.isEmpty || !admits(candidate.titleLetters) ? nil : tightestWindow(in: candidate.title)) {
+        case (true, _, _): return Hit(.words, title: title.ranges)
+        case (false, true, _): return Hit(.keywords, title: title.ranges)
+        case (false, false, let window?): return Hit(.letters, gap: window.count - letters.count, title: letterRanges(in: candidate.title, window: window))
+        case (false, false, nil):
+            let subtitle = consume(beside, in: candidate.subtitle, starts: starts)
+            return subtitle.pending.isEmpty ? Hit(.subtitle, title: title.ranges, subtitle: subtitle.ranges) : nil
+        }
+    }
+
+    private func consume(_ words: [Substring], in text: String, starts: (String) -> [String.Index]) -> (pending: [Substring], ranges: RangeSet<String.Index>) {
+        let taken = words.reduce(into: (starts: starts(text), pending: [Substring](), ranges: RangeSet<String.Index>())) { state, word in
+            switch state.starts.firstIndex(where: { text[$0...].hasPrefix(word) }) {
+            case let position?:
+                let start = state.starts.remove(at: position)
+                state.ranges.insert(contentsOf: start..<text[start...].prefix(word.count).endIndex)
+            case nil: state.pending.append(word)
             }
-            return Array(RangeSet(matched).ranges)
         }
-        return evaluate(title, candidate.keywords, subtitle).map { found in
-            Match(score: found.score, title: sources(of: found.title, in: title, titleOrigins), subtitle: sources(of: found.subtitle, in: subtitle, subtitleOrigins))
-        }
-    }
-
-    public func score(title: String, keywords: [String] = [], subtitle: String? = nil) -> Double? {
-        evaluate(title.normalized(by: folding, in: locale), keywords, subtitle?.normalized(by: folding, in: locale) ?? "")?.score
-    }
-
-    private func traced(_ source: String) -> (value: String, origins: [Range<String.Index>]) {
-        let units = source.trimming(while: \.isWhitespace).chunked { $0.isWhitespace && $1.isWhitespace }.map { unit in
-            (text: unit.first?.isWhitespace == true ? " " : unit.folding(options: folding, locale: locale), source: unit.startIndex..<unit.endIndex)
-        }
-        return (units.map(\.text).joined(), units.flatMap { unit in repeatElement(unit.source, count: unit.text.unicodeScalars.count) })
-    }
-
-    private func evaluate(_ title: String, _ keywords: [String], _ subtitle: @autoclosure () -> String) -> (score: Double, title: RangeSet<String.Index>, subtitle: RangeSet<String.Index>)? {
-        switch (isEmpty, title == phrase ? title.startIndex..<title.endIndex : title.range(of: phrase)) {
-        case (true, _): return (0, RangeSet(), RangeSet())
-        case (false, let found?): return (found.lowerBound > title.startIndex ? 2 : found.upperBound < title.endIndex ? 1 : 0, RangeSet(found), RangeSet())
-        case (false, nil):
-            let inTitle = words.count == 1 || matching == .phrase ? (pending: words, ranges: RangeSet()) : consume(words, in: title)
-            switch (inTitle.pending.isEmpty, inTitle.pending.isEmpty ? nil : tightestWindow(in: title)) {
-            case (true, _): return (2, inTitle.ranges, RangeSet())
-            case (false, let window?):
-                let gap = Double(window.count - letters.count)
-                return (3 + gap / (gap + 1), letterRanges(in: title, window: window), RangeSet())
-            case (false, nil):
-                let beside = keywords.reduce(inTitle.pending) { pending, keyword in pending.isEmpty ? pending : consume(pending, in: keyword.normalized(by: folding, in: locale)).pending }
-                let inSubtitle = beside.isEmpty ? nil : consume(beside, in: subtitle())
-                return switch inSubtitle {
-                case nil: (4, inTitle.ranges, RangeSet())
-                case let found? where found.pending.isEmpty: (5, inTitle.ranges, found.ranges)
-                case .some: nil
-                }
-            }
-        }
-    }
-
-    private func consume(_ words: [Substring], in text: String) -> (pending: [Substring], ranges: RangeSet<String.Index>) {
-        switch matching {
-        case .phrase: return text.range(of: phrase).map { ([], RangeSet($0)) } ?? (words, RangeSet())
-        case .words, .fuzzy:
-            let taken = words.reduce(into: (starts: words.isEmpty ? [] : wordStarts(in: text), pending: [Substring](), ranges: RangeSet<String.Index>())) { state, word in
-                switch state.starts.firstIndex(where: { text[$0...].hasPrefix(word) }) {
-                case let position?:
-                    let start = state.starts.remove(at: position)
-                    state.ranges.insert(contentsOf: start..<text[start...].prefix(word.count).endIndex)
-                case nil: state.pending.append(word)
-                }
-            }
-            return (taken.pending, taken.ranges)
-        }
-    }
-
-    private func wordStarts(in text: String) -> [String.Index] {
-        let boundaries = chain(CollectionOfOne(text.startIndex), text.indices.lazy.filter { !text[$0].isLetter && !text[$0].isNumber }.map { text.index(after: $0) }).filter { $0 < text.endIndex }
-        func lexical() -> [String.Index] {
-            let tokenizer = NLTokenizer(unit: .word)
-            tokenizer.string = text
-            return tokenizer.tokens(for: text.startIndex..<text.endIndex).map(\.lowerBound)
-        }
-        return text.utf8.allSatisfy { $0 < 128 } ? boundaries : chain(boundaries, lexical()).uniqued().sorted()
+        return (taken.pending, taken.ranges)
     }
 
     private func tightestWindow(in title: String) -> Range<Int>? {
         let initial = (starts: [Int?](repeating: nil, count: letters.count), best: Range<Int>?.none)
-        return letters.isEmpty || letters.count > title.utf8.count
+        return letters.isEmpty
             ? nil
             : title.enumerated().reduce(into: initial) { state, character in
                 positions[character.element]?.forEach { index in state.starts[index] = index == 0 ? character.offset : state.starts[index - 1] }
@@ -159,13 +180,5 @@ public struct SearchMatcher: Sendable {
                     return index..<title.index(after: index)
                 }
             })
-    }
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension StringProtocol {
-    fileprivate func normalized(by folding: String.CompareOptions, in locale: Locale) -> String {
-        self.folding(options: folding, locale: locale).split(whereSeparator: \.isWhitespace).joined(separator: " ")
     }
 }

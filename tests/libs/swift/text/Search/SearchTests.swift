@@ -1,5 +1,6 @@
 internal import CustomDump
 internal import Foundation
+internal import PropertyBased
 internal import Search
 internal import Testing
 
@@ -14,19 +15,49 @@ private let catalog: [SearchableCandidate] = [
 
 private func emphasized(_ text: String, _ ranges: [Range<String.Index>]?) -> [String]? { ranges.map { ranges in ranges.map { range in String(text[range]) } } }
 
+private func shows(_ query: String, in candidate: SearchableCandidate, matching: SearchMatcher.Matching, folding: String.CompareOptions) -> Bool {
+    func folded(_ text: String) -> String { text.folding(options: folding, locale: locale).split(whereSeparator: \.isWhitespace).joined(separator: " ") }
+    func words(_ text: String) -> [Substring] { text.split { !$0.isLetter && !$0.isNumber } }
+    let (phrase, title, others) = (folded(query), folded(candidate.title), (candidate.keywords + [candidate.subtitle ?? ""]).map(folded))
+    let wanted = words(phrase)
+    let inPhrase = phrase.isEmpty || title.contains(phrase) || ((matching == .phrase || wanted.isEmpty) && others.contains { $0.contains(phrase) })
+    var starts = ([title] + others).flatMap(words)
+    let inWords = wanted.sorted { $0.count > $1.count }.allSatisfy { word in starts.firstIndex { $0.hasPrefix(word) }.map { starts.remove(at: $0) } != nil }
+    var rest = title[...]
+    let inLetters = wanted.joined().allSatisfy { letter in
+        rest.firstIndex(of: letter).map { index in
+            rest = rest[title.index(after: index)...]
+            return true
+        } ?? false
+    }
+    return inPhrase || (!wanted.isEmpty && matching != .phrase && (inWords || (matching == .fuzzy && inLetters)))
+}
+
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct SearchTests {
     @Test(
         arguments: [
-            (.fuzzy, ["Open", "Open Window", "Reopen Window", "o_p_e_n", "o__p__e__n", "Alpha", "Zeta"]), (.words, ["Open", "Open Window", "Reopen Window", "Alpha", "Zeta"]),
+            (.fuzzy, ["Open", "Open Window", "Reopen Window", "Alpha", "o_p_e_n", "o__p__e__n", "Zeta"]), (.words, ["Open", "Open Window", "Reopen Window", "Alpha", "Zeta"]),
             (.phrase, ["Open", "Open Window", "Reopen Window", "Alpha", "Zeta"])
         ] as [(SearchMatcher.Matching, [String])]) func ordersResultsByMatchTierAndGap(matching: SearchMatcher.Matching, titles: [String])
     {
         let matcher = SearchMatcher("open", locale: locale, matching: matching)
         expectNoDifference(matcher.ranked(catalog, candidate: \.self).map(\.title), titles)
         expectNoDifference(matcher.ranked(catalog, limit: 3, candidate: \.self).map(\.title), Array(titles.prefix(3)))
-        expectNoDifference(matcher.rankedMatches(catalog, limit: 3, candidate: \.self).map(\.entry.title), Array(titles.prefix(3)))
+        expectNoDifference(SearchIndex(catalog, locale: locale, candidate: \.self).ranked("open", matching: matching).map(\.title), titles)
+    }
+
+    @Test(arguments: [
+        ("app", ["App", "app.fill", "Apple Terminal", "Plus App", "Big Apple", "Kidnapper"]), ("in", ["In Page", "Inside", "Domain in Use", "Pain"]), ("設定", ["設定", "設定を開く", "日本語設定"])
+    ]) func ranksAHitByTheEndsOfItsWord(query: String, titles: [String]) {
+        expectNoDifference(SearchMatcher(query, locale: locale).ranked(titles.reversed()) { SearchableCandidate(title: $0) }, titles)
+    }
+
+    @Test(arguments: [
+        ("app-fill", ["app.fill", "App Fill", "fill_app"]), ("app.fill", ["app-fill"]), ("c++", ["C++ Guide", "C Guide"]), ("++", ["C++ Guide"]), ("⌘", ["Press ⌘"])
+    ]) func readsAnySeparatorAsTheEndOfAWord(query: String, titles: [String]) {
+        expectNoDifference(SearchMatcher(query, locale: locale).ranked(["Unrelated"] + titles) { SearchableCandidate(title: $0) }, titles)
     }
 
     @Test(
@@ -35,18 +66,13 @@ struct SearchTests {
             ("nw", .fuzzy, "New Window", true), ("ew", .words, "New", true), ("ew indow", .words, "New Window", false), ("open open", .words, "Open Window", false),
             ("open open", .words, "Open Open", true)
         ] as [(String, SearchMatcher.Matching, String, Bool)]) func matchesByItsMode(query: String, matching: SearchMatcher.Matching, title: String, matches: Bool)
-    { expectNoDifference(SearchMatcher(query, locale: locale, matching: matching).score(title: title) != nil, matches) }
+    { expectNoDifference(SearchMatcher(query, locale: locale, matching: matching).matches(title), matches) }
 
     @Test(arguments: [("ab", "a____a_b", 5, ["a", "b"]), ("ab", "a_b a___b", 0, ["a", "b"]), ("ab", "xaab", 2, ["ab"]), ("open", "Reopen", 2, ["open"]), ("win new", "New Window", 0, ["New", "Win"])])
     func emphasizesTheTightestMatch(query: String, title: String, offset: Int, parts: [String]) {
         let match = SearchMatcher(query, locale: locale).match(SearchableCandidate(title: title))
         expectNoDifference(emphasized(title, match?.title), parts)
         expectNoDifference(match?.title.first?.lowerBound, title.index(title.startIndex, offsetBy: offset))
-    }
-
-    @Test func ranksATighterWindowFirst() throws {
-        let matcher = SearchMatcher("ab", locale: locale)
-        #expect(try #require(matcher.score(title: "a____a_b")) < #require(matcher.score(title: "a____b")))
     }
 
     @Test(arguments: [
@@ -66,27 +92,57 @@ struct SearchTests {
     @Test func matchesEverythingForABlankQuery() {
         let empty = SearchMatcher("   ", locale: locale)
         #expect(empty.isEmpty)
-        expectNoDifference(empty.score(title: "Anything"), 0)
+        expectNoDifference(empty.ranked(catalog, limit: 2, candidate: \.self), Array(catalog.prefix(2)))
+        expectNoDifference(SearchIndex(catalog, locale: locale, candidate: \.self).ranked("   "), catalog)
         expectNoDifference(empty.match(SearchableCandidate(title: "Anything"))?.title, [])
     }
 
-    @Test(arguments: [nil, 0, -1, 1, 2, 4, 100] as [Int?]) func ranksFiniteScoresStablyWithOrWithoutALimit(limit: Int?) {
-        let entries = ["nan", "worst", "first", "ignored", "second", "best", "inf", "negativeInf", "third"]
-        let expected = ["best", "first", "second", "third", "worst"]
-        var visited: [String] = []
-        let ranked = SearchMatcher.ranked(entries, limit: limit) { item in
-            visited.append(item)
-            return switch item {
-            case "nan": .nan
-            case "inf": .infinity
-            case "negativeInf": -.infinity
-            case "ignored": nil
-            case "worst": 5.0
-            case "best": -1.0
-            default: 1.0
-            }
-        }
-        expectNoDifference(ranked, Array(expected.prefix(max(0, limit ?? expected.count))))
-        expectNoDifference(visited, (limit ?? 1) > 0 ? entries : [])
+    @Test(arguments: [nil, -1, 0, 1, 2, 100] as [Int?]) func keepsTheOrderOfEqualHitsUnderALimit(limit: Int?) {
+        let titles = ["Reopen", "Open B", "Open A", "Closed", "Open"]
+        let expected = ["Open", "Open B", "Open A", "Reopen"]
+        expectNoDifference(SearchMatcher("open", locale: locale).ranked(titles, limit: limit) { SearchableCandidate(title: $0) }, Array(expected.prefix(max(0, limit ?? expected.count))))
     }
+}
+
+struct SearchIndexTests {
+    @Test func findsWhatAMatcherFindsInItsOrder() async {
+        let text = Gen.element(of: ["a", "B", "1", " ", ".", "\u{E9}", "e\u{301}", "ｂ", "+"]).array(of: 0...6).map { parts in parts.compactMap(\.self).joined() }
+        let candidate = zip(text, text.array(of: 0...2), text).map { title, keywords, subtitle in SearchableCandidate(title: title, keywords: keywords, subtitle: subtitle) }
+        await propertyCheck(
+            input: candidate.array(of: 0...8), text, Gen.element(of: [[], [.caseInsensitive, .diacriticInsensitive, .widthInsensitive]] as [String.CompareOptions]),
+            perform: { candidates, query, folding in
+                let folding = folding ?? []
+                try [SearchMatcher.Matching.phrase, .words, .fuzzy].forEach { matching in
+                    let matcher = SearchMatcher(query, locale: locale, matching: matching, folding: folding)
+                    let hits = try candidates.filter { matcher.match($0) != nil }.sorted { try #require(matcher.match($0)).distance < #require(matcher.match($1)).distance }
+                    expectNoDifference(SearchIndex(candidates, locale: locale, folding: folding, candidate: \.self).ranked(query, matching: matching), hits)
+                    expectNoDifference(hits.isEmpty, !candidates.contains { shows(query, in: $0, matching: matching, folding: folding) })
+                }
+            }, sourceLocation: #Testing::sourceLocation)
+    }
+
+    @Test(arguments: [("\u{E9}", "ae\u{301}a", true), ("e\u{301}", "a\u{E9}a", true), ("e", "e\u{301}", false), ("x", "x\u{302}", false), ("x", "x\u{302}ax", true)])
+    func readsALetterAndItsMarksAsOne(query: String, title: String, matches: Bool) {
+        let index = SearchIndex([title], locale: locale, folding: []) { SearchableCandidate(title: $0) }
+        expectNoDifference(index.ranked(query, matching: .phrase).isEmpty, !matches)
+        expectNoDifference(SearchMatcher(query, locale: locale, matching: .phrase, folding: []).matches(title), matches)
+    }
+
+    @Test func leavesOutWhatItsCallerExcludesBeforeItsLimit() {
+        let index = SearchIndex(["Open", "Open A", "Open B"], locale: locale) { SearchableCandidate(title: $0) }
+        expectNoDifference(index.ranked("open", limit: 1) { $0 != "Open" }, ["Open A"])
+        expectNoDifference(SearchIndex(["Open", "Open A"], locale: locale) { $0 == "Open" ? nil : SearchableCandidate(title: $0) }.ranked("open"), ["Open A"])
+    }
+
+    @Test func findsByMeaningBehindEveryMatchOfLetters() async throws {
+        let meaning = try #require(SearchMeaning(SearchIndex(["Export Invoice", "Increase Font Size", "Bigger Text Files", "Close Window"], locale: Locale(identifier: "en")) { SearchableCandidate(title: $0) }))
+        let (near, spelled) = await (meaning.ranked("bigger text", limit: 2), meaning.ranked("bigger text", within: -1))
+        expectNoDifference(near, ["Bigger Text Files", "Increase Font Size"])
+        expectNoDifference(spelled, ["Bigger Text Files"])
+        let (others, all) = await (meaning.ranked("bigger text", limit: 1) { !$0.hasPrefix("Bigger") }, meaning.ranked("", limit: 1))
+        expectNoDifference(others, ["Increase Font Size"])
+        expectNoDifference(all, ["Export Invoice"])
+    }
+
+    @Test func hasNoMeaningForALanguageWithoutSentences() { #expect(SearchMeaning(SearchIndex(["Open"], locale: Locale(identifier: "tlh")) { SearchableCandidate(title: $0) }) == nil) }
 }
