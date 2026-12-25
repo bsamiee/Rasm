@@ -3,6 +3,8 @@ public import Color
 public import CoreFoundation
 public import Foundation
 internal import MemberwiseInit
+public import OrderedCollections
+internal import Search
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------

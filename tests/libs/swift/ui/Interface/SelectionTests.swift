@@ -1,5 +1,6 @@
 internal import CoreGraphics
 internal import CustomDump
+internal import OrderedCollections
 internal import PropertyBased
 internal import SwiftUI
 internal import Testing

@@ -4,7 +4,7 @@ public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public struct PickerOption<Content: View> {
+public struct PickerOption<Content: View>: ~Sendable {
     let text: SearchableCandidate
     let icon: SymbolSource?
     let isDisabled: Bool
