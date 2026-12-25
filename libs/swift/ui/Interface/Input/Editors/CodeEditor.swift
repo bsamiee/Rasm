@@ -165,7 +165,7 @@ final class CodeLineGutterView: NSView {
         let digits = max(2, String(max(1, lineIndex.lineCount)).count)
         let key = WidthKey(
             digits: digits, fontSize: font.pointSize, minimumWidth: metrics.gutterMinimumWidth, horizontalPadding: metrics.gutterHorizontalPadding,
-            diagnosticWidth: diagnostics.isEmpty ? 0 : metrics.gutterDiagnosticSize + 4)
+            diagnosticWidth: diagnostics.isEmpty && marks == nil ? 0 : metrics.gutterDiagnosticSize + 4)
         let width: CGFloat
         switch cachedWidth {
         case let cached? where cached.key == key: width = cached.width
