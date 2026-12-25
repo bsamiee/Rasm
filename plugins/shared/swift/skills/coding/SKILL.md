@@ -47,7 +47,7 @@ Signatures state failure, isolation, and ownership. A function taking a closure 
 
 - Values a body would read from its process (`Date`, `Locale`, `Calendar`, `UUID`, clock, random generator) are parameters a composition root fills
 - `NonisolatedNonsendingByDefault` makes caller isolation the default for nonisolated async functions
-- `Dictionary` and `Set` order differs between equal values, `hashValue` between processes, so output and effects sort keys or read `OrderedDictionary`
+- `Dictionary` and `Set` order differs between equal values, `hashValue` between processes, so output sorts its keys or reads an `OrderedDictionary`
 - Key path literals convert to `@Sendable` functions, and a stored path crossing isolation is `any KeyPath<Root, Value> & Sendable`
 - Enum constructors are functions of their associated values, so `zip(ids, dates).map(Event.placed)` builds cases without a closure
 - Function references keep every parameter, so `map(parse)` fails where `parse` defaults its second

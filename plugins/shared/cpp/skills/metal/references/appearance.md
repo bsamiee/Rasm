@@ -10,6 +10,7 @@ Group settings by what a caller changes together. A preset is a set of values fo
 - Carry authored fields through a named layout to their use in shading, sampling, or composition
 - Supply an editable response curve when a value changes how an effect responds to position, luminance, or time
 - Keep display exposure, light intensity, and geometric coverage independent when they act at different stages
+- Apply a quality budget to sample counts and resolution, as one scaling radii or distances changes an effect's look on battery
 - Bind values that change during interaction as uniforms, per-element data, or textures according to their rate of variation
 - Put algorithm choices that change resources or execution stages in the pass that selects their pipeline
 
@@ -73,6 +74,7 @@ Use elapsed scene time for authored motion, frame duration for integration, and 
 - Derive global phase within its period before narrowing time when an unbounded counter would stop changing at frame precision
 - Reproject history from current samples into previous content coordinates and account for motion of the field as well as the camera
 - Reject history at disocclusions and reset it when the projection or scene continuity changes
+- Hold flicker, strobes, and lightning steady under the system setting against flashing (`accessibilityDimFlashingLights`)
 - Clamp reused history against the current neighborhood in a compatible linear domain when lighting or coverage changes
 - Rotate history after its producing submission commits and invalidate history from a failed submission
 

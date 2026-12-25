@@ -47,6 +47,8 @@ For placement heaps, derive byte ranges with `heapBufferSizeAndAlignWithLength:o
 - Resolve overlapping storage through texture parents, buffer-backed views, IOSurface planes, and placement heap ranges
 - Track distinct nonaliasable allocations in automatic heaps independently
 - Record byte and subresource ranges when the backing layout exposes them
+- State the uses a texture has and no more, as `shaderWrite`, `pixelFormatView`, and `unknown` turn lossless compression off before Apple10
+- Shared textures a CPU fills keep a CPU layout, so `optimizeContentsForGPUAccess:` or a copy into private storage precedes repeated reads
 - Order an old allocation's final access before a new alias's first access with `MTL4VisibilityOptionResourceAlias`
 - Barrier against `MTLStageResourceState` after a sparse mapping update
 
@@ -151,6 +153,7 @@ inline auto make_timestamp_heap(MTL::Device* device, NS::UInteger count, NS::Err
 - Pool counter slots, and before a CPU resolve or `invalidateCounterRange:` wait on an `MTLSharedEvent` signalled after the writing commit
 - Metal limits performance counter heaps to 32 per process
 - Request precise granularity for intervals within a pass. Sampling can split dispatches and change overlap
+- Subtract GPU times as `double`, as `float` seconds of host time step by milliseconds after a day of uptime
 - Relaxed timestamps keep the encoder whole and may be grouped at pass boundaries, later entries resolving to 0
 - Bracket each timed dispatch in one encoder. Writes with no dispatch between them share one tick, four at most per encoder, and blits count as none
 - `kernelStartTime` and `kernelEndTime` of an `MTLCommandBuffer` time driver scheduling on the CPU, never kernel execution

@@ -70,6 +70,7 @@ static_assert(__builtin_offsetof(Record, image) == 88 && __builtin_offsetof(Reco
 - Aligned vector fields take a type holding its own alignment, as a binding generator can drop `alignas` on a field and shift every later offset
 - For direct encoding with Tier 2 argument buffers, assign `buffer.gpuAddress` to `weights` and copy the bytes of `texture.gpuResourceID` to `image`
 - Make both referenced resources resident
+- Assertions hold on each side apart, so a library loaded beside its host carries a digest of its headers, compared before the first pipeline
 
 Metal scalar and vector layouts map to these host types:
 
@@ -180,6 +181,7 @@ Partitions reserve a contiguous range per SIMD-group at each end of the output, 
 - Whole-group collectives run before divergent branches. A reduction inside a branch includes only active lanes
 - `threads_per_simdgroup` stays full in a partial SIMD-group, where `simd_sum(1U)` counts the threads that run
 - Mask `simd_ballot` to `[[threads_per_simdgroup]]` before counting votes or selecting broadcast lanes. Bits above the group width are undefined
+- Kernels sizing arrays by their group state `[[required_threads_per_threadgroup(X, Y, Z)]]`, as a maximum lets a smaller group compute wrong values
 - Preserve a pipeline's nonzero `requiredThreadsPerThreadgroup` in every dimension, including indirect dispatches
 - Size flexible groups from the pipeline's `threadExecutionWidth`, `maxTotalThreadsPerThreadgroup`, and scratch requirements
 - Dispatch independent elements with `dispatchThreads:threadsPerThreadgroup:` where the device supports nonuniform groups

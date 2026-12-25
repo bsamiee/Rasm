@@ -88,7 +88,7 @@ Inputs take the shape an event hands its operation, as cost follows input more t
 - Quantities: each quantity code loops over (items, item length, matches, depth, distinct keys) grows alone, as growth in one hides behind another
 - Products: an operation over a pair of inputs runs small with large both ways, and large with large
 - Sizes: at least 4 sizes a constant factor apart span smallest to largest production input, from one generator with one changing number
-- Steps: a size sits on each side of every threshold in the code (buffer, growth step, parallel cutoff), and one past the last cache level
+- Steps: a size sits on each side of every threshold in the code (buffer, growth step, parallel cutoff, clamp), and one past the last cache level
 - Order: keys come in orders callers produce (sorted, reversed, shuffled, read from a like structure), as construction order favors prefetching
 - Variety: a batch holds distinct inputs past what a branch predictor learns, as one literal key or one repeated random array is a predicted input
 - Types: code specialized at run time gets a case over the mix of types its program sends, beside one type alone
@@ -103,6 +103,7 @@ Every case checks its operation's answer against a source outside the measured c
 - Sources: a closed formula over the generator's parameters, an inverse operation, another program, or a published vector
 - Strength: the fastest wrong versions (empty, input returned, last answer returned, half the items) each fail, an inverse alone accepting waste
 - Retained answers: a batch alternates inputs with different answers, as an operation returning its previous result passes on one input
+- Evolving state: a simulation's output differs from every earlier step, as a step returning its input passes a check for finite values
 - Timing: checks run outside the clock on a call after the series, as state kept between calls spoils late ones, or on any call given fresh state
 - Coverage: a digest of every output in a batch catches a wrong answer anywhere, where a check of the last output sees one
 - Path: a case proves it reached its regime (a miss missed, a cache key changed), as a hit reads as a fast miss
