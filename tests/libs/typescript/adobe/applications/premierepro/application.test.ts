@@ -5,6 +5,7 @@ import { ObjectModelError } from '@rasm/object-model/errors';
 import { Specifier } from '@rasm/object-model/specifier';
 import { PremierePro } from '@rasm/premierepro/application';
 import { SearchError } from '@rasm/search/errors';
+import { premiereProContract } from '@rasm/testing-adobe/contracts/premiere-pro';
 import { fakeHostObject } from '@rasm/testing-adobe/fake-host-object';
 import { Effect, Fiber, Option, Stream } from 'effect';
 import { vi } from 'vitest';
@@ -39,12 +40,12 @@ FakePremierePro.suite('PremierePro', (suite) => {
         Effect.fnUntraced(function* () {
             const { Project, sequences, other } = yield* FakePremierePro;
             const { containment } = yield* PremierePro.snapshot;
-            const held = [...sequences, ...other.sequences];
-            const addresses = held.map((sequence) => Option.match(containment.reference(sequence), { onNone: () => '', onSome: ({ specifier }) => specifier }));
+            const allSequences = [...sequences, ...other.sequences];
+            const addresses = allSequences.map((sequence) => Option.match(containment.reference(sequence), { onNone: () => '', onSome: ({ specifier }) => specifier }));
             vi.spyOn(Project, 'getActiveProject').mockResolvedValue(other);
-            const found = yield* Effect.forEach(addresses, (address) => Effect.flatMap(Specifier.parse(address), PremierePro.resolveSequence));
+            const resolvedSequences = yield* Effect.forEach(addresses, (address) => Effect.flatMap(Specifier.parse(address), PremierePro.resolveSequence));
             assert.deepStrictEqual(
-                found.map(({ name }) => name),
+                resolvedSequences.map(({ name }) => name),
                 ['Assembly', 'Final', 'Teaser'],
             );
         }),
@@ -213,3 +214,7 @@ FakePremierePro.suite('PremierePro', (suite) => {
         }),
     );
 });
+
+// --- [CONTRACT]
+
+premiereProContract.onFake(FakePremierePro.layer, { execute: PremierePro.execute, state: FakePremierePro.useSync(({ sequences: [, sequence] }) => ({ project: 'edit', sequence: sequence.guid.toString() })) });
