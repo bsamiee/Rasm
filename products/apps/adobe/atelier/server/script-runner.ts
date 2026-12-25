@@ -1,6 +1,6 @@
 import { AdobeInstallation } from '@rasm/adobe-installation/installation';
 import type { AdobeProduct } from '@rasm/adobe-installation/product';
-import type { Target } from '@rasm/automation-tools/target';
+import type { ApplicationInterface } from '@rasm/automation-tools/application-interface';
 import { ExtendScript } from '@rasm/extendscript/script';
 import type { ScriptEngine } from '@rasm/extendscript/script-engine';
 import { UxpScript } from '@rasm/extendscript/uxp-script';
@@ -34,17 +34,17 @@ const Route = Data.taggedEnum<Route>();
 const makeScriptRunner = Effect.fnUntraced(function* (links: { readonly current: Effect.Effect<readonly EvaluationPeer[]>; readonly changes: Stream.Stream<readonly EvaluationPeer[]> }, identifier: string) {
     const [server, declarations, platform] = yield* Effect.all([AutomationClient, Declarations, Effect.map(Effect.context<FileSystem.FileSystem | Path.Path>(), Context.pick(FileSystem.FileSystem, Path.Path))]);
     const dictionaries = yield* Cache.makeWith(({ href }: { readonly href: string; readonly version: Option.Option<string> }) => server.dictionary({ url: new URL(href) }), { capacity: 128, timeToLive: (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero) });
-    return Effect.fnUntraced(function* ({ row, live }: Pick<Effect.Success<typeof Target.current>, 'row' | 'live'>, code: string) {
+    return Effect.fnUntraced(function* ({ application, live }: ApplicationInterface, code: string) {
         const [peers, { returnEarly }] = yield* Effect.all([links.current, ToolCall]);
-        const serving = (peer: EvaluationPeer) => UxpPeer.runsIn(row)(peer.identity) && peer.serves(UxpPeer.Evaluate);
+        const serving = (peer: EvaluationPeer) => UxpPeer.runsIn(application)(peer.identity) && peer.serves(UxpPeer.Evaluate);
         const found = yield* Option.match(Array.findFirst(peers, serving), {
             onNone: Effect.fnUntraced(function* () {
-                const app = Array.findFirst(Struct.keys(UxpManifest.hosts), (key) => UxpManifest.hosts[key].product === row.product);
+                const app = Array.findFirst(Struct.keys(UxpManifest.hosts), (key) => UxpManifest.hosts[key].product === application.product);
                 const listed = yield* Effect.updateContext(app.pipe(Option.map(UxpPackage.listInstalled), Effect.transposeOption), (current: Context.Context<never>) => Context.merge(platform, current));
                 const plugged = Option.getOrElse(listed, Array.empty)
                     .filter(({ pluginId, status }) => pluginId.startsWith(`${identifier}.`) && status === 'enabled')
-                    .some(({ hostMinVersion }) => hostMinVersion !== undefined && Option.exists(row.version, Order.isGreaterThanOrEqualTo(AdobeInstallation.VersionOrder)(hostMinVersion)));
-                const stated = yield* Option.exists(Record.get(SCRIPTS, row.product), ({ language }) => language !== undefined) || !plugged ? dictionaries.pipe(Cache.get({ href: row.url.href, version: Option.firstSomeOf([row.build, row.version]) }), Effect.asSome) : Effect.succeedNone;
+                    .some(({ hostMinVersion }) => hostMinVersion !== undefined && Option.exists(application.version, Order.isGreaterThanOrEqualTo(AdobeInstallation.VersionOrder)(hostMinVersion)));
+                const stated = yield* Option.exists(Record.get(SCRIPTS, application.product), ({ language }) => language !== undefined) || !plugged ? dictionaries.pipe(Cache.get({ href: application.url.href, version: Option.firstSomeOf([application.build, application.version]) }), Effect.asSome) : Effect.succeedNone;
                 const command = Option.flatMap(stated, ({ script }) => script);
                 const commands = Option.toArray(stated).flatMap(({ command: entries }) => entries.map(Struct.get('name')));
                 const languageRoute = Option.flatMap(command, ({ parameters }) =>
@@ -60,31 +60,31 @@ const makeScriptRunner = Effect.fnUntraced(function* (links: { readonly current:
                         Option.zipWith(stated, command, ({ suite }) =>
                             Route.Script({
                                 engine: Array.findFirst(Record.values(SCRIPTS), (script) => suite.some((held) => held.code === script.suite)).pipe(
-                                    Option.orElse(() => Option.filter(Record.get(SCRIPTS, row.product), ({ language }) => language === undefined)),
+                                    Option.orElse(() => Option.filter(Record.get(SCRIPTS, application.product), ({ language }) => language === undefined)),
                                     Option.match({ onNone: () => EXTENDSCRIPT, onSome: Struct.get('engine') }),
                                 ),
                                 given: {},
                             }),
                         ),
                     ]),
-                    SearchError.from({ _tag: 'Missing' }, `linked plugin or script command in the dictionary of ${row.name}`, { candidates: commands }),
+                    SearchError.from({ _tag: 'Missing' }, `linked plugin or script command in the dictionary of ${application.name}`, { candidates: commands }),
                 );
             }),
             onSome: (peer) => Effect.succeed(Route.Linked({ peer })),
         });
         const script = yield* (found._tag === 'Script' ? found.engine : UxpScript).compile(code);
-        yield* declarations.check(row, script.program);
+        yield* declarations.check(application, script.program);
         const evaluate = (peer: EvaluationPeer) => Effect.catchTag(peer.client.evaluate({ code: script.source.text, label: script.label }), 'ObjectModelError', (error) => script.locate(error));
-        const exited = Effect.andThen(server.exit(live.instance), ObjectModelError.unavailable(`linked plugin of ${row.name}`)());
-        const awaited = links.changes.pipe(Stream.flattenIterable, Stream.filter(serving), Stream.runHead, Effect.flatMap(Effect.fromOption(ObjectModelError.unavailable(`linked plugin of ${row.name}`))));
+        const exited = Effect.andThen(server.exit(live.instance), ObjectModelError.unavailable(`linked plugin of ${application.name}`)());
+        const awaited = links.changes.pipe(Stream.flattenIterable, Stream.filter(serving), Stream.runHead, Effect.flatMap(Effect.fromOption(ObjectModelError.unavailable(`linked plugin of ${application.name}`))));
         return yield* Route.$match(found, {
             Linked: ({ peer }) => evaluate(peer),
-            Unlinked: ({ _tag }) => Stream.succeed({ application: row.name, route: _tag }).pipe(returnEarly, Effect.andThen(awaited), Effect.raceFirst(exited), Effect.flatMap(evaluate)),
+            Unlinked: ({ _tag }) => Stream.succeed({ application: application.name, route: _tag }).pipe(returnEarly, Effect.andThen(awaited), Effect.raceFirst(exited), Effect.flatMap(evaluate)),
             Script: Effect.fnUntraced(function* ({ given }) {
                 const { reply, written, released } = yield* server.execute({ instance: live.instance, arguments: { direct: script.source.text, ...given } });
                 const result = yield* script
                     .decode(Schema.Json)(reply)
-                    .pipe(Effect.catchTag('SchemaError', ObjectModelError.refused(`${row.name} script reply`)));
+                    .pipe(Effect.catchTag('SchemaError', ObjectModelError.refused(`${application.name} script reply`)));
                 return { result, written, ...(released !== undefined && { released }) };
             }),
         });

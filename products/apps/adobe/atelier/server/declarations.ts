@@ -1,6 +1,8 @@
+import { AdobeInstallation } from '@rasm/adobe-installation/installation';
 import type { AdobeProduct } from '@rasm/adobe-installation/product';
 import type { CompiledScript } from '@rasm/extendscript/compiled-script';
-import { ApplicationCatalog } from '@rasm/macos-automation/application/catalog.node';
+import type { ApplicationCatalog } from '@rasm/macos-automation/application/catalog.node';
+import { AutomationClient } from '@rasm/macos-automation/client';
 import { Server } from '@rasm/mcp/server';
 import { ToolCall } from '@rasm/mcp/tool-call';
 import { Declaration } from '@rasm/object-model/declaration';
@@ -18,10 +20,11 @@ const Host = Schema.Literals(Array.map(DECLARED, Struct.get('host')));
 
 class Declarations extends Context.Service<Declarations>()('@rasm/atelier/declarations', {
     make: Effect.gen(function* () {
-        const [{ entries }, server] = yield* Effect.all([ApplicationCatalog, Server]);
+        const [{ installed }, { identify }, server] = yield* Effect.all([AutomationClient, AdobeInstallation, Server]);
         const catalogs = yield* Effect.forEach(DECLARED, ({ code, host, declarations }) =>
             Effect.gen(function* () {
-                const row = Array.findFirst(yield* entries, ({ product }) => product === code);
+                const { installations } = yield* installed.get;
+                const row = Array.findFirst(yield* identify(installations), ({ product }) => product === code);
                 return yield* declarations(Option.getOrUndefined(row));
             }).pipe(
                 cacheSuccess,
@@ -32,7 +35,7 @@ class Declarations extends Context.Service<Declarations>()('@rasm/atelier/declar
         return {
             index: (host: string) => Effect.map(catalogOf(host), Struct.get('index')),
             declaration: (host: string, name: string) => Effect.flatMap(catalogOf(host), (catalog) => catalog.declaration(name)),
-            check: (row: Effect.Success<typeof entries>[number], program: CompiledScript['program']) =>
+            check: (row: typeof ApplicationCatalog.Application.Type, program: CompiledScript['program']) =>
                 Option.match(
                     Record.get(products, row.product).pipe(
                         Option.map(Struct.get('host')),

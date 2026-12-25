@@ -2,101 +2,151 @@ import { Host } from '@rasm/darwin/host';
 import { Launchd } from '@rasm/darwin/launchd';
 import { KernelStatistics } from '@rasm/darwin/telemetry/kernel-statistics';
 import { UnifiedLog } from '@rasm/darwin/telemetry/unified-log';
+import { ApplicationCatalog } from '@rasm/macos-automation/application/catalog.node';
+import { Capture } from '@rasm/macos-automation/capture';
 import { AutomationClient } from '@rasm/macos-automation/client';
 import { InterfaceMaps } from '@rasm/macos-automation/interface/maps.node';
 import { Cli } from '@rasm/mcp/cli.node';
 import type { Handle } from '@rasm/mcp/handle';
 import { Server } from '@rasm/mcp/server';
-import { ToolCall } from '@rasm/mcp/tool-call';
+import { SearchError } from '@rasm/search/errors';
 import { NodeTelemetry } from '@rasm/telemetry/telemetry.node';
-import { Array, Context, Duration, Effect, Layer, Option, type Path, Record, Struct } from 'effect';
-import { type McpServer, type Tool, Toolkit } from 'effect/ai';
-import type { Command } from 'effect/cli';
+import { Array, Cause, Config, Context, Duration, Effect, Layer, Option, Path, Record, Struct } from 'effect';
+import { type Tool, Toolkit } from 'effect/ai';
+import { type Command, Flag, GlobalFlag } from 'effect/cli';
 import { SecureRandom } from 'effect/crypto';
+import type { ApplicationInterface } from '#/application-interface';
 import { AutomationToolsError } from '#/errors';
 import { act } from '#/handlers/act';
 import { applications } from '#/handlers/applications';
 import { diagnostics } from '#/handlers/diagnostics';
 import { inspect } from '#/handlers/inspect';
 import { view } from '#/handlers/view';
-import { Integration } from '#/integration';
 import { notices } from '#/notices';
 import { ShownImages } from '#/shown-images';
+import { drivingApplications } from '#/skill';
 import { Target } from '#/target';
-import { Tools } from '#/tools';
+import { AutomationTools } from '#/tools';
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+type Tools = (typeof AutomationTools)['tools'];
+interface Script {
+    readonly description: string;
+    readonly run: (target: ApplicationInterface, code: string) => Effect.Effect<Tool.Success<Tools['execute_script']>, Error, AutomationClient>;
+}
+interface Options extends NonNullable<Parameters<typeof Target.make>[0]>, Omit<Parameters<typeof diagnostics>[0], 'serverLogs'> {
+    readonly tools?: readonly (keyof Tools)[] | undefined;
+    readonly descriptions?: Readonly<Partial<Record<Exclude<keyof Tools, 'execute_script'>, string>>> | undefined;
+    readonly script?: Script | undefined;
+    readonly render?: Parameters<typeof view>[0];
+    readonly longestSide?: typeof Capture.LongestSide.Type | undefined;
+}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const bind = <P, A, E, R>(run: (given: P) => Effect.Effect<A, E, R | Handle>) => Effect.map(Effect.context<R>(), (built) => (given: P) => Effect.updateContext(run(given), (request: Context.Context<Handle>) => Context.merge(built, request)));
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-const darwin = Layer.mergeAll(Launchd.layer, Host.layer, UnifiedLog.layer, KernelStatistics.layer);
 const clipboard = Effect.fnUntraced(function* () {
-    const [
-        client,
-        {
-            live: { instance },
-        },
-    ] = yield* Effect.all([AutomationClient, Target.current]);
+    const [client, { current, condition }] = yield* Effect.all([AutomationClient, Target]);
+    const { live } = yield* current;
+    const { instance } = live;
     const pasteboard = yield* client.pasteboard({ content: true });
     const refs = yield* client.intern({ instance, locators: [pasteboard.locator] });
-    const ref = yield* Effect.fromOption(Array.head(refs), () => AutomationToolsError.of({ _tag: 'NotInterned' }, Tools.clipboard.name));
-    return { clipboard: { ...pasteboard, ref }, ...(yield* Target.condition([instance])) };
+    const ref = yield* Effect.fromOption(Array.head(refs), () => AutomationToolsError.of({ _tag: 'NotInterned' }, AutomationTools.tools.clipboard.name));
+    return { clipboard: { ...pasteboard, ref }, ...(yield* condition([instance])) };
 }, Effect.scoped);
-const executeScript = Effect.fnUntraced(function* ({ code }: Tool.Parameters<typeof Tools.execute_script>) {
-    const [target, { script }, { returnEarly }] = yield* Effect.all([Target.current, Integration, ToolCall]);
-    yield* returnEarly(yield* Target.ends);
-    return yield* script.run(target, code);
-}, Effect.scoped);
-const toolkit = (rendersObjects: boolean) => Toolkit.make(Tools.applications, Tools.view(rendersObjects), Tools.inspect, Tools.clipboard, Tools.act, Tools.execute_script, Tools.diagnostics);
-const handlers = Effect.all({ applications: bind(applications), view: bind(view), inspect: bind(inspect), clipboard: bind(clipboard), act: bind(act), execute_script: bind(executeScript), diagnostics: bind(diagnostics) });
+const executeScript = (run: Script['run']) =>
+    Effect.fnUntraced(function* ({ code }: Tool.Parameters<Tools['execute_script']>) {
+        const { current, returnEarly } = yield* Target;
+        const target = yield* current;
+        yield* returnEarly(target.application, target.live.instance);
+        return yield* run(target, code);
+    }, Effect.scoped);
+const scriptCommand: Script = {
+    description: 'code is the direct parameter of the script command in the target dictionary',
+    run: Effect.fnUntraced(function* ({ application, live }, code) {
+        const client = yield* AutomationClient;
+        const { script, command } = yield* client.dictionary({ url: application.url });
+        yield* Effect.fromOption(script, SearchError.from({ _tag: 'Missing' }, `script command in the dictionary of ${application.name}`, { candidates: command.map(Struct.get('name')) }));
+        const { reply, ...ran } = yield* client.execute({ instance: live.instance, arguments: { direct: code } });
+        return { result: Option.some(reply), ...ran };
+    }),
+};
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+const longestSideSetting = GlobalFlag.Setting('longest-side')({
+    flag: Flag.Int('longest-side').pipe(Flag.withSchema(Capture.LongestSide), Flag.withFallbackConfig(Config.schema(Capture.LongestSide, ['longest', 'side'])), Flag.withDefault(ShownImages.LongestSide.defaultValue()), Flag.withDescription('Longest side in pixels of each image a view returns')),
+});
+
+const layerNoDeps = ({ tools = Struct.keys(AutomationTools.tools), descriptions, script = scriptCommand, render, source, logs, longestSide, serverLogs }: Options & Pick<Parameters<typeof diagnostics>[0], 'serverLogs'> = {}) => {
+    const offered = { ...AutomationTools.tools, ...(render === undefined && { view: AutomationTools.viewWithoutObjects }) };
+    const served = Toolkit.make(...tools.map((name) => offered[name]));
+    const handlers = Effect.all({ applications: bind(applications), view: bind(view(render)), inspect: bind(inspect), clipboard: bind(clipboard), act: bind(act), execute_script: bind(executeScript(script.run)), diagnostics: bind(diagnostics({ logs, serverLogs })) });
+    return Server.toolkit(served, { descriptions: { ...descriptions, execute_script: script.description } }).pipe(
+        Layer.provide(AutomationTools.toLayer(handlers)),
+        Layer.merge(notices),
+        Layer.merge(drivingApplications),
+        Layer.provideMerge(Target.layer({ source })),
+        Layer.provide([SecureRandom.layerWebCrypto, longestSide === undefined ? Layer.empty : Layer.succeed(ShownImages.LongestSide, longestSide)]),
+    );
+};
+
 const AutomationToolkit = {
-    settings: [ShownImages.LongestSide] as const,
-    layer: ({ descriptions, ...given }: { readonly descriptions?: Readonly<Partial<Record<Exclude<keyof ReturnType<typeof toolkit>['tools'], typeof Tools.execute_script.name>, string>>> } & Partial<(typeof Integration)['Service']> = {}): Layer.Layer<
-        never,
-        Layer.Error<ReturnType<typeof InterfaceMaps.layer>>,
-        Layer.Services<ReturnType<typeof InterfaceMaps.layer>> | Layer.Services<typeof Target.layer> | Context.Service.Identifier<typeof ShownImages.LongestSide> | Cli | Host | Path.Path | McpServer.McpServer | McpServer.McpRequest.From<'Requires', Handle>
-    > => {
-        const integration = { ...Integration.defaultValue(), ...given };
-        const tools = toolkit(integration.render !== undefined);
-        return Server.toolkit(tools, { descriptions: { ...descriptions, [Tools.execute_script.name]: integration.script.description } }).pipe(
-            Layer.provide(tools.toLayer(handlers)),
-            Layer.merge(notices),
-            Layer.provide(Target.layer),
-            Layer.provide(Layer.succeed(Integration, integration)),
-            Layer.provide(Layer.unwrap(Cli.useSync(({ state }) => InterfaceMaps.layer({ folder: state })))),
-            Layer.provide(SecureRandom.layerWebCrypto),
-        );
-    },
-    serve: <E, R, const Flags extends Parameters<typeof Command.withGlobalFlags>[1] = readonly []>({
-        description,
-        instructions,
-        settings,
-        app,
-    }: {
-        readonly description: string;
-        readonly instructions: readonly string[];
-        readonly settings?: Flags;
-        readonly app: (context: { readonly identifier: string }) => Layer.Layer<never, E, R>;
-    }) =>
-        Launchd.use(({ identifier, version, executable, address, descriptors, exitTimeout, preferences }) => {
-            const exitWindow = Option.map(exitTimeout, Duration.divideUnsafe(2));
-            return Cli.serve({
+    layerNoDeps,
+    layer: <R = never>({ identify, ...options }: Options & NonNullable<Parameters<typeof ApplicationCatalog.layer<Error, R>>[0]> = {}): Layer.Layer<
+        Target | ApplicationCatalog | InterfaceMaps,
+        Layer.Error<typeof Host.layer> | Layer.Error<ReturnType<typeof ApplicationCatalog.layer<Error, R>>> | Layer.Error<ReturnType<typeof InterfaceMaps.layer>>,
+        Cli | Path.Path | Layer.Services<ReturnType<typeof ApplicationCatalog.layer<Error, R>>> | Layer.Services<ReturnType<typeof InterfaceMaps.layer>> | Exclude<Layer.Services<ReturnType<typeof layerNoDeps>>, ApplicationCatalog | InterfaceMaps | Host>
+    > =>
+        Layer.unwrap(
+            Effect.gen(function* () {
+                const [{ logs, state }, path] = yield* Effect.all([Cli, Path.Path]);
+                const url = yield* Effect.orDie(path.toFileUrl(logs));
+                return layerNoDeps({ ...options, serverLogs: [{ url, glob: '*.log' }] }).pipe(Layer.provideMerge([ApplicationCatalog.layer({ identify }), InterfaceMaps.layer({ folder: state })]), Layer.provide(Host.layer));
+            }),
+        ),
+    serve: Effect.fnUntraced(
+        function* <A, E, R, const Settings extends Parameters<typeof Command.withGlobalFlags>[1] = readonly []>({
+            program,
+            registrations,
+            settings,
+            ...server
+        }: {
+            readonly description: string;
+            readonly instructions?: string | undefined;
+            readonly registrations: Layer.Layer<A, E, R>;
+            readonly settings?: Settings | undefined;
+            readonly program?: Pick<Launchd['Service'], 'identifier' | 'version' | 'executable'> | undefined;
+        }) {
+            const job = yield* Layer.build(Launchd.layer).pipe(
+                Effect.map(Context.get(Launchd)),
+                Effect.asSome,
+                Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeedNone),
+            );
+            const { identifier, version, executable } = yield* Effect.fromOption(
+                Option.orElse(Option.fromUndefinedOr(program), () => job),
+                () => new Cause.NoSuchElementError('no launch agent runs this program, state its identifier, version and executable in program'),
+            );
+            const exitWindow = Option.map(Option.flatMap(job, Struct.get('exitTimeout')), Duration.divideUnsafe(2));
+            return yield* Cli.serve({
+                ...server,
                 identifier,
                 version,
-                description,
-                instructions: instructions.join('\n'),
-                settings: [...AutomationToolkit.settings, ...(settings ?? Array.empty<never>())],
-                address: Option.getOrUndefined(address),
-                descriptors: Option.getOrUndefined(descriptors),
-                gracefulShutdownTimeout: Option.getOrUndefined(exitWindow),
-                provider: preferences,
-                registrations: Layer.provideMerge(app({ identifier }), AutomationClient.layer(executable, Record.getSomes({ forceKillAfter: exitWindow }))),
+                settings: [longestSideSetting, ...(settings ?? Array.empty<never>())],
+                registrations: registrations.pipe(Layer.provide(Layer.effect(ShownImages.LongestSide, longestSideSetting)), Layer.provideMerge(AutomationClient.layer(executable, Record.getSomes({ forceKillAfter: exitWindow })))),
                 ending: AutomationClient.use(Struct.get('ended')),
+                address: Option.getOrUndefined(Option.flatMap(job, Struct.get('address'))),
+                descriptors: Option.getOrUndefined(Option.flatMap(job, Struct.get('descriptors'))),
+                gracefulShutdownTimeout: Option.getOrUndefined(exitWindow),
+                provider: Option.getOrUndefined(Option.map(job, Struct.get('preferences'))),
                 telemetry: NodeTelemetry.layerSystem,
             });
-        }).pipe(Effect.provide(darwin)),
+        },
+        Effect.scoped,
+        Effect.provide([UnifiedLog.layer, KernelStatistics.layer]),
+    ),
 };
 
 // --- [EXPORTS] -------------------------------------------------------------------------

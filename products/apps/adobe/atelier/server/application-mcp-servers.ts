@@ -2,7 +2,6 @@ import { Target } from '@rasm/automation-tools/target';
 import { ApplicationCatalog } from '@rasm/macos-automation/application/catalog.node';
 import type { Instances } from '@rasm/macos-automation/application/instances';
 import { AutomationClient } from '@rasm/macos-automation/client';
-import { ToolCall } from '@rasm/mcp/tool-call';
 import { Upstream } from '@rasm/mcp/upstream';
 import { SearchError } from '@rasm/search/errors';
 import { Array, Duration, Effect, Equivalence, Filter, Function, Option, Record, Result, Stream, Tuple } from 'effect';
@@ -26,7 +25,7 @@ const ApplicationMcpServers = {
     instruction: `A running application's own MCP server adds its tools under its prefix, one of ${new Intl.ListFormat('en', { style: 'narrow' }).format(Record.values(SERVED).map(({ prefix }) => prefix))}.`,
     upstreams: Stream.unwrap(
         Effect.gen(function* () {
-            const [{ changes }, client] = yield* Effect.all([ApplicationCatalog, AutomationClient]);
+            const [{ changes }, client, { returnEarly }] = yield* Effect.all([ApplicationCatalog, AutomationClient, Target]);
             return changes.pipe(
                 Stream.map(Array.filterMap(Filter.fromPredicateOption((row: Listed) => Option.map(Record.get(SERVED, row.product), (served) => Tuple.make(row, served))))),
                 Stream.changesWith(Array.makeEquivalence(Equivalence.mapInput(Equivalence.Struct({ url: Equivalence.mapInput(Equivalence.String, (url: URL) => url.href), version: Option.makeEquivalence(Equivalence.String) }), ([row]: readonly [Listed, (typeof SERVED)[string]]) => row))),
@@ -54,7 +53,7 @@ const ApplicationMcpServers = {
                                 Stream.filterMap(Function.identity),
                                 Stream.map(Function.flow(host, Option.isSome)),
                             ),
-                            onCall: ToolCall.use(({ returnEarly }) => Target.blocking(row.name, (instances) => Array.head(instances.of(row).here)).pipe(Effect.provideService(AutomationClient, client), Effect.flatMap(returnEarly))),
+                            onCall: returnEarly(row),
                         });
                     }),
                 ),

@@ -1,11 +1,10 @@
 import { posix } from 'node:path';
 import { Instance } from '@rasm/macos-automation/application/instance';
-import { Capture } from '@rasm/macos-automation/capture';
+import type { Capture } from '@rasm/macos-automation/capture';
 import { Handle } from '@rasm/mcp/handle';
 import { ToolCall } from '@rasm/mcp/tool-call';
-import { Array, Config, Context, Data, Effect, Equal, HashSet, Match, Number, Option, pipe, Predicate, Record, Result, Struct, Tuple } from 'effect';
+import { Array, Context, Data, Effect, Equal, HashSet, Match, Number, Option, pipe, Predicate, Record, Result, Struct, Tuple } from 'effect';
 import { McpSchema } from 'effect/ai';
-import { Flag, GlobalFlag } from 'effect/cli';
 import { SecureRandom } from 'effect/crypto';
 import { Url } from 'effect/http';
 import { AutomationToolsError } from '#/errors';
@@ -25,9 +24,7 @@ interface Image extends Pick<Instance, 'instance'>, Pick<typeof Capture.Image.Ty
 
 class ShownImages extends Data.Class<{ readonly images: readonly Image[] }> {
     static readonly Current = Context.Reference<ShownImages>('@rasm/automation-tools/shown-images/Current', { defaultValue: () => new ShownImages({ images: [] }) });
-    static readonly LongestSide = GlobalFlag.Setting('longest-side')({
-        flag: Flag.Int('longest-side').pipe(Flag.withSchema(Capture.LongestSide), Flag.withFallbackConfig(Config.schema(Capture.LongestSide, ['longest', 'side'])), Flag.withDefault(1568), Flag.withDescription('Longest side in pixels of each image a view returns')),
-    });
+    static readonly LongestSide = Context.Reference<typeof Capture.LongestSide.Type>('@rasm/automation-tools/shown-images/LongestSide', { defaultValue: () => 1568 });
     static readonly movie = (into: URL, index: number) => (index === 0 ? into : pipe(posix.parse(into.pathname), ({ name, ...path }) => Url.setPathname(into, posix.format({ ...Struct.pick(path, ['root', 'dir', 'ext']), name: `${name}-${index}` }))));
 
     static readonly show = Effect.fnUntraced(function* (source: Capture['source'], taken: readonly (typeof Capture.Image.Type)[], { instance, state, before }: Pick<Instance, 'instance' | 'state'> & { readonly before: Instance['state'] }) {

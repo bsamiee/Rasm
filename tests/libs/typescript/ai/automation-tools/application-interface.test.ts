@@ -2,9 +2,6 @@ import { assert, it } from '@effect/vitest';
 import { assertInstanceOf, assertTrue } from '@effect/vitest/utils';
 import { ApplicationInterface } from '@rasm/automation-tools/application-interface';
 import { AutomationToolsError } from '@rasm/automation-tools/errors';
-import { act } from '@rasm/automation-tools/handlers/act';
-import { inspect } from '@rasm/automation-tools/handlers/inspect';
-import { Target } from '@rasm/automation-tools/target';
 import { Action } from '@rasm/macos-automation/action';
 import { AutomationError } from '@rasm/macos-automation/errors';
 import type { InterfaceElement } from '@rasm/macos-automation/interface/element';
@@ -22,7 +19,7 @@ const resolved = (held: InterfaceOutline, at: number | string) => Effect.fromRes
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const { container, control, entry, installation, instance, open, remembered, target } = FakeApplication;
+const { container, control, entry, instance, open, remembered, target } = FakeApplication;
 const index = (elements: readonly InterfaceElement[], map = InterfaceMap.empty) => InterfaceOutline.make({ instance: instance.instance, tree: { sequence: 0, elements }, map });
 const mapOf = (containers: InterfaceMap['containers']) => new InterfaceMap({ application: InterfaceMap.empty.application, containers });
 const gallery = index([container(1, 'main', { title: 'Canvas', children: [control(12, 'shown', { text: 'Live' })] })], mapOf({ closed: entry('Gallery', { past: remembered('Past') }) }));
@@ -35,7 +32,7 @@ it.effect.each(['Inspect', 'Act refresh'] as const)('%s reads only the known con
         const main = container(1, 'main', { title: 'Inbox', children: [] });
         const subject = control(3, 'subject', { text: 'Subject', kind: 'text' });
         const draft = container(2, 'draft', { title: 'New Message', children: [subject] });
-        const { run } = yield* open({
+        const { call } = yield* open({
             read: (scope) =>
                 Ref.update(scopes, Array.append(scope)).pipe(
                     Effect.as(
@@ -48,10 +45,9 @@ it.effect.each(['Inspect', 'Act refresh'] as const)('%s reads only the known con
                 ),
             client: { act: () => Effect.succeed({ outcomes: [Result.succeed(Action.StepOutcome.make({ proof: 'value' }))], state: instance.state, released: [] }) },
         });
-        yield* run(Target.set({ row: installation, instance: instance.instance }));
-        yield* run(target.read());
+        yield* call('applications', { action: 'open', application: instance.instance });
         yield* Ref.set(scopes, []);
-        yield* operation === 'Inspect' ? run(inspect({ in: draft.ref })) : run(act({ steps: [{ _tag: 'press', at: subject.ref, to: 'Hello' }] }));
+        yield* operation === 'Inspect' ? call('inspect', { in: draft.ref }) : call('act', { steps: [{ at: subject.ref, to: 'Hello' }] });
         assert.deepStrictEqual(yield* Ref.get(scopes), [{ _tag: 'container', ref: draft.ref }]);
     }),
 );

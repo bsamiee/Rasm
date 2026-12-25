@@ -16,15 +16,14 @@ import { AutomationRpcs } from '@rasm/macos-automation/rpcs';
 import { Annotations } from '@rasm/mcp/annotations';
 import { Handle } from '@rasm/mcp/handle';
 import { Array, Context, Effect, Record, Schema, SchemaGetter, SchemaTransformation, Struct } from 'effect';
-import { Tool } from 'effect/ai';
+import { Tool, Toolkit } from 'effect/ai';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
 const DISJUNCTION = new Intl.ListFormat('en', { type: 'disjunction' });
-const frames = 6;
 const HIDDEN = { container: ['locator'], control: ['locator', 'positional'], option: [] } as const;
 const IDENTIFIED_BY = { document: 'Document URL a result prints', object: 'object specifier' } as const;
-const rows = 20;
+const PAGES = { keyFrames: 6, rows: 20 } as const;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -149,7 +148,7 @@ const parameters = (shown: Schema.Literals<readonly (typeof Shown.literals)[numb
         annotations: Schema.optionalKey(Schema.Boolean.annotate({ description: 'Draws the frame and reference of each control' })),
         text: Schema.optionalKey(Schema.Boolean.annotate({ description: 'Reads on-screen text with clickable coordinates' })),
         duration: Schema.optionalKey(Capture.fields.mode.cases.recording.fields.duration.pipe(Schema.annotateEncoded({ description: 'Milliseconds of recording, returned as key frames' }))),
-        frames: Capture.fields.mode.cases.recording.fields.keyFrameLimit.annotate({ description: 'Maximum key frames, 1 the last state' }).pipe(Schema.withDecodingDefaultKey(Effect.succeed(frames))),
+        frames: Capture.fields.mode.cases.recording.fields.keyFrameLimit.annotate({ description: 'Maximum key frames, 1 the last state' }).pipe(Schema.withDecodingDefaultKey(Effect.succeed(PAGES.keyFrames))),
         into: Schema.optionalKey(Movie.pipe(Schema.annotateEncoded({ description: 'Path the recording is also written to, .mov or .mp4' }))),
     }).check(
         Schema.makeFilter(({ of, id, space, annotations = false, text = false, duration, into }) => [
@@ -208,7 +207,7 @@ const view = Tool.make('view', {
 const inspect = Tool.make('inspect', {
     description: 'Reads or searches the target interface, or asks macOS which accessible element is at a point',
     parameters: Schema.Struct({
-        in: Schema.optionalKey(At.annotate({ description: `Window for a point hit test. For an interface read, container or control read in full: menu items, ${rows} rows of a collection, text runs, control actions.` })),
+        in: Schema.optionalKey(At.annotate({ description: `Window for a point hit test. For an interface read, container or control read in full: menu items, ${PAGES.rows} rows of a collection, text runs, control actions.` })),
         at: Schema.optionalKey(InterfaceElement.Point.annotate({ description: 'Point [x, y] to hit test. Access depends on what the application exposes through macOS Accessibility.' })),
         space: Space,
         find: Schema.optionalKey(Schema.String.annotate({ description: 'Text of labels, values, and help' })),
@@ -237,84 +236,82 @@ const inspect = Tool.make('inspect', {
     ...shared,
 }).annotateMerge(Context.make(Tool.Readonly, true).pipe(Context.add(Annotations.AlwaysLoad, true), Context.add(Annotations.Instructions, ['Search with inspect find before opening a menu or dialog, act takes each ref or path it prints.'])));
 
-const Tools = {
-    applications,
-    view: (rendersObjects: boolean) => view.setParameters(parameters(Schema.Literals(Shown.literals.filter((shown) => rendersObjects || shown !== 'object')))),
-    inspect,
-    clipboard: Tool.make('clipboard', { description: 'Reads the clipboard with the reference a press step takes as to, copying its text', success: Schema.Struct({ clipboard: Pasteboard.mapFields(Struct.assign({ ref: InterfaceElement.Ref })), ...condition }), ...shared }).annotate(Tool.Readonly, true),
-    act: Tool.make('act', {
-        description: 'Runs steps in the target application in order until a step fails, goes unanswered, or the application exits. Use at for an element action, pointer for a position or gesture, and text or key for typing or a shortcut.',
-        parameters: Schema.Struct({
-            steps: Schema.Array(Step).check(Schema.isMinLength(1)),
-            through: Action.fields.through.annotate({ description: 'Last macOS route allowed for this call. Use window to allow targeted window input while excluding temporary focus.' }),
-            record: Schema.optionalKey(Schema.Boolean.annotate({ description: 'Returns key frames of the run' })),
-            into: Schema.optionalKey(Movie.pipe(Schema.annotateEncoded({ description: 'Path the run is recorded to beside its key frames, .mov or .mp4, a recording begun at a later step taking its index as suffix' }))),
-            observe: Action.fields.observe.annotate({ description: 'Requests diagnostics on failed or stalled runs, files written, the front for a step that needs its application there, pixel change, or pasteboard metadata. Choose pasteboardText to also request readable text.' }),
-        }),
-        success: Schema.Struct({
-            steps: Schema.Array(Schema.Struct({ index: Schema.Natural, opener: omitDefault(Schema.Boolean, false), outcome: Action.Outcome.fields.outcomes.value })),
-            diagnosis: Action.Outcome.fields.diagnosis.schema.pipe(Schema.revealCodec, Schema.optionalKey),
-            ...Struct.pick(Action.Outcome.fields, ['state', 'pasteboardChange', 'released']),
-            written: Schema.URL.pipe(Schema.Array, Schema.optionalKey),
-            pasteboard: Schema.optionalKey(AutomationError.Result(Pasteboard)),
-            frames: omitDefault.optional(Schema.Array(ShownImage), []),
-            unread: omitDefault.optional(Schema.Array(AutomationError.Thrown).annotate({ description: 'Written files or key frames of a part of the run that could not be read, beside those that could' }), []),
-            movies: omitDefault.optional(Schema.Array(Schema.URL), []),
-            events: omitDefault(Schema.Array(InstanceEvent.fields.change), []),
-            ...condition,
-        }),
-        ...shared,
-    }).annotateMerge(
-        Context.make(Tool.Destructive, true).pipe(
-            Context.add(Tool.OpenWorld, false),
-            Context.add(Annotations.AlwaysLoad, true),
-            Context.add(Annotations.Instructions, [
-                `A failed step's reason names the next call: ${(
-                    [
-                        { reasons: ['notOpen', 'absent', 'undelivered'], next: inspect.name },
-                        { reasons: ['noChangeSeen', 'unansweredMayHaveRun', 'outsideWindow'], next: `${view.name} of front` },
-                        { reasons: ['noBackingStore'], next: `${applications.name} open with activate` },
-                        { reasons: ['startsWindowDrag'], next: 'press with to' },
-                        { reasons: ['foregroundRequired'], next: 'act with observe foreground' },
-                        { reasons: ['hardwareButtonHeld'], next: 'the same step again' },
-                        { reasons: ['alreadyRunning'], next: `${applications.name} open with new` },
-                    ] satisfies readonly { readonly reasons: readonly Exclude<AutomationError['reason']['_tag'], 'cancelled' | 'ended' | 'foreign' | 'reported'>[]; readonly next: string }[]
-                )
-                    .map(({ reasons, next }) => `${DISJUNCTION.format(reasons)} -> ${next}`)
-                    .join('; ')}.`,
-                'Steps act on the target behind other applications, so open without activate and observe foreground only where a reason names it.',
-            ]),
-        ),
+const clipboard = Tool.make('clipboard', { description: 'Reads the clipboard with the reference a press step takes as to, copying its text', success: Schema.Struct({ clipboard: Pasteboard.mapFields(Struct.assign({ ref: InterfaceElement.Ref })), ...condition }), ...shared }).annotate(Tool.Readonly, true);
+const act = Tool.make('act', {
+    description: 'Runs steps in the target application in order until a step fails, goes unanswered, or the application exits. Use at for an element action, pointer for a position or gesture, and text or key for typing or a shortcut.',
+    parameters: Schema.Struct({
+        steps: Schema.Array(Step).check(Schema.isMinLength(1)),
+        through: Action.fields.through.annotate({ description: 'Last macOS route allowed for this call. Use window to allow targeted window input while excluding temporary focus.' }),
+        record: Schema.optionalKey(Schema.Boolean.annotate({ description: 'Returns key frames of the run' })),
+        into: Schema.optionalKey(Movie.pipe(Schema.annotateEncoded({ description: 'Path the run is recorded to beside its key frames, .mov or .mp4, a recording begun at a later step taking its index as suffix' }))),
+        observe: Action.fields.observe.annotate({ description: 'Requests diagnostics on failed or stalled runs, files written, the front for a step that needs its application there, pixel change, or pasteboard metadata. Choose pasteboardText to also request readable text.' }),
+    }),
+    success: Schema.Struct({
+        steps: Schema.Array(Schema.Struct({ index: Schema.Natural, opener: omitDefault(Schema.Boolean, false), outcome: Action.Outcome.fields.outcomes.value })),
+        diagnosis: Action.Outcome.fields.diagnosis.schema.pipe(Schema.revealCodec, Schema.optionalKey),
+        ...Struct.pick(Action.Outcome.fields, ['state', 'pasteboardChange', 'released']),
+        written: Schema.URL.pipe(Schema.Array, Schema.optionalKey),
+        pasteboard: Schema.optionalKey(AutomationError.Result(Pasteboard)),
+        frames: omitDefault.optional(Schema.Array(ShownImage), []),
+        unread: omitDefault.optional(Schema.Array(AutomationError.Thrown).annotate({ description: 'Written files or key frames of a part of the run that could not be read, beside those that could' }), []),
+        movies: omitDefault.optional(Schema.Array(Schema.URL), []),
+        events: omitDefault(Schema.Array(InstanceEvent.fields.change), []),
+        ...condition,
+    }),
+    ...shared,
+}).annotateMerge(
+    Context.make(Tool.Destructive, true).pipe(
+        Context.add(Tool.OpenWorld, false),
+        Context.add(Annotations.AlwaysLoad, true),
+        Context.add(Annotations.Instructions, [
+            `A failed step's reason names the next call: ${(
+                [
+                    { reasons: ['notOpen', 'absent', 'undelivered'], next: inspect.name },
+                    { reasons: ['noChangeSeen', 'unansweredMayHaveRun', 'outsideWindow'], next: `${view.name} of front` },
+                    { reasons: ['noBackingStore'], next: `${applications.name} open with activate` },
+                    { reasons: ['startsWindowDrag'], next: 'press with to' },
+                    { reasons: ['foregroundRequired'], next: 'act with observe foreground' },
+                    { reasons: ['hardwareButtonHeld'], next: 'the same step again' },
+                    { reasons: ['alreadyRunning'], next: `${applications.name} open with new` },
+                ] satisfies readonly { readonly reasons: readonly Exclude<AutomationError['reason']['_tag'], 'cancelled' | 'ended' | 'foreign' | 'reported'>[]; readonly next: string }[]
+            )
+                .map(({ reasons, next }) => `${DISJUNCTION.format(reasons)} -> ${next}`)
+                .join('; ')}.`,
+            'Steps act on the target behind other applications, so open without activate and observe foreground only where a reason names it.',
+        ]),
     ),
-    execute_script: Tool.make('execute_script', {
-        description: 'Runs code in the target and returns its result, or returns early at a prompt, hang, or exit',
-        parameters: Schema.Struct({ code: Schema.String }),
-        success: Schema.Struct({ result: Schema.OptionFromOptionalKey(Schema.Json), written: omitDefault.optional(Action.WrittenFiles, []), released: Schema.optionalKey(AutomationError.Thrown) }),
-        ...shared,
-    }).annotate(Tool.OpenWorld, false),
-    diagnostics: Tool.make('diagnostics', {
-        description: 'Reads newest log lines of this client, or of an application beside its crash and hang reports, samples, and unified log entries',
-        parameters: Schema.Struct({
-            application: Schema.optionalKey(Schema.String.annotate({ description: 'This client when absent' })),
-            since: Schema.optionalKey(AutomationRpcs.Diagnostics.payloadSchema.fields.since.schema.pipe(Schema.annotateEncoded({ description: 'Milliseconds back, at most to instance launch' }))),
-            limit: AutomationRpcs.Diagnostics.payloadSchema.fields.limit.annotate({ description: 'Maximum entries of each kind' }).pipe(Schema.withDecodingDefaultKey(Effect.succeed(50))),
-            find: AutomationRpcs.Diagnostics.payloadSchema.fields.find.annotate({ description: 'Text in log lines and entries, ignoring case' }),
+);
+const executeScript = Tool.make('execute_script', {
+    description: 'Runs code in the target and returns its result, or returns early at a prompt, hang, or exit',
+    parameters: Schema.Struct({ code: Schema.String }),
+    success: Schema.Struct({ result: Schema.OptionFromOptionalKey(Schema.Json), written: omitDefault.optional(Action.WrittenFiles, []), released: Schema.optionalKey(AutomationError.Thrown) }),
+    ...shared,
+}).annotate(Tool.OpenWorld, false);
+const diagnostics = Tool.make('diagnostics', {
+    description: 'Reads newest log lines of this client, or of an application beside its crash and hang reports, samples, and unified log entries',
+    parameters: Schema.Struct({
+        application: Schema.optionalKey(Schema.String.annotate({ description: 'This client when absent' })),
+        since: Schema.optionalKey(AutomationRpcs.Diagnostics.payloadSchema.fields.since.schema.pipe(Schema.annotateEncoded({ description: 'Milliseconds back, at most to instance launch' }))),
+        limit: AutomationRpcs.Diagnostics.payloadSchema.fields.limit.annotate({ description: 'Maximum entries of each kind' }).pipe(Schema.withDecodingDefaultKey(Effect.succeed(50))),
+        find: AutomationRpcs.Diagnostics.payloadSchema.fields.find.annotate({ description: 'Text in log lines and entries, ignoring case' }),
+    }),
+    success: AutomationRpcs.Diagnostics.successSchema.mapFields(
+        Struct.evolve({
+            reports: () => omitDefault(Schema.Array(Instance.CrashReport), []),
+            samples: () => omitDefault(Schema.Array(Schema.URL), []),
+            logs: (logs) => Schema.Array(logs.value.mapFields(({ file }) => ({ file, entry: Schema.Union([LogRecord, Schema.String]) }))),
+            unreadable: () => omitDefault(Schema.Array(AutomationError.Json), []),
         }),
-        success: AutomationRpcs.Diagnostics.successSchema.mapFields(
-            Struct.evolve({
-                reports: () => omitDefault(Schema.Array(Instance.CrashReport), []),
-                samples: () => omitDefault(Schema.Array(Schema.URL), []),
-                logs: (logs) => Schema.Array(logs.value.mapFields(({ file }) => ({ file, entry: Schema.Union([LogRecord, Schema.String]) }))),
-                unreadable: () => omitDefault(Schema.Array(AutomationError.Json), []),
-            }),
-        ),
-        ...shared,
-    }).annotate(Tool.Readonly, true),
-    LogRecord,
-    frames,
-    rows,
-} as const;
+    ),
+    ...shared,
+}).annotate(Tool.Readonly, true);
+
+class AutomationTools extends Toolkit.make(applications, view, inspect, clipboard, act, executeScript, diagnostics) {
+    static readonly pages = PAGES;
+    static readonly LogRecord = LogRecord;
+    static readonly viewWithoutObjects = view.setParameters(parameters(Shown.pick(['front', 'all', 'document'])));
+}
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Tools };
+export { AutomationTools };

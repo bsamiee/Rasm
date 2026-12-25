@@ -6,12 +6,12 @@ import { InterfaceDescription } from '@rasm/macos-automation/interface/descripti
 import type { InterfaceElement } from '@rasm/macos-automation/interface/element';
 import { InterfaceMaps } from '@rasm/macos-automation/interface/maps.node';
 import { InterfaceOutline } from '@rasm/macos-automation/interface/outline';
+import type { InterfaceSource } from '@rasm/macos-automation/interface/source';
 import { InterfaceTree } from '@rasm/macos-automation/interface/tree';
 import { Handle } from '@rasm/mcp/handle';
 import { Array, Context, Data, Effect, Filter, Function, HashMap, Number, Option, Predicate, Result, Struct } from 'effect';
 import { McpSchema } from 'effect/ai';
 import { AutomationToolsError } from '#/errors';
-import { Integration } from '#/integration';
 import { ShownImages } from '#/shown-images';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -23,7 +23,7 @@ const APPLICATION = InterfaceTree.Scope.cases.application.make({});
 type Ref = typeof InterfaceElement.Ref.Type;
 type Node = ReturnType<InterfaceOutline['recall']>[number];
 
-class ApplicationInterface extends Data.Class<{ readonly row: typeof ApplicationCatalog.Application.Type; readonly live: typeof Instance.Watched.Type }> {
+class ApplicationInterface extends Data.Class<{ readonly application: typeof ApplicationCatalog.Application.Type; readonly live: typeof Instance.Watched.Type; readonly source: Effect.Effect<Option.Option<Pick<InterfaceSource<Error>, 'describe' | 'operate'>>, Error> }> {
     static readonly Current = Context.Reference<Option.Option<InterfaceOutline>>('@rasm/automation-tools/application-interface/Current', { defaultValue: Option.none });
 
     // --- [READS]
@@ -64,10 +64,10 @@ class ApplicationInterface extends Data.Class<{ readonly row: typeof Application
 
     #scan(scope: typeof InterfaceTree.Scope.Type) {
         return Effect.gen({ self: this }, function* () {
-            const { row, live } = this;
+            const { live, source } = this;
             const { instance } = live;
-            const [client, maps, handle, { source }] = yield* Effect.all([AutomationClient, InterfaceMaps, Handle, Integration]);
-            const [map, last, linkedSource] = yield* Effect.all([maps.use(live, Struct.get('present')), this.last(), source(row)], { concurrency: 'unbounded' });
+            const [client, maps, handle] = yield* Effect.all([AutomationClient, InterfaceMaps, Handle]);
+            const [map, last, linkedSource] = yield* Effect.all([maps.use(live, Struct.get('present')), this.last(), source], { concurrency: 'unbounded' });
             const whole = scope._tag === 'application';
             const within = 'ref' in scope && scope._tag !== 'text' ? Option.flatMap(last, ({ sourcePaths }) => HashMap.get(sourcePaths, scope.ref)) : Option.none();
             const linked = whole || Option.isSome(within) ? linkedSource : Option.none();

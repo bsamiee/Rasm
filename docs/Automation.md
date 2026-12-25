@@ -6,6 +6,10 @@ Rasad and Atelier read and drive macOS applications through Accessibility action
 
 Rasad and Atelier share an automation server. Each product supplies an entry point and instructions, passing its application scripts, object renders, logs and interface descriptions to `AutomationToolkit.layer`.
 
+- `AutomationToolkit.serve` starts a product from its launch agent, and `program` starts one from a terminal or an MCP client over stdio
+- `AutomationToolkit.layerNoDeps` adds the tools, or those named in `tools`, to any other MCP server
+- Tools of a product act on the application an agent chose through the `Target` service the layer provides
+
 Atelier claims the `com.adobe.` bundle prefix through `AutomationServerClaim` in `Info.plist` and drives matching applications alone. Rasad lists them with the server that owns them (`drivenBy`), refuses to open them and drives every other application.
 
 Atelier adds Adobe behavior to the shared tools:
@@ -87,7 +91,8 @@ Target and attachment decide what an agent hears.
 - Active observation sets `AXManualAccessibility` where an application accepts it, and passive observation clears it
 - Other attached instances use passive observation, which registers Accessibility notifications for window, sheet, and drawer creation
 - Passive sessions read a window when the window server reports it, which is how they see a new dialog
-- `target-watches.ts` holds one watch per attached running instance, switches its mode as handles change, and releases it when unattached
+- `target.ts` watches each attached running instance once, switches the mode as handles change, and releases an instance no handle attaches
+- Calls on a target no answered watch describes yet ask for their own watch, and fail once the process exits
 - Failed watches reach every handle attaching the instance as a notice
 
 Notices reaching a handle depend on its target and attachments:

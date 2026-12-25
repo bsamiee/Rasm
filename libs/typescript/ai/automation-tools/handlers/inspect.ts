@@ -1,5 +1,3 @@
-import type { Host } from '@rasm/darwin/host';
-import type { ApplicationCatalog } from '@rasm/macos-automation/application/catalog.node';
 import { Instance } from '@rasm/macos-automation/application/instance';
 import type { InstanceEvent } from '@rasm/macos-automation/application/instance-event';
 import { AutomationClient } from '@rasm/macos-automation/client';
@@ -13,12 +11,11 @@ import { Array, type Duration, Effect, Function, Match, Option, Predicate, Queue
 import type { Tool } from 'effect/ai';
 import type { ApplicationInterface } from '#/application-interface';
 import { Target } from '#/target';
-import type { TargetWatches } from '#/target-watches';
-import { Tools } from '#/tools';
+import { AutomationTools } from '#/tools';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Given = Tool.Parameters<typeof Tools.inspect>;
+type Given = Tool.Parameters<(typeof AutomationTools)['tools']['inspect']>;
 type Node = ReturnType<InterfaceOutline['recall']>[number];
 interface Settled {
     readonly read: InterfaceOutline;
@@ -107,7 +104,7 @@ const changed = Effect.fnUntraced(function* (target: ApplicationInterface, befor
 const scopeOf = (node: Node, from: number) =>
     Match.value(node).pipe(
         Match.withReturnType<Option.Option<typeof InterfaceTree.Scope.Type>>(),
-        Match.when({ live: true, element: { _tag: 'control', kind: 'collection' } }, ({ element: { ref } }) => Option.some({ _tag: 'rows', ref, from, count: Tools.rows })),
+        Match.when({ live: true, element: { _tag: 'control', kind: 'collection' } }, ({ element: { ref } }) => Option.some({ _tag: 'rows', ref, from, count: AutomationTools.pages.rows })),
         Match.when({ live: true, element: { _tag: 'control', kind: 'text' } }, ({ element: { ref } }) => Option.some({ _tag: 'text', ref })),
         Match.when(InterfaceOutline.isMenuOpener, ({ element: { ref } }) => Option.some({ _tag: 'menu', ref })),
         Match.when({ live: true }, ({ containers }) => Option.some({ _tag: 'container', ref: Array.lastNonEmpty(containers).ref })),
@@ -134,7 +131,7 @@ const readHeld = Effect.fnUntraced(function* (target: ApplicationInterface, befo
     return Option.flatten(stated);
 });
 const readWhole = Effect.fnUntraced(function* (target: ApplicationInterface, before: Option.Option<InterfaceOutline>, { in: within, from = 0, wait }: Given) {
-    const { read: settled, event } = yield* (wait === undefined ? Effect.map(target.read(), (read): Settled => ({ read, event: Option.none() })) : changed(target, before, wait)).pipe(Effect.withSpan('Inspect.read', { attributes: { application: target.row.identifier } }));
+    const { read: settled, event } = yield* (wait === undefined ? Effect.map(target.read(), (read): Settled => ({ read, event: Option.none() })) : changed(target, before, wait)).pipe(Effect.withSpan('Inspect.read', { attributes: { application: target.application.identifier } }));
     const read = yield* Predicate.isString(within) ? target.expand(settled, within) : Effect.succeed(settled);
     const subject = yield* Option.fromUndefinedOr(within).pipe(
         Result.transposeMapOption((at) => read.resolve(at)),
@@ -195,7 +192,7 @@ const inspectTree = Effect.fnUntraced(function* (target: ApplicationInterface, g
         const { element } = yield* shown.get(ref);
         const { total } = yield* Option.liftPredicate(element, InterfaceElement.isAnyOf(['control']));
         const listed = InterfaceOutline.rows(element);
-        return yield* (total === undefined ? listed >= Tools.rows : total > from + listed) ? Option.some({ in: ref, from: from + listed }) : Option.none();
+        return yield* (total === undefined ? listed >= AutomationTools.pages.rows : total > from + listed) ? Option.some({ in: ref, from: from + listed }) : Option.none();
     });
     return {
         ...(!isSearch && Array.isReadonlyArrayEmpty(recalled) && { tree: Option.match(root, { onNone: () => shown.tree, onSome: ({ element }) => ({ ...shown.tree, elements: [element] }) }) }),
@@ -208,10 +205,11 @@ const inspectTree = Effect.fnUntraced(function* (target: ApplicationInterface, g
     };
 });
 
-const inspect = Effect.fnUntraced(function* (given: Given): Effect.fn.Return<Tool.Success<typeof Tools.inspect>, Error, ApplicationCatalog | AutomationClient | Host | InterfaceMaps | Handle | TargetWatches | Scope.Scope> {
-    const target = yield* Target.current;
+const inspect = Effect.fnUntraced(function* (given: Given): Effect.fn.Return<Tool.Success<(typeof AutomationTools)['tools']['inspect']>, Error, AutomationClient | InterfaceMaps | Handle | Target | Scope.Scope> {
+    const { current, condition } = yield* Target;
+    const target = yield* current;
     const shown = yield* given.at === undefined ? inspectTree(target, given) : inspectPoint(target, given, given.at);
-    return { ...shown, ...(yield* Target.condition([target.live.instance])) };
+    return { ...shown, ...(yield* condition([target.live.instance])) };
 }, Effect.scoped);
 
 // --- [EXPORTS] -------------------------------------------------------------------------

@@ -5,8 +5,7 @@ import { InterfaceElement } from '@rasm/macos-automation/interface/element';
 import { Server } from '@rasm/mcp/server';
 import { Array, Context, Data, DateTime, Effect, HashMap, HashSet, Layer, Option, Schema, Stream, Struct } from 'effect';
 import { ApplicationInterface } from '#/application-interface';
-import { Target } from '#/target';
-import type { TargetState } from '#/target-state';
+import { TargetState } from '#/target-state';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -49,7 +48,7 @@ const notices = Layer.effectDiscard(
         const [client, server] = yield* Effect.all([AutomationClient, Server]);
         const stream = client.changes.pipe(
             Stream.map((event): InstanceEvent | readonly TargetState[] => event),
-            Stream.merge(Stream.changes(server.states(Target))),
+            Stream.merge(Stream.changes(server.states(TargetState.Current))),
             Stream.mapAccum(
                 () => new NoticeFacts({ applications: HashMap.empty(), targets: [] }),
                 (before, received) => {
@@ -72,7 +71,7 @@ const notices = Layer.effectDiscard(
             ),
         );
         yield* server.deliver(stream, ({ event: { instance, sequence, at, change }, before: { applications, targets }, url, isStalled, notice }, state) => {
-            const target = Context.get(state, Target);
+            const target = Context.get(state, TargetState.Current);
             const isTarget = HashSet.has(target.leased, instance);
             const read = state.pipe(
                 Context.get(ApplicationInterface.Current),
@@ -109,7 +108,7 @@ const notices = Layer.effectDiscard(
                         const isPending = termination.reportPending === true;
                         const isQuitting = target.isQuitting(instance);
                         const isExpected = isQuitting && termination._tag === 'status' && termination.status === 0 && !isPending && termination.report === undefined;
-                        const next = isPending ? state : Context.add(state, Target, target.without([instance]));
+                        const next = isPending ? state : Context.add(state, TargetState.Current, target.without([instance]));
                         return isExpected ? Option.some({ state: next }) : notify({ state: next, key: instance, otherAgent: !isQuitting && targets.some((each) => each.isQuitting(instance)) });
                     },
                 },
