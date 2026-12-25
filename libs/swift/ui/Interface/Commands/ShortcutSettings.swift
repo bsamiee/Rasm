@@ -29,11 +29,13 @@ public struct ShortcutSettings: View {
 
     private func row(_ command: Command, in inventory: CommandInventory, owner: Command?) -> some View {
         let stated = shortcuts[command.id] ?? command.shortcuts
+        let others = Array(stated.drop { shortcut in shortcut == stated.first && shortcut.keyChord != nil })
         let recorded = Binding<KeyChord?>(
-            get: { stated.first?.keyChord }, set: { @MainActor chord in shortcuts[command.id] = chord.flatMap { CommandShortcut($0) }.map { first in [first] + stated.dropFirst() } ?? [] })
+            get: { stated.first?.keyChord },
+            set: { @MainActor chord in shortcuts[command.id] = chord.map { chord -> [CommandShortcut] in CommandShortcut(chord).map { first in [first] + others } ?? stated } ?? others })
         return LabeledContent {
             HStack(spacing: theme.spacing.xs) {
-                ForEach(stated.drop { shortcut in shortcut == stated.first && shortcut.keyChord != nil }, id: \.self) { shortcut in ShortcutBadge(shortcut) }
+                ForEach(others, id: \.self) { shortcut in ShortcutBadge(shortcut) }
                 ShortcutRecorder(command.title, shortcut: recorded) { chord in
                     CommandShortcut(chord).flatMap(inventory.command(runBy:)).flatMap { other in other.id == command.id ? nil : ShortcutRecorderValidation.conflict(String(localized: other.title)) }
                         ?? .valid
