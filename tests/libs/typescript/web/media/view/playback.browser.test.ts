@@ -79,7 +79,7 @@ const Skinned = Html.component({ name: 'Skinned', props: Schema.Struct({ video: 
     },
 });
 
-const awaitEvent = (player: HTMLMediaElement, type: 'ended' | 'play') =>
+const awaitEvent = (player: HTMLMediaElement, type: 'ended' | 'play' | 'timeupdate') =>
     Effect.callback<void>((resume, signal) => {
         player.addEventListener(type, () => resume(Effect.void), { signal });
     });
@@ -129,6 +129,50 @@ it.live.each([
         yield* Fiber.join(sounding);
 
         yield* Effect.promise(() => expect.poll(() => [!film.paused, !interview.paused]).toStrictEqual(playing));
+    }),
+);
+
+it.live(
+    'lets the later of two films sound that start in one moment',
+    Effect.fnUntraced(function* () {
+        const container = yield* attachElement('main');
+        container.style.inlineSize = '200px';
+        const { asset, src } = yield* recorded(new WebMOutputFormat());
+        const video = yield* Effect.fromOption(Option.liftPredicate(asset, MediaAsset.guards.video));
+        yield* BrowserHost.mountEffect(Cinema, { video, src }, container, { head: false });
+        const [film, interview] = yield* Effect.all([element(container, '#film'), element(container, '#interview')]);
+        [film, interview].forEach((player) => {
+            player.toggleAttribute('loop', true);
+        });
+        yield* Effect.forEach([film, interview], (player) => Effect.exit(Effect.promise(() => player.play())), { concurrency: 'unbounded' });
+
+        yield* Effect.promise(() => expect.poll(() => [!film.paused, !interview.paused]).toStrictEqual([false, true]));
+    }),
+);
+
+it.live(
+    'keeps a film at rest that its browser sets going again as another one starts, and plays it for a later press',
+    Effect.fnUntraced(function* () {
+        const container = yield* attachElement('main');
+        container.style.inlineSize = '200px';
+        const { asset, src } = yield* recorded(new WebMOutputFormat());
+        const video = yield* Effect.fromOption(Option.liftPredicate(asset, MediaAsset.guards.video));
+        yield* BrowserHost.mountEffect(Cinema, { video, src }, container, { head: false });
+        const [film, interview] = yield* Effect.all([element(container, '#film'), element(container, '#interview')]);
+        const play = (player: HTMLVideoElement) => Effect.exit(Effect.promise(() => player.play()));
+        const isPlaying = (playing: readonly boolean[]) => Effect.promise(() => expect.poll(() => [!film.paused, !interview.paused]).toStrictEqual(playing));
+        [film, interview].forEach((player) => {
+            player.toggleAttribute('loop', true);
+        });
+        yield* play(film);
+        const echoed = yield* awaitEvent(interview, 'play').pipe(Effect.andThen(play(film)), Effect.forkScoped({ startImmediately: true }));
+        yield* play(interview);
+        yield* Fiber.join(echoed);
+        yield* isPlaying([false, true]);
+        yield* awaitEvent(interview, 'timeupdate');
+        yield* isPlaying([false, true]);
+        yield* play(film);
+        yield* isPlaying([true, false]);
     }),
 );
 

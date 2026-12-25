@@ -1,4 +1,4 @@
-import { Cause, Effect, Option, Queue, Schema, Stream, Struct } from 'effect';
+import { Cause, Effect, MutableRef, Option, Queue, Schema, Stream, Struct } from 'effect';
 import { Command, UiSchema } from 'effect/ui';
 import { WebMediaError } from '#/errors';
 
@@ -16,11 +16,23 @@ const reports: Readonly<Record<'ended' | 'pause' | 'play' | 'timeupdate' | 'volu
     volumechange: ({ volume, muted }) => Event.ChangedVolume({ volume, muted }),
 };
 
-const isAudible = (target: EventTarget | null) => target instanceof HTMLMediaElement && !target.paused && !target.muted && target.volume > 0;
+const restedBy = new WeakMap<EventTarget, HTMLMediaElement>();
+
+const isAudible = (target: EventTarget | null): target is HTMLMediaElement => target instanceof HTMLMediaElement && !target.paused && !target.muted && target.volume > 0;
 
 const stream = (node: HTMLMediaElement) =>
     Stream.callback<typeof Event.Type>((queue) =>
         Effect.map(Effect.abortSignal, (signal) => {
+            const isStartHeard = MutableRef.make(!node.paused);
+            (['play', 'pause'] as const).forEach((type) => {
+                node.addEventListener(
+                    type,
+                    () => {
+                        MutableRef.set(isStartHeard, type === 'play');
+                    },
+                    { signal },
+                );
+            });
             Struct.keys(reports).forEach((type) => {
                 node.addEventListener(
                     type,
@@ -30,8 +42,20 @@ const stream = (node: HTMLMediaElement) =>
                     { signal },
                 );
             });
-            ['play', 'volumechange'].forEach((type) => {
-                node.ownerDocument.addEventListener(type, ({ target }) => (target !== node && isAudible(target) && isAudible(node) ? node.pause() : undefined), { capture: true, signal });
+            const rest = (other: HTMLMediaElement) => {
+                restedBy.set(node, other);
+                node.pause();
+            };
+            const yieldTo = (target: EventTarget | null) => (target !== node && isAudible(target) && !restedBy.has(target) && isAudible(node) && MutableRef.get(isStartHeard) ? rest(target) : undefined);
+            const listen = (type: keyof HTMLMediaElementEventMap, listener: (target: EventTarget | null) => void) => {
+                node.ownerDocument.addEventListener(type, ({ target }) => listener(target), { capture: true, signal });
+            };
+            listen('volumechange', yieldTo);
+            listen('play', (target) => (target === node && restedBy.has(node) ? node.pause() : yieldTo(target)));
+            (['timeupdate', 'pause', 'ended'] as const).forEach((type) => {
+                listen(type, (target) => {
+                    (restedBy.get(node) === target ? restedBy : undefined)?.delete(node);
+                });
             });
         }),
     );
