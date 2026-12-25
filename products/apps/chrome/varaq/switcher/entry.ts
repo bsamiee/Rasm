@@ -96,13 +96,13 @@ const FIELDS = {
 
 const grammar = new Grammar({
     scopes: {
-        window: { prefixes: ['/w'], matches: ({ tab }: SwitcherEntry) => tab?.elsewhere === false },
-        audio: { prefixes: ['/a'], matches: ({ tab }: SwitcherEntry) => tab?.audible === true || tab?.muted === true },
-        pinned: { prefixes: ['/p'], matches: ({ tab }: SwitcherEntry) => tab?.pinned === true },
-        grouped: { prefixes: ['/g'], matches: ({ tab }: SwitcherEntry) => tab?.group !== undefined },
-        duplicates: { prefixes: ['/dup'], matches: ({ tab }: SwitcherEntry) => tab !== undefined && tab.copies > 1 },
-        asleep: { prefixes: ['/z'], matches: ({ tab }: SwitcherEntry) => tab?.asleep === true },
-        closed: { prefixes: ['/c'], matches: ({ tab }: SwitcherEntry) => tab === undefined },
+        window: { tokens: ['/w'], matches: ({ tab }: SwitcherEntry) => tab?.elsewhere === false },
+        audio: { tokens: ['/a'], matches: ({ tab }: SwitcherEntry) => tab?.audible === true || tab?.muted === true },
+        pinned: { tokens: ['/p'], matches: ({ tab }: SwitcherEntry) => tab?.pinned === true },
+        grouped: { tokens: ['/g'], matches: ({ tab }: SwitcherEntry) => tab?.group !== undefined },
+        duplicates: { tokens: ['/dup'], matches: ({ tab }: SwitcherEntry) => tab !== undefined && tab.copies > 1 },
+        asleep: { tokens: ['/z'], matches: ({ tab }: SwitcherEntry) => tab?.asleep === true },
+        closed: { tokens: ['/c'], matches: ({ tab }: SwitcherEntry) => tab === undefined },
     },
     fields: FIELDS,
 });

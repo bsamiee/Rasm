@@ -5,7 +5,7 @@ import { Arbitrary, Array, Order, Schema } from 'effect';
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const grammar = new Grammar({
-    scopes: { active: { prefixes: ['/a', ':active'] }, pinned: { prefixes: ['/p'] }, recent: { prefixes: ['/r'] } },
+    scopes: { active: { tokens: ['/a', ':active'] }, pinned: { tokens: ['/p'] }, recent: { tokens: ['/r'] } },
     fields: { host: { aliases: ['site', 'domain'] }, group: { aliases: ['g'] } },
     flags: { muted: { key: 'is', values: ['muted', 'silent'] }, pinned: { key: 'is', values: ['pinned'] }, state: { key: 'state', values: ['open', 'closed'] }, tag: { key: 'tag' } },
 });
@@ -13,7 +13,7 @@ const grammar = new Grammar({
 // --- [TESTS] ---------------------------------------------------------------------------
 
 it('sorts tokens into scopes, filters, negations, phrases, and terms, each with its UTF-16 span', () => {
-    const tokens = [
+    const samples = [
         ['Term', '🚀', ''],
         ['Scope', '/A'],
         ['Filter', 'site:github.com'],
@@ -28,8 +28,8 @@ it('sorts tokens into scopes, filters, negations, phrases, and terms, each with 
         ['Term', '--keep'],
         ['Term', 'search'],
     ] as const;
-    const input = tokens.map(([, token, gap = ' ']) => gap + token).join('');
-    const { sourceSpans, ...parsed } = grammar.parse(input);
+    const input = samples.map(([, token, gap = ' ']) => gap + token).join('');
+    const { tokens, ...parsed } = grammar.parse(input);
     assert.deepStrictEqual(parsed, {
         scopes: ['active'],
         filters: [
@@ -45,25 +45,25 @@ it('sorts tokens into scopes, filters, negations, phrases, and terms, each with 
         terms: ['🚀', '--keep', 'search'],
         freeText: '🚀 exact phrase --keep search',
     });
-    const [, expected] = Array.mapAccum(tokens, 0, (offset, [_tag, token, gap = ' ']) => {
+    const [, expected] = Array.mapAccum(samples, 0, (offset, [_tag, token, gap = ' ']) => {
         const span = [offset + gap.length, offset + gap.length + token.length] as const;
         return [span[1], { _tag, span }];
     });
     assert.deepStrictEqual(
-        sourceSpans.map(({ _tag, span }) => ({ _tag, span })),
+        tokens.map(({ _tag, span }) => ({ _tag, span })),
         expected,
     );
 });
 
 it('names a repeated scope once, drops empty quotes, and reads unknown keys and flag values as terms', () => {
     const input = '/p :active /p is:unknown state:open https://example.com/p host: - "" -"" "unclosed phrase';
-    const { sourceSpans, ...parsed } = grammar.parse(input);
+    const { tokens, ...parsed } = grammar.parse(input);
     assert.deepStrictEqual(parsed, { scopes: ['pinned', 'active'], filters: [{ key: 'state', value: 'open', negated: false }], phrases: ['unclosed phrase'], terms: ['is:unknown', 'https://example.com/p', 'host:', '-'], negated: [], freeText: 'is:unknown https://example.com/p host: - unclosed phrase' });
     assert.deepStrictEqual(
-        sourceSpans.map(({ span: [start, end] }) => input.slice(start, end)),
+        tokens.map(({ span: [start, end] }) => input.slice(start, end)),
         ['/p', ':active', '/p', 'is:unknown', 'state:open', 'https://example.com/p', 'host:', '-', '"unclosed phrase'],
     );
-    assert.deepStrictEqual(grammar.parse('"" -""').sourceSpans, []);
+    assert.deepStrictEqual(grammar.parse('"" -""').tokens, []);
 });
 
 it('reads prefixes and keys as terms when the grammar declares none', () => {
@@ -80,7 +80,7 @@ it.prop(
         ),
     },
     ({ input }) => {
-        const spans = grammar.parse(input).sourceSpans.map(({ span }) => span);
+        const spans = grammar.parse(input).tokens.map(({ span }) => span);
         const edges = [0, ...spans.flat(), input.length];
         const between = Array.chunksOf(edges, 2).map(([from, to]) => input.slice(from, to));
         assert.deepStrictEqual(edges, Array.sort(edges, Order.Number));
