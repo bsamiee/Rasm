@@ -81,8 +81,8 @@ public sealed class MaterialMapsTests(Fixtures fixtures) {
     [Fact]
     public void APresetFillsEachFieldOfItsRecordAndLeavesTheOthersZero()
         => Assert.Equal(
-            new material_texture { color = Vector128.Create(0.02f, 0.02f, 0.02f, 1f), normal = Vector3.UnitZ, roughness = 0.02f, ior = 1.5f, film = 0.42f, film_ior = 1.33f },
-            MaterialListing.Current.Preset<material_texture>("soap_film").ThrowIfFail());
+            new material_texture { color = Vector128.Create(0.02f, 0.02f, 0.02f, 1f), normal = Vector3.UnitZ, roughness = 0.02f, ior = 1f, film = 0.42f, film_ior = 1.33f },
+            MaterialPresets.material_texture_soap_film);
 
     [Fact]
     public void AControlOfOneLaneStatesItsPlaceItsScalarAndItsEnds() {

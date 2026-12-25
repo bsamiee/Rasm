@@ -2,6 +2,7 @@
 
 #include "../stage.h"
 #include "../structure/fractures.h"
+#include "../structure/relief.h"
 #include "../structure/strands.h"
 #include "../weathering/fronts.h"
 
@@ -21,6 +22,7 @@ typedef struct ROLE(finish, 0.5F) material_strokes {
     material_strands marks MEANING("Grooves and ridges bristles, stones or an edge draw along a pass");
     packed_float2 stipple PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Length along the pass and width of the lumps nap, droplets or a sponge leave, 0 for none") USUAL(0.0F, 0.03F);
     float relief PARAMETER(parameter_unit_meter, 0.0F, 0.05F, "Standard deviation of the lumps") USUAL(0.0F, 0.005F);
+    float smoothness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Self-affine exponent of the lumps, ragged at 0 and round at 1") USUAL(0.5F, 0.9F);
     float peaking PARAMETER(parameter_unit_one, -4.0F, 4.0F, "Lumps stand up as peaks above 0 and sink as pits below it");
     uint32_t seed MEANING("Draw of the hand");
 #ifdef __METAL_VERSION__
@@ -63,17 +65,12 @@ static inline auto peaked(const Dual<2> standard, const float peaking) -> Dual<2
 
 static inline auto tooled(const material_strokes tool, const Strand_guide path, const float leveling, const uint key) -> Stroked {
     constexpr uint stipple_octaves = 3U;
-    constexpr float stipple_hurst = 0.8F;
-    const auto drawn = [&] {
-        material_strands own = tool.marks;
-        own.seed = branch(tool.marks.seed, key);
-        return own(path);
-    };
+    const auto drawn = [&] { return with<&material_strands::seed>(tool.marks, branch(tool.marks.seed, key))(path); };
     const auto dabbed = [&] {
         const float2 size(tool.stipple);
         const Surface_location at{float3(float2(path.along.value, path.across.value) / size, 0.0F), float3(path.along.slope.x, path.across.slope.x, 0.0F) / float3(size, 1.0F), float3(path.along.slope.y, path.across.slope.y, 0.0F) / float3(size, 1.0F)};
         const float blur = metal::max(at.footprint(), leveling / metal::min(size.x, size.y));
-        const Wander field = wander<stipple_octaves>(at.point, 1.0F, stipple_hurst, 1.0F, blur, branch(tool.seed, key));
+        const Wander field = wander<stipple_octaves>(at.point, 1.0F, tool.smoothness, 1.0F, blur, branch(tool.seed, key));
         const Unit_fields lumps{field, at, 1.0F / field.deviation};
         return peaked(lumps[0], tool.peaking) * tool.relief;
     };
@@ -83,13 +80,12 @@ static inline auto tooled(const material_strokes tool, const Strand_guide path, 
 }
 
 inline auto material_strokes::laid(const Surface_location at, const float leveling) const -> Stroked {
-    constexpr float straying = 0.5F;
-    constexpr float fraying = 0.5F;
+    const float straying = overlap / (1.0F - overlap);
     const material_strokes tool = *this;
     const float2 size(pass);
     const float pitch = size.x * (1.0F - overlap);
     const auto worked = [&] {
-        const Dual<2> fray = feather > 0.0F ? unit_fields(at, 4.0F * feather, 0.5F, branch(seed, 1U))[0] * (fraying * feather) : Dual<2>();
+        const Dual<2> fray = feather > 0.0F ? unit_fields(at, 4.0F * feather, brownian, branch(seed, 1U))[0] * (feather / farthest_deviation) : Dual<2>();
         const auto placed = [&](const int2 cell) -> Stroke_patch {
             const uint4 words = hashed(int4(cell, 0, 0), seed);
             const float4 draws = unit_draws(words);
@@ -122,8 +118,8 @@ inline auto material_strokes::laid(const Surface_location at, const float leveli
             return {own.rise + ridge, max(1.0F + load * (2.0F * draws.y - 1.0F) - travel * spending, 0.0F), coverage(-patch.inside, feather), own.spread};
         };
         const Stroked ground{.cover = 1.0F - metal::ceil(missed)};
-        const Stroked under = seen.under.order >= 0.0F ? ground + painted(seen.under) : ground;
-        return seen.top.order >= 0.0F ? under + painted(seen.top) : under;
+        const Stroked above = seen.top.order >= 0.0F ? painted(seen.top) : Stroked{.cover = 0.0F};
+        return (seen.under.order >= 0.0F && above.cover.value < 1.0F ? ground + painted(seen.under) : ground) + above;
     };
     return size.x > 0.0F ? worked() : tooled(tool, straight_guide(at, direction), leveling, 0U);
 }
@@ -146,6 +142,6 @@ PRESET material_strands material_strands_dragged_stones = {.length = 0.09F, .len
 // --- [TOOLS]
 
 PRESET material_strokes material_strokes_brush = {.pass = {0.22F, 0.075F}, .overlap = 0.2F, .direction = 1.5708F, .swing = 0.6F, .bow = 0.4F, .feather = 0.008F, .bead = 0.00004F, .load = 0.25F, .spending = 0.5F, .marks = material_strands_bristles, .seed = 1U};
-PRESET material_strokes material_strokes_roller = {.pass = {1.0F, 0.23F}, .overlap = 0.1F, .direction = 1.5708F, .swing = 0.03F, .feather = 0.02F, .bead = 0.00005F, .load = 0.15F, .spending = 0.15F, .stipple = {0.0045F, 0.003F}, .relief = 0.0002F, .peaking = 0.7F, .seed = 2U};
-PRESET material_strokes material_strokes_spray = {.stipple = {0.0025F, 0.0025F}, .relief = 0.00004F, .peaking = 0.4F, .seed = 3U};
+PRESET material_strokes material_strokes_roller = {.pass = {1.0F, 0.23F}, .overlap = 0.1F, .direction = 1.5708F, .swing = 0.03F, .feather = 0.02F, .bead = 0.00005F, .load = 0.15F, .spending = 0.15F, .stipple = {0.0045F, 0.003F}, .relief = 0.0002F, .smoothness = 0.8F, .peaking = 0.7F, .seed = 2U};
+PRESET material_strokes material_strokes_spray = {.stipple = {0.0025F, 0.0025F}, .relief = 0.00004F, .smoothness = 0.8F, .peaking = 0.4F, .seed = 3U};
 PRESET material_strokes material_strokes_trowel = {.pass = {0.3F, 0.3F}, .overlap = 0.3F, .swing = 3.1416F, .bow = 3.0F, .feather = 0.03F, .bead = 0.0002F, .load = 0.2F, .marks = material_strands_trowel_edge, .seed = 4U};

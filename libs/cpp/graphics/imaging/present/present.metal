@@ -2,6 +2,7 @@
 #include "graphics/shading/color.h"
 #include "graphics/shading/grid.h"
 #include "graphics/shading/instantiation.h"
+#include "graphics/shading/perceptual.h"
 #include "graphics/shading/projections.h"
 #include "graphics/shading/random/sequences.h"
 #include "graphics/shading/sampling.h"
@@ -94,19 +95,23 @@ auto rolled_off(const float3 light, const float source, const float peak) -> flo
 #pragma METAL fp math_mode(safe)
     const float share = peak / source;
     const float knee = peak * share;
-    const float3 finite = metal::min(light, FLT_MAX);
-    const float high = metal::max3(finite.r, finite.g, finite.b);
+    const float high = metal::max3(light.r, light.g, light.b);
     const float above = metal::min(high, source) - knee;
-    return high > knee ? (finite / high) * (knee + above / (1.0F + above / (peak - knee * share))) : light;
+    return high > knee ? (light / high) * (knee + above / (1.0F + above / (peak - knee * share))) : light;
 }
 
 auto signal_of(const float3 light, const Present_color color) -> float3 {
     const bool source_wide = wide_gamut(color.source.encoding);
     const bool target_wide = wide_gamut(color.destination.encoding);
-    const float peak = color.destination_peak;
-    const float3 gamut = source_wide == target_wide ? light : (source_wide ? display_p3_to_srgb : srgb_to_display_p3) * light;
-    const float3 mapped = peak <= 0.0F ? gamut : color.source_peak > peak ? rolled_off(gamut, color.source_peak, peak) : metal::clamp(gamut, 0.0F, peak);
-    return transferred(color.destination.encoding) ? srgb_encoded(mapped) : mapped;
+    const float peak = color.peak();
+    const auto converted = [&] { return source_wide == target_wide ? light : (source_wide ? display_p3_to_srgb : srgb_to_display_p3) * light; };
+    const auto fitted = [&] {
+        const float3 finite = metal::min(light, FLT_MAX);
+        const float3 rolled = color.source_peak > peak ? rolled_off(finite, color.source_peak, peak) : finite;
+        return within_gamut(rolled, source_wide ? display_p3_gamut : rec709_gamut, target_wide ? display_p3_gamut : rec709_gamut, peak);
+    };
+    const float3 shown = peak > 0.0F ? fitted() : converted();
+    return transferred(color.destination.encoding) ? srgb_encoded(shown) : shown;
 }
 
 auto mapped_color(const float4 light, const Present_color color, const float opacity, const uint2 at, const bool straight = false) -> float4 {
@@ -118,7 +123,7 @@ auto mapped_color(const float4 light, const Present_color color, const float opa
     };
     switch (color.destination.alpha) {
     case metal_pixel_alpha_premultiplied: {
-        const float held = encoded || color.destination_peak > 0.0F ? translucency(light.a) : 1.0F;
+        const float held = encoded || color.peak() > 0.0F ? translucency(light.a) : 1.0F;
         return stored(light.rgb / held, opacity * held, opacity * light.a);
     }
     case metal_pixel_alpha_straight:
@@ -131,7 +136,7 @@ auto mapped_color(const float4 light, const Present_color color, const float opa
 auto converted(const float4 stored, const Present_color color, const uint2 at) -> float4 {
     const auto transfer = transfer_only(color.source);
     const bool straight = transfer.alpha == metal_pixel_alpha_straight && color.destination.alpha == metal_pixel_alpha_straight;
-    const bool unchanged = color.source.encoding == color.destination.encoding && transfer.alpha == color.destination.alpha && color.destination_peak <= 0.0F && color.levels <= 0.0F;
+    const bool unchanged = color.source.encoding == color.destination.encoding && transfer.alpha == color.destination.alpha && color.peak() <= 0.0F;
     const auto light = [&] { return straight ? float4(display_decoded(stored.rgb, transfer.encoding), stored.a) : display_decoded(stored, transfer); };
     return unchanged ? float4(stored.rgb, transfer.alpha == metal_pixel_alpha_opaque ? 1.0F : stored.a) : mapped_color(light(), color, 1.0F, at, straight);
 }

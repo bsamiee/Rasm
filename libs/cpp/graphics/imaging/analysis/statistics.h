@@ -84,7 +84,6 @@ typedef struct Chart_patches {
     packed_float2 sides;
 } Chart_patches;
 
-static_assert(sizeof(Reduction) == 4U && alignof(Reduction) == 4U);
 static_assert(sizeof(Sample_region) == 16U && alignof(Sample_region) == 4U);
 static_assert(sizeof(Luminance_samples) == 48U && alignof(Luminance_samples) == 4U);
 static_assert(sizeof(Color_samples) == 24U && alignof(Color_samples) == 4U);
@@ -95,14 +94,3 @@ static_assert(sizeof(Metering_samples) == 24U && alignof(Metering_samples) == 4U
 static_assert(sizeof(Exposure_adaptation) == 20U && alignof(Exposure_adaptation) == 4U);
 static_assert(sizeof(Clipping_samples) == 16U && alignof(Clipping_samples) == 4U);
 static_assert(sizeof(Chart_patches) == 84U && alignof(Chart_patches) == 4U);
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-#ifdef __METAL_VERSION__
-static inline auto adapted_level(const float previous, const float measured, const Exposure_adaptation settings) -> float {
-    const float wanted = metal::clamp(measured, settings.least, settings.most);
-    const float seconds = wanted > previous ? settings.brightening : settings.darkening;
-    const bool carried = metal::isfinite(previous) && settings.elapsed > 0.0F && seconds > 0.0F;
-    return carried ? metal::mix(wanted, previous, metal::exp(-settings.elapsed / seconds)) : wanted;
-}
-#endif

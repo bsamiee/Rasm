@@ -18,7 +18,11 @@
     return damaged(color, position, parameters_of<Picture_damage>(step), reinterpret_cast<const device Film_marks*>(payload_after<Picture_damage>(step)));
 }
 
-[[stitchable]] auto flicker_gain(const float4 color, const uint2, const uint2, const device uchar* const step) -> float4 { return flicker(color, parameters_of<Flicker_gain>(step)); }
+[[kernel]] void flicker_stops(metal::texture2d<float, metal::access::write> output [[texture(0)]], constant Flicker_stops& parameters [[buffer(0)]]) { output.write(flicker_stops(parameters), grid_position()); }
+
+[[stitchable]] auto flicker_gain(const float4 color, const uint2, const uint2, const device uchar* const step) -> float4 {
+    return float4(color.rgb * metal::exp2(parameters_of<Flicker_gain>(step).stops.read(uint2(0U)).x), color.a);
+}
 
 [[kernel]] void film_gate(metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::sample> picture [[texture(1)]], constant Film_gate& gate [[buffer(0)]]) {
     constexpr metal::sampler linear(metal::coord::pixel, metal::filter::linear, metal::address::clamp_to_edge);

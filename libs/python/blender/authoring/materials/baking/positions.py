@@ -16,7 +16,7 @@ from rasm.datablocks.snapshots.restoration import temporary
 from rasm.image_data.pixels.arrays import pixels
 from rasm.materials.baking.cycles import bake_maps
 from rasm.materials.baking.passes import Bake, ShaderField
-from rasm.materials.weathering.attributes import geometry_mask
+from rasm.materials.weathering.attributes import geometry_attribute
 from rasm.nodes.expressions.terms import Expr, vector
 from rasm.records.faults import combined, Fault, Outcome, Reason
 from rasm.textures.materials.listing import Plane
@@ -56,7 +56,7 @@ def surface_positions(context: bpy.types.Context, receiver: bpy.types.Object, sh
                 scope.callback(bpy.data.batch_remove, ids=images)
                 return combined(packed, *map(pixels, images))
 
-            bakes = (Bake(image=(columns, rows), source=ShaderField(value=term), clear=True, margin=0) for term in (metric, geometry_mask(name)))
+            bakes = (Bake(image=(columns, rows), source=ShaderField(value=term), clear=True, margin=0) for term in (metric, geometry_attribute(name)))
             return (
                 struct_at(attribute, ("data",), bpy.types.bpy_prop_collection)
                 .to_result_with(lambda: Fault.of(Reason.ABSENT, attribute, member="data"))

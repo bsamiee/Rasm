@@ -32,8 +32,8 @@ typedef struct Convolution_edges {
 } Convolution_edges;
 
 typedef struct Fourier_tiles {
-    uint32_t first MEANING("Tile the first group works on, counted along the rows of the picture");
-    uint32_t support MEANING("Pixels the spread reaches from its middle");
+    uint32_t first MEANING("First tile of the pass, counted along the rows of the picture. Each transform holds two tiles, one as its real and one as its imaginary part, so the spread has to be real light");
+    uint32_t support PARAMETER("px", 0, fourier_tile_side / 2 - 1, "Reach of the spread from its middle");
     float threshold MEANING("Light at which a highlight starts to spread");
     float intensity PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the highlights that spreads");
 } Fourier_tiles;

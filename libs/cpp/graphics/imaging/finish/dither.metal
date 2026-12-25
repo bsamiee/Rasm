@@ -45,5 +45,5 @@ INSTANTIATE_STITCHABLE("uniform_blue_noise", uniform_step, blue_offset);
         const float3 entry = quantized(curve.encoded(light), levels, float3(0.0F), curve);
         return metal::float2x3(entry, light - curve(entry));
     };
-    diffused(output, input, parameters.dither, parameters.amount, encoded, weights, carry, group, lane);
+    diffused(output, input, parameters.dither, parameters.amount, encoded, weights, carry, group, {lane, dither_tile_rows});
 }

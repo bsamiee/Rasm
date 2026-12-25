@@ -58,27 +58,25 @@ struct Burning {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-static inline auto soot_absorption(const float temperature) -> float { return 1232.4F * (1.0F + 4.8e-4F * (temperature - 2000.0F)); }
-
-static inline auto thermally_active(const float activation, const float onset, const float temperature) -> float {
-    return metal::min(1.0F, metal::exp(activation * (1.0F / onset - 1.0F / temperature)));
-}
-
 static inline auto radiated(const float temperature, const float loss, const float surroundings) -> float {
     const float cooled = temperature * metal::powr(metal::fma(loss, temperature * temperature * temperature, 1.0F), -1.0F / 3.0F);
     return metal::max(cooled, metal::min(temperature, surroundings));
 }
 
 static inline auto burned(const combustion_step step, const Burning_gas gas) -> Burning {
+    constexpr float soot_reference_temperature = 2000.0F;
+    constexpr float soot_reference_absorption = 1232.4F;
+    constexpr float soot_absorption_rise = 4.8e-4F;
+    constexpr float slab_radiation = 12.0F;
     const combustion_fuel fuel = step.fuel;
     const float before = step.ambient_temperature + gas.excess;
-    const float lit = thermally_active(fuel.activation, fuel.ignition, before) * step.interval;
+    const float lit = metal::min(1.0F, metal::exp(fuel.activation * (1.0F / fuel.ignition - 1.0F / before))) * step.interval;
     const float oxygen = gas.oxygen(step);
     const float spent = metal::min(gas.fuel, oxygen / metal::max(fuel.oxygen, FLT_MIN)) * (1.0F - metal::exp(-fuel.rate * lit));
     const float hot = before + fuel.heat / fuel.heat_capacity * spent;
     const float density = step.ambient_density * step.ambient_temperature / hot;
-    const float opacity = metal::fma(gas.soot, metal::max(soot_absorption(hot), 0.0F), fuel.gas_absorption);
-    const float cooled = radiated(hot, 12.0F * stefan_boltzmann * opacity * step.interval / (density * fuel.heat_capacity), step.ambient_temperature);
+    const float opacity = metal::fma(gas.soot, soot_reference_absorption * metal::max(1.0F + soot_absorption_rise * (hot - soot_reference_temperature), 0.0F), fuel.gas_absorption);
+    const float cooled = radiated(hot, slab_radiation * stefan_boltzmann * opacity * step.interval / (density * fuel.heat_capacity), step.ambient_temperature);
     const float remaining = gas.fuel - spent;
     const float left = gas.soot * before / cooled * metal::exp(-fuel.soot_burning * lit * safe_div(oxygen - fuel.oxygen * spent, step.ambient_oxygen));
     const float grown = metal::max(density * fuel.soot_yield * remaining - left, 0.0F) * (1.0F - metal::exp(-fuel.soot_growth * lit));

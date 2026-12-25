@@ -95,7 +95,7 @@ constexpr auto along(MTLSize cells, std::size_t axis) -> std::size_t { return st
 
 constexpr auto each_axis(MTLSize cells, auto change) -> MTLSize { return {change(cells.width), change(cells.height), change(cells.depth)}; }
 
-inline auto extent(id<MTLTexture> texture) -> MTLSize { return {texture.width, texture.height, texture.depth}; }
+inline auto extent(id<MTLTexture> _Nullable texture) -> MTLSize { return {texture.width, texture.height, texture.depth}; }
 
 constexpr auto dimensions(const simulation_domain& domain) -> std::array<float, 3> { return {domain.size.x, domain.size.y, domain.size.z}; }
 
@@ -169,9 +169,9 @@ auto shapes(const Record* _Nullable first, std::size_t count) -> scheduling::Out
 
 // --- [PASSES]
 
-inline auto cleared(id<MTLTexture> cells) -> scheduling::Pass { return {.kernel = {"simulation_clear"}, .grid = extent(cells), .textures = {cells}}; }
+inline auto cleared(id<MTLTexture> _Nullable cells) -> scheduling::Pass { return {.kernel = {"simulation_clear"}, .grid = extent(cells), .textures = {cells}}; }
 
-inline auto walled(const simulation_domain& domain, const Shapes& obstacles, id<MTLTexture> faces, id<MTLTexture> _Nullable walls) -> scheduling::Pass {
+inline auto walled(const simulation_domain& domain, const Shapes& obstacles, id<MTLTexture> _Nullable faces, id<MTLTexture> _Nullable walls) -> scheduling::Pass {
     return {
         .kernel = {"fluid_boundaries"},
         .grid = extent(faces),

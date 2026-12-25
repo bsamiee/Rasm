@@ -24,7 +24,7 @@ struct Tile_line {
 
     template <typename Load>
     auto transformed(const float sense, const Load load) const -> Tile_line {
-        return {Fourier_line{side, lane, lanes}(waves, sense, load), lane};
+        return {Fourier_line{side, Worker{lane, lanes}}(waves, sense, load), lane};
     }
 
     template <typename Store>
@@ -60,13 +60,15 @@ template <typename Read>
 
 inline auto tile_step(const Fourier_tiles record) -> uint { return Tile_line::side - 2U * record.support; }
 
-inline auto tile_origin(const Fourier_tiles record, const uint column, const uint width) -> uint2 {
+inline auto tile_origin(const Fourier_tiles record, const uint tile, const uint width) -> uint2 {
     const uint columns = 1U + (width - 1U) / tile_step(record);
-    const uint index = record.first + column;
+    const uint index = record.first + tile;
     return uint2(index % columns, index / columns) * tile_step(record);
 }
 
-inline auto packed_channels(const float3 light, const uint slice) -> float4 { return slice == 0U ? float4(light.r, 0.0F, light.g, 0.0F) : float4(light.b, 0.0F, 0.0F, 0.0F); }
+inline auto paired(const float3 real, const float3 imaginary, const uint slice) -> float4 {
+    return slice == 0U ? float4(real.r, imaginary.r, real.g, imaginary.g) : float4(real.b, imaginary.b, 0.0F, 0.0F);
+}
 
 inline auto spreading_light(const Fourier_tiles record, const float4 color) -> float3 { return bright_light(color.rgb, record.threshold * color.a, 0.0F); }
 
@@ -183,7 +185,7 @@ INSTANTIATE_KERNEL("denoise_residual", reconstruct, true);
     const auto halo = [&](const uint column) {
         const int2 offset(wrapped(column), wrapped(element.y));
         const bool inside = metal::all(metal::abs(offset) <= middle) && metal::any(offset != 0);
-        return packed_channels(inside ? spread.read(uint2(offset + middle)).rgb : float3(0.0F), element.z);
+        return paired(inside ? spread.read(uint2(offset + middle)).rgb : float3(0.0F), float3(0.0F), element.z);
     };
     Tile_line::of(scratch, local).transformed(1.0F, halo).stored([&](const uint column, const float4 wave) { output.write(wave, uint2(column, element.y), element.z); });
 }
@@ -206,12 +208,14 @@ INSTANTIATE_KERNEL("denoise_residual", reconstruct, true);
     const uint3 local [[thread_position_in_threadgroup]]) {
     threadgroup float4 scratch[2U * Tile_line::count];
     const uint row = group.y * uint(fourier_lines_per_group) + local.y;
-    const int2 origin = int2(tile_origin(record, group.x, source.get_width())) - int(record.support);
-    const auto light = [&](const uint column) {
-        const int2 at = origin + int2(uint2(column, row));
-        return packed_channels(metal::all(at >= 0 && at < int2(texture_extent(source))) ? spreading_light(record, source.read(uint2(at))) : float3(0.0F), group.z);
+    const auto light = [&](const uint tile) {
+        return [&, origin = int2(tile_origin(record, 2U * group.x + tile, source.get_width())) - int(record.support)](const uint column) {
+            const int2 at = origin + int2(uint2(column, row));
+            return metal::all(at >= 0 && at < int2(texture_extent(source))) ? spreading_light(record, source.read(uint2(at))) : float3(0.0F);
+        };
     };
-    Tile_line::of(scratch, local).transformed(1.0F, light).stored([&](const uint column, const float4 wave) {
+    const auto pair = [&, first = light(0U), second = light(1U)](const uint column) { return paired(first(column), second(column), group.z); };
+    Tile_line::of(scratch, local).transformed(1.0F, pair).stored([&](const uint column, const float4 wave) {
         output.write(wave, uint2(group.x * Tile_line::side + column, row), group.z);
     });
 }
@@ -235,25 +239,29 @@ INSTANTIATE_KERNEL("denoise_residual", reconstruct, true);
     const uint3 group [[threadgroup_position_in_grid]],
     const uint3 local [[thread_position_in_threadgroup]]) {
     threadgroup float4 scratch[2U * Tile_line::count];
-    threadgroup float2 warm[Tile_line::count];
+    threadgroup float4 warm[Tile_line::count];
     const uint step = tile_step(record);
     const uint row = group.y * uint(fourier_lines_per_group) + local.y;
-    const uint2 origin = tile_origin(record, group.x, output.get_width());
     const auto restored = [&](const uint slice) {
         const uint2 first(group.x * Tile_line::side, metal::min(record.support + row, Tile_line::side - 1U));
         return Tile_line::of(scratch, local).transformed(-1.0F, [&](const uint column) { return columns.read(first + uint2(column, 0U), slice); });
     };
-    const auto resolved = [&](const uint column, const float4 wave) {
-        const uint2 at = origin + uint2(column - record.support, row);
-        const bool inside = row < step && column >= record.support && column < record.support + step && metal::all(at < texture_extent(output));
+    const auto lit = [&](const uint tile, const uint column, const float3 halo) {
+        const uint2 inside(column - record.support, row);
+        const uint2 at = tile_origin(record, 2U * group.x + tile, output.get_width()) + inside;
         const auto written = [&] {
             const float4 center = source.read(at);
-            const float3 halo = metal::max(float3(warm[local.y * Tile_line::side + column], wave.x), 0.0F);
-            output.write(float4(center.a > 0.0F ? center.rgb + record.intensity * (halo - spreading_light(record, center)) : float3(0.0F), center.a), at);
+            const float3 change = record.intensity * (metal::max(halo, 0.0F) - spreading_light(record, center));
+            output.write(float4(center.a > 0.0F ? center.rgb + change : float3(0.0F), center.a), at);
         };
-        inside ? written() : static_cast<void>(0);
+        metal::all(inside < step && at < texture_extent(output)) ? written() : static_cast<void>(0);
     };
-    restored(0U).stored([&](const uint column, const float4 wave) { warm[local.y * Tile_line::side + column] = wave.xz; });
+    const auto resolved = [&](const uint column, const float4 wave) {
+        const float4 warmer = warm[local.y * Tile_line::side + column];
+        lit(0U, column, float3(warmer.xz, wave.x));
+        lit(1U, column, float3(warmer.yw, wave.y));
+    };
+    restored(0U).stored([&](const uint column, const float4 wave) { warm[local.y * Tile_line::side + column] = wave; });
     metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
     restored(1U).stored(resolved);
 }

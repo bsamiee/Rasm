@@ -21,7 +21,7 @@ from rasm.nodes.interfaces.keys import Address, InterfaceItem, InterfaceKeys
 from rasm.nodes.interfaces.ports import Socket
 from rasm.nodes.interfaces.sockets import interface_of
 from rasm.nodes.trees.writes import applied_changes, remembered, writable_members
-from rasm.records.faults import completed, Fault, Outcome, typed
+from rasm.records.faults import accumulated, completed, Fault, Outcome, typed
 from rasm.records.trees import gathered
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -83,7 +83,8 @@ def edited_interface(keys: InterfaceKeys, desired: Interface, rollback: ExitStac
     interface, held, rows = interface_of(keys.tree), keys.resolved, tuple(InterfaceRow.of(desired))
     ports = tuple(row for row in rows if row.address[0] != "PANEL")
     wanted = frozenset(row.address for row in rows)
-    retiring = frozenset(item for address, item in held.items() if address not in wanted and (address in keys.stored or ("PANEL", address[1]) not in wanted))
+    foreign = frozenset(address for address in held if address not in keys.stored and ("PANEL", address[1]) in wanted)
+    retiring = frozenset(held[address] for address in held.keys() - wanted - foreign)
     state = partial(_stated, rollback, watch_users)
 
     def panel(row: InterfaceRow, /) -> bpy.types.NodeTreeInterfacePanel:
@@ -109,12 +110,13 @@ def edited_interface(keys: InterfaceKeys, desired: Interface, rollback: ExitStac
                 yield from (Ok(_moved(interface, item, panels[name], position, rollback)) for position, item in enumerate(order) if item in ours)
             stored = tuple((row.address, items[row.address].identifier, None if row.control is None else row.control.stamp) for row in rows)
             yield remembered(keys.tree, keys.slot, stored, rollback)
+            yield Ok(bool(retiring))
 
         waiting = tuple(partial(state, items[row.address], row.linked) for row in ports if row.linked)
-        return applied_changes(steps()).map(lambda changed: InterfaceEdit(interface=interface, waiting=waiting, retiring=retiring, changed=changed or bool(retiring)))
+        return applied_changes(steps()).map(lambda changed: InterfaceEdit(interface=interface, waiting=waiting, retiring=retiring, changed=changed))
 
     try:
-        panels = {None: interface.root_panel, **{row.address[1]: panel(row) for row in rows if row.address[0] == "PANEL"}}
+        panels: dict[Key | None, bpy.types.NodeTreeInterfacePanel] = {None: interface.root_panel, **{row.address[1]: panel(row) for row in rows if row.address[0] == "PANEL"}}
         return completed(Ok(held[row.address]) if row.address in held else _entered(keys.tree, row, panels[row.parent], rollback) for row in ports).bind(partial(edit, panels))
     except (RuntimeError, TypeError, ValueError, ReferenceError) as error:
         return Error(Fault.of(HostReason.REFUSED, interface, error))
@@ -145,8 +147,8 @@ def _stated(rollback: ExitStack, watch_users: Callable[[], None], live: Interfac
 
 
 def _written(live: InterfaceItem, members: Mapping[RnaPath, Value], /) -> Outcome[bool]:
-    """Writes members in order through the class each write leaves the item with."""
-    return completed(written(live.type_recast(), path, value) for path, value in members.items()).map(lambda priors: any(prior.is_some() for prior in priors))
+    """Writes members in order through the class each write leaves the item with, a refused one leaving the rest to follow."""
+    return accumulated(written(live.type_recast(), path, value) for path, value in members.items()).map(lambda priors: any(prior.is_some() for prior in priors))
 
 
 def _moved(interface: bpy.types.NodeTreeInterface, item: bpy.types.NodeTreeInterfaceItem, parent: bpy.types.NodeTreeInterfacePanel, position: int, rollback: ExitStack, /) -> bool:

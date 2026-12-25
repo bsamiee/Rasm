@@ -11,8 +11,7 @@ public struct TrailAgents: Equatable, Sendable {
     private struct State: Sendable {
         let agents: any MTLBuffer
         let deposits: any MTLBuffer
-        let trail: any MTLTexture
-        let next: any MTLTexture
+        let trails: AlternatingFrames<any MTLTexture>
         let seeds: any MTLBuffer
     }
 
@@ -76,20 +75,20 @@ public struct TrailAgents: Equatable, Sendable {
             State(
                 agents: try allocator.buffer(of: SIMD4<Float>.self, count: count, label: "Trails.Agents"),
                 deposits: try allocator.buffer(of: UInt32.self, count: width * height, label: "Trails.Deposits"),
-                trail: try allocator.texture(width: width, height: height, pixelFormat: .r32Float, label: "Trails.History"),
-                next: try allocator.texture(width: width, height: height, pixelFormat: .r32Float, label: "Trails.Next"),
+                trails: try AlternatingFrames { () throws(RenderingError) in try allocator.texture(width: width, height: height, pixelFormat: .r32Float, label: "Trails.History") },
                 seeds: try allocator.seedArguments(MTLSize(width: count, height: 1, depth: 1), MTLSize(width: width, height: height, depth: 1), label: "Trails.Seeds"))
         }
         let points = Pass.Grid.threads(MTLSize(width: count, height: 1, depth: 1))
         let stepKey = SIMD2(seed, frame)
+        let (held, next) = cache.trails.advance()
         let passes = [
             EffectLibrary.seed("trail_agents_seed", arguments: cache.seeds, textures: [food], buffers: [.buffer(cache.agents), .value(seed), .value(starts?.record(at: context.time) ?? start)]),
-            EffectLibrary.seed("field_zero", arguments: cache.seeds, record: 1, textures: [cache.trail]), Pass.fill(cache.deposits, range: 0..<cache.deposits.length, value: 0),
+            EffectLibrary.seed("field_zero", arguments: cache.seeds, record: 1, textures: [held]), Pass.fill(cache.deposits, range: 0..<cache.deposits.length, value: 0),
             EffectLibrary.pass(
-                "trail_agents", textures: [cache.trail, food], buffers: [.buffer(cache.agents), .buffer(cache.deposits), .value(sensing), .value(motion), .value(stepKey)], grid: points),
-            EffectLibrary.pass("trail_agents_diffuse", textures: [destination, cache.next, cache.trail], buffers: [.buffer(cache.deposits), .value(relaxation), .value(ink)])
+                "trail_agents", textures: [held, food], buffers: [.buffer(cache.agents), .buffer(cache.deposits), .value(sensing), .value(motion), .value(stepKey)], grid: points),
+            EffectLibrary.pass("trail_agents_diffuse", textures: [destination, next, held], buffers: [.buffer(cache.deposits), .value(relaxation), .value(ink)])
         ]
-        try EffectLibrary.encode(passes, into: &graph, retiring: cache.seeds, preserving: [(cache.next, cache.trail)])
+        try EffectLibrary.encode(passes, into: &graph, retiring: cache.seeds)
     }
 }
 

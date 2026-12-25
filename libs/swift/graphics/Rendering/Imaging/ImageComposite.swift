@@ -112,9 +112,10 @@ extension ImageGlassRelief {
         try RenderingError.require(refractiveIndex.isFinite && refractiveIndex > 0, .parameters)
         let relief = try ImageGPU.surface(target, format: .rgba16Float)
         let gain = PackedFloat3x2(rows: (SIMD2(depth.x, 0), SIMD2(0, depth.y), .zero))
+        let slopes = try ImageWarp.slopes(of: relief)
         let map = ImageWarp.Map(
-            .gradient(height: relief, offsets: relief, gain: gain, light: light ?? source, refraction: 1 - 1 / refractiveIndex, dispersion: dispersion), sampling: sampling, across: .mirror,
+            .gradient(slopes: slopes.texture, offsets: relief, gain: gain, light: light ?? source, refraction: 1 - 1 / refractiveIndex, dispersion: dispersion), sampling: sampling, across: .mirror,
             down: .mirror)
-        return [try pass(into: relief), try ImageWarp([map], share: share, shareCoverage: coverage).pass(from: source, into: target)]
+        return [try pass(into: relief), slopes.pass, try ImageWarp([map], share: share, shareCoverage: coverage).pass(from: source, into: target)]
     }
 }

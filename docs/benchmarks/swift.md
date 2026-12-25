@@ -28,7 +28,9 @@ tests/
 - `gpu_ns` measures only the completed interval beyond its predecessor's end time. Missing and nonpositive intervals fail the case
 - Alternating frames must differ, and the last one must match its warmup digest unless the case `evolves`
 - `prepareOnGPU` runs setup passes (pyramids, lookup tables) once, outside measurement
-- Cold compile samples use a specialization name unique to the run and iteration
+- Cold compile samples use a specialization name unique to the run and iteration, and state the archive of their kernel and the shader library beside the time
+- Cases state one size and one resolution, as every build runs the same one, and a second joins only where a change can move it alone
+- `bounded` surrounds each wait for the GPU and ends the run once a command takes 8 seconds
 
 ## [04]-[RUNS]
 
@@ -107,8 +109,8 @@ Each case group names the production change that turns it red and the metric tha
 - `CoreEffects` `GlassEffect.encode`: `GlassEffect.frosted()` builds the frost pyramid when frost is 0 (`gpu_ns`)
 - `CoreEffects` `FlutedGlassEffect.encode`: `Fluted_glass` refracts every pixel in place of the flat path (`gpu_ns`)
 - `CoreEffects` `LiquidDynamicsEffect.encode`: `LiquidFunction` loops past its drop clamp (`gpu_ns`)
-- `CoreEffects` `LightingEffect.encode`: halation replaces its separable convolution with a 2D kernel (`gpu_ns`)
-- `CoreEffects` `OpticsEffect.encode`: `OpticsEffect` builds its PSF passes per frame in place of its cached resources (`gpu_ns`)
+- `CoreEffects` `LightingEffect.encode`: halation replaces its separable convolution with a 2D kernel, layer styles search the outline per texel in place of its measured field, or cascades trace more rays per probe (`gpu_ns`)
+- `CoreEffects` `OpticsEffect.encode`: `OpticsEffect` builds its PSF passes per frame in place of its cached resources, or Kuwahara sectors read past the ellipse of their flow (`gpu_ns`)
 - `CoreEffects` `ColorGradeEffect.encode`: `ColorGradeEffect.draw` uploads its LUT per frame (`alloc_bytes`)
 - `CoreEffects` `SurfaceFinishEffect.encode`: `SurfaceFinishEffect.draw` scatters more glitter and foil levels (`gpu_ns`)
 - `CoreEffects` `Pass.vector`: `VectorPreparation` bin cache shrinks below 2 scenes, rerunning `vector_tile_bins` (`gpu_ns`)
@@ -116,19 +118,18 @@ Each case group names the production change that turns it red and the metric tha
 - `CoreEffects` `SurfaceLumaSensor.measureLuminance`: `SurfaceLumaSensor.reduce` ignores bounded sampling (`wall_ns`)
 - `CoreEffects` `PlatformImagePass.learnedTone`: `learnedTone` drops its `ToneLattice` cache (`alloc_count`)
 - `CoreEffects` `LiquidParticles.encode`: `LiquidParticles.encode` adds density rounds per substep (`gpu_ns`)
-- `Finishing` `FinishingEffect.encode`: `FinishingAntialiasing.draw` stops scaling its search length by the sample budget (`gpu_ns`)
+- `Finishing` `FinishingEffect.encode`: `FinishingAntialiasing` ignores the reduced budget its case states (`gpu_ns`)
 - `Finishing` `MediaEffect.encode`: `MediaEffect` reloads its glyph atlas per frame (`alloc_count`)
 - `Finishing` `FinishingRelight.encode`: `depth_relight` derives normals per light (`gpu_ns`)
 - `Finishing` `FinishingMotionBlur.encode`: `FinishingMotionBlur` drops its tile maximum pass (`gpu_ns`)
 - `Finishing` `FinishingGuidedFilter.encode`: `FinishingGuidedFilter.passes` runs at full resolution (`gpu_ns`)
-- `Finishing` `FinishingDetail.encode`: `FinishingDetail` builds more pyramid levels than its gains read (`gpu_ns`)
-- `Finishing` `FinishingDehaze.encode`: dark channel takes one wide window in place of doubling strides (`gpu_ns`)
+- `Finishing` `FinishingLocalTone.encode`: `ImageLocalTone` builds more pyramid levels than its gains read, or its haze takes one wide window in place of doubling strides (`gpu_ns`)
 - `Finishing` `FinishingContours.encode`: `FinishingStructureTensor` blurs with a 2D window in place of separable passes (`gpu_ns`)
 - `Finishing` `FinishingHatching.encode`: `image_hatch` samples the tensor per layer (`gpu_ns`)
-- `Finishing` `FinishingSpotInk.encode`: `spot_ink` evaluates all four plate screens past `count` (`gpu_ns`)
+- `Finishing` `FinishingSpotInk.encode`: `spot_ink` evaluates four plate screens where two are stated (`gpu_ns`)
 - `Finishing` `FinishingWatercolor.encode`: `FinishingWatercolor` drops its cached pigment texture (`alloc_count`)
 - `Finishing` `FinishingStipple.encode`: `FinishingStipple` measures and floods twice per round (`gpu_ns`)
-- `Finishing` `FinishingGainMap.encode`: `Gain_applied` drops its zero-weight skip, or interpolates weights per pixel (`gpu_ns`)
+- `Finishing` `FinishingGainMap.encode`: `Gain_applied` interpolates weights per pixel (`gpu_ns`)
 - `Finishing` `FinishingGainMap.encodeGain`: `encode_gain` computes gain per channel in the luminance variant (`gpu_ns`)
 - `Finishing` `FinishingAntialiasing.encode`: `Edge_antialias` samples protection per search tap (`gpu_ns`)
 - `Finishing` `FinishingEngraving.encode`: `Line_engraving` takes a multi-tap gradient in place of one central difference (`gpu_ns`)
@@ -136,8 +137,8 @@ Each case group names the production change that turns it red and the metric tha
 - `Materials` `BackgroundEffect.encode`: `BackgroundEffect.draw` loses a loop clamp (`gpu_ns`)
 - `Materials` `ClearSky.encode`: `clear_sky` integrates scattering per pixel in place of its lookup table (`gpu_ns`)
 - `Materials` `WorldTexture.encode`: `WorldTexture` samples every projection where weights are 0 (`gpu_ns`)
-- `Pipeline` `Pipeline.passTimings`: `Renderer.run` splits timestamped passes into encoders or syncs between them (`gpu_ns`)
-- `Pipeline` `Pipeline.compileCold`: glass shader helpers inline or unroll further (`wall_ns`)
+- `Pipeline` `Pipeline.passTimings`: one pass of a chart does more work while the others stay level (`pass_<label>_ns`), or `Renderer.run` splits timestamped passes into encoders (`gpu_ns`)
+- `Pipeline` `Pipeline.compileCold`: shader helpers inline or unroll further (`wall_ns`, `pipeline_archive_bytes`), or a header instantiates kernels no host names (`library_bytes`)
 - `Simulation` `SpatialCellIndex.encode`: `SpatialCellIndex` scans cells serially in place of hierarchical levels (`gpu_ns`)
 - `Simulation` `FieldSimulation.fluid`: pressure dispatches over the full grid per half sweep (`gpu_ns`)
 - `Simulation` `FieldSimulation.wave`: lower CFL factor adds wave substeps (`gpu_ns`)
@@ -164,7 +165,7 @@ Each case group names the production change that turns it red and the metric tha
 - `Transitions` `ImageTransition.encode`: `ImageTransition` states a footprint for every case, building pyramids for all (`gpu_ns`)
 - `Transitions` `RenderedImageTransition.bokehDissolve`: `filterablePyramid` builds the full mip chain (`gpu_ns`)
 - `Transitions` `RenderedImageTransition.flowMorph`: `transition_morph` iterates its consistency check (`gpu_ns`)
-- `Transitions` `RenderedImageTransition.depthPush`: `depthPush` ignores its sample budget and step clamp (`gpu_ns`)
+- `Transitions` `RenderedImageTransition.depthPush`: `depthPush` marches on past the depth its ray crossed (`gpu_ns`)
 - `Transitions` `RenderedImageTransition.shardBreak`: `fracture_tiles` lists every shard in every tile (`gpu_ns`)
 - `Viewport` `ViewportDaylight.sunShadow`: `viewport_sun_shadow` traces to the closest hit in place of any hit (`gpu_ns`)
 - `Viewport` `ViewportDaylight.sunlightAndMap`: `sunlight` dispatches one pass per path sample (`gpu_ns`)
@@ -176,7 +177,7 @@ Each case group names the production change that turns it red and the metric tha
 - `Viewport` `ViewportVisibility.eyeDomeShade`: `viewport_eye_dome_shade` samples the long ring densely (`gpu_ns`)
 - `Viewport` `ViewportVisibility.contactShadow`: `contactShadow` drops its march step clamp (`gpu_ns`)
 - `Viewport` `ViewportVisibility.occludedGhost`: `viewport_occluded_ghost` searches the full outline square (`gpu_ns`)
-- `Viewport` `ViewportVisibility.resolveHistory`: `resolveHistory` reprojects on reset (`gpu_ns`)
+- `Viewport` `ViewportVisibility.resolveHistory`: `resolveHistory` clamps against more neighbors than it reads today (`gpu_ns`)
 - `Viewport` `ViewportVisibility.groundReflection`: `viewport_ground_reflection` marches linearly in place of the depth pyramid (`gpu_ns`)
 - `Viewport` `ViewportSurfaceStyle.printSurface`: `printSurface` branches per pixel in place of function-constant variants (`gpu_ns`)
 - `Viewport` `ViewportSurfaceStyle.referenceGrid`: `viewport_reference_grid` reads occlusion per line (`gpu_ns`)
@@ -205,4 +206,4 @@ Each case group names the production change that turns it red and the metric tha
 - `Visualization` `RasterVisualization.heatCells`: `heat_cells` takes neighbor taps in place of the analytic corner (`gpu_ns`)
 - `Visualization` `RasterVisualization.hillshade`: `hillshade` computes slope per light (`gpu_ns`)
 - `Visualization` `SpectrogramRing.appendAndResolve`: `SpectrogramRing.appending` rewrites the ring per append (`gpu_ns`)
-- `Visualization` `RasterVisualization.lineConvolution`: `lineConvolution` integrates a fixed maximum length (`gpu_ns`)
+- `Visualization` `RasterVisualization.lineConvolution`: `lineConvolution` integrates past its stated length (`gpu_ns`)

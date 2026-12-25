@@ -32,8 +32,9 @@ struct Sight {
     constexpr metal_spectral_quadrature visible{.shortest = 0.38F, .longest = 0.78F, .count = 200U, .offset = 0.5F, .averaging = 0.0F};
     constexpr float spacing = (visible.longest - visible.shortest) / float(visible.count);
     constexpr float nanometers = 1000.0F;
+    constexpr float opaque = 100.0F;
     const uint2 index = grid_index().xy;
-    const metal_thermal_emitter glowing{.temperature = medium.hottest * float(index.x) / float(fire_spectrum_temperatures - 1), .optical_depth = 100.0F, .absorption_exponent = 0.0F};
+    const metal_thermal_emitter glowing{.temperature = medium.hottest * float(index.x) / float(fire_spectrum_temperatures - 1), .optical_depth = opaque, .absorption_exponent = 0.0F};
     const auto absorbing = [&](const Wavelengths at) {
         return medium.extinction * (1.0F - shading::channel_mean(float3(medium.albedo))) * metal::powr(photopic_wavelength / at.length, medium.exponent);
     };
@@ -78,9 +79,10 @@ struct Sight {
     const float3 point = float3(layer.origin) + (float3(index) + 0.5F) / float3(Grid::extent(fluence)) * fire.size();
     const float3 block = fire.size() / counts;
     const float volume = block.x * block.y * block.z;
-    const float softness = metal::length_squared(block) / 12.0F;
+    constexpr float box_variance = 1.0F / 12.0F;
+    const float softness = box_variance * metal::length_squared(block);
     const float3 extinction = fire.extinction();
-    const Steps<fire_most_shadow_samples> steps(layer.shadow_samples);
+    const Steps<fire_most_block_samples> steps(layer.shadow_samples);
     const auto between = [&](const float3 from, const float3 toward, const float distance) {
         return fold(steps, 0.0F, [&](const uint at, const float held) {
             const float3 along = from + toward * distance * (float(at) + 0.5F) / float(steps.count);
@@ -100,7 +102,7 @@ struct Sight {
         };
         return held + (metal::any(light > 0.0F) ? arriving() : float3(0.0F));
     });
-    const auto buried = [&](const float3 toward) { return shading::channel_mean(fire.depth(point, toward, INFINITY, steps.count, 0.5F)); };
+    const auto buried = [&](const float3 toward) { return shading::channel_mean(fire.depth(point, toward, INFINITY, layer.shadow_samples, 0.5F)); };
     const float3 sun(layer.sun.direction);
     const float3 up(layer.up);
     fluence.write(float4(gathered, 1.0F), index);
@@ -159,7 +161,7 @@ struct Sight {
         constexpr metal::sampler bounded(metal::coord::normalized, metal::address::clamp_to_zero, metal::filter::linear);
         return layer.refractivity * layer.ambient_temperature / (layer.ambient_temperature + metal::max(quantity.sample(bounded, fire.across(point)).r, 0.0F));
     };
-    const float3 bent = shading::marched(path, layer.march.samples, layer.march.growth, 0.5F, float3(0.0F), [&](const uint, const float3 summed, const float, const float place, const float width) {
+    const float3 bent = shading::marched(path, Steps<metal_march_most_samples>(layer.march.samples), layer.march.growth, 0.5F, float3(0.0F), [&](const uint, const float3 summed, const float, const float place, const float width) {
         const float3 point = sight.origin + sight.direction * place;
         return summed + width * volume_slope(cell, [&](const int3 beside) { return dense(point + float3(beside) * cell); });
     });

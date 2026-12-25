@@ -136,7 +136,7 @@ inline auto material_knit::operator()(const Surface_state held) const -> Surface
             const auto traced = [&](const float step) {
                 const float course = metal::floor(place.at.y) + step;
                 const uint purls = chart.purls[fabric.row(course)];
-                Yarn_section section = yarn_swept<12U>(yarn, [&](const float t) { return fabric.loop(t, purls, course); }, place.at * gauge, place.at.x + float2(-0.72F, 0.72F), loop_length * gauge.x, flatness, fabric.stitches.key(float2(0.0F, course), seed, 0U).x, pixel);
+                Yarn_section section = yarn_section(yarn, yarn_highest<12U>([&](const float t) { return fabric.loop(t, purls, course); }, place.at * gauge, place.at.x + float2(-0.72F, 0.72F), loop_length * gauge.x, flatness, fabric.stitches.key(float2(0.0F, course), seed, 0U).x), pixel);
                 section.height += place.lift;
                 return section;
             };

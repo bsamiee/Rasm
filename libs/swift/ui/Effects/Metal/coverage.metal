@@ -9,7 +9,7 @@ struct Coverage_shown {
     shader_coverage record;
 
     auto operator()(const Site at) const -> half4 {
-        return half4(half(covered(record, at.place(), [&] { return at.center(); })));
+        return half4(half(covered(record, at, [&] { return at.center(); })));
     }
 };
 

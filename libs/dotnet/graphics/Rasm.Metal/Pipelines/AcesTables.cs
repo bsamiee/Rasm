@@ -27,7 +27,7 @@ internal static class AcesTables {
             tables = bind(texture),
             rendering = record,
             inverted = aces.Inverted.Flag,
-        }).Called(aces.Inverted ? "aces_inverse" : "aces_forward");
+        }).Called(aces);
     }
 
     private static Aces_rendering Coefficients(AcesRendering rendering) {

@@ -68,9 +68,9 @@ static inline auto composite(const Glass_layers layers, const float4 tail, metal
 
 [[fragment]] Glass_store viewport_glass_initialize() { return empty_layers(metal::make_integer_sequence<uint, glass_layer_count>{}); }
 
-[[vertex]] Glass_vertex viewport_glass_vertex(const uint index [[vertex_id]], const constant shader_glass_layers& settings [[buffer(0)]], const device float4* geometry [[buffer(1)]]) {
-    const float4 clip = settings.camera.projection * float4(geometry[index * 3U].xyz, 1.0F);
-    return {viewport::brought_forward(clip, settings.depth_bias), {clip.z, clip.w - clip.z}, geometry[index * 3U + 2U]};
+[[vertex]] Glass_vertex viewport_glass_vertex(const uint index [[vertex_id]], const constant shader_glass_layers& settings [[buffer(0)]], const device shader_mesh_vertex* geometry [[buffer(1)]]) {
+    const float4 clip = viewport::View::from(settings.camera).projection * float4(float3(geometry[index].position), 1.0F);
+    return {viewport::brought_forward(clip, settings.depth_bias), {clip.z, clip.w - clip.z}, float4(geometry[index].color)};
 }
 
 [[fragment]] Glass_store viewport_glass_accumulate(const Glass_varying in [[stage_in]],

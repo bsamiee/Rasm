@@ -13,6 +13,8 @@ namespace Rasm.Metal.Passes;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class Impressions {
+    private const MPSImageFeatureChannelFormat Coverage = MPSImageFeatureChannelFormat.Float16;
+
     private sealed record Impression(
         Printing.Sheet Sheet, Parameters Process, ReadOnlyMemory<float> Paper, PixelPass Inks, PixelPass Table, Option<PixelPass> Tile, PixelExtent Extent);
 
@@ -29,7 +31,7 @@ internal static class Impressions {
 
     private static Fin<Work> Impressed(Printing.Sheet sheet, PixelExtent extent) {
         Print_process run = sheet.Process with { texel_size = 0f, seed = 0u };
-        return from inks in Inks(run)
+        return from inks in Inks(run with { seed = sheet.Process.seed })
                from size in PixelExtent.Validated((int)Separation_table.side * (int)Separation_table.side, (int)Separation_table.side)
                from tile in sheet.Screen switch {
                    Screening.Spots spots => Tile(sheet, spots.Side),
@@ -46,7 +48,7 @@ internal static class Impressions {
     private static int Channels(Print_process process) => 4 * (((int)process.count + 3) / 4);
 
     private static Fin<PixelPass> Inks(Print_process process)
-        => PixelExtent.Validated(4, (int)process.count).Map(PixelPass (size) => new PixelPass.Generated(size, new Printing.InkFilms(process)));
+        => PixelExtent.Validated((int)Ink_table.width, (int)process.count).Map(PixelPass (size) => new PixelPass.Generated(size, new Printing.InkFilms(process)));
 
     private static IO<Unit> Separated(CommandScope scope, (Parameters Process, PixelPass Inks, long Plates) state, MPSImage destination)
         => (from inks in scope.Image(state.Inks)
@@ -93,7 +95,7 @@ internal static class Impressions {
     private static IO<Unit> Struck(CommandScope scope, Impression state, Screening.Raster raster, Seq<MPSImage> tones, Seq<MPSImage> plates) {
         float texel = state.Sheet.Process.texel_size;
         return (from size in IO.lift(PixelExtent.Validated(Dots(state.Extent.Width, raster.Marks.resolution.X), Dots(state.Extent.Height, raster.Marks.resolution.Y)))
-                from raised in scope.Scratch(size, 4 * tones.Count)
+                from raised in scope.Scratch(size, 4 * tones.Count, Coverage)
                 from dots in Fourier.Slices(scope, raised)
                 from struck in dots.Map((layer, index) => (Dots: layer, Tones: tones[index], Plate: plates[index], Index: (uint)index)).MapM(Marked)
                 select unit).Bracket();
@@ -125,13 +127,13 @@ internal static class Impressions {
                 from solved in scope.Image(state.Table)
                 from tables in Fourier.Slices(scope, solved)
                 from original in sheet.Copies.FoldM(picture, (held, copier) =>
-                    from copy in scope.Scratch(extent)
+                    from copy in scope.Scratch(extent, format: Coverage)
                     from copied in scope.Dispatch(Parameters.Of(copier).Called("photocopied", 90L), copy, [held])
                     select (MPSImage)copy)
-                from separations in scope.Scratch(extent, channels)
+                from separations in scope.Scratch(extent, channels, Coverage)
                 from tones in Fourier.Slices(scope, separations)
                 from separated in scope.DispatchSlots(Parameters.NoArguments.Called("plate_separations", 8L), tones[0], [tones.At(1), Some(original), Some(tables[0]), tables.At(1)])
-                from exposures in scope.Scratch(extent, channels)
+                from exposures in scope.Scratch(extent, channels, Coverage)
                 from plates in Fourier.Slices(scope, exposures)
                 from exposed in sheet.Screen switch {
                     Screening.Raster raster => Struck(scope, state, raster, tones, plates),
@@ -141,7 +143,7 @@ internal static class Impressions {
                                                           select screened,
                 }
                 from spent in IO.lift(separations.Free)
-                from impressions in scope.Scratch(extent, channels)
+                from impressions in scope.Scratch(extent, channels, Coverage)
                 from films in Fourier.Slices(scope, impressions)
                 from inked in scope.DispatchSlots(state.Process.Called("ink_impressions", 10L * count), films[0], [films.At(1), Some(plates[0]), plates.At(1), relief, Some(inks)])
                 from released in IO.lift(exposures.Free)

@@ -30,9 +30,8 @@ const plugin = Plugin({
         const [manifestGlobs, shaderGlobs] = yield* Effect.all([glob(options.manifests), glob(options.checks)], { concurrency: 'unbounded' });
         const manifests = manifestGlobs.flat();
         const reader = yield* SwiftPackage.open({ workspaceRoot, manifests, cacheRoot });
-        const available = reader.installed.length > 0;
         const reads = yield* Effect.forEach(
-            available ? manifests : [],
+            reader.installed.length > 0 ? manifests : [],
             (file) =>
                 reader.read(file).pipe(
                     Effect.map(({ decoded, listings }) => Result.succeed({ ...decoded, listings })),
@@ -84,7 +83,7 @@ const plugin = Plugin({
                 };
             });
         const loose = [...new Set(shaderGlobs.flat()).difference(new Set(libraries.flatMap(Struct.get('units'))))];
-        const groups = [...libraries, { name: undefined, root: undefined, units: loose, includes, pkgConfig: [], manifests: [], headers: [...options.headers, ...loose.map((unit) => posix.join(escapeGlob(posix.dirname(unit)), '**', HEADERS))] }].filter(({ units }) => available && units.length > 0);
+        const groups = [...libraries, { name: undefined, root: undefined, units: loose, includes, pkgConfig: [], manifests: [], headers: [...options.headers, ...loose.map((unit) => posix.join(escapeGlob(posix.dirname(unit)), '**', HEADERS))] }].filter(({ units }) => units.length > 0);
         const redirected = INCLUDE_ENVIRONMENT.some((name) => Option.isSome(context.env(name)));
         const checkout = realpathSync(workspaceRoot);
         return (configFile: string) => {

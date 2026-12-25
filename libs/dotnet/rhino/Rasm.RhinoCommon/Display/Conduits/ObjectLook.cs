@@ -74,7 +74,9 @@ public sealed record ObjectLook(ObjectScope Scope, Seq<LookEffect> Effects) {
                     effects = (rhino_look_effect*)firstEffect + at.Effect,
                     effect_count = (nuint)look.Effects.Count,
                 })];
-            return written(rows);
+            T result = written(rows);
+            GC.KeepAlive(looks);
+            return result;
         }
     }
 }
@@ -87,6 +89,7 @@ public closed record LookEffect {
     public sealed record Edged(Color Edge, Color Silhouette) : LookEffect;
     public sealed record Placed(Transform Motion) : LookEffect;
     public sealed record Hidden : LookEffect;
+    public sealed record Shaded(Material Material) : LookEffect;
     public sealed record Wireframe(Color Wire) : LookEffect {
         public int Width { get; init; } = 1;
 
@@ -94,7 +97,7 @@ public closed record LookEffect {
         public Option<WireframeLines> Lines { get; init; }
     }
 
-    internal rhino_look_effect Row
+    internal unsafe rhino_look_effect Row
         => this switch {
             Tinted { Color: var color } => new() { kind = rhino_look_kind.tinted, data = new() { tint = Native.Argb(color) } },
             Faded { Toward: var toward, Amount: var amount }
@@ -106,6 +109,7 @@ public closed record LookEffect {
                 => new() { kind = rhino_look_kind.edged, data = new() { edges = new() { edge = Native.Argb(edge), silhouette = Native.Argb(silhouette) } } },
             Placed { Motion: var motion } => new() { kind = rhino_look_kind.placed, data = new() { pose = motion } },
             Hidden => new() { kind = rhino_look_kind.hidden },
+            Shaded { Material: var material } => new() { kind = rhino_look_kind.shaded, data = new() { material = (void*)material.CppPointer } },
             Wireframe { Wire: var wire, Width: var width, FaceOpacity: var faceOpacity, Lines: var lines } => new() {
                 kind = rhino_look_kind.wireframe,
                 data = new() {

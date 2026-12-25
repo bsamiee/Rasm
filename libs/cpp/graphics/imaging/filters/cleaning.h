@@ -71,8 +71,15 @@ static inline auto stabilized(const float3 light, const Noise_profile noise) -> 
     return 2.0F * light / (metal::sqrt(noise.shot * metal::abs(light) + noise.read) + metal::sqrt(noise.read));
 }
 
-static inline auto restored(const float3 level, const Noise_profile noise) -> float3 {
-    return level * (0.25F * noise.shot * metal::abs(level) + metal::sqrt(noise.read));
+static inline auto restored(const float3 level, const float kept, const Noise_profile noise) -> float3 {
+    constexpr float onset = 1.16F;
+    constexpr float excess = 1.53F;
+    constexpr float masking = 27.0F;
+    const float3 light = level * (0.25F * noise.shot * metal::abs(level) + metal::sqrt(noise.read));
+    const float3 signal = metal::max(light, 0.0F);
+    const float photon = noise.shot * noise.shot;
+    const float3 few = excess * photon / (photon + signal * signal + masking * noise.read);
+    return light + (1.0F - kept) * 0.25F * noise.shot * metal::tanh(onset * signal / metal::sqrt(noise.shot * signal + noise.read)) * (1.0F + few);
 }
 
 }

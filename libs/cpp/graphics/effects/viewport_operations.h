@@ -4,6 +4,7 @@
 #include <metal_stdlib>
 
 #include "graphics/shading/geometry.h"
+#include "graphics/shading/projections.h"
 #include "graphics/shading/sampling.h"
 #include "viewport.h"
 
@@ -25,21 +26,48 @@ struct Mip_grid {
     }
 };
 
+struct View {
+    metal_depth_view record;
+    metal::float4x4 projection;
+    float3 right;
+    float3 forward;
+    float3 origin;
+    float near;
+
+    static auto from(const metal_depth_view record) -> View {
+        const metal::float4x4 placed = transform(record.camera.view_to_world);
+        const metal::float3x3 axes(placed[0].xyz, placed[1].xyz, placed[2].xyz);
+        const metal_projection_parameters lens = record.camera.lens;
+        const metal_depth_coding coding = record.depth;
+        const float2 jitter = float2(record.jitter) * image_to_view_axis / extent_of(lens);
+        const auto clipped = [&](const float4 world) {
+            const float3 seen = (world.xyz - world.w * placed[3].xyz) * axes;
+            const float2 weights = metal::select(float2(world.w, -seen.z), float2(-seen.z, world.w), coding.reciprocal != 0U);
+            const float2 place = (seen.xy - float2(lens.center) * weights.x) / float2(lens.size) + jitter * weights.x;
+            return float4(2.0F * place, (weights.y - coding.offset * weights.x) / coding.scale, weights.x);
+        };
+        const metal::float4x4 projection(
+            clipped(float4(1.0F, 0.0F, 0.0F, 0.0F)), clipped(float4(0.0F, 1.0F, 0.0F, 0.0F)), clipped(float4(0.0F, 0.0F, 1.0F, 0.0F)), clipped(float4(0.0F, 0.0F, 0.0F, 1.0F)));
+        const float line = metal::fma(coding.scale, 1.0F - coding.empty, coding.offset);
+        return {record, projection, axes[0], -axes[2], placed[3].xyz, coding.reciprocal != 0U ? 1.0F / line : line};
+    }
+
+    auto distance(const float3 point) const -> float { return metal::dot(point - origin, forward); }
+
+    auto distance(const float4 stored) const -> float {
+        const float reach = distance(stored.xyz);
+        return stored.w > 0.0F && metal::isfinite(reach) ? metal::max(reach, FLT_MIN) : INFINITY;
+    }
+
+    auto pixel(const float3 point) const -> float2 { return camera_pixel(record, float4(point, 1.0F)).point; }
+
+    auto ray(const float2 at) const -> shading::Ray_segment {
+        const Ray sight = world_ray(record.camera, at - float2(record.jitter));
+        return {sight.origin + sight.direction * (near / metal::dot(sight.direction, forward)), sight.direction};
+    }
+};
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-static inline auto project(const shader_view_camera view, const uint2 size, const float3 world) -> float4 { return shading::project_point(view.projection, size, world); }
-
-static inline auto unproject(const shader_view_camera view, const uint2 size, const float3 pixel) -> float3 { return shading::unproject_point(view.inverse, size, pixel); }
-
-static inline auto view_ray(const shader_view_camera view, const uint2 size, const float2 pixel) -> shading::Ray_segment { return shading::screen_ray(view.inverse, size, pixel); }
-
-static inline auto view_depth(const shader_view_camera view, const float3 p) -> float { return shading::view_depth_along(view.origin, view.forward, p); }
-
-static inline auto positive_depth(const shader_view_camera view, const float4 p) -> float { return shading::positive_depth_along(view.origin, view.forward, p); }
-
-static inline auto surface_distance(const shader_view_camera view, const uint2 size, const uint2 at, const float depth) -> float {
-    return depth < 1.0F ? metal::max(view_depth(view, unproject(view, size, float3(shading::sample_position(at), depth))), FLT_MIN) : INFINITY;
-}
 
 static inline auto brought_forward(const float4 clip, const float bias) -> float4 { return float4(clip.xy, metal::fma(-bias, clip.w, clip.z), clip.w); }
 

@@ -24,6 +24,7 @@ public closed record ImageFilter {
     public sealed record Box(int Width, int Height) : ImageFilter;
     public sealed record Integral(bool Squares) : ImageFilter;
     public sealed record Laplacian : ImageFilter;
+    public sealed record Slopes(float Reach = 1f) : ImageFilter;
     public sealed record AdaptiveSharpen(float Amount, float Radius, float Onset, float Ceiling, Gamut Working) : ImageFilter;
     public sealed record Dilate(int Width, int Height, ImmutableArray<float> Probe) : ImageFilter;
     public sealed record Crop(Rectangle Region) : ImageFilter;
@@ -91,13 +92,51 @@ public closed record ImageFilter {
         float Threshold, VaryingNumber Width, SignalLight Line, SignalLight Under, float Floor, float WidthByStrength = 0f,
         Option<PixelPass> Strength = default, Option<PixelPass> Underlay = default) : ImageFilter;
     public sealed record CoherentLines(float Width, float Threshold, float Softness, float Coherence, Vector4 Ink, Vector4 Paper, double Smoothing = 1.5d) : ImageFilter;
+    public sealed record EdgeMatte(PositionalOperation.ThresholdMatte Matte, [property: Description("Pixels each way over which the slope of light is measured")] float Reach = 1f) : ImageFilter;
+    public sealed record Hatched(Seq<HatchLayer> Layers, Vector4 Ink, Vector4 Paper, Gamut Working) : ImageFilter {
+        [Description("Direction of the hand")] public Angle Hand { get; init; } = Angle.FromDegrees(45d);
+        [Description("Share in which strokes turn along the form")][Range(0f, 1f)] public float Following { get; init; } = 1f;
+        [Description("Pixels over which the form is averaged")] public double Smoothing { get; init; } = 1.5d;
+        public uint Seed { get; init; }
+    }
+    public sealed record Stippled(int Dots, float LeastRadius, float GreatestRadius, Vector4 Ink, Vector4 Paper, Gamut Working) : ImageFilter {
+        [Description("Moves of every dot toward the center of the darkness it stands for")][Range(0, 64)] public int Rounds { get; init; } = 12;
+        [Range(0f, 1f)] public float Jitter { get; init; } = 0.7f;
+        [Description("Share of the way each move goes")][Range(0f, 1f)] public float Relaxation { get; init; } = 0.85f;
+        [Description("Exponent on darkness. Above 1 gathers dots in the shadows")][Range(0f, 16f)] public float Power { get; init; } = 1f;
+        [Description("Share of the greatest dot under which dots fade out")][Range(0f, 1f)] public float Faint { get; init; } = 0.12f;
+        public uint Seed { get; init; }
+    }
+    public sealed record Watercolor(PixelPass Paper, Gamut Working) : ImageFilter {
+        [Description("Region of each pixel as a whole number. Paint stays inside its region")] public Option<PixelPass> Regions { get; init; }
+        [Description("Changes of lightness across a pixel from which pigment gathers, and at which it gathers fully")] public LevelRange Edge { get; init; } = new(0.015f, 0.15f);
+        [Description("Pigment added where a wash ends")] public float EdgeDarkening { get; init; } = 0.6f;
+        [Description("Pixels the paint wanders")] public float Bleed { get; init; } = 2f;
+        [Description("Pigment the valleys of the paper hold")] public float Granulation { get; init; } = 0.5f;
+        [Description("Unevenness along the end of a wash")] public float Bloom { get; init; } = 0.4f;
+        [Description("Pixels between waves of the paint")] public float Scale { get; init; } = 16f;
+        public float PaperRepeat { get; init; } = 1f;
+        public Angle PaperTurn { get; init; } = Angle.Zero;
+        public uint Seed { get; init; }
+    }
     public sealed record Outlines(PixelPass Depth, Seq<ContourLine> Strokes, SignalLight Paper) : ImageFilter;
     public sealed record Guided(PixelPass Guide, int Diameter, float Epsilon, Option<PixelPass> Weights = default) : ImageFilter;
 }
 
+public readonly record struct HatchLayer(
+    [property: Description("From the direction of the hand to the strokes")] Angle Turn,
+    [property: Description("Pixels between rows of strokes")] float Spacing,
+    [property: Description("Pixels of the longest stroke")] float Length,
+    [property: Description("Pixels of the widest line")] float Width,
+    [property: Description("Darkness from which the layer is drawn")][property: Range(0f, 1f)] float Onset,
+    [property: Description("Darkness over which its lines grow to full width")][property: Range(0f, 1f)] float Softness = 0.2f,
+    [property: Range(0f, 1f)] float Jitter = 0.5f);
+
 public sealed record HazeRemoval(float Strength, Option<Vector3> Air = default) {
     public float MinimumTransmission { get; init; } = 0.1f;
     public float AirTolerance { get; init; } = 0.25f;
+    [Description("Share of the light that comes from the air, where the picture alone does not have to tell")]
+    public Option<PixelPass> Veil { get; init; }
     public float VeilPower { get; init; } = 4f;
     public double VeilShare { get; init; } = 1d / 64d;
     public float Spread { get; init; } = 0.07f;

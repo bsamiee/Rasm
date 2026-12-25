@@ -1,0 +1,51 @@
+#pragma once
+
+#include "../../shading/parameter.h"
+#include "../../shading/primitives.h"
+
+#ifdef __METAL_VERSION__
+#include "../../shading/color.h"
+#include "../../shading/hash.h"
+#include "../../shading/random/sequences.h"
+#endif
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+typedef struct Deband {
+    float radius MEANING("Pixels over which a step between two codes is spread");
+    float threshold MEANING("Relative contrast above which a step is an edge and stays");
+    float dither MEANING("Grain added in 8-bit codes, 0 for none");
+} Deband;
+
+static_assert(sizeof(Deband) == 12U && alignof(Deband) == 4U);
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+#ifdef __METAL_VERSION__
+template <typename Tap>
+static inline auto debanded(const Tap tap, const float2 position, const int2 pixel, const Deband record) -> float4 {
+    const float4 center = tap(position);
+    const bool smooth = record.radius > 0.0F && record.threshold > 0.0F;
+    const auto restored = [&] {
+        const float coverage = translucency(center.a);
+        const float3 base = center.rgb / coverage;
+        const Sample_sequence draws = sample_sequence(uint2(pixel), 0U, 0U);
+        const Steps<uint(FLT_MANT_DIG)> octaves(metal::max(metal::ceil(metal::log2(record.radius)), 1.0F));
+        const auto leveled = [&](const uint step, const float3 held) {
+            const uint octave = octaves.count - 1U - step;
+            const float2 draw = draws(0U, octave + 1U).square;
+            const float2 offset = record.radius * metal::exp2(-draw.y - float(octave)) * bearing(0.5F * M_PI_F * draw.x);
+            const float2 turned(-offset.y, offset.x);
+            const float4 mean = 0.25F * (tap(position + offset) + tap(position - offset) + tap(position + turned) + tap(position - turned));
+            const float3 color = mean.rgb / metal::max(mean.a, FLT_MIN);
+            const float3 change = metal::abs(color - base);
+            const float contrast = metal::max(metal::max3(change.r, change.g, change.b), metal::abs(mean.a - center.a));
+            return metal::mix(held, color, 1.0F - smootherstep(0.0F, record.threshold, contrast));
+        };
+        const float3 level = smooth ? fold(octaves, base, leveled) : base;
+        const float grain = record.dither != 0.0F ? record.dither * triangular_quantile(draws(0U).scalar()) / float(UCHAR_MAX) : 0.0F;
+        return float4(metal::clamp(level + grain, metal::min(level, 0.0F), metal::max(level, 1.0F)) * coverage, center.a);
+    };
+    return center.a > 0.0F && (smooth || record.dither != 0.0F) ? restored() : center;
+}
+#endif

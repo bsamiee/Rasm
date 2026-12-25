@@ -17,7 +17,7 @@ extern "C" {
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { shader_liquid_mass_units = 1U << 9U, shader_most_glass_drops = 32 };
+enum { shader_liquid_mass_units = 1U << 9U, shader_most_glass_drops = 32, shader_widest_glass_exit = 4 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -45,8 +45,7 @@ typedef struct shader_glass_panel {
     shader_glass glass;
     packed_float4 radii;
     packed_float2 center MEANING("Share of the bounds the middle of the panel sits at");
-    packed_float2 footprint MEANING("Share of the bounds the panel spans");
-    float bezel MEANING("Points over which the edge rises to the thickness, 0 to follow the corner");
+    packed_float2 bezel MEANING("Points over which the edge rises to the thickness at least, and share of the corner radius it follows");
     float dome MEANING("Points the middle rises above the bezel");
     float feather MEANING("Points over which the silhouette fades, a pixel at least");
     packed_float2 band MEANING("Angle and width of a streak of light, a width of 0 for none");
@@ -60,23 +59,21 @@ typedef struct shader_glass_relief {
     uint32_t from_alpha;
 } shader_glass_relief;
 
-typedef enum shader_rib_profile : uint32_t { shader_rib_profile_round = 0U, shader_rib_profile_parabolic = 1U, shader_rib_profile_flat = 2U } shader_rib_profile;
-
 typedef struct shader_fluted_glass {
     shader_glass glass;
     packed_float2 across;
     packed_float2 contrast;
-    shader_rib_profile profile;
+    float crown PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Flat tops between shoulders at 0, one even lens from seam to seam at 1");
     float pitch;
     float phase;
     float legibility;
     float cross_blur;
     float valley;
-    float shoulder;
+    float shoulder PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of a rib its rounded sides take, 1 for a rib that is round throughout");
 } shader_fluted_glass;
 
 static_assert(sizeof(shader_glass) == 176U && alignof(shader_glass) == 4U);
-static_assert(sizeof(shader_glass_panel) == 232U && alignof(shader_glass_panel) == 4U);
+static_assert(sizeof(shader_glass_panel) == 228U && alignof(shader_glass_panel) == 4U);
 static_assert(sizeof(shader_glass_relief) == 240U && alignof(shader_glass_relief) == 16U);
 static_assert(sizeof(shader_fluted_glass) == 220U && alignof(shader_fluted_glass) == 4U);
 
@@ -155,6 +152,8 @@ struct Lit_matter {
     float3 light;
 };
 
+static inline auto lean(const Lens_surface surface) -> float2 { return surface.normal.xy / surface.normal.z; }
+
 struct Glass_form {
     float distance;
     float2 slope;
@@ -163,8 +162,26 @@ struct Glass_form {
     float coverage;
 
     auto joined(const Lens_surface other) const -> Glass_form {
-        const float2 rise = surface.normal.xy / surface.normal.z + other.normal.xy / other.normal.z;
-        return {distance, slope, {safe_normalize(float3(rise, 1.0F)), surface.height + other.height}, slope_variance, coverage};
+        return {distance, slope, {safe_normalize(float3(lean(surface) + lean(other), 1.0F)), metal::max(surface.height + other.height, 0.0F)}, slope_variance, coverage};
+    }
+};
+
+struct Glass_ray {
+    float3 run;
+    float2 leaving;
+
+    static auto through(const float3 normal, const float index) -> Glass_ray {
+        const float bend = metal::max(index, 1.0F);
+        const float3 run = Lens_surface{normal, 1.0F}.crossing(bend);
+        return {run, run.xy * (bend * metal::rsqrt(metal::length_squared(run)))};
+    }
+
+    auto facing() const -> float3 { return float3(-leaving, metal::sqrt(metal::max(1.0F - metal::length_squared(leaving), 0.0F))); }
+
+    auto offset(const float height, const float lift) const -> float2 {
+        constexpr float grazing = 1.0F / float(shader_widest_glass_exit * shader_widest_glass_exit);
+        const float squared = metal::length_squared(leaving);
+        return height * run.xy + lift * leaving * metal::rsqrt(metal::max(1.0F - squared, grazing * squared));
     }
 };
 
@@ -173,31 +190,30 @@ struct Glass {
     Illumination illumination;
     metal::array<float4, 4> inks;
 
-    auto bent(const Lens_surface surface, const float index) const -> float2 {
-        const float3 inside = metal::refract(float3(0.0F, 0.0F, -1.0F), surface.normal, 1.0F / index);
-        const float2 leaving = index * inside.xy;
-        const float2 outside = leaving * metal::rsqrt(metal::max(1.0F - metal::length_squared(leaving), FLT_EPSILON));
-        return surface.height * inside.xy / -inside.z + held.lift * outside;
-    }
-
     template <typename Content>
     auto operator()(const Glass_form form, const float2 position, const float pixel, const Content content) const -> Lit_matter {
+        constexpr float3 back(0.0F, 0.0F, 1.0F);
         const float3 normal = form.surface.normal;
         const float index = held.lens.reference();
-        const float falling = -metal::refract(float3(0.0F, 0.0F, -1.0F), normal, 1.0F / index).z;
-        const float path = form.surface.height / falling;
+        const Glass_ray ray = Glass_ray::through(normal, index);
+        const float3 facing = ray.facing();
+        const float path = form.surface.height * metal::length(ray.run);
         const float3 tint = float3(held.transmittance);
         const float3 absorbed = metal::powr(metal::max(tint, FLT_MIN), float3(safe_div(path, held.thickness)));
-        const float passed = (1.0F - illumination.mirrored(normal.z, index)) * (1.0F - metal::saturate(held.room.reflectance.y * dielectric_fresnel(falling, 1.0F, index)));
-        const float4 behind = lens_light(content, [&](const float at) { return position + bent(form.surface, at); }, held.lens, pixel);
-        const float3 ambient = shading::studio_radiance(held.room.studio, float3(normal.x, normal.z, -normal.y), 1.0F);
+        const float3 entered = absorbed * (1.0F - illumination.mirrored(normal.z, index));
         const float cloud = optical_coverage(held.scattering * path);
-        const float4 body = blend_normal_premul(behind * float4(absorbed * passed, 1.0F), premultiply(float4(tint * ambient, 1.0F), cloud));
+        const auto place = [&](const float at) { return position + Glass_ray::through(normal, at).offset(form.surface.height, held.lift); };
+        const float4 behind = lens_light(content, place, held.lens, metal::max(pixel, held.frost));
+        const float4 passed = behind * float4(entered * (1.0F - illumination.mirrored(facing.z, index)), 1.0F);
+        const float4 body = blend_normal_premul(passed, premultiply(float4(tint * illumination.room(normal, 1.0F), 1.0F), cloud));
+        const float bend = 0.5F * (index - 1.0F);
+        const float grain = safe_div(held.frost, 2.0F * held.lift * bend);
+        const float3 returned = (1.0F - cloud) * entered * absorbed * illumination.reflected(back, index, form.slope_variance * bend * bend + grain * grain, facing);
         const float line = field_stroke(form.distance + 0.5F * held.rim, held.rim, pixel);
         const float away = metal::saturate(-metal::dot(form.slope, float2(held.room.bearing)));
         const float4 tinted = blend_normal_premul(body, inks[shader_glass_ink_tint]);
         const float4 recessed = blend_normal_premul(tinted, inks[shader_glass_ink_recess] * (held.recess * line * away));
-        return {blend_normal_premul(recessed, inks[shader_glass_ink_rim] * (line * illumination.edge(form.slope))), illumination.reflected(normal, index, form.slope_variance)};
+        return {blend_normal_premul(recessed, inks[shader_glass_ink_rim] * (line * illumination.edge(form.slope))), illumination.reflected(normal, index, form.slope_variance) + returned};
     }
 };
 #endif
@@ -220,57 +236,34 @@ static inline auto beveled(const Field_contour contour, const float bezel, const
     };
     const Lens_surface inner = across(-0.5F);
     const Lens_surface outer = across(0.5F);
-    const float2 low = inner.normal.xy / inner.normal.z;
-    const float2 high = outer.normal.xy / outer.normal.z;
-    const Lens_surface mean{safe_normalize(float3(0.5F * (low + high), 1.0F)), 0.5F * (inner.height + outer.height)};
-    return {contour.distance, contour.slope, mean, metal::length_squared(high - low) / 12.0F, field_coverage(contour.distance, metal::max(feather, pixel))};
+    const Lens_surface mean{safe_normalize(float3(0.5F * (lean(inner) + lean(outer)), 1.0F)), 0.5F * (inner.height + outer.height)};
+    return {contour.distance, contour.slope, mean, metal::length_squared(lean(outer) - lean(inner)) / 12.0F, field_coverage(contour.distance, metal::max(feather, pixel))};
 }
 
 // --- [RIBS]
 
-static inline auto rib_mean(const shader_rib_profile profile, const float shoulder) -> float {
-    switch (profile) {
-    case shader_rib_profile_round:
-        return 0.5F;
-    case shader_rib_profile_parabolic:
-        return 2.0F / 3.0F;
-    case shader_rib_profile_flat:
-        return 1.0F - 0.5F * shoulder;
-    }
-}
-
-static inline auto rib_footprint(const float phase, const float footprint, const shader_rib_profile profile, const float shoulder) -> float2 {
-    const float span = metal::abs(footprint);
-    const auto round = [&] {
-        const float angle = M_PI_F * span;
-        const float squared = angle * angle;
-        const float loss = squared <= 1.0F / 16.0F ? squared * metal::fma(-squared, 1.0F / 120.0F, 1.0F / 6.0F) : 1.0F - metal::sinpi(span) / angle;
-        const float window = 1.0F - loss;
-        const float ridge = metal::sinpi(phase);
-        return float2(M_PI_F * metal::sinpi(2.0F * phase) * window, metal::fma(ridge * ridge, window, 0.5F * loss));
-    };
-    const auto integrated = [&] {
-        const float width = 0.5F * shoulder;
-        const auto interval = [&](const float start, const float length) {
-            const auto shoulders = [&] {
-                const auto edge = [&](const float inset) {
-                    const float share = length > 0.0F ? metal::saturate((width - inset) / length) : float(inset < width);
-                    const float size = share * length / width;
-                    const float middle = metal::saturate(inset / width + 0.5F * size);
-                    const float square = size * size;
-                    const float height = metal::smoothstep(0.0F, 1.0F, middle) + 0.25F * (1.0F - 2.0F * middle) * square;
-                    return share * float2((6.0F * middle * (1.0F - middle) - 0.5F * square) / width, 1.0F - height);
-                };
-                const float2 rise = edge(start);
-                const float2 fall = edge(metal::max(1.0F - start - length, 0.0F));
-                return float2(rise.x - fall.x, 1.0F - rise.y - fall.y);
-            };
-            const float middle = start + 0.5F * length;
-            return profile == shader_rib_profile_parabolic ? 4.0F * float2(1.0F - 2.0F * middle, middle * (1.0F - middle) - length * length / 12.0F) : width > 0.0F ? shoulders() : float2(0.0F, 1.0F);
+static inline auto rib_footprint(const shader_fluted_glass glass, const float phase, const float footprint) -> float2 {
+    const float width = 0.5F * glass.shoulder;
+    const float2 mean(0.0F, metal::mix(1.0F - width, 2.0F / 3.0F, glass.crown));
+    const auto interval = [&](const float start, const float length) {
+        const auto edge = [&](const float inset) {
+            const float share = length > 0.0F ? metal::saturate((width - inset) / length) : float(inset < width);
+            const float size = share * length / width;
+            const float middle = metal::saturate(inset / width + 0.5F * size);
+            const float square = size * size;
+            const float height = metal::smoothstep(0.0F, 1.0F, middle) + 0.25F * (1.0F - 2.0F * middle) * square;
+            return share * float2((6.0F * middle * (1.0F - middle) - 0.5F * square) / width, 1.0F - height);
         };
-        const float2 filtered = periodic_box_average(phase, span, float2(0.0F, rib_mean(profile, shoulder)), float2(-1.0F, 1.0F), interval);
-        return float2(filtered.x, metal::saturate(filtered.y));
+        const auto shouldered = [&] {
+            const float2 rise = edge(start);
+            const float2 fall = edge(metal::max(1.0F - start - length, 0.0F));
+            return float2(rise.x - fall.x, 1.0F - rise.y - fall.y);
+        };
+        const float middle = start + 0.5F * length;
+        const float2 lens = 4.0F * float2(1.0F - 2.0F * middle, middle * (1.0F - middle) - length * length / 12.0F);
+        return metal::mix(width > 0.0F ? shouldered() : float2(0.0F, 1.0F), lens, glass.crown);
     };
-    return profile == shader_rib_profile_round ? round() : integrated();
+    const float2 filtered = periodic_box_average(phase, metal::abs(footprint), mean, float2(-1.0F, 1.0F), interval);
+    return float2(filtered.x, metal::saturate(filtered.y));
 }
 #endif

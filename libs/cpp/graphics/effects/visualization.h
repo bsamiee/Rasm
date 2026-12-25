@@ -24,7 +24,7 @@ enum : uint32_t {
     shader_most_glyph_bands = 255U,
     shader_most_glyph_entries = 1U << 12U,
     shader_glyph_entry_continued = 1U << 31U,
-    shader_most_atlas_curves = 1U << 12U,
+    shader_most_atlas_curves = 1U << 10U,
     shader_most_extrusion_steps = 256U,
     shader_most_tube_breaks = 64U
 };
@@ -261,6 +261,8 @@ typedef struct shader_glyph_halo {
     float shoulder PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the radius after which it fades to nothing");
 } shader_glyph_halo;
 
+typedef enum shader_glyph_look : uint32_t { shader_glyph_look_solid, shader_glyph_look_neon, shader_glyph_look_ink } shader_glyph_look;
+
 typedef struct shader_glyph_solid {
     simd_float4 face;
     simd_float4 wall;
@@ -275,7 +277,8 @@ typedef struct shader_glyph_solid {
     float outline_width;
     float shadow_feather;
     float bevel MEANING("Texels from the edge over which the face rises");
-    float height MEANING("Texels it rises");
+    float height MEANING("Texels it rises, 0 for a flat letter without light");
+    float refractive_index PARAMETER(parameter_unit_one, 1.0F, 3.0F, "Index of the face, which sets how much it mirrors") USUAL(1.3F, 1.8F);
     float occlusion PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Light a wall loses at its foot");
     uint32_t steps PARAMETER(parameter_unit_one, 1U, shader_most_extrusion_steps, "Steps along the extrusion");
 } shader_glyph_solid;

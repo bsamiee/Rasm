@@ -371,7 +371,7 @@ static inline auto sheet_form(const Paper_sheet sheet, const float relaxation, c
     const float punched = sheet.punches.radius > 0.0F ? metal::distance(float2(sides.x, point.y), float2(sheet.punches.inset, row * sheet.punches.spacing)) - sheet.punches.radius : INFINITY;
 
     const Paper_age age = sheet.age;
-    const float worn = crushed.broken > 0.0F ? share_below(crushed.broken, -torn_strands * M_SQRT1_2_F, tooth_size, texel) : 0.0F;
+    const float worn = crushed.broken > 0.0F ? share_below(crushed.broken, -torn_strands * M_SQRT1_2_F, texel / tooth_size) : 0.0F;
     const float browning = age.yellowing + age.edge * metal::exp(-metal::max(least(sides), 0.0F) / age.edge_reach * (1.0F + 0.25F * strands)) + (burns ? scorched(sheet.burn, burned.x, age.tide_width) : 0.0F)
         + (age.foxing_spacing > 0.0F ? spotted(age, point, texel, branch(field, 7U)) : 0.0F) + (age.stain > 0.0F ? stained(age, point, texel, branch(field, 8U)) : 0.0F);
     return {height.value, height.slope, point + crushed.pull, metal::min(metal::min(ripped, punched), burns ? burned.x : INFINITY),

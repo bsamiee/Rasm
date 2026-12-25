@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Numerics;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Tone;
@@ -17,7 +18,10 @@ public sealed record GradingRgbm(float Red, float Green, float Blue, float Maste
 
 public sealed record PrimaryCorrection(
     Vector3 Offset, float Anchor, Vector3 Scale, float Black, float White, Vector3 Power, float Saturation, float Vibrance, float ClampBlack, float ClampWhite) {
-    public bool IsIdentity => Saturation is 1f && Vibrance is 0f && ClampBlack is float.NegativeInfinity && ClampWhite is float.PositiveInfinity
+    [Description("Light added to black, which fades out toward 1")] public Vector3 Lift { get; init; }
+    [Description("Share of the hue a power on each channel keeps")] public float PreserveHue { get; init; }
+
+    public bool IsIdentity => Lift == Vector3.Zero && Saturation is 1f && Vibrance is 0f && ClampBlack is float.NegativeInfinity && ClampWhite is float.PositiveInfinity
         && Offset == Vector3.Zero && Scale == Vector3.One && Power == Vector3.One;
 }
 

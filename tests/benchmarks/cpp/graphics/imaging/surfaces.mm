@@ -174,12 +174,10 @@ auto generator_of(const test::metal::Compute_harness& harness,
     Extent extent,
     test::metal::Dispatch shape,
     std::expected<id<MTLBuffer>, test::metal::Compute_error> first,
-    std::expected<id<MTLBuffer>, test::metal::Compute_error> second,
-    std::size_t passes) -> std::expected<Gpu_workload, test::metal::Compute_error> {
+    std::expected<id<MTLBuffer>, test::metal::Compute_error> second) -> std::expected<Gpu_workload, test::metal::Compute_error> {
     return lift(
         [&](id<MTLBuffer> opening, id<MTLBuffer> closing, id<MTLTexture> output) {
-            return workload_of(
-                extent, output, extent.pixels() * texel_bytes, passes, std::array{opening, closing}, [&](id<MTLBuffer> settings) { return kernel(shape, extent, output, {}, {settings}); });
+            return workload_of(output, std::array{opening, closing}, [&](id<MTLBuffer> settings) { return kernel(shape, extent, output, {}, {settings}); });
         },
         std::move(first),
         std::move(second),
@@ -188,7 +186,7 @@ auto generator_of(const test::metal::Compute_harness& harness,
 
 auto filter_of(const test::metal::Compute_harness& harness, Extent extent, test::metal::Dispatch shape, Filter_spec spec) -> std::expected<Gpu_workload, test::metal::Compute_error> {
     return plane_of(harness, extent, MTLPixelFormatRGBA32Float).and_then([&](id<MTLTexture> output) {
-        return sampled_workload(harness, extent, output, extent.pixels() * texel_bytes, spec, [&](id<MTLTexture> source) { return kernel(shape, extent, output, {source}); });
+        return sampled_workload(harness, extent, output, spec, [&](id<MTLTexture> source) { return kernel(shape, extent, output, {source}); });
     });
 }
 

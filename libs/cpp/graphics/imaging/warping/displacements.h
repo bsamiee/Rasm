@@ -19,7 +19,16 @@ constexpr constant float relief_slope_gain = 8.0F;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum Displacement_code : uint32_t { displacement_code_twirl, displacement_code_bulge, displacement_code_wave, displacement_code_turbulence, displacement_code_kaleidoscope, displacement_code_poles } Displacement_code;
+typedef enum Displacement_code : uint32_t {
+    displacement_code_twirl,
+    displacement_code_bulge,
+    displacement_code_wave,
+    displacement_code_turbulence,
+    displacement_code_kaleidoscope,
+    displacement_code_poles,
+    displacement_code_brush,
+    displacement_code_edge_curl
+} Displacement_code;
 
 typedef struct Pose_shake_parameters {
     float rate;
@@ -64,7 +73,7 @@ typedef struct Wave_parameters {
 
 typedef struct Turbulence_parameters {
     metal_noise_source_parameters source;
-    packed_float2 amount;
+    packed_float2 amount MEANING("Farthest the noise moves a point in short sides");
     metal_seed_parameters seed;
 } Turbulence_parameters;
 
@@ -87,6 +96,22 @@ typedef struct Poles {
     Pole poles[pole_count_limit];
 } Poles;
 
+typedef struct Brush_stroke {
+    packed_float2 center;
+    packed_float2 travel MEANING("Way the brush moved while it pressed");
+    float radius;
+    float pressure MEANING("Stops the middle grows below 0 or shrinks above it");
+    float turn MEANING("Radians the middle turns");
+    float falloff MEANING("Power by which the brush softens to its rim");
+} Brush_stroke;
+
+typedef struct Edge_curl {
+    float half_height MEANING("Half the picture in short sides");
+    float band MEANING("Share of the height each edge takes");
+    float curl MEANING("Short sides both edges roll toward the middle");
+    float pinch MEANING("Share by which the edges narrow");
+} Edge_curl;
+
 static_assert(sizeof(Pose_shake_parameters) == 56U && alignof(Pose_shake_parameters) == 4U);
 static_assert(sizeof(Twirl_parameters) == 20U && alignof(Twirl_parameters) == 4U);
 static_assert(sizeof(Bulge_parameters) == 16U && alignof(Bulge_parameters) == 4U);
@@ -94,6 +119,8 @@ static_assert(sizeof(Wave_parameters) == 68U && alignof(Wave_parameters) == 4U);
 static_assert(sizeof(Turbulence_parameters) == 124U && alignof(Turbulence_parameters) == 4U);
 static_assert(sizeof(Kaleidoscope_parameters) == 12U && alignof(Kaleidoscope_parameters) == 4U);
 static_assert(sizeof(Pole) == 24U && sizeof(Poles) == 196U && alignof(Poles) == 4U);
+static_assert(sizeof(Brush_stroke) == 32U && alignof(Brush_stroke) == 4U);
+static_assert(sizeof(Edge_curl) == 16U && alignof(Edge_curl) == 4U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -150,7 +177,28 @@ static inline auto displaced(const float2 offset, const Wave_parameters wave) ->
     return count <= 0 || (rings && reach >= wave.radius) ? offset : rippled();
 }
 
-static inline auto displaced(const float2 offset, const Turbulence_parameters turbulence) -> float2 { return turbulent(offset, turbulence.source, turbulence.seed, turbulence.amount); }
+static inline auto displaced(const float2 offset, const Turbulence_parameters turbulence) -> float2 {
+    const float2 most = metal::abs(float2(turbulence.amount));
+    return offset + metal::clamp(turbulent(offset, turbulence.source, turbulence.seed, turbulence.amount) - offset, -most, most);
+}
+
+static inline auto displaced(const float2 offset, const Brush_stroke stroke) -> float2 {
+    constexpr float most_stops = 16.0F;
+    const float2 radial = offset - stroke.center;
+    const float inside = metal::max(1.0F - metal::length_squared(radial) * safe_div(1.0F, stroke.radius * stroke.radius, INFINITY), 0.0F);
+    const auto warped = [&] {
+        const float weight = metal::powr(inside, stroke.falloff);
+        const float2 turned = rotation(-stroke.turn * weight) * radial * metal::exp2(metal::clamp(stroke.pressure * weight, -most_stops, most_stops));
+        return offset + turned - radial - weight * stroke.travel;
+    };
+    return inside > 0.0F ? warped() : offset;
+}
+
+static inline auto displaced(const float2 offset, const Edge_curl edges) -> float2 {
+    const float down = 0.5F + 0.5F * offset.y / edges.half_height;
+    const auto [top, bottom] = 1.0F - metal::smoothstep(0.0F, edges.band, float2(down, 1.0F - down));
+    return offset + float2(offset.x * edges.pinch * (top + bottom), edges.curl * (top - bottom));
+}
 
 static inline auto displaced(const float2 offset, const Kaleidoscope_parameters kaleidoscope) -> float2 {
     const auto mirrored = [&] {

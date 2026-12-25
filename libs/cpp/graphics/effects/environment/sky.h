@@ -8,6 +8,7 @@
 #endif
 
 #include "../../shading/color.h"
+#include "../../shading/projections.h"
 #ifdef __METAL_VERSION__
 #include "../../shading/transport.h"
 #endif
@@ -17,11 +18,6 @@
 enum { shader_sky_most_samples = 256 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
-
-typedef struct shader_sky_camera {
-    simd_float3 direction;
-    float spread;
-} shader_sky_camera;
 
 typedef struct shader_sky_medium {
     simd_float3 ground;
@@ -45,7 +41,7 @@ typedef struct shader_sky_air {
 } shader_sky_air;
 
 typedef struct shader_clear_sky {
-    shader_sky_camera camera;
+    metal_camera_parameters camera MEANING("Pixels of the picture looking out with y up");
     simd_float3 sun;
     simd_float3 solar_radiance;
     float exposure;
@@ -56,10 +52,9 @@ typedef struct shader_clear_sky {
     float output_limit;
 } shader_clear_sky;
 
-static_assert(sizeof(shader_sky_camera) == 32U && alignof(shader_sky_camera) == 16U);
 static_assert(sizeof(shader_sky_medium) == 96U && alignof(shader_sky_medium) == 16U);
 static_assert(sizeof(shader_sky_air) == 144U && alignof(shader_sky_air) == 16U);
-static_assert(sizeof(shader_clear_sky) == 96U && alignof(shader_clear_sky) == 16U);
+static_assert(sizeof(shader_clear_sky) == 224U && alignof(shader_clear_sky) == 16U);
 
 #ifdef __METAL_VERSION__
 struct Air_sample {
@@ -109,15 +104,6 @@ struct Transmittance_mapping {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [HORIZONS]
-
-static inline auto view_ray(const float2 uv, const float aspect, const float4 camera) -> float3 {
-    const float3 forward = safe_normalize(camera.xyz);
-    const float2 heading = float2(forward.z, -forward.x);
-    const float2 across = metal::length_squared(heading) > 1e-6F ? safe_normalize(heading) : float2(1.0F, 0.0F);
-    const float3 right(across.x, 0.0F, across.y);
-    const float2 screen = (2.0F * uv - 1.0F) * float2(aspect, -1.0F) * camera.w;
-    return safe_normalize(metal::float3x3(right, metal::cross(forward, right), forward) * float3(screen, 1.0F));
-}
 
 static inline auto disc_integral(const float chord) -> float { return 0.5F * (chord * metal::precise::sqrt(1.0F - chord * chord) + metal::asin(chord)); }
 

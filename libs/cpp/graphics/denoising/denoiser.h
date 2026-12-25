@@ -52,7 +52,7 @@ static_assert(alignof(metal_denoise_plane) == 8U);
 static_assert(sizeof(metal_denoise_request) == 160U);
 static_assert(alignof(metal_denoise_request) == 8U);
 
-enum { metal_illumination_most_rounds = 16 };
+enum { metal_illumination_fewest_rounds = 2, metal_illumination_most_rounds = 16 };
 
 typedef struct metal_light_layer {
     void* _Nullable light;
@@ -63,16 +63,18 @@ typedef struct metal_illumination_request {
     void* _Nullable commands;
     metal_light_layer layers[2];
     void* _Nullable linear_depth;
-    void* _Nullable normal;
+    void* _Nullable world_normal;
     void* _Nullable pixels_moved;
     void* _Nullable output;
+    float input_scale;
+    float depth_tolerance;
+    float normal_exponent;
+    float luminance_tolerance;
     float renewal;
     uint32_t rounds;
-    uint32_t reset;
-    uint32_t reserved;
 } metal_illumination_request;
 
-static_assert(sizeof(metal_illumination_request) == 88U);
+static_assert(sizeof(metal_illumination_request) == 96U);
 static_assert(alignof(metal_illumination_request) == 8U);
 
 typedef enum metal_status : uint32_t { metal_status_done, metal_status_failed, metal_status_invalid, metal_status_unsupported, metal_status_out_of_memory } metal_status;

@@ -22,18 +22,20 @@ internal static class EffectKernels {
                     && float.IsFinite(1f / surface.Print.ToneGamma),
                     ImagingReason.Range, (surface.Spacing, surface.Print.Angle, surface.Print.ProjectionSharpness, surface.Print.ToneGamma))
                 select (Work)Dispatch(new Surface_print {
-                    style = new Vector4(surface.Spacing, heading, style.First, style.Second),
-                    paper = surface.Working.Linear(surface.Print.Paper),
-                    ink = surface.Working.Linear(surface.Print.Ink),
-                    cross = style.Cross,
-                    luminance = surface.Working.Luminance,
-                    mark = style.Mark,
-                    has_normals = surface.NormalMap.IsSome.Flag,
-                    projection = new metal_print_projection {
-                        sharpness = surface.Print.ProjectionSharpness,
-                        gamma = surface.Print.ToneGamma,
-                        minimum_aspect = surface.Print.MinimumProjectionAspect.Map(static aspect => (float)aspect).IfNone(style.MinimumAspect),
+                    marks = style.Marks with {
+                        spacing = surface.Spacing,
+                        angle = heading,
+                        paper = surface.Working.Linear(surface.Print.Paper),
+                        ink = surface.Working.Linear(surface.Print.Ink),
+                        projection = new metal_print_projection {
+                            sharpness = surface.Print.ProjectionSharpness,
+                            gamma = surface.Print.ToneGamma,
+                            minimum_aspect = surface.Print.MinimumProjectionAspect.Map(static aspect => (float)aspect).IfNone(style.MinimumAspect),
+                        },
                     },
+                    mark = style.Mark,
+                    luminance = surface.Working.Luminance,
+                    has_normals = surface.NormalMap.IsSome.Flag,
                 }, [surface.Positions, surface.NormalMap.IfNone(surface.Positions), surface.Light], taps: 12L),
             Drafting.Bands bands =>
                 from valid in Fault.Unless(bands.Contours is {
@@ -44,24 +46,25 @@ internal static class EffectKernels {
                     ImagingReason.Range, (bands.Contours, bands.Channel))
                 from ramp in PixelTable.Row(bands.Ramp.Samples.AsSpan())
                 select (Work)Dispatch(new Isoline_band {
-                    style = new Vector4(bands.Contours.Interval, bands.Contours.IndexEvery, bands.LineWidth, bands.Contours.BandFill),
-                    range = new Vector2(bands.Contours.Range.Low, bands.Contours.Range.High),
-                    ink = bands.Ink,
-                    origin = bands.Contours.Origin,
+                    lines = new metal_isolines {
+                        interval = bands.Contours.Interval, index_every = bands.Contours.IndexEvery, origin = bands.Contours.Origin, width = bands.LineWidth,
+                        index_width = bands.IndexWidth, banding = bands.Contours.BandFill, range = new Vector2(bands.Contours.Range.Low, bands.Contours.Range.High), ink = bands.Ink,
+                    },
                     channel = (uint)bands.Channel.Key,
-                    index_width = bands.IndexWidth,
                 }, [bands.Scalar, bands.LabelMask.IfNone(Clear)], taps: 7L, tables: [ramp]),
         };
 
-    private static Fin<(float First, float Second, Vector2 Cross, metal_surface_mark_code Mark, float MinimumAspect)> Styles(SurfacePrint style)
+    private static Fin<(metal_surface_mark_code Mark, metal_surface_marks Marks, float MinimumAspect)> Styles(SurfacePrint style)
         => style switch {
             SurfacePrint.Hatch {
                 Wobble: >= 0f and <= 0.45f, Width: >= 0f and <= 0.5f,
                 CrossThreshold: >= 0f and <= 1f, CrossSoftness: >= 0f and <= 1f,
             } hatch =>
-                (hatch.Wobble, hatch.CrossThreshold, new Vector2(hatch.Width, hatch.CrossSoftness), metal_surface_mark_code.hatch, 0.25f),
+                (metal_surface_mark_code.hatch, new metal_surface_marks {
+                    wobble = hatch.Wobble, width = hatch.Width, cross_threshold = hatch.CrossThreshold, cross_softness = hatch.CrossSoftness,
+                }, 0.25f),
             SurfacePrint.Dots { Contrast: >= 0f and <= float.MaxValue, Radius: >= 0f and <= 0.707107f } dots =>
-                (dots.Contrast, dots.Radius, Vector2.Zero, metal_surface_mark_code.dots, 0.15f),
+                (metal_surface_mark_code.dots, new metal_surface_marks { contrast = dots.Contrast, radius = dots.Radius }, 0.15f),
             SurfacePrint.Hatch or SurfacePrint.Dots => Fault.Of(ImagingReason.Range, style),
         };
 
@@ -72,17 +75,23 @@ internal static class EffectKernels {
             Shading.Occlusion occlusion => Occluded(occlusion, extent),
             Shading.Shadow shadow =>
                 Dispatch(new Render_shadow {
-                    camera = shadow.Camera.Parameters(),
-                    sun = new Vector4(Vector3.Normalize(shadow.Sun), float.Cos((float)shadow.Settings.Radius.Radians)),
-                    up = new Vector4(Vector3.Normalize(shadow.Settings.Up), 0f),
-                    tracing = new Vector4((float)shadow.Settings.Reach.Meters, (float)shadow.Settings.Thickness.Meters,
-                        (float)shadow.Settings.Bias.Meters, shadow.Settings.Strength),
-                    steps = (uint)shadow.Settings.Steps,
+                    view = shadow.Camera.Metric(),
+                    contact = new metal_contact_parameters {
+                        bias = (float)shadow.Settings.Bias.Meters,
+                        thickness = (float)shadow.Settings.Thickness.Meters,
+                        growth = 1f,
+                        soft = new Vector2(shadow.Settings.Softness.Near, shadow.Settings.Softness.Far),
+                        fade = shadow.Settings.Fade,
+                        steps = (uint)shadow.Settings.Steps,
+                    },
+                    sun = Vector3.Normalize(shadow.Sun),
+                    sun_cosine = float.Cos((float)shadow.Settings.Radius.Radians),
+                    up = Vector3.Normalize(shadow.Settings.Up),
+                    reach = (float)shadow.Settings.Reach.Meters,
+                    strength = shadow.Settings.Strength,
                     samples = (uint)shadow.Settings.Samples,
                     seed = unchecked((uint)shadow.Settings.Seed),
                     frame = shadow.Period,
-                    soft = new Vector2(shadow.Settings.Softness.Near, shadow.Settings.Softness.Far),
-                    fade = shadow.Settings.Fade,
                     grazing = shadow.Settings.Grazing,
                     has_normals = shadow.NormalMap.IsSome.Flag,
                 },
@@ -93,15 +102,20 @@ internal static class EffectKernels {
         AmbientOcclusion settings = pass.Settings;
         PixelPass normals = pass.NormalMap.IfNone(pass.PositionMap);
         PixelPass measured = new PixelPass.Kernel(new PixelKernel<Render_occlusion>(new Render_occlusion {
-            camera = pass.Camera.Parameters(),
-            style = new Vector4((float)settings.Radius.Meters, (float)settings.Thickness.Meters, settings.Strength, settings.Slices),
-            steps = (uint)settings.Steps,
-            seed = unchecked((uint)settings.Seed),
-            frame = pass.Period,
+            view = pass.Camera.Metric(),
+            occlusion = new metal_occlusion_parameters {
+                radius = (float)settings.Radius.Meters,
+                thickness = (float)settings.Thickness.Meters,
+                power = settings.Strength,
+                slices = (uint)settings.Slices,
+                steps = (uint)settings.Steps,
+                seed = unchecked((uint)settings.Seed),
+                frame = pass.Period,
+            },
             has_normals = pass.NormalMap.IsSome.Flag,
         }) { Taps = 2L * settings.Steps * settings.Slices }, [pass.PositionMap, normals], extent);
 
-        return Dispatch(new Filter_occlusion {
+        return Dispatch(new metal_occlusion_filter {
             smoothing = (float)settings.Smoothing.Meters,
             normal_power = settings.NormalPower,
             stride = (uint)settings.FilterStride,
@@ -113,7 +127,7 @@ internal static class EffectKernels {
     internal static Work.Kernel Encode(Finishing field)
         => field switch {
             Finishing.Debanding deband => Dispatch(deband.Parameters(), [deband.Picture], taps: 5),
-            Finishing.Antialiasing edges => Dispatch(edges.Parameters(edges.Encoded.Flag), [edges.Picture, edges.Protection.IfNone(Clear)], taps: 7L + 4L * edges.Search),
+            Finishing.Antialiasing edges => Antialiased(edges.Parameters(edges.Encoded.Flag), edges),
             Finishing.EncodeGain encode => Dispatch(Gains(encode.Map, encode.Gamut.Luminance), [encode.Standard, encode.Alternate], taps: 2),
             Finishing.DecodeGain decode => Dispatch(Gains(decode.Map).Parameters(decode.Weight, decode.Map.Channels.Map(rgb: 3u, luminance: 1u)), [decode.Standard, decode.Gain], taps: 2),
             Finishing.Leak leak => Dispatch(new Light_leak {
@@ -123,6 +137,11 @@ internal static class EffectKernels {
             Finishing.Engraving engraving => Dispatch(engraving.Parameters(engraving.Relief.Map(static map => map.Kind.Map(height: 1u, normal: 2u)).IfNone(0u)),
                 [engraving.Picture, engraving.Palette, engraving.Relief.Map(static map => map.Picture).IfNone(Clear)]),
         };
+
+    private static Work.Kernel Antialiased(Antialias record, Finishing.Antialiasing edges)
+        => Dispatch(record, [
+            edges.Picture, new PixelPass.Kernel(new PixelKernel<Antialias>(record) { Entry = "antialias_signal" }, [edges.Picture]), edges.Protection.IfNone(Clear),
+        ], taps: 7L + 4L * edges.Search);
 
     private static Gain_encode Gains(GainMap map, Vector3 luminance = default) {
         Vector3 Lanes(Vector3 values) => map.Channels.Map(rgb: values, luminance: new Vector3(values.X));

@@ -9,8 +9,10 @@ enum { material_spot_sizes = 6 };
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct ROLE(finish, 0.05F) material_spots {
-    simd_float4 color COLOR("Color of the palest spot, linear Rec.709, and the share of it that reflects as metal");
-    simd_float4 dark COLOR("Color of the darkest spot, linear Rec.709, and the share of the ground a spot hides");
+    packed_float3 color COLOR("Color of the palest spot, linear Rec.709");
+    packed_float3 dark COLOR("Color of the darkest spot, linear Rec.709");
+    float metalness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of a spot that reflects as metal in the color of the palest");
+    float opacity PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the ground a spot hides, 0 leaving its relief alone");
     float size PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Diameter of the largest spot across the way it ran") USUAL(0.0003F, 0.006F);
     float share PARAMETER(parameter_unit_one, 0.0F, 0.9F, "Area all of them take") USUAL(0.0F, 0.6F);
     float relief PARAMETER(parameter_unit_one, -2.0F, 2.0F, "Rise of a spot over its radius, a pit below 0") USUAL(-0.6F, 0.6F);
@@ -29,12 +31,13 @@ typedef struct ROLE(finish, 0.05F) material_spots {
 } material_spots;
 
 typedef struct ROLE(substance, 0.1F) material_matrix {
-    simd_float4 color COLOR("Color of the matrix, linear Rec.709, and its porosity");
+    packed_float3 color COLOR("Color of the matrix, linear Rec.709");
+    float porosity PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the matrix that is open pore") USUAL(0.0F, 0.5F);
     material_spots sand;
     material_spots grit;
-    float relief PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Standard deviation of a broken face") USUAL(0.0F, 0.002F);
+    float relief PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Standard deviation of a broken face") USUAL(0.0F, 0.001F);
     float pitch PARAMETER(parameter_unit_meter, 0.0001F, 0.5F, "Longest distance between rises") USUAL(0.002F, 0.03F);
-    float persistence PARAMETER(parameter_unit_one, 0.0F, 0.95F, "Height each halving of that distance keeps") USUAL(0.45F, 0.75F);
+    float persistence PARAMETER(parameter_unit_one, 0.0F, 0.95F, "Height each halving of that distance keeps, down to 0.1 mm, where the roughness takes over") USUAL(0.45F, 0.6F);
     float skin PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of that relief a formed face smooths away");
     float mottle PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Standard deviation of tone from uneven mixing") USUAL(0.02F, 0.3F);
     float patch PARAMETER(parameter_unit_meter, 0.0001F, 1.0F, "Distance between patches of tone") USUAL(0.01F, 0.1F);
@@ -47,9 +50,16 @@ typedef struct ROLE(substance, 0.1F) material_matrix {
 #ifdef __METAL_VERSION__
 
 #include "../../shading/fields.h"
+#include "../../shading/pigment.h"
 #include "../../shading/strewing.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+static inline auto tinted(const float3 color, const float3 tint) -> float3 {
+    constexpr float palest = 0.98F;
+    const float3 held = metal::min(color, palest);
+    return deep_reflectance(absorption_ratio(held) * metal::powr(tint, (held + 1.0F) / (held - 1.0F)), float3(1.0F));
+}
 
 inline auto material_spots::settled(const Surface_state held, const float kept) const -> Surface_state {
     constexpr float least = 0.5F;
@@ -57,7 +67,7 @@ inline auto material_spots::settled(const Surface_state held, const float kept) 
 
     struct Gathered {
         float cover = 0.0F;
-        float tone = 0.5F;
+        float tone = 0.0F;
         Dual<2> rise;
     };
 
@@ -72,23 +82,22 @@ inline auto material_spots::settled(const Surface_state held, const float kept) 
             const float cover = coverage((distance - 1.0F) * spot.radius, grading * spot.radius).value;
             const Dual<2> crown = max(1.0F - distance * distance, 0.0F) * (relief * spot.radius);
             const bool higher = metal::abs(crown.value) > metal::abs(before.rise.value);
-            return Gathered{metal::max(before.cover, cover), cover > before.cover ? spot.draw.y : before.tone, higher ? crown : before.rise};
+            return Gathered{metal::max(before.cover, cover), cover > before.cover ? cover * spot.draw.y : before.tone, higher ? crown : before.rise};
         };
         const auto joined = [&](const Gathered before, const Gathered drawn, const Strewn_level level) {
-            const float lost = (1.0F - level.seen) * level.share;
-            const float cover = lost + level.seen * drawn.cover;
-            const Dual<2> mean(0.25F * lost * level.size * relief, float2(0.0F), metal::float2x2(0.0F), 0.0F, 2.0F * lost * relief * relief);
-            return Gathered{metal::max(before.cover, cover), level.seen * drawn.cover > before.cover ? drawn.tone : before.tone, before.rise + drawn.rise * level.seen + mean};
+            const float lost = level.covered().value;
+            const float open = 1.0F - before.cover;
+            return Gathered{before.cover + open * (lost + level.seen * drawn.cover), before.tone + open * (0.5F * lost + level.seen * drawn.tone), before.rise + drawn.rise * level.seen + level.bowls(relief)};
         };
         const Strewing law{.share = share, .size = size, .least = least, .levels = metal::min(halvings, uint(material_spot_sizes)) + 1U};
         return strewn<2>(law, at, seed, Gathered{}, painted, joined);
     };
     const auto spotted = [&] {
         const Gathered found = scattered();
-        const float hidden = found.cover * dark.a * formed * kept;
+        const float hidden = found.cover * opacity * formed * kept;
         auto spot = held.surface;
-        spot.base = float4(metal::mix(dark.rgb, color.rgb, found.tone), 1.0F);
-        spot.conductor = float4(spot.base.rgb, color.a);
+        spot.base = float4(metal::mix(float3(dark), float3(color), safe_div(found.tone, found.cover)), 1.0F);
+        spot.conductor = float4(spot.base.rgb, metalness);
         spot.edge = float3(1.0F);
         spot.roughness = roughness;
         return held.with<&Surface_state::surface>(hidden > 0.0F ? phase_mixed(held.surface, spot, hidden) : held.surface).raised(found.rise * (formed * kept));
@@ -100,12 +109,12 @@ inline auto material_spots::operator()(const Surface_state held) const -> Surfac
 
 inline auto material_matrix::operator()(const Surface_state held) const -> Surface_state {
     const Dual<2> rough = ruggedness(held.stock, pitch, persistence, branch(seed, 1U)) * (relief * (1.0F - skin * (1.0F - held.wear)));
-    const float tone = mottle * ruggedness(held.stock, patch, marbling, branch(seed, 2U)).value;
+    const float tone = mottle * (ruggedness(held.stock, patch, marbling, branch(seed, 2U)).value - 0.5F * mottle);
     auto surface = dielectric_surface();
-    surface.base = float4(color.rgb * metal::exp(tone), 1.0F);
+    surface.base = float4(tinted(float3(color), float3(metal::exp(tone))), 1.0F);
     surface.diffuse_roughness = roughness;
     surface.roughness = roughness;
-    return held.with<&Surface_state::surface, &Surface_state::pores>(surface, color.a).raised(rough) >> sand >> grit;
+    return held.with<&Surface_state::surface, &Surface_state::pores>(surface, porosity).raised(rough) >> sand >> grit;
 }
 
 #endif

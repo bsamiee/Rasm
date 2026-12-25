@@ -1,5 +1,4 @@
 using System.Buffers;
-using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Resources;
 using System.Runtime.InteropServices;
@@ -17,20 +16,8 @@ public sealed unsafe class MaterialLibrary : SafeHandleZeroOrMinusOneIsInvalid {
     internal delegate (material_status Status, T Value) NativeCall<T>(material_library* library, material_error** error);
 
     private readonly Lock _gate = new();
-    private readonly FrozenDictionary<string, (uint Size, Seq<(string Path, uint Offset)> Fields)> _stages;
-    private readonly ConcurrentDictionary<Type, Fin<Unit>> _agreed = new();
 
-    private MaterialLibrary(material_library* library) : base(ownsHandle: true) {
-        SetHandle((nint)library);
-        material_stage* stages = null;
-        nuint count = NativeMethods.material_library_stages_read(library, &stages);
-        _stages = new ReadOnlySpan<material_stage>(stages, (int)count).ToArray()
-            .ToFrozenDictionary(static stage => Text(stage.name), static stage => ((uint)stage.size, Fields(stage)), StringComparer.Ordinal);
-    }
-
-    private static Seq<(string Path, uint Offset)> Fields(material_stage stage)
-        => toSeq(new ReadOnlySpan<material_parameter>(stage.parameters, (int)stage.parameter_count).ToArray())
-            .Map(static parameter => (Text(parameter.path), parameter.offset)).Strict();
+    private MaterialLibrary(material_library* library) : base(ownsHandle: true) => SetHandle((nint)library);
 
     protected override bool ReleaseHandle() {
         NativeMethods.material_library_destroy((material_library*)handle);
@@ -115,16 +102,6 @@ public sealed unsafe class MaterialLibrary : SafeHandleZeroOrMinusOneIsInvalid {
             material_usage usage = NativeMethods.material_library_usage_read(library);
             return (material_status.done, (NodaTime.Duration.FromSeconds(usage.longest), NodaTime.Duration.FromSeconds(usage.seconds), usage.peak));
         }, nameof(Usage)));
-
-    // --- [LAYOUT]
-
-    internal Fin<Unit> Agreed(Type stage)
-        => _agreed.GetOrAdd(stage, type => (_stages.TryGetValue(type.Name, out (uint Size, Seq<(string Path, uint Offset)> Fields) held) ? Some(held) : None)
-            .ToFin(Fault.Of(MetalReason.Missing, type))
-            .Bind(shader => {
-                Seq<(string Path, uint Offset)> moved = shader.Fields.Filter(field => MaterialLayout.Offset(type, field.Path) != Some(field.Offset)).Strict();
-                return Fault.Unless(moved.IsEmpty && MaterialLayout.Size(type) == shader.Size, ImagingReason.Mismatch, (type, shader.Size, moved));
-            }));
 }
 
 internal sealed unsafe class Pins : IDisposable {

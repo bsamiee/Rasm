@@ -96,6 +96,7 @@ typedef struct Ray_march {
     float gain;
     float falloff;
     uint32_t samples;
+    float density MEANING("Share of the way to the source over which light gathers, 1 for all of it");
 } Ray_march;
 
 typedef struct Lens_ghosts {
@@ -106,10 +107,10 @@ typedef struct Lens_ghosts {
 static_assert(sizeof(Anchor_parameters) == 180U && alignof(Anchor_parameters) == 4U);
 static_assert(sizeof(Flare_ramp) == 12U && sizeof(Flare_spectra) == 60U && alignof(Flare_spectra) == 4U);
 static_assert(sizeof(Flare_layer) == 656U && alignof(Flare_layer) == 8U);
-static_assert(sizeof(Flare_occlusion) == 184U && sizeof(Ray_occlusion) == 180U && sizeof(Ray_march) == 212U && sizeof(Lens_ghosts) == 964U);
+static_assert(sizeof(Flare_occlusion) == 184U && sizeof(Ray_occlusion) == 180U && sizeof(Ray_march) == 216U && sizeof(Lens_ghosts) == 964U);
 static_assert(__builtin_offsetof(Anchor_parameters, target) == 152U && __builtin_offsetof(Anchor_parameters, projected) == 176U);
 static_assert(__builtin_offsetof(Flare_layer, lens) == 8U && __builtin_offsetof(Flare_layer, spectra) == 488U && __builtin_offsetof(Flare_layer, hotspot_gain) == 548U);
-static_assert(__builtin_offsetof(Ray_march, reach) == 192U && __builtin_offsetof(Ray_march, gain) == 200U);
+static_assert(__builtin_offsetof(Ray_march, reach) == 192U && __builtin_offsetof(Ray_march, gain) == 200U && __builtin_offsetof(Ray_march, density) == 212U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -184,41 +185,75 @@ static inline auto traced_reflection(constant Lens_ghosts& lens, const uint row)
     return fold(Steps<3U * uint(flare_face_limit)>(far < count ? count + 2U * (far - near) : 0U), start, crossed);
 }
 
-static inline auto reflected_light(const Lens lens, const metal_table_texture table, const float2 at, const float2 source, const float2 extent) -> float3 {
-    const float pixel = lens.focus.sensor_height / extent.y;
-    const float2 point = pixel * (at - 0.5F * extent);
-    const float2 angle = pixel * (source - 0.5F * extent) / lens.focus.focal_length;
-    const float obstruction = metal::saturate(lens.pupil.iris.obstruction);
-    const auto outline = iris_outline(lens.pupil.iris);
-    const Seen_bundle colors = seen_bundle(reflection_light());
-    const auto seen = [&](const uint row) {
-        const auto column = [&](const uint index) { return table.read(uint2(index, row)); };
-        const float4 stated = column(1U);
-        const float4 shift = column(2U);
-        const float4 size = metal::copysign(metal::max(metal::abs(stated), pixel), stated);
-        const metal::float2x4 pupil((point.x - shift * angle.x) / size, (point.y - shift * angle.y) / size);
-        const auto landed = [&](const float4 height, const float4 slope) { return metal::float2x4(height * pupil[0] + slope * angle.x, height * pupil[1] + slope * angle.y); };
-        const auto inside = [&](const float edge, const float4 reached, const float4 height) { return metal::saturate(0.5F + (edge - reached) * safe_div(metal::abs(size), pixel * metal::abs(height), float4(FLT_MAX))); };
-        const auto disc = [&](const float4 height, const float4 slope) {
-            const metal::float2x4 spot = landed(height, slope);
-            return inside(1.0F, metal::sqrt(spot[0] * spot[0] + spot[1] * spot[1]), height);
+struct Lens_reflections {
+    static constexpr constant uint word_bits = uint(sizeof(uint) * CHAR_BIT);
+    static constexpr constant uint words = (uint(flare_reflection_limit) + word_bits - 1U) / word_bits;
+
+    Lens lens;
+    metal_table_texture table;
+    float2 extent;
+    float pixel;
+    float2 angle;
+
+    static auto of(const Lens lens, const metal_table_texture table, const float2 source, const float2 extent) -> Lens_reflections {
+        const float pixel = lens.focus.sensor_height / extent.y;
+        return {lens, table, extent, pixel, pixel * (source - 0.5F * extent) / lens.focus.focal_length};
+    }
+
+    auto near(const uint word, const float2 middle, const float2 half_size) const -> uint {
+        const uint first = word * word_bits;
+        const float2 point = pixel * (middle - 0.5F * extent);
+        return fold(Steps<word_bits>(metal::subsat(table.get_height(), first)), 0U, [&](const uint bit, const uint held) {
+            const float4 bounds = table.read(uint2(0U, first + bit));
+            const float2 away = segment_offset(point, bounds.x * angle, bounds.y * angle);
+            const float gap = metal::length(away) - pixel * metal::dot(metal::abs(safe_normalize(away)), half_size);
+            return metal::insert_bits(held, uint(bounds.w > 0.0F && gap < metal::max(bounds.z, pixel) + pixel), bit, 1U);
+        });
+    }
+
+    auto light(const float2 at, const uint (&rows)[words]) const -> float3 {
+        const float2 point = pixel * (at - 0.5F * extent);
+        const float obstruction = metal::saturate(lens.pupil.iris.obstruction);
+        const auto outline = iris_outline(lens.pupil.iris);
+        const Seen_bundle colors = seen_bundle(reflection_light());
+        const auto seen = [&](const uint row) {
+            const auto column = [&](const uint index) { return table.read(uint2(index, row)); };
+            const float4 stated = column(1U);
+            const float4 shift = column(2U);
+            const float4 size = metal::copysign(metal::max(metal::abs(stated), pixel), stated);
+            const metal::float2x4 pupil((point.x - shift * angle.x) / size, (point.y - shift * angle.y) / size);
+            const auto landed = [&](const float4 height, const float4 slope) { return metal::float2x4(height * pupil[0] + slope * angle.x, height * pupil[1] + slope * angle.y); };
+            const auto inside = [&](const float edge, const float4 reached, const float4 height) {
+                return metal::saturate(0.5F + (edge - reached) * safe_div(metal::abs(size), pixel * metal::abs(height), float4(FLT_MAX)));
+            };
+            const auto disc = [&](const float4 height, const float4 slope) {
+                const metal::float2x4 spot = landed(height, slope);
+                return inside(1.0F, metal::sqrt(spot[0] * spot[0] + spot[1] * spot[1]), height);
+            };
+            const auto passed = [&](const float4 entered) {
+                const float4 stop = column(3U);
+                const metal::float2x4 spot = landed(stop, column(4U));
+                const auto reached = [&](const int lane) { return outline(float2(spot[0][lane], spot[1][lane])).x; };
+                const float4 rim(reached(0), reached(1), reached(2), reached(3));
+                const float4 open = inside(1.0F, rim, stop) - metal::select(float4(0.0F), inside(obstruction, rim, stop), obstruction > 0.0F && stop != 0.0F);
+                return colors(column(7U) * entered * disc(column(5U), column(6U)) * open * (pixel * pixel * extent.x * extent.y) / (M_PI_F * size * size));
+            };
+            const float4 entered = disc(1.0F, 0.0F);
+            return metal::any(entered > 0.0F) ? passed(entered) : float3(0.0F);
         };
-        const float4 stop = column(3U);
-        const metal::float2x4 spot = landed(stop, column(4U));
-        const auto reached = [&](const int lane) { return outline(float2(spot[0][lane], spot[1][lane])).x; };
-        const float4 rim(reached(0), reached(1), reached(2), reached(3));
-        const float4 open = inside(1.0F, rim, stop) - metal::select(float4(0.0F), inside(obstruction, rim, stop), obstruction > 0.0F && stop != 0.0F);
-        return colors(column(7U) * disc(1.0F, 0.0F) * disc(column(5U), column(6U)) * open * (pixel * pixel * extent.x * extent.y) / (M_PI_F * size * size));
-    };
-    return metal::max(fold(Steps<uint(flare_reflection_limit)>(table.get_height()),
-                          float3(0.0F),
-                          [&](const uint row, const float3 held) {
-                              const float4 bounds = table.read(uint2(0U, row));
-                              const bool near = metal::length(segment_offset(point, bounds.x * angle, bounds.y * angle)) < metal::max(bounds.z, pixel) + pixel;
-                              return bounds.w > 0.0F && near ? held + seen(row) : held;
-                          }),
-        0.0F);
-}
+
+        struct Gathered {
+            float3 light;
+            uint rows;
+        };
+        const auto gathered = [&](const uint word, const float3 before) {
+            return fold(Steps<word_bits>(metal::popcount(rows[word])), Gathered{before, rows[word]}, [&](const uint, const Gathered held) {
+                return Gathered{held.light + seen(word * word_bits + metal::ctz(held.rows)), held.rows & (held.rows - 1U)};
+            }).light;
+        };
+        return metal::max(fold(Steps<words>(), float3(0.0F), gathered), 0.0F);
+    }
+};
 
 // --- [ELEMENTS]
 
@@ -327,7 +362,7 @@ static inline auto flare_light(const Flare_layer record, const float3 pixel, con
     const metal::float2x2 axes(frame[0], frame[1]);
     const float2 offset = axes * (pixel.xy - source.xy);
     const float distance = metal::length(offset);
-    const Flare<Spectrum> flare{record, spectrum, pixel.z, metal::length(frame[2]), record.lens.pupil.channels().rgb, axes, frame * float3(source.xy - 0.5F, 1.0F), offset, distance, distance > 0.0F ? offset / distance : float2(1.0F, 0.0F)};
+    const Flare<Spectrum> flare{record, spectrum, pixel.z, metal::length(frame[2]), record.lens.pupil.channels().rgb, axes, frame * float3(source.xy, 1.0F), offset, distance, distance > 0.0F ? offset / distance : float2(1.0F, 0.0F)};
     return metal::isnan(source.z) ? float4(0.0F) : float4(flare.light(), 1.0F);
 }
 
@@ -336,7 +371,7 @@ static inline auto flare_light(const Flare_layer record, const float3 pixel, con
 template <typename Tap>
 static inline auto ray_light(const Ray_march record, const float2 point, const Tap tap) -> float4 {
     const float3 source = anchor_point(record.anchor);
-    const float2 delta = source.xy - point;
+    const float2 delta = record.density * (source.xy - point);
     const float distance = metal::length(delta);
     const float span = metal::min(record.reach, distance);
     const Steps<uint(ray_sample_limit)> steps(metal::min(float(record.samples), metal::ceil(span)));

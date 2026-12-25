@@ -20,9 +20,12 @@ typedef struct Present_color {
     metal_pixel_encoding source;
     metal_pixel_encoding destination;
     float source_peak MEANING("Brightest light in the picture, 1 for reference white. Above the destination peak, highlights roll off to fit");
-    float destination_peak MEANING("Headroom of the display, 1 for reference white and 0 to pass light on as it is");
+    float destination_peak MEANING("Headroom of the display, 1 for reference white. 0 passes light on as it is, up to white where the target stores codes");
     float levels MEANING("Largest code of the target, such as 255 or 1023, to end in dithered codes that keep the mean light, 0 for a float target");
     uint32_t frame MEANING("Frames shown so far, which moves the dither");
+#ifdef __METAL_VERSION__
+    auto peak() const -> float { return metal::select(destination_peak, 1.0F, destination_peak <= 0.0F && levels > 0.0F); }
+#endif
 } Present_color;
 
 typedef struct Present_uniforms {

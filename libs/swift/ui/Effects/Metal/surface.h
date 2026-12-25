@@ -20,17 +20,9 @@ static inline auto swiftui_display_encoding(const half4 gray, const half4 red) -
     return gray.r > 0.4H ? (wide ? metal_display_encoding_display_p3 : metal_display_encoding_srgb) : (wide ? metal_display_encoding_linear_display_p3 : metal_display_encoding_linear_srgb);
 }
 
-static inline auto swiftui_sample_clamped(const SwiftUI::Layer layer, const float2 position, const float4 bounds) -> half4 {
-    return layer.sample(metal::clamp(position, bounds.xy, bounds.xy + bounds.zw));
-}
-
 static inline auto swiftui_contains(const float2 position, const float4 bounds) -> bool {
     const float2 local = position - bounds.xy;
     return metal::all(local >= 0.0F && local < bounds.zw);
-}
-
-static inline auto swiftui_sample_inside(const SwiftUI::Layer layer, const float2 position, const float4 bounds) -> half4 {
-    return swiftui_contains(position, bounds) ? layer.sample(position) : half4(0.0H);
 }
 
 template <typename Join>

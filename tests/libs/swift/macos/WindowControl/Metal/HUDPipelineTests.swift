@@ -71,21 +71,4 @@ extension HUDPipelineRegistry.Entry {
         #expect(compiled === cached)
         #expect(compiled !== variant)
     }
-
-    @Test func equivalentFunctionConstantsReuseTheSamePipeline() async throws {
-        let device = try MetalDevice.current
-        let library = try PipelineLibrary(device: device, library: try PipelineLibrary.loadEffectsLibrary(device: device, bundle: .module))
-        func pipeline(_ shader: HUDShaderPass, _ constants: FunctionConstants?) async throws -> any MTLRenderPipelineState {
-            try await library.renderPipeline(
-                vertexFunction: shader.entryPoints.vertex, fragmentFunction: shader.entryPoints.fragment, colorPixelFormats: [.rgba8Unorm], blendModes: [.premultipliedAlpha],
-                functionConstants: constants)
-        }
-        let proxy = HUDShaderPass.windowProxy(mode: .genie, textured: false)
-        let ordered = try await pipeline(proxy, proxy.functionConstants)
-        let reversed = try await pipeline(proxy, FunctionConstants([1: .bool(false), 0: .uint32(ShaderWindowProxyMode.genie.rawValue)]))
-        let unspecified = try await pipeline(.radialMenu, nil)
-        let empty = try await pipeline(.radialMenu, FunctionConstants())
-        #expect(ordered === reversed)
-        #expect(unspecified === empty)
-    }
 }

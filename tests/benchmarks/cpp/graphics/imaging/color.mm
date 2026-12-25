@@ -50,7 +50,9 @@ constexpr Primary_parameters default_primary{
     .saturation = 1.12F,
     .vibrance = 0.25F,
     .clamp_black = 0.0F,
-    .clamp_white = 65504.0F
+    .clamp_white = 65504.0F,
+    .lift = {.x = 0.0F, .y = 0.0F, .z = 0.0F},
+    .preserve_hue = 0.0F
 };
 
 constexpr Gamut_compression_parameters default_gamut{.threshold = {.x = 0.815F, .y = 0.803F, .z = 0.880F}, .scale = {.x = 0.332F, .y = 0.311F, .z = 0.266F}, .power = 1.2F, .inverted = 0U};
@@ -139,6 +141,7 @@ auto grading(const Compute_harness& harness, const benchmark::State& state) -> s
                 .shift = 0.04F,
                 .saturation = 1.15F,
                 .gain = 1.05F,
+                .tint = {0.0F, 0.0F, 0.0F, 0.0F},
                 .isolated = 0U
             };
             return stitched_of(harness,
@@ -153,7 +156,7 @@ auto grading(const Compute_harness& harness, const benchmark::State& state) -> s
                     step("hue_curve", Hue_curve_parameters{.curves = table_handle(hue_curves), .style = default_style(), .luminance = rec709_luminance}, {hue_curves}),
                     step("hue_range", hue_range),
                     step(
-                        "ramp", Ramp_parameters{.luminance = rec709_luminance, .offset = 0.0F, .colors = table_handle(ramp_colors), .opacity = table_handle(ramp_opacity)}, {ramp_colors, ramp_opacity})
+                        "ramp", Ramp_parameters{.luminance = rec709_luminance, .offset = 0.0F, .darkest = 0.0F, .lightest = 1.0F, .colors = table_handle(ramp_colors), .opacity = table_handle(ramp_opacity)}, {ramp_colors, ramp_opacity})
                 });
         },
         table(4U, zone),
@@ -168,7 +171,7 @@ auto cube_of(const Compute_harness& harness, const benchmark::State& state, Lut_
     const auto size = static_cast<std::uint32_t>(state.range(2));
     return cube_texture_of(harness, size).and_then([&](id<MTLTexture> lattice) {
         const Cube_parameters cube{
-            .interpolation = interpolation, .size = size, .domain_minimum = {.x = 0.0F, .y = 0.0F, .z = 0.0F}, .domain_maximum = {.x = 1.0F, .y = 1.0F, .z = 1.0F}, .lattice = table_handle(lattice), .kept_tone = 0.0F, .kept_color = 0.0F, .extended = 0U, .reserved = 0U
+            .interpolation = interpolation, .size = size, .domain_minimum = {.x = 0.0F, .y = 0.0F, .z = 0.0F}, .domain_maximum = {.x = 1.0F, .y = 1.0F, .z = 1.0F}, .lattice = table_handle(lattice), .volume = {}, .kept_tone = 0.0F, .kept_color = 0.0F, .extended = 0U, .reserved = 0U
         };
         return stitched_of(harness, extent_of(state), std::array{step("cube", cube, {lattice})});
     });
@@ -192,10 +195,9 @@ auto composite_of(const Compute_harness& harness, const benchmark::State& state,
             });
             composition.ground = table_handle(ground);
             const auto record = std::views::concat(std::as_bytes(std::span{&composition, 1U}), masks | std::views::join) | std::ranges::to<std::vector>();
-            const auto matte_bytes = storage == Sample_storage::float32 ? texel_bytes : half_texel_bytes;
             return harness.upload(record).and_then([&](id<MTLBuffer> settings) {
                 return sampled_workload(
-                    harness, extent, output, extent.pixels() * (2U * texel_bytes + composition.masks * matte_bytes), {.alpha = metal_pixel_alpha_premultiplied}, [=](id<MTLTexture> layer) {
+                    harness, extent, output, {.alpha = metal_pixel_alpha_premultiplied}, [=](id<MTLTexture> layer) {
                         return test::metal::Render_pass{
                             .label = "composited",
                             .colors = {{.texture = output, .load = MTLLoadActionDontCare}},

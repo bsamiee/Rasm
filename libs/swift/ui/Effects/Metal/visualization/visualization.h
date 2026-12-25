@@ -2,33 +2,16 @@
 
 #include <metal_stdlib>
 
+#include "graphics/effects/marks.h"
 #include "graphics/shading/geometry.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/random/sequences.h"
-#include "graphics/shading/sampling.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 
 constexpr constant float4 outside_clip(2.0F, 2.0F, 0.0F, 1.0F);
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-template <typename Colors>
-struct Color_ramp {
-    Colors colors;
-    uint count;
-
-    auto read(const uint2 at) const -> float4 { return float4(colors[at.x]); }
-
-    auto operator()(const float share) const -> float4 { return ramp_sample(*this, 0U, count, 0.0F, share); }
-};
-
-template <typename Colors>
-Color_ramp(Colors, uint) -> Color_ramp<Colors>;
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-static inline auto quad_corner(const uint corner) -> float2 { return float2(corner & 1U, corner >> 1U); }
 
 static inline auto clip_position(const float2 pixel, const float2 viewport) -> float4 { return float4(shading::clip_to_ndc(pixel, viewport), 0.0F, 1.0F); }
 

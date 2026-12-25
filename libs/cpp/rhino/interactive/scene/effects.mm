@@ -112,15 +112,18 @@ auto draw_effect(Scene& state, const Reader& reader, const rhino_burst& burst, c
             const auto encode = [&](const ON_3dPoint& center) {
                 const double diameter = 2.0 * std::max(look.extent, look.width) * look.dpi;
                 const Burst_uniforms uniforms{
+                    .color = color,
                     .center = {static_cast<float>(center.x), static_cast<float>(center.y)},
                     .extent = {static_cast<float>(diameter / port.width), static_cast<float>(diameter / port.height)},
                     .seed = burst.seed,
                     .progress = elapsed,
-                    .weight = static_cast<float>(look.dpi)
+                    .point_size = static_cast<float>(look.dpi),
+                    .swelling = 3.0F,
+                    .solid = 0.3F
                 };
-                return pass.bound(Fragment::dust).transform([&](id<MTLRenderCommandEncoder> encoder) {
+                return pass.bound(Fragment::burst_fragment).transform([&](id<MTLRenderCommandEncoder> encoder) {
                     [encoder setVertexBytes:&uniforms length:sizeof(uniforms) atIndex:0U];
-                    [encoder setFragmentBytes:&color length:sizeof(color) atIndex:0U];
+                    [encoder setFragmentBytes:&uniforms length:sizeof(uniforms) atIndex:0U];
                     [encoder drawPrimitives:MTLPrimitiveTypePoint vertexStart:0U vertexCount:burst.count];
                     return true;
                 });

@@ -14,8 +14,7 @@ public class FourierBenchmarks : FramePassBenchmarks {
     [Params(15, 33)]
     public int Side { get; init; }
 
-    [Params(false, true)]
-    public bool FrequencyDomain { get; init; }
+    private bool FrequencyDomain => Side is 33;
 
     private protected override int ExpectedStages => FrequencyDomain ? 3 : 2;
 

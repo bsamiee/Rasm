@@ -42,6 +42,7 @@ constexpr auto channel_stages = values::Correspondence{
     values::Row{.encoded = CSupportChannels::SC_DRAWBACKGROUND, .decoded = rhino_pipeline_stage_flags_background},
     values::Row{.encoded = CSupportChannels::SC_PREDRAWMIDDLEGROUND, .decoded = rhino_pipeline_stage_flags_middleground},
     values::Row{.encoded = CSupportChannels::SC_PREDRAWOBJECTS, .decoded = rhino_pipeline_stage_flags_middleground},
+    values::Row{.encoded = CSupportChannels::SC_PREDRAWTRANSPARENTOBJECTS, .decoded = rhino_pipeline_stage_flags_middleground},
     values::Row{.encoded = CSupportChannels::SC_POSTDRAWOBJECTS, .decoded = rhino_pipeline_stage_flags_middleground},
     values::Row{.encoded = CSupportChannels::SC_DRAWFOREGROUND, .decoded = rhino_pipeline_stage_flags_foreground},
     values::Row{.encoded = CSupportChannels::SC_DRAWOVERLAY, .decoded = rhino_pipeline_stage_flags_overlays},
@@ -382,10 +383,10 @@ auto sight(const List& list, Evaluation& evaluation, CRhinoDisplayPipeline& pipe
     const Rows& rows = *list.rows;
     const auto measured = [&](const Frame& frame) -> std::optional<const Frame&> {
         const auto revision = evaluation.revision;
-        std::ranges::for_each(rows.sighted, [&](std::uint32_t part) {
-            Placement& placement = evaluation.placements[part];
-            const bool seen = viewport::seen(pipeline, placement.frame.origin);
-            evaluation.revision += std::exchange(placement.seen, seen) == seen ? 0U : 1U;
+        const auto origins = rows.sighted | std::views::transform([&](std::uint32_t part) { return evaluation.placements[part].frame.origin; }) | std::ranges::to<std::vector>();
+        std::ranges::for_each(std::views::zip(rows.sighted, viewport::seen(pipeline, origins)), [&](const auto& answer) {
+            const auto [part, seen] = answer;
+            evaluation.revision += std::exchange(evaluation.placements[part].seen, seen) == seen ? 0U : 1U;
         });
         return evaluation.revision != revision ? std::optional<const Frame&>{frame} : std::nullopt;
     };

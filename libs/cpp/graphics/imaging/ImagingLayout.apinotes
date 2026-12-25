@@ -88,6 +88,18 @@ Tags:
     - { Name: Mask_key_code, SwiftName: MaskKey, EnumKind: CFClosedEnum }
     - { Name: Composited_parameters, SwiftName: CompositedParameters }
     - { Name: Mask_parameters, SwiftName: MaskParameters }
+    - { Name: Color_fill, SwiftName: ColorFillParameters }
+    - Name: Chroma_key
+      SwiftName: ChromaKeyParameters
+      Fields:
+          - { Name: chroma_onset, SwiftName: chromaOnset }
+          - { Name: chroma_full, SwiftName: chromaFull }
+          - { Name: spill_width, SwiftName: spillWidth }
+          - { Name: spill_softness, SwiftName: spillSoftness }
+    - { Name: Threshold_matte, SwiftName: ThresholdMatteParameters }
+    - { Name: Color_program_limit, SwiftName: ColorProgramLimit, EnumKind: CFClosedEnum }
+    - { Name: Step_table, SwiftName: StepTableHeader }
+    - { Name: Grading_limit, SwiftName: GradingLimit, EnumKind: CFClosedEnum }
     - { Name: Gamut_compression_parameters, SwiftName: GamutCompressionParameters }
     - { Name: Grading_style_code, SwiftName: GradingStyle, EnumKind: CFClosedEnum }
     - { Name: Zone_curve_code, SwiftName: ZoneCurve, EnumKind: CFClosedEnum }
@@ -101,6 +113,7 @@ Tags:
       Fields:
           - { Name: clamp_black, SwiftName: clampBlack }
           - { Name: clamp_white, SwiftName: clampWhite }
+          - { Name: preserve_hue, SwiftName: preserveHue }
     - Name: Tone_parameters
       SwiftName: ToneGradingParameters
       Fields:
@@ -133,13 +146,6 @@ Tags:
     - { Name: Channel_curve_flags, SwiftName: ChannelCurveFlags }
     - Name: Cube_parameters
       SwiftName: CubeLUTParameters
-      Fields:
-          - { Name: domain_minimum, SwiftName: domainMinimum }
-          - { Name: domain_maximum, SwiftName: domainMaximum }
-          - { Name: kept_tone, SwiftName: keptTone }
-          - { Name: kept_color, SwiftName: keptColor }
-    - Name: Cube3d_parameters
-      SwiftName: CubeLUT3DParameters
       Fields:
           - { Name: domain_minimum, SwiftName: domainMinimum }
           - { Name: domain_maximum, SwiftName: domainMaximum }
@@ -320,11 +326,9 @@ Tags:
       Fields:
           - { Name: focal_length, SwiftName: focalLength }
     - { Name: Flicker_gain, SwiftName: FlickerGain }
-    - Name: Glitch_offsets
-      SwiftName: GlitchOffsets
-      Fields:
-          - { Name: tear_period, SwiftName: tearPeriod }
-    - { Name: Glitch_corruption, SwiftName: GlitchCorruption }
+    - { Name: Flicker_stops, SwiftName: FlickerStops }
+    - { Name: Glitch, SwiftName: GlitchParameters }
+    - { Name: Glitch_limit, SwiftName: GlitchLimit, EnumKind: CFClosedEnum }
     - Name: metal_noise_window
       SwiftName: NoiseWindow
       Fields:
@@ -339,14 +343,11 @@ Tags:
       SwiftName: SurfacePrintParameters
       Fields:
           - { Name: has_normals, SwiftName: hasNormals }
-    - Name: Isoline_band
-      SwiftName: IsolineBandParameters
-      Fields:
-          - { Name: index_width, SwiftName: indexWidth }
+    - { Name: Isoline_band, SwiftName: IsolineBandParameters }
     - { Name: Guide_light, SwiftName: GuideLightParameters }
     - { Name: Guided_average, SwiftName: GuidedAverageParameters }
     - { Name: Airlight, SwiftName: AirlightParameters }
-    - { Name: Depth_haze, SwiftName: DepthHazeParameters }
+    - { Name: Depth_veil, SwiftName: DepthVeilParameters }
     - Name: Haze
       SwiftName: HazeParameters
       Fields:
@@ -360,6 +361,11 @@ Tags:
           - { Name: measured_air, SwiftName: measuredAir }
           - { Name: veil_level, SwiftName: veilLevel }
           - { Name: veil_power, SwiftName: veilPower }
+    - Name: Relight_lamp
+      SwiftName: RelightLampParameters
+      Fields:
+          - { Name: angular_radius, SwiftName: angularRadius }
+          - { Name: shadow_distance, SwiftName: shadowDistance }
     - Name: Depth_relight
       SwiftName: DepthRelightParameters
       Fields:
@@ -392,13 +398,10 @@ Tags:
       SwiftName: OcclusionRenderingParameters
       Fields:
           - { Name: has_normals, SwiftName: hasNormals }
-    - Name: Filter_occlusion
-      SwiftName: OcclusionFilterParameters
-      Fields:
-          - { Name: normal_power, SwiftName: normalPower }
     - Name: Render_shadow
       SwiftName: ShadowRenderingParameters
       Fields:
+          - { Name: sun_cosine, SwiftName: sunCosine }
           - { Name: has_normals, SwiftName: hasNormals }
 
     # --- [MEDIA]
@@ -463,9 +466,29 @@ Tags:
           - { Name: vertical_roll, SwiftName: verticalRoll }
     - { Name: Video_path, SwiftName: VideoPath }
 
+    # --- [PAINTING]
+
+    - { Name: Hatch_layer, SwiftName: HatchLayerParameters }
+    - { Name: Hatching, SwiftName: HatchingParameters }
+    - Name: Stippling
+      SwiftName: StipplingParameters
+      Fields:
+          - { Name: least_radius, SwiftName: leastRadius }
+          - { Name: greatest_radius, SwiftName: greatestRadius }
+    - Name: Watercolor
+      SwiftName: WatercolorParameters
+      Fields:
+          - { Name: edge_least, SwiftName: edgeLeast }
+          - { Name: edge_most, SwiftName: edgeMost }
+          - { Name: edge_darkening, SwiftName: edgeDarkening }
+          - { Name: paper_repeat, SwiftName: paperRepeat }
+          - { Name: paper_angle, SwiftName: paperAngle }
+
     # --- [OPTICS]
 
     - { Name: Spread_block, SwiftName: SpreadBlock }
+    - { Name: Glare_source, SwiftName: GlareSource }
+    - { Name: Glare_join, SwiftName: GlareJoin }
     - { Name: Bloom_downsample, SwiftName: BloomDownsampleParameters }
     - { Name: Bloom_merge, SwiftName: BloomMergeParameters }
     - { Name: Ghost_copies, SwiftName: GhostCopyParameters }
@@ -504,6 +527,7 @@ Tags:
     - { Name: Spectral_gain, SwiftName: SpectralGain }
     - { Name: Edge_source_luma_parameters, SwiftName: EdgeLumaParameters }
     - { Name: Edge_fold, SwiftName: EdgeFoldParameters }
+    - { Name: Edge_matte, SwiftName: EdgeMatteParameters }
     - { Name: Coherent_lines, SwiftName: CoherentLineParameters }
     - { Name: Flood_seeds, SwiftName: FloodSeedParameters }
     - { Name: Edge_response_parameters, SwiftName: EdgeResponseParameters }
@@ -568,6 +592,7 @@ Tags:
           - { Name: has_taper, SwiftName: hasTaper }
           - { Name: has_world, SwiftName: hasWorldWidth }
     - { Name: Extremum, SwiftName: ExtremumParameters }
+    - { Name: Affine_grid, SwiftName: AffineGridParameters }
     - { Name: Neural_pass, SwiftName: NeuralPassParameters }
     - Name: Foreground_estimate
       SwiftName: ForegroundParameters
@@ -618,6 +643,12 @@ Tags:
     - { Name: Kaleidoscope_parameters, SwiftName: KaleidoscopeParameters }
     - { Name: Pole, SwiftName: Pole }
     - { Name: Poles, SwiftName: Poles }
+    - { Name: Brush_stroke, SwiftName: BrushStroke }
+    - Name: Edge_curl
+      SwiftName: EdgeCurl
+      Fields:
+          - { Name: half_height, SwiftName: halfHeight }
+    - { Name: Relief_slopes, SwiftName: ReliefSlopes }
     - { Name: Grid_map_parameters, SwiftName: GridMapParameters }
     - { Name: St_map_parameters, SwiftName: STMapParameters }
 
@@ -752,8 +783,6 @@ Tags:
     - { Name: Relief_relaxation, SwiftName: ReliefRelaxation }
     - { Name: Relief_exposure, SwiftName: ReliefExposure }
     - { Name: Relief_curvature, SwiftName: ReliefCurvature }
-    - { Name: Relief_dose, SwiftName: ReliefDose }
-    - { Name: Relief_doses, SwiftName: ReliefDoses }
     - { Name: Relief_downslope, SwiftName: ReliefDownslope }
     - { Name: Relief_layering, SwiftName: ReliefLayering }
     - { Name: Relief_boundary, SwiftName: ReliefBoundary }
@@ -845,6 +874,7 @@ Enumerators:
 
     # --- [FINISHING]
 
+    - { Name: glitch_limit_smear, SwiftName: smear }
     - { Name: jpeg_limit_generations, SwiftName: generations }
     - { Name: jpeg_limit_tile_width, SwiftName: tileWidth }
     - { Name: jpeg_limit_tile_height, SwiftName: tileHeight }
@@ -890,17 +920,19 @@ Enumerators:
     - { Name: displacement_code_turbulence, SwiftName: turbulence }
     - { Name: displacement_code_kaleidoscope, SwiftName: kaleidoscope }
     - { Name: displacement_code_poles, SwiftName: poles }
+    - { Name: displacement_code_brush, SwiftName: brush }
+    - { Name: displacement_code_edge_curl, SwiftName: edgeCurl }
     - { Name: flare_face_limit, SwiftName: LensGhosts.maximumFaces }
     - { Name: flare_reflection_columns, SwiftName: LensGhosts.columns }
     - { Name: fourier_tile_side, SwiftName: FourierTiles.side }
     - { Name: fourier_samples_per_lane, SwiftName: FourierTiles.samplesPerLane }
     - { Name: fourier_lines_per_group, SwiftName: FourierTiles.linesPerGroup }
-    - { Name: feature_inputs, SwiftName: Convolution.featureInputs }
-    - { Name: feature_width, SwiftName: Convolution.featureWidth }
-    - { Name: feature_height, SwiftName: Convolution.featureHeight }
-    - { Name: feature_channels, SwiftName: Convolution.featureChannels }
-    - { Name: feature_simdgroups, SwiftName: Convolution.featureSIMDGroups }
-    - { Name: feature_kernel, SwiftName: Convolution.featureKernel }
+    - { Name: convolution_tap_limit, SwiftName: Convolution.tapLimit }
+    - { Name: convolution_filter_limit, SwiftName: ConvolutionEdgeParameters.filterLimit }
+    - { Name: warp_sample_limit, SwiftName: WarpParameters.sampleLimit }
+    - { Name: warp_map_limit, SwiftName: WarpParameters.mapLimit }
+    - { Name: warp_axis_limit, SwiftName: WarpParameters.axisLimit }
+    - { Name: defocus_reach_limit, SwiftName: DefocusGather.reachLimit }
 
     # --- [PROCEDURAL]
 

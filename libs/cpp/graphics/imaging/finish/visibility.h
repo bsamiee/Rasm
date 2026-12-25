@@ -2,6 +2,7 @@
 
 #include "../../shading/primitives.h"
 #include "../../shading/projections.h"
+#include "../../shading/visibility.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -10,35 +11,25 @@ enum { render_shadow_most_samples = 64 };
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct Render_occlusion {
-    metal_camera_parameters camera;
-    packed_float4 style;
-    uint32_t steps;
-    uint32_t seed;
+    metal_depth_view view;
+    metal_occlusion_parameters occlusion;
     uint32_t has_normals;
-    uint32_t frame;
 } Render_occlusion;
 
-typedef struct Filter_occlusion {
-    float smoothing;
-    float normal_power;
-    uint32_t stride;
-} Filter_occlusion;
-
 typedef struct Render_shadow {
-    metal_camera_parameters camera;
-    packed_float4 sun;
-    packed_float4 up;
-    packed_float4 tracing;
-    uint32_t steps;
-    uint32_t samples;
-    uint32_t has_normals;
+    metal_depth_view view;
+    metal_contact_parameters contact;
+    packed_float3 sun MEANING("Unit direction toward the center of the sun");
+    float sun_cosine PARAMETER("1", 0.0F, 1.0F, "Cosine of the angle from the center of the sun to its rim");
+    packed_float3 up MEANING("Unit direction away from the ground, below which the sun casts no light");
+    float reach PARAMETER("m", 0.0F, INFINITY, "Farthest surface that casts a shadow");
+    float strength PARAMETER("1", 0.0F, 1.0F, "Share of the light a full shadow takes away");
+    float grazing PARAMETER("1", 0.0F, 1.0F, "Cosine to the surface under which a shadow fades out");
+    uint32_t samples PARAMETER("1", 0, render_shadow_most_samples, "Points across the sun");
     uint32_t seed;
     uint32_t frame;
-    packed_float2 soft;
-    float fade;
-    float grazing;
+    uint32_t has_normals;
 } Render_shadow;
 
-static_assert(sizeof(Render_occlusion) == 184U && alignof(Render_occlusion) == 4U);
-static_assert(sizeof(Filter_occlusion) == 12U && alignof(Filter_occlusion) == 4U);
-static_assert(sizeof(Render_shadow) == 236U && alignof(Render_shadow) == 4U);
+static_assert(sizeof(Render_occlusion) == 208U && alignof(Render_occlusion) == 4U);
+static_assert(sizeof(Render_shadow) == 264U && alignof(Render_shadow) == 4U);

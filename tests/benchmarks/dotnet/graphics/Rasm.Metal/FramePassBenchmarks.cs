@@ -15,6 +15,16 @@ namespace Rasm.Metal.Benchmarks;
 [BenchmarkCategory("Metal", CpuCounterDiagnoser.ProcessCounters)]
 public abstract class FramePassBenchmarks {
     private const int RingDepth = 3;
+    private static readonly TimeSpan s_patience = TimeSpan.FromSeconds(8);
+    private static long s_waiting;
+    private static readonly Timer s_watch = new(static _ => {
+        if (Volatile.Read(ref s_waiting) is > 0 and var since && Stopwatch.GetElapsedTime(since) > s_patience) {
+            Console.Error.WriteLine($"The GPU kept a benchmark waiting past {s_patience.TotalSeconds} seconds, and the run ends before it sends more work.");
+            using Process current = Process.GetCurrentProcess();
+            current.Kill();
+        }
+    }, state: null, TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(1));
+
     private EnvIO? _scope;
 
     private PassEncoder? _encoder;
@@ -26,7 +36,7 @@ public abstract class FramePassBenchmarks {
     private MPSCommandBuffer? _pending;
     private int _next;
 
-    [ParamsAllValues]
+    [Params(PictureSize.FullHd)]
     public PictureSize Size { get; init; }
 
     private protected PixelExtent Extent { get; private set; } = PixelExtent.Reference;
@@ -46,6 +56,7 @@ public abstract class FramePassBenchmarks {
     public void Prepare() {
         Extent = Plates.Extent(Size);
         _readings = Readings;
+        GC.KeepAlive(s_watch);
         EnvIO scope = EnvIO.New(token: CancellationToken.None);
         _scope = scope;
         try {
@@ -84,7 +95,7 @@ public abstract class FramePassBenchmarks {
             _expected = [.. Enumerable.Range(0, RingDepth).Select(slot => {
                 (PixelPass pass, FrameTextures textures) = _frames[slot];
                 using MPSCommandBuffer buffer = encoder.Encode(pass, textures, readings: _readings).Run();
-                PassEncoder.Completed(buffer).Run();
+                _ = Finished(buffer);
                 MetalGpuDiagnoser.ExpectCommandBuffers();
                 DigestValidator.RequireEqual(nameof(ExpectedStages), ExpectedStages, Volatile.Read(ref observedStages));
                 DigestValidator.Require(nameof(Readings), _readings.IsEmpty || PassEncoder.Measured(buffer).ThrowIfFail().Count == _readings.Count);
@@ -93,7 +104,7 @@ public abstract class FramePassBenchmarks {
                 _ = Equivalent(slot).Iter(reference => {
                     FrameTextures twin = textures with { Write = AllocateTarget() };
                     using MPSCommandBuffer check = encoder.Encode(reference, twin).Run();
-                    PassEncoder.Completed(check).Run();
+                    _ = Finished(check);
                     MetalGpuDiagnoser.ExpectCommandBuffers();
                     Vector4[] expected = ReadPixels(twin.Write);
                     DigestValidator.Require(nameof(Equivalent), pixels.AsSpan().SequenceEqual(expected));
@@ -120,8 +131,17 @@ public abstract class FramePassBenchmarks {
     private MTLCommandBufferStatus Retire(MPSCommandBuffer? submitted) {
         using MPSCommandBuffer? completed = Interlocked.Exchange(ref _pending, submitted);
         return Optional(completed).Match(
-            Some: static command => PassEncoder.Completed(command).Map(_ => command.Status).Run(),
+            Some: static command => Finished(command),
             None: static () => MTLCommandBufferStatus.NotEnqueued);
+    }
+
+    private static MTLCommandBufferStatus Finished(MPSCommandBuffer command) {
+        Volatile.Write(ref s_waiting, Stopwatch.GetTimestamp());
+        try {
+            return PassEncoder.Completed(command).Map(_ => command.Status).Run();
+        } finally {
+            Volatile.Write(ref s_waiting, 0L);
+        }
     }
 
     [GlobalCleanup]

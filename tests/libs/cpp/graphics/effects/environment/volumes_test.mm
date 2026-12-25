@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <limits>
 #include <numbers>
 #include <ranges>
 
@@ -30,11 +31,12 @@ TEST_CASE("A lit box of fog attenuates and scatters by its closed form up to the
         layer.density = {.grid = {}, .lower = {-20, -20, -8}, .upper = {20, 20, -3}, .up = {0, 1, 0}, .base = -20, .falloff = 0, .feather = 0, .noise = {}, .seed = {}, .variation = 0};
         layer.march = {.samples = samples, .octaves = 0, .growth = 2, .cutoff = 0};
         layer.sun = {.direction = {0, 1, 0}, .irradiance = {2, 2, 2}};
-        layer.camera.view_to_world = {.rows = {{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}, {0, 0, 0, 1}}};
-        layer.camera.lens.kind = metal_projection_code_orthographic;
-        layer.camera.lens.width = side;
-        layer.camera.lens.height = side;
-        layer.camera.lens.size = packed_float2{2, 2};
+        layer.view.camera.view_to_world = {.rows = {{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}, {0, 0, 0, 1}}};
+        layer.view.camera.lens.kind = metal_projection_code_orthographic;
+        layer.view.camera.lens.width = side;
+        layer.view.camera.lens.height = side;
+        layer.view.camera.lens.size = packed_float2{2, 2};
+        layer.view.depth = {.scale = 1, .offset = 0, .empty = std::numeric_limits<float>::infinity(), .reciprocal = 0};
         layer.reach = 100;
         layer.shadow_samples = 1;
         layer.shadow_growth = 1;

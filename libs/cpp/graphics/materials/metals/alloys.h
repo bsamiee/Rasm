@@ -91,7 +91,7 @@ inline auto material_metal::operator()(const Surface_state held) const -> Surfac
     material_grains bared = alloy.grains;
     bared.slope *= finish.etch;
     const Surface_state made = held >> alloy >> finish >> bared;
-    const Surface_state aired = (marks.strokes.density > 0.0F ? made >> marks : made) >> alloy.tarnish;
+    const Surface_state aired = made >> marks >> alloy.tarnish;
     return prints.share > 0.0F ? aired >> prints : aired;
 }
 

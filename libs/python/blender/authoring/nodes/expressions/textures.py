@@ -10,7 +10,6 @@ import msgspec
 import numpy
 
 from rasm.datablocks.rna.descriptors import Descriptor
-from rasm.nodes.expressions.regions import project_sockets, wire_sockets
 from rasm.nodes.expressions.terms import Expr, Input, output_shape, Scalar, Term, xyz
 from rasm.nodes.interfaces.ports import Socket
 from rasm.nodes.interfaces.stock import resolve_stocks, StockInput
@@ -165,7 +164,6 @@ class AmbientOcclusion(StockNode, frozen=True, kw_only=True):
     samples: int | None = None
     inside: bool = False
     only_local: bool = False
-    color: Input[tuple[float, float, float, float]] | None = None
     distance: Number = None
     normal: Direction = None
 
@@ -192,11 +190,12 @@ class Raycast(StockNode, frozen=True, kw_only=True):
 
     def sampled(self, attributes: Mapping[str, type[bpy.types.NodeSocket]], *operands: Term) -> tuple[Expr, Mapping[str, Expr]]:
         """Casts the ray and returns it beside each named attribute of the surface it hits, zero without a hit and throughout EEVEE."""
+        section = ZoneSection.SAMPLE
         ports = tuple(starmap(SocketItem, attributes.items()))
         ray = self.node(*operands)
-        names = wire_sockets(ZoneSection.SAMPLE, ((port, port.name) for port in ports))
-        cast = msgspec.structs.replace(ray, inputs=(*ray.inputs, *names), content=Some(ZoneItems.of(ZoneSection.SAMPLE, ports)))
-        return cast, project_sockets(cast, ZoneSection.SAMPLE, ports)
+        names = ((section.address(port), port.name) for port in ports)
+        cast = msgspec.structs.replace(ray, inputs=(*ray.inputs, *names), content=Some(ZoneItems.of(section, ports)))
+        return cast, {port.name: cast.at(section.address(port), port.kind) for port in ports}
 
 
 # --- [RANGES]

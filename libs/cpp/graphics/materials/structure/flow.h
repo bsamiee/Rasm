@@ -20,7 +20,7 @@ typedef struct material_shear {
 typedef struct ROLE(finish, 1.0F) material_flow {
     material_fold folds[material_flow_folds];
     material_shear shear;
-    packed_float3 orientation MEANING("Strike of the bands on the face, lean from upright through it and rake of the travel along them, in radians");
+    material_attitude attitude MEANING("Direction of the bands and of the travel along them");
     uint32_t seed MEANING("Draw of the block");
 #ifdef __METAL_VERSION__
     auto undone(const struct Surface_location at) const -> struct Flowed;
@@ -33,7 +33,7 @@ typedef struct ROLE(finish, 1.0F) material_flow {
 PRESET material_flow material_flow_folded_marble = {
     .folds = {{.amplitude = 0.05F, .wavelength = 1.3F, .hinge = 1.9F, .persistence = 1.2F, .roughness = 0.35F, .octaves = 2U}},
     .shear = {.spacing = 0.8F, .width = 0.2F, .spread = 0.35F, .strain = 3.6F, .scatter = 0.8F},
-    .orientation = {0.5F, 0.3F, 0.0F},
+    .attitude = {.strike = 0.5F, .lean = 0.3F},
     .seed = 1U,
 };
 
@@ -47,13 +47,14 @@ struct Flowed {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 inline auto material_flow::undone(const Surface_location at) const -> Flowed {
-    const auto axes = fracture_axes(float3(orientation));
+    enum Draw : int { travels, bands };
+    const auto axes = attitude();
     const Strata_point flat = fold(Steps<material_flow_folds>(), Strata_point::framed(metal::float3x3(axes[1], axes[0], axes[2]), at), [&](const uint generation, const Strata_point held) { return unfolded(folds[generation], held, branch(seed, generation)); });
     const auto sheared = [&] {
         const Dual<3> level = flat.depth / shear.spacing;
         const float band = metal::floor(level.value);
-        const auto slipped = [&](const float index) { return index + shear.scatter * (drawn(int4(int(index), 0, 0, 0), seed).x - 0.5F); };
-        const float4 draw = drawn(int4(int(band), 0, 0, 1), seed);
+        const auto slipped = [&](const float index) { return index + shear.scatter * (drawn(int4(int(index), 0, 0, travels), seed).x - 0.5F); };
+        const float4 draw = drawn(int4(int(band), 0, 0, bands), seed);
         const float breadth = metal::min(shear.width / shear.spacing * lognormal(shear.spread, normal_quantile(draw.x)), 1.0F);
         const Dual<3> phase = saturate((level - band - (1.0F - breadth) * draw.y) / breadth);
         const float2 ends(slipped(band), slipped(band + 1.0F));

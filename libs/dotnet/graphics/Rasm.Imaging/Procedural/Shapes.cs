@@ -89,7 +89,7 @@ public closed record DistanceField {
     public static float Band(ShortSideLength feather, PixelExtent extent) => float.Max((float)feather.Pixels(extent), 1f);
 
     public static Matrix3x2 Frame(PixelExtent extent, Vector2 center, Angle rotation)
-        => Matrix3x2.CreateTranslation(new Vector2(0.5f) - center) * Matrix3x2.CreateScale(new Vector2(1f, -1f) / extent.ShortSide) * Matrix3x2.CreateRotation(-(float)rotation.Radians);
+        => Matrix3x2.CreateTranslation(-center) * Matrix3x2.CreateScale(new Vector2(1f, -1f) / extent.ShortSide) * Matrix3x2.CreateRotation(-(float)rotation.Radians);
 
     public static Vector2 Point(PixelExtent extent, UnitPoint at) => extent.Point(at.Vector - UnitPoint.Center.Vector) * new Vector2(1f, -1f) / extent.ShortSide;
 

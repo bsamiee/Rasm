@@ -34,7 +34,6 @@ CALCULATIONS: Final[Mapping[object, numpy.ufunc]] = MappingProxyType({
     "DIVIDE": numpy.divide,
     "EXPONENT": numpy.exp,
     "FLOOR": numpy.floor,
-    "FLOORED_MODULO": numpy.mod,
     "GREATER_THAN": numpy.greater,
     "LESS_THAN": numpy.less,
     "MAXIMUM": numpy.maximum,
@@ -46,7 +45,7 @@ CALCULATIONS: Final[Mapping[object, numpy.ufunc]] = MappingProxyType({
     "SQRT": numpy.sqrt,
     "SUBTRACT": numpy.subtract,
 })
-CHANNELS: Final[Mapping[str | int, int]] = MappingProxyType({name: index for names in (range(4), "XYZ", ("Red", "Green", "Blue", "Alpha")) for index, name in enumerate(names)})
+CHANNELS: Final[Mapping[str | int, int]] = MappingProxyType({"X": 0, "Y": 1, "Z": 2, "Red": 0, "Green": 1, "Blue": 2, "Alpha": 3, 0: 0, 1: 1, 2: 2, 3: 3})
 NEUTRAL: Final[Mapping[numpy.ufunc, float]] = MappingProxyType({numpy.add: 0.0, numpy.divide: 1.0, numpy.multiply: 1.0, numpy.power: 1.0, numpy.subtract: 0.0})
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -219,8 +218,10 @@ def computed(name: Value, shape: type[bpy.types.NodeSocket], /, *terms: Term, sh
             return a
         case a, b if uniform(a) == (numpy.nan if calculate.identity is None else calculate.identity):
             return b
-        case a, b if name in {"DIVIDE", "MULTIPLY", "SCALE"} and 0.0 in {uniform(a), uniform(b)} and (name, shape) != ("DIVIDE", bpy.types.NodeSocketColor) and spare(a, shader=shader) and spare(b, shader=shader):
+        case (Expr() as a, Expr() as b) if name == "SUBTRACT" and a.occurrence is b.occurrence and a.socket == b.socket and spare(a, shader=shader):
             return broadcast_term(0.0, shape)
+        case a, b if (name in {"MULTIPLY", "SCALE"} or (name == "DIVIDE" and shape is not bpy.types.NodeSocketColor)) and 0.0 in {uniform(a), uniform(b)}:
+            return broadcast_term(0.0, shape) if spare(a, shader=shader) and spare(b, shader=shader) else None
         case _:
             return None
 

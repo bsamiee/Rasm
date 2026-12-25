@@ -67,8 +67,7 @@ struct Surface_state {
     }
 
     auto replaced(const metal_surface_properties other, const Dual<2> share, const uint kind) const -> Surface_state {
-        const float held = share.value * other.opacity;
-        return with<&Surface_state::surface, &Surface_state::constituent>(phase_mixed(surface, other, held), held > 0.5F ? kind : constituent);
+        return with<&Surface_state::surface, &Surface_state::constituent>(phase_mixed(surface, other, share.value), share.value > 0.5F ? kind : constituent);
     }
 
     auto raised(const Dual<2> rise) const -> Surface_state { return with<&Surface_state::height, &Surface_state::coat>(height + rise, coat + rise); }

@@ -1,7 +1,7 @@
 #pragma once
 
 #import <Metal/MTLTexture.h>
-#import <MetalFX/MTLFXTemporalDenoisedScaler.h>
+#import <MetalFX/MetalFX.h>
 #include <simd/simd.h>
 
 #include <algorithm>

@@ -35,7 +35,5 @@ struct Streamline {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-static inline auto structure_tensor(const float3 across, const float3 down) -> float3 {
-    return float3(metal::length_squared(across), metal::dot(across, down), metal::length_squared(down));
-}
+static inline auto structure_tensor(const float3 across, const float3 down) -> float3 { return float3(metal::length_squared(across), metal::dot(across, down), metal::length_squared(down)); }
 #endif

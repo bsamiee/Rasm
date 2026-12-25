@@ -86,14 +86,11 @@ public struct EffectDraw: Sendable {
 
     internal var shader: Shader {
         let palette = Self.destinationColorProbes + colors.map(EffectContext.color(inLinearDisplayP3:))
-        let stitched: (name: String, limit: [Shader.Argument]) =
-            switch limit {
-            case let limit?: ("limited_\(function.name)", [.data(Data(elements: [limit.record]))])
-            case nil: (function.name, [])
-            }
         var shader = Shader(
-            function: ShaderFunction(library: EffectLibrary.shaderLibrary, name: stitched.name),
-            arguments: [.boundingRect, .data(record), .colorArray(palette), .image(images.first ?? limit?.image ?? Self.blank)] + stitched.limit)
+            function: ShaderFunction(library: EffectLibrary.shaderLibrary, name: function.name),
+            arguments: [
+                .boundingRect, .data(record), .colorArray(palette), .image(images.first ?? limit?.image ?? Self.blank), .data(Data(elements: [limit?.record ?? Self.whole]))
+            ])
         shader.dithersColor = function.dithersColor
         return shader
     }

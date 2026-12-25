@@ -30,14 +30,14 @@ internal static class Restoration {
             [] => target.Scope.Copy(target.Source, target.Destination, target.Extent),
             [var only] => Extreme(target, only),
             [var first, ..] => (
-                from held in target.Scratch
+                from held in target.Scope.Scratch(target.Extent, format: target.Source.FeatureChannelFormat)
                 from encoded in Extreme(target with { Destination = held }, first)
                 from finished in Extremes(target with { Source = held }, lines.Tail)
                 select finished).Bracket(),
         };
 
     private static IO<Unit> Extreme(Target target, (double Radius, int Across, int Down) line)
-        => (from runs in target.Scope.Scratch(target.Extent, 8)
+        => (from runs in target.Scope.Scratch(target.Extent, 8, target.Source.FeatureChannelFormat)
             let record = Parameters.Of(new Extremum { radius = (float)line.Radius, across = line.Across, down = line.Down })
             from swept in target.Scope.Dispatch(
                 record.Called("extremum_runs", line.Down is 0 ? target.Extent.Width : target.Extent.Height) with {
@@ -61,7 +61,7 @@ internal static class Restoration {
                 from noisy in target.Scratch
                 from stabilized in target.Scope.Dispatch(record.Called("noise_stabilized"), noisy, [target.Source, profile])
                 from quiet in Level(noisy, target.Extent, filter.Levels)
-                from restored in target.Dispatch(record.Called("noise_restored"), [quiet, profile])
+                from restored in target.Dispatch(record.Called("noise_restored"), [quiet, profile, target.Source])
                 select restored).Bracket();
 
         IO<MPSImage> Measured()
@@ -105,9 +105,9 @@ internal static class Restoration {
                                                 (small.Radius, 1, 0), (small.Radius, 0, 1), (-2d * small.Radius, 1, 0), (-2d * small.Radius, 0, 1), (small.Radius, 1, 0), (small.Radius, 0, 1)])
                                             select (Previous: (MPSImage)still, Next: (MPSImage)still),
             }
-            from found in target.Scratch
+            from found in target.Scope.Scratch(target.Extent, format: MPSImageFeatureChannelFormat.Float16)
             from marked in target.Scope.Dispatch(Parameters.Of(filter.Parameters(filter.Working.Luminance)).Called("defects_found", 96L), found, [target.Source, bounds.Previous, bounds.Next])
-            from grown in target.Scratch
+            from grown in target.Scope.Scratch(target.Extent, format: MPSImageFeatureChannelFormat.Float16)
             from widened in Extreme(new Target(target.Scope, found, grown, target.Extent), new ImageFilter.Extremum(filter.Growth, ExtremumShape.Square))
             from repaired in target.Scope.Dispatch("defects_repaired", target.Destination, [target.Source, bounds.Previous, bounds.Next, grown], 4L)
             select repaired).Bracket();

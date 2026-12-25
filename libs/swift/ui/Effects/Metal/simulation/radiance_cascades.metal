@@ -1,6 +1,6 @@
 #include <metal_stdlib>
 
-#include "graphics/effects/coverage.h"
+#include "graphics/imaging/analysis/pyramids.h"
 #include "graphics/shading/fields.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -43,7 +43,7 @@ static inline auto trace_segment(const metal::texture2d<float, metal::access::re
         const float4 ray = held.ray;
         const float4 material = scene.read(uint2(cell));
         const float alpha = metal::saturate(material.a);
-        const auto vacant = [&](const uint shift) { return occupied.read(uint2(cell) >> shift, shift - 2U).r == 0.0F; };
+        const auto vacant = [&](const uint shift) { return occupied.read(edge_texels, cell >> int(shift), int2(0), shift - 2U).r == 0.0F; };
         const int mask = alpha == 0.0F && !metal::is_null_texture(occupied) ? (vacant(8U) ? 255 : vacant(6U) ? 63 : vacant(4U) ? 15 : vacant(2U) ? 3 : 0) : 0;
         const int2 remaining = metal::select(cell, ~cell, positive) & mask;
         const float2 boundary = metal::fma(float2(remaining), inverse, next);
@@ -85,18 +85,15 @@ static inline auto cone_average(const metal::texture2d<float, metal::access::sam
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-[[kernel]] void field_radiance_occupancy(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    metal::texture2d<float, metal::access::read> input [[texture(1)]],
-    constant shader_texture_channel& channel [[buffer(0)]],
-    const uint2 gid [[thread_position_in_grid]]) {
-    constexpr metal::sampler edge(metal::coord::pixel, metal::address::clamp_to_edge);
-    const auto row = [&](const int y) {
-        const int2 at = 4 * int2(gid) + int2(0, y);
-        const auto [left, middle_left] = input.block_read<2, 1>(edge, at);
-        const auto [middle_right, right] = input.block_read<2, 1>(edge, at, int2(2, 0));
-        return metal::any(float4(left[channel], middle_left[channel], middle_right[channel], right[channel]) > 0.0F);
-    };
-    output.write(float4(float(row(0) || row(1) || row(2) || row(3))), gid);
+[[kernel, required_threads_per_threadgroup(pyramids::tile_threads, pyramids::tile_threads, 1)]] void field_radiance_occupancy(const pyramids::Levels levels [[texture(0)]],
+    const metal::texture2d<float, metal::access::read> scene [[texture(13)]],
+    coherent(device) device Pyramid_scratch* const scratch [[buffer(0)]],
+    threadgroup pyramids::Tile_memory& memory [[threadgroup(0)]],
+    const uint2 group [[threadgroup_position_in_grid]],
+    const uint2 position [[thread_position_in_threadgroup]]) {
+    const pyramids::Tile<pyramids::Maximum> tile{levels, memory, position};
+    const auto filled = [](const float4 texel) { return float4(float(texel.a > 0.0F)); };
+    pyramids::pyramid(tile, pyramids::texels(tile, scene, filled), texture_extent(scene), group, scratch);
 }
 
 [[kernel]] void field_radiance_trace(metal::texture2d<float, metal::access::write> output [[texture(0)]],

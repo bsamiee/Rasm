@@ -9,6 +9,10 @@
 #include "graphics/shading/primitives.h"
 #include "surface.h"
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+constexpr constant float bilateral_spatial_variance = 5.0F;
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct Layer_picture {
@@ -24,7 +28,7 @@ struct Layer_picture {
 
     auto stride() const -> float { return transferred(at.site.encoding) ? 1.0F : 2.0F; }
 
-    auto gamut() const -> metal_working_gamut { return wide_gamut(at.site.encoding) ? display_p3_gamut : rec709_gamut; }
+    auto gamut() const -> metal_working_gamut { return rec709_gamut; }
 
     auto original() const -> float4 { return at.site.linear(at.center()); }
 
@@ -35,7 +39,7 @@ struct Layer_picture {
     }
 
     auto measured(const shader_varying radius) const -> float {
-        return varied(radius, at.place(), [&] { return at.center(); });
+        return varied(radius, at, [&] { return at.center(); });
     }
 
     auto tinted(const float4 color, const shader_backdrop_blur record) const -> float4 {
@@ -77,7 +81,7 @@ struct Kuwahara {
 
     auto operator()(const Layer_site at) const -> half4 {
         const half4 center = at.center();
-        const float radius = metal::abs(varied(record.radius, at.place(), [&] { return center; }));
+        const float radius = metal::abs(varied(record.radius, at, [&] { return center; }));
         const auto filtered = [&] {
             const auto tap = linear_taps(at, shader_blur_edge_clamp);
             const auto sample = [&](const float2 offset) { return tap(at.site.position + offset, 1.0F)[0]; };
@@ -128,7 +132,7 @@ struct Bilateral {
                 const float4 color = at.site.linear(at.clamped(at.site.position + cell * record.step));
                 const float4 delta = unpremultiply(color) - guide;
                 const float contrast = metal::length_squared(delta.rgb) * metal::min(color.a, guide.a) + delta.a * delta.a;
-                const float weight = gaussian_weight(contrast + 0.2F * record.sigma * record.sigma * metal::length_squared(cell), record.sigma);
+                const float weight = gaussian_weight(contrast + record.sigma * record.sigma * metal::length_squared(cell) / bilateral_spatial_variance, record.sigma);
                 return weight * metal::float2x4(color, float4(1.0F));
             };
             const auto denoised = [&](const auto... index) { return (metal::float2x4(central, float4(1.0F)) + ... + similar(index)); };
@@ -169,12 +173,9 @@ INSTANTIATE_EFFECT("gaussian_blur", SwiftUI::Layer, Layer_blur<shader_gaussian_b
 INSTANTIATE_EFFECT("kawase_blur", SwiftUI::Layer, Layer_blur<shader_kawase_blur>);
 INSTANTIATE_EFFECT("field_blur", SwiftUI::Layer, Layer_blur<shader_field_blur>);
 INSTANTIATE_EFFECT("backdrop_blur", SwiftUI::Layer, Backdrop_blur);
-INSTANTIATE_EFFECT("directional_blur", SwiftUI::Layer, Layer_blur<shader_directional_blur>);
-INSTANTIATE_EFFECT("spectral_blur", SwiftUI::Layer, Layer_blur<shader_spectral_blur>);
-INSTANTIATE_IMAGE_EFFECT("bokeh_blur", SwiftUI::Layer, Layer_blur<shader_bokeh_blur>);
-INSTANTIATE_IMAGE_EFFECT("motion_blur", SwiftUI::Layer, Layer_blur<shader_motion_blur>);
-INSTANTIATE_IMAGE_EFFECT("kuwahara", SwiftUI::Layer, Kuwahara);
+INSTANTIATE_IMAGE_EFFECT("directional_blur", SwiftUI::Layer, Layer_blur<shader_directional_blur>);
+INSTANTIATE_EFFECT("bokeh_blur", SwiftUI::Layer, Layer_blur<shader_bokeh_blur>);
+INSTANTIATE_EFFECT("kuwahara", SwiftUI::Layer, Kuwahara);
 INSTANTIATE_IMAGE_EFFECT("sharpen", SwiftUI::Layer, Sharpen);
 INSTANTIATE_IMAGE_EFFECT("bilateral", SwiftUI::Layer, Bilateral);
-INSTANTIATE_IMAGE_EFFECT("diffraction", SwiftUI::Layer, Starburst);
-INSTANTIATE_IMAGE_EFFECT("chromatic_fringe", SwiftUI::Layer, Layer_blur<shader_chromatic_fringe>);
+INSTANTIATE_EFFECT("diffraction", SwiftUI::Layer, Starburst);

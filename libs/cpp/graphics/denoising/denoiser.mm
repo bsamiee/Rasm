@@ -28,6 +28,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <unordered_map>
 #include <utility>
 
@@ -232,6 +233,10 @@ auto snapshot(const Plane& source, Extent extent, id<MTLBuffer> _Nullable storag
     });
 }
 
+auto cause_of(NSError* _Nullable error) -> Cause {
+    return [error.domain isEqualToString:MTLCommandBufferErrorDomain] && error.code == MTLCommandBufferErrorOutOfMemory ? Cause::out_of_memory : Cause::failed;
+}
+
 enum class Submission : std::uint8_t { idle, pending, invalidated, endless };
 
 }
@@ -267,7 +272,7 @@ struct metal_denoiser {
         const dispatch_group_t group = flying;
         dispatch_group_enter(group);
         [commands addCompletedHandler:^(id<MTLCommandBuffer>) {
-          dispatch_group_leave(group);
+            dispatch_group_leave(group);
         }];
         [commands commit];
     }
@@ -290,9 +295,10 @@ struct metal_denoiser {
             submission = Submission::idle;
             auto result = contain([&] -> Outcome<> {
                 auto denoised = outcome(device);
-                return failed ? failure(*failed, "Metal denoising snapshot failed") : std::move(denoised);
+                return failed ? failure(*failed, "Metal denoising snapshot failed", cause_of(*failed)) : std::move(denoised);
             });
-            prior == Submission::pending && result ? retire() : discard();
+            const bool reusable = result && prior == Submission::pending;
+            reusable ? retire() : discard();
             return result;
         };
         const auto wait = [&] -> Outcome<> {
@@ -301,6 +307,13 @@ struct metal_denoiser {
             return landed ? settle(prior) : failure(Cause::endless, "the GPU has not finished denoising. Another program may hold it");
         };
         return submission == Submission::idle ? Outcome<>{} : contain(wait);
+    }
+
+    auto drained() -> Outcome<> {
+        return complete().transform_error([&](Failure cause) {
+            completion_error = completion_error || submission == Submission::endless ? std::move(completion_error) : std::optional{cause};
+            return cause;
+        });
     }
 
     auto execute(Request&& request) -> Outcome<> {
@@ -318,17 +331,13 @@ struct metal_denoiser {
                 return outcome(device).and_then([&] { return followed; });
             });
         };
-        const auto ready = [&] {
-            return complete().transform_error([&](Failure cause) -> Failure { return completion_error ? std::move(cause) : completion_error.emplace(std::move(cause)); });
-        };
         const auto recover = [&](Failure cause) {
             submission = Submission::invalidated;
-            auto completion = complete();
-            completion_error = std::move(completion_error).or_else([&] -> std::optional<Failure> { return completion ? std::nullopt : std::optional{std::move(completion).error()}; });
+            std::ignore = drained();
             return cause;
         };
         const bool wait = submission == Submission::pending ? !filter.committed || !request.same_model(*filter.committed) : submission != Submission::idle;
-        return (wait ? ready() : Outcome<>{}).and_then([&] {
+        return (wait ? drained() : Outcome<>{}).and_then([&] {
             return contain([&] {
                 reap_copies(std::ranges::find_if(copies, [](id<MTLCommandBuffer> commands) static { return commands.status < MTLCommandBufferStatusCompleted; }));
                 return record_snapshot(request).and_then(dispatch);
@@ -338,7 +347,7 @@ struct metal_denoiser {
 
     auto sync() -> Outcome<> {
         auto completion = complete();
-        auto earlier = std::exchange(completion_error, std::nullopt);
+        auto earlier = submission == Submission::endless ? std::nullopt : std::exchange(completion_error, std::nullopt);
         return earlier ? std::unexpected{std::move(*earlier)} : std::move(completion);
     }
 
@@ -379,8 +388,7 @@ struct metal_denoiser {
 
     auto record_snapshot(Request& request) -> Outcome<std::optional<id<MTLCommandBuffer>>> {
         const auto& target = *request.images[output_slot];
-        std::ranges::transform(
-            std::span{request.images}.first<output_slot>(), request.snapshots.begin(), [&](const auto& source) { return source && source->shares_storage(target, request.extent); });
+        std::ranges::transform(std::span{request.images}.first<output_slot>(), request.snapshots.begin(), [&](const auto& source) { return source && source->shares_storage(target, request.extent); });
         const auto record = [&] {
             const auto commands = [queue commandBuffer];
             const id<MTLBlitCommandEncoder> encoder = [commands blitCommandEncoder];

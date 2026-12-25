@@ -36,15 +36,15 @@ template <uint Axis>
     constexpr float deviations = 3.0F;
     constexpr float widest = 64.0F;
     const uint2 at = grid_position();
-    const float2 step = float2(texture_extent(picture)) / float2(texture_extent(halo));
-    const float deviation = metal::clamp(M_SQRT1_2_F * display::halo_radius(face.glass) / face.size[Axis] * float(texture_extent(halo)[Axis]), FLT_EPSILON, widest / deviations);
+    const int extent = int(texture_extent(halo)[Axis]);
+    const float deviation = metal::clamp(M_SQRT1_2_F * display::halo_radius(face.glass) / face.size[Axis] * float(extent), FLT_EPSILON, widest / deviations);
     const float reach = metal::ceil(deviations * deviation);
     const float4 sum = fold(Steps<2U * uint(widest) + 1U>(2.0F * reach + 1.0F), float4(0.0F), [&](const uint index, const float4 held) {
         const float tap = float(index) - reach;
         const float weight = metal::exp(-0.5F * (tap / deviation) * (tap / deviation));
-        const float2 center = float2(at) + 0.5F + tap * float2(Axis == 0U, Axis == 1U);
-        const bool lit = center[Axis] > 0.0F && center[Axis] < float(texture_extent(halo)[Axis]);
-        return held + weight * float4(lit ? area_average(picture, center * step, step).rgb : float3(0.0F), 1.0F);
+        const int2 beside = int2(at) + int(tap) * int2(Axis == 0U, Axis == 1U);
+        const bool lit = beside[Axis] >= 0 && beside[Axis] < extent;
+        return held + weight * float4(lit ? clamped(picture, beside).rgb : float3(0.0F), 1.0F);
     });
     halo.write(float4(sum.rgb / sum.a, 1.0F), at);
 }

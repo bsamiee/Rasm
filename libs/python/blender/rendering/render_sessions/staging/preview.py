@@ -6,6 +6,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 import bpy
+from expression import NOTHING
 from expression.collections import seq
 import OpenImageIO
 import PyOpenColorIO
@@ -44,7 +45,7 @@ def captured_input(identity: Identity, scene: bpy.types.Scene, entry: bpy.types.
             def output(tree: bpy.types.NodeTree, socket: bpy.types.NodeSocket, target: bpy.types.Node) -> Outcome[None]:
                 return (
                     FileItems(items={path.stem: FileItem(name=path.stem, socket_type="RGBA")})
-                    .write(target, identity.manifest.id)
+                    .apply(target, identity.manifest.id, NOTHING, selected)
                     .bind(lambda _: assigned(target, member_paths(file_output(path.parent, "", exr_format(encoding)))))
                     .bind(lambda _: socket_at(target.inputs, 0))
                     .bind(lambda inlet: linked_sockets(tree, socket, inlet))

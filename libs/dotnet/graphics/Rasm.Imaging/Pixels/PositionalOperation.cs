@@ -83,6 +83,16 @@ public closed record PositionalOperation {
                 return new PixelPass.Positional(ids, new Matte(PixelPass.Of(new PixelFrame(default, size, size, new PixelContent.Values(), entries))));
             });
     }
+    public sealed record ChromaKey(SignalLight Screen, Gamut Working) : PositionalOperation {
+        [Description("Turns of hue around the screen's that go in full")] public float Width { get; init; } = 0.22f;
+        [Description("Turns of hue on each side over which the key fades")] public float Softness { get; init; } = 0.12f;
+        [Description("Chroma below which a color stays and above which hue alone decides")] public LevelRange Chroma { get; init; } = new(0.005f, 0.2f);
+        [Description("Share of the screen's color taken out of what it lit")] public float Spill { get; init; } = 0.5f;
+        [Description("Turns of hue beyond the key that count as lit by the screen")] public float SpillWidth { get; init; } = 0.08f;
+        [Description("Turns of hue on each side over which that fades beyond the key")] public float SpillSoftness { get; init; } = 0.12f;
+    }
+    public sealed record ThresholdMatte(Vector4 Foreground, Vector4 Background, float Threshold, float Softness, Gamut Working) : PositionalOperation;
+    public sealed record ColorFill(Vector4 Color, BlendingMode Mode, BlendingSpace Space, uint Seed = 0u) : PositionalOperation;
     public sealed record WorldPosition(Camera Camera, Matrix4x4 Axes) : PositionalOperation;
     public sealed record PhotonNoise(float Shot, float Read, Vector4 Mix, Gamut Working, HashSeed Seed, float Size, float Row, PointScatter Hot) : PositionalOperation {
         public Option<HotPixelResponse> Response { get; init; }
@@ -96,7 +106,7 @@ public closed record PositionalOperation {
         public Point Origin { get; init; }
     }
     public sealed record BrightPass(float Threshold, float Knee) : PositionalOperation;
-    public sealed record FlickerGain(float Depth, float Position, Octaves Flutter, HashSeed Seed) : PositionalOperation;
+    public sealed record FlickerGain(PixelPass Stops) : PositionalOperation;
     public sealed record Channels(PixelPass Source, ChannelSource Red, ChannelSource Green, ChannelSource Blue, ChannelSource Alpha) : PositionalOperation;
     public sealed record Opaque : PositionalOperation;
     public sealed record Unpremultiply : PositionalOperation;

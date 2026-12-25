@@ -330,8 +330,7 @@ Use the expression that represents the operation's meaning.
 |  [03]   | `float m; if (c) m = a; else m = b;`, an `if` mutating `.rgb` | `const float m = select(b, a, c);`, `float4(mix(c.rgb, r, w), c.a)` |
 |  [04]   | `out.write(blank, at); return;` before costly work            | One `write` of `valid ? texel() : blank` over closure `texel`       |
 |  [05]   | Rounded-up grid for independent outputs                       | Exact threads where the kernel permits partial groups               |
-|  [06]   | Shifts and masks spreading bits for Morton order              | `metal::interleave` and `metal::deinterleave`                       |
-|  [07]   | Derivative function, or taps beside a height for its slope    | One field over `Dual`                                               |
-|  [08]   | Struct or function per combination of layers                  | Callable record with a deduction guide                              |
-|  [09]   | Row of `bool` and `uint` template parameters                  | One struct value                                                    |
-|  [10]   | Loop to `record.count`, `UINT_MAX` or `end - first`           | `fold(Steps<Most>(count), start, step)`, `metal::subsat(end, first)` |
+|  [06]   | Derivative function, or taps beside a height for its slope    | One field over `Dual`                                               |
+|  [07]   | Struct or function per combination of layers                  | Callable record with a deduction guide                              |
+|  [08]   | Row of `bool` and `uint` template parameters                  | One struct value                                                    |
+|  [09]   | Loop to `record.count`, `UINT_MAX` or `end - first`           | `fold(Steps<Most>(count), start, step)`, `metal::subsat(end, first)` |

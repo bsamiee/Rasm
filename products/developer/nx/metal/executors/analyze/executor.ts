@@ -1,26 +1,28 @@
-import { readdirSync } from 'node:fs';
 import { findPackageJSON } from 'node:module';
+import { availableParallelism, loadavg } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
 import process from 'node:process';
+import { fileURLToPath } from 'node:url';
 import { hashFile, hashObject } from '@nx/devkit/internal';
 import { NxError } from '@rasm/nx/errors';
 import { executor } from '@rasm/nx/executor';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { run } from '@rasm/process/child/run';
-import { Array, Clock, Effect, FileSystem, Option, Order, Predicate, Record, Result, Schema, Stream, String, Struct } from 'effect';
-import { type ChildProcess, CommandLine } from 'effect/process';
+import { Array, Clock, Effect, FileSystem, Number, Option, Order, Predicate, Record, Result, Schema, Stream, String, Struct } from 'effect';
+import { CommandLine } from 'effect/process';
 import { Air } from '#/executors/analyze/air';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const SEARCH_FLAGS = ['-I', '-isystem', '-F'] as const;
 const REFRESH_INSTRUCTIONS = 21_300_000;
-const DIAGNOSTIC_SPLIT = /(?<!^In file included from [^\n\r\u{2028}\u{2029}]*(?:\r\n|[\n\r\u{2028}\u{2029}]))(?=^(?:In file included from |[^\n\r\u{2028}\u{2029}]+:\d+:\d+: (?:fatal )?(?:error|warning): |\d+ (?:error|warning)s? (?:and \d+ errors? )?generated\.$))/mv;
-const INCLUDED = /^(?:In file included from [^\n]*\n)+/v;
-const SUMMARY = /^\d+ (?:error|warning)s? (?:and \d+ errors? )?generated\.\n?$/v;
-const LOCATED = /^(?<opening>In file included from )?(?<path>[^\n:]+)(?=:\d+[,:])/gmv;
-const TEXTURES = join(dirname(findPackageJSON(import.meta.url) ?? ''), 'executors', 'analyze', 'textures', 'module.modulemap');
-const CODE = readdirSync(import.meta.dirname, { recursive: true, encoding: 'utf-8' }).map((file) => hashFile(join(import.meta.dirname, file)));
+const SEARCH = /^-(?:F|I|isystem)/v;
+const PREAMBLE = /^(?:In file included from [^\n]*|\d+ (?:error|warning)s? (?:and \d+ errors? )?generated\.)\n?/gmv;
+const LOCATED = /^[^\s:][^\n:]*(?=:\d+:\d+: )/gmv;
+const DIAGNOSTIC = /^(?=[^\n\r:\u{2028}\u{2029}]+:\d+:\d+: (?:fatal )?(?:error|warning): )/mv;
+const AIR = ['-S', '-emit-llvm', '-fno-finite-loops', '-gline-tables-only', '-o', '-'] as const;
+const MODULE = 'textures';
+const MODULE_MAP = join(dirname(findPackageJSON(import.meta.url) ?? ''), 'executors', 'analyze', MODULE, 'module.modulemap');
+const INSPECTION = hashFile(fileURLToPath(import.meta.resolve('#/executors/analyze/air')));
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -29,27 +31,46 @@ const Group = Schema.Struct({
     includes: executor.defaulted(Schema.Array(Schema.String), [], 'Workspace-relative include search directories passed as -I'),
     pkgConfig: executor.defaulted(Schema.Array(Schema.NonEmptyString), [], 'pkg-config modules supplying system header and framework search paths'),
 });
-const Finding = Schema.Struct({ key: Schema.String, text: Schema.String, share: Schema.Finite });
-const Verdict = Schema.Struct({ passed: Schema.Boolean, findings: Schema.Array(Finding) });
-const Held = Schema.fromJsonString(Schema.Struct({ key: Schema.String, files: Schema.Record(Schema.String, Schema.NullOr(Schema.String)), verdict: Verdict }));
+const Findings = Schema.Array(Schema.Struct({ key: Schema.String, text: Schema.String, headroom: Schema.Finite }));
+const Held = Schema.fromJsonString(Schema.Struct({ key: Schema.String, files: Schema.Record(Schema.String, Schema.String), findings: Findings }));
+type Ended = Effect.Success<ReturnType<typeof run>>;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const diagnosed = (root: string, unit: string, printed: string): readonly (typeof Finding.Type)[] => {
-    const text = printed.replaceAll(LOCATED, (_, opening: string | undefined, path: string) => `${opening ?? ''}${relative(root, resolve(root, path))}`);
-    const [diagnostic = '', ...rest] = text.split(DIAGNOSTIC_SPLIT);
-    const blocks = LOCATED.test(diagnostic) ? [diagnostic, ...rest] : rest;
-const reports = (verdicts: readonly { readonly id: string; readonly unit: string; readonly verdict: typeof Verdict.Type }[]) =>
-    Map.groupBy(
-        verdicts.flatMap(({ id, unit, verdict }) => verdict.findings.map((finding) => ({ id, unit, finding }))),
-        ({ finding }) => finding.key,
+const exited = ({ reason }: Pick<Ended, 'reason'>) => reason._tag === 'Exited';
+const failed = ({ reason }: Pick<Ended, 'reason'>) => reason._tag !== 'Exited' || reason.code !== 0;
+
+const dependencies = (root: string, rule: string) =>
+    Array.dedupe(
+        rule
+            .replaceAll('\\\n', '')
+            .trim()
+            .split(/(?<!\\) +/v)
+            .slice(1)
+            .map((path) => relative(root, resolve(root, path.replaceAll(/\\(?=.)/gv, '')))),
+    );
+
+const diagnosed = (root: string, ended: Ended): typeof Findings.Type =>
+    Array.match(
+        ended.stderr
+            .replaceAll(PREAMBLE, '')
+            .replaceAll(LOCATED, (path) => relative(root, resolve(root, path)))
+            .split(DIAGNOSTIC)
+            .filter(String.isNonEmpty),
+        { onEmpty: () => (failed(ended) ? [`${ended.subject} failed without a diagnostic\n`] : []), onNonEmpty: (blocks) => blocks },
+    ).map((text) => ({ key: text.split('\n', 1).join(''), text, headroom: 1 }));
+
+const reported = (shaders: readonly { readonly unit: string; readonly findings: typeof Findings.Type }[]) =>
+    Record.values(
+        Array.groupBy(
+            shaders.flatMap(({ unit, findings }) => findings.map((finding) => ({ unit, ...finding }))),
+            Struct.get('key'),
+        ),
     )
-        .values()
-        .filter(Array.isArrayNonEmpty)
-        .map((held) => ({ id: held[0].id, text: heaviest(Array.map(held, Struct.get('finding'))).text, shaders: new Set(held.map(Struct.get('unit'))).size }))
-        .toArray()
-        .toSorted(Order.mapInput(Order.flip(Order.Number), Struct.get('shaders')))
-        .map(({ id, text, shaders }) => ({ id, text: shaders > 1 ? `${text}found in ${shaders} shaders\n` : text }));
+        .map((held) => ({ worst: Array.min(held, Order.mapInput(Order.Number, Struct.get('headroom'))), stopped: new Set(held.map(Struct.get('unit'))).size }))
+        .toSorted(Order.mapInput(Order.flip(Order.Number), Struct.get('stopped')))
+        .map(({ worst: { text, unit }, stopped }) => `${text}stops ${stopped > 1 ? `${stopped} shaders` : unit}\n`)
+        .join('');
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
@@ -58,142 +79,142 @@ const analyze = executor.batch(
         config: Schema.NonEmptyString.annotate({ description: 'Metal compiler and static analyzer configuration file relative to the workspace root' }),
         groups: Schema.NonEmptyArray(Group).annotate({ description: 'Shader translation unit groups analyzed with their include paths' }),
         instructions: executor.defaulted(Schema.Finite, REFRESH_INSTRUCTIONS, 'Most instructions one thread may run, by default what it issues in one 60 Hz refresh at the 1.278 GHz of an M1 GPU'),
-    }).annotate({ description: 'Compiles the shaders of each batched project whose files changed, then checks LLVM AIR for recursion and instruction limits and runs Metal static analysis over those that compile. Files or folders named after the target select shaders below them, and a header compiles by itself' }),
-    (batch, { root, cwd, parallel }) =>
+    }).annotate({
+        description: 'Compiles shaders whose files changed, checks the LLVM AIR of those that compile for recursion and instruction limits, then runs Metal static analysis over them. Workspace-relative files or folders after the target select the shaders below them, or else the shaders that include a file there',
+    }),
+    (batch, { root, parallel }) =>
         Effect.gen(function* () {
             const fs = yield* FileSystem.FileSystem;
             const folder = join(root, NxWorkspace.cacheRoot(root), 'metal');
             const scratch = yield* fs.makeTempDirectoryScoped();
-            const hashes = new Map<string, string | null>();
-            const hashed = (file: string) => hashes.getOrInsertComputed(file, (at) => hashFile(resolve(root, at)));
-            const xcrun = (words: readonly string[], options?: ChildProcess.CommandOptions) => run(['nice', 'xcrun', '--sdk', 'macosx', ...words], { cwd: root, ...options });
-            const each = { concurrency: parallel } as const;
-            const toolchain = yield* Effect.forEach([['--show-sdk-build-version'], ['metal', '--version']], (words) => Effect.map(xcrun(words), ({ stdout }) => stdout.split('\n', 1)));
-            const machine = hashObject([toolchain, process.env['MACOSX_DEPLOYMENT_TARGET'] ?? null]);
-            const identity = hashObject([machine, CODE]);
-
-            // --- [RECORDS]
-
-            const recorded = Effect.fnUntraced(function* (name: string, key: string) {
-                const held = yield* Effect.option(NxWorkspace.decodeFile(Held, `${name}.json`, { root: folder }));
-                return Option.filter(held, (found) => found.key === key && Record.toEntries(found.files).every(([file, hash]) => hash !== null && hashed(file) === hash)).pipe(Option.map(Struct.get('verdict')));
-            });
-            const record = Effect.fnUntraced(function* (name: string, key: string, started: number, dependencies: string, verdict: typeof Verdict.Type) {
-                const listed = yield* NxWorkspace.read(dependencies);
-                const files = Option.toArray(listed).flatMap((text) => Array.dedupe((text.slice(text.indexOf(': ') + 1).match(DEPENDENCY) ?? []).map((path) => relative(root, resolve(root, path.replaceAll(/\\(?=.)/gv, ''))))));
-                const edited = yield* Effect.forEach(files, (file) => Effect.option(fs.stat(resolve(root, file))), each);
-                const settled = files.length > 0 && edited.every(Option.exists(({ mtime }) => Option.exists(mtime, (date) => date.getTime() < started)));
-                const at = join(folder, `${name}.json`);
-                yield* settled
-                    ? Schema.encodeEffect(Held)({ key, files: Record.fromIterableWith(files, (file) => [file, hashFile(resolve(root, file))]), verdict }).pipe(Effect.flatMap((text) => Effect.andThen(fs.makeDirectory(dirname(at), { recursive: true }), fs.writeFileString(at, text))))
-                    : fs.remove(at, { force: true });
-            });
+            const [busy = 0] = loadavg();
+            const jobs = Number.clamp(Math.floor(availableParallelism() - busy), { minimum: 1, maximum: parallel });
+            const each = { concurrency: jobs } as const;
+            const xcrun = (words: Array.NonEmptyReadonlyArray<string>, options?: Parameters<typeof run>[1]) => run(['nice', 'xcrun', '--sdk', 'macosx', ...words], { cwd: root, ...options });
 
             // --- [SELECTION]
 
             const packageOptions = Effect.fnUntraced(function* (name: string) {
                 const { stdout } = yield* run(['pkg-config', '--cflags', name], { cwd: root });
                 const flags = (yield* Effect.fromResult(CommandLine.template(Object.assign([stdout], { raw: [stdout] })))).filter(Predicate.isString);
-                const options = flags.flatMap((flag, index) => {
-                    const prefix = SEARCH_FLAGS.find((option) => flag.startsWith(option));
-                    return prefix === undefined ? [] : Array.fromNullishOr(flag === prefix ? flags[index + 1] : flag.slice(prefix.length)).map((path) => `${prefix === '-F' ? prefix : '-isystem'}${path}`);
-                });
+                const options = flags.flatMap((flag, index) => Array.fromNullishOr(SEARCH.exec(flag)?.[0]).map((option) => `${option === '-F' ? option : '-isystem'}${flag === option ? (flags[index + 1] ?? '') : flag.slice(option.length)}`));
                 return [name, options] as const;
             });
             const packages = new Map(yield* Effect.forEach(Array.dedupe(batch.flatMap(({ options }) => options.groups.flatMap(Struct.get('pkgConfig')))), packageOptions, each));
             const shaders = batch.flatMap(({ id, options: { config, groups, instructions } }) =>
                 groups.flatMap(({ units, includes, pkgConfig }) => {
                     const search = Array.dedupe([...includes.map((at) => `-I${at}`), ...pkgConfig.flatMap((name) => packages.get(name) ?? [])]);
-                    return units.map((unit) => ({ id, unit, config, includes, instructions, search, header: false }));
+                    return units.map((unit) => ({ id, unit, instructions, compiler: ['metal', '--config', config, ...search, '-x', 'metal', unit] as const, config }));
                 }),
             );
-            const named = Array.dedupe(batch.flatMap(({ options }) => options.__unparsed__)).map((path) => relative(root, resolve(cwd, path)));
-            const under = (path: string) => (unit: string) => NxWorkspace.isContained(relative(path, unit));
-            const [selected, uncovered] = Array.partition(named, (path) => {
-                const found = shaders.filter(({ unit }) => under(path)(unit));
-                const owner = found.length === 0 && hashFile(join(root, path)) !== null ? shaders.find(({ includes }) => includes.some((at) => under(at)(path))) : undefined;
-                return Result.liftPredicate([...found, ...Array.fromNullishOr(owner).map((held) => ({ ...held, unit: path, header: true }))], Array.isReadonlyArrayNonEmpty, () => path);
-            });
-            yield* Effect.forEach(Array.take(uncovered, 1), (path) => Effect.fail(NxError.of({ _tag: 'Refused', detail: `no shader or header of ${batch.map(({ project }) => project.name).join(', ')} is at ${uncovered.join(', ')}` }, path)), { discard: true });
-            const chosen = named.length === 0 ? shaders : Array.dedupeWith(selected.flat(), (one, other) => one.unit === other.unit);
+            const named = Array.dedupe(batch.flatMap(({ options }) => options.__unparsed__)).map((path) => relative(root, resolve(root, path)));
+            const below = (path: string) => (file: string) => NxWorkspace.isContained(relative(path, file));
+            const scanned = yield* Effect.cached(Effect.forEach(shaders, (shader) => Effect.map(xcrun([...shader.compiler, '-M', '-MG'], { accepts: exited }), (rule) => ({ shader, includes: (path: string) => failed(rule) || dependencies(root, rule.stdout).some(below(path)) })), each));
+            const readers = (path: string) => Effect.map(scanned, (held) => held.flatMap(({ shader, includes }) => (includes(path) ? [shader] : [])));
+            const found = yield* Effect.forEach(named, (path) =>
+                Effect.map(
+                    Array.match(
+                        shaders.filter(({ unit }) => below(path)(unit)),
+                        { onEmpty: () => readers(path), onNonEmpty: Effect.succeed },
+                    ),
+                    (selected) => ({ path, selected }),
+                ),
+            );
+            const uncovered = found.flatMap(({ path, selected }) => (selected.length === 0 ? [path] : []));
+            yield* uncovered.length === 0 ? Effect.void : NxError.of({ _tag: 'Refused', detail: `no shader of ${batch.map(({ project }) => project.name).join(', ')} is there or includes a file there` }, uncovered.join(', '));
+            const chosen = named.length === 0 ? shaders : Array.dedupeWith(found.flatMap(Struct.get('selected')), (one, other) => one.unit === other.unit);
 
-            // --- [COMPILATION]
+            // --- [RECORDS]
 
-            const textures = Effect.fnUntraced(function* (config: string) {
-                const module = join(folder, `${config}.pcm`);
-                const dependencies = join(scratch, 'textures.d');
-                const build = Effect.gen(function* () {
-                    const started = yield* Clock.currentTimeMillis;
-                    yield* fs.makeDirectory(dirname(module), { recursive: true });
-                    yield* xcrun(['metal', '--config', config, '-fmodules-validate-input-files-content', '-MMD', '-MF', dependencies, '-Xclang', '-emit-module', '-Xclang', '-fmodule-name=textures', '-x', 'metal', '-c', TEXTURES, '-o', module]);
-                    yield* record(config, machine, started, dependencies, { passed: true, findings: [] });
-                });
-                yield* Option.isSome(yield* recorded(config, machine)) && (yield* fs.exists(module)) ? Effect.void : build;
-                return [config, ['-fmodules-validate-input-files-content', '-Xclang', `-fmodule-file=${module}`]] as const;
+            const hashes = new Map<string, string | null>();
+            const toolchain = yield* Effect.forEach([['--show-sdk-build-version'], ['metal', '--version']] as const, (words) => Effect.map(xcrun(words), ({ stdout }) => stdout.split('\n', 1)));
+            const machine = hashObject([toolchain, process.env['MACOSX_DEPLOYMENT_TARGET'] ?? null]);
+            const recall = Effect.fnUntraced(function* (name: string, key: string) {
+                const held = yield* Effect.option(NxWorkspace.decodeFile(Held, `${name}.json`, { root: folder }));
+                const unchanged = (file: string, hash: string) => hashes.getOrInsertComputed(file, (at) => hashFile(resolve(root, at))) === hash;
+                return Option.filter(held, (stored) => stored.key === key && Record.toEntries(stored.files).every(([file, hash]) => unchanged(file, hash))).pipe(Option.map(Struct.get('findings')));
             });
-            const refused = (unit: string) => Effect.catchTag('ExitError', (error) => Effect.succeed({ passed: false, findings: diagnosed(root, unit, error.stderr || `${error.message}\n`) }));
-            const known = yield* Effect.forEach(chosen, (shader) => {
-                const key = hashObject([identity, shader.config, shader.search, shader.instructions]);
-                return Effect.map(shader.header ? Effect.succeed(Option.none<typeof Verdict.Type>()) : recorded(shader.unit, key), (verdict) => ({ ...shader, key, verdict }));
-            });
-            const [stale, current] = Array.partition(known, ({ verdict, ...shader }) => Option.match(verdict, { onNone: () => Result.succeed(shader), onSome: (held) => Result.fail({ ...shader, verdict: held }) }));
-            const modules = new Map(yield* Effect.forEach(Array.dedupe(stale.map(Struct.get('config'))), textures));
-            const inspected = (unit: string, instructions: number, { recursive, excess }: ReturnType<typeof Air.inspect>): readonly (typeof Finding.Type)[] => {
-                const at = ({ path = unit, line = '1' }: { readonly path?: string | undefined; readonly line?: string | undefined }) => `${relative(root, resolve(root, path))}:${line}:1: error:`;
-                return [
-                    ...recursive.map((place) => ({ key: `${at(place)} recursion`, text: `${at(place)} recursion survives compilation of ${unit} and can exceed maxCallStackDepth. Return a scalar or vector from the fold or move the final transformation into its terminal branch.\n`, weight: 0 })),
-                    ...excess.map((held) => ({
-                        key: `${at(held)} instructions`,
-                        text: `${at(held)} one thread can run ${held.instructions.toLocaleString('en-US')} instructions in ${held.rounds.toLocaleString('en-US')} rounds here, compiled in ${unit}, and one display refresh fits ${instructions.toLocaleString('en-US')}. End the count at a constant with an integer min, or split the work over dispatches.\n`,
-                        weight: held.instructions,
-                    })),
-                ];
-            };
-            const compiled = yield* Effect.forEach(
-                stale,
-                Effect.fnUntraced(function* (shader, index) {
-                    const { unit, config, search, instructions, header } = shader;
-                    const started = yield* Clock.currentTimeMillis;
-                    const dependencies = join(scratch, `${index}.d`);
-                    const source = header ? { words: ['-'], options: { stdin: Stream.encodeText(Stream.make(`#include "${join(root, unit)}"\n`)) } } : { words: [unit], options: {} };
-                    const verdict = yield* xcrun(['metal', '--config', config, ...(modules.get(config) ?? []), ...search, '-MMD', '-MF', dependencies, '-S', '-emit-llvm', '-fno-finite-loops', '-gline-tables-only', '-x', 'metal', '-o', '-', ...source.words], source.options).pipe(
-                        Effect.flatMap((air) =>
-                            Effect.map(xcrun(['metal-opt', ...Air.counting], { stdin: Stream.encodeText(Stream.make(Air.native(air.stdout))) }), (counted) => {
-                                const found = inspected(unit, instructions, Air.inspect(counted.stdout, counted.stderr, instructions));
-                                return { passed: found.length === 0, findings: [...diagnosed(root, unit, air.stderr), ...found] };
-                            }),
+            const record = Effect.fnUntraced(function* ({ name, key, started, rule }: { readonly name: string; readonly key: string; readonly started: number; readonly rule: string }, findings: typeof Findings.Type) {
+                const at = join(folder, `${name}.json`);
+                const listed = yield* NxWorkspace.read(rule);
+                const files = Option.toArray(listed)
+                    .flatMap((text) => dependencies(root, text))
+                    .filter((file) => !file.endsWith('.pcm'));
+                const read = yield* Effect.forEach(
+                    files,
+                    (file) =>
+                        Effect.option(fs.stat(resolve(root, file))).pipe(
+                            Effect.map(Option.flatMap(Struct.get('mtime'))),
+                            Effect.map(Option.filter((written) => written.getTime() < started)),
+                            Effect.map(Option.flatMap(() => Option.fromNullishOr(hashFile(resolve(root, file))))),
+                            Effect.map(Option.map((hash) => [file, hash] as const)),
                         ),
-                        refused(unit),
-                    );
-                    return { ...shader, started, dependencies, verdict };
-                }),
-                each,
-            );
+                    each,
+                );
+                yield* Option.match(Option.filter(Option.all(read), Array.isReadonlyArrayNonEmpty), {
+                    onNone: () => fs.remove(at, { force: true }),
+                    onSome: (settled) =>
+                        Effect.andThen(
+                            fs.makeDirectory(dirname(at), { recursive: true }),
+                            Effect.flatMap(Schema.encodeEffect(Held)({ key, files: Record.fromEntries(settled), findings }), (text) => fs.writeFileString(at, text)),
+                        ),
+                });
+            });
+            const known = yield* Effect.forEach(chosen, (shader) => {
+                const key = hashObject([machine, INSPECTION, AIR, shader.compiler, shader.instructions]);
+                return Effect.map(recall(shader.unit, key), (findings) => ({ ...shader, key, findings }));
+            });
+            const [changed, unchanged] = Array.partition(known, ({ findings, ...shader }) => Option.match(findings, { onNone: () => Result.succeed(shader), onSome: (held) => Result.fail({ ...shader, findings: held }) }));
 
             // --- [ANALYSIS]
 
+            const loadTextures = Effect.fnUntraced(function* (config: string) {
+                const module = join(folder, `${config}.pcm`);
+                const rule = join(scratch, `${MODULE}.d`);
+                const build = Effect.gen(function* () {
+                    const started = yield* Clock.currentTimeMillis;
+                    yield* fs.makeDirectory(dirname(module), { recursive: true });
+                    yield* xcrun(['metal', '--config', config, '-fmodules-validate-input-files-content', '-MMD', '-MF', rule, '-Xclang', '-emit-module', '-Xclang', `-fmodule-name=${MODULE}`, '-x', 'metal', '-c', MODULE_MAP, '-o', module]);
+                    yield* record({ name: config, key: machine, started, rule }, []);
+                });
+                const built = Option.isSome(yield* recall(config, machine)) && (yield* fs.exists(module));
+                yield* built ? Effect.void : build;
+                return [config, ['-fmodules-validate-input-files-content', '-Xclang', `-fmodule-file=${module}`]] as const;
+            });
+            const modules = new Map(yield* Effect.forEach(Array.dedupe(changed.map(Struct.get('config'))), loadTextures));
+            const inspected = Effect.fnUntraced(function* (unit: string, instructions: number, air: string) {
+                const counted = yield* xcrun(['metal-opt', ...Air.counting], { accepts: exited, stdin: Stream.encodeText(Stream.make(Air.native(air))) });
+                const { recursive, excess } = Air.inspect(counted.stdout, counted.stderr, instructions);
+                const at = ({ path = unit, line = '1' }: { readonly path?: string | undefined; readonly line?: string | undefined }) => `${relative(root, resolve(root, path))}:${line}:1: error:`;
+                const refused = [
+                    ...recursive.map((place) => ({ key: `${at(place)} recursion`, text: `${at(place)} recursion survives compilation and can exceed maxCallStackDepth. Return a scalar or vector from the fold or move the final transformation into its terminal branch.\n`, headroom: 0 })),
+                    ...excess.map((held) => ({
+                        key: `${at(held)} instructions`,
+                        text: `${at(held)} one thread can run ${held.instructions.toLocaleString('en-US')} instructions in ${held.rounds.toLocaleString('en-US')} rounds here, and one display refresh fits ${instructions.toLocaleString('en-US')}. End the count at a constant with an integer min, or split the work over dispatches.\n`,
+                        headroom: instructions / held.instructions,
+                    })),
+                ];
+                return failed(counted) ? diagnosed(root, counted) : refused;
+            });
             const analyzed = yield* Effect.forEach(
-                compiled,
-                Effect.fnUntraced(function* (shader) {
-                    const { unit, key, config, search, started, dependencies, header, verdict } = shader;
-                    const found = yield* verdict.passed && !header
-                        ? xcrun(['metal', '--config', config, ...search, '-x', 'metal', '--analyze', unit]).pipe(
-                              Effect.map(({ stderr: printed }) => ({ passed: true, findings: diagnosed(root, unit, printed) })),
-                              refused(unit),
-                          )
-                        : Effect.succeed({ passed: true, findings: [] });
-                    yield* header ? Effect.void : record(unit, key, started, dependencies, { passed: verdict.passed && found.passed, findings: [...verdict.findings, ...found.findings] });
-                    return { ...shader, verdict: found };
+                changed,
+                Effect.fnUntraced(function* (shader, index) {
+                    const { unit, config, compiler, instructions } = shader;
+                    const started = yield* Clock.currentTimeMillis;
+                    const rule = join(scratch, `${index}.d`);
+                    const compiled = yield* xcrun([...compiler, ...(modules.get(config) ?? []), '-MMD', '-MF', rule, ...AIR], { accepts: exited });
+                    const refused = [...diagnosed(root, compiled), ...(failed(compiled) ? [] : yield* inspected(unit, instructions, compiled.stdout))];
+                    const findings = refused.length > 0 ? refused : diagnosed(root, yield* xcrun([...compiler, '--analyze'], { accepts: exited }));
+                    yield* record({ ...shader, name: unit, started, rule }, findings);
+                    return { ...shader, findings };
                 }),
                 each,
             );
-            const findings = [...reports([...current, ...compiled]), ...reports(analyzed)];
             return batch.map(({ id }) => {
-                const own = <A extends { readonly id: string }>(held: readonly A[]) => held.filter((shader) => shader.id === id);
-                const failed = new Set(own([...current, ...compiled, ...analyzed]).flatMap(({ unit, verdict }) => (verdict.passed ? [] : [unit]))).size;
-                const [fresh, kept] = [own(compiled).length, own(current).length];
-                const terminalOutput = `${own(findings).map(Struct.get('text')).join('')}${fresh + kept} of ${own(shaders).length} shaders covered: ${fresh} checked, ${kept} unchanged, ${failed} refused\n`;
-                return { task: id, result: { success: failed === 0, terminalOutput } };
+                const covered = [...unchanged, ...analyzed].filter((shader) => shader.id === id);
+                const kept = unchanged.filter((shader) => shader.id === id).length;
+                const stopped = covered.filter(({ findings }) => findings.length > 0);
+                return { task: id, result: { success: stopped.length === 0, terminalOutput: `${reported(stopped)}${covered.length} of ${shaders.filter((shader) => shader.id === id).length} shaders covered: ${covered.length - kept} compiled, ${kept} unchanged, ${stopped.length} refused, ${jobs} at a time\n` } };
             });
         }).pipe(Effect.scoped, Effect.map(Stream.fromIterable), Stream.unwrap),
 );

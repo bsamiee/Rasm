@@ -8,6 +8,7 @@
 #include <memory>
 #include <optional>
 #include <span>
+#include <vector>
 
 #include "rhino/values/arguments.hpp"
 #include "rhino/values/buffers.h"
@@ -74,6 +75,8 @@ inline auto screen_port_of(const ON_Viewport& viewport) -> std::optional<rhino_f
 }
 
 auto pass_of(const CRhinoDisplayPipeline& pipeline) -> rhino_frame_pass;
+
+auto seen(CRhinoDisplayPipeline& pipeline, std::span<const ON_3dPoint> places) -> std::vector<bool>;
 
 auto seen(CRhinoDisplayPipeline& pipeline, const ON_3dPoint& place) -> bool;
 

@@ -1,0 +1,138 @@
+#pragma once
+
+#include "parameter.h"
+#include "primitives.h"
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+typedef struct metal_fiber {
+    float roughness PARAMETER(parameter_unit_one, 0.05F, 1.0F, "Spread of light along the fiber: filament silk low, scaled wool high") USUAL(0.15F, 0.6F);
+    float spread PARAMETER(parameter_unit_one, 0.05F, 1.0F, "Spread of light around the fiber, a clean cylinder low and a crushed or pithy one high") USUAL(0.2F, 0.7F);
+    float ior PARAMETER(parameter_unit_one, 1.0F, 2.5F, "Refractive index") USUAL(1.46F, 1.64F);
+    float tilt PARAMETER(parameter_unit_radian, -0.5F, 0.5F, "Lean of the scales, open toward the tip above 0. Human hair 0.035, spun filament 0") USUAL(0.0F, 0.07F);
+} metal_fiber;
+
+static_assert(sizeof(metal_fiber) == 16U && alignof(metal_fiber) == 4U);
+
+#ifdef __METAL_VERSION__
+#include "surface_layers.h"
+
+namespace shading {
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+constexpr constant uint fiber_lobes = 4U;
+
+// --- [CHIANG_2016]
+
+constexpr constant float3 fiber_deviation(0.726F, 0.812F, 3.7F);
+constexpr constant float3 fiber_turning(0.265F, 1.194F, 5.372F);
+constexpr constant float fiber_crossings[] = {0.245F, 5.574F, -10.73F, 2.532F, -0.215F, 5.969F};
+constexpr constant metal::float2x3 melanin(float3(0.419F, 0.697F, 1.37F), float3(0.187F, 0.4F, 1.05F));
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+struct Fiber_response {
+    metal::float3x3 frame;
+    metal::float4x3 shares;
+    float4 sines;
+    float4 cosines;
+    float4 variances;
+    float4 headings;
+    float scale;
+    Energy outgoing;
+
+    auto normal() const -> float3 { return frame[2]; }
+
+    auto evaluate(const float3 toward, const float radius = 0.0F) const -> Scattered {
+        const float3 light = toward * frame;
+        const float cosine = metal::length(light.yz);
+        const float blur = 0.25F * radius * radius;
+        const float4 variance = variances + blur;
+        const float4 across = cosines * cosine / variance;
+        const float4 along = metal::exp(across - (sines * light.x + 1.0F) / variance) * scaled_bessel(across) / (variance * (1.0F - metal::exp(-2.0F / variance)));
+
+        const float width = 2.0F * metal::sqrt(scale * scale + 3.0F * M_1_PI_F * M_1_PI_F * blur);
+        const float4 turns = (metal::atan2(light.y, light.z) - headings) / math_tau;
+        const float4 slopes = metal::cosh(math_tau * (turns - metal::rint(turns)) / width);
+        const float4 around(1.0F / (width * metal::tanh(M_PI_F / width) * (2.0F * slopes.xyz * slopes.xyz)), 1.0F / math_tau);
+        const float3 value = shares * (along * around);
+        return {value, rec709_luma(value)};
+    }
+
+    auto sample(const float3 random) const -> float3 {
+        const float4 weights(rec709_luma(shares[0]), rec709_luma(shares[1]), rec709_luma(shares[2]), rec709_luma(shares[3]));
+        const Choice reflected = chosen(random.x, weights.x / metal::dot(weights, float4(1.0F)));
+        const Choice crossing = chosen(reflected.rest, safe_div(weights.y, weights.y + weights.z + weights.w));
+        const Choice returned = chosen(crossing.rest, safe_div(weights.z, weights.z + weights.w));
+        const uint lobe = reflected.first ? 0U : crossing.first ? 1U : returned.first ? 2U : 3U;
+
+        const float variance = variances[lobe];
+        const float lean = 1.0F + variance * metal::log(metal::max(random.y, FLT_EPSILON) + (1.0F - random.y) * metal::exp(-2.0F / variance));
+        const float sine = cosines[lobe] * metal::sqrt(metal::max(1.0F - lean * lean, 0.0F)) * metal::cospi(2.0F * random.z) - sines[lobe] * lean;
+        const float width = 2.0F * scale;
+        const float drawn = 2.0F * returned.rest - 1.0F;
+        const float turn = lobe < 3U ? width * metal::atanh(drawn * metal::tanh(M_PI_F / width)) : M_PI_F * drawn;
+        const float2 heading = metal::sqrt(metal::max(1.0F - sine * sine, 0.0F)) * bearing(headings[lobe] + turn);
+        return frame * float3(sine, heading.y, heading.x);
+    }
+
+    static auto scaled_bessel(const float4 argument) -> float4 {
+        const float4 squared = argument * argument;
+        return 0.5F * (1.0F + metal::exp(-2.0F * argument)) * metal::rsqrt(metal::sqrt(1.0F + 0.25F * squared)) * (1.0F + 0.24273F * squared) / (1.0F + 0.43023F * squared);
+    }
+};
+
+struct Fiber {
+    metal_fiber optics;
+    float3 absorption;
+    float3 axis;
+    float3 normal;
+
+    static auto absorbing(const float3 color, const float spread) -> float3 {
+        const float crossed = fold(Steps<sizeof(fiber_crossings) / sizeof(float)>(), 0.0F, [&](const uint power, const float held) { return held * spread + fiber_crossings[power]; });
+        const float3 depth = metal::log(metal::max(color, FLT_MIN)) / crossed;
+        return depth * depth;
+    }
+
+    static auto pigmented(const float eumelanin, const float pheomelanin) -> float3 { return melanin * float2(eumelanin, pheomelanin); }
+
+    auto operator()(const Passage passage) const -> Fiber_response {
+        const float ior = optics.ior / passage.ior;
+        const float sine = metal::dot(passage.view, axis);
+        const float cosine = metal::max(metal::sqrt(metal::max(1.0F - sine * sine, 0.0F)), FLT_EPSILON);
+        const float3 forward = safe_normalize(passage.view - sine * axis);
+        const float3 side = metal::cross(forward, axis);
+        const float offset = metal::clamp(metal::dot(normal, side), -1.0F, 1.0F);
+        const float bent = metal::clamp(offset * cosine * metal::rsqrt(metal::max(ior * ior - sine * sine, FLT_EPSILON)), -1.0F, 1.0F);
+        const float inside = metal::sqrt(metal::max(1.0F - bent * bent, 0.0F)) / refraction_cosine(cosine, ior);
+
+        const float mirrored = dielectric_fresnel(cosine * metal::sqrt(1.0F - offset * offset), ior);
+        const float3 passed = metal::exp(-2.0F * inside * absorption);
+        const float3 crossed = (1.0F - mirrored) * (1.0F - mirrored) * passed;
+        const float3 returned = mirrored * passed;
+        const metal::float4x3 shares(float3(mirrored), crossed, crossed * returned, crossed * returned * returned / (1.0F - returned));
+
+        constexpr float4 order(0.0F, 1.0F, 2.0F, 2.0F);
+        const float4 leaning = optics.tilt * (3.0F * order - 2.0F);
+        const float4 leaned = metal::cos(leaning);
+        const float4 risen = metal::sin(leaning);
+        const float deviation = metal::dot(fiber_deviation, float3(optics.roughness, optics.roughness * optics.roughness, metal::powr(optics.roughness, 20.0F)));
+        const float turning = metal::dot(fiber_turning, float3(optics.spread, optics.spread * optics.spread, metal::powr(optics.spread, 22.0F)));
+        const float variance = deviation * deviation + passage.variance;
+        return {
+            .frame = metal::float3x3(axis, side, forward),
+            .shares = shares,
+            .sines = sine * leaned + cosine * risen,
+            .cosines = metal::abs(cosine * leaned - sine * risen),
+            .variances = variance * float4(1.0F, 0.25F, 4.0F, 4.0F),
+            .headings = 2.0F * (metal::asin(offset) - order * metal::asin(bent)) + M_PI_F * order,
+            .scale = metal::sqrt(M_PI_F / 8.0F) * turning,
+            .outgoing = {.mirrored = shares * float4(1.0F)},
+        };
+    }
+};
+
+}
+
+#endif

@@ -1,4 +1,5 @@
 #include "graphics/materials/program.h"
+#include "graphics/materials/coatings/beads.h"
 #include "graphics/materials/coatings/dye.h"
 #include "graphics/materials/coatings/films.h"
 #include "graphics/materials/coatings/gilding.h"
@@ -7,6 +8,7 @@
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
+MATERIAL_STAGE(material_beads);
 MATERIAL_STAGE(material_dye);
 MATERIAL_STAGE(material_fading);
 MATERIAL_STAGE(material_coating);

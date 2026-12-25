@@ -54,11 +54,15 @@ typedef struct Picture_damage {
     film_stock_code stock MEANING("Stock whose layers the marks cut");
 } Picture_damage;
 
-typedef struct Flicker_gain {
+typedef struct Flicker_stops {
     float depth PARAMETER(parameter_unit_one, 0.0F, 8.0F, "Swing of the exposure from frame to frame in stops") USUAL(0.0F, 0.5F);
     float position MEANING("Place along the noise the exposure follows");
     metal_octaves_parameters octaves;
     metal_seed_parameters seed;
+} Flicker_stops;
+
+typedef struct Flicker_gain {
+    metal_table_texture stops MEANING("Output of flicker_stops, one texel");
 } Flicker_gain;
 
 typedef struct Film_gate {
@@ -79,19 +83,19 @@ typedef struct Film_gate {
 } Film_gate;
 
 static_assert(sizeof(Film_marks) == 96U && alignof(Film_marks) == 4U);
-static_assert(sizeof(Film_damage) == 80U && sizeof(Picture_damage) == 84U && sizeof(Flicker_gain) == 32U && sizeof(Film_gate) == 80U);
+static_assert(sizeof(Film_damage) == 80U && sizeof(Picture_damage) == 84U && sizeof(Flicker_stops) == 32U && sizeof(Flicker_gain) == 8U && sizeof(Film_gate) == 80U);
 
 // --- [VALUES] --------------------------------------------------------------------------
 
 #define ANY_WAY .angle_spread = 3.1415927F
 #define MARKS(name, kind, ...) PRESET Film_marks film_marks_##name = {.shape = film_mark_code_##kind, __VA_ARGS__}
 
-MARKS(dust, particle, .density = 9.0F, .gathering = 0.3F, .burst = 9.0E+3F, .size = 26.0F, .size_spread = 0.75F, .roughness = 0.75F, .opacity = 1.6F, .height = 14.0F, .shadow = 0.25F, ANY_WAY);
-MARKS(lint, fiber, .density = 0.7F, .gathering = 0.2F, .burst = 9.0E+3F, .size = 420.0F, .size_spread = 0.7F, .width = 11.0F, .curl = 3.0F, .opacity = 1.1F, .height = 28.0F, .shadow = 0.3F, ANY_WAY);
+MARKS(dust, particle, .density = 25.0F, .gathering = 0.3F, .burst = 9.0E+3F, .size = 14.0F, .size_spread = 0.9F, .roughness = 0.75F, .opacity = 1.6F, .height = 14.0F, .shadow = 0.25F, ANY_WAY);
+MARKS(lint, fiber, .density = 0.5F, .gathering = 0.2F, .burst = 9.0E+3F, .size = 700.0F, .size_spread = 0.6F, .width = 9.0F, .curl = 4.5F, .opacity = 1.7F, .height = 28.0F, .shadow = 0.3F, ANY_WAY);
 MARKS(gate_hair, fiber, .place = film_place_code_gate, .density = 0.12F, .size = 3200.0F, .size_spread = 0.5F, .width = 34.0F, .curl = 2.4F, .opacity = 2.2F, .height = 90.0F, .shadow = 0.1F, ANY_WAY);
-MARKS(scratches, stroke, .density = 0.25F, .gathering = 0.6F, .burst = 6.0E+4F, .size = 2.6E+4F, .size_spread = 0.9F, .width = 11.0F, .taper = 0.2F, .angle_spread = 0.012F, .curl = 0.02F, .depth = 17.0F, .depth_spread = 0.95F);
-MARKS(abrasion, stroke, .density = 14.0F, .gathering = 0.7F, .burst = 5.0E+3F, .size = 1500.0F, .size_spread = 0.7F, .width = 7.0F, .taper = 0.2F, .angle = 0.25F, .angle_spread = 0.35F, .curl = 0.25F, .depth = 13.0F, .depth_spread = 1.0F);
-MARKS(cinch, stroke, .density = 60.0F, .gathering = 0.88F, .burst = 7.0E+3F, .size = 2600.0F, .size_spread = 0.45F, .width = 9.0F, .taper = 0.2F, .angle = 0.05F, .angle_spread = 0.03F, .depth = 13.0F, .depth_spread = 0.9F);
+MARKS(scratches, stroke, .density = 0.25F, .gathering = 0.6F, .burst = 6.0E+4F, .size = 2.6E+4F, .size_spread = 0.9F, .width = 11.0F, .taper = 0.2F, .angle_spread = 0.012F, .curl = 0.02F, .depth = 6.0F, .depth_spread = 0.95F, .opacity = 0.2F);
+MARKS(abrasion, stroke, .density = 14.0F, .gathering = 0.7F, .burst = 5.0E+3F, .size = 1500.0F, .size_spread = 0.7F, .width = 7.0F, .taper = 0.2F, .angle = 0.25F, .angle_spread = 0.35F, .curl = 0.25F, .depth = 3.0F, .depth_spread = 1.0F, .opacity = 0.12F);
+MARKS(cinch, stroke, .density = 60.0F, .gathering = 0.88F, .burst = 7.0E+3F, .size = 2600.0F, .size_spread = 0.45F, .width = 9.0F, .taper = 0.2F, .angle = 0.05F, .angle_spread = 0.03F, .depth = 4.0F, .depth_spread = 0.9F, .opacity = 0.12F);
 MARKS(chips, particle, .density = 1.2F, .gathering = 0.5F, .burst = 1.5E+4F, .size = 60.0F, .size_spread = 0.8F, .roughness = 0.75F, .depth = 24.0F, .depth_spread = 0.6F, ANY_WAY);
 MARKS(mold, mold, .density = 0.35F, .gathering = 0.5F, .burst = 1.2E+4F, .size = 4200.0F, .size_spread = 0.5F, .width = 13.0F, .depth = 9.0F, .depth_spread = 0.7F, .opacity = 0.18F, ANY_WAY);
 MARKS(water, water, .density = 0.2F, .gathering = 0.2F, .burst = 2.0E+4F, .size = 4200.0F, .size_spread = 0.6F, .width = 26.0F, .roughness = 0.45F, .angle_spread = 0.6F, .opacity = 0.3F);
@@ -152,13 +156,13 @@ struct Film_mark {
     }
 
     auto stroke(const float2 at) const -> Film_wear {
-        constexpr float beats = 40.0F;
+        constexpr float beats = 250.0F;
         const float2 path = unrolled(at);
         const float tip = metal::saturate(1.0F - 2.0F * metal::abs(path.x) / size);
         const float narrowed = metal::sqrt(metal::saturate(safe_div(tip, kind.taper, float(tip > 0.0F))));
         const float sway = kind.roughness * size * tip * uneven(path.x, 0.3F * size, 0U) + 0.7F * kind.width * noise(path.x, beats * kind.width, 9U) * kind.taper;
         const float width = kind.width * narrowed;
-        const float skipped = 1.4F * draw.x - 2.0F * uneven(path.x, beats * kind.width, 1U);
+        const float skipped = 1.4F * draw.x - uneven(path.x, beats * kind.width, 1U);
         const Film_wear cut = held(covered(metal::abs(path.y + sway) - 0.5F * width, width), skipped);
         const float lip = kind.shadow * float(tip > 0.0F) * metal::exp(-metal::max(metal::abs(path.y + sway) - 0.5F * width, 0.0F) / kind.width);
         return {cut.depth, cut.density + lip * float(cut.depth < kind.depth)};
@@ -166,10 +170,14 @@ struct Film_mark {
 
     auto fiber(const float2 at) const -> Film_wear {
         constexpr float waves = 0.7F * math_tau;
-        const float swing = 0.09F * turn;
-        const float phase = waves * metal::clamp(at.x / size, -0.5F, 0.5F) + math_tau * draw.x;
-        const float2 path = unrolled(float2(at.x, at.y - size * swing * (metal::sin(phase) - metal::sin(math_tau * draw.x))));
-        const float slope = swing * waves * metal::cos(phase);
+        const float swing = 0.04F * turn;
+        constexpr float hooked = 0.2F;
+        const float along = metal::clamp(at.x / size, -0.5F, 0.5F);
+        const float phase = waves * along + math_tau * draw.x;
+        const float hook = 1.6F * turn * (2.0F * draw.y - 1.0F);
+        const float past = metal::max(along - hooked, 0.0F);
+        const float2 path = unrolled(float2(at.x, at.y - size * (swing * (metal::sin(phase) - metal::sin(math_tau * draw.x)) + hook * past * past)));
+        const float slope = swing * waves * metal::cos(phase) + 2.0F * hook * past;
         const float apart = metal::length(float2(metal::max(metal::abs(path.x) - 0.5F * size, 0.0F), path.y)) * metal::rsqrt(1.0F + slope * slope);
         const float width = kind.width * (0.8F + 0.35F * noise(path.x, 8.0F * kind.width, 2U));
         return held(covered(apart - 0.5F * width, width), 0.0F);
@@ -184,7 +192,7 @@ struct Film_mark {
     }
 
     auto particle(const float2 at) const -> Film_wear {
-        const float stretch = metal::mix(1.0F, 2.6F, draw.x * draw.x);
+        const float stretch = metal::mix(1.0F, 1.7F, draw.x * draw.x);
         const Film_wear body = held(covered(outline(at * float2(1.0F / stretch, stretch)), size * size / blur), draw.y);
         return {body.depth, body.density * (0.75F + 0.5F * noise(at, 0.3F * size, 2U))};
     }
@@ -321,9 +329,8 @@ static inline auto damaged(const float4 color, const uint2 at, const Picture_dam
     return float4(color.a * metal::exp10(-left.rgb - left.a), color.a);
 }
 
-static inline auto flicker(const float4 color, const Flicker_gain parameters) -> float4 {
-    const uint field = seeded(parameters.seed);
-    const float stops = parameters.depth * fbm(parameters.position + unit_draws(int4(0), field).x, parameters.octaves, field);
-    return float4(color.rgb * metal::exp2(stops), color.a);
+static inline auto flicker_stops(const Flicker_stops lamp) -> float {
+    const uint field = seeded(lamp.seed);
+    return lamp.depth * fbm(lamp.position + unit_draws(int4(0), field).x, lamp.octaves, field);
 }
 #endif

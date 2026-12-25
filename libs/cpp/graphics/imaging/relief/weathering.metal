@@ -25,7 +25,10 @@ struct Exchange {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto levels(const float4 state) -> float3 { return state.x + float3(0.0F, state.y, state.y + state.z + state.w); }
+auto levels(const float4 state) -> float3 {
+#pragma METAL fp math_mode(safe)
+    return state.x + float3(0.0F, state.y, state.y + state.z + state.w);
+}
 
 auto stable_share(const Relief_weathering settings) -> float {
     constexpr float sides = 4.0F;
@@ -46,6 +49,7 @@ auto around(const metal::texture2d<float, metal::access::read> states, const Rel
         const int2 raw = int2(pixel) + offset;
         const int2 at = texel_index(settings.domain, raw, extent);
         const auto met = [&] {
+#pragma METAL fp math_mode(safe)
             const bool inside = metal::all(at >= 0);
             const float2 reach = float2(offset) * float2(settings.domain.texel_size);
             const float distance = metal::length(reach);

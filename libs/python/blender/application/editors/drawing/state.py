@@ -85,7 +85,7 @@ def mapped(rect: Rect) -> Generator[None]:
         yield
 
 
-def limited_fill(areas: NDArray[numpy.floating], /, *, copies: int = 1) -> None:
+def limited_fill(areas: NDArray[numpy.float32 | numpy.float64], /, *, copies: int = 1) -> None:
     """Judges shapes by their areas in device pixels, each drawn `copies` times and none larger than the viewport.
 
     Raises:

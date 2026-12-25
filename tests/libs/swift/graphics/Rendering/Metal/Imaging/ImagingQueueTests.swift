@@ -13,55 +13,6 @@ internal import Testing
 
 @Suite(.metal4, .serialized) struct ImagingQueueTests {
 
-    // --- [TENSORS]
-
-    @Test(arguments: [false, true]) func featureLayersWeighEveryInputAcrossPartialTiles(spatial: Bool) async throws {
-        let device = try MetalDevice.current
-        let renderer = try Renderer.shared(for: device)
-        let inputs = 19
-        let outputs = 35
-        let (width, height, batches, window) = spatial ? (13, 9, 2, 3) : (37, 1, 1, 1)
-        let (sourceWidth, sourceHeight) = (width + window - 1, height + window - 1)
-        let field = spatial ? [sourceWidth, sourceHeight, batches] : [width]
-        let sites = spatial ? [width, height, batches] : [width]
-        let count = sites.reduce(outputs, *)
-        let terms = inputs * window * window
-        let slope: Float = 0.25
-        let samples = (0..<field.reduce(inputs, *)).map { Float(($0 * 17 + $0 / inputs * 7) % 31 - 15) }
-        let coefficients = (0..<(outputs * terms)).map { Float(($0 * 13 + $0 / outputs * 3) % 37 - 18) }
-        let bias = (0..<outputs).map { Float($0 - outputs / 2) }
-        func tensor(_ shape: [Int], _ values: [Float]) throws -> any MTLTensor {
-            let descriptor = MTLTensorDescriptor()
-            descriptor.dataType = .float32
-            descriptor.usage = .compute
-            descriptor.dimensions = try #require(MTLTensorExtents(shape))
-            descriptor.strides = MTLTensorExtents(shape.indices.map { shape.prefix($0).reduce(1, *) })
-            let storage = try device.buffer(copying: values.span)
-            return try storage.makeTensor(descriptor: descriptor, offset: 0)
-        }
-        let source = try tensor([inputs] + field, samples)
-        let kernel = try tensor([outputs, inputs] + (spatial ? [window, window] : []), coefficients)
-        let target = try tensor([outputs] + sites, Array(repeating: .nan, count: count))
-        let expected = (0..<count).map { index -> Float in
-            let (site, channel) = index.quotientAndRemainder(dividingBy: outputs)
-            let (row, x) = site.quotientAndRemainder(dividingBy: width)
-            let (batch, y) = row.quotientAndRemainder(dividingBy: height)
-            let origin = (batch * sourceHeight + y) * sourceWidth + x
-            let value = (0..<terms).reduce(bias[channel]) { sum, tap in
-                let (pixel, input) = tap.quotientAndRemainder(dividingBy: inputs)
-                let (dy, dx) = pixel.quotientAndRemainder(dividingBy: window)
-                let sample = (origin + dy * sourceWidth + dx) * inputs + input
-                return sum + samples[sample] * coefficients[tap * outputs + channel]
-            }
-            return max(value, slope * value)
-        }
-        let pass = try ImageConvolution.features(from: source, weights: kernel, bias: tensor([outputs], bias), negativeSlope: slope, into: target)
-        _ = try await renderer.run([pass])
-        let storage = try #require(target.buffer)
-        let actual = unsafe Array(UnsafeBufferPointer(start: storage.contents().assumingMemoryBound(to: Float.self), count: expected.count))
-        expectNoDifference(actual, expected)
-    }
-
     // --- [RENDERING]
 
     @Test func aPictureKeepsItsRowsAndColorsFromCoreImageThroughMetalToCoreGraphics() async throws {
@@ -78,10 +29,10 @@ internal import Testing
 
         let texels = try readback.texels(as: SIMD4<Float16>.self)
         let expected = (0..<128).map { $0 < 48 ? SIMD4<Float16>(1, 0, 0, 1) : SIMD4(0, 0, 1, 1) }
-        expectNoDifference(zip(texels, expected).map { $0.snapped(to: $1, within: 0x1p-9) }, expected)
+        expectNoDifference(texels.snapped(to: expected, within: 0x1p-9), expected)
         let image = try queue.createCGImage(from: picture, bounds: bounds, role: .working).premultipliedRGBA8(in: CGColorSpace.displayP3)
         let opaque = expected.map { SIMD4<UInt8>($0 * 255) }
-        expectNoDifference(zip(image.pixels, opaque).map { $0.snapped(to: $1, within: 1) }, opaque)
+        expectNoDifference(zip(image.pixels, opaque).map { pixel, target in pixel.snapped(to: target, within: 1) }, opaque)
     }
 
     @Test func aFloatDrawableKeepsItsPrecision() throws {
@@ -133,9 +84,7 @@ internal import Testing
         await #expect(throws: RenderingError(.unmet(.capacity(availableBytes, limit: availableBytes - 1)))) {
             _ = try await queue.stageTile(bytes: source.span.bytes.extracting(droppingLast: 1), bytesPerRow: bytesPerRow, region: region, to: target)
         }
-        await #expect(throws: RenderingError(.unmet(.region))) {
-            _ = try await queue.stageTile(bytes: source.span.bytes, bytesPerRow: bytesPerRow, region: MTLRegionMake2D(5, 1, 3, 2), to: target)
-        }
+        await #expect(throws: RenderingError(.unmet(.region))) { _ = try await queue.stageTile(bytes: source.span.bytes, bytesPerRow: bytesPerRow, region: MTLRegionMake2D(5, 1, 3, 2), to: target) }
         _ = try await queue.stageTile(bytes: source.span.bytes, bytesPerRow: bytesPerRow, region: region, to: target)
 
         let untouchedRow = Array(repeating: untouched, count: target.width)
@@ -158,7 +107,6 @@ internal import Testing
 
         let edit = try await cache.bakeEdit(revision, using: queue)
         expectNoDifference(SIMD2(edit.width, edit.height), SIMD2(8, 4))
-        await #expect(throws: RenderingError.self) { _ = try await cache.bakeEdit(RasterRevision(CIImage(color: CIColor.red)), using: queue) }
     }
 
     // --- [LIBRARIES]

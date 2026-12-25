@@ -69,7 +69,7 @@ struct Placed_shard {
         return {shards + index, index, position, quaternion_product(quaternion_about(float3(pose.spin) * moved), float4(pose.attitude)), thickness, loose};
     }
 
-    auto bounds() const -> float4 { return float4(position, shard->radius + thickness); }
+    auto bounds() const -> Solid_bounds { return {position, shard->radius + thickness}; }
 
     auto cut(const shading::Ray_segment ray) const -> Solid_hit {
         const shading::Ray_segment inside{released(attitude, ray.origin - position), released(attitude, ray.direction)};
@@ -189,7 +189,14 @@ struct Grain_field {
 
     static auto of(const shader_sand_transition& settings, const float2 extent, const Pictures& pictures) -> Grain_field {
         const auto cells = uint2(metal::ceil(extent / settings.grain));
-        return {settings, pictures, Order_field<Pictures>::of(settings.order, settings.frame.seed, Transition_location{float2(0.5F), extent}, pictures), extent, cells.x, 32U - metal::clz(cells.x * cells.y)};
+        return {
+            settings,
+            pictures,
+            Order_field<Pictures>::of(settings.order, settings.frame.seed, Transition_location{float2(0.5F), extent}, pictures),
+            extent,
+            cells.x,
+            32U - metal::clz(cells.x * cells.y)
+        };
     }
 
     auto key(const uint2 cell, const float priority) const -> uint { return (uint(priority * float(UINT_MAX >> index_bits)) << index_bits) | (cell.y * across + cell.x); }
@@ -199,7 +206,7 @@ struct Grain_field {
         return uint2(index % across, index / across);
     }
 
-    auto loose(const float2 home) const -> float { return settings.frame.progress - settings.pour * order(settings.order, Transition_location{home / extent, extent}); }
+    auto loose(const float2 home) const -> float { return settings.frame.progress - settings.pour * order(Transition_location{home / extent, extent}); }
 
     auto grain(const uint2 cell) const -> Grain {
         constexpr float standard_gravity = 9.80665F;
@@ -246,7 +253,9 @@ struct Sanded {
             constexpr uint reached = 4U;
             const float2 home = (metal::floor(pixel / settings.grain) + 0.5F) * settings.grain;
             const float2 toward = safe_normalize(settings.light.direction.xy) * settings.grain;
-            const auto cast = [&] { return fold(Steps<reached>(), 0.0F, [&](const uint step, const float held) { return held + float(stored(toward * float(step + 1U)) != UINT_MAX) / float(reached); }); };
+            const auto cast = [&] {
+                return fold(Steps<reached>(), 0.0F, [&](const uint step, const float held) { return held + float(stored(toward * float(step + 1U)) != UINT_MAX) / float(reached); });
+            };
             return field.loose(home) <= 0.0F ? pictures.first(at.uv) : dimmed(pictures.second(at.uv), settings.light.shadow * cast());
         };
         return key != UINT_MAX ? flying() : resting();

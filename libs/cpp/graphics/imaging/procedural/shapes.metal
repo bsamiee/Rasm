@@ -60,11 +60,10 @@ auto box_distance_squared(const float2 point, const float4 box) -> float { retur
     const uint branches = metal::min(paths.get_height() - 1U, bolt_max_forks);
     const uint fork_nodes = metal::min(channel, bolt_fork_nodes);
     const uint trunk_chains = metal::max(1U, (channel + bolt_chain_segments - 2U) / bolt_chain_segments);
-    const uint lane = local.y * size.x + local.x;
-    const uint group_size = size.x * size.y;
+    const Worker worker{local.y * size.x + local.x, size.x * size.y};
     const uint total = channel + branches * fork_nodes;
     const uint chain_count = trunk_chains + branches;
-    const float2 point = transform(parameters.frame) * float3(float2(position), 1.0F);
+    const float2 point = transform(parameters.frame) * float3(shading::sample_position(position), 1.0F);
     const auto load_node = [&](const uint flat) {
         const uint spill = flat - channel;
         nodes[flat] = paths.read(flat < channel ? uint2(flat, 0U) : uint2(spill % fork_nodes, 1U + spill / fork_nodes));
@@ -82,9 +81,9 @@ auto box_distance_squared(const float2 point, const float4 box) -> float { retur
         };
         chains[chain] = fold(Steps<bolt_chain_segments>(metal::subsat(span.y, span.x + 1U)), Bolt_chain{first.xyxy, first.z, first.w != 0.0F}, scan);
     };
-    each_share<bolt_max_nodes>(total, lane, group_size, load_node);
+    each_share<bolt_max_nodes>(total, worker, load_node);
     metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
-    each_share<bolt_max_chains>(chain_count, lane, group_size, build_chain);
+    each_share<bolt_max_chains>(chain_count, worker, build_chain);
     metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
     const auto nearest = [&](const uint chain, const float2 held) {
         const float distance = box_distance_squared(point, chains[chain].bounds);
@@ -106,7 +105,8 @@ auto box_distance_squared(const float2 point, const float4 box) -> float { retur
         return chain != first_chain && bounds.active && reach >= 0.0F && box_distance_squared(point, bounds.bounds) <= reach * reach ? trace(chain, best) : best;
     };
     const Field_sample stroke = fold(Steps<bolt_max_chains>(chain_count), trace(first_chain, field_empty()), sweep_chains);
-    output.write(float4(stroke.distance, stroke.width, bolt_glow(stroke, parameters.reach, parameters.gain)), position);
+    const float corona = parameters.gain * bolt_corona(stroke, parameters.reach);
+    output.write(float4(stroke.distance, stroke.width, corona, metal::saturate(corona)), position);
 }
 
 [[kernel]] void shape_layer(metal::texture2d<float, metal::access::write> output [[texture(0)]],
@@ -117,7 +117,7 @@ auto box_distance_squared(const float2 point, const float4 box) -> float { retur
     const float4 sampled = distances.read(position);
     const Field_sample field{sampled.x, sampled.y};
     const auto frame = transform(parameters.frame);
-    const float2 point = frame * float3(float2(position), 1.0F);
+    const float2 point = frame * float3(shading::sample_position(position), 1.0F);
     const float2 coverage = shape_coverages(parameters, field, point, seeded(parameters.seed), noise_footprint(frame));
     const float4 fill = colors.get_width() > 1U ? colors.read(uint2(1U, 0U)) : float4(0.0F);
     output.write(shape_paint(coverage, fill, colors.read(uint2(0U))), position);

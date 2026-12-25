@@ -7,6 +7,7 @@ public struct ViewportCamera: Sendable {
     public let clipFromWorld: simd_float4x4
     public let worldFromClip: simd_float4x4
     public let forward: SIMD3<Float>
+    public let right: SIMD3<Float>
     public let nearCenter: SIMD3<Float>
 
     public init?(clipFromWorld: simd_float4x4) {
@@ -14,6 +15,8 @@ public struct ViewportCamera: Sendable {
         let near = inverse * SIMD4<Float>(0, 0, 0, 1)
         let middle = inverse * SIMD4<Float>(0, 0, 0.5, 1)
         let center = near.xyz / near.w
+        let edge = inverse * SIMD4<Float>(1, 0, 0, 1)
+        let across = edge.xyz / edge.w - center
         let (a, b, c, _) = clipFromWorld.columns
         let nearNormal = SIMD3(a.z, b.z, c.z)
         let orientation = simd_dot(nearNormal, middle.xyz / middle.w - center)
@@ -24,12 +27,13 @@ public struct ViewportCamera: Sendable {
             self.clipFromWorld = clipFromWorld
             worldFromClip = inverse
             forward = direction / length
+            right = simd_normalize(simd_cross(simd_cross(direction / length, across), direction / length))
             nearCenter = center
         default: return nil
         }
     }
 
-    var uniforms: ViewCameraRecord { .init(projection: clipFromWorld, inverse: worldFromClip, forward: forward, origin: nearCenter) }
+    var uniforms: ViewCameraRecord { .init(projection: clipFromWorld, inverse: worldFromClip, forward: forward, right: right, origin: nearCenter) }
 
     public func jittered(pixels: SIMD2<Float>, extent: SIMD2<Float>) -> Self? {
         let offset = pixels * SIMD2(2, -2) / extent

@@ -114,6 +114,13 @@ static inline auto box_coverage(const float2 point, const float4 bounds, const f
     return overlap.x * overlap.y;
 }
 
+static inline auto light_coverage(const shader_coverage field, const float4 color) -> float {
+    const float level = srgb_encoded(float3(straight_luma(color))).x;
+    const float2 inside = metal::saturate(1.0F + float2(level - field.shape.x, field.shape.y - level) / metal::max(field.feather, 1e-4F));
+    const float2 eased = inside * inside * (3.0F - 2.0F * inside);
+    return eased.x * eased.y;
+}
+
 static inline auto coverage_falloff(const float coverage, const float power) -> float {
     return coverage <= 0.0F ? 0.0F : coverage >= 1.0F ? 1.0F : power == 1.0F ? coverage : metal::fast::powr(coverage, power);
 }

@@ -76,7 +76,6 @@ typedef struct shader_lightning {
     metal_packed_float3x2 frame;
     float glow_reach;
     float glow_gain;
-    float falloff;
     float support;
     float radiance;
     float flash;
@@ -144,7 +143,7 @@ static_assert(sizeof(shader_starfield) == 1408U && alignof(shader_starfield) == 
 static_assert(sizeof(shader_noise_field) == 208U && alignof(shader_noise_field) == 16U);
 static_assert(sizeof(shader_plasma_bands) == 40U && alignof(shader_plasma_bands) == 8U);
 static_assert(sizeof(shader_plasma_field) == 32U && alignof(shader_plasma_field) == 16U);
-static_assert(sizeof(shader_lightning) == 108U && alignof(shader_lightning) == 4U);
+static_assert(sizeof(shader_lightning) == 104U && alignof(shader_lightning) == 4U);
 static_assert(sizeof(shader_pattern_grid) == 52U && alignof(shader_pattern_grid) == 4U);
 static_assert(sizeof(shader_shape_composer) == 656U && alignof(shader_shape_composer) == 16U);
 static_assert(sizeof(shader_bokeh_field) == 576U && alignof(shader_bokeh_field) == 16U);

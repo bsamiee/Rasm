@@ -41,7 +41,7 @@ class MenuItem(Item, frozen=True, kw_only=True):
                 return cls(name=titled(choice), description=option.of_optional(choice.__doc__).map(inspect.cleandoc).default_value(""))
 
     @override
-    def members(self, _definition: bpy.types.Struct, /) -> Mapping[RnaPath, Value]:
+    def members(self, definition: bpy.types.Struct, /) -> Mapping[RnaPath, Value]:
         return {("description",): self.description}
 
     @staticmethod

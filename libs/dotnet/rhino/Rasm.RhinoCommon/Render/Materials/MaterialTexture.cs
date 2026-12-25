@@ -44,7 +44,7 @@ public sealed record MaterialTexture(TextureType Role, ContentSource Source) {
 
     public static IO<Seq<MaterialTexture>> Publish(
         MaterialMaps maps, Seq<TextureType> roles, Func<TextureType, PixelFrame, IO<FilePath>> publish,
-        int channel, TextureWrapType wrap, UnitsNet.Length heightSpan = default, float tangentTurns = 0f,
+        TextureProjection projection, UnitsNet.Length heightSpan = default, float tangentTurns = 0f,
         UnitsNet.Luminance whiteLuminance = default)
         => roles.Distinct().MapM(role =>
             from sampled in IO.lift(() => Evaluated(maps, role, heightSpan, tangentTurns, whiteLuminance))
@@ -54,11 +54,7 @@ public sealed record MaterialTexture(TextureType Role, ContentSource Source) {
                 Edits = [
                     Step.Of<RenderContent>(static image => image.SetParameter("treat-as-linear", value: true)),
                     Step.Of<RenderContent>(static image => image.SetParameter("use-alpha-channel", value: false)),
-                    Step.Write<RenderContent>(image => IO.lift(() => Conversions.Cast<RenderTexture>(image, role)).Bind(texture => IO.lift(() => {
-                        texture.SetProjectionMode(TextureProjectionMode.MappingChannel, RenderContent.ChangeContexts.Ignore);
-                        texture.SetMappingChannel(channel, RenderContent.ChangeContexts.Ignore);
-                        texture.SetWrapType(wrap, RenderContent.ChangeContexts.Ignore);
-                    }))),
+                    projection.Applied,
                 ],
             });
 

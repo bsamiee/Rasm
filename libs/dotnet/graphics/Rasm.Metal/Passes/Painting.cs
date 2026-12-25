@@ -1,0 +1,79 @@
+using System.Runtime.InteropServices;
+using Foundation;
+using Metal;
+using MetalPerformanceShaders;
+using Rasm.Imaging;
+using Rasm.Imaging.Filtering;
+using Rasm.Imaging.Pixels;
+using Rasm.Metal.Commands;
+using Rasm.Metal.Pipelines;
+
+namespace Rasm.Metal.Passes;
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+internal static class Painting {
+    internal static IO<Unit> Hatch(Target target, ImageFilter.Hatched hatched) {
+        const int ratio = (int)InternalMetalTypes.hatch_most_ratio;
+        return (from valid in IO.lift(Fault.Unless(
+                    hatched.Layers.Count <= (int)InternalMetalTypes.hatch_most_layers && hatched.Following is >= 0f and <= 1f && hatched.Layers.ForAll(static layer =>
+                        layer.Spacing is >= 1f and < float.PositiveInfinity && layer.Length >= 1f && layer.Length <= ratio * layer.Spacing && layer.Width >= 0f && layer.Width <= layer.Spacing
+                            && layer.Onset is >= 0f and <= 1f && layer.Softness is >= 0f and <= 1f && layer.Jitter is >= 0f and <= 1f), ImagingReason.Range, hatched))
+                from structure in hatched.Following > 0f ? Filtering.Structure(target, hatched.Smoothing).Map(static held => (MPSImage)held) : IO.pure(target.Source)
+                from drawn in target.Dispatch(KernelPrograms.Kernel(new Hatching {
+                    ink = hatched.Ink, paper = hatched.Paper, luminance = hatched.Working.Luminance, angle = (float)hatched.Hand.Radians, following = hatched.Following,
+                    layers = (uint)hatched.Layers.Count, seed = hatched.Seed,
+                }, 1L + hatched.Layers.Count * 3L * (ratio + 3L)) with {
+                    Companion = MemoryMarshal.AsBytes(new ReadOnlySpan<Hatch_layer>([.. hatched.Layers.Map(static layer => new Hatch_layer {
+                        angle = (float)layer.Turn.Radians, spacing = layer.Spacing, length = layer.Length, width = layer.Width, onset = layer.Onset, softness = layer.Softness, jitter = layer.Jitter,
+                    })])).ToArray(),
+                }, [target.Source, structure])
+                select drawn).Bracket();
+    }
+
+    internal static IO<Unit> Wash(Target target, ImageFilter.Watercolor wash)
+        => (from valid in IO.lift(Fault.Unless(
+                wash.EdgeDarkening >= 0f && wash.Bleed >= 0f && wash.Granulation >= 0f && wash.Bloom >= 0f && wash.Scale is >= 1f and < float.PositiveInfinity
+                    && wash.PaperRepeat is > 0f and < float.PositiveInfinity && wash.Edge.High > wash.Edge.Low, ImagingReason.Range, wash))
+            from paper in target.Scope.Image(wash.Paper)
+            from regions in wash.Regions.Traverse(target.Read).As()
+            from washed in target.Dispatch(KernelPrograms.Kernel(new Watercolor {
+                luminance = wash.Working.Luminance, edge_least = wash.Edge.Low, edge_most = wash.Edge.High, edge_darkening = wash.EdgeDarkening, bleed = wash.Bleed,
+                granulation = wash.Granulation, bloom = wash.Bloom, scale = wash.Scale, paper_repeat = wash.PaperRepeat, paper_angle = (float)wash.PaperTurn.Radians, seed = wash.Seed,
+            }, regions.IsSome ? 46L : 7L) with { Constants = [((int)InternalMetalTypes.region_constant_numbers, regions.IsSome.Flag)] }, [target.Source, paper, .. regions.ToSeq()])
+            select washed).Bracket();
+
+    internal static IO<Unit> Stipple(Target target, ImageFilter.Stippled stippled) {
+        (int width, int height) = (target.Extent.Width, target.Extent.Height);
+        int columns = int.Clamp((int)double.Ceiling(double.Sqrt((double)stippled.Dots * width / height)), int.Min(width, 1 + (stippled.Dots - 1) / height), width);
+        int rows = 1 + (stippled.Dots - 1) / columns;
+        KernelDispatch Stage(string entry, long taps = 1L) => Parameters.Of(new Stippling {
+            ink = stippled.Ink, paper = stippled.Paper, luminance = stippled.Working.Luminance, least_radius = stippled.LeastRadius, greatest_radius = stippled.GreatestRadius,
+            jitter = stippled.Jitter, relaxation = stippled.Relaxation, power = stippled.Power, faint = stippled.Faint, width = (uint)width, height = (uint)height,
+            columns = (uint)columns, rows = (uint)rows, dots = (uint)stippled.Dots, seed = stippled.Seed,
+        }).Called(entry, taps);
+        return (from valid in IO.lift(Fault.Unless(
+                    stippled.Dots > 0 && stippled.Dots <= (long)width * height && stippled.Rounds is >= 0 and <= 64 && stippled.LeastRadius >= 0f
+                        && stippled.GreatestRadius >= stippled.LeastRadius && stippled.GreatestRadius < float.PositiveInfinity && stippled.Power is > 0f and <= 16f, ImagingReason.Range, stippled))
+                from grid in IO.lift(PixelExtent.Validated(columns, rows))
+                from state in target.Scope.Rented(sizeof(uint) * ((nuint)width * (nuint)height + (nuint)InternalMetalTypes.stipple_sum_words * (nuint)columns * (nuint)rows))
+                from first in target.Scope.Scratch(grid)
+                from started in target.Scope.Dispatch(Stage("stipple_seeds"), first, [])
+                from settled in toSeq(Range(0, stippled.Rounds)).FoldM(first, (held, _) => target.Scope.Chain(grid, held, (seeds, next) =>
+                    (from labels in Cells(state, seeds)
+                     from measured in target.Scope.Dispatch(Stage("stipple_measure", 2L), target.Source, [labels], Some(state))
+                     from moved in target.Scope.Dispatch(Stage("stipple_centroid", 2L), next, [seeds], Some(state))
+                     select moved).Bracket()))
+                from cells in Cells(state, settled)
+                from drawn in target.Scope.Dispatch(Stage("stipple_dots", 15L), target.Destination, [target.Source, cells, settled], Some(state))
+                select drawn).Bracket();
+
+        IO<MPSTemporaryImage> Cells(IMTLBuffer state, MPSImage seeds)
+            => from cleared in target.Scope.Stream.Blit(blit => blit.FillBuffer(state, new NSRange(0, (nint)state.Length), 0))
+               from stamped in target.Scope.Dispatch(Stage("stipple_stamp"), seeds, [], Some(state))
+               from sites in target.Scope.Scratch(target.Extent, format: Contours.Labels)
+               from labeled in target.Scope.Dispatch(Stage("stipple_labels"), sites, [], Some(state))
+               from flooded in Contours.Flood(target, sites, float.Max(width, height))
+               select flooded;
+    }
+}

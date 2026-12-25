@@ -326,11 +326,14 @@ internal static class Upscaling {
             from normal in MatchedGuide(scope, pass.Normal, extent)
             from held in IO.lift(() => scope.Encoder.Scalers.Accumulated(pass.History, extent).Map(scope.Stream.Resources.Hold))
             let frames = held.Value.Scaler
-            let kernel = Parameters.Of(new metal_accumulation {
-                interval = (float)pass.Interval.TotalSeconds, half_life = pass.Reset || !held.Value.HasHistory ? 0f : (float)pass.Settings.HalfLife.TotalSeconds,
-                response = (float)pass.Settings.Response.TotalSeconds, clip = pass.Settings.Clip, certainty = pass.Settings.Certainty,
-                separation = pass.Settings.Separation, turn = (float)pass.Settings.Turn.Radians,
-            }).Called("history_accumulate", 32L)
+            let kernel = Parameters.Of(new History_parameters {
+                accumulation = new metal_accumulation {
+                    interval = (float)pass.Interval.TotalSeconds, half_life = pass.Reset || !held.Value.HasHistory ? 0f : (float)pass.Settings.HalfLife.TotalSeconds,
+                    response = (float)pass.Settings.Response.TotalSeconds, clip = pass.Settings.Clip, certainty = pass.Settings.Certainty,
+                    separation = pass.Settings.Separation, turn = (float)pass.Settings.Turn.Radians,
+                },
+                depth = ShaderTypes.Metered,
+            }).Called("history_accumulate", 56L)
             from accumulated in kernel.Encode(scope.Stream, frames.Next[0],
                 [.. frames.Next.Tail.Map(Some), Some(source), Some(motion), Some(depth), normal, .. frames.Prior.Map(Some)])
             from recorded in IO.lift(() => held.Value.Recorded(scope.Stream.RootCommandBuffer))
@@ -413,7 +416,7 @@ internal static class Upscaling {
                     StorageMode = MTLStorageMode.Private,
                 })
                   from wrapped in scope.Wrap(texture)
-                  from converted in scope.Dispatch("exposure_half", wrapped, [image])
+                  from converted in Resampling.Bilinear(scope, image, wrapped)
                   select texture
             select half).As();
 }

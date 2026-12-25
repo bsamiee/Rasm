@@ -53,19 +53,21 @@ internal static class RenderPreview {
                from region in RenderSettingsSource.Read(doc, settings => use(() => settings.SafeFrame)
                    .Bind(safe => IO.lift(area.Of(prior.Camera.Pixels, safe))).Bracket())
                from cropped in IO.lift(prior.Camera.Cropped(region))
-               let tile = entry.Job with {
-                   View = Some<RenderView>(new RenderView.Active()),
-                   Camera = Some(cropped),
-                   Size = Some<RenderSize>(new RenderSize.Fixed(region.Size)),
-                   Start = new RenderStart.Full(),
+               let tile = entry with {
+                   View = new RenderView.Active(),
+                   SourceId = None,
+                   Framing = None,
+                   Size = new RenderSize.Fixed(region.Size),
+                   Region = new RenderRegion.Full(),
                    Overscan = 0d,
-                   Closes = true,
+                   Series = entry.Series.Filter(static series => !series.Moves),
                }
-               from selected in entry.PreviewMoment(doc, source.Moment.To(), None)
+               from job in tile.JobFor(doc).Map(planned => planned with { Camera = Some(cropped), Closes = true })
+               from selected in tile.PreviewMoment(doc, source.Moment.To(), None)
                let moment = new RenderMoment(Some(source.Moment), prior.Time) { Settings = selected.Moment.Settings }
-               from accepted in Accept(doc, tile.ForMoment(moment), settings)
+               from accepted in Accept(doc, job.ForMoment(moment), settings)
                from stamp in DocumentEvents.Stamp(doc)
-               from merged in tile.Take(doc, moment, None, take =>
+               from merged in job.Take(doc, moment, None, take =>
                    DarkroomEffect.Definition.Run(Some(doc), EffectChain.Empty)
                        .Bind(run => use(GradedFrame.Open(run with { Working = prior.Working }, take)))
                        .Bind(rendered => KeptFrames.Patch(source, prior, rendered, region, settings.KeptSide, Some(stamp))))

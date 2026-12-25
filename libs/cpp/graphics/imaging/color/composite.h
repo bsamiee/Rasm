@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../../shading/blend.h"
+#include "../../shading/parameter.h"
 #include "../../shading/primitives.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -34,5 +35,20 @@ typedef struct Mask_parameters {
     packed_float3 luminance;
 } Mask_parameters;
 
+typedef struct Color_fill {
+    packed_float4 color MEANING("Light laid over the picture, premultiplied");
+    Blending_parameters blending;
+    uint32_t seed MEANING("Grain of a dissolve");
+} Color_fill;
+
 static_assert(sizeof(Composited_parameters) == 64U && alignof(Composited_parameters) == 8U);
 static_assert(sizeof(Mask_parameters) == 40U && alignof(Mask_parameters) == 8U);
+static_assert(sizeof(Color_fill) == 52U && alignof(Color_fill) == 4U);
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+#ifdef __METAL_VERSION__
+inline auto color_fill_applied(const float4 color, const float2 point, const Color_fill fill) -> float4 {
+    return composite(fill.blending, pixel_alpha_composition_mode_code_src_over, color, packed_layer(float4(fill.color)), 1.0F, [&] { return dissolve_threshold(uint2(point), fill.seed); });
+}
+#endif

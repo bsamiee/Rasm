@@ -463,7 +463,8 @@ TEST_CASE("a coarse bake is the mean of a fine one", "[gpu][materials]") {
         const auto widened = std::views::zip_transform(
                                  [](double own, double x, double y) static { return std::sqrt(std::sqrt(std::min(1.0, own + x + y))); }, coarsened(detail, block, lobe), steepness(0U), steepness(1U))
                              | std::ranges::to<std::vector>();
-        agrees("reflectance", coarsened(detail, block, reflectance), reflectance, 0.02);
+        const auto color = coarsened(detail, block, reflectance);
+        agrees("reflectance", color, reflectance, 0.03 * moments(color).mean);
         agrees("height", coarsened(detail, block, level), level, 0.02 * double(coarse.texel));
         agrees("roughness", widened, gloss, 0.04);
     });

@@ -31,15 +31,16 @@ public struct ViewportSplats: Sendable {
     private let format: MTLPixelFormat
 
     public static func prepare(using library: PipelineLibrary, format: MTLPixelFormat) async throws(RenderingError) -> Self {
-        try await Self(
+        try await ImageSorting.prepare(on: library.device)
+        return try await Self(
             keyGeneration: library.computePipeline(functionName: "viewport_splat_keys", reflection: PipelineLibrary.bindingReflection),
             drawing: library.renderPipeline(vertexFunction: "viewport_splat_vertex", fragmentFunction: "viewport_splat_fragment", colorPixelFormats: [format], blendModes: [.premultipliedAlpha]),
             depthTest: viewportDepthState(on: library.device), format: format)
     }
 
     public func draw(
-        _ splats: ViewportGeometryBuffer<ViewportGaussian>, harmonics: ViewportGeometryBuffer<SIMD4<Float>>, degree: Harmonics, camera: ViewportCamera, depth: any MTLTexture,
-        supportSigma: Float, minimumPixelVariance: Float, to target: any MTLTexture, into graph: inout PassGraph, crop: Crop? = nil, load: MTLLoadAction = .load
+        _ splats: ViewportGeometryBuffer<ViewportGaussian>, harmonics: ViewportGeometryBuffer<ViewportGaussian.Harmonic>, degree: Harmonics, camera: ViewportCamera, depth: any MTLTexture,
+        supportSigma: Float, minimumPixelVariance: Float, session: ComputeEffectSession, to target: any MTLTexture, into graph: inout PassGraph, crop: Crop? = nil, load: MTLLoadAction = .load
     ) throws(RenderingError) {
         try validateViewportRender(target, inputs: [depth], device: graph.commandQueue.device, pipelineDevice: drawing.device, buffers: [splats.buffer, harmonics.buffer], format: format)
         try RenderingError.require(harmonics.count / degree.coefficients >= splats.count, .parameters)
@@ -47,11 +48,12 @@ public struct ViewportSplats: Sendable {
         let minBounds = crop?.minimum ?? SIMD3(repeating: -.infinity)
         let maxBounds = crop?.maximum ?? SIMD3(repeating: .infinity)
         let support = min(max(Float.ulpOfOne.squareRoot(), supportSigma), 8)
-        let extent = SIMD4(Float(target.width), Float(target.height), support, max(0, minimumPixelVariance))
-        let settings = SplatViewRecord(camera: camera.uniforms, counts: SIMD4(UInt32(count), degree.rawValue, 0, 0), lower: SIMD4(minBounds, 0), upper: SIMD4(maxBounds, 0), extent: extent)
+        let settings = SplatViewRecord(
+            camera: camera.uniforms, lower: minBounds, upper: maxBounds, extent: SIMD2(Float(target.width), Float(target.height)), support: support, variance: max(0, minimumPixelVariance),
+            count: UInt32(count), degree: degree.rawValue)
         let constants = try graph.scratch.allocate(settings)
         let indirect = try graph.scratch.allocate(MTLDrawPrimitivesIndirectArguments(vertexCount: 4, instanceCount: 0, vertexStart: 0, baseInstance: 0))
-        let order = try sorted(splats, harmonics: harmonics, uniforms: constants, indirect: indirect, into: &graph)
+        let order = try sorted(splats, harmonics: harmonics, uniforms: constants, indirect: indirect, session: session, into: &graph)
         let arguments = try graph.argumentTable(buffers: [.buffer(constants.buffer, offset: constants.offset), .buffer(order.projections), .buffer(order.keys)])
         let usages =
             renderReads([], vertexBuffers: [order.projections, order.keys, indirect.buffer]) + [
@@ -66,12 +68,16 @@ public struct ViewportSplats: Sendable {
     }
 
     private func sorted(
-        _ splats: ViewportGeometryBuffer<ViewportGaussian>, harmonics: ViewportGeometryBuffer<SIMD4<Float>>, uniforms: ScratchSlice, indirect: ScratchSlice, into graph: inout PassGraph
+        _ splats: ViewportGeometryBuffer<ViewportGaussian>, harmonics: ViewportGeometryBuffer<ViewportGaussian.Harmonic>, uniforms: ScratchSlice, indirect: ScratchSlice, session: ComputeEffectSession,
+        into graph: inout PassGraph
     ) throws(RenderingError) -> (keys: any MTLBuffer, projections: any MTLBuffer) {
-        let device = graph.commandQueue.device
         let count = max(1, splats.count)
-        let keys = try device.buffer(of: SIMD2<UInt32>.self, count: count)
-        let projections = try device.buffer(of: SIMD4<Float>.self, count: 3 * count)
+        let (keys, projections) = try session.resources(of: Self.self, for: count, in: graph) { allocator throws(RenderingError) in
+            (
+                try allocator.buffer(of: SIMD2<UInt32>.self, count: count, label: "Splats.Keys"),
+                try allocator.buffer(of: SIMD4<Float>.self, count: 3 * count, label: "Splats.Projections")
+            )
+        }
         let generate = Pass(
             pipeline: keyGeneration,
             bindings: Pass.bindings(buffers: [

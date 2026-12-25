@@ -89,7 +89,7 @@ auto curvature(const Light light) {
     constant Noise_reduction& parameters [[buffer(0)]]) {
     const uint2 position = grid_position();
     const float4 color = unpremultiply_translucent(source.read(position));
-    output.write(float4(cleaning::rgb_to_opponent * cleaning::stabilized(color.rgb, profiled(parameters, measured)), color.a), position);
+    output.write(float4(cleaning::rgb_to_opponent * cleaning::stabilized(color.rgb, profiled(parameters, measured)), 1.0F), position);
 }
 
 [[kernel]] void noise_halved(metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::sample> finer [[texture(1)]]) {
@@ -146,7 +146,7 @@ auto curvature(const Light light) {
     };
     const auto window = collected(read, metal::make_integer_sequence<uint, rows * pairs>{});
     const auto level = [&](const uint2 at) { return window[at.y * pairs + at.x / 2U][at.x % 2U]; };
-    const auto matched = [&](const uint tap, const metal::float2x3 held) {
+    const auto matched = [&](const uint tap, const metal::float3x3 held) {
         const uint2 shift(tap % shifts, tap / shifts);
         const half3 total = fold(Steps<cells * cells>(), half3(0.0H), [&](const uint pixel, const half3 sum) {
             const uint2 offset(pixel % cells, pixel / cells);
@@ -155,11 +155,12 @@ auto curvature(const Light light) {
         });
         const float3 distance = float3(total) / float(cells * cells);
         const float3 weight = metal::exp(-metal::max(float3(distance.x, float2(0.5F * (distance.y + distance.z))) - likeness, 0.0F));
-        return held + metal::float2x3(weight * float3(level(shift + patch)), weight);
+        return held + metal::float3x3(weight * float3(level(shift + patch)), weight, weight * weight);
     };
-    const metal::float2x3 mean = fold(Steps<shifts * shifts>(), metal::float2x3(0.0F), matched);
+    const metal::float3x3 mean = fold(Steps<shifts * shifts>(), metal::float3x3(0.0F), matched);
     const bool3 wanted(settings.luminance > 0.0F, bool2(settings.chroma > 0.0F));
-    output.write(float4(center.rgb + metal::select(float3(0.0F), spread * mean[0] / mean[1], wanted), center.a), position);
+    const float3 kept = metal::select(float3(1.0F), mean[2] / (mean[1] * mean[1]), wanted);
+    output.write(float4(center.rgb + metal::select(float3(0.0F), spread * mean[0] / mean[1], wanted), metal::dot(kept, float3(1.0F / 3.0F))), position);
 }
 
 [[kernel]] void noise_merged(metal::texture2d<float, metal::access::write> output [[texture(0)]],
@@ -169,16 +170,19 @@ auto curvature(const Light light) {
     const uint2 position = grid_position();
     const float2 at = 0.5F * shading::sample_position(position);
     const float4 fine = filtered.read(position);
-    output.write(float4(fine.rgb + coarse.sample(half_step, at).rgb - replaced.sample(half_step, at).rgb, fine.a), position);
+    const float4 quieter = coarse.sample(half_step, at);
+    constexpr float carried = 0.25F * 0.75F * 0.75F;
+    output.write(float4(fine.rgb + quieter.rgb - replaced.sample(half_step, at).rgb, metal::mix(fine.a, quieter.a, carried)), position);
 }
 
 [[kernel]] void noise_restored(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    metal::texture2d<float, metal::access::read> source [[texture(1)]],
+    metal::texture2d<float, metal::access::read> quiet [[texture(1)]],
     metal::texture2d<float, metal::access::read> measured [[texture(2)]],
+    metal::texture2d<float, metal::access::read> source [[texture(3)]],
     constant Noise_reduction& parameters [[buffer(0)]]) {
     const uint2 position = grid_position();
-    const float4 level = source.read(position);
-    output.write(premultiply_translucent(float4(cleaning::restored(cleaning::opponent_to_rgb * level.rgb, profiled(parameters, measured)), level.a)), position);
+    const float4 level = quiet.read(position);
+    output.write(premultiply_translucent(float4(cleaning::restored(cleaning::opponent_to_rgb * level.rgb, level.a, profiled(parameters, measured)), source.read(position).a)), position);
 }
 
 // --- [DEFECTS]

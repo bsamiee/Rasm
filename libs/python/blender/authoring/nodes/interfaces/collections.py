@@ -1,8 +1,8 @@
 """Match, add, rename and order the items of a native collection."""
 
+from abc import abstractmethod
 from collections.abc import Callable, Collection, Hashable, Iterable, Mapping
 from contextlib import ExitStack
-from types import MappingProxyType
 from typing import Protocol, Self
 
 import bpy
@@ -40,9 +40,9 @@ class Item(msgspec.Struct, frozen=True):
         """Arguments the collection takes before the name of a new item."""
         return ()
 
-    def members(self, _definition: bpy.types.Struct, /) -> Mapping[RnaPath, Value]:
-        """Values of the native item its definition describes."""
-        return MappingProxyType({})
+    @abstractmethod
+    def members(self, definition: bpy.types.Struct, /) -> Mapping[RnaPath, Value]:
+        """Values of the native item its definition describes, its name aside."""
 
 
 class Binding(msgspec.Struct, frozen=True, array_like=True):

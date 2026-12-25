@@ -1,6 +1,5 @@
 #pragma once
 
-#include "../../shading/pigment.h"
 #include "../structure/solids.h"
 #include "fronts.h"
 
@@ -34,29 +33,17 @@ typedef struct ROLE(wear, 0.2F) material_frost {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-static inline auto sublimed(const material_frost frost, const metal_surface_properties host, const float turned) -> metal_surface_properties {
-    const auto diffusing = [&] {
-        const material_medium body = medium_in(host);
-        const float3 scattering(turned / ((1.0F - turned) * transport_share * host.thickness));
-        const float3 absorption = float3(body.absorption) + 0.5F * transport_share * scattering * absorption_ratio(frost.color.rgb);
-        return filled(matte(host, frost.roughness), {absorption, scattering, 0.0F, frost.ior, body.dispersion}, host.thickness);
-    };
-    auto opaque = dielectric_surface(frost.color.rgb, frost.roughness);
-    opaque.ior = frost.ior;
-    return host.transmission.a > 0.0F && host.thickness > 0.0F ? diffusing() : phase_mixed(host, opaque, turned);
-}
-
 inline auto material_frost::operator()(const Surface_state held) const -> Surface_state {
     struct Branch {
         Dual<2> along;
         Dual<2> across;
         Dual<2> ridge;
+        float hidden;
         float length;
         float pitch;
         uint name;
     };
 
-    constexpr float densest = 1.0F - 0x1p-10F;
     constexpr float2 shortening(0.35F, 1.0F);
     constexpr float2 jitter(0.35F, 0.65F);
     constexpr float2 lessening(0.7F, 0.6F);
@@ -73,10 +60,15 @@ inline auto material_frost::operator()(const Surface_state held) const -> Surfac
             const Dual<2> fall = across * (1.0F / metal::max(0.5F * breadth * spacing * metal::saturate(left), FLT_MIN));
             return max(1.0F - fall * fall, 0.0F) * noise_visibility(pixel / spacing);
         };
+        const auto hidden = [&](const float spacing, const float gap, const float level) {
+            const float seen = noise_visibility(pixel / spacing);
+            const float steepness = 2.0F * level * pixel / (breadth * spacing);
+            return 4.0F / 3.0F * steepness * steepness * breadth * spacing / gap * (1.0F - seen * seen);
+        };
         const Dual<2> along = plane_axis(at, heading);
         const Dual<2> across = plane_axis(at, float2(-heading.y, heading.x));
         const float extent = metal::max(front.depth.value + distance, FLT_MIN);
-        const Branch trunk{along, across, ridged(across, pitch, 1.0F - along.value / extent), extent, pitch, pcg(uint3(front.parent, as_type<uint>(int(stem)), 0U)).x};
+        const Branch trunk{along, across, ridged(across, pitch, 1.0F - along.value / extent), hidden(pitch, pitch, 1.0F), extent, pitch, pcg(uint3(front.parent, as_type<uint>(int(stem)), 0U)).x};
         const Branch grown = fold(Steps<material_frost_orders - 1>(metal::max(orders, 1U) - 1U), trunk, [&](const uint step, const Branch parent) {
             const float2 lesser = metal::powr(lessening, float(step + 1U));
             const float hand = metal::copysign(1.0F, parent.across.value);
@@ -89,14 +81,19 @@ inline auto material_frost::operator()(const Surface_state held) const -> Surfac
             const Dual<2> out = beside * (1.0F / lean.y);
             const float longest = reach * metal::max(parent.length - index * parent.pitch, 0.0F) * metal::mix(shortening.x, shortening.y, draw.y);
             const Dual<2> ridge = ridged(offset, lesser.x * parent.pitch, 1.0F - out.value / metal::max(longest, FLT_MIN)) * lesser.y;
-            return Branch{out, offset, max(parent.ridge, ridge), longest, ratio * parent.pitch, words.x};
+            return Branch{out, offset, max(parent.ridge, ridge), parent.hidden + hidden(lesser.x * parent.pitch, parent.pitch, lesser.y), longest, ratio * parent.pitch, words.x};
         });
         const float inside = front.covered.value;
-        const float dusted = metal::saturate(rime * uneven(held.site.point, 0.25F * pitch, 0.4F, 0.4F, pixel, branch(growth.seed, 9U)));
+        const float dusted = metal::saturate(rime * uneven(held.site.point, 0.25F * pitch, brownian, brownian, pixel, branch(growth.seed, 9U)));
         const float feathered = metal::mix(0.5F * breadth, metal::smoothstep(0.0F, 0.5F, grown.ridge.value), noise_visibility(pixel / pitch));
         const Dual<2> thin = saturate(along * (1.0F / extent)) * -thinning + 1.0F;
-        return held.replaced(sublimed(*this, held.surface, metal::min(color.a * thin.value, densest)), inside * (1.0F - (1.0F - dusted) * (1.0F - feathered)), held.constituent)
-            .raised(grown.ridge * thin * (height * inside));
+        const float turned = color.a * thin.value;
+        const material_medium host = medium_in(held.surface);
+        const float body = held.surface.thickness * held.surface.transmission.a;
+        const auto seen_through = [&] { return filled(matte(held.surface, roughness), turning(color.rgb, turned, held.surface.thickness, {host.absorption, host.scattering, host.asymmetry, ior, host.dispersion}), held.surface.thickness); };
+        const auto crystal = body > 0.0F ? seen_through() : phase_mixed(held.surface, with<&metal_surface_properties::ior>(dielectric_surface(color.rgb, roughness), ior), turned);
+        return held.replaced(crystal, inside * (1.0F - (1.0F - dusted) * (1.0F - feathered)), held.constituent)
+            .raised((grown.ridge + Dual<2>(0.0F, 0.0F, metal::float2x2(0.0F), 0.0F, grown.hidden)) * thin * (height * inside));
     };
     return hours > 0.0F ? crystallized() : held;
 }
@@ -105,6 +102,6 @@ inline auto material_frost::operator()(const Surface_state held) const -> Surfac
 
 // --- [PRESETS] -------------------------------------------------------------------------
 
-PRESET material_frost material_frost_window = {.growth = {.spacing = 0.11F, .delay = 1.5F, .speed = 0.03F, .speed_spread = 0.6F, .raggedness = 0.1F, .grain = 0.05F, .seed = 15U, .generations = 1U}, .hours = 12.0F, .stems = 7.0F, .curl = 9.0F, .pitch = 0.0034F, .angle = 0.85F, .reach = 0.42F, .ratio = 0.27F, .breadth = 0.75F, .orders = 3U, .rime = 0.17F, .height = 0.0004F, .color = {0.90F, 0.94F, 0.97F, 0.92F}, .thinning = 0.45F, .ior = 1.3098F, .roughness = 0.55F};
+PRESET material_frost material_frost_window = {.growth = {.sites = {.spacing = 0.11F, .delay = 1.5F, .speed = 0.03F, .speed_spread = 0.6F, .raggedness = 0.1F, .generations = 1U}, .grain = 0.05F, .seed = 15U}, .hours = 12.0F, .stems = 7.0F, .curl = 9.0F, .pitch = 0.0034F, .angle = 0.85F, .reach = 0.42F, .ratio = 0.27F, .breadth = 0.75F, .orders = 3U, .rime = 0.17F, .height = 0.0004F, .color = {0.90F, 0.94F, 0.97F, 0.92F}, .thinning = 0.45F, .ior = 1.3098F, .roughness = 0.55F};
 
-PRESET material_frost material_frost_hoar = {.growth = {.spacing = 0.012F, .delay = 2.0F, .speed = 0.0012F, .speed_spread = 1.0F, .raggedness = 0.15F, .grain = 0.006F, .seed = 16U, .generations = 2U}, .hours = 9.0F, .stems = 6.0F, .pitch = 0.0009F, .angle = 1.0472F, .reach = 0.5F, .ratio = 0.35F, .breadth = 0.6F, .orders = 2U, .rime = 0.09F, .height = 0.0006F, .color = {0.90F, 0.94F, 0.97F, 0.8F}, .thinning = 0.3F, .ior = 1.3098F, .roughness = 0.4F};
+PRESET material_frost material_frost_hoar = {.growth = {.sites = {.spacing = 0.012F, .delay = 2.0F, .speed = 0.0012F, .speed_spread = 1.0F, .raggedness = 0.15F, .generations = 2U}, .grain = 0.006F, .seed = 16U}, .hours = 9.0F, .stems = 6.0F, .pitch = 0.0009F, .angle = 1.0472F, .reach = 0.5F, .ratio = 0.35F, .breadth = 0.6F, .orders = 2U, .rime = 0.09F, .height = 0.0006F, .color = {0.90F, 0.94F, 0.97F, 0.8F}, .thinning = 0.3F, .ior = 1.3098F, .roughness = 0.4F};

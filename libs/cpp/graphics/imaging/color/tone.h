@@ -11,7 +11,8 @@
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct Tone_curve_parameters {
-    float preserve_hue;
+    float preserve_hue MEANING("Share of the hue of the light a curve on each channel keeps");
+    uint32_t inverted MEANING("1 to return the light a curve took, for the curves that have an inverse");
 } Tone_curve_parameters;
 
 typedef struct Tone_curve_sigmoid_parameters {
@@ -88,13 +89,13 @@ typedef struct Photoreceptor_parameters {
     metal_table_texture mean_color;
 } Photoreceptor_parameters;
 
-static_assert(sizeof(Tone_curve_parameters) == 4U && alignof(Tone_curve_parameters) == 4U);
-static_assert(sizeof(Tone_curve_sigmoid_parameters) == 24U && alignof(Tone_curve_sigmoid_parameters) == 4U);
-static_assert(sizeof(Tone_curve_segmented_parameters) == 32U && alignof(Tone_curve_segmented_parameters) == 4U);
-static_assert(sizeof(Tone_curve_drago_parameters) == 24U && alignof(Tone_curve_drago_parameters) == 8U);
-static_assert(sizeof(Tone_curve_reinhard_extended_parameters) == 16U && alignof(Tone_curve_reinhard_extended_parameters) == 8U);
-static_assert(sizeof(Tone_curve_hable_parameters) == 40U && alignof(Tone_curve_hable_parameters) == 8U);
-static_assert(sizeof(Tone_curve_peak_parameters) == 20U && alignof(Tone_curve_peak_parameters) == 4U);
+static_assert(sizeof(Tone_curve_parameters) == 8U && alignof(Tone_curve_parameters) == 4U);
+static_assert(sizeof(Tone_curve_sigmoid_parameters) == 28U && alignof(Tone_curve_sigmoid_parameters) == 4U);
+static_assert(sizeof(Tone_curve_segmented_parameters) == 36U && alignof(Tone_curve_segmented_parameters) == 4U);
+static_assert(sizeof(Tone_curve_drago_parameters) == 32U && alignof(Tone_curve_drago_parameters) == 8U);
+static_assert(sizeof(Tone_curve_reinhard_extended_parameters) == 24U && alignof(Tone_curve_reinhard_extended_parameters) == 8U);
+static_assert(sizeof(Tone_curve_hable_parameters) == 48U && alignof(Tone_curve_hable_parameters) == 8U);
+static_assert(sizeof(Tone_curve_peak_parameters) == 24U && alignof(Tone_curve_peak_parameters) == 4U);
 static_assert(sizeof(Eetf_parameters) == 24U && alignof(Eetf_parameters) == 4U);
 static_assert(sizeof(Photoreceptor_parameters) == 64U && alignof(Photoreceptor_parameters) == 8U);
 
@@ -122,6 +123,19 @@ inline auto preserve_hue(const float3 input, const float3 mapped, const float pr
 
 inline auto tone_curve_graded(const float3 input, const float3 mapped, const Tone_curve_parameters parameters) -> float3 {
     return parameters.preserve_hue == 0.0F ? mapped : preserve_hue(input, mapped, parameters.preserve_hue);
+}
+
+inline auto tone_curve_of(const Tone_curve_parameters parameters) -> Tone_curve_parameters { return parameters; }
+
+template <typename Parameters>
+inline auto tone_curve_of(const Parameters parameters) -> Tone_curve_parameters {
+    return parameters.tone_curve;
+}
+
+template <auto& Shown, auto& Restored, typename Parameters>
+[[gnu::always_inline]] inline auto tone_curve_applied(const float3 color, const Parameters parameters) -> float3 {
+    const Tone_curve_parameters curve = tone_curve_of(parameters);
+    return curve.inverted != 0U ? Restored(color, parameters) : tone_curve_graded(color, Shown(color, parameters), curve);
 }
 
 inline auto observed_statistic(const metal_table_texture statistic) -> float4 {
@@ -152,14 +166,13 @@ inline auto segmented(const float2 toe, const float slope, const float shoulder,
     };
 }
 
-inline auto tone_curve_sigmoid_applied(const float3 color, const Tone_curve_sigmoid_parameters parameters) -> float3 {
+inline auto tone_curve_sigmoid_shown(const float3 color, const Tone_curve_sigmoid_parameters parameters) -> float3 {
     const float ceiling = metal::fast::log(parameters.middle_gray / parameters.white) / parameters.skew;
     const float3 film =
         parameters.exponent > 0.0F ? parameters.exponent * (metal::log(parameters.offset + metal::max(color, 0.0F)) - metal::log(parameters.offset + parameters.middle_gray)) : float3(0.0F);
     const float3 paper = metal::fast::log(1.0F - metal::fast::exp(ceiling)) - film;
-    const float3 mapped = metal::min(
+    return metal::min(
         parameters.white, parameters.middle_gray * metal::fast::exp(-parameters.skew * (metal::max(ceiling, paper) + metal::fast::log(1.0F + metal::fast::exp(-metal::abs(ceiling - paper))))));
-    return tone_curve_graded(color, mapped, parameters.tone_curve);
 }
 
 inline auto tone_curve_segmented_applied(const float3 color, const Tone_curve_segmented_parameters parameters) -> float3 {
@@ -187,16 +200,16 @@ inline auto tone_curve_drago_applied(const float3 color, const Tone_curve_drago_
     return tone_curve_graded(color, mapped, parameters.tone_curve);
 }
 
-inline auto tone_curve_reinhard_applied(const float3 color, const Tone_curve_parameters parameters) -> float3 { return tone_curve_graded(color, color / (1.0F + metal::abs(color)), parameters); }
+inline auto tone_curve_reinhard_shown(const float3 color, const Tone_curve_parameters) -> float3 { return color / (1.0F + metal::abs(color)); }
 
-inline auto tone_curve_reinhard_extended_applied(const float3 color, const Tone_curve_reinhard_extended_parameters parameters) -> float3 {
+inline auto tone_curve_reinhard_extended_shown(const float3 color, const Tone_curve_reinhard_extended_parameters parameters) -> float3 {
     const float inverse = 1.0F / white_level(parameters.statistic, parameters.white);
     const float3 magnitude = metal::abs(color);
     const float3 compressed = color / (1.0F + magnitude);
-    return tone_curve_graded(color, metal::fma(compressed * inverse, magnitude * inverse, compressed), parameters.tone_curve);
+    return metal::fma(compressed * inverse, magnitude * inverse, compressed);
 }
 
-inline auto tone_curve_hable_applied(const float3 color, const Tone_curve_hable_parameters parameters) -> float3 {
+inline auto tone_curve_hable_shown(const float3 color, const Tone_curve_hable_parameters parameters) -> float3 {
     const float lift = parameters.e / parameters.f;
     const float2 numerator(parameters.a * (1.0F - lift), parameters.b * (parameters.c - lift));
     const float shoulder = parameters.d * parameters.f;
@@ -207,13 +220,13 @@ inline auto tone_curve_hable_applied(const float3 color, const Tone_curve_hable_
         return metal::select(level * (numerator.x * level + numerator.y * reciprocal) / denominator, decltype(level)(0.0F), denominator == 0.0F);
     };
     const float normalizer = raw(white_level(parameters.statistic, parameters.white));
-    return tone_curve_graded(color, raw(metal::max(color, 0.0F)) * (1.0F / (normalizer != 0.0F ? normalizer : 1.0F)), parameters.tone_curve);
+    return raw(metal::max(color, 0.0F)) * (1.0F / (normalizer != 0.0F ? normalizer : 1.0F));
 }
 
-inline auto tone_curve_peak_applied(const float3 color, const Tone_curve_peak_parameters parameters) -> float3 {
+inline auto tone_curve_peak_shown(const float3 color, const Tone_curve_peak_parameters parameters) -> float3 {
     const float room = parameters.shown_gray / (parameters.peak - parameters.shown_gray);
     const float3 beneath = metal::powr(parameters.middle_gray / metal::max(color, 0.0F), parameters.contrast * (1.0F + room)) / room;
-    return tone_curve_graded(color, parameters.peak / (1.0F + beneath), parameters.tone_curve);
+    return parameters.peak / (1.0F + beneath);
 }
 
 // --- [INVERSES]
@@ -252,7 +265,7 @@ inline auto tone_curve_sigmoid_restored(const float3 color, const Tone_curve_sig
     return metal::max((parameters.offset + parameters.middle_gray) * metal::powr((1.0F - floor) / paper, 1.0F / parameters.exponent) - parameters.offset, 0.0F);
 }
 
-inline auto pbr_neutral_restored(const float3 color) -> float3 {
+inline auto pbr_neutral_restored(const float3 color, const Tone_curve_parameters) -> float3 {
     constexpr float fresnel = 0.04F;
     constexpr float specular = 0.8F - fresnel;
     constexpr float desaturation = 0.15F;
@@ -268,7 +281,7 @@ inline auto pbr_neutral_restored(const float3 color) -> float3 {
     return shifted + (least < fresnel ? 2.0F * metal::sqrt(fresnel * least) - least : fresnel);
 }
 
-inline auto aces_fitted_restored(const float3 color) -> float3 {
+inline auto aces_fitted_restored(const float3 color, const Tone_curve_parameters) -> float3 {
     constexpr float3 numerator(2.51F, 0.03F, 0.0F);
     constexpr float3 denominator(2.43F, 0.59F, 0.14F);
     constexpr float exposure = 0.6F;
@@ -309,7 +322,7 @@ inline auto negative_desaturation_applied(const float3 color) -> float3 {
     return least < 0.0F ? neutralized() : color;
 }
 
-inline auto pbr_neutral_applied(const float3 color) -> float3 {
+inline auto pbr_neutral_shown(const float3 color, const Tone_curve_parameters) -> float3 {
     constexpr float fresnel = 0.04F;
     constexpr float specular = 0.8F - fresnel;
     constexpr float desaturation = 0.15F;
@@ -341,7 +354,7 @@ inline auto photoreceptor_applied(const float3 color, const Photoreceptor_parame
     return metal::copysign(metal::select(compressed, float3(0.0F), magnitude == 0.0F), color);
 }
 
-inline auto aces_fitted_applied(const float3 color) -> float3 {
+inline auto aces_fitted_shown(const float3 color, const Tone_curve_parameters) -> float3 {
     constexpr float numerator_quadratic = 2.51F;
     constexpr float numerator_linear = 0.03F;
     constexpr float denominator_quadratic = 2.43F;

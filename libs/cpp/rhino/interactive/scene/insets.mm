@@ -158,7 +158,7 @@ auto draw_effect(Scene& state, const Reader& reader, const rhino_inset& inset, c
                 draw_surface(encoder, {corner(-1.0, -1.0), corner(1.0, -1.0), corner(-1.0, 1.0), corner(1.0, 1.0)});
                 return true;
             };
-            const bool drawn = draw_in_pass(state, pipeline, [&](const Render_pass& pass) { return pass.bound(Fragment::magnified).transform(paint).value_or(false); });
+            const bool drawn = draw_in_pass(state, pipeline, [&](const Render_pass& pass) { return pass.bound(Fragment::inset_fragment).transform(paint).value_or(false); });
             const auto leader = drawn ? leader_of(lens, candidate, look) : std::nullopt;
             std::ranges::for_each(leader, [&](const ON_Line& line) { draw_leader(line, look, rim, pipeline); });
             const auto caption = drawn ? ruler.and_then([&](const Calibration& placed) { return caption_of(lens, reader, placed, look, view); }) : std::nullopt;

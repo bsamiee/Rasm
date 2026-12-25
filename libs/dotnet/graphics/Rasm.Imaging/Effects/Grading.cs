@@ -282,11 +282,11 @@ public sealed partial class ConeKind {
     internal Vector3 Anchor { get; }
 
     internal Fin<Matrix4x4> Missing(Gamut working, float severity)
-        => from inverse in ColorTransform.Affine.Inverted(working.ToXyz * s_cones)
-           let into = working.ToXyz * s_cones
-           let normal = Vector3.Cross(Vector3.Transform(Vector3.One, into), Vector3.Transform(Anchor, into))
+        => from response in Fin.Succ(working.ToXyz * s_cones)
+           from inverse in ColorTransform.Affine.Inverted(response)
+           let normal = Vector3.Cross(Vector3.Transform(Vector3.One, response), Vector3.Transform(Anchor, response))
            from seen in Fault.Unless(Vector3.Dot(normal, Axis) is not 0f, ImagingReason.Degenerate, this)
-           select into * Gamut.Columns(cones => cones - severity * (Vector3.Dot(normal, cones) / Vector3.Dot(normal, Axis)) * Axis) * inverse;
+           select response * Gamut.Columns(cones => cones - severity * (Vector3.Dot(normal, cones) / Vector3.Dot(normal, Axis)) * Axis) * inverse;
 }
 
 public sealed record ColorVision(ConeKind Cone, [property: Description("Share of the cone's response lost")][property: Range(0f, 1f)] float Severity = 1f)

@@ -69,16 +69,13 @@ static inline auto starfield_radiance(constant Starfield_layer& parameters, cons
     const float2 pixel = shading::sample_position(position);
     const float density = varied(fog.density, pixel / float2(texture_extent(output)));
     const auto fogged = [&] {
-        const Ray sight = ray(fog.lens, window_of(fog.lens), pixel);
-        const float raw = depth.read(position).r;
-        const float projection = view_depth(fog.lens, sight.direction);
-        const float end = raw >= depth_background_limit ? INFINITY : surface_depth(raw) && projection > 0.0F ? raw / projection : 0.0F;
+        const Ray sight = world_ray(fog.view.camera, pixel - float2(fog.view.jitter));
         const float3 rise = fog.falloff * float3(fog.up);
-        const shading::Ray_interval crossed{fog.start, metal::min(end, fog.cutoff)};
+        const shading::Ray_interval crossed{fog.start, metal::min(shading::surface_distance(fog.view, sight, depth, position), fog.cutoff)};
         const float even = shading::exponential_depth(fog.extinction * density, metal::dot(rise, sight.origin), metal::dot(rise, sight.direction), crossed);
         const auto textured = [&] {
             const auto frame = transform(fog.frame);
-            const float4 point(frame * float3(float2(position), 1.0F), 0.0F, even);
+            const float4 point(frame * float3(pixel, 1.0F), 0.0F, even);
             return even * shading::swung(noise_sample(fog.noise, point, seeded(fog.seed), noise_footprint(frame)).value, fog.variation);
         };
         const float coverage = optical_coverage(fog.variation != 0.0F && even > 0.0F && metal::isfinite(even) ? textured() : even);
@@ -96,5 +93,5 @@ static inline auto starfield_radiance(constant Starfield_layer& parameters, cons
     metal::texture2d<float, metal::access::write> output [[texture(0)]], const metal_table_texture colors [[texture(1)]], constant Starfield_layer& parameters [[buffer(0)]]) {
     const uint2 position = grid_position();
     const uint2 extent = texture_extent(output);
-    output.write(float4(starfield_radiance(parameters, colors, float2(position), 1.0F / float(metal::min(extent.x, extent.y))), parameters.dimming), position);
+    output.write(float4(starfield_radiance(parameters, colors, shading::sample_position(position), 1.0F / float(metal::min(extent.x, extent.y))), parameters.dimming), position);
 }

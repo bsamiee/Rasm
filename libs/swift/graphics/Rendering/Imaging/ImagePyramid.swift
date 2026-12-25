@@ -36,16 +36,21 @@ public enum ImagePyramid: Sendable {
         ] + coarser
     }
 
+    static func level(_ level: Int, of source: any MTLTexture, reduction: PyramidReduction, format: MTLPixelFormat) throws(RenderingError) -> (passes: [Pass], texture: any MTLTexture) {
+        let levels = try (0..<slots).map { index throws(RenderingError) -> (any MTLTexture)? in
+            index == level || index == 7 && level > index ? try ImageGPU.surface(source, width: max(1, source.width >> index), height: max(1, source.height >> index), format: format) : nil
+        }
+        return try levels[level].map { reduced throws(RenderingError) in (try passes(of: source, into: levels, reduction: reduction), reduced) } ?? ([], source)
+    }
+
     package static func least(in source: any MTLTexture) throws(RenderingError) -> (passes: [Pass], texture: any MTLTexture) {
-        let level = min(Int.bitWidth - 1 - max(source.width, source.height).leadingZeroBitCount, slots - 1)
-        switch level {
+        let last = min(Int.bitWidth - 1 - max(source.width, source.height).leadingZeroBitCount, slots - 1)
+        switch last {
         case 0: return ([], source)
         default:
-            let levels = try (0..<slots).map { index throws(RenderingError) -> (any MTLTexture)? in
-                index == level || index == 7 && level > index ? try ImageGPU.surface(source, width: max(1, source.width >> index), height: max(1, source.height >> index), format: .r32Float) : nil
-            }
-            let rest = try least(in: levels[level] ?? source)
-            return (try passes(of: source, into: levels, reduction: .minimum) + rest.passes, rest.texture)
+            let reduced = try level(last, of: source, reduction: .minimum, format: .r32Float)
+            let rest = try least(in: reduced.texture)
+            return (reduced.passes + rest.passes, rest.texture)
         }
     }
 }

@@ -138,11 +138,9 @@ auto min_positive(NSUInteger lhs, NSUInteger rhs) noexcept -> NSUInteger { retur
 
 auto joined(const Pipeline_metrics& held, const Pipeline_metrics& next) -> Pipeline_metrics {
     return Pipeline_metrics{
-        .max_threads_per_threadgroup = min_positive(held.max_threads_per_threadgroup, next.max_threads_per_threadgroup),
-        .simd_width = min_positive(held.simd_width, next.simd_width),
+        .threads_per_threadgroup = min_positive(held.threads_per_threadgroup, next.threads_per_threadgroup),
         .threadgroup_bytes = std::max(held.threadgroup_bytes, next.threadgroup_bytes),
         .render_imageblock_sample_bytes = std::max(held.render_imageblock_sample_bytes, next.render_imageblock_sample_bytes),
-        .allocated_bytes = held.allocated_bytes + next.allocated_bytes,
         .archive_bytes = held.archive_bytes + next.archive_bytes
     };
 }
@@ -166,7 +164,6 @@ auto Pipeline_inspector::State::inspect_graph(std::span<const Compiled_command> 
                         }
                     }).transform([&](std::uint64_t bytes) {
                         metrics.archive_bytes = bytes;
-                        metrics.allocated_bytes = use.pipeline.allocatedSize;
                         return metrics;
                     });
                 })
@@ -185,7 +182,7 @@ auto Pipeline_inspector::State::inspect_graph(std::span<const Compiled_command> 
                     });
                     return add(held,
                         measure(
-                            kernel, Pipeline_metrics{.max_threads_per_threadgroup = pipeline.maxTotalThreadsPerThreadgroup, .simd_width = pipeline.threadExecutionWidth, .threadgroup_bytes = memory}));
+                            kernel, Pipeline_metrics{.threads_per_threadgroup = pipeline.maxTotalThreadsPerThreadgroup, .threadgroup_bytes = memory}));
                 },
                 [&](const Compiled_render& render) {
                     return std::ranges::fold_left(render.draws, std::expected<Pipeline_metrics, Compute_error>{held}, [&](auto metrics, const Compiled_draw& draw) {
@@ -193,13 +190,9 @@ auto Pipeline_inspector::State::inspect_graph(std::span<const Compiled_command> 
                             [&](const Pipeline_metrics& current) { return add(current, measure(draw, Pipeline_metrics{.render_imageblock_sample_bytes = draw.pipeline.imageblockSampleLength})); });
                     });
                 },
-                [&](const Blit auto&) { return std::expected<Pipeline_metrics, Compute_error>{held}; }
+                [&](const Fill&) { return std::expected<Pipeline_metrics, Compute_error>{held}; }
             });
         });
-    }).transform([&](Pipeline_metrics usage) {
-        const auto width = device.maxThreadsPerThreadgroup.width;
-        usage.threadgroup_limit_ratio = width > 0U ? static_cast<double>(usage.max_threads_per_threadgroup) / static_cast<double>(width) : 0.0;
-        return usage;
     });
 }
 

@@ -109,7 +109,7 @@ inline auto band_mote(constant Particle_layer& particles, const float2 extent, c
         const uint count = uint(window.z) * uint(window.w);
         return held.y >= count ? uint3(level + 1U, held.y - count, 1U) : uint3(level, held.y, 0U);
     };
-    const uint2 index = fold(Steps<metal_scatter_most_levels>(metal::subsat(lattices.get_width() / 3U, 1U)), uint3(0U, position.x, 1U), placed, [](const uint3 held) { return held.z != 0U; }).xy;
+    const uint2 index = fold(Steps<metal_scatter_levels + 1>(metal::subsat(lattices.get_width() / 3U, 1U)), uint3(0U, position.x, 1U), placed, [](const uint3 held) { return held.z != 0U; }).xy;
     const uint first = 3U * index.x;
     const float4 window = window_at(index.x);
     const float4 slice = lattices.read(uint2(first + 2U, 0U));

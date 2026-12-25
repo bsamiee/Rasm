@@ -14,7 +14,7 @@
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct shader_ocean_surface {
-    shader_sky_camera camera;
+    metal_camera_parameters camera;
     simd_float3 sizes;
     simd_float3 observer;
     simd_float3 sun;
@@ -31,4 +31,4 @@ typedef struct shader_ocean_surface {
     metal_display_encoding encoding;
 } shader_ocean_surface;
 
-static_assert(sizeof(shader_ocean_surface) == 176U && alignof(shader_ocean_surface) == 16U);
+static_assert(sizeof(shader_ocean_surface) == 304U && alignof(shader_ocean_surface) == 16U);

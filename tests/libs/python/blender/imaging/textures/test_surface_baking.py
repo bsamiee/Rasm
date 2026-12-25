@@ -1,51 +1,64 @@
 """Materials formed by the native shader library of this workspace."""
 
-import copy
+from pathlib import Path
+import shutil
 import sys
 
+import msgspec
 import numpy
 import pytest
 
-from rasm.testing.outcomes import settled
+from rasm.records.faults import Reason
+from rasm.testing.outcomes import refused, settled
 from rasm.testing.shaders import material_library
-from rasm.textures.materials.graphs import Domain, Material
-from rasm.textures.materials.listing import Noise, Varying
+from rasm.textures.materials.library import MaterialLibrary
+from rasm.textures.materials.listing import Image, Listing, Varying
 
-if sys.platform == "darwin":
-    from rasm.textures.materials.library import MaterialLibrary
-
-pytestmark = pytest.mark.skipif(sys.platform != "darwin" or material_library() is None, reason="Metal device and a built material library")
+pytestmark = [pytest.mark.skipif(sys.platform != "darwin" or material_library() is None, reason="Metal device and a built material library"), pytest.mark.timeout(30, method="thread")]
 
 # --- [FIXTURES] -------------------------------------------------------------------------
 
 
 @pytest.fixture(scope="module")
-def library() -> "MaterialLibrary":
-    """Open the library built last."""
+def built() -> tuple[Path, Path]:
+    """Find the native library and the shaders built last."""
     paths = material_library()
     assert paths is not None
-    native, shaders = paths
+    return paths
+
+
+@pytest.fixture(scope="module")
+def library(built: tuple[Path, Path]) -> MaterialLibrary:
+    """Open the library built last."""
+    native, shaders = built
     return settled(MaterialLibrary.open(native, (shaders,)))
 
 
 # --- [TESTS] ----------------------------------------------------------------------------
 
 
-def test_a_control_follows_its_field_over_the_surface(library: "MaterialLibrary") -> None:
-    """Vary one control between its ends while the rest of the finish stays as its preset states."""
-    stage = library.listing.stages["stone_finish"]
-    honed = stage.presets["honed"]
-    domain = Domain(shape=(32, 32), texel=0.001)
-    flat, varied = (
-        settled(library.bake(Material(stage=stage, controls=controls), domain, channels=("specular_roughness", "base_color")))
-        for controls in (honed, copy.replace(honed, roughness=Varying(0.1, 0.9, Noise(0.01, seed=4))))
-    )
-    assert "specular_roughness" not in flat.varying
-    assert numpy.ptp(varied["specular_roughness"]) > 0.1
+def test_a_listing_of_other_headers_opens_no_library(built: tuple[Path, Path], tmp_path: Path) -> None:
+    """Refuse shaders listed for another version before any command exists."""
+    native, shaders = built
+    listing = settled(Listing.read([shaders.with_suffix(".json")]))
+    kept = tmp_path / shaders.name
+    shutil.copyfile(shaders, kept)
+    aged = msgspec.structs.replace(listing.interface, digest=f"{int(listing.interface.digest, 16) ^ 1:x}")
+    kept.with_suffix(".json").write_bytes(msgspec.json.encode(msgspec.structs.replace(listing, interface=aged)))
+    refused(MaterialLibrary.open(native, (kept,)), Reason.FAILED)
 
 
-def test_a_refused_control_is_named_with_its_limits(library: "MaterialLibrary") -> None:
+def test_a_control_follows_its_picture_and_leaves_the_others_alone(library: MaterialLibrary) -> None:
+    """Read each quarter of a picture at its own corner of the surface, between the control's ends."""
+    quarters = numpy.kron(numpy.array([[0.0, 1.0], [0.25, 0.75]], numpy.float32), numpy.ones((16, 16), numpy.float32))[..., None]
+    pictured = library.material("texture", "photograph", roughness=Varying(0.2, 0.6, Image(quarters)))
+    maps = settled(library.bake(pictured, texels=32, width=0.032, across="clamp", down="clamp", channels=("specular_roughness", "specular_ior")))
+    corners = maps["specular_roughness"][::31, ::31, 0]
+    numpy.testing.assert_allclose(corners, [[0.2, 0.6], [0.3, 0.5]], atol=1e-3)
+    numpy.testing.assert_allclose(maps["specular_ior"], [[[1.5]]], atol=1e-6)
+
+
+def test_a_refused_control_is_named_with_its_limits(library: MaterialLibrary) -> None:
     """Report the control outside its limits before any work reaches the device."""
-    stage = library.listing.stages["stone_finish"]
-    outcome = library.bake(Material(stage=stage, controls=copy.replace(stage.presets["honed"], roughness=3.0)), Domain(shape=(32, 32), texel=0.001))
-    assert "roughness" in " ".join(fault.message for fault in outcome.swap().default_value(()))
+    pictured = library.material("texture", "photograph", roughness=3.0)
+    assert any("roughness leaves its limits 0.0" in fault.message for fault in refused(library.bake(pictured, texels=32), Reason.FAILED, subject=pictured.stage.name))

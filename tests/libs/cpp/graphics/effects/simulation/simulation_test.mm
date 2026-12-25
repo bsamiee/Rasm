@@ -14,6 +14,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <numeric>
 #include <ranges>
 #include <span>
 #include <string>
@@ -28,7 +29,6 @@ namespace {
 
 using Catch::Matchers::WithinAbs;
 using Catch::Matchers::WithinRel;
-using test::metal::buffer_span;
 using test::metal::checked;
 using test::metal::default_device;
 using test::metal::supporting;
@@ -50,8 +50,10 @@ struct Destroyed {
 
 template <typename Element>
 auto elements(id<MTLBuffer> buffer [[clang::lifetimebound]]) -> std::span<const Element> {
-    const auto stored = buffer_span<const std::byte>(buffer);
-    return {reinterpret_cast<const Element*>(stored.data()), stored.size() / sizeof(Element)};
+    REQUIRE(buffer.storageMode == MTLStorageModeShared);
+#pragma clang unsafe_buffer_usage begin
+    return {static_cast<const Element*>(buffer.contents), buffer.length / sizeof(Element)};
+#pragma clang unsafe_buffer_usage end
 }
 
 auto done(auto call) -> void {
@@ -169,10 +171,10 @@ TEST_CASE_METHOD(Library, "a projected flow carries as much into every free cell
     constexpr auto n = Plume::cells;
     const auto flow = [&](std::array<std::size_t, 3> at, std::size_t axis) { return velocity[at[0] + n * (at[1] + n * at[2])][axis]; };
     const auto fastest = std::ranges::max(velocity | std::views::transform([](const auto& held) static { return std::max({std::abs(held[0]), std::abs(held[1]), std::abs(held[2])}); }));
-    const auto inner = std::views::iota(1UZ, n - 1U);
-    const auto worst = std::ranges::max(std::views::cartesian_product(inner, inner, inner) | std::views::transform([&](const auto& found) {
-        const auto [x, y, z] = found;
-        const std::array at{x, y, z};
+    const auto cells = std::views::indices(n * n * n) | std::views::transform([](std::size_t cell) static { return std::array{cell % n, cell / n % n, cell / (n * n)}; });
+    auto inner = cells | std::views::filter([](const auto& at) static { return std::ranges::all_of(at, [](std::size_t place) static { return place > 0U && place + 1U < n; }); });
+    const auto worst = std::ranges::max(inner | std::views::transform([&](const std::array<std::size_t, 3>& at) {
+        const auto [x, y, z] = at;
         const auto gained = flow({x + 1U, y, z}, 0U) - flow(at, 0U) + flow({x, y + 1U, z}, 1U) - flow(at, 1U) + flow({x, y, z + 1U}, 2U) - flow(at, 2U);
         return blocked && Plume::near(at, Plume::body, 0.09F + 2.0F * Plume::cell) ? 0.0F : std::abs(gained);
     }));
@@ -240,7 +242,7 @@ TEST_CASE_METHOD(Library, "ripples leave through open sides and stay between clo
         std::ranges::for_each(std::views::indices(frames), [&](std::size_t) {
             done([&](const simulation_error** error) { return simulation_waves_advance(waves.get(), &step, pushed ? (__bridge void*)push : nullptr, nullptr, nullptr, 0U, error); });
         });
-        return std::ranges::fold_left(read(simulation_waves_surface_read(waves.get())), 0.0, [](double held, const auto& surface) static { return held + double{surface[1]} * surface[1] + double{surface[2]} * surface[2]; });
+        return std::ranges::fold_left(read(simulation_waves_surface_read(waves.get())), 0.0, [](double held, const auto& surface) static { return held + std::pow(static_cast<double>(surface[1]), 2.0) + std::pow(static_cast<double>(surface[2]), 2.0); });
     };
     const auto thrown = steepness_after(4U, true);
     const auto left = steepness_after(90U, false);
@@ -304,7 +306,7 @@ TEST_CASE_METHOD(Library, "every point stands once in the span of its own cell",
     };
     const auto starts = elements<std::uint32_t>(offsets);
     const auto order = elements<std::uint32_t>(ordered);
-    const auto spans = starts | std::views::adjacent<2> | std::views::filter([&](const auto& span) { return std::get<0>(span) < std::get<1>(span) && std::get<1>(span) <= count; });
+    auto spans = starts | std::views::adjacent<2> | std::views::filter([&](const auto& span) { return std::get<0>(span) < std::get<1>(span) && std::get<1>(span) <= count; });
     CHECK(std::ranges::all_of(spans, [&](const auto& span) {
         const auto held_points = order.subspan(std::get<0>(span), std::get<1>(span) - std::get<0>(span));
         return std::ranges::all_of(held_points, [&](std::uint32_t point) { return cell_of(point) == cell_of(held_points.front()); });

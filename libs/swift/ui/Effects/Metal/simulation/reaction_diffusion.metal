@@ -23,7 +23,7 @@ static inline auto laplacian_at(const metal::texture2d<float, metal::access::rea
     const float2 extent(output.get_width(), output.get_height());
     const float2 position = float2(gid) + 0.5F;
     const float pixel = 1.0F / metal::min(extent.x, extent.y);
-    const Coverage_place at{float4(0.0F, 0.0F, extent), position, 1.0F, metal_display_encoding_linear_srgb, {}};
+    const Site at{float4(0.0F, 0.0F, extent), position, 1.0F, metal_display_encoding_linear_srgb, {}};
     const auto read = scatter_reader(spots, at, [](const float2) { return half4(0.0H, 0.0H, 0.0H, 1.0H); });
     const float amount = scatter_covered(spots.elements, 0.25F, (position - 0.5F * extent) * pixel, pixel, read);
     output.write(float4(1.0F - 0.5F * amount, 0.25F * amount, 0.0F, 1.0F), gid);
@@ -36,7 +36,7 @@ static inline auto laplacian_at(const metal::texture2d<float, metal::access::rea
     const float2 center = input.read(gid).xy;
     const auto integrated = [&] {
         const float2 extent(output.get_width(), output.get_height());
-        const Coverage_place at{float4(0.0F, 0.0F, extent), float2(gid) + 0.5F, 1.0F, metal_display_encoding_linear_srgb, {}};
+        const Site at{float4(0.0F, 0.0F, extent), float2(gid) + 0.5F, 1.0F, metal_display_encoding_linear_srgb, {}};
         const auto concentration = [&] { return float4(float3(center.y), 1.0F); };
         const auto [feed, kill] = metal::max(float2(varied(uniforms.feed_rate, at, concentration), varied(uniforms.kill_rate, at, concentration)), 0.0F);
         const float2 diffusion(uniforms.diffusion_a, uniforms.diffusion_b);

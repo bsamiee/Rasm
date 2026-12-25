@@ -29,11 +29,12 @@ inline auto material_pattern_weld::operator()(const Surface_state held) const ->
     const bool taken = (layer.index & 1) != 0;
     const Dual<2> beyond = along(layer.contact, held.stock) * (taken ? -1.0F : 1.0F);
     const Dual<2> bitten = mix(Dual<2>(0.5F), coverage(beyond, undercut), layer.resolved);
-    auto dark = held.surface;
-    dark.conductor.rgb *= darkened.rgb;
-    dark.roughness = metal::max(roughness, held.surface.roughness);
-    const Surface_state etched = held.replaced(dark, bitten, held.constituent + 1U).raised(bitten * -etch);
-    return etched.with<&Surface_state::element>(layer.key);
+    const auto dark = [&](metal_surface_properties steel) {
+        steel.conductor.rgb *= darkened.rgb;
+        steel.roughness = metal::max(roughness, steel.roughness);
+        return steel;
+    };
+    return held.replaced(dark(held.surface), bitten, held.constituent + 1U).raised(bitten * -etch).with<&Surface_state::element>(layer.key);
 }
 
 inline auto material_pattern_welded_steel::operator()(const Surface_state held) const -> Surface_state { return held >> steel >> pattern; }

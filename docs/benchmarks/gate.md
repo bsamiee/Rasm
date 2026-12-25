@@ -101,4 +101,5 @@ Decoders write one name per quantity in every language, `snake_case` with a unit
 |  [09]   | `resident_peak_bytes`                 | Resident peak of the process                       |
 |  [10]   | `gpu_bytes`, `gpu_passes`             | Submission resource bytes and encoded GPU passes   |
 |  [11]   | `gpu_allocated_bytes`                 | Growth of device allocations across measured calls |
-|  [12]   | `gpu_argument_tables`                 | Argument tables retained for one GPU submission    |
+|  [12]   | `pipeline_archive_bytes`              | Compiled pipelines of a case                       |
+|  [13]   | `library_bytes`                       | Shader library a case loads from                   |

@@ -54,8 +54,10 @@ constexpr constant uint histogram_capacity = 256U;
     const uint stride = parameters.bins;
     const bool4 counted = bool4(parameters.alpha == metal_pixel_alpha_opaque || (color.a > 0.0F && metal::isfinite(color.a))) && !metal::isnan(levels);
     const uint4 slots = uint4(0U, 1U, 2U, 3U) * stride + uint4(metal::select(float4(0.0F), metal::clamp(stops * parameters.bins_per_stop, 0.0F, float(stride - 1U)), counted));
-    const auto accumulated = [&](const auto histogram) -> void { each(Steps<histogram_planes>(), [&](const uint plane) { return counted[plane] ? histogram_vote(histogram, slots[plane], 1U) : 0U; }); };
-    stride <= histogram_capacity ? add_tallies(bins, held, histogram_planes * stride, index, size.x * size.y, accumulated) : accumulated(bins);
+    const auto accumulated = [&](const auto histogram) -> void {
+        each(Steps<histogram_planes>(), [&](const uint plane) { return counted[plane] ? histogram_vote(histogram, slots[plane], 1U) : 0U; });
+    };
+    stride <= histogram_capacity ? add_tallies(bins, held, histogram_planes * stride, {index, size.x * size.y}, accumulated) : accumulated(bins);
 }
 
 template <typename Channel>

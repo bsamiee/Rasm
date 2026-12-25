@@ -6,10 +6,10 @@ public import ShadingLayout
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public enum ImageLightPath: Sendable {
-    case flare(FlareLayer, spectrum: ImageColorTable, visibility: any MTLTexture, reflections: (any MTLTexture)? = nil)
+    case flare(FlareLayer, spectrum: ImageColorTable, visibility: (any MTLTexture)? = nil, reflections: (any MTLTexture)? = nil)
     case visibility(FlareOcclusionParameters, depth: any MTLTexture)
     case occludedRays(RayOcclusionParameters, light: any MTLTexture, depth: any MTLTexture)
-    case rays(RayMarchParameters, light: any MTLTexture, tint: ImageColorTable)
+    case rays(RayMarchParameters, light: any MTLTexture, tint: ImageColorTable? = nil)
 
     public static func measureVisibility(_ settings: FlareOcclusionParameters, depth: any MTLTexture) throws(RenderingError) -> (texture: any MTLTexture, passes: [Pass]) {
         let diameter = (2 * Double(settings.radius)).rounded(.up)
@@ -52,21 +52,21 @@ public enum ImageLightPath: Sendable {
     private static func record(_ faces: [LensFace]) -> LensGhosts {
         var ghosts = LensGhosts()
         ghosts.count = UInt32(faces.count)
-        withUnsafeMutableBytes(of: &ghosts.faces) { bytes in unsafe faces.withUnsafeBytes { source in unsafe bytes.copyMemory(from: source) } }
+        withUnsafeMutableBytes(of: &ghosts.faces) { bytes in faces.withUnsafeBytes { source in unsafe bytes.copyMemory(from: source) } }
         return ghosts
     }
 
     public func pass(into target: any MTLTexture) throws(RenderingError) -> Pass {
         switch self {
         case .flare(let settings, let spectrum, let visibility, let reflections):
-            let reads = reflections.map { [$0] } ?? []
-            try ImageGPU.match([], target, sampling: [spectrum.texture, visibility] + reads)
+            let reads = [reflections].compactMap(\.self)
+            try ImageGPU.match([], target, sampling: [spectrum.texture, visibility].compactMap(\.self) + reads)
             let spectra = settings.spectra
             let ramps = [spectra.hotspot, spectra.starburst, spectra.bar, spectra.ring, spectra.ghosts]
             try RenderingError.require(
                 settings.barFalloff.isFinite && settings.barFalloff >= 0 && settings.ghostCount >= 0 && (settings.ghostCount == 0 || (settings.ghostSpacing.isFinite && settings.ghostSpacing > 0))
                     && (0...1).contains(settings.ghostVariation) && settings.ghostSoftness.isFinite && settings.ghostSoftness >= 0 && settings.starburstDensity.isFinite
-                    && settings.starburstDensity >= 0 && (settings.starburstGain == 0 || (settings.starburstSharpness.isFinite && settings.starburstSharpness > 0)) && settings.lens.pupil.axialColor.isFinite
+                    && settings.starburstDensity >= 0 && (settings.starburstGain == 0 || (settings.starburstSharpness.isFinite && settings.starburstSharpness >= 0)) && settings.lens.pupil.axialColor.isFinite
                     && settings.lens.pupil.iris.circumradius.isFinite && settings.lens.pupil.iris.circumradius > 0 && settings.lens.pupil.iris.squeeze.isFinite && settings.lens.pupil.iris.squeeze > 0 && spectrum.texture.height == 1
                     && ramps.allSatisfy { ramp in
                         let samples = UInt64(ramp.first)..<(UInt64(ramp.first) + UInt64(ramp.count))
@@ -82,11 +82,11 @@ public enum ImageLightPath: Sendable {
             try ImageGPU.match([light], target, sampling: [depth])
             return ImageGPU.kernel("ray_occlusion", into: target, reading: [light, depth], buffers: [.value(settings)])
         case .rays(let settings, let light, let tint):
-            try ImageGPU.match([light], target, sampling: [tint.texture])
+            try ImageGPU.match([light], target, sampling: [tint?.texture].compactMap(\.self))
             try RenderingError.require(
                 settings.samples > 0 && settings.falloff.isFinite && settings.falloff >= 0 && settings.reach.isFinite && settings.reach >= 0 && settings.gain.isFinite && settings.gain >= 0
-                    && (0...1).contains(settings.jitter), .parameters)
-            return ImageGPU.kernel("ray_march", into: target, reading: [light, tint.texture], buffers: [.value(settings)])
+                    && (0...1).contains(settings.jitter) && settings.density.isFinite, .parameters)
+            return ImageGPU.kernel("ray_march", into: target, reading: [light, tint?.texture], buffers: [.value(settings)])
         }
     }
 }
@@ -125,6 +125,20 @@ public enum ImagePointSpread: Sendable {
 extension IrisParameters { package var maximumRadius: Float { circumradius / min(1, squeeze) } }
 
 public enum ImageOptics: Sendable {
+    public static func glareSource(_ picture: any MTLTexture, into target: any MTLTexture, settings: GlareSource, coverage: (any MTLTexture)? = nil) throws(RenderingError) -> Pass {
+        try ImageGPU.match([picture] + [coverage].compactMap(\.self), target)
+        return ImageGPU.kernel("glare_source", into: target, reading: [picture, coverage], buffers: [.value(settings)])
+    }
+
+    public static func glareJoin(
+        _ picture: any MTLTexture, spread: any MTLTexture, into target: any MTLTexture, settings: GlareJoin, tint: SIMD4<Float> = SIMD4(repeating: 1), source: (any MTLTexture)? = nil,
+        green: (any MTLTexture)? = nil, blue: (any MTLTexture)? = nil
+    ) throws(RenderingError) -> Pass {
+        try ImageGPU.match([picture, spread] + [source, green, blue].compactMap(\.self), target)
+        try RenderingError.require(settings.core == 0 || source != nil, .requiredInput)
+        return ImageGPU.kernel("glare_join", into: target, reading: [picture, spread, source, green, blue], buffers: [.value(settings), .value(tint)])
+    }
+
     public static func bloom(
         _ source: any MTLTexture, into target: any MTLTexture, levels: Int, core: Float = 1, falloff: Float = 0.25, tint: SIMD3<Float> = SIMD3(repeating: 1), outlierSuppressionLevels: Int = 1,
         outermostWeight: Float = 1
@@ -175,6 +189,9 @@ public enum ImageOptics: Sendable {
             settings.limit.isFinite && settings.limit >= 0 && (0...1).contains(settings.pupil.barrel) && settings.pupil.swirl.isFinite && settings.pupil.spherical.isFinite && settings.highlights.isFinite && settings.highlights >= 0
                 && settings.pupil.axialColor.isFinite && settings.pupil.iris.squeeze.isFinite && settings.pupil.iris.squeeze > 0 && settings.pupil.iris.circumradius.isFinite && settings.pupil.iris.circumradius > 0
                 && (0..<4).allSatisfy { settings.channelScale[$0].isFinite && settings.channelScale[$0] >= 0 }, .parameters)
+        let reach = min(settings.limit * settings.pupil.iris.maximumRadius * settings.channelScale.max(), Float(DefocusGather.reachLimit))
+        let side = 2 * Int(reach.rounded(.up)) + 1
+        try ImageGPU.requireWork(side * side, into: target)
         let adjusted: (passes: [Pass], radius: any MTLTexture) =
             try smoothedMagnitudes.map { smoothed throws(RenderingError) in
                 let signed = try ImageGPU.surface(target, format: .r32Float)
@@ -198,6 +215,6 @@ public enum ImageOptics: Sendable {
         try ImageGPU.requireDisjoint([meter], from: target)
         try RenderingError.require(target.pixelFormat == .r16Float, .pixelFormat(.r16Float))
         try RenderingError.require(target.width == 1 && target.height == 1, .parameters)
-        return ImageGPU.kernel("exposure_half", into: target, reading: [meter])
+        return ImageGPU.kernel("present_copy", into: target, reading: [meter])
     }
 }

@@ -8,6 +8,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import subprocess
 import sys
+import time
 
 import numpy
 
@@ -61,31 +62,31 @@ def faults(channels: list[dict], rows: numpy.ndarray) -> Iterator[str]:
         yield f"flat: one color {light.mean():.3f} and {1e6 * numpy.ptp(flat[72]):.2f} um of relief"
 
 
-def channels_of() -> list[dict]:
-    return next(json.loads(path.read_text())["channels"] for path in sorted(BUILT.glob("*.json")) if path.stat().st_size)
-
-
 def main(jobs: Path) -> None:
     work = jobs.parent
     subjects = json.loads(jobs.read_text())
     library = ctypes.CDLL(str(BUILT / "libplates.so"))
-    channels = channels_of()
-    ready = []
+    channels = json.loads((BUILT / "channels.json").read_text())["channels"]
+    ready, missing = [], []
     for subject in subjects:
         name, chain, extent, close, side = subject["name"], subject["chain"], subject["size"], subject["close"], subject.get("side", 1024)
         try:
             planes = {view: rows_of(library, chain, width, side, origin) for view, width, origin in (("whole", extent, (0.0, 0.0)), ("close", close, (0.31 * extent, 0.37 * extent)))}
         except (AttributeError, ValueError) as error:
+            missing.append(name)
             print(f"{name}: MISSING {error}", flush=True)
             continue
         found = [f"{view}: {fault}" for view, rows in planes.items() for fault in faults(channels, rows)]
         height = planes["whole"][18, ..., 0]
-        print(f"{name}: {'; '.join(found) or 'sound'}. Relief {1e6 * numpy.ptp(height):.0f} um whole, {1e6 * numpy.ptp(planes['close'][18, ..., 0]):.0f} um close", flush=True)
+        print(f"[{time.perf_counter():.0f}s] {name}: {'; '.join(found) or 'sound'}. Relief {1e6 * numpy.ptp(height):.0f} um whole, {1e6 * numpy.ptp(planes['close'][18, ..., 0]):.0f} um close", flush=True)
         for view, rows in planes.items():
             numpy.save(work / f"{name}-{view}.npy", rows)
         ready.append({**subject, "faults": found})
     jobs.write_text(json.dumps(ready))
-    subprocess.run([os.environ["BLENDER_BIN"], "-b", "--factory-startup", "--python-exit-code", "1", "--python", str(HERE / "scene.py"), "--", str(jobs)], check=True)
+    if ready:
+        subprocess.run([os.environ["BLENDER_BIN"], "-b", "--factory-startup", "--python-exit-code", "1", "--python", str(HERE / "scene.py"), "--", str(jobs)], check=True)
+    if missing:
+        raise SystemExit(f"Not drawn: {', '.join(missing)}")
 
 
 main(Path(sys.argv[1]).resolve())

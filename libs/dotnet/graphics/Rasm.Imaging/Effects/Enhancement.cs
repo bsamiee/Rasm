@@ -17,12 +17,8 @@ namespace Rasm.Imaging.Effects;
 public closed record Enhancement : ProceduralField {
     public sealed record Guided(PixelPass Picture, PixelPass Guide, int Radius, int Downsample, float Epsilon, Vector3 Luminance) : Enhancement;
 
-    public sealed record Haze(PixelPass Picture, PixelPass Distances, float Density, Vector3 Air, float Strength) : Enhancement {
-        public float MinimumTransmission { get; init; } = 0.1f;
-        public float AirTolerance { get; init; } = 0.25f;
-        public int RefinementRadius { get; init; }
-        public float Epsilon { get; init; } = 0.0016f;
-    }
+    [Description("Share of the light that comes from the air in front of each surface")]
+    public sealed record Veil(PixelPass Distances, float Density) : Enhancement;
 }
 
 public sealed record GuidedFilter : IEffect<GuidedFilter>, IDomains<GuidedFilter> {
@@ -141,21 +137,24 @@ public closed record Dehaze : IEffect<Dehaze> {
 
     public EffectNeeds Needs => this is Depth { Density: not 0f } && Strength is not 0f ? new EffectNeeds { Guides = [GuideRole.Depth] } : EffectNeeds.None;
 
-    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
-        => this switch { { Strength: 0f } or Depth { Density: 0f } => Option<EffectResult>.None,
-            Measured measured => Some<EffectResult>(new PixelPass.Filtered(input, new ImageFilter.LocalTone([], context.Working) {
-                Haze = new HazeRemoval(Strength) {
-                    MinimumTransmission = MinimumTransmission, AirTolerance = AirTolerance, Selectivity = measured.Selectivity, Spread = measured.Spread,
-                },
-            })),
+    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context) {
+        return this switch { { Strength: 0f } or Depth { Density: 0f } => Option<EffectResult>.None,
+            Measured measured => Removed(new HazeRemoval(Strength) { Selectivity = measured.Selectivity, Spread = measured.Spread }),
             Depth depth =>
                 from tolerance in Fault.Unless(depth.EdgeTolerance is > 0f and <= 1f && depth.EdgeTolerance * depth.EdgeTolerance > 0f, ImagingReason.Range, depth.EdgeTolerance)
                 from distances in context.Required(GuideRole.Depth)
-                select Some(context.Picture(new Enhancement.Haze(input, distances, depth.Density, context.Working.Linear(depth.Air).AsVector3(), Strength) {
-                    MinimumTransmission = MinimumTransmission, AirTolerance = AirTolerance, Epsilon = depth.EdgeTolerance * depth.EdgeTolerance,
-                    RefinementRadius = (int)double.Round(double.Min(int.Max(context.Extent.Width, context.Extent.Height), depth.RefinementRadius.Pixels(context.Extent)), MidpointRounding.ToEven),
-                })),
+                let veil = (PixelPass)new PixelPass.Generated(context.Extent, new Enhancement.Veil(distances, depth.Density))
+                let radius = (int)double.Round(double.Min(int.Max(context.Extent.Width, context.Extent.Height), depth.RefinementRadius.Pixels(context.Extent)), MidpointRounding.ToEven)
+                from removed in Removed(new HazeRemoval(Strength, Some(context.Working.Linear(depth.Air).AsVector3())) {
+                    Veil = Some(radius is 0 ? veil : new PixelPass.Filtered(veil, new ImageFilter.Guided(input.Straight, 2 * radius + 1, depth.EdgeTolerance * depth.EdgeTolerance))),
+                })
+                select removed,
         };
+
+        Fin<Option<EffectResult>> Removed(HazeRemoval haze) => Some<EffectResult>(new PixelPass.Filtered(input, new ImageFilter.LocalTone([], context.Working) {
+            Haze = haze with { MinimumTransmission = MinimumTransmission, AirTolerance = AirTolerance },
+        }));
+    }
 }
 
 public sealed record Equalize(

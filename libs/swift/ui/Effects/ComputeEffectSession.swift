@@ -8,7 +8,7 @@ internal import Synchronization
 internal final class AlternatingFrames<Frame: Sendable>: Sendable {
     private let turn: Mutex<(held: Frame, next: Frame)>
 
-    init(held: Frame, next: Frame) { turn = Mutex((held, next)) }
+    init(_ make: () throws(RenderingError) -> Frame) throws(RenderingError) { turn = Mutex((held: try make(), next: try make())) }
 
     func advance(_ change: (inout Frame) -> Void = { _ in }) -> (held: Frame, next: Frame) {
         turn.withLock { frames in

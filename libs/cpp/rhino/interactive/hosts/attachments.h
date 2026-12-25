@@ -27,7 +27,8 @@ typedef enum rhino_look_kind : uint32_t {
     rhino_look_kind_edged,
     rhino_look_kind_placed,
     rhino_look_kind_hidden,
-    rhino_look_kind_wireframe
+    rhino_look_kind_wireframe,
+    rhino_look_kind_shaded
 } rhino_look_kind;
 
 typedef enum __attribute__((flag_enum)) rhino_wireframe_lines : uint32_t {
@@ -88,6 +89,7 @@ typedef union rhino_look_data {
     rhino_look_edges edges;
     rhino_look_wireframe wireframe;
     rhino_xform pose;
+    const void* _Nullable material;
 } rhino_look_data;
 
 typedef struct rhino_look_effect {

@@ -61,18 +61,10 @@ constexpr std::array gpu_metrics{
     Metric{.name = "*_ns", .unit = Unit::nanoseconds},
     Metric{.name = "gpu_allocated_bytes", .budget = Budget::zero_tolerance, .sampling = Sampling::exact, .unit = Unit::bytes},
     Metric{.name = "gpu_passes", .budget = Budget::ceiling, .sampling = Sampling::exact},
-    Metric{.name = "gpu_bytes", .budget = Budget::ceiling, .sampling = Sampling::exact, .unit = Unit::bytes},
     Metric{.name = "pipeline_archive_bytes", .budget = Budget::ceiling, .sampling = Sampling::exact, .unit = Unit::bytes},
     Metric{.name = "threadgroup_bytes", .budget = Budget::ceiling, .sampling = Sampling::exact, .unit = Unit::bytes},
     Metric{.name = "render_imageblock_sample_bytes", .budget = Budget::ceiling, .sampling = Sampling::exact, .unit = Unit::bytes},
-    Metric{.name = "pipeline_allocated_bytes", .sampling = Sampling::context, .unit = Unit::bytes},
-    Metric{.name = "residency_member_bytes", .sampling = Sampling::context, .unit = Unit::bytes},
-    Metric{.name = "residency_bytes", .sampling = Sampling::context, .unit = Unit::bytes},
-    Metric{.name = "residency_allocations", .sampling = Sampling::context},
-    Metric{.name = "max_threads_per_threadgroup", .polarity = Polarity::higher, .sampling = Sampling::context},
-    Metric{.name = "simd_width", .polarity = Polarity::higher, .sampling = Sampling::context},
-    Metric{.name = "threadgroup_limit_ratio", .sampling = Sampling::context},
-    Metric{.name = "mpix_per_sec", .polarity = Polarity::higher, .sampling = Sampling::context, .unit = Unit::megapixels_per_second}
+    Metric{.name = "threads_per_threadgroup", .budget = Budget::ceiling, .polarity = Polarity::higher, .sampling = Sampling::exact}
 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -192,19 +184,12 @@ private:
     auto record_counters(benchmark::State& state, const Totals& totals, const Pipeline_metrics& pipeline, NSUInteger gpu_allocated_bytes) const -> void {
         const auto frames_divisor = static_cast<double>(std::max<std::size_t>(1U, totals.frames));
         const auto submissions_divisor = static_cast<double>(std::max<std::size_t>(1U, totals.submissions));
-        const auto res_metrics = residency_.metrics();
         state.counters["encode_ns"] = benchmark::Counter{totals.encode_ns / frames_divisor};
         state.counters["cpu_wait_ns"] = benchmark::Counter{totals.cpu_wait_ns / frames_divisor};
         state.counters["gpu_stall_ns"] = benchmark::Counter{totals.gpu_stall_ns / submissions_divisor};
         state.counters["gpu_allocated_bytes"] = benchmark::Counter{static_cast<double>(gpu_allocated_bytes)};
         state.counters["gpu_passes"] = benchmark::Counter{static_cast<double>(commands_.size()) / static_cast<double>(expected_.size())};
-        state.counters["pipeline_allocated_bytes"] = benchmark::Counter{static_cast<double>(pipeline.allocated_bytes)};
-        state.counters["residency_member_bytes"] = benchmark::Counter{static_cast<double>(res_metrics.resource_bytes)};
-        state.counters["residency_bytes"] = benchmark::Counter{static_cast<double>(res_metrics.residency_bytes)};
-        state.counters["residency_allocations"] = benchmark::Counter{static_cast<double>(res_metrics.allocation_count)};
-        state.counters["max_threads_per_threadgroup"] = benchmark::Counter{static_cast<double>(pipeline.max_threads_per_threadgroup)};
-        state.counters["simd_width"] = benchmark::Counter{static_cast<double>(pipeline.simd_width)};
-        state.counters["threadgroup_limit_ratio"] = benchmark::Counter{pipeline.threadgroup_limit_ratio};
+        state.counters["threads_per_threadgroup"] = benchmark::Counter{static_cast<double>(pipeline.threads_per_threadgroup)};
         state.counters["threadgroup_bytes"] = benchmark::Counter{static_cast<double>(pipeline.threadgroup_bytes)};
         state.counters["render_imageblock_sample_bytes"] = benchmark::Counter{static_cast<double>(pipeline.render_imageblock_sample_bytes)};
         state.counters["pipeline_archive_bytes"] = benchmark::Counter{static_cast<double>(pipeline.archive_bytes)};
@@ -215,7 +200,6 @@ private:
             }) | std::ranges::to<std::string>();
             state.counters[std::format("{}_{}_ns", kind, label)].value += span.second / frames_divisor;
         });
-        record_throughput(state, workload_.pixels, workload_.bytes, workload_.complexity);
     }
 
     const test::metal::Compute_harness& harness_;
@@ -341,25 +325,6 @@ auto open_context(std::function<std::chrono::steady_clock::time_point()> now_fn,
 }
 
 auto extent_of(const benchmark::State& state) -> Extent { return {.width = static_cast<std::uint32_t>(state.range(0)), .height = static_cast<std::uint32_t>(state.range(1))}; }
-
-auto record_throughput(benchmark::State& state, std::size_t pixels, std::size_t bytes, std::size_t complexity) -> void {
-    const auto completed = state.skipped() ? std::nullopt : std::optional{state.iterations()};
-    std::ranges::for_each(completed, [&](benchmark::IterationCount iterations) {
-        std::int64_t total{};
-        const bool fits = std::cmp_less_equal(complexity, std::numeric_limits<benchmark::ComplexityN>::max() / state.threads()) && !ckd_mul(&total, iterations, bytes);
-        const auto publish = [&] {
-            const auto metric = [](std::size_t amount) static { return amount == 0U ? std::nullopt : std::optional{amount}; };
-            std::ranges::for_each(metric(pixels),
-                [&state](std::size_t count) { state.counters["mpix_per_sec"] = benchmark::Counter{static_cast<double>(count) / 1.0e6, benchmark::Counter::kIsIterationInvariantRate}; });
-            std::ranges::for_each(metric(bytes), [&](std::size_t count) {
-                state.counters["gpu_bytes"] = benchmark::Counter{static_cast<double>(count)};
-                state.SetBytesProcessed(total);
-            });
-            std::ranges::for_each(metric(complexity), [&state](std::size_t count) { state.SetComplexityN(static_cast<benchmark::ComplexityN>(count)); });
-        };
-        fits ? publish() : state.SkipWithError("GPU throughput counts are out of range");
-    });
-}
 
 namespace {
 

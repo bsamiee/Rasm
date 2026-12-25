@@ -21,7 +21,7 @@ public class PassGraphBenchmarks {
     private int _expectedNodes;
     private ulong _expectedDigest;
 
-    [Params(4, 12, 24)]
+    [Params(24)]
     public int Stages { get; init; }
 
     [Params(false, true)]

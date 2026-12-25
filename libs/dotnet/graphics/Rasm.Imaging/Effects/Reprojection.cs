@@ -57,7 +57,7 @@ public sealed record FlowSettings {
 public closed record Reprojection : ProceduralField {
     public sealed record Relight(
         PixelPass Picture, PixelPass Depth, Option<PixelPass> Normal, Option<PixelPass> Albedo, Camera Camera,
-        PixelTable Lights, float Discontinuity, float ShadowBias, float Roughness, float PriorIllumination) : Reprojection;
+        Seq<RelightLamp> Lamps, float Discontinuity, float ShadowBias, float Roughness, float PriorIllumination) : Reprojection;
 
     [Description("Blur along the motion of each point to its place an interval of the shutter ago, as Velocity and Flow measure it")]
     public sealed record Blur(
@@ -80,6 +80,9 @@ public closed record Reprojection : ProceduralField {
     [Description("Picture between two others, its moment the share of the way to the second")]
     public sealed record Between(PixelPass Picture, PixelPass Next, FlowSettings Settings, float Moment, int Tile) : Reprojection;
 }
+
+[Description("Lamp in the world. Without a range, Place is the direction toward it")]
+public readonly record struct RelightLamp(Vector3 Place, float Range, Vector3 Radiance, float AngularRadius, float ShadowDistance, float Rim);
 
 public closed record RelightSource : IDomains<RelightSource> {
     public sealed record Headlight : RelightSource {
@@ -114,7 +117,7 @@ public closed record RelightSource : IDomains<RelightSource> {
 
     [Range(0f, 1f)] public float Rim { get; init; }
 
-    internal Fin<Seq<Vector4>> Table(EffectContext context, Camera camera)
+    internal Fin<RelightLamp> Lamp(EffectContext context, Camera camera)
         => from location in this switch {
             Headlight headlight => new Vector4(Vector3.TransformNormal(
                 Vector3.Transform(Vector3.UnitZ, Quaternion.CreateFromYawPitchRoll((float)headlight.Azimuth.Radians, -(float)headlight.Elevation.Radians, 0f)),
@@ -131,7 +134,7 @@ public closed record RelightSource : IDomains<RelightSource> {
                && (location.W > 0f || location.AsVector3().LengthSquared() > 0f) && Vector3.AllWhereAllBitsSet(Vector3.IsFinite(radiance))
                && Intensity is >= 0f and < float.PositiveInfinity && radius is >= 0f and <= float.Pi / 2f
                && distance is >= 0f and < float.PositiveInfinity && Rim is >= 0f and <= 1f, ImagingReason.Range, this)
-           select Seq(location, new Vector4(radiance, radius), new Vector4(distance, Rim, 0f, 0f));
+           select new RelightLamp(location.AsVector3(), location.W, radiance, radius, distance, Rim);
 
     private static Fin<Vector4> Located(Vector4 location, UnitsNet.Length range)
         => (location.W > 0f, (float)range.Meters) switch {
@@ -172,10 +175,9 @@ public sealed record DepthRelight : IEffect<DepthRelight>, IDomains<DepthRelight
            let bias = (float)ShadowBias.Meters
            from valid in Fault.Unless(discontinuity is > 0f and < float.PositiveInfinity && bias is >= 0f and < float.PositiveInfinity
                && Roughness is >= 0f and <= 1f && PriorIllumination is > 0f and < float.PositiveInfinity, ImagingReason.Range, this)
-           from lights in Light.Cons(AdditionalLights).Traverse(light => light.Table(context, camera)).As()
-           from table in PixelTable.Validated([.. lights.Bind(static row => row)], lights.Head.Map(static row => row.Count).IfNone(0))
+           from lamps in Light.Cons(AdditionalLights).Traverse(light => light.Lamp(context, camera)).As()
            select Some(context.Picture(new Reprojection.Relight(
-               input, depth, context.Guide(GuideRole.Normal), context.Guide(GuideRole.Albedo), camera, table, discontinuity, bias, Roughness, PriorIllumination)));
+               input, depth, context.Guide(GuideRole.Normal), context.Guide(GuideRole.Albedo), camera, lamps, discontinuity, bias, Roughness, PriorIllumination)));
 }
 
 public sealed record CameraMotionBlur : IEffect<CameraMotionBlur>, IDomains<CameraMotionBlur> {

@@ -171,13 +171,15 @@ class Expr(Membered, frozen=True, kw_only=True, eq=False, dict=True):
 
 
 def elementwise(operation: "rna_enums.NodeMathItems", /, *operands: Term) -> Expr:
-    """Computes an operation on every component of the shape its operands take, by Math, Vector Math or Mix, scalars alone taking those one node lacks."""
+    """Computes an operation on every component of the shape its operands take, by Math, Vector Math or Mix, colors compared by luminance."""
     match widest(*operands):
         case bpy.types.NodeSocketVector if componentwise(operation):
             return vector(operation, *operands)
         case bpy.types.NodeSocketColor if (blend := BLENDS.get(operation)) is not None:
             return mixed(1.0, *operands, blend=blend)
-        case bpy.types.NodeSocketVector | bpy.types.NodeSocketColor as shape if shape is bpy.types.NodeSocketVector or operation not in {"GREATER_THAN", "LESS_THAN"}:
+        case bpy.types.NodeSocketColor if operation in {"GREATER_THAN", "LESS_THAN"}:
+            return math(operation, *operands)
+        case bpy.types.NodeSocketVector | bpy.types.NodeSocketColor as shape:
             raise TypeError(f"{shape.__name__} operands hold no component-wise {operation}")
         case _:
             return math(operation, *operands)
@@ -228,6 +230,11 @@ def clamped(value: Term, low: Scalar = 0.0, high: Scalar = 1.0, /) -> Expr:
             return math("ADD", value, 0.0, clamp=True)
         case _:
             return elementwise("MINIMUM", elementwise("MAXIMUM", value, low), high)
+
+
+def positive(value: Term, /) -> Expr:
+    """Holds every component at or above zero."""
+    return elementwise("MAXIMUM", value, 0.0)
 
 
 def float_to_int(value: Scalar, /, *, rounding_mode: "rna_enums.NodeFloatToIntItems" = "ROUND") -> Expr:
@@ -333,11 +340,11 @@ __all__ = [
     "boolean_math",
     "broadcast_term",
     "clamped",
-    "elementwise",
     "float_to_int",
     "integer_math",
     "math",
     "mixed",
+    "positive",
     "rgba",
     "rotated",
     "vector",

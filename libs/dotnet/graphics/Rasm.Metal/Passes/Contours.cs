@@ -11,7 +11,7 @@ namespace Rasm.Metal.Passes;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class Contours {
-    private const MPSImageFeatureChannelFormat Labels = MPSImageFeatureChannelFormat.Unorm16;
+    internal const MPSImageFeatureChannelFormat Labels = MPSImageFeatureChannelFormat.Unorm16;
 
     internal static IO<Unit> Line(Target target, ImageFilter.Lines lines)
         => (from valid in IO.lift(Fault.Unless(
@@ -98,7 +98,7 @@ internal static class Contours {
            from freed in IO.lift(() => prior.Iter(static image => image.Free()))
            select Some(marked);
 
-    private static IO<MPSTemporaryImage> Flood(Target target, MPSTemporaryImage seeds, float reach) {
+    internal static IO<MPSTemporaryImage> Flood(Target target, MPSTemporaryImage seeds, float reach) {
         int limit = (int)float.Min(float.Ceiling(reach), int.Max(target.Extent.Width, target.Extent.Height));
         int levels = 32 - int.LeadingZeroCount(int.Max(0, limit - 1));
         Seq<int> steps = levels is 0 ? [] : toSeq(Range(0, levels)).Rev().Map(static power => 1 << power).Add(1);

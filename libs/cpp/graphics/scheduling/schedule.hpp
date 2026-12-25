@@ -49,6 +49,7 @@ struct Access {
 struct Command {
     std::vector<Access> touched;
     std::function<void(id<MTL4ComputeCommandEncoder>)> encode;
+    std::size_t bytes{};
 };
 
 struct Framework {
@@ -77,17 +78,20 @@ private:
 
     struct Frame;
 
+    static constexpr auto overlapping = 1UZ;
+
     explicit Machine(std::unique_ptr<Pipelines> pipelines)
         : pipelines_{std::move(pipelines)} {}
 
     std::unique_ptr<Pipelines> pipelines_;
-    std::array<std::shared_ptr<Frame>, 2> frames_{};
+    std::array<std::shared_ptr<Frame>, overlapping + 1U> frames_{};
     std::size_t begun_{};
     std::size_t landed_{};
     dispatch_semaphore_t turn_{dispatch_semaphore_create(1)};
     std::chrono::steady_clock::time_point rested_{};
     Cost moving_{};
     bool endless_{};
+    bool refused_{};
     Usage usage_{};
     mutable std::mutex counting_{};
 };
@@ -110,16 +114,14 @@ public:
 
 private:
     auto divided(const Pass& pass, Pipeline& pipeline, simd_ulong3 group, simd_ulong3 origin, simd_ulong3 extent) -> Outcome<>;
-    auto placed(Cost& cost, double work, std::invocable auto encode) -> Outcome<>;
-    auto moved(std::size_t bytes, const Command& command) -> Outcome<>;
-    auto alone(const auto& work, std::invocable auto encode) -> Outcome<>;
+    auto placed(Cost& cost, double work, double unmeasured, auto refused, std::invocable auto encode) -> Outcome<>;
+    auto alone(std::invocable auto encode) -> Outcome<>;
 
     auto claim() -> Outcome<>;
     auto begin() -> Outcome<>;
     auto submit(bool settled = false) -> Outcome<>;
     auto release(std::size_t remaining) -> Outcome<>;
     auto settle(std::size_t remaining) -> Outcome<>;
-    auto land(Machine::Frame& frame) -> void;
 
     Machine& machine_;
     id<MTL4CommandQueue> queue_;

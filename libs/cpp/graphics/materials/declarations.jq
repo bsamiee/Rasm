@@ -15,7 +15,8 @@ def literal: first(.. | objects | select(.kind == "StringLiteral") | .value | de
 def constant: if .kind == "ConstantExpr" and (.inner[0].kind | IN("FloatingLiteral", "UnaryOperator", "ParenExpr")) then .inner[0] | constant
     elif has("value") then .value | if test("inf"; "i") then null else tonumber end
     elif .opcode? == "-" then .inner[0] | constant | if . == null then null else -. end
-    else .inner[0] | constant end;
+    elif .inner then .inner[0] | constant
+    else null end;
 
 def annotations($count): [.inner[]? | select(.kind == "AnnotateAttr") | .inner | select(length == $count)] | first;
 
@@ -39,3 +40,12 @@ def presets: declared("VarDecl") | map({name, type: (.type.qualType | sub("^cons
 def interface($records): [declared("FunctionDecl")[] | select(.name | startswith("material_")) | .inner[]? | select(.kind == "ParmVarDecl") | held.name] | unique
     | until(. as $names | ([.[] | $records[.] // [] | .[] | held.name] - $names) == []; . + [.[] | $records[.] // [] | .[] | held.name] | unique)
     | map(select($records[.] != null and scalars[.] == null));
+
+def meaning: (annotations(5) // annotations(4) // annotations(1)) as $words | if $words == null then "" else $words | map(select(.. | objects | .kind == "StringLiteral")) | last | literal end;
+
+def fields: records as $records | enumerations as $enumerations | scalars as $scalars | $records | map_values(map(select(.name != "reserved")
+    | held as $held | (annotations(5) // annotations(4)) as $limits | $scalars[$held.name] as $scalar | {key: .name, value: (
+        {type: $held.name, meaning: meaning, count: ($held.count | if . == null then null else tonumber end)}
+        + if $scalar != null then {scalar: $scalar[0], lanes: ($scalar[1] * ($held.count // "1" | tonumber)), least: ($limits | if . == null then null else .[1] | constant end), most: ($limits | if . == null then null else .[2] | constant end)}
+          elif $enumerations[$held.name] != null then {cases: ($enumerations[$held.name] | map(.name | ltrimstr("\($held.name)_")))}
+          else {} end)}) | from_entries);

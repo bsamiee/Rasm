@@ -184,7 +184,8 @@ auto uploaded(const Compute_harness& harness, const Values& values) -> id<MTLBuf
 auto tiled(const Compute_harness& harness, const Drawing& drawing) -> Tiled_scene {
     auto view = drawing.view();
     std::vector<vector_placement> placements(drawing.shapes.size());
-    const auto storage = vector_arrange(view, drawing.shapes.data(), drawing.strokes.data(), placements.data());
+    const auto placed = [&](vector_storage before, std::uint32_t index) { return vector_arranged(view, drawing.shapes.data(), drawing.strokes.data(), placements.data(), before, index); };
+    const auto storage = std::ranges::fold_left(std::views::indices(view.shape_count), vector_storage{}, placed);
     REQUIRE(vector_drawable(view, storage));
     const auto grid = vector_tile_grid(view);
     const auto curves = uploaded(harness, drawing.curves);
@@ -197,7 +198,7 @@ auto tiled(const Compute_harness& harness, const Drawing& drawing) -> Tiled_scen
         .view = checked(harness.upload(std::views::single(view))),
         .shapes = uploaded(harness, drawing.shapes),
         .placements = uploaded(harness, placements),
-        .tiles = uploaded(harness, std::vector<vector_tile>(storage.tiles)),
+        .tiles = uploaded(harness, std::vector<vector_tile>(storage.tiles + 1UZ)),
         .segments = uploaded(harness, std::vector<vector_segment>{}),
         .bins = uploaded(harness, std::vector<vector_tile_bin>(std::size_t{grid.x} * grid.y)),
         .references = uploaded(harness, std::vector<vector_tile_reference>(storage.references)),

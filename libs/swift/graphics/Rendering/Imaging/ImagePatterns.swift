@@ -117,8 +117,7 @@ public enum ImageMosaic: Sendable {
             let aligned = alignment.map { texture in
                 ImageGPU.kernel("glyph_alignment", into: texture, reading: [means], buffers: [.value(GlyphAlignment(luminance: settings.luminance, follow: followEdges))])
             }
-            return [
-                ImageGPU.kernel("cell_means", into: means, reading: [source]), ImageGPU.kernel("cell_means", into: glyphMeans, reading: [atlas]),
+            return try Self.averaged(source, into: means) + Self.averaged(atlas, into: glyphMeans) + [
                 ImageGPU.kernel("glyph_ranks", into: ranks, reading: [glyphMeans])
             ] + (aligned.map { [$0] } ?? []) + [
                 ImageGPU.kernel("glyph_tiles", into: target, reading: [source, atlas, means, ranks, colors.texture], buffers: [.value(record)], indirectReads: alignment.map { [$0] })
@@ -143,7 +142,7 @@ public enum ImageMosaic: Sendable {
         let siteMeans = try ImageGPU.surface(source, width: slots(source.width), height: slots(source.height))
         let fine = try settings.pitch > 4 ? Self.means(for: source, cell: SIMD2(repeating: settings.pitch / 4)) : nil
         let joint = try ImageGPU.table([grout], on: target.device)
-        let prepass = fine.map { [ImageGPU.kernel("cell_means", into: $0, reading: [source])] } ?? []
+        let prepass = try fine.map { means throws(RenderingError) in try Self.averaged(source, into: means) } ?? []
         return prepass + [
             ImageGPU.kernel("mosaic_site_means", into: siteMeans, reading: [source, fine ?? source], buffers: [.value(settings)]),
             ImageGPU.kernel("mosaic_sites", into: target, reading: [source, siteMeans, joint], buffers: [.value(settings)])
@@ -155,7 +154,12 @@ public enum ImageMosaic: Sendable {
     ) throws(RenderingError) -> [Pass] {
         try Self.requireFinish(finish)
         let joint = try ImageGPU.table([grout], on: target.device)
-        return [ImageGPU.kernel("cell_means", into: mean, reading: [source]), ImageGPU.kernel(kernel, into: target, reading: [source, mean, joint], buffers: [settings])]
+        return try Self.averaged(source, into: mean) + [ImageGPU.kernel(kernel, into: target, reading: [source, mean, joint], buffers: [settings])]
+    }
+
+    private static func averaged(_ source: any MTLTexture, into means: any MTLTexture) throws(RenderingError) -> [Pass] {
+        let rows = try ImageGPU.surface(source, width: means.width)
+        return [ImageGPU.kernel("cell_means", into: rows, reading: [source]), ImageGPU.kernel("cell_means", into: means, reading: [rows])]
     }
 
     private static func means(for source: any MTLTexture, cell: SIMD2<Float>) throws(RenderingError) -> any MTLTexture {

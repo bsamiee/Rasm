@@ -7,8 +7,15 @@ public import ImagingLayout
 
 public struct ImageLocalTone: Sendable {
     public struct Haze: Sendable {
+        public enum Veil: Sendable {
+            case measured
+            case given(any MTLTexture)
+            case depth(any MTLTexture, density: Float)
+        }
+
         public var strength: Float
         public var air: SIMD3<Float>?
+        public var veil = Veil.measured
         public var minimumTransmission: Float = 0.1
         public var airTolerance: Float = 0.25
         public var measurement = AirlightParameters(spread: 0.07, selectivity: 1, smoothness: 0.1, clipping: .infinity)
@@ -38,6 +45,8 @@ public struct ImageLocalTone: Sendable {
             short >= 8 && edge > 0 && references <= 64 && reach > 0 && noise >= 0 && pivot > 0 && (gains + [edge, reach, noise, pivot]).allSatisfy(\.isFinite)
                 && [contrast, lift, detail].allSatisfy { $0.x.isFinite && $0.y.isFinite } && (haze.map { $0.strength.isFinite && $0.minimumTransmission > 0 && $0.minimumTransmission <= 1 } ?? true),
             .parameters)
+        let shaped = !gains.allSatisfy { $0 == 0 } || contrast != SIMD2(repeating: 1) || lift != .zero
+        let measured = haze.map { if case .measured = $0.veil { true } else { false } } ?? false
         let halvings = short.leadingZeroBitCount.distance(to: Int.bitWidth - 1)
         let levels = max(2, min(halvings - 1, max(gains.count - 1, 2 + halvings / 2)))
         let veil = min(max(1, halvings - 6), levels)
@@ -55,27 +64,39 @@ public struct ImageLocalTone: Sendable {
             return .value(record)
         }
         let sizes = (1...levels).map { level in (width: 1 + (source.width - 1) >> level, height: 1 + (source.height - 1) >> level) }
-        let fields = try sizes.map { size throws(RenderingError) in try target.layers(1 + pairs * (haze == nil ? 1 : 2), width: size.width, height: size.height, format: .rgba16Float) }
+        let fields = try sizes.map { size throws(RenderingError) in try target.layers(1 + pairs * (measured ? 2 : 1), width: size.width, height: size.height, format: .rgba16Float) }
         let changes = try sizes.map { size throws(RenderingError) in try ImageGPU.surface(target, width: size.width, height: size.height, format: .r16Float) }
         let sky = try ImageGPU.surface(target, width: 32, height: 32, format: .rgba16Float)
         let group = MTLSize(width: 32, height: 32, depth: 1)
-        let measured =
-            haze.map { haze in
-                haze.air == nil
-                    ? [
-                        ImageGPU.kernel(
-                            "airlight", into: sky, reading: [source], buffers: [.value(haze.measurement)],
-                            grid: .threadgroups(MTLSize(width: 1, height: 1, depth: 1), threadsPerThreadgroup: group))
-                    ] : []
-            } ?? []
+        let breathed =
+            haze == nil || haze?.air != nil
+            ? []
+            : [
+                ImageGPU.kernel(
+                    "airlight", into: sky, reading: [source], buffers: haze.map { [.value($0.measurement)] } ?? [],
+                    grid: .threadgroups(MTLSize(width: 1, height: 1, depth: 1), threadsPerThreadgroup: group))
+            ]
+        let given = try haze.flatMap { haze throws(RenderingError) in
+            switch haze.veil {
+            case .measured: nil as (any MTLTexture)?
+            case .given(let share): share
+            case .depth: try ImageGPU.surface(target, format: .r16Float)
+            }
+        }
+        let veiled = zip([haze?.veil], [given]).compactMap { veil, share -> Pass? in
+            guard case .depth(let distances, let density)? = veil, let share else { return nil }
+            return ImageGPU.kernel("depth_veil", into: share, reading: [distances], buffers: [.value(DepthVeilParameters(density: density))])
+        }
         let reduced = (1..<levels).map { level in ImageGPU.kernel("local_tone_reduce", into: fields[level], reading: [fields[level - 1]]) }
         let collapsed = (1...levels).reversed().map { level in
             let coarser = min(level, levels - 1)
             return ImageGPU.kernel(
                 "local_tone_collapse", into: changes[level - 1], reading: [fields[level - 1], fields[coarser], level == levels ? source : changes[coarser]], buffers: [record(at: level)])
         }
-        return measured + [ImageGPU.kernel("local_tone_fields", into: fields[0], reading: [source, sky], buffers: [record(at: 1)], grid: .threads(sizes[0]))] + reduced + collapsed
-            + [ImageGPU.kernel("local_tone", into: target, reading: [source, fields[0], changes[0], fields[veil - 1], sky], buffers: [record(at: 0)])]
+        let pyramid =
+            shaped || measured ? [ImageGPU.kernel("local_tone_fields", into: fields[0], reading: [source, sky], buffers: [record(at: 1)], grid: .threads(sizes[0]))] + reduced : []
+        let slots = [target, source, shaped ? fields[0] : nil, shaped ? changes[0] : nil, measured ? fields[veil - 1] : nil, sky, given]
+        return breathed + veiled + pyramid + (shaped ? collapsed : []) + [Pass("local_tone", bindings: Pass.bindings(slots, buffers: [record(at: 0)]), library: .rendering)]
     }
 }
 

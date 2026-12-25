@@ -6,6 +6,7 @@
 #include <array>
 #include <bit>
 #include <cmath>
+#include <limits>
 #include <numbers>
 #include <ranges>
 
@@ -35,10 +36,12 @@ TEST_CASE("Fog integrates extinction between start and cutoff and holds transmis
         constexpr int cutoff = 4;
         Fog_layer layer{};
         layer.density = {.coverage = std::bit_cast<metal_table_texture>(mask.gpuResourceID), .value = 2, .least = -1};
-        layer.lens.kind = metal_projection_code_orthographic;
-        layer.lens.width = width;
-        layer.lens.height = height;
-        layer.lens.size = packed_float2{static_cast<float>(width), static_cast<float>(height)};
+        layer.view.camera.view_to_world = {.rows = {{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}, {0, 0, 0, 1}}};
+        layer.view.depth = {.scale = 1, .offset = 0, .empty = std::numeric_limits<float>::infinity(), .reciprocal = 0};
+        layer.view.camera.lens.kind = metal_projection_code_orthographic;
+        layer.view.camera.lens.width = width;
+        layer.view.camera.lens.height = height;
+        layer.view.camera.lens.size = packed_float2{static_cast<float>(width), static_cast<float>(height)};
         layer.start = start;
         layer.extinction = std::numbers::ln2_v<float>;
         layer.cutoff = cutoff;

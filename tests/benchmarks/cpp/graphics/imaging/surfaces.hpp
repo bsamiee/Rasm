@@ -50,8 +50,6 @@ namespace bench::imaging {
 inline constexpr std::uint32_t imaging_seed = 0x1A6E'2026U;
 inline constexpr MTLTextureUsage sampled_usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite;
 inline constexpr MTLTextureUsage render_usage = MTLTextureUsageShaderRead | MTLTextureUsageRenderTarget;
-inline constexpr std::size_t texel_bytes = sizeof(std::array<float, 4>);
-inline constexpr std::size_t half_texel_bytes = sizeof(std::array<_Float16, 4>);
 inline constexpr packed_float3 rec709_luminance{.x = 0.2126F, .y = 0.7152F, .z = 0.0722F};
 
 inline constexpr std::array full_hd_only{Extent{.width = 1920U, .height = 1080U}};
@@ -75,8 +73,6 @@ struct Program_step {
 };
 
 struct Filter_spec {
-    std::size_t reads{1U};
-    std::size_t iterations{1U};
     metal_pixel_alpha alpha{metal_pixel_alpha_straight};
     Content content{Content::natural};
     Sample_storage storage{Sample_storage::float32};
@@ -198,31 +194,17 @@ constexpr auto default_style() noexcept -> Grading_style_parameters {
 // --- [WORKLOADS]
 
 template <typename Input, std::size_t Frames>
-auto workload_of(
-    Extent extent, std::variant<id<MTLBuffer>, id<MTLTexture>> output, std::size_t bytes, std::size_t iterations, const std::array<Input, Frames>& inputs, std::invocable<const Input&> auto frame)
-    -> Gpu_workload {
+auto workload_of(std::variant<id<MTLBuffer>, id<MTLTexture>> output, const std::array<Input, Frames>& inputs, std::invocable<const Input&> auto frame) -> Gpu_workload {
     constexpr test::metal::Overloaded batch{[](test::metal::Step step) static { return std::vector{std::move(step)}; }, [](std::vector<test::metal::Step> steps) static { return steps; }};
-    return {
-        .frames = inputs | std::views::transform([&](const Input& input) { return batch(std::invoke(frame, input)); }) | std::ranges::to<std::vector>(),
-        .output = std::move(output),
-        .pixels = extent.pixels(),
-        .bytes = bytes,
-        .complexity = extent.pixels() * iterations
-    };
+    return {.frames = inputs | std::views::transform([&](const Input& input) { return batch(std::invoke(frame, input)); }) | std::ranges::to<std::vector>(), .output = std::move(output)};
 }
 
-auto sampled_workload(const test::metal::Compute_harness& harness,
-    Extent extent,
-    std::variant<id<MTLBuffer>, id<MTLTexture>> output,
-    std::size_t additional_bytes,
-    Filter_spec spec,
-    std::invocable<id<MTLTexture>> auto frame) -> std::expected<Gpu_workload, test::metal::Compute_error> {
+auto sampled_workload(
+    const test::metal::Compute_harness& harness, Extent extent, std::variant<id<MTLBuffer>, id<MTLTexture>> output, Filter_spec spec, std::invocable<id<MTLTexture>> auto frame)
+    -> std::expected<Gpu_workload, test::metal::Compute_error> {
     const auto make = [&](std::uint32_t index) { return image_of(harness, extent, index, spec.content, spec.alpha, spec.storage); };
-    const auto source_bytes = spec.storage == Sample_storage::float32 ? texel_bytes : half_texel_bytes;
     return make(0U).and_then([&](id<MTLTexture> first) {
-        return make(1U).transform([&](id<MTLTexture> second) {
-            return workload_of(extent, std::move(output), extent.pixels() * source_bytes * spec.reads + additional_bytes, spec.iterations, std::array{first, second}, std::move(frame));
-        });
+        return make(1U).transform([&](id<MTLTexture> second) { return workload_of(std::move(output), std::array{first, second}, std::move(frame)); });
     });
 }
 
@@ -233,8 +215,7 @@ auto generator_of(const test::metal::Compute_harness& harness,
     Extent extent,
     test::metal::Dispatch shape,
     std::expected<id<MTLBuffer>, test::metal::Compute_error> first,
-    std::expected<id<MTLBuffer>, test::metal::Compute_error> second,
-    std::size_t passes = 1U) -> std::expected<Gpu_workload, test::metal::Compute_error>;
+    std::expected<id<MTLBuffer>, test::metal::Compute_error> second) -> std::expected<Gpu_workload, test::metal::Compute_error>;
 
 auto filter_of(const test::metal::Compute_harness& harness, Extent extent, test::metal::Dispatch shape, Filter_spec spec = {}) -> std::expected<Gpu_workload, test::metal::Compute_error>;
 

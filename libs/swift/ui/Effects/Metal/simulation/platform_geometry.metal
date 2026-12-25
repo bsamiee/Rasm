@@ -137,24 +137,22 @@ struct Cover_batch {
     shape.set_primitive_count(blade_triangles * metal::simd_sum(kept));
     each(Steps<1U>(kept), [&](const uint) {
         const float height = metal::mix(plant.height.x, plant.height.y, draw.z);
-        const float2 facing = bearing(math_tau * draw.y);
         constexpr float3 up(0.0F, 1.0F, 0.0F);
         const auto planted = [&] {
             const float2 texel = 1.0F / float2(terrain.get_width(), terrain.get_height());
-            const float2 low = metal::clamp(uv - texel, 0.5F * texel, 1.0F - 0.5F * texel);
-            const float2 high = metal::clamp(uv + texel, 0.5F * texel, 1.0F - 0.5F * texel);
-            const float2 rise(elevation(float2(high.x, uv.y)) - elevation(float2(low.x, uv.y)), elevation(float2(uv.x, high.y)) - elevation(float2(uv.x, low.y)));
-            const float2 slope = safe_div(rise, (high - low) * cover.bounds.zw);
+            const float2 rise = central_difference([&](const float2 at) { return elevation(at * texel); }, uv / texel, 1.0F);
+            const float2 span = metal::min(uv + texel, 1.0F - 0.5F * texel) - metal::max(uv - texel, 0.5F * texel);
+            const float2 slope = safe_div(rise, span * cover.bounds.zw);
             return safe_normalize(metal::mix(up, safe_normalize(float3(-slope.x, 1.0F, -slope.y)), cover.terrain_alignment));
         };
         const float3 axis = cover.terrain_alignment > 0.0F ? planted() : up;
-        const float3 heading(facing.x, 0.0F, facing.y);
+        const float3 heading = float3(bearing(math_tau * draw.y), 0.0F).xzy;
         const float3 across = safe_normalize(heading - metal::dot(heading, axis) * axis);
         const float3 air((plane - cover.gust_origin) / cover.gust_wavelength, cover.gust_phase);
         const float sway = metal::mix(cover.sway, 1.0F, 0.5F + 0.5F * gradient_noise(air, branch(cover.seed, 2U)));
         const float3 wind = cover.wind - metal::dot(cover.wind, axis) * axis;
         const float3 bend = height * (sway * plant.flexibility * wind + metal::cross(across, axis) * metal::mix(plant.lean.x, plant.lean.y, draw.x));
-        const float droop = metal::min(plant.droop.x * metal::length(bend.xz), plant.droop.y * height);
+        const float droop = metal::min(plant.droop * metal::length(bend.xz), plant.most_droop * height);
         const float4 base = cover.clip * float4(root, 1.0F);
         const float4 breadth = cover.clip * float4(across * (plant.half_width * metal::mix(1.0F, cover.distant_width, lod)), 0.0F);
         const float tint = metal::mix(1.0F - plant.tint_spread, 1.0F + plant.tint_spread, draw.x);

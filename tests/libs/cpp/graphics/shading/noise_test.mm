@@ -13,7 +13,9 @@
 #include <functional>
 #include <limits>
 #include <map>
+#include <numbers>
 #include <ranges>
+#include <span>
 #include <utility>
 #include <vector>
 
@@ -62,6 +64,89 @@ auto unjittered_voronoi(const shading_noise_input& item) -> double {
     case metal_voronoi_feature_code_n_sphere_radius:
         return 0.5;
     }
+}
+
+struct Realised {
+    std::array<double, 3> at;
+    std::array<double, 3> straight;
+    std::array<double, 3> start;
+    std::array<double, 3> center;
+    std::array<double, 3> sign;
+    double level;
+    double steepness;
+
+    auto wandered(const std::array<double, 3>& place, const std::array<double, 3>& origin, std::size_t rank) const -> double {
+        const auto drift = std::views::indices(rank) | std::views::transform([&](std::size_t axis) { return sign[axis] * (place[axis] - origin[axis]); });
+        return level + (std::sqrt(steepness / double(rank)) * std::ranges::fold_left(drift, 0.0, std::plus{}));
+    }
+};
+
+constexpr std::array<double (*)(const Realised&), magic_enum::enum_count<shading_dual_case>()> dual_forms{
+    [](const Realised& on) static { return on.at[0] * on.at[1]; },
+    [](const Realised& on) static { return on.at[1] / on.at[0]; },
+    [](const Realised& on) static { return std::lerp(on.at[0], on.at[1], on.at[2]); },
+    [](const Realised& on) static { return (on.at[0] * on.at[1]) + on.at[2]; },
+    [](const Realised& on) static { return std::hypot(on.at[0], on.at[1], on.at[2]); },
+    [](const Realised& on) static { return on.at[0] * on.at[0]; },
+    [](const Realised& on) static { return std::sqrt(on.at[0]); },
+    [](const Realised& on) static { return std::exp(on.at[0]); },
+    [](const Realised& on) static { return std::log(on.at[0]); },
+    [](const Realised& on) static { return std::pow(on.at[0], 2.5); },
+    [](const Realised& on) static { return std::cos(std::numbers::pi * on.at[2]); },
+    [](const Realised& on) static { return std::pow(on.at[2], 3) * (10.0 + (on.at[2] * ((6.0 * on.at[2]) - 15.0))); },
+    [](const Realised& on) static { return std::atan2(on.at[1], on.at[0]) / (2.0 * std::numbers::pi); },
+    [](const Realised& on) static { return (on.at[0] * on.at[1]) + on.wandered(on.at, on.start, 2); },
+    [](const Realised& on) static { return (on.straight[0] * on.straight[1] * on.straight[2]) + on.wandered(on.straight, on.center, 3); },
+};
+
+auto differentiated(double (*form)(const Realised&), std::span<const shading_dual, 3> inputs) -> std::array<double, 8> {
+    constexpr double reach = 0x1p-12;
+    constexpr std::array heading{0.6, 0.8};
+    constexpr std::array nodes{-std::numbers::sqrt3, 0.0, std::numbers::sqrt3};
+    constexpr std::array weights{1.0 / 6.0, 2.0 / 3.0, 1.0 / 6.0};
+    constexpr std::array places{1U, 3U, 9U};
+    constexpr unsigned levels = 27U;
+    constexpr unsigned draws = levels << 6U;
+    const auto node = [=](unsigned draw, std::size_t axis) { return std::size_t(draw % levels / places[axis] % 3U); };
+    const auto sign = [=](unsigned draw, std::size_t bit) { return ((draw / levels >> bit) & 1U) != 0U ? 1.0 : -1.0; };
+    const auto level = [&](double share, unsigned draw, double x, double y) {
+        const auto across = [&](auto read) { return std::array{read(0UZ), read(1UZ), read(2UZ)}; };
+        const auto placed = [&](std::size_t axis, double lost, double steep, double bent, double along) {
+            const auto& input = inputs[axis];
+            const double rise = steep * sign(draw, axis) * std::sqrt(double(input.slope_variance));
+            return double(input.value) + (lost * nodes[node(draw, axis)] * std::sqrt(double(input.variance))) + ((double(input.slope.x) + (rise * heading[0])) * x * along) + ((double(input.slope.y) + (rise * heading[1])) * y * along)
+                   + (bent * ((0.5 * double(input.curvature.x) * x * x) + (double(input.curvature.y) * x * y) + (0.5 * double(input.curvature.z) * y * y)));
+        };
+        return form(Realised{.at = across([&](std::size_t axis) { return placed(axis, share, share, 1.0, 1.0); }),
+            .straight = across([&](std::size_t axis) { return placed(axis, 0.0, 0.0, 0.0, 1.0); }),
+            .start = across([&](std::size_t axis) { return placed(axis, share, 0.0, 0.0, 0.0); }),
+            .center = across([&](std::size_t axis) { return double(inputs[axis].value); }),
+            .sign = across([&](std::size_t axis) { return sign(draw, axis + 3U); }),
+            .level = share * nodes[node(draw, 2U)] * std::sqrt(double(inputs[2].variance)),
+            .steepness = share * double(inputs[2].slope_variance)});
+    };
+    const auto sloped = [&](double share, unsigned draw) {
+        return std::array{(level(share, draw, reach, 0.0) - level(share, draw, -reach, 0.0)) / (2.0 * reach), (level(share, draw, 0.0, reach) - level(share, draw, 0.0, -reach)) / (2.0 * reach)};
+    };
+    const auto spread = [&](auto read) {
+        const auto averaged = [&](auto power) {
+            const auto weighted = [&](unsigned draw) { return power(read(draw)) * weights[node(draw, 0U)] * weights[node(draw, 1U)] * weights[node(draw, 2U)] * double(levels) / double(draws); };
+            return std::ranges::fold_left(std::views::iota(0U, draws) | std::views::transform(weighted), 0.0, std::plus{});
+        };
+        const double mean = averaged(std::identity{});
+        return averaged([mean](double value) { return (value - mean) * (value - mean); });
+    };
+    const auto kept = [&](double x, double y) { return level(0.0, 0U, x, y); };
+    const double value = kept(0.0, 0.0);
+    const auto slope = sloped(0.0, 0U);
+    return {value,
+        slope[0],
+        slope[1],
+        (kept(reach, 0.0) - (2.0 * value) + kept(-reach, 0.0)) / (reach * reach),
+        (kept(reach, reach) - kept(reach, -reach) - kept(-reach, reach) + kept(-reach, -reach)) / (4.0 * reach * reach),
+        (kept(0.0, reach) - (2.0 * value) + kept(0.0, -reach)) / (reach * reach),
+        spread([&](unsigned draw) { return level(1.0, draw, 0.0, 0.0); }),
+        spread([&](unsigned draw) { return sloped(1.0, draw)[0]; }) + spread([&](unsigned draw) { return sloped(1.0, draw)[1]; })};
 }
 
 // --- [FIXTURES] ------------------------------------------------------------------------
@@ -145,9 +230,43 @@ TEST_CASE_METHOD(shading::Probes, "One octave of each terrain is its closed form
     CHECK_THAT(sampled({.fractal = kind, .offset = offset, .gain = 2}), Catch::Matchers::RangeEquals(expected, test::Tolerance{.absolute = 2e-6, .relative = 2e-6}));
 }
 
+TEST_CASE_METHOD(shading::Probes, "Dual operations carry the slope, curvature and lost variance their inputs realise", "[gpu][shading][noise]") {
+    constexpr auto operations = magic_enum::enum_values<shading_dual_case>();
+    constexpr std::array middles{1.5F, 0.7F, 0.5F};
+    constexpr std::array bilinear{shading_dual_case_product, shading_dual_case_mix, shading_dual_case_ordered, shading_dual_case_square};
+    constexpr std::size_t count = 16;
+    const auto lost = GENERATE(1e-4F, 0.08F);
+    CAPTURE(lost);
+    const auto inputs = std::views::indices(count * middles.size()) | std::views::transform([&](std::size_t at) {
+        const auto drawn = [at](std::size_t lane, float low, float high) { return std::lerp(low, high, float(std::fmod(double((at * 8U) + lane + 1U) * 0.7548776662466927, 1.0))); };
+        const float middle = middles[at % middles.size()];
+        return shading_dual{.value = middle + drawn(0, -0.25F, 0.25F),
+            .slope = {drawn(1, -1, 1), drawn(2, -1, 1)},
+            .curvature = {drawn(3, -1, 1), drawn(4, -1, 1), drawn(5, -1, 1)},
+            .variance = drawn(6, 0.5F * lost, lost),
+            .slope_variance = drawn(7, 0.1F, 0.25F)};
+    }) | std::ranges::to<std::vector>();
+    const auto samples = probe<shading_dual, operations>("dual_probe", count, inputs);
+    const auto examined = [&]<shading_dual_case Operation> {
+        CAPTURE(Operation);
+        const auto found = samples.template values<Operation>();
+        std::ranges::for_each(std::views::indices(lost < 1e-3F || std::ranges::contains(bilinear, Operation) ? count : 0U), [&](std::size_t row) {
+            const auto given = std::span{inputs}.subspan(row * middles.size()).template first<middles.size()>();
+            const auto [value, x, y, xx, xy, yy, variance, slope_variance] = differentiated(dual_forms[magic_enum::enum_index<Operation>()], given);
+            const double gained = Operation == shading_dual_case_square ? double(given[0].variance) : 0.0;
+            const double scale = 1.0 + std::hypot(x, y) + std::hypot(xx, xy, yy);
+            const auto agrees = [](auto actual, auto expected, test::Tolerance tolerance) static { CHECK_THAT(actual, Catch::Matchers::RangeEquals(expected, tolerance)); };
+            agrees(std::array{found[row].value, found[row].slope.x, found[row].slope.y}, std::array{value + gained, x, y}, {.absolute = 1e-5 * scale});
+            agrees(std::array{found[row].curvature.x, found[row].curvature.y, found[row].curvature.z}, std::array{xx, xy, yy}, {.absolute = 1e-4 * scale});
+            agrees(std::array{found[row].variance, found[row].slope_variance}, std::array{variance, slope_variance}, {.relative = 0.03});
+        });
+    };
+    [&]<std::size_t... At>(std::index_sequence<At...>) { (examined.template operator()<operations[At]>(), ...); }(std::make_index_sequence<operations.size()>{});
+}
+
 TEST_CASE_METHOD(shading::Probes, "Patterns report the slope, mean and variance a pixel holds, and repeat over their period", "[gpu][shading][noise]") {
     constexpr auto patterns = magic_enum::enum_values<shading_pattern_case>();
-    constexpr float step = 0x1p-8F;
+    constexpr float step = 0x1p-11F;
     constexpr int period = 7;
     const auto pixel = GENERATE(std::array{0.25F, 0.0F, 0.0F, 0.25F}, std::array{0.9F, 0.3F, -0.05F, 0.15F}, std::array{4.0F, 0.0F, 0.0F, 4.0F});
     CAPTURE(pixel);
@@ -170,7 +289,7 @@ TEST_CASE_METHOD(shading::Probes, "Patterns report the slope, mean and variance 
         const double kept = averaged([=](const auto& item) { return std::pow(double(item.value) - mean, 2) + double(item.variance); });
         CHECK(std::abs(averaged([](const auto& item) { return double(item.value); }) - mean) <= 0.15 * std::sqrt(total));
         CHECK(std::abs(kept - total) <= 0.2 * total);
-        CHECK(averaged([](const auto& item) { return std::pow(double(item.value - item.mean), 2); }) <= 0.1 * total);
+        CHECK(averaged([](const auto& item) { return std::pow(double(item.value - item.mean), 2); }) <= 0.5 * averaged([](const auto& item) { return double(item.spread); }));
     };
     [&]<std::size_t... At>(std::index_sequence<At...>) { (examined.template operator()<patterns[At]>(), ...); }(std::make_index_sequence<patterns.size()>{});
 }

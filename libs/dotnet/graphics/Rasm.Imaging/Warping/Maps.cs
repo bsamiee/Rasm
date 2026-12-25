@@ -73,6 +73,10 @@ public closed record Displacement {
 
     public sealed record Bulge(float Amount, Vector2 Axes, ShortSideLength Radius) : Displacement;
 
+    public sealed record Brush(Vector2 Center, Vector2 Travel, ShortSideLength Radius, float Pressure, float Turn, float Falloff) : Displacement;
+
+    public sealed record EdgeCurl(ShortSideLength HalfHeight, float Band, float Curl, float Pinch) : Displacement;
+
     public sealed record Wave : Displacement {
         public WaveProfile Profile { get; }
         public int Count { get; }

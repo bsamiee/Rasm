@@ -271,11 +271,6 @@ struct Rock_section {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-static inline auto mirrored_slope(const float slope, const float ior) -> float {
-    const float sine = metal::min(1.0F, 2.0F * ior * slope / (1.0F + slope * slope));
-    return sine / (1.0F + metal::sqrt(1.0F - sine * sine));
-}
-
 static inline auto parted(const material_crystal_planes planes, const Crystallite crystal, const float3 axis, const Dual<3> mottle, const Surface_location at) -> Parting {
     constexpr float variation = 0.8F;
     const float opening = 0.5F * planes.width;
@@ -295,7 +290,7 @@ static inline auto sectioned(const material_rock_mineral mineral, const Crystall
     const bool distinct = crystal.population == 1.0F;
     const float2 cores = 0.5F + (crystal.draw.zw - 0.5F) * metal::rsqrt(crystal.population);
     const material_crystal_grain grain = mineral.grain;
-    const float3 stretch(1.0F / grain.length, 1.0F, 1.0F);
+    const float3 stretch(safe_div(1.0F, grain.length), 1.0F, 1.0F);
     const Wander cloud = grain.pitch > 0.0F && distinct ? wander<tone_octaves>(crystal.local * stretch, grain.pitch, tone_exponent, 1.0F, pixel, crystal.key) : Wander{float4(0.0F), metal::matrix<float, 3, 4>(0.0F)};
     const Dual<3> mottle(cloud.shift.x, crystal.frame * (stretch * float3(cloud.rate[0].x, cloud.rate[1].x, cloud.rate[2].x)));
     const float band = metal::max(metal::max(pixel * metal::length(mottle.slope), grain.width), FLT_MIN);
@@ -327,6 +322,8 @@ static inline auto sectioned(const material_rock_mineral mineral, const Crystall
         const float escape = mineral.ior - metal::sqrt(mineral.ior * mineral.ior - 1.0F) + mineral.luster_roughness * mineral.luster_roughness;
         const Facet planes = crystal.facet(metal::normalize(float3(broad.turn, cross.turn, 1.0F)), escape, at);
         const float steep = metal::length(planes.plane.slope) / metal::length(at.dx);
+        const float sine = metal::min(1.0F, 2.0F * mineral.ior * steep / (1.0F + steep * steep));
+        const float mirrored = safe_div(sine / (1.0F + metal::sqrt(1.0F - sine * sine)), steep, mineral.ior);
         const float returned = mineral.luster.a * planes.seen * metal::saturate(1.0F + 2.0F * grain.mottle * mottle.value) * (1.0F - metal::max(broad.opened, cross.opened)) * (1.0F - rim);
         const float3 luster = zoned(mineral.luster, mineral.luster_core, cores.y);
         auto inner = rock;
@@ -338,7 +335,7 @@ static inline auto sectioned(const material_rock_mineral mineral, const Crystall
         inner.conductor = float4(luster, returned);
         inner.edge = luster;
         inner.roughness = mineral.luster_roughness;
-        return Rock_section{inner, cut, returned > 0.0F ? planes.plane * safe_div(mirrored_slope(steep, mineral.ior), steep, mineral.ior) : Dual<2>(0.0F), crystal.phase, crystal.key};
+        return Rock_section{inner, cut, returned > 0.0F ? planes.plane * mirrored : Dual<2>(0.0F), crystal.phase, crystal.key};
     };
     return mineral.luster.a > 0.0F ? lustrous() : Rock_section{rock, cut, 0.0F, crystal.phase, crystal.key};
 }

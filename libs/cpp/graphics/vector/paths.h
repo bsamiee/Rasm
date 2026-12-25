@@ -162,7 +162,7 @@ typedef struct vector_segment {
 
 typedef struct vector_storage {
     uint32_t curves;
-    uint32_t tiles;
+    uint32_t tiles MEANING("Tiles of all shapes. The buffer holds one more, the empty tile 0");
     uint32_t references;
     uint32_t row_shapes;
     uint32_t mask_depth;
@@ -291,29 +291,28 @@ static inline bool vector_drawable(const vector_view view, const vector_storage 
            && simd_reduce_max(vector_tile_grid(view)) <= vector_grid_limit;
 }
 
-static inline vector_storage vector_arrange(const vector_view view, const vector_shape* const shapes, const vector_stroke* const strokes, vector_placement* const placements) {
-    vector_storage storage = {0U, 1U, 0U, 0U, 0U, 0U};
-    for (uint32_t index = 0U; index < view.shape_count; ++index) {
-        const vector_shape shape = shapes[index];
-        const vector_tile_range outline = vector_outline_tiles(view, shape, strokes);
-        const vector_tile_range topped = shape.over != vector_none ? vector_tiles_joined(outline, vector_outline_tiles(view, shapes[shape.over], strokes)) : outline;
-        const vector_tile_range shown = shape.mask < index ? vector_tiles_shared(topped, placements[shape.mask].shown) : topped;
-        const uint32_t nested = shape.mask < index ? placements[shape.mask].mask_depth : vector_none;
-        const uint32_t mask_depth = shape.mask == vector_none ? 0U : nested == vector_none ? vector_none : nested + 1U;
-        const uint32_t dash_count = shape.stroke != vector_none ? strokes[shape.stroke].dash_count : 0U;
-        const vector_placement placement = {outline, shown, storage.tiles, storage.curves, mask_depth, 0U};
-        const vector_storage next = {
-            storage.curves + shape.curve_count,
-            storage.tiles + outline.extent.x * outline.extent.y,
-            storage.references + (shape.drawn != 0U ? shown.extent.x * shown.extent.y : 0U),
-            storage.row_shapes + (shape.drawn != 0U ? shown.extent.y : 0U),
-            storage.mask_depth > mask_depth ? storage.mask_depth : mask_depth,
-            storage.dash_count > dash_count ? storage.dash_count : dash_count
-        };
-        placements[index] = placement;
-        storage = next;
-    }
-    return storage;
+MEANING("Places the shape after the ones before it, whose storage is given, and returns the storage up to and with it. Hosts fold it over all shapes from an empty storage")
+
+static inline vector_storage vector_arranged(
+    const vector_view view, const vector_shape* const shapes, const vector_stroke* const strokes, vector_placement* const placements, const vector_storage before, const uint32_t index) {
+    const vector_shape shape = shapes[index];
+    const vector_tile_range outline = vector_outline_tiles(view, shape, strokes);
+    const vector_tile_range topped = shape.over != vector_none ? vector_tiles_joined(outline, vector_outline_tiles(view, shapes[shape.over], strokes)) : outline;
+    const vector_tile_range shown = shape.mask < index ? vector_tiles_shared(topped, placements[shape.mask].shown) : topped;
+    const uint32_t nested = shape.mask < index ? placements[shape.mask].mask_depth : vector_none;
+    const uint32_t mask_depth = shape.mask == vector_none ? 0U : nested == vector_none ? vector_none : nested + 1U;
+    const uint32_t dash_count = shape.stroke != vector_none ? strokes[shape.stroke].dash_count : 0U;
+    const vector_placement placement = {outline, shown, before.tiles + 1U, before.curves, mask_depth, 0U};
+    const vector_storage after = {
+        before.curves + shape.curve_count,
+        before.tiles + outline.extent.x * outline.extent.y,
+        before.references + (shape.drawn != 0U ? shown.extent.x * shown.extent.y : 0U),
+        before.row_shapes + (shape.drawn != 0U ? shown.extent.y : 0U),
+        before.mask_depth > mask_depth ? before.mask_depth : mask_depth,
+        before.dash_count > dash_count ? before.dash_count : dash_count
+    };
+    placements[index] = placement;
+    return after;
 }
 
 #pragma clang unsafe_buffer_usage end

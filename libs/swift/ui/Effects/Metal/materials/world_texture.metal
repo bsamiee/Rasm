@@ -2,13 +2,14 @@
 #include "graphics/shading/surface_location.h"
 #include "graphics/shading/color.h"
 #include "graphics/shading/hash.h"
-#include "graphics/shading/instantiation.h"
 #include "graphics/shading/noise.h"
 #include "materials/surface_words.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 enum class Tile_map : uint { color, opaque, encoded_normal, signed_normal };
+
+constant uint tile_map [[function_constant(0)]];
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -23,7 +24,7 @@ static inline auto projection_for(const float3 normal, const uint axis) -> metal
     return metal::float3x3(safe_normalize(axis + 1U) * side, safe_normalize(axis + 2U), safe_normalize(axis) * side);
 }
 
-template <Tile_map Map, typename Tap>
+template <typename Tap>
 static inline auto hex_tiled(const Tap sample, const Surface_location at, const shader_world_texture record, const uint seed) -> float4 {
     const float2 uv = at.point.xy;
     const float2 triangle = float2(uv.x - uv.y * (1.0F / material_sqrt_three), uv.y * (2.0F / material_sqrt_three));
@@ -39,7 +40,7 @@ static inline auto hex_tiled(const Tap sample, const Surface_location at, const 
         const float2 offset = record.variation * random.yz;
         const float4 sampled = sample(turn * uv + offset, turn * at.dx.xy, turn * at.dy.xy);
         const auto normal = [&](const float3 decoded) { return premultiply(float4(metal::transpose(turn) * decoded.xy, decoded.z - 1.0F, sampled.a)); };
-        switch (Map) {
+        switch (Tile_map(tile_map)) {
         case Tile_map::color:
             return sampled;
         case Tile_map::opaque:
@@ -62,7 +63,6 @@ static inline auto hex_tiled(const Tap sample, const Surface_location at, const 
     output.write(premultiply(image.sample(texel, float2(pixel) + 0.5F)), pixel);
 }
 
-template <Tile_map Map>
 [[kernel]] void world_texture(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> positions [[texture(1)]],
     metal::texture2d<float, metal::access::read> normals [[texture(2)]],
@@ -71,7 +71,7 @@ template <Tile_map Map>
     metal::texture2d<uint, metal::access::read> charts [[texture(5)]],
     constant shader_world_texture& record [[buffer(0)]],
     const uint2 pixel [[thread_position_in_grid]]) {
-    constexpr bool normal_map = Map == Tile_map::encoded_normal || Map == Tile_map::signed_normal;
+    const bool normal_map = tile_map >= uint(Tile_map::encoded_normal);
     const float4 position = positions.read(pixel);
     const auto shade = [&]() {
         constexpr metal::sampler mipmapped(metal::coord::normalized, metal::address::repeat, metal::filter::linear, metal::mip_filter::linear, metal::max_anisotropy(8));
@@ -85,7 +85,7 @@ template <Tile_map Map>
         const auto project = [&](const uint axis) -> float4 {
             const auto frame = projection_for(world_normal, axis);
             const auto tap = [&](const float2 uv, const float2 du, const float2 dv) { return image.sample(mipmapped, uv, metal::gradient2d(du, dv)); };
-            const float4 result = hex_tiled<Map>(tap, metal::transpose(frame) * place, record, branch(object ^ record.seed, axis));
+            const float4 result = hex_tiled(tap, metal::transpose(frame) * place, record, branch(object ^ record.seed, axis));
             const auto transported = [&] {
                 const float3 detail = frame * float3(result.xy, 0.0F);
                 return float4(detail + world_normal * (result.z - metal::dot(world_normal, detail)), result.a);
@@ -98,8 +98,3 @@ template <Tile_map Map>
     };
     output.write(position.w > 0.0F && present(position) ? shade() : float4(0.0F), pixel);
 }
-
-INSTANTIATE_KERNEL("world_texture_color", world_texture, Tile_map::color);
-INSTANTIATE_KERNEL("world_texture_opaque", world_texture, Tile_map::opaque);
-INSTANTIATE_KERNEL("world_texture_normal", world_texture, Tile_map::encoded_normal);
-INSTANTIATE_KERNEL("world_texture_signed_normal", world_texture, Tile_map::signed_normal);

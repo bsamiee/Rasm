@@ -10,13 +10,21 @@ enum { material_cell_corners = 32, material_cell_units = 16, material_unit_divis
 
 typedef enum material_tessellation : uint32_t { material_tessellation_cell, material_tessellation_ashlar, material_tessellation_fan } material_tessellation;
 
+typedef struct material_cell_corner {
+    packed_float4 reach PARAMETER(parameter_unit_one, -64.0F, 64.0F, "Place of the corner: lengths and heights of a unit across, then lengths and heights up");
+    float bulge PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Bulge of the side that leaves it: tangent of a quarter of its arc, 0 straight");
+} material_cell_corner;
+
+typedef struct material_cell_part {
+    uint32_t sides PARAMETER(parameter_unit_one, 0, material_cell_corners, "Corners the unit takes in turn, 2 spanning a rectangle and 0 for no unit");
+    packed_float2 pitch PARAMETER(parameter_unit_one, 0.0F, 64.0F, "Lengths and heights across after which the unit repeats by itself, as in courses of their own width, 0 to repeat with the cell");
+} material_cell_part;
+
 typedef struct material_cell {
-    packed_float4 corners MEANING("Corners of each unit in turn, from x toward y: lengths and heights of a unit across, then lengths and heights up")[material_cell_corners];
-    float bulges MEANING("Bulge of the side leaving each corner: tangent of a quarter of its arc")[material_cell_corners];
-    uint8_t sides MEANING("Corners each unit takes in turn, 2 spanning a rectangle and 0 for no unit")[material_cell_units];
-    packed_float2 pitches MEANING("Lengths and heights across after which a unit repeats by itself, as in courses of their own width, 0 to repeat with the cell")[material_cell_units];
-    packed_float4 along MEANING("First step after which the cell repeats, in the terms of the corners");
-    packed_float4 up MEANING("Second step after which the cell repeats");
+    material_cell_corner corners MEANING("Corners of each unit in turn, from x toward y")[material_cell_corners];
+    material_cell_part parts MEANING("Units of the cell")[material_cell_units];
+    packed_float4 along PARAMETER(parameter_unit_one, -64.0F, 64.0F, "First step after which the cell repeats, in the terms of the corners");
+    packed_float4 up PARAMETER(parameter_unit_one, -64.0F, 64.0F, "Second step after which the cell repeats");
     float ratio PARAMETER(parameter_unit_one, 0.0F, 64.0F, "Heights a length must span for the pattern to close, joints widening around other units, 0 for any");
 } material_cell;
 
@@ -41,7 +49,7 @@ typedef struct material_breaks {
     float size PARAMETER(parameter_unit_meter, 0.0F, 0.5F, "Diameter of the largest break") USUAL(0.004F, 0.04F);
     float slope PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Depth of a break over its radius") USUAL(0.2F, 0.6F);
     float jag PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Standard deviation of a broken face over the depth of its break") USUAL(0.1F, 0.4F);
-    float raggedness PARAMETER(parameter_unit_one, 0.0F, 0.95F, "Height each halving keeps on a broken face") USUAL(0.5F, 0.7F);
+    float raggedness PARAMETER(parameter_unit_one, 0.0F, 0.95F, "Height each halving keeps on a broken face") USUAL(0.5F, 0.6F);
     uint32_t halvings PARAMETER(parameter_unit_one, 0, 6, "Halvings from the largest break to the smallest, each size taking an equal share");
 #ifdef __METAL_VERSION__
     auto lost(const Dual<2> edge, const float2 toward, const Surface_location stock, const uint key) const -> Dual<2>;
@@ -70,7 +78,7 @@ typedef struct ROLE(finish, 1.0F) material_units {
     material_edge_section edge;
     simd_float2 lap PARAMETER(parameter_unit_radian, -0.5F, 0.5F, "Slope every unit leans at, each lying on the next");
     simd_float2 origin PARAMETER(parameter_unit_meter, -1000.0F, 1000.0F, "Place of the first unit");
-    simd_float4 cut PARAMETER(parameter_unit_meter, 0.0F, 1000.0F, "Size of the raw block units are cut from, 0 leaving each where it lies");
+    packed_float3 cut PARAMETER(parameter_unit_meter, 0.0F, 1000.0F, "Size of the raw block units are cut from, 0 leaving each where it lies");
     uint32_t turns PARAMETER(parameter_unit_one, 0, 4, "Ways a unit fits its place, each as likely");
     uint32_t divisions PARAMETER(parameter_unit_one, 0, material_unit_divisions, "Halvings of a block of random ashlar, 4 at most, or rings of setts in a fan");
     material_tessellation tessellation;
@@ -87,34 +95,34 @@ typedef struct ROLE(finish, 1.0F) material_units {
 
 // --- [COURSED]
 
-PRESET material_cell material_cell_running = {.corners = {{0.0F, 0.0F, 0.0F, 0.0F}, {1.0F, 0.0F, 0.0F, 1.0F}}, .sides = {2U}, .along = {1.0F, 0.0F, 0.0F, 0.0F}, .up = {0.5F, 0.0F, 0.0F, 1.0F}};
-PRESET material_cell material_cell_third = {.corners = {{0.0F, 0.0F, 0.0F, 0.0F}, {1.0F, 0.0F, 0.0F, 1.0F}}, .sides = {2U}, .along = {1.0F, 0.0F, 0.0F, 0.0F}, .up = {1.0F / 3.0F, 0.0F, 0.0F, 1.0F}};
-PRESET material_cell material_cell_stack = {.corners = {{0.0F, 0.0F, 0.0F, 0.0F}, {1.0F, 0.0F, 0.0F, 1.0F}}, .sides = {2U}, .along = {1.0F, 0.0F, 0.0F, 0.0F}, .up = {0.0F, 0.0F, 0.0F, 1.0F}};
-PRESET material_cell material_cell_header = {.corners = {{0.0F, 0.0F, 0.0F, 0.0F}, {0.5F, 0.0F, 0.0F, 1.0F}}, .sides = {2U}, .along = {0.5F, 0.0F, 0.0F, 0.0F}, .up = {0.25F, 0.0F, 0.0F, 1.0F}};
-PRESET material_cell material_cell_soldier = {.corners = {{0.0F, 0.0F, 0.0F, 0.0F}, {1.0F, 0.0F, 0.0F, 1.0F}, {0.0F, 0.0F, 0.0F, 1.0F}, {0.0F, 1.0F, 1.0F, 1.0F}}, .sides = {2U, 2U}, .pitches = {{1.0F, 0.0F}, {0.0F, 1.0F}}, .along = {1.0F, 0.0F, 0.0F, 0.0F}, .up = {0.0F, 0.0F, 1.0F, 1.0F}};
-PRESET material_cell material_cell_flemish = {.corners = {{0.0F, 0.0F, 0.0F, 0.0F}, {1.0F, 0.0F, 0.0F, 1.0F}, {1.0F, 0.0F, 0.0F, 0.0F}, {1.5F, 0.0F, 0.0F, 1.0F}}, .sides = {2U, 2U}, .along = {1.5F, 0.0F, 0.0F, 0.0F}, .up = {0.75F, 0.0F, 0.0F, 1.0F}};
-PRESET material_cell material_cell_monk = {.corners = {{0.0F, 0.0F, 0.0F, 0.0F}, {1.0F, 0.0F, 0.0F, 1.0F}, {1.0F, 0.0F, 0.0F, 0.0F}, {2.0F, 0.0F, 0.0F, 1.0F}, {2.0F, 0.0F, 0.0F, 0.0F}, {2.5F, 0.0F, 0.0F, 1.0F}}, .sides = {2U, 2U, 2U}, .along = {2.5F, 0.0F, 0.0F, 0.0F}, .up = {1.25F, 0.0F, 0.0F, 1.0F}};
-PRESET material_cell material_cell_sussex = {.corners = {{0.0F, 0.0F, 0.0F, 0.0F}, {1.0F, 0.0F, 0.0F, 1.0F}, {1.0F, 0.0F, 0.0F, 0.0F}, {2.0F, 0.0F, 0.0F, 1.0F}, {2.0F, 0.0F, 0.0F, 0.0F}, {3.0F, 0.0F, 0.0F, 1.0F}, {3.0F, 0.0F, 0.0F, 0.0F}, {3.5F, 0.0F, 0.0F, 1.0F}}, .sides = {2U, 2U, 2U, 2U}, .along = {3.5F, 0.0F, 0.0F, 0.0F}, .up = {1.75F, 0.0F, 0.0F, 1.0F}};
-PRESET material_cell material_cell_english = {.corners = {{0.0F, 0.0F, 0.0F, 0.0F}, {1.0F, 0.0F, 0.0F, 1.0F}, {-0.25F, 0.0F, 0.0F, 1.0F}, {0.25F, 0.0F, 0.0F, 2.0F}, {0.25F, 0.0F, 0.0F, 1.0F}, {0.75F, 0.0F, 0.0F, 2.0F}}, .sides = {2U, 2U, 2U}, .along = {1.0F, 0.0F, 0.0F, 0.0F}, .up = {0.0F, 0.0F, 0.0F, 2.0F}};
-PRESET material_cell material_cell_dutch = {.corners = {{0.0F, 0.0F, 0.0F, 0.0F}, {1.0F, 0.0F, 0.0F, 1.0F}, {-0.25F, 0.0F, 0.0F, 1.0F}, {0.25F, 0.0F, 0.0F, 2.0F}, {0.25F, 0.0F, 0.0F, 1.0F}, {0.75F, 0.0F, 0.0F, 2.0F}}, .sides = {2U, 2U, 2U}, .along = {1.0F, 0.0F, 0.0F, 0.0F}, .up = {0.5F, 0.0F, 0.0F, 2.0F}};
-PRESET material_cell material_cell_garden = {.corners = {{0.0F, 0.0F, 0.0F, 0.0F}, {1.0F, 0.0F, 0.0F, 1.0F}, {0.5F, 0.0F, 0.0F, 1.0F}, {1.5F, 0.0F, 0.0F, 2.0F}, {0.0F, 0.0F, 0.0F, 2.0F}, {1.0F, 0.0F, 0.0F, 3.0F}, {-0.25F, 0.0F, 0.0F, 3.0F}, {0.25F, 0.0F, 0.0F, 4.0F}, {0.25F, 0.0F, 0.0F, 3.0F}, {0.75F, 0.0F, 0.0F, 4.0F}}, .sides = {2U, 2U, 2U, 2U, 2U}, .along = {1.0F, 0.0F, 0.0F, 0.0F}, .up = {0.0F, 0.0F, 0.0F, 4.0F}};
-PRESET material_cell material_cell_common = {.corners = {{0.0F, 0.0F, 0.0F, 0.0F}, {1.0F, 0.0F, 0.0F, 1.0F}, {0.5F, 0.0F, 0.0F, 1.0F}, {1.5F, 0.0F, 0.0F, 2.0F}, {0.0F, 0.0F, 0.0F, 2.0F}, {1.0F, 0.0F, 0.0F, 3.0F}, {0.5F, 0.0F, 0.0F, 3.0F}, {1.5F, 0.0F, 0.0F, 4.0F}, {0.0F, 0.0F, 0.0F, 4.0F}, {1.0F, 0.0F, 0.0F, 5.0F}, {-0.25F, 0.0F, 0.0F, 5.0F}, {0.25F, 0.0F, 0.0F, 6.0F}, {0.25F, 0.0F, 0.0F, 5.0F}, {0.75F, 0.0F, 0.0F, 6.0F}}, .sides = {2U, 2U, 2U, 2U, 2U, 2U, 2U}, .along = {1.0F, 0.0F, 0.0F, 0.0F}, .up = {0.0F, 0.0F, 0.0F, 6.0F}};
+PRESET material_cell material_cell_running = {.corners = {{.reach = {0.0F, 0.0F, 0.0F, 0.0F}}, {.reach = {1.0F, 0.0F, 0.0F, 1.0F}}}, .parts = {{.sides = 2U}}, .along = {1.0F, 0.0F, 0.0F, 0.0F}, .up = {0.5F, 0.0F, 0.0F, 1.0F}};
+PRESET material_cell material_cell_third = {.corners = {{.reach = {0.0F, 0.0F, 0.0F, 0.0F}}, {.reach = {1.0F, 0.0F, 0.0F, 1.0F}}}, .parts = {{.sides = 2U}}, .along = {1.0F, 0.0F, 0.0F, 0.0F}, .up = {1.0F / 3.0F, 0.0F, 0.0F, 1.0F}};
+PRESET material_cell material_cell_stack = {.corners = {{.reach = {0.0F, 0.0F, 0.0F, 0.0F}}, {.reach = {1.0F, 0.0F, 0.0F, 1.0F}}}, .parts = {{.sides = 2U}}, .along = {1.0F, 0.0F, 0.0F, 0.0F}, .up = {0.0F, 0.0F, 0.0F, 1.0F}};
+PRESET material_cell material_cell_header = {.corners = {{.reach = {0.0F, 0.0F, 0.0F, 0.0F}}, {.reach = {0.5F, 0.0F, 0.0F, 1.0F}}}, .parts = {{.sides = 2U}}, .along = {0.5F, 0.0F, 0.0F, 0.0F}, .up = {0.25F, 0.0F, 0.0F, 1.0F}};
+PRESET material_cell material_cell_soldier = {.corners = {{.reach = {0.0F, 0.0F, 0.0F, 0.0F}}, {.reach = {1.0F, 0.0F, 0.0F, 1.0F}}, {.reach = {0.0F, 0.0F, 0.0F, 1.0F}}, {.reach = {0.0F, 1.0F, 1.0F, 1.0F}}}, .parts = {{.sides = 2U, .pitch = {1.0F, 0.0F}}, {.sides = 2U, .pitch = {0.0F, 1.0F}}}, .along = {1.0F, 0.0F, 0.0F, 0.0F}, .up = {0.0F, 0.0F, 1.0F, 1.0F}};
+PRESET material_cell material_cell_flemish = {.corners = {{.reach = {0.0F, 0.0F, 0.0F, 0.0F}}, {.reach = {1.0F, 0.0F, 0.0F, 1.0F}}, {.reach = {1.0F, 0.0F, 0.0F, 0.0F}}, {.reach = {1.5F, 0.0F, 0.0F, 1.0F}}}, .parts = {{.sides = 2U}, {.sides = 2U}}, .along = {1.5F, 0.0F, 0.0F, 0.0F}, .up = {0.75F, 0.0F, 0.0F, 1.0F}};
+PRESET material_cell material_cell_monk = {.corners = {{.reach = {0.0F, 0.0F, 0.0F, 0.0F}}, {.reach = {1.0F, 0.0F, 0.0F, 1.0F}}, {.reach = {1.0F, 0.0F, 0.0F, 0.0F}}, {.reach = {2.0F, 0.0F, 0.0F, 1.0F}}, {.reach = {2.0F, 0.0F, 0.0F, 0.0F}}, {.reach = {2.5F, 0.0F, 0.0F, 1.0F}}}, .parts = {{.sides = 2U}, {.sides = 2U}, {.sides = 2U}}, .along = {2.5F, 0.0F, 0.0F, 0.0F}, .up = {1.25F, 0.0F, 0.0F, 1.0F}};
+PRESET material_cell material_cell_sussex = {.corners = {{.reach = {0.0F, 0.0F, 0.0F, 0.0F}}, {.reach = {1.0F, 0.0F, 0.0F, 1.0F}}, {.reach = {1.0F, 0.0F, 0.0F, 0.0F}}, {.reach = {2.0F, 0.0F, 0.0F, 1.0F}}, {.reach = {2.0F, 0.0F, 0.0F, 0.0F}}, {.reach = {3.0F, 0.0F, 0.0F, 1.0F}}, {.reach = {3.0F, 0.0F, 0.0F, 0.0F}}, {.reach = {3.5F, 0.0F, 0.0F, 1.0F}}}, .parts = {{.sides = 2U}, {.sides = 2U}, {.sides = 2U}, {.sides = 2U}}, .along = {3.5F, 0.0F, 0.0F, 0.0F}, .up = {1.75F, 0.0F, 0.0F, 1.0F}};
+PRESET material_cell material_cell_english = {.corners = {{.reach = {0.0F, 0.0F, 0.0F, 0.0F}}, {.reach = {1.0F, 0.0F, 0.0F, 1.0F}}, {.reach = {-0.25F, 0.0F, 0.0F, 1.0F}}, {.reach = {0.25F, 0.0F, 0.0F, 2.0F}}, {.reach = {0.25F, 0.0F, 0.0F, 1.0F}}, {.reach = {0.75F, 0.0F, 0.0F, 2.0F}}}, .parts = {{.sides = 2U}, {.sides = 2U}, {.sides = 2U}}, .along = {1.0F, 0.0F, 0.0F, 0.0F}, .up = {0.0F, 0.0F, 0.0F, 2.0F}};
+PRESET material_cell material_cell_dutch = {.corners = {{.reach = {0.0F, 0.0F, 0.0F, 0.0F}}, {.reach = {1.0F, 0.0F, 0.0F, 1.0F}}, {.reach = {-0.25F, 0.0F, 0.0F, 1.0F}}, {.reach = {0.25F, 0.0F, 0.0F, 2.0F}}, {.reach = {0.25F, 0.0F, 0.0F, 1.0F}}, {.reach = {0.75F, 0.0F, 0.0F, 2.0F}}}, .parts = {{.sides = 2U}, {.sides = 2U}, {.sides = 2U}}, .along = {1.0F, 0.0F, 0.0F, 0.0F}, .up = {0.5F, 0.0F, 0.0F, 2.0F}};
+PRESET material_cell material_cell_garden = {.corners = {{.reach = {0.0F, 0.0F, 0.0F, 0.0F}}, {.reach = {1.0F, 0.0F, 0.0F, 1.0F}}, {.reach = {0.5F, 0.0F, 0.0F, 1.0F}}, {.reach = {1.5F, 0.0F, 0.0F, 2.0F}}, {.reach = {0.0F, 0.0F, 0.0F, 2.0F}}, {.reach = {1.0F, 0.0F, 0.0F, 3.0F}}, {.reach = {-0.25F, 0.0F, 0.0F, 3.0F}}, {.reach = {0.25F, 0.0F, 0.0F, 4.0F}}, {.reach = {0.25F, 0.0F, 0.0F, 3.0F}}, {.reach = {0.75F, 0.0F, 0.0F, 4.0F}}}, .parts = {{.sides = 2U}, {.sides = 2U}, {.sides = 2U}, {.sides = 2U}, {.sides = 2U}}, .along = {1.0F, 0.0F, 0.0F, 0.0F}, .up = {0.0F, 0.0F, 0.0F, 4.0F}};
+PRESET material_cell material_cell_common = {.corners = {{.reach = {0.0F, 0.0F, 0.0F, 0.0F}}, {.reach = {1.0F, 0.0F, 0.0F, 1.0F}}, {.reach = {0.5F, 0.0F, 0.0F, 1.0F}}, {.reach = {1.5F, 0.0F, 0.0F, 2.0F}}, {.reach = {0.0F, 0.0F, 0.0F, 2.0F}}, {.reach = {1.0F, 0.0F, 0.0F, 3.0F}}, {.reach = {0.5F, 0.0F, 0.0F, 3.0F}}, {.reach = {1.5F, 0.0F, 0.0F, 4.0F}}, {.reach = {0.0F, 0.0F, 0.0F, 4.0F}}, {.reach = {1.0F, 0.0F, 0.0F, 5.0F}}, {.reach = {-0.25F, 0.0F, 0.0F, 5.0F}}, {.reach = {0.25F, 0.0F, 0.0F, 6.0F}}, {.reach = {0.25F, 0.0F, 0.0F, 5.0F}}, {.reach = {0.75F, 0.0F, 0.0F, 6.0F}}}, .parts = {{.sides = 2U}, {.sides = 2U}, {.sides = 2U}, {.sides = 2U}, {.sides = 2U}, {.sides = 2U}, {.sides = 2U}}, .along = {1.0F, 0.0F, 0.0F, 0.0F}, .up = {0.0F, 0.0F, 0.0F, 6.0F}};
 
 // --- [WOVEN]
 
-PRESET material_cell material_cell_herringbone = {.corners = {{0.0F, 0.0F, 0.0F, 0.0F}, {1.0F, 0.0F, 0.0F, 1.0F}, {1.0F, 0.0F, 0.0F, 0.0F}, {1.0F, 1.0F, 1.0F, 0.0F}}, .sides = {2U, 2U}, .along = {0.0F, -1.0F, 0.0F, 1.0F}, .up = {1.0F, 1.0F, 1.0F, -1.0F}};
-PRESET material_cell material_cell_basket = {.corners = {{0.0F, 0.0F, 0.0F, 0.0F}, {1.0F, 0.0F, 0.0F, 1.0F}, {0.0F, 0.0F, 0.0F, 1.0F}, {1.0F, 0.0F, 0.0F, 2.0F}, {1.0F, 0.0F, 0.0F, 0.0F}, {1.0F, 1.0F, 1.0F, 0.0F}, {1.0F, 1.0F, 0.0F, 0.0F}, {1.0F, 2.0F, 1.0F, 0.0F}}, .sides = {2U, 2U, 2U, 2U}, .along = {1.0F, 2.0F, 0.0F, 0.0F}, .up = {1.0F, 0.0F, 1.0F, 0.0F}, .ratio = 2.0F};
-PRESET material_cell material_cell_triple_basket = {.corners = {{0.0F, 0.0F, 0.0F, 0.0F}, {1.0F, 0.0F, 0.0F, 1.0F}, {0.0F, 0.0F, 0.0F, 1.0F}, {1.0F, 0.0F, 0.0F, 2.0F}, {0.0F, 0.0F, 0.0F, 2.0F}, {1.0F, 0.0F, 0.0F, 3.0F}, {1.0F, 0.0F, 0.0F, 0.0F}, {1.0F, 1.0F, 1.0F, 0.0F}, {1.0F, 1.0F, 0.0F, 0.0F}, {1.0F, 2.0F, 1.0F, 0.0F}, {1.0F, 2.0F, 0.0F, 0.0F}, {1.0F, 3.0F, 1.0F, 0.0F}}, .sides = {2U, 2U, 2U, 2U, 2U, 2U}, .along = {1.0F, 3.0F, 0.0F, 0.0F}, .up = {1.0F, 0.0F, 1.0F, 0.0F}, .ratio = 3.0F};
-PRESET material_cell material_cell_pinwheel = {.corners = {{0.0F, 0.0F, 0.0F, 0.0F}, {1.0F, 0.0F, 0.0F, 1.0F}, {1.0F, 0.0F, 0.0F, 0.0F}, {1.0F, 1.0F, 1.0F, 0.0F}, {0.0F, 1.0F, 1.0F, 0.0F}, {1.0F, 1.0F, 1.0F, 1.0F}, {0.0F, 0.0F, 0.0F, 1.0F}, {0.0F, 1.0F, 1.0F, 1.0F}, {0.0F, 1.0F, 0.0F, 1.0F}, {1.0F, 0.0F, 1.0F, 0.0F}}, .sides = {2U, 2U, 2U, 2U, 2U}, .along = {1.0F, 1.0F, 0.0F, 0.0F}, .up = {0.0F, 0.0F, 1.0F, 1.0F}};
-PRESET material_cell material_cell_versailles = {.corners = {{0.0F, 0.0F, 0.0F, 0.0F}, {1.0F, 0.0F, 0.0F, 2.0F}, {1.0F, 0.0F, 0.0F, 0.0F}, {2.0F, 0.0F, 0.0F, 2.0F}, {2.0F, 0.0F, 0.0F, 0.0F}, {4.0F, 0.0F, 0.0F, 2.0F}, {4.0F, 0.0F, 0.0F, 0.0F}, {6.0F, 0.0F, 0.0F, 2.0F}, {12.0F, 0.0F, 0.0F, 0.0F}, {15.0F, 0.0F, 0.0F, 3.0F}, {15.0F, 0.0F, 0.0F, 0.0F}, {18.0F, 0.0F, 0.0F, 2.0F}}, .sides = {2U, 2U, 2U, 2U, 2U, 2U}, .along = {27.0F, 0.0F, 0.0F, 0.0F}, .up = {21.0F, 0.0F, 0.0F, 1.0F}};
+PRESET material_cell material_cell_herringbone = {.corners = {{.reach = {0.0F, 0.0F, 0.0F, 0.0F}}, {.reach = {1.0F, 0.0F, 0.0F, 1.0F}}, {.reach = {1.0F, 0.0F, 0.0F, 0.0F}}, {.reach = {1.0F, 1.0F, 1.0F, 0.0F}}}, .parts = {{.sides = 2U}, {.sides = 2U}}, .along = {0.0F, -1.0F, 0.0F, 1.0F}, .up = {1.0F, 1.0F, 1.0F, -1.0F}};
+PRESET material_cell material_cell_basket = {.corners = {{.reach = {0.0F, 0.0F, 0.0F, 0.0F}}, {.reach = {1.0F, 0.0F, 0.0F, 1.0F}}, {.reach = {0.0F, 0.0F, 0.0F, 1.0F}}, {.reach = {1.0F, 0.0F, 0.0F, 2.0F}}, {.reach = {1.0F, 0.0F, 0.0F, 0.0F}}, {.reach = {1.0F, 1.0F, 1.0F, 0.0F}}, {.reach = {1.0F, 1.0F, 0.0F, 0.0F}}, {.reach = {1.0F, 2.0F, 1.0F, 0.0F}}}, .parts = {{.sides = 2U}, {.sides = 2U}, {.sides = 2U}, {.sides = 2U}}, .along = {1.0F, 2.0F, 0.0F, 0.0F}, .up = {1.0F, 0.0F, 1.0F, 0.0F}, .ratio = 2.0F};
+PRESET material_cell material_cell_triple_basket = {.corners = {{.reach = {0.0F, 0.0F, 0.0F, 0.0F}}, {.reach = {1.0F, 0.0F, 0.0F, 1.0F}}, {.reach = {0.0F, 0.0F, 0.0F, 1.0F}}, {.reach = {1.0F, 0.0F, 0.0F, 2.0F}}, {.reach = {0.0F, 0.0F, 0.0F, 2.0F}}, {.reach = {1.0F, 0.0F, 0.0F, 3.0F}}, {.reach = {1.0F, 0.0F, 0.0F, 0.0F}}, {.reach = {1.0F, 1.0F, 1.0F, 0.0F}}, {.reach = {1.0F, 1.0F, 0.0F, 0.0F}}, {.reach = {1.0F, 2.0F, 1.0F, 0.0F}}, {.reach = {1.0F, 2.0F, 0.0F, 0.0F}}, {.reach = {1.0F, 3.0F, 1.0F, 0.0F}}}, .parts = {{.sides = 2U}, {.sides = 2U}, {.sides = 2U}, {.sides = 2U}, {.sides = 2U}, {.sides = 2U}}, .along = {1.0F, 3.0F, 0.0F, 0.0F}, .up = {1.0F, 0.0F, 1.0F, 0.0F}, .ratio = 3.0F};
+PRESET material_cell material_cell_pinwheel = {.corners = {{.reach = {0.0F, 0.0F, 0.0F, 0.0F}}, {.reach = {1.0F, 0.0F, 0.0F, 1.0F}}, {.reach = {1.0F, 0.0F, 0.0F, 0.0F}}, {.reach = {1.0F, 1.0F, 1.0F, 0.0F}}, {.reach = {0.0F, 1.0F, 1.0F, 0.0F}}, {.reach = {1.0F, 1.0F, 1.0F, 1.0F}}, {.reach = {0.0F, 0.0F, 0.0F, 1.0F}}, {.reach = {0.0F, 1.0F, 1.0F, 1.0F}}, {.reach = {0.0F, 1.0F, 0.0F, 1.0F}}, {.reach = {1.0F, 0.0F, 1.0F, 0.0F}}}, .parts = {{.sides = 2U}, {.sides = 2U}, {.sides = 2U}, {.sides = 2U}, {.sides = 2U}}, .along = {1.0F, 1.0F, 0.0F, 0.0F}, .up = {0.0F, 0.0F, 1.0F, 1.0F}};
+PRESET material_cell material_cell_versailles = {.corners = {{.reach = {0.0F, 0.0F, 0.0F, 0.0F}}, {.reach = {1.0F, 0.0F, 0.0F, 2.0F}}, {.reach = {1.0F, 0.0F, 0.0F, 0.0F}}, {.reach = {2.0F, 0.0F, 0.0F, 2.0F}}, {.reach = {2.0F, 0.0F, 0.0F, 0.0F}}, {.reach = {4.0F, 0.0F, 0.0F, 2.0F}}, {.reach = {4.0F, 0.0F, 0.0F, 0.0F}}, {.reach = {6.0F, 0.0F, 0.0F, 2.0F}}, {.reach = {12.0F, 0.0F, 0.0F, 0.0F}}, {.reach = {15.0F, 0.0F, 0.0F, 3.0F}}, {.reach = {15.0F, 0.0F, 0.0F, 0.0F}}, {.reach = {18.0F, 0.0F, 0.0F, 2.0F}}}, .parts = {{.sides = 2U}, {.sides = 2U}, {.sides = 2U}, {.sides = 2U}, {.sides = 2U}, {.sides = 2U}}, .along = {27.0F, 0.0F, 0.0F, 0.0F}, .up = {21.0F, 0.0F, 0.0F, 1.0F}};
 
 // --- [POLYGONAL]
 
-PRESET material_cell material_cell_chevron = {.corners = {{0.0F, 0.0F, 0.0F, 0.0F}, {1.0F, 0.0F, 1.0F, 0.0F}, {1.0F, 0.0F, 1.0F, 1.0F}, {0.0F, 0.0F, 0.0F, 1.0F}, {1.0F, 0.0F, 1.0F, 0.0F}, {2.0F, 0.0F, 0.0F, 0.0F}, {2.0F, 0.0F, 0.0F, 1.0F}, {1.0F, 0.0F, 1.0F, 1.0F}}, .sides = {4U, 4U}, .along = {2.0F, 0.0F, 0.0F, 0.0F}, .up = {0.0F, 0.0F, 0.0F, 1.0F}};
-PRESET material_cell material_cell_hexagon = {.corners = {{0.0F, 0.0F, 0.0F, 0.0F}, {0.5F, 0.0F, 0.0F, -0.25F}, {1.0F, 0.0F, 0.0F, 0.0F}, {1.0F, 0.0F, 0.0F, 0.75F}, {0.5F, 0.0F, 0.0F, 1.0F}, {0.0F, 0.0F, 0.0F, 0.75F}}, .sides = {6U}, .along = {1.0F, 0.0F, 0.0F, 0.0F}, .up = {0.5F, 0.0F, 0.0F, 1.0F}};
-PRESET material_cell material_cell_rubble = {.corners = {{0.0F, 0.0F, 0.0F, 0.0F}, {0.5F, 0.0F, 0.0F, 0.0F}, {1.0F, 0.0F, 0.0F, 0.0F}, {1.0F, 0.0F, 0.0F, 1.0F}, {0.5F, 0.0F, 0.0F, 1.0F}, {0.0F, 0.0F, 0.0F, 1.0F}}, .sides = {6U}, .along = {1.0F, 0.0F, 0.0F, 0.0F}, .up = {0.5F, 0.0F, 0.0F, 1.0F}};
-PRESET material_cell material_cell_octagon = {.corners = {{0.29289322F, 0.0F, 0.0F, 0.0F}, {0.70710678F, 0.0F, 0.0F, 0.0F}, {1.0F, 0.0F, 0.0F, 0.29289322F}, {1.0F, 0.0F, 0.0F, 0.70710678F}, {0.70710678F, 0.0F, 0.0F, 1.0F}, {0.29289322F, 0.0F, 0.0F, 1.0F}, {0.0F, 0.0F, 0.0F, 0.70710678F}, {0.0F, 0.0F, 0.0F, 0.29289322F}, {1.0F, 0.0F, 0.0F, -0.29289322F}, {1.29289322F, 0.0F, 0.0F, 0.0F}, {1.0F, 0.0F, 0.0F, 0.29289322F}, {0.70710678F, 0.0F, 0.0F, 0.0F}}, .sides = {8U, 4U}, .along = {1.0F, 0.0F, 0.0F, 0.0F}, .up = {0.0F, 0.0F, 0.0F, 1.0F}};
-PRESET material_cell material_cell_scale = {.corners = {{0.0F, 0.0F, 0.0F, 0.0F}, {0.5F, 0.0F, 0.0F, -0.5F}, {1.0F, 0.0F, 0.0F, 0.0F}, {0.5F, 0.0F, 0.0F, 0.5F}}, .bulges = {-0.41421356F, -0.41421356F, 0.41421356F, 0.41421356F}, .sides = {4U}, .along = {1.0F, 0.0F, 0.0F, 0.0F}, .up = {0.5F, 0.0F, 0.0F, 0.5F}};
+PRESET material_cell material_cell_chevron = {.corners = {{.reach = {0.0F, 0.0F, 0.0F, 0.0F}}, {.reach = {1.0F, 0.0F, 1.0F, 0.0F}}, {.reach = {1.0F, 0.0F, 1.0F, 1.0F}}, {.reach = {0.0F, 0.0F, 0.0F, 1.0F}}, {.reach = {1.0F, 0.0F, 1.0F, 0.0F}}, {.reach = {2.0F, 0.0F, 0.0F, 0.0F}}, {.reach = {2.0F, 0.0F, 0.0F, 1.0F}}, {.reach = {1.0F, 0.0F, 1.0F, 1.0F}}}, .parts = {{.sides = 4U}, {.sides = 4U}}, .along = {2.0F, 0.0F, 0.0F, 0.0F}, .up = {0.0F, 0.0F, 0.0F, 1.0F}};
+PRESET material_cell material_cell_hexagon = {.corners = {{.reach = {0.0F, 0.0F, 0.0F, 0.0F}}, {.reach = {0.5F, 0.0F, 0.0F, -0.25F}}, {.reach = {1.0F, 0.0F, 0.0F, 0.0F}}, {.reach = {1.0F, 0.0F, 0.0F, 0.75F}}, {.reach = {0.5F, 0.0F, 0.0F, 1.0F}}, {.reach = {0.0F, 0.0F, 0.0F, 0.75F}}}, .parts = {{.sides = 6U}}, .along = {1.0F, 0.0F, 0.0F, 0.0F}, .up = {0.5F, 0.0F, 0.0F, 1.0F}};
+PRESET material_cell material_cell_rubble = {.corners = {{.reach = {0.0F, 0.0F, 0.0F, 0.0F}}, {.reach = {0.5F, 0.0F, 0.0F, 0.0F}}, {.reach = {1.0F, 0.0F, 0.0F, 0.0F}}, {.reach = {1.0F, 0.0F, 0.0F, 1.0F}}, {.reach = {0.5F, 0.0F, 0.0F, 1.0F}}, {.reach = {0.0F, 0.0F, 0.0F, 1.0F}}}, .parts = {{.sides = 6U}}, .along = {1.0F, 0.0F, 0.0F, 0.0F}, .up = {0.5F, 0.0F, 0.0F, 1.0F}};
+PRESET material_cell material_cell_octagon = {.corners = {{.reach = {0.29289322F, 0.0F, 0.0F, 0.0F}}, {.reach = {0.70710678F, 0.0F, 0.0F, 0.0F}}, {.reach = {1.0F, 0.0F, 0.0F, 0.29289322F}}, {.reach = {1.0F, 0.0F, 0.0F, 0.70710678F}}, {.reach = {0.70710678F, 0.0F, 0.0F, 1.0F}}, {.reach = {0.29289322F, 0.0F, 0.0F, 1.0F}}, {.reach = {0.0F, 0.0F, 0.0F, 0.70710678F}}, {.reach = {0.0F, 0.0F, 0.0F, 0.29289322F}}, {.reach = {1.0F, 0.0F, 0.0F, -0.29289322F}}, {.reach = {1.29289322F, 0.0F, 0.0F, 0.0F}}, {.reach = {1.0F, 0.0F, 0.0F, 0.29289322F}}, {.reach = {0.70710678F, 0.0F, 0.0F, 0.0F}}}, .parts = {{.sides = 8U}, {.sides = 4U}}, .along = {1.0F, 0.0F, 0.0F, 0.0F}, .up = {0.0F, 0.0F, 0.0F, 1.0F}};
+PRESET material_cell material_cell_scale = {.corners = {{.reach = {0.0F, 0.0F, 0.0F, 0.0F}, .bulge = -0.41421356F}, {.reach = {0.5F, 0.0F, 0.0F, -0.5F}, .bulge = -0.41421356F}, {.reach = {1.0F, 0.0F, 0.0F, 0.0F}, .bulge = 0.41421356F}, {.reach = {0.5F, 0.0F, 0.0F, 0.5F}, .bulge = 0.41421356F}}, .parts = {{.sides = 4U}}, .along = {1.0F, 0.0F, 0.0F, 0.0F}, .up = {0.5F, 0.0F, 0.0F, 0.5F}};
 
 // --- [EDGES]
 
@@ -161,7 +169,8 @@ struct Unit_module {
 
 struct Unit_pose {
     uint4 words;
-    float4 cut;
+    float3 slab;
+    float facing;
     float2 shift;
     float2 growth;
     float2 lean;
@@ -176,6 +185,7 @@ struct Unit {
     float2 toward;
     float2 local;
     float2 half_extent;
+    float open;
     Surface_location stock;
     uint key;
 };
@@ -278,7 +288,8 @@ inline auto material_tolerance::posed(const uint4 words, const float2 slack) con
     const uint4 further = pcg(words);
     const float4 set = normal_quantile(unit_draws(words));
     const float4 leant = normal_quantile(unit_draws(further));
-    return {words, unit_draws(pcg(further)), metal::clamp(set.xy * shift, -slack, slack), 0.5F * set.zw * size, leant.yz * tilt, leant.w * thickness, rotation(leant.x * turn)};
+    const float4 taken = unit_draws(pcg(further));
+    return {words, taken.xyz, taken.w, metal::clamp(set.xy * shift, -slack, slack), 0.5F * set.zw * size, leant.yz * tilt, leant.w * thickness, rotation(leant.x * turn)};
 }
 
 static inline auto swayed(const material_tolerance tolerance, const float2 period, const uint field, const Surface_location at) -> Surface_location {
@@ -336,7 +347,7 @@ struct Unit_layout {
 
     template <typename Step>
     static auto crossed(const float2 range, const Unit_pair held, const Step step) -> Unit_pair {
-        const float first = metal::ceil(range.x);
+        const float first = metal::max(metal::ceil(range.x), metal::rint(0.5F * (range.x + range.y)) - 0.5F * float(material_unit_window));
         return fold(Steps<material_unit_window>(metal::floor(range.y) - first + 1.0F), held, [&](const uint index, const Unit_pair state) { return step(int(first) + int(index), state); });
     }
 
@@ -353,10 +364,11 @@ struct Unit_layout {
             const Dual<2> edge = max(contour.outline(count, inset, radius), cover.line);
             const float2 normal = cover.line.value >= edge.value ? cover.normal : pose.turned * contour.first.normal;
 
-            const metal::float2x2 seated = rotation(math_tau * metal::floor(pose.cut.w * float(units.turns)) / float(metal::max(units.turns, 1U))) * metal::transpose(rotation(axis));
+            const metal::float2x2 seated = rotation(math_tau * metal::floor(pose.facing * float(units.turns)) / float(metal::max(units.turns, 1U))) * metal::transpose(rotation(axis));
             const Surface_location within = turned_by(seated, local);
-            const Surface_location stock{within.point + float3(seated * homed(middle), 0.0F) + (pose.cut.xyz - 0.5F) * units.cut.xyz, within.dx, within.dy};
+            const Surface_location stock{within.point + float3(seated * homed(middle), 0.0F) + (pose.slab - 0.5F) * float3(units.cut), within.dx, within.dy};
             const float2 lean = units.lap + pose.lean;
+            const float2 taken = metal::saturate(1.0F - (units.joint + float2(metal::abs(rotation(axis)[0] * grid.spare.x) + metal::abs(rotation(axis)[1] * grid.spare.y))) / (2.0F * half_extent));
             const bool strays = tolerance.wander * tolerance.reach > 0.0F && edge.value > -margin - units.edge.width - units.edge.breaks.size;
             const auto strayed = [&] { return edge + ruggedness(stock, tolerance.reach, tolerance.raggedness, branch(pose.words.x, 3U)) * tolerance.wander; };
             return held.met({strays ? strayed() : edge,
@@ -365,6 +377,7 @@ struct Unit_layout {
                 seated * (back * normal),
                 within.point.xy,
                 metal::abs(seated[0]) * half_extent.x + metal::abs(seated[1]) * half_extent.y,
+                1.0F - taken.x * taken.y,
                 stock,
                 pose.words.x});
         };
@@ -385,10 +398,9 @@ struct Unit_layout {
     }
 
     auto listed(const Unit_pair before, const uint index, const uint first, const uint count) const -> Unit_pair {
-        const auto held_corner = [&](const uint next) { return metal::min(first + next, uint(material_cell_corners) - 1U); };
-        const auto corner = [&](const uint next) { return grid.place(float4(units.cell.corners[held_corner(next)])); };
+        const auto corner = [&](const uint next) { return grid.place(float4(units.cell.corners[first + next].reach)); };
         const float4 box = fold(Steps<material_cell_corners>(count), float4(INFINITY, INFINITY, -INFINITY, -INFINITY), [&](const uint next, const float4 held) { return float4(metal::min(held.xy, corner(next)), metal::max(held.zw, corner(next))); });
-        const float own = grid.stretch.x * metal::dot(float2(units.cell.pitches[index]), grid.pitch);
+        const float own = grid.stretch.x * metal::dot(float2(units.cell.parts[index].pitch), grid.pitch);
         const float closed = grid.period.x > 0.0F && own > 0.0F ? grid.period.x / metal::max(metal::rint(grid.period.x / own), 1.0F) : own;
         const float2 up = grid.place(float4(units.cell.up));
         const metal::float2x2 step(own > 0.0F ? float2(closed, 0.0F) : grid.place(float4(units.cell.along)), own > 0.0F ? float2(0.0F, up.y) : up);
@@ -411,7 +423,7 @@ struct Unit_layout {
                     return boxed(held, name, float2(departed(float2(low.x, center.y)).x, departed(float2(center.x, low.y)).y), float2(departed(float2(high.x, center.y)).x, departed(float2(center.x, high.y)).y));
                 };
                 const auto outlined = [&] {
-                    const auto moved_corner = [&](const uint next) { return float3(departed(corner(next) + moved), units.cell.bulges[held_corner(next)]); };
+                    const auto moved_corner = [&](const uint next) { return float3(departed(corner(next) + moved), units.cell.corners[first + next].bulge); };
                     return met(held, name, moved_corner, count, center, half_extent, safe_normalize(corner(1U) - corner(0U)));
                 };
                 return count == 2U ? spanned() : outlined();
@@ -426,7 +438,7 @@ struct Unit_layout {
         };
 
         return fold(Steps<material_cell_units>(), Listed{{}, 0U}, [&](const uint index, const Listed held) {
-            const uint count = metal::min(uint(units.cell.sides[index]), uint(material_cell_corners) - held.first);
+            const uint count = metal::min(units.cell.parts[index].sides, uint(material_cell_corners) - held.first);
             return Listed{count > 1U ? listed(held.met, index, held.first, count) : held.met, held.first + count};
         }, [](const Listed held) { return held.first < uint(material_cell_corners); }).met;
     }
@@ -545,14 +557,19 @@ inline auto material_units::laid(const Surface_state held) const -> Laid_unit {
     const Unit_module grid = module(held.period);
     const Surface_location place{held.site.point - float3(origin, 0.0F), held.site.dx, held.site.dy};
     const Surface_location at = swayed(tolerance, grid.period, seed, turned_by(metal::transpose(rotation(angle)), place));
-    const float margin = metal::max(joint.x, joint.y) + metal::max(grid.spare.x, grid.spare.y) + farthest_deviation * (metal::length(tolerance.shift) + metal::length(tolerance.size) + tolerance.wander) + metal::max(at.span().x, at.span().y);
+    const float margin = metal::max(joint.x, joint.y) + metal::max(grid.spare.x, grid.spare.y) + farthest_deviation * (metal::length(tolerance.shift) + metal::length(tolerance.size) + tolerance.wander) + metal::min(metal::max(at.span().x, at.span().y), metal::max(grid.pitch.x, grid.pitch.y));
     const Unit_pair pair = Unit_layout{*this, grid, at, margin}.nearest();
     const Unit unit = pair.first;
     const Unit neighbor = pair.second;
 
     const bool joined = metal::isfinite(neighbor.edge.value);
     const float half_pixel = 0.5F * metal::length(unit.edge.slope);
-    const Dual<2> outline = joined ? unit.edge + min(neighbor.edge - half_pixel, 0.0F) : unit.edge;
+    const float seen = noise_visibility(half_pixel / metal::min(unit.half_extent.x, unit.half_extent.y));
+    const auto merged = [&] {
+        const Dual<2> mean(-2.0F * half_pixel * metal::sin(metal::asin(1.0F - 2.0F * unit.open) / 3.0F), unit.edge.slope);
+        return mix(mean, unit.edge + min(neighbor.edge - half_pixel, 0.0F), seen);
+    };
+    const Dual<2> outline = joined ? merged() : unit.edge;
     const float beside = metal::max(unit.edge.value, 0.0F);
     const float gap = joined ? beside + metal::max(neighbor.edge.value, 0.0F) : 0.0F;
     const Dual<2> bed = held.height + (joined ? mix(unit.face, neighbor.face, metal::min(safe_div(beside, gap), 0.5F)) : unit.face);

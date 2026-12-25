@@ -1,4 +1,6 @@
 using System.Collections.Generic;
+using BitFaster.Caching;
+using BitFaster.Caching.Lru;
 using Microsoft.VisualStudio.Threading;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
@@ -34,7 +36,7 @@ public sealed record MeshRequest(MeshType Type, ViewportInfo Viewport) {
 
     private static IO<T> Awaited<T>(RhinoDoc doc, IO<Option<T>> read)
         => (from turns in IO.lift(static () => new AsyncAutoResetEvent())
-            from woken in (Native.Available ? DocumentEvents.RenderMeshesChanged.In(doc).Signal() : MainLoop.Idle).Within(_ => IO.lift(turns.Set))
+            from woken in (MainLoop.Idle + (Native.Available ? DocumentEvents.RenderMeshesChanged.In(doc).Signal() : HostEvent.Empty<Unit>())).Within(_ => IO.lift(turns.Set))
             from found in read.OnMainThread
                 .Bind(found => found.IsSome ? IO.pure(found) : Session.Waited(token => turns.WaitAsync(token).ToUnit()).Map(_ => found))
                 .RepeatUntil(static found => found.IsSome)
@@ -56,13 +58,12 @@ public sealed record MeshRequest(MeshType Type, ViewportInfo Viewport) {
         });
 }
 
-public sealed record MeshBuild(Seq<Instance> Instances, UInt128 Inputs, RenderMeshProvider.Flags Flags);
-
 public sealed record MeshProvider(
     string Name,
     Guid Id,
-    Func<MeshRequest, RhinoDoc, Guid, IO<(bool Provides, RenderMeshProvider.Flags Flags)>> Provides,
-    Func<MeshRequest, RhinoDoc, Guid, Seq<InstanceObject>, Seq<Instance>, IO<MeshBuild>> Build) {
+    Func<MeshRequest, RhinoDoc, Guid, IO<Option<UInt128>>> Key,
+    Func<MeshRequest, RhinoDoc, Guid, Seq<InstanceObject>, Seq<Instance>, IO<IO<Seq<Instance>>>> Build) {
+    public int Capacity { get; init; } = 1_024;
     public IO<Seq<Guid>> Ids { get; init; } = IO.pure(Seq<Guid>());
     public Option<Func<RhinoDoc, Seq<Guid>, IO<Option<RenderMeshProviderProgress>>>> Progress { get; init; }
     public Option<Func<RhinoDoc, Guid, string, IO<Option<object>>>> Parameter { get; init; }
@@ -82,26 +83,49 @@ file sealed class ProviderHost(MeshProvider provider) : RenderMeshProvider {
 
     public override List<Guid> NonObjectIds => [.. Session.Run(provider.Ids).IfFail(Seq<Guid>())];
 
-    public override bool HasCustomRenderMeshes(MeshType mt, ViewportInfo vp, RhinoDoc doc, Guid objectId, ref Flags flags, PlugIn plugin, DisplayPipelineAttributes attrs) {
-        MeshRequest request = new(mt, vp) { Flags = flags, Requester = Optional(plugin), Display = Optional(attrs) };
-        (bool Provides, Flags Flags) answer = Session.Run(provider.Provides(request, doc, objectId)).IfFail((Provides: false, request.Flags));
-        flags = answer.Flags;
-        return answer.Provides;
-    }
+    // --- [MESHES]
+
+    private readonly ICache<UInt128, Task<Fin<Seq<Instance>>>> _builds = new ConcurrentLruBuilder<UInt128, Task<Fin<Seq<Instance>>>>().WithCapacity(provider.Capacity).Build();
+    private readonly ICache<(uint Document, Guid Object), Seq<Instance>> _finished = new ConcurrentLruBuilder<(uint, Guid), Seq<Instance>>().WithCapacity(provider.Capacity).Build();
+
+    public override bool HasCustomRenderMeshes(MeshType mt, ViewportInfo vp, RhinoDoc doc, Guid objectId, ref Flags flags, PlugIn plugin, DisplayPipelineAttributes attrs)
+        => Session.Run(provider.Key(new(mt, vp) { Flags = flags, Requester = Optional(plugin), Display = Optional(attrs) }, doc, objectId)).Map(static key => key.IsSome).IfFail(alternative: true);
 
     public override RenderMeshes? RenderMeshes(
         MeshType mt, ViewportInfo vp, RhinoDoc doc, Guid objectId, List<InstanceObject> ancestry, ref Flags flags, RenderMeshes previousPrimitives, PlugIn plugin, DisplayPipelineAttributes attrs) {
         MeshRequest request = new(mt, vp) { Flags = flags, Requester = Optional(plugin), Display = Optional(attrs) };
         (Option<RenderMeshes> Meshes, Flags Flags) answer = Session.Run(
-            from previous in IO.lift(() => toSeq(previousPrimitives).Strict())
-            from built in provider.Build(request, doc, objectId, Conversions.Rows(ancestry), previous)
-            let hash = uint.CreateTruncating(ContentKeys.Of("defined-mesh", stream => stream.Integer(previousPrimitives.Hash).Id(ProviderId).Integer(built.Inputs)))
-            from meshes in Scopes.Transfer(() => new RenderMeshes(doc, objectId, ProviderId, hash, (uint)built.Flags),
-                made => IO.lift(() => built.Instances.Iter(made.AddInstance)).Map(_ => made))
-            select (Some(meshes), built.Flags)).IfFail((None, request.Flags));
+            from key in provider.Key(request, doc, objectId)
+            from built in key.Traverse(held => Built(request, doc, objectId, Conversions.Rows(ancestry), previousPrimitives, held)).As()
+            select built.IfNone((None, request.Flags))).IfFail((None, request.Flags | Flags.Canceled));
         flags = answer.Flags;
         return answer.Meshes.ValueUnsafe();
     }
+
+    private IO<(Option<RenderMeshes> Meshes, Flags Flags)> Built(MeshRequest request, RhinoDoc doc, Guid id, Seq<InstanceObject> ancestry, RenderMeshes previous, UInt128 key) {
+        (uint Document, Guid Object) place = (doc.RuntimeSerialNumber, id);
+        Seq<Instance> given = toSeq(previous).Strict();
+        UInt128 hash = ContentKeys.Of("defined-mesh", stream => stream.Integer(place.Document).Id(id).Id(ProviderId).Integer(previous.Hash).Integer(key));
+        IO<Seq<Instance>> Kept(IO<Seq<Instance>> make) => make.Map(static made => made.Strict()).Bind(made => IO.lift(() => { _finished.AddOrUpdate(place, made); return made; }));
+        return from held in _builds.TryGet(hash, out Task<Fin<Seq<Instance>>>? found) ? IO.pure(found) :
+                   from make in provider.Build(request, doc, id, ancestry, given)
+                   from started in request.Display.IsNone
+                       ? Kept(make).Map(static made => Task.FromResult(Fin.Succ(made)))
+                       : IO.lift(() => Session.StartAsync(Kept(make).Ensuring(MainLoop.Post(IO.lift(() => RhinoDoc.FromRuntimeSerialNumber(place.Document)?.Views.Redraw())))))
+                   from stored in IO.lift(() => _builds.AddOrUpdate(hash, started))
+                   select started
+               from answer in held switch {
+                   { IsCompletedSuccessfully: false } => Answered(_finished.TryGet(place, out Seq<Instance> earlier) ? earlier : given, previous.Hash, Flags.Incomplete),
+                   { Result: var result } => result.Match(Succ: made => Answered(made, uint.CreateTruncating(hash), Flags.None), Fail: _ => IO.pure((Option<RenderMeshes>.None, request.Flags | Flags.Canceled))),
+               }
+               select answer;
+
+        IO<(Option<RenderMeshes>, Flags)> Answered(Seq<Instance> instances, uint stated, Flags added)
+            => Scopes.Transfer(() => new RenderMeshes(doc, id, ProviderId, stated, (uint)(request.Flags | added)), made => IO.lift(() => instances.Iter(made.AddInstance)).Map(_ => made))
+                .Map(made => (Some(made), request.Flags | added));
+    }
+
+    // --- [PARAMETERS]
 
     public override RenderMeshProviderProgress? Progress(RhinoDoc doc, Guid[] optional_objectIds)
         => Session.Run(

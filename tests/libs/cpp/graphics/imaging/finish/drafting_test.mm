@@ -30,14 +30,20 @@ TEST_CASE("A plane prints the same strokes from its derived normal as from its s
         const auto shade = image.solid({0.2F, 0.2F, 0.2F, 1}, side, side);
         const auto printed = [&](std::optional<std::array<float, 4>> normal) {
             const Surface_print settings{
-                .style = {10, 0.3F, 1, 0.45F},
-                .paper = {1, 1, 1, 1},
-                .ink = {0, 0, 0, 1},
-                .cross = {0.5F, 0},
-                .luminance = {.x = 0.25F, .y = 0.5F, .z = 0.25F},
+                .marks = {.spacing = 10,
+                    .angle = 0.3F,
+                    .wobble = 0,
+                    .width = 0,
+                    .cross_threshold = 0,
+                    .cross_softness = 0,
+                    .contrast = 1,
+                    .radius = 0.45F,
+                    .paper = {1, 1, 1, 1},
+                    .ink = {0, 0, 0, 1},
+                    .projection = {.sharpness = 4, .gamma = 2.2F, .minimum_aspect = 0.15F}},
                 .mark = metal_surface_mark_code_dots,
-                .has_normals = normal.has_value() ? 1U : 0U,
-                .projection = {.sharpness = 4, .gamma = 2.2F, .minimum_aspect = 0.15F}
+                .luminance = {.x = 0.25F, .y = 0.5F, .z = 0.25F},
+                .has_normals = normal.has_value() ? 1U : 0U
             };
             return image.pass("surface_print", {positions, image.solid(normal.value_or(facing), side, side), shade}, {image.uniform(settings)});
         };

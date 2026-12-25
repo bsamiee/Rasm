@@ -1,5 +1,6 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
+#include <catch2/matchers/catch_matchers_floating_point.hpp>
 
 #include <algorithm>
 #include <array>
@@ -38,7 +39,7 @@ TEST_CASE("An extremum along any axis equals a search of every pixel in reach", 
                 return std::pair{static_cast<NSInteger>(x) + (step * across), static_cast<NSInteger>(y) + (step * down)};
             }) | std::views::filter([](auto at) static { return at.first >= 0 && at.first < width && at.second >= 0 && at.second < height; })
                 | std::views::transform([&](auto at) { return level(at.first, at.second); }) | std::ranges::to<std::vector>();
-            CHECK(pixel[0] == (radius > 0 ? std::ranges::max(reached) : std::ranges::min(reached)));
+            CHECK_THAT(pixel[0], Catch::Matchers::WithinULP(radius > 0 ? std::ranges::max(reached) : std::ranges::min(reached), 0));
         });
     });
 }

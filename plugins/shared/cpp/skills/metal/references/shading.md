@@ -126,7 +126,6 @@ blur(texture2d<half, access::read> source [[texture(0)]], texture2d<half, access
 }
 ```
 
-- Address tiles and cells in Morton order with `interleave`, which places neighbors in the same cache line
 - Pack a unit normal and its tangent sign with `pack_float_to_snorm10a2`
 
 ## [06]-[EXCHANGE]

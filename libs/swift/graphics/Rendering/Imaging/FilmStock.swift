@@ -5,7 +5,7 @@ public import ImagingLayout
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public struct FilmStock: Equatable, Sendable {
-    public static let extent = MTLSize(width: 1024, height: 68, depth: 1)
+    public static let extent = MTLSize(width: Int(film_table_width), height: Int(film_table_height), depth: 1)
 
     public let texels: Data
 
@@ -29,5 +29,13 @@ public struct FilmStock: Equatable, Sendable {
 
     private static func requireTable(_ table: any MTLTexture) throws(RenderingError) {
         try RenderingError.require(table.pixelFormat == .rgba32Float && table.width == extent.width && table.height == extent.height, .pixelFormat(.rgba32Float))
+    }
+}
+
+// --- [LAMP]
+
+extension FlickerStops {
+    public func drawn(into texel: any MTLTexture) -> Pass {
+        ImageGPU.kernel("flicker_stops", into: texel, reading: [], buffers: [.bytes(withUnsafeBytes(of: self) { unsafe Array($0) })])
     }
 }

@@ -212,11 +212,7 @@ public abstract class DefinedEnvironment<TSelf, TState> : RenderEnvironment, IDe
     protected sealed override uint CalculateRenderHash2(CrcRenderHashFlags flags, string[] excludeParameterNames) => base.CalculateRenderHash2(flags, Binding.Excluded(excludeParameterNames));
 
     public sealed override void SimulateEnvironment(ref SimulatedEnvironment simulation, bool isForDataOnly) {
-        SimulatedEnvironment target = simulation;
-        simulation = Session.Run(Simulated(Binding.State, target, isForDataOnly).Map(_ => target))
-            .IfFail(_ => {
-                base.SimulateEnvironment(ref target, isForDataOnly);
-                return target;
-            });
+        base.SimulateEnvironment(ref simulation, isForDataOnly);
+        _ = Session.Run(Simulated(Binding.State, simulation, isForDataOnly));
     }
 }

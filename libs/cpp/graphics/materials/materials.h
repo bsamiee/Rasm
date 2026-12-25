@@ -33,6 +33,8 @@ typedef struct material_library material_library;
 
 typedef struct material_program material_program;
 
+typedef struct material_design material_design;
+
 // --- [LISTING]
 
 typedef struct material_case {
@@ -59,9 +61,16 @@ typedef struct material_parameter {
     uint32_t reserved;
 } material_parameter;
 
+typedef struct material_entry {
+    const char* place MEANING("Entry of an array of records, as veins[0]");
+    const char* name MEANING("What the preset calls it");
+} material_entry;
+
 typedef struct material_preset {
     const char* name;
     const void* record;
+    const material_entry* entries;
+    size_t entry_count;
 } material_preset;
 
 typedef struct material_member {
@@ -124,6 +133,10 @@ typedef struct material_node {
     size_t varying_count;
     uint32_t before MEANING("Node that made the surface this stage takes, counted from 1, 0 for one no stage touched");
     uint32_t second MEANING("Node that made the surface a mixture or layer adds, 0 for a stage of one surface");
+    const char* _Nullable base MEANING("Preset the record started from");
+    const char* _Nullable name MEANING("What a design calls the surface this stage makes");
+    const material_entry* _Nullable entries MEANING("Names of the entries of its arrays, null for those of its base");
+    size_t entry_count;
 } material_node;
 
 typedef struct material_graph {
@@ -131,6 +144,14 @@ typedef struct material_graph {
     size_t count;
     size_t formed MEANING("Node whose surface the relief passes read and erosion lowers, so nodes after it weather it, 0 for the last");
 } material_graph;
+
+// --- [DESIGN]
+
+typedef struct material_image {
+    const char* path MEANING("Path of the image as the design states it");
+    size_t node MEANING("Index of the node whose control follows it");
+    size_t varying MEANING("Index of that control in the varying controls of the node");
+} material_image;
 
 // --- [BAKING]
 
@@ -187,6 +208,8 @@ typedef struct material_bake {
 
 [[gnu::nothrow]] const char* material_error_message_read(const material_error* _Nullable error);
 
+[[gnu::nothrow]] MEANING("Place of a design the error speaks of, as formed[0].joint.depth, empty where it speaks of none") const char* material_error_place_read(const material_error* _Nullable error);
+
 [[gnu::nothrow]] void material_error_destroy(const material_error* _Nullable error);
 
 // --- [LIBRARY]
@@ -230,6 +253,29 @@ typedef struct material_bake {
     const material_error* _Nullable* _Nullable error);
 
 [[gnu::nothrow]] void material_program_destroy(material_program* _Nullable program);
+
+// --- [DESIGN]
+
+[[gnu::nothrow]] MEANING("Reads a design from its JSON text. The library must outlive it. Nothing here or in the calls below touches the GPU") material_status material_design_read(
+    const material_library* library, const char* text, size_t size, material_design* _Nullable* _Nonnull design, const material_error* _Nullable* _Nullable error);
+
+[[gnu::nothrow]] MEANING("Makes a design of a graph built in code. images names the files of the textures its fields follow. A node without a base takes the nearest preset") material_status material_design_create(
+    const material_library* library, const material_graph* graph, const material_image* _Nullable images, size_t count, material_design* _Nullable* _Nonnull design, const material_error* _Nullable* _Nullable error);
+
+[[gnu::nothrow]] MEANING("Makes the design with one place changed, keeping the textures of images whose path stays. value is JSON in the grammar of the design, null to return the place to its base") material_status material_design_edit(
+    const material_design* design, const char* place, const char* _Nullable value, material_design* _Nullable* _Nonnull edited, const material_error* _Nullable* _Nullable error);
+
+[[gnu::nothrow]] MEANING("Graph of the design, which lives as long as it") const material_graph* material_design_graph_read(const material_design* design);
+
+[[gnu::nothrow]] MEANING("Text that states every value. Reading it and writing it again gives the same bytes") const char* material_design_text_read(const material_design* design);
+
+[[gnu::nothrow]] MEANING("Place of a node in the text, as formed[1].with[0], empty where the finished surface does not use it") const char* material_design_place_read(const material_design* design, size_t node);
+
+[[gnu::nothrow]] size_t material_design_images_read(const material_design* design, const material_image* _Nullable* _Nonnull images);
+
+[[gnu::nothrow]] MEANING("Gives an image its texture, which the design retains. A design changes through this call alone, so any thread may read it once its images are set") void material_design_image_set(material_design* design, size_t image, void* _Nullable texture);
+
+[[gnu::nothrow]] void material_design_destroy(material_design* _Nullable design);
 
 #pragma clang assume_nonnull end
 

@@ -43,7 +43,7 @@ auto accumulated(const Image& image, metal_accumulation settings, const std::vec
         const auto next = std::array{blank(MTLPixelFormatRGBA32Float), blank(MTLPixelFormatRGBA32Float), blank(MTLPixelFormatRG32Uint)};
         steps.emplace_back(test::metal::Dispatch{.entry = "history_accumulate",
             .grid = MTLSizeMake(side, side, 1),
-            .buffers = {{.index = 0, .buffer = image.uniform(settings)}},
+            .buffers = {{.index = 0, .buffer = image.uniform(History_parameters{.accumulation = settings, .depth = {.scale = 1, .empty = std::numeric_limits<float>::infinity()}})}},
             .textures = {{.index = 0, .texture = next[0]},
                 {.index = 1, .texture = next[1]},
                 {.index = 2, .texture = next[2]},

@@ -1,6 +1,6 @@
 #include "graphics/materials/library.hpp"
 
-#include <map>
+#include <cmath>
 
 using graphics::scheduling::Cause;
 using graphics::scheduling::each;
@@ -15,27 +15,13 @@ namespace {
 
 using Json = NSDictionary<NSString*, id>;
 
-struct Stored {
-    std::uint32_t offset;
-    std::uint32_t lanes;
-    material_scalar scalar;
-    MTLStructType* _Nullable content{};
-};
-
-using Contents = std::map<std::string, MTLStructType*>;
-
-struct Reflected_type {
-    MTLDataType type;
-    std::uint32_t lanes;
-    material_scalar scalar;
-};
-
 // --- [VALUES] --------------------------------------------------------------------------
 
-constexpr std::array reflected_types{
-    Reflected_type{MTLDataTypeFloat, 1U, material_scalar_float32}, Reflected_type{MTLDataTypeFloat2, 2U, material_scalar_float32}, Reflected_type{MTLDataTypeFloat3, 3U, material_scalar_float32},
-    Reflected_type{MTLDataTypeFloat4, 4U, material_scalar_float32}, Reflected_type{MTLDataTypeUInt, 1U, material_scalar_uint32}, Reflected_type{MTLDataTypeInt, 1U, material_scalar_int32},
-    Reflected_type{MTLDataTypeUShort, 1U, material_scalar_uint16}, Reflected_type{MTLDataTypeUChar, 1U, material_scalar_uint8}
+constexpr std::array scalar_names{
+    std::pair{"float32", material_scalar_float32}, std::pair{"uint32", material_scalar_uint32}, std::pair{"int32", material_scalar_int32}, std::pair{"uint16", material_scalar_uint16}, std::pair{"uint8", material_scalar_uint8}
+};
+constexpr std::array role_names{
+    std::pair{"part", material_role_part}, std::pair{"substance", material_role_substance}, std::pair{"finish", material_role_finish}, std::pair{"wear", material_role_wear}, std::pair{"join", material_role_join}
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -61,102 +47,129 @@ auto each_item(Json* of, NSString* key, std::invocable<Json*> auto step) -> void
     [held enumerateObjectsUsingBlock:[&](Json* item, NSUInteger, BOOL*) { step(item); }];
 }
 
-// --- [REFLECTION]
-
-auto each_field(MTLStructType* _Nullable type, const std::string& prefix, std::size_t base, const std::function<void(const std::string&, Stored)>& step) -> void {
-    [type.members enumerateObjectsUsingBlock:[&](MTLStructMember* member, NSUInteger, BOOL*) {
-        MTLArrayType* const row = member.arrayType;
-        const auto count = row != nil ? row.arrayLength : 1U;
-        MTLStructType* const nested = row != nil ? row.elementStructType : member.structType;
-        const auto kind = row != nil ? row.elementType : member.dataType;
-        std::ranges::for_each(std::views::indices(count), [&](std::size_t index) {
-            const auto path = prefix + std::string{scheduling::text(member.name)} + (row != nil ? '[' + std::to_string(index) + ']' : "");
-            const auto offset = base + member.offset + index * (row != nil ? row.stride : 0U);
-            const auto* const known = std::ranges::find(reflected_types, kind, &Reflected_type::type);
-            const auto [_, lanes, scalar] = known != reflected_types.end() ? *known : Reflected_type{kind, 0U, material_scalar_float32};
-            step(path, {.offset = static_cast<std::uint32_t>(offset), .lanes = lanes, .scalar = scalar, .content = nested});
-            nested != nil ? each_field(nested, path + '.', offset, step) : void();
-        });
-    }];
-}
-
-auto written(std::vector<std::byte>& record, Stored at, const std::array<double, 4U>& values) -> void {
-    std::ranges::for_each(std::views::indices(std::size_t{at.lanes}), [&](std::size_t lane) {
-        const auto value = values[lane];
-        const auto word = at.scalar == material_scalar_float32 ? std::bit_cast<std::array<std::byte, 4U>>(static_cast<float>(value))
-                          : at.scalar == material_scalar_int32 ? std::bit_cast<std::array<std::byte, 4U>>(static_cast<std::int32_t>(value))
-                                                             : std::bit_cast<std::array<std::byte, 4U>>(static_cast<std::uint32_t>(value));
-        const auto size = scalar_size(at.scalar);
-        std::ranges::copy(word | std::views::take(size), std::span{record}.subspan(at.offset + lane * size, size).begin());
-    });
-}
-
 // --- [LISTING]
 
-auto role_of(const std::string& name) -> material_role {
-    constexpr std::array roles{std::pair{"substance", material_role_substance}, std::pair{"finish", material_role_finish}, std::pair{"wear", material_role_wear}, std::pair{"join", material_role_join}};
-    const auto* const found = std::ranges::find(roles, name, &std::pair<const char*, material_role>::first);
-    return found != roles.end() ? found->second : material_role_part;
+template <typename Value, std::size_t Count>
+auto coded(const std::array<std::pair<const char*, Value>, Count>& known, const std::string& name) -> Value {
+    const auto* const found = std::ranges::find(known, name, &std::pair<const char*, Value>::first);
+    return found != known.end() ? found->second : known.front().second;
 }
 
-auto listed(Json* stage, MTLStructType* type, std::uint32_t surfaces, Contents& contents) -> Outcome<std::unique_ptr<Listed>> {
-    auto made = std::make_unique<Listed>(Listed{.name = text(stage, @"name"), .size = 0U, .surfaces = surfaces, .role = role_of(text(stage, @"role")), .width = number(stage[@"width"])});
-    std::unordered_map<std::string, Stored> fields{};
-    std::unordered_map<std::string, Stored> nested{};
-    each_field(type, "", 0U, [&](const std::string& path, Stored at) {
-        made->size = std::max(made->size, at.offset + at.lanes * scalar_size(at.scalar));
-        at.content != nil ? void(nested.emplace(path, at)) : path.ends_with("reserved") || path.contains("reserved[") ? void() : void(fields.emplace(path, at));
-    });
+auto written(std::span<std::byte> record, const material_parameter& at, const std::array<double, 4U>& values) -> void {
+    std::ranges::for_each(std::views::indices(std::size_t{at.lanes}), [&](std::size_t lane) { store(record.subspan(at.offset + lane * scalar_size(at.scalar)), at.scalar, values[lane]); });
+}
+
+auto listed(Json* stage) -> std::unique_ptr<Listed> {
+    const auto whole = [](Json* of, NSString* key) static { return static_cast<std::uint32_t>(number(of[key])); };
+    auto made = std::make_unique<Listed>(Listed{.name = text(stage, @"name"), .size = whole(stage, @"size"), .surfaces = whole(stage, @"surfaces"), .role = coded(role_names, text(stage, @"role")), .width = number(stage[@"width"])});
+    std::unordered_map<std::string, std::size_t> places{};
     const auto kept = [&](Json* of, NSString* key) { return made->text.emplace_back(text(of, key)).c_str(); };
-    std::vector<std::string> strangers{};
     each_item(stage, @"parameters", [&](Json* parameter) {
-        const auto found = fields.find(text(parameter, @"path"));
         const auto least = number(parameter[@"least"], -INFINITY);
         const auto most = number(parameter[@"most"], INFINITY);
         auto& cases = made->cases.emplace_back();
-        each_item(parameter, @"cases", [&](Json* choice) { cases.push_back({.name = kept(choice, @"name"), .value = static_cast<std::uint32_t>(number(choice[@"value"]))}); });
-        const auto keep = [&](Stored at) {
-            made->parameters.push_back({
-                .path = kept(parameter, @"path"),
-                .meaning = kept(parameter, @"meaning"),
-                .code = kept(parameter, @"code"),
-                .unit = static_cast<parameter_unit>(number(parameter[@"unit"])),
-                .scalar = at.scalar,
-                .offset = at.offset,
-                .lanes = at.lanes,
-                .least = least,
-                .most = most,
-                .usual_least = number(parameter[@"usual_least"], least),
-                .usual_most = number(parameter[@"usual_most"], most),
-                .cases = cases.data(),
-                .case_count = cases.size(),
-                .color = static_cast<std::uint32_t>(number(parameter[@"color"])),
-            });
-        };
-        found != fields.end() && found->second.lanes > 0U ? keep(found->second) : strangers.push_back(text(parameter, @"path"));
+        each_item(parameter, @"cases", [&](Json* choice) { cases.push_back({.name = kept(choice, @"name"), .value = whole(choice, @"value")}); });
+        places.emplace(text(parameter, @"path"), made->parameters.size());
+        made->enumerations.push_back(text(parameter, @"enumeration"));
+        made->parameters.push_back({
+            .path = kept(parameter, @"path"),
+            .meaning = kept(parameter, @"meaning"),
+            .code = kept(parameter, @"code"),
+            .unit = static_cast<parameter_unit>(whole(parameter, @"unit")),
+            .scalar = coded(scalar_names, text(parameter, @"scalar")),
+            .offset = whole(parameter, @"offset"),
+            .lanes = whole(parameter, @"lanes"),
+            .least = least,
+            .most = most,
+            .usual_least = number(parameter[@"usual_least"], least),
+            .usual_most = number(parameter[@"usual_most"], most),
+            .cases = cases.data(),
+            .case_count = cases.size(),
+            .color = whole(parameter, @"color"),
+        });
     });
-    each_item(stage, @"parts", [&](Json* member) {
-        const auto found = nested.find(text(member, @"path"));
-        const auto keep = [&](const Stored& at) {
-            contents.emplace(text(member, @"part"), at.content);
-            made->members.push_back({.path = kept(member, @"path"), .part = kept(member, @"part"), .offset = at.offset});
-        };
-        found != nested.end() ? keep(found->second) : strangers.push_back(text(member, @"path"));
-    });
+    each_item(stage, @"parts", [&](Json* member) { made->members.push_back({.path = kept(member, @"path"), .part = kept(member, @"part"), .offset = whole(member, @"offset")}); });
     each_item(stage, @"presets", [&](Json* preset) {
         auto& record = made->records.emplace_back(made->size);
+        auto& entries = made->entries.emplace_back();
         Json* const values = preset[@"values"];
-        [values enumerateKeysAndObjectsUsingBlock:[&](NSString* path, id value, BOOL*) {
-            const auto found = fields.find(std::string{scheduling::text(path)});
-            found != fields.end() ? written(record, found->second, numbers<double>(value)) : void(strangers.emplace_back(scheduling::text(path)));
+        Json* const names = preset[@"names"];
+        [values enumerateKeysAndObjectsUsingBlock:[&](NSString* path, id value, BOOL*) { written(record, made->parameters[places.at(std::string{scheduling::text(path)})], numbers<double>(value)); }];
+        [names enumerateKeysAndObjectsUsingBlock:[&](NSString* place, id name, BOOL*) {
+            entries.push_back({.place = made->text.emplace_back(scheduling::text(place)).c_str(), .name = made->text.emplace_back(scheduling::text(static_cast<NSString*>(name))).c_str()});
         }];
-        made->presets.push_back({.name = kept(preset, @"name"), .record = record.data()});
+        made->presets.push_back({.name = kept(preset, @"name"), .record = record.data(), .entries = entries.data(), .entry_count = entries.size()});
     });
-    return !strangers.empty()                         ? failure(Cause::invalid, made->name + ": the listing names " + strangers.front() + ", which the shader library does not hold")
-           : made->parameters.size() != fields.size() ? failure(Cause::invalid, made->name + ": the shader library holds " + std::to_string(fields.size()) + " controls and the listing " + std::to_string(made->parameters.size()))
-                                                      : Outcome<std::unique_ptr<Listed>>{std::move(made)};
+    return made;
 }
 
+}
+
+// --- [RECORDS]
+
+auto Listed::preset(std::string_view wanted) const -> const material_preset* _Nullable {
+    const auto found = std::ranges::find(presets, wanted, [](const material_preset& held) static { return std::string_view{held.name}; });
+    return found != presets.end() ? &*found : nullptr;
+}
+
+auto named(const material_entry* _Nullable entries, std::size_t count) -> Names {
+    return viewed(entries, count) | std::views::transform([](const material_entry& entry) static { return std::pair{std::string{entry.place}, std::string{entry.name}}; }) | std::ranges::to<Names>();
+}
+
+auto kept(const material_node& node) -> Node {
+    const auto stated = [](const auto* held) static { return std::string{held != nullptr ? held : ""}; };
+    return {
+        .stage = node.stage,
+        .record = viewed(static_cast<const std::byte*>(node.record), node.size) | std::ranges::to<std::vector>(),
+        .varying = viewed(node.varying, node.varying_count) | std::ranges::to<std::vector>(),
+        .before = node.before,
+        .second = node.second,
+        .base = stated(node.base),
+        .name = stated(node.name),
+        .names = named(node.entries, node.entry_count),
+    };
+}
+
+auto loaded(std::span<const std::byte> record, const material_parameter& parameter, std::size_t lane) -> double {
+    const auto size = scalar_size(parameter.scalar);
+    std::array<std::byte, sizeof(float)> word{};
+    std::ranges::copy(record.subspan(parameter.offset + lane * size, size), word.begin());
+    return parameter.scalar == material_scalar_float32 ? double{std::bit_cast<float>(word)} : parameter.scalar == material_scalar_int32 ? static_cast<double>(std::bit_cast<std::int32_t>(word)) : static_cast<double>(std::bit_cast<std::uint32_t>(word));
+}
+
+auto store(std::span<std::byte> record, material_scalar scalar, double value) -> void {
+    const auto word = scalar == material_scalar_float32 ? std::bit_cast<std::array<std::byte, sizeof(float)>>(static_cast<float>(value))
+                      : scalar == material_scalar_int32 ? std::bit_cast<std::array<std::byte, sizeof(float)>>(static_cast<std::int32_t>(value))
+                                                        : std::bit_cast<std::array<std::byte, sizeof(float)>>(static_cast<std::uint32_t>(value));
+    std::ranges::copy(word | std::views::take(scalar_size(scalar)), record.begin());
+}
+
+auto broken(const Listed& stage, std::span<const std::byte> record, std::span<const material_varying> varying) -> const material_parameter* _Nullable {
+    const auto absent = [&](const material_parameter& parameter) {
+        const std::string_view path{parameter.path};
+        const auto part = path.substr(0U, path.ends_with(']') ? path.size() : path.rfind('.') + 1U);
+        const auto empty = [&](const material_parameter& other) {
+            return !std::string_view{other.path}.starts_with(part) || std::ranges::all_of(record.subspan(other.offset, other.lanes * scalar_size(other.scalar)), [](std::byte held) static { return held == std::byte{}; });
+        };
+        return !part.empty() && std::ranges::all_of(stage.parameters, empty);
+    };
+    const auto outside = [&](const material_parameter& parameter) {
+        const auto limited = [&](double value) { return std::isfinite(value) && value >= double{parameter.least} && value <= double{parameter.most}; };
+        const auto known = [&](double value) {
+            return parameter.case_count == 0U || std::ranges::any_of(viewed(parameter.cases, parameter.case_count), [value](const material_case& held) { return std::is_eq(static_cast<double>(held.value) <=> value); });
+        };
+        const auto fixed = std::ranges::all_of(std::views::indices(std::size_t{parameter.lanes}), [&](std::size_t lane) { return limited(loaded(record, parameter, lane)) && known(loaded(record, parameter, lane)); });
+        const auto driven = std::ranges::all_of(varying, [&](const material_varying& control) {
+            return std::ranges::all_of(std::views::indices(std::size_t{control.lanes}), [&](std::size_t lane) {
+                const auto offset = control.offset + lane * sizeof(float);
+                const bool apart = offset + sizeof(float) <= parameter.offset || offset >= parameter.offset + parameter.lanes * scalar_size(parameter.scalar);
+                return apart || (control.scalar == parameter.scalar && limited(double{control.least[lane]}) && limited(double{control.most[lane]}));
+            });
+        });
+        return !(fixed || absent(parameter)) || !driven;
+    };
+    const auto found = std::ranges::find_if(stage.parameters, outside);
+    return found != stage.parameters.end() ? &*found : nullptr;
 }
 
 }
@@ -185,17 +198,16 @@ auto material_library::open(const material_shaders& source) -> Outcome<> {
     const std::string path{located != nullptr ? located : ""};
     NSData* const stated = [NSData dataWithBytes:source.listing length:source.listing_size];
     NSData* const listing = stated.length > 0U || path.empty() ? stated : [NSData dataWithContentsOfURL:graphics::materials::file_at(path.substr(0U, path.find_last_of('.')) + ".json")];
-    graphics::materials::Contents contents{};
-    const auto staged = [&](Json* stage) -> Outcome<> {
+    const auto staged = [&](Json* stage, NSString* layout) -> Outcome<> {
         const auto name = text(stage, @"name");
-        return required<id<MTLBufferBinding>>(binding(name, 0U), nil, name + " is in no opened shader library", Cause::missing).and_then([&](id<MTLBufferBinding> record) {
-            return listed(stage, record.bufferStructType, binding(name, 5U) != nil ? 2U : 1U, contents);
-        }).transform([&](std::unique_ptr<Listed> made) { listings.push_back(std::move(made)); });
-    };
-    const auto held = [&](Json* part) -> Outcome<> {
-        const auto name = text(part, @"name");
-        const auto found = contents.find(name);
-        return found == contents.end() ? failure(Cause::invalid, name + ": no stage of the listing holds this part") : listed(part, found->second, 0U, contents).transform([&](std::unique_ptr<Listed> made) { components.push_back(std::move(made)); });
+        const id<MTLLibrary> holder = machine->pipelines().library(name);
+        const auto keep = [&]() -> Outcome<> {
+            listings.push_back(listed(stage));
+            return {};
+        };
+        return holder == nil                                     ? failure(Cause::missing, name + " is in no opened shader library")
+               : ![holder.functionNames containsObject:layout] ? failure(Cause::unsupported, name + ": the listing was made from other headers than the shader library")
+                                                                 : keep();
     };
     const auto channelled = [&](Json* row) {
         const auto kept = [&](NSString* key) { return names.emplace_back(text(row, key)).c_str(); };
@@ -216,11 +228,14 @@ auto material_library::open(const material_shaders& source) -> Outcome<> {
     };
     const auto described = [&](Json* document) {
         NSArray<Json*>* const rows = document[@"stages"];
+        NSDictionary<NSString*, NSDictionary<NSString*, NSNumber*>*>* const enumerations = document[@"interface"][@"cases"];
+        NSString* const layout = [NSString stringWithFormat:@"layout_%@", document[@"digest"]];
         channels.empty() ? each_item(document, @"channels", channelled) : void();
-        NSArray<Json*>* const nested = document[@"parts"];
-        return each(std::views::indices(rows.count), [&](NSUInteger row) { return staged(rows[row]); }).and_then([&] {
-            return each(std::views::indices(nested.count), [&](NSUInteger row) { return held(nested[row]); });
-        });
+        each_item(document, @"parts", [&](Json* part) { components.push_back(listed(part)); });
+        [enumerations enumerateKeysAndObjectsUsingBlock:[&](NSString* name, NSDictionary<NSString*, NSNumber*>* values, BOOL*) {
+            [values enumerateKeysAndObjectsUsingBlock:[&](NSString* choice, NSNumber* value, BOOL*) { cases[std::string{graphics::scheduling::text(name)}].emplace(graphics::scheduling::text(choice), value.unsignedIntValue); }];
+        }];
+        return each(std::views::indices(rows.count), [&](NSUInteger row) { return staged(rows[row], layout); });
     };
     auto& pipelines = machine->pipelines();
     return (path.empty() ? pipelines.add(graphics::materials::viewed(static_cast<const std::byte*>(source.bytes), source.size)) : pipelines.add(graphics::materials::file_at(path))).and_then([&] {
@@ -253,6 +268,11 @@ auto material_library::describe() -> void {
 auto material_library::listing(std::string_view name) const -> const Listed* _Nullable {
     const auto found = std::ranges::find(listings, name, [](const auto& stage) static -> std::string_view { return stage->name; });
     return found != listings.end() ? found->get() : nullptr;
+}
+
+auto material_library::record(std::string_view name) const -> const Listed* _Nullable {
+    const auto found = std::ranges::find(components, name, [](const auto& part) static -> std::string_view { return part->name; });
+    return found != components.end() ? found->get() : listing(name);
 }
 
 auto material_library::lanes(std::uint32_t property) const -> std::uint32_t {

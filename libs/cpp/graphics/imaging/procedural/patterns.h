@@ -7,6 +7,7 @@
 #ifdef __METAL_VERSION__
 #include "../../shading/color.h"
 #include "../../shading/fields.h"
+#include "../../shading/lines.h"
 #include "../../shading/perceptual.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -118,61 +119,26 @@ struct Color_sum {
 
 // --- [LATTICES]
 
-static inline auto grid_stroke(const float phase, const float pitch, const float width, const float band) -> float {
-    const float duty = metal::saturate(width / pitch);
-    const float span = band / pitch;
-    const float local = metal::fract(phase);
-    const auto integrated = [&] {
-        const float remainder = metal::fract(span);
-        const float start = metal::fract(local + 0.5F * duty - metal::fract(0.5F * span));
-        const float end = start + remainder;
-        const float residual = metal::clamp(end, start, metal::max(duty, start)) - start + metal::clamp(end - 1.0F, 0.0F, duty);
-        return metal::saturate(duty + (residual - remainder * duty) / span);
-    };
-    return metal::isinf(span) ? duty : span > 0.0F && duty + span > 1.0F ? integrated() : field_stroke(metal::min(local, 1.0F - local) * pitch, width, band);
-}
-
-template <typename At, int N>
-static inline auto pixel_width(const At at, const Dual<N> level) -> float {
-    return metal::length(level.slope * at.pixel);
-}
-
-template <typename At, int N>
-static inline auto share_beyond(const At at, const Dual<N> gap) -> float {
-    return field_coverage(gap.value, pixel_width(at, gap));
-}
-
-template <int N, int Sides>
 struct Lattice_tile {
     metal::array<int3, 4> cells;
     float4 shares;
-    metal::array<Dual<N>, Sides> gaps;
-    metal::vec<float, Sides> pitches;
+    float3 phases;
+    float3 pitches;
+    float3 spans;
     float walled;
 
-    auto wall() const -> Dual<N> {
-        return unrolled<1, Sides>(gaps[0U], [&](const int side, const Dual<N> held) { return min(held, gaps[uint(side)]); });
+    auto lined(const float width) const -> float {
+        const float3 present_share = metal::mix(float3(1.0F), float3(walled), metal::saturate(spans));
+        const auto open = [&](const int side) { return 1.0F - present_share[side] * shading::strip_coverage(phases[side], spans[side], width / pitches[side]); };
+        return 1.0F - open(0) * open(1) * open(2);
     }
 
-    template <typename At>
-    auto lined(const At at, const float width) const -> float {
-        return 1.0F - unrolled<0, Sides>(1.0F, [&](const int side, const float open) {
-            const float band = pixel_width(at, gaps[uint(side)]);
-            const float share = metal::mix(1.0F, walled, metal::saturate(band / pitches[side]));
-            return open * (1.0F - share * grid_stroke(gaps[uint(side)].value / pitches[side], pitches[side], width, band));
-        });
-    }
+    auto visibility() const -> float { return 1.0F - metal::smoothstep(0.5F, 1.0F, metal::max3(spans.x, spans.y, spans.z)); }
 
     template <typename Draw>
-    auto drawn(const Draw draw) const -> float {
-        return unrolled<0, 4>(0.0F, [&](const int index, const float held) { return shares[index] > 0.0F ? held + shares[index] * draw(cells[uint(index)]) : held; });
-    }
-
-    template <typename At>
-    auto visibility(const At at) const -> float {
-        constexpr float2 fade(0.5F, 1.0F);
-        const float widest = unrolled<0, Sides>(0.0F, [&](const int side, const float held) { return metal::max(held, pixel_width(at, gaps[uint(side)]) / pitches[side]); });
-        return 1.0F - metal::smoothstep(fade.x, fade.y, widest);
+    auto leveled(const Draw draw) const -> float {
+        const float level = fold(Steps<4U>(), 0.0F, [&](const uint index, const float held) { return shares[index] > 0.0F ? held + shares[index] * draw(cells[index]) : held; });
+        return metal::mix(0.5F, level, visibility());
     }
 };
 
@@ -182,123 +148,101 @@ struct Course_lattice {
     float squash;
     int2 every;
 
-    template <int N, bool Filtered, bool Tiled>
-    auto operator()(const Place<2, N, Filtered, Tiled> at) const -> Lattice_tile<N, 2> {
+    auto operator()(const float2 point, const float band) const -> Lattice_tile {
         struct Course {
             int cell;
             int beside;
-            Dual<N> gap;
-            float span;
+            float phase;
+            float pitch;
         };
 
-        const auto course = [&](const Dual<N> along, const float span) {
-            const int cell = int(metal::floor(along.value));
-            const Dual<N> phase = along - float(cell);
-            const bool near = phase.value <= 0.5F;
-            return Course{cell, near ? cell - 1 : cell + 1, (near ? phase : 1.0F - phase) * span, span};
+        const auto course = [](const float along, const float span) {
+            const float whole = metal::floor(along);
+            const float phase = along - whole;
+            return Course{int(whole), int(whole) + (phase <= 0.5F ? -1 : 1), metal::min(phase, 1.0F - phase), span};
         };
         const auto bricks = [&](const int row) {
-            const bool2 altered = every > 0 && row % metal::max(every, 1) == 0;
-            const float span = altered.y ? pitch.x * squash : pitch.x;
-            return course(at.at[0] * (1.0F / span) + (altered.x ? offset : 0.0F), span);
+            const float2 altered = float2(every > 0 && row % metal::max(every, 1) == 0);
+            const float span = pitch.x * metal::mix(1.0F, squash, altered.y);
+            return course(point.x / span + altered.x * offset, span);
         };
-        const Course rows = course(at.at[1] * (1.0F / pitch.y), pitch.y);
+        const Course rows = course(point.y / pitch.y, pitch.y);
         const Course here = bricks(rows.cell);
         const Course next = bricks(rows.beside);
-        const float3 beside(share_beyond(at, here.gap), share_beyond(at, next.gap), share_beyond(at, rows.gap));
-        const float4 shares = float4(1.0F - beside.x, beside.x, 1.0F - beside.y, beside.y) * float4(float2(1.0F - beside.z), float2(beside.z));
-        return {{{int3(here.cell, rows.cell, 0), int3(here.beside, rows.cell, 0), int3(next.cell, rows.beside, 0), int3(next.beside, rows.beside, 0)}}, shares, {{here.gap, rows.gap}}, float2(here.span, pitch.y), 1.0F};
+        const float3 out = metal::saturate(0.5F - float3(here.phase, next.phase, rows.phase) * float3(here.pitch, next.pitch, rows.pitch) / band);
+        const float3 pitches(here.pitch, rows.pitch, INFINITY);
+        return {{{int3(here.cell, rows.cell, 0), int3(here.beside, rows.cell, 0), int3(next.cell, rows.beside, 0), int3(next.beside, rows.beside, 0)}},
+            float4(1.0F - out.x, out.x, 1.0F - out.y, out.y) * float2(1.0F - out.z, out.z).xxyy,
+            float3(here.phase, rows.phase, 0.5F),
+            pitches,
+            band / pitches,
+            1.0F};
     }
 };
 
-template <typename At, int N>
-static inline auto polygon_tile(const At at, const metal::array<int3, 4> cells, const metal::array<Dual<N>, 3> gaps, const float pitch, const float walled) -> Lattice_tile<N, 3> {
-    const float3 out(share_beyond(at, gaps[0U]), share_beyond(at, gaps[1U]), share_beyond(at, gaps[2U]));
-    const float3 kept = 1.0F - out;
-    return {cells, float4(kept.x * kept.y * kept.z, out.x * kept.y * kept.z, out.y * kept.z, out.z), gaps, float3(pitch), walled};
-}
-
-struct Hexagon_lattice {
+struct Polygon_lattice {
     float size;
+    bool triangular;
 
-    template <int N, bool Filtered, bool Tiled>
-    auto operator()(const Place<2, N, Filtered, Tiled> at) const -> Lattice_tile<N, 3> {
-        const auto place = at.at * (1.0F / size);
-        const float2 site = place.value();
+    auto tile(const metal::array<int3, 4> cells, const float3 phases, const float span, const float walled) const -> Lattice_tile {
+        const float3 out = metal::saturate(0.5F - phases / span);
+        const float3 kept = 1.0F - out;
+        const float pitch = root_three * size * (triangular ? 0.5F : 1.0F);
+        return {cells, float4(kept.x * kept.y * kept.z, out.x * kept.y * kept.z, out.y * kept.z, out.z), phases, float3(pitch), float3(span), walled};
+    }
+
+    auto hexagons(const float2 point, const float band) const -> Lattice_tile {
+        const float2 site = point / size;
         const float2 cell = hexagon_rounded(float2(2.0F * site.x, root_three * site.y - site.x) / 3.0F);
-        const Dual<N> x = (place[0] - 1.5F * cell.x) * (0.5F * root_three);
-        const Dual<N> y = place[1] - root_three * (cell.y + 0.5F * cell.x);
-        const Dual<N> rising = x + y * 0.5F;
-        const Dual<N> falling = x - y * 0.5F;
-        const auto gap = [&](const Dual<N> side) { return (0.5F * root_three - abs(side)) * size; };
-        const auto beyond = [&](const Dual<N> side, const int2 step) { return int3(int2(cell) + (side.value >= 0.0F ? step : -step), 0); };
-        const metal::array<int3, 4> cells{{int3(int2(cell), 0), beyond(y, int2(0, 1)), beyond(rising, int2(1, 0)), beyond(falling, int2(1, -1))}};
-        return polygon_tile(at, cells, metal::array<Dual<N>, 3>{{gap(y), gap(rising), gap(falling)}}, root_three * size, 2.0F / 3.0F);
+        const float2 local(0.5F * root_three * (site.x - 1.5F * cell.x), site.y - root_three * (cell.y + 0.5F * cell.x));
+        const float3 sides(local.y, local.x + 0.5F * local.y, local.x - 0.5F * local.y);
+        const int3 toward = metal::select(int3(-1), int3(1), sides >= 0.0F);
+        const int2 at = int2(cell);
+        return tile({{int3(at, 0), int3(at + int2(0, toward.x), 0), int3(at + int2(toward.y, 0), 0), int3(at + int2(toward.z, -toward.z), 0)}},
+            0.5F - metal::abs(sides) / root_three,
+            band / (root_three * size),
+            2.0F / 3.0F);
     }
-};
 
-struct Triangle_lattice {
-    float size;
-
-    template <int N, bool Filtered, bool Tiled>
-    auto operator()(const Place<2, N, Filtered, Tiled> at) const -> Lattice_tile<N, 3> {
+    auto triangles(const float2 point, const float band) const -> Lattice_tile {
         const float height = 0.5F * root_three * size;
-        const Dual<N> up = at.at[1] * (1.0F / height);
-        const Dual<N> across = at.at[0] * (1.0F / size) - up * 0.5F;
-        const float2 cell = metal::floor(float2(across.value, up.value));
-        const Dual<N> x = across - cell.x;
-        const Dual<N> y = up - cell.y;
-        const bool flipped = x.value + y.value > 1.0F;
-        const Dual<N> a = flipped ? 1.0F - x : x;
-        const Dual<N> b = flipped ? 1.0F - y : y;
-        const auto beyond = [&](const int2 step) { return int3(int2(cell) + (flipped ? step : -step), int(!flipped)); };
-        const metal::array<int3, 4> cells{{int3(int2(cell), int(flipped)), beyond(int2(1, 0)), beyond(int2(0, 1)), beyond(int2(0))}};
-        return polygon_tile(at, cells, metal::array<Dual<N>, 3>{{a * height, b * height, (1.0F - a - b) * height}}, height, 1.0F);
+        const float2 skewed(point.x / size - 0.5F * point.y / height, point.y / height);
+        const float2 cell = metal::floor(skewed);
+        const float2 local = skewed - cell;
+        const bool flipped = local.x + local.y > 1.0F;
+        const float2 near = flipped ? 1.0F - local : local;
+        const int toward = flipped ? 1 : -1;
+        const int2 at = int2(cell);
+        return tile({{int3(at, int(flipped)), int3(at + int2(toward, 0), int(!flipped)), int3(at + int2(0, toward), int(!flipped)), int3(at, int(!flipped))}},
+            float3(near, 1.0F - near.x - near.y),
+            band / height,
+            1.0F);
     }
+
+    auto operator()(const float2 point, const float band) const -> Lattice_tile { return triangular ? triangles(point, band) : hexagons(point, band); }
 };
 
-template <typename Tiling>
-static inline auto lattice_walls(const Tiling tiling) {
-    return field_of([tiling](const auto at) { return tiling(at).wall(); });
-}
-
-template <typename Tiling>
-static inline auto lattice_levels(const Tiling tiling) {
-    return field_of([tiling](const auto at) {
-        const auto tile = tiling(at);
-        const float seen = tile.visibility(at);
-        const float level = tile.drawn([&](const int3 cell) { return unit_draws(cell, at.stream).x; });
-        return decltype(tile.wall())(metal::mix(0.5F, level, seen), 0.0F, 0.0F * at.at[0].curvature, (1.0F - seen * seen) / 12.0F);
-    });
-}
-
-static inline auto grid_shade(const Grid_layer parameters, const float4 line, const float4 primary, const float4 alternate, const float2 point) -> float4 {
-    const auto at = placed(point, parameters.band);
-    const uint seed = seeded(parameters.seed);
+static inline auto grid_shade(const Grid_layer layer, const float4 line, const float4 primary, const float4 alternate, const float2 point) -> float4 {
+    const Course_lattice courses{float2(layer.brick_width, layer.row_height), layer.offset, layer.squash, int2(layer.offset_frequency, layer.squash_frequency)};
+    const bool triangular = layer.pattern == grid_pattern_code_triangle;
+    const Lattice_tile tile = triangular || layer.pattern == grid_pattern_code_hexagon ? Polygon_lattice{layer.row_height, triangular}(point, layer.band) : courses(point, layer.band);
     const float4 ink = premultiply(line);
-    const Course_lattice courses{float2(parameters.brick_width, parameters.row_height), parameters.offset, parameters.squash, int2(parameters.offset_frequency, parameters.squash_frequency)};
-    const auto paved = [&](const auto tile, const auto draw, const float spread) {
-        const float level = spread * metal::mix(0.5F, tile.drawn(draw), tile.visibility(at));
-        return metal::mix(metal::mix(premultiply(primary), premultiply(alternate), level), ink, tile.lined(at, parameters.mortar_size));
-    };
-    const auto random = [&](const int3 cell) { return unit_draws(int4(cell, 0), seed).x; };
-    switch (parameters.pattern) {
+    const auto paved = [&](const float level) { return metal::mix(metal::mix(premultiply(primary), premultiply(alternate), level), ink, tile.lined(layer.mortar_size)); };
+    switch (layer.pattern) {
     case grid_pattern_code_lines:
-        return ink * courses(at).lined(at, parameters.mortar_size);
-    case grid_pattern_code_checker:
-        return paved(courses(at), [](const int3 cell) { return float((cell.x ^ cell.y) & 1); }, 1.0F);
-    case grid_pattern_code_brick:
-        return paved(courses(at), random, parameters.color_spread);
+        return ink * tile.lined(layer.mortar_size);
     case grid_pattern_code_dots: {
-        const auto tile = courses(at);
-        const float2 beside = 0.5F * tile.pitches - float2(tile.gaps[0U].value, tile.gaps[1U].value);
-        const float mean = disc_coverage(2.0F * parameters.mortar_size / tile.pitches.x, tile.pitches.y / tile.pitches.x);
-        return ink * metal::mix(mean, field_coverage(metal::length(beside) - parameters.mortar_size, parameters.band), tile.visibility(at));
+        const float2 pitch = tile.pitches.xy;
+        const float mean = disc_coverage(2.0F * layer.mortar_size / pitch.x, pitch.y / pitch.x);
+        const float distance = metal::length((0.5F - tile.phases.xy) * pitch);
+        return ink * metal::mix(mean, field_coverage(distance - layer.mortar_size, layer.band), tile.visibility());
     }
+    case grid_pattern_code_checker:
+        return paved(tile.leveled([](const int3 cell) { return float((cell.x ^ cell.y) & 1); }));
+    case grid_pattern_code_brick:
     case grid_pattern_code_hexagon:
-        return paved(Hexagon_lattice{parameters.row_height}(at), random, parameters.color_spread);
     case grid_pattern_code_triangle:
-        return paved(Triangle_lattice{parameters.row_height}(at), random, parameters.color_spread);
+        return paved(layer.color_spread * tile.leveled([seed = seeded(layer.seed)](const int3 cell) { return unit_draws(int4(cell, 0), seed).x; }));
     }
 }
 

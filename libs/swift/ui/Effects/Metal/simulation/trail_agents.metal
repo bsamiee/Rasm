@@ -21,7 +21,7 @@ constexpr constant uint placement_attempts = 8U;
     const float3 draws = unit_draws(pcg(uint3(index, seed, 0U)));
     const auto clustered = [&] {
         const auto elements = starts.elements;
-        const Coverage_place place{float4(0.0F, 0.0F, extent), float2(0.0F), 1.0F, metal_display_encoding_linear_srgb, {}};
+        const Site place{float4(0.0F, 0.0F, extent), float2(0.0F), 1.0F, metal_display_encoding_linear_srgb, {}};
         const auto read = scatter_reader(starts, place, [&](const float2 at) { return half4(half3(half(food.sample(linear, at).r)), 1.0H); });
         const auto sample = [&](const uint attempt, const float4 held) -> float4 {
             const float4 random = unit_draws(pcg(uint4(index, seed, attempt, 1U)));

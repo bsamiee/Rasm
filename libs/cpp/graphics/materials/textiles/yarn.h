@@ -17,6 +17,9 @@ typedef struct material_fiber {
     float disorder PARAMETER(parameter_unit_radian, 0.0F, 1.5F, "Angle fibers of a bundle cross each other at, 0 for combed filament") USUAL(0.02F, 0.4F);
     float mottle PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Standard deviation of tone between bundles of fibers") USUAL(0.02F, 0.2F);
     float relief PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Height of a bundle over its width") USUAL(0.05F, 0.3F);
+    float clumping PARAMETER(parameter_unit_one, 0.0F, 0.95F, "How far fibers cling together, dyes blending evenly and the outline a haze at 0, both parting into tufts near 1") USUAL(0.5F, 0.9F);
+    float run PARAMETER(parameter_unit_one, 1.0F, 10000.0F, "Length a fiber or a tuft holds its course over, in its own widths") USUAL(20.0F, 200.0F);
+    float roundness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "How round a fiber shows between its neighbors, pressed filament low, a fiber alone 1") USUAL(0.3F, 0.8F);
 } material_fiber;
 
 typedef struct material_yarn {
@@ -26,6 +29,7 @@ typedef struct material_yarn {
     material_fiber fiber;
     float diameter PARAMETER(parameter_unit_meter, 0.00001F, 0.05F, "Mean diameter of the round, unpressed yarn") USUAL(0.0001F, 0.003F);
     uint32_t plies PARAMETER(parameter_unit_one, 0, 8, "Strands twisted into the yarn, a single one below 2");
+    float ply_press PARAMETER(parameter_unit_one, 0.0F, 1.0F, "How far plies flatten against each other, round and touching at 0") USUAL(0.1F, 0.5F);
     float ply_twist PARAMETER(parameter_unit_per_meter, -5000.0F, 5000.0F, "Turns of the plies about each other, Z-twist above 0") USUAL(-800.0F, 800.0F);
     float twist PARAMETER(parameter_unit_per_meter, -5000.0F, 5000.0F, "Turns of the fibers about their ply, Z-twist above 0") USUAL(-1200.0F, 1200.0F);
     float unevenness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Standard deviation of thickness over its mean") USUAL(0.02F, 0.3F);
@@ -40,73 +44,68 @@ typedef struct material_yarn {
 
 typedef struct ROLE(finish, 0.05F) material_hairs {
     material_strands strands MEANING("Loose fibers over the cloth");
+    material_fiber fiber;
     simd_float4 color COLOR("Color of a loose fiber, linear Rec.709, then its share against the color of the cloth under it");
     float lift PARAMETER(parameter_unit_meter, 0.0F, 0.05F, "Height the farthest loose fiber stands at") USUAL(0.0F, 0.002F);
     float fuzz PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the cloth under fibers too fine to see one by one") USUAL(0.0F, 0.4F);
-    float lie PARAMETER(parameter_unit_one, 0.0F, 1.0F, "How flat those fibers lie, upright at 0") USUAL(0.2F, 0.7F);
+    float lie PARAMETER(parameter_unit_one, 0.0F, 1.0F, "How flat those fibers lie, upright at 0") USUAL(0.3F, 0.8F);
+    float curl PARAMETER(parameter_unit_per_meter, 0.0F, 10000.0F, "Curvature a loose fiber winds through along its length") USUAL(300.0F, 2000.0F);
     STAGE
 } material_hairs;
 
 #ifdef __METAL_VERSION__
 
-#include "../../shading/procedural.h"
+#include "../../shading/gradient_noise.h"
 #include "../../shading/microflake.h"
 
 struct Cloth_sample {
     float4 color;
     float4 normal;
     float4 spread;
-    float4 axial;
-    float4 lateral;
-    float gloss;
+    float ior;
     float lead;
     uint element;
 
     friend auto operator+(const Cloth_sample a, const Cloth_sample b) -> Cloth_sample {
-        return {a.color + b.color, a.normal + b.normal, a.spread + b.spread, a.axial + b.axial, a.lateral + b.lateral, a.gloss + b.gloss, metal::max(a.lead, b.lead), b.lead > a.lead ? b.element : a.element};
+        return {a.color + b.color, a.normal + b.normal, a.spread + b.spread, a.ior + b.ior, metal::max(a.lead, b.lead), b.lead > a.lead ? b.element : a.element};
     }
 
     friend auto operator*(const Cloth_sample a, const float weight) -> Cloth_sample {
-        return {a.color * weight, a.normal * weight, a.spread * weight, a.axial * weight, a.lateral * weight, a.gloss * weight, a.lead * weight, a.element};
+        return {a.color * weight, a.normal * weight, a.spread * weight, a.ior * weight, a.lead * weight, a.element};
     }
 
     static auto lying(const material_fiber fiber, const float3 color, const float3 tangent, const float4 surface, const float packing, const uint element) -> Cloth_sample {
         const float loose = metal::min(fiber.disorder * fiber.disorder, 1.0F);
-        return {float4(color, 1.0F), surface, float4(surface.xy * surface.xy, surface.x * surface.y, fiber.passing), float4(metal::mix(tangent * tangent, 1.0F / 3.0F, loose), fiber.ior), float4((1.0F - loose) * tangent.yxx * tangent.zzy, packing), fiber.roughness, 1.0F, element};
+        const float3 held = (1.0F - loose) * tangent;
+        const metal::float3x3 area = shading::Microflakes::fibers(metal::float3x3(held.x * tangent, held.y * tangent, held.z * tangent) + metal::float3x3(loose / 3.0F), fiber.roughness).area;
+        const metal::float2x3 plane(float3(surface.z, 0.0F, -surface.x), float3(0.0F, surface.z, -surface.y));
+        const metal::float2x3 seen = area * plane;
+        const float3 lobe(metal::dot(plane[0], seen[0]), metal::dot(plane[1], seen[1]), metal::dot(plane[0], seen[1]));
+        const float3 power = float3(surface.xy * surface.xy, surface.x * surface.y) + lobe * (packing / metal::max(area[2].z, packing * (lobe.x + lobe.y)));
+        return {float4(color, 1.0F), surface, float4(power, fiber.passing), fiber.ior, 1.0F, element};
     }
 
-    auto flakes() const -> shading::Microflakes {
-        return shading::Microflakes::fibers(metal::float3x3(float3(axial.x, lateral.z, lateral.y), float3(lateral.z, axial.y, lateral.x), float3(lateral.y, lateral.x, axial.z)) * (1.0F / color.a), gloss / color.a);
+    auto resolved() const -> Cloth_sample { return *this * (1.0F / metal::max(color.a, FLT_MIN)); }
+
+    auto slope() const -> float2 { return safe_div(-normal.xy, float2(normal.z)); }
+
+    auto lit(const metal_surface_properties beneath) const -> metal_surface_properties {
+        const Cloth_sample mean = resolved();
+        const float2 lean = mean.slope();
+        const float upright = safe_div(1.0F, mean.normal.z);
+        const float3 power = mean.spread.xyz * upright * upright - float3(lean * lean, lean.x * lean.y);
+        const float total = power.x + power.y;
+        const float4 body(metal::saturate(mean.color.rgb), 1.0F);
+        return with<&metal_surface_properties::base, &metal_surface_properties::diffuse_roughness, &metal_surface_properties::roughness, &metal_surface_properties::anisotropy, &metal_surface_properties::ior, &metal_surface_properties::opacity, &metal_surface_properties::thin_wall, &metal_surface_properties::subsurface>(
+            beneath, body, 1.0F, metal::sqrt(metal::sqrt(metal::saturate(total))), safe_div(float2(power.x - power.y, 2.0F * power.z), float2(total)), mean.ior, metal::saturate(color.a), float(mean.spread.w > 0.0F), float4(body.rgb, mean.spread.w));
     }
 
-    auto over(const Surface_state held, const float depth) const -> Surface_state {
-        constexpr float steepest = 0.05F;
-        const auto covered = [&] {
-            const Cloth_sample mean = *this * (1.0F / color.a);
-            const float upright = 1.0F / metal::max(mean.normal.z, steepest);
-            const float2 slope = -mean.normal.xy * upright;
-            const metal::float3x3 area = flakes().area;
-            const float3 lobe = mean.lateral.w * float3(area[0].x, area[1].y, area[0].y) / area[2].z;
-            const float3 power = mean.spread.xyz * upright * upright - float3(slope * slope, slope.x * slope.y) + lobe;
-            const float total = power.x + power.y;
-            auto surface = held.surface;
-            surface.base = float4(metal::saturate(mean.color.rgb), 1.0F);
-            surface.diffuse_roughness = 1.0F;
-            surface.roughness = metal::sqrt(metal::sqrt(metal::saturate(total)));
-            surface.anisotropy = safe_div(float2(power.x - power.y, 2.0F * power.z), float2(total));
-            surface.ior = mean.axial.w;
-            surface.opacity = metal::saturate(color.a);
-            surface.thin_wall = float(mean.spread.w > 0.0F);
-            surface.subsurface = float4(surface.base.rgb, mean.spread.w);
-            return held.raised(Dual<2>(mean.normal.w, held.stock.differential(float3(slope, 0.0F)))).with<&Surface_state::surface, &Surface_state::element>(surface, element);
-        };
-        const auto open = [&] {
-            auto surface = held.surface;
-            surface.opacity = 0.0F;
-            return held.raised(-depth).with<&Surface_state::surface>(surface);
-        };
-        return color.a > 0.0F ? covered() : open();
+    auto over(const Surface_state held, const float depth, const metal_surface_properties surface) const -> Surface_state {
+        const Dual<2> rise(color.a > 0.0F ? normal.w / color.a : -depth, held.stock.differential(float3(slope(), 0.0F)));
+        return held.raised(rise).with<&Surface_state::surface, &Surface_state::element>(surface, element);
     }
+
+    auto over(const Surface_state held, const float depth) const -> Surface_state { return over(held, depth, lit(held.surface)); }
 };
 
 struct Crossed_sample {
@@ -119,24 +118,31 @@ struct Crossed_sample {
 
     auto over(const Surface_state held, const float depth) const -> Surface_state {
         const Cloth_sample whole = first + second;
-        const Surface_state laid = whole.over(held, depth);
         const auto crossed = [&] {
-            const auto lit = [&](const Cloth_sample one) {
-                auto surface = one.over(held, depth).surface;
-                surface.opacity = 1.0F;
-                return surface;
-            };
-            auto surface = phase_mixed(lit(first), lit(second), second.color.a / whole.color.a);
-            surface.opacity = laid.surface.opacity;
-            return laid.with<&Surface_state::surface>(surface);
+            const auto one = [&](const Cloth_sample system) { return with<&metal_surface_properties::opacity>(system.lit(held.surface), 1.0F); };
+            return with<&metal_surface_properties::opacity>(phase_mixed(one(first), one(second), second.color.a / whole.color.a), metal::saturate(whole.color.a));
         };
-        return metal::min(first.color.a, second.color.a) > 0.0F ? crossed() : laid;
+        return whole.over(held, depth, metal::min(first.color.a, second.color.a) > 0.0F ? crossed() : whole.lit(held.surface));
     }
 };
 
-struct Undulation {
+struct Yarn_irregularity {
+    static constexpr constant float steepness = 1.9097F;
+
     float4 value;
     float4 slope;
+
+    static auto drawn(const uint key, const float at) -> Yarn_irregularity {
+        constexpr float deviation = 0.51106F;
+        const float whole = metal::floor(at);
+        const float local = at - whole;
+        const uint cell = as_type<uint>(int(whole));
+        const auto draw = [&](const uint corner) { return (2.0F * unit_draws(pcg(uint4(key, cell + corner, 0U, 1U))) - 1.0F) / deviation; };
+        const float4 first = draw(0U);
+        const float4 rise = draw(1U) - first;
+        const float rest = local * (1.0F - local);
+        return {first + rise * smootherstep(local), rise * (30.0F * rest * rest)};
+    }
 };
 
 struct Yarn_path {
@@ -144,11 +150,17 @@ struct Yarn_path {
     float2 offset;
     float2 heading;
     float lift;
-    float climb;
+    float climb = 0.0F;
     float flatness;
     float radius;
-    float crest;
+    float crest = 1.0F;
     uint key;
+    float widening = 0.0F;
+
+    auto top() const -> float {
+        const float inside = radius * radius / flatness - metal::length_squared(offset);
+        return inside > 0.0F ? lift + flatness * metal::sqrt(inside) : -INFINITY;
+    }
 };
 
 struct Yarn_section {
@@ -157,7 +169,6 @@ struct Yarn_section {
     float height;
     float2 slope;
     float cover;
-    float radius;
     float2 place;
     metal::float2x2 rates;
     float3 tangent;
@@ -188,28 +199,9 @@ struct Lattice_repeat {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [VARIATION]
+// --- [SECTIONS]
 
-static inline auto fiber_visibility(const float span) -> float { return 1.0F - metal::smoothstep(0.5F, 1.0F, span); }
-
-static inline auto undulation(const uint key, const float at) -> Undulation {
-    constexpr float deviation = 0.4915F;
-    const float whole = metal::floor(at);
-    const float local = at - whole;
-    const uint cell = as_type<uint>(int(whole));
-    const auto draw = [&](const uint corner) { return (2.0F * unit_draws(pcg(uint4(key, cell + corner, 0U, 1U))) - 1.0F) / deviation; };
-    const float4 first = draw(0U);
-    const float4 rise = draw(1U) - first;
-    const float rest = local * (1.0F - local);
-    return {first + rise * smootherstep(local), rise * (30.0F * rest * rest)};
-}
-
-static inline auto yarn_wander(const material_yarn yarn, const uint key, const float along) -> Undulation {
-    constexpr float octave = 5.3F;
-    const Undulation near = undulation(key, along / yarn.reach);
-    const Undulation far = undulation(pcg(uint3(key, 1U, 0U)).x, along / (octave * yarn.reach));
-    return {M_SQRT1_2_F * (near.value + far.value), M_SQRT1_2_F * (near.slope + far.slope / octave) / yarn.reach};
-}
+static inline auto limb(const float width) -> float { return metal::sqrt(1.0F - 8.0F / 9.0F * metal::saturate(width)); }
 
 static inline auto yarn_slub(const material_yarn yarn, const uint key, const float along) -> float2 {
     const float cell = metal::max(1.0F / yarn.slubs, 2.0F * yarn.slub_length);
@@ -221,68 +213,73 @@ static inline auto yarn_slub(const material_yarn yarn, const uint key, const flo
         const float reach = yarn.slub_length * (0.5F + draw.z);
         const float t = metal::clamp((place - site - draw.x) * cell / reach, -1.0F, 1.0F);
         const float s = 1.0F - t * t;
-        return draw.y < cell * yarn.slubs ? held + 2.0F * draw.w * yarn.slub_swell * float2(s * s, -4.0F * t * s / reach) : held;
+        return held + float(draw.y < cell * yarn.slubs) * 2.0F * draw.w * yarn.slub_swell * float2(s * s, -4.0F * t * s / reach);
     });
 }
 
-// --- [SECTIONS]
+static inline auto ply_radius(const material_yarn yarn) -> float {
+    const float girth = (1.0F + yarn.ply_press) * metal::sin(M_PI_F / float(metal::max(yarn.plies, 2U)));
+    return yarn.plies > 1U ? girth / (1.0F + girth) : 1.0F;
+}
 
 static inline auto yarn_section(const material_yarn yarn, const Yarn_path path, const float pixel) -> Yarn_section {
-    constexpr float limb = 0.985F;
-    constexpr float overlap = 1.3F;
-    constexpr float tuft = 3.0F;
-    constexpr float aspect = 0.25F;
-    const Undulation wander = yarn_wander(yarn, path.key, path.along);
+    constexpr float longer = 5.3F;
+    constexpr float tuft = 4.0F;
+    const Yarn_irregularity near = Yarn_irregularity::drawn(path.key, path.along / yarn.reach);
+    const Yarn_irregularity far = Yarn_irregularity::drawn(pcg(uint3(path.key, 1U, 0U)).x, path.along / (longer * yarn.reach));
+    const float4 wander = M_SQRT1_2_F * (near.value + far.value);
     const float2 slub = yarn_slub(yarn, path.key, path.along);
-    const float thickness = metal::exp(yarn.unevenness * wander.value.x) * (1.0F + slub.x);
-    const float grade = yarn.unevenness * wander.slope.x + slub.y / (1.0F + slub.x);
+    const float thickness = metal::exp(yarn.unevenness * wander.x) * (1.0F + slub.x);
     const float radius = path.radius * thickness * metal::rsqrt(path.flatness);
-    const float squash = path.flatness * metal::rsqrt(thickness);
-    const float2 offset = path.offset - float2(0.0F, yarn.wander * yarn.diameter * wander.value.y);
+    const float2 offset = path.offset - float2(0.0F, yarn.wander * yarn.diameter * wander.y);
     const float reached = metal::length(offset);
-    const float2 inside = offset * metal::min(1.0F / radius, limb / metal::max(reached, FLT_MIN));
-    const float dome = metal::sqrt(1.0F - metal::length_squared(inside));
-    const float facing = metal::sqrt(1.0F - inside.y * inside.y);
+    const float fringe = metal::max(yarn.looseness * radius, pixel);
 
-    const float plies = float(metal::clamp(yarn.plies, 1U, uint(material_yarn_plies)));
-    const float sector = math_tau / plies;
-    const float half_sine = plies > 1.0F ? metal::sin(0.5F * sector) : 0.0F;
-    const float2 share = plies > 1.0F ? float2(1.0F, overlap * half_sine) / (1.0F + overlap * half_sine) : float2(0.0F, 1.0F);
-    const float start = plies > 1.0F ? math_tau * unit_draws(pcg(uint3(path.key, 2U, 0U))).x : 0.0F;
-    const float spun = metal::asin(inside.y) - math_tau * yarn.ply_twist * path.along + start;
-    const float ply = metal::round(spun / sector);
-    const float turn = spun - sector * ply;
-    const float2 lobe = bearing(turn);
-    const float chord = metal::sqrt(share.y * share.y - share.x * share.x * lobe.y * lobe.y);
-    const float outline = metal::mix(share.x * lobe.x + chord, 1.0F, yarn.looseness);
-    const float groove = (yarn.looseness - 1.0F) * share.x * lobe.y * (share.x * lobe.x + chord) / chord;
+    const auto spun = [&]() -> Yarn_section {
+        const float grade = yarn.unevenness * M_SQRT1_2_F * (near.slope.x + far.slope.x / longer) / yarn.reach + slub.y / (1.0F + slub.x);
+        const float squash = path.flatness * metal::rsqrt(thickness);
+        const float2 inside = offset * metal::min(1.0F / radius, limb(fringe / radius) / metal::max(reached, FLT_MIN));
+        const float dome = metal::sqrt(1.0F - metal::length_squared(inside));
+        const float facing = metal::sqrt(1.0F - inside.y * inside.y);
 
-    const float girth = 0.5F * yarn.diameter * share.y;
-    const float opening = 1.0F + share.x * lobe.x / chord;
-    const float2 lay = metal::normalize(float2(1.0F, math_tau * yarn.twist * girth));
-    const float2 around(-math_tau * (yarn.twist + opening * yarn.ply_twist), opening / (radius * facing));
-    const float across = girth * lay.x * (turn + metal::asin(share.x * lobe.y / share.y) - math_tau * yarn.twist * path.along);
-    const float winding = math_tau * (yarn.ply_twist * radius + yarn.twist * girth);
-    const float3 tangent = metal::normalize(float3(1.0F, winding * facing, path.climb - winding * inside.y));
-    const float2 fall = -inside * outline / dome;
-    const float frayed = yarn.looseness * radius;
-    const float strand = tuft * yarn.fiber.diameter;
-    const float seen = frayed > 0.0F ? fiber_visibility(pixel / strand) : 0.0F;
-    const float stray = seen > 0.0F ? seen * gradient_noise(path.key)(float2(across, path.along * aspect) / strand).value / noise_deviation : 0.0F;
-    return {path, wander.value,
-        path.lift + squash * radius * dome * outline,
-        float2(path.climb + squash * (fall.x + radius * (0.5F * dome * outline * grade - math_tau * yarn.ply_twist * facing * groove)), squash * (fall.y + groove)),
-        metal::saturate(0.5F + (radius * outline - frayed * (0.5F - 0.5F * stray) - reached) / metal::length(float2(pixel, (1.0F - seen) * frayed))),
-        radius,
-        float2(across, path.along / lay.x),
-        metal::float2x2(girth * lay.x * around, float2(1.0F / lay.x, 0.0F)),
-        tangent, facing, pcg(uint3(path.key, as_type<uint>(int(ply - plies * metal::floor(ply / plies))), 3U)).x};
+        const float plies = float(metal::clamp(yarn.plies, 1U, uint(material_yarn_plies)));
+        const float sector = math_tau / plies;
+        const float ply = ply_radius(yarn);
+        const float start = plies > 1.0F ? math_tau * unit_draws(pcg(uint3(path.key, 2U, 0U))).x : 0.0F;
+        const float angle = metal::asin(inside.y) - math_tau * yarn.ply_twist * path.along + start;
+        const float strand = metal::round(angle / sector);
+        const float turn = angle - sector * strand;
+        const float2 lobe = (1.0F - ply) * bearing(turn);
+        const float chord = metal::sqrt(metal::max(ply * ply - lobe.y * lobe.y, FLT_EPSILON));
+        const float opening = 1.0F + lobe.x / chord;
+        const float outline = metal::mix(lobe.x + chord, 1.0F, yarn.looseness);
+        const float groove = (yarn.looseness - 1.0F) * lobe.y * opening;
+
+        const float girth = radius * ply;
+        const float winding = math_tau * (yarn.ply_twist * radius + yarn.twist * girth) * facing;
+        const float leaning = math_tau * yarn.twist * girth;
+        const float lay = metal::rsqrt(1.0F + leaning * leaning);
+        const float swelling = dome * (0.5F * grade + path.widening) + inside.y * inside.y / dome * (grade + path.widening);
+        const float2 slope(path.climb + squash * (radius * (outline * swelling - math_tau * yarn.ply_twist * facing * groove) - inside.x * outline / dome), squash * (groove - inside.y * outline / dome));
+
+        const float ramp_deviation = metal::rsqrt(20.0F);
+        const float tufted = tuft * yarn.fiber.diameter;
+        const float parted = yarn.fiber.clumping * noise_visibility(pixel / tufted) * float(yarn.looseness > 0.0F);
+        const auto strayed = [&] { return ramp_deviation / noise_deviation * gradient_noise(path.key)(float2(offset.y + yarn.fiber.disorder * path.along, path.along / yarn.fiber.run) / tufted).value; };
+        const float stray = parted > 0.0F ? parted * strayed() : 0.0F;
+        return {path, wander, path.lift + squash * radius * dome * outline, slope,
+            metal::smoothstep(0.0F, 1.0F, 0.5F + ((radius * outline - reached) / fringe + stray) * metal::rsqrt(1.0F - parted * parted)),
+            float2(girth * lay * (turn + metal::asin(metal::clamp(lobe.y / ply, -1.0F, 1.0F)) - math_tau * yarn.twist * path.along), path.along / lay),
+            metal::float2x2(girth * lay * float2(-math_tau * (yarn.twist + opening * yarn.ply_twist), opening / (radius * facing)), float2(1.0F / lay, 0.0F)),
+            metal::normalize(float3(1.0F, winding, slope.x + slope.y * winding)),
+            facing, pcg(uint3(path.key, as_type<uint>(int(strand - plies * metal::floor(strand / plies))), 3U)).x};
+    };
+    return reached < radius + fringe ? spun() : Yarn_section{};
 }
 
 template <uint Count, typename Curve>
-static inline auto yarn_swept(const material_yarn yarn, const Curve curve, const float2 point, const float2 range, const float length, const float flatness, const uint key, const float pixel) -> Yarn_section {
+static inline auto yarn_highest(const Curve curve, const float2 point, const float2 range, const float length, const float flatness, const uint key) -> Yarn_path {
     constexpr float outside = 64.0F;
-    constexpr float steepest = 8.0F;
     const auto risen = [&](const float t) {
         const float4 at = curve(t);
         const float squared = at.w * at.w / flatness - metal::length_squared(point - at.xy);
@@ -294,84 +291,80 @@ static inline auto yarn_swept(const material_yarn yarn, const Curve curve, const
         const float level = risen(t);
         return level > held.x ? float2(level, t) : held;
     }).y;
-    const float t = fold(Steps<4U>(), coarse, [&](const uint halving, const float middle) {
-        const float reach = metal::ldexp(step, -int(halving + 1U));
-        const float3 levels(risen(metal::max(middle - reach, range.x)), risen(middle), risen(metal::min(middle + reach, range.y)));
-        return metal::clamp(levels.x > levels.y ? middle - reach : levels.z > levels.y ? middle + reach : middle, range.x, range.y);
+    const float t = fold(Steps<3U>(), coarse, [&](const uint round, const float middle) {
+        const float reach = metal::ldexp(step, -int(2U * round + 1U));
+        const float3 levels(risen(middle - reach), risen(middle), risen(middle + reach));
+        const float bend = levels.x + levels.z - 2.0F * levels.y;
+        const float vertex = bend < 0.0F ? 0.5F * (levels.x - levels.z) / bend : metal::sign(levels.z - levels.x);
+        return metal::clamp(middle + reach * metal::clamp(vertex, -1.0F, 1.0F), range.x, range.y);
     });
-    const float nudge = 0.1F * step;
     const float4 center = curve(t);
-    const float3 way = curve(t + nudge).xyz - curve(t - nudge).xyz;
-    const float run = metal::length(way.xy);
-    const float2 heading = run > FLT_MIN ? way.xy / run : float2(1.0F, 0.0F);
-    return yarn_section(yarn, {length * t, (point - center.xy) * rotation(heading), heading, center.z, metal::clamp(way.z / metal::max(run, FLT_MIN), -steepest, steepest), flatness, center.w, 1.0F, key}, pixel);
+    const float2 way = curve(t + 0.125F * step).xy - curve(t - 0.125F * step).xy;
+    const float2 heading = metal::length_squared(way) > 0.0F ? metal::normalize(way) : float2(1.0F, 0.0F);
+    return {.along = length * t, .offset = (point - center.xy) * rotation(heading), .heading = heading, .lift = center.z, .flatness = flatness, .radius = center.w, .key = key};
 }
 
 // --- [FIBERS]
 
-static inline auto fiber_bundles(const material_fiber fiber, const Yarn_section section, const float pixel) -> Fiber_bundle {
-    constexpr float stretch = 24.0F;
-    constexpr float growth = 4.0F;
-    const float squeezed = pixel * metal::length(section.rates[0]);
-    const uint octaves = uint(metal::clamp(metal::ceil(metal::log2(2.0F * section.path.radius / fiber.diameter) / metal::log2(growth)), 1.0F, 4.0F));
-    return fold(Steps<4U>(octaves), Fiber_bundle{}, [&](const uint octave, const Fiber_bundle held) {
-        const float width = fiber.diameter * metal::powr(growth, float(octave + 1U));
-        const auto drawn = [&]() -> Fiber_bundle {
-            const float lean = fiber.disorder * ((octave & 1U) == 0U ? 0.7F : -0.5F);
-            const float2 across = section.rates[0] + lean * section.rates[1];
-            const Dual<2> noise = gradient_noise(section.key + octave)(float2((section.place.x + lean * section.place.y) / width, section.place.y / (stretch * width)), squeezed / width);
-            return {held.rise + fiber.relief * width * noise.value, held.slope + fiber.relief * (noise.slope.x * across + noise.slope.y / stretch * section.rates[1]), held.tone + noise.value, 0.0F};
-        };
-        return squeezed < 2.0F * width ? drawn() : held;
-    });
-}
-
-static inline auto fiber_seen(const material_fiber fiber, const Yarn_section section) -> Fiber_bundle {
-    constexpr float aspect = 60.0F;
-    constexpr float sway_reach = 1.5F;
+static inline auto fibers_seen(const material_fiber fiber, const Yarn_section section, const float width) -> Fiber_bundle {
+    const float length = fiber.run * fiber.diameter;
+    const float bend = fiber.disorder / Yarn_irregularity::steepness;
     return fold(Steps<2U>(), Fiber_bundle{}, [&](const uint layer, const Fiber_bundle held) {
-        const float length = aspect * fiber.diameter;
-        const Undulation sway = undulation(section.key + layer, section.place.y / length);
-        const float lean = fiber.disorder * (layer == 0U ? 1.0F : -0.6F);
-        const float place = (section.place.x + lean * section.place.y) / fiber.diameter + sway_reach * fiber.disorder * sway.value.x;
+        const Yarn_irregularity sway = Yarn_irregularity::drawn(section.key + layer, section.place.y / length);
+        const float side = 1.0F - 2.0F * float(layer);
+        const float place = (section.place.x + side * fiber.disorder * section.place.y) / fiber.diameter + bend * fiber.run * sway.value.x;
         const float whole = metal::floor(place);
-        const float t = 2.0F * (place - whole) - 1.0F;
+        const float t = (2.0F * (place - whole) - 1.0F) * limb(2.0F * width);
         const float4 draw = unit_draws(pcg(uint4(section.key, as_type<uint>(int(whole)), layer, 5U)));
-        const float dome = metal::sqrt(metal::max(1.0F - t * t, 0.04F));
+        const float dome = metal::sqrt(1.0F - t * t);
         const float rise = fiber.diameter * (0.5F * dome + draw.x);
-        return rise > held.rise ? Fiber_bundle{rise, -t / dome * (section.rates[0] + (lean + sway_reach * fiber.disorder * fiber.diameter * sway.slope.x / length) * section.rates[1]), 2.0F * draw.y - 1.0F, draw.z} : held;
+        return rise > held.rise ? Fiber_bundle{rise, -t / dome * (section.rates[0] + (side * fiber.disorder + bend * sway.slope.x) * section.rates[1]), 2.0F * draw.y - 1.0F, draw.z} : held;
     });
 }
 
 static inline auto yarn_shaded(const material_yarn yarn, const Yarn_section section, const float3 dyed, const float pixel) -> Cloth_sample {
-    constexpr float clumping = 0.35F;
-    constexpr float crowded = 0.2F;
-    constexpr float parted = 0.5F;
+    constexpr uint most = 4U;
+    constexpr float growth = 4.0F;
     const material_fiber fiber = yarn.fiber;
-    const float finest = fiber_visibility(1.5F * pixel * metal::length(section.rates[0]) / fiber.diameter);
-    const Fiber_bundle fine = finest > 0.0F ? fiber_seen(fiber, section) : Fiber_bundle{};
-    const Fiber_bundle bundles = fiber_bundles(fiber, section, pixel);
+    const float squeezed = pixel * metal::length(section.rates[0]) / fiber.diameter;
+    const float finest = noise_visibility(squeezed);
+    const Fiber_bundle fine = finest > 0.0F ? fibers_seen(fiber, section, squeezed) : Fiber_bundle{};
 
-    const float share = yarn.blend.a;
-    const float gathered = share > 0.0F ? metal::mix(share, metal::smoothstep(-0.12F, 0.12F, bundles.tone + noise_deviation * normal_quantile(metal::min(share, 1.0F - FLT_EPSILON))), clumping) : 0.0F;
-    const float crest = section.path.crest * section.facing * section.facing;
-    const float rubbed = metal::saturate(yarn.core.a * crest * metal::exp(0.5F * section.wander.w + bundles.tone));
-    const float mixed = metal::mix(gathered, float(fine.rank < gathered), finest);
-    const float worn = metal::mix(rubbed, float(1.0F - fine.rank < rubbed), finest);
-    const float tone = metal::exp(yarn.shade * section.wander.z + fiber.mottle * (bundles.tone / noise_deviation + finest * fine.tone));
-    const float3 color = metal::mix(metal::mix(dyed, yarn.blend.rgb, mixed), yarn.core.rgb, worn) * tone;
+    const float octaves = metal::clamp(metal::ceil(metal::log2(2.0F * section.path.radius / fiber.diameter) / metal::log2(growth)), 1.0F, float(most));
+    const float share = 1.0F / (octaves * noise_deviation * noise_deviation);
+    const Fiber_bundle bundles = fold(Steps<most>(octaves), Fiber_bundle{}, [&](const uint octave, const Fiber_bundle held) {
+        const float wide = metal::powr(growth, float(octave + 1U));
+        const auto drawn = [&]() -> Fiber_bundle {
+            const float lean = fiber.disorder * (1.0F - 2.0F * float(octave & 1U));
+            const Dual<2> noise = gradient_noise(section.key + octave)(float2(section.place.x + lean * section.place.y, section.place.y / fiber.run) / (wide * fiber.diameter), metal::float2x2(squeezed / wide, 0.0F, 0.0F, pixel / (fiber.run * wide * fiber.diameter)));
+            return {held.rise + fiber.relief * wide * fiber.diameter * noise.value, held.slope + fiber.relief * (noise.slope.x * (section.rates[0] + lean * section.rates[1]) + noise.slope.y / fiber.run * section.rates[1]), held.tone + metal::sqrt(share) * noise.value, held.rank + 1.0F / octaves - share * noise.variance};
+        };
+        return squeezed < 2.0F * wide ? drawn() : held;
+    });
+
+    const auto gathered = [&](const float amount) {
+        const auto among = [&] { return normal_survival((normal_quantile(1.0F - metal::min(amount, 1.0F)) - fiber.clumping * bundles.tone) * metal::rsqrt(1.0F - fiber.clumping * fiber.clumping * metal::saturate(bundles.rank))); };
+        const float parts = amount > 0.0F ? among() : 0.0F;
+        return metal::mix(parts, float(fine.rank < parts), finest);
+    };
+    const float rubbed = yarn.core.a * section.path.crest * section.facing * section.facing;
+    const float3 mixed = metal::mix(metal::mix(dyed, yarn.blend.rgb, gathered(yarn.blend.a)), yarn.core.rgb, gathered(rubbed));
+    const float3 color = mixed * metal::exp(yarn.shade * section.wander.z + fiber.mottle * (bundles.tone + finest * fine.tone));
 
     const metal::float2x2 frame = rotation(section.path.heading);
     const float3 normal = metal::normalize(float3(-(frame * (section.slope + bundles.slope + finest * fine.slope)), 1.0F));
-    return Cloth_sample::lying(fiber, color, float3(frame * section.tangent.xy, section.tangent.z), float4(normal, section.height + bundles.rise + finest * fine.rise), metal::mix(crowded, crowded * parted, finest), section.path.key);
+    const float packing = 0.5F * fiber.roundness * fiber.roundness * metal::max(1.0F - finest, fiber.roughness * fiber.roughness);
+    return Cloth_sample::lying(fiber, color, float3(frame * section.tangent.xy, section.tangent.z), float4(normal, section.height + bundles.rise + finest * fine.rise), packing, section.path.key);
 }
 
 static inline auto yarn_averaged(const material_yarn yarn, const float3 dyed, const float2 heading, const float climb, const float compression) -> Cloth_sample {
-    constexpr float rounded = 0.8F;
-    constexpr float crowded = 0.2F;
-    constexpr float crowned = 0.5F;
+    constexpr float crowned = 2.0F / 3.0F;
+    const float2 aside(-heading.y, heading.x);
+    const float lay = 0.25F * M_PI_F * M_PI_F * yarn.diameter * (yarn.ply_twist + yarn.twist * ply_radius(yarn));
+    const float rounded = 0.5F * (1.0F - compression) * (1.0F - compression);
     const float3 color = metal::mix(metal::mix(dyed, yarn.blend.rgb, yarn.blend.a), yarn.core.rgb, crowned * metal::saturate(yarn.core.a));
-    return Cloth_sample::lying(yarn.fiber, color, metal::normalize(float3(heading, climb)), float4(0.0F, 0.0F, 1.0F, 0.0F), crowded + rounded * (1.0F - compression), 0U);
+    const Cloth_sample level = Cloth_sample::lying(yarn.fiber, color, metal::normalize(float3(heading + lay * aside, 0.0F)), float4(0.0F, 0.0F, 1.0F, 0.0F), 0.5F * yarn.fiber.roundness * yarn.fiber.roundness, 0U);
+    return with<&Cloth_sample::spread>(level, level.spread + float4(rounded * aside * aside + climb * climb * heading * heading, rounded * aside.x * aside.y + climb * climb * heading.x * heading.y, 0.0F));
 }
 
 // --- [LAYERS]
@@ -409,24 +402,23 @@ static inline auto cloth_sampled(const Surface_location at, const float feature,
 
 inline auto material_hairs::operator()(const Surface_state held) const -> Surface_state {
     const auto loose = [&] {
-        const Strand_sample sample = strands(straight_guide(held.stock, 0.0F));
+        const float span = 2.0F * strands.length;
+        const float2 point = held.stock.point.xy / span;
+        const auto wound = [&](const uint axis) -> Dual<2> {
+            constexpr float bending = 9.0F;
+            const Dual<2> noise = gradient_noise(branch(strands.seed, axis))(point) * (curl * span * span / bending);
+            return {noise.value, held.stock.differential(float3(noise.slope / span, 0.0F))};
+        };
+        const Strand_guide combed = straight_guide(held.stock, 0.0F);
+        const Strand_sample sample = strands(Strand_guide{combed.along + wound(1U), combed.across + wound(2U), false});
         const float cover = metal::saturate(sample.coverage());
-        auto fiber = held.surface;
-        fiber.base = float4(metal::mix(held.surface.base.rgb, color.rgb, color.a), 1.0F);
-        fiber.opacity = 1.0F;
-        fiber.roughness = 0.5F;
-        const float2 way = safe_normalize(sample.tangent);
-        fiber.anisotropy = -0.7F * float2(way.x * way.x - way.y * way.y, 2.0F * way.x * way.y);
-        auto surface = phase_mixed(held.surface, fiber, cover);
-        surface.opacity = metal::mix(held.surface.opacity, 1.0F, cover);
+        const Cloth_sample laid = Cloth_sample::lying(fiber, metal::mix(held.surface.base.rgb, color.rgb, color.a), float3(safe_normalize(sample.tangent), 0.0F), float4(0.0F, 0.0F, 1.0F, 0.0F), 0.5F * fiber.roundness * fiber.roundness, 0U);
+        const auto surface = with<&metal_surface_properties::opacity>(phase_mixed(held.surface, laid.lit(held.surface), cover), metal::mix(held.surface.opacity, 1.0F, cover));
         const Dual<2> rise(sample.height.value + cover * lift * sample.order * sample.order, sample.height.slope);
         return held.raised(rise).with<&Surface_state::surface>(roughened(surface, sample.spread, held.stock));
     };
     const Surface_state covered = strands.density > 0.0F ? loose() : held;
-    auto napped = covered.surface;
-    napped.fuzz = float4(metal::mix(held.surface.base.rgb, color.rgb, color.a), fuzz);
-    napped.fuzz_roughness = metal::mix(0.2F, 1.0F, lie);
-    return covered.with<&Surface_state::surface>(napped);
+    return covered.with<&Surface_state::surface>(with<&metal_surface_properties::fuzz, &metal_surface_properties::fuzz_roughness>(covered.surface, float4(metal::mix(held.surface.base.rgb, color.rgb, color.a), fuzz), lie));
 }
 
 #endif

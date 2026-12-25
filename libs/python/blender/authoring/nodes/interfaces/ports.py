@@ -40,9 +40,14 @@ VECTORS: Final[Mapping[tuple[type[bpy.types.NodeSocket], int], type[bpy.types.No
     (bpy.types.NodeSocketFloat, 2): bpy.types.NodeSocketVector2D,
     (bpy.types.NodeSocketFloat, 3): bpy.types.NodeSocketVector,
     (bpy.types.NodeSocketFloat, 4): bpy.types.NodeSocketVector4D,
+    (bpy.types.NodeSocketColor, 3): bpy.types.NodeSocketColor,
+    (bpy.types.NodeSocketColor, 4): bpy.types.NodeSocketColor,
+    (bpy.types.NodeSocketFloatAngle, 2): bpy.types.NodeSocketVectorEuler2D,
     (bpy.types.NodeSocketFloatAngle, 3): bpy.types.NodeSocketVectorEuler,
+    (bpy.types.NodeSocketFloatAngle, 4): bpy.types.NodeSocketVectorEuler4D,
     (bpy.types.NodeSocketFloatDistance, 2): bpy.types.NodeSocketVectorTranslation2D,
     (bpy.types.NodeSocketFloatDistance, 3): bpy.types.NodeSocketVectorTranslation,
+    (bpy.types.NodeSocketFloatDistance, 4): bpy.types.NodeSocketVectorTranslation4D,
     (bpy.types.NodeSocketFloatFactor, 2): bpy.types.NodeSocketVectorFactor2D,
     (bpy.types.NodeSocketFloatFactor, 3): bpy.types.NodeSocketVectorFactor,
     (bpy.types.NodeSocketFloatFactor, 4): bpy.types.NodeSocketVectorFactor4D,
@@ -87,7 +92,8 @@ class Socket(msgspec.Struct, frozen=True, kw_only=True):
         """Builds the socket of a value type, a union of one with types that connect to it, or a tuple of equal lanes, a socket class or `StockInput` in its metadata stating the class.
 
         Limits and meaning come from its `msgspec.Meta`, as do its unit in the Unified Code for
-        Units of Measure (`extra["unit"]`) and usual range (`extra["usual"]`).
+        Units of Measure (`extra["unit"]`), its usual range (`extra["usual"]`), and whether its
+        three or four lanes are a color (`extra["color"]`), which a socket holds with an alpha.
 
         Returns:
             The socket, Nothing for a type no socket holds or a value marked `Fixed`.
@@ -97,7 +103,8 @@ class Socket(msgspec.Struct, frozen=True, kw_only=True):
         stated = next(filter(states_socket, entries), None)
         ports = {get_origin(kind) or kind: port for kind, metadata in members if (port := cls._typed(key, kind, metadata, stated)) is not None}
         port = ports.get(type(default)) or (next(iter(ports.values())) if len(ports) == 1 else cls._typed(key, stated, members[0][1], stated))
-        value = MenuItem.of(default).name if isinstance(default, Enum) else default if isinstance(default, bool | int | float | str | tuple | IdName) else None
+        opaque = (1.0,) if port is not None and port.kind is bpy.types.NodeSocketColor and isinstance(default, tuple) and len(default) == 3 else ()
+        value = MenuItem.of(default).name if isinstance(default, Enum) else (*default, *opaque) if isinstance(default, tuple) else default if isinstance(default, bool | int | float | str | IdName) else None
         return NOTHING if port is None or Fixed in entries else Some(msgspec.structs.replace(port, default_value=value, control=try_downcast(Edited, default)))
 
     @classmethod
@@ -120,7 +127,7 @@ class Socket(msgspec.Struct, frozen=True, kw_only=True):
         items = MenuItems.of(kind).items if isinstance(kind, type) and issubclass(kind, Enum) else named
         number = UNITS.get(unit, bpy.types.NodeSocketFloatFactor if (low, high) == (0.0, 1.0) else bpy.types.NodeSocketFloat)
         carriers = {bool: bpy.types.NodeSocketBool, int: bpy.types.NodeSocketInt, float: number, str: bpy.types.NodeSocketString}
-        scalar = bpy.types.NodeSocketMenu if items else kind if states_socket(kind) else carriers.get(kind)
+        scalar = bpy.types.NodeSocketMenu if items else kind if states_socket(kind) else bpy.types.NodeSocketColor if extra.get("color") and lanes in {3, 4} else carriers.get(kind)
         shape = VECTORS.get((scalar, lanes)) or VECTORS.get((base_socket(scalar), lanes)) if lanes and scalar is not None and not isinstance(scalar, StockInput) else scalar
         if shape is None:
             return None

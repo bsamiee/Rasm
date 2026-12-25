@@ -17,7 +17,7 @@
     <!-- [ITEM_DEFINITIONS] ────────────────────────────────────────────────────────── -->
 
     <ItemDefinitionGroup Label="Bindings">
-        <BindingHeader MethodClassName="NativeMethods" Namespace="$(RootNamespace)" Access="Internal" Bundled="true" Presets="true" />
+        <BindingHeader MethodClassName="NativeMethods" Namespace="$(RootNamespace)" Access="Internal" Bundled="true" Presets="true" Layout="false" />
     </ItemDefinitionGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
@@ -51,8 +51,11 @@
         <Using Include="System;System.IO" />
     </ItemGroup>
 
-    <ItemGroup Label="Interface Digest" Condition="'@(BindingHeader->HasMetadata('LibraryPath'))' != ''">
+    <ItemGroup Label="Interface Digest" Condition="'@(BindingHeader)' != ''">
         <_InterfaceDigestScript Include="$([MSBuild]::NormalizePath('$(MSBuildThisFileDirectory)', '..', 'cmake', 'digest.cmake'))" />
+    </ItemGroup>
+
+    <ItemGroup Label="Interface Headers" Condition="'@(BindingHeader->HasMetadata('LibraryPath'))' != ''">
         <_InterfaceHeader Include="@(InterfaceHeader)" />
         <_InterfaceHeader Include="@(BindingHeader->HasMetadata('LibraryPath'))" Condition="'@(InterfaceHeader)' == ''" />
     </ItemGroup>
@@ -235,6 +238,25 @@
         </ItemGroup>
         <WriteLinesToFile File="@(_InterfaceDigestSource)" Lines="@(_DigestLine)" Overwrite="true" WriteOnlyWhenDifferent="true" />
         <WriteLinesToFile File="@(_BindingLibrary->'$(_BindingOutputDir)%(Identity).digest')" Lines="$(_InterfaceDigest)" Overwrite="true" />
+    </Target>
+
+    <!-- [LAYOUT] -->
+
+    <Target Name="GetLayoutHeaders" Returns="@(_LayoutHeader)">
+        <ItemGroup>
+            <_LayoutHeader Include="@(BindingHeader->WithMetadataValue('Layout', 'true')->'%(FullPath)')" KeepMetadata="Layout" KeepDuplicates="false" StatedBy="$(AssemblyName)" />
+        </ItemGroup>
+    </Target>
+
+    <Target Name="StampLayout" BeforeTargets="BeforeCompile;CoreCompile" DependsOnTargets="GetLayoutHeaders" Condition="'@(BindingHeader->WithMetadataValue(`Layout`, `true`))' != '' and '$(DesignTimeBuild)' != 'true'">
+        <PropertyGroup>
+            <_LayoutRoot>@(BindingHeader->WithMetadataValue('Layout', 'true')->'%(IncludeDirectory)'->Distinct())</_LayoutRoot>
+        </PropertyGroup>
+        <Exec Command="cmake &quot;-Dinterface_headers:STRING=@(_LayoutHeader)&quot; &quot;-Dinterface_root:PATH=$(_LayoutRoot)&quot; -Dinterface_output:STRING=layout.g.cs &quot;-Dinterface_content:STRING=[assembly: System.Reflection.AssemblyMetadata(\&quot;layout\&quot;, \&quot;@digest@\&quot;)]&quot; -P &quot;@(_InterfaceDigestScript)&quot;" WorkingDirectory="$(IntermediateOutputPath)" StandardOutputImportance="low" />
+        <ItemGroup>
+            <Compile Include="$(IntermediateOutputPath)layout.g.cs" />
+            <FileWrites Include="$(IntermediateOutputPath)layout.g.cs" />
+        </ItemGroup>
     </Target>
 
     <!-- [COMPILATION] -->

@@ -25,9 +25,13 @@ inline auto clear_of(const metal::texture2d<float, metal::access::read> depth, c
 [[kernel]] void flare_layer(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal_table_texture table [[texture(1)]],
     metal::texture2d<float, metal::access::read> visibility [[texture(2)]],
-    constant Flare_layer& record [[buffer(0)]]) {
+    constant Flare_layer& record [[buffer(0)]],
+    const uint2 local [[thread_position_in_threadgroup]],
+    const uint2 size [[threads_per_threadgroup]],
+    const uint lane [[thread_index_in_threadgroup]]) {
+    threadgroup uint rows[Lens_reflections::words];
     const uint2 position = grid_position();
-    const float4 seen = visibility.read(uint2(0U));
+    const float4 seen = metal::is_null_texture(visibility) ? float4(0.0F) : visibility.read(uint2(0U));
     const float visible = seen.a > 0.0F ? metal::saturate(safe_div(seen.r, seen.g, seen.r)) : 1.0F;
     const float2 extent = float2(texture_extent(output));
     const float3 source = anchor_point(record.anchor);
@@ -36,9 +40,19 @@ inline auto clear_of(const metal::texture2d<float, metal::access::read> depth, c
         const float2 at = float2(position) + 0.5F;
         const Lens lens = record.lens;
         const bool traced = !metal::is_null_texture(record.reflections) && lens.focus.focal_length > 0.0F && lens.focus.sensor_height > 0.0F;
-        const float3 reflected = traced && record.ghost_gain > 0.0F ? record.ghost_gain * reflected_light(lens, record.reflections, at, source.xy, extent) : float3(0.0F);
+        const auto reflected = [&] {
+            const Lens_reflections reflections = Lens_reflections::of(lens, record.reflections, source.xy, extent);
+            const float2 half_size = 0.5F * float2(size);
+            const uint lanes = size.x * size.y;
+            each(Steps<Lens_reflections::words>((Lens_reflections::words + lanes - 1U - lane) / lanes), [&](const uint turn) {
+                const uint word = lane + turn * lanes;
+                rows[word] = reflections.near(word, float2(position - local) + half_size, half_size);
+            });
+            metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
+            return record.ghost_gain * reflections.light(at, rows);
+        };
         const Flare_layer drawn = with<&Flare_layer::ghost_count>(Flare_layer(record), traced ? 0 : record.ghost_count);
-        return reflected + flare_light(drawn, float3(at, metal::min(extent.x, extent.y)), spectrum).rgb;
+        return (traced && record.ghost_gain > 0.0F ? reflected() : float3(0.0F)) + flare_light(drawn, float3(at, metal::min(extent.x, extent.y)), spectrum).rgb;
     };
     const bool shown = !metal::isnan(source.z);
     output.write(float4(shown && visible > 0.0F ? visible * light() : float3(0.0F), float(shown)), position);
@@ -72,5 +86,5 @@ inline auto clear_of(const metal::texture2d<float, metal::access::read> depth, c
     constexpr metal::sampler linear_zero(metal::coord::pixel, metal::filter::linear, metal::address::clamp_to_zero);
     const uint2 position = grid_position();
     const float4 rays = ray_light(record, float2(position) + 0.5F, [&](const float2 at) { return light.sample(linear_zero, at).rgb; });
-    output.write(float4(tint.read(uint2(0U)).rgb * rays.rgb, rays.a), position);
+    output.write(float4((metal::is_null_texture(tint) ? float3(1.0F) : tint.read(uint2(0U)).rgb) * rays.rgb, rays.a), position);
 }

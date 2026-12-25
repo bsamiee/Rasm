@@ -52,7 +52,8 @@ inline auto material_mixture::operator()(const Surface_state held, const Surface
 
 inline auto material_layer::operator()(const Surface_state held, const Surface_state second, const Dual<2> area) const -> Surface_state {
     const Surface_state laid = second.raised(held.coat * (1.0F - leveling) + thickness);
-    return blended(held, laid, area * coverage(held.coat - laid.coat, blend));
+    const auto closed = with<&metal_surface_properties::opacity>(laid.surface, 1.0F);
+    return blended(held, laid.with<&Surface_state::surface>(closed), area * coverage(held.coat - laid.coat, blend) * laid.surface.opacity);
 }
 
 #endif

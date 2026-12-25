@@ -64,14 +64,14 @@ constexpr constant metal::array<float, side * side> waves = waves_of(metal::make
 
 // --- [COLOR]
 
-static inline auto split(const float3 rgb) -> float3 {
-    const float luma = rgb.g + metal::dot(rgb.rb - rgb.g, weights);
-    return float3(luma, 0.5F * (rgb.br - luma) / (1.0F - weights.yx));
+static inline auto split(const float3 rgb, const float2 shares = weights) -> float3 {
+    const float luma = rgb.g + metal::dot(rgb.rb - rgb.g, shares);
+    return float3(luma, 0.5F * (rgb.br - luma) / (1.0F - shares.yx));
 }
 
-static inline auto joined(const float3 signal) -> float3 {
-    const float2 span = 2.0F * signal.zy * (1.0F - weights);
-    return signal.x + float3(span.x, -metal::dot(weights, span) / (1.0F - weights.x - weights.y), span.y);
+static inline auto joined(const float3 signal, const float2 shares = weights) -> float3 {
+    const float2 span = 2.0F * signal.zy * (1.0F - shares);
+    return signal.x + float3(span.x, -metal::dot(shares, span) / (1.0F - shares.x - shares.y), span.y);
 }
 
 struct Coding {

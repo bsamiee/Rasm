@@ -49,9 +49,9 @@ internal static class ColorKernels {
                 threshold = compression.Compression.Threshold, scale = compression.Compression.Scale, power = compression.Compression.Power, inverted = compression.Inverted.Flag,
             })),
             ColorTransform.Primary primary => Call(Parameters.Of(primary.Correction.Parameters(primary.Working.Luminance))),
-            ColorTransform.Tone tone => Call(Parameters.Of(bind => new Tone_parameters {
-                zones = bind(Zones(tone.Zones)), style = tone.Style.Parameters(), zone_count = (uint)tone.Zones.Count,
-            })),
+            ColorTransform.Tone tone => toSeq(tone.Zones.Chunk((int)Grading_limit.zones)).Bind(zones => Call(Parameters.Of(bind => new Tone_parameters {
+                zones = bind(Zones(toSeq(zones))), style = tone.Style.Parameters(), zone_count = (uint)zones.Length,
+            }))),
             ColorTransform.RgbCurve curve => Call(Parameters.Of(bind => new Rgb_curve_parameters {
                 style = curve.Style.Parameters(), preserve_hue = curve.PreserveHue,
                 curves = bind(Knotted([Some(curve.Red), Some(curve.Green), Some(curve.Blue), Some(curve.Master)])),
@@ -61,7 +61,7 @@ internal static class ColorKernels {
             })),
             ColorTransform.HueRange range => Call(Parameters.Of(new Hue_range_parameters {
                 within = Qualified(range.Qualifier, range.Style, range.Working), shift = range.Shift,
-                saturation = range.Saturation, gain = range.Gain, isolated = range.Isolated.Flag,
+                saturation = range.Saturation, gain = range.Gain, tint = range.Tint, isolated = range.Isolated.Flag,
             })),
             ColorTransform.HueWeight weight => Call(Parameters.Of(Qualified(weight.Qualifier, weight.Style, weight.Working))),
             ColorTransform.SelectiveColor selective => Call(Parameters.Of(bind => new Selective_color_parameters {
@@ -82,17 +82,19 @@ internal static class ColorKernels {
                 return new Ramp_parameters {
                     luminance = ramp.Working.Luminance,
                     offset = ramp.Colors.Sampling.Offset,
+                    darkest = ramp.Lightness.Low,
+                    lightest = ramp.Lightness.High,
                     colors = bind(new PixelPass.Point(colors, ramp.TableEncoding)),
                     opacity = bind(opacity),
                 };
             })),
-            ColorTransform.ToneCurve curve => [Shaped(curve, input).Called(Directed(Named(curve, curve.Shape), curve.Inverted))],
+            ColorTransform.ToneCurve curve => [Shaped(curve, input).Called(curve, curve.Shape)],
             ColorTransform.Aces aces => [AcesTables.Encode(aces)],
             ColorTransform.Eetf eetf => Call(Parameters.Of(new Eetf_parameters {
                 source = (float)eetf.Source.Nits, peak = (float)eetf.Peak.Nits, black = eetf.Black, knee_offset = eetf.KneeOffset, signal = eetf.Signal.Range.Parameters(),
             })),
-            ColorTransform.PbrNeutral neutral => [Parameters.NoArguments.Called(Directed(Named(neutral), neutral.Inverted))],
-            ColorTransform.AcesFitted fitted => [Parameters.NoArguments.Called(Directed(Named(fitted), fitted.Inverted))],
+            ColorTransform.PbrNeutral neutral => Call(Parameters.Of(new Tone_curve_parameters { inverted = neutral.Inverted.Flag })),
+            ColorTransform.AcesFitted fitted => Call(Parameters.Of(new Tone_curve_parameters { inverted = fitted.Inverted.Flag })),
             ColorTransform.NegativeDesaturation or ColorTransform.GamutCheck => Call(Parameters.NoArguments),
             ColorTransform.Photoreceptor receptor => Call(Parameters.Of(bind => {
                 Seq<FrameStatistic> statistics = receptor.Statistics;
@@ -184,8 +186,6 @@ internal static class ColorKernels {
             start = span.Start, end = span.End,
         }).IfNone(new Monotonic_span_parameters());
 
-    private static string Directed(string entry, bool inverted) => inverted ? $"{entry}_inverse" : entry;
-
     private static Ink_change Ink(InkChange change) => new() { ink = change.Ink, black = change.Black };
 
     private static Fin<PixelTable> Families(Seq<(float Center, InkChange Change)> hues) {
@@ -201,7 +201,7 @@ internal static class ColorKernels {
     private static Vector3 Wheel(GradingRgbm wheel) => new Vector3(wheel.Red, wheel.Green, wheel.Blue) * wheel.Master;
 
     private static Parameters Shaped(ColorTransform.ToneCurve curve, PixelPass input)
-        => (curve.Shape, new Tone_curve_parameters { preserve_hue = curve.PreserveHue }, input) switch {
+        => (curve.Shape, new Tone_curve_parameters { preserve_hue = curve.PreserveHue, inverted = curve.Inverted.Flag }, input) switch {
             (ToneCurveShape.Sigmoid sigmoid, var tone, _) => Parameters.Of(sigmoid.Parameters(tone, Metering.MiddleGray)),
             (ToneCurveShape.Segmented segmented, var tone, _) => Parameters.Of(segmented.Parameters(tone)),
             (ToneCurveShape.Drago drago, var tone, var pass) => Parameters.Of(bind => {

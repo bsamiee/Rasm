@@ -442,7 +442,7 @@ auto Capture::outline(const Reader& reader, const ON_Curve& curve, double diamet
                                                                  : std::vector<std::uint32_t>{};
         defined = reader.list().defined;
         extent = exact ? std::numeric_limits<double>::infinity() : resolution;
-        contour = vertices.empty() ? nil : [device newBufferWithBytes:vertices.data() length:std::span{vertices}.size_bytes() options:MTLResourceStorageModeShared];
+        contour = vertices.empty() || vertices.size() > 3UZ * inset_most_arcs ? nil : [device newBufferWithBytes:vertices.data() length:std::span{vertices}.size_bytes() options:MTLResourceStorageModeShared];
         return contour;
     };
     return contour.device == device && extent >= diameter && defined == reader.list().defined ? contour : tessellate();

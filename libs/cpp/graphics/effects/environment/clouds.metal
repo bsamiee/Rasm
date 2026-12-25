@@ -116,7 +116,7 @@ Cloud_shell(shader_clouds, float, Cloud_grid, Relief) -> Cloud_shell<Relief>;
     const Cloud_grid grid = Cloud_grid::covering(clouds, size.x);
     const float3 point = grid.point((float3(voxel) + 0.5F) / size);
     const auto relief = [&](const float4, const float3 place) { return cloud_relief(place, clouds); };
-    const auto depths = shading::shadowing(Cloud_shell{shader_clouds(clouds), air.medium.planet_radius, grid, relief}, clouds.shadow_steps, 1.0F, 0.5F, true);
+    const auto depths = shading::shadowing(Cloud_shell{shader_clouds(clouds), air.medium.planet_radius, grid, relief}, Steps<shader_cloud_most_shadow_steps>(clouds.shadow_steps), 1.0F, 0.5F, true);
     const auto buried = [&] { return depths(cloud_world(point, air.medium.planet_radius), air.sun, INFINITY).means(); };
     const float shape = clouds.density > 0.0F ? relief(float4(0.0F), cloud_place(point, clouds)) : 0.0F;
     output.write(float4(shape, clouds.density > 0.0F && metal::any(air.irradiance > 0.0F) ? buried() : float2(0.0F), 0.0F), voxel);
@@ -126,13 +126,13 @@ Cloud_shell(shader_clouds, float, Cloud_grid, Relief) -> Cloud_shell<Relief>;
     metal::texture3d<float> stored [[texture(1)]],
     metal::texture2d<float> depth [[texture(2)]],
     metal::texture2d<float> scattered [[texture(3)]],
+    metal::texture2d<float, metal::access::read> surfaces [[texture(4)]],
     constant shader_clouds& clouds [[buffer(0)]],
     constant shader_sky_air& air [[buffer(1)]],
     const uint2 pixel [[thread_position_in_grid]]) {
     constexpr metal::sampler linear(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
-    const float2 extent(output.get_width(), output.get_height());
-    const Ray view{float3(0.0F, air.medium.planet_radius + air.altitude, 0.0F),
-        view_ray(shading::sample_position(pixel) / extent, extent.x / extent.y, float4(clouds.camera.direction, clouds.camera.spread))};
+    const float3 heading = world_ray(clouds.view.camera, shading::sample_position(pixel) - float2(clouds.view.jitter)).direction;
+    const Ray view{float3(0.0F, air.medium.planet_radius + air.altitude, 0.0F), heading};
     const Atmosphere atmosphere{air, depth, scattered};
     const float3 sun = air.sun;
     const float2 size(stored.get_width(), stored.get_height());
@@ -157,8 +157,8 @@ Cloud_shell(shader_clouds, float, Cloud_grid, Relief) -> Cloud_shell<Relief>;
     };
     const shading::Lobed_phase phase{{{clouds.phase.y, 0.0F}, {clouds.phase.x, 0.0F}, clouds.phase.z}};
     const float jitter = metal::fract(clouds.jitter + sample_sequence(pixel, 0U, clouds.seed)(0U).square.x);
-    const auto path = shell.path(view.origin, view.direction, clouds.density > 0.0F ? clouds.reach : 0.0F);
-    const auto result = shading::seen(shell, view, path, {clouds.steps, clouds.octaves, 1.0F, float(HALF_EPSILON)}, float2(jitter), shading::daylit(view, phase, clouds.octaves, light, shadow, shadow));
+    const auto path = shell.path(view.origin, view.direction, clouds.density > 0.0F ? metal::min(shading::surface_distance(clouds.view, view, surfaces, pixel), clouds.reach) : 0.0F);
+    const auto result = shading::seen(shell, view, path, {Steps<shader_cloud_most_steps>(clouds.steps).count, clouds.octaves, 1.0F, float(HALF_EPSILON)}, float2(jitter), shading::daylit(view, phase, clouds.octaves, light, shadow, shadow));
     output.write(float4(result.radiance, result.opacity()), pixel);
 }
 

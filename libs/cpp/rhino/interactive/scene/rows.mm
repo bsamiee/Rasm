@@ -309,7 +309,7 @@ auto check(const Rows& rows, const rhino_field& field) -> std::expected<void, va
 }
 
 auto check(const Rows&, const rhino_burst& burst) -> std::expected<void, values::Rhino_error> {
-    return values::require(burst.count != 0U && finite_positive(burst.span), values::Rhino_error::invalid);
+    return values::require(burst.count != 0U && burst.count <= rhino_burst_most_points && finite_positive(burst.span), values::Rhino_error::invalid);
 }
 
 auto check(const Rows& rows, const rhino_inset& inset) -> std::expected<void, values::Rhino_error> {

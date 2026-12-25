@@ -9,14 +9,14 @@
 
 [[kernel]] void distance(metal::texture2d<float, metal::access::write> output [[texture(0)]], const device metal_field_program_parameters& program [[buffer(0)]]) {
     const uint2 position = grid_position();
-    const auto field = field_sample(step_after(program), program, float2(position));
+    const auto field = field_sample(step_after(program), program, shading::sample_position(position));
     output.write(float4(field.distance, field.width, 0.0F, 1.0F), position);
 }
 
 [[kernel]] void focus(metal::texture2d<float, metal::access::write> output [[texture(0)]], const device metal_focus_parameters& parameters [[buffer(0)]]) {
     const uint2 position = grid_position();
     const auto defocus = [&] {
-        return parameters.cap * defocus_fraction(field_sample(step_after(parameters), parameters.program, float2(position)).distance, parameters.feather, float(parameters.power));
+        return parameters.cap * defocus_fraction(field_sample(step_after(parameters), parameters.program, shading::sample_position(position)).distance, parameters.feather, float(parameters.power));
     };
     output.write(float4(float3(parameters.cap > 0.0F ? defocus() : 0.0F), 1.0F), position);
 }

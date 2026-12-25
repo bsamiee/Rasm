@@ -16,7 +16,7 @@ namespace Rasm.Metal.Passes;
 
 internal static class Films {
     private const int MostMarks = 12;
-    private const long MarksPerCell = 64L;
+    private const long MarksPerCell = 128L;
 
     // --- [RECORDS]
 
@@ -75,15 +75,16 @@ internal static class Films {
         private film_stage_code Shown => Film.Printed ? film_stage_code.print : film_stage_code.camera;
 
         internal IO<Unit> Projected()
-            => (from light in Target.Scratch
-                from exposed in Run(new Film_exposure { flicker = Film.Frame.Flicker * HashSeed.Of<FilmFrame>(Film.Frame.Seed, (uint)Film.Frame.Index).Swing }, light, Target.Source)
+            => (from stops in IO.pure(Film.Frame.Flicker * HashSeed.Of<FilmFrame>(Film.Frame.Seed, (uint)Film.Frame.Index).Swing)
+                from light in Plane(stops > 0f ? MPSImageFeatureChannelFormat.Float32 : MPSImageFeatureChannelFormat.Float16)
+                from exposed in Run(new Film_exposure { flicker = stops }, light, Target.Source)
                 from projected in (Stage(film_stage_code.camera, Film.Frame.CameraGrain, Film.Frame.CameraWear)
                         + (Film.Printed
                             ? Seq<Func<MPSImage, MPSImage, IO<Unit>>>((dyes, paper) => Run(Parameters.NoArguments.Called("film_printing"), paper, dyes))
                                 + Stage(film_stage_code.print, Film.Frame.PrintGrain, Film.Frame.PrintWear)
                             : [])
                         + Seq<Func<MPSImage, MPSImage, IO<Unit>>>((dyes, screen) => Run(Formatted("film_projection", Shown), screen, dyes)))
-                    .FoldM(light, (held, step) => Target.Scope.Chain(Target.Extent, held, (from, into) => step(from, into)))
+                    .FoldM(light, (held, step) => Target.Scope.Chain(Target.Extent, held, (from, into) => step(from, into), MPSImageFeatureChannelFormat.Float16))
                 from focused in Spread(projected, Target.Destination, film_spread_code.lens, Shown)
                 select focused).Bracket();
 
@@ -96,11 +97,11 @@ internal static class Films {
                     Marked(Damage(held, Film.Frame, Film.Extent, Film.Origin, stage), held, Film.Frame, stage).Called("film_damage", units), worn, dyes)));
 
         private IO<Unit> Developed(MPSImage light, MPSImage dyes, film_stage_code stage)
-            => (from soft in Target.Scratch
+            => (from soft in Plane(light.FeatureChannelFormat)
                 from softened in Spread(light, soft, film_spread_code.light, stage)
                 from halo in Halo(light, stage)
-                from inhibitor in Target.Scratch
-                from inhibited in (from formed in Target.Scratch
+                from inhibitor in Plane()
+                from inhibited in (from formed in Plane()
                                    from released in Run(Formatted("film_inhibition", stage), formed, soft)
                                    from spread in Spread(formed, inhibitor, film_spread_code.inhibitor, stage)
                                    select spread).Bracket()
@@ -108,12 +109,12 @@ internal static class Films {
                 select developed).Bracket();
 
         private IO<Unit> Grained(MPSImage dyes, MPSImage grained, Vector3 amount, film_stage_code stage)
-            => (from crystals in Seq(0, 1, 2).MapM(_ => Target.Scratch)
+            => (from crystals in Seq(0, 1, 2).MapM(_ => Plane())
                 from drawn in Run(KernelPrograms.Kernel(new Film_grain {
                     format = Format(Film.Frame, Film.Extent, stage), origin = Film.Origin.Parameters(), amount = amount,
                     seed = HashSeed.Of<FilmFrame>(Film.Frame.Seed, 2u * (uint)Film.Frame.Index + (uint)stage).Parameters(),
                 }, 16L), crystals, dyes)
-                from clouds in Seq(0, 1, 2).MapM(_ => Target.Scratch)
+                from clouds in Seq(0, 1, 2).MapM(_ => Plane())
                 from spread in Run(Formatted("film_clouds", stage, 9L), clouds, [.. crystals])
                 from joined in Run(Formatted("film_image", stage, 9L), grained, [dyes, .. clouds])
                 select joined).Bracket();
@@ -122,7 +123,7 @@ internal static class Films {
 
         private IO<Unit> Spread(MPSImage light, MPSImage into, film_spread_code cause, film_stage_code stage) {
             Film_spread across = new() { format = Format(Film.Frame, Film.Extent, stage), cause = cause };
-            return (from middle in Target.Scratch
+            return (from middle in Plane(light.FeatureChannelFormat)
                     from first in Run(across, middle, light)
                     from second in Run(across with { vertical = 1u }, into, middle)
                     select second).Bracket();
@@ -132,16 +133,18 @@ internal static class Films {
             Film_format format = Format(Film.Frame, Film.Extent, stage);
             int halvings = int.Max((int)float.Floor(float.Log2(LongestTexel / format.pixel)), 0);
             return from pyramid in Resampling.Pyramid(Target.Extent, light, int.Min(halvings, int.Log2(Target.Extent.Width)), int.Min(halvings, int.Log2(Target.Extent.Height)), (image, size, _) =>
-                       from coarse in Target.Scope.Scratch(size)
+                       from coarse in Target.Scope.Scratch(size, format: light.FeatureChannelFormat)
                        from halved in Target.Scope.Dispatch("film_reduction", coarse, [image], 4L)
                        select (MPSImage)coarse)
                    let smallest = pyramid[^1]
-                   from halo in Target.Scope.Scratch(smallest.Extent)
+                   from halo in Target.Scope.Scratch(smallest.Extent, format: light.FeatureChannelFormat)
                    from spread in Run(Parameters.Of(format with { pixel = format.pixel * Target.Extent.Width / smallest.Extent.Width }).Called("film_halation", 128L), halo, smallest.Image)
                    select (MPSImage)halo;
         }
 
         // --- [DISPATCHES]
+
+        private IO<MPSTemporaryImage> Plane(MPSImageFeatureChannelFormat format = MPSImageFeatureChannelFormat.Float16) => Target.Scope.Scratch(Target.Extent, format: format);
 
         private KernelDispatch Formatted(string entry, film_stage_code stage, long taps = 1L) => Parameters.Of(Format(Film.Frame, Film.Extent, stage)).Called(entry, taps);
 

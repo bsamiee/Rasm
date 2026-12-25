@@ -124,7 +124,7 @@ struct Picture_pair {
     auto trust(const float2 uv) const -> float { return metal::is_null_texture(confidence.image) ? 1.0F : confidence.value(uv).r; }
 
     auto coverage(const shader_coverage mask, const float2 uv) const -> float {
-        const float level = metal::saturate(mask.kind == shader_coverage_kind_light ? metal::sqrt(straight_luma(first(uv))) : map(uv).r);
+        const float level = metal::saturate(mask.kind == shader_coverage_kind_light ? light_coverage(mask, first(uv)) : map(uv).r);
         return mask.inverted != 0U ? 1.0F - level : level;
     }
 };

@@ -5,6 +5,8 @@
 
 #ifdef __METAL_VERSION__
 #include "../../shading/color.h"
+#include "../../shading/sampling.h"
+#include "steps.h"
 #include "transfers.h"
 #endif
 
@@ -30,24 +32,13 @@ typedef struct Cube_parameters {
     uint32_t size;
     packed_float3 domain_minimum;
     packed_float3 domain_maximum;
-    metal_table_texture lattice;
+    metal_table_texture lattice MEANING("Entries in rows of any width, red first, then green, then blue");
+    metal_table_texture_3d volume MEANING("Entries as a volume, in place of the rows");
     float kept_tone MEANING("Share of the picture's own light and dark kept, 0 takes the table's");
     float kept_color MEANING("Share of the picture's own color kept, 0 takes the table's");
     uint32_t extended MEANING("1 carries light above the table's range past its last entry, 0 stops there");
     uint32_t reserved;
 } Cube_parameters;
-
-typedef struct Cube3d_parameters {
-    Lut_interpolation_code interpolation;
-    uint32_t size;
-    packed_float3 domain_minimum;
-    packed_float3 domain_maximum;
-    metal_table_texture_3d lattice;
-    float kept_tone MEANING("Share of the picture's own light and dark kept, 0 takes the table's");
-    float kept_color MEANING("Share of the picture's own color kept, 0 takes the table's");
-    uint32_t extended MEANING("1 carries light above the table's range past its last entry, 0 stops there");
-    uint32_t reserved;
-} Cube3d_parameters;
 
 typedef struct Monotonic_span_parameters {
     uint32_t rising;
@@ -92,11 +83,8 @@ typedef struct Signal_color {
     packed_float4 color;
 } Signal_color;
 
-static_assert(sizeof(Cube_parameters) == 56U && alignof(Cube_parameters) == 8U);
-static_assert(sizeof(Cube3d_parameters) == 56U && alignof(Cube3d_parameters) == 8U);
-static_assert(__builtin_offsetof(Cube3d_parameters, interpolation) == 0U && __builtin_offsetof(Cube3d_parameters, size) == 4U);
-static_assert(__builtin_offsetof(Cube3d_parameters, domain_minimum) == 8U && __builtin_offsetof(Cube3d_parameters, domain_maximum) == 20U);
-static_assert(__builtin_offsetof(Cube3d_parameters, lattice) == 32U);
+static_assert(sizeof(Cube_parameters) == 64U && alignof(Cube_parameters) == 8U);
+static_assert(__builtin_offsetof(Cube_parameters, lattice) == 32U && __builtin_offsetof(Cube_parameters, volume) == 40U);
 static_assert(sizeof(Monotonic_span_parameters) == 12U && alignof(Monotonic_span_parameters) == 4U);
 static_assert(sizeof(Channel_curve_parameters) == 80U && alignof(Channel_curve_parameters) == 8U);
 static_assert(sizeof(Affine_parameters) == 64U && alignof(Affine_parameters) == 4U);
@@ -121,44 +109,28 @@ static inline auto channel_order(const float3 color) -> uint3 {
 }
 
 template <typename Read>
-[[gnu::always_inline, gnu::flatten]] inline auto tetrahedral_sampled(const float3 fraction, const Read corner) -> float3 {
-    const auto [high, middle, low] = channel_order(fraction);
-    const uint3 axes = uint3(0U, 1U, 2U);
-    const float3 ranked(fraction[high], fraction[middle], fraction[low]);
-    const auto [origin, first, second, end] = float4(1.0F, ranked) - float4(ranked, 0.0F);
-    const auto weighted = [&](const float weight, const int3 offset) { return weight > 0.0F ? weight * corner(offset) : float3(0.0F); };
-    return weighted(origin, int3(0)) + weighted(first, int3(axes == high)) + weighted(second, int3(axes != low)) + weighted(end, int3(1));
-}
-
-template <typename Parameters, typename Read>
-[[gnu::always_inline, gnu::flatten]] static inline auto lattice_sampled(const float3 color, const Parameters parameters, const bool tetrahedral, const Read read) -> float3 {
-    const int size = int(parameters.size);
+[[gnu::always_inline, gnu::flatten]] inline auto lattice_sampled(const float3 color, const Cube_parameters parameters, const Read read) -> float3 {
     const auto interpolated = [&] {
-        const float3 position = channel_fraction(color, float3(parameters.domain_minimum), float3(parameters.domain_maximum)) * float(size - 1);
-        const int3 node = metal::min(int3(position), int3(size - 2));
+        const float3 position = channel_fraction(color, float3(parameters.domain_minimum), float3(parameters.domain_maximum)) * float(parameters.size - 1U);
+        const uint3 node = metal::min(uint3(position), parameters.size - 2U);
         const float3 fraction = position - float3(node);
-        const auto corner = [&](const int3 offset) { return read(node + offset); };
         const auto between = [&](const uint axis, const auto sample) {
             const float share = fraction[axis];
-            return share <= 0.0F ? sample(0) : share >= 1.0F ? sample(1) : metal::mix(sample(0), sample(1), share);
+            return share <= 0.0F ? sample(0U) : share >= 1.0F ? sample(1U) : metal::mix(sample(0U), sample(1U), share);
         };
-        const auto trilinear = [&] { return between(2U, [&](const int z) { return between(1U, [&](const int y) { return between(0U, [&](const int x) { return corner(int3(x, y, z)); }); }); }); };
-        return tetrahedral ? tetrahedral_sampled(fraction, corner) : trilinear();
+        const auto trilinear = [&] {
+            return between(2U, [&](const uint z) { return between(1U, [&](const uint y) { return between(0U, [&](const uint x) { return read(node + uint3(x, y, z)); }); }); });
+        };
+        return parameters.interpolation == lut_interpolation_code_tetrahedral ? tetrahedral(fraction, [&](const uint3 offset) { return read(node + offset); }) : trilinear();
     };
-    return size <= 0 ? color : size == 1 ? read(int3(0)) : interpolated();
+    return parameters.size == 0U ? color : parameters.size == 1U ? read(uint3(0U)) : interpolated();
 }
 
-template <typename Parameters, typename Read>
-[[gnu::always_inline, gnu::flatten]] inline auto cube_sampled(const float3 color, const Parameters parameters, const Read read) -> float3 {
-    const int size = int(parameters.size);
-    return lattice_sampled(color, parameters, parameters.interpolation == lut_interpolation_code_tetrahedral, [&](const int3 at) { return read(uint(at.x + size * (at.y + size * at.z))); });
-}
-
-template <typename Parameters, typename Sampled>
-[[gnu::always_inline]] static inline auto table_applied(const float3 color, const Parameters parameters, const Sampled sampled) -> float3 {
+template <typename Read>
+[[gnu::always_inline, gnu::flatten]] inline auto cube_looked(const float3 color, const Cube_parameters parameters, const Read read) -> float3 {
     const float3 ratio = color / metal::max(float3(parameters.domain_maximum), FLT_MIN);
     const float excess = parameters.extended != 0U ? metal::max(metal::max3(ratio.r, ratio.g, ratio.b), 1.0F) : 1.0F;
-    const float3 looked = excess * sampled(excess > 1.0F ? color / excess : color);
+    const float3 looked = excess * lattice_sampled(excess > 1.0F ? color / excess : color, parameters, read);
     const auto parted = [&] {
         const float2 light(metal::dot(color, rec709_luma_weights), metal::dot(looked, rec709_luma_weights));
         const float level = metal::mix(light.y, light.x, parameters.kept_tone);
@@ -168,18 +140,14 @@ template <typename Parameters, typename Sampled>
     return parameters.kept_tone != 0.0F || parameters.kept_color != 0.0F ? parted() : looked;
 }
 
+template <typename Table>
+[[gnu::always_inline, gnu::flatten]] inline auto cube_from(const float3 color, const Cube_parameters parameters, const Table table) -> float3 {
+    return cube_looked(color, parameters, [&](const uint3 at) { return table_entry(table, at.x + parameters.size * (at.y + parameters.size * at.z)).rgb; });
+}
+
 [[gnu::always_inline, gnu::flatten]] inline auto cube_applied(const float3 color, const Cube_parameters parameters) -> float3 {
-    return table_applied(
-        color, parameters, [&](const float3 inside) { return cube_sampled(inside, parameters, [&](const uint index) { return table_entry(parameters.lattice, index).rgb; }); });
-}
-
-[[gnu::always_inline, gnu::flatten]] inline auto cube3d_sampled(const float3 color, const Cube3d_parameters parameters, const bool tetrahedral) -> float3 {
-    return table_applied(
-        color, parameters, [&](const float3 inside) { return lattice_sampled(inside, parameters, tetrahedral, [&](const int3 at) { return parameters.lattice.read(uint3(at), 0U).rgb; }); });
-}
-
-[[gnu::always_inline, gnu::flatten]] inline auto cube3d_applied(const float3 color, const Cube3d_parameters parameters) -> float3 {
-    return cube3d_sampled(color, parameters, parameters.interpolation == lut_interpolation_code_tetrahedral);
+    const auto held = [&] { return cube_looked(color, parameters, [&](const uint3 at) { return parameters.volume.read(at, 0U).rgb; }); };
+    return metal::is_null_texture(parameters.volume) ? cube_from(color, parameters, parameters.lattice) : held();
 }
 
 [[gnu::always_inline, gnu::flatten]] inline auto channel_curve_applied(const float3 color, const Channel_curve_parameters parameters) -> float3 {
@@ -239,6 +207,8 @@ template <typename Parameters, typename Sampled>
     };
     return parameters.length == 0U ? color : mapped();
 }
+
+inline auto affine_applied(const float3 color, const Affine_parameters parameters) -> float3 { return (transform(parameters.matrix) * float4(color, 1.0F)).rgb; }
 
 inline auto range_applied(const float3 color, const Range_parameters parameters) -> float3 { return metal::clamp(color * parameters.gain + parameters.offset, parameters.low, parameters.high); }
 

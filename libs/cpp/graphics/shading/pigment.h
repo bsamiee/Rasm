@@ -156,15 +156,9 @@ static inline auto wetted(const metal_surface_properties surface, const float op
     const float bridged = metal::smoothstep(1.0F - open, 1.0F, moisture);
     const float remaining = metal::mix(1.0F, scattering_ratio(surface.ior, 1.0F, liquid), filled);
     const auto soaked = [&](const float4 dry) { return float4(deep_reflectance(absorption_ratio(dry.rgb), float3(remaining)), dry.a); };
-    auto wet = surface;
-    wet.base = soaked(surface.base);
-    wet.subsurface = soaked(surface.subsurface);
-    wet.subsurface_radius = float4(surface.subsurface_radius.xyz / remaining, surface.subsurface_radius.w);
-    wet.diffuse_roughness = surface.diffuse_roughness * (1.0F - filled);
-    wet.coat = float4(metal::mix(surface.coat.rgb, 1.0F, bridged), metal::max(surface.coat.a, bridged));
-    wet.coat_ior = metal::mix(surface.coat_ior, liquid, bridged);
-    wet.coat_roughness = surface.coat_roughness * (1.0F - bridged);
-    return wet;
+    return with<&metal_surface_properties::base, &metal_surface_properties::subsurface, &metal_surface_properties::subsurface_radius, &metal_surface_properties::diffuse_roughness, &metal_surface_properties::coat, &metal_surface_properties::coat_ior, &metal_surface_properties::coat_roughness>(
+        surface, soaked(surface.base), soaked(surface.subsurface), float4(surface.subsurface_radius.xyz / remaining, surface.subsurface_radius.w), surface.diffuse_roughness * (1.0F - filled),
+        float4(metal::mix(surface.coat.rgb, 1.0F, bridged), metal::max(surface.coat.a, bridged)), metal::mix(surface.coat_ior, liquid, bridged), surface.coat_roughness * (1.0F - bridged));
 }
 
 #endif

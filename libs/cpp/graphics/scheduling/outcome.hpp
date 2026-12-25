@@ -18,6 +18,7 @@
 #include <tuple>
 #include <type_traits>
 #include <utility>
+#include <vector>
 
 #pragma clang assume_nonnull begin
 
@@ -26,6 +27,8 @@ namespace graphics::scheduling {
 // --- [TYPES] ---------------------------------------------------------------------------
 
 enum class Cause : std::uint8_t { failed, invalid, missing, unsupported, out_of_memory, endless };
+
+enum class Fault : std::int64_t { timeout = 2, hang = 3, submissions_refused = 4, out_of_memory = 8, display_delayed = 14 };
 
 struct Failure {
     Cause cause;
@@ -57,10 +60,21 @@ inline auto text(NSString* _Nullable held) -> std::string_view {
 
 inline auto failure(Cause cause, std::string message) -> std::unexpected<Failure> { return std::unexpected{Failure{.cause = cause, .message = std::move(message)}}; }
 
+inline auto faults_of(NSError* _Nullable error) -> std::vector<Fault> {
+    std::vector<Fault> found{};
+    [error.underlyingErrors enumerateObjectsUsingBlock:[&](NSError* inner, NSUInteger, BOOL*) { found.append_range(faults_of(inner)); }];
+    const bool leaf = found.empty() && [error.domain isEqualToString:@"IOGPUCommandQueueErrorDomain"];
+    leaf ? found.push_back(static_cast<Fault>(error.code)) : void();
+    return found;
+}
+
 inline auto failure(NSError* _Nullable error, std::string_view subject, Cause cause = Cause::failed) -> std::unexpected<Failure> {
-    const auto code = [error.domain isEqualToString:MTL4CommandQueueErrorDomain] ? error.code : MTL4CommandQueueErrorNone;
-    const auto found = code == MTL4CommandQueueErrorOutOfMemory ? Cause::out_of_memory : code == MTL4CommandQueueErrorTimeout ? Cause::endless : cause;
-    return failure(found, error != nil ? std::format("{}: {}", subject, text(error.localizedDescription)) : std::string{subject});
+    const auto faults = faults_of(error);
+    const auto met = [&](auto... kinds) { return (... || std::ranges::contains(faults, kinds)); };
+    const auto found = met(Fault::timeout, Fault::hang, Fault::display_delayed, Fault::submissions_refused) ? Cause::endless : met(Fault::out_of_memory) ? Cause::out_of_memory : cause;
+    const auto codes = faults | std::views::transform([](Fault fault) static { return std::to_underlying(fault); });
+    const auto listed = faults.empty() ? std::string{} : std::format(" (GPU faults {})", codes);
+    return failure(found, error != nil ? std::format("{}: {}{}", subject, text(error.localizedDescription), listed) : std::string{subject});
 }
 
 template <typename Object>

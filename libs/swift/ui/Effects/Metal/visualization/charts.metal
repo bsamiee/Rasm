@@ -5,7 +5,9 @@
 #include "graphics/shading/blend.h"
 #include "graphics/shading/color.h"
 #include "graphics/shading/fields.h"
-#include "graphics/shading/instantiation.h"
+#include "graphics/shading/geometry.h"
+#include "graphics/shading/numerics/reduction.h"
+#include "graphics/shading/sampling.h"
 #include "visualization/visualization.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -63,10 +65,6 @@ static inline auto grid_index(const float2 cell, const shader_density_grid grid)
     return metal::all(at < grid.cells) ? at.y * grid.cells.x + at.x : ~0U;
 }
 
-static inline auto plotted(const float2 point) -> float2 { return point; }
-
-static inline auto plotted(const device shader_scatter_mark& mark) -> float2 { return mark.location; }
-
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 // --- [SERIES]
@@ -91,9 +89,8 @@ static inline auto plotted(const device shader_scatter_mark& mark) -> float2 { r
     const uint2 range = uint2(metal::clamp(bounds, ulong2(selected.x), ulong2(selected.y)));
     const uint length = range.y - range.x;
     const device float* const values = input + range.x;
-    const Steps<shader_most_series_samples> steps(length / width + uint(lane < length % width));
-    const Summary reduced = fold(steps, Summary{float2(INFINITY, -INFINITY), 0.0F, 0U}, [&](const uint index, const Summary held) {
-        const float sample = values[index * width + lane];
+    const Summary reduced = fold_share<shader_most_series_samples>(length, {lane, width}, Summary{float2(INFINITY, -INFINITY), 0.0F, 0U}, [&](const uint index, const Summary held) {
+        const float sample = values[index];
         const float level = plan.peak > 0.0F ? sample / plan.peak : 0.0F;
         const float2 extent(metal::min(held.extent.x, sample), metal::max(held.extent.y, sample));
         return metal::isfinite(sample) ? Summary{extent, held.energy + metal::min(level * level, float(length)), held.count + 1U} : held;
@@ -177,15 +174,14 @@ static inline auto plotted(const device shader_scatter_mark& mark) -> float2 { r
 
 // --- [DENSITY]
 
-template <typename Point>
-[[kernel]] void accumulate_density(
-    const device Point* const points [[buffer(0)]], device metal::atomic_uint* const bins [[buffer(1)]], constant shader_density_grid& grid [[buffer(2)]], const uint index [[thread_position_in_grid]]) {
-    const uint bin = grid_index(grid_cell(plotted(points[index]), grid), grid);
+[[kernel]] void density_accumulate(const device uchar* const points [[buffer(0)]],
+    device metal::atomic_uint* const bins [[buffer(1)]],
+    constant shader_density_grid& grid [[buffer(2)]],
+    constant uint& stride [[buffer(3)]],
+    const uint index [[thread_position_in_grid]]) {
+    const uint bin = grid_index(grid_cell(*reinterpret_cast<const device float2*>(points + size_t(index) * stride), grid), grid);
     bin != ~0U ? void(metal::atomic_fetch_add_explicit(&bins[bin], 1U, metal::memory_order_relaxed)) : void();
 }
-
-INSTANTIATE_KERNEL("density_accumulate", accumulate_density, float2);
-INSTANTIATE_KERNEL("density_accumulate_marks", accumulate_density, shader_scatter_mark);
 
 [[kernel]] void density_resolve(const metal::texture2d<float, metal::access::write> output [[texture(0)]],
     const device uint* const bins [[buffer(0)]],

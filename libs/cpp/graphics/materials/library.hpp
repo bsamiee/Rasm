@@ -1,6 +1,7 @@
 #pragma once
 
 #include <deque>
+#include <map>
 #include <unordered_map>
 
 #include "graphics/materials/bake.h"
@@ -14,9 +15,12 @@
 struct material_error {
     material_status status;
     std::string message{};
+    std::string place{};
 };
 
 namespace graphics::materials {
+
+using Names = std::map<std::string, std::string>;
 
 struct Listed {
     std::string name;
@@ -27,9 +31,51 @@ struct Listed {
     std::deque<std::string> text{};
     std::deque<std::vector<material_case>> cases{};
     std::deque<std::vector<std::byte>> records{};
+    std::deque<std::vector<material_entry>> entries{};
     std::vector<material_parameter> parameters{};
+    std::vector<std::string> enumerations{};
     std::vector<material_preset> presets{};
     std::vector<material_member> members{};
+
+    auto preset(std::string_view wanted) const -> const material_preset* _Nullable;
+};
+
+struct Node {
+    std::string stage;
+    std::vector<std::byte> record;
+    std::vector<material_varying> varying{};
+    std::uint32_t before{};
+    std::uint32_t second{};
+    std::string base{};
+    std::string name{};
+    Names names{};
+    std::vector<material_entry> entries{names | std::views::transform([](const auto& named) static { return material_entry{.place = named.first.c_str(), .name = named.second.c_str()}; }) | std::ranges::to<std::vector>()};
+};
+
+struct Graph {
+    Graph(std::vector<Node> held, std::size_t relieved)
+        : nodes{std::move(held)}, formed{relieved} {}
+
+    Graph(Graph&&) = delete;
+
+    std::vector<Node> nodes;
+    std::size_t formed;
+    std::vector<material_node> described{nodes | std::views::transform([](const Node& node) static {
+        return material_node{
+            .stage = node.stage.c_str(),
+            .record = node.record.data(),
+            .size = node.record.size(),
+            .varying = node.varying.data(),
+            .varying_count = node.varying.size(),
+            .before = node.before,
+            .second = node.second,
+            .base = node.base.empty() ? nullptr : node.base.c_str(),
+            .name = node.name.empty() ? nullptr : node.name.c_str(),
+            .entries = node.entries.data(),
+            .entry_count = node.entries.size(),
+        };
+    }) | std::ranges::to<std::vector>()};
+    material_graph graph{.nodes = described.data(), .count = described.size(), .formed = formed};
 };
 
 }
@@ -43,6 +89,7 @@ struct material_library {
     std::vector<material_stage> parts{};
     std::vector<material_channel> channels{};
     std::deque<std::string> names{};
+    std::map<std::string, std::map<std::string, std::uint32_t>> cases{};
 
     auto device() const -> id<MTLDevice> { return machine->device(); }
 
@@ -51,6 +98,8 @@ struct material_library {
     auto describe() -> void;
 
     auto listing(std::string_view name) const -> const graphics::materials::Listed* _Nullable;
+
+    auto record(std::string_view name) const -> const graphics::materials::Listed* _Nullable;
 
     auto lanes(std::uint32_t property) const -> std::uint32_t;
 
@@ -69,6 +118,16 @@ auto viewed(const Item* _Nullable first, std::size_t length) -> std::span<const 
 }
 
 constexpr auto scalar_size(material_scalar scalar) -> std::size_t { return scalar == material_scalar_uint8 ? sizeof(std::uint8_t) : scalar == material_scalar_uint16 ? sizeof(std::uint16_t) : sizeof(float); }
+
+auto named(const material_entry* _Nullable entries, std::size_t count) -> Names;
+
+auto kept(const material_node& node) -> Node;
+
+auto loaded(std::span<const std::byte> record, const material_parameter& parameter, std::size_t lane) -> double;
+
+auto store(std::span<std::byte> record, material_scalar scalar, double value) -> void;
+
+auto broken(const Listed& stage, std::span<const std::byte> record, std::span<const material_varying> varying) -> const material_parameter* _Nullable;
 
 inline auto file_at(const std::string& path) -> NSURL* {
     NSString* const located = @(path.c_str());

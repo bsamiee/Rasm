@@ -52,7 +52,7 @@ Harness validators refuse uncategorized benchmarks and jobs with duplicate argum
 - On macOS, Rhino cases and workloads returning `Task` or `ValueTask` count the whole process
 - Synchronous workloads dispatching to other threads use `CpuCounterDiagnoser.ProcessCounters`
 - Cases counted on one thread refuse a run with under 98% of cycles on performance cores
-- Metal cases state command buffers through `MetalGpuDiagnoser.ExpectCommandBuffers`, and a missing or failed buffer fails the case
+- Metal cases state command buffers through `MetalGpuDiagnoser.ExpectCommandBuffers`, a missing or failed buffer fails the case, and a wait past 8 seconds ends the run
 
 ## [04]-[RUNS]
 
@@ -153,8 +153,8 @@ Each case names the production change that turns it red and the metric that show
 - `Quantization` `FloydSteinbergWavefront`: diffusion drops the wavefront tile (`gpu_ns`)
 - `Sorting` `HorizontalSpans`: span sorting falls back to the MPSGraph sort (`gpu_ns`)
 - `Sorting` `TailQuantiles`: tail quantiles run a full sort (`gpu_ns`)
-- `Statistics` `HistogramStops`: histograms drop threadgroup `local_bins` (`gpu_ns`)
-- `Statistics` `HistogramFlat`: histograms drop `simd_all` aggregation (`gpu_ns`)
+- `Statistics` `HistogramStops`: `histogram_accumulate` votes straight into its device bins in place of threadgroup `held` (`gpu_ns`)
+- `Statistics` `HistogramFlat`: `histogram_vote` adds one vote per thread in place of one per SIMD-group (`gpu_ns`)
 - `ErrorDiagnostics` `Unlistened`: `Span` drops the `HasListeners` check (`alloc_bytes`, `wall_ns`)
 - `ErrorDiagnostics` `PropagationOnly`: `Failed` ignores `IsAllDataRequested` (`alloc_bytes`)
 - `ErrorDiagnostics` `Recorded-512`: `Report` drops `Strict` on causes (`alloc_bytes`, `wall_ns`)

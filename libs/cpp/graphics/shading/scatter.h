@@ -6,8 +6,9 @@
 #include "random/draws.h"
 #include "varying.h"
 #ifdef __METAL_VERSION__
-#include "aperture.h"
+#include "discs.h"
 #include "gradient_noise.h"
+#include "numerics/iteration.h"
 #include "random/sequences.h"
 #endif
 
@@ -108,27 +109,16 @@ struct Scatter_band {
     bool major_x;
     bool oriented;
 
-    auto rows(const int column) const -> int2 {
-        const auto clipped = [&] {
-            const float2 target = (axes.zw - axes.xy) / lattice.cell - 0.5F;
-            const float middle = metal::fma(float(column) - target.x, slope, target.y);
-            return int2(metal::max(cells.z, int(metal::ceil(metal::nextafter(middle - across, -INFINITY)))), metal::min(cells.w, int(metal::floor(metal::nextafter(middle + across, INFINITY)))));
-        };
-        return oriented ? clipped() : cells.zw;
-    }
-
     template <typename T, typename Step>
     [[gnu::always_inline]] auto walked(const T initial, const Step step) const -> T {
-        const auto length = [](const int2 span) { return span.x <= span.y ? uint(span.y) - uint(span.x) + 1U : 0U; };
-        const auto column = [&](const uint along, const T row) __attribute__((always_inline)) {
-            const int major = cells.x + int(along);
-            const int2 span = rows(major);
-            return fold(Steps<metal_scatter_cells>(length(span)), row, [&](const uint index, const T held) __attribute__((always_inline)) {
-                const int2 cell(major, span.x + int(index));
-                return step(held, major_x ? cell : cell.yx);
-            });
+        const float2 target = (axes.zw - axes.xy) / lattice.cell - 0.5F;
+        const auto row = [&](const int2 cell, const int2 whole) {
+            const float middle = metal::fma(float(cell.y) - target.x, slope, target.y);
+            const float2 cut(metal::ceil(metal::nextafter(middle - across, -INFINITY)), metal::floor(metal::nextafter(middle + across, INFINITY)));
+            return oriented ? int2(metal::max(whole.x, int(cut.x)), metal::min(whole.y, int(cut.y))) : whole;
         };
-        return fold(Steps<metal_scatter_cells>(lattice.share > 0.0F && cells.z <= cells.w ? length(cells.xy) : 0U), initial, column);
+        const int2 last = lattice.share > 0.0F ? cells.wy : cells.zx - 1;
+        return walked_cells<metal_scatter_cells>(cells.zx, last, initial, row, [&](const T held, const int2 cell) __attribute__((always_inline)) { return step(held, major_x ? cell.yx : cell); });
     }
 };
 
@@ -142,6 +132,10 @@ struct Scattered {
     float age;
     uint key;
 };
+
+[[gnu::noinline]] static inline auto scatter_law(const metal_distribution_parameters given) -> Distribution { return Distribution(given); }
+
+[[gnu::noinline]] static inline auto scatter_drawn(const Distribution law, const float rank) -> float { return law(rank); }
 
 struct Scatter_cohort {
     uint index = 0U;
@@ -172,7 +166,7 @@ struct Scatter_population {
     }
 
     Scatter_population(const metal_scatter_parameters given)
-        : scatter(given), size(given.size_spread), gain(given.gain_spread), density(varying_maximum(given.density)),
+        : scatter(given), size(scatter_law(given.size_spread)), gain(scatter_law(given.gain_spread)), density(varying_maximum(given.density)),
           jitter(metal::is_null_texture(given.sites) ? 1.0F - metal::saturate(safe_div(given.separation, given.spacing)) : 2.0F), field(branch(seeded(given.seed), 1U)), cohort(timed(given.time, given.lifetime)) {}
 };
 
@@ -258,18 +252,10 @@ static inline auto scatter_margin(const metal_scatter_parameters scatter) -> flo
     const metal_scatter_parameters scatter = drawn.scatter;
     const float2 tails = scatter_tails(scatter, lattice.depth);
     const auto largest = [&](const Distribution law, const float correlation) {
-        return law(correlation >= 1.0F ? tails.x : correlation <= -1.0F ? 1.0F - tails.y : 0.0F);
+        return scatter_drawn(law, correlation >= 1.0F ? tails.x : correlation <= -1.0F ? 1.0F - tails.y : 0.0F);
     };
     const float2 limits = metal::max(float2(varying_maximum(scatter.size), varying_maximum(scatter.gain)), 0.0F) * metal::exp2(metal::abs(float2(scatter.variation)));
     return limits * float2(largest(drawn.size, scatter.ranks.x), largest(drawn.gain, scatter.ranks.y)) * float2(lattice.scale, 1.0F);
-}
-
-static inline auto scatter_scaled(const metal_scatter_parameters scatter, const float scale) -> metal_scatter_parameters {
-    const metal_varying_parameters size{scatter.size.coverage, scatter.size.value * scale, scatter.size.least};
-    const auto lengths = with<&metal_scatter_parameters::size, &metal_scatter_parameters::spacing, &metal_scatter_parameters::separation, &metal_scatter_parameters::attraction, &metal_scatter_parameters::launch>(
-        scatter, size, scatter.spacing * scale, scatter.separation * scale, scatter.attraction * scale, scatter.launch * scale);
-    return with<&metal_scatter_parameters::wander, &metal_scatter_parameters::travel, &metal_scatter_parameters::fall>(
-        lengths, scatter.wander * scale, packed_float2(scale * float2(scatter.travel)), packed_float2(scale * float2(scatter.fall)));
 }
 
 // --- [ATTITUDE]
@@ -388,7 +374,7 @@ template <typename Read, typename Keep = Scatter_everywhere, typename Place = Sc
         const float4 ranks(scatter.ranks);
         const float4 own = metal::any(metal::abs(ranks.xy) < 1.0F) || metal::any(float2(scatter.variation) != 0.0F) ? unit_draws(pcg(second)) : float4(0.5F);
         const float2 values = metal::max(scatter_values(scatter, read, site), 0.0F) * metal::fast::exp2((2.0F * own.zw - 1.0F) * float2(scatter.variation));
-        const float2 scaled = values * float2(drawn.size(correlated(tail, own.x, ranks.x)) * lattice.scale, drawn.gain(correlated(tail, own.y, ranks.y)));
+        const float2 scaled = values * float2(scatter_drawn(drawn.size, correlated(tail, own.x, ranks.x)) * lattice.scale, scatter_drawn(drawn.gain, correlated(tail, own.y, ranks.y)));
         const float size = metal::max(scaled.x, finest);
         const float kept = size > 0.0F ? scaled.x / size : 0.0F;
         const float onset = metal::saturate(scatter.onset);
@@ -422,10 +408,10 @@ static inline auto scatter_moments(const Scatter_population drawn, const Scatter
     const float2 spread = safe_div(metal::sinh(stops), stops, float2(1.0F));
     const float2 sums = tail_mean(scatter_tails(scatter, lattice.depth), [&](const float tail) {
         const float area = correlated_mean(tail, scatter.ranks.x, [&](const float at) {
-            const float size = drawn.size(at);
+            const float size = scatter_drawn(drawn.size, at);
             return size * size;
         });
-        return float2(area, area * correlated_mean(tail, scatter.ranks.y, [&](const float at) { return drawn.gain(at); }));
+        return float2(area, area * correlated_mean(tail, scatter.ranks.y, [&](const float at) { return scatter_drawn(drawn.gain, at); }));
     });
     return spread * float2(sums.x * lattice.scale * lattice.scale, safe_div(sums.y, sums.x));
 }
@@ -658,25 +644,6 @@ template <typename Read>
 }
 
 // --- [COVERAGE]
-
-static inline auto soft_disc_share(const float softness) -> float {
-    constexpr float smoothstep_square = 0.3F;
-    return 1.0F - softness * (1.0F - smoothstep_square * softness);
-}
-
-static inline auto soft_disc_coverage(const float radius, const float2 offset, const float softness, const float2 footprint) -> float {
-    const float width = softness * radius;
-    const float resolved = metal::saturate(width / metal::max(footprint.x, footprint.y) - 1.0F);
-    const float distance = metal::length(offset);
-    const auto hard = [&] {
-        const float mean = radius * metal::sqrt(soft_disc_share(softness));
-        const float2 across = 0.5F * footprint;
-        const float diagonal = metal::length(across);
-        return distance >= mean + diagonal ? 0.0F : distance <= mean - diagonal ? 1.0F : iris_disc_mass(mean, float4(offset - across, offset + across)) / (footprint.x * footprint.y);
-    };
-    const float soft = resolved > 0.0F ? 1.0F - metal::smoothstep(radius - width, radius, distance) : 0.0F;
-    return resolved < 1.0F ? metal::mix(hard(), soft, resolved) : soft;
-}
 
 static inline auto scatter_disc(const Scattered element, const float2 offset, const float softness, const float pixel) -> float {
     return pixel > 0.0F ? soft_disc_coverage(element.size, offset, softness, float2(pixel)) : float(metal::length(offset) < element.size);

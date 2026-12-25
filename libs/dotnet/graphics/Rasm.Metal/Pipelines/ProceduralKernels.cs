@@ -22,6 +22,8 @@ internal static class ProceduralKernels {
     private const float GhostClipping = 0.35f;
     private static readonly PixelExtent s_rampBins = PixelExtent.Validated(64, 64).ThrowIfFail();
     private static readonly PixelExtent s_rampBlocks = PixelExtent.Validated(8, 8).ThrowIfFail();
+    private static readonly SortOrder s_byInk = SortOrder.Keyed.Validated(0, @descending: false).ThrowIfFail();
+
     // --- [FIELDS]
 
     internal static Fin<Work> Generated(PixelPass.Generated generated)
@@ -37,7 +39,7 @@ internal static class ProceduralKernels {
                 from noise in fog.Variation is 0f ? default(metal_noise_source_parameters) : fog.Source.Parameters(fog.Time)
                 select (Work)Dispatch(bind => new Fog_layer {
                     density = fog.Density.Parameters(bind), falloff = fog.Falloff, up = fog.Up, sun = fog.Sun, glow = fog.Glow, forward = fog.Forward,
-                    lens = fog.Lens.Parameters(), noise = noise, frame = fog.Frame, seed = fog.Seed.Parameters(),
+                    view = new Camera(Matrix4x4.Identity, fog.Lens, None).Metric(), noise = noise, frame = fog.Frame, seed = fog.Seed.Parameters(),
                     start = fog.Extinction.Start, extinction = 1f / fog.Extinction.AttenuationLength,
                     cutoff = fog.Extinction.Cutoff.IfNone(float.PositiveInfinity), variation = fog.Variation,
                 }, [ColorKernels.Table(fog.Colors.Samples.AsSpan(), fog.Encoding.Transfer), fog.Depth], taps: 1L + noise.Units),
@@ -68,6 +70,9 @@ internal static class ProceduralKernels {
             }).Called("star_instrument_spread", (long)pupil.Samples * pupil.Samples * (4L + pupil.Vanes + pupil.Edges))),
             ProceduralField.InstrumentReach reach => new Work.Kernel(Parameters.NoArguments.Called("star_instrument_reach", generated.Extent.Width), [reach.Instrument]),
             ProceduralField.FilmTable film => Films.Table(film),
+            ProceduralField.FlickerStops lamp => KernelPrograms.Dispatch(new Flicker_stops {
+                depth = lamp.Depth, position = lamp.Position, octaves = lamp.Flutter.Parameters(), seed = lamp.Seed.Parameters(),
+            }, [], taps: 2L * lamp.Flutter.Parameters().Folds),
             ProceduralField.ScatterSites sites => Work.Draw((sites, generated.Extent), new TensorImage(generated.Extent), Populations.Relaxed),
             ProceduralField.PopulationLayer population => population.Outline.Match(
                 Some: outline => Interpreted(population, outline, Matrix3x2.Identity, program => Parameters.Of(bind => Populations.Layer(population, plane => bind(plane), program)),
@@ -98,11 +103,14 @@ internal static class ProceduralKernels {
             ProceduralField.Peaks peaks => Dispatch(new Peak_key { luminance = peaks.Working.Luminance, stops = peaks.Stops, within = peaks.Within },
                 [peaks.Input, peaks.Finest, peaks.Fine, peaks.Coarse, peaks.Coarsest, peaks.Brightest]),
             ProceduralField.CellMeans means => Work.Draw((Means: means, generated.Extent), new TensorImage(generated.Extent),
-                static (scope, state, destination) =>
+                static (scope, state, destination) => (
                     from source in scope.Image(state.Means.Input)
                     from size in IO.lift(source.Dimensions)
-                    from averaged in scope.Dispatch(Named(state.Means), destination, [source], Resampling.FootprintReads(size, state.Extent))
-                    select averaged),
+                    from strip in IO.lift(PixelExtent.Validated(state.Extent.Width, size.Height))
+                    from rows in scope.Scratch(strip)
+                    from across in scope.Dispatch(Named(state.Means), rows, [source], Resampling.FootprintReads(size, strip))
+                    from averaged in scope.Dispatch(Named(state.Means), destination, [rows], Resampling.FootprintReads(strip, state.Extent))
+                    select averaged).Bracket()),
             ProceduralField.MosaicCells mosaic =>
                 from means in ProceduralField.CellMeans.Fit(mosaic.Input, generated.Extent, mosaic.Cell, mosaic.Cell)
                 select (Work)new Work.Kernel(
@@ -144,7 +152,7 @@ internal static class ProceduralKernels {
                         seed = tiles.Seed.Parameters(), alignment = tiles.FollowEdges > 0f ? bind(alignment) : default,
                     },
                     [
-                        tiles.Input, atlas, means, new PixelPass.Kernel(Unary("glyph_ranks"), [atlasMeans], ranks),
+                        tiles.Input, atlas, means, new PixelPass.Sorted(new PixelPass.Kernel(Unary("glyph_inks"), [atlasMeans], ranks), s_byInk),
                         ColorKernels.Table(tiles.Encoding, tiles.Text, tiles.Background),
                     ]),
             ProceduralField.DepthMeters depth => Dispatch(new Depth_meters { meters = depth.Meters }, [depth.Distances]),
@@ -309,11 +317,12 @@ internal static class ProceduralKernels {
     private static Fin<Work> Received(ProceduralField.VideoReception video, PixelExtent extent) {
         Video_path path = video.Path;
         return from line in PixelExtent.Validated(extent.Width, 1)
+               from lanes in PixelExtent.Validated((int)MediaTypes.video_phase_lanes, 1)
                from copies in Fault.Unless(video.Copies >= 0, ImagingReason.Range, video.Copies).Map(_ => path.tape.deviation > 0f ? video.Copies : 0)
                let copied = toSeq(Range(0, copies)).Fold(Staged(path, video.Picture, extent, ("video_scan", 4L)), (signal, copy) =>
                    Staged(path with { generation = path.generation + (uint)copy }, signal, extent, ("tape_record", 32L), ("tape_play", 160L)))
                let modulated = path is { standard.carrier.system: Video_color_system.secam, wiring: not Video_wiring.component }
-                   ? new PixelPass.Kernel(Media(path, "video_phase", extent.Width) with { Block = Some(line) }, [copied], extent)
+                   ? new PixelPass.Kernel(Media(path, "video_phase", extent.Width) with { Block = Some(line), Group = Some(lanes) }, [copied], extent)
                    : copied
                select (Work)Kernel(Media(path, "video_synchronize", 16L),
                    [Staged(path, modulated, extent, ("video_encode", 96L), ("video_transmit", 24L), ("video_demodulate", 64L), ("video_decode", 64L))]);
@@ -331,7 +340,7 @@ internal static class ProceduralKernels {
             new PixelPass.Kernel(new PixelKernel<Ray_occlusion>(new Ray_occlusion { anchor = anchor }), [rays.Light, depth], extent)).IfNone(rays.Light);
         return Dispatch(new Ray_march {
             anchor = anchor, seed = rays.Seed.Parameters(), reach = rays.Reach, jitter = rays.Jitter,
-            gain = rays.Strength, falloff = rays.Falloff, samples = (uint)rays.Samples,
+            gain = rays.Strength, falloff = rays.Falloff, samples = (uint)rays.Samples, density = 1f,
         }, [light, ColorKernels.Table(rays.Encoding, rays.Tint)], taps: rays.Samples);
     }
 

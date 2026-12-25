@@ -6,7 +6,7 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { material_most_bounces = 64, material_most_scatterings = 64, material_most_lights = 256 };
+enum { material_most_bounces = 64, material_most_scatterings = 64 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -39,7 +39,8 @@ typedef struct material_relief {
     float thickness PARAMETER(parameter_unit_meter, 0.0F, INFINITY, "Depth of the body behind a plane, 0 for a sheet. Spheres and cubes are full, given positions a sheet") USUAL(0.0F, 0.1F);
     float rounding PARAMETER(parameter_unit_one, 0.01F, 1.0F, "Radius of a cube's edges as a share of half its side") USUAL(0.02F, 0.3F);
     float height MEANING("Height in meters every texel shares when no slice holds it");
-    uint32_t reserved;
+    packed_float3 center MEANING("Where the middle of the form stands in the scene, in meters");
+    metal_packed_quaternion turn MEANING("Rotation of the form about its middle, all 0 for none");
 } material_relief;
 
 typedef struct material_vertex {
@@ -106,7 +107,7 @@ typedef struct material_survey {
     uint32_t reserved[3];
 } material_survey;
 
-static_assert(sizeof(material_relief) == 56U && alignof(material_relief) == 4U);
+static_assert(sizeof(material_relief) == 80U && alignof(material_relief) == 4U);
 static_assert(sizeof(material_vertex) == 44U && alignof(material_vertex) == 4U);
 static_assert(sizeof(material_camera) == 64U && alignof(material_camera) == 4U);
 static_assert(sizeof(material_shot) == 168U && alignof(material_shot) == 4U);

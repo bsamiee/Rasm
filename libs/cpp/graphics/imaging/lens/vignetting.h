@@ -30,9 +30,15 @@ static_assert(__builtin_offsetof(Shape_vignette, program) == 8U && __builtin_off
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 #ifdef __METAL_VERSION__
-static inline auto vignetted(const float4 color, const float3 toward, const float amount, const float highlights) -> float4 {
+inline auto vignetted(const float4 color, const float3 toward, const float amount, const float highlights) -> float4 {
     const float peak = metal::max3(color.r, color.g, color.b);
     const float kept = highlights > 0.0F && color.a > 0.0F ? highlights * metal::smoothstep(0.0F, color.a, peak) : 0.0F;
     return float4(metal::mix(color.rgb, toward * color.a, metal::saturate(amount * (1.0F - kept))), color.a);
+}
+
+template <typename Table>
+inline auto lens_vignette_from(const float4 color, const float2 point, const Lens_vignette vignette, const Table toward) -> float4 {
+    const auto darkened = [&] { return vignetted(color, toward.read(uint2(0U)).rgb, vignette.opacity * (1.0F - lens_illumination(vignette.lens, point, vignette.strength)), vignette.highlights); };
+    return vignette.opacity > 0.0F ? darkened() : color;
 }
 #endif

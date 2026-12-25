@@ -50,22 +50,21 @@ inline auto mean_color(const float4 stored) -> float4 { return stored.a > 0.0F ?
 
 [[kernel]] void cell_means(metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> input [[texture(1)]]) {
     const uint2 position = grid_position();
-    const uint2 pixels = texture_extent(input);
-    const uint2 cells = texture_extent(output);
-    const uint2 low = position * pixels;
-    const uint2 high = low + pixels;
-    const uint2 first = low / cells;
-    const uint2 end = (high - 1U) / cells + 1U;
-    const float2 inverse = 1.0F / float2(pixels);
-    const auto share = [&](const uint at, const uint axis) { return float(metal::min((at + 1U) * cells[axis], high[axis]) - metal::max(at * cells[axis], low[axis])) * inverse[axis]; };
-    const auto row = [&](const uint y, const float4 sum) __attribute__((always_inline)) {
-        const auto column = [&](const uint index, const float4 held) {
-            const uint x = first.x + index;
-            return metal::fma(mean_color(input.read(uint2(x, y))), float4(share(x, 0U)), held);
-        };
-        return sum + fold(Steps<grid_longest_side>(end.x - first.x), float4(0.0F), column) * share(y, 1U);
-    };
-    output.write(fold(Steps<grid_longest_side>(end.y - first.y), float4(0.0F), [&](const uint index, const float4 sum) { return row(first.y + index, sum); }), position);
+    const bool across = output.get_width() != input.get_width();
+    const uint2 along(uint(across), uint(!across));
+    const uint axis = along.y;
+    const uint pixels = texture_extent(input)[axis];
+    const uint cells = texture_extent(output)[axis];
+    const uint low = position[axis] * pixels;
+    const uint high = low + pixels;
+    const uint first = low / cells;
+    const uint2 start = position * along.yx + first * along;
+    const float4 sum = fold(Steps<grid_longest_side>((high - 1U) / cells + 1U - first), float4(0.0F), [&](const uint index, const float4 held) {
+        const uint at = (first + index) * cells;
+        const uint overlap = metal::min(at + cells, high) - metal::max(at, low);
+        return metal::fma(mean_color(input.read(start + index * along)), float4(float(overlap)), held);
+    });
+    output.write(sum / float(pixels), position);
 }
 
 [[kernel]] void mosaic_cells(metal::texture2d<float, metal::access::write> output [[texture(0)]],
@@ -200,18 +199,11 @@ inline auto mean_color(const float4 stored) -> float4 { return stored.a > 0.0F ?
     output.write(color.a == 0.0F ? source : premultiply_translucent(float4(printed, color.a)), position);
 }
 
-[[kernel]] void glyph_ranks(metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> means [[texture(1)]]) {
+[[kernel]] void glyph_inks(metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> means [[texture(1)]]) {
     const uint2 position = grid_position();
     const uint2 cell = uint2(position.x % means.get_width(), position.x / means.get_width());
-    const auto ink_of = [=](const uint glyph) {
-        const float ink = table_entry(means, glyph).a;
-        return metal::isnan(ink) ? -INFINITY : ink;
-    };
-    const auto ranked = [&, ink = ink_of(position.x)](const uint other, const uint rank) {
-        const float held = ink_of(other);
-        return rank + uint(other < position.x ? held <= ink : held < ink);
-    };
-    output.write(float4(float2(cell), 0.0F, 1.0F), uint2(fold(Steps<grid_longest_side>(output.get_width()), 0U, ranked), 0U));
+    const float ink = means.read(cell).a;
+    output.write(float4(metal::isnan(ink) ? -INFINITY : ink, float2(cell), 1.0F), position);
 }
 
 [[kernel]] void glyph_alignment(
@@ -242,7 +234,7 @@ inline auto mean_color(const float4 stored) -> float4 { return stored.a > 0.0F ?
     const float4 gray = unit_draws(key, branch(field, 0U));
     const float3 mean = unpremultiply(means.read(cell)).rgb;
     const float level = metal::saturate(metal::saturate(metal::dot(float3(parameters.luminance), mean)) + parameters.jitter * (gray.x - 0.5F));
-    const uint2 glyph = uint2(ranks.read(uint2(metal::min(uint(level * float(ranks.get_width())), ranks.get_width() - 1U), 0U)).xy);
+    const uint2 glyph = uint2(ranks.read(uint2(metal::min(uint(level * float(ranks.get_width())), ranks.get_width() - 1U), 0U)).yz);
     const float2 cell_size = float2(pixels) / float2(texture_extent(means));
     const float pitch = metal::max(cell_size.x, cell_size.y);
     const float2 within = (float2(center % (2U * pixels)) / float2(2U * pixels) - 0.5F) * cell_size / pitch;

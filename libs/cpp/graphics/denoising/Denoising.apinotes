@@ -30,7 +30,12 @@ Tags:
       SwiftName: IlluminationRequest
       Fields:
           - { Name: linear_depth, SwiftName: linearDepth }
+          - { Name: world_normal, SwiftName: worldNormal }
           - { Name: pixels_moved, SwiftName: pixelsMoved }
+          - { Name: input_scale, SwiftName: inputScale }
+          - { Name: depth_tolerance, SwiftName: depthTolerance }
+          - { Name: normal_exponent, SwiftName: normalExponent }
+          - { Name: luminance_tolerance, SwiftName: luminanceTolerance }
 
 # --- [ENUMERATORS] ----------------------------------------------------------------------
 

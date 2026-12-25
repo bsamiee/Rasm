@@ -9,7 +9,7 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { metal_march_most_samples = 2048, metal_march_most_octaves = 8 };
+enum { metal_march_most_samples = 512, metal_march_most_octaves = 8, metal_march_most_noise = 100000 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -125,22 +125,6 @@ struct Daylight {
     float3 up;
 };
 
-struct Sight {
-    Ray ray;
-    float projection;
-
-    static auto through(const metal_camera_parameters camera, const float2 pixel) -> Sight {
-        const metal::float4x4 placed = transform(camera.view_to_world);
-        const Ray view = ::ray(camera.lens, window_of(camera.lens), pixel);
-        return {{(placed * float4(view.origin, 1.0F)).xyz, metal::normalize((placed * float4(view.direction, 0.0F)).xyz)}, view_depth(camera.lens, metal::normalize(view.direction))};
-    }
-
-    auto reach(const metal::texture2d<float, metal::access::read> depth, const uint2 pixel, const float farthest) const -> float {
-        const float surface = metal::is_null_texture(depth) ? INFINITY : depth.read(pixel).r;
-        return projection > 0.0F && surface_depth(surface) ? metal::min(surface / projection, farthest) : farthest;
-    }
-};
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [INTERVALS]
@@ -163,6 +147,12 @@ static inline auto box_interval(const float3 origin, const float3 direction, con
     const float3 entry = metal::min(near, far);
     const float3 exit = metal::max(near, far);
     return {metal::max(0.0F, metal::max3(entry.x, entry.y, entry.z)), metal::min3(exit.x, exit.y, exit.z)};
+}
+
+template <typename Depth>
+static inline auto surface_distance(const metal_depth_view view, const Ray sight, const Depth depth, const uint2 pixel) -> float {
+    const float along = camera_pixel(view.camera, float4(sight.direction, 0.0F)).depth;
+    return metal::is_null_texture(depth) ? INFINITY : view.depth(float4(depth.read(pixel)).x) / along;
 }
 
 // --- [SPACING]
@@ -347,23 +337,22 @@ static inline auto daylit(const Ray view, const Phase phase, const uint octaves,
 
 // --- [MARCHING]
 
-template <typename State, typename Step, typename... Continue>
-static inline auto marched(const Ray_path path, const uint samples, const float growth, const float offset, const State initial, const Step step, const Continue... continuing) -> State {
+template <uint Most, typename State, typename Step, typename... Continue>
+static inline auto marched(const Ray_path path, const Steps<Most> steps, const float growth, const float offset, const State initial, const Step step, const Continue... continuing) -> State {
     const float length = path.length();
-    const Steps<metal_march_most_samples> steps(length > 0.0F ? samples : 0U);
     const auto edge = [&](const uint index) { return length * step_edge(float(index) / float(steps.count), growth, path.focus); };
     const auto taken = [&](const uint index, const State held) {
         const float start = edge(index);
         const float width = edge(index + 1U) - start;
         return step(index, held, path.at(start), path.at(metal::fma(width, offset, start)), width);
     };
-    return fold(steps, initial, taken, continuing...);
+    return fold(length > 0.0F ? steps : Steps<Most>(0U), initial, taken, continuing...);
 }
 
-template <typename Media>
-static inline auto optical_depth(const Ray_path path, const uint samples, const float growth, const float offset, const Media media) -> float3 {
+template <uint Most, typename Media>
+static inline auto optical_depth(const Ray_path path, const Steps<Most> steps, const float growth, const float offset, const Media media) -> float3 {
     return marched(
-        path, samples, growth, offset, float3(0.0F), [&](const uint, const float3 held, const float, const float place, const float width) { return held + media(place, width).extinction() * width; });
+        path, steps, growth, offset, float3(0.0F), [&](const uint, const float3 held, const float, const float place, const float width) { return held + media(place, width).extinction() * width; });
 }
 
 template <typename Media, typename Source, typename... Record>
@@ -383,16 +372,16 @@ static inline auto transported(const Ray_path path, const metal_march_parameters
         return (record(index, passed), ..., passed);
     };
     const auto continuing = [&](const Transported held) { return metal::max3(held.transmission.x, held.transmission.y, held.transmission.z) > march.cutoff; };
-    return marched(path, march.samples, march.growth, draws.x, Transported::clear(), advance, continuing);
+    return marched(path, Steps<metal_march_most_samples>(march.samples), march.growth, draws.x, Transported::clear(), advance, continuing);
 }
 
 // --- [FIELDS]
 
-template <typename Field>
-static inline auto shadowing(const Field field, const uint samples, const float growth, const float offset, const bool through) {
+template <uint Most, typename Field>
+static inline auto shadowing(const Field field, const Steps<Most> steps, const float growth, const float offset, const bool through) {
     return [=](const float3 point, const float3 toward, const float distance) {
         const auto depth = [&](const float3 heading, const float farthest) {
-            return optical_depth(field.path(point, heading, farthest), samples, growth, offset, [&](const float place, const float width) { return field(point + heading * place, width); });
+            return optical_depth(field.path(point, heading, farthest), steps, growth, offset, [&](const float place, const float width) { return field(point + heading * place, width); });
         };
         return Optical_depths{depth(toward, distance), through ? depth(-toward, INFINITY) : float3(0.0F)};
     };

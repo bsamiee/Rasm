@@ -2,6 +2,7 @@
 #include "graphics/materials/metals/alloys.h"
 #include "graphics/materials/metals/corrosion.h"
 #include "graphics/materials/metals/finishes.h"
+#include "graphics/materials/metals/painted.h"
 #include "graphics/materials/metals/liquid.h"
 #include "graphics/materials/metals/pattern_welding.h"
 #include "graphics/materials/metals/sheet.h"
@@ -14,6 +15,7 @@ MATERIAL_STAGE(material_tarnish);
 MATERIAL_STAGE(material_alloy);
 MATERIAL_STAGE(material_metal);
 MATERIAL_STAGE(material_corrosion);
+MATERIAL_STAGE(material_painted_metal);
 MATERIAL_STAGE(material_finish);
 MATERIAL_STAGE(material_spangle);
 MATERIAL_STAGE(material_molten);

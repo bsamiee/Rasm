@@ -15,7 +15,6 @@ typedef struct ROLE(finish, 0.3F) material_leaf {
     material_fractures tears MEANING("Cracks that opened as the leaf stretched over its ground, more of them where losses run fast");
     material_fronts losses MEANING("How misses and rubbed places start and spread");
     float dose PARAMETER(parameter_unit_one, 0.0F, 1000000.0F, "Handling and age the leaf went through, in the unit of the losses, 0 for a whole one");
-    float rubbed PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Rise of the ground over which that dose grows e times toward the crests a hand reaches, 0 wearing all alike") USUAL(0.0F, 0.005F);
     packed_float2 lap PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Narrowest and widest strip a leaf lays over the ones before it") USUAL(0.002F, 0.012F);
     float thickness PARAMETER(parameter_unit_micrometer, 0.0F, 10.0F, "Mean thickness of a leaf, 0 for none") USUAL(0.05F, 0.6F);
     float spread PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Standard deviation of the logarithm of that thickness between leaves") USUAL(0.0F, 0.5F);
@@ -38,7 +37,6 @@ typedef struct ROLE(finish, 0.3F) material_gilding {
 inline auto material_leaf::operator()(const Surface_state held) const -> Surface_state {
     constexpr float micrometer = 1.0e-6F;
     constexpr float round_trip = 4.0F * math_tau;
-    constexpr float strongest = 2.0F;
     const auto laid = [&] {
         const Laid_unit leaf = leaves.laid(held.with<&Surface_state::height, &Surface_state::coat>(Dual<2>(), Dual<2>()));
         const Surface_location stock = leaf.state.stock;
@@ -55,7 +53,7 @@ inline auto material_leaf::operator()(const Surface_state held) const -> Surface
             const Fractured crack = fractures(set, stock);
             return crack.presence > 0.0F ? crack.within(crack.opening) : Dual<2>();
         };
-        const auto worn = [&] { return losses(stretched, rubbed > 0.0F ? exp(max(min(held.coat * (1.0F / rubbed), strongest), -strongest)) * dose : Dual<2>(dose)).covered; };
+        const auto worn = [&] { return losses(stretched, dose).covered; };
         const Dual<2> kept = (1.0F - (tears.sheets + tears.divisions > 0U ? cracked() : Dual<2>())) * (1.0F - (dose > 0.0F ? worn() : Dual<2>())) * (1.0F - leaf.state.wear);
 
         const Strand_sample creases = wrinkles.density > 0.0F ? wrinkles(straight_guide(stock, 0.0F)) : empty_strands();
@@ -103,21 +101,21 @@ PRESET material_coating material_coating_oil_size = {BOLE(pigment_yellow_ochre, 
 PRESET material_strands material_strands_leaf_wrinkles = {.length = 0.008F, .length_spread = 1.2F, .width = 8.0e-5F, .width_spread = 1.0F, .depth = 1.4e-6F, .depth_spread = 1.0F, .curvature_spread = 80.0F, .orientation_spread = 3.1416F, .density = 0.1F, .density_spread = 2.0F, .taper = 0.9F, .seed = 1U};
 PRESET material_strokes material_strokes_agate = {.pass = {0.05F, 0.004F}, .overlap = 0.3F, .direction = 0.6F, .swing = 0.3F, .bow = 2.0F, .feather = 0.002F, .load = 0.1F,
     .marks = {.length = 0.03F, .length_spread = 1.0F, .width = 2.0e-4F, .width_spread = 1.0F, .depth = -4.0e-7F, .depth_spread = 1.0F, .orientation_spread = 0.03F, .density = 0.3F, .density_spread = 1.0F, .taper = 0.7F, .displaced = 0.6F, .seed = 2U}, .seed = 3U};
-PRESET material_fractures material_fractures_leaf = {.walls = {.amplitude = 6.0e-4F, .reach = 0.008F, .hurst = 0.75F, .ductility = 0.2F}, .spacing = {0.03F, 0.04F, 0.0F}, .turn = 0.6F, .spread = 0.9F, .bend = 0.4F, .share = 0.2F, .aperture = 6.0e-5F, .aperture_spread = 0.7F, .scaling = 0.7F, .zone = 0.08F, .zoning = 0.6F,
+PRESET material_fractures material_fractures_leaf = {.walls = {.amplitude = 6.0e-4F, .reach = 0.008F, .hurst = 0.75F, .ductility = 0.2F}, .across = 0.03F, .along = 0.04F, .turn = 0.6F, .spread = 0.9F, .bend = 0.4F, .share = 0.2F, .aperture = 6.0e-5F, .aperture_spread = 0.7F, .scaling = 0.7F, .zone = 0.08F, .zoning = 0.6F,
     .sheets = 2U, .ratio = 0.5F, .taper = 0.6F, .segment = 1.0F, .branches = 1U, .branch_angle = 0.5F, .branch_length = 0.3F, .seed = 4U};
-PRESET material_fronts material_fronts_holidays = {.preference = {.edge = 1.5F, .seam = 1.5F, .reach = 0.004F, .clustering = 0.8F, .cluster = 0.15F}, .spacing = 0.03F, .delay = 25.0F, .speed = 0.002F, .speed_spread = 1.5F, .raggedness = 0.06F, .grain = 0.003F, .seed = 5U, .generations = 3U};
-PRESET material_fronts material_fronts_rubbing = {.preference = {.edge = 3.0F, .seam = 1.0F, .reach = 0.004F, .clustering = 1.0F, .cluster = 0.2F}, .spacing = 0.05F, .delay = 4.0F, .speed = 0.004F, .speed_spread = 1.5F, .raggedness = 0.2F, .grain = 0.012F, .seed = 6U, .generations = 3U};
+PRESET material_fronts material_fronts_holidays = {.preference = {.edge = 1.5F, .seam = 1.5F, .reach = 0.004F, .clustering = 0.8F, .cluster = 0.15F}, .sites = {.spacing = 0.03F, .delay = 25.0F, .speed = 0.002F, .speed_spread = 1.5F, .raggedness = 0.06F, .generations = 3U}, .grain = 0.003F, .seed = 5U};
+PRESET material_fronts material_fronts_rubbing = {.preference = {.edge = 3.0F, .seam = 1.0F, .pit = -2.0F, .reach = 0.004F, .clustering = 1.0F, .cluster = 0.2F}, .sites = {.spacing = 0.05F, .delay = 4.0F, .speed = 0.004F, .speed_spread = 1.5F, .raggedness = 0.2F, .generations = 3U}, .grain = 0.012F, .seed = 6U};
 
 // --- [LEAVES]
 
 #define LEAF(kind, bared, gauge, pores) .metal = kind, .thickness = gauge, .spread = 0.3F, .pinholes = pores, .lap = {0.003F, 0.01F}, .wrinkles = material_strands_leaf_wrinkles, .tears = material_fractures_leaf, \
-    .leaves = {.cell = material_cell_stack, .size = {bared, bared}, .cut = {1.0F, 1.0F, 0.0F, 0.0F}, .seed = 7U, \
+    .leaves = {.cell = material_cell_stack, .size = {bared, bared}, .cut = {1.0F, 1.0F, 0.0F}, .seed = 7U, \
         .tolerance = {.size = {0.001F, 0.001F}, .turn = 0.012F, .wander = 1.5e-4F, .reach = 0.02F, .raggedness = 0.5F, .drift = 0.003F, .span = 0.6F}, \
         .edge = {.breaks = {.share = 0.05F, .size = 0.003F, .slope = 1.0e-4F, .jag = 0.3F, .raggedness = 0.55F, .halvings = 2U}, .width = 4.0e-4F, .depth = 3.0e-6F, .fullness = 2.0F}}
 
 PRESET material_leaf material_leaf_burnished_gold = {LEAF(conductor_gold, 0.074F, 0.12F, 0.02F), .losses = material_fronts_holidays, .dose = 1.0F, .burnishing = material_strokes_agate, .burnished = 0.95F, .roughness = 0.05F};
 PRESET material_leaf material_leaf_matte_gold = {LEAF(conductor_gold, 0.074F, 0.12F, 0.02F), .losses = material_fronts_holidays, .dose = 1.0F};
-PRESET material_leaf material_leaf_rubbed_gold = {LEAF(conductor_gold, 0.074F, 0.12F, 0.06F), .losses = material_fronts_rubbing, .dose = 3.0F, .rubbed = 5.0e-4F, .burnishing = material_strokes_agate, .burnished = 0.6F, .roughness = 0.1F};
+PRESET material_leaf material_leaf_rubbed_gold = {LEAF(conductor_gold, 0.074F, 0.12F, 0.06F), .losses = material_fronts_rubbing, .dose = 3.0F, .burnishing = material_strokes_agate, .burnished = 0.6F, .roughness = 0.1F};
 PRESET material_leaf material_leaf_silver = {LEAF(conductor_silver, 0.088F, 0.2F, 0.012F), .tarnish = material_tarnish_handled, .losses = material_fronts_holidays, .dose = 1.0F, .burnishing = material_strokes_agate, .burnished = 0.9F, .roughness = 0.06F};
 PRESET material_leaf material_leaf_composition = {LEAF(conductor_brass_85_15, 0.133F, 0.5F, 0.004F), .tarnish = material_tarnish_fresh, .losses = material_fronts_holidays, .dose = 1.5F};
 

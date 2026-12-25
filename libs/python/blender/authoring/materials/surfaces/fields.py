@@ -37,7 +37,7 @@ _SCENE_TAG: Final = msgspec.structs.replace(DATA_TAG, space=Some(PyOpenColorIO.R
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
-type _Planes = dict[str, NDArray[numpy.floating]]
+type _Planes = dict[str, NDArray[numpy.float32 | numpy.float64]]
 
 
 class Coat(msgspec.Struct, frozen=True, kw_only=True):
@@ -118,7 +118,9 @@ class SurfaceFields(msgspec.Struct, frozen=True, kw_only=True):
         colors, scalars, fields = _openpbr(maps.extended(), white_luminance)
         whole = frozenset(key for key, channel in channels.items() if channel.most == numpy.iinfo(numpy.uint16).max)
         tints, terms = _sampled(colors, scalars | fields, whole, name, uv_frame(uv_map)[0])
-        roles: dict[str, Term] = {openpbr_role(term): held for term, held in chain(tints.items(), terms.items()) if term not in fields} | {"Geometry Thin Walled": terms["geometry_thin_walled"] > 0.5}
+        roles: dict[str, Term] = {openpbr_role(term): held for term, held in chain(tints.items(), terms.items()) if term not in fields} | {
+            "Geometry Thin Walled": thin > 0.5 if isinstance(thin := terms["geometry_thin_walled"], float) else thin
+        }
         lobes = {lobe: {field: roles[role] for field, role in sockets.items() if role in roles} for lobe, sockets in _SOCKETS.items()}
         lengths = {role: roles[role] for role in ("Transmission Depth", "Subsurface Radius") if role in roles}
         stated = lengths.keys() | set(chain.from_iterable(sockets.values() for sockets in _SOCKETS.values()))
@@ -364,10 +366,10 @@ def _openpbr(maps: MaterialMaps, white_luminance: float, /) -> tuple[_Planes, _P
     fields: _Planes = {key: held[key] for key, channel in channels.items() if channel.lanes == 1 and not channel.inputs}
     tiny, metalness = numpy.finfo(numpy.float32).tiny, numpy.maximum(held["conductor"][..., 3:], scalars["base_metalness"])
 
-    def joined(body: NDArray[numpy.floating], metal: NDArray[numpy.floating], /) -> NDArray[numpy.floating]:
+    def joined(body: NDArray[numpy.float32 | numpy.float64], metal: NDArray[numpy.float32 | numpy.float64], /) -> NDArray[numpy.float32 | numpy.float64]:
         return body + metalness * (metal - body)
 
-    def lobe(name: str, roughness: NDArray[numpy.floating], moment: NDArray[numpy.floating], /) -> _Planes:
+    def lobe(name: str, roughness: NDArray[numpy.float32 | numpy.float64], moment: NDArray[numpy.float32 | numpy.float64], /) -> _Planes:
         steep = moment / numpy.maximum(1.0, numpy.linalg.norm(moment, axis=-1, keepdims=True) / (1.0 - 2.0**-12))
         strength = numpy.linalg.norm(steep, axis=-1, keepdims=True)
         narrowed = numpy.sqrt(1.0 - strength**2)
@@ -397,17 +399,16 @@ def _openpbr(maps: MaterialMaps, white_luminance: float, /) -> tuple[_Planes, _P
         "base_weight": numpy.ones((1, 1, 1)),
         "base_metalness": metalness,
         "specular_weight": joined(scalars["specular_weight"], fields["conductor_weight"]),
-        "specular_roughness": lobes.pop("specular_roughness"),
         "transmission_depth": span * depth,
         "transmission_scatter_anisotropy": held["scattering"][..., 3:],
         "transmission_dispersion_scale": fields["dispersion"],
         "transmission_dispersion_abbe_number": numpy.ones((1, 1, 1)),
         "subsurface_radius": reach,
         "subsurface_radius_scale": radius / numpy.maximum(reach, tiny),
-        "coat_roughness": lobes.pop("coat_roughness"),
         "emission_luminance": scalars["emission_luminance"] / white_luminance,
+        **{term: plane for term, plane in lobes.items() if term in scalars},
     }
-    fields |= {"coat_height": top, "coat_thickness": laid, "element": held["element"] @ ((2.0**-32,), (2.0**-16,)), **lobes}
+    fields |= {"coat_height": top, "coat_thickness": laid, "element": held["element"] @ ((2.0**-32,), (2.0**-16,)), **{key: plane for key, plane in lobes.items() if key not in scalars}}
     idle = tuple(term.removesuffix(measure) for term, plane in scalars.items() for measure in ("weight", "luminance") if term.endswith(measure) and term != "specular_weight" and not plane.any())
     present, kept = ({term: plane for term, plane in planes.items() if not term.startswith(idle)} for planes in (colors, scalars))
     return present, kept, fields

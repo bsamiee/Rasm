@@ -1,6 +1,7 @@
 #pragma once
 
 #include "distortion.h"
+#include "parameter.h"
 #include "primitives.h"
 #include "sampling.h"
 #ifdef __METAL_VERSION__
@@ -60,10 +61,35 @@ typedef struct metal_camera_parameters {
     metal_projection_parameters lens;
 } metal_camera_parameters;
 
+typedef struct metal_depth_coding {
+    float scale MEANING("Meters for each unit stored, or units of one over a meter");
+    float offset MEANING("Meters where 0 is stored, or one over them");
+    float empty MEANING("Stored number that marks a pixel without a surface");
+    uint32_t reciprocal MEANING("1 where scale and offset give one over the meters, as a perspective depth buffer stores");
+
+#ifdef __METAL_VERSION__
+    auto operator()(const float stored) const -> float {
+#pragma METAL fp math_mode(safe)
+        const float line = metal::fma(scale, stored, offset);
+        const float meters = reciprocal != 0U ? 1.0F / line : line;
+        return stored != empty && meters > 0.0F && meters < depth_background_limit ? meters : INFINITY;
+    }
+#endif
+} metal_depth_coding;
+
+typedef struct metal_depth_view {
+    metal_camera_parameters camera;
+    metal_depth_coding depth;
+    packed_float2 jitter MEANING("Pixels the whole picture is moved right and down in this frame");
+} metal_depth_view;
+
 static_assert(sizeof(metal_projection_code) == 4U && alignof(metal_projection_code) == 4U);
 static_assert(sizeof(metal_projection_parameters) == 88U && alignof(metal_projection_parameters) == 4U);
 static_assert(sizeof(metal_print_projection) == 12U && alignof(metal_print_projection) == 4U);
 static_assert(sizeof(metal_camera_parameters) == 152U && alignof(metal_camera_parameters) == 4U);
+static_assert(sizeof(metal_depth_coding) == 16U && alignof(metal_depth_coding) == 4U);
+static_assert(sizeof(metal_depth_view) == 176U && alignof(metal_depth_view) == 4U);
+static_assert(__builtin_offsetof(metal_depth_view, depth) == 152U && __builtin_offsetof(metal_depth_view, jitter) == 168U);
 
 #if defined(__cplusplus) && !defined(__METAL_VERSION__)
 }
@@ -317,6 +343,12 @@ static inline auto world_point(const metal_camera_parameters camera, const float
     return (transform(camera.view_to_world) * float4(projection_point(camera.lens, pixel, depth), 1.0F)).xyz;
 }
 
+static inline auto world_ray(const metal_camera_parameters camera, const float2 pixel) -> Ray {
+    const metal::float4x4 placed = transform(camera.view_to_world);
+    const Ray view = ray(camera.lens, window_of(camera.lens), pixel);
+    return {(placed * float4(view.origin, 1.0F)).xyz, safe_normalize((placed * float4(view.direction, 0.0F)).xyz)};
+}
+
 static inline auto camera_pixel(const metal_camera_parameters camera, const float4 world) -> Projected {
     const metal::float4x4 placed = transform(camera.view_to_world);
     const float3 offset = world.xyz - world.w * placed[3].xyz;
@@ -325,5 +357,14 @@ static inline auto camera_pixel(const metal_camera_parameters camera, const floa
 
 static inline auto distant(const metal_camera_parameters camera, const float3 heading) -> Projected {
     return {present(camera_pixel(camera, float4(heading, 0.0F)).point, camera.lens.kind != metal_projection_code_orthographic), INFINITY};
+}
+
+static inline auto world_point(const metal_depth_view view, const float2 pixel, const float depth) -> float3 {
+    return world_point(view.camera, pixel - float2(view.jitter), depth);
+}
+
+static inline auto camera_pixel(const metal_depth_view view, const float4 world) -> Projected {
+    const Projected steady = camera_pixel(view.camera, world);
+    return {steady.point + float2(view.jitter), steady.depth};
 }
 #endif

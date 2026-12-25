@@ -2,6 +2,7 @@
 
 #include "../metals/sheet.h"
 #include "../organic/hide.h"
+#include "../structure/relief.h"
 #include "../weathering/handling.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -16,7 +17,7 @@ typedef struct ROLE(substance, 0.1F) material_polymer {
     simd_float4 tint COLOR("Color light reaches after the depth, linear Rec.709, and the share of light that crosses the body");
     simd_float4 cloudiness MEANING("Scattering of that light per channel over the depth");
     float depth PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Distance inside the body after which light has the tint, 0 for a body too clear to measure");
-    float abbe PARAMETER(parameter_unit_one, 0.0F, 100.0F, "Abbe number of the body, 0 for no dispersion") USUAL(25.0F, 60.0F);
+    float dispersion PARAMETER(parameter_unit_one, 0.0F, 0.2F, "Reciprocal of the Abbe number") USUAL(0.0F, 0.04F);
     float ior PARAMETER(parameter_unit_one, 1.0F, 2.5F, "Index of refraction") USUAL(1.4F, 1.6F);
     float roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness a polished mold leaves");
     float haze PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the reflection a wider lobe takes, as fillers and crystallites below the face scatter it");
@@ -167,7 +168,7 @@ static inline auto recolored(const metal_surface_properties surface, const float
 inline auto material_polymer::operator()(const Surface_state held) const -> Surface_state {
     const metal_surface_properties host = held.surface;
     const auto filled = with<&metal_surface_properties::base, &metal_surface_properties::conductor, &metal_surface_properties::subsurface, &metal_surface_properties::subsurface_radius>(host, float4(color.rgb, 1.0F), float4(host.conductor.rgb, 0.0F), color, radius);
-    const auto cleared = with<&metal_surface_properties::transmission, &metal_surface_properties::transmission_depth, &metal_surface_properties::scattering, &metal_surface_properties::dispersion>(filled, tint, depth, cloudiness, abbe);
+    const auto cleared = with<&metal_surface_properties::transmission, &metal_surface_properties::transmission_depth, &metal_surface_properties::scattering, &metal_surface_properties::dispersion>(filled, tint, depth, cloudiness, dispersion);
     return held.with<&Surface_state::surface>(with<&metal_surface_properties::ior, &metal_surface_properties::roughness, &metal_surface_properties::haze, &metal_surface_properties::haze_spread>(cleared, ior, roughness, haze, haze_spread));
 }
 
@@ -195,7 +196,7 @@ inline auto material_foaming::operator()(const Surface_state held) const -> Surf
         const auto axes = rotation(turn + lean);
         const auto strayed = [&](const uint stream) { return irregularity > 0.0F ? undulation(at, float3(0.5F * size), branch(seed, stream)) * irregularity : Dual<2>(); };
         const Dual_vector<2, 2> stray{{{strayed(2U), strayed(3U)}}};
-        const float swollen = 1.0F + widest_stray * irregularity;
+        const float swollen = 1.0F + farthest_deviation * irregularity;
         const float slimness = safe_div(metal::log(stretch), stretch - 1.0F, 1.0F) / (swollen * swollen);
         const float mean = depth * (1.0F - 0.5F * cut) * (1.0F + least) / (6.0F * stretch * swollen * swollen * swollen);
         const float power = 2.0F * depth * depth * (1.0F + 1.0F / stretch) * (1.0F - cut * (1.0F - cut / 3.0F));
@@ -325,7 +326,8 @@ inline auto material_printing::operator()(const Surface_state held) const -> Sur
             const Dual<2> from = path.along - start - metal::rint((path.along.value - start) / loop) * loop;
             return exp(from * from * (-1.0F / (layer * layer))) * seam;
         };
-        const Surface_location track{float3(path.along.value, 8.0F * line * reach, 0.0F), float3(path.along.slope.x, 0.0F, 0.0F), float3(path.along.slope.y, 0.0F, 0.0F)};
+        constexpr float unrelated = 8.0F;
+        const Surface_location track{float3(path.along.value, unrelated * line * reach, 0.0F), float3(path.along.slope.x, 0.0F, 0.0F), float3(path.along.slope.y, 0.0F, 0.0F)};
         const Dual<2> strayed = wobble * reach > 0.0F ? undulation(track, float3(reach), branch(seed, 1U)) * wobble : Dual<2>();
         const Dual<2> bead = swept(swell, across) * (0.5F * bulge * layer);
         const float2 grade = path.across.slope;
@@ -369,9 +371,9 @@ PRESET material_polymer material_polymer_polypropylene = {.color = {0.03F, 0.03F
 PRESET material_polymer material_polymer_polylactide = {.color = {0.10F, 0.24F, 0.42F, 0.5F}, .radius = {0.0004F, 0.0006F, 0.0009F}, .ior = 1.46F, .roughness = 0.081F, .haze = 0.625F, .haze_spread = 0.174F};
 PRESET material_polymer material_polymer_nylon = {.color = {0.201F, 0.213F, 0.195F, 0.4F}, .radius = {0.0008F, 0.0007F, 0.0006F}, .ior = 1.53F, .roughness = 0.104F, .haze = 0.994F, .haze_spread = 0.229F};
 PRESET material_polymer material_polymer_vinyl = {.color = {0.032F, 0.035F, 0.04F}, .ior = 1.54F, .roughness = 0.134F, .haze = 0.915F, .haze_spread = 0.148F};
-PRESET material_polymer material_polymer_acrylic = {.color = {0.8F, 0.8F, 0.8F}, .tint = {1.0F, 1.0F, 1.0F, 1.0F}, .abbe = 58.0F, .ior = 1.4906F, .roughness = 0.02F};
-PRESET material_polymer material_polymer_polycarbonate = {.color = {0.8F, 0.8F, 0.8F}, .tint = {0.9112F, 0.9189F, 0.9067F, 1.0F}, .depth = 0.01F, .abbe = 27.9F, .ior = 1.5902F, .roughness = 0.02F};
-PRESET material_polymer material_polymer_polystyrene_clear = {.color = {0.8F, 0.8F, 0.8F}, .tint = {0.8864F, 0.8746F, 0.8337F, 1.0F}, .depth = 0.01F, .abbe = 31.3F, .ior = 1.5892F, .roughness = 0.02F};
+PRESET material_polymer material_polymer_acrylic = {.color = {0.8F, 0.8F, 0.8F}, .tint = {1.0F, 1.0F, 1.0F, 1.0F}, .dispersion = 0.01724F, .ior = 1.4906F, .roughness = 0.02F};
+PRESET material_polymer material_polymer_polycarbonate = {.color = {0.8F, 0.8F, 0.8F}, .tint = {0.9112F, 0.9189F, 0.9067F, 1.0F}, .depth = 0.01F, .dispersion = 0.03584F, .ior = 1.5902F, .roughness = 0.02F};
+PRESET material_polymer material_polymer_polystyrene_clear = {.color = {0.8F, 0.8F, 0.8F}, .tint = {0.8864F, 0.8746F, 0.8337F, 1.0F}, .depth = 0.01F, .dispersion = 0.03195F, .ior = 1.5892F, .roughness = 0.02F};
 PRESET material_polymer material_polymer_polystyrene = {.color = {0.71F, 0.732F, 0.731F, 0.8F}, .radius = {0.002F, 0.002F, 0.002F}, .ior = 1.5892F, .roughness = 0.48F};
 PRESET material_polymer material_polymer_silicone = {.color = {0.72F, 0.71F, 0.68F, 0.9F}, .radius = {0.004F, 0.0032F, 0.0026F}, .tint = {0.88F, 0.87F, 0.82F, 0.25F}, .cloudiness = {0.5F, 0.5F, 0.5F}, .depth = 0.004F, .ior = 1.41F, .roughness = 0.42F};
 PRESET material_polymer material_polymer_polyethylene = {.color = {0.541F, 0.516F, 0.53F, 0.6F}, .radius = {0.0015F, 0.0013F, 0.0012F}, .ior = 1.51F, .roughness = 0.33F};
@@ -420,11 +422,11 @@ PRESET material_printing material_printing_resin = {.layer = 0.00005F, .bulge = 
 // --- [FILLINGS]
 
 PRESET material_granules material_granules_sports_floor = {
-    .bed = {.lines = {.walls = material_fracture_walls_grain, .spacing = {0.034F, 0.048F}, .turn = 0.8F, .spread = 0.8F, .share = 1.0F, .aperture = 0.0014F, .aperture_spread = 0.5F, .scaling = 0.1F, .divisions = 7U, .division = 0.95F, .healing = 1.0F, .seed = 1U}, .steepness = 1.1F, .fullness = 1.6F, .ending = 1.0F},
+    .bed = {.lines = {.walls = material_fracture_walls_grain, .across = 0.034F, .along = 0.048F, .turn = 0.8F, .spread = 0.8F, .share = 1.0F, .aperture = 0.0014F, .aperture_spread = 0.5F, .scaling = 0.1F, .divisions = 7U, .division = 0.95F, .healing = 1.0F, .seed = 1U}, .steepness = 1.1F, .fullness = 1.6F, .ending = 1.0F},
     .colors = {{0.20F, 0.06F, 0.038F, 0.2F}, {0.085F, 0.028F, 0.019F, 0.15F}, {0.016F, 0.015F, 0.015F, 0.07F}}, .shade = 0.15F, .mottling = 0.12F, .patch = 0.25F, .seed = 1U
 };
 PRESET material_granules material_granules_expanded_beads = {
-    .bed = {.lines = {.spacing = {0.036F, 0.05F}, .turn = 0.8F, .spread = 0.6F, .share = 0.97F, .aperture = 0.0008F, .aperture_spread = 0.6F, .scaling = 0.1F, .divisions = 7U, .division = 1.0F, .healing = 1.0F, .seed = 2U}, .steepness = 0.35F, .fullness = 1.1F, .ending = 0.5F},
+    .bed = {.lines = {.across = 0.036F, .along = 0.05F, .turn = 0.8F, .spread = 0.6F, .share = 0.97F, .aperture = 0.0008F, .aperture_spread = 0.6F, .scaling = 0.1F, .divisions = 7U, .division = 1.0F, .healing = 1.0F, .seed = 2U}, .steepness = 0.35F, .fullness = 1.1F, .ending = 0.5F},
     .shade = 0.02F, .mottling = 0.02F, .patch = 0.3F, .seed = 2U
 };
 

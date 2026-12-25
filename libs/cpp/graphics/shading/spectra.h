@@ -175,6 +175,8 @@ typedef struct metal_dielectric {
 typedef struct metal_conductor {
     metal_sampled_spectrum index;
     metal_sampled_spectrum extinction;
+    packed_float3 reflectance MEANING("Color of the bare metal seen head-on, linear Rec.709, where gold and copper pass 1 in red");
+    packed_float3 edge MEANING("Factor on Schlick's reflectance at 82 degrees, linear Rec.709");
 } metal_conductor;
 
 // --- [INTERFERENCE]
@@ -184,6 +186,9 @@ typedef struct metal_film_layer {
     float index PARAMETER(parameter_unit_one, 1.0F, 5.0F, "Refractive index at the helium d line");
     float dispersion PARAMETER(parameter_unit_one, 0.0F, 0.2F, "Reciprocal Abbe number");
     float extinction PARAMETER(parameter_unit_one, 0.0F, 10.0F, "Extinction coefficient, 0 for a clear film");
+#ifdef __METAL_VERSION__
+    auto medium(const Wavelengths at) const -> Phasor;
+#endif
 } metal_film_layer;
 
 typedef struct metal_grating {
@@ -201,7 +206,7 @@ static_assert(sizeof(metal_spectral_observer) == 980U && alignof(metal_spectral_
 static_assert(sizeof(metal_working_gamut) == 72U && sizeof(metal_spectral_quadrature) == 20U);
 static_assert(sizeof(metal_thermal_emitter) == 12U && sizeof(metal_daylight) == 8U && sizeof(metal_line_spectrum) == 196U);
 static_assert(sizeof(metal_sampled_spectrum) == 72U && sizeof(metal_color_spectrum) == 12U && sizeof(metal_refractive_index) == 40U);
-static_assert(sizeof(metal_dye) == 16U && sizeof(metal_dielectric) == 112U && sizeof(metal_conductor) == 144U);
+static_assert(sizeof(metal_dye) == 16U && sizeof(metal_dielectric) == 112U && sizeof(metal_conductor) == 168U);
 static_assert(sizeof(metal_film_layer) == 16U && sizeof(metal_grating) == 12U);
 
 // --- [STANDARDS]
@@ -470,6 +475,20 @@ static inline auto refracted(const float3 direction, const float3 normal, const 
 
 // --- [INTERFERENCE]
 
+inline auto metal_film_layer::medium(const Wavelengths at) const -> Phasor { return {refractive_index(index, dispersion)(at), float4(extinction)}; }
+
+template <typename Index, typename Extinction>
+struct Measured_layer {
+    float thickness;
+    Index index;
+    Extinction extinction;
+
+    auto medium(const Wavelengths at) const -> Phasor { return {index(at), extinction(at)}; }
+};
+
+template <typename Index, typename Extinction>
+Measured_layer(float, Index, Extinction) -> Measured_layer<Index, Extinction>;
+
 struct Layered_light {
     float4 reflected;
     float4 transmitted;
@@ -503,9 +522,8 @@ static inline auto film_light(const float cosine, const Wavelengths at, const La
     const auto contrast = [](const Phasor above, const Phasor below) { return (above - below) / (above + below); };
     const auto unit = Phasor(1.0F);
     const auto deeper = [&](const uint step, const Reflecting_stack stack) {
-        const metal_film_layer film = layer(count - 1U - step);
-        const Phasor index(refractive_index(film.index, film.dispersion)(at), film.extinction);
-        const Admittance medium = Admittance::of(index, lateral);
+        const auto film = layer(count - 1U - step);
+        const Admittance medium = Admittance::of(film.medium(at), lateral);
         const float4 turns = 2.0F * film.thickness / at.length;
         const Phasor passage = Phasor::turned(medium.across.real * turns) * metal::exp(-2.0F * M_PI_F * medium.across.imaginary * turns);
         const float4 dimming = metal::fast::sqrt(passage.power());
@@ -525,8 +543,7 @@ static inline auto film_light(const float cosine, const Wavelengths at, const La
     const Admittance base = Admittance::of(substrate, lateral);
     const Admittance air = Admittance::of(Phasor(ambient), lateral);
     const Reflecting_stack stack = fold(Steps<metal_film_most_layers>(count), Reflecting_stack{base, Phasor(), Phasor(), 1.0F, 1.0F}, deeper);
-    const metal_film_layer top = layer(0U);
-    const float4 cycles = 2.0F * top.thickness * stack.medium.across.real * at.spacing / (at.length * at.length);
+    const float4 cycles = 2.0F * layer(0U).thickness * stack.medium.across.real * at.spacing / (at.length * at.length);
     const auto averaged = [&](const Phasor above, const Phasor below, const Phasor held, const float4 passed, const Phasor beneath) {
         const Phasor face = contrast(above, below);
         const Phasor swing = face * held * -1.0F;
@@ -543,9 +560,48 @@ static inline auto film_light(const float cosine, const Wavelengths at, const La
     return {metal::saturate(light[0]), metal::saturate(light[1])};
 }
 
-static inline auto film_light(const float cosine, const Wavelengths at, const metal_film_layer film, const Phasor substrate, const float ambient = 1.0F) -> Layered_light {
+template <typename Layer>
+static inline auto film_light(const float cosine, const Wavelengths at, const Layer film, const Phasor substrate, const float ambient = 1.0F) -> Layered_light {
     return film_light(cosine, at, [=](const uint) { return film; }, 1U, substrate, ambient);
 }
+
+struct Repeated_layers {
+    struct Plate {
+        float index;
+        float thickness;
+    };
+
+    Plate plate;
+    Plate gap;
+    float disorder;
+    float spread;
+    float count;
+
+    auto operator()(const float cosine, const Wavelengths at) const -> float4 {
+        const float lateral = 1.0F - cosine * cosine;
+        const float inside = metal::sqrt(plate.index * plate.index - lateral);
+        const float between = metal::sqrt(gap.index * gap.index - lateral);
+        const float4 turns = 2.0F * inside / at.length;
+        const float4 order = 2.0F * (inside * plate.thickness + between * gap.thickness) / at.length;
+        const float4 sampled = order * at.spacing / at.length;
+        const float4 width = metal::max(metal::sqrt(sampled * sampled + 12.0F * spread * spread * turns * turns), 0x1p-10F);
+        const float4 wander = M_PI_F * disorder * turns;
+        const float4 kept = (count - 1.0F) / (count + 1.0F) * metal::exp(-2.0F * wander * wander);
+        const auto gathered = [&](const float4 place, const float4 climb) {
+            const float4 whole = metal::rint(place);
+            return whole + M_1_PI_F * metal::atan2(climb * metal::sinpi(place - whole), metal::cospi(place - whole));
+        };
+        const auto polarized = [&](const float ratio) {
+            const float4 returned = 0.5F * (ratio - 1.0F / ratio) * metal::sinpi(2.0F * between * gap.thickness / at.length);
+            const float4 strength = count * returned * returned * (1.0F - kept * kept);
+            const float4 least = strength + (1.0F - kept) * (1.0F - kept);
+            const float4 climb = metal::sqrt(1.0F + 4.0F * kept / least);
+            return strength / (least * climb * width) * (gathered(order + 0.5F * width, climb) - gathered(order - 0.5F * width, climb));
+        };
+        const float bend = plate.index / gap.index;
+        return 0.5F * (polarized(inside / between) + polarized(bend * bend * between / inside));
+    }
+};
 
 // --- [DIFFRACTION]
 

@@ -57,6 +57,28 @@ TEST_CASE_METHOD(shading::Probes, "Every hash draws lanes that fill the square i
     [&]<std::size_t... At>(std::index_sequence<At...>) { (examined.template operator()<magic_enum::enum_value<shading_hash_case>(At)>(), ...); }(std::make_index_sequence<magic_enum::enum_count<shading_hash_case>()>{});
 }
 
+TEST_CASE_METHOD(shading::Probes, "Stepping a seed moves no pattern by a cell, and no cell draws one word four times", "[gpu][shading][hash]") {
+    constexpr std::uint32_t side = 64;
+    constexpr auto hashes = magic_enum::enum_values<shading_hash_case>();
+    using Draws = std::array<float, 4>;
+    const auto seed = GENERATE(0U, take(4, random(0U, UINT32_MAX - 1U)));
+    const auto drawn = [&](std::uint32_t field) { return probe<Draws, hashes>("hash_probe", std::size_t{side} * side, std::array{side}, std::array{field}); };
+    const auto held = drawn(seed);
+    const auto stepped = drawn(seed + 1U);
+    const auto examined = [&]<shading_hash_case Hash> {
+        const auto before = held.template values<Hash>();
+        const auto after = stepped.template values<Hash>();
+        CAPTURE(Hash, seed);
+        std::ranges::for_each(std::array{1UZ, std::size_t{side}}, [&](std::size_t step) {
+            CAPTURE(step);
+            CHECK(std::ranges::none_of(std::views::zip(after, before | std::views::drop(step)), [](const auto& pair) static { return std::get<0>(pair) == std::get<1>(pair); }));
+            CHECK(std::ranges::none_of(std::views::zip(before, after | std::views::drop(step)), [](const auto& pair) static { return std::get<0>(pair) == std::get<1>(pair); }));
+        });
+        CHECK(std::ranges::none_of(before, [](const Draws& draws) static { return std::ranges::all_of(draws, [&](float draw) { return draw == draws.front(); }); }));
+    };
+    [&]<std::size_t... At>(std::index_sequence<At...>) { (examined.template operator()<hashes[At]>(), ...); }(std::make_index_sequence<hashes.size()>{});
+}
+
 TEST_CASE_METHOD(shading::Probes, "Uniform draws keep the share of their word and never reach either end", "[gpu][shading][hash]") {
     constexpr auto count = 1U << 14U;
     const auto words = std::views::indices(count) | std::views::transform([](unsigned sample) static { return std::uint32_t((std::uint64_t{sample} * UINT32_MAX) / (count - 1U)); }) | std::ranges::to<std::vector>();

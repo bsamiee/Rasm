@@ -95,8 +95,7 @@ public sealed unsafe class MaterialProgram : SafeHandleZeroOrMinusOneIsInvalid {
         using Pins pins = new();
         material_node[] nodes = surfaces.Map(surface => Node(pins, surface, numbers, images)).ToArray();
         material_node* first = pins.Of<material_node>(nodes);
-        return from agreed in surfaces.Traverse(surface => library.Agreed(surface.Stage)).As()
-               from relief in formed.Traverse(surface => numbers.Find(surface).ToFin(Fault.Of(ImagingReason.Missing, surface.Stage))).As()
+        return from relief in formed.Traverse(surface => numbers.Find(surface).ToFin(Fault.Of(ImagingReason.Missing, surface.Stage))).As()
                from made in library.Called((native, error) => {
                    material_graph graph = new() { nodes = first, count = (nuint)nodes.Length, formed = relief.IfNone(0u) };
                    material_program* program = null;

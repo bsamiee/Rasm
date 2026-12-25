@@ -28,13 +28,19 @@ struct Sea {
     ocean_sea record;
 
     auto jonswap(const float omega) const -> float {
+        constexpr float peak_scale = 22.0F;
+        constexpr float level_scale = 0.076F;
+        constexpr float level_power = -0.22F;
+        constexpr float cutoff = -1.25F;
+        constexpr float width_below = 0.07F;
+        constexpr float width_above = 0.09F;
         const float speed = metal::max(record.minimum_wind_speed, metal::length(float2(record.wind)));
-        const float peak = 22.0F * metal::powr(gravity * gravity / (speed * record.fetch), 1.0F / 3.0F);
-        const float level = 0.076F * metal::powr(gravity * record.fetch / (speed * speed), -0.22F);
+        const float peak = peak_scale * metal::powr(gravity * gravity / (speed * record.fetch), 1.0F / 3.0F);
+        const float level = level_scale * metal::powr(gravity * record.fetch / (speed * speed), level_power);
         const float ratio = peak / omega;
-        const float offset = (omega / peak - 1.0F) / (omega < peak ? 0.07F : 0.09F);
+        const float offset = (omega / peak - 1.0F) / (omega < peak ? width_below : width_above);
         const float gathered = metal::powr(record.peak_enhancement, metal::exp(-0.5F * offset * offset));
-        return level * gravity * gravity * metal::powr(omega, -5.0F) * metal::exp(-1.25F * ratio * ratio * ratio * ratio) * gathered;
+        return level * gravity * gravity * metal::powr(omega, -5.0F) * metal::exp(cutoff * ratio * ratio * ratio * ratio) * gathered;
     }
 
     auto density(const float wave) const -> float {
@@ -75,19 +81,13 @@ struct Transform {
     template <typename Load, typename Store>
     auto operator()(const uint row, const Load load, const Store store) const -> void {
         const Fourier_waves waves = line(Fourier_line::storage(scratch, line.size, row), -1.0F, load);
-        each_share<ocean_longest_side>(line.size, line.lane, line.lanes, [&](const uint at) { store(at, waves(at)); });
+        each_share<ocean_longest_side>(line.size, line.worker, [&](const uint at) { store(at, waves(at)); });
     }
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 static inline auto ocean_wave(const uint2 index, const uint side, const float size) -> float2 { return float2(int2(index) - metal::select(int2(0), int2(int(side)), index >= side / 2U)) * (math_tau / size); }
-
-static inline auto ocean_phase(const float omega, const float2 seconds) -> float2 {
-    const float turns = omega / math_tau;
-    const float phase = 2.0F * (period_product(turns, seconds.x) + period_product(turns, seconds.y));
-    return {metal::cospi(phase), metal::sinpi(phase)};
-}
 
 static inline auto ocean_gain() -> float { return float(ocean_side) / float(ocean_radix); }
 
@@ -128,7 +128,9 @@ static inline auto ocean_gain() -> float { return float(ocean_side) / float(ocea
         const float2 wave = ocean_wave(at, ocean_side, motion.sizes[band]);
         const float2 slope = metal::select(wave, float2(0.0F), at == ocean_side / 2U);
         const float2 chop = slope * safe_div(motion.choppiness, metal::length(wave));
-        const float2 phase = ocean_phase(ahead.z, float2(motion.time));
+        const float turns = ahead.z / math_tau;
+        const float half_turns = 2.0F * (period_product(turns, motion.time.x) + period_product(turns, motion.time.y));
+        const float2 phase(metal::cospi(half_turns), metal::sinpi(half_turns));
         const float2 height = phase.x * (ahead.xy + behind) + phase.y * float2(behind.y - ahead.y, ahead.x - behind.x);
         const float2 turned(-height.y, height.x);
         return Wave{float4(height * (1.0F - chop.x), chop.y * turned - slope.x * height), turned * (slope.y - metal::dot(slope, chop))};
@@ -138,7 +140,7 @@ static inline auto ocean_gain() -> float { return float(ocean_side) / float(ocea
         const auto paired = [&] { return float4(evolved(pair, column).single, pair + 1U < ocean_bands ? evolved(pair + 1U, column).single : float2(0.0F)); };
         return index.z < ocean_bands ? evolved(index.z, column).joined : paired();
     };
-    Transform{{ocean_side, local.x, lanes.x}, scratch}(local.y, load, [&](const uint column, const float4 value) { output.write(ocean_gain() * value, uint2(column, index.y), index.z); });
+    Transform{{ocean_side, {local.x, lanes.x}}, scratch}(local.y, load, [&](const uint column, const float4 value) { output.write(ocean_gain() * value, uint2(column, index.y), index.z); });
 }
 
 [[kernel]] void ocean_columns(metal::texture2d_array<float, metal::access::write> output [[texture(0)]],
@@ -147,7 +149,7 @@ static inline auto ocean_gain() -> float { return float(ocean_side) / float(ocea
     const uint3 local [[thread_position_in_threadgroup]],
     const uint3 lanes [[threads_per_threadgroup]]) {
     const uint3 index = grid_index();
-    Transform{{ocean_side, local.x, lanes.x}, scratch}(
+    Transform{{ocean_side, {local.x, lanes.x}}, scratch}(
         local.y,
         [&](const uint row) { return input.read(uint2(index.y, row), index.z); },
         [&](const uint row, const float4 value) { output.write(value / ocean_gain(), uint2(index.y, row), index.z); });

@@ -5,4 +5,5 @@ Name: ViewportLayout
 
 Tags:
 
+    - { Name: History_parameters, SwiftName: HistoryParameters }
     - { Name: Froxel_history, SwiftName: FroxelHistoryParameters }

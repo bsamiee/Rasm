@@ -1,9 +1,9 @@
+internal import CasePaths
 internal import CoreGraphics
 internal import CoreImage
 internal import CustomDump
+internal import Encoding
 internal import Foundation
-internal import ImagingLayout
-@unsafe @preconcurrency internal import Metal
 internal import Rendering
 internal import TestSupport
 internal import Testing
@@ -11,221 +11,85 @@ internal import UniformTypeIdentifiers
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-struct ImagingUnitTests {
-    @Test(.metal4) func presentsOnlyTheSideLeftOfTheHalfPlaneEdge() async throws {
-        let device = try MetalDevice.current
-        let renderer = try Renderer.shared(for: device)
-        let source = try device.makeTexture(width: 4, height: 2, usage: .shaderRead) { _, _ in SIMD4<UInt8>(255, 0, 0, 255) }
-        let output = try device.makeTexture(width: source.width, height: source.height)
-        let present = try ImagePresentation(halfPlane: HalfPlane(start: SIMD2(0.5, 0), end: SIMD2(0.5, 1))).pass(source, into: output)
-        _ = try await renderer.run([present])
-        expectNoDifference(try output.texel(0, 0), SIMD4<UInt8>(0, 0, 0, 0))
-        expectNoDifference(try output.texel(3, 1), SIMD4<UInt8>(255, 0, 0, 255))
+struct ImagePaletteTests {
+    private static let whole = CGRect(x: 0, y: 0, width: 32, height: 32)
+
+    private static func filled(_ color: SIMD3<Float>, opacity: Float = 1, over bounds: CGRect = whole) throws -> CIImage {
+        let space = try #require(CGColorSpace(name: CGColorSpace.extendedLinearSRGB))
+        let (red, green, blue) = (CGFloat(color.x), CGFloat(color.y), CGFloat(color.z))
+        return CIImage(color: try #require(CIColor(red: red, green: green, blue: blue, alpha: CGFloat(opacity), colorSpace: space))).cropped(to: bounds)
     }
 
-    @Test(.metal4) func evictsStaleTexturesAndRetainsPinnedEdits() throws {
-        let device = try MetalDevice.current
-        let texture = try device.makeTexture(width: 8, height: 8, usage: .shaderRead, storageMode: .private)
-        let clock = ScheduledClock()
-        let policy = RasterCache.Configuration(frameTTL: 3, idleDuration: .seconds(4), maxEntriesPerTier: 2)
-        let cache = RasterCache(configuration: policy, clock: clock)
-        let pixels = CIImage(color: .clear).cropped(to: CGRect(x: 0, y: 0, width: texture.width, height: texture.height))
-        let revisionA = try RasterRevision(pixels)
-        let revisionD = try RasterRevision(pixels)
-        let keyA = RasterCacheKey(tier: .editBake, revision: revisionA, on: device)
-        let keyB = RasterCacheKey(tier: .editBake, revision: try RasterRevision(pixels), on: device)
-        let keyC = RasterCacheKey(tier: .editBake, revision: try RasterRevision(pixels), on: device)
-        let keyD = RasterCacheKey(tier: .editBake, revision: revisionD, on: device)
-        try cache.store(texture, for: keyA)
-        try cache.store(texture, for: keyB)
-        #expect(cache.texture(for: keyA) != nil)
-        try cache.store(texture, for: keyC)
-        let evictedB = cache.texture(for: keyB) == nil
-        #expect(evictedB)
-        #expect(cache.texture(for: keyA) != nil)
-        try cache.store(texture, for: keyA)
-        try cache.store(texture, for: keyD)
-        let evictedC = cache.texture(for: keyC) == nil
-        #expect(evictedC)
-        #expect(cache.texture(for: keyA) != nil)
-        cache.invalidate(revisionA)
-        cache.invalidate(revisionD)
-        expectNoDifference(cache.count, 0)
-
-        let viewportKey = RasterCacheKey(tier: .viewportLayer, revision: revisionA, on: device)
-        let cropKey = RasterCacheKey(tier: .postCrop, revision: revisionA, on: device)
-        try cache.store(texture, for: keyA, pinned: true)
-        try cache.store(texture, for: viewportKey)
-        try cache.store(texture, for: cropKey)
-        expectNoDifference(cache.count, 3)
-        expectNoDifference(cache.applyMemoryPressure(.warning), 2)
-        expectNoDifference(cache.count, 1)
-
-        try cache.store(texture, for: viewportKey)
-        (1..<policy.frameTTL).forEach { _ in cache.advanceFrame() }
-        #expect(cache.texture(for: viewportKey) != nil)
-        (1..<policy.frameTTL).forEach { _ in cache.advanceFrame() }
-        expectNoDifference(cache.count(in: .viewportLayer), 1)
-        expectNoDifference(cache.advanceFrame(), 1)
-        expectNoDifference(cache.count(in: .viewportLayer), 0)
-
-        try cache.store(texture, for: cropKey)
-        clock.advance(by: policy.idleDuration - .nanoseconds(1))
-        expectNoDifference(cache.sweepExpired(), 0)
-        clock.advance(by: .nanoseconds(1))
-        expectNoDifference(cache.sweepExpired(), 1)
-
-        try cache.store(texture, for: viewportKey)
-        expectNoDifference(cache.applyMemoryPressure(.critical), 1)
-        #expect(cache.texture(for: keyA) != nil)
-
-        let maxTTLCache = RasterCache(configuration: .init(frameTTL: .max), clock: clock)
-        try maxTTLCache.store(texture, for: viewportKey)
-        expectNoDifference(maxTTLCache.advanceFrame(), 0)
+    @Test func colorsRankByTheAreaTheyCover() throws {
+        let red = SIMD3<Float>(0.8, 0.05, 0.05)
+        let blue = SIMD3<Float>(0.02, 0.1, 0.9)
+        let picture = try Self.filled(blue, over: CGRect(x: 24, y: 0, width: 8, height: 32)).composited(over: Self.filled(red))
+        let palette = try #require(try ImagePalette.extract(from: picture, count: 2))
+        expectNoDifference(palette.swatches.map { $0.linearRGB.snapped(to: $0.linearRGB.x > $0.linearRGB.z ? red : blue, within: 0.02) }, [red, blue])
+        expectNoDifference(palette.swatches.map { SIMD2($0.weight, 1).snapped(to: SIMD2($0.linearRGB.x > $0.linearRGB.z ? 0.75 : 0.25, 1), within: 0.02).x }, [0.75, 0.25])
     }
 
-    @Test(.metal4) func invalidatedPreparationCompletesForBothWaitersWithoutPublishing() async throws {
-        let device = try MetalDevice.current
-        let texture = try device.makeTexture(width: 8, height: 8, usage: .shaderRead, storageMode: .private)
-        let cache = RasterCache()
-        let raceRevision = try RasterRevision(CIImage(color: .clear).cropped(to: CGRect(x: 0, y: 0, width: texture.width, height: texture.height)))
-        let raceKey = RasterCacheKey(tier: .viewportLayer, revision: raceRevision, on: device)
-        let (releaseStream, releaseContinuation) = AsyncStream<Void>.makeStream()
-        let prepareTask = Task.immediate { () async throws -> Int in
-            let committed = try await cache.prepare(raceKey) { () async throws(RenderingError) in
-                _ = await releaseStream.first { _ in true }
-                return texture
-            }
-            return committed.width
+    @Test func partlyCoveredPicturesReportStraightColorWhateverTheirContext() throws {
+        let color = SIMD3<Float>(0.2, 0.8, 0.4)
+        let picture = try Self.filled(color, opacity: 0.5, over: CGRect(x: 0, y: 0, width: 16, height: 16)).composited(over: Self.filled(.zero, opacity: 0))
+        let space = try #require(CGColorSpace(name: CGColorSpace.extendedLinearSRGB))
+        try [nil, CIContext(options: [.useSoftwareRenderer: true, .workingColorSpace: space])].forEach { context in
+            let palette = try #require(try ImagePalette.extract(from: picture, count: 3, context: context))
+            expectNoDifference(palette.swatches.map { $0.linearRGB.snapped(to: color, within: 0x1p-7) }, [color])
+            expectNoDifference(palette.swatches.map(\.weight), [1])
         }
-        let coalesced = Task.immediate { try await cache.prepare(raceKey) { () async throws(RenderingError) in throw RenderingError(.renderFailed(nil)) }.width }
-        cache.invalidate(raceRevision)
-        releaseContinuation.yield()
-        releaseContinuation.finish()
-        let preparedWidth = try await prepareTask.value
-        let coalescedWidth = try await coalesced.value
-        expectNoDifference(preparedWidth, texture.width)
-        expectNoDifference(coalescedWidth, texture.width)
-        let cleared = cache.texture(for: raceKey) == nil
-        #expect(cleared)
-
-        let (stream, continuation) = AsyncStream<MemoryPressure>.makeStream()
-        try cache.store(texture, for: raceKey)
-        let pressureTask = cache.observePressure(stream)
-        continuation.yield(.warning)
-        continuation.finish()
-        await pressureTask.value
-        expectNoDifference(cache.count(in: .viewportLayer), 0)
-        cache.stopObservingPressure()
     }
 
-    @Test func extractsVariableCountImagePaletteWithDominantAndDistinctAccents() async throws {
-        let extent = CGRect(x: 0, y: 0, width: 32, height: 32)
-        let leftHalf = CIImage(color: CIColor(red: 0.9, green: 0.1, blue: 0.1, alpha: 1.0)).cropped(to: CGRect(x: 0, y: 0, width: 24, height: 32))
-        let rightStrip = CIImage(color: CIColor(red: 0.05, green: 0.3, blue: 0.95, alpha: 1.0)).cropped(to: CGRect(x: 24, y: 0, width: 8, height: 32))
-        let composed = rightStrip.composited(over: leftHalf).cropped(to: extent)
+    @Test func picturesWithNothingToMeasureHaveNoPalette() throws {
+        expectNoDifference(try ImagePalette.extract(from: Self.filled(.zero, opacity: 0)), nil)
+        expectNoDifference(try ImagePalette.extract(from: .empty()), nil)
+        #expect(throws: RenderingError(.unmet(.region))) { _ = try ImagePalette.extract(from: CIImage(color: CIColor.red)) }
+    }
+}
 
-        let single = try #require(try ImagePalette.extract(from: composed, count: 1))
-        expectNoDifference(single.swatches.count, 1)
-
-        let extractedMulti = try ImagePalette.extract(from: composed, count: 4)
-        let multi = try #require(extractedMulti)
-        let swatchCount = multi.swatches.count
-        let minimumSwatches = 2
-        let accentWeight = multi.accent.weight
-        let zeroWeight: Float = 0
-        #expect(swatchCount >= minimumSwatches)
-        #expect(multi.dominant.linearRGB.x > multi.dominant.linearRGB.z)
-        #expect(accentWeight > zeroWeight)
-
-        let partial = CIImage(color: CIColor(red: 0.1, green: 0.8, blue: 0.2, alpha: 1.0)).cropped(to: CGRect(x: 0, y: 0, width: 16, height: 16)).composited(
-            over: CIImage(color: CIColor(red: 0, green: 0, blue: 0, alpha: 0)).cropped(to: extent))
-        let partialPalette = try #require(try ImagePalette.extract(from: partial, count: 3))
-        #expect(partialPalette.dominant.linearRGB.y > partialPalette.dominant.linearRGB.x)
-
-        let linearSpace = try #require(CGColorSpace(name: CGColorSpace.extendedLinearSRGB))
-        let translucentColor = try #require(CIColor(red: 0.2, green: 0.8, blue: 0.4, alpha: 0.5, colorSpace: linearSpace))
-        let translucent = CIImage(color: translucentColor).cropped(to: extent)
-        let straightPalette = try #require(try ImagePalette.extract(from: translucent, count: 3))
-        let premultipliedContext = CIContext(options: [.useSoftwareRenderer: true, .workingColorSpace: linearSpace])
-        let customPalette = try #require(try ImagePalette.extract(from: translucent, count: 3, context: premultipliedContext))
-        let straightMatches = abs(straightPalette.dominant.linearRGB.y - 0.8) < 0.03
-        let customMatches = abs(customPalette.dominant.linearRGB.y - straightPalette.dominant.linearRGB.y) < 0.03
-        #expect(straightMatches)
-        #expect(customMatches)
-
-        let transparent = CIImage(color: CIColor(red: 0, green: 0, blue: 0, alpha: 0)).cropped(to: extent)
-        expectNoDifference(try ImagePalette.extract(from: transparent), nil)
-        expectNoDifference(try ImagePalette.extract(from: CIImage.empty()), nil)
-        #expect(throws: RenderingError.self) { _ = try ImagePalette.extract(from: CIImage(color: CIColor.red)) }
-
-        let bandData = try CGImage.grayscaleBands(4, width: 32, height: 32).encodedData(as: .png)
-        let thumbPalette = try await ImagePalette.extract(from: .data(bandData), count: 3)
-        #expect(thumbPalette != nil)
-
-        let darkSwatch = ImagePalette.Swatch(linearRGB: SIMD3<Float>(0.02, 0.02, 0.02), weight: 1)
-        let brightSwatch = ImagePalette.Swatch(linearRGB: SIMD3<Float>(0.9, 0.9, 0.9), weight: 1)
-        expectNoDifference(darkSwatch.prefersLightForeground, true)
-        expectNoDifference(brightSwatch.prefersLightForeground, false)
-        #expect(brightSwatch.cgColor != nil)
+@Suite(.temporaryDirectory) struct ImageStreamExporterTests {
+    @Test func stripsJoinInOrderDownToAnUnevenLastOne() async throws {
+        let (width, band, bands) = (16, 57, 9)
+        let height = band * bands
+        let picture = (0..<bands).reduce(CIImage.empty()) { held, index in
+            let gray = CGFloat(index * 28) / 255
+            return CIImage(color: CIColor(red: gray, green: gray, blue: gray)).cropped(to: CGRect(x: 0, y: height - band * (index + 1), width: width, height: band)).composited(over: held)
+        }
+        let url = try #require(TemporaryDirectory.current).appending(path: "streamed.png")
+        try ImageStreamExporter.export(RasterRevision(picture), to: url, layout: .rgba8, maximumStripBytes: width * StreamingPixelLayout.rgba8.bytesPerPixel * 64)
+        let decoded = try await ImageThumbnail.file(url).decode(maximumPixelDimension: height).premultipliedRGBA8(in: CGColorSpace.displayP3)
+        let expected = (0..<(width * height)).map { index in
+            let gray = UInt8(index / width / band * 28)
+            return SIMD4(gray, gray, gray, 255)
+        }
+        expectNoDifference(zip(decoded.pixels, expected).map { pixel, target in pixel.snapped(to: target, within: 1) }, expected)
     }
 
-    @Test(.temporaryDirectory) func streamsBoundedMultiStripMmapExportForRGBA8AndRGBA16FloatAndCleansUpOnFailure() async throws {
-        let width = 64
-        let height = 513
-        let topHalf = CIImage(color: CIColor(red: 0.85, green: 0.15, blue: 0.15, alpha: 1.0)).cropped(to: CGRect(x: 0, y: 256, width: width, height: 257))
-        let bottomHalf = CIImage(color: CIColor(red: 0.1, green: 0.2, blue: 0.85, alpha: 1.0)).cropped(to: CGRect(x: 0, y: 0, width: width, height: 256))
-        let multiStripImage = topHalf.composited(over: bottomHalf)
-        let revision = try RasterRevision(multiStripImage)
+    @Test func aContextWithStraightOutputWritesTheSameTranslucentPicture() async throws {
+        let picture = CIImage(color: CIColor(red: 0.8, green: 0.2, blue: 0.1, alpha: 0.5)).cropped(to: CGRect(x: 0, y: 0, width: 8, height: 8))
+        let space = try #require(CGColorSpace(name: CGColorSpace.extendedLinearDisplayP3))
+        let folder = try #require(TemporaryDirectory.current)
+        func written(_ name: String, _ context: CIContext?) async throws -> RGBA8Raster {
+            let url = folder.appending(path: name)
+            try ImageStreamExporter.export(RasterRevision(picture), to: url, context: context)
+            return try await ImageThumbnail.file(url).decode(maximumPixelDimension: 8).premultipliedRGBA8(in: CGColorSpace.sRGB)
+        }
+        let expected = SIMD4<UInt8>(102, 26, 13, 128)
+        let pictures = try await [written("premultiplied.png", nil), written("straight.png", CIContext(options: [.useSoftwareRenderer: true, .workingColorSpace: space, .outputPremultiplied: false]))]
+        expectNoDifference(pictures.map { Set($0.pixels.map { $0.snapped(to: expected, within: 2) }) }, [[expected], [expected]])
+    }
 
-        let directory = try #require(TemporaryDirectory.current)
-        let pngURL = directory.appending(path: "streamed.png")
-        try ImageStreamExporter.export(revision, to: pngURL, layout: .rgba8, maximumStripBytes: width * StreamingPixelLayout.rgba8.bytesPerPixel * 64)
-        let pngProps = try ImageThumbnail.file(pngURL).properties()
-        expectNoDifference(pngProps.pixelWidth, width)
-        expectNoDifference(pngProps.pixelHeight, height)
-
-        let decodedPNG = try await ImageThumbnail.file(pngURL).decode(maximumPixelDimension: height)
-        let pixels = try decodedPNG.premultipliedRGBA8(in: CGColorSpace.displayP3)
-        try #require(pixels.width == width && pixels.height == height)
-        let preview = try await revision.preview(maximumPixelDimension: height)
-        let previewPixels = try preview.premultipliedRGBA8(in: CGColorSpace.displayP3)
-        let top = pixels[10, 10]
-        let bottom = pixels[10, pixels.height - 10]
-        #expect(top.x > top.z)
-        #expect(bottom.z > bottom.x)
-        expectNoDifference(pixels.snapped(to: previewPixels, within: 2), previewPixels)
-
-        let translucent = CIImage(color: CIColor(red: 0.8, green: 0.2, blue: 0.1, alpha: 0.5)).cropped(to: CGRect(x: 0, y: 0, width: 8, height: 8))
-        let translucentRevision = try RasterRevision(translucent)
-        let defaultURL = directory.appending(path: "premultiplied.png")
-        let customURL = directory.appending(path: "unpremultiplied-context.png")
-        let linearP3 = try #require(CGColorSpace(name: CGColorSpace.extendedLinearDisplayP3))
-        let unpremultipliedContext = CIContext(options: [.useSoftwareRenderer: true, .workingColorSpace: linearP3, .outputPremultiplied: false])
-        try ImageStreamExporter.export(translucentRevision, to: defaultURL)
-        try ImageStreamExporter.export(translucentRevision, to: customURL, context: unpremultipliedContext)
-        let defaultImage = try await ImageThumbnail.file(defaultURL).decode(maximumPixelDimension: 8)
-        let customImage = try await ImageThumbnail.file(customURL).decode(maximumPixelDimension: 8)
-        let defaultPixels = try defaultImage.premultipliedRGBA8(in: CGColorSpace.displayP3)
-        let customPixels = try customImage.premultipliedRGBA8(in: CGColorSpace.displayP3)
-        expectNoDifference(customPixels.snapped(to: defaultPixels, within: 2), defaultPixels)
-
-        let tiffURL = directory.appending(path: "streamed-hdr.tiff")
-        try ImageStreamExporter.export(revision, to: tiffURL, region: CGRect(x: 0, y: 0, width: 32, height: 300), layout: .rgba16Float)
-        let tiffProps = try ImageThumbnail.file(tiffURL).properties()
-        expectNoDifference(tiffProps.pixelWidth, 32)
-        expectNoDifference(tiffProps.pixelHeight, 300)
-
-        #expect(throws: RenderingError.self) { try ImageStreamExporter.export(RasterRevision(CIImage.empty()), to: directory.appending(path: "empty.png")) }
-        #expect(throws: RenderingError.self) { try ImageStreamExporter.export(RasterRevision(CIImage(color: CIColor.red)), to: directory.appending(path: "infinite.png")) }
-        #expect(throws: RenderingError.self) { try ImageStreamExporter.export(revision, to: directory.appending(path: "missing-dir/out.png")) }
-        #expect(throws: RenderingError.self) { try ImageStreamExporter.export(revision, to: directory.appending(path: "bad.txt")) }
-        #expect(throws: RenderingError.self) { _ = try decodedPNG.encodedData(as: .plainText) }
-
-        let remoteURL = try #require(URL(string: "https://example.com/export.png"))
-        #expect(throws: RenderingError.self) { try ImageStreamExporter.export(revision, to: remoteURL) }
-
-        let outputs = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
-        expectNoDifference(Set(outputs.map(\.lastPathComponent)), Set([pngURL, defaultURL, customURL, tiffURL].map(\.lastPathComponent)))
+    @Test func refusedExportsLeaveNoFile() throws {
+        let revision = try RasterRevision(CIImage(color: .white).cropped(to: CGRect(x: 0, y: 0, width: 64, height: 64)))
+        let folder = try #require(TemporaryDirectory.current)
+        try [folder.appending(path: "missing/out.png"), folder.appending(path: "bad.txt"), #require(URL(string: "https://example.com/export.png"))].forEach { url in
+            let refusal = try #require(throws: RenderingError.self) { try ImageStreamExporter.export(revision, to: url) }
+            #expect(refusal.reason.is(\.exportFailed))
+        }
+        #expect(throws: RenderingError(.unmet(.capacity(256, limit: 255)))) {
+            try ImageStreamExporter.export(revision, to: folder.appending(path: "narrow.png"), layout: .rgba8, maximumStripBytes: 255)
+        }
+        #expect(throws: RenderingError(.unmet(.region))) { _ = try RasterRevision(CIImage(color: CIColor.red)) }
+        expectNoDifference(try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil), [])
     }
 }

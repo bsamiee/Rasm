@@ -1,5 +1,6 @@
 #include <metal_stdlib>
 
+#include "graphics/shading/grid.h"
 #include "graphics/vector/paths.h"
 #include "graphics/vector/strokes.h"
 
@@ -130,8 +131,8 @@ struct Tile_sink {
     const device vector_station* const stations [[buffer(7)]],
     const device vector_stroke* const strokes [[buffer(8)]],
     const device float* const dashes [[buffer(9)]],
-    const device vector_width* const widths [[buffer(10)]],
-    const uint position [[thread_position_in_grid]]) {
+    const device vector_width* const widths [[buffer(10)]]) {
+    const uint position = grid_index().x;
     const uint at = partition_point(0U, view.shape_count, [&](const uint index) { return placements[index].preceding_curves <= position; }) - 1U;
     const device vector_shape& shape = shapes[at];
     const vector_placement placement = placements[at];

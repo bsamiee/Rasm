@@ -3,6 +3,7 @@
 #include "parameter.h"
 #include "primitives.h"
 #ifdef __METAL_VERSION__
+#include "color.h"
 #include "geometry.h"
 #include "sampling.h"
 #endif
@@ -20,6 +21,8 @@ typedef struct metal_filtered_texture {
     uint64_t handle;
 } metal_filtered_texture;
 #endif
+
+enum { metal_most_lamps = 256 };
 
 typedef enum metal_light_shape : uint32_t {
     metal_light_shape_rectangle,
@@ -134,8 +137,6 @@ static inline auto octahedral_wrapped(const float2 position) -> float2 {
     return mirrored(across.y, across.x).yx;
 }
 
-static inline auto turned(const float4 turn, const float3 vector) -> float3 { return vector + 2.0F * metal::cross(turn.xyz, metal::cross(turn.xyz, vector) + turn.w * vector); }
-
 // --- [ENVIRONMENT]
 
 static inline auto studio_radiance(const metal_studio studio, const float3 direction, const float spread = 0.0F) -> float3 {
@@ -154,9 +155,9 @@ struct Environment {
     static constexpr constant float isotropic_share = 0.25F * M_1_PI_F;
     static constexpr constant uint most_halvings = 14U;
 
-    auto inward(const float3 direction) const -> float3 { return turned(float4(held.turn), direction); }
+    auto inward(const float3 direction) const -> float3 { return rotated(float4(held.turn), direction); }
 
-    auto outward(const float3 direction) const -> float3 { return turned(float4(held.turn) * float4(-1.0F, -1.0F, -1.0F, 1.0F), direction); }
+    auto outward(const float3 direction) const -> float3 { return rotated(float4(held.turn) * float4(-1.0F, -1.0F, -1.0F, 1.0F), direction); }
 
     // --- [FILTERED]
 
@@ -311,6 +312,56 @@ struct Light {
         const float flux = -0.5F * (outline.flux + edge(outline.leaving, outline.entering));
         const float cosine = -metal::dot(safe_normalize(face.normal()), safe_normalize(face.middle));
         return flux > 0.0F ? flux * emitted(metal::max(cosine, 0.0F), float2(0.0F), float(Environment::most_halvings)) : float3(0.0F);
+    }
+};
+
+struct Lamps {
+    constant metal_light* held;
+    uint count;
+
+    static constexpr constant uint most = metal_most_lamps;
+
+    // --- [CHANCES]
+
+    auto strength(const uint lamp, const float3 point) const -> float {
+        const Light light{held[lamp]};
+        const auto face = light.seen_from(point);
+        const float3 area = 4.0F * face.normal();
+        const float squared = metal::max(metal::length_squared(face.middle), metal::length(area) / math_tau);
+        return rec709_luma(float3(light.held.radiance)) * metal::fdim(0.0F, metal::dot(area, face.middle)) / (squared * metal::sqrt(squared));
+    }
+
+    auto strength(const float3 point) const -> float {
+        return fold(Steps<most>(count), 0.0F, [&](const uint lamp, const float sum) { return sum + strength(lamp, point); });
+    }
+
+    // --- [SAMPLED]
+
+    auto sample(const float3 point, const float3 random) const -> Light_sample {
+        struct Reservoir {
+            float total;
+            float held;
+            float draw;
+            uint lamp;
+        };
+        const Reservoir chosen = fold(Steps<most>(count), Reservoir{0.0F, 0.0F, random.z, 0U}, [&](const uint lamp, const Reservoir kept) {
+            const float weight = strength(lamp, point);
+            const float total = kept.total + weight;
+            const float reached = kept.draw * total;
+            return reached < weight ? Reservoir{total, weight, reached / weight, lamp} : Reservoir{total, kept.held, safe_div(reached - weight, kept.total, kept.draw), kept.lamp};
+        });
+        const auto drawn = [&] { return Light{held[chosen.lamp]}.sample(point, random.xy); };
+        const Light_sample found = chosen.held > 0.0F ? drawn() : Light_sample::absent(float3(0.0F));
+        return with<&Light_sample::density>(found, found.density * safe_div(chosen.held, chosen.total));
+    }
+
+    auto balanced(const float3 point, const float3 direction, const float2 interval, const float density) const -> float3 {
+        const float share = safe_div(1.0F, strength(point));
+        return fold(Steps<most>(count), float3(0.0F), [&](const uint lamp, const float3 sum) {
+            const Light_sample light = Light{held[lamp]}.found(point, direction);
+            const auto weighed = [&] { return density / (density + light.density * strength(lamp, point) * share) * light.radiance; };
+            return light.distance > interval.x && light.distance <= interval.y ? sum + weighed() : sum;
+        });
     }
 };
 

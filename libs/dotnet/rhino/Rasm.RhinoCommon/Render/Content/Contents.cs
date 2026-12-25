@@ -176,16 +176,22 @@ public static class Contents {
 
     public static IO<Seq<RenderContent>> Rows(RhinoDoc doc, RenderContentKind kinds) => IO.lift(() => Listed(doc, kinds).Strict()).OnMainThread;
 
-    public static IO<Unit> Attach(RhinoDoc doc, params Seq<RenderContent> contents)
-        => IO.lift(() => contents.Map(Fin<Option<(RenderContent Content, ContentTable Table)>> (RenderContent content) => content.DocumentOwner switch {
+    public static IO<Unit> Attach(RhinoDoc doc, params Seq<RenderContent> contents) {
+        return IO.lift(() => contents.Map(Fin<Option<(RenderContent Content, ContentTable Table)>> (RenderContent content) => content.DocumentOwner switch {
             null => Table(content).Map(table => Some((Content: content, Table: table))),
             { RuntimeSerialNumber: var serial } when serial == doc.RuntimeSerialNumber => Option<(RenderContent Content, ContentTable Table)>.None,
             var owner => Fault.Of(RhinoReason.Mismatched, (content.Id, doc.RuntimeSerialNumber, owner.RuntimeSerialNumber)),
         }).Traverse(identity).As())
             .Bind(rows => rows.Somes() switch {
                 [] => unitIO,
-                var floating => Batch(Changing(doc, floating.IterM(row => Calls.Accepted(() => row.Table.Add(doc, row.Content)))), floating.Count),
+                var floating => Commits.Commit(doc, floating[0].Content.Name, Added(floating)).Map(static _ => unit),
             }).OnMainThread;
+
+        IO<Unit> Added(Seq<(RenderContent Content, ContentTable Table)> floating) {
+            IO<Unit> added = Changing(doc, floating.IterM(row => Calls.Accepted(() => row.Table.Add(doc, row.Content))));
+            return floating.Count > 1 ? Batch(added, floating.Count) : added;
+        }
+    }
 
     public static IO<Unit> Assign(RhinoDoc doc, RenderContent content, ContentTarget target)
         => IO.lift(Fin<IO<Unit>> () => (content, target) switch {
@@ -199,7 +205,7 @@ public static class Contents {
                 IO.lift(() => new EnvironmentUse(usage, Some(environment.Id), overrides)).Bind(row => RenderEnvironments.Write(doc, row)),
             (_, ContentTarget.Objects or ContentTarget.Layers or ContentTarget.Ground or ContentTarget.Surroundings) =>
                 Fault.Of(RhinoReason.Mismatched, (content.GetType(), target)),
-        }).Bind(apply => Attach(doc, content) >> apply).OnMainThread;
+        }).Bind(apply => Commits.Commit(doc, content.Name, Attach(doc, content) >> apply)).Map(static _ => unit).OnMainThread;
 
     public static IO<Seq<Guid>> Purge(RhinoDoc doc, RenderContentKind kinds)
         => (from before in Rows(doc, kinds).Map(static rows => rows.Map(static content => content.Id).Strict())

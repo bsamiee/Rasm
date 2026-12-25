@@ -25,6 +25,7 @@ internal sealed record ArgumentSlots(Action<nint, nuint, nuint> Bytes, Action<IM
 
 internal sealed record KernelDispatch(Assembly Library, string Function, Parameters Parameters) {
     internal Seq<string> Steps { get; init; }
+    internal Seq<(int Index, uint Value)> Constants { get; init; }
     internal string Name => Steps.IsEmpty ? Function : string.Join(' ', Steps);
     internal ReadOnlyMemory<byte> Companion { get; init; }
     internal long WorkUnits { get; init => field = long.Max(1, value); } = 1L;

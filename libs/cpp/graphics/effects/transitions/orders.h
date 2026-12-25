@@ -16,8 +16,8 @@ constexpr constant float hexagon_row = 0.866025404F;
 
 struct Piece {
     float2 center;
-    float2 offset;
-    int4 key;
+    float2 offset = float2(0.0F);
+    int4 key = int4(0);
 };
 
 struct Front_state {
@@ -49,112 +49,58 @@ struct Front_sample {
 
 // --- [NOISE]
 
-static inline auto even_noise(const float2 point, const float grain, const float smoothness, const float step, const uint field) -> float {
-    constexpr float octave_deviation = 0.33F;
-    const float persistence = 0.5F * (1.0F - smoothness);
-    const float octaves = metal::max(-metal::log2(2.0F * grain * step), 0.0F);
-    const float deviation = octave_deviation * metal::sqrt((1.0F - persistence) / (1.0F + persistence));
-    return normal_survival(fbm(point * grain, {octaves, persistence, 2.0F}, field, grain * step) / deviation);
-}
+struct Even_noise {
+    float grain;
+    float smoothness;
+    float step;
+
+    auto operator()(const float2 point, const uint field) const -> float {
+        constexpr float octave_deviation = 0.33F;
+        const float persistence = 0.5F * (1.0F - smoothness);
+        const float octaves = metal::max(-metal::log2(2.0F * grain * step), 0.0F);
+        const float deviation = octave_deviation * metal::sqrt((1.0F - persistence) / (1.0F + persistence));
+        return normal_survival(fbm(point * grain, {octaves, persistence, 2.0F}, field, grain * step) / deviation);
+    }
+};
 
 // --- [OUTLINES]
 
-static inline auto turn_of(const float2 point, const float start) -> float { return metal::all(point == 0.0F) ? 0.0F : metal::fract((metal::precise::atan2(point.y, point.x) - start) / math_tau); }
+struct Outline {
+    float corners;
+    float inset;
+    float angle;
 
-static inline auto outline_gauge(const float2 point, const float corners, const float inset, const float angle) -> float {
-    const auto facing = [&] {
-        const float sector = turn_of(point, angle) * corners;
-        const float2 side = bearing(metal::abs(sector - metal::rint(sector)) * math_tau / corners);
-        return side.x - (corners > 2.0F ? inset * side.y / metal::tan(M_PI_F / corners) : 0.0F);
-    };
-    return metal::length(point) * (corners > 0.0F ? facing() : 1.0F);
-}
+    auto turn(const float2 point) const -> float { return metal::all(point == 0.0F) ? 0.0F : metal::fract((metal::precise::atan2(point.y, point.x) - angle) / math_tau); }
 
-static inline auto outline_range(const float2 half_size, const float2 origin, const float corners, const float inset, const float angle) -> float2 {
-    const auto gauge = [&](const float across, const float down) { return outline_gauge(half_size * float2(across, down) - origin, corners, inset, angle); };
-    const float4 ends(gauge(1.0F, 1.0F), gauge(-1.0F, 1.0F), gauge(1.0F, -1.0F), gauge(-1.0F, -1.0F));
-    return float2(metal::min(metal::min3(ends.x, ends.y, ends.z), metal::min(ends.w, 0.0F)), metal::max(metal::max3(ends.x, ends.y, ends.z), ends.w));
-}
-
-static inline auto wound(const float gauge, const float turn, const float winding) -> float {
-    const float share = metal::abs(winding);
-    const float closing = (1.0F - share) * gauge;
-    const float turns = closing / share - metal::copysign(turn, winding);
-    return share > 0.0F ? closing + share * (metal::ceil(turns) - turns) : gauge;
-}
-
-static inline auto opened_order(const float start, const float outward, const float growth) -> float { return metal::mix(start, growth < 0.0F ? 1.0F - outward : outward, metal::abs(growth)); }
-
-static inline auto standing_order(const float2 point, const float2 modes) -> float {
-    const float2 first = metal::cospi(point * modes);
-    const float2 second = metal::cospi(point * modes.yx);
-    const float level = first.x * first.y + (modes.x == modes.y ? 1.0F : -1.0F) * second.x * second.y;
-    return 1.0F - metal::sqrt(0.5F * metal::abs(level));
-}
-
-static inline auto branching_order(const float2 point, const shader_order& order, const float reach, const float step, const uint field) -> float {
-    constexpr uint deepest = 7U;
-    const float radius = metal::length(point);
-    const float turn = turn_of(point, order.angle);
-    const float trunks = metal::max(metal::rint(order.branches), 1.0F);
-    const float levels = metal::clamp(metal::log2(math_tau * reach * order.grain / trunks), 1.0F, float(deepest));
-    const float finest = trunks * metal::exp2(levels);
-    const auto forked = [&](const uint level) {
-        const float share = float(level) / (levels + 1.0F);
-        return reach * share * share;
-    };
-    const auto channel = [&](const float spokes, const float spoke, const uint level) {
-        const float around = spoke - spokes * metal::floor(spoke / spokes);
-        const float draw = unit_draws(int4(int(around), int(level), 0, 0), field).x;
-        const float scale = order.grain * metal::exp2(-0.5F * (levels - float(level)));
-        const float sway = order.roughness * gradient_noise(float2(radius * scale, around + 0.5F), branch(field, level)) / scale;
-        return float2((spoke + metal::mix(0.5F, draw, order.roughness)) / spokes, sway);
-    };
-    const auto joined = [&](const uint level, const float nearest) {
-        const float spokes = trunks * metal::exp2(float(level));
-        const float parted = level == 0U ? 1.0F : metal::smoothstep(forked(level), forked(level + 1U), radius);
-        const auto apart = [&](const float side) {
-            const float spoke = metal::floor(turn * spokes) + side;
-            const float2 own = channel(spokes, spoke, level);
-            const float2 line = parted < 1.0F ? metal::mix(channel(0.5F * spokes, metal::floor(0.5F * spoke), level - 1U), own, parted) : own;
-            return metal::abs((turn - line.x) * math_tau * radius - line.y) * spokes / finest;
+    auto operator()(const float2 point) const -> float {
+        const auto facing = [&] {
+            const float sector = turn(point) * corners;
+            const float2 side = bearing(metal::abs(sector - metal::rint(sector)) * math_tau / corners);
+            return side.x - (corners > 2.0F ? inset * side.y / metal::tan(M_PI_F / corners) : 0.0F);
         };
-        return radius < forked(level) ? nearest : metal::min(nearest, metal::min3(apart(-1.0F), apart(0.0F), apart(1.0F)));
-    };
-    const float distance = fold(Steps<deepest + 1U>(levels + 1.0F), INFINITY, joined);
-    return opened_order(radius / reach, metal::sqrt(metal::saturate(finest * distance / (math_tau * metal::max(radius, step)))), order.growth);
-}
+        return metal::length(point) * (corners > 0.0F ? facing() : 1.0F);
+    }
 
-// --- [PIECES]
-
-static inline auto piece_of(const shader_order& order, const float2 point, const uint field) -> Piece {
-    const float2 place = point / order.cell;
-    const auto scattered = [&] {
-        const auto nearest = Cells<>{{}, order.jitter, 0.0F}(placed(place + 0.5F).branched(field)).first;
-        return Piece{point + nearest.from * order.cell, -nearest.from, int4(nearest.cell, 0, 0)};
-    };
-    const auto regular = [&] {
-        const bool hexagonal = order.hexagonal != 0U;
-        const float2 row = hexagonal ? float2(0.5F, hexagon_row) : float2(0.0F, 1.0F);
-        const float down = place.y / row.y;
-        const float2 axial(place.x - row.x * down, down);
-        const float2 cell = hexagonal ? hexagon_rounded(axial) : metal::rint(axial);
-        const float2 center = float2(cell.x, 0.0F) + row * cell.y;
-        return Piece{center * order.cell, place - center, int4(int2(cell), 0, 0)};
-    };
-    return order.cell <= 0.0F ? Piece{point, float2(0.0F), int4(0)} : order.hexagonal != 0U || order.jitter <= 0.0F ? regular() : scattered();
-}
+    auto range(const float2 half_size, const float2 origin) const -> float2 {
+        const auto gauge = [&](const float2 corner) { return (*this)(half_size * corner - origin); };
+        const float4 ends(gauge(float2(1.0F, 1.0F)), gauge(float2(-1.0F, 1.0F)), gauge(float2(1.0F, -1.0F)), gauge(float2(-1.0F, -1.0F)));
+        return float2(metal::min(metal::min3(ends.x, ends.y, ends.z), metal::min(ends.w, 0.0F)), metal::max(metal::max3(ends.x, ends.y, ends.z), ends.w));
+    }
+};
 
 // --- [FIELD]
 
 template <typename Pictures>
 struct Order_field {
     const Pictures& pictures;
+    shader_order order;
+    Outline outline;
+    Outline hole;
     metal::float2x2 aligned;
     float2 origin;
     float2 range;
     float reach;
-    float hole;
+    float opening;
     float step;
     uint seed;
 
@@ -162,34 +108,105 @@ struct Order_field {
         const float2 half_size = at.half_size();
         const float2 origin = (2.0F * order.center - 1.0F) * half_size;
         const float2 half_piece(1.0F, order.hexagonal != 0U ? 0.5F / hexagon_row : 1.0F);
-        return {pictures,
-            rotation(-order.angle),
-            origin,
-            outline_range(half_size, origin, order.corners, order.inset, order.angle),
-            metal::length(half_size + metal::abs(origin)),
-            order.cell > 0.0F ? outline_range(half_piece, float2(0.0F), order.cell_corners, 0.0F, order.cell_angle).y : 1.0F,
-            at.step().y,
-            seed};
+        const Outline outline{.corners = order.corners, .inset = order.inset, .angle = order.angle};
+        const Outline hole{.corners = order.cell_corners, .inset = 0.0F, .angle = order.cell_angle};
+        return {.pictures = pictures,
+            .order = order,
+            .outline = outline,
+            .hole = hole,
+            .aligned = rotation(-order.angle),
+            .origin = origin,
+            .range = outline.range(half_size, origin),
+            .reach = metal::length(half_size + metal::abs(origin)),
+            .opening = order.cell > 0.0F ? hole.range(half_piece, float2(0.0F)).y : 1.0F,
+            .step = at.step().y,
+            .seed = seed};
     }
 
-    auto operator()(const shader_order& order, const Transition_location at) const -> float {
-        const Piece piece = piece_of(order, at.point(), branch(seed, 0U));
-        const float2 point = piece.center - origin;
-        const auto outlined = [&] {
-            const float gauge = (outline_gauge(point, order.corners, order.inset, order.angle) - range.x) / (range.y - range.x);
-            return wound(gauge, order.winding != 0.0F ? turn_of(point, order.angle) : 0.0F, order.winding);
+    auto opened(const float start, const float outward) const -> float { return metal::mix(start, order.growth < 0.0F ? 1.0F - outward : outward, metal::abs(order.growth)); }
+
+    auto outlined(const float2 point) const -> float {
+        const float gauge = (outline(point) - range.x) / (range.y - range.x);
+        const auto wound = [&] {
+            const float share = metal::abs(order.winding);
+            const float closing = (1.0F - share) * gauge;
+            const float turns = closing / share - metal::copysign(outline.turn(point), order.winding);
+            return closing + share * (metal::ceil(turns) - turns);
         };
-        const float shape = order.branches > 0.0F            ? branching_order(point, order, reach, step, branch(seed, 1U))
-                            : metal::any(order.modes > 0.0F) ? standing_order(aligned * point, order.modes)
-                                                             : outlined();
-        const float guided = metal::saturate(order.influence > 0.0F ? metal::mix(shape, pictures.coverage(order.coverage, metal::saturate(at.frame_uv(piece.center))), order.influence) : shape);
+        return order.winding != 0.0F ? wound() : gauge;
+    }
+
+    auto standing(const float2 point) const -> float {
+        const float2 first = metal::cospi(point * order.modes);
+        const float2 second = metal::cospi(point * order.modes.yx);
+        const float level = first.x * first.y + (order.modes.x == order.modes.y ? 1.0F : -1.0F) * second.x * second.y;
+        return 1.0F - metal::sqrt(0.5F * metal::abs(level));
+    }
+
+    auto forking(const float2 point) const -> float {
+        constexpr uint deepest = 7U;
+        const uint field = branch(seed, 1U);
+        const float radius = metal::length(point);
+        const float turn = outline.turn(point);
+        const float trunks = metal::max(metal::rint(order.branches), 1.0F);
+        const float levels = metal::clamp(metal::log2(math_tau * reach * order.grain / trunks), 1.0F, float(deepest));
+        const float finest = trunks * metal::exp2(levels);
+        const auto forked = [&](const uint level) {
+            const float share = float(level) / (levels + 1.0F);
+            return reach * share * share;
+        };
+        const auto channel = [&](const float spokes, const float spoke, const uint level) {
+            const float around = spoke - spokes * metal::floor(spoke / spokes);
+            const float draw = unit_draws(int4(int(around), int(level), 0, 0), field).x;
+            const float scale = order.grain * metal::exp2(-0.5F * (levels - float(level)));
+            const float sway = order.roughness * gradient_noise(float2(radius * scale, around + 0.5F), branch(field, level)) / scale;
+            return float2((spoke + metal::mix(0.5F, draw, order.roughness)) / spokes, sway);
+        };
+        const auto joined = [&](const uint level, const float nearest) {
+            const float spokes = trunks * metal::exp2(float(level));
+            const float parted = level == 0U ? 1.0F : metal::smoothstep(forked(level), forked(level + 1U), radius);
+            const auto apart = [&](const float side) {
+                const float spoke = metal::floor(turn * spokes) + side;
+                const float2 own = channel(spokes, spoke, level);
+                const float2 line = parted < 1.0F ? metal::mix(channel(0.5F * spokes, metal::floor(0.5F * spoke), level - 1U), own, parted) : own;
+                return metal::abs((turn - line.x) * math_tau * radius - line.y) * spokes / finest;
+            };
+            return radius < forked(level) ? nearest : metal::min(nearest, metal::min3(apart(-1.0F), apart(0.0F), apart(1.0F)));
+        };
+        const float distance = fold(Steps<deepest + 1U>(levels + 1.0F), INFINITY, joined);
+        return opened(radius / reach, metal::sqrt(metal::saturate(finest * distance / (math_tau * metal::max(radius, step)))));
+    }
+
+    auto piece(const float2 point) const -> Piece {
+        const float2 place = point / order.cell;
+        const auto scattered = [&] {
+            const auto nearest = Cells<>{{}, order.jitter, 0.0F}(placed(place + 0.5F).branched(branch(seed, 0U))).first;
+            return Piece{.center = point + nearest.from * order.cell, .offset = -nearest.from, .key = int4(nearest.cell, 0, 0)};
+        };
+        const auto regular = [&] {
+            const bool hexagonal = order.hexagonal != 0U;
+            const float2 row = hexagonal ? float2(0.5F, hexagon_row) : float2(0.0F, 1.0F);
+            const float down = place.y / row.y;
+            const float2 axial(place.x - row.x * down, down);
+            const float2 cell = hexagonal ? hexagon_rounded(axial) : metal::rint(axial);
+            const float2 center = float2(cell.x, 0.0F) + row * cell.y;
+            return Piece{.center = center * order.cell, .offset = place - center, .key = int4(int2(cell), 0, 0)};
+        };
+        return order.cell <= 0.0F ? Piece{.center = point} : order.hexagonal != 0U || order.jitter <= 0.0F ? regular() : scattered();
+    }
+
+    auto operator()(const Transition_location at) const -> float {
+        const Piece held = piece(at.point());
+        const float2 point = held.center - origin;
+        const float shape = order.branches > 0.0F ? forking(point) : metal::any(order.modes > 0.0F) ? standing(aligned * point) : outlined(point);
+        const float guided = metal::saturate(order.influence > 0.0F ? metal::mix(shape, pictures.coverage(order.coverage, metal::saturate(at.frame_uv(held.center))), order.influence) : shape);
         const float plain = order.repeats > 1.0F ? metal::fract(guided * order.repeats) : guided;
-        const float2 grained = aligned * piece.center / float2(metal::max(order.stretch, 1.0F), 1.0F);
-        const float rough = order.roughness > 0.0F && order.branches <= 0.0F ? metal::mix(plain, even_noise(grained, order.grain, order.smoothness, step, branch(seed, 2U)), order.roughness) : plain;
-        const auto drawn = [&] { return order.cell > 0.0F ? unit_draws(piece.key, branch(seed, 3U)).x : sample_sequence(uint2(at.uv * at.extent / at.pixel), 0U, branch(seed, 3U))(0U).square.x; };
+        const float2 grained = aligned * held.center / float2(metal::max(order.stretch, 1.0F), 1.0F);
+        const Even_noise noise{.grain = order.grain, .smoothness = order.smoothness, .step = step};
+        const float rough = order.roughness > 0.0F && order.branches <= 0.0F ? metal::mix(plain, noise(grained, branch(seed, 2U)), order.roughness) : plain;
+        const auto drawn = [&] { return order.cell > 0.0F ? unit_draws(held.key, branch(seed, 3U)).x : sample_sequence(uint2(at.uv * at.extent / at.pixel), 0U, branch(seed, 3U))(0U).square.x; };
         const float strewn = order.scatter > 0.0F ? metal::mix(rough, drawn(), order.scatter) : rough;
-        const auto opened = [&] { return opened_order(strewn, metal::saturate(outline_gauge(2.0F * piece.offset, order.cell_corners, 0.0F, order.cell_angle) / hole), order.growth); };
-        const float arrival = order.growth != 0.0F && order.cell > 0.0F ? opened() : strewn;
+        const float arrival = order.growth != 0.0F && order.cell > 0.0F ? opened(strewn, metal::saturate(hole(2.0F * held.offset) / opening)) : strewn;
         return order.inverted != 0U ? 1.0F - arrival : arrival;
     }
 };
@@ -200,6 +217,7 @@ template <typename Pictures>
 static inline auto fronted(const shader_order_transition& transition, const Transition_location at, const Pictures& pictures) -> Front_sample {
     constexpr metal::array<float2, 4> taps{{float2(-0.125F, -0.375F), float2(0.375F, -0.125F), float2(-0.375F, 0.125F), float2(0.125F, 0.375F)}};
     constexpr float tap_moment = 0.3125F;
+    constexpr float gaps_over_kept = 3.0F / 2.0F;
     const shader_front& leading = transition.leading;
     const shader_front& trailing = transition.trailing;
     const float start = metal::max(leading.ahead, trailing.ahead - trailing.lag);
@@ -208,7 +226,7 @@ static inline auto fronted(const shader_order_transition& transition, const Tran
     const auto measured = [&] {
         const auto field = Order_field<Pictures>::of(transition.order, transition.frame.seed, at, pictures);
         return fold(Steps<4U>(), float4(0.0F), [&](const uint tap, const float4 held) {
-            return metal::select(held, float4(field(transition.order, at.beside(taps[tap]))), uint4(0U, 1U, 2U, 3U) == tap);
+            return metal::select(held, float4(field(at.beside(taps[tap]))), uint4(0U, 1U, 2U, 3U) == tap);
         });
     };
     const float4 orders = hold > 0.0F ? measured() : float4(0.0F);
@@ -218,7 +236,7 @@ static inline auto fronted(const shader_order_transition& transition, const Tran
     const float2 inner(metal::max(low.x, low.z), metal::min(high.x, high.z));
     const float2 middle(metal::min(inner.x, inner.y), metal::max(inner.x, inner.y));
     const float3 gaps(middle.x - metal::min(low.x, low.z), middle.y - middle.x, metal::max(high.x, high.z) - middle.y);
-    const float footprint = 1.5F * hold * (gaps.x + gaps.y + gaps.z - metal::max3(gaps.x, gaps.y, gaps.z));
+    const float footprint = gaps_over_kept * hold * (gaps.x + gaps.y + gaps.z - metal::max3(gaps.x, gaps.y, gaps.z));
     const float4 times = at.progress * metal::max(whole, 1.0F) - orders * hold - start;
     const float4 later = times - trailing.lag;
     return {Front_state::at(leading, times, footprint), Front_state::at(trailing, later, footprint), safe_normalize(slope), hold * metal::length(slope) * at.side() / at.pixel.y, metal::dot(later, float4(1.0F / 4.0F))};
@@ -265,7 +283,7 @@ template <typename Pictures>
 inline auto shader_order_transition::operator()(const Transition_location at, const Pictures pictures) const -> float4 {
     const Front_sample front = fronted(*this, at, pictures);
     const auto marked = [&](const shader_front& side, const Front_state state, const float amount, const uint stream, const float4 color) {
-        const float noise = side.breakup > 0.0F ? even_noise(at.point(), side.grain, 0.0F, at.step().y, branch(frame.seed, stream)) : 1.0F;
+        const float noise = side.breakup > 0.0F ? Even_noise{.grain = side.grain, .smoothness = 0.0F, .step = at.step().y}(at.point(), branch(frame.seed, stream)) : 1.0F;
         const float3 stained = color.rgb * metal::mix(float3(1.0F), side.stain.rgb, side.stain.a * amount) * (1.0F - state.light * side.emission.a);
         return float4(stained + side.emission.rgb * (state.light * color.a * metal::mix(1.0F, 2.0F * noise * noise, side.breakup)), color.a);
     };

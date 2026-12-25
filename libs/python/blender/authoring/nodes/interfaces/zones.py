@@ -10,7 +10,7 @@ from types import MappingProxyType
 from typing import Final, get_args, override, Self, TYPE_CHECKING, TypeIs
 
 import bpy
-from expression import Option
+from expression import Option, try_downcast
 
 from rasm.datablocks.ids.marks import Key
 from rasm.datablocks.rna.paths import RnaPath
@@ -26,6 +26,7 @@ if TYPE_CHECKING:
 # --- [VALUES] ---------------------------------------------------------------------------
 
 ATTRIBUTE_TYPES: Final[Mapping[str, str]] = MappingProxyType({"VECTOR": "FLOAT_VECTOR", "RGBA": "FLOAT_COLOR", "ROTATION": "QUATERNION", "MATRIX": "FLOAT4X4"})
+VIEWER_ITEMS: Final[Mapping[str, str]] = MappingProxyType({"Geometry": "Item_0", "Value": "Item_1"})
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -70,8 +71,8 @@ class ZoneSection(Enum):
         return tuple(socket.identifier for socket in (node.outputs if output else node.inputs) if shown is self and self.pattern.fullmatch(socket.identifier))
 
     def owned(self, node: bpy.types.Node, /) -> tuple[str, ...]:
-        """Sockets of the items a node holds, read on the paired zone input where they show there alone."""
-        shown = self.identifiers(node, output=True) or self.identifiers(node, output=False)
+        """Item identifiers of a node, read on the paired zone input where they show there alone, a Viewer's first two items under the one that outlives a retype."""
+        shown = tuple(VIEWER_ITEMS.get(name, name) for name in self.identifiers(node, output=True) or self.identifiers(node, output=False))
         match node.id_data:
             case bpy.types.NodeTree(nodes=nodes) if not shown:
                 return next((self.identifiers(entry, output=True) for entry in nodes if is_zone(entry) and entry.paired_output == node), ())
@@ -113,11 +114,11 @@ class SocketItem(Item, frozen=True):
     @override
     def members(self, definition: bpy.types.Struct, /) -> Mapping[RnaPath, Value]:
         properties, native = definition.properties, self.socket_type
-        kinds = properties.get("data_type")
-        stored = isinstance(kinds, bpy.types.EnumProperty) and native not in kinds.enum_items_static
+        kinds = try_downcast(bpy.types.EnumProperty, properties.get("data_type"))
+        attribute = kinds is not None and native not in kinds.enum_items_static
         stated: dict[str, Value] = {
-            "socket_type" if kinds is None else "data_type": ATTRIBUTE_TYPES.get(native, native) if stored else native,
-            "structure_type": None if self.structure_type == "AUTO" and "structure_type" not in properties else self.structure_type,
+            "socket_type" if kinds is None else "data_type": ATTRIBUTE_TYPES.get(native, native) if attribute else native,
+            "structure_type": self.structure_type if "structure_type" in properties else None,
             "attribute_domain" if "attribute_domain" in properties else "domain": self.domain,
         }
         return {(name,): value for name, value in stated.items() if value is not None} | dict(self.settings)

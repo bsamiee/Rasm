@@ -1,19 +1,25 @@
 internal import Concurrency
-public import EffectsLayout
+internal import EffectsLayout
 @unsafe @preconcurrency public import Metal
 public import Rendering
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public struct ViewportDrawing: Sendable {
+    public enum Cap: Sendable {
+        case round
+        case butt
+        case square
+    }
+
     public struct Stroke: Sendable {
         public let width: Float
         public let color: SIMD4<Float>
         public let dash: [Float]
         public let phase: Float
-        public let cap: DraftCap
+        public let cap: Cap
 
-        public init(width: Float, color: SIMD4<Float>, dash: [Float] = [], phase: Float = 0, cap: DraftCap = .round) {
+        public init(width: Float, color: SIMD4<Float>, dash: [Float] = [], phase: Float = 0, cap: Cap = .round) {
             self.width = width
             self.color = color
             self.dash = dash
@@ -26,7 +32,13 @@ public struct ViewportDrawing: Sendable {
             let lengths = pattern + Array(repeating: 0, count: 8 - pattern.count)
             let first = SIMD4(lengths[0], lengths[1], lengths[2], lengths[3])
             let second = SIMD4(lengths[4], lengths[5], lengths[6], lengths[7])
-            return DraftStrokeRecord(color: color, first: first, second: second, width: max(0, width), phase: phase, cap: cap)
+            let (reach, rounding): (Float, Float) =
+                switch cap {
+                case .round: (1, 1)
+                case .butt: (0, 0)
+                case .square: (1, 0)
+                }
+            return DraftStrokeRecord(color: color, first: first, second: second, width: max(0, width), phase: phase, reach: reach, rounding: rounding)
         }
     }
 
@@ -131,12 +143,12 @@ public struct ViewportDrawing: Sendable {
         let pipeline = drafting[(scene == nil ? 0 : 1) + (pencilStyle == nil ? 0 : 2)]
         try validateViewportRender(target, inputs: [scene].compactMap(\.self), device: graph.commandQueue.device, pipelineDevice: pipeline.device, buffers: [segments.buffer], format: format)
         let passes = pencilStyle?.passes ?? 1
-        let graphite = pencilStyle.map { style in SIMD4(1 / max(1e-6, style.wobbleWavelength), min(max(0, style.endPressure), 1), max(1e-4, style.pressureExponent), Float(bitPattern: style.seed)) }
-        let strokeVariation = pencilStyle.map { style in SIMD4(max(0, style.overshoot), max(0, style.wobble), min(max(0, style.pressure), 1), min(max(0, style.paperGrain), 1)) }
         let settings = DraftLinesRecord(
-            camera: camera.uniforms, options: SIMD4(Float(target.width), Float(target.height), Float(passes), 0), visible: stroke.uniforms, hidden: (hiddenStyle?.stroke ?? stroke).uniforms,
-            pencil: strokeVariation ?? .zero, graphite: graphite ?? .zero,
-            visibility: SIMD4(max(0, hiddenStyle?.depthBias ?? 0), min(max(0, hiddenStyle?.fade ?? 0), 1), max(1e-7, hiddenStyle?.fadeDepth ?? 0), 0))
+            camera: camera.uniforms, visible: stroke.uniforms, hidden: (hiddenStyle?.stroke ?? stroke).uniforms, extent: SIMD2(Float(target.width), Float(target.height)), passes: UInt32(passes),
+            overshoot: max(0, pencilStyle?.overshoot ?? 0), wobble: max(0, pencilStyle?.wobble ?? 0), pressure: min(max(0, pencilStyle?.pressure ?? 0), 1),
+            grain: min(max(0, pencilStyle?.paperGrain ?? 0), 1), frequency: 1 / max(1e-6, pencilStyle?.wobbleWavelength ?? 1), endPressure: min(max(0, pencilStyle?.endPressure ?? 1), 1),
+            pressureExponent: max(1e-4, pencilStyle?.pressureExponent ?? 1), seed: pencilStyle?.seed ?? 0, bias: max(0, hiddenStyle?.depthBias ?? 0), fade: min(max(0, hiddenStyle?.fade ?? 0), 1),
+            fadeDepth: max(1e-7, hiddenStyle?.fadeDepth ?? 0))
         let arguments = try renderArguments(settings, into: &graph, geometry: segments.buffer, inputs: [scene])
         try graph.renderPass(descriptor: .color(target, load: load), label: "Viewport.Drafting", usages: arguments.usages) { scope in
             scope.setRenderPipelineState(pipeline)
@@ -151,9 +163,9 @@ public struct ViewportDrawing: Sendable {
     ) throws(RenderingError) {
         try validate(target, inputs: [positions], device: graph.commandQueue.device, geometry: closedMesh)
         let winding = try viewportRenderTexture(target, format: .r32Float)
-        let bounds = SIMD4(Float(target.width), Float(target.height), max(0, surfaceBias), 0)
-        let pattern = SIMD4(max(0, material.spacing), material.angle, max(0, material.hatchWidth), Float(min(max(0, material.cutWidth), 64)))
-        let settings = SectionCutRecord(camera: camera.uniforms, plane: plane.uniforms, bounds: bounds, pattern: pattern, color: material.color, ink: material.ink)
+        let settings = SectionCutRecord(
+            camera: camera.uniforms, plane: plane.uniforms, color: material.color, ink: material.ink, extent: SIMD2(Float(target.width), Float(target.height)), bias: max(0, surfaceBias),
+            spacing: max(0, material.spacing), angle: material.angle, hatchWidth: max(0, material.hatchWidth), border: UInt32(min(max(0, material.cutWidth), 64)))
         let mesh = try renderArguments(settings, into: &graph, geometry: closedMesh.buffer)
         let fill = try renderArguments(settings, into: &graph, inputs: [winding, positions], uniformStages: .fragment)
         try graph.renderPass(descriptor: .color(winding, load: .clear), label: "Viewport.Section.Winding", usages: mesh.usages) { scope in
@@ -178,9 +190,10 @@ public struct ViewportDrawing: Sendable {
         descriptor.colorAttachments[1].loadAction = .clear
         descriptor.colorAttachments[1].clearColor = MTLClearColorMake(0, 0, 0, 0)
         descriptor.colorAttachments[1].storeAction = .dontCare
-        let style = SIMD4(max(0, density), max(0.01, rimExponent), min(max(0, minimumDensity), 1), focusedObject == nil ? 1 : min(max(0, otherObjectDensity), 1))
-        let selection = SIMD4(Float(bitPattern: focusedObject ?? .max), max(0, depthBias), Float(target.width), Float(target.height))
-        let geometry = try renderArguments(XrayRecord(camera: camera.uniforms, style: style, selection: selection), into: &graph, geometry: mesh.buffer)
+        let settings = XrayRecord(
+            camera: camera.uniforms, extent: SIMD2(Float(target.width), Float(target.height)), density: max(0, density), rimExponent: max(0.01, rimExponent), facing: min(max(0, minimumDensity), 1),
+            others: focusedObject == nil ? 1 : min(max(0, otherObjectDensity), 1), focus: focusedObject ?? .max, bias: max(0, depthBias))
+        let geometry = try renderArguments(settings, into: &graph, geometry: mesh.buffer)
         try graph.renderPass(descriptor: descriptor, label: "Viewport.Xray", usages: geometry.usages) { scope in
             scope.setDepthStencilState(depthTest)
             scope.encoder.setDepthClipMode(.clamp)

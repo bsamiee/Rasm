@@ -21,6 +21,8 @@ internal static class LocalContrast {
         int pairs = (references + 1) / 2;
         int levels = int.Max(2, int.Min(BitOperations.Log2((uint)target.Extent.ShortSide) - 1, int.Max(filter.Gains.Count - 1, 2 + BitOperations.Log2((uint)target.Extent.ShortSide) / 2)));
         int veil = filter.Haze.Map(haze => int.Clamp((int)double.Round(double.Log2(target.Extent.ShortSide * haze.VeilShare)), 1, levels)).IfNone(1);
+        bool measured = filter.Haze.Exists(static haze => haze.Veil.IsNone);
+        bool shaped = filter.Contrast != Vector2.One || filter.Lift != Vector2.Zero || filter.Gains.Exists(static gain => gain is not 0f);
         Local_tone record = new() {
             luminance = filter.Working.Luminance, pivot = float.Log2(Metering.MiddleGray), contrast = filter.Contrast, lift = filter.Lift, reach = filter.Reach,
             detail = filter.Detail, edge = filter.Edge, noise = filter.Noise, first_reference = filter.Range.Low, reference_spacing = filter.Edge,
@@ -43,19 +45,21 @@ internal static class LocalContrast {
                                       }, measured, [target.Source])
                                   select (MPSImage)measured,
                     None: () => IO.pure(target.Source))
-                from fields in Resampling.Pyramid(target.Extent, target.Source, levels, levels, (finer, extent, level) =>
-                    from next in target.Scope.Scratch(extent, 4 * (1 + pairs * (filter.Haze.IsSome ? 2 : 1)))
+                from given in filter.Haze.Bind(static haze => haze.Veil).Traverse(target.Read).As()
+                from fields in Resampling.Pyramid(target.Extent, target.Source, shaped || measured ? levels : 0, shaped || measured ? levels : 0, (finer, extent, level) =>
+                    from next in target.Scope.Scratch(extent, 4 * (1 + pairs * (measured ? 2 : 1)))
                     from encoded in level is 0
                         ? target.Scope.Dispatch(Parameters.Of(record).Called("local_tone_fields", 16L + 4L * references) with { WritesLayers = true }, next, [finer, air])
                         : target.Scope.Dispatch("local_tone_reduce", next, [finer], 4L)
                     select (MPSImage)next)
-                from change in toSeq(Range(1, levels)).Rev().FoldM(target.Source, (coarser, level) =>
+                from change in toSeq(Range(1, shaped ? levels : 0)).Rev().FoldM(target.Source, (coarser, level) =>
                     from next in target.Scope.Scratch(fields[level].Extent, 1)
                     from encoded in target.Scope.Dispatch(Parameters.Of(record with { gain = Gain(level), coarsest = (level == levels).Flag }).Called("local_tone_collapse", 8L),
                         next, [fields[level].Image, fields[int.Min(level + 1, levels)].Image, coarser])
                     select (MPSImage)next)
-                from toned in target.Dispatch(KernelPrograms.Kernel(record with { gain = Gain(0) }, 9L),
-                    [target.Source, fields[1].Image, change, fields[veil].Image, air])
+                from toned in target.Scope.DispatchSlots(KernelPrograms.Kernel(record with { gain = Gain(0) }, 9L), target.Destination, [
+                    Some(target.Source), shaped ? Some(fields[1].Image) : None, shaped ? Some(change) : None, measured ? Some(fields[veil].Image) : None, Some(air), given,
+                ])
                 select toned).Bracket();
 
         float Gain(int level) => level < filter.Gains.Count ? filter.Gains[level] : 0f;

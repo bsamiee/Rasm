@@ -49,7 +49,7 @@ TEST_CASE_METHOD(shading::Probes, "Dithering keeps the mean light of a code at e
     std::ranges::for_each(probe<std::array<float, 2>>("quantized_probe", inputs.size(), inputs), [&](const std::array<float, 2>& observed) {
         const auto light = double(observed[0]);
         CAPTURE(bits, light);
-        CHECK_THAT(double(observed[1]), Catch::Matchers::WithinAbs(light, (3.0 / 4096.0 / double(levels)) + 4e-6));
+        CHECK_THAT(double(observed[1]), Catch::Matchers::WithinAbs(0, (3.0 / 4096.0 / double(levels)) + 4e-6));
     });
 }
 

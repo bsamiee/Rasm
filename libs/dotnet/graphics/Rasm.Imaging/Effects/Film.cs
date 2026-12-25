@@ -114,6 +114,8 @@ public sealed record FilmFlicker(
     [property: Description("Exposure swing in stops")] float Depth = 0.03f,
     [property: Description("Flicker changes per second")] float Rate = 12f,
     int Seed = 0) : IEffect<FilmFlicker>, IDomains<FilmFlicker> {
+    private static readonly PixelExtent s_lamp = PixelExtent.Validated(1, 1).ThrowIfFail();
+
     public static Seq<DomainRule<FilmFlicker>> Domains { get; } = [
         DomainRule.Of(static (FilmFlicker state) => state.Depth, static _ => Scale.Free with { Usual = Some((0d, 0.5d)) }),
     ];
@@ -129,8 +131,8 @@ public sealed record FilmFlicker(
     public EffectNeeds Needs => Clock.Needs;
 
     public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
-        => Some<EffectResult>(new PixelPass.Positional(input, new PositionalOperation.FlickerGain(
-            Depth, (float)(Clock.At(context).Held.TotalSeconds * Rate), Flutter, HashSeed.Of<FilmFlicker>(Seed))));
+        => Some<EffectResult>(new PixelPass.Positional(input, new PositionalOperation.FlickerGain(new PixelPass.Generated(
+            s_lamp, new ProceduralField.FlickerStops(Depth, (float)(Clock.At(context).Held.TotalSeconds * Rate), Flutter, HashSeed.Of<FilmFlicker>(Seed))))));
 }
 
 public sealed record FilmDamage(FilmWear Wear, FilmStock Stock, FilmFrame Frame) : IEffect<FilmDamage> {

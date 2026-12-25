@@ -33,6 +33,7 @@ public enum ImageEdges: Sendable {
     public static func response(of source: any MTLTexture, operators: [ImageConvolution], magnitude: Magnitude, gain: Float, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
         try ImageGPU.requireMatchingExtent([source], target)
         try RenderingError.require(!operators.isEmpty && gain.isFinite, .parameters)
+        try ImageGPU.requireWork(operators.reduce(0) { $0 + $1.weights.count }, into: target)
         let strongest: UInt32 =
             switch magnitude {
             case .maximum: 1
@@ -40,7 +41,7 @@ public enum ImageEdges: Sendable {
             }
         let resolved = EdgeResponseParameters(strongest: strongest, gain: gain)
         switch (operators.first, UInt32(exactly: operators.count)) {
-        case (let first?, let count?) where first.tile != nil && operators.dropFirst().allSatisfy(first.sharesWindow):
+        case (let first?, let count?) where first.tile != nil && operators.count <= ConvolutionEdgeParameters.filterLimit && operators.dropFirst().allSatisfy(first.sharesWindow):
             let record = ConvolutionEdgeParameters(window: first.window, response: resolved, count: count)
             let weights = try target.device.buffer(copying: operators.flatMap(\.weights).span)
             return [try first.sweep(weights: weights, into: target, reading: source, function: "convolution_edges", parameters: .value(record))]
@@ -107,10 +108,11 @@ public enum ImageContours: Sendable {
     public static func layers(_ strokes: [Stroke], depth: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
         try ImageGPU.requireMatchingExtent([depth] + strokes.flatMap { stroke in stroke.marks.map(\.guide) }, target)
         try RenderingError.require(!strokes.isEmpty && strokes.allSatisfy { stroke in !stroke.marks.isEmpty }, .parameters)
-        let marks = try [ImageGPU.surface(target), ImageGPU.surface(target)]
-        let claims = try [ImageGPU.surface(target), ImageGPU.surface(target)]
+        let most = strokes.reduce(0) { count, stroke in max(count, stroke.marks.count) }
+        let marks = try (0..<min(2, most)).map { _ throws(RenderingError) in try ImageGPU.surface(target) }
+        let claims = try (0..<min(2, strokes.count)).map { _ throws(RenderingError) in try ImageGPU.surface(target) }
         let labels = try [ImageGPU.surface(target, format: .rgba16Unorm), ImageGPU.surface(target, format: .rgba16Unorm)]
-        let layers = try [ImageGPU.surface(target, format: .rgba16Float), ImageGPU.surface(target, format: .rgba16Float)]
+        let layers = try (0..<min(2, strokes.count - 1)).map { _ throws(RenderingError) in try ImageGPU.surface(target, format: .rgba16Float) }
         let passes = try strokes.enumerated().map { index, stroke throws(RenderingError) in
             try RenderingError.require(
                 stroke.width.pixels.value.isFinite && stroke.width.pixels.value >= 0 && stroke.width.pixels.least.isFinite && (-1...1).contains(stroke.width.alignment)

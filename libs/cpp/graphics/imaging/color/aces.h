@@ -250,6 +250,10 @@ template <bool Inverse>
     return Inverse ? aces_rgb_from_aab(parameters, parameters.reach_from_cone, aab) : metal::clamp(aces_rgb_from_aab(parameters, parameters.limit_from_cone, aab), 0.0F, parameters.ceiling);
 }
 
+[[gnu::always_inline]] inline auto aces_applied(const float3 color, const Aces_parameters parameters) -> float3 {
+    return parameters.inverted != 0U ? aces_output<true>(parameters.rendering, parameters.tables, color) : aces_output<false>(parameters.rendering, parameters.tables, color);
+}
+
 template <typename Margin>
 inline auto aces_root(const Margin margin, const float2 span, const float accuracy) -> float {
     const auto bracketed = [&] {

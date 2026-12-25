@@ -73,7 +73,7 @@ const Air = {
             exported: internal === undefined,
             place: scopes.get(scope),
             loops: loops.get(name) ?? [{ depth: 1, header: undefined, latches: new Set(), blocks: new Set([undefined, ...groups(body, HEADER).map(({ block }) => block)]), rounds: Infinity }],
-            blocks: body.split(BLOCK).map((text) => ({ label: LABEL.exec(text)?.[0], size: [...text.matchAll(INSTRUCTION)].length, calls: groups(text, CALL).map(({ callee }) => callee), at: PLACE.exec(text)?.groups?.['at'], repeats: origins.get(REPEAT.exec(text)?.groups?.['loop']) })),
+            blocks: body.split(BLOCK).map((text) => ({ label: LABEL.exec(text)?.[0], size: [...text.matchAll(INSTRUCTION)].length, calls: groups(text, CALL).flatMap(({ callee }) => Array.fromNullishOr(callee)), at: PLACE.exec(text)?.groups?.['at'], repeats: origins.get(REPEAT.exec(text)?.groups?.['loop']) })),
         }));
         const indices = new Map(functions.map(({ name }, index) => [name, index]));
         const edges = functions.flatMap(({ blocks }, source) => Array.dedupe(blocks.flatMap(Struct.get('calls'))).flatMap((callee) => Array.fromNullishOr(indices.get(callee)).map((target) => ({ source, target }))));
@@ -82,7 +82,7 @@ const Air = {
         const component = new Map(components.flatMap((members, index) => members.map((member) => [member, index] as const)));
         const totals = new Map<number, number>();
         const total = (index: number): number => totals.getOrInsertComputed(index, () => work(index, functions[index]?.loops ?? []));
-        const called = (caller: number, calls: readonly (string | undefined)[]) => calls.flatMap((callee) => Array.fromNullishOr(indices.get(callee))).filter((target) => component.get(target) !== component.get(caller));
+        const called = (caller: number, calls: readonly string[]) => calls.flatMap((callee) => Array.fromNullishOr(indices.get(callee))).filter((target) => component.get(target) !== component.get(caller));
         const work = (index: number, nested: (typeof functions)[number]['loops'], within = functions[index]?.blocks ?? []): number =>
             Number.sumAll(within.map(({ label, size, calls }) => (size + Number.sumAll(called(index, calls).map(total))) * Number.multiplyAll(nested.filter(({ blocks }) => blocks.has(label)).map(Struct.get('rounds')))));
         const excess = functions.flatMap(({ blocks, loops: nested, place }, index) => {

@@ -45,6 +45,12 @@ inline auto born(constant particle_step& step, constant fluid_source& source, co
 inline auto carried(constant particle_step& step, const Flow flow, const Grid sides, const particle grain) -> particle {
     constexpr float air_heat_capacity = 1005.0F;
     constexpr float prandtl = 0.71F;
+    constexpr float stokes_drag = 24.0F;
+    constexpr float blunt_drag = 0.44F;
+    constexpr float inertial_drag = 0.15F;
+    constexpr float inertial_power = 0.687F;
+    constexpr float still_nusselt = 2.0F;
+    constexpr float forced_nusselt = 0.6F;
     const particle_material material = step.material;
     const float3 spacing = flow.grid.spacing;
     const float3 size(step.domain.size);
@@ -52,9 +58,9 @@ inline auto carried(constant particle_step& step, const Flow flow, const Grid si
     const float3 current(grain.velocity);
     const float3 air = metal::is_null_texture(flow.velocity) ? float3(step.wind) : flow(start / spacing);
     const float reynolds = safe_div(step.air_density * metal::length(air - current) * grain.diameter, step.air_viscosity);
-    const float drag = metal::max(1.0F + 0.15F * metal::powr(reynolds, 0.687F), 0.44F / 24.0F * reynolds);
+    const float drag = metal::max(1.0F + inertial_drag * metal::powr(reynolds, inertial_power), blunt_drag / stokes_drag * reynolds);
     const float inertia = material.density * grain.diameter * grain.diameter;
-    const float grip = 18.0F * step.air_viscosity * drag * step.interval;
+    const float grip = 0.75F * stokes_drag * step.air_viscosity * drag * step.interval;
     const float3 velocity = (inertia * (current + step.interval * float3(step.gravity)) + grip * air) / metal::max(inertia + grip, FLT_MIN);
     const float3 free = start + step.interval * velocity;
     const float3 moved = metal::select(free, free - size * metal::floor(free / size), sides.joined);
@@ -68,7 +74,7 @@ inline auto carried(constant particle_step& step, const Flow flow, const Grid si
     const float3 rebound = blocked ? (velocity - into * normal) * (1.0F - material.grip) - material.bounce * into * normal : velocity;
     const float buried = metal::max(0.5F - flow.open(start / spacing), 0.0F);
     const float3 landed = solid ? start + buried * flow.grid.narrowest() * normal : metal::select(moved, metal::clamp(moved, 0.0F, size), inward != 0.0F);
-    const float nusselt = 2.0F + 0.6F * metal::sqrt(reynolds) * metal::powr(prandtl, 1.0F / 3.0F);
+    const float nusselt = still_nusselt + forced_nusselt * metal::sqrt(reynolds) * metal::powr(prandtl, 1.0F / 3.0F);
     const float conducted = 6.0F * nusselt * step.air_viscosity * air_heat_capacity / prandtl * step.interval / metal::max(inertia * material.heat_capacity, FLT_MIN);
     const float glowing = 18.0F * stefan_boltzmann * material.emissivity * step.interval / metal::max(material.density * grain.diameter * material.heat_capacity, FLT_MIN);
     return {

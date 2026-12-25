@@ -189,7 +189,8 @@ Owners in order: compiler, swift-format, SwiftLint, `ast-grep`, review:
 Owners in order: compiler warnings of `.config/cmake/package.cmake`, clang-tidy check, `CustomChecks` matcher, `ast-grep`, review:
 - `CustomChecks` matchers run as `custom-*` checks, naming included, and hold each shape whose test reads a type
 - `ast-grep` keeps what a matcher cannot see (macros, Metal) and shapes one syntax tree shows (alias, loop, generic arm beside named ones)
-- Metal shaders take the compiler, its analyzer, and a search of AIR for recursion through `nx check <project>`
+- Metal shaders take the compiler, a search of AIR for recursion and for loops past an instruction limit, and the static analyzer through `nx check <project>`
+- `nx run-many -t check--metal -- <path>` checks the shaders below a path, or those that include a header there
 
 ### [04.8]-[CROSS_LANGUAGE]
 

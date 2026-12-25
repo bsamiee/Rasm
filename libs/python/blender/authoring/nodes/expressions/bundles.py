@@ -1,37 +1,33 @@
-"""Typed bundle construction and item access."""
-
-from collections.abc import Mapping
-from itertools import starmap
+"""Bundles of named values and access to one item."""
 
 import bpy
 from expression import Some
+import msgspec
 
-from rasm.nodes.expressions.regions import project_sockets, wire_sockets
-from rasm.nodes.expressions.terms import Expr, Term
+from rasm.nodes.expressions.regions import items, projected, wired
+from rasm.nodes.expressions.terms import Expr, Term, widest
 from rasm.nodes.interfaces.sockets import base_socket, DATA_TYPES, StructureType
-from rasm.nodes.interfaces.zones import SocketItem, ZoneItems, ZoneSection
+from rasm.nodes.interfaces.zones import ZoneItems, ZoneSection
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def combine_bundle(items: Mapping[str, tuple[type[bpy.types.NodeSocket], Term]], /, *, define_signature: bool = False) -> Expr:
-    """Pack named values into a typed bundle."""
-    ports = tuple((SocketItem(name, kind), term) for name, (kind, term) in items.items())
+def combine_bundle(values: msgspec.Struct, /, *, define_signature: bool = False) -> Expr:
+    """Packs a record of terms into one link."""
     return Expr(
         kind=bpy.types.NodeCombineBundle,
-        inputs=wire_sockets(ZoneSection.BUNDLE, ports),
+        inputs=wired(ZoneSection.BUNDLE, values),
         members={"define_signature": define_signature},
-        content=Some(ZoneItems.of(ZoneSection.BUNDLE, (item for item, _ in ports))),
+        content=Some(ZoneItems.of(ZoneSection.BUNDLE, items(values))),
         socket="Bundle",
         socket_type=bpy.types.NodeSocketBundle,
     )
 
 
-def separate_bundle(bundle: Expr, items: Mapping[str, type[bpy.types.NodeSocket]], /, *, define_signature: bool = False) -> Mapping[str, Expr]:
-    """Return the output expression for each named bundle item."""
-    ports = tuple(starmap(SocketItem, items.items()))
-    root = Expr(kind=bpy.types.NodeSeparateBundle, inputs=(("Bundle", bundle),), members={"define_signature": define_signature}, content=Some(ZoneItems.of(ZoneSection.BUNDLE, ports)))
-    return project_sockets(root, ZoneSection.BUNDLE, ports)
+def separate_bundle[S: msgspec.Struct](bundle: Expr, values: S, /, *, define_signature: bool = False) -> S:
+    """Reads a bundle back as a record, whose terms give the type of each item."""
+    content = ZoneItems.of(ZoneSection.BUNDLE, items(values))
+    return projected(values, Expr(kind=bpy.types.NodeSeparateBundle, inputs=(("Bundle", bundle),), members={"define_signature": define_signature}, content=Some(content)), ZoneSection.BUNDLE)
 
 
 def get_bundle_item(bundle: Expr, path: Term, socket_type: type[bpy.types.NodeSocket], /, *, remove: Term = False, structure_type: StructureType = "AUTO") -> Expr:
@@ -47,13 +43,12 @@ def get_bundle_item(bundle: Expr, path: Term, socket_type: type[bpy.types.NodeSo
     )
 
 
-def store_bundle_item(bundle: Expr, path: Term, item: Term, socket_type: type[bpy.types.NodeSocket], /, *, structure_type: StructureType = "AUTO") -> Expr:
+def store_bundle_item(bundle: Expr, path: Term, item: Term, /, *, structure_type: StructureType = "AUTO") -> Expr:
     """Store a value at the given bundle path."""
-    base = base_socket(socket_type)
     return Expr(
         kind=bpy.types.NodeStoreBundleItem,
         inputs=(("Bundle", bundle), ("Path", path), ("Item", item)),
-        members={"socket_type": DATA_TYPES[base], "structure_type": structure_type},
+        members={"socket_type": DATA_TYPES[widest(item)], "structure_type": structure_type},
         socket="Bundle",
         socket_type=bpy.types.NodeSocketBundle,
     )

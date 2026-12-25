@@ -33,8 +33,10 @@ public record PixelKernel {
     public ReadOnlyMemory<byte> Parameters { get => _parameters; init => _parameters = value.ToArray(); }
     public Seq<(int Offset, PixelPass Plane)> Planes { get; init; } = [];
     public Seq<PixelTable> Tables { get; init; } = [];
+    public Seq<(int Index, uint Value)> Constants { get; init; } = [];
     public long Taps { get; init; } = 1L;
     public Option<PixelExtent> Block { get; init; }
+    public Option<PixelExtent> Group { get; init; }
     public bool SupportsRegions { get; init; }
 
     public PixelKernel(Assembly library, string entry, ReadOnlyMemory<byte> parameters = default) : this(library, entry, parameters.ToArray()) { }

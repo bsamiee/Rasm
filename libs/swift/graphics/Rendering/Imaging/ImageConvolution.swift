@@ -42,7 +42,10 @@ public struct ImageConvolution: Sendable {
     }
 
     func sweep(weights: any MTLBuffer, into target: any MTLTexture, reading source: any MTLTexture, function: String? = nil, parameters: Pass.Argument? = nil) throws(RenderingError) -> Pass {
+        let taps = Int(size.x) * Int(size.y)
         try ImageGPU.requireDisjoint([source], from: target)
+        try RenderingError.require(taps <= Convolution.tapLimit, .capacity(taps, limit: Convolution.tapLimit))
+        try ImageGPU.requireWork(weights.length / MemoryLayout<Float>.stride, into: target)
         try RenderingError.require(Int(origin.x) + target.width + Int(size.x) - 1 <= Int(Int32.max) && Int(origin.y) + target.height + Int(size.y) - 1 <= Int(Int32.max), .parameters)
         let group = tile
         let extent = MTLSize(width: target.width, height: target.height, depth: 1)
@@ -53,8 +56,8 @@ public struct ImageConvolution: Sendable {
 
     func sharesWindow(with other: Self) -> Bool { size == other.size && origin == other.origin && across == other.across && down == other.down }
 
-    static func gaussianWeights(sigma: Double, maximumReach: Int) -> [Float] {
-        let reach = Int(min(ceil(3 * sigma), Double(maximumReach)))
+    static func gaussianWeights(sigma: Double) -> [Float] {
+        let reach = Int(ceil(3 * sigma))
         switch reach {
         case 0: return [1]
         default:
@@ -67,15 +70,27 @@ public struct ImageConvolution: Sendable {
         }
     }
 
-    static func smooth(_ sigma: Double, in image: any MTLTexture, maximumReach: Int, border: TextureWrapMode = .clamp) throws(RenderingError) -> [Pass] {
-        let weights = gaussianWeights(sigma: sigma, maximumReach: maximumReach)
-        switch weights.count {
-        case 1: return []
+    static func smooth(_ sigma: Double, in image: any MTLTexture, border: TextureWrapMode = .clamp) throws(RenderingError) -> [Pass] {
+        try RenderingError.require(sigma.isFinite && sigma >= 0, .parameters)
+        let halvings = border == .clamp && sigma > 4 ? min(max(1, Int(log2(sigma / 3))), max(0, Int(log2(Double(min(image.width, image.height)))) - 5)) : 0
+        let reduced: (passes: [Pass], texture: any MTLTexture) = halvings > 0 ? try ImagePyramid.level(halvings, of: image, reduction: .average, format: image.pixelFormat) : ([], image)
+        func weights(_ extent: Int, _ held: Int) throws(RenderingError) -> [Float] {
+            let scale = Double(extent) / Double(held)
+            let resampling = halvings > 0 ? (5 * scale * scale - 1) / 12 : 0
+            let spread = max(0, sigma * sigma - resampling).squareRoot() / scale
+            try RenderingError.require(spread <= Double((Convolution.tapLimit - 1) / 6), .parameters)
+            return gaussianWeights(sigma: spread)
+        }
+        switch sigma {
+        case 0: return []
         default:
-            let scratch = try ImageGPU.surface(image, format: image.pixelFormat)
-            let axis = try Self(size: SIMD2(Int32(weights.count), 1), weights: weights, across: border, down: border)
-            let buffer = try image.device.buffer(copying: weights.span)
-            return try [axis.sweep(weights: buffer, into: scratch, reading: image), axis.transposed.sweep(weights: buffer, into: image, reading: scratch)]
+            let scratch = try ImageGPU.surface(reduced.texture, format: image.pixelFormat)
+            let row = try weights(image.width, reduced.texture.width)
+            let column = try weights(image.height, reduced.texture.height)
+            let across = try Self(size: SIMD2(Int32(row.count), 1), weights: row, across: border, down: border)
+            let down = try Self(size: SIMD2(1, Int32(column.count)), weights: column, across: border, down: border)
+            let enlarged = halvings > 0 ? [ImageGPU.kernel("cubic_upsample", into: image, reading: [reduced.texture])] : []
+            return try reduced.passes + [across.pass(from: reduced.texture, into: scratch), down.pass(from: scratch, into: reduced.texture)] + enlarged
         }
     }
 
@@ -89,35 +104,5 @@ public struct ImageConvolution: Sendable {
         let parameters = AdaptiveSharpenParameters(
             luminance: .init(x: luminance.x, y: luminance.y, z: luminance.z), amount: amount, radius: radius, onset: contrast.lowerBound, ceiling: contrast.upperBound)
         return ImageGPU.kernel("adaptive_sharpen", into: target, reading: [source], buffers: [.value(parameters)])
-    }
-
-    public static func features(from source: any MTLTensor, weights: any MTLTensor, bias: any MTLTensor, negativeSlope: Float, into target: any MTLTensor) throws(RenderingError) -> Pass {
-        let tensors = [source, weights, bias, target]
-        try RenderingError.require(tensors.allSatisfy { $0.device === target.device }, .sameDevice)
-        try RenderingError.require(!tensors.dropLast().contains { StorageIdentity.overlaps($0, target) }, .disjointStorage)
-        try RenderingError.require(negativeSlope.isFinite && tensors.allSatisfy { $0.dataType == .float32 && $0.usage.contains(.compute) }, .parameters)
-        let input = source.dimensions.extents
-        let filter = weights.dimensions.extents
-        let output = target.dimensions.extents
-        let (width, height, kernel) = (Convolution.featureWidth, Convolution.featureHeight, Convolution.featureKernel)
-        func count(_ extent: Int, _ block: Int) -> Int { 1 + (extent - 1) / block }
-        try RenderingError.require(tensors.allSatisfy { $0.dimensions.rank > 0 && $0.dimensions.extents.allSatisfy { (1...Int(Int32.max)).contains($0) } }, .parameters)
-        let channels = output[0]
-        try RenderingError.require(bias.dimensions.extents == [channels], .parameters)
-        let bands = count(channels, Convolution.featureChannels)
-        let (shader, groups): (String, MTLSize)
-        switch input.count {
-        case 2 where filter == [channels, input[0]] && output == [channels, input[1]]:
-            shader = "dense_layer"
-            groups = MTLSize(width: bands, height: count(input[1], width * height), depth: 1)
-        case 4 where filter == [channels, input[0], kernel, kernel] && output == [channels, input[1] - kernel + 1, input[2] - kernel + 1, input[3]]:
-            try RenderingError.require(bands <= Int(Int32.max) / output[3], .parameters)
-            shader = "convolution_layer"
-            groups = MTLSize(width: count(output[1], width), height: count(output[2], height), depth: bands * output[3])
-        default: throw .init(.unmet(.parameters))
-        }
-        return Pass(
-            shader, bindings: Pass.bindings(buffers: [.tensor(source), nil, .tensor(weights), .tensor(bias), .tensor(target), .value(negativeSlope)]), library: .rendering,
-            grid: .cooperative(groups, simdgroups: Convolution.featureSIMDGroups))
     }
 }

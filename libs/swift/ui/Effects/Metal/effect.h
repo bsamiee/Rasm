@@ -13,53 +13,27 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-struct Site {
-    float4 bounds;
-    float2 position;
-    float pixel;
-    metal_display_encoding encoding;
-    half4 color;
-    const device half4* colors;
-    const device uchar* payload;
-    metal::texture2d<half> image;
+struct Sampled_layer {
+    SwiftUI::Layer view;
+    metal::texture2d<half> picture;
+    float2 scale;
+    bool stored;
 
-    auto extent() const -> float2 { return metal::max(bounds.zw, float2(1e-4F)); }
-
-    auto uv() const -> float2 { return (position - bounds.xy) / extent(); }
-
-    auto centered() const -> float2 { return position - bounds.xy - 0.5F * bounds.zw; }
-
-    auto half_size() const -> float2 { return metal::max(0.5F * bounds.zw, float2(1e-4F)); }
-
-    auto place() const -> Coverage_place { return {bounds, position, pixel, encoding, image}; }
-
-    auto center() const -> half4 { return color; }
-
-    auto straight(const uint index) const -> float4 { return unpremultiply(float4(colors[index])); }
-
-    auto light(const uint index) const -> float3 { return display_decoded(straight(index).rgb, encoding); }
-
-    auto linear(const half4 stored) const -> float4 { return display_decoded_premultiplied(float4(stored), encoding); }
-
-    auto shown(const float4 light) const -> half4 { return half4(display_encoded_premultiplied(light, encoding)); }
-
-    template <typename T>
-    auto items() const -> const device T* {
-        return reinterpret_cast<const device T*>(payload);
+    auto sample(const float2 position) const -> half4 {
+        constexpr metal::sampler linear(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
+        return stored ? picture.sample(linear, position * scale) : view.sample(position);
     }
 };
 
 struct Layer_site {
     Site site;
-    SwiftUI::Layer layer;
+    Sampled_layer layer;
 
     operator Site() const { return site; }
 
-    auto place() const -> Coverage_place { return site.place(); }
+    auto sample(const float2 at) const -> half4 { return swiftui_contains(at, site.bounds) ? layer.sample(at) : half4(0.0H); }
 
-    auto sample(const float2 at) const -> half4 { return swiftui_sample_inside(layer, at, site.bounds); }
-
-    auto clamped(const float2 at) const -> half4 { return swiftui_sample_clamped(layer, at, site.bounds); }
+    auto clamped(const float2 at) const -> half4 { return layer.sample(metal::clamp(at, site.bounds.xy, site.bounds.xy + site.bounds.zw)); }
 
     auto clamped_linear() const {
         const float2 inset = 0.5F * metal::min(float2(site.pixel), site.bounds.zw);
@@ -81,6 +55,10 @@ struct Limit_share {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [LIMITS]
+
+static inline auto neutral(const shader_limit limit) -> bool {
+    return limit.mix >= 1.0F && limit.coverage.kind == shader_coverage_kind_constant && limit.coverage.inverted == 0U && limit.coverage.shape.x >= 1.0F && replaces(limit.blending.mode);
+}
 
 static inline auto dissolve_at(const Site at, const uint seed) -> float { return dissolve_threshold(uint2(int2(metal::floor((at.position - at.bounds.xy) / at.pixel))), seed); }
 
@@ -121,9 +99,7 @@ template <typename Warp>
 
 template <typename At>
 [[gnu::always_inline]] static inline auto share_of(const At at, const shader_limit limit, const metal::texture2d<half> mask) -> Limit_share {
-    const Coverage_place place = at.place();
-    const Coverage_place coverage{place.bounds, place.position, place.pixel, place.encoding, mask};
-    return {limit.mix * covered(limit.coverage, coverage, [&] { return at.center(); }), limit.blending};
+    return {limit.mix * covered(limit.coverage, with<&Site::image>(Site(at), mask), [&] { return at.center(); }), limit.blending};
 }
 
 template <typename Effect, typename At>
@@ -141,7 +117,7 @@ template <typename Effect, typename At>
     -> half4 {
     const auto missing = [&] { return at.center(); };
     const auto held = [&](const Effect effect) {
-        return load_record<shader_limit>(limit, limit_size, missing, [&](const shader_limit found) { return limited(effect, at, share_of(at, found, mask)); });
+        return load_record<shader_limit>(limit, limit_size, missing, [&](const shader_limit found) { return neutral(found) ? effect(at) : limited(effect, at, share_of(at, found, mask)); });
     };
     return load_record<Effect>(record, size, missing, held);
 }
@@ -150,21 +126,15 @@ template <typename Effect, typename At>
 
 [[gnu::always_inline]] static inline auto view_site(
     const float2 position, const half4 color, const float4 bounds, const device uchar* const payload, const device half4* const palette, const metal::texture2d<half> image) -> Site {
-    return {bounds, position, swiftui_pixel_width(position), swiftui_display_encoding(palette[0], palette[1]), color, palette + 2, payload, image};
+    return {bounds, position, swiftui_pixel_width(position), swiftui_display_encoding(palette[0], palette[1]), image, color, palette + 2, payload};
 }
 
 [[gnu::always_inline]] static inline auto view_site(
     const float2 position, const SwiftUI::Layer layer, const float4 bounds, const device uchar* const payload, const device half4* const palette, const metal::texture2d<half> image) -> Layer_site {
-    return {view_site(position, half4(0.0H), bounds, payload, palette, image), layer};
+    return {view_site(position, half4(0.0H), bounds, payload, palette, image), {layer, {}, float2(0.0F), false}};
 }
 
 // --- [TEXTURES]
-
-static inline auto texture_layer(const uint2 extent, const metal::texture2d<half> source, const shader_effect_frame frame) -> SwiftUI::Layer {
-    const float2 scale = 1.0F / (float2(extent) * frame.pixel);
-    const float2 texel = 0.5F / float2(source.get_width(), source.get_height());
-    return {source, {float2(scale.x, 0.0F), float2(0.0F, scale.y), float2(0.0F), texel, 1.0F - texel}};
-}
 
 static inline auto texture_layer_site(const uint2 pixel,
     const uint2 extent,
@@ -173,15 +143,13 @@ static inline auto texture_layer_site(const uint2 pixel,
     const shader_effect_frame frame,
     const device half4* const colors,
     const device uchar* const payload) -> Layer_site {
-    const float2 position = (float2(pixel) + 0.5F) * frame.pixel;
-    const SwiftUI::Layer layer = texture_layer(extent, source, frame);
-    return {{float4(float2(0.0F), float2(extent) * frame.pixel), position, frame.pixel, frame.encoding, half4(0.0H), colors, payload, image}, layer};
+    const float2 size = float2(extent) * frame.pixel;
+    return {{float4(float2(0.0F), size), shading::sample_position(pixel) * frame.pixel, frame.pixel, frame.encoding, image, half4(0.0H), colors, payload}, {{}, source, 1.0F / size, true}};
 }
 
 template <typename Effect, typename = decltype(metal::declval<const Effect>()(metal::declval<Site>()))>
 static inline auto image_site(const Layer_site at, int) -> Site {
-    const auto [bounds, position, pixel, encoding, color, colors, payload, image] = at.site;
-    return {bounds, position, pixel, encoding, at.layer.sample(position), colors, payload, image};
+    return with<&Site::color>(at.site, metal::is_null_texture(at.layer.picture) ? half4(1.0H) : at.layer.sample(at.site.position));
 }
 
 template <typename Effect>
@@ -198,14 +166,7 @@ template <typename Effect>
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 template <typename Input, typename Effect>
-[[stitchable]] half4 view_effect(
-    const float2 position, const Input input, const float4 bounds, const device void* const record, const int size, const device half4* const palette, const int, const metal::texture2d<half> image) {
-    const auto at = view_site(position, input, bounds, step_after<Effect>(record), palette, image);
-    return load_record<Effect>(record, size, [&] { return at.center(); }, [&](const Effect effect) { return effect(at); });
-}
-
-template <typename Input, typename Effect>
-[[stitchable]] half4 limited_view_effect(const float2 position,
+[[stitchable]] half4 view_effect(const float2 position,
     const Input input,
     const float4 bounds,
     const device void* const record,
@@ -218,9 +179,7 @@ template <typename Input, typename Effect>
     return applied<Effect>(view_site(position, input, bounds, step_after<Effect>(record), palette, image), record, size, image, limit, limit_size);
 }
 
-#define INSTANTIATE_EFFECT(name, input, ...) \
-    INSTANTIATE_STITCHABLE(name, view_effect, input, __VA_ARGS__); \
-    INSTANTIATE_STITCHABLE("limited_" name, limited_view_effect, input, __VA_ARGS__)
+#define INSTANTIATE_EFFECT(name, input, ...) INSTANTIATE_STITCHABLE(name, view_effect, input, __VA_ARGS__)
 
 template <typename Effect>
 [[kernel]] void image_effect(const metal::texture2d<half, metal::access::write> output [[texture(0)]],

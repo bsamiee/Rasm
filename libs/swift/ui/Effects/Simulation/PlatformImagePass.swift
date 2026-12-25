@@ -80,14 +80,13 @@ public enum PlatformImagePass: Sendable {
         let width = destination.width
         let height = destination.height
         let cache = try session.resources(of: BounceHistory.self, for: (width, height, radiusPixels, radiusWorld), in: graph) { allocator throws(RenderingError) in
-            let frame: () throws(RenderingError) -> BounceHistory.Frame = { () throws(RenderingError) in
-                BounceHistory.Frame(
-                    mean: try allocator.texture(width: width, height: height, pixelFormat: .rgba16Float, label: "Bounce.Mean"),
-                    state: try allocator.texture(width: width, height: height, pixelFormat: .rgba16Float, label: "Bounce.State"),
-                    distance: try allocator.texture(width: width, height: height, pixelFormat: .r32Float, label: "Bounce.Distance"), eye: eye)
-            }
-            return BounceHistory(
-                frames: AlternatingFrames(held: try frame(), next: try frame()),
+            try BounceHistory(
+                frames: AlternatingFrames { () throws(RenderingError) in
+                    BounceHistory.Frame(
+                        mean: try allocator.texture(width: width, height: height, pixelFormat: .rgba16Float, label: "Bounce.Mean"),
+                        state: try allocator.texture(width: width, height: height, pixelFormat: .rgba16Float, label: "Bounce.State"),
+                        distance: try allocator.texture(width: width, height: height, pixelFormat: .r32Float, label: "Bounce.Distance"), eye: eye)
+                },
                 sample: try allocator.texture(width: width, height: height, pixelFormat: .rgba16Float, label: "Bounce.Sample"),
                 seeds: try allocator.seedArguments(MTLSize(width: width, height: height, depth: 1), label: "Bounce.Seeds"))
         }

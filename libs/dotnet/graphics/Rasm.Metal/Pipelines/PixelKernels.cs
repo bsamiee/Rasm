@@ -77,6 +77,15 @@ internal static class PixelKernels {
                     select encoded.Record.Called("shape_vignette", encoded.Instructions),
             },
             PositionalOperation.Matte matte => Parameters.Of(bind => new Matte_parameters { table = bind(matte.Table) }).Called(matte),
+            PositionalOperation.ChromaKey key => Parameters.Of(new Chroma_key {
+                screen = key.Screen.Linear.AsVector3(), strength = key.Screen.Linear.W, width = key.Width, softness = key.Softness,
+                chroma_onset = key.Chroma.Low, chroma_full = key.Chroma.High, spill = key.Spill, spill_width = key.SpillWidth, spill_softness = key.SpillSoftness,
+                luminance = key.Working.Luminance,
+            }).Called(key),
+            PositionalOperation.ThresholdMatte matte => Parameters.Of(new Threshold_matte {
+                foreground = matte.Foreground, background = matte.Background, threshold = matte.Threshold, softness = matte.Softness, luminance = matte.Working.Luminance,
+            }).Called(matte),
+            PositionalOperation.ColorFill fill => Parameters.Of(new Color_fill { color = fill.Color, blending = fill.Space.Parameters(fill.Mode), seed = fill.Seed }).Called(fill),
             PositionalOperation.WorldPosition world => Parameters.Of(new World_position_parameters { camera = world.Camera.Parameters(), axes = world.Axes }).Called(world),
             PositionalOperation.PhotonNoise noise =>
                 from response in Fault.Unless(noise.Response.ForAll(static profile =>
@@ -96,9 +105,7 @@ internal static class PixelKernels {
             PositionalOperation.PictureGrain grain => Films.Grained(grain).Called(grain),
             PositionalOperation.BrightPass bright => Parameters.Of(bright.Parameters()).Called(bright),
             PositionalOperation.PictureDamage damage => Films.Worn(damage.Wear).Map(units => Films.Damaged(damage).Called(damage, taps: units)),
-            PositionalOperation.FlickerGain flicker => Parameters.Of(new Flicker_gain {
-                depth = flicker.Depth, position = flicker.Position, octaves = flicker.Flutter.Parameters(), seed = flicker.Seed.Parameters(),
-            }).Called(flicker, taps: 2L * flicker.Flutter.Parameters().Folds),
+            PositionalOperation.FlickerGain flicker => Parameters.Of(bind => new Flicker_gain { stops = bind(flicker.Stops) }).Called(flicker),
             PositionalOperation.Channels channels => Parameters.Of(bind => new Channels_parameters {
                 source = bind(channels.Source), red = channels.Red.Code(), green = channels.Green.Code(), blue = channels.Blue.Code(), alpha = channels.Alpha.Code(),
             }).Called(channels),

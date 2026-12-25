@@ -13,6 +13,7 @@ public enum ImageSampling: Sendable {
     case tileTones(TileTonesParameters)
     case clipping(ClippingSamples)
     case meter(MeteringSamples, bounds: any MTLTexture)
+    case adaptedExposure(ExposureAdaptation, previous: any MTLTexture)
     case statistic(ReducedValue)
     case ranks
     case paletteLabels(means: any MTLTexture)
@@ -49,6 +50,7 @@ public enum ImageSampling: Sendable {
             case .peakKey(_, let finest, let fine, let coarse, let coarsest, let brightest): ([source, finest, fine, coarse, coarsest], [brightest])
             case .geometryKey(_, let depth): ([source] + (depth.map { [$0] } ?? []), [])
             case .meter(_, let bounds): ([source], [bounds])
+            case .adaptedExposure(_, let previous): ([source, previous], [])
             case .paletteLabels(let means): ([source], [means])
             case .skyKey(let profile): ([source], [profile])
             case .skyRefine(let matte): ([source], [matte])
@@ -72,6 +74,9 @@ public enum ImageSampling: Sendable {
         case .meter(let record, let bounds):
             try RenderingError.require(bounds.width >= 2, .parameters)
             return ImageGPU.kernel("metering_samples", into: target, reading: [source, bounds], buffers: [.value(record)])
+        case .adaptedExposure(let record, let previous):
+            try RenderingError.require(record.least <= record.most, .parameters)
+            return ImageGPU.kernel("exposure_adapted", into: target, reading: [source, previous], buffers: [.value(record)])
         case .statistic(let record):
             try RenderingError.require(source.width >= 2 && target.width == 1 && target.height == 1, .parameters)
             return ImageGPU.kernel("reduced_value", into: target, reading: [source], buffers: [.value(record)])

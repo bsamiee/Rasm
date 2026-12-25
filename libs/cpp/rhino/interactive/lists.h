@@ -646,6 +646,8 @@ typedef struct rhino_field {
     rhino_range scalars;
 } rhino_field;
 
+enum : uint32_t { rhino_burst_most_points = 1U << 16U };
+
 typedef struct rhino_burst {
     rhino_place at;
     double span;

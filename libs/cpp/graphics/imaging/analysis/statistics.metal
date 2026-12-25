@@ -122,9 +122,9 @@ INSTANTIATE_KERNEL("reduced_value", measured_texels, Reduced_value);
     const auto boundary = [&](const uint2 at) { return at * extent / grid; };
     const uint2 start = boundary(tile);
     const uint2 span = boundary(tile + 1U) - start;
-    const uint stride = size.x * size.y;
+    const Worker worker{index, size.x * size.y};
     const auto observed = [&](const auto initial, const auto include) {
-        return fold_share<tone_pixels>(span.x * span.y, index, stride, initial, [&](const uint offset, const auto held) __attribute__((always_inline)) {
+        return fold_share<tone_pixels>(span.x * span.y, worker, initial, [&](const uint offset, const auto held) __attribute__((always_inline)) {
             const float4 color = covered_color(source.read(start + uint2(offset % span.x, offset / span.x)), 1U);
             const float y = metal::dot(color.rgb, float3(parameters.luminance));
             return color.a > 0.0F && metal::isfinite(y) ? include(held, metal::saturate(y)) : held;
@@ -134,11 +134,11 @@ INSTANTIATE_KERNEL("reduced_value", measured_texels, Reduced_value);
         const float2 none(-INFINITY);
         const auto greater = [](const float2 left, const float2 right) { return metal::max(left, right); };
         const float2 own = observed(none, [](const float2 held, const float y) { return metal::max(held, float2(-y, y)); });
-        const float2 ends = group_reduced(own, none, extrema, merged, wave, waves, [](const float2 value) { return metal::simd_max(value); }, greater);
+        const float2 ends = group_reduced(own, none, extrema, merged, {wave, waves}, [](const float2 value) { return metal::simd_max(value); }, greater);
         return float2(-ends.x, ends.y);
     };
     const auto ranked = [&] {
-        cumulative_histogram(counts, cumulative, index, stride, wave, [&](const auto vote) {
+        cumulative_histogram(counts, cumulative, worker, wave, [&](const auto vote) {
             return observed(0U, [&](const uint, const float y) { return vote(uint(metal::powr(y, 1.0F / display_gamma) * float(tone_bins - 1U) + 0.5F), 1U); });
         });
         const auto quantile = [&](const float share) {
@@ -159,7 +159,7 @@ INSTANTIATE_KERNEL("reduced_value", measured_texels, Reduced_value);
     threadgroup metal::atomic_uint sums[words];
     const uint4 place = pcg(uint4(position, source.get_width(), source.get_height()));
     const uint4 partial = metal::simd_sum(pcg(as_type<uint4>(source.read(position)) ^ place));
-    add_tallies(digest, sums, words, index, size.x * size.y, [&](const auto held) {
+    add_tallies(digest, sums, words, {index, size.x * size.y}, [&](const auto held) {
         each(Steps<words>(metal::simd_is_first() ? words : 0U), [&](const uint word) { return metal::atomic_fetch_add_explicit(&held[word], partial[word], metal::memory_order_relaxed); });
     });
 }
@@ -182,7 +182,11 @@ INSTANTIATE_KERNEL("reduced_value", measured_texels, Reduced_value);
     const uint2 position = grid_position();
     const float4 seen = measured.read(position);
     const float4 held = previous.read(position);
-    output.write(seen.a > 0.0F ? float4(float3(adapted_level(held.a > 0.0F ? held.x : NAN, seen.x, parameters)), 1.0F) : held, position);
+    const float wanted = metal::clamp(seen.x, parameters.least, parameters.most);
+    const float seconds = wanted > held.x ? parameters.brightening : parameters.darkening;
+    const bool carried = held.a > 0.0F && metal::isfinite(held.x) && parameters.elapsed > 0.0F && seconds > 0.0F;
+    const float level = carried ? metal::mix(wanted, held.x, metal::exp(-parameters.elapsed / seconds)) : wanted;
+    output.write(seen.a > 0.0F ? float4(float3(level), 1.0F) : held, position);
 }
 
 [[kernel]] void palette_labels(metal::texture2d<float, metal::access::write> output [[texture(0)]],
@@ -191,7 +195,7 @@ INSTANTIATE_KERNEL("reduced_value", measured_texels, Reduced_value);
     const uint index [[thread_index_in_threadgroup]],
     const uint2 size [[threads_per_threadgroup]]) {
     threadgroup float4 centers[palette_capacity];
-    const auto center_at = cached_table(centers, means, index, size.x * size.y);
+    const auto center_at = cached_table(centers, means, {index, size.x * size.y});
     const uint entries = means.get_width();
     const uint2 position = grid_position();
     const float4 color = colors.read(position);
@@ -205,9 +209,8 @@ INSTANTIATE_KERNEL("reduced_value", measured_texels, Reduced_value);
     output.write(found ? float4(float(nearest), shading::sample_position(position) / float2(texture_extent(output)), 1.0F) : float4(-1.0F, 0.0F, 0.0F, 0.0F), position);
 }
 
-[[kernel]] void chart_patches(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    metal::texture2d<float, metal::access::read> source [[texture(1)]],
-    constant Chart_patches& parameters [[buffer(0)]]) {
+[[kernel]] void chart_patches(
+    metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> source [[texture(1)]], constant Chart_patches& parameters [[buffer(0)]]) {
     const uint2 position = grid_position();
     const uint2 grid(uint(parameters.columns), output.get_width() / uint(parameters.columns));
     const uint2 taps = uint2(metal::clamp(int2(parameters.taps_across, parameters.taps_down), int2(1), int2(chart_patch_taps)));

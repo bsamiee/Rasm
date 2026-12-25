@@ -1,33 +1,24 @@
-"""Read exposure and transport attributes from a mesh."""
+"""Read geometry attributes in a shader."""
+
+from collections.abc import Mapping
+from typing import Final
 
 import bpy
 
 from rasm.nodes.expressions.terms import Expr
 
+# --- [VALUES] ---------------------------------------------------------------------------
+
+_OUTPUTS: Final[Mapping[type[bpy.types.NodeSocket], str]] = {bpy.types.NodeSocketFloat: "Fac", bpy.types.NodeSocketVector: "Vector", bpy.types.NodeSocketColor: "Color"}
+
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def geometry_mask(name: str, /) -> Expr:
-    """Reads the scalar value of a geometry attribute, with zero for a missing attribute."""
-    return Expr(kind=bpy.types.ShaderNodeAttribute, members={"attribute_type": "GEOMETRY", "attribute_name": name}, socket="Fac")
-
-
-def transport_inputs(prefix: str, /) -> dict[str, Expr]:
-    """Reads the face fields published by a transport exposure as porous material arguments."""
-    fields = {
-        "film_m": "film",
-        "pore_saturation": "absorbed",
-        "pore_solute_kg_m2": "pore_solute",
-        "dissolved_kg_m2": "dissolved",
-        "residue_kg_m2": "residue",
-        "flow_speed_m_s": "velocity",
-        "wet_contact_s": "contact",
-        "received_water_m": "received_water",
-        "received_solute_kg_m2": "received_solute",
-    }
-    return {port: geometry_mask(f"{prefix}_{field}") for port, field in fields.items()} | {"flow_direction": geometry_mask(f"{prefix}_direction").at("Vector", bpy.types.NodeSocketVector)}
+def geometry_attribute(name: str, kind: type[bpy.types.NodeSocket] = bpy.types.NodeSocketFloat, /) -> Expr:
+    """Reads a geometry attribute as the socket type it feeds, zero where the geometry lacks it."""
+    return Expr(kind=bpy.types.ShaderNodeAttribute, members={"attribute_type": "GEOMETRY", "attribute_name": name}, socket=_OUTPUTS[kind], socket_type=kind)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["geometry_mask", "transport_inputs"]
+__all__ = ["geometry_attribute"]

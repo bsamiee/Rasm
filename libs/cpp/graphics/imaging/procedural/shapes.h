@@ -5,6 +5,7 @@
 #include "../../shading/fields.h"
 #include "../../shading/hash.h"
 #include "../../shading/noise.h"
+#include "../../shading/parameter.h"
 #include "../../shading/primitives.h"
 #include "../../shading/scatter.h"
 
@@ -29,9 +30,9 @@ typedef struct Bolt_path {
 } Bolt_path;
 
 typedef struct Bolt_field {
-    metal_packed_float3x2 frame;
-    float reach;
-    float gain;
+    metal_packed_float3x2 frame MEANING("Pixels, counted from the corner of the picture, to places of the bolt");
+    float reach MEANING("Distance over which air lets 1/e of the light through");
+    float gain MEANING("Light at the edge of a stroke over that of its core");
 } Bolt_field;
 
 typedef struct Shape_layer {
@@ -65,6 +66,7 @@ static_assert(__builtin_offsetof(Bolt_path, depth) == 28U && __builtin_offsetof(
 static_assert(__builtin_offsetof(Shape_layer, gate) == 24U && __builtin_offsetof(Shape_layer, band) == 140U);
 
 #ifdef __METAL_VERSION__
+constexpr constant float bolt_unevenness = 0.22F;
 
 struct Bolt_subfork {
     float2 start;
@@ -100,67 +102,57 @@ static inline auto bolt_channel(const Bolt_path parameters, const int node) -> f
     return bolt_vertex<bolt_limit_levels>(parameters, int2(node, 0), float2(0.0F, parameters.length), float2(0.0F, -1.0F), 2.0F * parameters.length);
 }
 
+static inline auto bolt_trunk_share(const int node) -> float { return 1.0F - bolt_unevenness * float(node) / float(1 << bolt_limit_levels); }
+
 static inline auto bolt_trunk_radius(const Bolt_path parameters, const int node) -> float {
-    constexpr int channel = 1 << bolt_limit_levels;
-    const float pulse = 0.78F + 0.44F * bolt_draw(parameters, int3(node, 0, 4));
-    return 0.5F * parameters.thickness * pulse * (1.0F - 0.22F * float(node) / float(channel));
+    return 0.5F * parameters.thickness * bolt_trunk_share(node) * (1.0F + bolt_unevenness * (2.0F * bolt_draw(parameters, int3(node, 0, 4)) - 1.0F));
 }
 
 static inline auto bolt_branch_radius(const Bolt_path parameters, const float scale, const int node) -> float {
-    constexpr int forks = 1 << bolt_limit_forks;
-    const float remain = metal::max(1.0F - float(node) / float(forks), 0.0F);
-    return 0.44F * parameters.taper * parameters.thickness * scale * remain * remain;
+    const float remain = 1.0F - float(node) / float(1 << bolt_limit_forks);
+    return 0.5F * parameters.taper * parameters.thickness * scale * remain * remain;
 }
 
 static inline auto bolt_subfork(const Bolt_path parameters, const int index) -> Bolt_subfork {
     constexpr int channel = 1 << bolt_limit_levels;
     constexpr int forks = 1 << bolt_limit_forks;
     constexpr int primary_count = (1 << 3) - 1;
+    constexpr float halved = M_SQRT1_2_F;
     const bool primary = index <= primary_count;
     const int twig = index - primary_count - 1;
     const int parent = 1 + twig % primary_count;
-    const uint seed = seeded(parameters.seed);
-    const auto active = [&](const int id, const float chance) { return unit_draws(int4(id, 0, 0, 3), seed).x < parameters.chance * chance; };
-    const auto turned = [&](const int id, const float base, const float spread) {
-        const float sign = metal::select(-1.0F, 1.0F, id % 2 == 0);
-        return bearing(sign * parameters.spread * metal::fma(spread, bolt_draw(parameters, int3(id, 0, 1)), base));
-    };
+    const auto fixed = [&](const int id) { return unit_draws(int4(id, 0, 0, 3), seeded(parameters.seed)); };
+    const auto varied_by = [&](const int id, const int stream) { return 0.5F + bolt_draw(parameters, int3(id, 0, stream)); };
+    const auto turned = [&](const int id) { return bearing((id % 2 == 0 ? 1.0F : -1.0F) * parameters.spread * varied_by(id, 1)); };
     const auto trunk_branch = [&](const int id) -> Bolt_subfork {
         const int level = int(sizeof(id) * CHAR_BIT) - 1 - metal::clz(id);
         const int anchor = (2 * (id - (1 << level)) + 1) * channel >> (level + 1);
-        const float height = float(anchor) / float(channel);
-        const float2 turn = turned(id, 0.5F, 1.0F);
-        const float reach = parameters.reach * 2.0F * parameters.length * (0.5F + bolt_draw(parameters, int3(id, 0, 2)));
-        return {bolt_channel(parameters, anchor), float2(turn.y, -turn.x), reach * (1.0F - 0.30F * height), 1.0F - 0.25F * height, true};
+        const float2 turn = turned(id);
+        const float share = bolt_trunk_share(anchor);
+        return {bolt_channel(parameters, anchor), float2(turn.y, -turn.x), parameters.reach * 2.0F * parameters.length * share * varied_by(id, 2), share, true};
     };
     const auto twig_branch = [&]() -> Bolt_subfork {
         const Bolt_subfork base = trunk_branch(parent);
-        const int slot = twig / primary_count;
-        const int parent_node = metal::clamp(3 + ((slot * 5 + int(4.0F * bolt_draw(parameters, int3(index, 0, 5)))) % 9), 2, forks - 4);
-        const float parent_u = float(parent_node) / float(forks);
-        const float2 start = bolt_vertex<bolt_limit_forks>(parameters, int2(parent_node, parent), base.start, base.direction, base.reach);
-        const float2 direction = metal::normalize(rotation(turned(index, 0.55F, 0.75F)) * base.direction + float2(0.0F, -0.25F));
-        const float reach = base.reach * (0.36F + 0.34F * bolt_draw(parameters, int3(index, 0, 2))) * (1.0F - 0.50F * parent_u);
-        return {start, direction, reach, 0.56F * (1.0F - parent_u), true};
+        const float place = metal::fract(math_golden_angle / math_tau * float(twig / primary_count) + fixed(index).y);
+        const int node = forks / 4 + int(place * float(forks / 2));
+        const float remain = 1.0F - float(node) / float(forks);
+        return {bolt_vertex<bolt_limit_forks>(parameters, int2(node, parent), base.start, base.direction, base.reach),
+            rotation(turned(index)) * base.direction,
+            halved * remain * base.reach * varied_by(index, 2),
+            halved * remain * remain * base.scale,
+            true};
     };
-    return active(index, primary ? 1.0F : 0.82F) && (primary || active(parent, 1.0F)) ? primary ? trunk_branch(index) : twig_branch() : Bolt_subfork{};
+    const auto grown = [&](const int id) { return fixed(id).x < parameters.chance; };
+    return grown(index) && (primary || grown(parent)) ? primary ? trunk_branch(index) : twig_branch() : Bolt_subfork{};
 }
 
 static inline auto bolt_nearer(const Field_sample first, const Field_sample second) -> Field_sample {
     return second.distance < first.distance || (second.distance == first.distance && second.width > first.width) ? second : first;
 }
 
-static inline auto bolt_glow(const Field_sample stroke, const float reach, const float gain, const float falloff = 1.0F) -> float2 {
-    constexpr float4 decay(18.0F, 6.0F, 1.4F, 10.5F);
-    constexpr float3 weight(1.0F, 0.32F, 0.055F);
-    constexpr float2 core(0.04F, 0.16F);
-    const float radius = metal::max(stroke.width / reach, 1e-4F);
-    const float fall = metal::max(stroke.distance, 0.0F) / reach;
-    const float4 faded = metal::fast::exp(-fall * falloff * decay);
-    const float3 halo(radius / (radius + 0.75F * fall * fall), metal::fast::sqrt(radius) / (core + fall));
-    const float sheath = faded.w * (0.52F * radius / (radius + 0.12F * fall) + 0.38F * metal::fast::exp(-fall * falloff * 14.0F));
-    const float shown = metal::smoothstep(0.0F, 0.002F, radius) * metal::smoothstep(0.0F, 0.3F, gain);
-    return reach > 0.0F && stroke.width > 0.0F && gain > 0.0F ? float2(gain * metal::dot(faded.xyz * weight, halo), metal::saturate(shown * sheath)) : float2(0.0F);
+static inline auto bolt_corona(const Field_sample stroke, const float reach) -> float {
+    const float away = metal::max(stroke.distance, 0.0F);
+    return stroke.width > 0.0F && reach > 0.0F ? stroke.width / (stroke.width + away) * metal::fast::exp(-away / reach) : 0.0F;
 }
 
 static inline auto shape_coverages(const Shape_layer style, const Field_sample field, const float2 point, const uint key, const float pixel = 0.0F) -> float2 {

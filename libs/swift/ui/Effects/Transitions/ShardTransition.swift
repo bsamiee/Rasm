@@ -90,9 +90,7 @@ public struct ShardTransition: Equatable, Sendable {
         self.ambient = ambient
     }
 
-    @concurrent public func prepare(
-        in library: PipelineLibrary, image: (any MTLTexture)? = nil, context: EffectContext = EffectContext(destination: .sRGB)
-    ) async throws(RenderingError) -> Prepared {
+    @concurrent public func prepare(in library: PipelineLibrary, image: (any MTLTexture)? = nil, context: EffectContext = EffectContext(destination: .sRGB)) async throws(RenderingError) -> Prepared {
         try RenderingError.require(pieces.pictures.isEmpty && !pieces.needsLight || image != nil, .requiredInput)
         let points = try library.device.buffer(of: SIMD4<Float>.self, count: count, options: .storageModeShared)
         let encoding = image.map { context.destination.stored(in: $0.pixelFormat).displayEncoding } ?? DisplayEncoding.srgb
@@ -116,7 +114,6 @@ public struct ShardTransition: Equatable, Sendable {
         record.rupture = Self.crackPace * simd_length(simd_max(record.impact, 1 - record.impact))
         record.side = side
         record.bevel = positive(Float(rimWidth))
-        record.gravity = 2 * positive(Float(gravity))
         record.clearing = 1 - transitionProgress(fade.lowerBound)
         record.reveal = transitionProgress(reveal)
         record.steps = 1
@@ -158,9 +155,9 @@ public struct ShardTransition: Equatable, Sendable {
         shard.fall = 2 * (Float(gravity).isFinite ? max(0, Float(gravity)) : 0) / (side * left * left)
         shard.corners = UInt32(corners.count)
         var pose = ShardPose()
-        pose.position = MTLPackedFloat3Make(home.x, home.y, 0)
-        pose.velocity = MTLPackedFloat3Make(velocity.x, velocity.y, 0)
-        pose.spin = MTLPackedFloat3Make(0, max(0, tilt) * turn, turn)
+        pose.position = PackedFloat3(x: home.x, y: home.y, z: 0)
+        pose.velocity = PackedFloat3(x: velocity.x, y: velocity.y, z: 0)
+        pose.spin = PackedFloat3(x: 0, y: max(0, tilt) * turn, z: turn)
         pose.attitude = SIMD4(0, 0, 0, 1)
         return (shard, pose)
     }

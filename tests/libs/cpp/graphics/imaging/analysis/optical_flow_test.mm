@@ -37,8 +37,8 @@ TEST_CASE("Optical flow finds a shift below a pixel and trusts it where both dir
             constexpr NSUInteger margin = 6U;
             if (x < margin || y < margin || x >= side - margin || y >= side - margin) { return; }
             CAPTURE(x, y);
-            CHECK_THAT(texel[0], Catch::Matchers::WithinAbs(across, 0.1));
-            CHECK_THAT(texel[1], Catch::Matchers::WithinAbs(down, 0.1));
+            CHECK_THAT(texel[0], Catch::Matchers::WithinAbs(double(across), 0.1));
+            CHECK_THAT(texel[1], Catch::Matchers::WithinAbs(double(down), 0.1));
             CHECK(texel[2] == 1.0F);
         });
     });

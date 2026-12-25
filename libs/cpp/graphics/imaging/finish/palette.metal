@@ -24,25 +24,26 @@ template <typename Entry>
     const uint count = metal::min(seeds.get_width(), entries);
     const uint2 extent = texture_extent(samples);
     const uint size = extent.x * extent.y;
-    each_share<entries>(count, lane, width, [&](const uint slot) { palette[slot] = seeds.read(uint2(slot, 0U)); });
+    const Worker worker{lane, width};
+    each_share<entries>(count, worker, [&](const uint slot) { palette[slot] = seeds.read(uint2(slot, 0U)); });
     each(Steps<palette_limit_cluster_passes>(passes), [&](const uint) {
-        each_share<entries * 4U>(count * 4U, lane, width, [&](const uint index) { metal::atomic_store_explicit(&bins[index / 4U][index % 4U], 0.0F, metal::memory_order_relaxed); });
+        each_share<entries * 4U>(count * 4U, worker, [&](const uint index) { metal::atomic_store_explicit(&bins[index / 4U][index % 4U], 0.0F, metal::memory_order_relaxed); });
         metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
-        each_share<entries * palette_limit_cluster_samples>(size, lane, width, [&](const uint index) {
+        each_share<entries * palette_limit_cluster_samples>(size, worker, [&](const uint index) {
             const float4 pixel = samples.read(uint2(index % extent.x, index / extent.x));
             const uint slot = nearest_entry(count, [&](const uint at) { return metal::distance_squared(pixel.rgb, palette[at].rgb); });
             const float4 value = float4(pixel.rgb, 1.0F) * metal::saturate(pixel.a);
             each(Steps<4U>(pixel.a > 0.0F ? 4U : 0U), [&](const uint channel) { metal::atomic_fetch_add_explicit(&bins[slot][channel], value[channel], metal::memory_order_relaxed); });
         });
         metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
-        each_share<entries>(count, lane, width, [&](const uint slot) {
+        each_share<entries>(count, worker, [&](const uint slot) {
             const auto read = [&](const auto... channel) { return float4(metal::atomic_load_explicit(&bins[slot][channel], metal::memory_order_relaxed)...); };
             const float4 sum = read(0U, 1U, 2U, 3U);
             palette[slot] = float4(sum.a > 0.0F ? sum.rgb / sum.a : palette[slot].rgb, sum.a / float(size));
         });
         metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
     });
-    each_share<entries>(count, lane, width, [&](const uint slot) { output.write(palette[slot], uint2(slot, 0U)); });
+    each_share<entries>(count, worker, [&](const uint slot) { output.write(palette[slot], uint2(slot, 0U)); });
 }
 
 template <auto& Offset>
@@ -53,7 +54,7 @@ template <auto& Offset>
     const uint index [[thread_index_in_threadgroup]],
     const uint2 size [[threads_per_threadgroup]]) {
     threadgroup float4 palette[palette_limit_cached];
-    const auto entry = cached_table(palette, entries, index, size.x * size.y);
+    const auto entry = cached_table(palette, entries, {index, size.x * size.y});
     const uint colors = table_size(entries);
     const uint2 position = grid_position();
     const float4 color = input.read(position);
@@ -84,12 +85,13 @@ INSTANTIATE_KERNEL("palette_blue_noise", palette_dithered, blue_offset);
     const uint lane [[thread_index_in_threadgroup]]) {
     threadgroup float4 weights[64];
     threadgroup float4 palette[palette_limit_cached];
-    const auto entry = cached_table(palette, entries, lane, dither_tile_rows);
+    const Worker worker{lane, dither_tile_rows};
+    const auto entry = cached_table(palette, entries, worker);
     const uint colors = table_size(entries);
     const auto quantized = [&](const float3 straight, const float3 incoming) {
         const float3 value = straight + incoming;
         const float3 chosen = nearest_color(entry, colors, value);
         return metal::float2x3(chosen, value - chosen);
     };
-    diffused(output, input, parameters.dither, parameters.strength, quantized, weights, carry, group, lane);
+    diffused(output, input, parameters.dither, parameters.strength, quantized, weights, carry, group, worker);
 }

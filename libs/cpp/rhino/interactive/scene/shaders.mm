@@ -69,7 +69,7 @@ auto depth_state_of(id<MTLDevice> device, Occlusion occlusion) -> id<MTLDepthSte
 }
 
 struct Shaders {
-    enum class Vertex : std::uint8_t { project, stroke, scatter };
+    enum class Vertex : std::uint8_t { surface_vertex, stroke_vertex, burst_vertex };
 
     struct Pipeline {
         __weak id<MTLFunction> fragment{};
@@ -107,7 +107,7 @@ auto Shaders::program(Vertex vertex, id<MTLFunction> fragment, const Render_pass
         description.vertexFunction = vertices[std::to_underlying(vertex)];
         description.fragmentFunction = fragment;
         description.rasterSampleCount = format.samples;
-        description.inputPrimitiveTopology = vertex == Vertex::scatter ? MTLPrimitiveTopologyClassPoint : MTLPrimitiveTopologyClassTriangle;
+        description.inputPrimitiveTopology = vertex == Vertex::burst_vertex ? MTLPrimitiveTopologyClassPoint : MTLPrimitiveTopologyClassTriangle;
         description.depthAttachmentPixelFormat = format.depth;
         description.stencilAttachmentPixelFormat = format.stencil;
         description.colorAttachments[1].pixelFormat = format.colors[1];
@@ -161,17 +161,16 @@ auto Render_pass::bound(std::variant<Fragment, id<MTLFunction>> source, Occlusio
         [&held](Fragment stage) {
             const id<MTLFunction> function = held.fragments[std::to_underlying(stage)];
             switch (stage) {
-            case Fragment::ink:
-            case Fragment::gradient:
-                return std::pair{Shaders::Vertex::stroke, function};
-            case Fragment::dust:
-                return std::pair{Shaders::Vertex::scatter, function};
-            case Fragment::magnified:
-                return std::pair{Shaders::Vertex::project, function};
+            case Fragment::stroke_fragment:
+                return std::pair{Shaders::Vertex::stroke_vertex, function};
+            case Fragment::burst_fragment:
+                return std::pair{Shaders::Vertex::burst_vertex, function};
+            case Fragment::inset_fragment:
+                return std::pair{Shaders::Vertex::surface_vertex, function};
             }
             __builtin_verbose_trap("scene", "fragment outside Fragment");
         },
-        [](id<MTLFunction> function) static { return std::pair{Shaders::Vertex::project, function}; }
+        [](id<MTLFunction> function) static { return std::pair{Shaders::Vertex::surface_vertex, function}; }
     });
     const id<MTLDepthStencilState> depth = held.depths[std::to_underlying(occlusion)];
     const bool usable = depth != nil && (occlusion == Occlusion::front || format.depth != MTLPixelFormatInvalid) && held.vertices[std::to_underlying(vertex)] != nil && fragment.device == held.device

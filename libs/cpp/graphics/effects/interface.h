@@ -57,6 +57,7 @@ typedef struct shader_contrast_veil {
     float blur;
     float history;
     float center;
+    uint32_t mapped MEANING("Whether the picture beside the layer holds the luminance and its history");
 } shader_contrast_veil;
 
 typedef struct shader_spotlight {
@@ -160,7 +161,7 @@ static_assert(sizeof(shader_region) == 32U && alignof(shader_region) == 16U);
 static_assert(sizeof(shader_merge_region) == 48U && alignof(shader_merge_region) == 16U);
 static_assert(sizeof(shader_control_merge) == 128U && alignof(shader_control_merge) == 16U);
 static_assert(sizeof(shader_pointer_light) == 64U && alignof(shader_pointer_light) == 16U);
-static_assert(sizeof(shader_contrast_veil) == 32U && alignof(shader_contrast_veil) == 4U);
+static_assert(sizeof(shader_contrast_veil) == 36U && alignof(shader_contrast_veil) == 4U);
 static_assert(sizeof(shader_spotlight) == 64U && alignof(shader_spotlight) == 16U);
 static_assert(sizeof(shader_selection_ants) == 48U && alignof(shader_selection_ants) == 16U);
 static_assert(sizeof(shader_voice_orb) == 208U && alignof(shader_voice_orb) == 16U);
@@ -188,36 +189,5 @@ static inline auto region_contour(const float2 point, const shader_region region
 static inline auto region_reach(const float2 point, const float4 rectangle) -> float {
     const float2 outside = metal::max(rectangle.xy - point, point - rectangle.xy - rectangle.zw);
     return metal::max3(outside.x, outside.y, 0.0F);
-}
-
-static inline auto dash_share(const float phase, const float duty, const float footprint) -> float {
-    const auto inked = [duty](const float at) { return metal::floor(at) * duty + metal::min(metal::fract(at), duty); };
-    return metal::saturate((inked(phase + 0.5F * footprint) - inked(phase - 0.5F * footprint)) / metal::max(footprint, FLT_EPSILON));
-}
-
-struct Merged_shape {
-    Field_contour contour;
-    float4 material;
-    float weight;
-};
-
-template <typename Region, typename Material>
-static inline auto merged(const float2 point, const uint count, const float radius, const float support, const float farthest, const Region region, const Material material) -> Merged_shape {
-    const auto share = [&](const float lead) { return radius > 0.0F ? metal::exp(lead / radius) : float(lead == 0.0F); };
-    const Merged_shape sum = fold(Steps<shader_most_regions>(count), Merged_shape{{farthest, float2(0.0F)}, float4(0.0F), 0.0F}, [&](const uint index, const Merged_shape held) {
-        const auto nearby = [&] {
-            const Field_contour own = region_contour(point, region(index));
-            const float nearest = metal::min(held.contour.distance, own.distance);
-            const auto joined = [&]() -> Merged_shape {
-                const float added = share(nearest - own.distance);
-                const float kept = share(nearest - held.contour.distance);
-                return {{nearest, kept * held.contour.slope + added * own.slope}, kept * held.material + added * material(index, own), kept * held.weight + added};
-            };
-            return nearest - own.distance >= -support ? joined() : held;
-        };
-        return region_reach(point, region(index).rectangle) <= metal::max(held.contour.distance, 0.0F) + support ? nearby() : held;
-    });
-    const float inverse = safe_div(1.0F, sum.weight);
-    return {{sum.contour.distance - (sum.weight > 0.0F ? radius * metal::log(sum.weight) : 0.0F), safe_normalize(sum.contour.slope)}, sum.material * inverse, sum.weight};
 }
 #endif

@@ -60,12 +60,12 @@ internal static class QueueCommands {
                    Property.Of(static (Menu menu) => menu.Draft.Quality).Mapped(static held => held.IsSome,
                        enabled => Conversions.Present(enabled, quality)),
                    Property.Of(static (Menu menu) => menu.Draft.Quality, static held => held.Preset),
-                   Property.Of(static (Menu menu) => menu.Draft.Quality, static held => held.CountsSamples),
+                   Property.Of(static (Menu menu) => menu.Draft.Quality, static held => held.UseDocumentSamples),
                    Property.Of(static (Menu menu) => menu.Draft.Quality, static held => held.Samples),
                    Property.Of(static (Menu menu) => menu.Draft.Quality, static held => held.Seed),
                    Property.Of(static (Menu menu) => menu.Draft.Sun).Mapped(
-                       static sun => sun.Map(LocalDateTimePattern.GeneralIso.Format).IfNone(""),
-                       static text => Conversions.Present(text).Traverse(static typed => LocalDateTimePattern.GeneralIso.Parse(typed) is { Success: true } parsed
+                       static sun => sun.Map(LocalDateTimePattern.VariablePrecisionIso.Format).IfNone(""),
+                       static text => Conversions.Present(text).Traverse(static typed => LocalDateTimePattern.VariablePrecisionIso.Parse(typed) is { Success: true } parsed
                            ? Fin.Succ(parsed.Value) : Fault.Of(RhinoReason.Invalid, typed)).As(),
                        Some<Func<Menu, Domain<string>>>(static _ => new Domain<string>.Text(new TextRules()))),
                ],

@@ -62,33 +62,6 @@ static inline auto ndc_to_pixel(const float2 ndc, const float2 size) -> float2 {
 
 static inline auto on_screen(const float4 clip, const uint2 size) -> float4 { return float4(ndc_to_pixel(clip.xy / clip.w, float2(size)), clip.z / clip.w, clip.w); }
 
-static inline auto project_point(const metal::float4x4 projection, const uint2 size, const float3 world) -> float4 { return on_screen(projection * float4(world, 1.0F), size); }
-
-static inline auto unproject_point(const metal::float4x4 inverse, const uint2 size, const float3 pixel) -> float3 {
-    const float4 world = inverse * float4(clip_to_ndc(pixel.xy, float2(size)), pixel.z, 1.0F);
-    return world.xyz / world.w;
-}
-
-static inline auto screen_ray(const metal::float4x4 inverse, const uint2 size, const float2 pixel) -> Ray_segment {
-    const float2 ndc = clip_to_ndc(pixel, float2(size));
-    const float4 near = inverse[0] * ndc.x + inverse[1] * ndc.y + inverse[3];
-    const float4 depth = inverse[2];
-    const float3 direction = metal::fma(-near.xyz, float3(depth.w), depth.xyz * near.w);
-    return {near.xyz / near.w, safe_normalize(direction)};
-}
-
-static inline auto view_depth_along(const float3 origin, const float3 forward, const float3 point) -> float { return metal::dot(point - origin, forward); }
-
-static inline auto scene_depth(const metal::float4x4 projection, const float4 world) -> float {
-    const float2 clip = projection[0].zw * world.x + projection[1].zw * world.y + projection[2].zw * world.z + projection[3].zw;
-    return world.w > 0.0F && clip.y > 0.0F && metal::isfinite(clip.x) ? clip.x / clip.y : INFINITY;
-}
-
-static inline auto positive_depth_along(const float3 origin, const float3 forward, const float4 point) -> float {
-    const float depth = view_depth_along(origin, forward, point.xyz);
-    return point.w > 0.0F && metal::isfinite(depth) ? metal::max(depth, FLT_MIN) : INFINITY;
-}
-
 // --- [SURFACES]
 
 static inline auto plane_uv(const float3 origin, const float3 across_axis, const float3 up_axis, const float3 point) -> float2 {

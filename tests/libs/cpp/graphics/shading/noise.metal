@@ -6,7 +6,7 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-constant uint pattern_case [[function_constant(0)]];
+constant uint probe_case [[function_constant(0)]];
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -36,6 +36,32 @@ typedef struct shading_pattern_sample {
     float shifted;
 } shading_pattern_sample;
 
+typedef enum shading_dual_case : uint32_t {
+    shading_dual_case_product,
+    shading_dual_case_quotient,
+    shading_dual_case_mix,
+    shading_dual_case_ordered,
+    shading_dual_case_distance,
+    shading_dual_case_square,
+    shading_dual_case_root,
+    shading_dual_case_exponential,
+    shading_dual_case_logarithm,
+    shading_dual_case_power,
+    shading_dual_case_cosine,
+    shading_dual_case_step,
+    shading_dual_case_turn,
+    shading_dual_case_composed,
+    shading_dual_case_along
+} shading_dual_case;
+
+typedef struct shading_dual {
+    float value;
+    packed_float2 slope;
+    packed_float3 curvature;
+    float variance;
+    float slope_variance;
+} shading_dual;
+
 typedef struct shading_cell_sample {
     uint32_t identity;
     uint32_t shifted;
@@ -43,6 +69,7 @@ typedef struct shading_cell_sample {
 } shading_cell_sample;
 
 static_assert(sizeof(shading_pattern_sample) == 40U && alignof(shading_pattern_sample) == 4U);
+static_assert(sizeof(shading_dual) == 32U && alignof(shading_dual) == 4U);
 static_assert(sizeof(shading_cell_sample) == 16U && alignof(shading_cell_sample) == 4U);
 
 #ifdef __METAL_VERSION__
@@ -85,7 +112,57 @@ static inline auto with_pattern(const shading_pattern_case pattern, const Then t
     }
 }
 
+static inline auto combined(const shading_dual_case operation, const Dual<2> x, const Dual<2> y, const Dual<2> t) -> Dual<2> {
+    const auto lossy = [&](const auto field) { return decltype(field)(field.value, field.slope, field.curvature, t.variance, t.slope_variance); };
+    switch (operation) {
+    case shading_dual_case_product:
+        return x * y;
+    case shading_dual_case_quotient:
+        return y / x;
+    case shading_dual_case_mix:
+        return mix(x, y, t);
+    case shading_dual_case_ordered:
+        return max(y, x) * min(x, y) + abs(-t);
+    case shading_dual_case_distance:
+        return length(Dual_vector<3, 2>{{{x, y, t}}});
+    case shading_dual_case_square:
+        return squared(x);
+    case shading_dual_case_root:
+        return sqrt(x);
+    case shading_dual_case_exponential:
+        return exp(x);
+    case shading_dual_case_logarithm:
+        return log(x);
+    case shading_dual_case_power:
+        return powr(x, 2.5F);
+    case shading_dual_case_cosine:
+        return cospi(t);
+    case shading_dual_case_step:
+        return smootherstep(t);
+    case shading_dual_case_turn:
+        return turn(x, y);
+    case shading_dual_case_composed: {
+        const auto at = Dual_vector<2, 2>::variables(float2(x.value, y.value));
+        return composed<2>(lossy(at[0] * at[1]), Dual_vector<2, 2>{{{x, y}}});
+    }
+    case shading_dual_case_along: {
+        const auto at = Dual_vector<3, 3>::variables(float3(x.value, y.value, t.value));
+        return along(lossy(at[0] * at[1] * at[2]), float3(x.slope.x, y.slope.x, t.slope.x), float3(x.slope.y, y.slope.y, t.slope.y));
+    }
+    }
+}
+
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
+
+[[kernel]] void dual_probe(device shading_dual* output [[buffer(0)]], const device shading_dual* inputs [[buffer(1)]], uint index [[thread_position_in_grid]]) {
+    const auto read = [&](const uint input) {
+        const shading_dual held = inputs[3U * index + input];
+        const float3 bend = float3(held.curvature);
+        return Dual<2>{held.value, float2(held.slope), metal::float2x2(bend.xy, bend.yz), held.variance, held.slope_variance};
+    };
+    const Dual<2> found = combined(shading_dual_case(probe_case), read(0U), read(1U), read(2U));
+    output[index] = {found.value, packed_float2(found.slope), packed_float3(float3(found.curvature[0], found.curvature[1].y)), found.variance, found.slope_variance};
+}
 
 [[kernel]] void pattern_probe(device shading_pattern_sample* output [[buffer(0)]],
     const device packed_float2* points [[buffer(1)]],
@@ -96,7 +173,7 @@ static inline auto with_pattern(const shading_pattern_case pattern, const Then t
     constexpr uint side = 16U;
     const float2 point = float2(points[index]);
     const metal::float2x2 frame(float4(pixel).xy, float4(pixel).zw);
-    output[index] = with_pattern(shading_pattern_case(pattern_case), [&](const auto pattern) {
+    output[index] = with_pattern(shading_pattern_case(probe_case), [&](const auto pattern) {
         const auto level = pattern(point);
         const auto seen = pattern(point, frame);
         const auto across = [&](const float2 axis) { return (pattern(point + step * axis).value - pattern(point - step * axis).value) / (2.0F * step); };

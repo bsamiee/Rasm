@@ -10,12 +10,12 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { volume_most_lights = 64 };
+enum { volume_most_lights = 64, volume_most_shadow_samples = 256 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct Volume_density {
-    metal_table_texture_3d grid MEANING("Density relative to the medium across the box. No texture fills it evenly, and unmapped tiles of a sparse one are empty");
+    metal_table_texture_3d grid MEANING("Density relative to the medium across the box. No texture fills it evenly");
     packed_float3 lower MEANING("Lowest corner in meters");
     packed_float3 upper MEANING("Highest corner in meters");
     packed_float3 up MEANING("Unit direction away from the ground");
@@ -32,18 +32,19 @@ typedef struct Volume_layer {
     metal_march_parameters march;
     metal_distant_light sun;
     metal_dome_light dome;
-    metal_camera_parameters camera;
+    metal_depth_view view;
     float reach PARAMETER("m", 0.0F, 1.0e9F, "Farthest distance a ray marches, and the far face of the froxels");
-    uint32_t shadow_samples PARAMETER("1", 1, 256, "Steps toward each light") USUAL(3, 32);
+    uint32_t shadow_samples PARAMETER("1", 1, volume_most_shadow_samples, "Steps toward each light") USUAL(3, 32);
     uint32_t lights PARAMETER("1", 0, volume_most_lights, "Lamps bound");
     uint32_t frame MEANING("Index that moves every sample, so frames average");
     float shadow_growth PARAMETER("1", 0.125F, 8.0F, "Exponent of distance over the steps toward a light") USUAL(1.0F, 3.0F);
 } Volume_layer;
 
+static_assert(5 * metal_march_most_samples * metal_octaves_limit_count <= metal_march_most_noise && 4 * volume_most_shadow_samples * metal_octaves_limit_count <= metal_march_most_noise);
 static_assert(sizeof(Volume_density) == 176U && alignof(Volume_density) == 8U);
 static_assert(__builtin_offsetof(Volume_density, noise) == 56U && __builtin_offsetof(Volume_density, variation) == 172U);
-static_assert(sizeof(Volume_layer) == 416U && alignof(Volume_layer) == 8U);
-static_assert(__builtin_offsetof(Volume_layer, march) == 176U && __builtin_offsetof(Volume_layer, camera) == 240U && __builtin_offsetof(Volume_layer, reach) == 392U);
+static_assert(sizeof(Volume_layer) == 440U && alignof(Volume_layer) == 8U);
+static_assert(__builtin_offsetof(Volume_layer, march) == 176U && __builtin_offsetof(Volume_layer, view) == 240U && __builtin_offsetof(Volume_layer, reach) == 416U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -70,13 +71,25 @@ struct Volume {
     auto operator()(const float3 point, const float width) const -> shading::Medium {
         const auto stored = [&] {
             constexpr metal::sampler linear(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
-            const auto texel = density.grid.sparse_sample(linear, across(point), metal::level(0.0F));
-            return texel.resident() ? metal::max(texel.value().r, 0.0F) : 0.0F;
+            return metal::max(density.grid.sample(linear, across(point), metal::level(0.0F)).r, 0.0F);
         };
         const auto textured = [&] { return shading::swung(noise_sample(density.noise, float4(point, 0.0F), seeded(density.seed), width).value, density.variation); };
         const float shaped = shape(point);
         const float filled = shaped > 0.0F && !metal::is_null_texture(density.grid) ? shaped * stored() : shaped;
         return medium * (filled > 0.0F && density.variation != 0.0F ? filled * textured() : filled);
+    }
+};
+
+struct Volume_budget {
+    uint lights;
+    uint shadow_samples;
+
+    static auto within(constant Volume_layer& layer, const uint samples, const bool stored) -> Volume_budget {
+        const uint octaves = layer.density.variation != 0.0F ? Steps<metal_octaves_limit_count>(metal::ceil(layer.density.noise.octaves.detail) + 1.0F).count : 1U;
+        const uint densities = metal_march_most_noise / (metal::max(Steps<metal_march_most_samples>(samples).count, 1U) * metal::max(octaves, 1U)) - 1U;
+        const uint fixed = stored ? 0U : 4U;
+        const uint lights = metal::min3(layer.lights, uint(volume_most_lights), (densities - fixed) / 2U);
+        return {lights, metal::clamp(densities / metal::max(2U * lights + fixed, 1U), 1U, metal::max(layer.shadow_samples, 1U))};
     }
 };
 

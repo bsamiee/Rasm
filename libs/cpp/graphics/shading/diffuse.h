@@ -72,6 +72,10 @@ struct Scattering_body {
         const float3 remaining = 1.0F / (1.0F - squared * decay * decay);
         return {deep * (1.0F - decay * decay) * remaining, (1.0F - squared) * decay * remaining};
     }
+
+    auto leaf() const -> Sheet { return Sheet{float3(0.5F * (1.0F - asymmetry)), float3(0.5F * (1.0F + asymmetry))}; }
+
+    auto cloud(const float thickness, const float slant) const -> Sheet { return sheet(thickness) * (1.0F - metal::exp(-albedo * extinction * thickness * slant)); }
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

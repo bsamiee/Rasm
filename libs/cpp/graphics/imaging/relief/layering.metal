@@ -19,14 +19,15 @@
     const float4 over = above[0].read(pixel);
     const float lifted = over.r + settings.offset + given(offsets, float4(0.0F)).r;
     const float gap = lifted - under.r;
-    const float higher = settings.transition > 0.0F ? metal::saturate(0.5F + gap / settings.transition) : float(gap > 0.0F);
+    const float higher = metal::saturate(0.5F + gap / metal::max(settings.transition, FLT_MIN));
     const float shown = metal::mix(1.0F, higher, under.a);
     const float height = metal::mix(under.r, lifted, shown) + 0.5F * settings.transition * shown * (1.0F - shown);
     const float opacity = metal::mix(under.a, 1.0F, shown * over.a);
+    const float laid = safe_div(over.a, metal::mix(under.a, 1.0F, over.a));
     const float share = safe_div(shown * over.a, opacity);
     const float2 squared = float2(under.g, over.g) * float2(under.g, over.g);
     const float roughness = metal::sqrt(metal::sqrt(metal::mix(squared.x * squared.x, squared.y * squared.y, share)));
-    outputs[0].write(float4(metal::mix(under.r, height, over.a), roughness, metal::mix(under.b, over.b, share), opacity), pixel);
+    outputs[0].write(float4(metal::mix(under.r, height, laid), roughness, metal::mix(under.b, over.b, share), opacity), pixel);
     each(Steps<relief_planes - 1U>(), [&](const uint index) {
         const uint plane = index + 1U;
         metal::is_null_texture(outputs[plane]) ? void() : outputs[plane].write(metal::mix(below[plane].read(pixel), above[plane].read(pixel), share), pixel);

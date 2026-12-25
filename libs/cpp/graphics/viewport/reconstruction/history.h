@@ -5,6 +5,11 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+typedef struct History_parameters {
+    metal_accumulation accumulation;
+    metal_depth_coding depth;
+} History_parameters;
+
 typedef struct Froxel_history {
     metal_accumulation accumulation;
     metal_camera_parameters current;
@@ -13,4 +18,5 @@ typedef struct Froxel_history {
     float growth MEANING("Exponent of distance over slices. 1 keeps them even");
 } Froxel_history;
 
+static_assert(sizeof(History_parameters) == 44U && alignof(History_parameters) == 4U);
 static_assert(sizeof(Froxel_history) == 340U && alignof(Froxel_history) == 4U);

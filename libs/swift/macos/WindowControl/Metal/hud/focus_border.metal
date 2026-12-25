@@ -1,3 +1,4 @@
+#include "graphics/effects/marks.h"
 #include "graphics/shading/noise.h"
 #include "graphics/shading/sampling.h"
 #include "overlay_surface.h"
@@ -7,12 +8,6 @@
 constexpr constant float squircle_quarter = 1.70716545F;
 
 // --- [TYPES] ---------------------------------------------------------------------------
-
-struct Border_ramp {
-    const device float4* colors;
-
-    auto read(const uint2 at) const -> float4 { return colors[at.x]; }
-};
 
 struct Border_track {
     float length;
@@ -127,7 +122,7 @@ static inline auto tube_light(const float distance, const float width, const flo
     const float3 level = border_level(look, box, local, middle, border.corner_radii, thickness, phase, pixel);
     const metal::float4x3 palette(border.primary_color.rgb, border.secondary_color.rgb, border.glow_color.rgb, float3(1.0F));
     const auto authored = [&] {
-        const float4 color = unpremultiply(ramp_sample(Border_ramp{colors}, 0U, uniforms.ramp_count, 0.0F, level.y));
+        const float4 color = unpremultiply(Color_ramp{colors, uniforms.ramp_count}(level.y));
         return float4(color.rgb, overlay_opacity(color.a, opaque));
     };
     const float4 paint = uniforms.ramp_count > 0U ? authored() : float4(metal::mix(palette * float4(look.low), palette * float4(look.high), level), 1.0F);

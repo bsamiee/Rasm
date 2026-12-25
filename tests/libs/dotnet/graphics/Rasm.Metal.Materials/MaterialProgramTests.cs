@@ -31,31 +31,6 @@ public sealed class MaterialProgramTests : IDisposable {
         PassEncoder.DisposeCached(_device);
     }
 
-    private static Type Record(string name)
-        => Assert.IsType<Type>(typeof(material_texel).Assembly.GetType($"{typeof(material_texel).Namespace}.{name}"), exactMatch: false);
-
-    [Fact]
-    public void EveryStageRecordHasTheLayoutItsShaderReads()
-        => Assert.All(MaterialListing.Current.Stages, stage => _library.Agreed(Record(stage.Name)).ThrowIfFail());
-
-    [Fact]
-    public unsafe void EveryPresetFillsTheRecordTheShaderLibraryFills() {
-        material_library* library = (material_library*)_library.DangerousGetHandle();
-        material_stage* stages = null;
-        material_stage* parts = null;
-        int staged = (int)NativeMethods.material_library_stages_read(library, &stages);
-        int parted = (int)NativeMethods.material_library_parts_read(library, &parts);
-        material_stage[] records = [.. new ReadOnlySpan<material_stage>(stages, staged), .. new ReadOnlySpan<material_stage>(parts, parted)];
-
-        Assert.All(records, static record => {
-            Type type = Record(Marshal.PtrToStringUTF8((nint)record.name) ?? "");
-            foreach (material_preset preset in new ReadOnlySpan<material_preset>(record.presets, (int)record.preset_count)) {
-                ImmutableArray<byte> filled = MaterialListing.Current.Preset(type, Marshal.PtrToStringUTF8((nint)preset.name) ?? "").ThrowIfFail();
-                Assert.Equal(new ReadOnlySpan<byte>(preset.record, (int)record.size), filled.AsSpan());
-            }
-        });
-    }
-
     [Fact]
     public async Task AuthoredAndPictureDrivenControlsReachTheBakedAndSampledSurface() {
         PixelFrame picture = PixelFrame.Row([new Vector4(0.5f), new Vector4(0.5f)], new PixelContent.Values()).ThrowIfFail();

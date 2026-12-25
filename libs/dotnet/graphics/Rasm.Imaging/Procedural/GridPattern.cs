@@ -18,7 +18,7 @@ public sealed partial class GridPattern {
 
 public sealed record BrickPattern(float RowHeight, float BrickWidth, float Offset, int OffsetFrequency, float Squash, int SquashFrequency, float MortarSize, float Band) {
     public Fin<BrickPattern> Fitted(Matrix3x2 frame, PixelExtent extent) {
-        Vector2 last = new(extent.Width - 1, extent.Height - 1);
+        Vector2 last = extent.Point(Vector2.One);
         Vector3 across = new(frame.M11, frame.M21, frame.M31);
         float shift = OffsetFrequency > 0 ? Offset : 0f;
         return Fault.Unless(

@@ -37,21 +37,24 @@ auto described(const Shape& shape, MTLResourceOptions options) -> MTLTextureDesc
     return made;
 }
 
-auto fits(id<MTLDevice> device, std::size_t length) -> bool { return device.currentAllocatedSize + length <= device.recommendedMaxWorkingSetSize; }
-
-auto refusal(std::size_t length) -> std::string { return std::format("{} bytes do not fit in the memory of the GPU", length); }
+template <typename Object>
+auto allocated(id<MTLDevice> device, std::size_t length, std::invocable auto make) -> Outcome<Object> {
+    const bool fits = device.currentAllocatedSize + length <= device.recommendedMaxWorkingSetSize;
+    return required<Object>(fits ? make() : nil, nil, std::format("{} bytes do not fit in the memory of the GPU", length), Cause::out_of_memory);
+}
 
 auto block_of(id<MTLDevice> device, const Transient& request) -> Block {
     return request.content.visit<Block>(Overloaded{
         [&](const Shape& shape) {
             MTLTextureDescriptor* const descriptor = described(shape, pooled);
             const auto [length, alignment] = [device heapTextureSizeAndAlignWithDescriptor:descriptor];
-            const auto place = [=](id<MTLHeap> heap, std::size_t offset) -> id<MTLResource> { return [heap newTextureWithDescriptor:descriptor offset:offset]; };
+            const auto place = [=](id<MTLHeap> heap, std::size_t offset) { return [heap newTextureWithDescriptor:descriptor offset:offset]; };
             return Block{.length = length, .alignment = alignment, .alive = request.alive, .place = place};
         },
         [&](std::size_t bytes) {
-            const auto [length, alignment] = [device heapBufferSizeAndAlignWithLength:std::max(bytes, shortest_buffer) options:pooled];
-            const auto place = [length](id<MTLHeap> heap, std::size_t offset) -> id<MTLResource> { return [heap newBufferWithLength:length options:pooled offset:offset]; };
+            const auto wanted = std::max(bytes, shortest_buffer);
+            const auto [length, alignment] = [device heapBufferSizeAndAlignWithLength:wanted options:pooled];
+            const auto place = [wanted](id<MTLHeap> heap, std::size_t offset) { return [heap newBufferWithLength:wanted options:pooled offset:offset]; };
             return Block{.length = length, .alignment = alignment, .alive = request.alive, .place = place};
         }
     });
@@ -77,13 +80,11 @@ auto pack(std::span<Block> blocks) -> void {
 
 auto texture(id<MTLDevice> device, const Shape& shape, MTLResourceOptions options) -> Outcome<id<MTLTexture>> {
     MTLTextureDescriptor* const descriptor = described(shape, options);
-    const auto length = [device heapTextureSizeAndAlignWithDescriptor:descriptor].size;
-    return required<id<MTLTexture>>(fits(device, length) ? [device newTextureWithDescriptor:descriptor] : nil, nil, refusal(length), Cause::out_of_memory);
+    return allocated<id<MTLTexture>>(device, [device heapTextureSizeAndAlignWithDescriptor:descriptor].size, [&] { return [device newTextureWithDescriptor:descriptor]; });
 }
 
 auto buffer(id<MTLDevice> device, std::size_t length, MTLResourceOptions options) -> Outcome<id<MTLBuffer>> {
-    const bool roomy = length <= device.maxBufferLength && fits(device, length);
-    return required<id<MTLBuffer>>(roomy ? [device newBufferWithLength:std::max(length, shortest_buffer) options:options] : nil, nil, refusal(length), Cause::out_of_memory);
+    return allocated<id<MTLBuffer>>(device, length, [&] { return length <= device.maxBufferLength ? [device newBufferWithLength:std::max(length, shortest_buffer) options:options] : nil; });
 }
 
 auto buffer(id<MTLDevice> device, std::span<const std::byte> contents) -> Outcome<id<MTLBuffer>> {
@@ -103,10 +104,12 @@ auto Transients::open(id<MTLDevice> device, std::span<const Transient> requests)
     descriptor.type = MTLHeapTypePlacement;
     descriptor.resourceOptions = pooled;
     descriptor.size = length;
-    return required<id<MTLHeap>>(fits(device, length) ? [device newHeapWithDescriptor:descriptor] : nil, nil, refusal(length), Cause::out_of_memory).and_then([&](id<MTLHeap> heap) {
+    return allocated<id<MTLHeap>>(device, length, [&] { return [device newHeapWithDescriptor:descriptor]; }).and_then([&](id<MTLHeap> heap) {
         Transients made{.heap = heap, .resources = {}};
         return each(blocks, [&](const Block& block) {
-            return required<id<MTLResource>>(block.place(heap, block.offset), nil, refusal(length), Cause::out_of_memory).transform([&](id<MTLResource> placed) { made.resources.push_back(placed); });
+            return required<id<MTLResource>>(block.place(heap, block.offset), nil, "a heap holds no more resources", Cause::out_of_memory).transform([&](id<MTLResource> placed) {
+                made.resources.push_back(placed);
+            });
         }).transform([&] { return made; });
     });
 }

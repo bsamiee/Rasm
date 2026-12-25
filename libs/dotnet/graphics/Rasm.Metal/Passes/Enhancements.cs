@@ -18,18 +18,8 @@ internal static class Enhancements {
             Enhancement.Guided guide => Fault.Unless(guide.Radius > 0 && guide.Downsample > 0 && guide.Epsilon is > 0f and < float.PositiveInfinity, ImagingReason.Range, guide)
                 .Map(_ => Work.Draw((Guide: guide, Extent: extent), new TensorImage(extent),
                     static (scope, state, destination) => Guided(scope, state.Guide, state.Extent, destination))),
-            Enhancement.Haze haze =>
-                from valid in Fault.Unless(float.IsFinite(haze.Strength) && haze.MinimumTransmission is > 0f and <= 1f && haze.Density is >= 0f and < float.PositiveInfinity
-                        && haze.Air.X is > 0f and < float.PositiveInfinity && haze.Air.Y is > 0f and < float.PositiveInfinity && haze.Air.Z is > 0f and < float.PositiveInfinity
-                        && haze.AirTolerance is >= 0f and < float.PositiveInfinity && haze.RefinementRadius >= 0
-                        && haze.RefinementRadius <= int.Max(extent.Width, extent.Height) && haze.Epsilon is > 0f and < float.PositiveInfinity,
-                    ImagingReason.Range, haze)
-                let estimate = new PixelPass.Kernel(new PixelKernel<Depth_haze>(new Depth_haze { air = haze.Air, density = haze.Density }), [haze.Distances, haze.Picture], extent)
-                let refined = haze.RefinementRadius switch {
-                    0 => (PixelPass)estimate,
-                    var radius => new PixelPass.Filtered(estimate, new ImageFilter.Guided(haze.Picture.Straight, 2 * radius + 1, haze.Epsilon)),
-                }
-                select (Work)new Work.Kernel(Parameters.Of(haze.Parameters()).Called("remove_haze"), [haze.Picture, refined]),
+            Enhancement.Veil veil => Fault.Unless(veil.Density is >= 0f and < float.PositiveInfinity, ImagingReason.Range, veil)
+                .Map(Work (_) => Dispatch(new Depth_veil { density = veil.Density }, [veil.Distances])),
         };
 
     private static IO<Unit> Guided(CommandScope scope, Enhancement.Guided filter, PixelExtent extent, MPSImage destination) {

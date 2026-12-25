@@ -109,15 +109,14 @@ struct Fourier_waves {
 
 struct Fourier_line {
     uint size;
-    uint lane;
-    uint lanes;
+    Worker worker;
 
     static auto storage(threadgroup float4* const scratch, const uint size, const uint line) -> Fourier_waves { return {scratch + 2U * size * line, scratch + (2U * line + 1U) * size, 1.0F}; }
 
     template <uint Radix, uint... Tap>
     auto stage(const uint span, const Fourier_waves waves, metal::integer_sequence<uint, Tap...>) const -> void {
         const uint stride = size / Radix;
-        each_share<fourier_longest_line>(stride, lane, lanes, [&](const uint at) {
+        each_share<fourier_longest_line>(stride, worker, [&](const uint at) {
             const uint within = at % span;
             const Fourier_turns turns = Fourier_turns::of(bearing(-math_tau * float(within) / float(span * Radix)));
             const metal::array<float4, Radix> turned{{complex_product(turns(Tap), waves.held[at + Tap * stride])...}};
@@ -140,7 +139,7 @@ struct Fourier_line {
         };
 
         const Fourier_waves loaded{storage.spare, storage.held, sense};
-        each_share<fourier_longest_line>(size, lane, lanes, [&](const uint at) { loaded.held[at] = load(at) * float2(1.0F, sense).xyxy; });
+        each_share<fourier_longest_line>(size, worker, [&](const uint at) { loaded.held[at] = load(at) * float2(1.0F, sense).xyxy; });
         metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
         return fold(
             Steps<uint(metal::numeric_limits<uint>::digits)>(),

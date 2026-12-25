@@ -24,7 +24,8 @@ inline auto lit(constant Volume_layer& layer,
     const Volume volume{layer.density, shading::medium_of(medium)};
     const auto phase = shading::phase_of(medium);
     const float2 draws = sample_sequence(position, layer.frame, seeded(layer.density.seed))(0U).square;
-    const auto marched = [&](const bool through) { return shading::shadowing(volume, layer.shadow_samples, layer.shadow_growth, metal::fract(draws.x + draws.y), through); };
+    const Volume_budget budget = Volume_budget::within(layer, march.samples, shaded_ahead);
+    const auto marched = [&](const bool through) { return shading::shadowing(volume, Steps<volume_most_shadow_samples>(budget.shadow_samples), layer.shadow_growth, metal::fract(draws.x + draws.y), through); };
     const auto shadow = [&](const uint first, const bool through) {
         return [=, read = shading::stored_shadow(volume, stored, volume.medium.extinction(), first), march = marched(through)](const float3 point, const float3 toward, const float distance) {
             return shaded_ahead ? read(point, toward, distance) : march(point, toward, distance);
@@ -32,7 +33,7 @@ inline auto lit(constant Volume_layer& layer,
     };
     const bool spread = march.octaves > 0U;
     const auto lamps = [&](const shading::Medium held, const shading::Segment segment) {
-        return fold(Steps<volume_most_lights>(layer.lights), float3(0.0F), [&](const uint index, const float3 sum) {
+        return fold(Steps<volume_most_lights>(budget.lights), float3(0.0F), [&](const uint index, const float3 sum) {
             return sum + shading::local_scattering(lights[index], phase, march.octaves, view.origin, view.direction, marched(spread))(held, segment);
         });
     };
@@ -50,7 +51,7 @@ inline auto lit(constant Volume_layer& layer,
     const uint3 voxel [[thread_position_in_grid]]) {
     const float3 size(output.get_width(), output.get_height(), output.get_depth());
     const float3 point = metal::mix(float3(layer.density.lower), float3(layer.density.upper), (float3(voxel) + 0.5F) / size);
-    const auto depths = shading::shadowing(Volume{layer.density, shading::medium_of(medium)}, layer.shadow_samples, layer.shadow_growth, 0.5F, true);
+    const auto depths = shading::shadowing(Volume{layer.density, shading::medium_of(medium)}, Steps<volume_most_shadow_samples>(layer.shadow_samples), layer.shadow_growth, 0.5F, true);
     output.write(float4(depths(point, float3(layer.sun.direction), INFINITY).means(), depths(point, float3(layer.density.up), INFINITY).means()), voxel);
 }
 
@@ -62,9 +63,9 @@ inline auto lit(constant Volume_layer& layer,
     const device metal_local_light* lights [[buffer(2)]],
     constant metal_medium_parameters& medium [[buffer(3)]]) {
     const uint2 position = grid_position();
-    const auto sight = shading::Sight::through(layer.camera, shading::sample_position(position));
-    const auto path = Volume{layer.density, {}}.path(sight.ray.origin, sight.ray.direction, sight.reach(depth, position, layer.reach));
-    const auto result = lit(layer, medium, lights, stored, sight.ray, path, layer.march, position);
+    const Ray sight = world_ray(layer.view.camera, shading::sample_position(position) - float2(layer.view.jitter));
+    const auto path = Volume{layer.density, {}}.path(sight.origin, sight.direction, metal::min(shading::surface_distance(layer.view, sight, depth, position), layer.reach));
+    const auto result = lit(layer, medium, lights, stored, sight, path, layer.march, position);
     radiance.write(float4(result.radiance, result.moments.x), position);
     transmission.write(float4(result.transmission, result.moments.y), position);
 }
@@ -76,9 +77,9 @@ inline auto lit(constant Volume_layer& layer,
     const device metal_local_light* lights [[buffer(2)]],
     constant metal_medium_parameters& medium [[buffer(3)]],
     const uint2 column [[thread_position_in_grid]]) {
-    const float2 pixel = shading::sample_position(column) * extent_of(layer.camera.lens) / float2(radiance.get_width(), radiance.get_height());
+    const float2 pixel = shading::sample_position(column) * extent_of(layer.view.camera.lens) / float2(radiance.get_width(), radiance.get_height());
     const metal_march_parameters march{radiance.get_depth(), layer.march.octaves, layer.march.growth, -1.0F};
-    lit(layer, medium, lights, stored, shading::Sight::through(layer.camera, pixel).ray, {{0.0F, layer.reach}}, march, column, [&](const uint slice, const shading::Transported held) {
+    lit(layer, medium, lights, stored, world_ray(layer.view.camera, pixel), {{0.0F, layer.reach}}, march, column, [&](const uint slice, const shading::Transported held) {
         radiance.write(float4(held.radiance, held.moments.x), uint3(column, slice));
         transmission.write(float4(held.transmission, held.moments.y), uint3(column, slice));
     });
@@ -91,9 +92,9 @@ inline auto lit(constant Volume_layer& layer,
     metal::texture3d<float> passed [[texture(4)]],
     constant Volume_layer& layer [[buffer(0)]]) {
     const uint2 position = grid_position();
-    const float2 pixel = shading::sample_position(position);
-    const float distance = shading::Sight::through(layer.camera, pixel).reach(depth, position, layer.reach);
-    const auto result = Froxels{scattered, passed, layer.reach, layer.march.growth}(pixel / extent_of(layer.camera.lens), distance);
+    const float2 pixel = shading::sample_position(position) - float2(layer.view.jitter);
+    const float distance = shading::surface_distance(layer.view, world_ray(layer.view.camera, pixel), depth, position);
+    const auto result = Froxels{scattered, passed, layer.reach, layer.march.growth}(pixel / extent_of(layer.view.camera.lens), distance);
     radiance.write(float4(result.radiance, result.moments.x), position);
     transmission.write(float4(result.transmission, result.moments.y), position);
 }

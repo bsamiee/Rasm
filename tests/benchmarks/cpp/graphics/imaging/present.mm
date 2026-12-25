@@ -29,7 +29,7 @@ auto presentation(const test::metal::Compute_harness& harness, const benchmark::
     constexpr test::metal::Blending over{.rgb = {.destination = MTLBlendFactorOneMinusSourceAlpha}, .alpha = {.destination = MTLBlendFactorOneMinusSourceAlpha}};
     return lift(
         [&](id<MTLBuffer> uniforms, id<MTLTexture> target) {
-            return sampled_workload(harness, extent, target, extent.pixels() * half_texel_bytes, {.alpha = metal_pixel_alpha_premultiplied, .storage = storage}, [&](id<MTLTexture> source) {
+            return sampled_workload(harness, extent, target, {.alpha = metal_pixel_alpha_premultiplied, .storage = storage}, [&](id<MTLTexture> source) {
                 return test::metal::Render_pass{
                     .label = "present",
                     .colors = {{.texture = target}},

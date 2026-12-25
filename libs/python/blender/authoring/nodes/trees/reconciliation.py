@@ -140,7 +140,7 @@ class _Reconciliation:
 
         @cache
         def watch_users() -> None:
-            for owner in bpy.data.user_map(subset=(tree,)).get(tree, ()):
+            for owner in bpy.data.user_map(subset=(tree,)).get(tree, ()) if tree.users else ():
                 for parent in tree_of(owner).to_option().to_list():
                     self._watch(parent)
 
@@ -156,9 +156,9 @@ class _Reconciliation:
 
         def changes() -> Iterator[Outcome[bool]]:
             yield _assign(tree, graph.paths, self.rollback)
-            ports = tuple(edited_interface(InterfaceKeys.of(tree, self.namespace), wanted, self.rollback, watch_users) for wanted in option.of_optional(interface).to_list())
+            ports = tuple(edited_interface(InterfaceKeys.of(tree, self.namespace), wanted, self.rollback, watch_users) for wanted in (() if interface is None else (interface,)))
             yield from (port.map(lambda edit: edit.changed) for port in ports)
-            edits = tuple(edit for port in ports for edit in port.to_option().to_list())
+            edits = tuple(port.ok for port in ports if isinstance(port, Ok))
             for edit in edits:
                 if edit.retiring:
                     self.excluded[tree] = frozenset(item.identifier for item in edit.retiring if isinstance(item, bpy.types.NodeTreeInterfaceSocket))

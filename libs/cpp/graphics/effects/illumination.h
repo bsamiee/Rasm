@@ -10,7 +10,7 @@ extern "C" {
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { shader_most_lamps = 32 };
+enum { shader_most_lamps = 32, shader_shadow_deviations = 3 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -41,18 +41,16 @@ struct Illumination {
 
     auto edge(const float2 slope) const -> float { return metal::mix(held.shade, 1.0F, metal::saturate(metal::dot(slope, float2(held.bearing)))); }
 
-    auto reflected(const float3 normal, const float index, const float slope_variance) const -> float3 {
-        constexpr float3 view(0.0F, 0.0F, 1.0F);
+    auto room(const float3 direction, const float spread) const -> float3 { return shading::studio_radiance(held.studio, float3(direction.x, direction.z, -direction.y), spread); }
+
+    auto reflected(const float3 normal, const float index, const float slope_variance, const float3 view = float3(0.0F, 0.0F, 1.0F)) const -> float3 {
         const metal::float3x3 frame = shading::basis(normal);
         const auto facets = shading::Microfacets::rough(held.roughness, float2(0.0F), slope_variance);
-        const float3 mirror = metal::reflect(-view, normal);
-        const float3 room = shading::studio_radiance(held.studio, float3(mirror.x, mirror.z, -mirror.y), facets.alpha());
-        return fold(Steps<shader_most_lamps>(held.lamps), mirrored(normal.z, index) * room, [&](const uint slot, const float3 light) {
+        const auto share = [&](const float cosine) { return float3(mirrored(cosine, index)); };
+        const float3 surrounded = share(metal::dot(view, normal)) * room(metal::reflect(-view, normal), facets.alpha());
+        return fold(Steps<shader_most_lamps>(held.lamps), surrounded, [&](const uint slot, const float3 light) {
             const shader_finish_light lamp = lamps[slot];
-            const float3 half_vector = safe_normalize(lamp.direction.xyz + view);
-            const float disc_variance = lamp.direction.w * lamp.direction.w / 8.0F;
-            const float seen = facets.widened(disc_variance).reflected(view * frame, lamp.direction.xyz * frame, half_vector * frame).x;
-            return light + seen * mirrored(metal::dot(view, half_vector), index) * lamp.color.rgb;
+            return light + facets.mirrored(view * frame, lamp.direction.xyz * frame, lamp.direction.w, share).value * lamp.color.rgb;
         });
     }
 };

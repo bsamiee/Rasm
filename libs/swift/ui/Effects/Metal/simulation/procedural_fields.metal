@@ -37,7 +37,7 @@ struct Starfield {
 
     template <typename Tint>
     auto sample_sky(const Layer_site at, const metal_star_parameters stars, const float2 point, const float side, const Tint tint, const metal::false_type) const -> float4 {
-        return sky(at, stars, point, side, scatter_reader(record.stars, at.place(), [&](const float2 position) { return at.clamped(position); }), tint);
+        return sky(at, stars, point, side, scatter_reader(record.stars, at, [&](const float2 position) { return at.clamped(position); }), tint);
     }
 
     template <typename Tint>
@@ -124,7 +124,7 @@ struct Noise_field {
 
     auto operator()(const Site at) const -> half4 {
         const float2 position = point(at.uv(), at.extent());
-        const float region = covered(record.coverage, at.place(), [&] { return at.center(); });
+        const float region = covered(record.coverage, at, [&] { return at.center(); });
         const float focus = record.falloff > 0.0F ? metal::fast::exp(-record.falloff * metal::length_squared(position)) : 1.0F;
         const auto ramp = [&](const float value) {
             const float level = metal::saturate(value);
@@ -232,10 +232,10 @@ struct Lightning {
     }
 
     auto paint(const float4 base, const float4 core, const float4 corona, const Field_sample found, const float pixel) const -> float4 {
-        const float2 edge(1.0F - metal::smoothstep(0.75F * record.support, record.support, metal::max(found.distance, 0.0F)), 1.0F);
-        const float2 glow = found.distance < record.support ? edge * bolt_glow(found, record.glow_reach, record.glow_gain, record.falloff) : float2(0.0F);
+        const float faded = 1.0F - metal::smoothstep(0.75F * record.support, record.support, metal::max(found.distance, 0.0F));
+        const float glow = record.glow_gain * faded * bolt_corona(found, record.glow_reach);
         const float channel = metal::min(metal::saturate(found.width / pixel), field_coverage(found.distance, pixel));
-        const float3 light = record.radiance * (core.rgb * metal::max(channel, glow.y) + corona.rgb * glow.x);
+        const float3 light = record.radiance * (core.rgb * metal::max(channel, metal::saturate(glow)) + corona.rgb * glow);
         return float4(base.rgb * record.flash + light, metal::max(base.a, metal::saturate(metal::max3(light.r, light.g, light.b))));
     }
 
@@ -282,19 +282,19 @@ struct Shape_composer {
             return shape_paint(cover, float4(tint.rgb, tint.a * record.fill), tint);
         };
         const auto composed = [&] {
-            const float panel = sdf_continuous_squircle(point, 0.5F * record.panel * extent / side, record.corner);
+            const float panel = rounded_rectangle(point.x, point.y, 0.5F * record.panel * extent / side, record.corner, true);
             const float disc = metal::fast::length(point - (record.center - 0.5F) * extent / side) - record.radius;
             const float2 shape = sdf_smin_cubic_blend(panel, disc, record.smoothing);
             return paint(Field_sample{shape.x, INFINITY}, point, metal::mix(near, far, shape.y), seeded(style.seed), style);
         };
         const auto copied = [&] {
-            const auto read = scatter_reader(record.copies, at.place(), [&](const float2 site) { return layer.clamped(site); });
+            const auto read = scatter_reader(record.copies, at, [&](const float2 site) { return layer.clamped(site); });
             const auto reach = [](const float radius, const float, const Scatter_lattice) { return radius; };
             return scatter_fold(record.copies.elements, point, reach, pixel, read, float4(0.0F), [&](const float4 held, const Scattered stamp, const float2 offset, const Scatter_lattice) {
                 const float scale = stamp.size * (1.0F - record.spread * stamp.draw.x);
                 const float2 local = rotation((2.0F * stamp.draw.y - 1.0F) * record.turn) * offset;
                 const float2 panel = 0.5F * record.panel * scale;
-                const float distance = sdf_continuous_squircle(local, panel, metal::min(record.corner, metal::min(panel.x, panel.y)));
+                const float distance = rounded_rectangle(local.x, local.y, panel, metal::min(record.corner, metal::min(panel.x, panel.y)), true);
                 const float4 ink = metal::mix(near, far, stamp.draw.z);
                 const float margin = metal::max(0.0F, stamp.size - metal::length(panel) - pixel);
                 const float width = metal::min(record.rim, margin);
@@ -317,7 +317,7 @@ struct Bokeh_field {
         const float side = metal::min(site.extent().x, site.extent().y);
         const float pixel = site.pixel / side;
         const float2 point = site.centered() / side;
-        const auto read = scatter_reader(record.lights, at.place(), [&](const float2 position) { return at.clamped(position); });
+        const auto read = scatter_reader(record.lights, at, [&](const float2 position) { return at.clamped(position); });
         const auto elements = record.lights.elements;
         const float3 warm = site.linear(site.colors[0U]).rgb;
         const float3 cool = site.linear(site.colors[1U]).rgb;
@@ -383,7 +383,7 @@ struct Alpha_outline {
     shader_alpha_outline record;
 
     template <typename Color>
-    auto stroke(const Coverage_place edge, const float distance, const Color color) const -> float {
+    auto stroke(const Site edge, const float distance, const Color color) const -> float {
         const float radius = 0.5F * metal::max(0.0F, varied(record.width, edge, color));
         const float inner = metal::min(record.reach, radius * (1.0F - record.alignment));
         const float outer = metal::min(record.reach, radius * (1.0F + record.alignment));
@@ -445,7 +445,7 @@ INSTANTIATE_IMAGE_EFFECT("alpha_outline", SwiftUI::Layer, Alpha_outline);
     constexpr metal::sampler linear(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
     const auto color = [&] { return source.sample(linear, uv); };
     const auto sample = [&](const metal_varying_parameters value, const shader_coverage field, const metal::texture2d<half> image) {
-        return value.least == 1.0F ? 1.0H : half(covered(field, Coverage_place{bounds, uv * bounds.zw, frame.pixel, frame.encoding, image}, color));
+        return value.least == 1.0F ? 1.0H : half(covered(field, Site{bounds, uv * bounds.zw, frame.pixel, frame.encoding, image}, color));
     };
     output.write(half4(sample(record.stars.elements.density, record.stars.density, density_image),
                      sample(record.stars.elements.size, record.stars.size, size_image),
@@ -523,7 +523,7 @@ INSTANTIATE_KERNEL("image_multi_basis_noise_field", image_sampled_effect, Noise_
         const auto marked = [&] {
             const float2 at = nearest + 0.5F + 0.5F * delta / length;
             const float4 bounds(0.0F, 0.0F, float2(texture_extent(source)) * frame.pixel);
-            const Coverage_place edge{bounds, at * frame.pixel, frame.pixel, input, width_image};
+            const Site edge{bounds, at * frame.pixel, frame.pixel, input, width_image};
             return outline.stroke(edge, inside ? -distance : distance, [&] { return bilinear(source, at, metal_wrap_mode_code_clamp, metal_wrap_mode_code_clamp); });
         };
         return nearest.x >= 0.0F && distance < outline.record.reach + frame.pixel ? marked() : 0.0F;

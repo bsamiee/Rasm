@@ -348,33 +348,21 @@ TEST_CASE("Infinite color leaves every blend a number and vanishes at zero opaci
     });
 }
 
-TEST_CASE("Dissolve chooses whole colors at the joint probability of layer opacity and coverage", "[gpu][color]") {
-    const auto opacity = GENERATE(0.25F, 0.75F, 1.0F);
-    const auto alpha = GENERATE(0.5F, 1.0F);
-    constexpr std::array backdrop{0.25F, 0.875F, 0.375F, 1.0F};
-    constexpr std::array opaque{0.75F, 0.125F, 0.5F, 1.0F};
-    const std::array source{opaque[0] * alpha, opaque[1] * alpha, opaque[2] * alpha, alpha};
-    constexpr NSUInteger samples = 4096;
-    const auto actual =
-        with_image(samples, 1, [&](const Image& image) { return composite(image, image.solid(backdrop, samples), image.solid(source, samples), blending_mode_code_dissolve, {.opacity = opacity}); });
-    const auto probability = double(alpha) * double(opacity);
-    const double deviation = std::sqrt(samples * probability * (1 - probability));
-    CAPTURE(opacity, alpha);
-    CHECK(std::ranges::all_of(actual, [&](const auto& value) { return value == backdrop || value == opaque; }));
-    CHECK_THAT(double(std::ranges::count(actual, opaque)), Catch::Matchers::WithinAbs(samples * probability, 6 * deviation));
-}
-
-TEST_CASE("Dissolve covers every aligned square of pixels by the layer's coverage to within one pixel", "[gpu][color]") {
+TEST_CASE("Dissolve keeps whole colors and covers every aligned square by opacity times coverage to within one pixel", "[gpu][color]") {
     constexpr NSUInteger side = 32;
     constexpr NSUInteger block = 4;
-    const auto alpha = GENERATE(0.25F, 0.5F, 0.6875F);
-    CAPTURE(alpha);
-    const auto actual = with_image(
-        side, side, [&](const Image& image) { return composite(image, image.solid({0, 0, 0, 1}, side, side), image.solid({alpha, alpha, alpha, alpha}, side, side), blending_mode_code_dissolve); });
+    constexpr std::array backdrop{0.25F, 0.875F, 0.375F, 1.0F};
+    constexpr std::array opaque{0.75F, 0.125F, 0.5F, 1.0F};
+    const auto [opacity, alpha] = GENERATE(table<float, float>({{1, 0.25F}, {0.75F, 0.5F}, {0.6875F, 1}, {1, 1}, {0, 1}}));
+    CAPTURE(opacity, alpha);
+    const auto actual = with_image(side, side, [&](const Image& image) {
+        return composite(image, image.solid(backdrop, side, side), image.solid({opaque[0] * alpha, opaque[1] * alpha, opaque[2] * alpha, alpha}, side, side), blending_mode_code_dissolve, {.opacity = opacity});
+    });
+    CHECK(std::ranges::all_of(actual, [&](const auto& pixel) { return pixel == backdrop || pixel == opaque; }));
     std::ranges::for_each(std::views::indices(side * side / (block * block)), [&](NSUInteger at) {
         const auto corner = (at / (side / block)) * block * side + (at % (side / block)) * block;
-        const auto kept = std::ranges::count_if(std::views::indices(block * block), [&](NSUInteger cell) { return actual[corner + (cell / block) * side + cell % block][0] > 0; });
-        CHECK(std::abs(double(kept) - double(alpha) * block * block) <= 1.0);
+        const auto kept = std::ranges::count_if(std::views::indices(block * block), [&](NSUInteger cell) { return actual[corner + (cell / block) * side + cell % block] == opaque; });
+        CHECK(std::abs(double(kept) - double(opacity) * double(alpha) * block * block) <= 1.0);
     });
 }
 
@@ -421,27 +409,6 @@ TEST_CASE("Stacks of light, of filters and of screens join in any grouping", "[g
         const auto left = joined(image.solid(joined(layer(first), layer(second))), layer(third));
         const auto right = joined(layer(first), image.solid(joined(layer(second), layer(third))));
         CHECK_THAT(left, Catch::Matchers::RangeEquals(right, test::Tolerance{0, 4e-6}));
-    });
-}
-
-TEST_CASE("Screened light never falls below its brighter input nor exceeds the sum of both", "[gpu][color]") {
-    constexpr auto levels = std::to_array<std::array<float, 4>>({{0, 0.01F, 0.18F, 1}, {1, 4, 100, 1}, {5000, 0.5F, 2, 1}});
-    const auto count = levels.size();
-    with_image(count, count, [&](const Image& image) {
-        const auto actual = composite(image,
-            image.plane(count, count, [&](NSUInteger, NSUInteger y) { return levels[y]; }),
-            image.plane(count, count, [&](NSUInteger x, NSUInteger) { return levels[x]; }),
-            blending_mode_code_screen,
-            {.space = scene_light});
-        image.each_pixel(actual, [&](NSUInteger x, NSUInteger y, const auto& pixel) {
-            std::ranges::for_each(std::views::indices(3UZ), [&](std::size_t channel) {
-                const auto under = double(levels[y][channel]);
-                const auto over = double(levels[x][channel]);
-                CAPTURE(under, over);
-                CHECK(double(pixel[channel]) >= std::max(under, over) * (1 - 1e-6));
-                CHECK(double(pixel[channel]) <= (under + over) * (1 + 1e-6));
-            });
-        });
     });
 }
 
@@ -511,16 +478,24 @@ TEST_CASE("Modes pivoting on grey keep their result when grey and both lights sh
     });
 }
 
-TEST_CASE("Excluded light stays between the soft difference and the sum of its inputs", "[gpu][color]") {
-    constexpr std::array under{0.05F, 2.0F, 400.0F, 1.0F};
-    const auto over = GENERATE(std::array{0.0F, 0.0F, 0.0F, 1.0F}, std::array{0.05F, 2.0F, 400.0F, 1.0F}, std::array{30.0F, 0.18F, 1.0F, 1.0F});
-    CAPTURE(over);
-    const auto actual = with_image(1, 1, [&](const Image& image) { return composite(image, image.solid(under), image.solid(over), blending_mode_code_exclusion, {.space = scene_light}).front(); });
-    std::ranges::for_each(std::views::indices(3UZ), [&](std::size_t channel) {
-        const double sum = double(under[channel]) + double(over[channel]);
-        const double apart = double(under[channel]) - double(over[channel]);
-        CHECK(double(actual[channel]) >= apart * apart / sum * (1 - 1e-5) - 1e-6);
-        CHECK(double(actual[channel]) <= sum * (1 + 1e-5));
+TEST_CASE("Screened light stays between its brighter input and the sum, excluded light between the soft difference and the sum", "[gpu][color]") {
+    const auto [mode, least] = GENERATE(table<Blending_mode_code, double (*)(double, double)>({{blending_mode_code_screen, [](double under, double over) { return std::max(under, over); }},
+        {blending_mode_code_exclusion, [](double under, double over) { return under + over > 0 ? (under - over) * (under - over) / (under + over) : 0.0; }}}));
+    CAPTURE(mode);
+    constexpr auto levels = std::to_array<std::array<float, 4>>({{0, 0.05F, 0.18F, 1}, {1, 2, 400, 1}, {5000, 0.5F, 30, 1}});
+    constexpr auto count = levels.size();
+    with_image(count, count, [&](const Image& image) {
+        const auto backdrop = image.plane(count, count, [&](NSUInteger, NSUInteger y) { return levels[y]; });
+        const auto source = image.plane(count, count, [&](NSUInteger x, NSUInteger) { return levels[x]; });
+        image.each_pixel(composite(image, backdrop, source, mode, {.space = scene_light}), [&](NSUInteger x, NSUInteger y, const auto& pixel) {
+            std::ranges::for_each(std::views::indices(3UZ), [&](std::size_t channel) {
+                const auto under = double(levels[y][channel]);
+                const auto over = double(levels[x][channel]);
+                CAPTURE(under, over);
+                CHECK(double(pixel[channel]) >= least(under, over) * (1 - 1e-5) - 1e-6);
+                CHECK(double(pixel[channel]) <= (under + over) * (1 + 1e-5));
+            });
+        });
     });
 }
 

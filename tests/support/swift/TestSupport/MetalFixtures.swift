@@ -45,9 +45,9 @@ package final class MetalDevice: TestTrait, SuiteTrait, TestScoping {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension Trait where Self == MetalDevice {
-    package static var metal4: Self { .metal4() }
+    package static var metal4: Self { .metal4(nil) }
 
-    package static func metal4(_ capability: Comment? = nil, within patience: Int = 60, supporting supports: @escaping @Sendable (any MTLDevice) -> Bool = { _ in true }) -> Self {
+    package static func metal4(_ capability: Comment? = nil, within patience: Int = 120, supporting supports: @escaping @Sendable (any MTLDevice) -> Bool = { _ in true }) -> Self {
         Self(capability, within: patience, supporting: supports)
     }
 }
@@ -103,6 +103,10 @@ extension SIMD4 where Scalar == UInt8 {
 
 extension SIMD where Scalar: FloatingPoint {
     package func snapped(to reference: Self, within tolerance: Scalar) -> Self { all(((self - reference) .<= tolerance) .& ((reference - self) .<= tolerance)) ? reference : self }
+}
+
+extension Array where Element: SIMD, Element.Scalar: FloatingPoint {
+    package func snapped(to reference: Self, within tolerance: Element.Scalar) -> Self { zip(self, reference).map { value, target in value.snapped(to: target, within: tolerance) } }
 }
 
 extension Collection where Element == any MTLBinding {

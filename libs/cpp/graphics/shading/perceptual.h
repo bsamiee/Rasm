@@ -30,23 +30,27 @@ static inline auto rgb_to_oklab(const float3 rgb, const metal_working_gamut gamu
 
 static inline auto oklab_to_rgb(const float3 lab, const metal_working_gamut gamut) -> float3 { return gamut_conversion(rec709_gamut, gamut) * oklab_to_rgb(lab); }
 
-static inline auto within_gamut(const float3 rgb, const metal_working_gamut source = rec709_gamut, const metal_working_gamut target = rec709_gamut) -> float3 {
+static inline auto within_gamut(const float3 rgb, const metal_working_gamut source = rec709_gamut, const metal_working_gamut target = rec709_gamut, const float peak = INFINITY) -> float3 {
     const float3 held = gamut_conversion(source, target) * rgb;
+    const float3 magnitude = metal::abs(held);
+    const float rounding = float(CHAR_BIT) * FLT_EPSILON * metal::max3(magnitude.r, magnitude.g, magnitude.b);
     const auto desaturated = [&] {
         const metal::float3x3 shown = gamut_conversion(rec709_gamut, target) * lms_to_rgb;
         const float3 lab = rgb_to_oklab(rgb, source);
+        const float lightness = metal::clamp(lab.x, 0.0F, metal::precise::powr(peak, 1.0F / 3.0F));
         const float3 chroma = lab_to_lms * float3(0.0F, lab.yz);
         const auto color = [&](const float share) {
-            const float3 lms = metal::max(lab.x, 0.0F) + share * chroma;
+            const float3 lms = lightness + share * chroma;
             return shown * (lms * lms * lms);
         };
         const float kept = fold(Steps<12U>(), 0.0F, [&](const uint step, const float share) {
             const float further = share + metal::ldexp(1.0F, -int(step) - 1);
-            return metal::all(color(further) >= 0.0F) ? further : share;
+            const float3 shifted = color(further);
+            return metal::all(shifted >= 0.0F && shifted <= peak) ? further : share;
         });
-        return metal::max(color(kept), 0.0F);
+        return color(kept);
     };
-    return metal::all(held >= 0.0F) ? held : desaturated();
+    return metal::clamp(metal::all(held >= -rounding && held <= peak + rounding) ? held : desaturated(), 0.0F, peak);
 }
 
 static inline auto polar_lab(const float3 lab, const float reference) -> float3 {

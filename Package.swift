@@ -174,7 +174,7 @@ let exported: [(target: Target, suite: Suite?)] = [
                 "Color", "Concurrency", "Containers", "Denoising", "Encoding", "Host", "ImagingLayout", "ShadingLayout", "VectorLayout", "Algorithms", "AsyncAlgorithms", "CasePaths", "DequeModule",
                 "OrderedCollections", "Tagged"
             ], exclude: ["Metal"], swift: resourceSwiftSettings, plugins: ["InterfaceDigestPlugin", "MetalShaderPlugin"]),
-        Suite(["VectorLayout"], metal: ["Encoding", "ImagingLayout", "ShadingLayout", "VectorLayout", "Tagged"])
+        Suite(["VectorLayout"], metal: ["Encoding", "ImagingLayout", "ShadingLayout", "VectorLayout", "CasePaths"])
     ),
 
     // --- [HID]
@@ -279,7 +279,7 @@ let exported: [(target: Target, suite: Suite?)] = [
     ),
     (
         library(
-            "Effects", "libs/swift/ui/Effects", ["Color", "Concurrency", "EffectsLayout", "ImagingLayout", "Interface", "Rendering", "ShadingLayout", "Algorithms", "ConcurrencyExtras"],
+            "Effects", "libs/swift/ui/Effects", ["Color", "Concurrency", "EffectsLayout", "ImagingLayout", "Interface", "Rendering", "SchedulingLayout", "ShadingLayout", "Algorithms", "ConcurrencyExtras"],
             exclude: ["Metal"], swift: resourceSwiftSettings, plugins: ["MetalShaderPlugin"]), Suite(["Interface", "Rendering"], metal: ["EffectsLayout", "Rendering", "ShadingLayout"])
     ),
     (
@@ -298,9 +298,10 @@ let exported: [(target: Target, suite: Suite?)] = [
 
 let layouts: [Target] = [
     .systemLibrary(name: "EffectsLayout", path: "libs/cpp/graphics/effects"),
-    .target(
-        name: "ImagingLayout", dependencies: ["ShadingLayout"], path: "libs/cpp/graphics/imaging", sources: ["pixel_format.m"], publicHeadersPath: ".",
-        cSettings: cSettings), .systemLibrary(name: "MaterialsLayout", path: "libs/cpp/graphics/materials"), .systemLibrary(name: "SchedulingLayout", path: "libs/cpp/graphics/scheduling"), .systemLibrary(name: "ShadingLayout", path: "libs/cpp/graphics/shading"), .systemLibrary(name: "VectorLayout", path: "libs/cpp/graphics/vector")
+    .target(name: "ImagingLayout", dependencies: ["ShadingLayout"], path: "libs/cpp/graphics/imaging", exclude: ["analysis", "color", "filters", "finish", "lens", "media", "present", "print", "procedural", "relief", "warping"],
+        publicHeadersPath: ".", cSettings: cSettings),
+    .systemLibrary(name: "MaterialsLayout", path: "libs/cpp/graphics/materials"), .systemLibrary(name: "SchedulingLayout", path: "libs/cpp/graphics/scheduling"),
+    .systemLibrary(name: "ShadingLayout", path: "libs/cpp/graphics/shading"), .systemLibrary(name: "VectorLayout", path: "libs/cpp/graphics/vector")
 ]
 
 let plugins: [Target] = [

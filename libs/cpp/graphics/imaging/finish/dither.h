@@ -96,8 +96,8 @@ static_assert(sizeof(Palette_parameters) == 40U && alignof(Palette_parameters) =
 #ifdef __METAL_VERSION__
 
 template <uint Capacity>
-[[gnu::always_inline]] inline auto cached_table(threadgroup float4 (&held)[Capacity], const metal_table_texture table, const uint index, const uint lanes) {
-    each_share<Capacity>(metal::min(table_size(table), Capacity), index, lanes, [&](const uint at) { held[at] = table_entry(table, at); });
+[[gnu::always_inline]] inline auto cached_table(threadgroup float4 (&held)[Capacity], const metal_table_texture table, const Worker worker) {
+    each_share<Capacity>(metal::min(table_size(table), Capacity), worker, [&](const uint at) { held[at] = table_entry(table, at); });
     metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
     return [table, cached = &held[0]](const uint at) { return at < Capacity ? cached[at] : table_entry(table, at); };
 }
@@ -113,7 +113,7 @@ template <uint Capacity, typename Quantize>
     threadgroup float4 (&weights)[Capacity],
     threadgroup metal::packed_float3* const carry,
     const uint2 group,
-    const uint lane) {
+    const Worker worker) {
     const uint2 extent = texture_extent(output);
     const uint2 reach = texture_extent(dither.weights);
     const uint before = uint(dither.offset);
@@ -124,8 +124,8 @@ template <uint Capacity, typename Quantize>
     const uint lag = metal::clamp(reach.x, 1U, size.x);
     const uint rows = metal::clamp(reach.y, 1U, size.y);
     const auto slot = [&](const uint2 at) { return at.y % rows * size.x + at.x; };
-    each_share<dither_tile_span>(rows * size.x, lane, dither_tile_rows, [&](const uint index) { carry[index] = metal::packed_float3(0.0F); });
-    const auto weight = cached_table(weights, dither.weights, lane, dither_tile_rows);
+    each_share<dither_tile_span>(rows * size.x, worker, [&](const uint index) { carry[index] = metal::packed_float3(0.0F); });
+    const auto weight = cached_table(weights, dither.weights, worker);
     const auto placed = [&](const uint2 local) {
         const uint2 at = origin + local;
         const float4 source = input.read(at);
@@ -146,7 +146,7 @@ template <uint Capacity, typename Quantize>
     };
     each(Steps<dither_tile_span * dither_tile_rows>(size.x + lag * (size.y - 1U)), [&](const uint step) {
         const uint first = metal::subsat(step + lag, size.x) / lag;
-        each_share<1U>(metal::subsat(metal::min(size.y, step / lag + 1U), first), lane, dither_tile_rows, [&](const uint row) { placed(uint2(step - lag * (first + row), first + row)); });
+        each_share<1U>(metal::subsat(metal::min(size.y, step / lag + 1U), first), worker, [&](const uint row) { placed(uint2(step - lag * (first + row), first + row)); });
         metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
     });
 }

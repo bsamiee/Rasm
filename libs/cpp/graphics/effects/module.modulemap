@@ -1,5 +1,6 @@
 module EffectsLayout {
     use ImagingLayout
+    use SchedulingLayout
     use ShadingLayout
 
     // --- [HEADERS] ---------------------------------------------------------------------

@@ -84,7 +84,9 @@ private final class VectorArrangement: Sendable {
         placements = Array(unsafeUninitializedCapacity: records.shapes.count) { buffer, count in
             unsafe records.shapes.withUnsafeBufferPointer { shapes in
                 unsafe records.strokes.withUnsafeBufferPointer { strokes in
-                    storage = unsafe vector_arrange(view, shapes.baseAddress, strokes.baseAddress, buffer.baseAddress)
+                    storage = unsafe shapes.indices.reduce(VectorStorage()) { before, index in
+                        unsafe vector_arranged(view, shapes.baseAddress, strokes.baseAddress, buffer.baseAddress, before, UInt32(index))
+                    }
                 }
             }
             count = records.shapes.count
@@ -243,7 +245,7 @@ actor VectorPreparation {
             let contours = try device.buffer(copying: records.contours.span, label: "VectorContours")
             let strokes = try device.buffer(copying: records.strokes.span, label: "VectorStrokes")
             let stations = try device.buffer(of: VectorStation.self, count: max(records.curves.count, 1), label: "VectorStations")
-            let tiles = try device.buffer(of: VectorTile.self, count: Int(storage.tiles), options: .storageModeShared, label: "VectorTiles")
+            let tiles = try device.buffer(of: VectorTile.self, count: Int(storage.tiles) + 1, options: .storageModeShared, label: "VectorTiles")
             let unused = try device.buffer(of: VectorWidth.self, count: 1, label: "VectorUnusedTables")
 
             func traced(into segments: any MTLBuffer, capacity: UInt32) async throws(RenderingError) -> Pass {

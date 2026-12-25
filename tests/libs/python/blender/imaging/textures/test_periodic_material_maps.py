@@ -3,6 +3,7 @@
 import math
 from pathlib import Path
 
+import msgspec
 import numpy
 import pytest
 
@@ -71,6 +72,16 @@ def test_files_keep_every_property_and_leave_uniform_ones_to_the_header(listing:
         numpy.testing.assert_array_equal(kept[name], maps[name], err_msg=name)
 
 
-def test_every_listed_stage_offers_its_settings_as_records(listing: Listing) -> None:
-    """Each setting decodes within the limits of its controls."""
-    assert {name: tuple(stage.presets) for name, stage in listing.stages.items()} == {stage.name: tuple(preset.name for preset in stage.settings) for stage in listing.formations}
+def test_every_listed_setting_forms_a_record_within_its_limits(listing: Listing) -> None:
+    """Each setting of a stage or part decodes, and a change reaches the field it names and no other."""
+    for part in listing.parts.values():
+        for setting in part.settings:
+            assert msgspec.convert(msgspec.to_builtins(part.preset(setting.name)), part.record) == part.preset(setting.name)
+    laid = listing.stages["brick"].preset("handmade", pointing={"sand": {"seed": 7}})
+    assert msgspec.structs.asdict(laid) | {"pointing": None} == msgspec.structs.asdict(listing.stages["brick"].preset("handmade")) | {"pointing": None}
+
+
+def test_an_unknown_name_is_answered_with_the_names_held(listing: Listing) -> None:
+    """Report the settings a stage has where a caller asks for another."""
+    with pytest.raises(LookupError, match=r"holds no handmad, but .*handmade"):
+        listing.stages["brick"].preset("handmad")

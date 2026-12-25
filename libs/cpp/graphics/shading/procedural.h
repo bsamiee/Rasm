@@ -8,6 +8,7 @@
 
 constexpr constant float noise_deviation = 0.28F;
 constexpr constant uint impulse_limit = 32U;
+constexpr constant float unseen_energy = 0x1p-16F;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -28,9 +29,10 @@ struct Blur {
         constexpr float normal = 3.0F;
         constexpr float box = 1.8F;
         const float2 squared = across * across;
-        const float kurtosis = normal - (normal - box) * safe_div(metal::dot(squared, squared), 144.0F * variance * variance);
+        const float total = metal::max(12.0F * variance, squared.x + squared.y);
+        const float kurtosis = normal - (normal - box) * safe_div(metal::dot(squared, squared), total * total);
         const float reach = (5.0F * box + metal::sqrt(box * (25.0F * box - 9.0F * kurtosis))) / kurtosis;
-        return {metal::sqrt(12.0F * variance / reach), (reach - 1.0F) / 24.0F};
+        return {metal::sqrt(total / reach), (reach - 1.0F) / 24.0F};
     }
 
     template <typename Integral>
@@ -39,6 +41,14 @@ struct Blur {
         const auto far = integral(x + 1.5F * width) - integral(x - 1.5F * width);
         return ((1.0F - 3.0F * shoulder) * near + shoulder * far) / width;
     }
+};
+
+struct Response {
+    float level;
+    float rate;
+    float bend;
+    float energy;
+    float steepness;
 };
 
 // --- [PLACES]
@@ -103,17 +113,18 @@ struct Place {
         return float4(squared, (1.0F + squared.x) * (1.0F + squared.y) - squared.z * squared.z);
     }
 
-    auto resolved(const Dual<N> level, const Spectrum spectrum) const -> Dual<N> {
+    template <typename Evaluate>
+    auto resolved(const Spectrum spectrum, const Evaluate evaluate) const -> Dual<N> {
         if constexpr (Filtered) {
             const float4 seen = spread(spectrum.width);
             const float share = metal::saturate(1.0F - (2.0F - (2.0F + seen.x + seen.y) / seen.w) / float(Rank));
             const float kept = metal::rsqrt(seen.w) * metal::powr(share, spectrum.falloff);
             const float lost = spectrum.variance * (1.0F - kept);
-            const float steepness = unrolled<0, Rank>(0.0F, [&](const int axis, const float sum) { return sum + metal::length_squared(at[axis].slope); }) / float(N);
-            return spectrum.mean + metal::sqrt(kept) * (level - spectrum.mean)
-                   + Dual<N>(0.0F, 0.0F, metal::matrix<float, N, N>(0.0F), lost, lost * steepness * (0.5F + spectrum.falloff / float(Rank)) / spectrum.width);
+            const float steepness = unrolled<0, Rank>(0.0F, [&](const int axis, const float sum) { return sum + metal::length_squared(at[axis].slope) + at[axis].slope_variance; });
+            const Dual<N> mean(spectrum.mean, 0.0F, metal::matrix<float, N, N>(0.0F), lost, lost * steepness * (0.5F + spectrum.falloff / float(Rank)) / spectrum.width);
+            return kept > unseen_energy ? mean + metal::sqrt(kept) * (evaluate() - spectrum.mean) : mean;
         } else {
-            return level;
+            return evaluate();
         }
     }
 
@@ -123,9 +134,10 @@ struct Place {
 
     template <typename Profile>
     auto averaged(const Profile profile, const Dual<N> level) const -> Dual<N> {
-        const float4 seen = profile.averaged(level.value, Blur::of(across(level), uncertainty(level)));
-        const Dual<N> kept = level.mapped(seen.x, seen.y, seen.z);
-        return {kept.value, kept.slope, kept.curvature, metal::max(seen.w - seen.x * seen.x, 0.0F), kept.slope_variance};
+        const Response seen = profile.averaged(level.value, Blur::of(across(level), Filtered ? level.variance : 0.0F));
+        const Dual<N> kept = level.mapped(seen.level, seen.rate, seen.bend);
+        const float steep = metal::length_squared(level.slope);
+        return {kept.value, kept.slope, kept.curvature, metal::max(seen.energy - seen.level * seen.level, 0.0F), metal::max(seen.steepness * (steep + level.slope_variance) - seen.rate * seen.rate * steep, 0.0F)};
     }
 
     auto magnitude(const Dual<N> level) const -> Dual<N> {
@@ -136,7 +148,7 @@ struct Place {
             const float side = 1.0F - 2.0F * normal_survival(standard);
             const float density = M_SQRT1_2_F * M_2_SQRTPI_F * metal::exp(-0.5F * standard * standard);
             const Dual<N> mean = level.mapped(deviation * density + level.value * side, side, density / deviation);
-            return Dual<N>{mean.value, mean.slope, mean.curvature, metal::max(level.value * level.value + variance - mean.value * mean.value, 0.0F), mean.slope_variance};
+            return Dual<N>{mean.value, mean.slope, mean.curvature, metal::max(level.value * level.value + variance - mean.value * mean.value, 0.0F), level.slope_variance + (1.0F - side * side) * metal::length_squared(level.slope)};
         };
         return variance > 0.0F ? folded() : abs(level);
     }
@@ -183,14 +195,18 @@ template <typename Shape>
 struct Profile {
     Shape shape;
 
-    auto averaged(const float x, const Blur blur) const -> float4 {
+    auto averaged(const float x, const Blur blur) const -> Response {
         constexpr float resolution = 0x1p-8F;
         const float finest = metal::max(resolution * shape.feature(), FLT_EPSILON / resolution * metal::abs(x));
         const auto sharp = [&] {
             const float4 at = shape.integral(x);
-            return float4(at.z, at.w, (shape.integral(x + finest).w - shape.integral(x - finest).w) / (2.0F * finest), at.z * at.z);
+            return Response{at.z, at.w, (shape.integral(x + finest).w - shape.integral(x - finest).w) / (2.0F * finest), at.z * at.z, at.w * at.w};
         };
-        return blur.width > finest ? blur([&](const float at) { return shape.integral(at).xzwy; }, x) : sharp();
+        const auto blurred = [&] {
+            const float4 mean = blur([&](const float at) { return shape.integral(at); }, x);
+            return Response{mean.x, mean.z, mean.w, mean.y, blur([&](const float at) { return shape.steepness(at); }, x)};
+        };
+        return blur.width > finest ? blurred() : sharp();
     }
 };
 
@@ -207,6 +223,12 @@ struct Step_shape {
         const float squared = t * t;
         const float past = part > 1.0F ? x - low - span : 0.0F;
         return float4(span * squared * t * (1.0F - 0.5F * t) + past, span * squared * squared * t * (9.0F / 5.0F - 2.0F * t + 4.0F / 7.0F * squared) + past, squared * (3.0F - 2.0F * t), 6.0F * t * (1.0F - t) / span);
+    }
+
+    auto steepness(const float x) const -> float {
+        const float span = metal::copysign(feature(), high - low);
+        const float t = metal::saturate((x - low) / span);
+        return 36.0F / span * t * t * t * (1.0F / 3.0F - 0.5F * t + 0.2F * t * t);
     }
 };
 
@@ -230,6 +252,12 @@ struct Wave_shape {
         return float4(area.x - area.y + whole * (0.5F * (rise + fall) + hold), energy.x - 2.0F * area.y + energy.y + whole * ((rise + fall) / 3.0F + hold), part.x - part.y, active.x - active.y);
     }
 
+    auto steepness(const float x) const -> float {
+        const float whole = metal::floor(x);
+        const float2 inverse = 1.0F / metal::max(float2(rise, fall), feature());
+        return metal::dot(metal::saturate((x - whole - float2(0.0F, rise + hold)) * inverse) + whole, inverse);
+    }
+
     auto bend(const float) const -> float { return 0.0F; }
 };
 
@@ -242,6 +270,8 @@ struct Sine_shape {
         const float turn = 0.5F * M_1_PI_F * sine;
         return float4(0.5F * (x - turn), 0.375F * x - 0.5F * turn + 0.125F * turn * cosine, 0.5F - 0.5F * cosine, M_PI_F * sine);
     }
+
+    auto steepness(const float x) const -> float { return 0.5F * M_PI_F * M_PI_F * x - 0.25F * M_PI_F * metal::sinpi(2.0F * x) * metal::cospi(2.0F * x); }
 };
 
 struct Sigmoid_shape {
@@ -253,6 +283,12 @@ struct Sigmoid_shape {
         const float ramp = sharpness * x;
         const float root = metal::sqrt(1.0F + ramp * ramp);
         return float4(root / sharpness, x - metal::atan(ramp) / sharpness, ramp / root, sharpness / (root * root * root));
+    }
+
+    auto steepness(const float x) const -> float {
+        const float ramp = sharpness * x;
+        const float inverse = 1.0F / (1.0F + ramp * ramp);
+        return sharpness * (0.25F * ramp * inverse * inverse + 0.375F * (ramp * inverse + metal::atan(ramp)));
     }
 };
 
@@ -435,6 +471,9 @@ static inline auto lattice_at(const metal::vec<float, L> point) -> Lattice<L> { 
 
 static inline auto lattice_at(const float point) -> Lattice<1> { return Lattice<1>::at(float2(point, 0.0F)); }
 
+template <int Rank>
+static inline auto lattice_at(const Lattice<Rank> lattice) -> Lattice<Rank> { return lattice; }
+
 template <typename Point>
 static inline auto lattice_at(const Point point, const float rate) {
 #pragma METAL fp math_mode(safe)
@@ -501,9 +540,21 @@ static inline auto gradient_noise(const uint seed) {
     return field_of([](const auto at) {
         constexpr int rank = decltype(at)::rank;
         const Spectrum spectrum{0.0F, noise_deviation * noise_deviation, lattice_quadratures[rank - 1].width, lattice_quadratures[rank - 1].falloff};
-        return at.resolved(at.local([](const auto place) { return lattice_gradient<rank, decltype(place)::repeats>(Lattice<rank>::at(place.at.value(), place.period), place.stream, place.phase); }), spectrum);
+        return at.resolved(spectrum, [&] { return at.local([](const auto place) { return lattice_gradient<rank, decltype(place)::repeats>(Lattice<rank>::at(place.at.value(), place.period), place.stream, place.phase); }); });
     }).branched(seed);
 }
+
+template <typename Point>
+[[gnu::always_inline]] static inline auto gradient_noise(const Point point, const uint field) -> float { return lattice_gradient(lattice_at(point), field).value; }
+
+template <typename Point>
+[[gnu::always_inline]] static inline auto gradient_noise_slope(const Point point, const uint field) -> float4 {
+    const auto lattice = lattice_at(point);
+    const auto noise = lattice_gradient(lattice, field);
+    return float4(lanes_of<3, float>([&](const int axis) { return axis < decltype(lattice)::lanes ? noise.slope[axis] : 0.0F; }), noise.value);
+}
+
+static inline auto noise_visibility(const float span) -> float { return 1.0F - metal::smoothstep(0.5F, 1.0F, span); }
 
 // --- [IMPULSES]
 
@@ -520,9 +571,8 @@ static inline auto splatted(const T initial, const At at, const uint impulses, c
             const metal::vec<float, L> site = metal::vec<float, L>(offset) + lanes_of<L, float>([&](const int axis) { return axis < Rank ? draw[axis] : 0.0F; });
             const auto delta = Dual_vector<L, L>::variables(lattice.local - site);
             const auto emitted = [&] {
-                const Dual<L> squared = dot(delta, delta);
-                const Dual<L> hann = cospi(0.5F * squared);
-                return emit(sum, Impulse<L>{delta, exp(-M_PI_F * squared) * hann * hann, words, lattice.origin + site});
+                const Dual<L> reach = length_squared(delta);
+                return emit(sum, Impulse<L>{delta, exp(-M_PI_F * reach) * squared(cospi(0.5F * reach)), words, lattice.origin + site});
             };
             return metal::distance_squared(lattice.local, site) < 1.0F ? emitted() : sum;
         });

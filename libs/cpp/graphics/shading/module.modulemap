@@ -7,6 +7,7 @@ module ShadingLayout {
     header "blend.h"
     header "color.h"
     header "distortion.h"
+    header "fiber.h"
     header "fields.h"
     header "flow.h"
     header "geometry.h"

@@ -107,10 +107,13 @@ Tags:
       Fields:
           - { Name: point_count, SwiftName: pointCount }
           - { Name: segment_count, SwiftName: segmentCount }
+    - { Name: material_shape, SwiftName: MaterialShape }
     - Name: material_body
       SwiftName: MaterialBody
       Fields:
+          - { Name: shape_count, SwiftName: shapeCount }
           - { Name: strand_count, SwiftName: strandCount }
+    - { Name: material_sheet_layer, SwiftName: MaterialSheetLayer }
     - { Name: material_picture, SwiftName: MaterialPicture }
     - Name: material_sheet
       SwiftName: MaterialSheet
@@ -425,7 +428,6 @@ Enumerators:
 
 Globals:
 
-    - { Name: material_lights_photographic, SwiftName: MetalLight[2].materialLightsPhotographic }
     - { Name: material_lighting_photographic, SwiftName: MaterialLighting.photographic }
     - { Name: material_shot_quick, SwiftName: MaterialShot.quick }
     - { Name: material_sheet_quick, SwiftName: MaterialSheet.quick }

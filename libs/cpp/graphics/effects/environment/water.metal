@@ -25,9 +25,7 @@ template <bool Sky>
     const float3 sun = Sky ? air.sun : safe_normalize(sea.sun);
     const float horizon = Sky ? horizon_angle(air.medium.planet_radius + air.altitude, air.medium.planet_radius) : 0.0F;
     const float2 size = float2(output.get_width(), output.get_height());
-    const float2 uv = (float2(pixel) + 0.5F) / size;
-    const float aspect = size.x / size.y;
-    const auto direction = [&](const float2 offset) { return view_ray(uv + offset / size, aspect, float4(sea.camera.direction, sea.camera.spread)); };
+    const auto direction = [&](const float2 offset) { return world_ray(sea.camera, shading::sample_position(pixel) + offset).direction; };
     const float3 ray = direction(float2(0.0F));
     const auto studio = [](const float3 heading, const float rough) { return shading::studio_radiance(metal_studio_photographic, heading.xzy, rough * rough); };
     const auto environment = [&](const float3 heading) { return Sky ? sky.sample(smooth, sky_coordinate(heading, sun, horizon)).rgb : studio(heading, sea.roughness); };
@@ -61,7 +59,7 @@ template <bool Sky>
             return air.irradiance * solar_transport(air_origin, sun, air.medium, depth, air.solar_radius);
         };
         const float3 irradiance = Sky ? sun_at_surface() : float3(sea.sunlight);
-        const float3 sunlight = irradiance * surface(float4(sun, Sky ? metal::fast::sin(air.solar_radius) : 0.0F));
+        const float3 sunlight = irradiance * surface.evaluate(sun, Sky ? metal::fast::sin(air.solar_radius) : 0.0F).value;
         const float cap = metal::smoothstep(sea.breaking.x, sea.breaking.y, -displaced.z);
         const auto crest = [&](const uint band) { return foam_map.sample(tiled, origin / sea.sizes[band], band).r * close[band]; };
         const float foam = sea.foam_coverage * (metal::is_null_texture(foam_map) ? cap : metal::max(cap, metal::max3(crest(0U), crest(1U), crest(2U))));
@@ -72,7 +70,7 @@ template <bool Sky>
         };
         const float3 body = metal::any(sea.absorption > 0.0F) ? attenuated() : sea.water;
         const float3 liquid = (1.0F - fresnel) * body * (0.5F + 0.5F * normal.y) + reflected + sunlight;
-        const float fade = metal::smoothstep(0.0F, metal::max(sea.horizon, sea.camera.spread / size.y), -ray.y);
+        const float fade = metal::smoothstep(0.0F, metal::max(sea.horizon, 0.5F * sea.camera.lens.size.y / size.y), -ray.y);
         const float3 color = metal::mix(liquid, sea.foam * (0.5F + 0.5F * metal::saturate(metal::dot(normal, sun))), foam);
         return fade >= 1.0F ? color : metal::mix(environment(ray), color, fade);
     };

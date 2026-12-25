@@ -53,6 +53,8 @@ typedef struct Plate_diffusion {
     float jitter PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Random part of the threshold, which breaks up worms") USUAL(0.0F, 0.4F);
     float clustering PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Pull of a printed dot on its neighbors, which joins single dots into grains");
     uint32_t seed;
+    int32_t first_column MEANING("Dot of the whole sheet the first texel holds. Whole tiles apart, two windows diffuse alike");
+    int32_t first_row;
 } Plate_diffusion;
 
 typedef struct Print_raster {
@@ -66,13 +68,16 @@ typedef struct Print_raster {
     float banding PARAMETER(parameter_unit_meter, -0.001F, 0.001F, "Error of the sheet's advance between passes");
     float texel_size PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Width of sheet one pixel shows");
     uint32_t seed;
+    packed_float2 corner MEANING("Place on the sheet of the picture's first corner, meters, for a print rendered in windows");
+    int32_t first_column MEANING("Dot of the whole sheet the raster's first texel holds");
+    int32_t first_row;
 } Print_raster;
 
 static_assert(sizeof(Screen_spot) == 12U && alignof(Screen_spot) == 4U);
 static_assert(sizeof(Screen_grain) == 20U && alignof(Screen_grain) == 4U);
 static_assert(sizeof(Print_screen) == 32U && alignof(Print_screen) == 4U);
-static_assert(sizeof(Plate_diffusion) == 12U && alignof(Plate_diffusion) == 4U);
-static_assert(sizeof(Print_raster) == 44U && alignof(Print_raster) == 4U);
+static_assert(sizeof(Plate_diffusion) == 20U && alignof(Plate_diffusion) == 4U);
+static_assert(sizeof(Print_raster) == 60U && alignof(Print_raster) == 4U);
 static_assert(__builtin_offsetof(Print_screen, phase) == 8U && __builtin_offsetof(Print_screen, tool) == 28U);
 static_assert(__builtin_offsetof(Print_raster, band) == 28U && __builtin_offsetof(Print_raster, seed) == 40U);
 
@@ -98,6 +103,15 @@ PRESET Print_raster print_raster_dot_matrix = {.resolution = {120.0F, 72.0F}, .d
 struct Plate_tone {
     float level;
     float2 slope;
+};
+
+struct Sheet_window {
+    float2 center;
+    float2 extent;
+
+    auto operator()(const float2 place) const -> float2 { return (place - center) / extent + 0.5F; }
+
+    auto place(const uint2 position, const float texel) const -> float2 { return shading::sample_position(position) * texel - 0.5F * extent + center; }
 };
 
 struct Screen_place {
@@ -182,17 +196,19 @@ static inline auto marks_edge(const Print_raster raster, const float2 point, con
     const int2 side = 2 * reach + 1;
     const auto nearer = [&](const uint index, const float4 held) {
         const int2 at = home + int2(int(index) % side.x, int(index) / side.x) - reach;
+        const int2 held_at = at - int2(raster.first_column, raster.first_row);
         const auto marked = [&] {
             const float2 drawn = raster.wander > 0.0F ? raster.wander * normal_draws(int4(at, 0, 0), raster.seed).xy : float2(0.0F);
-            const float pass = raster.band > 0U ? raster.banding * float((at.y / int(raster.band)) % 2) : 0.0F;
+            const float pass = raster.band > 0U ? raster.banding * 2.0F * metal::fract(0.5F * metal::floor(float(at.y) / float(raster.band))) : 0.0F;
             const bool works = raster.dropout == 0.0F || unit_draws(int4(at.x, 0, 1, 0), raster.seed).x >= raster.dropout;
             const float2 center = (float2(at) + 0.5F) * pitch + drawn + float2(0.0F, pass);
-            const float distance = rounded_box(point - center, float2(radius), round);
-            const float4 on = printed(uint2(at));
+            const float2 offset = point - center;
+            const float distance = rounded_box(float2(radius), round)(offset.x, offset.y).distance;
+            const float4 on = printed(uint2(held_at));
             const auto joined = [&](const float before, const float share) { return share > 0.5F && works ? raster.coalescence > 0.0F ? smooth_minimum(before, distance, raster.coalescence) : metal::min(before, distance) : before; };
             return float4(joined(held.x, on.x), joined(held.y, on.y), joined(held.z, on.z), joined(held.w, on.w));
         };
-        return metal::all(at >= 0 && uint2(at) < extent) ? marked() : held;
+        return metal::all(held_at >= 0 && uint2(held_at) < extent) ? marked() : held;
     };
     return fold(Steps<(2U * print_limit_reach + 1U) * (2U * print_limit_reach + 1U)>(uint(side.x * side.y)), float4(metal::max(pitch.x, pitch.y)), nearer);
 }

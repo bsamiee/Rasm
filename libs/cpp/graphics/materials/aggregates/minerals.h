@@ -5,7 +5,7 @@
 // --- [PRESETS] -------------------------------------------------------------------------
 
 #define MINERAL(red, green, blue, share) {.color = {red, green, blue, 1.0F}, .radius = {0.0016F, 0.0014F, 0.0012F, share}, .roughness = 0.03F, .ior = 1.55F}
-#define GLASS(red, green, blue) {.body = {.color = {red, green, blue, 1.0F}, .ior = 1.52F}, .clear = {red, green, blue, 0.8F}, .depth = 0.006F, .variety = 0.25F, .stretch = 1.0F}
+#define GLASS(red, green, blue) {.body = {.color = {red, green, blue, 1.0F}, .ior = 1.52F}, .clear = {red, green, blue}, .clarity = 0.8F, .depth = 0.006F, .variety = 0.25F, .stretch = 1.0F}
 
 // --- [MARBLES]
 
@@ -36,7 +36,7 @@ PRESET material_particle_kind material_particle_kind_mother_of_pearl = {.body = 
 
 // --- [MIXES]
 
-#define SAND_KINDS .kinds = {material_particle_kind_sandstone, material_particle_kind_basalt, material_particle_kind_quartz, material_particle_kind_ironstone, material_particle_kind_granite}, .shares = {0.42F, 0.2F, 0.18F, 0.12F, 0.08F}, .fining = {0.1F, 0.0F, 0.1F, -0.3F, -0.1F}
+#define SAND_KINDS .parts = {{.kind = material_particle_kind_sandstone, .share = 0.42F, .fining = 0.1F}, {.kind = material_particle_kind_basalt, .share = 0.2F}, {.kind = material_particle_kind_quartz, .share = 0.18F, .fining = 0.1F}, {.kind = material_particle_kind_ironstone, .share = 0.12F, .fining = -0.3F}, {.kind = material_particle_kind_granite, .share = 0.08F, .fining = -0.1F}}
 
 PRESET material_aggregate material_aggregate_sand = {.packing = {.grading = material_grading_sand, .shape = material_particle_shape_weathered, .volume = 0.42F, .film = 0.00005F, .seed = 17U}, SAND_KINDS};
 PRESET material_aggregate material_aggregate_concrete = {.packing = {.grading = material_grading_concrete, .shape = material_particle_shape_weathered, .volume = 0.55F, .film = 0.0001F, .patch = 0.3F, .segregation = 0.2F, .seed = 16U}, SAND_KINDS};

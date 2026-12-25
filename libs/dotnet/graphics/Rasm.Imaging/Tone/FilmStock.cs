@@ -36,7 +36,7 @@ public sealed record FilmDevelopment(
     [property: Description("Separation of colors by inhibitors between layers against the published stock")][property: Range(0d, 3d)] float Inhibition = 1f);
 
 public sealed record FilmProcess([property: Description("Stock in the camera")] FilmStock Camera) : IDomains<FilmProcess> {
-    private static readonly PixelExtent s_table = PixelExtent.Validated(1024, 68).ThrowIfFail();
+    private static readonly PixelExtent s_table = PixelExtent.Validated(1024, 100).ThrowIfFail();
 
     public static Seq<DomainRule<FilmProcess>> Domains { get; } = [
         DomainRule.Of(static (FilmProcess state) => state.Exposure, static _ => Scale.Free.Within(-8d, 8d) with { Usual = Some((-2d, 4d)) }),
@@ -197,26 +197,26 @@ public sealed record FilmMarks(
         }
     }
 
-    public static FilmMarks Dust { get; } = new(FilmMarkShape.Particle, 9f, FromMicrometers(26)) {
-        Roughness = 0.75f, SizeSpread = 0.75f, Gathering = 0.3f, Opacity = 1.6f, Height = FromMicrometers(14), Shadow = 0.25f,
+    public static FilmMarks Dust { get; } = new(FilmMarkShape.Particle, 25f, FromMicrometers(14)) {
+        Roughness = 0.75f, SizeSpread = 0.9f, Gathering = 0.3f, Opacity = 1.6f, Height = FromMicrometers(14), Shadow = 0.25f,
     };
-    public static FilmMarks Lint { get; } = new(FilmMarkShape.Fiber, 0.7f, FromMicrometers(420)) {
-        Width = FromMicrometers(11), SizeSpread = 0.7f, Gathering = 0.2f, Curl = Angle.FromRadians(3), Opacity = 1.1f, Height = FromMicrometers(28), Shadow = 0.3f,
+    public static FilmMarks Lint { get; } = new(FilmMarkShape.Fiber, 0.5f, FromMicrometers(700)) {
+        Width = FromMicrometers(9), SizeSpread = 0.6f, Gathering = 0.2f, Curl = Angle.FromRadians(4.5), Opacity = 1.7f, Height = FromMicrometers(28), Shadow = 0.3f,
     };
     public static FilmMarks GateHair { get; } = new(FilmMarkShape.Fiber, 0.12f, FromMillimeters(3.2)) {
         Place = new FilmPlace.Gate(), Width = FromMicrometers(34), SizeSpread = 0.5f, Curl = Angle.FromRadians(2.4), Opacity = 2.2f, Height = FromMicrometers(90), Shadow = 0.1f,
     };
     public static FilmMarks Scratches { get; } = new(FilmMarkShape.Stroke, 0.25f, FromMillimeters(26)) {
         Width = FromMicrometers(11), Taper = 0.2f, SizeSpread = 0.9f, Gathering = 0.6f, Burst = FromMillimeters(60), AngleSpread = Angle.FromRadians(0.012), Curl = Angle.FromRadians(0.02),
-        Depth = FromMicrometers(17), DepthSpread = 0.95f,
+        Depth = FromMicrometers(6), DepthSpread = 0.95f, Opacity = 0.2f,
     };
     public static FilmMarks Abrasion { get; } = new(FilmMarkShape.Stroke, 14f, FromMillimeters(1.5)) {
         Width = FromMicrometers(7), Taper = 0.2f, SizeSpread = 0.7f, Gathering = 0.7f, Burst = FromMillimeters(5), Angle = Angle.FromRadians(0.25), AngleSpread = Angle.FromRadians(0.35),
-        Curl = Angle.FromRadians(0.25), Depth = FromMicrometers(13), DepthSpread = 1f,
+        Curl = Angle.FromRadians(0.25), Depth = FromMicrometers(3), DepthSpread = 1f, Opacity = 0.12f,
     };
     public static FilmMarks Cinch { get; } = new(FilmMarkShape.Stroke, 60f, FromMillimeters(2.6)) {
         Width = FromMicrometers(9), Taper = 0.2f, SizeSpread = 0.45f, Gathering = 0.88f, Burst = FromMillimeters(7), Angle = Angle.FromRadians(0.05), AngleSpread = Angle.FromRadians(0.03),
-        Depth = FromMicrometers(13), DepthSpread = 0.9f,
+        Depth = FromMicrometers(4), DepthSpread = 0.9f, Opacity = 0.12f,
     };
     public static FilmMarks Chips { get; } = new(FilmMarkShape.Particle, 1.2f, FromMicrometers(60)) {
         Roughness = 0.75f, SizeSpread = 0.8f, Gathering = 0.5f, Burst = FromMillimeters(15), Depth = FromMicrometers(24), DepthSpread = 0.6f,
@@ -248,10 +248,10 @@ public sealed record FilmWear(Seq<FilmMarks> Marks) : IDomains<FilmWear> {
 
     public static FilmWear Default { get; } = new([FilmMarks.Dust, FilmMarks.Lint, FilmMarks.Scratches, FilmMarks.Abrasion]);
     public static FilmWear Vintage { get; } = Default with { Fading = new(0.28f, 0.06f, 0.14f), Unevenness = 0.02f };
-    public static FilmWear Dusty { get; } = new([FilmMarks.Dust with { Density = 25f }, FilmMarks.Lint with { Density = 3f }]);
+    public static FilmWear Dusty { get; } = new([FilmMarks.Dust with { Density = 70f }, FilmMarks.Lint with { Density = 3f }]);
     public static FilmWear GateHair { get; } = new([FilmMarks.Dust, FilmMarks.GateHair with { Density = 0.6f }]);
     public static FilmWear Damaged { get; } = new([
-        FilmMarks.Dust with { Density = 20f }, FilmMarks.Lint with { Density = 2f }, FilmMarks.Scratches with { Density = 1.5f }, FilmMarks.Abrasion, FilmMarks.Cinch,
+        FilmMarks.Dust with { Density = 50f }, FilmMarks.Lint with { Density = 2f }, FilmMarks.Scratches with { Density = 1.5f }, FilmMarks.Abrasion, FilmMarks.Cinch,
         FilmMarks.Chips, FilmMarks.Mold, FilmMarks.Water,
     ]) { Fading = new(0.4f, 0.1f, 0.25f), Unevenness = 0.05f };
 

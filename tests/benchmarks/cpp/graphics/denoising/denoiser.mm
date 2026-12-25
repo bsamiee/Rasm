@@ -458,8 +458,6 @@ auto fixture_of(Extent extent, Fixture_spec spec) -> std::expected<Fixture, std:
             })
             .transform([&] {
                 const std::size_t alloc_after = output.device.currentAllocatedSize;
-                const std::size_t pixels = fixture.scene.clean.size();
-                const std::size_t bytes_per_frame = output.length * (planes.size() - frames.size() + 1UZ);
                 const auto allocated = std::ranges::fold_left(planes, 0UZ, [](std::size_t sum, id<MTLBuffer> plane) static { return sum + plane.allocatedSize; });
                 const auto digests = fixture.expected | std::views::transform(&Oracle::digest) | std::ranges::to<std::vector>();
                 const double mse = std::ranges::fold_left(fixture.expected | std::views::transform(&Oracle::denoised_mse), 0.0, std::plus{}) / static_cast<double>(frames.size());
@@ -472,7 +470,6 @@ auto fixture_of(Extent extent, Fixture_spec spec) -> std::expected<Fixture, std:
                 state.counters["denoised_mse"] = benchmark::Counter{mse};
                 state.counters["resource_bytes"] = benchmark::Counter{static_cast<double>(allocated)};
                 state.counters["gpu_allocated_bytes"] = benchmark::Counter{static_cast<double>(alloc_after - std::min(alloc_after, alloc_before))};
-                record_throughput(state, pixels, bytes_per_frame, pixels);
             });
     });
     verify_oracle(state, outcome.has_value(), outcome.error_or(""));

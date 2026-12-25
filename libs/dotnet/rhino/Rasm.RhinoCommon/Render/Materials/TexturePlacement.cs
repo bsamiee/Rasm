@@ -1,4 +1,5 @@
 using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Settings;
 using Rasm.Traversals;
@@ -12,6 +13,32 @@ namespace Rasm.RhinoCommon.Render.Materials;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record PlacementParts(Vector3d Position, Vector3d Scale, Vector3d Rotation, Vector3d Offset, Vector3d Repeat, Vector3d Turn);
+
+public closed record TextureProjection {
+    public sealed record Mapped(int Channel, TextureWrapType Wrap) : TextureProjection;
+
+    public sealed record Boxed(UnitsNet.Length Width, UnitsNet.Length Height) : TextureProjection {
+        public (UnitsNet.Length Across, UnitsNet.Length Up) Offset { get; init; }
+    }
+
+    public Step<RenderContent> Applied
+        => Step.Write<RenderContent>(content => IO.lift(() => Conversions.Cast<RenderTexture>(content, content.Id)).Bind(texture => IO.lift(() => {
+            const RenderContent.ChangeContexts Context = RenderContent.ChangeContexts.Ignore;
+            switch (this) {
+                case Mapped { Channel: var channel, Wrap: var wrap }:
+                    texture.SetProjectionMode(TextureProjectionMode.MappingChannel, Context);
+                    texture.SetMappingChannel(channel, Context);
+                    texture.SetWrapType(wrap, Context);
+                    break;
+                case Boxed { Width: var width, Height: var height, Offset: var offset }:
+                    texture.SetProjectionMode(TextureProjectionMode.WcsBox, Context);
+                    texture.SetRepeat(new Vector3d(1d / width.Meters.ToDouble(), 1d / height.Meters.ToDouble(), 1d), Context);
+                    texture.SetOffset(new Vector3d(offset.Across.Meters.ToDouble(), offset.Up.Meters.ToDouble(), 0d), Context);
+                    texture.SetWrapType(TextureWrapType.Repeating, Context);
+                    break;
+            }
+        })));
+}
 
 public sealed record TexturePlacement(int Channel, TextureMapping Mapping) {
     public Option<Transform> Local { get; init; }
@@ -29,6 +56,13 @@ public sealed record TexturePlacement(int Channel, TextureMapping Mapping) {
             .Bind(_ => Calls.Accepted(() => Local.Match(
                 Some: local => rhinoObject.SetTextureMapping(Channel, Mapping, local),
                 None: () => rhinoObject.SetTextureMapping(Channel, Mapping)) is not 0)).OnMainThread;
+
+    public static IO<Unit> Framed(RhinoDoc doc, string label, Seq<RhinoObject> objects)
+        => Commits.Commit(doc, label, objects.IterM(static found => use(() => TextureMapping.CreateOcsMapping(found.ObjectFrame()))
+            .Bind(mapping => new TexturePlacement(ObjectAttributes.OCSMappingChannelId, mapping).Assign(found)).Bracket())).Map(static _ => unit);
+
+    public static IO<Unit> Cleared(RhinoDoc doc, string label, Seq<RhinoObject> objects, int channel)
+        => Commits.Commit(doc, label, objects.IterM(found => IO.lift(() => ignore(found.SetTextureMapping(channel, tm: null))))).Map(static _ => unit);
 
     // --- [PARTS]
 

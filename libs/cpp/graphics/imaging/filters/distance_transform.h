@@ -37,10 +37,12 @@ static inline auto flooded(const metal::texture2d<float, metal::access::read> la
         const int4 delta = sites - own.xyxy;
         return metal::select(int2(INT_MAX), delta.xz * delta.xz + delta.yw * delta.yw, sites.xz >= 0);
     };
+
     struct Nearest {
         int4 sites;
         int2 squared;
     };
+
     const int4 held = flood_sites(labels.read(position));
     return fold(Steps<8U>(), Nearest{held, distances(held)}, [&](const uint tap, const Nearest nearest) {
         const int cell = int(tap + tap / 4U);

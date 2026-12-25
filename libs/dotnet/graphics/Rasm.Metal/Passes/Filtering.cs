@@ -57,6 +57,9 @@ internal static class Filtering {
                         [.. Enumerable.Repeat(1d / window.Height, window.Height)], WrapMode.Clamp)))),
             ImageFilter.Integral integral => Pass(target => Integral(target, integral.Squares)),
             ImageFilter.Laplacian => Pass(static target => target.Scope.Encode(MPSImageEdgeMode.Clamp, static device => new MPSImageLaplacian(device), target.Source, target.Destination)),
+            ImageFilter.Slopes slopes => Pass(target =>
+                IO.lift(Fault.Unless(slopes.Reach > 0f && float.IsNormal(slopes.Reach), ImagingReason.Range, slopes))
+                .Bind(_ => target.Scope.Dispatch(new Relief_slopes { reach = slopes.Reach }, target.Destination, [target.Source], workUnits: 8L))),
             ImageFilter.AdaptiveSharpen sharpen => Pass(target =>
                 IO.lift(Fault.Unless(
                     sharpen.Amount is >= 0f and < float.PositiveInfinity && sharpen.Radius is >= 0f and < float.PositiveInfinity
@@ -154,6 +157,17 @@ internal static class Filtering {
             ImageFilter.Canny canny => Pass(target => CoreImageRendering.Canny(target, canny)),
             ImageFilter.Lines lines => Pass(target => Contours.Line(target, lines), lights: lines.Underlay.IsSome ? [lines.Line] : [lines.Line, lines.Under]),
             ImageFilter.CoherentLines lines => Pass(target => Inked(target, lines)),
+            ImageFilter.EdgeMatte { Matte: var matte } edge => Pass(target =>
+                IO.lift(Fault.Unless(edge.Reach is >= 0f and < float.PositiveInfinity, ImagingReason.Range, edge.Reach))
+                .Bind(_ => target.Dispatch(KernelPrograms.Kernel(new Edge_matte {
+                    matte = new Threshold_matte {
+                        foreground = matte.Foreground, background = matte.Background, threshold = matte.Threshold, softness = matte.Softness, luminance = matte.Working.Luminance,
+                    },
+                    reach = edge.Reach,
+                }, 9L), [target.Source]))),
+            ImageFilter.Hatched hatched => Pass(target => Painting.Hatch(target, hatched)),
+            ImageFilter.Stippled stippled => Pass(target => Painting.Stipple(target, stippled)),
+            ImageFilter.Watercolor wash => Pass(target => Painting.Wash(target, wash)),
             ImageFilter.Outlines outlines => Pass(target => Contours.Outline(target, outlines), lights: outlines.Strokes.Map(static stroke => stroke.Color).Add(outlines.Paper)),
             ImageFilter.Guided guided => Pass(target => Guide(target, guided)),
         };
@@ -336,6 +350,13 @@ internal static class Filtering {
                }).Called("convolution_edges") with { WorkUnits = weights.Length }, target.Destination, [target.Source], inlineWeights: weights)
            select responded;
 
+    internal static IO<MPSTemporaryImage> Structure(Target target, double smoothing)
+        => from tensor in target.Scratch
+           from structure in target.Scratch
+           from multiplied in target.Scope.Dispatch("structure_tensor", tensor, [target.Source], 9L)
+           from smoothed in Blur(new Target(target.Scope, tensor, structure, target.Extent), smoothing, smoothing, WrapMode.Clamp)
+           select structure;
+
     private static IO<Unit> Inked(Target target, ImageFilter.CoherentLines lines) {
         Coherent_lines settings = new() {
             ink = lines.Ink, paper = lines.Paper, width = lines.Width, threshold = lines.Threshold, softness = lines.Softness, coherence = lines.Coherence,
@@ -343,11 +364,8 @@ internal static class Filtering {
         return (from valid in IO.lift(Fault.Unless(
                     lines.Width is > 0f and < float.PositiveInfinity && float.IsFinite(lines.Threshold) && lines.Softness is >= 0f and < float.PositiveInfinity
                         && lines.Coherence is >= 0f and < float.PositiveInfinity, ImagingReason.Range, lines))
-                from tensor in target.Scratch
-                from structure in target.Scratch
                 from response in target.Scratch
-                from multiplied in target.Scope.Dispatch("structure_tensor", tensor, [target.Source], 9L)
-                from smoothed in Blur(new Target(target.Scope, tensor, structure, target.Extent), lines.Smoothing, lines.Smoothing, WrapMode.Clamp)
+                from structure in Structure(target, lines.Smoothing)
                 from measured in target.Scope.Dispatch(
                     Parameters.Of(settings).Called("line_response", 2L * (long)float.Min(InternalMetalTypes.line_profile_taps, 3f * lines.Width + 6f)), response, [target.Source, structure])
                 from inked in target.Dispatch(KernelPrograms.Kernel(settings, 2L + 2L * (long)float.Min(InternalMetalTypes.line_trace_taps, float.Ceiling(lines.Width * lines.Coherence))), [target.Source, response])

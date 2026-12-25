@@ -28,7 +28,7 @@
         <_MetalDefine Include="$(MetalDefineConstants)" Condition="'$(MetalDefineConstants)' != ''" />
         <UpToDateCheckInput Include="@(MetalSource);@(MetalHeader);$(MetalConfigFile)" Condition="'@(MetalSource)' != ''" />
         <EmbeddedResource Include="$(_MetalLibrary)" LogicalName="$(AssemblyName).metallib" WithCulture="false" Condition="'@(MetalSource)' != '' and '$(_MetalHost)' == 'true'" />
-        <FileWrites Include="$(_MetalLibrary);$(_MetalObjects)layout.metal;$(_MetalObjects)layout.g.cs;@(MetalSource->'%(Air)');@(MetalSource->'%(Air).headers');$(_MetalObjects)compile.inputs;$(_MetalObjects)link.inputs" Condition="'@(MetalSource)' != ''" />
+        <FileWrites Include="$(_MetalLibrary);$(_MetalObjects)layout.metal;@(MetalSource->'%(Air)');@(MetalSource->'%(Air).headers');$(_MetalObjects)compile.inputs;$(_MetalObjects)link.inputs" Condition="'@(MetalSource)' != ''" />
         <NxRuntimeInput Include="$(_MetalVersion)" Condition="'@(MetalSource)' != '' and '$(_MetalHost)' == 'true'" />
         <NxCheckTarget Include="AnalyzeMetal" Platforms="macOS" Condition="'@(MetalSource)' != ''" />
     </ItemGroup>
@@ -40,7 +40,7 @@
     </ItemGroup>
 
     <ItemGroup Label="Metal Types" Condition="'$(EmbedMetalLibrary)' == 'true' and '$(EnableDefaultItems)' == 'true' and '@(MetalSource)' != ''">
-        <BindingHeader Include="**/*.h" Exclude="$(DefaultItemExcludes);$(DefaultExcludesInProjectFolder);@(BindingHeader)" MethodClassName="MetalTypes" IncludeDirectory="$(_NativeIncludeRoot)" Using="Rasm.Metal.Pipelines;Rasm.Imaging.Shading" />
+        <BindingHeader Include="**/*.h" Exclude="$(DefaultItemExcludes);$(DefaultExcludesInProjectFolder);@(BindingHeader)" MethodClassName="MetalTypes" Layout="true" IncludeDirectory="$(_NativeIncludeRoot)" Using="Rasm.Metal.Pipelines;Rasm.Imaging.Shading" />
     </ItemGroup>
 
     <!-- [TARGETS] ─────────────────────────────────────────────────────────────────── -->
@@ -56,16 +56,26 @@
         </PropertyGroup>
     </Target>
 
-    <Target Name="StampMetalLayout" BeforeTargets="_ReadMetalHeaders;BeforeCompile;CoreCompile" Condition="'@(MetalSource)' != '' and '$(_MetalHost)' == 'true' and '$(DesignTimeBuild)' != 'true'">
+    <Target Name="StampMetalLayout" BeforeTargets="_ReadMetalHeaders;BeforeCompile;CoreCompile" DependsOnTargets="PrepareProjectReferences;GetLayoutHeaders" Condition="'@(MetalSource)' != '' and '$(_MetalHost)' == 'true' and '$(DesignTimeBuild)' != 'true'">
+        <MSBuild Projects="@(_MSBuildProjectReferenceExistent)" Targets="GetLayoutHeaders" SkipNonexistentTargets="true" BuildInParallel="$(BuildInParallel)"
+            Properties="%(_MSBuildProjectReferenceExistent.SetConfiguration);%(_MSBuildProjectReferenceExistent.SetPlatform);%(_MSBuildProjectReferenceExistent.SetTargetFramework)"
+            RemoveProperties="%(_MSBuildProjectReferenceExistent.GlobalPropertiesToRemove)$(_GlobalPropertiesToRemoveFromProjectReferences)">
+            <Output TaskParameter="TargetOutputs" ItemName="_ShaderLayoutHeader" />
+        </MSBuild>
         <ItemGroup>
-            <_LayoutHeader Include="@(BindingHeader)" />
-            <_LayoutHeader Remove="@(BindingHeader->HasMetadata('LibraryPath'))" />
-            <_LayoutScript Include="$(MSBuildThisFileDirectory)../cmake/digest.cmake;$(RepositoryRoot).config/cmake/digest.cmake" />
-            <Compile Include="$(_MetalObjects)layout.g.cs" />
+            <_ShaderLayoutHeader Include="@(_LayoutHeader)" />
         </ItemGroup>
         <MakeDir Directories="$(_MetalObjects)" />
-        <Exec Command="cmake &quot;-Dinterface_headers:STRING=@(_LayoutHeader->'%(FullPath)')&quot; &quot;-Dinterface_root:PATH=$(_NativeIncludeRoot)&quot; &quot;-Dinterface_output:STRING=layout.metal;layout.g.cs&quot; '-Dinterface_content:STRING=[[visible]] void layout_@digest@() {};[assembly: System.Reflection.AssemblyMetadata(&quot;layout&quot;, &quot;@digest@&quot;)]' -P &quot;@(_LayoutScript->Exists()->'%(FullPath)')&quot;"
+        <Exec Command="cmake &quot;-Dinterface_headers:STRING=@(_ShaderLayoutHeader)&quot; &quot;-Dinterface_root:PATH=$(_NativeIncludeRoot)&quot; &quot;-Dinterface_output:STRING=%(_ShaderLayoutHeader.StatedBy).layout.metal;%(_ShaderLayoutHeader.StatedBy).layout.cs&quot; &quot;-Dinterface_content:STRING=[[visible]] void layout_@digest@() {};[assembly: System.Reflection.AssemblyMetadata(\&quot;layout %(_ShaderLayoutHeader.StatedBy)\&quot;, \&quot;@digest@\&quot;)]&quot; -P &quot;@(_InterfaceDigestScript)&quot;"
             WorkingDirectory="$(_MetalObjects)" StandardOutputImportance="low" />
+        <ReadLinesFromFile File="$(_MetalObjects)%(_ShaderLayoutHeader.StatedBy).layout.metal">
+            <Output TaskParameter="Lines" ItemName="_ShaderLayoutFunction" />
+        </ReadLinesFromFile>
+        <WriteLinesToFile File="$(_MetalObjects)layout.metal" Lines="@(_ShaderLayoutFunction)" Overwrite="true" WriteOnlyWhenDifferent="true" />
+        <ItemGroup>
+            <Compile Include="$(_MetalObjects)%(_ShaderLayoutHeader.StatedBy).layout.cs" KeepDuplicates="false" />
+            <FileWrites Include="$(_MetalObjects)%(_ShaderLayoutHeader.StatedBy).layout.metal;$(_MetalObjects)%(_ShaderLayoutHeader.StatedBy).layout.cs" />
+        </ItemGroup>
     </Target>
 
     <Target Name="_ReadMetalHeaders" Condition="'@(MetalSource)' != '' and '$(_MetalHost)' == 'true' and '$(DesignTimeBuild)' != 'true'" Outputs="%(MetalSource.Air)">

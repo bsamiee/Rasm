@@ -130,7 +130,7 @@ static inline auto grained(const float4 color, const uint2 at, const Picture_gra
             const float3 passed = picture.grain.amount[speed] * softened(speed);
             return passed * passed * film.mass[speed] * crystal_shares[speed] * film.ceiling * shares[speed] * (1.0F - shares[speed] + film.size_variance());
         };
-        const float clear = picture.grain.amount[0] * softened(0);
+        const float3 clear = picture.grain.amount[0] * softened(0);
         return metal::sqrt((variance(0) + variance(1) + variance(2) + clear * clear * film.fog * (1.0F - filled)) / area) * picture.scan.read(at).rgb;
     };
     const float3 change = metal::is_null_texture(picture.scan) ? drawn() : scanned();

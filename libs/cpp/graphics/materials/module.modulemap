@@ -1,5 +1,6 @@
 module MaterialsLayout {
     use ImagingLayout
+    use SchedulingLayout
     use ShadingLayout
 
     // --- [HEADERS] ---------------------------------------------------------------------

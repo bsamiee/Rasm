@@ -104,8 +104,8 @@ struct Film {
             const auto seen = [&](const metal_film_layer film) { return light(film_light(cosine, light.at, film, beneath, ambient).reflected); };
             const float3 uncoated = seen({.index = ambient});
             const float3 change = seen(layer) - uncoated;
-            const auto room = [&](const float3 share) { return metal::select(share, 1.0F - share, change >= 0.0F); };
-            return metal::saturate(bare + weight * room(bare) * metal::clamp(safe_div(change, room(uncoated)), -1.0F, 1.0F));
+            const auto room = [&](const float3 share) { return metal::select(share, metal::max(1.0F - share, 0.0F), change >= 0.0F); };
+            return metal::max(bare + weight * room(bare) * metal::clamp(safe_div(change, room(uncoated)), -1.0F, 1.0F), 0.0F);
         };
         return weight > 0.0F && layer.thickness > 0.0F ? coated() : bare;
     }
@@ -117,11 +117,10 @@ struct Conductor {
     float3 reflectance;
     float3 edge;
 
-    template <typename Index, typename Extinction>
-    static auto measured(const Index index, const Extinction extinction, const metal_working_gamut gamut = rec709_gamut) -> Conductor {
-        const auto bare = [](const uint) { return metal_film_layer{.index = 1.0F}; };
+    template <typename Index, typename Extinction, typename Layer = metal_film_layer>
+    static auto measured(const Index index, const Extinction extinction, const Layer film = {.index = 1.0F}, const metal_spectral_quadrature samples = visible_light, const metal_working_gamut gamut = rec709_gamut) -> Conductor {
         const auto exact = [&](const float cosine) {
-            return observed(visible_light, illuminant_d65, [&](const Wavelengths at) { return film_light(cosine, at, bare, 0U, Phasor(index(at), extinction(at))).reflected; }).reflectance(gamut);
+            return observed(samples, illuminant_d65, [&](const Wavelengths at) { return film_light(cosine, at, film, Phasor(index(at), extinction(at))).reflected; }).reflectance(gamut);
         };
         const float3 facing = exact(1.0F);
         return {facing, exact(conductor_edge_cosine) / fresnel_schlick(conductor_edge_cosine, facing)};
@@ -138,10 +137,10 @@ struct Conductor {
     auto operator()(const float cosine) const -> float3 {
         const float away = metal::saturate(1.0F - cosine);
         const float cubed = away * away * away;
-        return metal::saturate(fresnel_schlick(cosine, reflectance) - dip() * (cosine * cubed * cubed));
+        return metal::max(fresnel_schlick(cosine, reflectance) - dip() * (cosine * cubed * cubed), 0.0F);
     }
 
-    auto mean() const -> float3 { return metal::saturate((20.0F * reflectance + 1.0F) / 21.0F - dip() / 126.0F); }
+    auto mean() const -> float3 { return metal::max((20.0F * reflectance + 1.0F) / 21.0F - dip() / 126.0F, 0.0F); }
 
     auto refractive_index(const Wavelengths at) const -> Phasor {
         constexpr float brightest = 1.0F - 0x1p-12F;

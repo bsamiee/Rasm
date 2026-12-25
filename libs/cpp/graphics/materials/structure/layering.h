@@ -89,7 +89,10 @@ struct Strata_point {
         return bent ? wave(Place<3, 3, true>{{{{along, strike, bulge}}}, pixel, int3(0), 0U, 0U}) : wave(Place<2, 3, true>{{{{along, strike}}}, pixel, int2(0), 0U, 0U});
     }
 
-    auto blur(const Dual<3> level) const -> float { return metal::max(Blur::of(metal::length_squared(level.slope * pixel), level.variance).width, FLT_MIN); }
+    auto blur(const Dual<3> level) const -> float {
+        const auto at = place();
+        return metal::max(Blur::of(at.across(level), at.uncertainty(level)).width, FLT_MIN);
+    }
 };
 
 struct Layer_group {
@@ -226,11 +229,12 @@ static inline auto grouped(const material_sequence sequence, const Strata_point 
         const float2 ramp = graded * body.value * (sequence.fading + float2(-1.0F, 1.0F));
         const float lower = 1.0F - smootherstep(ramp.x, ramp.y, offset);
         const float4 swing = 2.0F * gain * deviation(mineral) * (standard(unit_draws(int2(0), held.key)) + change.value);
-        const float4 enriched = metal::clamp(swing, -1.0F / (1.0F - share.value + FLT_EPSILON), 1.0F / (share.value + FLT_EPSILON));
+        const float mean = share.value + sequence.fading * graded;
+        const float4 enriched = metal::clamp(swing, -1.0F / (1.0F - mean + FLT_EPSILON), 1.0F / (mean + FLT_EPSILON));
         const float resolved = shown(body.value);
         return Layer_group{.base = select(held.base, contact, upper),
             .roof = select(contact, held.roof, upper),
-            .grade = held.grade * (1.0F + resolved * enriched * (lower - share.value - sequence.fading * graded)),
+            .grade = held.grade * (1.0F + resolved * enriched * (lower - mean)),
             .unseen = held.unseen - mineral * (resolved * resolved * (1.0F - gain * gain * change.variance)),
             .resolved = resolved,
             .index = 2 * held.index + int(upper),

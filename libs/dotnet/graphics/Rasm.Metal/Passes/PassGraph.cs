@@ -110,6 +110,7 @@ internal sealed class PassGraph {
     private Fin<(XxHash128 Digest, Seq<UInt128> Edges)> HashDispatch((XxHash128 Digest, Seq<UInt128> Edges) held, KernelDispatch dispatch)
         => dispatch.Parameters.Bindings.FoldM(
             (Digest: held.Digest.Integer(StructuralHash.s_library(dispatch.Library)).Text(dispatch.Function).Bytes(dispatch.Parameters.Bytes.Span).Bytes(dispatch.Companion.Span)
+                .Sequence(dispatch.Constants, static (written, constant) => written.Integer(constant.Index).Integer(constant.Value))
                 .Integer(dispatch.WorkUnits).Flag(dispatch.SupportsRegions).Flag(dispatch.Vertical).Flag(dispatch.WritesLayers).Integer(dispatch.Block.Width).Integer(dispatch.Block.Height)
                 .Optional(dispatch.GroupLimit, static (digest, limit) => digest.Integer(limit.Width).Integer(limit.Height).Integer(limit.Depth))
                 .Optional(dispatch.ThreadgroupMemory, static (digest, length) => digest.Integer(length))
@@ -295,8 +296,7 @@ internal sealed class PassGraph {
             ? ProceduralKernels.Generated(pass).Bind(work => Lower(pass, work))
             : PixelExtent.Validated(extent.Width / step, extent.Height / step).Bind(size => {
                 Vector2 scale = extent.Point(Vector2.One) / size.Point(Vector2.One);
-                Matrix3x2 pixels = Matrix3x2.CreateScale(scale) * Matrix3x2.CreateTranslation((scale - Vector2.One) / 2f);
-                return Digest(new PixelPass.Kernel(new PixelKernel(typeof(KernelDispatch).Assembly, "cubic_upsample"), [new PixelPass.Generated(size, field(pixels))], extent));
+                return Digest(new PixelPass.Kernel(new PixelKernel(typeof(KernelDispatch).Assembly, "cubic_upsample"), [new PixelPass.Generated(size, field(Matrix3x2.CreateScale(scale)))], extent));
             });
     }
 

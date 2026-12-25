@@ -66,18 +66,6 @@ template <typename Sample>
     return offset < overlap ? joined() : color;
 }
 
-static inline auto brushed(const float2 point, const float2 center, const float2 travel, const float radius, const float pressure, const float turn, const float falloff) -> float2 {
-    constexpr float most_stops = 16.0F;
-    const float2 radial = point - center;
-    const float inside = radius > 0.0F ? metal::max(1.0F - metal::length_squared(radial / radius), 0.0F) : 0.0F;
-    const auto warped = [&] {
-        const float weight = metal::powr(inside, falloff);
-        const float2 moved = rotation(-turn * weight) * radial * metal::exp2(metal::clamp(pressure * weight, -most_stops, most_stops));
-        return metal::fma(-travel, float2(weight), point + (moved - radial));
-    };
-    return inside > 0.0F ? warped() : point;
-}
-
 // --- [LENSES]
 
 template <typename Number>

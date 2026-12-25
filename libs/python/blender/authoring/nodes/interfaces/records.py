@@ -135,7 +135,8 @@ def decoded[T: msgspec.Struct](record: T, values: Mapping[Key, Value], /, *path:
             return next((limit for limit in limits if isclose(limit, lane, rel_tol=float(numpy.finfo(numpy.float32).eps))), lane) if isinstance(lane, float) else lane
 
         def converted() -> Outcome[object]:
-            value = tuple(map(exact, held)) if isinstance(held, tuple) else exact(held)
+            lanes = len(part.value) if isinstance(part.value, tuple) else None
+            value = tuple(map(exact, held[:lanes])) if isinstance(held, tuple) else exact(held)
             return catch(msgspec.convert, exception=msgspec.ValidationError)(value, value_form(part.annotation)).map_error(partial(Fault.of, Reason.INVALID, type(record), member=key))
 
         return MenuItem.member(choices, str(held)).map(Ok[object]).default_with(converted).map(lambda value: (key, value))

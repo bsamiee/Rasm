@@ -108,6 +108,7 @@ public struct FinishingRelight: ComputeEffect {
         albedo: (any MTLTexture)? = nil
     ) throws(RenderingError) {
         try RenderingError.require([roughness, priorIllumination, shadowBias].allSatisfy(\.isFinite) && priorIllumination > 0 && shadowBias >= 0, .parameters)
+        try RenderingError.require(lights.count <= Int(relight_most_lights), .capacity(lights.count, limit: Int(relight_most_lights)))
         self.depth = depth
         self.camera = camera
         self.lights = lights

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../../shading/optics.h"
+#include "../../shading/pigment.h"
 #include "../weathering/handling.h"
 #include "fractures.h"
 #include "layering.h"
@@ -122,6 +123,10 @@ struct Immersed {
     float3 scattering = float3(0.0F);
 
     auto behind(const float3 color, const float share) const -> Immersed { return {open * (1.0F - share), light + open * share * color, chord, absorption, scattering}; }
+
+    auto within(const Immersed next, const float seen) const -> Immersed {
+        return {open * (1.0F - seen * (1.0F - next.open)), light + open * seen * next.light, chord + seen * next.chord, absorption + next.absorption, scattering + next.scattering};
+    }
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -152,28 +157,26 @@ static inline auto absorbed(const material_medium medium, const float distance) 
     return metal::exp(-distance * float4(float3(medium.absorption), turned));
 }
 
-static inline auto filled(metal_surface_properties surface, const material_medium medium, const float thickness) -> metal_surface_properties {
+static inline auto turning(const float3 color, const float share, const float thickness, const material_medium host) -> material_medium {
+    constexpr float densest = 1.0F - 0x1p-10F;
+    const float turned = metal::min(share, densest);
+    const float3 scattering(turned / ((1.0F - turned) * transport_share * thickness));
+    return {float3(host.absorption) + 0.5F * transport_share * scattering * absorption_ratio(color), scattering, 0.0F, host.ior, host.dispersion};
+}
+
+static inline auto filled(const metal_surface_properties surface, const material_medium medium, const float thickness) -> metal_surface_properties {
     const float3 extinction = float3(medium.absorption) + float3(medium.scattering);
     const float3 albedo = safe_div(float3(medium.scattering), extinction);
     const float depth = safe_div(1.0F, metal::dot(extinction, float3(1.0F / 3.0F)));
     const float3 similarity = metal::sqrt((1.0F - albedo) / (1.0F - medium.asymmetry * albedo));
-    surface.transmission = float4(metal::exp(-extinction * depth), absorbed(medium, thickness).a);
-    surface.scattering = float4(albedo, medium.asymmetry);
-    surface.transmission_depth = depth;
-    surface.subsurface = float4((1.0F - similarity) * (1.0F - 0.139F * similarity) / (1.0F + 1.17F * similarity), 1.0F);
-    surface.subsurface_radius = float4(safe_div(float3(1.0F), extinction), medium.asymmetry);
-    surface.ior = medium.ior;
-    surface.dispersion = medium.dispersion;
-    surface.thickness = thickness;
-    return surface;
+    const float3 diffused = (1.0F - similarity) * (1.0F - 0.139F * similarity) / (1.0F + 1.17F * similarity);
+    return with<&metal_surface_properties::transmission, &metal_surface_properties::scattering, &metal_surface_properties::transmission_depth, &metal_surface_properties::subsurface, &metal_surface_properties::subsurface_radius, &metal_surface_properties::ior, &metal_surface_properties::dispersion, &metal_surface_properties::thickness>(
+        surface, float4(metal::exp(-extinction * depth), absorbed(medium, thickness).a), float4(albedo, medium.asymmetry), depth, float4(diffused, 1.0F), float4(safe_div(float3(1.0F), extinction), medium.asymmetry), medium.ior, medium.dispersion, thickness);
 }
 
 static inline auto metallic_beneath(const metal_surface_properties host, const float3 reflectance, const float roughness, const float depth) -> metal_surface_properties {
-    auto surface = beneath(host, float3(1.0F));
-    surface.conductor = float4(reflectance, 1.0F);
-    surface.edge = packed_float3(float3(1.0F));
-    surface.roughness = roughness;
-    return depth > 0.0F ? overlaid(surface, absorbed(medium_in(host), 2.0F * depth * host.thickness).rgb, host.ior, host.roughness, 0.0F) : surface;
+    const auto conducting = with<&metal_surface_properties::conductor, &metal_surface_properties::edge, &metal_surface_properties::roughness>(beneath(host, float3(1.0F)), float4(reflectance, 1.0F), float3(1.0F), roughness);
+    return depth > 0.0F ? overlaid(conducting, absorbed(medium_in(host), 2.0F * depth * host.thickness).rgb, host.ior, host.roughness, 0.0F) : conducting;
 }
 
 static inline auto inward(const Surface_location at) -> float3 { return safe_normalize(metal::cross(at.dx, at.dy)); }
@@ -210,7 +213,8 @@ inline auto material_figure::operator()(const Surface_location at, const uint fi
         const float ended = float(rate.y > 0.0F);
         const float crest = 2.0F + flattening;
         const float softness = metal::max(0.25F * rounding, sharpest);
-        const float unmet = metal::max(metal::exp(-(1.0F + 0.5F * spread) / softness), FLT_MIN);
+        const float unmet = -1.0F - 0.5F * spread;
+        const auto joined = [&](const Dual<2> a, const Dual<2> b) { return max(a, b) + log(exp(abs(a - b) * (-1.0F / softness)) + 1.0F) * softness; };
         const auto near = [&](const Dual<2> offset) {
             const Dual<2> inside = saturate((1.0F - abs(offset) * (1.0F / (1.5F - 0.5F * scatter))) * fading);
             return inside * inside * (3.0F - inside * 2.0F);
@@ -222,12 +226,12 @@ inline auto material_figure::operator()(const Surface_location at, const uint fi
             const float4 draw = drawn(int4(int(column), int(row), 0, 0), field) - 0.5F;
             const Dual<2> x = across - (column + 0.5F + shift + scatter * draw.x);
             const Dual<2> y = (along - (row + 0.5F + scatter * draw.y)) * ended;
-            return held + exp((spread * draw.z - powr(x * x + y * y, 0.5F * crest)) * (1.0F / softness)) * near(x) * near(y);
+            return joined(held, (spread * draw.z - powr(x * x + y * y, 0.5F * crest) - unmet) * near(x) * near(y) + unmet);
         });
         const float seen = noise_visibility(metal::max(metal::length(across.slope), metal::length(along.slope)));
         const float lost = (1.0F - seen * seen) * depth * depth * 4.0F * crest * crest / (2.0F * crest - 1.0F);
         const auto pushed = [](const Dual<2> axis) { return float3(axis.slope * axis.slope, axis.slope.x * axis.slope.y); };
-        return Figure_relief{(log(met) * (softness * metal::exp2(crest)) + 1.0F) * (seen * depth), lost * (pushed(across) + pushed(along))};
+        return Figure_relief{(met * metal::exp2(crest) + 1.0F) * (seen * depth), lost * (pushed(across) + pushed(along))};
     };
     return depth != 0.0F && rate.x > 0.0F ? impressed() : Figure_relief{Dual<2>(0.0F), float3(0.0F)};
 }
@@ -270,47 +274,36 @@ inline auto material_zoning::operator()(const Surface_state held) const -> Surfa
 
 inline auto material_inclusions::operator()(const Surface_state held) const -> Surface_state {
     constexpr uint grades = 3U;
-    constexpr uint crowding = 4U;
-    constexpr float narrowest = 0.7F;
-    constexpr float widest = 1.3F;
-    constexpr float ripening = 0.125F;
-    constexpr float volume = 0.25F * (widest * widest + narrowest * narrowest) * (widest + narrowest) * (1.0F - 0.75F * ripening);
-    constexpr float backward = 0.28F;
-    constexpr float section = 1.5F;
+    constexpr float ripened_area = 2.0F / 3.0F;
+    constexpr float ripened_volume = 3.0F / 16.0F * M_PI_F;
+    constexpr float refracted = 0.25F;
     const Surface_location at = held.stock;
     const material_medium host = medium_in(held.surface);
     const float body = held.surface.thickness;
-    const float pixel = at.footprint();
-    const float gas = 1.0F - color.a;
     const float critical = 1.0F / held.surface.ior;
+    const float bounded = 1.0F + farthest_deviation * raggedness;
     const float drawn_out = 1.0F + elongation;
     const auto suspended = [&] {
-        const float filling = content / float(grades) * metal::max(depth.y - depth.x, 0.0F) * uneven(at.point, cluster, 0.6F, clustering, pixel, branch(seed, 2U));
-        const float2 strayed = raggedness > 0.0F ? raggedness * wander(at.point, diameter, 0.7F, 1.0F, pixel, branch(seed, 3U)).standard().xy : float2(0.0F);
-        const Immersed found = fold(Steps<grades>(), Immersed{}, [&](const uint grade, const Immersed before) {
-            const float size = diameter * metal::exp2(spread * (1.0F - float(grade)));
-            const float cell = widest * (1.0F + widest_stray * raggedness) * drawn_out * size;
-            const float crowd = filling * body * cell * cell / (volume * M_PI_F / 6.0F * drawn_out * size * size * size);
-            const Steps<crowding> layers(metal::ceil(crowd));
-            const float shown = metal::min(crowd, float(crowding));
-            const float seen = noise_visibility(pixel / size);
-            const float stopped = (1.0F - seen * safe_div(shown, crowd)) * section * filling / size;
-            const Immersed hazed{before.open, before.light, before.chord, before.absorption + stopped * color.a * (1.0F - color.rgb), before.scattering + stopped * metal::mix(float3(backward), color.rgb, color.a)};
-            const auto counted = [&](const Scattered_place place, const Immersed over) {
-                const float ripe = metal::saturate((1.0F - place.draw.w * float(layers.count) / shown) / ripening);
-                const auto grown = [&] {
-                    const Scattered_place lying = place.turned(direction + disorder * (2.0F * place.form.x - 1.0F));
-                    const float radius = 0.5F * size * metal::mix(narrowest, widest, place.form.y) * ripe;
-                    const Dual<2> rim = length(lying.across * (1.0F / (radius * drawn_out)) + strayed.x, lying.along * (1.0F / radius) + strayed.y);
-                    const float clear = seen * gas * coverage(rim - critical).value;
-                    const float gone = 2.0F * radius * metal::sqrt(metal::max(1.0F - rim.value * rim.value, 0.0F));
-                    const float4 passed = absorbed(host, 2.0F * body * metal::mix(depth.x, depth.y, place.draw.z));
-                    const Immersed next = over.behind(metal::mix(float3(1.0F), color.rgb, color.a) * passed.rgb, (seen * coverage(rim - 1.0F).value - clear) * passed.a);
-                    return Immersed{next.open, next.light, next.chord - clear * gone, next.absorption, next.scattering};
-                };
-                return ripe > 0.0F ? grown() : over;
-            };
-            return seen > 0.0F ? strewn(at, cell, layers, branch(seed, 4U + grade), hazed, counted) : hazed;
+        const float pixel = at.footprint();
+        const float falloff = metal::exp2(spread);
+        const float largest = diameter * falloff;
+        const float filling = content / float(grades) * metal::max(depth.y - depth.x, 0.0F) * uneven(at.point, cluster, brownian, clustering, pixel, branch(seed, 2U));
+        const float share = 1.5F * filling * body * drawn_out * bounded * bounded / (ripened_volume * largest) * (1.0F + falloff + falloff * falloff);
+        const float2 strayed = raggedness > 0.0F ? raggedness * wander(at.point, diameter, brownian, 1.0F, pixel, branch(seed, 3U)).standard().xy : float2(0.0F);
+        const float reflected = 1.0F - critical * critical;
+        const float3 turned = metal::mix(float3(reflected * (reflected + refracted)), color.rgb, color.a);
+        const auto swallowed = [&](const Immersed over, const Strewn<2> place) {
+            const auto lying = rotation(-direction - disorder * (2.0F * place.draw.y - 1.0F)) * place.local;
+            const float ripe = bounded * metal::rsqrt(metal::max(1.0F - place.draw.x * place.draw.x, FLT_EPSILON));
+            const Dual<2> rim = length(lying[0] * ripe + strayed.x, lying[1] * (ripe * drawn_out) + strayed.y);
+            const float clear = (1.0F - color.a) * coverage(rim - critical).value;
+            const float gone = 2.0F * place.radius / (ripe * drawn_out) * metal::sqrt(metal::max(1.0F - rim.value * rim.value, 0.0F));
+            const float4 passed = absorbed(host, 2.0F * body * metal::mix(depth.x, depth.y, place.draw.z));
+            return with<&Immersed::chord>(over.behind(metal::mix(float3(1.0F), color.rgb, color.a) * passed.rgb, (coverage(rim - 1.0F).value - clear) * passed.a), over.chord - clear * gone);
+        };
+        const Immersed found = strewn<2>(Strewing{.share = share, .size = largest * drawn_out * bounded, .ratio = 1.0F / falloff, .falloff = falloff, .levels = grades}, at, branch(seed, 4U), Immersed{}, swallowed, [&](const Immersed over, const Immersed drawn_in, const Strewn_level sieve) {
+            const float stopped = (1.0F - sieve.seen) * sieve.share * ripened_area / (drawn_out * bounded * bounded * body);
+            return over.within(with<&Immersed::absorption, &Immersed::scattering>(drawn_in, stopped * color.a * (1.0F - color.rgb), stopped * turned), sieve.seen);
         });
         return immersed(held, found, material_solid_constituent_inclusion);
     };
@@ -350,7 +343,7 @@ inline auto material_clefts::operator()(const Surface_state held) const -> Surfa
             const auto seen = [&] {
                 const Dual<2> line = coverage(found.edge) * found.presence;
                 const float4 passed = absorbed(host, 2.0F * run);
-                const float share = facing > 0.0F && run < depth * (1.0F + widest_stray * ragged) ? found.presence * sheet() * passed.a : 0.0F;
+                const float share = facing > 0.0F && run < depth * (1.0F + farthest_deviation * ragged) ? found.presence * sheet() * passed.a : 0.0F;
                 return Veiled{over.seen.behind(float3(1.0F), air * line.value).behind(passed.rgb, share), max(over.cut, line)};
             };
             return found.presence > 0.0F ? seen() : over;
@@ -401,7 +394,7 @@ PRESET material_inclusions material_inclusions_drawn_seeds = {.content = 2.6e-4F
 PRESET material_inclusions material_inclusions_stones = {.color = {0.75F, 0.72F, 0.66F, 1.0F}, .content = 3.0e-5F, .diameter = 0.001F, .spread = 0.8F, .elongation = 0.2F, .disorder = 3.1416F, .depth = {0.1F, 0.9F}, .raggedness = 0.25F, .seed = 1U};
 
 PRESET material_clefts material_clefts_quenched = {
-    .cracks = {.walls = {.amplitude = 0.002F, .reach = 0.03F, .hurst = 0.8F, .ductility = 0.4F}, .spacing = {0.05F, 0.05F, 0.03F}, .turn = 0.7F, .spread = 0.8F, .bend = 0.5F, .share = 1.0F, .aperture = 4.0e-4F, .aperture_spread = 0.5F, .scaling = 0.7F, .divisions = 8U, .division = 0.85F},
+    .cracks = {.walls = {.amplitude = 0.002F, .reach = 0.03F, .hurst = 0.8F, .ductility = 0.4F}, .across = 0.05F, .along = 0.05F, .down = 0.03F, .turn = 0.7F, .spread = 0.8F, .bend = 0.5F, .share = 1.0F, .aperture = 4.0e-4F, .aperture_spread = 0.5F, .scaling = 0.7F, .divisions = 8U, .division = 0.85F},
     .depth = 0.0045F, .air = 0.35F, .hackle = 6.0e-4F, .contrast = 1.0F, .groove = 4.0e-4F
 };
 

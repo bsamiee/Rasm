@@ -1,6 +1,8 @@
 internal import Algorithms
+internal import EffectsLayout
 @unsafe @preconcurrency public import Metal
 public import Rendering
+internal import ShadingLayout
 public import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -32,14 +34,11 @@ public struct ViewportLineSegment: BitwiseCopyable, Sendable {
         case projected(camera: ViewportCamera, pixels: SIMD2<Float>)
     }
 
-    private let start: SIMD4<Float>
-    private let end: SIMD4<Float>
-    private let attributes: SIMD4<Float>
+    private let record: LineSegmentRecord
 
     public init(start: SIMD3<Float>, end: SIMD3<Float>, arc: ClosedRange<Float>, projectedArc: Bool, edgeID: UInt32) {
-        self.start = SIMD4(start, arc.lowerBound)
-        self.end = SIMD4(end, arc.upperBound)
-        attributes = SIMD4(Float(bitPattern: edgeID), projectedArc ? 1 : 0, simd_distance(start, end), 0)
+        record = LineSegmentRecord(
+            start: PackedFloat3(start), startArc: arc.lowerBound, end: PackedFloat3(end), endArc: arc.upperBound, length: simd_distance(start, end), edge: edgeID, projected: projectedArc ? 1 : 0)
     }
 
     public static func segments(of points: [SIMD3<Float>], arc: ArcCoordinates, edgeID: UInt32) -> [Self] {
@@ -86,27 +85,32 @@ public struct ViewportLineSegment: BitwiseCopyable, Sendable {
 }
 
 public struct ViewportMeshVertex: BitwiseCopyable, Sendable {
-    private let position: SIMD4<Float>
-    private let normal: SIMD4<Float>
-    private let color: SIMD4<Float>
+    private let record: MeshVertexRecord
 
     public init(position: SIMD3<Float>, normal: SIMD3<Float>, color: SIMD4<Float>, objectID: UInt32 = .max) {
-        self.position = SIMD4(position, Float(bitPattern: objectID))
-        self.normal = SIMD4(normal, 0)
-        self.color = color
+        let steps = SIMD3<Int32>((simd_clamp(simd_normalize(normal), -1, 1) * 511).rounded(.toNearestOrEven))
+        let lanes = SIMD3<UInt32>(truncatingIfNeeded: steps) & 0x3FF
+        record = MeshVertexRecord(position: PackedFloat3(position), object: objectID, color: SIMD4<Float16>(color), normal: lanes.x | lanes.y << 10 | lanes.z << 20)
     }
 }
 
 public struct ViewportGaussian: BitwiseCopyable, Sendable {
-    private let centerOpacity: SIMD4<Float>
-    private let xDeviation: SIMD4<Float>
-    private let yDeviation: SIMD4<Float>
-    private let zDeviation: SIMD4<Float>
+    public struct Harmonic: BitwiseCopyable, Sendable {
+        private let red: Float16
+        private let green: Float16
+        private let blue: Float16
+
+        public init(_ color: SIMD3<Float>) { (red, green, blue) = (Float16(color.x), Float16(color.y), Float16(color.z)) }
+    }
+
+    private let record: SplatRecord
 
     public init(center: SIMD3<Float>, opacity: Float, covarianceAxes: simd_float3x3) {
-        centerOpacity = SIMD4(center, min(max(0, opacity), 1))
-        xDeviation = SIMD4(covarianceAxes.columns.0, 0)
-        yDeviation = SIMD4(covarianceAxes.columns.1, 0)
-        zDeviation = SIMD4(covarianceAxes.columns.2, 0)
+        let (first, second, third) = covarianceAxes.columns
+        record = SplatRecord(center: PackedFloat3(center), opacity: min(max(0, opacity), 1), axes: (PackedFloat3(first), PackedFloat3(second), PackedFloat3(third)))
     }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension PackedFloat3 { fileprivate init(_ value: SIMD3<Float>) { self.init(x: value.x, y: value.y, z: value.z) } }

@@ -2,19 +2,45 @@
 #include <stdio.h>
 
 #include "stages.h"
+#include "presets.h"
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+typedef struct Measured {
+    double (*read)(const void*);
+    const void* at;
+    double number;
+    const char* (*code)(parameter_unit);
+} Measured;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-#define MEASURED(value) _Generic((value), const char*: text, default: number)(value);
+#define READER(type) \
+    static double read_##type(const void* at) { return *(const type*)at; }
 
-static void text(const char* value) { printf("\"%s\"\n", value); }
+READER(float)
+READER(uint32_t)
+READER(int32_t)
+READER(uint16_t)
+READER(uint8_t)
 
-static void number(double value) { printf("%.17g\n", value); }
+#define NUMBER(value) {.number = value}
+#define LANE(type, place, lane) {.read = read_##type, .at = (const type*)&place + lane}
+#define UNIT(unit) {.number = unit, .code = parameter_unit_code}
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-int main(void) {
-    const material_texel unformed = material_texel_unformed();
+static material_texel unformed;
+
+static const Measured measured[] = {
 #include "values.inc"
+};
+
+int main(void) {
+    unformed = material_texel_unformed();
+    for (size_t index = 0; index < sizeof(measured) / sizeof(measured[0]); ++index) {
+        const Measured held = measured[index];
+        held.code != nullptr ? printf("\"%s\"\n", held.code((parameter_unit)held.number)) : printf("%.17g\n", held.read != nullptr ? held.read(held.at) : held.number);
+    }
     return 0;
 }

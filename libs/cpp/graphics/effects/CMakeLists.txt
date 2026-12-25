@@ -55,7 +55,7 @@ target_sources(
         FILE_SET msl_headers
             TYPE HEADERS
             BASE_DIRS ../..
-            FILES finishes.h image_pair.h marks.h transitions/cloth.h transitions/matter.h transitions/motion.h transitions/orders.h transitions/planes.h viewport_operations.h
+            FILES image_pair.h marks.h transitions/cloth.h transitions/matter.h transitions/motion.h transitions/orders.h transitions/planes.h viewport_operations.h
         FILE_SET clang_module TYPE HEADERS BASE_DIRS ../.. FILES module.modulemap EffectsLayout.apinotes
 )
 target_link_libraries(rasm-effects-layouts INTERFACE ${package_dependencies})

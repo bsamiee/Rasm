@@ -18,6 +18,7 @@ if sys.platform == "darwin":
 
 
 @pytest.mark.skipif(sys.platform != "darwin", reason="MaterialX Metal renderer")
+@pytest.mark.timeout(30, method="thread")
 def test_materialx_composes_signed_texture_and_unspecified_image_default_in_texture_space(tmp_path: pathlib.Path) -> None:
     """Signed channels and connected image defaults survive a multipart Metal bake."""
     size = 13, 7

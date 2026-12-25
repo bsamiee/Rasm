@@ -7,7 +7,9 @@
 typedef struct ROLE(finish, 2.0F) material_slabs {
     simd_float2 extent PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Width and height of a slab, 0 for one that covers the wall");
     simd_float2 mirrored PARAMETER(parameter_unit_one, 0.0F, 1.0F, "1 where neighbors across and down open like the pages of a book, 0 where they follow each other");
-    packed_float3 orientation MEANING("Strike and dip of the saw through the block, then the turn of the slab in its plane, in radians");
+    float strike PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Direction the saw enters the block in");
+    float dip PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Lean of the saw from the face of the block");
+    float turn PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Turn of the slab in its own plane");
     float kerf PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Depth in the block from one slab to the next");
     STAGE
 } material_slabs;
@@ -71,7 +73,7 @@ inline auto material_slabs::operator()(const Surface_state held) const -> Surfac
     const float2 local = metal::select(held.stock.point.xy, extent * (flipped + facing * inside), cut);
     const float2 page = metal::select(float2(0.0F), cell, cut);
     const float leaf = page.x + 7.0F * page.y;
-    const metal::float3x3 block = turned(float3(0.0F, 0.0F, 1.0F), orientation.x) * turned(float3(1.0F, 0.0F, 0.0F), orientation.y) * turned(float3(0.0F, 0.0F, 1.0F), orientation.z);
+    const metal::float3x3 block = turned(float3(0.0F, 0.0F, 1.0F), strike) * turned(float3(1.0F, 0.0F, 0.0F), dip) * turned(float3(0.0F, 0.0F, 1.0F), turn);
     const auto carried = [&](const float3 step) { return block * float3(facing * step.xy, step.z); };
     const float2 margin = extent * (0.5F - metal::abs(inside - 0.5F));
     const bool across = !cut.y || (cut.x && margin.x < margin.y);
@@ -98,7 +100,8 @@ inline auto material_stone_finish::dressed(const Surface_state held, const Stone
         const auto merged = [&](const Dual<2>, const Dual<2> pits, const Strewn_level level) {
             const float unseen = 1.0F - level.seen;
             const float steepness = 2.0F * swell / (0.5F * level.size);
-            return pits * level.seen + Dual<2>(-0.5F * swell * unseen, 0.0F, metal::float2x2(0.0F), 0.0F, 0.5F * steepness * steepness * unseen);
+            const float hidden = 0.25F * steepness * steepness * (1.0F - level.seen * level.seen) * (metal::length_squared(held.stock.dx) + metal::length_squared(held.stock.dy));
+            return pits * level.seen + Dual<2>(-0.5F * swell * unseen, 0.0F, metal::float2x2(0.0F), 0.0F, hidden);
         };
         return strewn<3>({.share = blows, .size = swell_pitch, .least = 0.5F}, held.stock, seed, Dual<2>(0.0F), pitted, merged);
     };

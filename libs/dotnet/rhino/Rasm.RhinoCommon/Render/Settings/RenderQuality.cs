@@ -9,7 +9,7 @@ namespace Rasm.RhinoCommon.Render.Settings;
 
 public sealed record RenderQuality(
     AntialiasLevel Preset = AntialiasLevel.Good,
-    bool CountsSamples = false,
+    [property: Display(Name = "Override Preset")] bool UseDocumentSamples = false,
     [property: Range(1, int.MaxValue)] int Samples = 1000,
     [property: Range(0, int.MaxValue)] int Seed = 128) {
     public static IO<RenderQuality> Of(RenderSettingsSource source)
@@ -18,11 +18,11 @@ public sealed record RenderQuality(
            from samples in CyclesSettings.Samples.Effective(source)
            from seed in CyclesSettings.Seed.Effective(source)
            let standard = new RenderQuality()
-           select new RenderQuality(preset, counts.IfNone(standard.CountsSamples), samples.IfNone(standard.Samples), seed.IfNone(standard.Seed));
+           select new RenderQuality(preset, counts.IfNone(standard.UseDocumentSamples), samples.IfNone(standard.Samples), seed.IfNone(standard.Seed));
 
     public Seq<Step<RenderSettings>> Chosen => [
         Step.Set<RenderSettings, AntialiasLevel>(static settings => settings.AntialiasLevel, static (settings, level) => settings.AntialiasLevel = level, Preset),
-        CyclesSettings.UseDocumentSamples.Chosen(CountsSamples),
+        CyclesSettings.UseDocumentSamples.Chosen(UseDocumentSamples),
         CyclesSettings.Samples.Chosen(Samples),
         CyclesSettings.Seed.Chosen(Seed),
     ];

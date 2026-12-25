@@ -27,9 +27,17 @@ struct Surface_location {
         const float c = metal::length_squared(y);
         return width * metal::sqrt(0.5F * (a + c + metal::length(float2(a - c, 2.0F * metal::dot(x, y)))));
     }
+
+    auto hidden(const float power, const float seen = 0.0F) const -> Dual<2> {
+        return {0.0F, 0.0F, metal::float2x2(0.0F), 0.0F, 0.5F * power * (1.0F - seen * seen) * (metal::length_squared(dx) + metal::length_squared(dy))};
+    }
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+static inline auto hidden(const Dual<2> across, const float power, const float seen = 0.0F) -> Dual<2> {
+    return {0.0F, 0.0F, metal::float2x2(0.0F), 0.0F, power * (1.0F - seen * seen) * metal::length_squared(across.slope)};
+}
 
 static inline auto along(const Dual<3> field, const Surface_location at) -> Dual<2> { return along(field, at.dx, at.dy); }
 

@@ -27,8 +27,9 @@ inline auto unfilmed(const Plate_films films, const uint count) -> Plate_films {
     const uint2 position = grid_position();
     const constant Print_plate& plate = process.plates[metal::min(position.y, uint(print_limit_plates) - 1U)];
     const Ink_layer ink = ink_layer(plate.ink, process.press.film * (1.0F + plate.load));
-    const metal::array<float4, 4> bands{{ink.passed.shorter, ink.passed.longer, ink.reflected.shorter, ink.reflected.longer}};
-    output.write(bands[position.x], position);
+    const float4 placed(solid_darkness(ink), plate_register(plate, process.press, branch(pcg(uint3(process.seed, 0U, 0U)).x, position.y + 16U)));
+    const metal::array<float4, ink_table_width> columns{{ink.passed.shorter, ink.passed.longer, ink.reflected.shorter, ink.reflected.longer, placed}};
+    output.write(columns[metal::min(position.x, uint(ink_table_bands))], position);
 }
 
 [[kernel]] void separation_table(metal::array<metal::texture2d<float, metal::access::write>, 2> output [[texture(0)]],
@@ -102,8 +103,9 @@ inline auto unfilmed(const Plate_films films, const uint count) -> Plate_films {
     const float4 color = unpremultiply_translucent(source.read(position));
     const float3 at = metal::sqrt(metal::saturate(color.rgb)) * float(separation_table_side - 1U);
     const auto looked = [&](const metal::texture2d<float, metal::access::read> table) {
-        const auto entry = [&](const float3 node) { return table.read(uint2(uint(node.x) + separation_table_side * uint(node.y), uint(node.z))); };
-        return metal::is_null_texture(table) ? float4(0.0F) : metal::saturate(color.a) * tetrahedral(at, entry);
+        const uint3 low = uint3(metal::min(metal::floor(at), float(separation_table_side - 2U)));
+        const auto corner = [&](const uint3 step) { return table.read(uint2(low.x + step.x + separation_table_side * (low.y + step.y), low.z + step.z)); };
+        return metal::is_null_texture(table) ? float4(0.0F) : metal::saturate(color.a) * tetrahedral(at - float3(low), corner);
     };
     written(output, {looked(tables[0]), looked(tables[1])}, position);
 }
@@ -118,24 +120,23 @@ inline auto unfilmed(const Plate_films films, const uint count) -> Plate_films {
     constexpr metal::sampler smooth(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
     const uint2 position = grid_position();
     const float texel = process.texel_size;
-    const float2 extent = float2(texture_extent(output[0])) * texel;
-    const float2 center(process.center);
-    const float2 point = shading::sample_position(position) * texel - 0.5F * extent + center;
+    const Sheet_window window{float2(process.center), float2(texture_extent(output[0])) * texel};
+    const float2 point = window.place(position, texel);
     const Print_press press = process.press;
     const Paper_stock stock = process.stock;
-    const Plate_films dark = solid_darkness(inks);
     const uint field = pcg(uint3(process.seed, 0U, 0U)).x;
     const float seen = noise_visibility(texel / stock.tooth_size);
     const float band = texel * metal::length(float2(1.0F, 2.0F * press.raggedness / stock.tooth_size));
-    const auto carried = [&] { return relief.sample(smooth, (point - center) / extent + 0.5F).r / metal::max(stock.tooth, FLT_MIN); };
+    const auto carried = [&] { return relief.sample(smooth, window(point)).r / metal::max(stock.tooth, FLT_MIN); };
     const float height = metal::is_null_texture(relief) ? tooth_of(stock, point, texel, process.seed).value : seen > 0.0F ? carried() : 0.0F;
 
-    const auto impressed = [&](const uint index) {
-        const Print_plate plate = process.plates[index];
+    const auto struck = [&](const uint index) {
+        const float4 placed = inks.read(uint2(ink_table_bands, index));
+        const constant Print_plate& plate = process.plates[index];
+        const metal::float2x2 turned = rotation(-placed.w) / (1.0F + plate.stretch);
         const uint own = branch(field, index + 16U);
         const auto edge_at = [&](const float2 place) {
-            const float2 uv = (registered(plate, press, place, own) - center) / extent + 0.5F;
-            const float4 edges = plates[index / 4U].sample(smooth, uv);
+            const float4 edges = plates[index / 4U].sample(smooth, window(turned * (place - placed.yz)));
             return edges[index % 4U];
         };
         const float cells = plate.screen.ruling / meters_per_inch * texel;
@@ -159,10 +160,11 @@ inline auto unfilmed(const Plate_films films, const uint count) -> Plate_films {
         const float depth = safe_div(mark.y, press.rim);
         const float squeezed = press.rim > 0.0F && depth > 0.0F ? press.rim_gain * depth * metal::exp(1.0F - depth) : 0.0F;
         const float film = metal::max(0.0F, 1.0F + squeezed + press.mottle.amount * mottled + press.streaks.amount * streaked);
-        const float reached = 1.0F - share_below(press.starvation, height, stock.tooth_size, texel);
+        const float reached = 1.0F - share_below(press.starvation, height, texel / stock.tooth_size);
         const float ghost = press.ghost > 0.0F ? press.ghost * inked(edge_at(point + float2(press.ghost_offset))).x : 0.0F;
-        return index < process.count ? mark.x * film_share(dark[index], film) * reached + ghost : 0.0F;
+        return mark.x * film_share(placed.x, film) * reached + ghost;
     };
+    const auto impressed = [&](const uint index) { return index < process.count ? struck(index) : 0.0F; };
     written(output, {float4(impressed(0U), impressed(1U), impressed(2U), impressed(3U)),
                         metal::is_null_texture(output[1]) ? float4(0.0F) : float4(impressed(4U), impressed(5U), impressed(6U), impressed(7U))},
         position);

@@ -14,7 +14,7 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { shader_weather_maximum_layers = 8, shader_weather_maximum_planes = 4096 };
+enum { shader_weather_maximum_layers = 8, shader_weather_maximum_planes = 4096, shader_weather_most_megacells = 30000 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -45,6 +45,7 @@ typedef struct shader_weather_frame {
     float angle;
     int32_t first;
     uint32_t planes;
+    uint32_t layers;
 } shader_weather_frame;
 
 typedef struct shader_weather_plane {

@@ -22,7 +22,7 @@ namespace Darkroom.Queue.Planning;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class QueueChecks {
-    private static readonly Seq<StandardCheck> s_perView = [StandardCheck.ViewExists, StandardCheck.OverscanPossible, StandardCheck.SizeValid, StandardCheck.Memory];
+    private static readonly Seq<StandardCheck> s_perView = [StandardCheck.ViewExists, StandardCheck.OverscanPossible, StandardCheck.SizeValid, StandardCheck.Memory, StandardCheck.SurroundingsFound];
     private static readonly Seq<StandardCheck> s_renderer = [StandardCheck.RendererInstalled, StandardCheck.RhinoIdle, StandardCheck.GpuAvailable];
 
     // --- [FINDINGS]
@@ -35,9 +35,9 @@ internal static class QueueChecks {
         => from found in RenderFindings.Of(plan.Checked with { Jobs = [] }, Some(Global(job, target, without))).OnMainThread
            from renderer in target is QueueTarget.JobFile ? IO.pure(new RenderFindings([])) : RenderFindings.Of(
                plan.Checked with { Jobs = plan.Checked.Jobs.Take(1) }, Some(Standard(s_renderer, settings, without))).OnMainThread
-           let separated = found.Found.Partition(IsMissingAsset)
            from viewed in plan.Entries.MapM(row => Viewed(plan.Checked.Document, row, target, settings, without))
-           let rows = plan.Refusals + viewed.Flatten() + renderer.Found.Map(static finding => finding with { Job = None }) + separated.Second
+           let separated = (viewed.Flatten() + found.Found).Partition(IsMissingAsset)
+           let rows = plan.Refusals + separated.Second + renderer.Found.Map(static finding => finding with { Job = None })
            let passing = plan.Without(Refused(rows))
            from assets in Assets(passing, separated.First)
            from paths in Paths(passing.Without(Refused(assets)), job)
@@ -137,7 +137,7 @@ internal static class QueueChecks {
             from views in plan.Entries.MapM(row => Cameras(plan.Checked.Document, row.Entry, row.Take.Moments, row.Take.Job.Camera).Map(cameras => (Row: row, Cameras: cameras)))
             from name in IO.lift(() => plan.Checked.Document.Name).OnMainThread
             select findings.Map(finding => (Finding: finding, Bounds: finding.Objects.Choose(objects.Find).Strict()))
-                .Bind(asset => views.Filter(row => Visible(row.Cameras, asset.Bounds))
+                .Bind(asset => views.Filter(row => asset.Finding.Job.ForAll(index => index == row.Row.Index) && Visible(row.Cameras, asset.Bounds))
                     .Map(row => Missing(plan.Checked.Document, name, row.Row.Entry, asset.Finding, row.Row.Index)));
 
     public static IO<Seq<Guid>> AffectedViews(RhinoDoc doc, Seq<QueuedRender> entries, Seq<Guid> objects)

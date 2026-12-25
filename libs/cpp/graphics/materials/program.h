@@ -163,6 +163,17 @@ template <typename Stage>
 }
 
 template <typename Stage>
+[[kernel]] void material_led(const device Stage* records [[buffer(0)]],
+    constant Material_region& region [[buffer(2)]],
+    const device Surface_state* before [[buffer(3)]],
+    device Surface_state* after [[buffer(4)]],
+    const device Dual<2>* shares [[buffer(6)]]) {
+    const uint index = Texel{region}.index;
+    const device Stage& stage = records[index * region.varied];
+    after[index] = stage(before[index], region.varied != 0U ? shares[index] : Dual<2>(stage.height));
+}
+
+template <typename Stage>
 [[kernel]] void material_joined(const device Stage* records [[buffer(0)]],
     constant Material_region& region [[buffer(2)]],
     const device Surface_state* before [[buffer(3)]],
@@ -176,11 +187,15 @@ template <typename Stage>
 
 #define MATERIAL_STAGE(stage) INSTANTIATE_KERNEL(#stage, material_formed, stage)
 
+#define MATERIAL_FIELD_STAGE(stage) INSTANTIATE_KERNEL(#stage, material_led, stage)
+
 #define MATERIAL_JOIN(stage) INSTANTIATE_KERNEL(#stage, material_joined, stage)
 
 #else
 
 #define MATERIAL_STAGE(stage) typedef stage material_formed_##stage
+
+#define MATERIAL_FIELD_STAGE(stage) MATERIAL_STAGE(stage)
 
 #define MATERIAL_JOIN(stage) typedef stage material_joined_##stage
 

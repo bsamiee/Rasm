@@ -36,7 +36,7 @@ auto received(const Image& image, id<MTLTexture> picture, const Video_path& path
     const auto whole = image.extent;
     const auto scanned = then("video_scan", {picture}, whole);
     const bool sequential = path.standard.carrier.system == video_color_system_secam && path.wiring != video_wiring_component;
-    const auto modulated = sequential ? then("video_phase", {scanned}, MTLSizeMake(1U, whole.height, 1U)) : scanned;
+    const auto modulated = sequential ? then("video_phase", {scanned}, MTLSizeMake(video_phase_lanes, whole.height, 1U)) : scanned;
     const auto wires = then("video_transmit", {then("video_encode", {modulated}, whole)}, whole);
     const auto decoded = then("video_decode", {then("video_demodulate", {wires}, whole)}, whole);
     return image.read(then("video_synchronize", {decoded}, whole), steps);

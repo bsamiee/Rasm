@@ -68,6 +68,11 @@ enum ImageGPU {
         try RenderingError.require(!inputs.contains { StorageIdentity.overlaps($0, target) }, .disjointStorage)
     }
 
+    static func requireWork(_ samples: Int, into target: any MTLTexture, limit: Int = 1 << 33) throws(RenderingError) {
+        let work = samples.multipliedReportingOverflow(by: target.width * target.height * target.arrayLength)
+        try RenderingError.require(!work.overflow && work.partialValue <= limit, .capacity(work.partialValue, limit: limit))
+    }
+
     // --- [KERNELS]
 
     static func attach<T>(_ parameters: T, _ resources: [(WritableKeyPath<T, TextureTableHandle>, (any MTLTexture)?)]) -> T {
@@ -77,7 +82,7 @@ enum ImageGPU {
     }
 
     static func kernel(
-        _ function: String, into target: any MTLTexture, alsoWriting outputs: [any MTLTexture] = [], reading inputs: [any MTLTexture] = [], buffers: [Pass.Argument?] = [], grid: Pass.Grid? = nil,
+        _ function: String, into target: any MTLTexture, alsoWriting outputs: [any MTLTexture] = [], reading inputs: [(any MTLTexture)?] = [], buffers: [Pass.Argument?] = [], grid: Pass.Grid? = nil,
         indirectReads: [any MTLAllocation]? = nil
     ) -> Pass {
         let accesses = indirectReads.map { $0.map { PassResourceUsage(resource: $0, access: .read(stages: .dispatch)) } }

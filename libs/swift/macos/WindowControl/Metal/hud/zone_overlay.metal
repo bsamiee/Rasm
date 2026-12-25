@@ -101,7 +101,7 @@ static inline auto guide_marks(const overlay_tiling_guide_instance guide, const 
     const bool across = guide.active_sector != 0U;
     switch (guide.kind) {
     case overlay_guide_kind_drop_zone: {
-        const float middle = sdf_rounded_box(local, half_size * (2.0F * share), 0.0F);
+        const float middle = rounded_rectangle(local.x, local.y, half_size * (2.0F * share), 0.0F, false);
         const float2 inverse = 1.0F / metal::max(half_size, 1.0F);
         const float2 rays = float2(metal::dot(local, inverse * float2(1.0F, -1.0F)), metal::dot(local, inverse)) * metal::rsqrt(metal::length_squared(inverse));
         const float4 wedges = metal::max(float4(-rays.x, -rays.x, rays.x, rays.x), float4(rays.y, -rays.y, -rays.y, rays.y));
@@ -119,7 +119,7 @@ static inline auto guide_marks(const overlay_tiling_guide_instance guide, const 
         return {INFINITY, width > 0.0F ? metal::min(metal::min3(strips.x, strips.y, strips.z), strips.w) : INFINITY, INFINITY, true};
     }
     case overlay_guide_kind_resize_seam:
-        return {metal::abs(across ? local.y : local.x), INFINITY, sdf_continuous_squircle(pointer, float2(guide.grip), guide.grip), false};
+        return {metal::abs(across ? local.y : local.x), INFINITY, rounded_rectangle(pointer.x, pointer.y, float2(guide.grip), guide.grip, true), false};
     case overlay_guide_kind_zone_divider:
         return {metal::min(metal::abs(local.x), metal::abs(local.y)), INFINITY, INFINITY, false};
     }

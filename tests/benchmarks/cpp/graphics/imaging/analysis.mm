@@ -36,7 +36,7 @@ auto histogram(const test::metal::Compute_harness& harness, const benchmark::Sta
     constexpr Extent counts_extent{.width = parameters.bins, .height = 1U};
     return lift(
         [&](id<MTLBuffer> settings, id<MTLBuffer> bins, id<MTLTexture> counts) {
-            return sampled_workload(harness, extent, counts, 0U, {.alpha = parameters.alpha, .content = content}, [&](id<MTLTexture> source) {
+            return sampled_workload(harness, extent, counts, {.alpha = parameters.alpha, .content = content}, [&](id<MTLTexture> source) {
                 return std::vector<test::metal::Step>{
                     test::metal::Fill{.buffer = bins},
                     test::metal::Dispatch{.entry = "histogram_accumulate", .grid = extent.size(), .buffers = {{.buffer = settings}, {.index = 2, .buffer = bins}}, .textures = {{.texture = source}}},
@@ -52,7 +52,7 @@ auto histogram(const test::metal::Compute_harness& harness, const benchmark::Sta
 auto texture_digest(const test::metal::Compute_harness& harness, const benchmark::State& state) -> std::expected<Gpu_workload, test::metal::Compute_error> {
     const auto extent = extent_of(state);
     return harness.buffer(sizeof(std::array<std::uint32_t, 4>)).and_then([&](id<MTLBuffer> sums) {
-        return sampled_workload(harness, extent, sums, 0U, {}, [&](id<MTLTexture> source) {
+        return sampled_workload(harness, extent, sums, {}, [&](id<MTLTexture> source) {
             return std::vector<test::metal::Step>{
                 test::metal::Fill{.buffer = sums}, test::metal::Dispatch{.entry = "texture_digest", .grid = extent.size(), .buffers = {{.buffer = sums}}, .textures = {{.texture = source}}}
             };
@@ -72,7 +72,7 @@ auto tile_tones(const test::metal::Compute_harness& harness, const benchmark::St
     const Tile_tones_parameters parameters{.luminance = rec709_luminance, .columns = tiles.width, .rows = tiles.height, .low = low, .high = high};
     return lift(
         [&](id<MTLBuffer> settings, id<MTLTexture> output) {
-            return sampled_workload(harness, extent_of(state), output, tiles.pixels() * texel_bytes, {.alpha = metal_pixel_alpha_premultiplied}, [&](id<MTLTexture> source) {
+            return sampled_workload(harness, extent_of(state), output, {.alpha = metal_pixel_alpha_premultiplied}, [&](id<MTLTexture> source) {
                 return kernel({.entry = "tile_tones", .buffers = {{.buffer = settings}}, .threadgroup = MTLSizeMake(16U, 16U, 1U), .threadgroups = tiles.size()}, tiles, output, {source});
             });
         },

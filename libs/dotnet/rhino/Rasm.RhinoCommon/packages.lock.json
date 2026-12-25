@@ -468,6 +468,7 @@
           "CommunityToolkit.HighPerformance": "[8.4.2, )",
           "LanguageExt.Core": "[5.0.0-beta-78.p74beb149, )",
           "MathNet.Numerics": "[6.0.0-beta2, )",
+          "NodaTime": "[3.3.7, )",
           "Rasm.Diagnostics": "[0.1.0, )",
           "Rasm.Imaging": "[0.1.0, )",
           "Rasm.Skia": "[0.1.0, )",

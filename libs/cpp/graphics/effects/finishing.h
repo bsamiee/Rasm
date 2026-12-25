@@ -11,41 +11,12 @@
 #endif
 
 #include "../shading/fields.h"
-#include "../shading/flow.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 
 enum { shader_ink_plate_capacity = 8, shader_ink_plate_most_rounds = 64, shader_hatch_most_layers = 16 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
-
-// --- [DEPTH]
-
-typedef struct shader_relight {
-    metal_depth_range depth;
-    float shadow_bias;
-    float roughness;
-    float prior_illumination;
-    uint32_t lights;
-} shader_relight;
-
-typedef struct shader_relight_source {
-    simd_float4 location;
-    simd_float3 radiance;
-    float angular_radius;
-    float shadow_distance;
-    float rim;
-} shader_relight_source;
-
-typedef struct shader_camera_blur {
-    simd_float4x4 previous;
-    metal_depth_range depth;
-    metal_motion_blur motion;
-} shader_camera_blur;
-
-static_assert(sizeof(shader_relight) == 28U && alignof(shader_relight) == 4U);
-static_assert(sizeof(shader_relight_source) == 48U && alignof(shader_relight_source) == 16U);
-static_assert(sizeof(shader_camera_blur) == 128U && alignof(shader_camera_blur) == 16U);
 
 // --- [PRINT]
 

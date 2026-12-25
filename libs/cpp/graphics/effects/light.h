@@ -7,6 +7,7 @@
 #include <stdint.h>
 #endif
 
+#include "../imaging/lens/bloom.h"
 #include "../imaging/lens/flares.h"
 #include "../shading/aperture.h"
 #include "../shading/color.h"
@@ -15,7 +16,7 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { shader_foil_orders = 2, shader_most_radiance_steps = 32, shader_most_radiance_rays = 32, shader_shadow_deviations = 3, shader_outline_taps = 16 };
+enum { shader_foil_orders = 2, shader_coat_directions = 16, shader_most_gather_rays = 32, shader_most_gather_steps = 32, shader_outline_taps = 16 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -65,7 +66,7 @@ typedef struct shader_coat {
     shader_illumination room;
     packed_float2 center;
     packed_float2 pitch;
-    float angle;
+    float angle MEANING("Direction across the grooves");
     float roughness;
     float metalness;
     float brush;
@@ -101,70 +102,23 @@ static_assert(sizeof(shader_glare) == 32U && alignof(shader_glare) == 8U);
 // --- [LIGHTING]
 
 typedef struct shader_light_source {
-    shader_coverage coverage;
-    float threshold;
-    float knee;
-    float opacity;
+    shader_coverage coverage MEANING("Where the picture sheds light");
+    Bright_pass_parameters bright;
 } shader_light_source;
 
-typedef struct shader_bloom {
+typedef struct shader_light_spread {
     shader_light_source source;
-    float radius;
-    float intensity;
+    Glare_join join;
+    packed_float3 shares MEANING("Share of the radius and of the light red, green and blue take");
+    float radius MEANING("Reach of the light in points");
     float taps;
-    float falloff;
-    float core;
-} shader_bloom;
-
-typedef struct shader_halation {
-    shader_light_source source;
-    simd_float4 layers;
-    float radius;
-    float strength;
-    float taps;
-} shader_halation;
-
-typedef struct shader_lens_flare {
-    metal_iris_parameters iris;
-    simd_float2 origin;
-    simd_float2 bar_direction;
-    simd_float2 ghost_span;
-    Flare_spectra spectra;
-    float intensity;
-    float hotspot_radius;
-    float bar_length;
-    float bar_width;
-    float bar_falloff;
-    float ring_radius;
-    float ring_width;
-    float ghost_spacing;
-    float ghost_radius;
-    float ghost_softness;
-    int32_t ghosts;
-    uint32_t seed;
-    float hotspot_gain;
-    float starburst_gain;
-    float bar_gain;
-    float ring_gain;
-    float ghost_gain;
-    float hotspot_softness;
-    float starburst_length;
-    float starburst_density;
-    float starburst_sharpness;
-    float shimmer;
-    float ring_magnification;
-    float ghost_variation;
-    float fringe;
-} shader_lens_flare;
+    float falloff MEANING("Rate at which light fades toward the reach, 0 for none");
+    float sigma MEANING("Deviation of a Gaussian profile over the reach, 1/3 for a soft halo and 16 for a flat one");
+} shader_light_spread;
 
 typedef struct shader_god_rays {
     shader_light_source source;
-    simd_float2 origin;
-    float density;
-    float decay;
-    float weight;
-    float falloff;
-    uint32_t steps;
+    Ray_march march MEANING("Shafts, with the position of the light and the reach in points from the corner of the view");
 } shader_god_rays;
 
 typedef struct shader_rim_light {
@@ -189,41 +143,27 @@ typedef struct shader_ambient_wash {
     float opacity;
 } shader_ambient_wash;
 
-typedef struct shader_radiance {
-    float reach;
+typedef struct shader_gathered_light {
+    float reach MEANING("Points a ray travels");
     float intensity;
-    float threshold;
-    float falloff;
-    uint32_t rays;
-    uint32_t steps;
-} shader_radiance;
-
-typedef struct shader_indirect_light {
-    float radius;
-    float occlusion;
-    float bounce;
-    float falloff;
-} shader_indirect_light;
-
-typedef struct shader_light_join {
-    metal_display_encoding source;
-    metal_display_encoding destination;
-    float intensity;
-    float core;
-    float occlusion;
-} shader_light_join;
+    float falloff MEANING("Share of light lost per point, as an exponent");
+    float threshold MEANING("Linear light from which a neighbor emits");
+    float relative PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the light at the pixel added to that threshold, 1 for brighter neighbors alone");
+    float knee MEANING("Linear light over which the threshold is crossed");
+    float occlusion PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Light kept from a pixel by more opaque neighbors");
+    float spill PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the light that shows where the layer is clear");
+    uint32_t rays PARAMETER(parameter_unit_one, 1.0F, shader_most_gather_rays, "Directions around a pixel");
+    uint32_t steps PARAMETER(parameter_unit_one, 1.0F, shader_most_gather_steps, "Reads along a ray, which ends at the first light");
+} shader_gathered_light;
 
 static_assert(sizeof(shader_light_source) == 64U && alignof(shader_light_source) == 16U);
-static_assert(sizeof(shader_bloom) == 96U && alignof(shader_bloom) == 16U);
-static_assert(sizeof(shader_halation) == 96U && alignof(shader_halation) == 16U);
-static_assert(sizeof(shader_lens_flare) == 208U && alignof(shader_lens_flare) == 8U);
-static_assert(sizeof(shader_god_rays) == 96U && alignof(shader_god_rays) == 16U);
+static_assert(sizeof(shader_light_spread) == 112U && alignof(shader_light_spread) == 16U);
+static_assert(__builtin_offsetof(shader_light_spread, join) == 64U && __builtin_offsetof(shader_light_spread, shares) == 84U);
+static_assert(sizeof(shader_god_rays) == 288U && alignof(shader_god_rays) == 16U && __builtin_offsetof(shader_god_rays, march) == 64U);
 static_assert(sizeof(shader_rim_light) == 16U && alignof(shader_rim_light) == 8U);
 static_assert(sizeof(shader_backlit_tile) == 32U && alignof(shader_backlit_tile) == 8U);
 static_assert(sizeof(shader_ambient_wash) == 24U && alignof(shader_ambient_wash) == 8U);
-static_assert(sizeof(shader_radiance) == 24U && alignof(shader_radiance) == 4U);
-static_assert(sizeof(shader_indirect_light) == 16U && alignof(shader_indirect_light) == 4U);
-static_assert(sizeof(shader_light_join) == 20U && alignof(shader_light_join) == 4U);
+static_assert(sizeof(shader_gathered_light) == 40U && alignof(shader_gathered_light) == 4U);
 
 // --- [LAYER_STYLES]
 

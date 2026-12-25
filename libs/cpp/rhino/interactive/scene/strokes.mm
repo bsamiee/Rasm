@@ -88,7 +88,7 @@ auto uniforms_of(const Trace& trace, const Look& look, const ON_2dVector& half, 
     return {
         .color = trace.ink.transform(rgba).value_or(simd_float4{}),
         .halo = trace.halo.transform(rgba).value_or(simd_float4{}),
-        .port = {static_cast<float>(half.x), static_cast<float>(half.y)},
+        .half_viewport = {static_cast<float>(half.x), static_cast<float>(half.y)},
         .width = width,
         .taper_width = tapered ? pixel_length(look, double{style.taper_thickness}) : width,
         .end_width = tapered ? pixel_length(look, double{style.end_thickness}) : width,
@@ -160,6 +160,7 @@ auto draw_stroke(Scene& state, const Trace& trace, const Look& look, Occlusion o
                                | std::views::transform([&look](const ON_ColorStop& stop) {
                                      return Gradient_stop{.color = rgba(with_opacity(stop.m_color, look.opacity)), .position = static_cast<float>(stop.m_position)};
                                  }));
+            stops.resize(std::max(stops.size(), 1UZ));
             const Dash_gap solid{};
             const std::span<const Dash_gap> pattern = dashes.empty() ? std::span{&solid, 1U} : std::span<const Dash_gap>{dashes};
             return bind_rows(encoder, std::as_bytes(pattern), 2U).and_then([&](id<MTLRenderCommandEncoder> held) { return bind_rows(held, std::as_bytes(std::span{stops}), 1U); });
@@ -176,7 +177,7 @@ auto draw_stroke(Scene& state, const Trace& trace, const Look& look, Occlusion o
             return gaps;
         });
         const MTLBlendFactor destination = magic_enum::enum_flags_test(look.row.get().flags, rhino_style_flags_add) ? MTLBlendFactorOne : MTLBlendFactorOneMinusSourceAlpha;
-        return pieces.empty() || pass.bound(trace.gradient ? Fragment::gradient : Fragment::ink, occlusion, destination).and_then(stage_stops).transform(draw_runs).value_or(false);
+        return pieces.empty() || (dashes.size() <= stroke_most_gaps && pass.bound(Fragment::stroke_fragment, occlusion, destination).and_then(stage_stops).transform(draw_runs).value_or(false));
     };
     return trace.lines.empty() || draw_in_pass(state, pipeline, [&](const Render_pass& pass) {
         const rhino_region& port = pass.metadata.get().viewport_port;

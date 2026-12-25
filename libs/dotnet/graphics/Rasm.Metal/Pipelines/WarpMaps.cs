@@ -64,11 +64,11 @@ internal static class WarpMaps {
                 map = header with { kind = Coordinate_map_code.offsets }, plane = bind(offsets.Plane), gain = offsets.Gain,
             })), window, read),
             CoordinateMap.Gradient gradient => (Seq(Parameters.Of(bind => new Gradient_map_parameters {
-                map = header with { kind = Coordinate_map_code.gradient }, height = bind(gradient.Height), gain = gradient.Gain,
+                map = header with { kind = Coordinate_map_code.gradient }, slopes = bind(new PixelPass.Filtered(gradient.Height, new ImageFilter.Slopes())), gain = gradient.Gain,
                 plane = gradient.Plane.Map(plane => bind(plane)).IfNone(default(metal_table_texture)),
                 light = gradient.Light.Map(light => bind(light)).IfNone(default(metal_table_texture)),
                 refraction = gradient.Refraction, dispersion = gradient.Dispersion,
-            })), (gradient.Plane.IsSome ? 9L : 8L) * window,
+            })), (gradient.Plane.IsSome ? 2L : 1L) * window,
                 (gradient.Dispersion is 0f ? 1L : 3L) * (read + (gradient.Light.IsSome ? window : 0L)) + (gradient.Light.IsSome ? read : 0L)),
             CoordinateMap.Planar planar => (Seq(Parameters.Of(new Planar_map_parameters {
                 map = header with { kind = Coordinate_map_code.planar }, homography = planar.Homography,
@@ -119,6 +119,8 @@ internal static class WarpMaps {
                 .Map(source => (Displacement_code.turbulence, Parameters.Of(new Turbulence_parameters {
                     source = source, amount = turbulence.Amount, seed = turbulence.Seed.Parameters(),
                 }), (source is { basis: metal_noise_basis_code.perlin, perlin.fractal: metal_fractal_code.fbm } ? 2L : 4L) * source.Units)),
+            Displacement.Brush brush => (Displacement_code.brush, Parameters.Of(brush.Parameters()), 1L),
+            Displacement.EdgeCurl edges => (Displacement_code.edge_curl, Parameters.Of(edges.Parameters()), 1L),
             Displacement.Kaleidoscope kaleidoscope => (Displacement_code.kaleidoscope, Parameters.Of(kaleidoscope.Parameters()), 1L),
         };
 }

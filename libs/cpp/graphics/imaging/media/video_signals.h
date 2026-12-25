@@ -10,7 +10,7 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-enum { video_reach_limit = 128, video_sample_limit = 4096 };
+enum { video_reach_limit = 128, video_tap_limit = 3 * video_reach_limit + 1, video_sample_limit = 4096, video_phase_lanes = 32 };
 
 typedef enum Video_color_system : uint32_t { video_color_system_ntsc, video_color_system_pal, video_color_system_secam } Video_color_system;
 
@@ -263,22 +263,38 @@ struct Low_pass {
     }
 };
 
-template <typename Weigh, typename Read>
-static inline auto filtered(const float place, const int2 taps, const Weigh weigh, const Read read) -> float4 {
-    const int middle = int(metal::floor(place));
-    const float offset = place - 0.5F - float(middle);
-    const metal::float2x4 sum = fold(Steps<3U * video_reach_limit + 1U>(uint(metal::max(taps.y - taps.x + 1, 0))), metal::float2x4(0.0F), [&](const uint index, const metal::float2x4 held) {
-        const int tap = taps.x + int(index);
-        const float4 weight = weigh(float(tap) + offset);
-        return held + metal::float2x4(weight * read(middle - tap), weight);
-    });
-    return sum[0] / sum[1];
-}
+template <typename Weight>
+struct Filter {
+    int first;
+    int last;
+    Weight weight;
 
-template <typename Read>
-static inline auto filtered(const float place, const Low_pass pass, const Read read) -> float4 {
-    return filtered(place, int2(-pass.reach(), pass.reach()), pass, read);
-}
+    auto taps() const -> Steps<video_tap_limit> { return Steps<video_tap_limit>(uint(metal::max(last - first + 1, 0))); }
+
+    template <typename Read>
+    auto operator()(const float place, const Read read) const -> float4 {
+        const int middle = int(metal::floor(place));
+        const float offset = place - 0.5F - float(middle);
+        const metal::float2x4 sum = fold(taps(), metal::float2x4(0.0F), [&](const uint index, const metal::float2x4 held) {
+            const int tap = first + int(index);
+            const float4 share = weight(float(tap) + offset);
+            return held + metal::float2x4(share * read(middle - tap), share);
+        });
+        return sum[0] / sum[1];
+    }
+};
+
+template <typename Weight>
+Filter(int, int, Weight) -> Filter<Weight>;
+
+struct Stored_weights {
+    const threadgroup float4* values;
+    int first;
+
+    auto operator()(const float after) const -> float4 { return values[int(metal::rint(after)) - first]; }
+};
+
+static inline auto symmetric(const Low_pass pass) { return Filter{-pass.reach(), pass.reach(), pass}; }
 
 // --- [CLOCK]
 
@@ -388,16 +404,19 @@ struct Lines {
 
 // --- [SOURCE]
 
-template <typename Read>
-inline auto encoded(const Clock clock, const float place, const uint row, const Read component) -> float4 {
+inline auto source_filter(const Clock clock) { return symmetric(clock.pass(clock.path.standard.source)); }
+
+template <typename Shape, typename Read>
+inline auto encoded(const Clock clock, const Shape filter, const float place, const uint row, const Read component) -> float4 {
     const Video_path path = clock.path;
     const float2 heading = bearing(path.standard.source.axis);
     const metal::float2x2 turned(float2(-heading.y, heading.x), heading);
-    const float4 narrow = filtered(place, clock.pass(path.standard.source), [&](const int column) {
+    const float4 narrow = filter(place, [&](const int column) {
         const float4 held = component(column, row);
-        return float4(held.x, turned * held.yz, held.w);
+        return float4(held.x, turned * held.yz, held.y);
     });
-    const float2 chroma = clock.sequential() ? secam_level * phasor(narrow.w).yx * float2(-1.0F, 1.0F) : turned * narrow.yz;
+    const float2 color = turned * narrow.yz;
+    const float2 chroma = clock.sequential() ? secam_level * phasor(narrow.w).yx * float2(-1.0F, 1.0F) : color;
     const float carried = metal::dot(chroma, clock.axes(row, 0.0F)(int(place)));
     const float2 wires = path.wiring == video_wiring_composite ? float2(narrow.x + carried, 0.0F) : float2(narrow.x, carried);
     return path.wiring == video_wiring_component ? float4(narrow.x, chroma, 1.0F) : float4(wires, 0.0F, 1.0F);
@@ -405,8 +424,10 @@ inline auto encoded(const Clock clock, const float place, const uint row, const 
 
 // --- [CHANNEL]
 
-template <typename Read>
-inline auto transmitted(const Clock clock, const float place, const uint row, const Read wires) -> float4 {
+inline auto channel_filter(const Clock clock) { return symmetric(clock.pass(clock.path.channel.bandwidth)); }
+
+template <typename Shape, typename Read>
+inline auto transmitted(const Clock clock, const Shape filter, const float place, const uint row, const Read wires) -> float4 {
     const Video_channel channel = clock.path.channel;
     const auto detected = [&] {
         const float2 echo = channel.echo * bearing(channel.echo_phase);
@@ -414,7 +435,7 @@ inline auto transmitted(const Clock clock, const float place, const uint row, co
         const float spread = M_SQRT1_2_F * channel.carrier_noise * clock.density(channel.bandwidth);
         const auto beat = clock.oscillator(channel.beat_frequency, row);
         const auto amplitude = [&](const int column) { return 1.0F - carrier_depth * (wires(column, row).x - sync_level); };
-        const float2 received = filtered(place, clock.pass(channel.bandwidth), [&](const int column) {
+        const float2 received = filter(place, [&](const int column) {
             const float2 wave = float2(amplitude(column), 0.0F) + echo * amplitude(column - late) + channel.beat * beat(column);
             return float4(wave + spread * clock.grain(Disturbance::receiver, column, row).xy, 0.0F, 0.0F);
         }).xy;
@@ -429,15 +450,22 @@ inline auto transmitted(const Clock clock, const float place, const uint row, co
 
 // --- [RECEIVER]
 
-template <typename Read>
-inline auto demodulated(const Clock clock, const float place, const uint row, const Read wires) -> float4 {
+inline auto color_filter(const Clock clock) { return symmetric(clock.pass(clock.path.receiver.band.chroma[0])); }
+
+inline auto luma_filter(const Clock clock) {
+    const Low_pass whole = clock.pass(clock.path.receiver.band.luma);
+    return symmetric(Low_pass{whole.cutoff * float4(1.0F, 0.5F, 1.0F, 1.0F), whole.delay, whole.lobes});
+}
+
+template <typename Shape, typename Read>
+inline auto demodulated(const Clock clock, const Shape filter, const float place, const uint row, const Read wires) -> float4 {
     const Video_path path = clock.path;
     const Video_receiver receiver = path.receiver;
     const bool shared = path.wiring == video_wiring_composite;
     const bool heard = !shared || receiver.killer <= 0.0F || path.channel.carrier_noise < receiver.killer;
     const auto axes = clock.locked_axes(row);
     const auto mixed = [&](const int shift) {
-        return filtered(place + float(shift), clock.pass(receiver.band.chroma[0]), [&](const int column) {
+        return filter(place + float(shift), [&](const int column) {
             const float4 held = wires(column, row);
             return float4(0.0F, path.wiring == video_wiring_component ? held.yz : 2.0F * (shared ? held.x : held.y) * axes(column), held.x);
         });
@@ -456,8 +484,8 @@ inline auto demodulated(const Clock clock, const float place, const uint row, co
     return float4(wires(int(place), row).x - (shared ? metal::dot(smooth.yz, axes(int(place))) : 0.0F), heard ? color : float2(0.0F), smooth.w);
 }
 
-template <typename Read>
-inline auto decoded(const Clock clock, const float place, const uint row, const Read colors) -> float4 {
+template <typename Shape, typename Read>
+inline auto decoded(const Clock clock, const Shape filter, const float place, const uint row, const Read colors) -> float4 {
     const Video_receiver receiver = clock.path.receiver;
     const bool sequential = clock.sequential();
     const bool combs = sequential || (clock.path.wiring != video_wiring_component && receiver.comb > 0.0F);
@@ -475,8 +503,7 @@ inline auto decoded(const Clock clock, const float place, const uint row, const 
         };
         return combs ? beside() : own.yz;
     };
-    const Low_pass whole = clock.pass(receiver.band.luma);
-    const float4 bands = filtered(place, Low_pass{whole.cutoff * float4(1.0F, 0.5F, 1.0F, 1.0F), whole.delay, whole.lobes}, [&](const int column) {
+    const float4 bands = filter(place, [&](const int column) {
         const float4 own = colors(column, row);
         return float4(own.x + (shared > 0.0F ? shared * metal::dot(own.yz - combed(column, own), axes(column)) : 0.0F));
     });
@@ -510,35 +537,42 @@ static inline auto reproduced(const Clock clock, const int column, const uint ro
     return float4(luma.x, strength * held.yz + tape.chroma_noise * clock.density(tape.band.chroma[0]) * grain.zw, luma.y);
 }
 
-template <typename Read>
-inline auto recorded(const Clock clock, const float place, const uint row, const Read signal) -> float4 {
+inline auto recording_filter(const Clock clock) {
     const Video_tape tape = clock.path.tape;
     const float decay = metal::exp(-1.0F / (tape.emphasis_time * clock.rate));
     const float quick = decay / (1.0F + tape.emphasis * (1.0F - decay));
-    const int last = tape.emphasis > 0.0F ? int(metal::min(-settling / metal::log(quick), float(video_reach_limit))) : 0;
-    const auto lift = [&](const float after) { return float4(after > 0.0F ? (quick - decay) * metal::powr(quick, after - 1.0F) : 1.0F); };
-    return reproduced(clock, int(place), row, [&](const int column, const uint source) {
-        const float luma = filtered(float(column) + 0.5F, int2(0, last), lift, [&](const int past) { return float4(signal(past, source).x); }).x;
-        return float4(0.0F, signal(column, source).yz, clipped(tape, luma, 1.0F + sync_level - tape.clip));
-    });
+    const auto lift = [=](const float after) { return float4(after > 0.0F ? (quick - decay) * metal::powr(quick, after - 1.0F) : 1.0F); };
+    return Filter{0, tape.emphasis > 0.0F ? int(metal::min(-settling / metal::log(quick), float(video_reach_limit))) : 0, lift};
 }
 
-template <typename Read>
-inline auto played(const Clock clock, const float place, const uint row, const Read track) -> float4 {
+inline auto playback_filter(const Clock clock) {
     const Video_tape tape = clock.path.tape;
     const Low_pass pass = clock.pass(tape.band);
-    const int reach = pass.reach();
-    const int oldest = int(metal::floor(place)) - reach;
-    const uint above = clock.neighbor(row, -1);
     const float lag = tape.emphasis_time * clock.rate;
     const float lifted = tape.emphasis * (1.0F - metal::exp(-1.0F / lag));
-    const int tail = tape.emphasis > 0.0F ? int(metal::min(settling * lag, float(2 * video_reach_limit))) : 0;
-    const auto response = [&](const float after) {
+    const auto response = [=](const float after) {
         const float4 direct = pass(after);
         const float late = lifted * metal::smoothstep(-0.5F, 0.5F, pass.cutoff.x * after) * metal::fast::exp(-metal::max(after, 0.0F) / lag);
         return float4(direct.xyz, 2.0F * pass.cutoff.x * direct.x + late);
     };
-    const float4 heard = filtered(place, int2(-reach, metal::max(reach, tail)), response, [&](const int column) {
+    return Filter{-pass.reach(), metal::max(pass.reach(), tape.emphasis > 0.0F ? int(metal::min(settling * lag, float(2 * video_reach_limit))) : 0), response};
+}
+
+template <typename Shape, typename Read>
+inline auto recorded(const Clock clock, const Shape filter, const float place, const uint row, const Read signal) -> float4 {
+    const Video_tape tape = clock.path.tape;
+    return reproduced(clock, int(place), row, [&](const int column, const uint source) {
+        const float luma = filter(float(column) + 0.5F, [&](const int past) { return float4(signal(past, source).x); }).x;
+        return float4(0.0F, signal(column, source).yz, clipped(tape, luma, 1.0F + sync_level - tape.clip));
+    });
+}
+
+template <typename Shape, typename Read>
+inline auto played(const Clock clock, const Shape filter, const float place, const uint row, const Read track) -> float4 {
+    const Video_tape tape = clock.path.tape;
+    const int oldest = int(metal::floor(place)) + filter.first;
+    const uint above = clock.neighbor(row, -1);
+    const float4 heard = filter(place, [&](const int column) {
         const float4 own = track(column, row);
         return tape.comb > 0.0F && column >= oldest ? float4(own.x, metal::mix(own.yz, track(column, above).yz, tape.comb), own.w) : own;
     });
@@ -575,10 +609,12 @@ static inline auto shown(const Clock clock, const float place, const uint output
     return metal::powr(metal::max(drive, 0.0F), receiver.gamma);
 }
 
-template <typename Read>
-inline auto synchronized(const Clock clock, const float place, const uint row, const Read signal) -> float4 {
-    const auto component = [&](const float moved, const uint source) { return filtered(moved, clock.pass(0.0F), [&](const int column) { return signal(column, source); }); };
-    return float4(shown(clock, place, row, component), 1.0F);
+inline auto unstored_filter(const Clock clock) { return Filter{0, -1, clock.pass(0.0F)}; }
+
+template <typename Shape, typename Read>
+inline auto synchronized(const Clock clock, const Shape, const float place, const uint row, const Read signal) -> float4 {
+    const auto between = symmetric(clock.pass(0.0F));
+    return float4(shown(clock, place, row, [&](const float moved, const uint source) { return between(moved, [&](const int column) { return signal(column, source); }); }), 1.0F);
 }
 
 }

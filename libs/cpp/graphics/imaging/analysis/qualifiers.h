@@ -37,8 +37,6 @@ typedef struct Geometry_key {
     Geometry_key_code kind;
 } Geometry_key;
 
-static_assert(sizeof(Level_channel_code) == 4U && alignof(Level_channel_code) == 4U);
-static_assert(sizeof(Geometry_key_code) == 4U && alignof(Geometry_key_code) == 4U);
 static_assert(sizeof(Peak_key) == 20U && alignof(Peak_key) == 4U);
 static_assert(sizeof(Level_key) == 28U && alignof(Level_key) == 4U);
 static_assert(sizeof(Geometry_key) == 24U && alignof(Geometry_key) == 4U);

@@ -28,10 +28,10 @@ typedef struct population_emission {
     metal_population_parameters population;
     metal_packed_float3x2 within MEANING("Places of the field over the maps that vary density, size and gain");
     packed_float2 origin MEANING("Corner of the first tile");
-    float tile PARAMETER("field", 0.0F, __FLT_MAX__, "Side of the square whose elements one thread emits");
+    float tile PARAMETER("field", 0.0F, __FLT_MAX__, "Side of the square whose elements one thread emits. Threads span the tiles across and down, and in depth each stratum with a last one for clusters");
     float clearance PARAMETER("field", 0.0F, __FLT_MAX__, "Least distance between any two elements. The larger one stays");
     float contact PARAMETER("1", 0.0F, 1.0F, "Share of both radii kept apart, 1 for elements that never overlap");
-    uint32_t tiles PARAMETER("1", 1, 65535, "Tiles along a side of the region. Threads take them in Morton order over the next power of 4, one row of threads for each stratum and a last one for clusters");
+    uint32_t reserved;
 } population_emission;
 
 typedef struct population_draw {

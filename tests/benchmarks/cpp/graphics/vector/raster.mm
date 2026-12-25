@@ -141,7 +141,9 @@ auto make_drawing(vector_view view, std::uint32_t count, std::uint32_t frame) ->
     });
     view.shape_count = static_cast<std::uint32_t>(drawing.shapes.size());
     drawing.placements.resize(drawing.shapes.size());
-    drawing.storage = vector_arrange(view, drawing.shapes.data(), drawing.strokes.data(), drawing.placements.data());
+    drawing.storage = std::ranges::fold_left(std::views::indices(view.shape_count), vector_storage{}, [&](vector_storage before, std::uint32_t index) {
+        return vector_arranged(view, drawing.shapes.data(), drawing.strokes.data(), drawing.placements.data(), before, index);
+    });
     return drawing;
 }
 
@@ -246,7 +248,7 @@ auto prepared(const Compute_harness& harness, const Shared_buffers& shared, vect
         harness.upload(std::array{view}),
         harness.upload(drawing.shapes),
         harness.upload(drawing.placements),
-        harness.upload(std::vector<vector_tile>(drawing.storage.tiles)),
+        harness.upload(std::vector<vector_tile>(drawing.storage.tiles + 1UZ)),
         harness.buffer(std::size_t{grid.x} * grid.y * sizeof(vector_tile_bin)),
         harness.buffer(std::max<std::size_t>(drawing.storage.references, 1U) * sizeof(vector_tile_reference)),
         harness.upload(drawing.paints),
@@ -308,10 +310,6 @@ auto prepared(const Compute_harness& harness, const Shared_buffers& shared, vect
                     return Gpu_workload{
                         .frames = std::move(commands),
                         .output = held.output,
-                        .pixels = extent.pixels(),
-                        .bytes =
-                            extent.pixels() * sizeof(std::array<_Float16, 4>) + scenes.front().shapes.size() * sizeof(vector_shape) + scenes.front().storage.references * sizeof(vector_tile_reference),
-                        .complexity = extent.pixels() * count,
                         .mode = mode
                     };
                 });

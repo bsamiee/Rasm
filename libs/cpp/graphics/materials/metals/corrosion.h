@@ -11,13 +11,20 @@ typedef struct material_climate {
     float chloride PARAMETER(parameter_unit_one, 0.0F, 1500.0F, "Sea salt chloride settling in a day, mg/m²") USUAL(0.4F, 760.5F);
 } material_climate;
 
+typedef struct material_pollutant_response {
+    float loss PARAMETER(parameter_unit_micrometer, 0.0F, 100.0F, "Metal lost in the first year at 1 mg/(m² d) in dry air at the reference temperature (ISO 9223)");
+    float exponent PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Power of the amount that settles");
+    float humidity PARAMETER(parameter_unit_one, 0.0F, 10.0F, "Growth of the logarithm of the loss from dry air to saturated");
+    float reference PARAMETER(parameter_unit_kelvin, 250.0F, 320.0F, "Temperature the two rates below count from");
+    float cooling PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Growth of the logarithm of the loss per kelvin below it");
+    float warming PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Growth of the logarithm of the loss per kelvin above it");
+} material_pollutant_response;
+
 typedef struct material_corrodibility {
-    simd_float2 sulfur MEANING("Loss in the first year from sulfur dioxide, micrometers at 1 mg/(m² d), and its exponent (ISO 9223)");
-    simd_float2 chloride MEANING("Loss in the first year from chloride, micrometers at 1 mg/(m² d), and its exponent");
-    simd_float2 humidity MEANING("Growth of both losses with humidity, in units of 1 for the full range");
-    simd_float2 warming MEANING("Growth of the sulfur loss per kelvin below and above 283.15 K");
-    float marine_warming MEANING("Growth of the chloride loss per kelvin over 273.15 K");
+    material_pollutant_response sulfur MEANING("Answer to sulfur dioxide");
+    material_pollutant_response chloride MEANING("Answer to sea salt");
     float exponent PARAMETER(parameter_unit_one, 0.1F, 1.0F, "Exponent of the loss over years, low where the product protects the metal (ISO 9224)") USUAL(0.3F, 0.9F);
+    float steady PARAMETER(parameter_unit_year, 0.1F, 100.0F, "Time after which the loss grows at a constant rate, 20 in ISO 9224");
     float density PARAMETER(parameter_unit_one, 1000.0F, 23000.0F, "Density of the metal, kg/m³");
     uint32_t reserved;
 } material_corrodibility;
@@ -81,8 +88,8 @@ typedef struct ROLE(wear, 0.3F) material_corrosion {
     STAGE
 } material_corrosion;
 
-static_assert(sizeof(material_corrodibility) == 48U && sizeof(material_corrosion_product) == 96U && sizeof(material_streaking) == 112U);
-static_assert(sizeof(material_corrosion_system) == 592U && sizeof(material_corrosion) == 624U);
+static_assert(sizeof(material_corrodibility) == 64U && sizeof(material_corrosion_product) == 96U && sizeof(material_streaking) == 112U);
+static_assert(sizeof(material_corrosion_system) == 608U && sizeof(material_corrosion) == 640U);
 
 #ifdef __METAL_VERSION__
 
@@ -98,34 +105,24 @@ struct Corroded {
 // --- [KINETICS]
 
 static inline auto first_year_loss(const material_corrodibility metal, const material_climate climate) -> float {
-    constexpr float2 reference(283.15F, 273.15F);
     constexpr float micrometer = 1.0E-6F;
-    const float2 over = climate.temperature - reference;
-    const float2 warmth(metal::min(over.x, 0.0F) * metal.warming.x + metal::max(over.x, 0.0F) * metal.warming.y, over.y * metal.marine_warming);
-    const float2 dose = metal::powr(float2(climate.sulfur, climate.chloride), float2(metal.sulfur.y, metal.chloride.y));
-    return micrometer * metal::dot(float2(metal.sulfur.x, metal.chloride.x) * dose, metal::exp(metal.humidity * climate.humidity + warmth));
+    const auto lost = [&](const material_pollutant_response answer, const float settling) {
+        const float over = climate.temperature - answer.reference;
+        return answer.loss * metal::powr(settling, answer.exponent) * metal::exp(answer.humidity * climate.humidity + over * metal::select(answer.warming, answer.cooling, over < 0.0F));
+    };
+    return micrometer * (lost(metal.sulfur, climate.sulfur) + lost(metal.chloride, climate.chloride));
 }
 
-static inline auto loss_after(const float first_year, const float exponent, const Dual<2> years) -> Dual<2> {
-    constexpr float day = 1.0F / 365.0F;
-    constexpr float parabolic = 20.0F;
-    const float held = metal::clamp(years.value, day, parabolic);
-    const float lost = first_year * metal::powr(held, exponent);
-    const float rate = lost / held * (years.value < day ? 1.0F : exponent);
+static inline auto loss_after(const float first_year, const material_corrodibility metal, const Dual<2> years) -> Dual<2> {
+    constexpr float day = 1.0F / 365.25F;
+    const float held = metal::clamp(years.value, day, metal.steady);
+    const float lost = first_year * metal::powr(held, metal.exponent);
+    const float rate = lost / held * metal::select(metal.exponent, 1.0F, years.value < day);
     return years.mapped(lost + rate * (years.value - held), rate);
 }
 
 static inline auto yielded(const material_corrosion_product product, const Dual<2> loss, const float metal_density) -> Dual<2> {
     return loss * safe_div(product.share * metal_density, product.density * product.metal * (1.0F - product.matter.porosity));
-}
-
-static inline auto grown(const material_corrosion_system& system, const float first_year, const Dual<2> age) -> Corroded {
-    const Dual<2> loss = loss_after(first_year, system.metal.exponent, age);
-    const auto layer = [&](const material_corrosion_product& product) -> Deposit {
-        const Dual<2> since = loss - loss_after(first_year, system.metal.exponent, min(age, product.onset));
-        return {settled(yielded(product, since, system.metal.density), product.limit), metal::max(age.value - product.onset, 0.0F), 0.0F, 0.0F};
-    };
-    return {loss, 0.0F, layer(system.inner), layer(system.outer)};
 }
 
 // --- [FORMS]
@@ -148,8 +145,8 @@ static inline auto scaled(const material_corrosion_system& system, const Surface
     const float fallen = metal::floor(steps.value);
     const Dual<2> kept = max(whole - (coverage(fallen + 1.0F - steps - 0.5F * metal::length(steps.slope)) + fallen) * scaling.lamella * shed.covered, 0.0F);
     const float bared = shed.covered.value * metal::saturate(1.0F - safe_div(kept.value, whole.value));
-    const Dual<2> regrown = min(yielded(system.outer, loss_after(first_year * scaling.regrowth, system.metal.exponent, max(shed.age, 0.0F)), system.metal.density), whole) * bared;
-    const Dual<2> ahead = domed(1.0F + shed.depth * (1.0F / scaling.sites.spacing)) * (1.0F - shed.covered);
+    const Dual<2> regrown = min(yielded(system.outer, loss_after(first_year * scaling.regrowth, system.metal, max(shed.age, 0.0F)), system.metal.density), whole) * bared;
+    const Dual<2> ahead = domed(1.0F + shed.depth * safe_div(1.0F, scaling.sites.spacing)) * (1.0F - shed.covered);
     const Dual<2> opening = ahead * (0.5F * scaling.crack);
     const Dual<2> crack = (coverage(shed.seam - opening) - coverage(shed.seam + opening)) * ahead;
     const Deposit outer{(kept + regrown) * (1.0F - crack), metal::mix(under.outer.age, metal::max(shed.age.value, 0.0F), bared), under.outer.tone, under.outer.mound * (1.0F - bared)};
@@ -170,11 +167,15 @@ inline auto material_corrosion::operator()(const Surface_state held) const -> Su
         const Front started = system.attack(held, age);
         const Dual<2> since = max(started.age, 0.0F);
         const float first_year = first_year_loss(system.metal, climate);
-        const Corroded even = grown(system, first_year, since);
-        const Corroded mounded{even.loss, even.lifted, even.inner, crusted(system.crust, system.attack, held, since, even.outer)};
-        const Corroded dug = metal::min(system.pitting.depth, system.pitting.sites.spacing) > 0.0F ? pitted(system, held, since, mounded) : mounded;
-        const Corroded broken = metal::min(system.scaling.lamella, system.scaling.sites.spacing) > 0.0F && since.value > system.scaling.onset ? scaled(system, held, since, first_year, dug) : dug;
-        const Corroded made = system.streaking.tracks.spacing > 0.0F ? streaked(system.streaking, held, since, broken) : broken;
+        const Dual<2> loss = loss_after(first_year, system.metal, since);
+        const auto layer = [&](const material_corrosion_product& product) -> Deposit {
+            const Dual<2> later = loss - loss_after(first_year, system.metal, min(since, product.onset));
+            return {settled(yielded(product, later, system.metal.density), product.limit), metal::max(since.value - product.onset, 0.0F), 0.0F, 0.0F};
+        };
+        const Corroded mounded{loss, 0.0F, layer(system.inner), crusted(system.crust, system.attack, held, since, layer(system.outer))};
+        const Corroded dug = system.pitting.depth > 0.0F ? pitted(system, held, since, mounded) : mounded;
+        const Corroded broken = system.scaling.lamella > 0.0F && since.value > system.scaling.onset ? scaled(system, held, since, first_year, dug) : dug;
+        const Corroded made = streaked(system.streaking, held, since, broken);
 
         const Dual<2> share = 1.0F - (1.0F - started.covered) * (1.0F - started.beyond(system.bleed));
         const float inside = safe_div(started.covered.value, share.value);
@@ -206,68 +207,64 @@ PRESET material_climate material_climate_marine = {.temperature = 288.0F, .humid
 
 // --- [METALS]
 
-PRESET material_corrodibility material_corrodibility_steel = {
-    .sulfur = {1.77F, 0.52F}, .chloride = {0.102F, 0.62F}, .humidity = {2.0F, 3.3F}, .warming = {0.15F, -0.054F}, .marine_warming = 0.04F, .exponent = 0.523F, .density = 7850.0F};
-PRESET material_corrodibility material_corrodibility_weathering_steel = {
-    .sulfur = {1.77F, 0.52F}, .chloride = {0.102F, 0.62F}, .humidity = {2.0F, 3.3F}, .warming = {0.15F, -0.054F}, .marine_warming = 0.04F, .exponent = 0.3F, .density = 7850.0F};
-PRESET material_corrodibility material_corrodibility_zinc = {
-    .sulfur = {0.0129F, 0.44F}, .chloride = {0.0175F, 0.57F}, .humidity = {4.6F, 0.8F}, .warming = {0.038F, -0.071F}, .marine_warming = 0.085F, .exponent = 0.813F, .density = 7140.0F};
-PRESET material_corrodibility material_corrodibility_copper = {
-    .sulfur = {0.0053F, 0.26F}, .chloride = {0.01025F, 0.27F}, .humidity = {5.9F, 3.6F}, .warming = {0.126F, -0.08F}, .marine_warming = 0.049F, .exponent = 0.667F, .density = 8960.0F};
+PRESET material_corrodibility material_corrodibility_steel = {.sulfur = {.loss = 1.77F, .exponent = 0.52F, .humidity = 2.0F, .reference = 283.15F, .cooling = 0.15F, .warming = -0.054F}, .chloride = {.loss = 0.102F, .exponent = 0.62F, .humidity = 3.3F, .reference = 273.15F, .cooling = 0.04F, .warming = 0.04F}, .exponent = 0.523F, .steady = 20.0F, .density = 7850.0F};
+PRESET material_corrodibility material_corrodibility_weathering_steel = {.sulfur = {.loss = 1.77F, .exponent = 0.52F, .humidity = 2.0F, .reference = 283.15F, .cooling = 0.15F, .warming = -0.054F}, .chloride = {.loss = 0.102F, .exponent = 0.62F, .humidity = 3.3F, .reference = 273.15F, .cooling = 0.04F, .warming = 0.04F}, .exponent = 0.3F, .steady = 20.0F, .density = 7850.0F};
+PRESET material_corrodibility material_corrodibility_zinc = {.sulfur = {.loss = 0.0129F, .exponent = 0.44F, .humidity = 4.6F, .reference = 283.15F, .cooling = 0.038F, .warming = -0.071F}, .chloride = {.loss = 0.0175F, .exponent = 0.57F, .humidity = 0.8F, .reference = 273.15F, .cooling = 0.085F, .warming = 0.085F}, .exponent = 0.813F, .steady = 20.0F, .density = 7140.0F};
+PRESET material_corrodibility material_corrodibility_copper = {.sulfur = {.loss = 0.0053F, .exponent = 0.26F, .humidity = 5.9F, .reference = 283.15F, .cooling = 0.126F, .warming = -0.08F}, .chloride = {.loss = 0.01025F, .exponent = 0.27F, .humidity = 3.6F, .reference = 273.15F, .cooling = 0.049F, .warming = 0.049F}, .exponent = 0.667F, .steady = 20.0F, .density = 8960.0F};
 
 // --- [PRODUCTS]
 
 PRESET material_corrosion_product material_corrosion_product_magnetite = {
-    .matter = {.fresh = {0.055F, 0.035F, 0.028F, 1.0F}, .aged = {0.045F, 0.038F, 0.036F, 1.0F}, .turning = 1.0F, .scattering = 200000.0F, .porosity = 0.1F, .roughness = {0.6F, 0.7F}, .ior = 2.42F},
+    .matter = {.fresh = {0.06F, 0.045F, 0.038F, 1.0F}, .aged = {0.07F, 0.062F, 0.058F, 1.0F}, .turning = 1.0F, .scattering = 200000.0F, .porosity = 0.1F, .roughness = 0.6F, .aged_roughness = 0.7F, .ior = 2.42F},
     .density = 5170.0F, .metal = 0.724F, .share = 0.3F, .limit = 0.0001F};
 PRESET material_corrosion_product material_corrosion_product_rust = {
-    .matter = {.fresh = {0.38F, 0.145F, 0.05F, 1.0F}, .aged = {0.075F, 0.027F, 0.0135F, 1.0F}, .turning = 3.0F, .burial = 0.00004F, .scattering = 150000.0F, .porosity = 0.35F, .roughness = {0.88F, 0.8F}, .ior = 2.0F},
+    .matter = {.fresh = {0.34F, 0.15F, 0.04F, 1.0F}, .aged = {0.085F, 0.046F, 0.029F, 1.0F}, .turning = 3.0F, .burial = 0.00004F, .scattering = 150000.0F, .porosity = 0.35F, .roughness = 0.88F, .aged_roughness = 0.8F, .ior = 2.0F},
     .density = 4090.0F, .metal = 0.629F, .share = 0.65F, .limit = 0.01F};
 PRESET material_corrosion_product material_corrosion_product_cuprite = {
-    .matter = {.fresh = {0.2F, 0.07F, 0.03F, 1.0F}, .aged = {0.055F, 0.03F, 0.02F, 1.0F}, .turning = 6.0F, .scattering = 150000.0F, .porosity = 0.05F, .roughness = {0.42F, 0.38F}, .ior = 2.7F},
+    .matter = {.fresh = {0.2F, 0.07F, 0.03F, 1.0F}, .aged = {0.055F, 0.03F, 0.02F, 1.0F}, .turning = 6.0F, .scattering = 150000.0F, .porosity = 0.05F, .roughness = 0.42F, .aged_roughness = 0.38F, .ior = 2.7F},
     .density = 6000.0F, .metal = 0.888F, .share = 0.5F, .limit = 0.000006F};
 PRESET material_corrosion_product material_corrosion_product_tenorite = {
-    .matter = {.fresh = {0.06F, 0.032F, 0.02F, 1.0F}, .aged = {0.021F, 0.018F, 0.016F, 1.0F}, .turning = 8.0F, .scattering = 150000.0F, .porosity = 0.05F, .roughness = {0.5F, 0.45F}, .ior = 2.7F},
+    .matter = {.fresh = {0.06F, 0.032F, 0.02F, 1.0F}, .aged = {0.021F, 0.018F, 0.016F, 1.0F}, .turning = 8.0F, .scattering = 150000.0F, .porosity = 0.05F, .roughness = 0.5F, .aged_roughness = 0.45F, .ior = 2.7F},
     .density = 6310.0F, .metal = 0.799F, .share = 0.5F, .limit = 0.00002F};
 PRESET material_corrosion_product material_corrosion_product_chalcocite = {
-    .matter = {.fresh = {0.09F, 0.05F, 0.05F, 1.0F}, .aged = {0.022F, 0.02F, 0.024F, 1.0F}, .turning = 2.0F, .scattering = 400000.0F, .porosity = 0.05F, .roughness = {0.35F, 0.3F}, .ior = 2.7F},
+    .matter = {.fresh = {0.09F, 0.05F, 0.05F, 1.0F}, .aged = {0.022F, 0.02F, 0.024F, 1.0F}, .turning = 2.0F, .scattering = 400000.0F, .porosity = 0.05F, .roughness = 0.35F, .aged_roughness = 0.3F, .ior = 2.7F},
     .density = 5650.0F, .metal = 0.799F, .share = 1.0F, .limit = 0.000004F};
 PRESET material_corrosion_product material_corrosion_product_brochantite = {.matter = material_matter_brochantite, .density = 3970.0F, .metal = 0.562F, .share = 0.3F, .limit = 0.00004F, .onset = 7.0F};
 PRESET material_corrosion_product material_corrosion_product_zincite = {
-    .matter = {.fresh = {0.42F, 0.43F, 0.44F, 1.0F}, .aged = {0.3F, 0.31F, 0.32F, 1.0F}, .turning = 1.0F, .scattering = 60000.0F, .porosity = 0.1F, .roughness = {0.5F, 0.6F}, .ior = 2.0F},
+    .matter = {.fresh = {0.42F, 0.43F, 0.44F, 1.0F}, .aged = {0.3F, 0.31F, 0.32F, 1.0F}, .turning = 1.0F, .scattering = 60000.0F, .porosity = 0.1F, .roughness = 0.5F, .aged_roughness = 0.6F, .ior = 2.0F},
     .density = 5600.0F, .metal = 0.803F, .share = 0.3F, .limit = 0.00001F};
 PRESET material_corrosion_product material_corrosion_product_hydrozincite = {
-    .matter = {.fresh = {0.78F, 0.78F, 0.75F, 1.0F}, .aged = {0.55F, 0.56F, 0.55F, 1.0F}, .turning = 3.0F, .scattering = 100000.0F, .porosity = 0.6F, .roughness = {0.85F, 0.75F}, .ior = 1.65F, .fuzz = 0.2F},
+    .matter = {.fresh = {0.78F, 0.78F, 0.75F, 1.0F}, .aged = {0.55F, 0.56F, 0.55F, 1.0F}, .turning = 3.0F, .scattering = 100000.0F, .porosity = 0.6F, .roughness = 0.85F, .aged_roughness = 0.75F, .ior = 1.65F, .fuzz = 0.2F},
     .density = 4000.0F, .metal = 0.595F, .share = 0.7F, .limit = 0.001F};
 
 // --- [SYSTEMS]
 
 PRESET material_corrosion_system material_corrosion_system_steel = {.metal = material_corrodibility_steel, .inner = material_corrosion_product_magnetite, .outer = material_corrosion_product_rust,
-    .attack = {.preference = {.edge = 1.0F, .seam = 1.0F, .pit = 1.0F, .moisture = 2.0F, .runoff = 1.0F, .reach = 0.002F, .clustering = 1.0F, .cluster = 0.08F}, .spacing = 0.03F, .delay = 0.1F, .speed = 0.25F, .speed_spread = 1.5F, .drift = {0.0F, 0.09F}, .raggedness = 0.45F, .grain = 0.02F, .seed = 11U, .generations = 5U},
-    .crust = {.sites = {.spacing = 0.012F, .delay = 0.06F, .speed = 0.1F, .raggedness = 0.3F, .generations = 5U}, .relief = 0.2F, .gathering = 4.0F, .crystal = 0.0003F, .crumble = 0.06F, .variation = 1.0F, .renewal = 2.5F},
-    .pitting = {.sites = {.spacing = 0.009F, .delay = 40.0F, .speed = 0.0006F, .raggedness = 0.1F, .generations = 2U}, .depth = 0.25F, .rim = 0.4F, .width = 0.45F, .largest = 0.0025F, .cleared = 0.97F},
-    .scaling = {.sites = {.spacing = 0.06F, .delay = 25.0F, .speed = 0.0015F, .raggedness = 0.5F, .generations = 5U}, .onset = 8.0F, .lift = 0.0015F, .lamella = 0.0008F, .step = 0.006F, .crack = 0.0005F, .regrowth = 0.05F},
+    .attack = {.preference = {.edge = 1.0F, .seam = 1.0F, .pit = 1.0F, .moisture = 2.0F, .runoff = 1.0F, .reach = 0.002F, .clustering = 1.0F, .cluster = 0.08F}, .sites = {.spacing = 0.03F, .delay = 0.1F, .speed = 0.25F, .speed_spread = 1.5F, .raggedness = 0.45F, .generations = 5U}, .drift = {0.0F, 0.09F}, .grain = 0.02F, .seed = 11U},
+    .crust = {.sites = {.spacing = 0.012F, .delay = 0.06F, .speed = 0.1F, .raggedness = 0.3F, .generations = 5U}, .relief = 0.08F, .gathering = 1.0F, .crystal = 0.0004F, .crumble = 0.1F, .variation = 1.0F, .renewal = 2.5F},
+    .pitting = {.sites = {.spacing = 0.009F, .delay = 40.0F, .speed = 0.0006F, .raggedness = 0.1F, .generations = 2U}, .depth = 0.12F, .rim = 0.1F, .width = 0.45F, .largest = 0.0025F, .cleared = 0.97F},
+    .scaling = {.sites = {.spacing = 0.06F, .delay = 25.0F, .speed = 0.0015F, .raggedness = 0.5F, .generations = 5U}, .onset = 8.0F, .lift = 0.0004F, .lamella = 0.0003F, .step = 0.004F, .crack = 0.0003F, .regrowth = 0.05F},
     .bleed = 0.006F, .stain = 0.0000015F};
 
 PRESET material_corrosion_system material_corrosion_system_weathering_steel = {.metal = material_corrodibility_weathering_steel, .inner = material_corrosion_product_magnetite, .outer = material_corrosion_product_rust,
-    .attack = {.preference = {.runoff = 1.0F, .reach = 0.002F, .clustering = 0.4F, .cluster = 0.4F}, .spacing = 0.01F, .delay = 0.03F, .speed = 0.2F, .speed_spread = 1.0F, .raggedness = 0.3F, .seed = 41U},
+    .attack = {.preference = {.runoff = 1.0F, .reach = 0.002F, .clustering = 0.4F, .cluster = 0.4F}, .sites = {.spacing = 0.01F, .delay = 0.03F, .speed = 0.2F, .speed_spread = 1.0F, .raggedness = 0.3F}, .seed = 41U},
     .crust = {.sites = {.spacing = 0.006F, .delay = 120.0F, .speed = 0.002F, .raggedness = 0.4F, .generations = 2U}, .relief = 0.15F, .gathering = 1.0F, .crystal = 0.0004F, .crumble = 0.06F, .variation = 0.35F, .renewal = 3.0F},
-    .streaking = {.tracks = {.preference = {.runoff = 2.0F, .reach = 0.002F, .clustering = 1.0F, .cluster = 0.4F}, .spacing = 0.1F, .delay = 2.0F, .speed = 0.0012F, .speed_spread = 1.0F, .drift = {0.0F, 0.2F}, .raggedness = 0.4F, .grain = 0.05F, .wander = 0.0005F, .seed = 43U}, .washed = 0.5F, .softness = 0.006F}};
+    .streaking = {.tracks = {.preference = {.runoff = 2.0F, .reach = 0.002F, .clustering = 1.0F, .cluster = 0.4F}, .sites = {.spacing = 0.1F, .delay = 2.0F, .speed = 0.0012F, .speed_spread = 1.0F, .raggedness = 0.4F}, .drift = {0.0F, 0.2F}, .grain = 0.05F, .wander = 0.0005F, .seed = 43U}, .washed = 0.5F, .softness = 0.006F}};
 
 PRESET material_corrosion_system material_corrosion_system_copper = {.metal = material_corrodibility_copper, .inner = material_corrosion_product_cuprite, .outer = material_corrosion_product_brochantite,
-    .attack = {.preference = {.seam = 0.5F, .runoff = 0.5F, .reach = 0.01F, .clustering = 0.35F, .cluster = 0.25F}, .spacing = 0.01F, .delay = 0.05F, .speed = 0.35F, .speed_spread = 1.0F, .raggedness = 0.2F, .seed = 51U},
+    .attack = {.preference = {.seam = 0.5F, .runoff = 0.5F, .reach = 0.01F, .clustering = 0.35F, .cluster = 0.25F}, .sites = {.spacing = 0.01F, .delay = 0.05F, .speed = 0.35F, .speed_spread = 1.0F, .raggedness = 0.2F}, .seed = 51U},
     .crust = {.sites = {.spacing = 0.003F, .delay = 25.0F, .speed = 0.00006F, .raggedness = 0.5F, .generations = 2U}, .relief = 0.3F, .gathering = 3.0F, .crystal = 0.0005F, .crumble = 0.03F, .variation = 1.0F},
-    .streaking = {.tracks = {.preference = {.runoff = 2.0F, .reach = 0.002F, .clustering = 1.0F, .cluster = 0.4F}, .spacing = 0.25F, .delay = 110.0F, .speed = 0.00012F, .speed_spread = 1.5F, .drift = {0.0F, 0.01F}, .raggedness = 0.45F, .grain = 0.06F, .wander = 0.0005F, .seed = 63U}, .washed = 0.6F, .softness = 0.004F}};
+    .streaking = {.tracks = {.preference = {.runoff = 2.0F, .reach = 0.002F, .clustering = 1.0F, .cluster = 0.4F}, .sites = {.spacing = 0.25F, .delay = 110.0F, .speed = 0.00012F, .speed_spread = 1.5F, .raggedness = 0.45F}, .drift = {0.0F, 0.01F}, .grain = 0.06F, .wander = 0.0005F, .seed = 63U}, .washed = 0.6F, .softness = 0.004F}};
 
 PRESET material_corrosion_system material_corrosion_system_bronze = {.metal = material_corrodibility_copper, .inner = material_corrosion_product_tenorite, .outer = {.matter = material_matter_brochantite},
-    .attack = {.spacing = 0.01F, .delay = 0.05F, .speed = 0.35F, .seed = 71U},
-    .streaking = {.tracks = {.preference = {.runoff = 2.0F, .reach = 0.002F, .clustering = 1.2F, .cluster = 0.3F}, .spacing = 0.055F, .delay = 40.0F, .speed = 0.00006F, .speed_spread = 1.0F, .drift = {0.0F, 0.01F}, .raggedness = 0.2F, .grain = 0.06F, .wander = 0.001F, .seed = 73U, .generations = 2U}, .left = 0.00003F, .softness = 0.0004F}};
+    .attack = {.sites = {.spacing = 0.01F, .delay = 0.05F, .speed = 0.35F}, .seed = 71U},
+    .streaking = {.tracks = {.preference = {.runoff = 2.0F, .reach = 0.002F, .clustering = 1.2F, .cluster = 0.3F}, .sites = {.spacing = 0.055F, .delay = 40.0F, .speed = 0.00006F, .speed_spread = 1.0F, .raggedness = 0.2F, .generations = 2U}, .drift = {0.0F, 0.01F}, .grain = 0.06F, .wander = 0.001F, .seed = 73U}, .left = 0.00003F, .softness = 0.0004F}};
 
 PRESET material_corrosion_system material_corrosion_system_sulfide = {.metal = material_corrodibility_copper, .inner = material_corrosion_product_chalcocite,
-    .attack = {.preference = {.edge = -2.0F, .pit = 2.0F, .reach = 0.003F, .clustering = 0.3F, .cluster = 0.15F}, .spacing = 0.015F, .delay = 0.1F, .speed = 0.3F, .speed_spread = 1.0F, .raggedness = 0.15F, .seed = 81U}};
+    .attack = {.preference = {.edge = -2.0F, .pit = 2.0F, .reach = 0.003F, .clustering = 0.3F, .cluster = 0.15F}, .sites = {.spacing = 0.015F, .delay = 0.1F, .speed = 0.3F, .speed_spread = 1.0F, .raggedness = 0.15F}, .seed = 81U}};
 
 PRESET material_corrosion_system material_corrosion_system_zinc = {.metal = material_corrodibility_zinc, .inner = material_corrosion_product_zincite, .outer = material_corrosion_product_hydrozincite,
-    .attack = {.preference = {.seam = 2.0F, .pit = 1.0F, .moisture = 2.0F, .runoff = 1.0F, .reach = 0.004F, .clustering = 1.2F, .cluster = 0.1F}, .spacing = 0.02F, .delay = 4.0F, .speed = 0.008F, .speed_spread = 1.5F, .raggedness = 0.4F, .seed = 91U, .generations = 5U},
+    .attack = {.preference = {.seam = 2.0F, .pit = 1.0F, .moisture = 2.0F, .runoff = 1.0F, .reach = 0.004F, .clustering = 1.2F, .cluster = 0.1F}, .sites = {.spacing = 0.02F, .delay = 4.0F, .speed = 0.008F, .speed_spread = 1.5F, .raggedness = 0.4F, .generations = 5U}, .seed = 91U},
     .crust = {.sites = {.spacing = 0.002F, .delay = 0.5F, .speed = 0.001F, .raggedness = 0.4F, .generations = 2U}, .relief = 0.25F, .gathering = 1.5F, .crystal = 0.0003F, .crumble = 0.2F, .variation = 0.6F},
     .bleed = 0.002F, .stain = 0.000004F};
 

@@ -1,6 +1,8 @@
 #pragma once
 
+#ifndef __METAL_VERSION__
 #include <stdint.h>
+#endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

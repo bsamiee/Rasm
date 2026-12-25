@@ -565,17 +565,15 @@ public enum WarpEffect: DrawnEffect, FiniteSurfaceEffect {
             try RenderingError.require(pixel.isFinite && pixel > 0, .parameters)
             let record = Self.sortRecord(
                 low: low, high: high, spanLength: spanLength, vertical: vertical, descending: descending, jitter: jitter, seed: seed, metric: metric, scale: Float(budget.sampleScale), pixel: pixel)
-            let (places, keys, order) = try session.resources(of: Self.self, for: (lineCount, lineLength), in: graph) { allocator throws(RenderingError) in
-                (
-                    try allocator.texture(width: lineLength, height: lineCount, pixelFormat: .r32Float, label: "Warp.Places"),
-                    try allocator.texture(width: lineLength, height: lineCount, pixelFormat: .rgba32Float, label: "Warp.SortKeys"),
-                    try allocator.texture(width: lineLength, height: lineCount, pixelFormat: .r32Float, label: "Warp.Order")
-                )
+            let (places, keys, order, sortPasses) = try session.resources(of: Self.self, for: (lineCount, lineLength), in: graph) { allocator throws(RenderingError) in
+                let places = try allocator.texture(width: lineLength, height: lineCount, pixelFormat: .r32Float, label: "Warp.Places")
+                let keys = try allocator.texture(width: lineLength, height: lineCount, pixelFormat: .rgba32Float, label: "Warp.SortKeys")
+                let order = try allocator.texture(width: lineLength, height: lineCount, pixelFormat: .r32Float, label: "Warp.Order")
+                return (places, keys, order, try ImageSorting.rows(of: places, by: keys, into: order))
             }
             let encoding = context.destination.stored(in: source.pixelFormat).displayEncoding
             let output = context.destination.stored(in: destination.pixelFormat).displayEncoding
             let keyPass = EffectLibrary.pass("pixel_sort_keys", textures: [places, keys, source], buffers: [.value(encoding), .value(record)])
-            let sortPasses = try ImageSorting.rows(of: places, by: keys, into: order)
             let gatherPass = EffectLibrary.pass("pixel_sort_gather", textures: [destination, source, order], buffers: [.value(record), .value(encoding), .value(output)])
             try EffectLibrary.encode([keyPass] + sortPasses + [gatherPass], into: &graph, label: "Effects.pixel_sort")
         default:

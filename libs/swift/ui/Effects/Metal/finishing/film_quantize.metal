@@ -3,8 +3,8 @@
 #include "effect.h"
 #include "graphics/effects/media.h"
 #include "graphics/imaging/finish/dither.h"
-#include "graphics/imaging/finish/glitch.h"
-#include "graphics/imaging/media/jpeg.h"
+#include "graphics/imaging/media/film_damage.h"
+#include "graphics/imaging/media/glitch.h"
 #include "graphics/imaging/media/grain.h"
 #include "graphics/imaging/procedural/cells.h"
 #include "graphics/shading/color.h"
@@ -24,8 +24,12 @@ struct Mosaic_cell {
     auto sample(const Layer_site at, const float2 offset) const -> float4 { return at.site.linear(at.clamped(center + offset * pitch)); }
 
     auto mean(const Layer_site at) const -> float4 {
-        const auto corner = [&](const float2 sign) { return sample(at, sign * 0.25F); };
-        return 0.25F * (corner(float2(-1.0F)) + corner(float2(1.0F)) + corner(float2(-1.0F, 1.0F)) + corner(float2(1.0F, -1.0F)));
+        constexpr uint most_across = 6U;
+        const uint2 taps = uint2(metal::clamp(metal::ceil(0.5F * pitch / at.site.pixel), 1.0F, float(most_across)));
+        const float4 sum = fold(Steps<most_across * most_across>(taps.x * taps.y), float4(0.0F), [&](const uint tap, const float4 held) {
+            return held + sample(at, (float2(tap % taps.x, tap / taps.x) + 0.5F) / float2(taps) - 0.5F);
+        });
+        return sum / float(taps.x * taps.y);
     }
 };
 
@@ -44,14 +48,9 @@ struct Grained {
 };
 
 struct Damaged {
-    shader_film_damage record;
+    Picture_damage record;
 
-    auto operator()(const Layer_site at) const -> half4 {
-        const Site site = at;
-        const float2 position = site.position + float2(record.weave);
-        const uint2 pixel = media_pixel(swiftui_normalized_uv(position, site.bounds), media_extent(site));
-        return site.shown(flicker(damaged(site.linear(at.clamped(position)), pixel, record.picture, site.items<Film_marks>()), record.flutter));
-    }
+    auto operator()(const Site at) const -> half4 { return at.shown(damaged(at.linear(at.color), media_pixel(at.uv(), media_extent(at)), record, at.items<Film_marks>())); }
 };
 
 // --- [SIGNALS]
@@ -87,7 +86,7 @@ struct Tape_static {
         const Video_raster raster = record.path.standard.raster;
         const auto dropouts = [&] {
             Video_path path = record.path;
-            path.tape.dropouts = record.dropouts.least < 1.0F ? varied(record.dropouts, site.place(), [&] { return at.center(); }) : record.dropouts.value;
+            path.tape.dropouts = record.dropouts.least < 1.0F ? varied(record.dropouts, site, [&] { return at.center(); }) : record.dropouts.value;
             return path;
         };
         const video::Clock clock{dropouts(), samples_per_cycle * record.path.tape.band.luma};
@@ -99,77 +98,33 @@ struct Tape_static {
             const float3 straight = unpremultiply(float4(at.clamped(point))).rgb;
             return float4(video::component_of(transferred(site.encoding) ? straight : srgb_encoded(straight)), 0.0F);
         };
+        const auto playback = video::playback_filter(clock);
         const auto track = [&](const int column, const uint line) { return video::reproduced(clock, column, line, scanned); };
-        const auto component = [&](const float moved, const uint line) { return video::played(clock, moved, line, track); };
+        const auto component = [&](const float moved, const uint line) { return video::played(clock, playback, moved, line, track); };
         const float3 light = video::shown(clock, place.x, row, component);
         const float alpha = float(at.center().a);
         return half4(premultiply(float4(transferred(site.encoding) ? srgb_encoded(light) : light, alpha)));
     }
 };
 
-struct Block_glitch {
-    shader_block_glitch record;
+struct Glitched {
+    Glitch record;
 
     auto operator()(const Layer_site at) const -> half4 {
         const Site site = at;
-        const float2 extent = site.extent();
-        const float2 scale = float2(record.aspect, 1.0F) * metal::min(extent.x, extent.y);
-        const auto read = scatter_reader(record.blocks, site.place(), [&](const float2 sample) { return at.clamped(sample); }, swiftui_rect_center(site.bounds), scale);
-        const float4 block = glitch_block(record.blocks.elements, site.centered() / scale, read, site.pixel / scale);
-        const float shift = (2.0F * block.x - 1.0F) * record.displacement * block.z;
-        const auto tap = [&](const float lean) { return at.clamped(site.position + float2(shift * lean, 0.0F)); };
-        const auto split = [&] {
-            const half4 red = tap(record.split.x);
-            const half4 green = tap(1.0F);
-            const half4 blue = tap(record.split.y);
-            return half4(red.r, green.g, blue.b, metal::max3(red.a, green.a, blue.a));
+        const bool coded = transferred(site.encoding);
+        const float2 extent = site.extent() / site.pixel;
+        const device shader_coverage* const follows = site.items<shader_coverage>();
+        const shader_scatter blocks{.density = follows[0], .size = follows[1], .gain = follows[2], .attractor = follows[3], .elements = record.blocks};
+        const auto read = scatter_reader(blocks, site, [&](const float2 sample) { return at.clamped(sample); }, swiftui_rect_center(site.bounds), site.pixel * record.scale(extent));
+        const auto tap = [&](const float2 point) {
+            const float2 across = folded(record.wrap, point.x, extent.x, 0.5F * extent.x);
+            const float2 down = folded(record.wrap, point.y, extent.y, 0.5F * extent.y);
+            const float4 color = float4(at.clamped(site.bounds.xy + site.pixel * float2(across.x, down.x))) * (across.y * down.y);
+            return coded ? color : display_encoded_premultiplied(color, metal_display_encoding_srgb);
         };
-        const half4 color = shift != 0.0F ? split() : at.center();
-        const auto mangled = [&] {
-            const float4 straight = unpremultiply(float4(color));
-            const Glitch_corruption settings{record.blocks.elements, record.aspect, record.corruption, record.corruption, record.stops};
-            const float4 changed = glitch_bent(float4(jpeg::split(straight.rgb), straight.a), block, settings);
-            return half4(premultiply(float4(jpeg::joined(changed.rgb), changed.a)));
-        };
-        return record.corruption > 0.0F && record.stops != 0.0F && block.z > 0.0F ? mangled() : color;
-    }
-};
-
-struct Jpeg {
-    Jpeg_parameters record;
-
-    auto operator()(const Layer_site at) const -> half4 {
-        const Site site = at;
-        const half4 center = at.center();
-        const jpeg::Coding coding(record);
-        const uint2 extent = media_extent(site);
-        const uint2 fine = media_pixel(site.uv(), extent);
-        const uint2 coarse = fine >> coding.shift;
-        const auto codes = [&](const uint2 pixel) {
-            const float2 point = site.bounds.xy + (float2(metal::min(pixel, extent - 1U)) + 0.5F) / float2(extent) * site.extent();
-            const float4 sample = unpremultiply(float4(at.clamped(point)));
-            return sample.a > 0.0F ? coding.encoded(transferred(site.encoding) ? sample.rgb : srgb_encoded(sample.rgb)) : float4(NAN);
-        };
-        const auto compressed = [&] {
-            constexpr uint2 block = ~uint2(jpeg::side - 1U);
-            float4 planes[jpeg::side * jpeg::side];
-            float4 spectra[jpeg::side * jpeg::side];
-            const auto plane = [&](const uint index) { return planes[index]; };
-            const auto spectrum = [&](const uint index) { return spectra[index]; };
-            const auto stage = [](thread float4* const held, const auto value) { each(Steps<jpeg::side * jpeg::side>(), [&](const uint index) { held[index] = value(index); }); };
-            stage(planes, [&](const uint index) {
-                const uint2 inside(index % jpeg::side, index / jpeg::side);
-                return float4(codes((fine & block) + inside).x, coding.pooled((coarse & block) + inside, codes));
-            });
-            stage(spectra, [&](const uint index) { return coding.mended(index, plane); });
-            stage(planes, [&](const uint index) { return coding.transformed<1U, true>(index, spectrum); });
-            stage(spectra, [&](const uint index) { return coding.quantized(index, coding.transformed<jpeg::side, true>(index, plane)); });
-            const auto wave = [&](const uint index, const uint2 pixel) { return jpeg::waves[index / jpeg::side * jpeg::side + pixel.y % jpeg::side] * jpeg::waves[index % jpeg::side * jpeg::side + pixel.x % jpeg::side]; };
-            const float4 signal = fold(Steps<jpeg::side * jpeg::side>(), float4(jpeg::level), [&](const uint index, const float4 held) { return held + spectra[index] * float4(wave(index, fine), float3(wave(index, coarse))); });
-            const float3 color = coding.decoded(metal::clamp(signal, 0.0F, jpeg::white));
-            return half4(premultiply(float4(transferred(site.encoding) ? color : srgb_decoded(color), float(center.a))));
-        };
-        return center.a > 0.0H ? compressed() : center;
+        const float4 shown = record(site.centered() / site.pixel, extent, read, tap);
+        return half4(coded ? shown : display_decoded_premultiplied(shown, metal_display_encoding_srgb));
     }
 };
 
@@ -232,7 +187,7 @@ struct Mosaic {
         const Site site = at;
         const Mosaic_cell cell = mosaic_cell(site, record.block);
         const float3 edge = cell_seam(cell.local, cell.pitch / site.pixel);
-        const Mosaic_finish finish{record.grout / site.pixel, record.bevel / site.pixel, record.light};
+        const Mosaic_finish finish{record.finish.grout / site.pixel, record.finish.bevel / site.pixel, record.finish.light};
         const auto grout = [&] { return unpremultiply(site.linear(site.colors[0])); };
         const half4 center = at.center();
         return center.a > 0.0H ? site.shown(tiled_color(site.linear(center), cell.mean(at), grout, edge, finish)) : center;
@@ -274,16 +229,15 @@ struct Glyph_mosaic {
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-INSTANTIATE_IMAGE_EFFECT("film_grain", half4, Grained);
-INSTANTIATE_IMAGE_EFFECT("film_damage", SwiftUI::Layer, Damaged);
-INSTANTIATE_IMAGE_EFFECT("phosphor", SwiftUI::Layer, Phosphor);
-INSTANTIATE_IMAGE_EFFECT("tape_static", SwiftUI::Layer, Tape_static);
-INSTANTIATE_IMAGE_EFFECT("block_glitch", SwiftUI::Layer, Block_glitch);
-INSTANTIATE_IMAGE_EFFECT("jpeg_blocks", SwiftUI::Layer, Jpeg);
+INSTANTIATE_EFFECT("film_grain", half4, Grained);
+INSTANTIATE_EFFECT("film_damage", half4, Damaged);
+INSTANTIATE_EFFECT("phosphor", SwiftUI::Layer, Phosphor);
+INSTANTIATE_EFFECT("tape_static", SwiftUI::Layer, Tape_static);
+INSTANTIATE_EFFECT("glitch", SwiftUI::Layer, Glitched);
 INSTANTIATE_IMAGE_EFFECT("dither_dispersed", half4, Dither<Threshold::dispersed>);
 INSTANTIATE_IMAGE_EFFECT("dither_white", half4, Dither<Threshold::white>);
 INSTANTIATE_IMAGE_EFFECT("dither_blue", half4, Dither<Threshold::blue>);
 INSTANTIATE_IMAGE_EFFECT("dither_mask", half4, Dither<Threshold::mask>);
 INSTANTIATE_IMAGE_EFFECT("halftone_screen", half4, Halftone_screen);
-INSTANTIATE_IMAGE_EFFECT("mosaic", SwiftUI::Layer, Mosaic);
-INSTANTIATE_IMAGE_EFFECT("glyph_mosaic", SwiftUI::Layer, Glyph_mosaic);
+INSTANTIATE_EFFECT("mosaic", SwiftUI::Layer, Mosaic);
+INSTANTIATE_EFFECT("glyph_mosaic", SwiftUI::Layer, Glyph_mosaic);

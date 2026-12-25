@@ -19,6 +19,7 @@ typedef struct metal_neural_texture {
     uint64_t weights MEANING("Address of half weights in the layout of a neural network of 48 inputs");
 #endif
     metal_neural_network network;
+    uint32_t reserved;
 
 #ifdef __METAL_VERSION__
     template <int Width = 32>
@@ -26,7 +27,7 @@ typedef struct metal_neural_texture {
 #endif
 } metal_neural_texture;
 
-static_assert(sizeof(metal_neural_texture) == 40U && alignof(metal_neural_texture) == 8U);
+static_assert(sizeof(metal_neural_texture) == 48U && alignof(metal_neural_texture) == 8U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

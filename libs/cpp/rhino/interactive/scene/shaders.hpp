@@ -27,7 +27,7 @@ inline constexpr std::size_t inline_buffer_limit = 4096UZ;
 
 struct Shaders;
 
-enum class Fragment : std::uint8_t { ink, gradient, dust, magnified };
+enum class Fragment : std::uint8_t { stroke_fragment, burst_fragment, inset_fragment };
 
 struct Piece {
     struct Node {

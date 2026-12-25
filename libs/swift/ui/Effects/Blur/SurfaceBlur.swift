@@ -174,7 +174,7 @@ extension BlurEffect {
 
     internal static func sourcePasses(source: any MTLTexture, origin: SIMD2<UInt32>, encoding: DisplayEncoding, levels: [any MTLTexture]) throws(RenderingError) -> [Pass] {
         let prepare = EffectLibrary.pass("blur_import_source", textures: [levels[0], source], buffers: [.value(BlurImportRecord(origin: origin, encoding: encoding))])
-        return levels.count > 1 ? try [prepare] + ImagePyramid.passes(of: levels[0], into: [nil] + levels.dropFirst(), reduction: .average) : [prepare]
+        return levels.count > 1 ? try [prepare] + ImagePyramid.passes(of: levels[0], into: [nil] + levels.dropFirst().map(Optional.some), reduction: .average) : [prepare]
     }
 
     private static func filterStages(

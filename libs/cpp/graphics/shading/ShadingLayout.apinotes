@@ -9,6 +9,10 @@ Typedefs:
 # --- [GLOBALS] --------------------------------------------------------------------------
 
 Globals:
+
+    # --- [LIGHTS]
+
+    - { Name: metal_studio_photographic, SwiftName: StudioLight.photographic }
     - { Name: metal_gradient_scale_one, SwiftName: PerlinParameters.gradientScale1D }
     - { Name: metal_gradient_scale_two, SwiftName: PerlinParameters.gradientScale2D }
     - { Name: metal_gradient_scale_three, SwiftName: PerlinParameters.gradientScale3D }
@@ -88,6 +92,8 @@ Tags:
       SwiftName: CameraParameters
       Fields:
           - { Name: view_to_world, SwiftName: viewToWorld }
+    - { Name: metal_depth_coding, SwiftName: DepthCoding }
+    - { Name: metal_depth_view, SwiftName: DepthView }
     - Name: metal_ray
       SwiftName: RayRecord
       Fields:
@@ -98,10 +104,6 @@ Tags:
       Fields:
           - { Name: scale_across, SwiftName: scaleAcross }
           - { Name: scale_up, SwiftName: scaleUp }
-    - Name: metal_depth_range
-      SwiftName: DepthRangeParameters
-      Fields:
-          - { Name: clear_value, SwiftName: clearValue }
     - { Name: metal_neural_network, SwiftName: NeuralNetworkRecord }
     - { Name: metal_neural_texture, SwiftName: NeuralTextureRecord }
     - { Name: metal_shutter, SwiftName: ShutterParameters }
@@ -116,6 +118,7 @@ Tags:
     - { Name: metal_iris_parameters, SwiftName: IrisParameters }
     - { Name: metal_lens_distortion_parameters, SwiftName: LensDistortionParameters }
     - { Name: metal_lens_glass, SwiftName: LensGlass }
+    - { Name: metal_light, SwiftName: LightRecord }
     - Name: metal_studio
       SwiftName: StudioLight
       Fields:
@@ -145,6 +148,7 @@ Tags:
     - { Name: metal_conductor, SwiftName: Conductor }
     - { Name: metal_film_layer, SwiftName: FilmLayer }
     - { Name: metal_grating, SwiftName: Grating }
+    - { Name: metal_fiber, SwiftName: Fiber }
     - Name: metal_measured_lobe
       SwiftName: MeasuredLobe
       Fields:
@@ -252,6 +256,16 @@ Tags:
 
     - { Name: metal_surface_mark_code, SwiftName: SurfaceMark, EnumKind: CFClosedEnum }
     - { Name: metal_hatch_filter_code, SwiftName: HatchFilter, EnumKind: CFClosedEnum }
+    - Name: metal_surface_marks
+      SwiftName: SurfaceMarkParameters
+      Fields:
+          - { Name: cross_threshold, SwiftName: crossThreshold }
+          - { Name: cross_softness, SwiftName: crossSoftness }
+    - Name: metal_isolines
+      SwiftName: IsolineParameters
+      Fields:
+          - { Name: index_every, SwiftName: indexEvery }
+          - { Name: index_width, SwiftName: indexWidth }
 
     # --- [COLOR]
 

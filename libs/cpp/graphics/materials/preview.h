@@ -48,13 +48,24 @@ typedef struct material_strand_set {
     size_t segment_count;
 } material_strand_set;
 
-typedef struct material_body {
+typedef struct material_shape {
     material_maps maps;
-    material_relief relief MEANING("Form of the body. The maps state its extent, height and height_slice");
+    material_relief relief MEANING("Form and place of the surface. The maps state its extent, height and height_slice");
     void* _Nullable positions MEANING("Texture of points in meters with coverage in alpha, for material_form_positions");
+} material_shape;
+
+typedef struct material_body {
+    const material_shape* _Nullable shapes MEANING("Surfaces of the body, as the two walls of a glass block");
+    size_t shape_count;
     const material_strand_set* _Nullable strands MEANING("Fibers, hair or grass standing on the body");
     size_t strand_count;
 } material_body;
+
+typedef struct material_sheet_layer {
+    material_program* program;
+    packed_float3 center MEANING("Where the layer stands beside the middle of the sheet, in meters. A second wall 80 mm behind takes z of -0.08");
+    metal_packed_quaternion turn MEANING("Rotation of the layer about its middle, all 0 for none. (0, 1, 0, 0) turns it to face away");
+} material_sheet_layer;
 
 typedef struct material_picture {
     void* radiance MEANING("32-bit float texture gathering linear light over passes, coverage in alpha");
@@ -158,8 +169,12 @@ PRESET material_sheet material_sheet_quick = {
 
 // --- [SHEET]
 
-[[gnu::nothrow]] material_status material_program_preview(
-    material_program* program, const material_sheet* _Nullable sheet, const material_studio* _Nullable studio, void* picture, const material_error* _Nullable* _Nullable error);
+[[gnu::nothrow]] material_status material_sheet_preview(const material_sheet_layer* layers,
+    size_t layer_count,
+    const material_sheet* _Nullable sheet,
+    const material_studio* _Nullable studio,
+    void* picture,
+    const material_error* _Nullable* _Nullable error);
 
 #pragma clang assume_nonnull end
 

@@ -76,7 +76,7 @@ TEST_CASE_METHOD(shading::Probes, "Iris mass sums to the area of the opening, an
         std::vector<double> drawn(boxes.size());
         std::ranges::for_each(std::span{points}.subspan(index * draws, draws), [&](const std::array<float, 2>& point) {
             const auto cell = [radius](float at) { return static_cast<std::size_t>(std::clamp(std::floor(double(at) * radius * 2) + 8, 0.0, 15.0)); };
-            drawn[(cell(point[1]) * 16U) + cell(point[0])] += expected / static_cast<double>(draws);
+            drawn[(cell(point[0]) * 16U) + cell(point[1])] += expected / static_cast<double>(draws);
         });
         const double box_perimeter = 2;
         const double stratum = std::sqrt(expected) / side;

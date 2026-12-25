@@ -1,27 +1,38 @@
 #include <metal_stdlib>
 
 #include "graphics/shading/grid.h"
+#include "graphics/shading/instantiation.h"
 #include "graphics/shading/transport.h"
 #include "graphics/viewport/reconstruction/history.h"
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+static inline auto stored_depth(const metal::texture2d<float, metal::access::read> depth, const int2 at, const int2 offset) -> float { return clamped(depth, at, offset).r; }
+
+static inline auto stored_depth(const metal::depth2d<float, metal::access::read> depth, const int2 at, const int2 offset) -> float { return depth.read(edge_texels, at, offset); }
+
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-[[kernel]] void history_accumulate(metal::texture2d<float, metal::access::write> output [[texture(0)]],
+template <typename Depth>
+[[kernel]] void accumulate_history(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::write> output_state [[texture(1)]],
     metal::texture2d<uint, metal::access::write> output_surface [[texture(2)]],
     metal::texture2d<float, metal::access::read> current [[texture(3)]],
     metal::texture2d<float, metal::access::read> motion [[texture(4)]],
-    metal::texture2d<float, metal::access::read> depth [[texture(5)]],
+    Depth depth [[texture(5)]],
     metal::texture2d<float, metal::access::read> normal [[texture(6)]],
     metal::texture2d<float> mean [[texture(7)]],
     metal::texture2d<float> state [[texture(8)]],
     metal::texture2d<uint> surface [[texture(9)]],
-    constant metal_accumulation& settings [[buffer(0)]]) {
+    constant History_parameters& parameters [[buffer(0)]]) {
     const uint2 id = grid_position();
-    const float4 moved = motion.read(id);
-    const shading::Surface here{depth.read(id).r, metal::is_null_texture(normal) ? float4(0.0F) : normal.read(id)};
+    const metal_accumulation settings = parameters.accumulation;
+    const metal_depth_coding meters = parameters.depth;
+    const auto distance = [&](const int2 offset) { return meters(stored_depth(depth, int2(id), offset)); };
+    const float4 moved = metal::is_null_texture(motion) ? float4(0.0F, 0.0F, 1.0F, 0.0F) : motion.read(id);
+    const shading::Surface here{distance(int2(0)), metal::is_null_texture(normal) ? float4(0.0F) : normal.read(id)};
     const auto rise = [&](const int2 axis) {
-        const float2 sides(clamped(depth, int2(id), axis).r - here.distance, here.distance - clamped(depth, int2(id), -axis).r);
+        const float2 sides(distance(axis) - here.distance, here.distance - distance(-axis));
         return sides.x * sides.y > 0.0F ? metal::min(metal::abs(sides.x), metal::abs(sides.y)) : 0.0F;
     };
     const float slope = rise(int2(1, 0)) + rise(int2(0, 1));
@@ -32,6 +43,9 @@
     output_state.write(history.state(), id);
     output_surface.write(uint4(here.stored(), 0U, 0U), id);
 }
+
+INSTANTIATE_KERNEL("history_accumulate", accumulate_history, metal::texture2d<float, metal::access::read>);
+INSTANTIATE_KERNEL("history_accumulate_depth", accumulate_history, metal::depth2d<float, metal::access::read>);
 
 [[kernel]] void froxels_accumulate(metal::texture3d<float, metal::access::write> output [[texture(0)]],
     metal::texture3d<float, metal::access::write> output_state [[texture(1)]],

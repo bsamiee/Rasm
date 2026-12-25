@@ -5,6 +5,10 @@
 #include "../../shading/varying.h"
 #include "displacements.h"
 
+#ifdef __METAL_VERSION__
+#include "../lens/lens.h"
+#endif
+
 // --- [VALUES] --------------------------------------------------------------------------
 
 enum { warp_sample_limit = 256, warp_map_limit = 32, warp_axis_limit = 33 };
@@ -12,15 +16,15 @@ enum { warp_sample_limit = 256, warp_map_limit = 32, warp_axis_limit = 33 };
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef enum Coordinate_map_code : uint32_t {
-    coordinate_map_code_st_map,
-    coordinate_map_code_offsets,
-    coordinate_map_code_gradient,
     coordinate_map_code_composed,
     coordinate_map_code_planar,
     coordinate_map_code_reprojection,
     coordinate_map_code_displacement,
     coordinate_map_code_polar,
     coordinate_map_code_shaken,
+    coordinate_map_code_st_map,
+    coordinate_map_code_offsets,
+    coordinate_map_code_gradient,
     coordinate_map_code_grid
 } Coordinate_map_code;
 
@@ -43,6 +47,10 @@ typedef struct Fitted_edges {
     metal_projection_parameters lens;
 } Fitted_edges;
 
+typedef struct Relief_slopes {
+    float reach MEANING("Texels from the middle to the neighbors whose heights are compared");
+} Relief_slopes;
+
 typedef struct Map_parameters {
     Coordinate_map_code kind;
     metal_sampling_code sampling;
@@ -64,7 +72,7 @@ typedef struct Offsets_map_parameters {
 
 typedef struct Gradient_map_parameters {
     Map_parameters map;
-    metal_table_texture height;
+    metal_table_texture slopes MEANING("Rise to the right and down that the kernel relief_slopes wrote");
     metal_packed_float3x2 gain;
     metal_table_texture plane;
     metal_table_texture light;
@@ -116,6 +124,7 @@ static_assert(sizeof(Warped_parameters) == 24U && alignof(Warped_parameters) == 
 static_assert(sizeof(Warp_sample_parameters) == 16U && alignof(Warp_sample_parameters) == 4U);
 static_assert(sizeof(St_map_parameters) == 8U && alignof(St_map_parameters) == 4U);
 static_assert(sizeof(Fitted_edges) == 88U && alignof(Fitted_edges) == 4U);
+static_assert(sizeof(Relief_slopes) == 4U && alignof(Relief_slopes) == 4U);
 static_assert(sizeof(Map_parameters) == 20U && alignof(Map_parameters) == 4U);
 static_assert(sizeof(St_map_map_parameters) == 32U && alignof(St_map_map_parameters) == 8U);
 static_assert(sizeof(Offsets_map_parameters) == 96U && alignof(Offsets_map_parameters) == 8U);
@@ -128,7 +137,7 @@ static_assert(sizeof(Shaken_map_parameters) == 128U && alignof(Shaken_map_parame
 static_assert(sizeof(Grid_map_parameters) == 32U && alignof(Grid_map_parameters) == 8U);
 static_assert(__builtin_offsetof(Warped_parameters, share) == 0U && __builtin_offsetof(Warped_parameters, samples) == 16U);
 static_assert(__builtin_offsetof(St_map_map_parameters, coordinates) == 24U && __builtin_offsetof(Offsets_map_parameters, plane) == 24U);
-static_assert(__builtin_offsetof(Gradient_map_parameters, height) == 24U && __builtin_offsetof(Gradient_map_parameters, plane) == 56U);
+static_assert(__builtin_offsetof(Gradient_map_parameters, slopes) == 24U && __builtin_offsetof(Gradient_map_parameters, plane) == 56U);
 static_assert(__builtin_offsetof(Reprojection_map_parameters, output_window) == 216U && __builtin_offsetof(Reprojection_map_parameters, input_window) == 224U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -138,6 +147,13 @@ static_assert(__builtin_offsetof(Reprojection_map_parameters, output_window) == 
 struct Warp_frame {
     float2 output;
     float2 source;
+    float pixel;
+    const device uchar* payload;
+};
+
+struct Mapped {
+    float3 point;
+    const device uchar* last;
 };
 
 // --- [COORDINATES]
@@ -151,19 +167,12 @@ static inline auto planar_point(const metal::float4x4 matrix, const float2 at) -
     return moved.w > 0.0F && present(moved) ? float3(moved.xy / moved.w, 1.0F) : float3(at, 0.0F);
 }
 
-template <uint Most, typename Light>
-[[gnu::always_inline]] static inline auto footprint_average(const uint2 taps, const Light light) -> float4 {
-    return fold(Steps<Most * Most>(taps.x * taps.y), float4(0.0F), [&](const uint index, const float4 held) {
-        return held + light((float2(uint2(index % taps.x, index / taps.x)) + 0.5F) / float2(taps) - 0.5F);
-    }) / float(taps.x * taps.y);
-}
-
 // --- [MAPS]
 
 static inline auto periodic_axes(const Map_parameters map) -> bool2 { return bool2(map.across == metal_wrap_mode_code_periodic, map.down == metal_wrap_mode_code_periodic); }
 
 static inline auto plane_sample(const metal_table_texture plane, const Map_parameters map, const float2 at, const float2 extent) -> float4 {
-    return sampled(plane, at / extent * float2(texture_extent(plane)), map.sampling, map.reach, metal_wrap_mode_code_clamp, metal_wrap_mode_code_clamp);
+    return sampled(plane, at / extent * float2(texture_extent(plane)), {map.sampling, map.reach, metal_wrap_mode_code_clamp, metal_wrap_mode_code_clamp});
 }
 
 template <typename First, typename... Rest, typename Visit>
@@ -175,9 +184,9 @@ static inline auto with_record(const uint code, const device uchar* const record
     }
 }
 
-static inline auto traced(const Map_parameters, const float2 at, const Warp_frame frame, const device uchar* const) -> float3 { return float3(at * (frame.source / frame.output), 1.0F); }
+static inline auto traced(const Map_parameters, const float2 at, const Warp_frame frame) -> float3 { return float3(at * (frame.source / frame.output), 1.0F); }
 
-static inline auto traced(const St_map_map_parameters record, const float2 at, const Warp_frame frame, const device uchar* const) -> float3 {
+static inline auto traced(const St_map_map_parameters record, const float2 at, const Warp_frame frame) -> float3 {
     const float2 lookup = at * float2(texture_extent(record.coordinates)) / frame.output;
     const bool2 periodic = periodic_axes(record.map);
     const float2 reference = metal::any(periodic) ? clamped(record.coordinates, int2(metal::floor(lookup))).xy : float2(0.0F);
@@ -191,53 +200,164 @@ static inline auto traced(const St_map_map_parameters record, const float2 at, c
     return float3(float2(uv.x, 1.0F - uv.y) * frame.source, read.w);
 }
 
-static inline auto traced(const Offsets_map_parameters record, const float2 at, const Warp_frame frame, const device uchar* const) -> float3 {
+static inline auto traced(const Offsets_map_parameters record, const float2 at, const Warp_frame frame) -> float3 {
     const float4 shift = transform(record.gain) * plane_sample(record.plane, record.map, at, frame.output);
     return float3(at + shift.xy, shift.w);
 }
 
-static inline auto traced(const Gradient_map_parameters record, const float2 at, const Warp_frame frame, const device uchar* const) -> float3 {
-    const float2 slope = relief_slope([&](const float2 point) { return plane_sample(record.height, record.map, point, frame.output).z; }, at, 1.0F);
+static inline auto traced(const Gradient_map_parameters record, const float2 at, const Warp_frame frame) -> float3 {
+    const float2 slope = plane_sample(record.slopes, record.map, at, frame.output).xy * float2(texture_extent(record.slopes)) / frame.output;
     const float4 plane = metal::is_null_texture(record.plane) ? float4(0.0F, 0.0F, 0.0F, 1.0F) : plane_sample(record.plane, record.map, at, frame.output);
     return float3(at + record.refraction * (plane.xy + transform(record.gain) * float3(slope, 1.0F)), plane.w);
 }
 
-static inline auto traced(const Planar_map_parameters record, const float2 at, const Warp_frame, const device uchar* const) -> float3 { return planar_point(transform(record.homography), at); }
+static inline auto traced(const Planar_map_parameters record, const float2 at, const Warp_frame) -> float3 { return planar_point(transform(record.homography), at); }
 
-static inline auto traced(const Reprojection_map_parameters record, const float2 at, const Warp_frame, const device uchar* const) -> float3 {
-    return float3(reprojected(record.output, lens_window(record.output, record.output_window), record.input, lens_window(record.input, record.input_window), record.turn, at), 1.0F);
+static inline auto traced(const Reprojection_map_parameters record, const float2 at, const Warp_frame frame) -> float3 {
+    const float2 pixel = at * (extent_of(record.output) / frame.output);
+    const float2 seen = reprojected(record.output, lens_window(record.output, record.output_window), record.input, lens_window(record.input, record.input_window), record.turn, pixel);
+    return float3(seen * (frame.source / extent_of(record.input)), 1.0F);
 }
 
-static inline auto traced(const Displacement_map_parameters record, const float2 at, const Warp_frame frame, const device uchar* const payload) -> float3 {
+static inline auto traced(const Displacement_map_parameters record, const float2 at, const Warp_frame frame) -> float3 {
     const auto moved = [&](const auto field) { return displaced(at, float2(record.center) * frame.source, metal::min(frame.source.x, frame.source.y), field); };
-    return float3(with_record<Twirl_parameters, Bulge_parameters, Wave_parameters, Turbulence_parameters, Kaleidoscope_parameters, Poles>(record.field, payload, moved), 1.0F);
+    return float3(with_record<Twirl_parameters, Bulge_parameters, Wave_parameters, Turbulence_parameters, Kaleidoscope_parameters, Poles, Brush_stroke, Edge_curl>(record.field, frame.payload, moved), 1.0F);
 }
 
-static inline auto traced(const Polar_map_parameters record, const float2 at, const Warp_frame frame, const device uchar* const) -> float3 {
+static inline auto traced(const Polar_map_parameters record, const float2 at, const Warp_frame frame) -> float3 {
     return float3(polar_point(at, frame.source, record.center, record.inverse != 0U), 1.0F);
 }
 
-static inline auto traced(const Shaken_map_parameters record, const float2 at, const Warp_frame frame, const device uchar* const) -> float3 {
+static inline auto traced(const Shaken_map_parameters record, const float2 at, const Warp_frame frame) -> float3 {
     const float2 moved = shaken_point(transform(record.motion) * float3(at, 1.0F), frame.source, record.shake, record.time);
     return float3(transform(record.placed) * float3(moved, 1.0F), 1.0F);
 }
 
-static inline auto traced(const Grid_map_parameters record, const float2 at, const Warp_frame frame, const device uchar* const) -> float3 {
+static inline auto traced(const Grid_map_parameters record, const float2 at, const Warp_frame frame) -> float3 {
     const float2 lookup = at / frame.output * float2(texture_extent(record.points) - 1U) + 0.5F;
-    return float3(sampled(record.points, lookup, metal_sampling_code_cubic, 2, metal_wrap_mode_code_clamp, metal_wrap_mode_code_clamp).xy * frame.source, 1.0F);
+    return float3(sampled(record.points, lookup, {metal_sampling_code_cubic, 2, metal_wrap_mode_code_clamp, metal_wrap_mode_code_clamp}).xy * frame.source, 1.0F);
 }
 
-template <typename Visit>
-static inline auto with_map(const device uchar* const record, const Visit visit) {
-    return with_record<St_map_map_parameters,
-        Offsets_map_parameters,
-        Gradient_map_parameters,
-        Map_parameters,
-        Planar_map_parameters,
-        Reprojection_map_parameters,
-        Displacement_map_parameters,
-        Polar_map_parameters,
-        Shaken_map_parameters,
-        Grid_map_parameters>(parameters_of<Map_parameters>(record).kind, record, visit);
+template <typename... Records>
+struct Map_records {
+    template <typename Visit>
+    static auto with(const device uchar* const record, const Visit visit) {
+        return with_record<Records...>(parameters_of<Map_parameters>(record).kind, record, visit);
+    }
+};
+
+using Analytic_maps = Map_records<Map_parameters, Planar_map_parameters, Reprojection_map_parameters, Displacement_map_parameters, Polar_map_parameters, Shaken_map_parameters>;
+using Coordinate_maps = Map_records<Map_parameters,
+    Planar_map_parameters,
+    Reprojection_map_parameters,
+    Displacement_map_parameters,
+    Polar_map_parameters,
+    Shaken_map_parameters,
+    St_map_map_parameters,
+    Offsets_map_parameters,
+    Gradient_map_parameters,
+    Grid_map_parameters>;
+
+// --- [CHAINS]
+
+static inline auto bounded_point(const float3 point, const float2 size, const Map_parameters map) -> float3 {
+    const float2 across = bounded(map.across, map.sampling, point.x, size.x);
+    const float2 down = bounded(map.down, map.sampling, point.y, size.y);
+    return float3(across.x, down.x, point.z * across.y * down.y);
+}
+
+static inline auto cyclic(const Map_parameters map) -> bool2 {
+    return periodic_axes(map) && bool2(map.kind == coordinate_map_code_polar || map.kind == coordinate_map_code_reprojection || map.kind == coordinate_map_code_st_map);
+}
+
+template <typename Maps>
+[[gnu::noinline]] inline auto mapped(const device uchar* const first, const device uchar* const end, const float2 point, const Warp_frame frame, const float share) -> Mapped {
+    struct Cursor {
+        Mapped mapped;
+        const device uchar* next;
+    };
+    const float2 still = point * (frame.source / frame.output);
+    const auto step = [&](const uint, const Cursor held) {
+        const float3 from = held.mapped.point;
+        const auto record = held.next;
+        const auto map = parameters_of<Map_parameters>(record);
+        const auto next = next_record(record);
+        const bool last = next >= end;
+        const auto trace = [&](const auto parameters) {
+            return float3(1.0F, 1.0F, from.z) * traced(parameters, from.xy, Warp_frame{frame.output, last ? frame.source : frame.output, frame.pixel, payload_after<decltype(parameters)>(record)});
+        };
+        const float3 reached = from.z > 0.0F ? Maps::with(record, trace) : from;
+        const float3 valid = present(reached) ? reached : float3(still, 0.0F);
+        const auto blended = [&] {
+            const float2 delta = valid.z > 0.0F ? shortest_way(valid.xy - still, frame.source, cyclic(map)) : float2(0.0F);
+            return float3(still + share * delta, map.kind == coordinate_map_code_gradient ? valid.z : metal::mix(1.0F, valid.z, share));
+        };
+        return Cursor{{!last ? bounded_point(valid, frame.output, map) : share == 1.0F ? valid : blended(), record}, next};
+    };
+    return fold(Steps<uint(warp_map_limit)>(), Cursor{{float3(point, 1.0F), nullptr}, first}, step, [&](const Cursor held) { return held.next < end; }).mapped;
+}
+
+// --- [LIGHT]
+
+template <typename Record, typename Picture>
+static inline auto shaded(const Record, const Picture picture, const Map_parameters map, const float3 at, const float2, const float) -> float4 {
+    return at.z > 0.0F ? at.z * picture(map, at.xy) : float4(0.0F);
+}
+
+template <typename Picture>
+static inline auto shaded(const Polar_map_parameters record, const Picture picture, const Map_parameters map, const float3 at, const float2, const float share) -> float4 {
+    const bool joined = record.inverse != 0U && record.feather > 0.0F && share > 0.0F;
+    const auto tap = [&](const float2 point) { return picture(map, point); };
+    return at.z <= 0.0F ? float4(0.0F) : at.z * (joined ? polar_sample(at.xy, picture.extent.x, record.feather * share, tap) : tap(at.xy));
+}
+
+template <typename Picture>
+static inline auto shaded(const Gradient_map_parameters record, const Picture picture, const Map_parameters map, const float3 at, const float2 still, const float share) -> float4 {
+    const bool lit = !metal::is_null_texture(record.light);
+    const auto softened = [&](const float2 point) { return sampled_associated(record.light, point * float2(texture_extent(record.light)) / picture.extent, {map.sampling, map.reach, map.across, map.down}); };
+    const auto seen = [&](const float2 point) { return !lit ? picture(map, point) : share >= 1.0F ? softened(point) : metal::mix(picture(map, point), softened(point), metal::saturate(share)); };
+    const auto bent = [&] {
+        const float2 fringe = record.dispersion * (still - at.xy);
+        const float4 color = metal::any(fringe != 0.0F) ? dispersed_along(seen, at.xy, fringe, 1.0F) : seen(at.xy);
+        return lit ? metal::mix(picture(map, still), color, metal::saturate(at.z)) : at.z * color;
+    };
+    return share > 0.0F && at.z > 0.0F ? bent() : lit || share == 0.0F ? picture(map, still) : float4(0.0F);
+}
+
+template <uint Most, typename Trace, typename Shade>
+static inline auto footprint_light(const Map_parameters map, const float3 center, const float2 point, const Warp_frame frame, const Trace trace, const Shade shade) -> float4 {
+    const auto spanned = [&](const float2 axis) {
+        const float3 before = trace(point - 0.5F * frame.pixel * axis);
+        const float3 after = trace(point + 0.5F * frame.pixel * axis);
+        const float2 left = shortest_way(center.xy - before.xy, frame.source, cyclic(map));
+        const float2 right = shortest_way(after.xy - center.xy, frame.source, cyclic(map));
+        const float reach = 2.0F * metal::sqrt(metal::max(metal::length_squared(left), metal::length_squared(right))) / frame.pixel;
+        const float edge = metal::max(metal::abs(before.z - center.z), metal::abs(after.z - center.z));
+        return edge > metal::sqrt(FLT_EPSILON) ? metal::max(reach, 2.0F) : reach;
+    };
+    const float most = metal::min(2.0F * float(metal::max(1, map.reach)) + 1.0F, float(Most));
+    const auto covered = [&] { return uint2(metal::clamp(metal::ceil(float2(spanned(float2(1.0F, 0.0F)), spanned(float2(0.0F, 1.0F))) - metal::sqrt(FLT_EPSILON)), 1.0F, most)); };
+    const uint2 taps = map.sampling == metal_sampling_code_nearest ? uint2(1U) : covered();
+    const auto averaged = [&] {
+        return fold(Steps<Most * Most>(taps.x * taps.y), float4(0.0F), [&](const uint index, const float4 held) {
+            const float2 tap = point + frame.pixel * ((float2(uint2(index % taps.x, index / taps.x)) + 0.5F) / float2(taps) - 0.5F);
+            return held + shade(trace(tap), tap);
+        }) / float(taps.x * taps.y);
+    };
+    return metal::any(taps > 1U) ? averaged() : shade(center, point);
+}
+
+template <typename Maps, uint Most, typename Share, typename Picture>
+static inline auto resampled(const device uchar* const first, const device uchar* const end, const float2 point, const Warp_frame frame, const Share share_at, const Picture picture) -> float4 {
+    const Mapped center = mapped<Maps>(first, end, point, frame, share_at(point));
+    const auto filtered = [&] {
+        const auto map = parameters_of<Map_parameters>(center.last);
+        const auto trace = [&](const float2 at) { return mapped<Maps>(first, end, at, frame, share_at(at)).point; };
+        const auto shade = [&](const float3 at, const float2 tap) {
+            return Maps::with(center.last, [&](const auto parameters) { return shaded(parameters, picture, map, at, tap * (frame.source / frame.output), share_at(tap)); });
+        };
+        return footprint_light<Most>(map, center.point, point, frame, trace, shade);
+    };
+    return center.last != nullptr ? filtered() : float4(0.0F);
 }
 #endif

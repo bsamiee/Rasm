@@ -49,6 +49,7 @@ tests/
 - `measure` and `measure_batch` keep refills of consumed input outside time and counts
 - `verify_oracle` fails a case with a wrong last result, a refused `std::expected` included
 - Every added counter needs a `Metric` passed to `describe`, as decoding refuses an undescribed one
+- Counters hold what production code decides. A size or byte count the case itself computes never moves, so it stays out
 - `Metric` budget `latency`, `instructions`, `ceiling`, or `zero_tolerance` picks its threshold, and sampling `context` leaves it ungated
 - `Deterministic_lcg` seeds fixtures, and `Cache_evictor` empties caches for cases named `cold`
 - Counts the code promises (calls, passes, refreshes) are Catch2 assertions, and counters measure what a toolchain or machine decides
@@ -77,11 +78,11 @@ Each round starts one process for time and a second under `context.counting_envi
 |  [01]   | Plain     | `instructions`, `cycles`, `energy_nj`, `branch_misses`, `cache_misses`, `wall_ns`, `cpu_ns`              |
 |  [02]   | Counting  | `alloc_count`, `alloc_bytes`, `live_bytes`, `peak_bytes`, `footprint_bytes`, `lock_contention`, `objc_*` |
 |  [03]   | GPU cases | `gpu_ns`, `encode_ns`, `cpu_wait_ns`, `gpu_stall_ns`, `gpu_allocated_bytes`                              |
-|  [04]   | Pipelines | `pipeline_archive_bytes`, `threadgroup_bytes`, `render_imageblock_sample_bytes`                          |
+|  [04]   | Pipelines | `pipeline_archive_bytes`, `threads_per_threadgroup`, `threadgroup_bytes`, `render_imageblock_sample_bytes` |
 
 - `alloc_count`, `live_bytes`, and `gpu_allocated_bytes` tolerate no growth over the merge base
 - `pipeline_archive_bytes` sums standalone Metal archive file sizes for the distinct pipeline descriptors in one workload cycle
-- `pipeline_allocated_bytes` reports live pipeline objects and `residency_member_bytes` reports the sum of residency-set members. A pipeline can contribute to both
+- `threads_per_threadgroup` is the smallest group limit among a case's compute pipelines. Metal lowers it as a kernel needs more registers, so a fall fails the case
 - `instructions` count the case's thread alone, so work handed to a pool is missing from them
 - `instructions` are absent on virtual machines
 
@@ -91,7 +92,7 @@ Each case group names the production change that turns it red:
 - `handles/find/*`: `Slot_map::find` adding an indirection or check per lookup, or slots spanning more cache lines (`cpu_ns`)
 - `handles/{add,take_add,entries}`: `Slot_map` allocating per insert, leaving freed slots unused, or visiting free slots (`cpu_ns`, `alloc_count`)
 - `denoising/*`: denoiser staging a plane copy, adding an OIDN command buffer, or allocating per request (`gpu_ns`, `gpu_passes`)
-- `imaging/*`: kernel doing more work per pixel, spilling registers, or growing its pipeline archive (`gpu_ns`, `pipeline_archive_bytes`)
+- `imaging/*`: kernel doing more work per pixel, spilling registers, or growing its pipeline archive (`gpu_ns`, `threads_per_threadgroup`, `pipeline_archive_bytes`)
 - `materials/bake/*`: stage evaluating more noise, neighbors or fractures per texel (`gpu_ns`), a bake holding more scratch textures (`gpu_peak_bytes`), or a picture moving away from its measured reference (`look_distance`)
 - `materials/build/*`: stage or stitched chain compiling into more code (`wall_ns`)
 - `vector/*`: tiled coverage binning more segments per tile, adding a pass, or enlarging threadgroup memory (`gpu_ns`, `threadgroup_bytes`)

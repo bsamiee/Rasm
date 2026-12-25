@@ -1,9 +1,6 @@
 #pragma once
 
 #include "domain.h"
-#ifdef __METAL_VERSION__
-#include "../../shading/hash.h"
-#endif
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -70,31 +67,3 @@ static_assert(sizeof(Region) == 36U && alignof(Region) == 4U);
 static_assert(sizeof(Region_stock) == 36U && alignof(Region_stock) == 4U);
 static_assert(sizeof(Region_variation) == 24U && alignof(Region_variation) == 4U);
 static_assert(__builtin_offsetof(Region, area) == 24U && __builtin_offsetof(Region, key) == 28U);
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-#ifdef __METAL_VERSION__
-
-// --- [ATTRIBUTES]
-
-static inline auto region_normals(const Region region, const uint seed) -> float4 { return normal_draws(int4(int(region.key), 0, 0, 0), seed); }
-
-static inline auto region_local(const Region region, const float2 at) -> float2 {
-    const float2 axis = region.axis;
-    const float2 offset = at - float2(region.centroid);
-    return float2(metal::dot(offset, axis), metal::dot(offset, float2(-axis.y, axis.x)));
-}
-
-static inline auto region_point(const Region region, const Region_stock stock, const float2 local) -> float3 {
-    const float4 draws = region_normals(region, stock.seed);
-    return float3(rotation(stock.turn * draws.w) * local, 0.0F) + draws.xyz * float3(stock.spread);
-}
-
-static inline auto region_offset(const Region region, const Region_variation variation, const float2 local) -> float {
-    const float4 draws = region_normals(region, variation.seed);
-    return metal::dot(local, variation.tilt * draws.xy) + variation.rise * draws.z;
-}
-
-static inline auto region_tint(const Region region, const Region_variation variation) -> float3 { return metal::fast::exp(float3(variation.density) * region_normals(region, variation.seed).w); }
-
-#endif

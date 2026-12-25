@@ -44,18 +44,21 @@
     </ItemGroup>
 
     <ItemGroup Label="Bindings">
-        <BindingHeader Include="$(NativeIncludeRoot)graphics/shading/*.h;$(NativeIncludeRoot)graphics/shading/random/draws.h" MethodClassName="ShadingTypes" Namespace="$(RootNamespace).Shading" IncludeDirectory="$(NativeIncludeRoot)" Access="Public" Presets="false" />
-        <BindingHeader Include="$(NativeIncludeRoot)graphics/imaging/relief/domain.h;$(NativeIncludeRoot)graphics/imaging/relief/weathering.h;$(NativeIncludeRoot)graphics/materials/**/*.h" Exclude="$(NativeIncludeRoot)graphics/materials/lighting.h;$(NativeIncludeRoot)graphics/materials/materials.h;$(NativeIncludeRoot)graphics/materials/preview.h"
+        <BindingHeader Include="$(NativeIncludeRoot)graphics/shading/*.h;$(NativeIncludeRoot)graphics/shading/random/draws.h" MethodClassName="ShadingTypes" Layout="true" Namespace="$(RootNamespace).Shading" IncludeDirectory="$(NativeIncludeRoot)" Access="Public" Presets="false" />
+        <BindingHeader Include="$(NativeIncludeRoot)graphics/imaging/relief/domain.h;$(NativeIncludeRoot)graphics/imaging/relief/weathering.h" MethodClassName="ReliefTypes" Layout="true" Namespace="$(RootNamespace).Materials" IncludeDirectory="$(NativeIncludeRoot)" Access="Public" Using="$(RootNamespace).Shading" Presets="false" />
+        <BindingHeader Include="$(NativeIncludeRoot)graphics/materials/**/*.h" Exclude="$(NativeIncludeRoot)graphics/materials/lighting.h;$(NativeIncludeRoot)graphics/materials/materials.h;$(NativeIncludeRoot)graphics/materials/preview.h"
             MethodClassName="MaterialTypes" Namespace="$(RootNamespace).Materials" IncludeDirectory="$(NativeIncludeRoot)" Access="Public" Using="$(RootNamespace).Shading" Presets="false" />
-        <BindingHeader Include="$(NativeIncludeRoot)graphics/imaging/procedural/shapes.h" MethodClassName="ProceduralTypes" Namespace="$(RootNamespace).Procedural" IncludeDirectory="$(NativeIncludeRoot)" Using="$(RootNamespace).Shading" />
-        <BindingHeader Include="$(NativeIncludeRoot)graphics/imaging/media/displays.h;$(NativeIncludeRoot)graphics/imaging/media/panels.h;$(NativeIncludeRoot)graphics/imaging/media/tubes.h;$(NativeIncludeRoot)graphics/imaging/media/video_signals.h;$(NativeIncludeRoot)graphics/imaging/print/*.h" MethodClassName="MediaTypes" Namespace="$(RootNamespace).Media" IncludeDirectory="$(NativeIncludeRoot)" Access="Public" Using="$(RootNamespace).Shading" />
+        <BindingHeader Include="$(NativeIncludeRoot)graphics/imaging/procedural/shapes.h" MethodClassName="ProceduralTypes" Layout="true" Namespace="$(RootNamespace).Procedural" IncludeDirectory="$(NativeIncludeRoot)" Using="$(RootNamespace).Shading" />
+        <BindingHeader Include="$(NativeIncludeRoot)graphics/imaging/media/displays.h;$(NativeIncludeRoot)graphics/imaging/media/panels.h;$(NativeIncludeRoot)graphics/imaging/media/tubes.h;$(NativeIncludeRoot)graphics/imaging/media/video_signals.h;$(NativeIncludeRoot)graphics/imaging/print/*.h" MethodClassName="MediaTypes" Layout="true" Namespace="$(RootNamespace).Media" IncludeDirectory="$(NativeIncludeRoot)" Access="Public" Using="$(RootNamespace).Shading" />
     </ItemGroup>
 
     <ItemGroup Label="Material Listing">
         <_MaterialShader Include="$(NativeIncludeRoot)graphics/materials/**/*.metal" />
-        <_MaterialListingInput Include="@(_MaterialShader);$(NativeIncludeRoot)graphics/materials/**/*.h;$(NativeIncludeRoot)graphics/shading/**/*.h;$(NativeIncludeRoot)graphics/imaging/relief/*.h;$(NativeIncludeRoot)graphics/materials/listing.*;$(NativeIncludeRoot)graphics/materials/*.jq" />
+        <_MaterialHeader Include="$(NativeIncludeRoot)graphics/materials/**/*.h" />
+        <_MaterialListingInput Include="@(_MaterialShader);@(_MaterialHeader);$(RepositoryRoot).config/cmake/digest.cmake;$(NativeIncludeRoot)graphics/shading/**/*.h;$(NativeIncludeRoot)graphics/imaging/relief/*.h;$(NativeIncludeRoot)graphics/materials/listing.*;Materials/presets.jq;$(NativeIncludeRoot)graphics/materials/*.jq" />
         <EmbeddedResource Include="$(IntermediateOutputPath)materials.json" LogicalName="materials.json" WithCulture="false" />
-        <FileWrites Include="$(IntermediateOutputPath)materials.json" />
+        <Compile Include="$(IntermediateOutputPath)MaterialPresets.g.cs" />
+        <FileWrites Include="$(IntermediateOutputPath)materials.json;$(IntermediateOutputPath)materials.digest;$(IntermediateOutputPath)MaterialPresets.g.cs" />
         <UpToDateCheckInput Include="@(_MaterialListingInput)" />
         <NxRuntimeInput Include="clang -dumpversion;jq --version" />
     </ItemGroup>
@@ -84,9 +87,11 @@
 
     <Target Name="ListMaterials" BeforeTargets="CoreCompile" Condition="'$(DesignTimeBuild)' != 'true'" Inputs="@(_MaterialListingInput)" Outputs="$(IntermediateOutputPath)materials.json">
         <ItemGroup>
-            <_MaterialStage Include="@(_MaterialShader)" Condition="$([System.Text.RegularExpressions.Regex]::IsMatch($([System.IO.File]::ReadAllText('%(FullPath)')), '(?m)^MATERIAL_(STAGE|JOIN)\('))" />
+            <_MaterialStage Include="@(_MaterialShader)" Condition="$([System.Text.RegularExpressions.Regex]::IsMatch($([System.IO.File]::ReadAllText('%(FullPath)')), '(?m)^MATERIAL_(STAGE|JOIN)\b'))" />
         </ItemGroup>
-        <Exec Command="bash &quot;$(NativeIncludeRoot)graphics/materials/listing.sh&quot; &quot;$(IntermediateOutputPath)materials.partial.json&quot; &quot;$(NativeIncludeRoot)&quot; @(_MaterialStage->'&quot;%(FullPath)&quot;', ' ')" />
+        <Exec Command="cmake &quot;-Dinterface_headers:STRING=@(_MaterialHeader->'%(FullPath)')&quot; &quot;-Dinterface_root:PATH=$(NativeIncludeRoot)&quot; -Dinterface_output:STRING=materials.digest -Dinterface_content:STRING=@digest@ -P &quot;$(RepositoryRoot).config/cmake/digest.cmake&quot;" WorkingDirectory="$(IntermediateOutputPath)" />
+        <Exec EnvironmentVariables="LISTING_DIGEST=$(IntermediateOutputPath)materials.digest" Command="bash &quot;$(NativeIncludeRoot)graphics/materials/listing.sh&quot; &quot;$(IntermediateOutputPath)materials.partial.json&quot; &quot;$(NativeIncludeRoot)&quot; @(_MaterialStage->'&quot;%(FullPath)&quot;', ' ')" />
+        <Exec Command="jq --raw-output --from-file &quot;$(MSBuildProjectDirectory)/Materials/presets.jq&quot; &quot;$(IntermediateOutputPath)materials.partial.json&quot; &gt; &quot;$(IntermediateOutputPath)MaterialPresets.g.cs&quot;" />
         <Move SourceFiles="$(IntermediateOutputPath)materials.partial.json" DestinationFiles="$(IntermediateOutputPath)materials.json" />
     </Target>
 </Project>

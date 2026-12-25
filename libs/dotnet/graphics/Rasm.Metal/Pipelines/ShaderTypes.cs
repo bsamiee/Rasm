@@ -212,6 +212,10 @@ public static partial class ShaderTypes {
 
     public static metal_camera_parameters Parameters(this Camera camera) => new() { view_to_world = camera.ViewToWorld, lens = camera.Lens.Parameters() };
 
+    internal static metal_depth_coding Metered { get; } = new() { scale = 1f, empty = float.PositiveInfinity };
+
+    public static metal_depth_view Metric(this Camera camera) => new() { camera = camera.Parameters(), depth = Metered };
+
     private static metal_projection_parameters Windowed(metal_projection_parameters parameters, ViewWindow window, Option<LensDistortion> distortion)
         => parameters with {
             center = window.Center,
@@ -282,8 +286,6 @@ public static partial class ShaderTypes {
     internal static partial Tone_curve_hable_parameters Parameters(this ToneCurveShape.Hable source, metal_table_texture statistic, Tone_curve_parameters tone_curve, float white);
 
     internal static partial Color_match Parameters(this Matching.Apply source);
-
-    internal static partial Haze Parameters(this Enhancement.Haze source);
 
     internal static partial Haze Parameters(this HazeRemoval source, Vector3 air);
 
@@ -371,6 +373,10 @@ public static partial class ShaderTypes {
     internal static partial Twirl_parameters Parameters(this Displacement.Twirl source);
 
     internal static partial Bulge_parameters Parameters(this Displacement.Bulge source);
+
+    internal static partial Brush_stroke Parameters(this Displacement.Brush source);
+
+    internal static partial Edge_curl Parameters(this Displacement.EdgeCurl source);
 
     internal static partial Kaleidoscope_parameters Parameters(this Displacement.Kaleidoscope source);
 

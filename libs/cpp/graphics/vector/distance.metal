@@ -1,5 +1,6 @@
 #include <metal_stdlib>
 
+#include "graphics/shading/grid.h"
 #include "graphics/vector/coverage.h"
 #include "graphics/vector/paths.h"
 
@@ -121,8 +122,8 @@ struct Outline_distance {
     const device vector_placement* const placements [[buffer(2)]],
     const device vector_tile* const tiles [[buffer(3)]],
     const device vector_segment* const segments [[buffer(4)]],
-    constant vector_distance_request& request [[buffer(5)]],
-    const uint2 pixel [[thread_position_in_grid]]) {
+    constant vector_distance_request& request [[buffer(5)]]) {
+    const uint2 pixel = grid_position();
     const Shape_outlines outlines{view, shapes, placements, tiles, segments};
     const float2 point = shading::sample_position(pixel);
     const Nearest_edge edge = Outline_distance{outlines, request.shape, point}.within(request.reach);

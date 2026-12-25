@@ -28,7 +28,7 @@ struct Minkowski_norm {
             const Number kept = max(smootherstep(saturate(cell_window - peak())), FLT_EPSILON);
             return powered() + (Number(1.0F) - kept) / kept * ((1.0F - exponent) * metal::powr(float(L), 1.0F / exponent));
         };
-        return exponent == 2.0F       ? sqrt(summed([](const Number x) { return x * x; }))
+        return exponent == 2.0F       ? sqrt(summed([](const Number x) { return squared(x); }))
                : exponent == 1.0F     ? summed([](const Number x) { return x; })
                : exponent == INFINITY ? peak()
                : exponent < 1.0F      ? windowed()
@@ -77,7 +77,7 @@ struct Elongated_norm {
         const float2 along = bearing(heading(float2(0.0F)) + spread * M_PI_F * (unit_draws(words.wz).x - 0.5F));
         const Number x = read(0) * along.x + read(1) * along.y;
         const Number y = read(1) * along.x - read(0) * along.y;
-        return sqrt(unrolled<2, L>(x * x * (1.0F / aspect) + y * y * aspect, [&](const int axis, const Number sum) { return sum + read(axis) * read(axis); }));
+        return sqrt(unrolled<2, L>(squared(x) * (1.0F / aspect) + squared(y) * aspect, [&](const int axis, const Number sum) { return sum + squared(read(axis)); }));
     }
 
     auto volume(const int rank) const -> float { return Minkowski_norm{}.volume(rank); }
@@ -231,9 +231,9 @@ struct Cellular {
         return {size * (sampled.mean.x + cells.jitter * sampled.mean.y), deviation * deviation, sampled.width, sampled.falloff};
     }
 
-    auto distance() const -> Dual<N> { return at.resolved(lifted(away(first)), spectrum(nearest_samples[Rank - 1])); }
+    auto distance() const -> Dual<N> { return at.resolved(spectrum(nearest_samples[Rank - 1]), [&] { return lifted(away(first)); }); }
 
-    auto second_distance() const -> Dual<N> { return at.resolved(lifted(away(other)), spectrum(second_samples[Rank - 1])); }
+    auto second_distance() const -> Dual<N> { return at.resolved(spectrum(second_samples[Rank - 1]), [&] { return lifted(away(other)); }); }
 
     // --- [WALLS]
 
@@ -291,7 +291,7 @@ struct Cellular {
     auto border() const -> Dual<N> {
         constexpr float mean = 0.5F / float(Rank + 1);
         const float2 sampled = border_samples[Rank - 1];
-        return at.resolved(lifted(max(nearest_wall().gap, 0.0F)), {mean, mean * mean * float(Rank) / float(Rank + 2), sampled.x, sampled.y});
+        return at.resolved({mean, mean * mean * float(Rank) / float(Rank + 2), sampled.x, sampled.y}, [&] { return lifted(max(nearest_wall().gap, 0.0F)); });
     }
 
     auto radius() const -> float {
@@ -330,12 +330,13 @@ struct Cellular {
     auto level() const -> Dual<N> {
         const auto drawn = [](const Cell_site<L> found) { return unit_draws(pcg(found.words)).y; };
         if constexpr (At::filtered) {
-            const auto found = nearest_wall();
-            const Dual<N> gap = lifted(found.gap);
-            const float inside = metal::saturate(0.5F + gap.value / metal::max(metal::length(at.across(gap)), FLT_MIN));
-            const float jump = drawn(first) - drawn(found.beyond);
-            const Dual<N> mixed(drawn(found.beyond) + inside * jump, 0.0F, metal::matrix<float, N, N>(0.0F), inside * (1.0F - inside) * jump * jump);
-            const Dual<N> seen = at.resolved(mixed, {0.5F, 1.0F / 12.0F, level_samples.x, level_samples.y});
+            const Dual<N> seen = at.resolved({0.5F, 1.0F / 12.0F, level_samples.x, level_samples.y}, [&] {
+                const auto found = nearest_wall();
+                const Dual<N> gap = lifted(found.gap);
+                const float inside = metal::saturate(0.5F + gap.value / metal::max(metal::length(at.across(gap)), FLT_MIN));
+                const float jump = drawn(first) - drawn(found.beyond);
+                return Dual<N>(drawn(found.beyond) + inside * jump, 0.0F, metal::matrix<float, N, N>(0.0F), inside * (1.0F - inside) * jump * jump);
+            });
             return {seen.value, 0.0F, metal::matrix<float, N, N>(0.0F), seen.variance};
         } else {
             return drawn(first);

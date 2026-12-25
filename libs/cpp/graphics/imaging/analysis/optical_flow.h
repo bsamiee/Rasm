@@ -48,12 +48,6 @@ constexpr constant int window_side = patch_side + 2;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct Flat_depth {
-    metal_depth_range range;
-
-    static auto metric() -> bool { return false; }
-
-    static auto covers(const float) -> bool { return true; }
-
     auto operator()(const float2) const -> float { return 0.0F; }
 };
 

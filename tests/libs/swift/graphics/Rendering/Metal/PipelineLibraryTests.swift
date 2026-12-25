@@ -1,4 +1,6 @@
+internal import CasePaths
 internal import CustomDump
+internal import Encoding
 internal import Foundation
 internal import ImagingLayout
 @unsafe @preconcurrency internal import Metal
@@ -17,7 +19,7 @@ internal import Testing
         let library = try PipelineLibrary(device: MetalDevice.current)
         let made = try await withThrowingTaskGroup(of: ObjectIdentifier.self) { group in
             (0..<8).forEach { _ in group.addTask { try await ObjectIdentifier(library.computePipeline(functionName: "vector_tile_bins")) } }
-            return try await group.reduce(into: Set()) { $0.insert($1) }
+            return try await group.reduce(into: Set()) { made, pipeline in made.insert(pipeline) }
         }
         expectNoDifference(made.count, 1)
     }

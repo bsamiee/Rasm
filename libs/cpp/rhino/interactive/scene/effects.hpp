@@ -14,7 +14,7 @@ extern "C" {
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum : uint32_t { stroke_most_gaps = 1U << 8U };
+enum : uint32_t { stroke_most_gaps = 1U << 8U, inset_most_arcs = 1U << 12U };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -43,7 +43,7 @@ struct Dash_gap {
 struct Stroke_uniforms {
     simd_float4 color;
     simd_float4 halo;
-    simd_float2 port;
+    simd_float2 half_viewport;
     float width;
     float taper_width;
     float end_width;
@@ -61,11 +61,14 @@ struct Stroke_uniforms {
 };
 
 struct Burst_uniforms {
+    simd_float4 color;
     simd_float2 center;
     simd_float2 extent;
     uint32_t seed;
     float progress;
-    float weight;
+    float point_size;
+    float swelling;
+    float solid;
 };
 
 struct Surface_vertex {

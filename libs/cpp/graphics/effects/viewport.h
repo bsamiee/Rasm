@@ -10,7 +10,9 @@
 #include <stdint.h>
 #endif
 
+#include "../shading/lines.h"
 #include "../shading/projections.h"
+#include "../shading/visibility.h"
 #include "coverage.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -19,14 +21,28 @@ enum { shader_ray_most_samples = 8, shader_sun_most_positions = shader_ray_most_
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum shader_draft_cap : uint32_t { shader_draft_cap_round, shader_draft_cap_butt, shader_draft_cap_square } shader_draft_cap;
+typedef struct shader_line_segment {
+    packed_float3 start;
+    float start_arc;
+    packed_float3 end;
+    float end_arc;
+    float length;
+    uint32_t edge;
+    uint32_t projected MEANING("Set where its arcs count pixels in place of length");
+} shader_line_segment;
 
-typedef struct shader_view_camera {
-    simd_float4x4 projection;
-    simd_float4x4 inverse;
-    simd_float3 forward;
-    simd_float3 origin;
-} shader_view_camera;
+typedef struct shader_mesh_vertex {
+    packed_float3 position;
+    uint32_t object;
+    simd_half4 color;
+    uint32_t normal MEANING("Direction as snorm10a2");
+} shader_mesh_vertex;
+
+typedef struct shader_splat {
+    packed_float3 center;
+    float opacity;
+    packed_float3 axes MEANING("Deviations along three directions, the columns of a root of the covariance")[3];
+} shader_splat;
 
 typedef struct shader_view_plane {
     simd_float3 origin;
@@ -40,36 +56,52 @@ typedef struct shader_draft_stroke {
     simd_float4 second;
     float width;
     float phase;
-    shader_draft_cap cap;
+    float reach MEANING("Half widths a line runs past either end");
+    float rounding MEANING("Share of its half width a cap rounds");
 } shader_draft_stroke;
 
 typedef struct shader_draft_lines {
-    shader_view_camera camera;
-    simd_float4 options;
+    metal_depth_view camera;
     shader_draft_stroke visible;
     shader_draft_stroke hidden;
-    simd_float4 pencil;
-    simd_float4 graphite;
-    simd_float4 visibility;
+    uint32_t passes;
+    float overshoot MEANING("Pixels a pencil runs past either end");
+    float wobble MEANING("Pixels a pencil strays to a side");
+    float pressure MEANING("Share by which pressure thins a pencil line");
+    float grain MEANING("Share of a pencil line the paper breaks up");
+    float frequency MEANING("Strays along each unit of length");
+    float end_pressure MEANING("Pressure at either end, as a share of the middle");
+    float pressure_exponent;
+    uint32_t seed;
+    float bias MEANING("Depth behind a surface where a line starts to count as hidden");
+    float fade MEANING("Share of a hidden line that depth takes away");
+    float fade_depth;
 } shader_draft_lines;
 
 typedef struct shader_section_cut {
-    shader_view_camera camera;
+    metal_depth_view camera;
     shader_view_plane plane;
-    simd_float4 bounds;
-    simd_float4 pattern;
     simd_float4 color;
     simd_float4 ink;
+    float bias MEANING("Distance a surface may lie in front of the cut and still be filled");
+    float spacing MEANING("Distance between hatch lines, 0 for none");
+    float angle;
+    float hatch_width;
+    uint32_t border MEANING("Pixels of outline around the cut");
 } shader_section_cut;
 
 typedef struct shader_xray {
-    shader_view_camera camera;
-    simd_float4 style;
-    simd_float4 selection;
+    metal_depth_view camera;
+    float density;
+    float rim_exponent;
+    float facing MEANING("Density of a surface seen head-on, as a share of its rim");
+    float others MEANING("Density of every other object, as a share of the focused one");
+    uint32_t focus;
+    float bias;
 } shader_xray;
 
 typedef struct shader_glass_layers {
-    shader_view_camera camera;
+    metal_depth_view camera;
     simd_float4 tint;
     float depth_bias;
     float tail_depth_falloff;
@@ -78,100 +110,128 @@ typedef struct shader_glass_layers {
 } shader_glass_layers;
 
 typedef struct shader_splat_view {
-    shader_view_camera camera;
-    simd_uint4 counts;
-    simd_float4 lower;
-    simd_float4 upper;
-    simd_float4 extent;
+    metal_depth_view camera;
+    simd_float3 lower;
+    simd_float3 upper;
+    float support MEANING("Deviations at which a splat ends");
+    float variance MEANING("Squared pixels every splat is widened by");
+    uint32_t count;
+    uint32_t degree MEANING("Highest band of spherical harmonics");
 } shader_splat_view;
 
-typedef struct shader_view_style {
-    shader_view_camera camera;
-    simd_float4 style;
-} shader_view_style;
+typedef struct shader_material_capture {
+    metal_depth_view camera;
+    float rotation;
+} shader_material_capture;
+
+typedef struct shader_cavity {
+    metal_depth_view camera;
+    float ridge;
+    float valley;
+    int32_t stride;
+    float reach MEANING("Difference in depth beyond which a neighbor belongs to another surface");
+} shader_cavity;
+
+typedef struct shader_eye_dome {
+    metal_depth_view camera;
+    float strength;
+    int32_t near_radius;
+    int32_t far_radius;
+    float far_share;
+} shader_eye_dome;
 
 typedef struct shader_occlusion {
-    shader_view_camera camera;
-    simd_float4 style;
-    simd_float4 sampling;
+    metal_depth_view camera;
+    metal_occlusion_parameters occlusion;
 } shader_occlusion;
 
 typedef struct shader_contact_shadow {
-    shader_view_camera camera;
-    simd_float4 light;
-    simd_float4 style;
-    simd_float2 fade;
+    metal_depth_view camera;
+    simd_float3 light;
+    metal_contact_parameters contact;
+    float length;
+    float normal_bias;
     uint32_t seed;
 } shader_contact_shadow;
 
 typedef struct shader_occluded_ghost {
-    shader_view_camera camera;
-    simd_float4 style;
+    metal_depth_view camera;
     simd_float4 tint;
+    float bias MEANING("Share of its distance a part may lie behind the scene and still count as visible");
+    float spacing MEANING("Pixels between dots");
+    float dot_radius MEANING("Radius of a dot, as a share of the spacing");
+    uint32_t outline MEANING("Pixels of outline");
 } shader_occluded_ghost;
 
-typedef struct shader_view_history {
-    float tolerance;
-    float current_weight;
-} shader_view_history;
-
 typedef struct shader_ground_reflection {
-    shader_view_camera camera;
+    metal_depth_view camera;
     shader_view_plane plane;
-    simd_float4 trace;
-    simd_float4 appearance;
     simd_float4 environment;
+    float reach;
+    float thickness;
+    float steps;
+    float reflectance;
+    float plane_tolerance;
+    float normal_bias;
+    float roughness;
+    float edge_fade MEANING("Share of the picture over which reflections fade at its edges");
     float normal_alignment;
     float distance_fade_start;
 } shader_ground_reflection;
 
-typedef struct shader_surface_print {
-    simd_float4 style;
-    simd_float4 paper;
-    simd_float4 ink;
-    simd_float2 cross;
-    metal_print_projection projection;
-    uint32_t reserved[3];
-} shader_surface_print;
-
 typedef struct shader_reference_grid {
-    shader_view_camera camera;
+    metal_depth_view camera;
     shader_view_plane plane;
-    simd_float4 style;
     simd_float4 minor;
     simd_float4 major;
     simd_float4 horizontal;
     simd_float4 vertical;
+    float spacing;
+    float subdivisions;
+    float minor_width;
     float major_width;
+    float reach;
 } shader_reference_grid;
 
 typedef struct shader_isoline_band {
-    simd_float4 style;
-    simd_float2 range;
-    float origin;
+    metal_isolines lines;
     shader_texture_channel channel;
-    simd_float4 ink;
-    float index_width;
 } shader_isoline_band;
 
-typedef struct shader_angle_map {
-    simd_float4 axis;
-    simd_float4 style;
-    simd_float4 north;
-} shader_angle_map;
+typedef struct shader_surface_angle {
+    simd_float3 axis;
+    simd_float3 north MEANING("Direction angles around the axis start from, zero to measure the angle to the axis");
+    float offset;
+    float sense;
+    uint32_t faceted;
+} shader_surface_angle;
+
+typedef struct shader_angle_bands {
+    float lower;
+    float upper;
+    float opacity;
+    float bands;
+    float period MEANING("Angle after which the measure repeats, infinity for never");
+} shader_angle_bands;
 
 typedef struct shader_cool_warm {
-    shader_view_camera camera;
-    simd_float4 light;
-    simd_float4 cool;
-    simd_float4 warm;
+    metal_depth_view camera;
+    simd_float3 light;
+    simd_float3 cool;
+    simd_float3 warm;
+    float highlight;
+    float shininess;
+    float material MEANING("Share the color of the object keeps");
 } shader_cool_warm;
 
 typedef struct shader_reflection_lines {
-    shader_view_camera camera;
-    simd_float4 axis;
-    simd_float4 dark;
-    simd_float4 light;
+    metal_depth_view camera;
+    simd_float3 axis;
+    simd_float3 dark;
+    simd_float3 light;
+    float cycles;
+    float softness;
+    float opacity;
 } shader_reflection_lines;
 
 typedef struct shader_sun_shadow {
@@ -191,26 +251,29 @@ typedef struct shader_sky_exposure {
     simd_float4 sampling;
 } shader_sky_exposure;
 
-static_assert(sizeof(shader_view_camera) == 160U && alignof(shader_view_camera) == 16U);
+static_assert(sizeof(shader_line_segment) == 44U && alignof(shader_line_segment) == 4U);
+static_assert(sizeof(shader_mesh_vertex) == 32U && alignof(shader_mesh_vertex) == 8U);
+static_assert(sizeof(shader_splat) == 52U && alignof(shader_splat) == 4U);
 static_assert(sizeof(shader_view_plane) == 48U && alignof(shader_view_plane) == 16U);
 static_assert(sizeof(shader_draft_stroke) == 64U && alignof(shader_draft_stroke) == 16U);
 static_assert(sizeof(shader_draft_lines) == 352U && alignof(shader_draft_lines) == 16U);
-static_assert(sizeof(shader_section_cut) == 272U && alignof(shader_section_cut) == 16U);
-static_assert(sizeof(shader_xray) == 192U && alignof(shader_xray) == 16U);
-static_assert(sizeof(shader_glass_layers) == 192U && alignof(shader_glass_layers) == 16U);
+static_assert(sizeof(shader_section_cut) == 288U && alignof(shader_section_cut) == 16U);
+static_assert(sizeof(shader_xray) == 200U && alignof(shader_xray) == 4U);
+static_assert(sizeof(shader_glass_layers) == 208U && alignof(shader_glass_layers) == 16U);
 static_assert(sizeof(shader_splat_view) == 224U && alignof(shader_splat_view) == 16U);
-static_assert(sizeof(shader_view_style) == 176U && alignof(shader_view_style) == 16U);
-static_assert(sizeof(shader_occlusion) == 192U && alignof(shader_occlusion) == 16U);
-static_assert(sizeof(shader_contact_shadow) == 208U && alignof(shader_contact_shadow) == 16U);
-static_assert(sizeof(shader_occluded_ghost) == 192U && alignof(shader_occluded_ghost) == 16U);
-static_assert(sizeof(shader_view_history) == 8U && alignof(shader_view_history) == 4U);
-static_assert(sizeof(shader_ground_reflection) == 272U && alignof(shader_ground_reflection) == 16U);
-static_assert(sizeof(shader_surface_print) == 80U && alignof(shader_surface_print) == 16U);
-static_assert(sizeof(shader_reference_grid) == 304U && alignof(shader_reference_grid) == 16U);
-static_assert(sizeof(shader_isoline_band) == 64U && alignof(shader_isoline_band) == 16U);
-static_assert(sizeof(shader_angle_map) == 48U && alignof(shader_angle_map) == 16U);
-static_assert(sizeof(shader_cool_warm) == 208U && alignof(shader_cool_warm) == 16U);
-static_assert(sizeof(shader_reflection_lines) == 208U && alignof(shader_reflection_lines) == 16U);
+static_assert(sizeof(shader_material_capture) == 180U && alignof(shader_material_capture) == 4U);
+static_assert(sizeof(shader_cavity) == 192U && alignof(shader_cavity) == 4U);
+static_assert(sizeof(shader_eye_dome) == 192U && alignof(shader_eye_dome) == 4U);
+static_assert(sizeof(shader_occlusion) == 204U && alignof(shader_occlusion) == 4U);
+static_assert(sizeof(shader_contact_shadow) == 240U && alignof(shader_contact_shadow) == 16U);
+static_assert(sizeof(shader_occluded_ghost) == 208U && alignof(shader_occluded_ghost) == 16U);
+static_assert(sizeof(shader_ground_reflection) == 288U && alignof(shader_ground_reflection) == 16U);
+static_assert(sizeof(shader_reference_grid) == 320U && alignof(shader_reference_grid) == 16U);
+static_assert(sizeof(shader_isoline_band) == 52U && alignof(shader_isoline_band) == 4U);
+static_assert(sizeof(shader_surface_angle) == 48U && alignof(shader_surface_angle) == 16U);
+static_assert(sizeof(shader_angle_bands) == 20U && alignof(shader_angle_bands) == 4U);
+static_assert(sizeof(shader_cool_warm) == 240U && alignof(shader_cool_warm) == 16U);
+static_assert(sizeof(shader_reflection_lines) == 240U && alignof(shader_reflection_lines) == 16U);
 static_assert(sizeof(shader_sun_shadow) == 48U && alignof(shader_sun_shadow) == 16U);
 static_assert(sizeof(shader_sunlight) == 32U && alignof(shader_sunlight) == 16U);
 static_assert(sizeof(shader_sky_exposure) == 48U && alignof(shader_sky_exposure) == 16U);

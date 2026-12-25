@@ -13,9 +13,7 @@
     const constant Surface_print& settings [[buffer(0)]]) {
     const uint2 p = grid_position();
     const auto light = [&] { return metal::dot(unpremultiply_translucent(shade.read(p)).rgb, float3(settings.luminance)); };
-    output.write(shading::surface_print<metal_hatch_filter_code_area>(
-                     positions, normals, p, light, settings.has_normals != 0U, settings.mark, settings.style, settings.cross, settings.paper, settings.ink, settings.projection),
-        p);
+    output.write(shading::surface_print<metal_hatch_filter_code_area>(positions, normals, p, light, settings.has_normals != 0U, settings.mark, settings.marks), p);
 }
 
 [[kernel]] void isoline_band(metal::texture2d<float, metal::access::write> output [[texture(0)]],
@@ -35,5 +33,5 @@
         const float2 place = (float2(p) + 0.5F) * cell;
         return (metal::any(cell > 1.0F) ? area_average(labels, place, metal::max(cell, 1.0F)) : bilinear(labels, place, edge, edge)).r;
     };
-    output.write(shading::isoline_band(at, ramp, settings.style, settings.range, settings.origin, settings.index_width, settings.ink, gap), p);
+    output.write(shading::isoline_band(at, ramp, settings.lines, gap), p);
 }

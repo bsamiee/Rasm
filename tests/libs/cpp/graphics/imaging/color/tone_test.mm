@@ -89,10 +89,8 @@ TEST_CASE("An ACES rendering gives neutral light its flared contrast curve and t
         const auto matches = [&](const auto& actual) { CHECK_THAT(actual | std::views::join, Catch::Matchers::RangeEquals(expected | std::views::join, test::Tolerance{1e-6, 5e-4})); };
         std::ranges::for_each(magic_enum::enum_values<Program_linkage>(), [&](Program_linkage linkage) {
             CAPTURE(linkage);
-            matches(image.color_program(inverted ? "aces_inverse" : "aces_forward", settings(inverted), plane, {tables}, linkage));
+            matches(image.color_program("aces", settings(inverted), plane, {tables}, linkage));
         });
-        matches(image.pass("color_aces", {plane}, {image.uniform(settings(inverted))}, {tables}));
-        matches(image.pass("color_aces", {plane}, {image.uniform(settings(!inverted))}, {tables}, {}, {{.index = 1, .value = inverted}}));
     });
 }
 
@@ -102,17 +100,21 @@ TEST_CASE("Every inverse tone curve returns the scene light its curve took", "[g
         return std::array{light, 0.6F * light, 0.35F * light, 1.0F};
     }) | std::ranges::to<std::vector>();
     with_image(scene.size(), 1, [&](const Image& image) {
-        const auto returns = [&](const std::string& curve, const auto& settings) {
+        const auto returns = [&](const std::string& curve, auto settings, auto invert) {
             CAPTURE(curve);
             const auto shown = image.color_program(curve, settings, image.plane(scene, scene.size()), {});
-            const auto restored = image.color_program(curve + "_inverse", settings, image.plane(shown, shown.size()), {});
+            invert(settings).inverted = 1U;
+            const auto restored = image.color_program(curve, settings, image.plane(shown, shown.size()), {});
             CHECK_THAT(restored | std::views::join, Catch::Matchers::RangeEquals(scene | std::views::join, test::Tolerance{1e-6, 5e-3}));
         };
-        returns("tone_curve_peak", Tone_curve_peak_parameters{.middle_gray = 0.18F, .shown_gray = 0.18F, .contrast = 1.2F, .peak = 4});
-        returns("tone_curve_sigmoid", Tone_curve_sigmoid_parameters{.white = 1, .exponent = 1.5F, .skew = 1, .middle_gray = 0.18F});
-        returns("tone_curve_reinhard", Tone_curve_parameters{});
-        returns("tone_curve_reinhard_extended", Tone_curve_reinhard_extended_parameters{.white = 16});
-        returns("tone_curve_hable", Tone_curve_hable_parameters{.white = 11.2F, .a = 0.22F, .b = 0.3F, .c = 0.1F, .d = 0.2F, .e = 0.01F, .f = 0.3F});
+        const auto within = [](auto& settings) static -> Tone_curve_parameters& { return settings.tone_curve; };
+        const auto itself = [](Tone_curve_parameters& settings) static -> Tone_curve_parameters& { return settings; };
+        returns("tone_curve_peak", Tone_curve_peak_parameters{.middle_gray = 0.18F, .shown_gray = 0.18F, .contrast = 1.2F, .peak = 4}, within);
+        returns("tone_curve_sigmoid", Tone_curve_sigmoid_parameters{.white = 1, .exponent = 1.5F, .skew = 1, .middle_gray = 0.18F}, within);
+        returns("tone_curve_reinhard", Tone_curve_parameters{}, itself);
+        returns("aces_fitted", Tone_curve_parameters{}, itself);
+        returns("tone_curve_reinhard_extended", Tone_curve_reinhard_extended_parameters{.white = 16}, within);
+        returns("tone_curve_hable", Tone_curve_hable_parameters{.white = 11.2F, .a = 0.22F, .b = 0.3F, .c = 0.1F, .d = 0.2F, .e = 0.01F, .f = 0.3F}, within);
     });
 }
 

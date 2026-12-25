@@ -2,6 +2,7 @@
 
 #include "graphics/imaging/relief/regions.h"
 #include "graphics/shading/grid.h"
+#include "graphics/shading/hash.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -26,7 +27,7 @@ struct Joining {
     metal::texture2d<uint, metal::access::read> elements;
     Region_rule rule;
 
-    auto member(const uint2 at) const -> Member { return {values.read(at)[rule.channel], metal::is_null_texture(elements) ? 0U : elements.read(at).x}; }
+    auto member(const uint2 at) const -> Member { return {values.read(at)[rule.channel], read_or(elements, at, uint4(0U)).x}; }
 
     auto members(const uint2 at, const int2 offset) const -> metal::array<Member, 2> {
         const auto [first, second] = clamped_pair<2, 1>(values, int2(at), offset);
@@ -51,12 +52,10 @@ inline auto label(const uint2 at) -> uint { return as_type<uint>(ushort2(at)); }
 
 inline auto place(const uint held) -> uint2 { return uint2(as_type<ushort2>(held & ~region_member)); }
 
-inline auto continues_run(const uint held) -> bool { return (held & (region_numbered | region_member)) == region_member; }
-
 inline auto piece_number(const metal::texture2d<uint, metal::access::read> labels, const uint held) -> uint {
     const auto followed = [&](const uint link) { return (link & region_numbered) != 0U ? link : labels.read(place(link)).x; };
     const uint found = followed(followed(held));
-    return (found & region_numbered) != 0U ? found ^ region_numbered : 0U;
+    return metal::select(0U, found ^ region_numbered, (found & region_numbered) != 0U);
 }
 
 // --- [PIECES]
@@ -68,8 +67,8 @@ inline auto crossed(const Links links, const uint seam, const Region_link held) 
 
 inline auto region_place(const device Region_piece* const pieces, const uint number) -> Region_link {
     const Region_link region = pieces[number].region;
-    const uint endless = pieces[region.piece].endless;
-    return {region.piece, (endless & 1U) != 0U ? 0 : region.across, (endless & 2U) != 0U ? 0 : region.down};
+    const int2 open = ~(int(pieces[region.piece].endless) >> int2(0, 1)) & 1;
+    return {region.piece, open.x * region.across, open.y * region.down};
 }
 
 inline auto added(device uint& word, const uint amount) -> uint {
@@ -107,7 +106,7 @@ inline auto gram_determinant(const long3 moments) -> float {
         const Member member = joining.member(at);
         const bool continued = joining.joined(run.last, member);
         const uint start = continued ? run.start : joining.inside(member) ? label(at) : region_numbered;
-        labels.write(uint4(continued ? start | region_member : start), at);
+        labels.write(uint4(start | (region_member * uint(continued))), at);
         return Run{member, start};
     });
 }
@@ -232,11 +231,11 @@ inline auto gram_determinant(const long3 moments) -> float {
     const auto closed = [&](const Meeting held) {
         const uint axes = uint(held.turn.x != 0) | (uint(held.turn.y != 0) << 1U);
         coherent(device) device metal::atomic_uint* const endless = reinterpret_cast<coherent(device) device metal::atomic_uint*>(&pieces[held.pieces.x].endless);
-        axes != 0U ? void(metal::atomic_fetch_or_explicit(endless, axes, metal::memory_order_relaxed)) : void();
+        metal::atomic_fetch_or_explicit(endless, axes, metal::memory_order_relaxed);
         return Meeting{};
     };
     const auto linked = [&](const Meeting held) {
-        const int2 toward = held.pieces.x > held.pieces.y ? -held.turn : held.turn;
+        const int2 toward = metal::select(held.turn, -held.turn, held.pieces.x > held.pieces.y);
         links[slot].piece = metal::min(held.pieces.x, held.pieces.y);
         links[slot].across = toward.x;
         links[slot].down = toward.y;
@@ -271,9 +270,9 @@ inline auto gram_determinant(const long3 moments) -> float {
             Region_link{number, 0, 0},
             [&](const uint, const Region_link held) { return crossed(links, pieces[held.piece].seam, held); },
             [&](const Region_link held) { return pieces[held.piece].seam != 0U; });
-        const uint endless = region.piece != number ? pieces[number].endless : 0U;
+        const auto endless = [&](const uint piece) { return reinterpret_cast<device metal::atomic_uint*>(&pieces[piece].endless); };
         pieces[number].region = region;
-        endless != 0U ? void(metal::atomic_fetch_or_explicit(reinterpret_cast<device metal::atomic_uint*>(&pieces[region.piece].endless), endless, metal::memory_order_relaxed)) : void();
+        metal::atomic_fetch_or_explicit(endless(region.piece), metal::atomic_load_explicit(endless(number), metal::memory_order_relaxed), metal::memory_order_relaxed);
     };
     number > 0U && tallies->regions > number ? placed() : void();
 }
@@ -311,7 +310,7 @@ inline auto gram_determinant(const long3 moments) -> float {
             closed(run, column);
             return Run{held, column};
         };
-        return continues_run(held) ? run : opened();
+        return (held & (region_numbered | region_member)) == region_member ? run : opened();
     });
     closed(last, extent.x);
 }
@@ -373,13 +372,16 @@ inline auto gram_determinant(const long3 moments) -> float {
         const Region_link whole = region_place(pieces, number);
         const Region region = regions[whole.piece];
         const float2 at = shading::sample_position(pixel) + float2(int2(whole.across, whole.down) * int2(texture_extent(labels)));
-        const float2 local = region_local(region, at * float2(stock.domain.texel_size));
-        return {whole.piece, float4(local, local / float2(region.half_extent)), float4(region_point(region, stock, local), 1.0F)};
+        const float2 offset = at * float2(stock.domain.texel_size) - float2(region.centroid);
+        const float2 local = offset * rotation(float2(region.axis));
+        const float4 draws = normal_draws(int4(int(region.key), 0, 0, 0), stock.seed);
+        const float3 cut = float3(rotation(stock.turn * draws.w) * local, 0.0F) + draws.xyz * float3(stock.spread);
+        return {whole.piece, float4(local, local / float2(region.half_extent)), float4(cut, 1.0F)};
     };
     const Frame frame = number != 0U ? framed() : Frame{};
     charts.write(uint4(frame.region), pixel);
     locals.write(frame.local, pixel);
-    metal::is_null_texture(positions) ? void() : positions.write(frame.point, pixel);
+    write_bound(positions, frame.point, pixel);
 }
 
 [[kernel]] void region_variation(metal::texture2d<float, metal::access::write> base [[texture(0)]],
@@ -392,9 +394,8 @@ inline auto gram_determinant(const long3 moments) -> float {
     const device Region* regions [[buffer(5)]]) {
     const uint2 pixel = grid_position();
     const uint number = charts.read(pixel).x;
-    const Region region = regions[number];
-    const float3 tint = number != 0U ? region_tint(region, variation) : float3(1.0F);
-    const float rise = number != 0U ? region_offset(region, variation, locals.read(pixel).xy) : 0.0F;
-    base.write(base_source.read(pixel) * float4(tint, 1.0F), pixel);
+    const float4 draws = number != 0U ? normal_draws(int4(int(regions[number].key), 0, 0, 0), variation.seed) : float4(0.0F);
+    const float rise = metal::dot(locals.read(pixel).xy, variation.tilt * draws.xy) + variation.rise * draws.z;
+    base.write(base_source.read(pixel) * float4(metal::fast::exp(float3(variation.density) * draws.w), 1.0F), pixel);
     properties.write(properties_source.read(pixel) + float4(rise, float3(0.0F)), pixel);
 }

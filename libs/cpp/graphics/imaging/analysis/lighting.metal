@@ -50,9 +50,8 @@ constexpr constant float rim_falloff = 1.4F;
 
 // --- [SCENES]
 
-[[kernel]] void reference_scene(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    metal::texture2d<float, metal::access::read> highlights [[texture(1)]],
-    constant Reference_scene& scene [[buffer(0)]]) {
+[[kernel]] void reference_scene(
+    metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> highlights [[texture(1)]], constant Reference_scene& scene [[buffer(0)]]) {
     const uint2 position = grid_position();
     const float2 point = device_point(position, float2(texture_extent(output)));
     const float squared = metal::length_squared(point);

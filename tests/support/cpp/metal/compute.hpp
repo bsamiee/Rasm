@@ -271,17 +271,7 @@ struct Commit_timing {
     std::vector<Pass_timing> spans{};
 };
 
-struct Residency_metrics {
-    NSUInteger residency_bytes;
-    NSUInteger resource_bytes;
-    NSUInteger allocation_count;
-};
-
 class Residency_scope {
-public:
-    auto metrics() const noexcept -> Residency_metrics { return metrics_; }
-
-private:
     friend class Compute_harness;
 
     struct Membership {
@@ -304,11 +294,10 @@ private:
         }
     };
 
-    Residency_scope(std::shared_ptr<Membership> membership, Residency_metrics metrics) noexcept
-        : membership_{std::move(membership)}, metrics_{metrics} {}
+    explicit Residency_scope(std::shared_ptr<Membership> membership) noexcept
+        : membership_{std::move(membership)} {}
 
     std::shared_ptr<Membership> membership_;
-    Residency_metrics metrics_;
 };
 
 class Gpu_commit {

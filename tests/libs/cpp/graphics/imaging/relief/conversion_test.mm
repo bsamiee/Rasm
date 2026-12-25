@@ -93,7 +93,7 @@ TEST_CASE("Normals report the slope variance a coarser texel hides", "[gpu][reli
     });
 }
 
-TEST_CASE("Reductions in one step or two hold the range, mean, variance and histogram of an uneven field, holes left out", "[gpu][relief]") {
+TEST_CASE("Reductions in one step or two hold the range, mean and variance of an uneven field, holes left out", "[gpu][relief]") {
     constexpr auto width = 13UZ;
     constexpr auto height = 7UZ;
     const auto [split, hole] = GENERATE(table<std::size_t, std::size_t>({{1U, 45U}, {3U, width * height}}));
@@ -104,18 +104,12 @@ TEST_CASE("Reductions in one step or two hold the range, mean, variance and hist
         const auto field = image.plane(width, height, [&](std::size_t x, std::size_t y) { return std::array{0.0F, static_cast<float>(signal((y * width) + x)), 0.0F, 1.0F}; });
         const auto middle = passes.target(MTLSizeMake(split, split, 1U));
         const auto whole = passes.target();
-        constexpr std::uint32_t count = 7U;
-        const auto bins = checked(image.gpu.upload(std::array<std::uint32_t, count>{}));
         const auto level = image.uniform(Relief_level{.reduced = 0U, .channel = 1U});
         const std::array steps{step("relief_statistics", MTLSizeMake(split, split, 1U), {{.index = 0U, .texture = middle}, {.index = 1U, .texture = field}}, {{.index = 0U, .buffer = level}}),
             step("relief_statistics",
                 image.extent,
                 {{.index = 0U, .texture = whole}, {.index = 1U, .texture = middle}},
-                {{.index = 0U, .buffer = image.uniform(Relief_level{.reduced = 1U, .channel = 0U})}}),
-            step("relief_histogram",
-                MTLSizeMake(width, height, 1U),
-                {{.index = 0U, .texture = field}, {.index = 1U, .texture = whole}},
-                {{.index = 0U, .buffer = level}, {.index = 2U, .buffer = bins}, {.index = 3U, .buffer = image.uniform(count)}})};
+                {{.index = 0U, .buffer = image.uniform(Relief_level{.reduced = 1U, .channel = 0U})}})};
         const auto observed = image.read(whole, steps).front();
         const auto samples = std::views::indices(width * height) | std::views::filter([&](std::size_t at) { return at != hole; }) | std::views::transform(signal) | std::ranges::to<std::vector>();
         const auto size = static_cast<double>(samples.size());
@@ -124,11 +118,6 @@ TEST_CASE("Reductions in one step or two hold the range, mean, variance and hist
         const auto [low, high] = std::ranges::minmax(samples);
         CAPTURE(split, hole);
         CHECK_THAT(observed, Catch::Matchers::RangeEquals(std::array{mean, low, high, variance}, test::Tolerance{.absolute = 2e-3}));
-        const auto expected = std::ranges::fold_left(samples, std::array<std::uint32_t, count>{}, [&](auto held, double sample) {
-            ++held[std::min(static_cast<std::size_t>((sample - low) / (high - low) * count), std::size_t{count - 1U})];
-            return held;
-        });
-        CHECK(std::ranges::equal(checked(image.gpu.read<std::uint32_t>(bins)), expected));
     });
 }
 

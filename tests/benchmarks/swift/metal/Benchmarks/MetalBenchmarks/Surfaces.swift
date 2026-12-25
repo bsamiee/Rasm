@@ -17,7 +17,6 @@ internal struct Resolution: Sendable {
     internal let height: Int
 
     internal static let hdOnly: [Self] = [Self(width: 1_920, height: 1_080)]
-    internal static let sweep: [Self] = [Self(width: 512, height: 512), Self(width: 1_920, height: 1_080), Self(width: 3_840, height: 2_160)]
 
     internal var label: String { "\(width)x\(height)" }
 }
@@ -61,21 +60,6 @@ internal func makeTexture(
     return switch device.makeTexture(descriptor: descriptor) {
     case let texture?: texture
     case nil: throw RenderingError(.unavailable(.texture(width: width, height: height)))
-    }
-}
-
-internal func makeTexture3D(device: any MTLDevice, size: Int, pixelFormat: MTLPixelFormat = .rgba16Float, usage: MTLTextureUsage = .shaderRead) throws(RenderingError) -> any MTLTexture {
-    let descriptor = MTLTextureDescriptor()
-    descriptor.textureType = .type3D
-    descriptor.pixelFormat = pixelFormat
-    descriptor.width = size
-    descriptor.height = size
-    descriptor.depth = size
-    descriptor.usage = usage
-    descriptor.storageMode = .shared
-    return switch device.makeTexture(descriptor: descriptor) {
-    case let texture?: texture
-    case nil: throw RenderingError(.unavailable(.texture(width: size, height: size)))
     }
 }
 
@@ -179,9 +163,17 @@ internal func nativeDepthTexture(device: any MTLDevice, width: Int, height: Int,
         case nil: throw RenderingError(.unavailable(.commandBuffer(0)))
         }
     encoder.endEncoding()
+    let cleared: any MTLSharedEvent =
+        switch device.makeSharedEvent() {
+        case let made?: made
+        case nil: throw RenderingError(.unavailable(.sharedEvent))
+        }
+    command.encodeSignalEvent(cleared, value: 1)
     command.commit()
-    command.waitUntilCompleted()
-    return texture
+    return switch cleared.wait(untilSignaledValue: 1, timeoutMS: 8_000) {
+    case true: texture
+    case false: throw RenderingError(.dependencyTimedOut(1))
+    }
 }
 
 internal func worldPositionTexture(device: any MTLDevice, width: Int, height: Int, frame: UInt32) throws(RenderingError) -> any MTLTexture {
@@ -267,27 +259,6 @@ internal func velocity2DTexture(device: any MTLDevice, width: Int, height: Int, 
         return SIMD2(Float16(-y * spin), Float16(x * spin))
     }
     upload(values, to: texture, rowBytes: width * MemoryLayout<SIMD2<Float16>>.stride)
-    return texture
-}
-
-internal func velocity3DTexture(device: any MTLDevice, size: Int, frame: UInt32) throws(RenderingError) -> any MTLTexture {
-    let texture = try makeTexture3D(device: device, size: size)
-    let spin: Float = frame == 0 ? 1 : -1
-    let values = (0..<(size * size * size)).map { index -> SIMD4<Float16> in
-        let x = Float(index % size) / Float(max(1, size)) - 0.5
-        let y = Float((index / size) % size) / Float(max(1, size)) - 0.5
-        let z = Float(index / (size * size)) / Float(max(1, size)) - 0.5
-        return SIMD4(Float16(-y * spin), Float16(x * spin), Float16(z * 0.2), 1)
-    }
-    values.withUnsafeBytes { bytes in
-        switch bytes.baseAddress {
-        case let base?:
-            unsafe texture.replace(
-                region: MTLRegionMake3D(0, 0, 0, size, size, size), mipmapLevel: 0, slice: 0, withBytes: base, bytesPerRow: size * MemoryLayout<SIMD4<Float16>>.stride,
-                bytesPerImage: size * size * MemoryLayout<SIMD4<Float16>>.stride)
-        case nil: ()
-        }
-    }
     return texture
 }
 
@@ -379,13 +350,13 @@ internal func makeMeshVertices(triangles: Int, device: any MTLDevice) throws(Ren
 
 internal func makeGaussians(
     count: Int, degree: ViewportSplats.Harmonics, device: any MTLDevice
-) throws(RenderingError) -> (splats: ViewportGeometryBuffer<ViewportGaussian>, harmonics: ViewportGeometryBuffer<SIMD4<Float>>) {
+) throws(RenderingError) -> (splats: ViewportGeometryBuffer<ViewportGaussian>, harmonics: ViewportGeometryBuffer<ViewportGaussian.Harmonic>) {
     var lcg = DeterministicLCG(seed: workloadSeed ^ 0x3333 ^ UInt32(count))
     let axes = simd_float3x3(columns: (SIMD3(0.08, 0, 0), SIMD3(0, 0.08, 0), SIMD3(0, 0, 0.08)))
     let splats = (0..<count).map { _ in ViewportGaussian(center: SIMD3(lcg.nextSigned() * 1.8, lcg.nextSigned() * 1.2, -3.5 - lcg.nextUnit() * 2), opacity: 0.75, covarianceAxes: axes) }
     let coeffCount = Int((degree.rawValue + 1) * (degree.rawValue + 1))
     let coefficients = (0..<(count * coeffCount)).map { index in
-        index.isMultiple(of: coeffCount) ? SIMD4<Float>(0.5 + 0.4 * lcg.nextUnit(), 0.4 + 0.4 * lcg.nextUnit(), 0.3 + 0.5 * lcg.nextUnit(), 1) : SIMD4<Float>(0.05, -0.04, 0.03, 0)
+        ViewportGaussian.Harmonic(index.isMultiple(of: coeffCount) ? SIMD3(0.5 + 0.4 * lcg.nextUnit(), 0.4 + 0.4 * lcg.nextUnit(), 0.3 + 0.5 * lcg.nextUnit()) : SIMD3(0.05, -0.04, 0.03))
     }
     return (try ViewportGeometryBuffer(splats, device: device), try ViewportGeometryBuffer(coefficients, device: device))
 }

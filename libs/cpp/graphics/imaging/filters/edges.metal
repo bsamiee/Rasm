@@ -14,6 +14,7 @@
 constexpr metal::sampler linear_clamp(metal::coord::pixel, metal::address::clamp_to_edge, metal::filter::linear);
 constexpr constant float line_deviation = 0.7F;
 constexpr constant float surround_deviation = 1.6F * line_deviation;
+constexpr constant float surround_reach = 2.5F * surround_deviation;
 constexpr constant float line_response_gain = 1.0F / 0.177F;
 constexpr constant float bilinear_variance = 1.0F / 6.0F;
 
@@ -86,6 +87,11 @@ inline auto hexcone_saturation(const float3 rgb) -> float {
     output.write(blend_normal_premul(paper, ink), position);
 }
 
+[[kernel]] void edge_matte(metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float> source [[texture(1)]], constant Edge_matte& edge [[buffer(0)]]) {
+    const uint2 position = grid_position();
+    output.write(edge_matted([&](const float2 at) { return source.sample(linear_clamp, at); }, shading::sample_position(position), edge), position);
+}
+
 [[kernel]] void line_response(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float> source [[texture(1)]],
     metal::texture2d<float, metal::access::read> tensor [[texture(2)]],
@@ -94,7 +100,7 @@ inline auto hexcone_saturation(const float3 rgb) -> float {
     const float3 form = tensor.read(position).xyz;
     const float2 along = Orientation::of(form).along;
     const float2 center = shading::sample_position(position);
-    const float reach = 2.5F * surround_deviation * lines.width;
+    const float reach = surround_reach * lines.width;
     const float spacing = metal::max(metal::min(0.5F * lines.width, 1.0F), reach / float(line_profile_taps));
     const float2 stated = lines.width * lines.width * float2(line_deviation * line_deviation, surround_deviation * surround_deviation);
     const float2 variance = metal::max(stated - bilinear_variance, 0.25F * stated);

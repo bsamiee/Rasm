@@ -5,12 +5,16 @@
 #include "graphics/shading/color.h"
 #include "graphics/shading/filter.h"
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+static inline auto tap_level(const float radius, const uint taps) -> float { return metal::max(0.0F, 0.5F * metal::log2(M_PI_F * radius * radius / float(taps))); }
+
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 [[kernel]] void scanned_sheet(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::sample> sheet [[texture(1)]],
     constant Scanned_sheet& scan [[buffer(0)]]) {
-    constexpr metal::sampler smooth(metal::coord::normalized, metal::address::clamp_to_zero, metal::filter::linear);
+    constexpr metal::sampler smooth(metal::coord::normalized, metal::address::clamp_to_zero, metal::filter::linear, metal::mip_filter::linear);
     const uint2 position = grid_position();
     const float texel = scan.texel_size;
     const float2 point = pixel_offset(position, float2(texture_extent(output))) * texel;
@@ -28,22 +32,23 @@
         return slips ? float2(scan.sway, scan.drag) * float2(drift(0U), drift(1U)) : float2(0.0F);
     };
     const float2 page = float2(texture_extent(sheet)) * texel;
+    const float blur = scan.focus * height;
+    constexpr uint blur_taps = 24U;
+    const float level = tap_level(blur / texel, blur_taps);
     const auto seen = [&](const float2 step, const float row) {
         const float2 at = rotation(-scan.skew) * (point + step + float2(hidden, 0.0F) + slipped(row));
-        return sheet.sample(smooth, at / page + 0.5F);
+        return sheet.sample(smooth, at / page + 0.5F, metal::level(level));
     };
     const auto exposed = [&](const float2 step) {
         const float4 center = seen(step, point.y);
         const auto parted = [&] { return float4(seen(step, point.y - scan.split).r, center.g, seen(step, point.y + scan.split).b, center.a); };
         return scan.split > 0.0F && slips ? parted() : center;
     };
-    const float blur = scan.focus * height;
     const auto defocused = [&] {
-        constexpr uint taps = 24U;
-        const float4 sum = fold(Steps<taps>(), float4(0.0F), [&](const uint tap, const float4 held) {
-            return held + exposed(blur * metal::sqrt((float(tap) + 0.5F) / float(taps)) * bearing(math_golden_angle * float(tap)));
+        const float4 sum = fold(Steps<blur_taps>(), float4(0.0F), [&](const uint tap, const float4 held) {
+            return held + exposed(blur * metal::sqrt((float(tap) + 0.5F) / float(blur_taps)) * bearing(math_golden_angle * float(tap)));
         });
-        return sum / float(taps);
+        return sum / float(blur_taps);
     };
     const float4 paper = blur > 0.5F * texel ? defocused() : exposed(float2(0.0F));
 
@@ -71,15 +76,15 @@
 [[kernel]] void photocopied(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::sample> original [[texture(1)]],
     constant Photocopier& copier [[buffer(0)]]) {
-    constexpr metal::sampler smooth(metal::coord::normalized, metal::address::clamp_to_zero, metal::filter::linear);
+    constexpr metal::sampler smooth(metal::coord::normalized, metal::address::clamp_to_zero, metal::filter::linear, metal::mip_filter::linear);
     const uint2 position = grid_position();
     const float texel = copier.texel_size;
     const float2 page = float2(texture_extent(output)) * texel;
     const float2 point = pixel_offset(position, float2(texture_extent(output))) * texel;
     const uint field = pcg(uint3(copier.seed, 0U, 0U)).x;
     const float2 source = rotation(-copier.skew) * (point - float2(copier.shift)) / copier.enlargement;
-    const auto darkness = [&](const float2 step) {
-        const float4 seen = original.sample(smooth, (source + step) / page + 0.5F);
+    const auto darkness = [&](const float2 step, const float level) {
+        const float4 seen = original.sample(smooth, (source + step) / page + 0.5F, metal::level(level));
         const float light = metal::sqrt(metal::max(rec709_luma(seen.rgb), 0.0F));
         return metal::mix(copier.open_lid, 1.0F - metal::saturate(seen.a > 0.0F ? light / metal::sqrt(seen.a) : 1.0F), seen.a);
     };
@@ -87,10 +92,10 @@
         const auto gathered = [&] {
             return fold(taps, 0.0F, [&](const uint tap, const float held) {
                 const float radius = sigma * metal::sqrt(-2.0F * metal::log(1.0F - (float(tap) + 0.5F) / float(taps.count)));
-                return held + darkness(radius * bearing(math_golden_angle * float(tap)));
+                return held + darkness(radius * bearing(math_golden_angle * float(tap)), tap_level(M_SQRT2_F * sigma / texel, taps.count));
             }) / float(taps.count);
         };
-        return sigma > 0.5F * texel ? gathered() : darkness(float2(0.0F));
+        return sigma > 0.5F * texel ? gathered() : darkness(float2(0.0F), 0.0F);
     };
     const float near = spread(copier.blur, Steps<12U>());
     const float charge = near - (copier.starvation > 0.0F ? copier.starvation * near * spread(copier.starvation_reach, Steps<48U>()) : 0.0F);

@@ -115,7 +115,7 @@ template <typename Parameters>
     const uint2 position = grid_position();
     const Parameters layer = parameters;
     const auto frame = transform(layer.frame);
-    const auto at = placed(frame * float3(float2(position), 1.0F)).at;
+    const auto at = placed(frame * float3(shading::sample_position(position), 1.0F)).at;
     output.write(Ramp_integral{bins, within, totals, groups}(layer(at[0], at[1]), metal::float2x2(frame[0], frame[1]), layer.wrap()), position);
 }
 
@@ -147,5 +147,5 @@ INSTANTIATE_KERNEL("stripe_layer", ramp_layer, Stripe_layer);
     metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> colors [[texture(1)]], constant Grid_layer& parameters [[buffer(0)]]) {
     const uint2 position = grid_position();
     const auto color = [&](const uint index) { return colors.read(uint2(index, 0U)); };
-    output.write(grid_shade(parameters, color(0U), color(1U), color(2U), transform(parameters.frame) * float3(float2(position), 1.0F)), position);
+    output.write(grid_shade(parameters, color(0U), color(1U), color(2U), transform(parameters.frame) * float3(shading::sample_position(position), 1.0F)), position);
 }

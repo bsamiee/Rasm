@@ -20,10 +20,11 @@ typedef struct metal_neural_network {
     uint32_t inputs MEANING("Numbers the first product reads, a multiple of the width up to 448, or of 16 for one thread");
     uint32_t width MEANING("Numbers every product returns, 32 or 64");
     uint32_t hidden MEANING("Products after the first, at most 15");
+    uint32_t bits MEANING("Bits of a stored weight: 16 for half, 8 for FP8 E4M3, 4 for FP4 E2M1");
     float slope MEANING("Share of a negative sum that passes between products");
 } metal_neural_network;
 
-static_assert(sizeof(metal_neural_network) == 16U && alignof(metal_neural_network) == 4U);
+static_assert(sizeof(metal_neural_network) == 20U && alignof(metal_neural_network) == 4U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -31,19 +32,19 @@ static inline uint32_t neural_columns(const metal_neural_network network) { retu
 
 static inline uint32_t neural_weight_count(const metal_neural_network network) { return (neural_columns(network) + network.hidden + 1U) * network.width; }
 
-static inline uint32_t neural_row_bytes(const metal_neural_network network, const uint32_t bits) {
-    return (neural_columns(network) * bits / 8U + neural_alignment - 1U) / neural_alignment * neural_alignment;
+static inline uint32_t neural_row_bytes(const metal_neural_network network) {
+    return (neural_columns(network) * network.bits / 8U + neural_alignment - 1U) / neural_alignment * neural_alignment;
 }
 
-static inline uint32_t neural_scale_offset(const metal_neural_network network, const uint32_t bits) { return neural_row_bytes(network, bits) * network.width; }
+static inline uint32_t neural_scale_offset(const metal_neural_network network) { return neural_row_bytes(network) * network.width; }
 
-static inline uint32_t neural_bias_offset(const metal_neural_network network, const uint32_t bits) {
-    const uint32_t scales = neural_scale_offset(network, bits);
-    return scales + (bits < neural_half_bits ? scales * 8U / bits / neural_block : 0U);
+static inline uint32_t neural_bias_offset(const metal_neural_network network) {
+    const uint32_t scales = neural_scale_offset(network);
+    return scales + (network.bits < neural_half_bits ? scales * 8U / network.bits / neural_block : 0U);
 }
 
-static inline uint32_t neural_weight_bytes(const metal_neural_network network, const uint32_t bits) {
-    return neural_bias_offset(network, bits) + (network.hidden + 1U) * network.width * neural_half_bits / 8U;
+static inline uint32_t neural_weight_bytes(const metal_neural_network network) {
+    return neural_bias_offset(network) + (network.hidden + 1U) * network.width * neural_half_bits / 8U;
 }
 
 #ifdef __METAL_VERSION__
@@ -70,22 +71,21 @@ struct Neural_weights {
 
     static constexpr constant bool scaled = metal::is_numeric_format_v<Format>;
     static constexpr constant bool four_bits = metal::is_same_v<Format, metal::metal_fp4_e2m1_format>;
-    static constexpr constant uint bits = four_bits ? 4U : scaled ? 8U : uint(neural_half_bits);
-    static constexpr constant float largest = four_bits ? 0x1.8p+2F : metal::is_same_v<Format, metal::metal_fp8_e5m2_format> ? 0x1.Cp+15F : 0x1.Cp+8F;
+    static constexpr constant float largest = four_bits ? 0x1.8p+2F : 0x1.Cp+8F;
 
     auto products() const {
         using Scales = metal::tensor_blockwise<metal::tensor_plane_scales, device metal::metal_fp8_ue8m0_format, neural_block, 1>;
-        const int columns = int(neural_row_bytes(shape, bits) * 8U / bits);
+        const int columns = int(neural_row_bytes(shape) * 8U / shape.bits);
         const metal::dextents<int, 2> extents(columns, int(shape.width));
         const metal::array<int, 2> strides{{1, columns}};
         if constexpr (scaled) {
-            return metal::tensor<device Format, metal::dextents<int, 2>, metal::tensor_inline, Scales>(stored, extents, strides, Scales(stored + neural_scale_offset(shape, bits)));
+            return metal::tensor<device Format, metal::dextents<int, 2>, metal::tensor_inline, Scales>(stored, extents, strides, Scales(stored + neural_scale_offset(shape)));
         } else {
             return metal::tensor<device half, metal::dextents<int, 2>, metal::tensor_inline>(reinterpret_cast<device half*>(stored), extents, strides);
         }
     }
 
-    auto biases(const uint product) const -> device half* { return reinterpret_cast<device half*>(stored + neural_bias_offset(shape, bits)) + product * shape.width; }
+    auto biases(const uint product) const -> device half* { return reinterpret_cast<device half*>(stored + neural_bias_offset(shape)) + product * shape.width; }
 
     auto store(const device float* const source, const uint block) const -> void {
         const uint first = block * neural_block;

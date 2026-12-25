@@ -20,21 +20,31 @@ module ImagingLayout {
     header "color/blue_noise.h"
     header "color/channels.h"
     header "color/composite.h"
+    header "color/gain_maps.h"
     header "color/gamuts.h"
     header "color/grading.h"
+    header "color/keying.h"
     header "color/luts.h"
     header "color/matching.h"
     header "color/overlays.h"
+    header "color/steps.h"
     header "color/tone.h"
     header "color/transfers.h"
 
     // --- [FILTERS]
 
+    header "filters/affine_grid.h"
+    header "filters/antialiasing.h"
     header "filters/cleaning.h"
     header "filters/convolution.h"
+    header "filters/debanding.h"
+    header "filters/dehazing.h"
     header "filters/distance_transform.h"
     header "filters/edges.h"
+    header "filters/equalization.h"
+    header "filters/guided.h"
     header "filters/kuwahara.h"
+    header "filters/local_tone.h"
     header "filters/morphology.h"
     header "filters/outlines.h"
     header "filters/neural_network.h"
@@ -43,10 +53,7 @@ module ImagingLayout {
 
     header "finish/dither.h"
     header "finish/drafting.h"
-    header "finish/enhancement.h"
-    header "finish/glitch.h"
     header "finish/reprojection.h"
-    header "finish/restoration.h"
     header "finish/visibility.h"
 
     // --- [LENS]
@@ -55,6 +62,7 @@ module ImagingLayout {
     header "lens/defocus.h"
     header "lens/flares.h"
     header "lens/lens.h"
+    header "lens/light_leaks.h"
     header "lens/point_spread.h"
     header "lens/vignetting.h"
 
@@ -67,13 +75,10 @@ module ImagingLayout {
     header "media/emulsions.h"
     header "media/film_damage.h"
     header "media/film_stocks.h"
+    header "media/glitch.h"
     header "media/grain.h"
     header "media/sensors.h"
     header "media/video_signals.h"
-
-    // --- [OPTICS]
-
-    header "optics/tone.h"
 
     // --- [PIXEL_FORMATS]
 
@@ -83,8 +88,16 @@ module ImagingLayout {
 
     header "present/present.h"
 
+    // --- [PAINTING]
+
+    header "painting/hatching.h"
+    header "painting/region_mask.h"
+    header "painting/stippling.h"
+    header "painting/watercolor.h"
+
     // --- [PRINT]
 
+    header "print/engraving.h"
     header "print/inks.h"
     header "print/paper.h"
     header "print/scanning.h"

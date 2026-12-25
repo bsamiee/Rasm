@@ -50,6 +50,7 @@ typedef struct metal_contact_parameters {
     float thickness PARAMETER("m", 0.0F, 1000.0F, "Depth behind a surface where its shadow ends");
     float growth PARAMETER("1", 0.125F, 8.0F, "Exponent of distance over the steps. 1 keeps them even") USUAL(1.0F, 3.0F);
     packed_float2 soft MEANING("Shares of that depth over which a shadow grows in and dies out. 0 gives a sharp edge");
+    float clearance PARAMETER("px", 0.0F, 64.0F, "Pixels around the surface where nothing casts a shadow on it") USUAL(0.0F, 2.0F);
     float fade PARAMETER("1", 0.0F, 1.0F, "Share of the ray over which its shadow fades out at the far end");
     uint32_t steps PARAMETER("1", 1, metal_shadow_most_steps, "Samples along the ray") USUAL(8, 64);
 } metal_contact_parameters;
@@ -57,7 +58,7 @@ typedef struct metal_contact_parameters {
 static_assert(sizeof(metal_occlusion_parameters) == 28U && alignof(metal_occlusion_parameters) == 4U);
 static_assert(__builtin_offsetof(metal_occlusion_parameters, radius) == 0U && __builtin_offsetof(metal_occlusion_parameters, slices) == 12U);
 static_assert(sizeof(metal_occlusion_filter) == 12U && alignof(metal_occlusion_filter) == 4U);
-static_assert(sizeof(metal_contact_parameters) == 28U && alignof(metal_contact_parameters) == 4U);
+static_assert(sizeof(metal_contact_parameters) == 32U && alignof(metal_contact_parameters) == 4U);
 
 #if defined(__cplusplus) && !defined(__METAL_VERSION__)
 }
@@ -131,18 +132,17 @@ static inline auto occlusion_flux(const uint mask, const float2 normal) -> float
     return float2(covered.flux, flux(hemisphere));
 }
 
-template <typename Place, typename Project>
 static inline auto ambient_occlusion(const metal::texture2d<float, metal::access::read> positions,
     const uint2 position,
     const float3 normal,
     const float3 facing,
     const metal_occlusion_parameters parameters,
-    const Place place,
-    const Project project) -> float {
+    const metal_depth_view view) -> float {
     const float4 center = positions.read(position);
     const auto shade = [&] {
         const auto sequence = sample_sequence(position, parameters.frame, parameters.seed, parameters.slices);
         const float2 pixel = sample_position(position);
+        const auto place = [&](const float2 at) { return world_point(view, at, 1.0F); };
         const float3 anchor = place(pixel);
         const metal::float2x3 screen(place(pixel + float2(1.0F, 0.0F)) - anchor, place(pixel + float2(0.0F, 1.0F)) - anchor);
         const float3 origin = lifted(center.xyz, normal, 0.0F);
@@ -153,7 +153,7 @@ static inline auto ambient_occlusion(const metal::texture2d<float, metal::access
             const float3 across = safe_normalize(metal::cross(metal::cross(facing, screen * axis), facing));
             const auto [dither, offset] = sequence(index, 1U).square;
             const auto march = [&, dither = dither, offset = offset](const float side, const uint initial) {
-                const float projected = metal::length(project(center.xyz + side * parameters.radius * across) - pixel);
+                const float projected = metal::length(camera_pixel(view, float4(center.xyz + side * parameters.radius * across, 1.0F)).point - pixel);
                 const float reach = metal::isfinite(projected) ? metal::clamp(projected, 1.0F, diagonal) : diagonal;
                 const Steps<metal_occlusion_most_steps> steps(metal::ceil(metal::min(reach, float(parameters.steps))));
                 const auto blocked = [&](const uint at, const uint mask, const float, const float distance, const float) {
@@ -165,7 +165,7 @@ static inline auto ambient_occlusion(const metal::texture2d<float, metal::access
                     const bool front = metal::dot(delta, normal) > 0.0F && metal::length_squared(delta) < parameters.radius * parameters.radius;
                     return solid && front ? mask | sectors(metal::precise::atan2(float2(x), float2(z, z - parameters.thickness))) : mask;
                 };
-                return marched({{1.0F, 1.0F + reach}}, steps.count, 2.0F, offset, initial, blocked, [](const uint mask) { return mask != ~0U; });
+                return marched({{1.0F, 1.0F + reach}}, steps, 2.0F, offset, initial, blocked, [](const uint mask) { return mask != ~0U; });
             };
             return held + occlusion_flux(march(1.0F, march(-1.0F, 0U)), float2(metal::dot(normal, across), metal::dot(normal, facing)));
         };
@@ -205,16 +205,22 @@ static inline auto filtered_occlusion(const metal::texture2d<float, metal::acces
 
 // --- [SHADOWS]
 
-template <typename Depth>
-static inline auto position_blocker(const metal::texture2d<float, metal::access::read> positions, const Depth depth) {
+static inline auto position_blocker(const metal::texture2d<float, metal::access::read> positions, const metal_depth_view view) {
     return [=](const uint2 at) {
         const float4 hit = positions.read(at);
-        return covered(hit) ? Blocker{depth(hit.xyz), metal::saturate(hit.w)} : Blocker{};
+        return covered(hit) ? Blocker{camera_pixel(view, float4(hit.xyz, 1.0F)).depth, metal::saturate(hit.w)} : Blocker{};
     };
 }
 
-template <typename Project, typename Read>
-static inline auto contact_occlusion(const uint2 extent, const uint2 origin, const metal_contact_parameters contact, const float offset, const Project project, const Read read) -> float {
+template <typename Read>
+static inline auto contact_occlusion(const metal_depth_view view,
+    const uint2 extent,
+    const uint2 origin,
+    const metal_contact_parameters contact,
+    const float offset,
+    const float3 start,
+    const float3 travel,
+    const Read read) -> float {
     struct Hit {
         uint2 texel;
         Blocker blocker;
@@ -222,19 +228,21 @@ static inline auto contact_occlusion(const uint2 extent, const uint2 origin, con
     };
 
     const auto march = [&](const uint, const Hit held, const float, const float fraction, const float) {
-        const Projected ahead = project(fraction);
+        const Projected ahead = camera_pixel(view, float4(metal::fma(travel, float3(fraction), start), 1.0F));
+        const bool clear = metal::distance_squared(ahead.point, sample_position(origin)) >= contact.clearance * contact.clearance;
         const auto sampled = [&] {
             const uint2 texel = uint2(ahead.point);
             const Blocker blocker = metal::all(texel == held.texel) ? held.blocker : read(texel);
-            const float buried = (ahead.depth - blocker.depth - contact.bias) / (contact.thickness - contact.bias);
+            const float bias = metal::max(contact.bias, FLT_EPSILON * metal::abs(ahead.depth));
+            const float buried = (ahead.depth - blocker.depth - bias) / (contact.thickness - bias);
             const float2 within = metal::smoothstep(float2(0.0F), metal::max(float2(contact.soft), FLT_EPSILON), float2(buried, 1.0F - buried));
             const float faded = contact.fade > 0.0F ? metal::smoothstep(0.0F, contact.fade, 1.0F - fraction) : 1.0F;
             return Hit{texel, blocker, metal::max(held.opacity, blocker.opacity * within.x * within.y * faded)};
         };
-        return inside_extent(ahead.point, extent) ? sampled() : held;
+        return clear && inside_extent(ahead.point, extent) ? sampled() : held;
     };
     const Ray_path path{{0.0F, float(contact.thickness > contact.bias)}};
-    return marched(path, Steps<metal_shadow_most_steps>(contact.steps).count, contact.growth, offset, Hit{origin, {}, 0.0F}, march, [](const Hit held) { return held.opacity < 1.0F; }).opacity;
+    return marched(path, Steps<metal_shadow_most_steps>(contact.steps), contact.growth, offset, Hit{origin, {}, 0.0F}, march, [](const Hit held) { return held.opacity < 1.0F; }).opacity;
 }
 
 }

@@ -41,11 +41,13 @@ private final class ManualTaskExecutor: TaskExecutor, SerialExecutor, Sendable {
         let kept = try await ring.acquireSlot()
         #expect(try ring.tryAcquireSlot() == nil)
 
-        let executor = ManualTaskExecutor(), served = Mutex<[Int]>([])
+        let executor = ManualTaskExecutor()
+        let served = Mutex<[Int]>([])
         let waiters = (0..<3).map { marker in
             let waiter = Task<Result<Int, RenderingError>, Never>(executorPreference: executor) {
                 do throws(RenderingError) {
-                    let slot = try await ring.acquireSlot(), index = slot.index
+                    let slot = try await ring.acquireSlot()
+                    let index = slot.index
                     served.withLock { $0.append(marker) }
                     ring.releaseUnusedSlot(slot)
                     return .success(index)
@@ -55,7 +57,7 @@ private final class ManualTaskExecutor: TaskExecutor, SerialExecutor, Sendable {
             return waiter
         }
         ring.releaseUnusedSlot(held)
-        #expect(try ring.tryAcquireSlot() == nil, "The oldest waiter lost the frame reserved for it")
+        #expect(try ring.tryAcquireSlot() == nil, "The oldest waiter revoked the frame reserved for it")
         waiters[0].cancel()
         executor.drain()
 
@@ -83,9 +85,11 @@ private final class ManualTaskExecutor: TaskExecutor, SerialExecutor, Sendable {
 
     @Test func aFailedSubmissionStopsTheRingUntilItRecovers() async throws {
         let device = try MetalDevice.current
-        let failure = NSError(domain: "FrameRingTests", code: 42), pending = Mutex<NSError?>(failure)
+        let failure = NSError(domain: "FrameRingTests", code: 42)
+        let pending = Mutex<NSError?>(failure)
         let ring = try FrameRing(device: device, configuration: .init(depth: .double)) { error in error ?? pending.withLock { $0.take() } }
-        let event = try #require(device.makeSharedEvent()), signal = QueueEventSignal(event: event, value: 1)
+        let event = try #require(device.makeSharedEvent())
+        let signal = QueueEventSignal(event: event, value: 1)
 
         let failed = try await ring.submit(signaling: [signal]) { _ in }
         await #expect(throws: RenderingError(.submissionFailed(failed.id, failure))) { _ = try await ring.awaitCompletion(failed) }
@@ -98,18 +102,19 @@ private final class ManualTaskExecutor: TaskExecutor, SerialExecutor, Sendable {
         expectNoDifference(event.signaledValue, 1)
     }
 
-    @Test func aRingWhoseDeviceIsLostRefusesEveryLaterSubmission() async throws {
-        let lost = MTL4CommandQueueError(.deviceRemoved) as NSError
-        let ring = try FrameRing(device: MetalDevice.current, configuration: .init(depth: .double)) { _ in lost }
+    @Test func aRingTheSystemRevokesRefusesEveryLaterSubmission() async throws {
+        let revoked = MTL4CommandQueueError(.accessRevoked) as NSError
+        let ring = try FrameRing(device: MetalDevice.current, configuration: .init(depth: .double)) { _ in revoked }
         let submission = try await ring.submit { _ in }
-        let ended = RenderingError(.submissionFailed(submission.id, lost))
+        let ended = RenderingError(.submissionFailed(submission.id, revoked))
         await #expect(throws: ended) { _ = try await ring.awaitCompletion(submission) }
         await #expect(throws: ended) { _ = try await ring.submit { _ in } }
     }
 
     @Test func aSubmissionIsAwaitedOnItsOwnRingAlone() async throws {
         let device = try MetalDevice.current
-        let ring = try FrameRing(device: device, depth: .double), other = try FrameRing(device: device, depth: .double)
+        let ring = try FrameRing(device: device, depth: .double)
+        let other = try FrameRing(device: device, depth: .double)
         let submission = try await ring.submit { _ in }
         await #expect(throws: RenderingError(.unmet(.sameRing))) { _ = try await other.awaitCompletion(submission) }
         _ = try await ring.awaitCompletion(submission)
@@ -120,8 +125,10 @@ private final class ManualTaskExecutor: TaskExecutor, SerialExecutor, Sendable {
     @Test func encodingWaitsForItsEventAndTheSignalFollowsItsWrites() async throws {
         let device = try MetalDevice.current
         let ring = try FrameRing(device: device, depth: .double)
-        let event = try #require(device.makeSharedEvent()), listener = MTLSharedEventListener()
-        let source = try device.buffer(copying: UInt32(0x1122_3344)), target = try device.buffer(copying: UInt32(0))
+        let event = try #require(device.makeSharedEvent())
+        let listener = MTLSharedEventListener()
+        let source = try device.buffer(copying: UInt32(0x1122_3344))
+        let target = try device.buffer(copying: UInt32(0))
         let (landed, landing) = AsyncStream<UInt32>.makeStream()
         event.notify(listener, atValue: 2) { _, _ in
             landing.yield(unsafe target.contents().load(as: UInt32.self))
@@ -145,7 +152,8 @@ private final class ManualTaskExecutor: TaskExecutor, SerialExecutor, Sendable {
 
     @Test func anEventThatNeverArrivesIsRefusedAtItsDeadline() async throws {
         let device = try MetalDevice.current
-        let ring = try FrameRing(device: device, depth: .double), event = try #require(device.makeSharedEvent())
+        let ring = try FrameRing(device: device, depth: .double)
+        let event = try #require(device.makeSharedEvent())
         await #expect(throws: RenderingError(.dependencyTimedOut(1))) { _ = try await ring.submit(waitingFor: [QueueEventWait(event: event, value: 1, timeout: .zero)]) { _ in } }
     }
 
@@ -153,7 +161,8 @@ private final class ManualTaskExecutor: TaskExecutor, SerialExecutor, Sendable {
 
     @Test func measuredPassesKeepTheirLabelsAndOrder() async throws {
         let device = try MetalDevice.current
-        let filled = try device.buffer(of: UInt8.self, count: 1 << 16), copied = try device.buffer(of: UInt8.self, count: 1 << 16)
+        let filled = try device.buffer(of: UInt8.self, count: 1 << 16)
+        let copied = try device.buffer(of: UInt8.self, count: 1 << 16)
         let metrics = try await Renderer(device: device).run([.fill(filled, range: 0..<filled.length, value: 7), .copy(from: filled, to: copied, size: filled.length)], measurePasses: true)
         expectNoDifference(metrics.passTimings.map(\.label), ["Buffer fill", "Buffer copy"])
     }
@@ -162,7 +171,8 @@ private final class ManualTaskExecutor: TaskExecutor, SerialExecutor, Sendable {
         let device = try MetalDevice.current
         let uniform = SIMD4<UInt8>(51, 153, 204, 255)
         let source = try device.makeTexture(width: 32, height: 32) { _, _ in uniform }
-        let input = try device.makeTexture(width: 32, height: 32, storageMode: .private), scaled = try device.makeTexture(width: 64, height: 64, storageMode: .private)
+        let input = try device.makeTexture(width: 32, height: 32, storageMode: .private)
+        let scaled = try device.makeTexture(width: 64, height: 64, storageMode: .private)
         let readback = try device.makeTexture(width: 64, height: 64)
         _ = try await Renderer(device: device).run([.copy(from: source, to: input), .upscale(input, to: scaled), .copy(from: scaled, to: readback)])
         let pixels = try readback.texels().map { $0.snapped(to: uniform, within: 3) }

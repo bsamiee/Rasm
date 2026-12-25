@@ -1,9 +1,10 @@
 """Compare compositor receipts with native multilayer files."""
 
+from contextlib import ExitStack
 from pathlib import Path
 
 import bpy
-from expression import Some
+from expression import NOTHING, Some
 
 from rasm.blender_host.bench.scenes import attach_exr_compositor_sink
 from rasm.blender_host.pixels import read_exr
@@ -27,7 +28,7 @@ def test_multilayer_receipt_tracks_real_file_and_ignores_muted_outputs(camera_sc
     namespace = "receipts"
     labels = FileLabels(layer=layer, output=Output.BEAUTY, channels={"R": "red"})
     items = FileItems(items={"beauty": FileItem(name="Image", socket_type="RGBA", label="Beauty")}, labels=labels)
-    settled(items.write(node, namespace))
+    settled(items.apply(node, namespace, NOTHING, ExitStack()))
     tree = node.id_data
     assert isinstance(tree, bpy.types.CompositorNodeTree)
     source = next(node for node in tree.nodes if isinstance(node, bpy.types.NodeGroupInput))

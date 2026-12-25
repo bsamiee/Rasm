@@ -7,69 +7,77 @@
 
 constexpr constant uint group_threads = 1024U;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+struct Worker {
+    uint lane;
+    uint lanes;
+
+    static auto active() -> Worker { return {metal::simd_prefix_exclusive_sum(1U), metal::simd_sum(1U)}; }
+};
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [PARTITIONS]
 
 template <uint Most, typename State, typename Step>
-[[gnu::always_inline]] static inline auto fold_share(const uint count, const uint lane, const uint lanes, const State start, const Step step) -> State {
-    return fold(Steps<Most>((metal::subsat(count, lane) + lanes - 1U) / lanes), start, [&](const uint turn, const State held) { return step(lane + turn * lanes, held); });
+[[gnu::always_inline]] static inline auto fold_share(const uint count, const Worker worker, const State start, const Step step) -> State {
+    return fold(Steps<Most>((metal::subsat(count, worker.lane) + worker.lanes - 1U) / worker.lanes), start, [&](const uint turn, const State held) { return step(worker.lane + turn * worker.lanes, held); });
 }
 
 template <uint Most, typename Body>
-[[gnu::always_inline]] static inline auto each_share(const uint count, const uint lane, const uint lanes, const Body body) -> uint {
-    return fold_share<Most>(count, lane, lanes, 0U, [&](const uint index, const uint) { return (body(index), index + 1U); });
+[[gnu::always_inline]] static inline auto each_share(const uint count, const Worker worker, const Body body) -> uint {
+    return fold_share<Most>(count, worker, 0U, [&](const uint index, const uint) { return (body(index), index + 1U); });
 }
 
 // --- [REDUCTIONS]
 
 template <typename T, typename Reduce, typename Combine>
 [[gnu::always_inline]] static inline auto group_reduced(
-    const T value, const T identity, threadgroup T* const subtotals, threadgroup T& total, const uint wave, const uint waves, const Reduce reduce, const Combine combine) -> T {
+    const T value, const T identity, threadgroup T* const subtotals, threadgroup T& total, const Worker wave, const Reduce reduce, const Combine combine) -> T {
     const T subtotal = reduce(value);
     const auto across = [&] {
-        static_cast<void>(metal::simd_is_first() ? (subtotals[wave] = subtotal) : subtotal);
+        static_cast<void>(metal::simd_is_first() ? (subtotals[wave.lane] = subtotal) : subtotal);
         metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
-        each(Steps<1U>(uint(wave == 0U)), [&](const uint) {
-            const T merged = reduce(fold_share<group_threads>(
-                waves, metal::simd_prefix_exclusive_sum(1U), metal::simd_sum(1U), identity, [&](const uint at, const T held) { return combine(held, subtotals[at]); }));
+        each(Steps<1U>(uint(wave.lane == 0U)), [&](const uint) {
+            const T merged = reduce(
+                fold_share<group_threads>(wave.lanes, Worker::active(), identity, [&](const uint at, const T held) { return combine(held, subtotals[at]); }));
             static_cast<void>(metal::simd_is_first() ? (total = merged) : merged);
         });
         metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
         return total;
     };
-    return waves == 1U ? subtotal : across();
+    return wave.lanes == 1U ? subtotal : across();
 }
 
 template <uint Most, typename Read, typename Write>
 [[gnu::always_inline]] static inline auto simd_scan(const uint count, const Read read, const Write write) {
-    const uint width = metal::simd_sum(1U);
-    const uint lane = metal::simd_prefix_exclusive_sum(1U);
+    const auto [lane, width] = Worker::active();
     const auto zero = decltype(read(0U))(0U);
-    return fold(Steps<Most>((count + width - 1U) / width), zero, [&](const uint turn, const auto prior) {
+    return fold(Steps<Most>((count + width - 1U) / width), zero, [&, lane = lane, width = width](const uint turn, const auto prior) {
         const uint index = turn * width + lane;
         const auto own = index < count ? read(index) : zero;
         const auto through = prior + metal::simd_prefix_inclusive_sum(own);
-        index < count ? void(write(index, through)) : void();
-        return prior + metal::simd_sum(own);
+        const auto total = prior + metal::simd_sum(own);
+        return index < count ? (write(index, through), total) : total;
     });
 }
 
 // --- [HISTOGRAMS]
 
 template <uint Bins>
-[[gnu::always_inline]] static inline auto clear_tallies(threadgroup metal::atomic_uint (&counts)[Bins], const uint count, const uint lane, const uint lanes) -> void {
-    each_share<Bins>(count, lane, lanes, [&](const uint bin) { metal::atomic_store_explicit(&counts[bin], 0U, metal::memory_order_relaxed); });
+[[gnu::always_inline]] static inline auto clear_tallies(threadgroup metal::atomic_uint (&counts)[Bins], const uint count, const Worker worker) -> void {
+    each_share<Bins>(count, worker, [&](const uint bin) { metal::atomic_store_explicit(&counts[bin], 0U, metal::memory_order_relaxed); });
     metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
 }
 
 template <uint Bins, typename Observe>
 [[gnu::always_inline]] static inline auto add_tallies(
-    device metal::atomic_uint* const totals, threadgroup metal::atomic_uint (&counts)[Bins], const uint count, const uint lane, const uint lanes, const Observe observe) -> void {
-    clear_tallies(counts, count, lane, lanes);
+    device metal::atomic_uint* const totals, threadgroup metal::atomic_uint (&counts)[Bins], const uint count, const Worker worker, const Observe observe) -> void {
+    clear_tallies(counts, count, worker);
     observe(&counts[0]);
     metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
-    each_share<Bins>(count, lane, lanes, [&](const uint bin) {
+    each_share<Bins>(count, worker, [&](const uint bin) {
         const uint tally = metal::atomic_load_explicit(&counts[bin], metal::memory_order_relaxed);
         return tally != 0U ? metal::atomic_fetch_add_explicit(&totals[bin], tally, metal::memory_order_relaxed) : 0U;
     });
@@ -84,8 +92,8 @@ template <typename Histogram>
 
 template <uint Bins, typename Count, typename Observe>
 [[gnu::always_inline]] static inline auto cumulative_histogram(
-    threadgroup metal::atomic_uint (&counts)[Bins], threadgroup Count (&cumulative)[Bins], const uint index, const uint stride, const uint wave, const Observe observe) {
-    clear_tallies(counts, Bins, index, stride);
+    threadgroup metal::atomic_uint (&counts)[Bins], threadgroup Count (&cumulative)[Bins], const Worker worker, const uint wave, const Observe observe) {
+    clear_tallies(counts, Bins, worker);
     const auto recorded = observe([&](const uint bin, const uint votes) { return histogram_vote(&counts[0], bin, votes); });
     metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
     each(Steps<1U>(uint(wave == 0U)), [&](const uint) {

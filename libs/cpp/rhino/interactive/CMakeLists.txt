@@ -11,10 +11,11 @@ add_rhino_subsystem(
     PRIVATE
     rasm-rhino-document
     rasm-rhino-viewport
+    rasm-effects-layouts
     rasm-shading
     rasm-vector-shaders
     Boost::scope
 )
 target_frameworks(rasm-rhino-interactive PRIVATE AppKit Foundation Metal)
-target_metallib(rasm-rhino-interactive SOURCES scene/effects.metal INCLUDE_TARGETS rasm-shading rasm-vector-shaders EMBEDDED_IN scene/shaders.mm)
+target_metallib(rasm-rhino-interactive SOURCES scene/effects.metal INCLUDE_TARGETS rasm-effects-layouts rasm-shading rasm-vector-shaders EMBEDDED_IN scene/shaders.mm)
 set_property(SOURCE scene/shaders.mm APPEND PROPERTY COMPILE_OPTIONS "--embed-dir=${CMAKE_RUNTIME_OUTPUT_DIRECTORY}")

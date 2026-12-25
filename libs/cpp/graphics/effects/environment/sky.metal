@@ -29,7 +29,7 @@ static inline auto endpoints(const uint2 pixel, const Table table) -> float2 {
     metal::texture2d<float, metal::access::write> output [[texture(0)]], constant shader_sky_medium& medium [[buffer(0)]], const uint2 pixel [[thread_position_in_grid]]) {
     const float3 path = Transmittance_mapping::covering(medium).path(endpoints(pixel, output));
     const auto air = [&](const float place, const float) { return air_sample(altitude_along(path.x, path.y, place, medium.planet_radius), medium).medium(); };
-    output.write(float4(shading::optical_depth(air_path(path.y, {0.0F, path.z}), 64U, 2.0F, 0.5F, air), 0.0F), pixel);
+    output.write(float4(shading::optical_depth(air_path(path.y, {0.0F, path.z}), Steps<64U>(), 2.0F, 0.5F, air), 0.0F), pixel);
 }
 
 [[kernel]] void atmosphere_multiple_scattering(metal::texture2d<float, metal::access::write> output [[texture(0)]],
@@ -80,11 +80,11 @@ template <bool Mask>
     constexpr metal::sampler interpolate(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
     const float2 extent(output.get_width(), output.get_height());
     const float2 uv = shading::sample_position(pixel) / extent;
-    const auto direction = [&](const float2 offset) { return view_ray(uv + offset / extent, extent.x / extent.y, float4(sky.camera.direction, sky.camera.spread)); };
+    const auto direction = [&](const float2 offset) { return world_ray(sky.camera, shading::sample_position(pixel) + offset).direction; };
     const float3 ray = direction(float2(0.0F));
     const float horizon = horizon_angle(sky.observer_radius, medium.planet_radius);
     const float3 scattered = lookup.sample(interpolate, sky_coordinate(ray, sky.sun, horizon)).rgb;
-    const float width_limit = sky.camera.spread * M_SQRT2_F / extent.y;
+    const float width_limit = M_SQRT1_2_F * sky.camera.lens.size.y / extent.y;
     const float chord = metal::precise::length(ray - sky.sun);
     const float radius = 2.0F * metal::fast::sin(0.5F * sky.solar_radius);
     const auto disc = [&] {

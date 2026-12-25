@@ -14,5 +14,5 @@
     const uint glow_count = colors.get_width() - count;
     const auto color = [&](const float level) { return ramp_sample(colors, 0U, count, 0.0F, level); };
     const auto glow = [&](const float4 ink) { return glow_count > 0U ? ramp_sample(colors, count, glow_count, 0.0F, ink.a).rgb : ink.rgb; };
-    output.write(noise_light(parameters, float2(position), float2(texture_extent(output)), color, glow, Scatter_frame{transform(parameters.within)}, 1.0F), position);
+    output.write(noise_light(parameters, shading::sample_position(position), float2(texture_extent(output)), color, glow, Scatter_frame{transform(parameters.within)}, 1.0F), position);
 }

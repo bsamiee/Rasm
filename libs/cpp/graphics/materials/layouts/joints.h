@@ -17,12 +17,13 @@ typedef struct material_joint {
 #endif
 } material_joint;
 
-typedef struct material_pointing {
+typedef struct ROLE(finish, 0.5F) material_pointing {
     material_matrix mortar;
     material_joint joint;
     float missing PARAMETER(parameter_unit_one, 0.0F, 0.999F, "Share of the joint its mortar fell out of") USUAL(0.0F, 0.1F);
     float cavity PARAMETER(parameter_unit_meter, 0.0F, 0.2F, "Depth left where it fell out") USUAL(0.005F, 0.03F);
     float crumble PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Distance between places it fell out") USUAL(0.02F, 0.1F);
+    float parting PARAMETER(parameter_unit_meter, 0.0F, 0.2F, "Distance from a unit over which mortar starts to hold, 0 letting it fall out anywhere") USUAL(0.001F, 0.01F);
     float smear PARAMETER(parameter_unit_one, 0.0F, 0.999F, "Share of the arris mortar was left on") USUAL(0.0F, 0.2F);
     float reach PARAMETER(parameter_unit_meter, 0.0F, 0.2F, "Distance a smear spreads from the joint") USUAL(0.004F, 0.03F);
     float raggedness PARAMETER(parameter_unit_one, 0.0F, 0.95F, "Departure of a hole and of a smear each halving keeps") USUAL(0.4F, 0.7F);
@@ -62,7 +63,7 @@ inline auto material_pointing::operator()(const Surface_state held) const -> Sur
     const float bare = normal_quantile(1.0F - metal::clamp(smear, FLT_EPSILON, 1.0F - FLT_EPSILON));
     const bool beside = smear > 0.0F && behind < farthest_deviation - bare;
     const auto worked = [&] {
-        const auto fallen = [&] { return saturate((ruggedness(held.site, crumble, raggedness, branch(seed, 1U)) - normal_quantile(1.0F - missing)) * farthest_deviation) * cavity; };
+        const auto fallen = [&] { return saturate((ruggedness(held.site, crumble, raggedness, branch(seed, 1U)) - normal_quantile(1.0F - missing) - max(held.edge, 0.0F) * safe_div(1.0F, parting)) * farthest_deviation) * cavity; };
         const Dual<2> hole = missing * crumble > 0.0F ? fallen() : Dual<2>();
         const Surface_state filling = bed.with<&Surface_state::constituent>(held.constituent + 1U).raised(-hole) >> mortar;
         const auto smeared = [&] {

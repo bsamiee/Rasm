@@ -62,7 +62,8 @@ inline auto shader_container_transition::operator()(const Transition_location at
     const float4 rectangle = metal::mix(from_rect, to_rect, at.progress);
     const float2 extent = metal::max(rectangle.zw * at.extent, at.pixel);
     const float2 local = (at.uv - rectangle.xy) * at.extent;
-    const float distance = sdf_continuous_squircle(local - 0.5F * extent, 0.5F * extent, metal::mix(from_radius, to_radius, at.progress));
+    const float2 offset = local - 0.5F * extent;
+    const float distance = rounded_rectangle(offset.x, offset.y, 0.5F * extent, metal::mix(from_radius, to_radius, at.progress), true);
     const float filled = field_coverage(distance, at.pixel.x);
     const float4 shade = premultiply(shadow, shadow_feather > 0.0F ? sdf_analytic_shadow(distance, shadow_feather) : 0.0F);
     const float2 widths = extent / at.extent;

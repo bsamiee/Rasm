@@ -1,6 +1,5 @@
 """Displacement fields composed into one warp in the compositor and sampled with anisotropic filtering: twirl, waves, turbulence, sphere, luminance, bubbles, image maps, glass, and raindrops, heights blurred and differentiated one pixel each way."""
 
-from collections.abc import Mapping
 from enum import auto, Enum
 from functools import partial, reduce
 from math import pi, tau
@@ -29,7 +28,7 @@ from rasm.nodes.controls.images import Loaded
 from rasm.nodes.expressions.array_api import EXPRESSIONS
 from rasm.nodes.expressions.choices import switched, where
 from rasm.nodes.expressions.regions import repeat_zone
-from rasm.nodes.expressions.terms import Expr, math, mixed, rotated, Scalar, Term, vector, xyz
+from rasm.nodes.expressions.terms import Expr, math, mixed, positive, rotated, Scalar, vector, xyz
 from rasm.nodes.expressions.textures import Noise
 from rasm.nodes.interfaces.declarations import Interface, InterfacePanel
 from rasm.nodes.interfaces.menus import MenuItem, MenuItems
@@ -138,6 +137,13 @@ class Surface(Enum):
 SURFACE: Final = Socket(key="surface", kind=bpy.types.NodeSocketMenu, description="Glass height function", default_value=MenuItem.of(Surface.FROSTED).name, items=MenuItems.of(Surface).items)
 
 
+class Crests(msgspec.Struct, frozen=True):
+    """Shift summed over waves, along straight crests and across round ones."""
+
+    linear: Expr
+    circular: Expr
+
+
 class Displacement(CompositorRecord, frozen=True, kw_only=True):
     """Composes geometric, image-driven, glass, and falling-drop displacement fields into one warp, holding the superposed wave count, the turbulence basis, the map file and reading, and the borders."""
 
@@ -171,7 +177,7 @@ class Displacement(CompositorRecord, frozen=True, kw_only=True):
         envelope = math("MAXIMUM", 1.0 - travel / wave(FRONT_REACH), 0.0)
         shift = wave(PHASE) / tau - clocked(shell.input, WAVE.panel(WAVE_CLOCK.key))
 
-        def crest(index: Expr, state: Mapping[str, Expr]) -> Mapping[str, Term]:
+        def crest(index: Expr, held: Crests) -> Crests:
             draw = hashed(wave(SEED), float(stream(WAVE.key)), 0.0, index)
             wavelength = wave(WAVELENGTH) * (1.0 - varied(WAVELENGTH_VARIATION) * draw["Red"])
             amplitude = wave(AMPLITUDE) * (1.0 - varied(AMPLITUDE_VARIATION) * draw["Green"]) / float(count)
@@ -181,12 +187,12 @@ class Displacement(CompositorRecord, frozen=True, kw_only=True):
             linear = vector("DOT_PRODUCT", frame.point - frame.extent * 0.5, along) / wavelength + phase
             straight, round_ = profiled(wave, (linear, travel / wavelength + phase))
             normal = xyz(-along["Y"], along["X"])
-            return {"Linear": state["Linear"] + vector("SCALE", normal, amplitude * (straight * 2.0 - 1.0)), "Circular": state["Circular"] + amplitude * (round_ * 2.0 - 1.0) * envelope}
+            return Crests(linear=held.linear + vector("SCALE", normal, amplitude * (straight * 2.0 - 1.0)), circular=held.circular + amplitude * (round_ * 2.0 - 1.0) * envelope)
 
-        crests = repeat_zone(count, (("Linear", bpy.types.NodeSocketVector, (0.0, 0.0, 0.0)), ("Circular", bpy.types.NodeSocketFloat, 0.0)), crest)
-        rounds = crests["Circular"]
+        crests = repeat_zone(count, Crests(linear=xyz(), circular=positive(0.0)), crest)
+        rounds = crests.circular
         fronts = {
-            Front.LINEAR: crests["Linear"],
+            Front.LINEAR: crests.linear,
             Front.RADIAL: vector("SCALE", spoke, rounds),
             Front.ZIGZAG: vector("SCALE", tangent, rounds),
             Front.POND: vector("SCALE", (spoke + tangent) * 0.5**0.5, rounds),

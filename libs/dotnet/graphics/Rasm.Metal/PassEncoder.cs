@@ -399,11 +399,11 @@ public sealed class PassEncoder : IDisposable {
 
     // --- [POPULATIONS]
 
-    internal unsafe IO<ReadOnlyMemory<population_element>> Emitted(population_emission emission, int strata, long units) {
-        int codes = (int)BitOperations.RoundUpToPowerOf2(emission.tiles) * (int)BitOperations.RoundUpToPowerOf2(emission.tiles);
-        return (from ranks in CommandStream.Shared(Device, (nuint)codes * (nuint)strata * sizeof(uint))
+    internal unsafe IO<ReadOnlyMemory<population_element>> Emitted(population_emission emission, int tiles, int strata, long units) {
+        int threads = checked(tiles * tiles * strata);
+        return (from ranks in CommandStream.Shared(Device, (nuint)threads * sizeof(uint))
                 from counted in Run("population_count", [(ranks, 0u)])
-                let found = Offsets(new Span<uint>((void*)ranks.Contents, codes * strata))
+                let found = Offsets(new Span<uint>((void*)ranks.Contents, threads))
                 from stored in CommandStream.Shared(Device, nuint.Max(1u, found) * (nuint)sizeof(population_element))
                 from draw in CommandStream.Shared(Device, (nuint)sizeof(population_draw))
                 from prepared in IO.lift(() => ignore(*(population_draw*)draw.Contents = new population_draw { capacity = found }))
@@ -412,7 +412,7 @@ public sealed class PassEncoder : IDisposable {
 
         IO<Unit> Run(string kernel, Seq<(IMTLBuffer Buffer, uint Slot)> buffers)
             => (from stream in use(Opened())
-                from issued in Threads(stream, kernel, new MTLSize(codes, strata, 1), units, emission, 1, buffers)
+                from issued in Threads(stream, kernel, new MTLSize(tiles, tiles, strata), units, emission, 1, buffers)
                 from completed in Completed(stream).Uninterrupted
                 select completed).Bracket();
 

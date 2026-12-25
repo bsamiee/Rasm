@@ -270,16 +270,21 @@ template <uint Most, typename Body>
     return fold(steps, 0U, [&](const uint index, const uint) { return (body(index), index + 1U); });
 }
 
-template <typename State, typename Step, typename... Continue>
-[[gnu::always_inline]] static inline auto fold(const uint first, const uint limit, const uint stride, State state, const Step step, const Continue... continuing) -> State {
-    constexpr uint most = 1U << 20U;
-    const uint rounds = stride > 0U && first < limit ? metal::min((limit - first - 1U) / metal::max(stride, 1U), most - 1U) + 1U : 0U;
-    return fold(Steps<most>(rounds), state, [&](const uint round, const State held) { return step(first + round * stride, held); }, continuing...);
-}
+template <uint Most, typename State, typename Open, typename Step>
+[[gnu::always_inline]] static inline auto fold_groups(const Steps<Most> budget, const uint groups, const State start, const Open open, const Step step) -> State {
+    struct Cursor {
+        uint group;
+        uint item;
+        decltype(open(0U)) opened;
+        State state;
+    };
 
-template <typename Body>
-[[gnu::always_inline]] static inline auto each(const uint first, const uint limit, const uint stride, const Body body) -> uint {
-    return fold(first, limit, stride, first, [&](const uint index, const uint) { return (body(index), metal::addsat(index, stride)); });
+    const auto advanced = [&](const uint, const Cursor held) {
+        const auto visited = [&] { return Cursor{held.group, held.item + 1U, held.opened, step(held.opened, held.item, held.state)}; };
+        const auto entered = [&] { return Cursor{held.group + 1U, 0U, open(held.group), held.state}; };
+        return held.item < held.opened.count ? visited() : entered();
+    };
+    return fold(budget, Cursor{0U, 0U, {}, start}, advanced, [&](const Cursor held) { return held.item < held.opened.count || held.group < groups; }).state;
 }
 
 template <typename Predicate>

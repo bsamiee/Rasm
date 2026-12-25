@@ -2,26 +2,18 @@
 
 #include "graphics/imaging/lens/vignetting.h"
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-namespace {
-
-template <typename Record, typename Cover>
-inline auto darkened(const float4 color, const Record record, const Cover cover) -> float4 {
-    const float amount = record.opacity > 0.0F ? record.opacity * cover() : 0.0F;
-    return amount > 0.0F ? vignetted(color, record.color.read(uint2(0U)).rgb, amount, record.highlights) : color;
-}
-
-}
-
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 [[stitchable]] auto lens_vignette(const float4 color, const uint2 position, const uint2, const device uchar* const step) -> float4 {
-    const Lens_vignette record = parameters_of<Lens_vignette>(step);
-    return darkened(color, record, [&] { return 1.0F - lens_illumination(record.lens, float2(position) + 0.5F, record.strength); });
+    const Lens_vignette vignette = parameters_of<Lens_vignette>(step);
+    return lens_vignette_from(color, shading::sample_position(position), vignette, vignette.color);
 }
 
 [[stitchable]] auto shape_vignette(const float4 color, const uint2 position, const uint2, const device uchar* const step) -> float4 {
-    const Shape_vignette record = parameters_of<Shape_vignette>(step);
-    return darkened(color, record, [&] { return 1.0F - field_coverage(field_sample(payload_after<Shape_vignette>(step), record.program, float2(position) + 0.5F), 0.0F, record.falloff); });
+    const Shape_vignette vignette = parameters_of<Shape_vignette>(step);
+    const auto darkened = [&] {
+        const float inside = field_coverage(field_sample(payload_after<Shape_vignette>(step), vignette.program, shading::sample_position(position)), 0.0F, vignette.falloff);
+        return vignetted(color, vignette.color.read(uint2(0U)).rgb, vignette.opacity * (1.0F - inside), vignette.highlights);
+    };
+    return vignette.opacity > 0.0F ? darkened() : color;
 }

@@ -34,7 +34,7 @@ constexpr constant uint luma_threads = 256U;
         });
     };
     const float2 sum = group_reduced(
-        metal::all(sampling.grid == extent) ? read(position) : spread(), float2(0.0F), subtotals, total, wave, waves, [](const float2 value) { return metal::simd_sum(value); }, metal::plus<float2>{});
+        metal::all(sampling.grid == extent) ? read(position) : spread(), float2(0.0F), subtotals, total, {wave, waves}, [](const float2 value) { return metal::simd_sum(value); }, metal::plus<float2>{});
     const auto publish = [&](device metal::atomic_float& held, const float part) { return metal::atomic_fetch_add_explicit(&held, part, metal::memory_order_relaxed); };
     each(Steps<1U>(uint(index == 0U && sum.y > 0.0F)), [&](const uint) { return float2(publish(result.sum_luma, sum.x), publish(result.sum_weight, sum.y)); });
 }

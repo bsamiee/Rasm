@@ -100,7 +100,9 @@ auto charted(const material_relief relief, const metal::texture2d<float, metal::
     const float3 outward = safe_normalize(metal::cross(chart.down, chart.across));
     const float raised = wall && !chart.full ? -relief.thickness : height * chart.relief;
     const uint at = node.y * whole.x + node.x;
-    vertices[at] = {chart.position + raised * outward, wall ? float3(0.0F) : chart.across, wall ? float3(0.0F) : chart.down, chart.place};
+    const float4 turn(relief.turn);
+    const float open = float(!wall);
+    vertices[at] = {float3(relief.center) + rotated(turn, chart.position + raised * outward), open * rotated(turn, chart.across), open * rotated(turn, chart.down), chart.place};
 
     const uint last = whole.x * whole.y - 1U;
     const bool cell = metal::all(node + 1U < whole);

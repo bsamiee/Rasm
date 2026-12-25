@@ -382,15 +382,6 @@ static inline auto rounded_rectangle(const Number x, const Number y, const float
     return continuous ? drawn(radius * squircle_extent, squircle_exponent) : drawn(radius, 2.0F);
 }
 
-static inline auto sdf_rounded_box(const float2 point, const float2 half_size, const float radius) -> float { return rounded_rectangle(point.x, point.y, half_size, radius, false); }
-
-static inline auto sdf_continuous_squircle(const float2 point, const float2 half_size, const float radius) -> float { return rounded_rectangle(point.x, point.y, half_size, radius, true); }
-
-static inline auto sdf_shape_distance(const float2 local, const float2 half_size, const float4 radii, const bool continuous) -> float {
-    const float2 side = metal::select(radii.xz, radii.yw, local.x > 0.0F);
-    return rounded_rectangle(local.x, local.y, half_size, metal::select(side.x, side.y, local.y > 0.0F), continuous);
-}
-
 static inline auto sdf_shape_contour(const float2 local, const float2 half_size, const float radius, const bool continuous) -> Field_contour {
     const auto at = placed(local).at;
     const Dual<2> level = rounded_rectangle(at[0], at[1], half_size, radius, continuous);
@@ -565,18 +556,6 @@ static inline auto spot_coverage(const metal_spot_function_code spot, const floa
         return metal::mix(tone, uniform_cdf(tone - spot_threshold(spot, at) + 0.5F * (widths.x + widths.y), widths), resolved);
     };
     return tone > 0.0F && tone < 1.0F && resolved > 0.0F ? screened() : tone;
-}
-
-// --- [FORMER_NAMES]
-
-static inline auto superellipse(const float2 point, const float2 extent, const float exponent) -> float { return field_sample(superellipse(extent, exponent), point).distance; }
-
-static inline auto rounded_box(const float2 point, const float2 extent, const float radius) -> float { return field_sample(rounded_box(extent, radius), point).distance; }
-
-static inline auto field_triangle(const float2 point, const float2 extent, const float apex, const float roundness) -> Field_sample { return field_sample(triangle(extent, apex, roundness), point); }
-
-static inline auto field_capsule(const float2 point, const float2 start, const float2 end, const float from, const float to) -> Field_sample {
-    return field_sample(capsule(start, end, from, to), point);
 }
 
 #endif

@@ -10,6 +10,7 @@ internal import SwiftUI
 public enum EffectLibrary: Sendable {
     public enum Pipeline: Hashable, Sendable {
         case compute(String, constants: FunctionConstants = [:])
+        case rendering(String)
         case render(vertex: String, fragment: String, blend: PipelineBlendMode = .disabled, vertexConstants: FunctionConstants = [:])
     }
 
@@ -68,8 +69,7 @@ public enum EffectLibrary: Sendable {
             }
         let glyphs = GlyphRevealEffect.groupShader(phase: 0.5, radius: 2, grain: 0, vertical: false)
         let drawn = [EffectDraw.unchanged] + families.flatMap { family in draws(of: family) }
-        return [InlinePass.layer(glyphs, maxSampleOffset: .zero)] + drawn.flatMap { draw in [draw.inline, draw.limited(by: EffectLimit(), at: 0).inline] }
-            + effects.map { effect in effect.inlinePass(in: bounds.size, context: .idle, budget: .full) }
+        return [InlinePass.layer(glyphs, maxSampleOffset: .zero)] + drawn.map(\.inline) + effects.map { effect in effect.inlinePass(in: bounds.size, context: .idle, budget: .full) }
     }
 
     @concurrent internal static func prepare(_ pipelines: Set<Pipeline>, device: any MTLDevice, format: MTLPixelFormat) async throws(RenderingError) -> (renderer: Renderer, library: PipelineLibrary?)
@@ -83,6 +83,7 @@ public enum EffectLibrary: Sendable {
                 try RenderingError.checkCancellation()
                 switch pipeline {
                 case .compute(let function, let constants): _ = try await library.computePipeline(functionName: function, constantValues: constants, reflection: PipelineLibrary.bindingReflection)
+                case .rendering(let function): _ = try await renderer.pipelineLibrary().computePipeline(functionName: function, reflection: PipelineLibrary.bindingReflection)
                 case .render(let vertex, let fragment, let blend, let constants):
                     _ = try await library.renderPipeline(
                         vertexFunction: vertex, fragmentFunction: fragment, colorPixelFormats: [format], blendModes: [blend], vertexConstants: constants, reflection: PipelineLibrary.bindingReflection)

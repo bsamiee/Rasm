@@ -60,7 +60,7 @@ struct Edges {
 };
 
 struct Attribute {
-    std::variant<ON_Color, Fade, float, rhino_look_hatch, Edges, rhino_look_wireframe> value;
+    std::variant<ON_Color, Fade, float, rhino_look_hatch, Edges, rhino_look_wireframe, CDisplayPipelineMaterial> value;
 
     static auto wires(CDisplayPipelineAttributes& attrs, rhino_wireframe_lines lines) -> void {
         const auto shown = [lines](rhino_wireframe_lines kind) { return magic_enum::enum_flags_test(lines, kind); };
@@ -115,6 +115,13 @@ struct Attribute {
                 attrs.m_nMeshNakedEdgeThickness = wireframe.width;
                 attrs.SetSubDThicknessUsage(1U);
                 std::ranges::for_each(magic_enum::enum_values<CDisplayPipelineAttributes::SubDEdgeType>(), [&](auto edge) { attrs.SetSubDEdgeThickness(edge, static_cast<float>(wireframe.width)); });
+            },
+            [&](const CDisplayPipelineMaterial& material) {
+                std::ranges::for_each(values::borrowed(attrs.m_pMaterial), [&](CDisplayPipelineMaterial& drawn) {
+                    drawn = material;
+                    attrs.m_bUseObjectMaterial = true;
+                    attrs.ComputeMaterialHash();
+                });
             }
         });
     }
@@ -189,6 +196,9 @@ auto Look::append(const rhino_look_effect& spec) -> std::expected<void, values::
                     values::require(wire.width > 0, values::Rhino_error::out_of_range),
                     values::require(!wire.override_lines || wire.lines == rhino_wireframe_lines_none || magic_enum::enum_flags_contains(wire.lines), values::Rhino_error::invalid))
                     .and_then([&] { return style(wire); });
+            },
+            [&](magic_enum::enum_constant<rhino_look_kind_shaded>) {
+                return values::as<ON_Material>(data.material).and_then([&](const ON_Material& material) { return style(CDisplayPipelineMaterial{material}); });
             }
         });
 }

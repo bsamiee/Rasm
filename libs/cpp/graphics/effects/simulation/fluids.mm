@@ -182,7 +182,7 @@ auto simulation_fluid::cycled(std::size_t level, bool guessed) const -> std::vec
         const auto longest = longest_of(cells);
         const auto slowest = std::sin(std::numbers::pi / static_cast<double>(longest + 1U));
         const pressure_bottom_solve solve{.domain = domain, .sweeps = static_cast<std::uint32_t>(2U * longest), .relaxation = static_cast<float>(2.0 / (1.0 + slowest))};
-        const MTLSize lanes{std::min<std::size_t>(pressure_bottom_lanes, count_of(cells)), 1U, 1U};
+        const MTLSize lanes{pressure_bottom_lanes, 1U, 1U};
         const auto relaxed = static_cast<double>(solve.sweeps * count_of(cells));
         return std::vector{Pass{
             .kernel = {"pressure_bottom"},
@@ -230,7 +230,7 @@ auto simulation_fluid::transformed() const -> std::vector<Pass> {
 
 auto simulation_fluid::stepped(Schedule& schedule, double time, float interval) -> Outcome<> {
     const auto& [coarse, pressure, divergence, faces] = levels.front();
-    const auto& [fluid, air, fuel, force, sources, obstacles] = *scene;
+    const auto& [fluid, air, fuel, force, sources, obstacles, _] = *scene;
     const auto fine = extent(quantity);
     const auto fence = open(0U);
     const Argument placed{0U, bytes(fluid_step{.domain = domain, .fluid = fluid, .time = static_cast<float>(time), .interval = interval, .sources = sources.count, .obstacles = obstacles.count})};
@@ -279,7 +279,7 @@ auto simulation_fluid::driven(double start) const -> float {
         const bool active = static_cast<double>(drive.active.x) < start + static_cast<double>(resolution.frame) && start < static_cast<double>(drive.active.y);
         return active ? drive.speed / narrowest : 0.0F;
     };
-    return std::ranges::fold_left(scene->drives | std::views::transform(met), 0.0F, [](float held, float speed) static { return std::fmax(held, speed); });
+    return std::ranges::fold_left(scene->drives | std::views::transform(met), 0.0F, [](float held, float next) static { return std::fmax(held, next); });
 }
 
 auto simulation_fluid::framed(Schedule& schedule) -> Outcome<> {
@@ -389,7 +389,7 @@ auto simulation_fluid::draw(const fire_layer& layer, const simulation_drawing& d
                 };
                 const std::vector lit{
                     pass("fire_radiance", coarse, {blocks, quantity, hot, rows}, count_of(fine) / count_of(coarse)),
-                    pass("fire_illumination", coarse, {fluence, depths, blocks, quantity, hot, rows}, std::min<std::size_t>(count_of(coarse), fire_most_emitters) * std::max(layer.shadow_samples, 1U), MTLSize{4U, 4U, 2U}),
+                    pass("fire_illumination", coarse, {fluence, depths, blocks, quantity, hot, rows}, std::min<std::size_t>(count_of(coarse), fire_most_emitters) * std::clamp<std::size_t>(layer.shadow_samples, 1U, fire_most_block_samples), MTLSize{4U, 4U, 2U}),
                     pass("fire_volume", picture, {radiance, image(drawing.transmission), image(drawing.depth), quantity, hot, rows, fluence, depths}, layer.march.samples)
                 };
                 const auto bent = [&] { return std::vector{pass("fire_haze", picture, {image(drawing.deflection), nil, image(drawing.depth), quantity}, layer.march.samples)}; };

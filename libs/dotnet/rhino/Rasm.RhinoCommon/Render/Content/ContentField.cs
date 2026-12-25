@@ -77,6 +77,14 @@ public static class ContentField {
             state => value.Get(state),
             file: false);
 
+    public static ContentField<TState> Whole<TState, T>(string key) where TState : DomainType<TState, T> where T : notnull
+        => new(
+            key,
+            static (row, content, prompt, state) => Bound(row, content, prompt, state.To(), FieldTexture.None),
+            (field, _) => Conversions.Cast<T>(field.GetValue<T>(), key).Bind(TState.From),
+            static state => state.To(),
+            file: false);
+
     public static ContentField<TState> File<TState>(string key, Lens<TState, string> path) where TState : notnull
         => new(
             key,

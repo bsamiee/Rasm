@@ -1,3 +1,5 @@
+#include <filesystem>
+
 #include "graphics/effects/simulation/simulation.hpp"
 
 #include "graphics/effects/simulation/interface_digest.h"
@@ -30,7 +32,8 @@ auto simulation_library_open(uint64_t interface_digest,
     return reported(error, [&] {
         const auto open = [&](std::unique_ptr<Pipelines> pipelines) {
             return each(viewed(shaders, count), [&](const simulation_shaders& source) {
-                return source.path != nullptr ? pipelines->add([NSURL fileURLWithPath:@(source.path)]) : pipelines->add(viewed(static_cast<const std::byte*>(source.bytes), source.size));
+                return source.path != nullptr ? pipelines->add([NSURL fileURLWithFileSystemRepresentation:std::filesystem::path{source.path}.c_str() isDirectory:NO relativeToURL:nil])
+                                       : pipelines->add(viewed(static_cast<const std::byte*>(source.bytes), source.size));
             }).and_then([&] { return Machine::open(std::move(pipelines)); });
         };
         const auto queued = [&](std::unique_ptr<Machine> machine) {

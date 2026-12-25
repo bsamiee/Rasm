@@ -3,6 +3,7 @@
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
 #import <Metal/Metal.h>
+#include <simd/simd.h>
 
 #include <algorithm>
 #include <array>
@@ -99,10 +100,10 @@ struct Bench {
         return values;
     }
 
-    auto lit(const material_body& body, const Studio& studio, const material_shot& shot) const -> std::vector<Pixel> {
+    auto lit(std::initializer_list<material_shape> shapes, const Studio& studio, const material_shot& shot) const -> std::vector<Pixel> {
         constexpr NSUInteger side = 48;
         const auto gathered = texture(side);
-        const auto held = scene(body);
+        const auto held = scene({.shapes = shapes.begin(), .shape_count = shapes.size()});
         const material_picture picture{.radiance = (__bridge void*)gathered, .normals = nullptr, .diffuse = nullptr, .specular = nullptr, .depths = nullptr, .motions = nullptr, .roughness = nullptr};
         const material_error* error = nullptr;
         REQUIRE(material_scene_light(held.get(), studio.get(), &shot, &picture, scheduling_pace_shared, &error) == material_status_done);
@@ -137,14 +138,8 @@ auto shot_from(simd_float3 eye, float reach, std::uint32_t samples) -> material_
     return {.camera = camera, .previous = camera, .jitter = {unset, unset}, .frame = 0, .samples = samples, .bounces = 32, .scatterings = 64, .seed = 3, .brightest = std::numeric_limits<float>::infinity(), .white_luminance = 1, .exterior_ior = 1};
 }
 
-auto body_of(material_form form, const material_texel& texel, float side) -> material_body {
-    return {
-        .maps = {.uniform_texel = texel, .rows = nullptr, .row_mask = 0, .extent = {side, side}},
-        .relief = {.form = form, .columns = 130, .rows = 130, .height_slice = 0, .extent = {}, .origin = {0, 0}, .size = {side, side}, .thickness = 0.1F * side, .rounding = 0.2F, .height = 0, .reserved = 0},
-        .positions = nullptr,
-        .strands = nullptr,
-        .strand_count = 0
-    };
+auto shape_of(material_form form, const material_texel& texel, float side) -> material_shape {
+    return {.maps = {.uniform_texel = texel, .extent = {side, side}}, .relief = {.form = form, .columns = 130, .rows = 130, .size = {side, side}, .thickness = 0.1F * side, .rounding = 0.2F}};
 }
 
 auto mean_where(std::span<const Pixel> pixels, auto chosen) -> float {
@@ -174,7 +169,7 @@ TEST_CASE("A body that absorbs nothing vanishes in uniform light, whatever it is
     std::ranges::for_each(std::array{material_form_sphere, material_form_cube}, [&](material_form form) {
         std::ranges::for_each(substances, [&](const Substance& substance) {
             CAPTURE(form, substance.name);
-            const auto seen = bench.lit(body_of(form, substance.texel, 1), room, shot_from({1.1F, -1.7F, 1.2F}, 0.12F, 64));
+            const auto seen = bench.lit({shape_of(form, substance.texel, 1)}, room, shot_from(simd_float3{1.1F, -1.7F, 1.2F}, 0.12F, 64));
             CHECK_THAT(mean_where(seen, [](const Pixel& pixel) static { return pixel[3] > 0.5F; }), WithinAbs(1.0F, 0.02F));
         });
     });
@@ -184,15 +179,15 @@ TEST_CASE("A slope that falls to the right turns its light side to a lamp on the
     const Bench bench;
     const metal_light lamp{.picture = {}, .shape = metal_light_shape_distant, .focus = 0, .center = {1, 0, 1}, .angular_radius = 0.02F, .across = {}, .reserved = 0, .up = {}, .reserved_up = 0, .radiance = {1, 1, 1}, .reserved_radiance = 0};
     const auto room = bench.studio({.lights = &lamp, .light_count = 1, .backdrop = {.horizon_width = 0.1F, .softbox_width = 0.1F}});
-    const auto lit = [&](packed_float2 slope) {
+    const auto lit = [&](float across, float down) {
         auto texel = changed([](auto& surface) { surface.specular.w = 0; });
-        texel.slope = texel.coat_slope = slope;
-        return mean_where(bench.lit(body_of(material_form_plane, texel, 1), room, shot_from({0, 0, 1}, 0.01F, 16)), [](const Pixel&) static { return true; });
+        texel.slope = texel.coat_slope = packed_float2{across, down};
+        return mean_where(bench.lit({shape_of(material_form_plane, texel, 1)}, room, shot_from(simd_float3{0, 0, 1}, 0.01F, 16)), [](const Pixel&) static { return true; });
     };
-    const auto expected = [flat = lit({0, 0})](float across, float down) { return flat * (1 - across) / std::sqrt(1 + (across * across) + (down * down)); };
-    CHECK_THAT(lit({-0.3F, 0}), WithinRel(expected(-0.3F, 0), 0.02F));
-    CHECK_THAT(lit({0.3F, 0}), WithinRel(expected(0.3F, 0), 0.02F));
-    CHECK_THAT(lit({0, 0.4F}), WithinRel(expected(0, 0.4F), 0.02F));
+    const auto expected = [flat = lit(0, 0)](float across, float down) { return flat * (1 - across) / std::sqrt(1 + (across * across) + (down * down)); };
+    CHECK_THAT(lit(-0.3F, 0), WithinRel(expected(-0.3F, 0), 0.02F));
+    CHECK_THAT(lit(0.3F, 0), WithinRel(expected(0.3F, 0), 0.02F));
+    CHECK_THAT(lit(0, 0.4F), WithinRel(expected(0, 0.4F), 0.02F));
 }
 
 TEST_CASE("A softbox over a matte plane gives the light its size, distance and radiance state", "[gpu][materials][lighting]") {
@@ -205,7 +200,7 @@ TEST_CASE("A softbox over a matte plane gives the light its size, distance and r
     };
     const auto room = bench.studio({.lights = &softbox, .light_count = 1, .backdrop = {.horizon_width = 0.1F, .softbox_width = 0.1F}});
     const auto matte = changed([](auto& surface) { surface.specular.w = 0; });
-    const auto seen = bench.lit(body_of(material_form_plane, matte, 1), room, shot_from({0, 0, 1}, 0.01F, 256));
+    const auto seen = bench.lit({shape_of(material_form_plane, matte, 1)}, room, shot_from(simd_float3{0, 0, 1}, 0.01F, 256));
     const float slope = half / std::hypot(half, distance);
     const float form = 4 * std::numbers::inv_pi_v<float> * slope * std::atan(slope);
     CHECK_THAT(mean_where(seen, [](const Pixel&) static { return true; }), WithinRel(radiance * form, 0.02F));
@@ -221,13 +216,14 @@ TEST_CASE("A preview shows every view of a formed material, and refuses a pictur
     const material_graph graph{.nodes = &node, .count = 1, .formed = 0};
     const Owned<material_program, material_program_destroy> program{made<material_program>([&](auto value, auto error) { return material_program_create(bench.library.get(), &graph, value, error); })};
     constexpr std::size_t side = 48;
+    const material_sheet_layer layer{.program = program.get(), .center = {}, .turn = {}};
     auto sheet = material_sheet_quick;
     sheet.texels = 256;
     sheet.cells = 128;
     sheet.shot.samples = 8;
     const auto preview = [&](id<MTLTexture> picture) {
         const material_error* error = nullptr;
-        const auto status = material_program_preview(program.get(), &sheet, nullptr, (__bridge void*)picture, &error);
+        const auto status = material_sheet_preview(&layer, 1, &sheet, nullptr, (__bridge void*)picture, &error);
         material_error_destroy(error);
         return status;
     };

@@ -78,21 +78,12 @@ TEST_CASE("Walls hide the sky through a periodic or mirrored edge and none stand
         const auto sky = image.pass("relief_exposure", {walls}, {image.uniform(Relief_exposure{.domain = domain, .radius = 4.0F, .slices = 16U, .steps = 24U})});
         const auto seen = sky[turned ? ((side - 1U) * side) + (side / 2U) : ((side / 2U) * side) + side - 1U][3];
         CAPTURE(across, turned, seen);
-        CHECK((seen < 0.5F) == hidden);
+        CHECK((seen < 0.4F) == hidden);
     });
 }
 
-TEST_CASE("Principal curvatures separate ridges, corners, valleys and pits of a quadric and point along the most convex", "[gpu][relief]") {
-    struct Form {
-        std::array<double, 2> bend;
-        std::array<float, 4> landforms;
-    };
-
-    const auto [bend, landforms] = GENERATE(Form{{0.02, 0.0}, {0.02F, 0.0F, 0.0F, 0.0F}},
-        Form{{0.02, 0.02}, {0.0F, 0.02F, 0.0F, 0.0F}},
-        Form{{0.0, -0.02}, {0.0F, 0.0F, 0.02F, 0.0F}},
-        Form{{-0.02, -0.02}, {0.0F, 0.0F, 0.0F, 0.02F}},
-        Form{{0.02, -0.01}, {0.02F, 0.0F, 0.01F, 0.0F}});
+TEST_CASE("Principal curvatures of a quadric come back in order and point along the most convex", "[gpu][relief]") {
+    const auto [first, second] = GENERATE(table<double, double>({{0.02, 0.0}, {0.02, 0.02}, {0.0, -0.02}, {-0.02, -0.02}, {0.02, -0.01}}));
     const double angle = GENERATE(0.0, 0.6);
     constexpr auto side = 17UZ;
     with_image(side, side, [&](const Image& image) {
@@ -101,29 +92,13 @@ TEST_CASE("Principal curvatures separate ridges, corners, valleys and pits of a 
             const double v = static_cast<double>(y) - (side / 2);
             const double across = (u * std::cos(angle)) + (v * std::sin(angle));
             const double down = (v * std::cos(angle)) - (u * std::sin(angle));
-            return std::array{static_cast<float>(-0.5 * ((bend[0] * across * across) + (bend[1] * down * down))), 0.0F, 0.0F, 1.0F};
+            return std::array{static_cast<float>(-0.5 * ((first * across * across) + (second * down * down))), 0.0F, 0.0F, 1.0F};
         });
         const Relief_curvature settings{.domain = {.texel_size = {1.0F, 1.0F}, .across = metal_wrap_mode_code_clamp, .down = metal_wrap_mode_code_clamp}, .radius = 1.0F};
-        const auto principal = Relief_passes{image}.target();
-        const auto measured = image.pass("relief_curvature", {heights, principal}, {image.uniform(settings)});
-        const auto [most, least, x, y] = checked(image.gpu.read_texture<std::array<float, 4>>(principal))[(side * side) / 2];
-        CAPTURE(bend[0], bend[1], angle);
-        CHECK_THAT(measured[(side * side) / 2], Catch::Matchers::RangeEquals(landforms, test::Tolerance{1e-5}));
-        CHECK_THAT((std::array{most, least}), Catch::Matchers::RangeEquals(bend, test::Tolerance{1e-5}));
-        CHECK((bend[0] - bend[1] < 1e-9 || std::abs((double{x} * std::cos(angle)) + (double{y} * std::sin(angle))) > 0.999));
-    });
-}
-
-TEST_CASE("Doses saturate and answer landform, facing and occlusion apart", "[gpu][relief]") {
-    with_image(1U, 1U, [](const Image& image) static {
-        const Relief_doses settings{.doses = {{.landforms = {2.0F, 0.0F, 0.0F, 0.0F}, .facing = {}, .occlusion = 0.0F},
-                                        {.landforms = {}, .facing = {0.0F, 1.0F, 0.0F}, .occlusion = 0.0F},
-                                        {.landforms = {}, .facing = {}, .occlusion = 4.0F},
-                                        {.landforms = {0.0F, -9.0F, 0.0F, 0.0F}, .facing = {0.0F, -1.0F, 0.0F}, .occlusion = 0.0F}}};
-        const auto covered = image.pass("relief_doses",
-            {image.solid({0.5F, 1.0F, 0.0F, 0.0F}), image.solid({0.0F, 0.0F, 1.0F, 0.75F}), image.solid({0.0F, 0.6F, 0.8F, 1.0F})},
-            {image.uniform(settings)});
-        CHECK_THAT(covered.front(), Catch::Matchers::RangeEquals(std::array{1.0 - std::exp(-1.0), 1.0 - std::exp(-0.6), 1.0 - std::exp(-1.0), 0.0}, test::Tolerance{1e-5}));
+        const auto [most, least, x, y] = image.pass("relief_curvature", {heights}, {image.uniform(settings)})[(side * side) / 2];
+        CAPTURE(first, second, angle);
+        CHECK_THAT((std::array{most, least}), Catch::Matchers::RangeEquals(std::array{first, second}, test::Tolerance{1e-5}));
+        CHECK((first - second < 1e-9 || std::abs((double{x} * std::cos(angle)) + (double{y} * std::sin(angle))) > 0.999));
     });
 }
 

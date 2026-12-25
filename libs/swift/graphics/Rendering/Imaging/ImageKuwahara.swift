@@ -27,11 +27,11 @@ public enum ImageKuwahara: Sendable {
         let stretch = 1 + eccentricity
         let peak = max(abs(radius), abs(radius * least))
         try RenderingError.require(
-            radius.isFinite && radius >= 0 && least.isFinite && (0...Float((limit - 1) / 6)).contains(uniformity) && sharpness.isFinite && sharpness >= 0 && stretch.isFinite && stretch > 0
+            radius.isFinite && radius >= 0 && least.isFinite && sharpness.isFinite && sharpness >= 0 && stretch.isFinite && stretch > 0
                 && peak * max(stretch, 1 / stretch) <= Float(limit) && finish.isValid, .parameters)
         let tensor = try ImageGPU.surface(target)
         let gradients = ImageGPU.kernel("structure_tensor", into: tensor, reading: [source])
-        let smoothing = try ImageConvolution.smooth(Double(uniformity), in: tensor, maximumReach: (limit - 1) / 2)
+        let smoothing = try ImageConvolution.smooth(Double(uniformity), in: tensor)
         let settings = ImageGPU.attach(
             KuwaharaSectorParameters(radius: .init(coverage: .init(), value: radius, least: least), sharpness: sharpness, eccentricity: eccentricity, finish: finish), [(\.radius.coverage, coverage)])
         let resolve = ImageGPU.kernel("kuwahara_sectors", into: target, reading: [source, tensor], buffers: [.value(settings)], indirectReads: reads)

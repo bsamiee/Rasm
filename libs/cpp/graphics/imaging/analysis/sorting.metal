@@ -80,13 +80,13 @@ static inline auto lanes_alike(const uint digit, const bool held) -> uint {
     const uint2 group [[threadgroup_position_in_grid]],
     const uint lane [[thread_index_in_threadgroup]],
     const uint2 dimensions [[threads_per_threadgroup]]) {
-    const uint threads = dimensions.x * dimensions.y;
+    const Worker worker{lane, dimensions.x * dimensions.y};
     const uint width = input.get_width();
     const uint levels = metal::min(word_bits - metal::clz(metal::max(width, 2U) - 1U), row_levels);
     const uint size = 1U << levels;
     const uint shift = word_bits + levels;
     const ulong carried = (4UL << shift) - 1UL;
-    each_share<sort_row_texels>(size, lane, threads, [&](const uint x) {
+    each_share<sort_row_texels>(size, worker, [&](const uint x) {
         const Row_key key = row_key(x < width ? keys.read(uint2(x, group.y)) : float4(0.0F), channel);
         const uint segment = (key.opens || x >= width ? (x + 1U) << 2U : 0U) | key.place;
         row[x] = as_type<uint2>((ulong(segment) << shift) | (ulong(key.rank) << levels) | ulong(x));
@@ -94,7 +94,7 @@ static inline auto lanes_alike(const uint digit, const bool held) -> uint {
     metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
     each(Steps<row_levels>(channel == 0 ? levels : 0U), [&](const uint level) {
         const uint offset = 1U << level;
-        each_share<sort_row_texels>(size / 2U, lane, threads, [&](const uint k) {
+        each_share<sort_row_texels>(size / 2U, worker, [&](const uint k) {
             const uint mid = 2U * (k & ~(offset - 1U)) + offset;
             const uint x = mid + (k & (offset - 1U));
             const ulong key = as_type<ulong>(row[x]);
@@ -107,7 +107,7 @@ static inline auto lanes_alike(const uint digit, const bool held) -> uint {
         const uint block = 2U << level;
         each(Steps<row_levels>(level + 1U), [&](const uint step) {
             const uint gap = block >> (step + 1U);
-            each_share<sort_row_texels>(size / 2U, lane, threads, [&](const uint k) {
+            each_share<sort_row_texels>(size / 2U, worker, [&](const uint k) {
                 const uint x = k + (k & ~(gap - 1U));
                 const uint2 a = row[x];
                 const uint2 b = row[x + gap];
@@ -118,7 +118,7 @@ static inline auto lanes_alike(const uint digit, const bool held) -> uint {
             metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
         });
     });
-    each_share<sort_row_texels>(width, lane, threads, [&](const uint x) { output.write(input.read(uint2(uint(as_type<ulong>(row[x])) & (size - 1U), group.y)), uint2(x, group.y)); });
+    each_share<sort_row_texels>(width, worker, [&](const uint x) { output.write(input.read(uint2(uint(as_type<ulong>(row[x])) & (size - 1U), group.y)), uint2(x, group.y)); });
 }
 
 [[kernel]] void row_ranks(const metal::texture2d<float, metal::access::read> keys [[texture(0)]],

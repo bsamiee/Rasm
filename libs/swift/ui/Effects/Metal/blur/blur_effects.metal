@@ -12,7 +12,6 @@
 
 namespace {
 
-constexpr metal::sampler corner_clamp(metal::coord::normalized, metal::address::clamp_to_edge);
 constexpr metal::sampler linear_clamp(metal::coord::normalized, metal::filter::linear, metal::address::clamp_to_edge);
 constexpr metal::sampler mip_clamp(metal::coord::normalized, metal::filter::linear, metal::mip_filter::linear, metal::address::clamp_to_edge);
 
@@ -20,22 +19,9 @@ constexpr metal::sampler mip_clamp(metal::coord::normalized, metal::filter::line
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-enum class Blur_pass { filtered, karis, downsample, upsample };
+enum class Blur_pass { filtered, downsample, upsample };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-static inline auto blur_corners(const metal::texture2d<float> image, const float2 uv, const shader_texture_channel channel) -> float4 {
-    switch (channel) {
-    case shader_texture_channel_red:
-        return image.gather(corner_clamp, uv, int2(0), metal::component::x);
-    case shader_texture_channel_green:
-        return image.gather(corner_clamp, uv, int2(0), metal::component::y);
-    case shader_texture_channel_blue:
-        return image.gather(corner_clamp, uv, int2(0), metal::component::z);
-    case shader_texture_channel_alpha:
-        return image.gather(corner_clamp, uv, int2(0), metal::component::w);
-    }
-}
 
 static inline auto blur_raster_coverage(const metal::texture2d<float> image, const float2 uv, const float2 extent, const shader_blur_raster field) -> float {
     const float2 size = field.extent.zw;
@@ -45,8 +31,12 @@ static inline auto blur_raster_coverage(const metal::texture2d<float> image, con
         const float2 share = local - corner;
         const float2 low = (1.0F - share) * float2(corner >= 0.0F);
         const float2 high = share * float2(corner + 1.0F < size);
-        const float4 weights = float4(low.x, high.x, high.x, low.x) * float4(high.y, high.y, low.y, low.y);
-        const float4 corners = blur_corners(image, (field.extent.xy + corner + 1.0F) / float2(texture_extent(image)), field.channel);
+        const auto pair = [&, at = int2(field.extent.xy + corner)](const int row) {
+            const auto texels = image.block_read<2, 1>(edge_texels, at, int2(0, row));
+            return float2(texels.value<0, 0>()[field.channel], texels.value<1, 0>()[field.channel]);
+        };
+        const float4 weights = float4(low.x, high.x, low.x, high.x) * float4(low.yy, high.yy);
+        const float4 corners(pair(0), pair(1));
         const float value = metal::dot(corners, weights);
         const float covered = metal::dot(weights, float4(1.0F));
         const float edge = field.feather * 0.5F;
@@ -94,6 +84,8 @@ struct Blur_surface {
 
     auto gamut() const -> metal_working_gamut { return p3() ? display_p3_gamut : rec709_gamut; }
 
+    auto srgb(const float4 color) const -> float4 { return p3() ? float4(display_p3_to_srgb * color.rgb, color.a) : color; }
+
     auto raw() const -> float4 { return source.read(place + frame.origin); }
 
     auto original() const -> float4 { return frame.aligned != 0U ? blur_linear_source(raw(), frame.source_encoding) : blur_sample(source, uv); }
@@ -125,13 +117,13 @@ struct Blur_surface {
     }
 
     auto measured(const shader_varying radius) const -> float {
-        const Coverage_place at{bounds(), position(), frame.pixel_length, p3() ? metal_display_encoding_linear_display_p3 : metal_display_encoding_linear_srgb, {}};
+        const Site at{bounds(), position(), frame.pixel_length, p3() ? metal_display_encoding_linear_display_p3 : metal_display_encoding_linear_srgb, {}};
         const auto rastered = [&] { return varied(radius.value, radius.least, coverage_value(radius.coverage, blur_raster_coverage(radius_field, uv, frame.extent, frame.radius_field))); };
         return frame.radius_field.extent.z > 0.0F ? rastered() : varied(radius, at, [&] { return half4(original()); });
     }
 
     auto tinted(const float4 color, const shader_backdrop_blur record) const -> float4 {
-        const float4 toned = blur_tint(p3() ? float4(display_p3_to_srgb * color.rgb, color.a) : color, record, frame.tint);
+        const float4 toned = blur_tint(srgb(color), record, frame.tint);
         return p3() ? float4(srgb_to_display_p3 * toned.rgb, toned.a) : toned;
     }
 
@@ -143,13 +135,11 @@ struct Blur_surface {
     }
 
     auto drawn(const shader_blur_stage record, const Blur_pass pass) const -> float4 {
-        const auto response = [&](const float4 color) { return record.karis != 0U ? karis_weight(p3() ? float4(display_p3_to_srgb * color.rgb, color.a) : color) : 1.0F; };
+        const auto response = [&](const float4 color) { return record.karis != 0U ? karis_weight(srgb(color)) : 1.0F; };
         return resolved(record.radius >= 0.0F, [&] {
             const auto tap = taps(frame.edge);
-            const float2 spacing(record.radius);
-            return pass == Blur_pass::karis        ? blur_karis(tap, position(), spacing, response)
-                   : pass == Blur_pass::downsample ? blur_kawase<false>(tap, position(), spacing)
-                                                   : blur_kawase<true>(tap, position(), spacing);
+            const auto beside = [&](const float2 offset, const float weight) { return tap(position() + offset, weight); };
+            return pass == Blur_pass::upsample ? blur_average(kawase_ring(beside, float2(-record.radius))) : blur_karis(tap, position(), float2(record.radius), response, record.outer);
         });
     }
 };
@@ -179,7 +169,7 @@ struct Blur_surface {
     const uint2 gid [[thread_position_in_grid]]) {
     const float2 point = (float2(gid) + 0.5F) * frame.pixel;
     const float2 extent = float2(texture_extent(output)) * frame.pixel;
-    const Coverage_place at{float4(0.0F, 0.0F, extent), point, frame.pixel, frame.encoding, image};
+    const Site at{float4(0.0F, 0.0F, extent), point, frame.pixel, frame.encoding, image};
     const float spread = metal::abs(varied(radius, at, [&] { return source.read(gid); })) / frame.pixel;
     output.write(float4(spread), gid);
 }
@@ -205,8 +195,6 @@ INSTANTIATE_KERNEL("blur_surface_copy", blur_surface, uint);
 INSTANTIATE_KERNEL("blur_surface_field", blur_surface, shader_field_blur);
 INSTANTIATE_KERNEL("blur_surface_backdrop", blur_surface, shader_backdrop_blur);
 INSTANTIATE_KERNEL("blur_surface_directional", blur_surface, shader_directional_blur);
-INSTANTIATE_KERNEL("blur_surface_spectral", blur_surface, shader_spectral_blur);
 INSTANTIATE_KERNEL("blur_surface_gaussian", blur_surface, shader_gaussian_blur);
-INSTANTIATE_KERNEL("blur_surface_karis", blur_surface, shader_blur_stage, Blur_pass::karis);
 INSTANTIATE_KERNEL("blur_surface_downsample", blur_surface, shader_blur_stage, Blur_pass::downsample);
 INSTANTIATE_KERNEL("blur_surface_upsample", blur_surface, shader_blur_stage, Blur_pass::upsample);

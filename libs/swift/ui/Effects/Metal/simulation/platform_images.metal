@@ -4,6 +4,7 @@
 #include "graphics/shading/hash.h"
 #include "graphics/shading/instantiation.h"
 #include "graphics/shading/primitives.h"
+#include "graphics/shading/projections.h"
 #include "graphics/shading/random/sequences.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -23,23 +24,27 @@ template <typename Depth>
     metal::texture2d<float, metal::access::write> reactive [[texture(1)]],
     Depth depth [[texture(2)]],
     metal::texture2d<uint, metal::access::read> object_ids [[texture(3)]],
-    constant metal::float4x4& inverse_view_projection [[buffer(0)]],
-    constant metal::float4x4& previous_view_projection [[buffer(1)]],
+    constant metal_depth_view& current [[buffer(0)]],
+    constant metal_camera_parameters& previous [[buffer(1)]],
     const device metal::float4x4* const previous_from_current [[buffer(2)]],
     const device float* const reactivity [[buffer(3)]],
     constant uint& objects [[buffer(4)]],
-    constant float2& current_jitter [[buffer(5)]],
     const uint2 gid [[thread_position_in_grid]]) {
-    const float2 extent(motion.get_width(), motion.get_height());
-    const float2 center = float2(gid) + 0.5F - current_jitter;
-    const float2 projected = (center / extent - 0.5F) * float2(2.0F, -2.0F);
-    const float4 current = inverse_view_projection * float4(projected, depth_at(depth, gid), 1.0F);
+    const metal_camera_parameters camera = current.camera;
+    const metal_depth_coding meters = current.depth;
+    const float2 steady = shading::sample_position(gid) - float2(current.jitter);
+    const float center = meters(depth_at(depth, gid));
+    const bool surface = metal::isfinite(center);
     const uint id = object_ids.read(gid).r;
-    const float4 previous = previous_view_projection * previous_world(current, id, previous_from_current, objects);
-    const bool valid = previous.w > 0.0F && previous.z >= 0.0F && previous.z <= previous.w && metal::all(metal::isfinite(previous));
-    const float2 reprojected = valid ? (previous.xy / previous.w * float2(0.5F, -0.5F) + 0.5F) * extent : center;
-    const float alert = valid && metal::all(reprojected >= 0.0F) && metal::all(reprojected < extent) ? (id < objects ? reactivity[id] : 0.0F) : 1.0F;
-    motion.write(float4(reprojected - center, 0.0F, 0.0F), gid);
+    const auto placed = [&] {
+        const float4 world(world_point(camera, steady, surface ? center : 1.0F), 1.0F);
+        return camera_pixel(previous, previous_world(world, id, previous_from_current, objects));
+    };
+    const bool near = surface || camera.lens.kind == metal_projection_code_orthographic;
+    const float2 before = (near ? placed() : distant(previous, world_ray(camera, steady).direction)).point;
+    const bool valid = present(before);
+    const float alert = valid && shading::inside_extent(before, texture_extent(motion)) ? (id < objects ? reactivity[id] : 0.0F) : 1.0F;
+    motion.write(float4(valid ? before - steady : float2(0.0F), 0.0F, 0.0F), gid);
     reactive.write(float4(metal::saturate(alert)), gid);
 }
 

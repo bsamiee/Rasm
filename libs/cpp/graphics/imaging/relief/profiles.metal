@@ -62,6 +62,7 @@
     metal_table_texture curve [[texture(3)]],
     constant Relief_profile& profile [[buffer(0)]]) {
     const uint2 pixel = grid_position();
-    const float4 held = metal::is_null_texture(properties) ? float4(0.0F) : properties.read(pixel);
-    output.write(float4(held.r + profile_height(curve, profile, distances.read(pixel).r), held.gba), pixel);
+    const float4 held = read_or(properties, pixel, float4(0.0F));
+    const float place = metal::saturate((distances.read(pixel).r - profile.start) / profile.width);
+    output.write(held + float4(profile.rise * ramp_sample(curve, 0U, profile.entries, 0.0F, place).r, float3(0.0F)), pixel);
 }

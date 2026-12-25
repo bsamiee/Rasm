@@ -71,7 +71,9 @@ template <int Axis = 0, int L>
 
 template <int L>
 [[gnu::always_inline]] static inline auto hashed(const metal::vec<int, L> cell, const uint field) -> uint4 {
-    const uint4 lanes = mixed_cell(field, as_type<metal::vec<uint, L>>(cell)) * uint4(1U, 0x9E3779B9U, 0x85EBCA77U, 0xC2B2AE3DU);
+    constexpr uint golden_ratio = 0x9E3779B9U;
+    constexpr uint square_root = 0x6A09E667U;
+    const uint4 lanes = mixed_cell(field * golden_ratio + square_root, as_type<metal::vec<uint, L>>(cell)) * uint4(1U, golden_ratio, 0x85EBCA77U, 0xC2B2AE3DU);
     return lanes ^ (lanes >> 16U);
 }
 
@@ -157,5 +159,6 @@ static inline auto unit_draws(const metal::vec<int, L> cell, const uint field) -
     return unit_draws(hashed(cell, field));
 }
 
-[[gnu::always_inline]] static inline auto normal_draws(const int4 cell, const uint field) -> float4 { return normal_quantile(unit_draws(cell, field)); }
+template <int L>
+[[gnu::always_inline]] static inline auto normal_draws(const metal::vec<int, L> cell, const uint field) -> float4 { return normal_quantile(unit_draws(cell, field)); }
 #endif

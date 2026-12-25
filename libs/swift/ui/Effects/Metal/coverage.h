@@ -13,12 +13,38 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-struct Coverage_place {
+struct Site {
     float4 bounds;
     float2 position;
     float pixel;
     metal_display_encoding encoding;
     metal::texture2d<half> image;
+    half4 color = half4(0.0H);
+    const device half4* colors = nullptr;
+    const device uchar* payload = nullptr;
+
+    auto extent() const -> float2 { return metal::max(bounds.zw, float2(1e-4F)); }
+
+    auto uv() const -> float2 { return (position - bounds.xy) / extent(); }
+
+    auto centered() const -> float2 { return position - bounds.xy - 0.5F * bounds.zw; }
+
+    auto half_size() const -> float2 { return 0.5F * extent(); }
+
+    auto center() const -> half4 { return color; }
+
+    auto straight(const uint index) const -> float4 { return unpremultiply(float4(colors[index])); }
+
+    auto light(const uint index) const -> float3 { return display_decoded(straight(index).rgb, encoding); }
+
+    auto linear(const half4 stored) const -> float4 { return display_decoded_premultiplied(float4(stored), encoding); }
+
+    auto shown(const float4 light) const -> half4 { return half4(display_encoded_premultiplied(light, encoding)); }
+
+    template <typename T>
+    auto items() const -> const device T* {
+        return reinterpret_cast<const device T*>(payload);
+    }
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -35,8 +61,8 @@ static inline auto fitted_coverage_uv(const shader_coverage_kind fit, const floa
 }
 
 template <typename Color>
-static inline auto covered(const shader_coverage field, const Coverage_place at, const Color color) -> float {
-    const float2 uv = swiftui_normalized_uv(at.position, at.bounds);
+static inline auto covered(const shader_coverage field, const Site at, const Color color) -> float {
+    const float2 uv = at.uv();
     const float2 local = at.position - at.bounds.xy;
     const float side = metal::max(metal::min(at.bounds.z, at.bounds.w), 1e-4F);
     const float2 point = (local - 0.5F * at.bounds.zw) / side;
@@ -45,7 +71,8 @@ static inline auto covered(const shader_coverage field, const Coverage_place at,
         return safe_div(metal::dot(uv - field.shape.xy, axis), metal::length_squared(axis), 0.0F);
     };
     const auto rounded = [&] {
-        const float distance = sdf_continuous_squircle(local - field.shape.xy * at.bounds.zw, field.shape.zw * at.bounds.zw, field.radius * side);
+        const float2 offset = local - field.shape.xy * at.bounds.zw;
+        const float distance = rounded_rectangle(offset.x, offset.y, field.shape.zw * at.bounds.zw, field.radius * side, true);
         return 1.0F - metal::smoothstep(-0.5F, 0.5F, distance / metal::max(field.feather * side, 1e-4F));
     };
     const auto clouded = [&] { return metal::smoothstep(-0.16F, 0.16F, fbm((point - field.shape.zw) / field.shape.x, {field.shape.y - 1.0F, 0.5F, 2.0F}, field.seed)); };
@@ -69,12 +96,6 @@ static inline auto covered(const shader_coverage field, const Coverage_place at,
         };
         return scatter_covered(scatter, 1.0F, point, at.pixel / side, [](const metal_varying_parameters number, const float2) __attribute__((always_inline)) { return number.value; });
     };
-    const auto lit = [&] {
-        const float level = srgb_encoded(float3(straight_luma(display_decoded_premultiplied(float4(color()), at.encoding)))).x;
-        const float2 inside = metal::saturate(1.0F + float2(level - field.shape.x, field.shape.y - level) / metal::max(field.feather, 1e-4F));
-        const float2 eased = inside * inside * (3.0F - 2.0F * inside);
-        return eased.x * eased.y;
-    };
     const auto imaged = [&] {
         constexpr metal::sampler linear(metal::coord::normalized, metal::address::clamp_to_zero, metal::filter::linear);
         return float(at.image.sample(linear, fitted_coverage_uv(field.kind, uv, at.bounds.zw, float2(at.image.get_width(), at.image.get_height()))).a);
@@ -87,7 +108,7 @@ static inline auto covered(const shader_coverage field, const Coverage_place at,
             return ramped();
         case shader_coverage_kind_focal: {
             const float2 offset = (local - field.shape.xy * at.bounds.zw) / side;
-            const float distance = field.shape.z > 0.0F && field.radius > 0.0F ? superellipse(offset, float2(field.radius / field.shape.z, field.radius), 2.0F) : metal::abs(offset.y) - field.radius;
+            const float distance = field.shape.z > 0.0F && field.radius > 0.0F ? superellipse(float2(field.radius / field.shape.z, field.radius), 2.0F)(offset.x, offset.y).distance : metal::abs(offset.y) - field.radius;
             return defocus_fraction(distance, field.feather, field.shape.w);
         }
         case shader_coverage_kind_rounded:
@@ -97,7 +118,7 @@ static inline auto covered(const shader_coverage field, const Coverage_place at,
         case shader_coverage_kind_clusters:
             return clustered();
         case shader_coverage_kind_light:
-            return lit();
+            return light_coverage(field, display_decoded_premultiplied(float4(color()), at.encoding));
         case shader_coverage_kind_stretched:
         case shader_coverage_kind_contained:
         case shader_coverage_kind_covering:
@@ -108,7 +129,7 @@ static inline auto covered(const shader_coverage field, const Coverage_place at,
 }
 
 template <typename Color>
-static inline auto varied(const shader_varying number, const Coverage_place at, const Color color) -> float {
+static inline auto varied(const shader_varying number, const Site at, const Color color) -> float {
     return varied(number.value, number.least, covered(number.coverage, at, color));
 }
 
@@ -116,7 +137,7 @@ static inline auto varied(const shader_varying number, const Coverage_place at, 
 
 template <typename Color>
 struct Scatter_reader {
-    Coverage_place frame;
+    Site frame;
     shader_scatter placement;
     packed_float2 center;
     packed_float2 scale;
@@ -124,18 +145,17 @@ struct Scatter_reader {
 
     [[gnu::always_inline]] auto at(const shader_coverage coverage, const metal_varying_parameters number, const float2 site) const -> float {
         const float2 position = metal::fma(site, float2(scale), float2(center));
-        const Coverage_place place{frame.bounds, position, frame.pixel, frame.encoding, frame.image};
-        return number.least == 1.0F ? number.value : varied(number.value, number.least, covered(coverage, place, [sample = color, position] { return sample(position); }));
+        return number.least == 1.0F ? number.value : varied(number.value, number.least, covered(coverage, with<&Site::position>(frame, position), [sample = color, position] { return sample(position); }));
     }
 };
 
 template <typename Color>
-static inline auto scatter_reader(const shader_scatter placement, const Coverage_place frame, const Color color, const float2 center, const float2 scale) -> Scatter_reader<Color> {
+static inline auto scatter_reader(const shader_scatter placement, const Site frame, const Color color, const float2 center, const float2 scale) -> Scatter_reader<Color> {
     return {frame, placement, packed_float2(center), packed_float2(scale), color};
 }
 
 template <typename Color>
-static inline auto scatter_reader(const shader_scatter placement, const Coverage_place frame, const Color color) -> Scatter_reader<Color> {
+static inline auto scatter_reader(const shader_scatter placement, const Site frame, const Color color) -> Scatter_reader<Color> {
     return scatter_reader(placement, frame, color, swiftui_rect_center(frame.bounds), float2(metal::min(frame.bounds.z, frame.bounds.w)));
 }
 

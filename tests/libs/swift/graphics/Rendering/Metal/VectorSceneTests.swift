@@ -15,20 +15,15 @@ private func rectangle(x: Float, y: Float, width: Float, height: Float) -> [Vect
     return zip(corners, corners.dropFirst() + [corners[0]]).map { start, end in .line(start, end) }
 }
 
-private func expectDrawn(
-    _ scene: VectorScene, width: Int, height: Int, within tolerance: Float, sourceLocation: SourceLocation = #Testing::sourceLocation, expected: (_ x: Int, _ y: Int) -> SIMD4<Float>
-) async throws {
+private func drawn(_ scene: VectorScene, width: Int, height: Int) async throws -> [[SIMD4<Float>]] {
     let device = try MetalDevice.current
     let computed = try device.makeTexture(width: width, height: height, pixelFormat: .rgba16Float, usage: .shaderWrite)
     let rasterized = try device.makeTexture(width: width, height: height, pixelFormat: .rgba16Float, usage: .renderTarget)
     _ = try await Renderer.shared(for: device).run([.vector(scene, into: computed), .vector(scene, into: rasterized)])
-    let picture = (0..<(width * height)).map { expected($0 % width, $0 / width) }
-    try ["compute": computed, "raster": rasterized].forEach { route, target in
-        let pixels = try target.texels(as: SIMD4<Float16>.self).map(SIMD4<Float>.init)
-        let wrong = zip(pixels, picture).enumerated().first { _, pair in pair.0.snapped(to: pair.1, within: tolerance) != pair.1 }
-        #expect(wrong == nil, "\(route) at (\((wrong?.offset ?? 0) % width), \((wrong?.offset ?? 0) / width))", sourceLocation: sourceLocation)
-    }
+    return try [computed, rasterized].map { target in try target.texels(as: SIMD4<Float16>.self).map { pixel in SIMD4<Float>(pixel) } }
 }
+
+private func picture(width: Int, height: Int, _ pixel: (_ x: Int, _ y: Int) -> SIMD4<Float>) -> [SIMD4<Float>] { (0..<(width * height)).map { pixel($0 % width, $0 / width) } }
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -77,9 +72,9 @@ private func expectDrawn(
         let image = try device.makeTexture(width: 24, height: 8, pixelFormat: .rgba32Float, usage: [.shaderRead, .shaderWrite]) { x, _ in SIMD4<Float>(Float(x) / 8, 0, 0, 0.5) }
         let scene = VectorGeometry.buildScene(paths: [stroke], viewportWidth: 24, viewportHeight: 8).painted { _, _ in (.init(image: image), .init(.zero), .normal) }
 
-        try await expectDrawn(scene, width: 24, height: 8, within: 0x1p-9) { x, y in
-            (2..<6).contains(y) && (x + 2) % 8 < 4 ? SIMD4(Float(x) / 8, 0, 0, 0.5) : .zero
-        }
+        let expected = picture(width: 24, height: 8) { x, y in (2..<6).contains(y) && (x + 2) % 8 < 4 ? SIMD4(Float(x) / 8, 0, 0, 0.5) : .zero }
+        let routes = try await drawn(scene, width: 24, height: 8).map { $0.snapped(to: expected, within: 0x1p-9) }
+        expectNoDifference(routes, [expected, expected])
         await #expect(throws: RenderingError(.unmet(.disjointStorage))) { _ = try await Renderer.shared(for: device).run([.vector(scene, into: image)]) }
     }
 
@@ -90,10 +85,12 @@ private func expectDrawn(
             clips: [VectorClip(segments: rectangle(x: 6, y: 4, width: 23, height: 18), opacity: 0.5), VectorClip(segments: rectangle(x: 9, y: 6, width: 18, height: 14), opacity: 0.5)])
         let scene = VectorGeometry.buildScene(paths: [backdrop, layer], viewportWidth: 43, viewportHeight: 29, configuration: .init(tileSize: 8))
 
-        try await expectDrawn(scene, width: 43, height: 29, within: 0x1p-8) { x, y in
+        let expected = picture(width: 43, height: 29) { x, y in
             let covered = (2..<35).contains(x) && (2..<25).contains(y)
             let multiplied = (9..<27).contains(x) && (6..<20).contains(y) && !((12..<21).contains(x) && (8..<16).contains(y))
             return covered ? multiplied ? SIMD4(0.65, 0.475, 0.21875, 1) : SIMD4(0.8, 0.5, 0.25, 1) : .zero
         }
+        let routes = try await drawn(scene, width: 43, height: 29).map { $0.snapped(to: expected, within: 0x1p-8) }
+        expectNoDifference(routes, [expected, expected])
     }
 }

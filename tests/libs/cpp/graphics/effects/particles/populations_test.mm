@@ -4,7 +4,6 @@
 
 #include <algorithm>
 #include <array>
-#include <bit>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -58,9 +57,9 @@ auto clustered(float size) -> metal_population_parameters {
 
 auto emitted(const imaging::Image& image, const metal_population_parameters& population, std::uint32_t tiles, float contact = 0) -> std::vector<population_element> {
     const auto emission = image.uniform(
-        population_emission{.population = population, .within = centered, .origin = {-1, -1}, .tile = 2.0F / static_cast<float>(tiles), .clearance = 0, .contact = contact, .tiles = tiles});
-    const auto grid = MTLSizeMake(std::bit_ceil(tiles) * std::bit_ceil(tiles), (population.elements.levels * population.elements.layers) + 1, 1);
-    const auto threads = grid.width * grid.height;
+        population_emission{.population = population, .within = centered, .origin = {-1, -1}, .tile = 2.0F / static_cast<float>(tiles), .clearance = 0, .contact = contact});
+    const auto grid = MTLSizeMake(tiles, tiles, (population.elements.levels * population.elements.layers) + 1);
+    const auto threads = grid.width * grid.height * grid.depth;
     const auto ranks = test::metal::checked(image.gpu.buffer((threads + 1) * sizeof(std::uint32_t)));
     const auto run = [&](std::string_view entry, MTLSize size, std::vector<test::metal::Buffer_binding> buffers) {
         const std::vector<test::metal::Step> steps{test::metal::Dispatch{.entry = std::string{entry}, .grid = size, .buffers = std::move(buffers)}};

@@ -57,6 +57,8 @@ struct Film_chain {
 
     auto flash() const -> float { return settings.flash * metal::exp10(negative.stock->middle_exposure); }
 
+    auto stray() const -> float { return settings.flare / (1.0F + settings.flare); }
+
     // --- [EXPOSURE]
 
     auto exposing() const -> metal::float3x3 {
@@ -149,14 +151,12 @@ struct Film_chain {
         const metal::float3x3 taken = exposing();
         const metal::float3x3 seen_as = showing();
         const float4 rows[film_entry_stages] = {
-            float4(taken[0], 0.0F),
+            float4(taken[0], flash()),
             float4(taken[1], 0.0F),
             float4(taken[2], 0.0F),
-            float4(float3(flash()), 0.0F),
-            float4(seen_as[0], 0.0F),
+            float4(seen_as[0], stray()),
             float4(seen_as[1], 0.0F),
-            float4(seen_as[2], 0.0F),
-            float4(float2(settings.flare, 1.0F) / (1.0F + settings.flare), float(printed()), 0.0F)};
+            float4(seen_as[2], 0.0F)};
         return rows[at];
     }
 
@@ -174,13 +174,26 @@ struct Film_chain {
         return float4(developed(film, metal::mix(span.x, span.y, float(at.x) / float(film_curve_width - 1U)), at.y % 2U != 0U), 0.0F);
     }
 
+    auto shown_through(const float3 filled) const -> float3 {
+        const auto formed = [&](const Film_curve film, const float3 light) {
+            const float3 left = light - film.inhibition() * film(light);
+            return layered([&](const int layer) { return developed(film, left[layer], true)[layer]; });
+        };
+        const float3 camera = formed(negative, negative.inverse(negative.ceiling() * filled));
+        const float3 light = shown(printed() ? formed(positive, printing(camera)) : camera);
+        const float3 seen_as = showing() * light * (1.0F - stray()) + stray();
+        return metal::copysign(metal::powr(metal::abs(seen_as), 1.0F / 3.0F), seen_as);
+    }
+
     auto operator()(const uint2 at) const -> float4 {
+        const uint points = uint(film_lattice_points);
         const uint row = at.y - film_curve_rows;
-        const float3 place = float3(float(at.x % FILM_LATTICE), float(row % FILM_LATTICE), float(at.x / FILM_LATTICE)) / float(FILM_LATTICE - 1);
+        const float3 place = float3(float(at.x % points), float(row % points), float(at.x / points)) / float(points - 1U);
         const float3 filled = place * (1.0F + 2.0F * film_lattice_margin) - film_lattice_margin;
         return at.y < film_curve_rows ? at.x < film_curve_width ? curve(at) : at.y == film_curve_rows - 1U ? entry(at.x - film_curve_width) : float4(0.0F)
-            : row < FILM_LATTICE      ? float4(printing(negative.ceiling() * filled), 0.0F)
-                                      : float4(metal::log10(shown(shown_film().ceiling() * filled)), 0.0F);
+            : row < points            ? float4(printing(negative.ceiling() * filled), 0.0F)
+            : row < 2U * points       ? float4(metal::log10(shown(shown_film().ceiling() * filled)), 0.0F)
+                                      : float4(shown_through(place), 0.0F);
     }
 };
 

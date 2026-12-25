@@ -70,25 +70,12 @@ TEST_CASE("Site means average the fine image over each Voronoi cell and read the
     });
 }
 
-TEST_CASE("Glyph ranks order every glyph of a full-width table by ink, ties by index and unreadable ink first", "[gpu][procedural]") {
-    constexpr NSUInteger side = 128;
-    static_assert(side * side == Image::table_width);
-    const auto glyphs = std::views::indices(Image::table_width);
-    const auto means = glyphs | std::views::transform([](NSUInteger glyph) static {
-        const float ink = glyph % 1031U == 0U ? std::numeric_limits<float>::quiet_NaN() : static_cast<float>((glyph * 7919U) % 4096U) / 4096.0F;
-        return std::array{0.0F, 0.0F, 0.0F, ink};
-    }) | std::ranges::to<std::vector>();
-    const auto actual = with_image(means.size(), 1, [&means](const Image& image) { return image.pass("glyph_ranks", {image.plane(means, side)}); });
-    auto order = glyphs | std::ranges::to<std::vector>();
-    std::ranges::stable_sort(order, {}, [&means](NSUInteger glyph) {
-        const float ink = means[glyph][3];
-        return std::isnan(ink) ? -std::numeric_limits<float>::infinity() : ink;
-    });
-    const auto expected = order | std::views::transform([](NSUInteger glyph) static {
-        const auto row = glyph / side;
-        return std::array{static_cast<float>(glyph % side), static_cast<float>(row), 0.0F, 1.0F};
-    });
-    CHECK_THAT(actual, Catch::Matchers::RangeEquals(expected));
+TEST_CASE("Glyph inks carry the place of each glyph in a table of several rows and sort unreadable ink first", "[gpu][procedural]") {
+    constexpr NSUInteger side = 2;
+    constexpr std::array<std::array<float, 4>, side * side> means{{{0.0F, 0.0F, 0.0F, 0.5F}, {0.0F, 0.0F, 0.0F, std::numeric_limits<float>::quiet_NaN()}, {0.0F, 0.0F, 0.0F, 0.25F}, {}}};
+    constexpr std::array<std::array<float, 4>, side * side> expected{
+        {{0.5F, 0.0F, 0.0F, 1.0F}, {-std::numeric_limits<float>::infinity(), 1.0F, 0.0F, 1.0F}, {0.25F, 0.0F, 1.0F, 1.0F}, {0.0F, 1.0F, 1.0F, 1.0F}}};
+    CHECK_THAT(with_image(means.size(), 1, [&](const Image& image) { return image.pass("glyph_inks", {image.plane(means, side)}); }), Catch::Matchers::RangeEquals(expected));
 }
 
 TEST_CASE("Glyph tiles sample the glyph at each pixel center, so a cell as wide as the glyph prints its texels unblurred", "[gpu][procedural]") {

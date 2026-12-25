@@ -22,6 +22,7 @@
     struct Path {
         float2 at;
         float length;
+        float level;
     };
 
     struct Load {
@@ -40,17 +41,20 @@
     const Steps<relief_steps> steps(settings.steps);
     const float2 control = metal::is_null_texture(controls) ? float2(0.0F, 1.0F) : controls.read(pixel).xy;
     const float step = safe_div(settings.distance * control.y, float(steps.count));
-    const float level = span_level(texels(settings.domain, metal::abs(step)));
+    const float2 scale = float2(texture_extent(flow)) / float2(texture_extent(sources[0]));
     const auto turn = rotation(settings.angle + control.x);
-    const auto velocity = [&](const float2 at) { return safe_div(turn * domain_sample(flow, settings.domain, at, 0.0F).xy, float2(settings.domain.texel_size)); };
-    const auto advanced = [&](const Path path) { return Path{path.at - step * velocity(path.at - 0.5F * step * velocity(path.at)), path.length + metal::abs(step)}; };
+    const auto velocity = [&](const float2 at) { return safe_div(turn * domain_sample(flow, settings.domain, at * scale, 0.0F).xy, float2(settings.domain.texel_size)); };
+    const auto advanced = [&](const Path path) {
+        const float2 moved = step * velocity(path.at - 0.5F * step * velocity(path.at));
+        return Path{path.at - moved, path.length + metal::length(moved * float2(settings.domain.texel_size)), span_level(metal::length(moved))};
+    };
     const auto weight = [&](const Path path) { return metal::exp(-safe_div(path.length, settings.decay, INFINITY)); };
-    const auto sampled = [&](const uint plane, const Path path) { return domain_sample(sources[plane], settings.domain, path.at, level); };
+    const auto sampled = [&](const uint plane, const Path path) { return domain_sample(sources[plane], settings.domain, path.at, path.level); };
     const auto planes = [&](const auto plane) {
         return collected([&](const uint index) { return metal::is_null_texture(outputs[index]) ? float4(0.0F) : plane(index); }, metal::make_integer_sequence<uint, relief_planes>{});
     };
     const auto here = planes([&](const uint plane) { return sources[plane].read(pixel); });
-    const Path start{shading::sample_position(pixel), 0.0F};
+    const Path start{shading::sample_position(pixel), 0.0F, 0.0F};
     const auto averaged = [&] {
         const Load load = fold(steps, Load{start, here, 1.0F}, [&](const uint, const Load held) {
             const Path path = advanced(held.path);
@@ -70,6 +74,6 @@
         });
         return planes([&](const uint plane) { return extreme.rank > 0.0F ? metal::mix(here[plane], sampled(plane, extreme.found), weight(extreme.found)) : here[plane]; });
     };
-    const auto moved = settings.carried == transport_code_average ? averaged() : spread();
-    each(Steps<relief_planes>(), [&](const uint plane) { metal::is_null_texture(outputs[plane]) ? void() : outputs[plane].write(moved[plane], pixel); });
+    const auto carried = settings.carried == transport_code_average ? averaged() : spread();
+    each(Steps<relief_planes>(), [&](const uint plane) { metal::is_null_texture(outputs[plane]) ? void() : outputs[plane].write(carried[plane], pixel); });
 }

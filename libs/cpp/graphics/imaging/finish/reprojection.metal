@@ -2,26 +2,38 @@
 
 #include "graphics/imaging/finish/reprojection.h"
 #include "graphics/shading/grid.h"
+#include "graphics/shading/numerics/reduction.h"
+#include "graphics/shading/sampling.h"
+#include "graphics/shading/surface_layers.h"
+#include "graphics/shading/visibility.h"
 
 #pragma METAL fp math_mode(safe)
 
-// --- [TYPES] ---------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
+
+constant uint depth_buffer [[function_constant(reprojection_constant_depth_buffer)]];
+constant uint depth_picture [[function_constant(reprojection_constant_depth_picture)]];
 
 namespace {
 
-struct Relight_source {
-    float4 location;
-    float3 radiance;
-    float angular_radius;
-    float shadow_distance;
-    float rim;
+constexpr constant float gap_by_distance = 0.1F;
+constexpr constant float bias_by_distance = 0.0025F;
+constexpr constant float gap_fade = 0.65F;
+constexpr constant float derived_normal_roughness = 0.14F;
+constexpr constant float least_roughness = 0.05F;
+constexpr constant float shadow_clearance = 1.5F;
+constexpr constant float shadow_growth = 2.0F;
+constexpr constant uint shadow_steps = 8U;
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+struct Depth_reader {
+    metal::texture2d<float> picture;
+    metal::depth2d<float> buffer;
+    metal_depth_coding coding;
+
+    auto operator()(const float2 at) const -> float { return coding(depth_buffer != 0U ? buffer.sample(shading::flow_nearest, at) : picture.sample(shading::flow_nearest, at).x); }
 };
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-inline auto metric_depth(const metal::texture2d<float> texture, const float discontinuity) -> reprojection::Depth_field<metal::texture2d<float>, true> {
-    return {texture, {discontinuity, INFINITY, 1.0F}};
-}
 
 }
 
@@ -29,64 +41,136 @@ inline auto metric_depth(const metal::texture2d<float> texture, const float disc
 
 [[kernel]] void depth_relight(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> source [[texture(1)]],
-    metal::texture2d<float> depth [[texture(2)]],
+    metal::texture2d<float> picture [[texture(2), function_constant(depth_picture)]],
+    metal::depth2d<float> buffer [[texture(2), function_constant(depth_buffer)]],
     metal::texture2d<float, metal::access::read> normals [[texture(3)]],
     metal::texture2d<float, metal::access::read> albedo [[texture(4)]],
-    metal::texture2d<float, metal::access::read> lights [[texture(5)]],
-    const constant Depth_relight& record [[buffer(0)]]) {
+    const constant Depth_relight& record [[buffer(0)]],
+    const constant Relight_lamp* const lamps [[buffer(1)]]) {
     const uint2 id = grid_position();
+    const float2 at = shading::sample_position(id);
+    const uint2 size = texture_extent(output);
     const float4 original = source.read(id);
-    const auto normal_at = [&](const auto derived, const float3) {
-        const float3 unit = sampled_normal(normals, id, record.has_normals != 0U);
-        return metal::any(unit != 0.0F) ? unit : derived();
-    };
-    const auto albedo_at = [&] {
-        const float4 base = record.has_albedo != 0U ? albedo.read(id) : float4(0.0F);
-        const float3 measured = unpremultiply_translucent(original).rgb;
-        return base.a > 0.0F ? unpremultiply_translucent(base).rgb : safe_div(measured, float3(record.prior_illumination), measured);
-    };
-    const auto light_at = [&](const uint index) -> Relight_source {
-        const float4 emission = lights.read(uint2(1U, index));
-        const auto light = [&] {
-            const float2 shape = lights.read(uint2(2U, index)).xy;
-            return Relight_source{.location = lights.read(uint2(0U, index)), .radiance = emission.xyz, .angular_radius = emission.w, .shadow_distance = shape.x, .rim = shape.y};
+    const metal_depth_view view = record.view;
+    const Depth_reader meters{picture, buffer, view.depth};
+    const auto relit = [&](const float center) {
+        const float limit = metal::max(record.discontinuity, gap_by_distance * center);
+        const auto beside = [&](const float2 step) { return shading::inside_extent(at + step, size) ? meters(at + step) : INFINITY; };
+        const float2 right(1.0F, 0.0F);
+        const float2 across(beside(-right), beside(right));
+        const float2 down(beside(-right.yx), beside(right.yx));
+        const metal::float2x2 gaps(metal::abs(across - center), metal::abs(down - center));
+        const float2 nearest = metal::select(float2(metal::min(gaps[0].x, gaps[0].y), metal::min(gaps[1].x, gaps[1].y)), float2(0.0F), size == 1U);
+        const float gap = metal::max(nearest.x, nearest.y);
+        const auto lit = [&] {
+            const float3 point = world_point(view, at, center);
+            const float3 facing = -world_ray(view.camera, at - float2(view.jitter)).direction;
+            const auto tangent = [&](const float2 step, const float2 depths, const float2 change) {
+                const bool before = change.x < change.y;
+                const float side = before ? -1.0F : 1.0F;
+                const float beyond = before ? depths.x : depths.y;
+                return side * (world_point(view, at + side * step, metal::isfinite(beyond) ? beyond : center) - point);
+            };
+            const float3 stored = sampled_normal(normals, id, record.has_normals != 0U);
+            const bool derived = metal::all(stored == 0.0F);
+            const float3 axis = derived ? safe_normalize(metal::cross(tangent(right.yx, down, gaps[1]), tangent(right, across, gaps[0]))) : stored;
+            const float3 normal = metal::all(axis == 0.0F) ? facing : metal::faceforward(-axis, facing, axis);
+            const float4 base = record.has_albedo != 0U ? albedo.read(id) : float4(0.0F);
+            const float3 measured = unpremultiply_translucent(original).rgb;
+            const float3 color = metal::saturate(base.a > 0.0F ? unpremultiply_translucent(base).rgb : safe_div(measured, float3(record.prior_illumination), measured));
+            const float roughness = metal::max(record.roughness, derived ? derived_normal_roughness : least_roughness);
+            const auto reflectance = shading::viewed(shading::Base{dielectric_surface(color, roughness), shading::basis(normal)}, {facing});
+            const float grazing = 1.0F - metal::saturate(metal::dot(normal, facing));
+            const metal_contact_parameters contact{
+                .bias = metal::max(record.shadow_bias, bias_by_distance * center), .thickness = limit, .growth = shadow_growth, .soft = float2(0.0F), .clearance = shadow_clearance, .fade = 0.0F, .steps = shadow_steps
+            };
+            const auto shadowed = [&](const float3 offset, const float trail) {
+                const auto blocker = [&](const uint2 texel) {
+                    const float distance = meters(shading::sample_position(texel));
+                    return shading::Blocker{distance, float(metal::isfinite(distance))};
+                };
+                return trail > 0.0F && shading::contact_occlusion(view, size, id, contact, 1.0F, point, trail * safe_normalize(offset), blocker) > 0.0F;
+            };
+            const auto lamp_light = [&](const Relight_lamp lamp) {
+                const bool placed = lamp.range > 0.0F;
+                const float3 offset = placed ? float3(lamp.place) - point : float3(lamp.place);
+                const float square = metal::length_squared(offset);
+                const float window = metal::saturate(1.0F - safe_div(square, lamp.range * lamp.range));
+                const float arriving = placed ? window * window / metal::max(1.0F, square) : 1.0F;
+                const float trail = placed ? metal::min(metal::sqrt(square), lamp.shadow_distance) : lamp.shadow_distance;
+                const float3 lobe = arriving > 0.0F ? reflectance.evaluate(safe_normalize(offset), lamp.angular_radius).value : float3(0.0F);
+                const bool arrives = metal::any(lobe > 0.0F) && !shadowed(offset, trail);
+                return arrives ? arriving * metal::mix(1.0F, grazing * grazing, lamp.rim) * float3(lamp.radiance) * lobe : float3(0.0F);
+            };
+            const float3 illumination = fold(Steps<relight_most_lights>(record.lights), float3(0.0F), [&](const uint index, const float3 sum) {
+                return metal::any(float3(lamps[index].radiance) > 0.0F) ? sum + lamp_light(lamps[index]) : sum;
+            });
+            return float4(original.rgb + (1.0F - metal::smoothstep(gap_fade * limit, limit, gap)) * original.a * illumination, original.a);
         };
-        return metal::any(emission.rgb > 0.0F) ? light() : Relight_source{};
+        return gap < limit ? lit() : original;
     };
-    output.write(reprojection::relight(original, metric_depth(depth, record.discontinuity), Metric_camera::from(record.camera), record, id, normal_at, albedo_at, light_at), id);
+    const float center = record.lights != 0U && original.a > 0.0F ? meters(at) : INFINITY;
+    output.write(metal::isfinite(center) ? relit(center) : original, id);
 }
 
 [[kernel]] void camera_velocity(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    metal::texture2d<float> depth [[texture(1)]],
+    metal::texture2d<float> picture [[texture(1), function_constant(depth_picture)]],
+    metal::depth2d<float> buffer [[texture(1), function_constant(depth_buffer)]],
     const constant Camera_velocity& record [[buffer(0)]]) {
     const uint2 id = grid_position();
-    const auto field = metric_depth(depth, 0.0F);
-    const Metric_camera current = Metric_camera::from(record.current);
-    const Metric_camera prior = Metric_camera::from(record.previous);
-    const auto projected = [&](const uint2 size, const float2 at, const float center) {
-        const auto surface = [&] {
-            const Projected hit = prior.project(size, current.point(size, at, center));
-            return present(float3(hit.point, hit.depth - center), prior.covers(hit.depth));
-        };
-        return field.covers(center) ? surface() : float3(prior.project_direction(current.ray(size, at)), 0.0F);
-    };
-    output.write(shading::flow_camera_velocity(field, id, projected), id);
+    const float2 at = shading::sample_position(id);
+    const float2 steady = at - float2(record.current.jitter);
+    const metal_camera_parameters camera = record.current.camera;
+    const float center = Depth_reader{picture, buffer, record.current.depth}(at);
+    const bool surface = metal::isfinite(center);
+    const Projected before = surface ? camera_pixel(record.previous, float4(world_point(camera, steady, center), 1.0F)) : distant(record.previous, world_ray(camera, steady).direction);
+    output.write(present(before.point) ? float4(before.point - steady, 1.0F, surface ? before.depth - center : 0.0F) : float4(0.0F), id);
 }
 
 [[kernel]] void camera_motion_maximum(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> velocity [[texture(1)]],
-    metal::texture2d<float> depth [[texture(2)]],
-    const constant Camera_blur& blur [[buffer(0)]]) {
-    const uint2 id = grid_position();
-    output.write(shading::flow_camera_peak(metric_depth(depth, blur.discontinuity), id, blur.motion.tile, shading::flow_camera_maximum(velocity, blur.motion, id, 0U, 1U)), id);
+    metal::texture2d<float> picture [[texture(2), function_constant(depth_picture)]],
+    metal::depth2d<float> buffer [[texture(2), function_constant(depth_buffer)]],
+    const constant Camera_blur& blur [[buffer(0)]],
+    const uint2 group [[dispatch_threads_per_threadgroup]],
+    const uint lane [[thread_index_in_simdgroup]]) {
+    const uint2 tile = grid_position() / group;
+    const uint side = blur.motion.tile;
+    const uint2 extent = texture_extent(velocity);
+    const auto texel = [&](const uint index) { return tile * side + uint2(index % side, index / side); };
+    const float4 held = fold_share<metal_motion_most_tile * metal_motion_most_tile>(side * side, {lane, metal::simd_sum(1U)}, float4(0.0F), [&](const uint index, const float4 fastest) {
+        const uint2 at = texel(index);
+        const float4 candidate = metal::all(at < extent) ? float4(velocity.read(at).xyz, float(index)) : float4(0.0F);
+        return candidate.z > 0.0F && metal::length_squared(candidate.xy) > metal::length_squared(fastest.xy) ? candidate : fastest;
+    });
+    const float speed = metal::length_squared(held.xy);
+    const float4 fastest = metal::simd_shuffle(held, ushort(metal::simd_min(speed == metal::simd_max(speed) ? lane : UINT_MAX)));
+    each(Steps<1U>(uint(metal::simd_is_first())), [&](const uint) {
+        output.write(float4(fastest.xy, Depth_reader{picture, buffer, blur.depth}(shading::sample_position(texel(uint(fastest.w)))), fastest.z), tile);
+    });
 }
 
 [[kernel]] void camera_motion_blur(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float> source [[texture(1)]],
     metal::texture2d<float, metal::access::read> velocity [[texture(2)]],
     metal::texture2d<float, metal::access::read> maximum [[texture(3)]],
-    metal::texture2d<float> depth [[texture(4)]],
+    metal::texture2d<float> picture [[texture(4), function_constant(depth_picture)]],
+    metal::depth2d<float> buffer [[texture(4), function_constant(depth_buffer)]],
     const constant Camera_blur& blur [[buffer(0)]]) {
     const uint2 id = grid_position();
-    output.write(shading::flow_camera_blur(source, velocity, maximum, metric_depth(depth, blur.discontinuity), blur.motion, id), id);
+    const float2 at = shading::sample_position(id);
+    const metal_motion_blur motion = blur.motion;
+    const shading::Moving_picture<Depth_reader> moving{source, velocity, maximum, {picture, buffer, blur.depth}, blur.discontinuity, motion.reach, motion.shutter.reach(), motion.tile};
+    const float2 own = moving.bounded(velocity.read(id).xy);
+    const float2 other = moving.passing(at, own);
+    const float longest = metal::max(metal::length(own), metal::length(other));
+    const auto blurred = [&] {
+        const Steps<metal_motion_most_taps> steps(uint(metal::clamp(metal::ceil(motion.shutter.exposure / motion.shutter.interval * longest), 1.0F, float(motion.taps))));
+        const float offset = sample_sequence(id, motion.frame, 0U)(0U).square.x;
+        const float2 place = at / float2(texture_extent(velocity));
+        const float4 sum =
+            fold(steps, float4(0.0F), [&](const uint step, const float4 held) { return held + moving.seen(at, own, other, motion.shutter((float(step) + offset) / float(steps.count), place)).color; });
+        return sum / float(steps.count);
+    };
+    output.write(motion.taps > 1U && moving.span > 0.0F && longest > 0.0F ? blurred() : source.sample(shading::flow_nearest, at), id);
 }

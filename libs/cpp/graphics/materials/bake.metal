@@ -49,9 +49,8 @@ auto sampled_field(const device material_field& field, const Surface_state held,
 }
 
 auto noise_field(const device material_field& field, const Surface_state held) -> Dual<2> {
-    const float3 point = (held.site.point - float3(field.offset)) / field.scale;
-    const auto noise = fractal_sample<true>(point, {float(field.octaves) - 1.0F, 0.5F, 2.0F}, {metal_fractal_code_fbm, 0.0F, 0.0F}, field.seed, held.site.footprint() / field.scale);
-    return along(Dual<3>(noise.value, noise.derivative.xyz / field.scale), held.site);
+    const auto noise = fbm(field.seed, {float(field.octaves) - 1.0F, 0.5F, 2.0F}).shifted(-float3(field.offset)).scaled(float3(1.0F / field.scale));
+    return along(noise(placed(held.site)), held.site);
 }
 
 auto property_field(const device material_field& field, const device Surface_state& state, const Surface_state held) -> Dual<2> {

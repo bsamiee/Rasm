@@ -1,9 +1,9 @@
 """Stages, controls and surface properties of a compiled material shader library, decoded from the listing beside it."""
 
 from collections.abc import Callable, Iterable, Mapping
-from enum import IntEnum
+from enum import IntEnum, StrEnum
 from functools import cached_property, partial, reduce
-from itertools import chain, groupby
+from itertools import chain, groupby, takewhile
 from keyword import iskeyword
 from operator import getitem, or_
 from pathlib import Path
@@ -53,9 +53,9 @@ class Noise(Case, frozen=True):
 
 
 class Property(Case, frozen=True):
-    """One lane of the surface property numbered `property`, as the material below left it."""
+    """One lane of a surface property as the material below left it, `property` its name in files."""
 
-    property: int
+    property: str
     lane: int = 0
     least: float = 0.0
     most: float = 1.0
@@ -121,8 +121,12 @@ class Control(msgspec.Struct, frozen=True, kw_only=True):
         """Type of the control: a named choice, or a bounded value or tuple of them, either of which a field may replace."""
         number = type(self.number(0))
         least, most = (None if bound is None else reach(0, self.number(bound)) for reach, bound in ((min, self.least), (max, self.most)))
+        names = [case.name.split("_") for case in self.cases]
+        shared = sum(1 for _ in takewhile(lambda column: len(set(column)) == 1, zip(*(name[:-1] for name in names), strict=False)))
         named = (
-            IntEnum("".join(map(str.capitalize, words(self.path))), [(case.name, case.value) for case in self.cases]) if self.cases else getitem(Annotated, (number, msgspec.Meta(ge=least, le=most)))
+            IntEnum("".join(map(str.capitalize, words(self.path))), [("_".join(name[shared:]), case.value) for name, case in zip(names, self.cases, strict=True)])
+            if self.cases
+            else getitem(Annotated, (number, msgspec.Meta(ge=least, le=most)))
         )
         described = msgspec.Meta(description=self.meaning, extra={"unit": self.code, "color": self.color, "usual": (self.usual_least, self.usual_most)})
         return getitem(Annotated, (or_(named if self.lanes == 1 else GenericAlias(tuple, (named,) * self.lanes), Varying), described))
@@ -146,10 +150,12 @@ class Control(msgspec.Struct, frozen=True, kw_only=True):
 
 
 class Preset(msgspec.Struct, frozen=True):
-    """Controls of one named setting by path, those at 0 left out."""
+    """Controls of one named setting by path, those at 0 left out, `names` for repeated parts by theirs and the `source` of its values."""
 
     name: str
     values: Mapping[str, tuple[int | float, ...]]
+    names: Mapping[str, str] = msgspec.field(default_factory=dict)
+    source: str = ""
 
 
 class Member(msgspec.Struct, frozen=True):
@@ -187,24 +193,36 @@ class Part(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
 
         return nested(self.name, _folded(((control.steps, (control.annotation, control.stated((0,) * control.lanes))) for control in self.controls), typed))
 
-    @cached_property
-    def presets(self) -> Mapping[str, msgspec.Struct]:
-        """Records of the listed settings, which `copy.replace` edits."""
+    def preset(self, name: str | None = None, /, **changes: object) -> msgspec.Struct:
+        """Returns a record holding a listed setting, the first one unless named, with changes to its fields.
+
+        A mapping changes fields inside a nested record, and text names a choice. A name the part does
+        not hold raises `LookupError` with those it does.
+        """
+        settings = {preset.name: preset.values for preset in self.settings}
+        values = found(settings, name, self.name) if name is not None else next(iter(settings.values()), {})
 
         def joined(_: str, fields: Mapping[str | int, object], /) -> object:
             return tuple(fields.values()) if 0 in fields else fields
 
-        return {
-            preset.name: msgspec.convert(_folded(((control.steps, control.stated(preset.values.get(control.path, (0,) * control.lanes))) for control in self.controls), joined), self.record)
-            for preset in self.settings
-        }
+        stated = ((control.steps, control.stated(values.get(control.path, (0,) * control.lanes))) for control in self.controls)
+        return _changed(msgspec.convert(_folded(stated, joined), self.record), changes)
+
+
+class Role(StrEnum):
+    """What a stage does to a surface."""
+
+    SUBSTANCE = "substance"
+    FINISH = "finish"
+    WEAR = "wear"
+    JOIN = "join"
 
 
 class Stage(Part, frozen=True, kw_only=True, eq=False, dict=True):
     """One process that forms or changes a surface, or joins two, and the meters across which a picture shows it."""
 
     surfaces: int
-    role: str
+    role: Role
     width: float
 
 
@@ -278,13 +296,13 @@ class Listing(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
 
     @cached_property
     def stages(self) -> Mapping[str, Stage]:
-        """Stages by name."""
-        return {stage.name: stage for stage in self.formations}
+        """Stages by name, without the prefix of their library."""
+        return {_plain(stage): stage for stage in self.formations}
 
     @cached_property
     def parts(self) -> Mapping[str, Part]:
         """Every record a stage may hold by name, stages that lie in others included."""
-        return {part.name: part for part in (*self.components, *self.formations)}
+        return {_plain(part): part for part in (*self.components, *self.formations)}
 
     @cached_property
     def channels(self) -> Mapping[str, Channel]:
@@ -304,6 +322,39 @@ class Listing(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
+def found[T](held: Mapping[str, T], name: str, subject: str, /) -> T:
+    """Reads an entry by name.
+
+    Returns:
+        The entry held under the name.
+
+    Raises:
+        LookupError: Unknown name, with those the subject holds.
+    """
+    if name not in held:
+        raise LookupError(f"{subject} holds no {name}, but {', '.join(held)}")
+    return held[name]
+
+
+def _plain(part: Part, /) -> str:
+    return part.name.partition("_")[2]
+
+
+def _changed(record: msgspec.Struct, changes: Mapping[str, object], /) -> msgspec.Struct:
+    held = msgspec.structs.asdict(record)
+
+    def changed(name: str, change: object, /) -> object:
+        match found(held, name, type(record).__name__), change:
+            case msgspec.Struct() as nested, Mapping():
+                return _changed(nested, {str(field): value for field, value in change.items()})
+            case IntEnum() as choice, str():
+                return found(type(choice).__members__, change, name)
+            case _:
+                return change
+
+    return msgspec.structs.replace(record, **{name: changed(name, change) for name, change in changes.items()})
+
+
 def _folded[T](rows: Iterable[tuple[tuple[str | int, ...], T]], join: Callable[[str, Mapping[str | int, T]], T], name: str = "", /) -> Mapping[str | int, T]:
     """Groups rows by the first step of their paths, joining what lies deeper into one value, innermost first."""
     groups = {step: tuple((steps[1:], leaf) for steps, leaf in held) for step, held in groupby(rows, key=lambda row: row[0][0])}
@@ -312,4 +363,4 @@ def _folded[T](rows: Iterable[tuple[tuple[str | int, ...], T]], join: Callable[[
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Cavity", "Channel", "Control", "Curvature", "Image", "Listing", "Noise", "Part", "Plane", "Property", "Stage", "Varying"]
+__all__ = ["Cavity", "Channel", "Control", "Curvature", "Image", "Listing", "Noise", "Part", "Plane", "Property", "Role", "Stage", "Varying", "found"]

@@ -162,25 +162,6 @@ static inline auto apply_law(const metal_distribution_parameters law, const Use 
     }
 }
 
-struct Distribution {
-    metal_distribution_parameters law;
-    float2 tails;
-
-    Distribution(const metal_distribution_parameters given)
-        : law(given), tails(beyond(given, given.most), beyond(given, given.least)) {}
-
-    [[gnu::noinline]] static inline auto beyond(const metal_distribution_parameters law, const float end) -> float {
-        constexpr float rarest = 0x1p-64F;
-        return metal::max(apply_law(law, [&](const auto survival, const auto) { return survival(end); }), rarest);
-    }
-
-    [[gnu::noinline]] static inline auto drawn(const metal_distribution_parameters law, const float tail) -> float {
-        return apply_law(law, [&](const auto, const auto quantile) { return metal::clamp(quantile(tail), law.least, law.most); });
-    }
-
-    auto operator()(const float rank) const -> float { return drawn(law, metal::mix(tails.x, tails.y, rank)); }
-};
-
 constexpr constant metal::array<float2, 5> tail_rule{
     {{0.0469100770F, 0.1184634425F}, {0.2307653449F, 0.2393143352F}, {0.5F, 0.2844444444F}, {0.7692346551F, 0.2393143352F}, {0.9530899230F, 0.1184634425F}}
 };
@@ -192,6 +173,27 @@ static inline auto tail_mean(const float2 band, const Value value) {
         return held + value(metal::mix(band.x, band.y, at * at * at)) * (3.0F * at * at * tail_rule[index].y);
     });
 }
+
+struct Distribution {
+    metal_distribution_parameters law;
+    float2 tails;
+
+    Distribution(const metal_distribution_parameters given)
+        : law(given), tails(beyond(given, given.most), beyond(given, given.least)) {}
+
+    static inline auto beyond(const metal_distribution_parameters law, const float end) -> float {
+        constexpr float rarest = 0x1p-64F;
+        return metal::max(apply_law(law, [&](const auto survival, const auto) { return survival(end); }), rarest);
+    }
+
+    static inline auto drawn(const metal_distribution_parameters law, const float tail) -> float {
+        return apply_law(law, [&](const auto, const auto quantile) { return metal::clamp(quantile(tail), law.least, law.most); });
+    }
+
+    auto moment(const int power) const -> float { return tail_mean(float2(0.0F, 1.0F), [&](const float rank) { return metal::powr((*this)(rank), float(power)); }); }
+
+    auto operator()(const float rank) const -> float { return drawn(law, metal::mix(tails.x, tails.y, rank)); }
+};
 
 [[gnu::noinline]] static inline auto blended_tail(const float tail, const float own, const float correlation) -> float {
     return normal_survival(-metal::fma(correlation, normal_quantile(tail), metal::sqrt(metal::fma(-correlation, correlation, 1.0F)) * normal_quantile(own)));

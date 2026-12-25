@@ -16,20 +16,8 @@ typedef struct Relief_curvature {
     float radius PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Radius of the disc the surface is averaged over before it is measured") USUAL(0.0005F, 0.02F);
 } Relief_curvature;
 
-typedef struct Relief_dose {
-    packed_float4 landforms MEANING("Dose from ridges, corners, valleys and pits, negative to shield");
-    packed_float3 facing MEANING("Dose from the direction this vector points to, y up as in normal maps");
-    float occlusion PARAMETER(parameter_unit_one, 0.0F, 100.0F, "Dose where no sky is seen") USUAL(0.0F, 4.0F);
-} Relief_dose;
-
-typedef struct Relief_doses {
-    Relief_dose doses[4];
-} Relief_doses;
-
 static_assert(sizeof(Relief_exposure) == 28U && alignof(Relief_exposure) == 4U);
 static_assert(sizeof(Relief_curvature) == 20U && alignof(Relief_curvature) == 4U);
-static_assert(sizeof(Relief_dose) == 32U && alignof(Relief_dose) == 4U);
-static_assert(sizeof(Relief_doses) == 128U && alignof(Relief_doses) == 4U);
 static_assert(__builtin_offsetof(Relief_exposure, radius) == 16U && __builtin_offsetof(Relief_curvature, radius) == 16U);
 
 #ifdef __METAL_VERSION__
@@ -114,17 +102,6 @@ static inline auto principal_curvature(const Dual<2> surface, const float2 texel
     const float2 second(-residual.z, residual.y);
     const float2 axis = safe_normalize(metal::length_squared(first) > metal::length_squared(second) ? first : second);
     return present(mean) ? Principal_curvature{mean + float2(spread, -spread), axis} : Principal_curvature{};
-}
-
-static inline auto landforms(const float2 convexity) -> float4 {
-    const float2 raised = metal::max(convexity, 0.0F);
-    const float2 sunken = metal::max(-convexity.yx, 0.0F);
-    return float4(raised.x - raised.y, raised.y, sunken.x - sunken.y, sunken.y);
-}
-
-static inline auto dose_coverage(const Relief_dose dose, const float4 landforms, const float3 normal, const float visibility) -> float {
-    const float received = metal::dot(float4(dose.landforms), landforms) + metal::max(0.0F, metal::dot(float3(dose.facing), normal)) + dose.occlusion * (1.0F - visibility);
-    return 1.0F - metal::fast::exp(-metal::max(0.0F, received));
 }
 
 #endif

@@ -115,9 +115,8 @@ public sealed record MaterialOverride(Action<Material> Shade, Guid Provider) {
             from registered in new MeshProvider(
                     nameof(MaterialOverride),
                     Provider,
-                    (request, document, _) => IO.pure((Provides: request.Display.IsNone && document.RuntimeSerialNumber == doc.RuntimeSerialNumber, request.Flags)),
-                    (request, _, _, _, previous) => IO.lift(() => previous.Iter(instance => (instance.Material, instance.IsForcedMaterial) = (render, true)))
-                        .Map(_ => new MeshBuild(previous, inputs, request.Flags)))
+                    (request, document, _) => IO.pure(Conversions.Present(request.Display.IsNone && document.RuntimeSerialNumber == doc.RuntimeSerialNumber, inputs)),
+                    (_, _, _, _, previous) => IO.pure(IO.lift(() => previous.Iter(instance => (instance.Material, instance.IsForcedMaterial) = (render, true))).Map(_ => previous)))
                 .Register
             from ready in MeshRequest.Ready(doc, [])
             from value in body

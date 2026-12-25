@@ -1,9 +1,17 @@
+internal import Concurrency
 internal import ImagingLayout
 @unsafe @preconcurrency package import Metal
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 package enum ImageSorting: Sendable {
+    package static func prepare(on device: any MTLDevice) async throws(RenderingError) {
+        let library = try Renderer.shared(for: device).pipelineLibrary()
+        _ = try await ["radix_count", "radix_offsets", "radix_scatter"].concurrentMap { name async throws(RenderingError) in
+            try await library.computePipeline(functionName: name, reflection: PipelineLibrary.bindingReflection)
+        }
+    }
+
     package static func pairs(in keys: any MTLBuffer, at starts: [Int] = [0], count: Int, descending: Bool = false) throws(RenderingError) -> [Pass] {
         let blocks = 1 + (count - 1) / Int(RadixPass.block)
         let digits = Int(RadixPass.digits)

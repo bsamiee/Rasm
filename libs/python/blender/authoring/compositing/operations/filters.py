@@ -8,6 +8,7 @@ from typing import Final, Literal
 
 import bpy
 from expression import Some
+import msgspec
 import numpy
 from numpy.typing import NDArray
 
@@ -15,7 +16,7 @@ from rasm.compositing.operations.coordinates import dimensions, FrameSpace, Pixe
 from rasm.nodes.controls.images import Generated
 from rasm.nodes.expressions.choices import switched, where
 from rasm.nodes.expressions.regions import repeat_zone
-from rasm.nodes.expressions.terms import Component, Expr, float_to_int, integer_math, math, rgba, Scalar, Term, vector, xyz
+from rasm.nodes.expressions.terms import Component, Expr, float_to_int, integer_math, math, positive, rgba, Scalar, Term, vector, xyz
 from rasm.nodes.interfaces.declarations import Interface
 from rasm.nodes.interfaces.ports import Socket
 from rasm.nodes.interfaces.stock import StockInput
@@ -28,6 +29,19 @@ HIGHLIGHTS: Final = Interface(
         Socket(key="smoothness", kind=StockInput(node=bpy.types.CompositorNodeGlare, input="Highlights Smoothness")),
     )
 )
+
+# --- [TYPES] ----------------------------------------------------------------------------
+
+
+class Lifting(msgspec.Struct, frozen=True, kw_only=True):
+    """Sums over runs of pixels that double each pass, and the part of a bin still to add."""
+
+    block: Expr
+    total: Expr
+    cursor: Expr
+    remaining: Expr
+    step: Expr
+
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -176,7 +190,7 @@ def tiled(tile: Expr, position: Expr, density: Scalar, correlation: NDArray[nump
     return rgba(red, green, blue, alpha)
 
 
-def block_mean(frame: FrameSpace, source: Scalar, length: Scalar) -> Expr:
+def block_mean(frame: FrameSpace, source: Expr, length: Scalar) -> Expr:
     """Averages occupied displayed-square bins via two separable 1D binary-lifting pyramid Repeat Zones (0 `CompositorNodeConvolve` passes, exact float32 HDR arithmetic on CPU and GPU)."""
     channels: tuple[Component, Component, Component, Component] = ("Red", "Green", "Blue", "Alpha")
     sides = dimensions(source)
@@ -190,41 +204,31 @@ def block_mean(frame: FrameSpace, source: Scalar, length: Scalar) -> Expr:
     upper = vector("MINIMUM", vector("CEIL", vector("MULTIPLY_ADD", vector("ADD", cell, (1.0, 1.0, 0.0)), span, origin) - (0.5, 0.5, 0.0)), sides)
     count = vector("MAXIMUM", upper - lower, (1.0, 1.0, 0.0))
 
-    def pass_1d(image: Term, axis: Literal["X", "Y"]) -> Expr:
+    def pass_1d(image: Expr, axis: Literal["X", "Y"]) -> Expr:
         max_count = math("MAXIMUM", math("MINIMUM", math("CEIL", span[axis]), sides[axis]), 1.0)
         iterations = integer_math("ADD", float_to_int(math("LOGARITHM", max_count + 1.5, 2.0), rounding_mode="FLOOR"), 1)
 
-        def step_body(_iteration: Expr, state: Mapping[str, Expr]) -> Mapping[str, Term]:
-            block, accum, cursor, remaining, step = state["Block"], state["Accum"], state["Cursor"], state["Remaining"], state["Step"]
-            next_remaining = math("FLOOR", remaining * 0.5)
-            take = (remaining - next_remaining * 2.0) > 0.5
+        def lifted(_iteration: Expr, held: Lifting) -> Lifting:
+            left = math("FLOOR", held.remaining * 0.5)
+            take = (held.remaining - left * 2.0) > 0.5
 
             def sampled_at(along: Expr) -> Expr:
                 x, y = (((along if coordinate == axis else pixel[coordinate]) + 0.5) / sides[coordinate] for coordinate in ("X", "Y"))
-                return uv_mapped(block, xyz(x, y, 1.0), interpolation="Nearest")
+                return uv_mapped(held.block, xyz(x, y, 1.0), interpolation="Nearest")
 
-            sampled_block, neighbor_block = sampled_at(cursor), sampled_at(pixel[axis] + step)
-            return {
-                "Block": rgba(*(block[channel] + neighbor_block[channel] for channel in channels)),
-                "Accum": where(take, rgba(*(accum[channel] + sampled_block[channel] for channel in channels)), accum),
-                "Cursor": cursor + take * step,
-                "Remaining": next_remaining,
-                "Step": step * 2.0,
-            }
+            reached, neighbor = sampled_at(held.cursor), sampled_at(pixel[axis] + held.step)
+            return Lifting(
+                block=rgba(*(held.block[channel] + neighbor[channel] for channel in channels)),
+                total=where(take, rgba(*(held.total[channel] + reached[channel] for channel in channels)), held.total),
+                cursor=held.cursor + take * held.step,
+                remaining=left,
+                step=held.step * 2.0,
+            )
 
-        finished = repeat_zone(
-            iterations,
-            (
-                ("Block", bpy.types.NodeSocketColor, image),
-                ("Accum", bpy.types.NodeSocketColor, (0.0, 0.0, 0.0, 0.0)),
-                ("Cursor", bpy.types.NodeSocketFloat, lower[axis]),
-                ("Remaining", bpy.types.NodeSocketFloat, count[axis]),
-                ("Step", bpy.types.NodeSocketFloat, 1.0),
-            ),
-            step_body,
-        )
+        start = Lifting(block=image.at(image.socket, bpy.types.NodeSocketColor), total=rgba(0.0, 0.0, 0.0, 0.0), cursor=lower[axis], remaining=count[axis], step=positive(1.0))
+        finished = repeat_zone(iterations, start, lifted)
         reciprocal = math("DIVIDE", 1.0, count[axis])
-        return rgba(*(finished["Accum"][channel] * reciprocal for channel in channels))
+        return rgba(*(finished.total[channel] * reciprocal for channel in channels))
 
     averaged = pass_1d(pass_1d(source, "X"), "Y")
     return switched(math("GREATER_THAN", length, 0.0), source, averaged)

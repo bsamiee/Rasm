@@ -3,6 +3,7 @@
 #include "../aperture.h"
 #include "../geometry.h"
 #include "../hash.h"
+#include "../numerics/morton.h"
 #include "../primitives.h"
 
 #ifdef __METAL_VERSION__
@@ -58,7 +59,7 @@ struct Sample_sequence {
 static inline auto sequence_depth(const uint count) -> uint { return uint(sizeof(uint) * CHAR_BIT) - metal::clz(metal::subsat(count, 1U)); }
 
 static inline auto sample_sequence(const uint2 pixel, const uint frame, const uint key, const uint count = 1U) -> Sample_sequence {
-    return {metal::interleave(ushort2(pixel)), frame, key, sequence_depth(count)};
+    return {morton_code(pixel), frame, key, sequence_depth(count)};
 }
 
 static inline auto masked_draws(const metal_table_texture masks, const uint frames, const uint2 pixel, const uint frame, const uint key) -> float4 {
@@ -70,7 +71,7 @@ static inline auto masked_draws(const metal_table_texture masks, const uint fram
 
 static inline auto dispersed_threshold(const uint2 pixel, const uint doublings) -> float {
     const uint depth = metal::min(doublings, uint((FLT_MANT_DIG - 1) / 2));
-    const uint order = metal::reverse_bits(metal::interleave(ushort2(uint2(pixel.x ^ pixel.y, pixel.y))));
+    const uint order = metal::reverse_bits(morton_code(uint2(pixel.x ^ pixel.y, pixel.y)));
     return metal::ldexp(float(metal::extract_bits(order, uint(sizeof(uint) * CHAR_BIT) - 2U * depth, 2U * depth)) + 0.5F, -2 * int(depth));
 }
 #endif

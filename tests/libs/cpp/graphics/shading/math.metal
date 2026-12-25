@@ -219,8 +219,8 @@ static_assert(sizeof(shading_lens_input) == 16 && alignof(shading_lens_input) ==
     metal::texture2d<float, metal::access::read> image [[texture(0)]],
     uint index [[thread_position_in_grid]]) {
     const auto item = descriptors[index];
-    output[index] = packed_float4(shading_sample_case(probe_case) == shading_sample_case_straight ? sampled(image, float2(item.point), item.sampling, item.reach, item.wrap, item.wrap)
-                                                                                                  : sampled_associated(image, float2(item.point), item.sampling, item.reach, item.wrap, item.wrap));
+    const Texture_filter filter{item.sampling, item.reach, item.wrap, item.wrap};
+    output[index] = packed_float4(shading_sample_case(probe_case) == shading_sample_case_straight ? sampled(image, float2(item.point), filter) : sampled_associated(image, float2(item.point), filter));
 }
 
 [[kernel]] void association_probe(device packed_float4* output [[buffer(0)]], const device packed_float4* inputs [[buffer(1)]], uint index [[thread_position_in_grid]]) {
@@ -317,8 +317,9 @@ static_assert(sizeof(shading_lens_input) == 16 && alignof(shading_lens_input) ==
     constexpr uint draws = 1U << 12U;
     const float3 code(inputs[index][0]);
     const auto light = [](const float3 stored) { return srgb_decoded(stored); };
-    const float sum = fold(Steps<draws>(), 0.0F, [&](const uint draw, const float held) { return held + light(quantized(code, inputs[index][1], (float(draw) + 0.5F) / float(draws) - 0.5F, light)).x; });
-    output[index] = packed_float2(light(code).x, sum / float(draws));
+    const float level = light(code).x;
+    const float strayed = fold(Steps<draws>(), 0.0F, [&](const uint draw, const float held) { return held + (light(quantized(code, inputs[index][1], (float(draw) + 0.5F) / float(draws) - 0.5F, light)).x - level); });
+    output[index] = packed_float2(level, strayed / float(draws));
 }
 
 [[kernel]] void noise_probe(device float* output [[buffer(0)]], const device shading_noise_input* inputs [[buffer(1)]], uint index [[thread_position_in_grid]]) {
@@ -387,7 +388,7 @@ static_assert(sizeof(shading_lens_input) == 16 && alignof(shading_lens_input) ==
     const float2 point(item.point);
     const Rounded_lens lens{float2(60.0F, 40.0F), item.corner_radius, 20.0F, item.continuous != 0U};
     const auto height = [&](const float2 at) {
-        const float distance = sdf_shape_distance(at, lens.half_size, float4(item.corner_radius), lens.continuous);
+        const float distance = rounded_rectangle(at.x, at.y, lens.half_size, item.corner_radius, lens.continuous);
         const float radial = metal::smoothstep(-item.corner_radius, 0.0F, distance);
         return lens.thickness * metal::sqrt(1.0F - radial * radial);
     };

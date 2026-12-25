@@ -36,7 +36,7 @@ auto reflected(id<MTLComputePipelineState> state) -> Pipeline {
         const bool memory = binding.type == MTLBindingTypeBuffer || binding.type == MTLBindingTypeTensor;
         const auto count = written && image ? std::max<std::size_t>(static_cast<id<MTLTextureBinding>>(binding).arrayLength, 1U) : 0U;
         std::ranges::for_each(std::views::indices(count), [&](std::size_t offset) { made.written_textures.set(binding.index + offset); });
-        written&& memory ? void(made.written_buffers.set(binding.index)) : void();
+        made.written_buffers |= std::bitset<buffer_slots>{memory && written ? 1UZ : 0UZ} << binding.index;
         made.reads_origin = made.reads_origin || (memory && binding.used && binding.index == grid_origin_slot);
     }];
     return made;
@@ -89,7 +89,7 @@ auto Pipelines::save() -> Outcome<> {
 
 auto Pipelines::add(id<MTLLibrary> library) -> Outcome<> {
     const std::unique_lock held{lock_};
-    const bool alike = !layout_ || [library.functionNames containsObject:@(std::format("layout_{:016x}", *layout_).c_str())];
+    const bool alike = !layout_ || [library.functionNames containsObject:[NSString stringWithFormat:@"layout_%016llx", *layout_]];
     alike ? libraries_.push_back(library) : void();
     return alike ? Outcome<>{} : failure(Cause::unsupported, "the shader library was built from other layout headers than this program");
 }

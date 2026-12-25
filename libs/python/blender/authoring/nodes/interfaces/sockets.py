@@ -5,8 +5,7 @@ from types import MappingProxyType
 from typing import Final, Literal, TYPE_CHECKING
 
 import bpy
-from expression import NOTHING, option, Some
-from expression.extra.result import catch
+from expression import option, try_downcast
 
 from rasm.datablocks.rna.paths import rna_definition
 from rasm.records.faults import Fault, Outcome, Reason
@@ -54,13 +53,13 @@ type StructureType = Literal["AUTO", "DYNAMIC", "FIELD", "GRID", "LIST", "SINGLE
 def base_socket(kind: type[bpy.types.NodeSocket]) -> type[bpy.types.NodeSocket]:
     """Returns the native value carrier of a refined builtin socket, retaining basic and custom socket classes."""
     rna = rna_definition(kind)
-    prop = catch(rna.properties.__getitem__, exception=KeyError)("default_value").to_option() if kind not in DATA_TYPES and rna.base == rna_definition(bpy.types.NodeSocketStandard) else NOTHING
-    match prop:
-        case Some(bpy.types.FloatProperty(is_array=array)):
+    refined = kind not in DATA_TYPES and rna.base == rna_definition(bpy.types.NodeSocketStandard)
+    match try_downcast(bpy.types.Property, rna.properties.get("default_value")) if refined else None:
+        case bpy.types.FloatProperty(is_array=array):
             return bpy.types.NodeSocketVector if array else bpy.types.NodeSocketFloat
-        case Some(bpy.types.IntProperty(is_array=array)):
+        case bpy.types.IntProperty(is_array=array):
             return bpy.types.NodeSocketIntVector3D if array else bpy.types.NodeSocketInt
-        case Some(bpy.types.StringProperty()):
+        case bpy.types.StringProperty():
             return bpy.types.NodeSocketString
         case _:
             return kind

@@ -2,180 +2,69 @@
 
 #include "effect.h"
 #include "graphics/effects/color.h"
+#include "graphics/imaging/color/composite.h"
 #include "graphics/imaging/color/gamuts.h"
 #include "graphics/imaging/color/grading.h"
+#include "graphics/imaging/color/keying.h"
 #include "graphics/imaging/color/luts.h"
+#include "graphics/imaging/color/steps.h"
 #include "graphics/imaging/color/tone.h"
-#include "graphics/imaging/media/emulsions.h"
+#include "graphics/imaging/filters/edges.h"
 #include "graphics/imaging/lens/vignetting.h"
-#include "graphics/shading/blend.h"
-#include "graphics/shading/color.h"
-#include "graphics/shading/hash.h"
-#include "graphics/shading/perceptual.h"
-#include "graphics/shading/primitives.h"
+#include "graphics/imaging/media/emulsions.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-static inline auto linear_hsy_style() -> Grading_style_parameters { return {.saturation_scale = 1.4F, .style = grading_style_code_linear, .encoding = {}}; }
+inline auto film_from(const float3 color, const Film_parameters, const Table_texels table) -> float3 { return Film_table{table}(color); }
 
-static inline auto hue_window(const float hue, const float width, const float softness, const Grading_style_parameters style) -> Hue_weight_parameters {
-    constexpr float unbounded = metal::numeric_limits<float>::infinity();
-    return {packed_float3(hue, 0.0F, 0.0F), packed_float3(width, unbounded, unbounded), packed_float3(softness, 0.0F, 0.0F), style, packed_float3(rec709_luma_weights)};
+static inline auto encoding_of(const Site at, const shader_color_view view) -> metal_display_encoding {
+    const metal_display_encoding light = wide_gamut(at.encoding) ? metal_display_encoding_linear_display_p3 : metal_display_encoding_linear_srgb;
+    return view.space == shader_working_space_signal ? metal_display_encoding_linear_srgb : view.space == shader_working_space_scene ? light : at.encoding;
 }
 
-// --- [GRADING]
-
-template <typename Grade>
-static inline auto graded(const Site at, const Grade grade, const bool linear = false) -> half4 {
-    const auto encoding = linear && transferred(at.encoding) ? (wide_gamut(at.encoding) ? metal_display_encoding_linear_display_p3 : metal_display_encoding_linear_srgb) : at.encoding;
-    return map_straight(at.color, [&](const half3 rgb) { return display_encoded(grade(display_decoded(float3(rgb), encoding)), encoding); });
+template <typename Applied>
+static inline auto layer_worked(const Site at, const shader_color_view view, const half4 stored, const Applied applied) -> half4 {
+    const metal_display_encoding encoding = encoding_of(at, view);
+    const float4 light = display_decoded_premultiplied(float4(stored), encoding);
+    const float2 point = (at.position - at.bounds.xy) / at.pixel;
+    return half4(display_encoded_premultiplied(metal::mix(light, applied(light, point, encoding), view.share), encoding));
 }
 
-template <typename Step>
-static inline auto in_grade_space(const Site at, const shader_cdl_space space, const Step step) -> half4 {
-    switch (space) {
-    case shader_cdl_space_agx_log:
-        return graded(at, [&](const float3 rgb) { return agx_log<true>(step(agx_log<false>(rgb))); });
-    case shader_cdl_space_linear:
-        return graded(at, step);
-    case shader_cdl_space_signal:
-        return map_straight(at.color, [&](const half3 rgb) { return step(float3(rgb)); });
-    }
-}
+// --- [VIEWS]
 
-struct Color_matrix {
-    shader_color_matrix record;
+template <auto&... Applied>
+struct Color_view {
+    shader_color_view view;
 
     auto operator()(const Site at) const -> half4 {
-        return graded(at, [&](const float3 rgb) {
-            const float4 light(rgb, 1.0F);
-            return float3(metal::dot(record.red, light), metal::dot(record.green, light), metal::dot(record.blue, light));
+        const metal_display_encoding encoding = encoding_of(at, view);
+        const bool logarithmic = view.space == shader_working_space_logarithmic;
+        return map_straight(at.color, [&](const half3 stored) {
+            const float3 light = display_decoded(float3(stored), encoding);
+            const float3 entered = logarithmic ? agx_log<false>(light) : light;
+            const float3 worked = metal::mix(entered, run<Applied...>(float4(entered, 1.0F), float2(0.0F), at.payload).rgb, view.share);
+            return display_encoded(logarithmic ? agx_log<true>(worked) : worked, encoding);
         });
     }
 };
 
-struct Gamut_grade {
-    shader_gamut_grade record;
+template <auto& Applied>
+struct Layer_view {
+    shader_color_view view;
 
     auto operator()(const Site at) const -> half4 {
-        return graded(at, [&](const float3 rgb) {
-            const float3 gained = metal::copysign(metal::powr(metal::abs(rgb), record.gamma), rgb) * record.gain.rgb;
-            const float threshold = metal::mix(1.0F, record.onset, record.compression);
-            return record.compression == 0.0F ? gained
-                                              : gamut_compression_applied(gained, {.threshold = packed_float3(threshold), .scale = packed_float3(1.0F - threshold), .power = 2.0F, .inverted = 0U});
+        return layer_worked(at, view, at.color, [&](const float4 light, const float2 point, const metal_display_encoding) { return run<Applied>(light, point, at.payload); });
+    }
+};
+
+struct Edge_view {
+    shader_color_view view;
+
+    auto operator()(const Layer_site at) const -> half4 {
+        return layer_worked(at, view, at.center(), [&](const float4, const float2 point, const metal_display_encoding encoding) {
+            const auto read = [&](const float2 place) { return display_decoded_premultiplied(float4(at.clamped(metal::fma(place, float2(at.site.pixel), at.site.bounds.xy))), encoding); };
+            return edge_matted(read, point, parameters_of<Edge_matte>(at.site.payload));
         });
-    }
-};
-
-struct Primary_grade {
-    shader_primary_grade record;
-
-    auto operator()(const Site at) const -> half4 {
-        const auto corrected = [&](const float3 rgb) {
-            return cdl_applied(rgb,
-                {.forward = 1U,
-                    .clamps = 0U,
-                    .slope = packed_float3(record.slope.rgb),
-                    .offset = packed_float3(record.offset.rgb),
-                    .power = packed_float3(record.power.rgb),
-                    .saturation = record.saturation,
-                    .luma = packed_float3(rec709_luma_weights)});
-        };
-        return in_grade_space(at, record.space, corrected);
-    }
-};
-
-struct Cube_grade {
-    shader_cube_grade record;
-
-    auto operator()(const Site at) const -> half4 {
-        const device float4* const values = at.items<float4>();
-        return in_grade_space(at, record.space, [&](const float3 rgb) { return cube_sampled(rgb, record, [values](const uint index) { return values[index].rgb; }); });
-    }
-};
-
-struct Color_mixer {
-    shader_color_mixer record;
-
-    auto operator()(const Site at) const -> half4 {
-        const Grading_style_parameters style = linear_hsy_style();
-        const auto window = hue_window(record.hue + 1.0F / 6.0F, record.width, record.softness, style);
-        return graded(
-            at,
-            [&](const float3 rgb) {
-                const float3 hsy = to_hsy(rgb, rec709_luma_weights, style);
-                const float share = hue_weight(hsy, window) * smooth_edge(record.chroma.x, record.chroma.y, hsy.y);
-                const auto mixed = [&] {
-                    const float3 saturated = record.saturation == 0.0F ? rgb : from_hsy(float3(hsy.x, hsy.y * (1.0F + record.saturation), hsy.z), rec709_luma_weights, style);
-                    const float3 prepared = saturated * metal::fast::exp2(record.luminance);
-                    const auto tinted = [&] {
-                        const float4 tint = at.straight(0U);
-                        return perceptual_mix(float4(prepared, 1.0F), float4(display_decoded(tint.rgb, at.encoding), 1.0F), record.tint * tint.a, wide_gamut(at.encoding)).rgb;
-                    };
-                    return metal::mix(rgb, record.tint != 0.0F ? tinted() : prepared, share);
-                };
-                return share > 0.0F ? mixed() : rgb;
-            },
-            record.linear != 0U);
-    }
-};
-
-struct Tone_shape {
-    shader_tone_shape record;
-
-    auto operator()(const Site at) const -> half4 {
-        return graded(at, [&](const float3 input) {
-            const float3 below = 1.0F - metal::saturate(input);
-            const float3 lifted = input + record.lift * below * below;
-            const float3 curved = metal::copysign(metal::powr(metal::abs(lifted), record.gamma), lifted) * record.gain;
-            return record.hue_kept == 0.0F ? curved : preserve_hue(input, curved, record.hue_kept);
-        });
-    }
-};
-
-struct Rgb_curves {
-    shader_rgb_curves record;
-
-    auto operator()(const Site at) const -> half4 {
-        const device float4* const table = at.items<float4>();
-        const auto lanes = [&](const uint3 rows) {
-            return [table, rows](const uint3 at_column) {
-                const uint3 index = rows + at_column;
-                return metal::transpose(metal::float3x4(table[index.x], table[index.y], table[index.z]));
-            };
-        };
-        const Grading_style_parameters style = {.saturation_scale = 1.0F, .style = grading_style_code_video, .encoding = {}};
-        return graded(at, [&](const float3 rgb) { return rgb_curved(rgb, style, record.preserve, lanes(record.rows.xyz), lanes(uint3(record.rows.w))); });
-    }
-};
-
-struct Tone_map {
-    shader_tone_map record;
-
-    auto operator()(const Site at) const -> half4 {
-        const auto toned = [&](const float3 light) {
-            switch (record.curve) {
-            case shader_tone_curve_aces:
-                return aces_fitted_applied(light);
-            case shader_tone_curve_pbr_neutral:
-                return pbr_neutral_applied(metal::max(light, 0.0F));
-            case shader_tone_curve_reinhard:
-                return tone_curve_reinhard_applied(light, *at.items<Tone_curve_parameters>());
-            case shader_tone_curve_filmic:
-                return tone_curve_hable_applied(metal::max(light, 0.0F), *at.items<Tone_curve_hable_parameters>());
-            case shader_tone_curve_bt2390:
-                return eetf_applied(light, *at.items<Eetf_parameters>());
-            }
-        };
-        return graded(at, [&](const float3 light) { return metal::mix(light, toned(light * record.exposure + record.bias), record.amount); }, record.linear != 0U);
-    }
-};
-
-struct Film_print {
-    uint reserved;
-
-    auto operator()(const Site at) const -> half4 {
-        return graded(at, Film_table{Film_texels{at.items<packed_float4>()}});
     }
 };
 
@@ -222,115 +111,6 @@ struct Clarity {
     }
 };
 
-struct Gradient_grade {
-    shader_gradient_grade record;
-
-    auto operator()(const Site at) const -> half4 {
-        const device float4* const ramp = at.items<float4>();
-        const device float* const stops = reinterpret_cast<const device float*>(ramp + record.stops);
-        return graded(at, [&](const float3 rgb) {
-            return ramp_mapped(rgb, rec709_luma_weights, [&](const float lightness) {
-                const float position = (lightness - record.lightness.x) / (record.lightness.y - record.lightness.x);
-                const uint index = partition_point(0U, record.stops, [&](const uint i) { return stops[i] <= position; });
-                const auto interpolated = [&] {
-                    const float left = stops[index - 1U];
-                    return metal::mix(ramp[index - 1U], ramp[index], (position - left) / (stops[index] - left));
-                };
-                const float4 color = unpremultiply(index == 0U ? ramp[0U] : index == record.stops ? ramp[index - 1U] : interpolated());
-                return float4(color.rgb, color.a * record.amount);
-            });
-        });
-    }
-};
-
-// --- [COMPOSITING]
-
-struct Color_blend {
-    shader_color_blend record;
-
-    auto operator()(const Site at) const -> half4 {
-        return blended_as_stored(at.encoding, record.blending, at.color, at.colors[0], [&](const Blending_parameters stated, const float4 backdrop, const float4 source) {
-            return composite(stated, pixel_alpha_composition_mode_code_src_over, backdrop, packed_layer(source), 1.0F, [&] { return dissolve_at(at, record.seed); });
-        });
-    }
-};
-
-struct Chroma_key {
-    shader_chroma_key record;
-
-    auto operator()(const Site at) const -> half4 {
-        const float4 key = at.straight(0U);
-        const float3 screen = display_decoded(key.rgb, at.encoding);
-        const float3 neutral = screen - rec709_luma(screen);
-        const float extent = metal::max3(metal::abs(screen.r), metal::abs(screen.g), metal::abs(screen.b));
-        const auto removed = [&]() __attribute__((always_inline)) {
-            const float4 source = unpremultiply(float4(at.color));
-            const float3 rgb = display_decoded(source.rgb, at.encoding);
-            const Grading_style_parameters style = linear_hsy_style();
-            const float3 hsy = to_hsy(rgb, rec709_luma_weights, style);
-            const float hue = to_hsy(screen, rec709_luma_weights, style).x;
-            const float chroma = smooth_edge(record.chroma.x, record.chroma.y, hsy.y) * metal::saturate(key.a);
-            const float keyed = chroma * hue_weight(hsy, hue_window(hue, record.tolerance, record.softness, style));
-            const auto cleaned = [&]() __attribute__((always_inline)) {
-                const auto window = hue_window(hue, record.tolerance + record.softness + record.spill_width, record.softness + record.spill_softness, style);
-                const float spill = record.spill * chroma * hue_weight(hsy, window);
-                const float3 axis = safe_normalize(neutral);
-                const float along = metal::max(0.0F, metal::dot(rgb - hsy.z, axis));
-                return metal::max(rgb - spill * along * axis, metal::min(rgb, 0.0F));
-            };
-            return half4(premultiply(float4(display_encoded(record.spill > 0.0F ? cleaned() : rgb, at.encoding), (1.0F - keyed) * source.a)));
-        };
-        return key.a > 0.0F && at.color.a > 0.0H && metal::fast::length(neutral) > 8.0F * FLT_EPSILON * extent ? removed() : at.color;
-    }
-};
-
-struct Vignette {
-    shader_vignette record;
-
-    auto operator()(const Site at) const -> half4 {
-        const float2 center = at.bounds.xy + at.extent() * float2(record.center);
-        const float radius = metal::fast::length(at.half_size());
-        const float2 offset = (at.position - center) * float2(1.0F, record.roundness) / radius;
-        const float pull = record.strength * (1.0F - relative_illumination(1.0F, record.reach * metal::length_squared(offset)));
-        const float4 light = at.linear(at.color);
-        const float4 tint = at.straight(0U);
-        const float3 target = display_decoded(tint.rgb, at.encoding);
-        return at.shown(vignetted(light, target, pull * tint.a, record.highlights));
-    }
-};
-
-struct Threshold_matte {
-    shader_matte record;
-
-    auto operator()(const Site at) const -> half4 {
-        const half coverage = half(smooth_edge(record.threshold - record.softness, record.threshold + record.softness, float(straight_luma(at.color))));
-        return metal::mix(at.colors[1], at.colors[0], coverage) * at.color.a;
-    }
-};
-
-struct Contour_matte {
-    shader_matte record;
-
-    auto operator()(const Layer_site at) const -> half4 {
-        const auto scharr = [&]() __attribute__((always_inline)) {
-            const float step = at.site.pixel * record.contour_radius;
-            const auto luma = [&](const float2 point) __attribute__((always_inline)) { return straight_luma(float4(at.clamped(point))); };
-            const auto span = [&](const float2 axis) __attribute__((always_inline)) {
-                const float2 tap = step * axis;
-                return luma(at.site.position + tap) - luma(at.site.position - tap);
-            };
-            const float2 direct(span(float2(1.0F, 0.0F)), span(float2(0.0F, 1.0F)));
-            const float down = span(float2(1.0F, 1.0F));
-            const float up = span(float2(1.0F, -1.0F));
-            return metal::fast::length(10.0F * direct + 3.0F * float2(down + up, down - up)) * (1.0F / 16.0F);
-        };
-        const float edge = record.contour_radius > 0.0F ? scharr() : 0.0F;
-        const half coverage = half(smooth_edge(record.threshold - record.softness, record.threshold + record.softness, edge));
-        const half4 ink = at.site.colors[0];
-        return record.has_background != 0U ? metal::mix(at.site.colors[1], ink, coverage) * at.center().a : ink * coverage;
-    }
-};
-
 struct Unchanged {
     uint record;
 
@@ -340,19 +120,27 @@ struct Unchanged {
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 INSTANTIATE_IMAGE_EFFECT("unchanged", half4, Unchanged);
-INSTANTIATE_IMAGE_EFFECT("color_matrix", half4, Color_matrix);
-INSTANTIATE_IMAGE_EFFECT("gamut_grade", half4, Gamut_grade);
-INSTANTIATE_IMAGE_EFFECT("primary_grade", half4, Primary_grade);
-INSTANTIATE_IMAGE_EFFECT("cube_grade", half4, Cube_grade);
-INSTANTIATE_IMAGE_EFFECT("color_mixer", half4, Color_mixer);
-INSTANTIATE_IMAGE_EFFECT("tone_shape", half4, Tone_shape);
-INSTANTIATE_IMAGE_EFFECT("rgb_curves", half4, Rgb_curves);
-INSTANTIATE_IMAGE_EFFECT("tone_map", half4, Tone_map);
-INSTANTIATE_IMAGE_EFFECT("film_stock", half4, Film_print);
 INSTANTIATE_IMAGE_EFFECT("clarity", SwiftUI::Layer, Clarity);
-INSTANTIATE_IMAGE_EFFECT("solid_color", half4, Color_blend);
-INSTANTIATE_IMAGE_EFFECT("gradient_grade", half4, Gradient_grade);
-INSTANTIATE_IMAGE_EFFECT("chroma_key", half4, Chroma_key);
-INSTANTIATE_IMAGE_EFFECT("vignette", half4, Vignette);
-INSTANTIATE_IMAGE_EFFECT("threshold_matte", half4, Threshold_matte);
-INSTANTIATE_IMAGE_EFFECT("contour_matte", SwiftUI::Layer, Contour_matte);
+
+#define INSTANTIATE_TONE_VIEW(name, parameters) \
+    INSTANTIATE_EFFECT("range_" #name, half4, Color_view<range_applied, tone_curve_applied<name##_shown, name##_restored, parameters>>)
+
+INSTANTIATE_EFFECT("affine", half4, Color_view<affine_applied>);
+INSTANTIATE_EFFECT("cdl", half4, Color_view<cdl_applied>);
+INSTANTIATE_EFFECT("cube", half4, Color_view<cube_from<Table_texels>>);
+INSTANTIATE_EFFECT("primary", half4, Color_view<primary_applied>);
+INSTANTIATE_EFFECT("primary_gamut_compression", half4, Color_view<primary_applied, gamut_compression_applied>);
+INSTANTIATE_EFFECT("hue_range", half4, Color_view<hue_range_applied>);
+INSTANTIATE_EFFECT("rgb_curve", half4, Color_view<rgb_curve_from<Table_texels>>);
+INSTANTIATE_EFFECT("ramp", half4, Color_view<ramp_from<Table_texels>>);
+INSTANTIATE_EFFECT("film", half4, Color_view<film_from>);
+INSTANTIATE_EFFECT("range_eetf", half4, Color_view<range_applied, eetf_applied>);
+INSTANTIATE_TONE_VIEW(aces_fitted, Tone_curve_parameters);
+INSTANTIATE_TONE_VIEW(pbr_neutral, Tone_curve_parameters);
+INSTANTIATE_TONE_VIEW(tone_curve_reinhard, Tone_curve_parameters);
+INSTANTIATE_TONE_VIEW(tone_curve_hable, Tone_curve_hable_parameters);
+INSTANTIATE_EFFECT("color_fill", half4, Layer_view<color_fill_applied>);
+INSTANTIATE_EFFECT("chroma_key", half4, Layer_view<chroma_key_applied>);
+INSTANTIATE_EFFECT("threshold_matte", half4, Layer_view<threshold_matte_applied>);
+INSTANTIATE_EFFECT("lens_vignette", half4, Layer_view<lens_vignette_from<Table_texels>>);
+INSTANTIATE_EFFECT("edge_matte", SwiftUI::Layer, Edge_view);

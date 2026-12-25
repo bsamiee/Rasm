@@ -46,7 +46,7 @@ struct Voids {
     };
     fold(Steps<noise_mask_limit_steps + 1U>(parameters.steps + 1U), uint4(~0U), [&](const uint step, const uint4 sites) {
         const uint rank = parameters.first + step;
-        const Voids low = fold_share<noise_mask_limit_texels>(texels, lane, lanes, Voids::none(), [&](const uint index, const Voids held) {
+        const Voids low = fold_share<noise_mask_limit_texels>(texels, {lane, lanes}, Voids::none(), [&](const uint index, const Voids held) {
             const uint2 at(index % width, index / width);
             const float4 crowding = rank == 0U ? FLT_EPSILON * FLT_EPSILON * unit_draws(pcg(uint4(at, parameters.seed, 0U))) : state.read(at);
             const float4 across = apart(sites, index, 1U, width) + apart(sites, index, width, frame / width);
@@ -57,7 +57,7 @@ struct Voids {
             return held.wider({metal::select(next, float4(INFINITY), next < 0.0F), uint4(index)});
         });
         state.fence();
-        return group_reduced(low, Voids::none(), &found[0], widest, wave, waves, across_lanes, [](const Voids a, const Voids b) { return a.wider(b); }).sites;
+        return group_reduced(low, Voids::none(), &found[0], widest, {wave, waves}, across_lanes, [](const Voids a, const Voids b) { return a.wider(b); }).sites;
     });
 }
 

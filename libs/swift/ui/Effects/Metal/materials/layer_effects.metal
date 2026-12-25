@@ -137,11 +137,12 @@ struct Layer_styles {
     metal::texture2d<float> field [[texture(2)]],
     constant shader_layer_styles& styles [[buffer(0)]],
     const device float4* const colors [[buffer(1)]],
-    constant shader_light_join& formats [[buffer(2)]],
+    constant metal_display_encoding& stored [[buffer(2)]],
+    constant metal_display_encoding& shown [[buffer(3)]],
     const uint2 gid [[thread_position_in_grid]]) {
-    const float4 base = display_decoded_premultiplied(source.read(gid), formats.source);
+    const float4 base = display_decoded_premultiplied(source.read(gid), stored);
     const Measured_shape shape{field, shading::sample_position(gid), field.read(gid).xyz};
-    output.write(display_encoded_premultiplied(styled(styles, base, shape, [&](const uint name) { return premultiply(colors[name]); }), formats.destination), gid);
+    output.write(display_encoded_premultiplied(styled(styles, base, shape, [&](const uint name) { return premultiply(colors[name]); }), shown), gid);
 }
 
 INSTANTIATE_EFFECT("layer_styles", SwiftUI::Layer, Layer_styles);

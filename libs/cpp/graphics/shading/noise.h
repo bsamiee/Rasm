@@ -4,7 +4,6 @@
 #include "primitives.h"
 #ifdef __METAL_VERSION__
 #include "cells.h"
-#include "gradient_noise.h"
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -145,15 +144,12 @@ struct Steady_heading {
 struct Wave_profile {
     metal_wave_profile_code code;
 
-    auto averaged(const float x, const Blur blur) const -> float4 {
+    auto averaged(const float x, const Blur blur) const -> Response {
         constexpr float widest = 0x1p8F;
-        const float phase = x - metal::rint(x);
+        constexpr metal::array<Wave_shape, 3> forms{{{.rise = 1.0F, .hold = 0.0F, .fall = 0.0F}, {.rise = 0.5F, .hold = 0.0F, .fall = 0.5F}, {.rise = 0.0F, .hold = 0.5F, .fall = 0.0F}}};
+        const float phase = x - metal::rint(x) - 0.5F * float(code == metal_wave_profile_code_square);
         const Blur within{metal::min(blur.width, widest), blur.shoulder};
-        const auto formed = [&](const float rise, const float hold, const float fall, const float start) { return wave_form(rise, hold, fall).averaged(phase - start, within); };
-        return code == metal_wave_profile_code_sine  ? Profile<Sine_shape>{}.averaged(phase, within)
-               : code == metal_wave_profile_code_saw ? formed(1.0F, 0.0F, 0.0F, 0.0F)
-               : code == metal_wave_profile_code_triangle ? formed(0.5F, 0.0F, 0.5F, 0.0F)
-                                                          : formed(0.0F, 0.5F, 0.0F, 0.5F);
+        return code == metal_wave_profile_code_sine ? Profile<Sine_shape>{}.averaged(phase, within) : Profile<Wave_shape>{forms[code - metal_wave_profile_code_saw]}.averaged(phase, within);
     }
 };
 
@@ -167,11 +163,6 @@ static inline auto period_product(const float left, const float right) -> float 
     const float product = left * right;
     const float residual = metal::fma(left, right, -product);
     return metal::select((product - metal::rint(product)) + (residual - metal::rint(residual)), 0.0F, metal::isinf(product));
-}
-
-static inline auto period_response(const float span) -> float {
-#pragma METAL fp math_mode(safe)
-    return metal::isinf(span) ? 0.0F : span > FLT_EPSILON ? M_1_PI_F * (metal::sinpi(span) / span) : 1.0F;
 }
 
 // --- [CASCADES]
@@ -224,7 +215,7 @@ struct Cascade {
             const auto carried = flowing ? aimed(scaled.at + slope * advection) : still;
             const Dual<L> noise = source(carried);
             const Dual<L> rise = damping == 0.0F && !flowing ? Dual<L>() : (flowing ? source(still) : noise) * (1.0F / octave.frequency);
-            const Dual<L> eased = damping == 0.0F ? Dual<L>(1.0F) : Dual<L>(1.0F) / (1.0F + damping * dot(slope, slope));
+            const Dual<L> eased = damping == 0.0F ? Dual<L>(1.0F) : Dual<L>(1.0F) / (1.0F + damping * length_squared(slope));
             const Dual<L> share = eased * (octave.weight * octave.amplitude);
             const Dual<L> response = ridged ? squared(law.offset - carried.magnitude(noise)) : noise + law.offset;
             const Dual<L> fed = saturate(held.control) * response;
@@ -248,15 +239,6 @@ static inline auto fbm(const Point point, const metal_octaves_parameters spectru
 
 // --- [WAVELETS]
 
-template <int L>
-static inline auto wave_direction(const float4 draw, const float heading, const float spread) -> metal::vec<float, L> {
-    const float across = (draw.x - 0.5F) * spread;
-    const float2 turn = bearing(heading + (L == 2 ? M_PI_F : math_tau) * across);
-    const float rise = L == 2 ? 0.0F : (2.0F * draw.y - 1.0F) * metal::min(2.0F * spread, 1.0F);
-    const float4 whole(metal::sqrt(1.0F - rise * rise) * turn, L == 4 ? rise * bearing(math_tau * draw.z) : float2(rise, 0.0F));
-    return lanes_of<L, float>([&](const int axis) { return whole[axis]; });
-}
-
 template <typename Heading = Steady_heading>
 struct Wavelets {
     float frequency;
@@ -277,6 +259,14 @@ struct Wavelets {
             return metal::powr(seen.w, -0.25F) * metal::exp(-(M_PI_F * M_PI_F / 6.0F) * power / seen.w);
         };
 
+        const auto aimed = [&](const float4 draw, const float2 site) {
+            const float across = (draw.x - 0.5F) * spread;
+            const float2 turned = bearing(heading(site) + (L == 2 ? M_PI_F : math_tau) * across);
+            const float rise = L == 2 ? 0.0F : (2.0F * draw.y - 1.0F) * metal::min(2.0F * spread, 1.0F);
+            const float4 whole(metal::sqrt(1.0F - rise * rise) * turned, L == 4 ? rise * bearing(math_tau * draw.z) : float2(rise, 0.0F));
+            return frequency * lanes_of<L, float>([&](const int axis) { return whole[axis]; });
+        };
+
         struct Packet {
             Dual_vector<2, L> wave;
             float2 energy;
@@ -285,14 +275,18 @@ struct Wavelets {
         const float gain = noise_deviation / metal::sqrt(0.5F * float(metal::max(Steps<impulse_limit>(impulses).count, 1U)) * envelope.energy);
         const Packet summed = splatted<L>(Packet{}, place, impulses, [&](const Packet sum, const Impulse<L> impulse) {
             const float4 draw = unit_draws(pcg(impulse.words));
-            const metal::vec<float, L> wave = frequency * wave_direction<L>(draw, heading(impulse.site.xy), spread);
-            const Dual<L> phase = 2.0F * (dot(impulse.delta, wave) + draw.w);
+            const metal::vec<float, L> wave = aimed(draw, impulse.site.xy);
             const float kept = Filtered ? passed(wave) : 1.0F;
-            const Dual<L> lit = impulse.window * (gain * kept);
-            return Packet{sum.wave + Dual_vector<2, L>{{{lit * cospi(phase), lit * cospi(phase - 0.5F)}}}, sum.energy + impulse.window.value * impulse.window.value * float2(kept * kept, 1.0F)};
+            const float2 energy = sum.energy + impulse.window.value * impulse.window.value * float2(kept * kept, 1.0F);
+            const auto lit = [&] {
+                const Dual<L> phase = 2.0F * (dot(impulse.delta, wave) + draw.w);
+                const Dual<L> wavelet = impulse.window * (gain * kept);
+                return sum.wave + Dual_vector<2, L>{{{wavelet * cospi(phase), wavelet * cospi(phase - 0.5F)}}};
+            };
+            return Packet{kept * kept > unseen_energy ? lit() : sum.wave, energy};
         });
         const float lost = Filtered ? noise_deviation * noise_deviation * (1.0F - safe_div(summed.energy.x, summed.energy.y, 1.0F)) : 0.0F;
-        const float steepness = math_tau * math_tau * frequency * frequency / float(L) + 0.5F / envelope.width;
+        const float steepness = float(Rank) * (math_tau * math_tau * frequency * frequency / float(L) + 0.5F / envelope.width);
         return Dual_vector<2, N>::made([&](const int part) { return composed<Rank>(summed.wave[part] + Dual<L>(0.0F, 0.0F, metal::matrix<float, L, L>(0.0F), lost, lost * steepness), at.at); });
     }
 };
@@ -321,33 +315,25 @@ static inline auto shard_noise(const float sharpness, const uint seed) {
                 return sum + impulse.window * place.averaged(Profile<Sigmoid_shape>{{sharpness}}, dot(impulse.delta, unit_gradient<rank>(pcg(impulse.words), place.phase)));
             }) * gain;
         };
-        return at.resolved(at.local(summed), {0.0F, noise_deviation * noise_deviation, envelope.width, 1.0F});
+        return at.resolved({0.0F, noise_deviation * noise_deviation, envelope.width, 1.0F}, [&] { return at.local(summed); });
     }).branched(seed);
 }
 
 // --- [TILINGS]
 
-struct Triangle_blend {
-    metal::array<int2, 3> vertices;
-    float3 weights;
-};
-
-static inline auto triangle_blend(const float2 point, const float sharpness) -> Triangle_blend {
-    constexpr float rise = 0.57735027F;
-    const float2 skewed(point.x - rise * point.y, 2.0F * rise * point.y);
-    const int2 cell = int2(metal::floor(skewed));
-    const float2 local = skewed - metal::floor(skewed);
-    const bool upper = local.x + local.y > 1.0F;
-    const float2 near = upper ? 1.0F - local.yx : local;
-    const float3 share = metal::powr(float3(1.0F - near.x - near.y, near), sharpness);
-    return {{{cell + int(upper), cell + int2(1, 0), cell + int2(0, 1)}}, share / (share.x + share.y + share.z)};
-}
-
 template <typename Sample, typename Value>
 static inline auto stochastic_tiling(const float2 point, const float sharpness, const uint seed, const Value mean, const Sample sample) -> Value {
-    const Triangle_blend blend = triangle_blend(point, sharpness);
-    const Value sum = unrolled<0, 3>(Value(0.0F), [&](const int corner, const Value held) { return held + blend.weights[corner] * (sample(unit_draws(blend.vertices[uint(corner)], seed)) - mean); });
-    return mean + sum * metal::rsqrt(metal::length_squared(blend.weights));
+    const float2 skewed = float2(point.x, 0.0F) + point.y * metal::rsqrt(3.0F) * float2(-1.0F, 2.0F);
+    const float2 local = metal::fract(skewed);
+    const int2 cell = int2(metal::floor(skewed));
+    const bool upper = local.x + local.y > 1.0F;
+    const float2 near = metal::select(local, 1.0F - local.yx, bool2(upper));
+    const float3 share = metal::powr(metal::max(float3(1.0F - near.x - near.y, near), 0.0F), sharpness);
+    const Value sum = unrolled<0, 3>(Value(0.0F), [&](const int corner, const Value held) {
+        const int2 site = cell + metal::select(int2(corner == 1, corner == 2), int2(upper), corner == 0);
+        return held + share[corner] * (sample(unit_draws(site, seed)) - mean);
+    });
+    return mean + sum * metal::rsqrt(metal::length_squared(share));
 }
 
 // --- [BASES]
@@ -410,7 +396,8 @@ static inline auto magic_sample(const float3 point, const uint depth, const floa
     constexpr float period = math_tau / 5.0F;
     const float3 phase = 2.0F * (metal::precise::fmod(point, float3(period)) / period);
     const float3 seed(metal::sinpi(phase.x + phase.y + phase.z), metal::cospi(-phase.x + phase.y - phase.z), -metal::cospi(-phase.x - phase.y + phase.z));
-    const float response = depth == 0U ? period_response(footprint / period) : 1.0F;
+    const float turned_by = footprint / period;
+    const float response = turned_by > FLT_EPSILON && turned_by < INFINITY ? M_1_PI_F * metal::sinpi(turned_by) / turned_by : float(turned_by < INFINITY);
     const auto turned = [&](const uint index, const float3 held) {
         const float4 signs = 1.0F - 2.0F * float4((negated >> index) & 1U);
         const float3 phases = distortion * held;
@@ -423,7 +410,7 @@ static inline auto magic_sample(const float3 point, const uint depth, const floa
     return depth == 0U ? 0.5F - (distortion == 0.0F ? carrier : (0.5F * carrier) / distortion) : distortion == 0.0F ? float3(0.5F) : swirled();
 }
 
-static inline auto wave_level(const metal_wave_profile_code profile, const float periods, const float span = 0.0F) -> float { return Wave_profile{profile}.averaged(periods, Blur{span, 0.0F}).x; }
+static inline auto wave_level(const metal_wave_profile_code profile, const float periods, const float span = 0.0F) -> float { return Wave_profile{profile}.averaged(periods, Blur{span, 0.0F}).level; }
 
 static inline auto wave_sample(const metal_noise_source_parameters source, const float4 point, const float2 carrier, const uint field, const metal::float2x2 pixel) -> float {
     constexpr float turns_per_unit = math_tau / 20.0F;
@@ -457,7 +444,7 @@ static inline auto noise_footprint(const metal::matrix<float, Columns, Rows> fra
 }
 
 template <int Rank, int N, bool Filtered, bool Tiled>
-static inline auto white_filtered(const Place<Rank, N, Filtered, Tiled> at, const uint field) -> float {
+static inline auto white(const Place<Rank, N, Filtered, Tiled> at, const uint field) -> float {
 #pragma METAL fp math_mode(safe)
     constexpr int L = Lattice<Rank>::lanes;
     const float span = noise_footprint(at.footprint());
@@ -498,7 +485,7 @@ static inline auto basis_sample(const metal_noise_source_parameters source, cons
     case metal_noise_basis_code_wave:
         return {wave_sample(source, point, float2(source.wave.type == metal_wave_type_code_rings ? metal::length(point.xy) : point.x, point.z), field, pixel), point};
     case metal_noise_basis_code_white:
-        return {strayed([&](const auto at) { return white_filtered(at, field); }), point};
+        return {strayed([&](const auto at) { return white(at, field); }), point};
     }
 }
 
@@ -530,6 +517,4 @@ static inline auto noise_sample(const metal_noise_source_parameters source, cons
 static inline auto noise_sample(const metal_noise_source_parameters source, const float4 point, const uint field, const float footprint = 0.0F) -> Noise_sample {
     return noise_sample(source, point, field, metal::float2x2(footprint));
 }
-
-#include "voronoi.h"
 #endif

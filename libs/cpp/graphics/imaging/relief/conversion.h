@@ -18,7 +18,7 @@ typedef struct Relief_statistics {
 } Relief_statistics;
 
 typedef struct Relief_level {
-    uint32_t reduced MEANING("1 where the source already holds mean, least, most and variance. A texel measures at most 31 source texels a side and beyond that their middle alone, so chain levels. The last level is the range of relief_histogram");
+    uint32_t reduced MEANING("1 where the source already holds mean, least, most and variance. A texel measures at most 31 source texels a side and beyond that their middle alone, so chain levels.");
     uint32_t channel MEANING("Channel measured, 0 to 3");
 } Relief_level;
 

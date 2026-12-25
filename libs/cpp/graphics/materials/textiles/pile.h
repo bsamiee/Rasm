@@ -96,7 +96,7 @@ inline auto material_pile::operator()(const Surface_state held) const -> Surface
                 return float4(root + tilt * (stand * length * swing) + tufts.gathering * apart * u + tufts.looped * tufts.reach * narrow * (u - 0.5F) * way + curl * arch, stand * length * rise, 0.5F * yarn.diameter * (1.0F + tufts.splay * u * (1.0F - tufts.looped)));
             };
             const auto cut = [&] {
-                const Yarn_section next = yarn_swept<6U>(yarn, curve, point, float2(0.0F, 1.0F), length, 1.0F, key.x, pixel);
+                const Yarn_section next = yarn_section(yarn, yarn_highest<6U>(curve, point, float2(0.0F, 1.0F), length, 1.0F, key.x), pixel);
                 return next.cover > 0.5F && next.height > top.section.height ? Pile_strand{next, lie.leaned(tilt - lie.lean).tone, grid.key(members * clump, seed, 3U).x} : top;
             };
             return length > 0.0F ? cut() : top;

@@ -181,6 +181,20 @@ extension LensGlass {
     internal func bent(by scale: Float) -> Self {
         Self(curve: curve, index: index.isFinite && index > 0 ? max(1, index) : 0, spread: spread.isFinite ? max(0, spread) * scale : 0)
     }
+
+    fileprivate var strongest: Float {
+        let blue = curve.index(at: visible_light.shortest)
+        return (index > 0 ? index : blue) + spread * (blue - curve.index(at: visible_light.longest))
+    }
+}
+
+extension RefractiveIndex {
+    fileprivate func index(at wavelength: Float) -> Float {
+        let squared = wavelength * wavelength
+        let strengths = SIMD4(strengths.x, strengths.y, strengths.z, strengths.w)
+        let resonances = SIMD4(resonances.x, resonances.y, resonances.z, resonances.w)
+        return (1 + (strengths * squared / (squared - resonances)).sum()).squareRoot() + (cauchy.x + cauchy.y / squared) / squared
+    }
 }
 
 extension LensGlass: @retroactive Equatable {
@@ -234,8 +248,8 @@ internal struct GlassBody {
     internal let lamps: Data
 
     internal func reach(rising dome: Float = 0) -> CGSize {
-        let index = record.lens.index > 0 ? record.lens.index : 1.5
+        let index = record.lens.strongest
         let steepest = max(index * index - 1, 0).squareRoot()
-        return GlassEffect.reach((record.thickness + dome) * steepest + record.lift * 4 + record.lens.spread + 2 * record.frost)
+        return GlassEffect.reach((record.thickness + dome) * steepest + record.lift * Float(shader_widest_glass_exit) + 2 * record.frost)
     }
 }

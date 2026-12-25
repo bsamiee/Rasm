@@ -12,7 +12,7 @@
     constant Paper_sheet& sheet [[buffer(2)]]) {
     const uint2 position = grid_position();
     const float texel = process.texel_size;
-    const Sheet_form form = sheet_form(sheet, process.stock.relaxation, process.stock.tooth_size, pixel_offset(position, float2(texture_extent(output))) * texel + float2(process.center), texel);
+    const Sheet_form form = sheet_form(sheet, process.stock.relaxation, process.stock.tooth_size, Sheet_window{float2(process.center), float2(texture_extent(output)) * texel}.place(position, texel), texel);
     output.write(float4(form.height, form.slope, field_coverage(-form.inside, texel)), position);
     each(Steps<1U>(uint(!metal::is_null_texture(loss))), [&](const uint) { loss.write(float4(form.picture, form.bare, form.browning), position); });
 }
@@ -27,21 +27,21 @@
     const uint2 position = grid_position();
     const Paper_stock stock = process.stock;
     const float texel = process.texel_size;
-    const float2 extent = float2(texture_extent(output)) * texel;
-    const float2 center(process.center);
-    const float2 point = shading::sample_position(position) * texel - 0.5F * extent + center;
+    const Sheet_window window{float2(process.center), float2(texture_extent(output)) * texel};
+    const float2 point = window.place(position, texel);
     const uint field = pcg(uint3(sheet.seed, 2U, 0U)).x;
     const Sheet_form form = sheet_form(sheet, stock.relaxation, stock.tooth_size, point, texel);
 
     const auto filmed_at = [&](const float2 place) {
-        const float2 uv = (place - center) / extent + 0.5F;
+        const float2 uv = window(place);
         return Plate_films{films[0].sample(smooth, uv), metal::is_null_texture(films[1]) ? float4(0.0F) : films[1].sample(smooth, uv)};
     };
     const auto kept = [&](const Plate_films laid) { return laid.mapped([&](const float4 film) { return film * (1.0F - form.bare); }); };
-    const Plate_films near = kept(filmed_at(form.picture));
+    const Plate_films laid = filmed_at(form.picture);
+    const Plate_films near = kept(laid);
     const auto scattered = [&] {
         constexpr uint taps = 12U;
-        const Plate_films sum = fold(Steps<taps>(), near, [&](const uint tap, const Plate_films held) {
+        const Plate_films sum = fold(Steps<taps>(), laid, [&](const uint tap, const Plate_films held) {
             const float radius = -stock.scattering * metal::log(1.0F - (float(tap) + 0.5F) / float(taps));
             const Plate_films there = filmed_at(form.picture + radius * bearing(math_golden_angle * float(tap)));
             return Plate_films{held.first + there.first, held.second + there.second};
@@ -52,11 +52,11 @@
 
     const auto sunk = [&](const float2 step) {
         const float2 place = form.picture + step * texel;
-        const float2 uv = (place - center) / extent + 0.5F;
+        const float2 uv = window(place);
         const float carried = metal::is_null_texture(relief) ? 0.0F : relief.sample(smooth, uv).r;
         const auto pressed = [&] {
-            const Plate_films laid = filmed_at(place);
-            return fold(Steps<print_limit_plates>(process.count), 0.0F, [&](const uint plate, const float held) { return held + metal::min(laid[plate], 1.0F) * (process.press.film * (1.0F + process.plates[plate].load) - process.press.bite); });
+            const Plate_films there = filmed_at(place);
+            return fold(Steps<print_limit_plates>(process.count), 0.0F, [&](const uint plate, const float held) { return held + metal::min(there[plate], 1.0F) * (process.press.film * (1.0F + process.plates[plate].load) - process.press.bite); });
         };
         return carried + pressed();
     };
@@ -70,8 +70,8 @@
     };
     const float flecked = stock.fleck_spacing > 0.0F ? fibrous() : 0.0F;
     const float3 aged = metal::pow(float3(sheet.age.color), form.browning);
-    const Plate_films back = filmed_at(float2(-form.picture.x, form.picture.y));
-    const float behind = 1.0F - stock.show_through * metal::saturate(back.total());
+    const auto shown = [&] { return 1.0F - stock.show_through * metal::saturate(filmed_at(float2(-form.picture.x, form.picture.y)).total()); };
+    const float behind = stock.show_through > 0.0F ? shown() : 1.0F;
     const Band_spectrum paper = product(sampled_bands(process.stock.reflectance), Band_spectrum::reflecting(aged * (formed * behind * (1.0F - stock.fleck_depth * flecked))));
 
     const float3 color = printed_reflectance(paper, process.count, [&](const uint plate) { return solved_ink(inks, plate); }, near, wide).color() * (1.0F - form.charred);

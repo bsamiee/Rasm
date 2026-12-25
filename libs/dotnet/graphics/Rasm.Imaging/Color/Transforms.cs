@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Numerics;
 using System.Numerics.Tensors;
 using System.Runtime.InteropServices;
@@ -211,7 +212,9 @@ public closed record ColorTransform {
 
     public sealed record HueCurve(GradingStyle Style, Gamut Working, HashMap<HueCurveKind, CurveKnots> Curves) : ColorTransform;
 
-    public sealed record HueRange(Grade.HueRange Qualifier, GradingStyle Style, Gamut Working, float Shift, float Saturation, float Gain, bool Isolated) : ColorTransform;
+    public sealed record HueRange(Grade.HueRange Qualifier, GradingStyle Style, Gamut Working, float Shift, float Saturation, float Gain, bool Isolated) : ColorTransform {
+        [Description("Light the range is mixed toward, with its share as the last component")] public Vector4 Tint { get; init; }
+    }
 
     public sealed record HueWeight(Grade.HueRange Qualifier, GradingStyle Style, Gamut Working) : ColorTransform;
 
@@ -219,7 +222,9 @@ public closed record ColorTransform {
 
     public sealed record Wheels(GradingWheels Controls, Gamut Working) : ColorTransform;
 
-    public sealed record Ramp(RampTable Colors, Gamut Working, ColorTransform TableEncoding) : ColorTransform;
+    public sealed record Ramp(RampTable Colors, Gamut Working, ColorTransform TableEncoding) : ColorTransform {
+        [Description("Lightness, the cube root of luminance, at the first and last color")] public LevelRange Lightness { get; init; } = new(0f, 1f);
+    }
 
     public sealed record ToneCurve(ToneCurveShape Shape, float PreserveHue, bool Inverted = false) : ColorTransform;
 

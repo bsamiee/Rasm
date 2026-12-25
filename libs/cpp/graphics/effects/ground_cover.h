@@ -14,7 +14,7 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { shader_ground_cover_capacity = 32, shader_ground_cover_most_patches = 1 << 20 };
+enum { shader_ground_cover_capacity = 32, shader_ground_cover_most_patches = 1 << 16, shader_ground_cover_most_megafragments = 128000 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -23,7 +23,8 @@ typedef struct shader_ground_species {
     simd_float4x3 ink;
     simd_float2 height;
     simd_float2 lean;
-    simd_float2 droop;
+    float droop;
+    float most_droop;
     float half_width;
     float flexibility;
     float tint_spread;

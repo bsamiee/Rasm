@@ -13,6 +13,8 @@
 
 typedef enum Separation_table { separation_table_side = 33U, separation_table_rounds = 24U } Separation_table;
 
+typedef enum Ink_table { ink_table_bands = 4U, ink_table_width } Ink_table;
+
 #ifdef __METAL_VERSION__
 constexpr constant float binder_index = 1.5F;
 constexpr constant float separation_stiffness = 1.0E-4F;
@@ -96,6 +98,7 @@ typedef struct Print_process {
     Paper_stock stock;
 } Print_process;
 
+static_assert(ink_table_width == ink_table_bands + 1U);
 static_assert(sizeof(Print_plate) == 216U && alignof(Print_plate) == 4U);
 static_assert(sizeof(Print_separation) == 24U && sizeof(Film_variation) == 16U);
 static_assert(sizeof(Print_press) == 104U && __builtin_offsetof(Print_press, mottle) == 56U);
@@ -206,16 +209,9 @@ static inline auto solved_ink(const metal::texture2d<float, metal::access::read>
     return {{band(0U), band(1U)}, {band(2U), band(3U)}};
 }
 
-static inline auto solid_darkness(const metal::texture2d<float, metal::access::read> inks) -> Plate_films {
-    const auto dark = [&](const uint plate) {
-        const auto absorbed = [&] {
-            const Ink_layer ink = solved_ink(inks, plate);
-            const auto over_white = [](const float4 passed, const float4 turned) { return turned + passed * passed / (1.0F - turned); };
-            return 1.0F - metal::dot(ink.passed.mapped(ink.reflected, over_white).color(), float3(1.0F / 3.0F));
-        };
-        return plate < inks.get_height() ? absorbed() : 0.0F;
-    };
-    return {float4(dark(0U), dark(1U), dark(2U), dark(3U)), float4(dark(4U), dark(5U), dark(6U), dark(7U))};
+static inline auto solid_darkness(const Ink_layer ink) -> float {
+    const auto over_white = [](const float4 passed, const float4 turned) { return turned + passed * passed / (1.0F - turned); };
+    return 1.0F - metal::dot(ink.passed.mapped(ink.reflected, over_white).color(), float3(1.0F / 3.0F));
 }
 
 template <typename Layer>
@@ -243,9 +239,9 @@ static inline auto varied(const Film_variation variation, const float2 point, co
     return variation.amount > 0.0F ? drawn() : 0.0F;
 }
 
-static inline auto share_below(const float share, const float level, const float size, const float texel) -> float {
-    const float seen = noise_visibility(texel / size);
-    const float width = metal::sqrt(1.0F - seen * seen + metal::pow(texel / size, 2.0F));
+static inline auto share_below(const float share, const float level, const float grains_per_texel) -> float {
+    const float seen = noise_visibility(grains_per_texel);
+    const float width = metal::sqrt(1.0F - seen * seen + grains_per_texel * grains_per_texel);
     return share <= 0.0F ? 0.0F : share >= 1.0F ? 1.0F : normal_survival((level * seen - normal_quantile(share)) / metal::max(width, FLT_EPSILON));
 }
 
@@ -273,25 +269,11 @@ static inline auto spread_tone(const Print_screen screen, const float tone, cons
     return metal::saturate(tone + spread * screen.ruling / meters_per_inch * dot_perimeter(tone));
 }
 
-template <typename Read>
-static inline auto tetrahedral(const float3 at, const Read read) -> float4 {
-    const float3 base = metal::min(metal::floor(at), float(separation_table_side - 2U));
-    const float3 share = at - base;
-    const bool3 ahead(share.x >= share.y, share.y >= share.z, share.x >= share.z);
-    const float3 first(ahead.x && ahead.z, !ahead.x && ahead.y, !ahead.y && !ahead.z);
-    const float3 last(!ahead.x && !ahead.z, ahead.x && !ahead.y, ahead.y && ahead.z);
-    const float high = metal::max3(share.x, share.y, share.z);
-    const float low = metal::min3(share.x, share.y, share.z);
-    const float middle = share.x + share.y + share.z - high - low;
-    return read(base) * (1.0F - high) + read(base + first) * (high - middle) + read(base + 1.0F - last) * (middle - low) + read(base + 1.0F) * low;
-}
-
 // --- [REGISTER]
 
-static inline auto registered(const Print_plate plate, const Print_press press, const float2 point, const uint field) -> float2 {
-    const float4 drawn = press.misregistration > 0.0F || press.skew > 0.0F ? normal_draws(int4(0), field) : float4(0.0F);
-    const float2 shift = float2(plate.offset) + press.misregistration * drawn.xy;
-    return rotation(-(plate.turn + press.skew * drawn.z)) * (point - shift) / (1.0F + plate.stretch);
+static inline auto plate_register(const constant Print_plate& plate, const constant Print_press& press, const uint field) -> float3 {
+    const float4 drawn = normal_draws(int4(0), field);
+    return float3(float2(plate.offset) + press.misregistration * drawn.xy, plate.turn + press.skew * drawn.z);
 }
 
 #endif

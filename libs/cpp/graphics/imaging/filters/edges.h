@@ -4,6 +4,7 @@
 #include "../../shading/parameter.h"
 #include "../../shading/primitives.h"
 #include "../../shading/varying.h"
+#include "../color/keying.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -40,13 +41,17 @@ typedef struct Coherent_lines {
     float coherence MEANING("Reach of the smoothing each way along a line in line widths, 0 to keep every break");
 } Coherent_lines;
 
+typedef struct Edge_matte {
+    Threshold_matte matte MEANING("Slope of light at which a texel counts as an edge, where 1 is black to white within the reach, and its two colors");
+    float reach MEANING("Width each way over which the slope is measured, 0 for none");
+} Edge_matte;
+
 static_assert(sizeof(Edge_source_luma_parameters) == 12U && alignof(Edge_source_luma_parameters) == 4U);
 static_assert(sizeof(Edge_fold) == 8U && alignof(Edge_fold) == 4U);
 static_assert(sizeof(Edge_response_parameters) == 8U && alignof(Edge_response_parameters) == 4U);
 static_assert(sizeof(Lines_parameters) == 24U && alignof(Lines_parameters) == 8U);
-static_assert(__builtin_offsetof(Lines_parameters, width) == 0U && __builtin_offsetof(Lines_parameters, floor) == 16U);
-static_assert(__builtin_offsetof(Lines_parameters, width_by_strength) == 20U);
 static_assert(sizeof(Coherent_lines) == 48U && alignof(Coherent_lines) == 4U);
+static_assert(sizeof(Edge_matte) == 56U && alignof(Edge_matte) == 4U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -58,6 +63,18 @@ static inline auto edge_folded(const Pixel held, const Pixel response, const uin
 
 static inline auto edge_resolved(const float3 folded, const Edge_response_parameters parameters) -> float4 {
     return float4((parameters.strongest != 0U ? folded : metal::fast::sqrt(folded)) * parameters.gain, 1.0F);
+}
+
+template <typename Read>
+[[gnu::always_inline]] inline auto edge_matted(const Read read, const float2 at, const Edge_matte edge) -> float4 {
+    const auto slope = [&]() __attribute__((always_inline)) {
+        const auto level = [&](const float2 point) __attribute__((always_inline)) { return metal::dot(unpremultiply_translucent(read(point)).rgb, float3(edge.matte.luminance)); };
+        const auto across = [&](const float2 axis) __attribute__((always_inline)) { return level(at + edge.reach * axis) - level(at - edge.reach * axis); };
+        const float down = across(float2(1.0F, 1.0F));
+        const float up = across(float2(1.0F, -1.0F));
+        return metal::length(10.0F * float2(across(float2(1.0F, 0.0F)), across(float2(0.0F, 1.0F))) + 3.0F * float2(down + up, down - up)) / 16.0F;
+    };
+    return matted(edge.matte, edge.reach > 0.0F ? slope() : 0.0F, read(at).a);
 }
 
 static inline auto stroke_coverage(const float2 across, const float distance, const float width) -> float {

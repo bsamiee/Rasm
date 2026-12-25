@@ -19,7 +19,7 @@ extern "C" {
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { simulation_most_side = 2048, simulation_most_steps = 256, simulation_most_cycles = 32, simulation_most_light_cells = 128 };
+enum { simulation_most_side = 2048, simulation_most_steps = 256, simulation_most_cycles = 32, simulation_most_light_cells = 48 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

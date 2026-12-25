@@ -36,8 +36,4 @@ static inline auto edge_distance(const float2 site, const float inset, const flo
     return float4(sense * metal::length(reach), facing, 1.0F);
 }
 
-static inline auto profile_height(const metal_table_texture curve, const Relief_profile profile, const float distance) -> float {
-    return profile.rise * ramp_sample(curve, 0U, profile.entries, 0.0F, metal::saturate((distance - profile.start) / profile.width)).r;
-}
-
 #endif

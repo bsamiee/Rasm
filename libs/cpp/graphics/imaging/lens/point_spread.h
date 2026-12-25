@@ -52,6 +52,8 @@ static_assert(__builtin_offsetof(Defocus_spread, radii) == 56U && __builtin_offs
 #include "../../shading/random/sequences.h"
 
 constexpr constant float airy_zero = 3.83170597F;
+constexpr constant float erfc_rate = 0.3275911F;
+constexpr constant float erfc_terms[] = {1.061405429F, -1.453152027F, 1.421413741F, -0.284496736F, 0.254829592F};
 constexpr constant float eye_core_degrees = 0.02F;
 constexpr constant float eye_core = 0.384F * 2.61E+6F;
 constexpr constant float2 eye_scatter(0.478F * 20.91F, 0.138F * 72.37F);
@@ -62,8 +64,8 @@ static inline auto spread_center(const Spread_block block) -> int2 { return int2
 
 static inline auto gaussian_mass(const float2 offset, const float step) -> float2 {
     const auto tail = [](const float2 t) {
-        const float2 x = 1.0F / metal::fma(0.3275911F, t, 1.0F);
-        return ((((1.061405429F * x - 1.453152027F) * x + 1.421413741F) * x - 0.284496736F) * x + 0.254829592F) * x * metal::exp(-t * t);
+        const float2 x = 1.0F / metal::fma(erfc_rate, t, 1.0F);
+        return metal::exp(-t * t) * fold(Steps<sizeof(erfc_terms) / sizeof(float)>(), float2(0.0F), [&](const uint term, const float2 sum) { return (sum + erfc_terms[term]) * x; });
     };
     const float2 center = step * metal::abs(offset);
     const float2 upper = tail(center + 0.5F * step);

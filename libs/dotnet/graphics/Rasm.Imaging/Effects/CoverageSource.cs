@@ -199,9 +199,7 @@ public closed record CoverageSource {
 
     private static Fin<PixelPass> Coarse(EffectContext context, Func<Matrix3x2, ProceduralField> field)
         => PixelExtent.Validated((context.Extent.Width + 3) / 4, (context.Extent.Height + 3) / 4).Map(PixelPass (extent) => new PixelPass.Generated(extent, field(
-            Matrix3x2.CreateTranslation(new Vector2(0.5f))
-                * Matrix3x2.CreateScale((float)context.Extent.Width / extent.Width, (float)context.Extent.Height / extent.Height)
-                * Matrix3x2.CreateTranslation(new Vector2(-0.5f))
+            Matrix3x2.CreateScale((float)context.Extent.Width / extent.Width, (float)context.Extent.Height / extent.Height)
                 * FieldPlacement.Default.Frame(context.Extent))));
 
     private static Fin<PixelPass> Regioned(DistanceField region, float feather, EffectContext context)

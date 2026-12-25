@@ -75,7 +75,7 @@ auto wavefront_of(const Compute_harness& harness, Extent extent, id<MTLTexture> 
                     .threadgroup = MTLSizeMake(32U, 1U, 1U),
                     .indirect_resources = {weights},
                     .threadgroups = MTLSizeMake(tiles_x, tiles_y, 1U)},
-                {.iterations = comparisons, .alpha = metal_pixel_alpha_premultiplied});
+                {.alpha = metal_pixel_alpha_premultiplied});
         });
     };
     return palette != nil ? diffuse("palette_diffusion_kernel", Palette_parameters{.strength = 1.0F, .dither = dither}, {{.index = 2, .texture = palette}}, palette.width * palette.height)
@@ -101,7 +101,7 @@ auto palette_blue_noise(const Compute_harness& harness, const benchmark::State& 
                 return filter_of(harness,
                     extent,
                     {.entry = "palette_blue_noise", .buffers = {{.index = 0, .buffer = record}}, .textures = {{.index = 2, .texture = entries}}, .indirect_resources = {thresholds}},
-                    {.iterations = entries.width * entries.height, .alpha = metal_pixel_alpha_premultiplied});
+                    {.alpha = metal_pixel_alpha_premultiplied});
             });
         },
         threshold_tile_of(harness),
@@ -147,7 +147,7 @@ auto jpeg(const Compute_harness& harness, const benchmark::State& state) -> std:
         return filter_of(harness,
             extent,
             {.entry = "jpeg", .buffers = {{.index = 0, .buffer = record}}},
-            {.iterations = static_cast<std::size_t>(settings.generations), .alpha = metal_pixel_alpha_premultiplied});
+            {.alpha = metal_pixel_alpha_premultiplied});
     });
 }
 
@@ -188,7 +188,7 @@ auto camera_noise(const Compute_harness& harness, const benchmark::State& state)
                         },
                         {draws})
                 },
-                {.reads = 2U, .alpha = metal_pixel_alpha_premultiplied});
+                {.alpha = metal_pixel_alpha_premultiplied});
         },
         std::move(grain_draws));
 }

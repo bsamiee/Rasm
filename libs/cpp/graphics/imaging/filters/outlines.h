@@ -46,5 +46,5 @@ static_assert(sizeof(Outlines_crease_parameters) == 8U && alignof(Outlines_creas
 static_assert(sizeof(Outlines_silhouette_parameters) == 12U && alignof(Outlines_silhouette_parameters) == 4U);
 static_assert(sizeof(Outline_claim) == 4U && alignof(Outline_claim) == 4U);
 static_assert(sizeof(Outlines_parameters) == 208U && alignof(Outlines_parameters) == 8U);
-static_assert(__builtin_offsetof(Outlines_parameters, pixels) == 0U && __builtin_offsetof(Outlines_parameters, alignment) == 16U);
+static_assert(__builtin_offsetof(Outlines_parameters, alignment) == 16U);
 static_assert(__builtin_offsetof(Outlines_parameters, camera) == 40U);

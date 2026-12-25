@@ -1,4 +1,4 @@
-project(rasm-denoising VERSION 0.1.0 DESCRIPTION "OpenImageDenoise and MetalFX native bridge through a C23 interface" LANGUAGES C OBJCXX)
+project(rasm-denoising VERSION 0.1.0 DESCRIPTION "Offline and per-frame denoising with Open Image Denoise, MPSSVGF and MetalFX through a C23 interface" LANGUAGES C OBJCXX)
 
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 

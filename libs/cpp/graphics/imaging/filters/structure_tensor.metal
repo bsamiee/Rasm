@@ -15,8 +15,7 @@
     output.write(float4(structure_tensor(scharr(1U, 3U), scharr(3U, 1U)), 1.0F), position);
 }
 
-[[kernel]] void structure_blur(
-    metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float> tensor [[texture(1)]], constant float2& deviation [[buffer(0)]]) {
+[[kernel]] void structure_blur(metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float> tensor [[texture(1)]], constant float2& deviation [[buffer(0)]]) {
     constexpr metal::sampler linear(metal::coord::pixel, metal::address::clamp_to_edge, metal::filter::linear);
     constexpr uint pairs = 16U;
     const uint2 position = grid_position();

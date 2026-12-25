@@ -277,14 +277,14 @@ public enum FieldEffect: DrawnEffect {
             try RenderingError.require(spots.pictures.isEmpty, .requiredInput)
             let shape = (width, height, pixelFormat, Data(elements: [spots.record(at: 0)]))
             let field = try session.resources(of: Self.self, for: shape, in: graph) { allocator throws(RenderingError) in
-                let current = try allocator.texture(width: width, height: height, pixelFormat: pixelFormat, label: label)
-                let next = try allocator.texture(width: width, height: height, pixelFormat: pixelFormat, label: label)
-                return (current: current, next: next, seeds: try allocator.seedArguments(MTLSize(width: width, height: height, depth: 1), label: label))
+                let frames = try AlternatingFrames { () throws(RenderingError) in try allocator.texture(width: width, height: height, pixelFormat: pixelFormat, label: label) }
+                return (frames: frames, seeds: try allocator.seedArguments(MTLSize(width: width, height: height, depth: 1), label: label))
             }
-            let initialize = EffectLibrary.seed("field_reaction_diffusion_seed", arguments: field.seeds, textures: [field.current], buffers: [.value(spots.record(at: context.time))])
-            let simulate = EffectLibrary.pass("field_reaction_diffusion", textures: [field.next, field.current], buffers: [.value(try reactionUniforms(context: context, budget: budget))])
-            try EffectLibrary.encode([initialize, simulate], into: &graph, label: label, retiring: field.seeds, preserving: [(field.next, field.current)])
-            return field.next
+            let (held, next) = field.frames.advance()
+            let initialize = EffectLibrary.seed("field_reaction_diffusion_seed", arguments: field.seeds, textures: [held], buffers: [.value(spots.record(at: context.time))])
+            let simulate = EffectLibrary.pass("field_reaction_diffusion", textures: [next, held], buffers: [.value(try reactionUniforms(context: context, budget: budget))])
+            try EffectLibrary.encode([initialize, simulate], into: &graph, label: label, retiring: field.seeds)
+            return next
         case .reactionDiffusion: throw .init(.unmet(.pixelFormat(pixelFormat)))
         case .themeBackdrop, .starfield, .mist, .noiseField, .lightning, .patternGrid, .sdfComposer, .plasmaBands: throw .init(.unmet(.effectCase))
         }
@@ -324,7 +324,6 @@ extension FieldEffect {
         public var strokes: Int
         public var glowReach: Float
         public var glowStops: Float?
-        public var glowFalloff: Float
         public var radiance: Float
         public var sceneFlash: Float
         public var coreColor: Color?
@@ -334,7 +333,7 @@ extension FieldEffect {
         public init(
             start: UnitPoint = UnitPoint(x: 0.5, y: 0), end: UnitPoint = UnitPoint(x: 0.5, y: 1), thickness: Float = 0.00085, jitter: Float = 0.36, roughness: Float = 0.58, depth: Int? = nil,
             branches: Int = 16, branchChance: Float = 0.68, branchReach: Float = 0.46, spread: Angle = .radians(0.5), taper: Float = 0.48, flashesPerSecond: Double = 5, strokes: Int = 3,
-            glowReach: Float = 0.045, glowStops: Float? = -1.7, glowFalloff: Float = 1, radiance: Float = 2.4, sceneFlash: Float = 0, coreColor: Color? = .white,
+            glowReach: Float = 0.015, glowStops: Float? = -0.3, radiance: Float = 2.4, sceneFlash: Float = 0, coreColor: Color? = .white,
             glowColor: Color? = Color(.sRGBLinear, red: 0.1, green: 0.24, blue: 1), seed: UInt32 = 0
         ) {
             self.start = start
@@ -352,7 +351,6 @@ extension FieldEffect {
             self.strokes = strokes
             self.glowReach = glowReach
             self.glowStops = glowStops
-            self.glowFalloff = glowFalloff
             self.radiance = radiance
             self.sceneFlash = sceneFlash
             self.coreColor = coreColor
@@ -387,11 +385,10 @@ extension FieldEffect {
                 roughness: min(max(roughness, 0), 1), chance: min(max(branchChance, 0), 1))
             let halo = glowStops == nil ? 0 : max(0, glowReach)
             let gain = glowStops.map { exp2(min(max($0, -24), 24)) } ?? 0
-            let falloff = max(0.01, glowFalloff)
             let peak = exp2(min(max(radiance, -24), 24)) * pulse
-            let support = path.thickness * 0.5 + halo * max(1, log(max(1, peak * gain * Float(UInt16.max))) / falloff)
+            let support = path.thickness * 0.5 + halo * max(1, log(max(1, peak * gain * Float(UInt16.max))))
             return LightningRecord(
-                path: path, frame: frame, glowReach: halo, glowGain: gain, falloff: falloff, support: support, radiance: peak, flash: exp2(min(max(sceneFlash, -24), 24) * pulse), unitsPerPoint: unit,
+                path: path, frame: frame, glowReach: halo, glowGain: gain, support: support, radiance: peak, flash: exp2(min(max(sceneFlash, -24), 24) * pulse), unitsPerPoint: unit,
                 branches: path.reach > 0 && path.taper > 0 && path.chance > 0 ? UInt32(min(max(branches, 0), (1 << levels) - 1)) : 0)
         }
 

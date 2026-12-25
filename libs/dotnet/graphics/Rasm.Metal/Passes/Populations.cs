@@ -20,7 +20,7 @@ public static class Populations {
         => new() {
             population = layer.Points.Parameters(bind),
             sprite = new population_sprite {
-                frame = Matrix3x2.CreateTranslation(-0.5f, -0.5f) * layer.Frame, within = layer.Shares, program = program, radius = layer.Radius, softness = layer.Softness,
+                frame = layer.Frame, within = layer.Shares, program = program, radius = layer.Radius, softness = layer.Softness,
                 thinness = layer.Thinness, additivity = layer.Additivity, crowding = layer.Crowding, colors = (uint)layer.Colors.Samples.Length,
             },
         };
@@ -62,15 +62,15 @@ public static class Populations {
 
     extension(PassEncoder encoder) {
         public IO<ReadOnlyMemory<population_element>> Elements(PointPopulation population, float side = 1f, Vector2 center = default, float clearance = 0f, float contact = 0f) {
-            uint tiles = uint.CreateSaturating(double.Ceiling(side / (PitchesPerTile * population.Pitch)));
+            int tiles = int.CreateSaturating(double.Ceiling(side / (PitchesPerTile * population.Pitch)));
             return from valid in IO.lift(Fault.Unless(
-                       side is > 0f and < float.PositiveInfinity && tiles is >= 1u and <= MostTiles && Vector2.AllWhereAllBitsSet(Vector2.IsFinite(center))
+                       side is > 0f and < float.PositiveInfinity && tiles is >= 1 and <= MostTiles && Vector2.AllWhereAllBitsSet(Vector2.IsFinite(center))
                        && clearance >= 0f && contact is >= 0f and <= 1f, ImagingReason.Range, (side, center, clearance, contact)))
                    from whole in IO.lift(Fault.Unless(population.Uniform, ImagingReason.Unsupported, population))
                    from held in encoder.Emitted(
                        new population_emission {
-                           population = population.Parameters(static _ => default), origin = center - new Vector2(side / 2f), tile = side / tiles, clearance = clearance, contact = contact, tiles = tiles,
-                       }, ((population.Elements.Places.Levels + 1) * population.Elements.Places.Layers) + 1,
+                           population = population.Parameters(static _ => default), origin = center - new Vector2(side / 2f), tile = side / tiles, clearance = clearance, contact = contact,
+                       }, tiles, ((population.Elements.Places.Levels + 1) * population.Elements.Places.Layers) + 1,
                        (long)PitchesPerTile * PitchesPerTile * (1L + (clearance > 0f || contact > 0f ? population.Cells : 0L)))
                    select held;
         }

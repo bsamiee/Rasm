@@ -125,11 +125,6 @@ static inline auto surface_slope(const Texture heights, const Relief_domain doma
 
 static inline auto slope_normal(const float2 slope) -> float3 { return metal::normalize(float3(-slope, 1.0F)); }
 
-static inline auto normal_slope(const float3 normal) -> float2 {
-    const float2 slope = safe_div(-normal.xy, float2(normal.z));
-    return metal::select(float2(0.0F), slope, metal::isfinite(slope));
-}
-
 static inline auto raster_up(const float3 vector) -> float3 { return vector * float3(1.0F, -1.0F, 1.0F); }
 
 #endif

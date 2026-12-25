@@ -31,8 +31,8 @@ public sealed record Lightning(
     [Description("Share of displacement retained at each subdivision")]
     [Range(0d, 1d)] public float Roughness { get; init; } = 0.58f;
     [Range(1, int.MaxValue)] public int Strokes { get; init; } = 3;
-    public ShortSideLength GlowReach { get; init; } = ShortSideLength.Create(0.045f);
-    [Description("Light around the bolt in stops relative to the channel")] public Option<float> Glow { get; init; } = -1.7f;
+    [Description("Distance over which air lets 1/e of the light through")] public ShortSideLength GlowReach { get; init; } = ShortSideLength.Create(0.015f);
+    [Description("Light at the edge of a stroke in stops relative to its core")] public Option<float> Glow { get; init; } = -0.3f;
     [Description("Stops of extra exposure during a stroke")] public float SceneFlash { get; init; }
     [Description("Brightness of the bolt in stops")] public float Radiance { get; init; } = 2.4f;
     public Unicolour Corona { get; init; } = new(ColourSpace.RgbLinear, 0.1d, 0.24d, 1d);

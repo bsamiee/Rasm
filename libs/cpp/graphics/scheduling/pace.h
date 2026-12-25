@@ -14,5 +14,5 @@ static_assert(sizeof(scheduling_pace) == 12U && alignof(scheduling_pace) == 4U);
 
 // --- [PRESETS] -------------------------------------------------------------------------
 
-PRESET scheduling_pace scheduling_pace_shared = {.command = 0.008F, .share = 0.5F, .patience = 4.0F};
+PRESET scheduling_pace scheduling_pace_shared = {.command = 0.008F, .share = 0.5F, .patience = 3.0F};
 PRESET scheduling_pace scheduling_pace_frame = {.command = 0.008F, .share = 1.0F, .patience = 1.0F};

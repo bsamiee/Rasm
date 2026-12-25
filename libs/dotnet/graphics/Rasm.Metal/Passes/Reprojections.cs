@@ -1,4 +1,5 @@
 using System.Numerics;
+using System.Runtime.InteropServices;
 using Rasm.Imaging;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Pixels;
@@ -12,27 +13,33 @@ namespace Rasm.Metal.Passes;
 internal static class Reprojections {
     private static PixelPass Flat { get; } = PixelPass.Table([Vector4.One]).ThrowIfFail();
 
+    private static Seq<(int Index, uint Value)> DepthPicture { get; } = [((int)InternalMetalTypes.reprojection_constant_depth_picture, 1u)];
+
     internal static Fin<Work> Encode(Reprojection field, PixelExtent extent) {
         return field switch {
             Reprojection.Relight light =>
-                from layout in Fault.Unless(light.Lights.Width is 3, ImagingReason.Miscounted, light.Lights.Width)
-                let count = light.Lights.Texels.Length / light.Lights.Width
-                from bound in Fault.Unless(count <= (int)InternalMetalTypes.relight_most_lights, ImagingReason.Miscounted, count)
-                select (Work)Dispatch(new Depth_relight {
-                    camera = light.Camera.Parameters(),
+                from bound in Fault.Unless(light.Lamps.Count <= (int)InternalMetalTypes.relight_most_lights, ImagingReason.Miscounted, light.Lamps.Count)
+                select (Work)new Work.Kernel(Kernel(new Depth_relight {
+                    view = light.Camera.Metric(),
                     discontinuity = light.Discontinuity,
                     shadow_bias = light.ShadowBias,
                     roughness = light.Roughness,
                     prior_illumination = light.PriorIllumination,
-                    lights = (uint)count,
+                    lights = (uint)light.Lamps.Count,
                     has_normals = light.Normal.IsSome.Flag,
                     has_albedo = light.Albedo.IsSome.Flag,
-                }, [light.Picture, light.Depth, light.Normal.IfNone(light.Depth), light.Albedo.IfNone(light.Depth)], taps: 4L + 8L * count, tables: [light.Lights]),
+                }, taps: 4L + 8L * light.Lamps.Count) with {
+                    Constants = DepthPicture,
+                    Companion = MemoryMarshal.AsBytes(new ReadOnlySpan<Relight_lamp>([.. light.Lamps.Map(static lamp => new Relight_lamp {
+                        place = lamp.Place, range = lamp.Range, radiance = lamp.Radiance, angular_radius = lamp.AngularRadius, shadow_distance = lamp.ShadowDistance, rim = lamp.Rim,
+                    })])).ToArray(),
+                }, [light.Picture, light.Depth, light.Normal.IfNone(light.Depth), light.Albedo.IfNone(light.Depth)]),
             Reprojection.Blur blur =>
                 from valid in Fault.Unless(blur.Shutter.IsValid && blur.Taps is > 0 and <= (int)ShadingTypes.metal_motion_most_taps
                     && blur.Tile is > 0 and <= (int)ShadingTypes.metal_motion_most_tile && blur.Discontinuity is > 0f and < float.PositiveInfinity, ImagingReason.Range, blur)
                 let depth = blur.Depth.IfNone(Flat)
                 let record = new Camera_blur {
+                    depth = ShaderTypes.Metered,
                     discontinuity = blur.Discontinuity,
                     motion = Tiled(blur.Radius, blur.Tile) with {
                         shutter = new metal_shutter {
@@ -46,10 +53,10 @@ internal static class Reprojections {
                 select (Work)(record.motion.reach is 0f || blur.Taps is 1
                     ? Kernel(Unary("present_copy"), [blur.Picture])
                     : Kernel(new PixelKernel<Camera_blur>(record) with {
-                        Entry = "camera_motion_blur", Taps = TileReads(record.motion) + 6L * long.Min(blur.Taps, 2L * (long)float.Ceiling(record.motion.reach) + 1L),
+                        Entry = "camera_motion_blur", Constants = DepthPicture, Taps = TileReads(record.motion) + 8L * long.Min(blur.Taps, 2L * (long)float.Ceiling(record.motion.reach) + 1L),
                     }, [blur.Picture, blur.Motion, maxima, depth])),
             Reprojection.Velocity moved =>
-                Dispatch(new Camera_velocity { current = moved.Current.Parameters(), previous = moved.Previous.Parameters() }, [moved.Depth], taps: 4L),
+                new Work.Kernel(Kernel(new Camera_velocity { current = moved.Current.Metric(), previous = moved.Previous.Parameters() }, taps: 4L) with { Constants = DepthPicture }, [moved.Depth]),
             Reprojection.Flow { Settings: var settings } flow =>
                 from valid in Fault.Unless(settings is {
                     Contrast: > 0f and <= 1f, Outlier: > 0f and <= 1f, Steps: > 0 and <= (int)InternalMetalTypes.optical_flow_most_steps,
@@ -65,7 +72,7 @@ internal static class Reprojections {
                 from valid in Fault.Unless(between.Moment is >= 0f and <= 1f && between.Tile is > 0 and <= (int)ShadingTypes.metal_motion_most_tile, ImagingReason.Range, between)
                 let forward = (PixelPass)new PixelPass.Generated(extent, new Reprojection.Flow(between.Picture, between.Next, between.Settings))
                 let backward = (PixelPass)new PixelPass.Generated(extent, new Reprojection.Flow(between.Next, between.Picture, between.Settings))
-                let record = new Camera_blur { discontinuity = 1f, motion = Tiled(between.Settings.Reach, between.Tile) }
+                let record = new Camera_blur { depth = ShaderTypes.Metered, discontinuity = 1f, motion = Tiled(between.Settings.Reach, between.Tile) }
                 from first in Fastest(record, forward, Flat)
                 from second in Fastest(record, backward, Flat)
                 select (Work)Dispatch(new Interpolated_frame { moment = between.Moment, reach = record.motion.reach, tile = record.motion.tile },
@@ -85,8 +92,10 @@ internal static class Reprojections {
 
         Fin<PixelPass> Fastest(Camera_blur blur, PixelPass velocity, PixelPass depth) {
             int tile = (int)blur.motion.tile;
-            return PixelExtent.Validated((extent.Width - 1) / tile + 1, (extent.Height - 1) / tile + 1).Map(tiles => (PixelPass)new PixelPass.Kernel(
-                new PixelKernel<Camera_blur>(blur) with { Entry = "camera_motion_maximum", Taps = 4L + (long)tile * tile }, [velocity, depth], tiles));
+            return from tiles in PixelExtent.Validated((extent.Width - 1) / tile + 1, (extent.Height - 1) / tile + 1)
+                   from lanes in PixelExtent.Validated((int)InternalMetalTypes.reprojection_tile_lanes, 1)
+                   select (PixelPass)new PixelPass.Kernel(
+                       new PixelKernel<Camera_blur>(blur) with { Entry = "camera_motion_maximum", Constants = DepthPicture, Taps = 4L + (long)tile * tile, Group = lanes }, [velocity, depth], tiles);
         }
 
         Fin<Seq<(PixelPass Picture, PixelExtent Extent)>> Levels(PixelPass source, FlowSettings settings) {

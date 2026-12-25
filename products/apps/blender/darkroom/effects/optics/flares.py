@@ -1,6 +1,6 @@
 """Light shafts and lens flares generated about a frame position or a bound scene object seen through the camera."""
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from enum import auto, Enum
 from functools import partial
 from itertools import starmap
@@ -30,7 +30,7 @@ from rasm.nodes.controls.ramps import Ramp, Stop
 from rasm.nodes.expressions.array_api import EXPRESSIONS
 from rasm.nodes.expressions.choices import switched
 from rasm.nodes.expressions.regions import repeat_zone
-from rasm.nodes.expressions.terms import Expr, math, mixed, rotated, Scalar, Term, vector, xyz
+from rasm.nodes.expressions.terms import Expr, math, mixed, rotated, Scalar, vector, xyz
 from rasm.nodes.expressions.textures import Noise
 from rasm.nodes.interfaces.declarations import Interface, InterfacePanel
 from rasm.nodes.interfaces.menus import MenuItem, MenuItems
@@ -188,9 +188,8 @@ class LensFlare(CompositorRecord, frozen=True, kw_only=True):
         first, last, variation = read(GHOSTS, FIRST), read(GHOSTS, LAST), read(GHOSTS, VARIATION)
         along = vector("DOT_PRODUCT", frame.point - center, axis) / vector("DOT_PRODUCT", axis, axis)
         graded = math("DIVIDE", along - first, last - first, clamp=True)
-        reflections = GHOSTS.title
 
-        def reflected(evaluate: Callable[[tuple[Scalar, *tuple[Scalar, ...]]], tuple[Expr, ...]], index: Expr, state: Mapping[str, Expr]) -> Mapping[str, Term]:
+        def reflected(evaluate: Callable[[tuple[Scalar, *tuple[Scalar, ...]]], tuple[Expr, ...]], index: Expr, light_sum: Expr) -> Expr:
             drawn = hashed(seed, float(stream(LensFlare.ghosts_emission)), instance=index)
             shrink = 1.0 - variation * drawn["X"]
             slot = math("MULTIPLY_ADD", drawn["Y"] - 0.5, variation, index + 0.5) / self.count
@@ -211,7 +210,7 @@ class LensFlare(CompositorRecord, frozen=True, kw_only=True):
             channels = xyz(*map(channel, fringed(read(GHOSTS, FRINGE), EXPRESSIONS)))
             mask = vector("SCALE", channels, 1.0 / (shrink * shrink)) if self.iris.obstruction < 1.0 else xyz()
             light = evaluate((slot if self.grading is Grading.INSTANCE else graded,))[0]
-            return {reflections: state[reflections] + vector("MULTIPLY", mask, light)}
+            return light_sum + vector("MULTIPLY", mask, light)
 
         def lit(panel: InterfacePanel, light: Emission, weight: Expr, tone: Expr) -> Outcome[Expr]:
             return emitted(shell, panel.panel(LIGHT), light, (tone,)).map(lambda colors: switched(read(panel), (0.0, 0.0, 0.0), vector("SCALE", colors[0], weight)))
@@ -221,8 +220,7 @@ class LensFlare(CompositorRecord, frozen=True, kw_only=True):
             total = sum(rest, first) + switched(read(GHOSTS), (0.0, 0.0, 0.0), ghost_lights)
             return mixed(1.0, shell.color, vector("SCALE", total, visible), blend="ADD")
 
-        carry = ((reflections, bpy.types.NodeSocketVector, (0.0, 0.0, 0.0)),)
-        ghosts = emitter(shell, GHOSTS.panel(LIGHT), self.ghosts_emission).map(lambda evaluate: repeat_zone(self.count, carry, partial(reflected, evaluate), key=Some(GHOSTS.key))[reflections])
+        ghosts = emitter(shell, GHOSTS.panel(LIGHT), self.ghosts_emission).map(lambda evaluate: repeat_zone(self.count, xyz(), partial(reflected, evaluate), key=Some(GHOSTS.key)))
         return combined(summed, accumulated(starmap(lit, sections)), ghosts)
 
     requested = staticmethod(depth_precise)

@@ -20,7 +20,7 @@
         const float cosine = 0.5F + 0.5F * (wave.y + wave.x * (1.0F - spot.elongation)) / (2.0F - spot.elongation);
         return metal::mix(spot_threshold(spot.shape, cell), cosine, spot.joining);
     };
-    const float order = metal::is_null_texture(picture) ? drawn() : 1.0F - straight_luma(sampled(picture, cell * float2(texture_extent(picture)), metal_sampling_code_linear, 1, metal_wrap_mode_code_periodic, metal_wrap_mode_code_periodic));
+    const float order = metal::is_null_texture(picture) ? drawn() : 1.0F - straight_luma(sampled(picture, cell * float2(texture_extent(picture)), {metal_sampling_code_linear, 1, metal_wrap_mode_code_periodic, metal_wrap_mode_code_periodic}));
     output.write(float4(order, 0.0F, 0.0F, 1.0F), position);
 }
 
@@ -96,7 +96,8 @@
     };
     const Plate_films own = toned(float2(0.0F));
     const auto trapped = [&] {
-        const Plate_films solids = solid_darkness(inks);
+        const auto dark_of = [&](const uint plate) { return plate < inks.get_height() ? inks.read(uint2(ink_table_bands, plate)).x : 0.0F; };
+        const Plate_films solids{float4(dark_of(0U), dark_of(1U), dark_of(2U), dark_of(3U)), float4(dark_of(4U), dark_of(5U), dark_of(6U), dark_of(7U))};
         const float dark = dot(own, solids);
         constexpr uint taps = 8U;
         return fold(Steps<taps>(), own, [&](const uint tap, const Plate_films held) {
@@ -157,7 +158,7 @@
             const float4 tone = area_average(separation, (float2(at) + 0.5F) * ratio, metal::max(ratio, 1.0F));
             const float4 wanted = tone + carry.left.error + above.error;
             const float4 pull = settings.clustering * (0.5F * (carry.left.printed + above.printed) - tone);
-            const float4 drawn = settings.jitter > 0.0F ? settings.jitter * (unit_draws(int4(at, 0, 0), settings.seed) - 0.5F) : float4(0.0F);
+            const float4 drawn = settings.jitter > 0.0F ? settings.jitter * (unit_draws(int4(at + int2(settings.first_column, settings.first_row), 0, 0), settings.seed) - 0.5F) : float4(0.0F);
             const float4 printed = metal::select(float4(0.0F), float4(1.0F), wanted + pull + drawn > 0.5F);
             const float4 share = (wanted - printed) / 16.0F;
             each(Steps<1U>(uint(metal::all(at >= first && at < last))), [&](const uint) { output.write(metal::select(printed, tone, tone <= 0.0F || tone >= 1.0F), uint2(at)); });
@@ -172,11 +173,11 @@
     metal::texture2d<float, metal::access::read> raster [[texture(1)]],
     constant Print_raster& settings [[buffer(0)]]) {
     const uint2 position = grid_position();
-    const float2 point = shading::sample_position(position) * settings.texel_size;
+    const float2 point = shading::sample_position(position) * settings.texel_size + float2(settings.corner);
     const float2 pitch = raster_pitch(settings);
     const float resolved = screen_resolved(settings.texel_size / metal::max(pitch.x, pitch.y));
     const auto edges = [&] { return marks_edge(settings, point, texture_extent(raster), [&](const uint2 at) { return raster.read(at); }) / settings.texel_size; };
     const float2 span = settings.texel_size / pitch;
-    const auto mean = [&] { return 0.5F - area_average(raster, point / pitch, metal::select(float2(1.0F), metal::min(span, float(print_limit_footprint)), span > 1.0F)); };
+    const auto mean = [&] { return 0.5F - area_average(raster, point / pitch - float2(int2(settings.first_column, settings.first_row)), metal::select(float2(1.0F), metal::min(span, float(print_limit_footprint)), span > 1.0F)); };
     output.write(resolved < 1.0F ? resolved > 0.0F ? metal::mix(mean(), edges(), resolved) : mean() : edges(), position);
 }

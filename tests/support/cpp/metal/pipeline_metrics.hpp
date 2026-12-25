@@ -18,12 +18,9 @@ namespace test::metal {
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct Pipeline_metrics {
-    double threadgroup_limit_ratio{};
-    NSUInteger max_threads_per_threadgroup{};
-    NSUInteger simd_width{};
+    NSUInteger threads_per_threadgroup{};
     NSUInteger threadgroup_bytes{};
     NSUInteger render_imageblock_sample_bytes{};
-    NSUInteger allocated_bytes{};
     std::uint64_t archive_bytes{};
 };
 

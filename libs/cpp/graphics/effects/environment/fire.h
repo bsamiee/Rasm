@@ -9,7 +9,7 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { fire_spectrum_temperatures = 512, fire_line_count = 4, fire_most_shadow_samples = 256, fire_most_emitters = 32768, fire_most_light_block = 32 };
+enum { fire_spectrum_temperatures = 512, fire_line_count = 4, fire_most_shadow_samples = 256, fire_most_block_samples = 32, fire_most_emitters = 8192, fire_most_light_block = 32 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -89,7 +89,7 @@ struct Fire {
     auto depth(const float3 point, const float3 toward, const float distance, const uint samples, const float offset) const -> float3 {
         const shading::Ray_interval held = inside(point, toward);
         const shading::Ray_path path{{held.first, metal::min(held.last, distance)}};
-        return shading::optical_depth(path, samples, layer.shadow_growth, offset, [&](const float travelled, const float) { return (*this)(point + toward * travelled); });
+        return shading::optical_depth(path, Steps<fire_most_shadow_samples>(samples), layer.shadow_growth, offset, [&](const float travelled, const float) { return (*this)(point + toward * travelled); });
     }
 };
 

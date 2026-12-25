@@ -40,13 +40,11 @@ TEST_CASE("A lattice interpolates by trilinear weights or by walking the fractio
         const auto volume = checked(image.gpu.texture(MTLSizeMake(size, size, size), MTLPixelFormatRGBA32Float, MTLTextureUsageShaderRead, std::as_bytes(std::span{entries}), {.volume = true}));
         constexpr packed_float3 minimum{.x = -1, .y = -1, .z = -1};
         constexpr packed_float3 maximum{.x = 3, .y = 3, .z = 3};
-        const Cube_parameters planar{
-            .interpolation = interpolation, .size = size, .domain_minimum = minimum, .domain_maximum = maximum, .lattice = std::bit_cast<metal_table_texture>(lattice.gpuResourceID)
-        };
-        const auto volume_id = std::bit_cast<metal_table_texture_3d>(volume.gpuResourceID);
-        const auto cube = [&](Lut_interpolation_code code) {
-            return Cube3d_parameters{.interpolation = code, .size = size, .domain_minimum = minimum, .domain_maximum = maximum, .lattice = volume_id};
-        };
+        const Cube_parameters cube{.interpolation = interpolation, .size = size, .domain_minimum = minimum, .domain_maximum = maximum};
+        auto planar = cube;
+        planar.lattice = std::bit_cast<metal_table_texture>(lattice.gpuResourceID);
+        auto spatial = cube;
+        spatial.volume = std::bit_cast<metal_table_texture_3d>(volume.gpuResourceID);
         const auto fraction = [&](float value) { return static_cast<float>(size - 1U) * (value - minimum.x) / (maximum.x - minimum.x); };
         const auto matches = [&](const auto& actual) {
             image.each_pixel(actual, [&](NSUInteger x, NSUInteger, const auto& pixel) {
@@ -61,12 +59,8 @@ TEST_CASE("A lattice interpolates by trilinear weights or by walking the fractio
         std::ranges::for_each(magic_enum::enum_values<Program_linkage>(), [&](Program_linkage linkage) {
             CAPTURE(linkage);
             matches(image.color_program("cube", planar, input, {lattice}, linkage));
-            matches(image.color_program("cube3d", cube(interpolation), input, {volume}, linkage));
+            matches(image.color_program("cube", spatial, input, {volume}, linkage));
         });
-        const bool tetrahedral = interpolation == lut_interpolation_code_tetrahedral;
-        const auto opposite = tetrahedral ? lut_interpolation_code_trilinear : lut_interpolation_code_tetrahedral;
-        matches(image.pass("color_cube3d", {input}, {image.uniform(cube(interpolation))}, {volume}));
-        matches(image.pass("color_cube3d", {input}, {image.uniform(cube(opposite))}, {volume}, {}, {{.index = 0, .value = tetrahedral}}));
     });
 }
 

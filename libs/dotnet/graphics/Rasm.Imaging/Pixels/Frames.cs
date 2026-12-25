@@ -198,6 +198,29 @@ public sealed class PixelFrame {
 
     public void CopyTo(Memory<Vector4> canvas, AlphaConvention alpha) => CopyCanvas(canvas, alpha);
 
+    public void CopyTo<TPixel>(Span<byte> bytes, int stride, AlphaConvention alpha) where TPixel : unmanaged, IPixel<TPixel> {
+        long offset = (Extent.Height - 1L) * long.Abs(stride);
+        ArgumentOutOfRangeException.ThrowIfLessThan(bytes.Length, offset + (long)Unsafe.SizeOf<TPixel>() * Extent.Width, nameof(bytes));
+        unsafe {
+            fixed (byte* start = bytes)
+                CopyTo<TPixel>((nint)start + (stride < 0 ? (nint)offset : 0), stride, alpha);
+        }
+    }
+
+    public void CopyTo<TPixel>(nint address, int stride, AlphaConvention alpha) where TPixel : unmanaged, IPixel<TPixel> {
+        ArgumentOutOfRangeException.ThrowIfZero(address);
+        ArgumentOutOfRangeException.ThrowIfLessThan(long.Abs(stride), Extent.Height is 1 ? 0L : (long)Unsafe.SizeOf<TPixel>() * Extent.Width, nameof(stride));
+        SixLabors.ImageSharp.Configuration configuration = SixLabors.ImageSharp.Configuration.Default;
+        PixelOperations<TPixel> operations = PixelOperations<TPixel>.Instance;
+        _ = Parallel.For(0, Extent.Height, y => {
+            using SpanOwner<Vector4> line = SpanOwner<Vector4>.Allocate(Extent.Width);
+            Scanline(y, line.Span, alpha);
+            unsafe {
+                operations.FromVector4Destructive(configuration, line.Span, new Span<TPixel>((void*)(address + (nint)y * stride), Extent.Width));
+            }
+        });
+    }
+
     public Fin<Unit> CopyStraightTo(Memory<Vector4> canvas, ColorEncoding encoding)
         => Content.Encoding.ToFin(Fault.Of(ImagingReason.Missing, Content)).Map(stated => stated == encoding
             ? CopyCanvas(canvas, AlphaConvention.Straight)

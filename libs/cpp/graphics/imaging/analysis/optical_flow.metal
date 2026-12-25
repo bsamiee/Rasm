@@ -33,7 +33,7 @@
     const uint2 id = grid_position();
     const float2 at = shading::sample_position(id);
     const auto seen = [&](const metal::texture2d<float> picture, const metal::texture2d<float, metal::access::read> motion, const metal::texture2d<float, metal::access::read> maximum, const float moment) {
-        return shading::Moving_picture<flow_matching::Flat_depth>{picture, motion, maximum, {}, settings.reach, moment, settings.tile}.seen(at, -moment);
+        return shading::Moving_picture<flow_matching::Flat_depth>{picture, motion, maximum, {}, 0.0F, settings.reach, moment, settings.tile}.seen(at, -moment);
     };
     const shading::Seen before = seen(first, forward, first_maximum, settings.moment);
     const shading::Seen after = seen(second, backward, second_maximum, 1.0F - settings.moment);

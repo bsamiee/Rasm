@@ -3,7 +3,7 @@ import { analyze } from '@rasm/nx-metal/executors/analyze/executor';
 import { matchError } from '@rasm/testing-nx/match-error';
 import { Workspace } from '@rasm/testing-nx/workspace';
 import { Formatter } from 'effect';
-import { describe, expect, vi } from 'vitest';
+import { describe, expect } from 'vitest';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -29,22 +29,51 @@ struct Record { uint count; uint inner; };
         .replace('COLUMNS', columns),
 });
 
-const it = Workspace.it.extend('analyzing', ({ workspace }) => async (files: Readonly<Record<string, string>>) => {
-    const graph = await workspace
-        .install(import.meta.resolve('@rasm/nx-metal/package.json'), import.meta.resolve('@rasm/nx/package.json'))
-        .write({ 'package.json': Formatter.formatJson({ name: 'shaders' }), '.config/metal.cfg': '-ffp-contract=off\n', 'shaders/kernel.metal': '#include <metal_stdlib>\n[[kernel]] void fill(device float* output [[buffer(0)]], uint index [[thread_position_in_grid]]) { output[index] = 1.0F; }\n', ...files })
-        .graph(metal, { checks: ['shaders/**/*.metal'] });
-    return workspace.execute(analyze, { graph, project: 'shaders', target: 'check--metal' });
+const it = Workspace.it.extend('analyzing', ({ workspace }) => {
+    workspace.install(import.meta.resolve('@rasm/nx-metal/package.json'), import.meta.resolve('@rasm/nx/package.json'));
+    return async (files: Readonly<Record<string, string>>, ...paths: readonly string[]) => {
+        const graph = await workspace
+            .write({ 'package.json': Formatter.formatJson({ name: 'shaders' }), '.config/metal.cfg': '-ffp-contract=off\n', 'shaders/kernel.metal': '#include <metal_stdlib>\n[[kernel]] void fill(device float* output [[buffer(0)]], uint index [[thread_position_in_grid]]) { output[index] = 1.0F; }\n', ...files })
+            .graph(metal, { checks: ['shaders/**/*.metal'] });
+        const { success, result } = await workspace.execute(analyze, { graph, project: 'shaders', target: 'check--metal' }, { __unparsed__: paths });
+        return { success, printed: result.terminalOutput };
+    };
 });
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
 describe('analyze executor', () => {
     it('passes valid shaders and writes no diagnostic', async ({ analyzing }) => {
-        const written = vi.spyOn(process.stderr, 'write').mockReturnValue(true);
+        const { success, printed } = await analyzing({});
 
-        await expect(analyzing({})).resolves.toStrictEqual({ success: true });
-        expect(written).not.toHaveBeenCalled();
+        expect(success).toBe(true);
+        expect(printed).toMatch(/^1 of 1 shaders covered: 1 compiled, 0 unchanged, 0 refused, \d+ at a time\n$/v);
+    });
+
+    it.for([
+        { case: 'the shader at a path', path: 'shaders/reader.metal', covered: 1 },
+        { case: 'the shaders that include a header', path: 'shaders/shared.h', covered: 1 },
+        { case: 'every shader below a folder', path: 'shaders', covered: 2 },
+    ])('selects $case', async ({ path, covered }, { analyzing }) => {
+        const files = { 'shaders/shared.h': 'static inline float shared() { return 1.0F; }\n', 'shaders/reader.metal': '#include "shared.h"\n' };
+
+        const { success, printed } = await analyzing(files, path);
+
+        expect(success).toBe(true);
+        expect(printed).toContain(`${covered} of 2 shaders covered`);
+    });
+
+    it('refuses a path no shader is at or includes', async ({ analyzing }) => {
+        await expect(analyzing({ 'shaders/unread.h': '' }, 'shaders/unread.h')).rejects.toSatisfy(matchError(/no shader of shaders is there or includes a file there/v));
+    });
+
+    it('compiles again only the shaders that include an edited header', async ({ analyzing }) => {
+        const files = { 'shaders/shared.h': 'static inline float shared() { return 1.0F; }\n', 'shaders/reader.metal': '#include "shared.h"\n' };
+        await analyzing(files);
+
+        const { printed } = await analyzing({ 'shaders/shared.h': 'static inline float shared() { return 2.0F; }\n' });
+
+        expect(printed).toContain('2 of 2 shaders covered: 1 compiled, 1 unchanged');
     });
 
     it.for([
@@ -52,7 +81,7 @@ describe('analyze executor', () => {
         { case: 'a count chosen between two constants', rows: '(record.count > 1U ? 8U : 4U)', columns: '4U' },
         { case: 'a count converted from a float before its limit', rows: 'metal::min(uint(as_type<float>(record.count)), 64U)', columns: '4U' },
     ])('passes $case, beside a walk that ends early', async ({ rows, columns }, { analyzing }) => {
-        await expect(analyzing(swept(rows, columns))).resolves.toStrictEqual({ success: true });
+        await expect(analyzing(swept(rows, columns))).resolves.toMatchObject({ success: true });
     });
 
     it.for([
@@ -60,10 +89,15 @@ describe('analyze executor', () => {
         { case: 'a recursion the compiler keeps', files: { 'shaders/recursive.metal': RECURSIVE }, diagnostic: /shaders\/recursive\.metal:1:1: error: recursion survives compilation/v },
         { case: 'a loop whose count comes from memory', files: swept('record.count', '1U'), diagnostic: /shaders\/swept\.metal:6:1: error: one thread can run ∞ instructions/v },
         { case: 'nested loops with a small limit each and a product no command finishes', files: swept('metal::min(record.count, 16384U)', 'metal::min(record.inner, 16384U)'), diagnostic: /shaders\/swept\.metal:6:1: error: one thread can run \d[\d,]* instructions/v },
-    ])('refuses $case and writes its diagnostic to stderr', async ({ files, diagnostic }, { analyzing }) => {
-        const written = vi.spyOn(process.stderr, 'write').mockReturnValue(true);
+        {
+            case: 'every shader a broken header stops, stating its fault once',
+            files: { 'shaders/shared.h': 'static inline float shared() { return undeclared; }\n', 'shaders/first.metal': '#include "shared.h"\n', 'shaders/second.metal': '#include "shared.h"\n' },
+            diagnostic: /^shaders\/shared\.h:1:\d+: error: [^\n]*'undeclared'\n(?:[^\n]*\n){2}stops 2 shaders\n3 of 3 shaders covered/v,
+        },
+    ])('refuses $case', async ({ files, diagnostic }, { analyzing }) => {
+        const { success, printed } = await analyzing(files);
 
-        await expect(analyzing(files)).rejects.toSatisfy(matchError(/Metal static analysis or AIR check failed/v));
-        expect(written.mock.calls.map(([chunk]) => String(chunk)).join('')).toMatch(diagnostic);
+        expect(success).toBe(false);
+        expect(printed).toMatch(diagnostic);
     });
 });

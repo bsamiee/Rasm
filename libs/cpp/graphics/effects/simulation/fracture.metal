@@ -4,23 +4,23 @@
 
 namespace {
 
-struct Outline {
+struct Shard_outline {
     metal::array<float2, shader_transition_limit_corners> corners;
     uint count;
 
     template <uint... Slot>
-    auto with(const float2 corner, metal::integer_sequence<uint, Slot...>) const -> Outline {
+    auto with(const float2 corner, metal::integer_sequence<uint, Slot...>) const -> Shard_outline {
         return {{{(Slot == count ? corner : corners[Slot])...}}, metal::min(count + 1U, uint(sizeof...(Slot)))};
     }
 
-    auto with(const float2 corner) const -> Outline { return with(corner, metal::make_integer_sequence<uint, shader_transition_limit_corners>{}); }
+    auto with(const float2 corner) const -> Shard_outline { return with(corner, metal::make_integer_sequence<uint, shader_transition_limit_corners>{}); }
 
     auto next(const uint index) const -> float2 { return corners[index + 1U < count ? index + 1U : 0U]; }
 
-    auto clipped(const float2 normal, const float distance) const -> Outline {
-        return fold(Steps<shader_transition_limit_corners>(count), Outline{{}, 0U}, [&](const uint index, const Outline held) {
+    auto clipped(const float2 normal, const float distance) const -> Shard_outline {
+        return fold(Steps<shader_transition_limit_corners>(count), Shard_outline{{}, 0U}, [&](const uint index, const Shard_outline held) {
             const float2 beyond = float2(metal::dot(corners[index], normal), metal::dot(next(index), normal)) - distance;
-            const Outline kept = beyond.x <= 0.0F ? held.with(corners[index]) : held;
+            const Shard_outline kept = beyond.x <= 0.0F ? held.with(corners[index]) : held;
             return beyond.x * beyond.y < 0.0F ? kept.with(metal::mix(corners[index], next(index), beyond.x / (beyond.x - beyond.y))) : kept;
         });
     }
@@ -68,7 +68,7 @@ struct Crack_web {
         return index == 0U ? 0.0F : index >= uint(rings) ? 4.0F * reach : radius;
     }
 
-    auto piece(const uint index) const -> Outline {
+    auto piece(const uint index) const -> Shard_outline {
         const uint sector = index / 2U % uint(sectors);
         const uint row = index / 2U / uint(sectors);
         const uint part = index & 1U;
@@ -78,10 +78,10 @@ struct Crack_web {
         const metal::array<float2, 4> corners{{left * ring(sector, row, 0U), left * ring(sector, row + 1U, 0U), right * ring(sector, row + 1U, 1U), right * ring(sector, row, 1U)}};
         const bool split = row > 0U && row + 1U < uint(rings) && draw.x < disorder;
         const uint turn = draw.y < 0.5F ? 0U : 1U;
-        const Outline half_cell = Outline{{}, 0U}.with(corners[turn]).with(corners[(turn + 1U + part) % 4U]).with(corners[(turn + 2U + part) % 4U]);
-        const Outline tip = Outline{{}, 0U}.with(corners[0]).with(corners[1]).with(corners[2]);
-        const Outline whole = row > 0U ? tip.with(corners[3]) : tip;
-        return row >= uint(rings) || (!split && part == 1U) ? Outline{{}, 0U} : split ? half_cell : whole;
+        const Shard_outline half_cell = Shard_outline{{}, 0U}.with(corners[turn]).with(corners[(turn + 1U + part) % 4U]).with(corners[(turn + 2U + part) % 4U]);
+        const Shard_outline tip = Shard_outline{{}, 0U}.with(corners[0]).with(corners[1]).with(corners[2]);
+        const Shard_outline whole = row > 0U ? tip.with(corners[3]) : tip;
+        return row >= uint(rings) || (!split && part == 1U) ? Shard_outline{{}, 0U} : split ? half_cell : whole;
     }
 };
 
@@ -103,7 +103,7 @@ struct Contact {
     constexpr float latest = 0.9F;
     const float2 half_size = Transition_location{float2(0.5F), extent}.half_size();
     const Crack_web web = Crack_web::of(settings, half_size);
-    const Outline outline = web.piece(index)
+    const Shard_outline outline = web.piece(index)
                                 .clipped(float2(1.0F, 0.0F), half_size.x - web.origin.x)
                                 .clipped(float2(-1.0F, 0.0F), half_size.x + web.origin.x)
                                 .clipped(float2(0.0F, 1.0F), half_size.y - web.origin.y)
@@ -112,7 +112,8 @@ struct Contact {
     const bool formed = outline.count > 2U && moment.z > FLT_EPSILON;
     const float2 middle = safe_div(moment.xy, float2(moment.z));
     const float2 home = middle + web.origin;
-    const float size = fold(Steps<shader_transition_limit_corners>(outline.count), 0.0F, [&](const uint corner, const float held) { return metal::max(held, metal::distance(outline.corners[corner], middle)); });
+    const float size =
+        fold(Steps<shader_transition_limit_corners>(outline.count), 0.0F, [&](const uint corner, const float held) { return metal::max(held, metal::distance(outline.corners[corner], middle)); });
     const float4 chance = unit_draws(int4(int(index), 2, 0, 0), web.field);
     const float interval = settings.frame.shutter.interval;
     const float distance = metal::length(middle);
@@ -128,12 +129,14 @@ struct Contact {
     const float3 levered = float3(-outward.y, outward.x, 0.0F) * (velocity.z * M_LN2_F * settings.side / settings.reach);
     const float3 thrown = settings.tumble * (2.0F * unit_draws(int4(int(index), 3, 0, 0), web.field).xyz - 1.0F);
     const auto corner = [&](const uint at) { return packed_float2(outline.corners[at] - middle); };
-    shards[index] = shader_shard{{corner(0U), corner(1U), corner(2U), corner(3U), corner(4U), corner(5U), corner(6U), corner(7U)},
+    shards[index] = shader_shard{
+        {corner(0U), corner(1U), corner(2U), corner(3U), corner(4U), corner(5U), corner(6U), corner(7U)},
         packed_float2(home),
         formed ? size : 0.0F,
         release,
         metal::max(settings.gravity / settings.side, safe_div(2.0F * drop, flight * flight)),
-        formed ? outline.count : 0U};
+        formed ? outline.count : 0U
+    };
     poses[index] = shader_shard_pose{packed_float3(float3(home, 0.0F)), packed_float3(velocity), packed_float3(levered + thrown), metal_packed_quaternion(float4(0.0F, 0.0F, 0.0F, 1.0F))};
 }
 
@@ -166,12 +169,15 @@ struct Contact {
         const bool apart = other != index && radius > 0.0F && loose(shards[other].release) > 0.0F && metal::abs(offset.z) > metal::max(pane_thickness(settings), coplanar * shard.radius);
         return apart && metal::length(offset) < solidity * (shard.radius + radius) ? pushed() : held;
     };
-    const Contact met = fold(Steps<shader_transition_limit_shards>(settings.bounce > 0.0F && time > 0.0F ? uint(shader_transition_limit_shards) : 0U), Contact{float3(pose.velocity), float3(pose.spin)}, struck);
+    const Contact met =
+        fold(Steps<shader_transition_limit_shards>(settings.bounce > 0.0F && time > 0.0F ? uint(shader_transition_limit_shards) : 0U), Contact{float3(pose.velocity), float3(pose.spin)}, struck);
     const float3 pull(0.0F, shard.fall * time, 0.0F);
-    moved[index] = shader_shard_pose{packed_float3(float3(pose.position) + time * (met.velocity + 0.5F * pull)),
+    moved[index] = shader_shard_pose{
+        packed_float3(float3(pose.position) + time * (met.velocity + 0.5F * pull)),
         packed_float3(met.velocity + pull),
         packed_float3(met.spin),
-        metal_packed_quaternion(metal::normalize(quaternion_product(quaternion_about(time * met.spin), float4(pose.attitude))))};
+        metal_packed_quaternion(metal::normalize(quaternion_product(quaternion_about(time * met.spin), float4(pose.attitude))))
+    };
 }
 
 [[kernel]] void fracture_tiles(device uint* const tiles [[buffer(0)]],

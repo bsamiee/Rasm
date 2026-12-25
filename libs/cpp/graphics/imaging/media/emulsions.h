@@ -5,9 +5,7 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-#define FILM_LATTICE 32
-#define FILM_TABLE_WIDTH (FILM_LATTICE * FILM_LATTICE)
-#define FILM_TABLE_HEIGHT (4 + 2 * FILM_LATTICE)
+enum { film_lattice_points = 32, film_table_width = film_lattice_points * film_lattice_points, film_table_height = 4 + 3 * film_lattice_points };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -282,7 +280,7 @@ struct Film_crystals {
 
 // --- [TABLES]
 
-enum Film_entry : uint { film_entry_exposing = 0U, film_entry_flash = 3U, film_entry_showing = 4U, film_entry_flare = 7U, film_entry_stages = 8U };
+enum Film_entry : uint { film_entry_exposing = 0U, film_entry_showing = 3U, film_entry_stages = 6U };
 
 enum Film_stage_entry : uint {
     film_stage_entry_span = 0U,
@@ -300,12 +298,6 @@ constexpr constant uint film_curve_rows = 4U;
 constexpr constant uint film_curve_width = 960U;
 constexpr constant float film_lattice_margin = 0.15F;
 
-struct Film_texels {
-    const device packed_float4* values;
-
-    auto read(const uint2 at) const -> float4 { return values[at.y * FILM_TABLE_WIDTH + at.x]; }
-};
-
 template <typename Texels>
 struct Film_table {
     Texels texels;
@@ -317,8 +309,6 @@ struct Film_table {
     auto matrix(const uint at) const -> metal::float3x3 { return {entry(at).xyz, entry(at + 1U).xyz, entry(at + 2U).xyz}; }
 
     auto matrix(const film_stage_code stage, const uint at) const -> metal::float3x3 { return {entry(stage, at).xyz, entry(stage, at + 1U).xyz, entry(stage, at + 2U).xyz}; }
-
-    auto printed() const -> bool { return entry(film_entry_flare).z != 0.0F; }
 
     auto crystals(const film_stage_code stage) const -> Film_crystals {
         const float2 law = entry(stage, film_stage_entry_span).zw;
@@ -347,7 +337,7 @@ struct Film_table {
 
     auto exposed(const float3 color) const -> float3 {
         constexpr float most = float(HALF_MAX);
-        return metal::clamp(matrix(film_entry_exposing) * metal::clamp(color, -most, most) + entry(film_entry_flash).xyz, 0.0F, most);
+        return metal::clamp(matrix(film_entry_exposing) * metal::clamp(color, -most, most) + entry(film_entry_exposing).w, 0.0F, most);
     }
 
     auto inhibitor(const film_stage_code stage, const float3 exposure) const -> float3 { return matrix(stage, film_stage_entry_inhibition) * along(stage, false, exposure); }
@@ -356,31 +346,34 @@ struct Film_table {
 
     // --- [LATTICES]
 
-    auto within(const uint first, const film_stage_code stage, const float4 dye) const -> float3 {
-        const float3 filled = safe_div(dye.xyz, entry(stage, film_stage_entry_ceiling).xyz);
-        const float3 place = metal::saturate((filled + film_lattice_margin) / (1.0F + 2.0F * film_lattice_margin)) * float(FILM_LATTICE - 1);
-        const uint3 low = metal::min(uint3(place), uint(FILM_LATTICE - 2));
+    auto lattice(const uint first, const float3 at) const -> float3 {
+        const float3 place = metal::saturate(at) * float(film_lattice_points - 1);
+        const uint3 low = metal::min(uint3(place), uint(film_lattice_points - 2));
         const float3 part = place - float3(low);
         const float3 rank = float3(part.yzx < part) + float3(part.zxy <= part);
-        const auto read = [&](const uint3 at) { return texels.read(uint2(at.x + at.z * FILM_LATTICE, first + at.y)).xyz; };
+        const auto read = [&](const uint3 node) { return texels.read(uint2(node.x + node.z * uint(film_lattice_points), film_curve_rows + first * uint(film_lattice_points) + node.y)).xyz; };
         const float most = metal::max3(part.x, part.y, part.z);
         const float least = metal::min3(part.x, part.y, part.z);
         const float middle = part.x + part.y + part.z - most - least;
-        const float3 density = (1.0F - most) * read(low) + (most - middle) * read(low + uint3(rank > 1.5F)) + (middle - least) * read(low + uint3(rank > 0.5F)) + least * read(low + 1U);
-        return metal::exp10(density - dye.w);
+        return (1.0F - most) * read(low) + (most - middle) * read(low + uint3(rank > 1.5F)) + (middle - least) * read(low + uint3(rank > 0.5F)) + least * read(low + 1U);
     }
 
-    auto printed(const float4 dye) const -> float3 { return within(film_curve_rows, film_stage_code_camera, dye); }
+    auto filled(const film_stage_code stage, const float3 dye) const -> float3 { return safe_div(dye, entry(stage, film_stage_entry_ceiling).xyz); }
+
+    auto passed(const uint first, const film_stage_code stage, const float4 dye) const -> float3 {
+        return metal::exp10(lattice(first, (filled(stage, dye.xyz) + film_lattice_margin) / (1.0F + 2.0F * film_lattice_margin)) - dye.w);
+    }
+
+    auto printed(const float4 dye) const -> float3 { return passed(0U, film_stage_code_camera, dye); }
 
     auto projected(const film_stage_code stage, const float4 dye) const -> float3 {
-        const float2 flare = entry(film_entry_flare).xy;
-        return matrix(film_entry_showing) * within(film_curve_rows + FILM_LATTICE, stage, dye) * flare.y + flare.x;
+        const float4 stray = entry(film_entry_showing);
+        return matrix(film_entry_showing) * passed(1U, stage, dye) * (1.0F - stray.w) + stray.w;
     }
 
     auto operator()(const float3 color) const -> float3 {
-        const auto formed = [&](const film_stage_code stage, const float3 exposure) { return float4(developed(stage, exposure, inhibitor(stage, exposure)), 0.0F); };
-        const float4 camera = formed(film_stage_code_camera, exposed(color));
-        return printed() ? projected(film_stage_code_print, formed(film_stage_code_print, printed(camera))) : projected(film_stage_code_camera, camera);
+        const float3 root = lattice(2U, filled(film_stage_code_camera, along(film_stage_code_camera, false, exposed(color))));
+        return root * root * root;
     }
 };
 

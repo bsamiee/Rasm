@@ -144,15 +144,20 @@ public enum FieldSimulation: Sendable {
     public static func liquify(_ strokes: [LiquifyStroke], source: any MTLTexture, destination: any MTLTexture, session: ComputeEffectSession, into graph: inout PassGraph) throws(RenderingError) {
         try destination.validateField(inputs: [source], device: graph.commandQueue.device)
         try RenderingError.require(strokes.allSatisfy(\.isValid), .parameters)
-        let field = try stored(LiquifyStroke.self, at: destination, formats: [.rg32Float, .rg32Float], session: session, in: graph)
-        let held = field.textures[0]
-        let displaced = field.textures[1]
+        let (width, height) = (destination.width, destination.height)
+        let (seeds, frames) = try session.resources(of: LiquifyStroke.self, for: (width, height), in: graph) { allocator throws(RenderingError) in
+            (
+                try allocator.seedArguments(MTLSize(width: width, height: height, depth: 1), label: "Liquify"),
+                try AlternatingFrames { () throws(RenderingError) in try allocator.texture(width: width, height: height, pixelFormat: .rg32Float, label: "Liquify") }
+            )
+        }
+        let (held, displaced) = frames.advance()
         let passes = [
-            EffectLibrary.seed("field_zero", arguments: field.seeds, textures: [held]),
+            EffectLibrary.seed("field_zero", arguments: seeds, textures: [held]),
             EffectLibrary.pass(
                 "field_liquify_render", textures: [destination, displaced, held, source], buffers: [.array(strokes.isEmpty ? [LiquifyRecord()] : strokes.map(\.record)), .value(UInt32(strokes.count))])
         ]
-        try EffectLibrary.encode(passes, into: &graph, retiring: field.seeds, preserving: [(displaced, held)])
+        try EffectLibrary.encode(passes, into: &graph, retiring: seeds)
     }
 
     public static func wave(

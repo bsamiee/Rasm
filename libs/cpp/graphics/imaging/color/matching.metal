@@ -21,12 +21,13 @@ constexpr constant uint match_bins = 256U;
     threadgroup metal::atomic_uint counts[match_bins];
     threadgroup uint before[match_bins];
     threadgroup uint after[match_bins];
+    const Worker worker{index, stride};
     const Color_match_round settings = parameters;
     const float3 along = color_matching::direction(settings);
     const color_matching::Displacement_lattice displacement(lattice);
     const auto counted = [&](threadgroup uint(&cumulative)[match_bins], const metal::texture2d<float, metal::access::sample> picture, const bool displaced) {
-        cumulative_histogram(counts, cumulative, index, stride, wave, [&](const auto vote) {
-            return each_share<side * side>(side * side, index, stride, [&](const uint tap) {
+        cumulative_histogram(counts, cumulative, worker, wave, [&](const auto vote) {
+            return each_share<side * side>(side * side, worker, [&](const uint tap) {
                 const uint2 cell(tap % side, tap / side);
                 const float4 color = unpremultiply(picture.sample(picture_uv, (float2(cell) + sample_sequence(cell, 0U, settings.seed)(0U).square) / float(side)));
                 const float3 lab = rgb_to_oklab(color.rgb) + (displaced ? displacement(color.rgb) : float3(0.0F));
@@ -38,7 +39,7 @@ constexpr constant uint match_bins = 256U;
     };
     counted(before, source, settings.round > 0U);
     counted(after, reference, false);
-    each_share<match_bins>(match_bins, index, stride, [&](const uint bin) {
+    each_share<match_bins>(match_bins, worker, [&](const uint bin) {
         const float change = color_matching::correction(bin, match_bins, [&](const uint at) { return float2(before[at], after[at]); });
         curve.write(float4(2.0F * settings.span * settings.adaptation * change), uint2(bin, 0U));
     });

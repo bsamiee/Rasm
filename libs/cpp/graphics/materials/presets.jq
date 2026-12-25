@@ -1,0 +1,37 @@
+def refused($place; $why): error("\($place) \($why)");
+
+def number($field; $place): if type != "number" then refused($place; "is \(tojson), no number")
+    elif ($field.least != null and . < $field.least) or ($field.most != null and . > $field.most) then refused($place; "is \(.), outside \($field.least // "any") to \($field.most // "any")")
+    else . end;
+
+def formed($book; $record; $place; $node): . as $held
+    | ($node | if type == "string" then {base: .} else . end) as $node
+    | reduce ($node | del(.base, .source) | to_entries[]) as $stated (
+        if $node.base == null then $held // {} else $book.documents[$record][$node.base] // refused($place; "stands on \($node.base), no preset of \($record)") | . as $base | null | formed($book; $record; "\($record).\($node.base)"; $base) end;
+        "\($place).\($stated.key)" as $at | $stated.value as $value | $book.fields[$record][$stated.key] as $field
+        | .[$stated.key] |= if $stated.key == "name" then $value
+            elif $field == null then refused($at; "is no field of \($record)")
+            elif $field.cases != null then $value | if IN($field.cases[]) then . else refused($at; "is \(tojson), none of \($field.cases | join(", "))") end
+            elif $field.lanes == 1 then $value | if type == "string" and $field.scalar != "float32" then . else number($field; $at) end
+            elif $field.lanes != null then $value | if type == "array" and length == $field.lanes then map(number($field; $at)) else refused($at; "needs \($field.lanes) numbers, not \($value | tojson)") end
+            elif $field.count == null then formed($book; $field.type; $at; $value)
+            elif $value | type == "array" then (. // []) as $before | $value | if length > $field.count then refused($at; "has \(length) entries, \($field.count) fit") else . end
+                | map(. as $entry | first($before[] | select(.name == $entry.name)) // null | formed($book; $field.type; "\($at).\($entry.name)"; $entry))
+            else reduce ($value | to_entries[]) as $entry (.; (map(.name) | index([$entry.key])) as $index | if $index == null then refused($at; "has no entry \($entry.key)") else .[$index] |= formed($book; $field.type; "\($at).\($entry.key)"; $entry.value) end)
+            end);
+
+def resolved($book): $book.documents | to_entries[] | .key as $record | .value | to_entries[] | .key as $name | .value as $node
+    | {record: $record, name: $name, source: $node.source?, value: (null | formed($book; $record; "\($record).\($name)"; $node))};
+
+def written($fields; $record; $place; $lists): . as $value
+    | ([$fields[$record] | to_entries[] | select(.value.scalar == null and .value.cases == null and .value.count != null) | $value[.key] // empty | map(.name)] + $lists) as $lists
+    | [$fields[$record] | to_entries[] | .key as $name | .value as $field | "\($place).\($name)" as $at | $value[$name] | select(. != null)
+        | def entry: . as $wanted | first($lists[] | index([$wanted]) // empty) // refused($at; "names \($wanted), no entry around it") | number($field; $at);
+          def text: if $field.cases != null then "\($field.type)_\(.)" elif $field.scalar == "float32" then tojson | if test("[.eE]") then "\(.)F" else "\(.).0F" end
+              elif $field.scalar != null then (if type == "string" then entry else . end) | if $field.scalar == "int32" then tojson else "\(.)U" end
+              else written($fields; $field.type; if .name then "\($at).\(.name)" else $at end; $lists) end;
+          ".\($name) = " + if type == "array" then "{" + (map(text) | join(", ")) + "}" else text end]
+    | "{" + join(", ") + "}";
+
+def called($fields; $record; $path): . as $value | $fields[$record] | to_entries[] | .key as $name | .value as $field | $value[$name] | select(. != null and $field.scalar == null and $field.cases == null)
+    | if type == "array" then to_entries[] | "\($path)\($name)[\(.key)]" as $place | {key: $place, value: .value.name}, (.value | called($fields; $field.type; "\($place).")) else called($fields; $field.type; "\($path)\($name).") end;

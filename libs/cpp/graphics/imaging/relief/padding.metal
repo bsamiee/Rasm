@@ -1,4 +1,6 @@
+#include "graphics/imaging/relief/domain.h"
 #include "graphics/shading/distance_transform.h"
+#include "graphics/shading/grid.h"
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
@@ -24,4 +26,14 @@
         donors[row * extent.x + column] = displacement.y == INT_MAX ? ~0U : donor();
         return slot;
     });
+}
+
+[[kernel]] void chart_padding(metal::array<metal::texture2d<float, metal::access::write>, relief_planes> outputs [[texture(0)]],
+    metal::array<metal::texture2d<float, metal::access::sample>, relief_planes> sources [[texture(8)]],
+    const device uint* donors [[buffer(2)]]) {
+    const uint2 pixel = grid_position();
+    const uint width = sources[0].get_width();
+    const uint donor = donors[pixel.y * width + pixel.x];
+    const uint2 from = donor == UINT_MAX ? pixel : uint2(donor % width, donor / width);
+    each(Steps<relief_planes>(), [&](const uint plane) { write_bound(outputs[plane], sources[plane].read(from), pixel); });
 }

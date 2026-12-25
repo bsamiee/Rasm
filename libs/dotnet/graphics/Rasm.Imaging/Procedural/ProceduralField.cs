@@ -195,6 +195,8 @@ public closed record ProceduralField {
 
     public sealed record FilmTable(FilmProcess Process, Gamut Working) : ProceduralField;
 
+    public sealed record FlickerStops(float Depth, float Position, Octaves Flutter, HashSeed Seed) : ProceduralField;
+
     public sealed record ScatterSites(uint Seed, Relaxation Relaxation) : ProceduralField;
 
     public sealed record PopulationLayer(
@@ -206,13 +208,12 @@ public closed record ProceduralField {
         Iris Aperture, float Fringe, double Shutter, float Fade, bool Covering, RampTable Colors, RampTable Coating, RampTable Glow, float Incandescence,
         float Twinkle, float TwinkleRate, float Turbulence, float Defocus, Option<float> Radiance, float Cooling, float Haze, Option<(PixelPass Depth, float Nearest)> Scene,
         GaussLegendreRule Integration, ColorEncoding Encoding, Vector4 Emitter, float Launch, float Rim, float CatEye, float DropRange, float Gravity = 0f) : ProceduralField {
-        public const int Band = 16;
 
         public double Focal => double.Pow(Depth, -(double)FocusPlane);
 
         public Seq<Vector2> Nodes => Integration.On(0d, 1d).Samples;
 
-        public Seq<(Vector4 Window, Vector4 Travel, Vector4 Slice)> Lattices(PixelExtent extent) {
+        public Seq<(Vector4 Window, Vector4 Travel, Vector4 Slice)> Lattices(PixelExtent extent, int band) {
             double spread = DepthVariation / 2d / Elements.Places.Levels;
             int strata = Emitter.Z > 0f || (Velocity == Vector2.Zero && Gravity is 0f) || spread is 0d || Depth is 1f ? 1 : 4;
             double side = extent.ShortSide;
@@ -258,7 +259,7 @@ public closed record ProceduralField {
                 (double shiftY, double offsetY, double minY, double maxY) = Travel(Velocity.Y, Gravity);
                 double halfWidth = extent.Width / 2d / side + supportX;
                 (double left, double columns) = Cells(cell, -halfWidth - offsetX - maxX, halfWidth - offsetX - minX);
-                double lines = double.Ceiling((Band / side + maxY - minY + 2d * supportY) / cell) + 2d;
+                double lines = double.Ceiling(((double)band / side + maxY - minY + 2d * supportY) / cell) + 2d;
                 return (
                     new Vector4((float)cell, (float)left, (float)columns, (float)lines),
                     new Vector4((float)shiftX, (float)shiftY, (float)offsetX, (float)offsetY),

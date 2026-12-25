@@ -8,7 +8,7 @@ constexpr constant uint paths_per_thread = 64U;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-static inline auto seen(const metal_surface_properties surface, const float3 view) { return shading::viewed(shading::layered(surface, metal::float3x3(1.0F)), {view}); }
+static inline auto seen(const metal_surface_properties surface, const float3 view) { return shading::viewed(shading::layered(surface, metal::float3x3(1.0F), metal::float3x3(1.0F)), {view}); }
 
 static inline auto draws(const uint lane, const uint path) -> float3 { return unit_draws(pcg(uint3(lane, path, 1U))); }
 
