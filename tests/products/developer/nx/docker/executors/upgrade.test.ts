@@ -139,3 +139,15 @@ it.live('starts no more registry lookups at once than the run has slots', ({ upg
         assert.isAtMost(Array.max(running, Number.Order), 2);
     }),
 );
+
+it.live('refuses images a package.json states in another form in its upgrade, naming the file', ({ upgraded }) =>
+    Effect.gen(function* () {
+        const files = { 'stack/package.json': '{ "name": "stack", "nx": { "metadata": { "docker": { "images": { "service": 17 } } } } }' };
+
+        const { status, reason, written } = yield* Effect.promise(() => upgraded(files));
+
+        assert.strictEqual(status, 'rejected');
+        assert.include(reason, 'stack/package.json: undecodable');
+        assert.deepStrictEqual(written, files);
+    }),
+);
