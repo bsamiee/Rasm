@@ -90,12 +90,15 @@ public struct FileDropZone<Content: View>: View {
             switch result {
             case .success(let urls):
                 refusal = .valid
-                _ = policy.withAcceptedFiles(urls, url: \.self) { accepted in isEnabled && !accepted.isEmpty && onDrop(accepted) }
+                receive(urls)
             case .failure(let error): refusal = .invalid(Text(verbatim: error.localizedDescription))
             }
-        }.modifier(FieldCaption()).fieldValidation(refusal).onChange(of: isTargeted) { refusal = .valid }.onChange(of: isEnabled) { _, enabled in isImporterPresented = enabled && isImporterPresented }
-            .motionAnimation(.micro, value: isTargeted)
+        }.pasteDestination(for: URL.self, action: receive).modifier(FieldCaption()).fieldValidation(refusal).onChange(of: isTargeted) { refusal = .valid }.onChange(of: isEnabled) { _, enabled in
+            isImporterPresented = enabled && isImporterPresented
+        }.motionAnimation(.micro, value: isTargeted)
     }
+
+    private func receive(_ urls: [URL]) { _ = policy.withAcceptedFiles(urls, url: \.self) { accepted in isEnabled && !accepted.isEmpty && onDrop(accepted) } }
 }
 
 extension FileDropZone where Content == Never {
