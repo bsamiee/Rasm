@@ -31,3 +31,21 @@ it.effect.each([
         assert.deepStrictEqual<Readonly<Record<string, string | null>>>(Object.fromEntries(sent.map(({ url, headers }) => [new URL(url).pathname, headers.get('content-type')])), expected);
     }),
 );
+
+it.effect(
+    'counts the records a full queue refuses',
+    Effect.fnUntraced(
+        function* () {
+            const collector = HttpClient.make((request) => Effect.succeed(HttpClientResponse.fromWeb(request, new Response())));
+            const environment = ConfigProvider.fromEnv({ env: { OTEL_EXPORTER_OTLP_ENDPOINT: 'https://collector.test', OTEL_BLRP_MAX_QUEUE_SIZE: '2', OTEL_BSP_MAX_QUEUE_SIZE: '3' } });
+            yield* Effect.all([Effect.replicateEffect(Effect.logWarning('disk full'), 5), Effect.replicateEffect(Effect.withSpan(Effect.void, 'job'), 7)]).pipe(
+                Effect.provide(OtlpTelemetry.layer({ sinks: [], resource: { serviceName: 'sender' } }).pipe(Layer.provide([Layer.succeed(HttpClient.HttpClient, collector), ConfigProvider.layer(environment)]))),
+            );
+            assert.deepStrictEqual(
+                (yield* Metric.snapshot).filter(({ id }) => id === 'telemetry.dropped').map(({ state }) => state),
+                [{ count: 5 - 2 + 7 - 3, incremental: true }],
+            );
+        },
+        Effect.provideService(Metric.MetricRegistry, new Map()),
+    ),
+);
