@@ -46,7 +46,7 @@ const travelled = Effect.map(running, (played) =>
 
 const laidOut = Effect.gen(function* () {
     const properties = yield* animated;
-    const layouts = yield* countLayouts(Effect.repeat(nextFrame, { times: FRAMES - 1 }));
+    const layouts = properties.length === 0 ? 0 : yield* countLayouts(Effect.repeat(nextFrame, { times: FRAMES - 1 }));
     return layouts < FRAMES ? [] : properties;
 });
 
