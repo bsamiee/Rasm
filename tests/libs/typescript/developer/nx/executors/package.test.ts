@@ -24,9 +24,9 @@ const unpacked = async (archive: string) => {
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const test = Workspace.it.extend('packed', ({ workspace }) => async (files: Readonly<Record<string, string>>, options: object, targets: object = BUILT) => {
-    const graph = await workspace.write({ 'app/project.json': Formatter.formatJson({ name: '@scope/app', targets: { ...targets, pack: { executor: 'nx:noop', dependsOn: Object.keys(targets), inputs: [{ dependentTasksOutputFiles: '**/*' }] } } }), ...files }).graph({});
-    await packageArchive(options, workspace.context({ graph, project: '@scope/app', target: 'pack' }));
+const test = Workspace.it.extend('packed', ({ workspace }) => async (files: Readonly<Record<string, string>>, options: object, targets: object = BUILT, project = '@scope/app') => {
+    const graph = await workspace.write({ 'app/project.json': Formatter.formatJson({ name: project, targets: { ...targets, pack: { executor: 'nx:noop', dependsOn: Object.keys(targets), inputs: [{ dependentTasksOutputFiles: '**/*' }] } } }), ...files }).graph({});
+    await packageArchive(options, workspace.context({ graph, project, target: 'pack' }));
 });
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -91,11 +91,12 @@ describe('package executor', () => {
 
     test.for([
         { options: { outputPath: 'out' }, archive: 'scope-app.zip' },
+        { project: 'Acme.Tool', options: { outputPath: 'out' }, archive: 'Acme.Tool.zip' },
         { options: { outputPath: 'out/given.zip' }, archive: 'given.zip' },
         { options: { outputPath: 'out', name: 'bundle' }, archive: 'bundle.zip' },
         { options: { outputPath: 'out', name: 'bundle.crx' }, archive: 'bundle.crx' },
-    ])('names the archive $archive given $options', async ({ options, archive }, { workspace, packed }) => {
-        await packed({ 'app/dist/index.js': '' }, { ...options });
+    ])('names the archive $archive given $options', async ({ project, options, archive }, { workspace, packed }) => {
+        await packed({ 'app/dist/index.js': '' }, { ...options }, BUILT, project);
 
         expect(readdirSync(join(workspace.root, 'out'))).toStrictEqual([archive]);
     });
