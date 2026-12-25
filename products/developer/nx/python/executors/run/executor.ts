@@ -8,7 +8,7 @@ import { executor } from '@rasm/nx/executor';
 import { NxRuntime } from '@rasm/nx/runtime';
 import { runProcess } from '@rasm/process/run';
 import { Array, Clock, Effect, Formatter, Number, Option, Order, Predicate, Record, Schema, Semaphore, Stream, String, Struct } from 'effect';
-import { Environment } from '#/environment';
+import { UvEnvironment } from '#/environment';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -22,7 +22,7 @@ const decodeMypyDiagnostic = Schema.decodeUnknownOption(Schema.Struct({ file: Sc
 
 const run = executor.batch(
     Schema.Struct({
-        ...Environment.fields,
+        ...UvEnvironment.fields,
         cwd: executor.cwd,
         command: Schema.NonEmptyArray(Schema.NonEmptyString).annotate({ description: 'Program and arguments. Tasks of a batch that differ in source alone share one process' }),
         source: Schema.optionalKey(Schema.NonEmptyString).annotate({ description: 'Folder the program checks for this project, relative to cwd, passed after the arguments' }),
@@ -35,7 +35,7 @@ const run = executor.batch(
         const check = Effect.fnUntraced(function* (group: Array.NonEmptyReadonlyArray<(typeof tasks)[number]>) {
             const [head] = group;
             const { cwd, command, env, source: _, base: __, __unparsed__: words, ...selected } = head.options;
-            const uv = Environment.run(selected, cwd, { ...process.env, ...env });
+            const uv = UvEnvironment.runCommand(selected, cwd, { ...process.env, ...env });
             const program = Array.headNonEmpty(command);
             const directory = resolve(root, cwd);
             const bases = Array.dedupe(group.flatMap(({ options }) => Array.fromNullishOr(options.base)).map((at) => resolve(directory, at)));
@@ -97,13 +97,13 @@ const run = executor.batch(
             });
         }, Effect.scoped);
         const grouped = <A extends (typeof tasks)[number]>(members: readonly A[], key: (task: A) => unknown) => Record.values(Array.groupBy(members, (task) => Formatter.formatJson(key(task))));
-        return Stream.fromIterable(grouped(tasks, (task) => ({ ...Struct.pick(task.options, ['project', 'selection', 'locked']), folder: Environment.location(task.options, { ...process.env, ...task.options.env }) }))).pipe(
+        return Stream.fromIterable(grouped(tasks, (task) => ({ ...Struct.pick(task.options, ['project', 'selection', 'locked']), folder: UvEnvironment.path(task.options, { ...process.env, ...task.options.env }) }))).pipe(
             Stream.flatMap(
                 (members) =>
                     Effect.gen(function* () {
                         const startTime = yield* Clock.currentTimeMillis;
                         const [{ options }] = members;
-                        return yield* Environment.sync(options, { root, stdio, ...Struct.pick(options, ['env']) }).pipe(
+                        return yield* UvEnvironment.sync(options, { root, stdio, ...Struct.pick(options, ['env']) }).pipe(
                             Effect.as(Stream.fromIterable(grouped(members, (task) => Struct.omit(task.options, ['source', 'base']))).pipe(Stream.mapEffect(check, { concurrency: 'unbounded', unordered: true }), Stream.flattenIterable)),
                             Effect.catchTag('ProcessError', ({ stdout, stderr, message }) =>
                                 Effect.map(Clock.currentTimeMillis, (endTime) => {

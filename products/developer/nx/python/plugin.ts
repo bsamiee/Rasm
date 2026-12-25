@@ -9,7 +9,7 @@ import { Plugin } from '@rasm/nx/plugin';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { Array, Effect, FileSystem, Function, Glob, Number, Option, Order, Predicate, Record, Schema, String, Struct, UndefinedOr } from 'effect';
 import { Ini, Toml } from 'effect/encoding';
-import { Environment } from '#/environment';
+import { UvEnvironment } from '#/environment';
 import { UvWorkspace } from '#/workspace';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -138,13 +138,13 @@ const plugin = Plugin({
             const rootManifest = posix.join(root, MANIFEST);
             const rootEntries = yield* parseManyWith(fs, context.workspaceRoot, [rootManifest], lock);
             const uvWorkspace = yield* UvWorkspace.read(context, root);
-            const { locals, members, stale } = uvWorkspace;
+            const { localPackages, members, outdatedReason } = uvWorkspace;
             const rootParsed = Option.getOrUndefined(decodePyproject(rootEntries[0]?.[1]));
             const { environments = [], conflicts, index = [] } = rootParsed?.tool?.uv ?? {};
             const declaredTargets = Array.getSomes(environments.map((entry) => Option.map(NxWorkspace.platform(entry), (platform) => ({ platform, arch: Option.getOrUndefined(NxWorkspace.architecture(entry)) }))));
             const targets = Array.dedupeWith(declaredTargets, (a, b) => a.platform === b.platform && a.arch === b.arch);
             const platforms = Array.dedupe(targets.map(Struct.get('platform')));
-            const localRoots = new Set(Record.values(locals));
+            const localRoots = new Set(Record.values(localPackages));
             const projects = Array.dedupeWith([...members, { name: context.readProjectName(root), id: uvWorkspace.id, root }], (a, b) => a.root === b.root);
             const projectRoots = projects.map(Struct.get('root'));
             const configFolders = new Set([...projectRoots.flatMap(NxWorkspace.ancestorsOrSelf), ...localRoots]);
@@ -152,7 +152,7 @@ const plugin = Plugin({
             const tables = new Map<string, unknown>([...rootEntries, ...(yield* parseManyWith(fs, context.workspaceRoot, configFiles, lock))]);
             const rootName = context.readProjectName(root, projects.find((project) => project.root === root)?.name);
             const rootEnvironments = UndefinedOr.map(context.options.environmentPath, (at) => context.resolveOutput(at, root, rootName));
-            const manifests = Record.map(locals, (at, id) => {
+            const manifests = Record.map(localPackages, (at, id) => {
                 const doc = Option.getOrUndefined(decodePyproject(tables.get(posix.join(at, MANIFEST))));
                 const hatch = doc?.tool?.hatch?.build;
                 const hooked = [hatch, ...Record.values(hatch?.targets ?? {})].some((each) => each?.hooks !== undefined);
@@ -167,11 +167,11 @@ const plugin = Plugin({
             });
             const anyLocalCompiles = Record.values(manifests).some(Struct.get('compiles'));
             const providers = Map.groupBy(
-                Record.toEntries(uvWorkspace.resolution).flatMap(([id, { name }]) => (name === undefined || id in locals ? [] : [{ id, name }])),
+                Record.toEntries(uvWorkspace.resolution).flatMap(([id, { name }]) => (name === undefined || id in localPackages ? [] : [{ id, name }])),
                 Struct.get('name'),
             );
             const manifestOwners = new Set(found.filter((at) => hostedFiles.has(posix.basename(at))).flatMap((at) => Array.fromNullishOr(NxWorkspace.ancestors(at).find((f) => localRoots.has(f)))));
-            const hosts = new Set(Record.keys(Record.filter(locals, (at) => manifestOwners.has(at))));
+            const hosts = new Set(Record.keys(Record.filter(localPackages, (at) => manifestOwners.has(at))));
             const rootGroups = projects.filter((project) => project.root === root).flatMap(({ id }) => uvWorkspace.groups(id));
             const workspaceGroups = projects.flatMap(({ id }) => uvWorkspace.groups(id));
             const groupClosures = new Map<string, ReadonlySet<string>>();
@@ -184,7 +184,7 @@ const plugin = Plugin({
             const interpreterInputs = [...['.python-version', '.python-versions', 'uv.toml'].map((f) => NxWorkspace.fileset(root, f)), { runtime: `${interpreter} --show-version` }];
             const frozenInputs = [NxWorkspace.fileset(lock), ...interpreterInputs];
             const lockedInputs = [...Array.dedupe([...projectRoots, ...localRoots]).map((d) => NxWorkspace.fileset(d, MANIFEST)), ...RESOLUTION.map((name) => ({ env: name })), { runtime: 'uv --color never --project . self version --short' }, ...frozenInputs];
-            const localNames = (ids: Iterable<string>, nameFor: (d: string, dist: string) => string = (_, dist) => dist) => Array.dedupe([...ids].flatMap((id) => Option.zipWith(Record.get(locals, id), Option.fromUndefinedOr(uvWorkspace.resolution[id]?.name), nameFor).pipe(Option.toArray))).toSorted();
+            const localNames = (ids: Iterable<string>, nameFor: (d: string, dist: string) => string = (_, dist) => dist) => Array.dedupe([...ids].flatMap((id) => Option.zipWith(Record.get(localPackages, id), Option.fromUndefinedOr(uvWorkspace.resolution[id]?.name), nameFor).pipe(Option.toArray))).toSorted();
 
             const separate = [...siblings.filter((other) => other.lock !== lock && !projectRoots.includes(other.root)).map(Struct.get('root')), ...configRoots.filter((at) => at !== root), ...siblings.flatMap(Struct.get('environments'))];
             const outermost = outermostRoots([root, ...projectRoots]);
@@ -200,7 +200,7 @@ const plugin = Plugin({
                 const isUvRoot = member.root === root;
                 const ancestors = NxWorkspace.ancestorsOrSelf(member.root);
                 const entryIds = [member.id, ...(isUvRoot ? members.map(Struct.get('id')) : [])].flatMap((id) => uvWorkspace.extras(id));
-                const declaredClosure = uvWorkspace.declared(entryIds);
+                const declaredClosure = uvWorkspace.directDependencies(entryIds);
                 const settings = (tool: keyof typeof SETTINGS) =>
                     Array.findFirst(Array.cartesian(ancestors, Record.toEntries<string, readonly string[]>(SETTINGS[tool])), ([at, [file, keys]]) =>
                         Option.map(Option.fromUndefinedOr(keys.reduce<unknown>((h, k) => (Predicate.hasProperty(h, k) ? h[k] : undefined), tables.get(posix.join(at, file)))), (table) => ({ at, table })),
@@ -232,7 +232,8 @@ const plugin = Plugin({
                         const toolPackages = new Set((yield* Option.fromUndefinedOr(providers.get(tool))).map(Struct.get('id')));
                         const included = !declaredClosure.isDisjointFrom(toolPackages);
                         const eligible = [...own, ...rootGroups].filter((c) => (groupName === undefined ? c.name !== 'bench' : c.name === groupName));
-                        const group = eligible.find(({ id }) => uvWorkspace.dependencies(id).some((d) => toolPackages.has(d))) ?? (included && groupName === undefined ? undefined : eligible.find(({ id }) => !groupClosures.getOrInsertComputed(id, () => uvWorkspace.declared([id])).isDisjointFrom(toolPackages)));
+                        const group =
+                            eligible.find(({ id }) => uvWorkspace.dependencies(id).some((d) => toolPackages.has(d))) ?? (included && groupName === undefined ? undefined : eligible.find(({ id }) => !groupClosures.getOrInsertComputed(id, () => uvWorkspace.directDependencies([id])).isDisjointFrom(toolPackages)));
                         yield* (groupName === undefined && included) || group !== undefined ? Option.some(true) : Option.none();
                         const solitary = alone && group !== undefined;
                         const sameNameGroups = group === undefined ? [] : workspaceGroups.filter(({ name }) => name === group.name).map(Struct.get('id'));
@@ -260,7 +261,7 @@ const plugin = Plugin({
                                 const d = manifests[id]?.project;
                                 return (matches.includes(STUB_FILES) || !(d?.classifiers ?? []).includes('Typing :: Stubs Only')) && Array.match(Record.keys(d?.['entry-points'] ?? {}), { onEmpty: Function.constTrue, onNonEmpty: loads });
                             });
-                        const localIds = reachedLocals.filter((id) => id in locals && uvWorkspace.resolution[id]?.source?.virtual === undefined);
+                        const localIds = reachedLocals.filter((id) => id in localPackages && uvWorkspace.resolution[id]?.source?.virtual === undefined);
                         const envFolder = rootScoped ? rootEnvironments : environmentPath;
                         return {
                             options: {
@@ -321,7 +322,7 @@ const plugin = Plugin({
                             ...exclusions,
                             ...(scoped ? outermostRoots([...otherRoots].filter((at) => NxWorkspace.isContained(posix.relative(member.root, at)))).map(exclude) : []),
                             ...Array.cartesianWith(configDirs, configs, NxWorkspace.fileset),
-                            ...[...variables, ...(strict && !scoped && compiled.some((system) => system === process.platform) ? Environment.compiler : [])].map((name) => ({ env: name })),
+                            ...[...variables, ...(strict && !scoped && compiled.some((system) => system === process.platform) ? UvEnvironment.compilerVariables : [])].map((name) => ({ env: name })),
                             ...(portable ? [] : [context.platformInput]),
                             ...(strict ? lockedInputs : frozenInputs),
                             ...(scoped && others.length > 0 ? [{ input: 'default', projects: Array.dedupe(others.map((o) => context.readProjectName(o.root, o.name))).toSorted() }] : []),
@@ -331,14 +332,14 @@ const plugin = Plugin({
                         const { args, ...placed } = place([...folders, ...extraFiles].map((at) => NxWorkspace.relativize(cwd, at)));
                         const knownPlugins = resolves
                             ? localNames(
-                                  pluginIds.filter((id) => Option.exists(Record.get(locals, id), (at) => knownRoots.has(at))),
+                                  pluginIds.filter((id) => Option.exists(Record.get(localPackages, id), (at) => knownRoots.has(at))),
                                   context.readProjectName,
                               ).filter((n) => n !== projectName)
                             : Array.empty<string>();
                         const unmanagedInputs = resolves
                             ? Array.dedupe(
                                   localIds.flatMap((id) =>
-                                      Record.get(locals, id).pipe(
+                                      Record.get(localPackages, id).pipe(
                                           Option.filter((at) => at !== member.root && !knownRoots.has(at)),
                                           Option.toArray,
                                       ),
@@ -459,7 +460,7 @@ const plugin = Plugin({
                     uvWorkspace
                         .extras(member.id)
                         .flatMap((id) => uvWorkspace.dependencies(id))
-                        .flatMap((id) => Array.fromNullishOr(locals[id])),
+                        .flatMap((id) => Array.fromNullishOr(localPackages[id])),
                 )
                     .filter((at) => at !== member.root && knownRoots.has(at))
                     .map(NxWorkspace.projectSelector);
@@ -498,7 +499,7 @@ const plugin = Plugin({
                                   executor: 'nx:run-commands',
                                   cache: true,
                                   options: { command: ['uv', 'build', '--project', '.', '--package', member.name, '--no-sources', ...flag('--python', range), '--out-dir', posix.relative(root, folder)], cwd: root },
-                                  inputs: [...projectFiles, ...(isUvRoot ? [] : [NxWorkspace.fileset(root, MANIFEST)]), ...(pure ? [] : [...interpreterInputs, context.platformInput, ...(compiles ? Environment.compiler.map((name) => ({ env: name })) : [])])],
+                                  inputs: [...projectFiles, ...(isUvRoot ? [] : [NxWorkspace.fileset(root, MANIFEST)]), ...(pure ? [] : [...interpreterInputs, context.platformInput, ...(compiles ? UvEnvironment.compilerVariables.map((name) => ({ env: name })) : [])])],
                                   outputs: [`${distribution}.tar.gz`, `${distribution}-*.whl`, '.gitignore'].map((file) => NxWorkspace.fileset(folder, file)),
                                   metadata: { help: Plugin.help('uv build --help', '--wheel') },
                               } satisfies TargetConfiguration,
@@ -539,7 +540,7 @@ const plugin = Plugin({
                 const isHostHarness = hosts.has(member.id);
                 const test = Option.toArray(tasks.test).map(({ includes, row: { target } }) => {
                     const flags = [...(includes('hypothesis') ? ['--hypothesis-seed'] : []), ...(includes('pytest-randomly') ? ['--randomly-seed'] : [])];
-                    return { verb: isHostHarness ? 'test-host' : 'test', ...(platforms.length > 0 && { platforms }), ...(flags.length > 0 && { sampling: { flags } }), target: { ...target, ...(isHostHarness && { cache: false, parallelism: false }) } };
+                    return { verb: isHostHarness ? 'test-host' : 'test', ...(platforms.length > 0 && { platforms }), ...(flags.length > 0 && { randomSeed: { flags } }), target: { ...target, ...(isHostHarness && { cache: false, parallelism: false }) } };
                 });
                 const bench = Option.toArray(tasks.bench).map(({ environment: selected, row: { target } }) =>
                     Plugin.bench(context, {
@@ -573,7 +574,7 @@ const plugin = Plugin({
                 installed: Record.values(manifests).flatMap(({ editables }) => editables.flatMap((dir) => editablesOf(dir).tracked)),
                 environment: ['UV_*', MYPY_WORKERS],
                 executables: ['uv'],
-                warnings: Array.fromNullishOr(stale).map((reason) => `no checker, test, or build target from ${lock}: ${reason}`),
+                warnings: Array.fromNullishOr(outdatedReason).map((reason) => `no checker, test, or build target from ${lock}: ${reason}`),
                 projects: Record.fromIterableWith(defined, ({ root: at, checks, clean: { cachePatterns, ...clean }, project }) => {
                     const patterns = Array.dedupe([...cachePatterns, ...(at === root ? sharedPatterns : [])]);
                     const joined = at !== root && checks && ownerDependencies.length > 0 ? [{ name: context.targetName('check'), technology: null, target: { dependsOn: ['...', ...ownerDependencies] } satisfies TargetConfiguration }] : [];

@@ -45,16 +45,16 @@ const Metadata = Schema.Struct({
 class UvWorkspace {
     static readonly #graphs = new WeakMap<object, Map<string, ReturnType<typeof readWorkspace>>>();
     readonly id: string;
-    readonly stale: string | undefined;
+    readonly outdatedReason: string | undefined;
     readonly members: readonly { readonly id: string; readonly name: string; readonly root: string }[];
     readonly resolution: (typeof Metadata.Type)['resolution'];
-    readonly locals: Record.ReadonlyRecord<string, string>;
+    readonly localPackages: Record.ReadonlyRecord<string, string>;
     readonly reach: (ids: Iterable<string>) => ReadonlySet<string>;
-    readonly declared: (ids: Iterable<string>) => ReadonlySet<string>;
+    readonly directDependencies: (ids: Iterable<string>) => ReadonlySet<string>;
 
-    constructor(root: string, { members, workspace, resolution }: typeof Metadata.Type, stale?: string) {
+    constructor(root: string, { members, workspace, resolution }: typeof Metadata.Type, outdatedReason?: string) {
         const folder = (at: string) => NxWorkspace.normalizeRoot(posix.join(root, NxWorkspace.relativize(workspace.path, at)));
-        const locals = Record.getSomes(Record.map(resolution, ({ source }) => Option.map(Option.fromNullishOr(source?.editable ?? source?.virtual ?? source?.directory), folder)));
+        const localPackages = Record.getSomes(Record.map(resolution, ({ source }) => Option.map(Option.fromNullishOr(source?.editable ?? source?.virtual ?? source?.directory), folder)));
         const closure = (follows: (source: string) => boolean) => {
             const { reachable } = Traversal(
                 Record.keys(resolution),
@@ -63,12 +63,12 @@ class UvWorkspace {
             return (ids: Iterable<string>) => new Set([...ids, ...reachable(ids)]);
         };
         this.id = workspace.id;
-        this.stale = stale;
+        this.outdatedReason = outdatedReason;
         this.members = members.map(({ id, name, path }) => ({ id, name, root: folder(path) }));
         this.resolution = resolution;
-        this.locals = locals;
+        this.localPackages = localPackages;
         this.reach = closure(Function.constTrue);
-        this.declared = closure((source) => source in locals || resolution[source]?.kind !== 'package');
+        this.directDependencies = closure((source) => source in localPackages || resolution[source]?.kind !== 'package');
     }
 
     // --- [SELECTION]
@@ -87,7 +87,7 @@ class UvWorkspace {
 
     localDependencies(root: string): readonly string[] {
         const reached = [...this.reach(this.members.filter((member) => member.root === root).map(Struct.get('id')))];
-        return Array.dedupe(reached.flatMap((id) => (this.resolution[id]?.source?.virtual === undefined ? Array.fromNullishOr(this.locals[id]) : [])).filter((at) => at !== root)).toSorted();
+        return Array.dedupe(reached.flatMap((id) => (this.resolution[id]?.source?.virtual === undefined ? Array.fromNullishOr(this.localPackages[id]) : [])).filter((at) => at !== root)).toSorted();
     }
 
     installations(folder: string, targets: readonly Target[], python?: string) {
@@ -111,7 +111,7 @@ class UvWorkspace {
                 .filter(isLoadable)
                 .flatMap(({ systems }) => systems.filter((tag) => !UNSUPPORTED_TAG.test(tag))),
         );
-        const pending = (this.stale === undefined ? selected : [])
+        const pending = (this.outdatedReason === undefined ? selected : [])
             .map(({ platform, arch }) => {
                 const arches = arch === undefined ? Struct.keys(ARCHITECTURES) : [arch];
                 return {
