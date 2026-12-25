@@ -328,3 +328,16 @@ it.effect(
         assert.strictEqual(told(), 'Toggled West');
     }),
 );
+
+it.effect(
+    'rings the reading of a line it tells, and no other',
+    Effect.fnUntraced(function* () {
+        const { container, keys, surface } = yield* drawChart(LineCases.fine);
+        const rings = () => container.querySelectorAll('svg circle').length;
+        const before = rings();
+        surface.focus();
+        yield* keys('{End}');
+
+        assert.deepStrictEqual([before, rings()], [0, 1]);
+    }),
+);

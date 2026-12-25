@@ -101,7 +101,7 @@ const messages = {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const asPart = (part: string): Readonly<Record<string, string>> => ({ part: `${part} Chart-${part}` });
+const asPart = (part: string, ...kinds: readonly string[]): Readonly<Record<string, string>> => ({ part: [...kinds, part, `Chart-${part}`].join(' ') });
 
 const frames = (interval: number) =>
     HtmlSubscription.AnimationFrames.pipe(
@@ -416,8 +416,8 @@ const chart = <Data extends object, D, X extends ChartValue, Y extends ChartValu
             const opening = openingOf(scene, across);
             const plotted = p.part('div', (b) => b.ref(Marks).attrs({ ...asPart('marks'), 'aria-hidden': 'true', ...opening }));
             const canvas = raster === null ? undefined : p.part('div', (b) => b.attrs({ ...asPart('raster'), 'aria-hidden': 'true', ...opening }).onMount(SceneRaster({ scene: raster, focus, emphasis: model.emphasis, dimmedOpacity: theme.dimmedOpacity })));
-            const listen = p.part('button', (b) => b.attrs({ type: 'button', 'aria-pressed': `${model.sounding}`, ...asPart('listen') }).on('click', Message.Listened()));
-            const pause = p.part('button', (b) => b.attrs({ type: 'button', ...asPart('pause') }).on('click', Message.Paused({ paused: !paused })));
+            const listen = p.part('button', (b) => b.attrs({ type: 'button', 'aria-pressed': `${model.sounding}`, ...asPart('listen', 'button') }).on('click', Message.Listened()));
+            const pause = p.part('button', (b) => b.attrs({ type: 'button', ...asPart('pause', 'button') }).on('click', Message.Paused({ paused: !paused })));
             const disclosure = p.part('details', (b) => b.attrs(asPart('disclosure')).on('toggle', ({ open }) => Message.ToggledTable({ open })));
             const latest = Record.collect(heads, (heading, last) => ({ ...last, key: heading, series: captionOf(heading), text: text(last.value), color: scene.colors.map(heading), x: (scene.chart.x + scene.chart.width) / scene.width, y: (scene.scales['y']?.map(last.value) ?? 0) / scene.height }));
 
