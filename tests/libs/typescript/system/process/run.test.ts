@@ -193,7 +193,7 @@ suite(layer, { excludeTestServices: true })('runProcess', (it) => {
         'leaves a program that inherits a terminal its controlling terminal, which password prompts open as /dev/tty, whoever starts it',
         Effect.fnUntraced(function* () {
             const program = [process.execPath, fileURLToPath(new URL('read-terminal.ts', import.meta.url))] as const;
-            const terminal = process.platform === 'darwin' ? (['script', '-e', '-q', '/dev/null', ...program] as const) : (['script', '-e', '-q', '-c', yield* Effect.fromResult(CommandLine.join(program)), '/dev/null'] as const);
+            const terminal = process.platform === 'darwin' ? (['bash', '-c', 'exec script -e -q /dev/null "$@" < <(exec cat 2>&-)', 'bash', ...program] as const) : (['script', '-e', '-q', '-c', yield* Effect.fromResult(CommandLine.join(program)), '/dev/null'] as const);
             const { lines } = yield* runProcess(terminal, { stdin: Stream.make('first\nsecond\n').pipe(Stream.encodeText, Stream.concat(Stream.never)), timeout: '20 seconds' });
             assert.includeMembers([...lines], ['run read first', 'yielded read second']);
         }),
