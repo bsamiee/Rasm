@@ -8,7 +8,7 @@ import { NxWorkspace } from '#/workspace';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const packageArchive = executor(
+const pack = executor(
     Schema.Struct({
         source: Schema.String.annotate({ description: 'Source file or folder relative to the workspace root, dependency outputs where omitted' }).pipe(Schema.optionalKey),
         outputPath: Schema.String.annotate({ description: 'Output archive file path or output directory relative to the workspace root' }),
@@ -45,4 +45,4 @@ const packageArchive = executor(
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { packageArchive };
+export { pack };

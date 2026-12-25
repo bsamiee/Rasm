@@ -1,4 +1,4 @@
-import { Runtime } from '@rasm/nx/runtime';
+import { NxRuntime } from '@rasm/nx/runtime';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { Workspace } from '@rasm/testing-nx/workspace';
 import { Option, Schema } from 'effect';
@@ -101,12 +101,12 @@ describe('NxWorkspace.decodeFile', () => {
         const detail: unknown = expect.stringMatching(reason);
         workspace.write({ 'pkg/manifest.json': text });
 
-        await expect(Runtime(NxWorkspace.decodeFile(Manifest, 'pkg/manifest.json', { root: workspace.root }))).rejects.toMatchObject({ subject: 'pkg/manifest.json', reason: { _tag: 'Undecodable', detail } });
+        await expect(NxRuntime(NxWorkspace.decodeFile(Manifest, 'pkg/manifest.json', { root: workspace.root }))).rejects.toMatchObject({ subject: 'pkg/manifest.json', reason: { _tag: 'Undecodable', detail } });
     });
 
     test('distinguishes a missing optional file, a valid one, and an invalid one', async ({ workspace }) => {
         workspace.write({ 'pkg/manifest.json': '{ "name": "pkg" }', 'pkg/malformed.json': '{ "name": 17 }' });
-        const read = (file: string) => Runtime(NxWorkspace.decodeOptionalFile(Manifest, file, { root: workspace.root }));
+        const read = (file: string) => NxRuntime(NxWorkspace.decodeOptionalFile(Manifest, file, { root: workspace.root }));
 
         await expect(Promise.all([read('pkg/manifest.json'), read('pkg/absent.json')])).resolves.toStrictEqual([Option.some({ name: 'pkg' }), Option.none()]);
         await expect(read('pkg/malformed.json')).rejects.toMatchObject({ subject: 'pkg/malformed.json', reason: { _tag: 'Undecodable' } });

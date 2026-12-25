@@ -5,7 +5,7 @@ import { type ConformanceViolation, createConformanceRule } from '@nx/conformanc
 import { escapeGlob, getOutputsForTargetAndConfiguration, readNxJson, type Task } from '@nx/devkit';
 import { createProjectRootMappings, createTaskId, findProjectForPath, getExecutorNameForTask, isCacheableTask, resolveNxTokensInOptions } from '@nx/devkit/internal';
 import { Plugin } from '@rasm/nx/plugin';
-import { Reach } from '@rasm/nx/reach';
+import { Traversal } from '@rasm/nx/traversal';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { Array, Config, ConfigProvider, Effect, Filter, Function, Match, Option, Predicate, Record, Result, Schema, Struct, UndefinedOr } from 'effect';
 import { getNamedInputs, splitInputsIntoSelfAndDependencies } from 'nx/src/hasher/task-hasher';
@@ -18,7 +18,7 @@ import { DFA, JS, NFA } from 'refa';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const CLEAN_EXECUTOR = `${NxWorkspace.library.name}:clean`;
+const CLEAN_EXECUTOR = `${NxWorkspace.ownManifest.name}:clean`;
 const GLOB_TOKEN = /\\.|\*\*\/|\*\*|\[!|./gsv;
 const GLOB_SOURCES: Record.ReadonlyRecord<string, string> = { '**/': '(?:.*/)?', '**': '.*', '*': '[^/]*', '?': '[^/]', '{': '(?:', ',': '|', '}': ')', '[!': '[^', '[': '[', ']': ']', '-': '-' };
 const GLOB_SYNTAX = /(?<!\\)[!\(\)*?\[\]\{\}]/v;
@@ -137,7 +137,7 @@ const rule = createConformanceRule({
             );
             const ownerOf = ({ project, target }: Task['target']) => createTaskId(project, target, undefined);
             const upstreamByTask = new Map<string, ReadonlySet<string>>();
-            const upstream = (id: string) => upstreamByTask.getOrInsertComputed(id, () => new Set(Reach.from([id], (depending) => (dependencies.get(depending) ?? []).map(Struct.get('depended'))).flatMap((depending) => Array.fromNullishOr(tasks.get(depending)).map(({ target }) => ownerOf(target)))));
+            const upstream = (id: string) => upstreamByTask.getOrInsertComputed(id, () => new Set(Traversal.from([id], (depending) => (dependencies.get(depending) ?? []).map(Struct.get('depended'))).flatMap((depending) => Array.fromNullishOr(tasks.get(depending)).map(({ target }) => ownerOf(target)))));
             const cacheable = [...tasks.values()].filter(isCacheableTask);
             const cleaners = [...tasks.values()].filter((task) => getExecutorNameForTask(task, projectGraph) === CLEAN_EXECUTOR).map(({ target }) => ownerOf(target));
             const roots = createProjectRootMappings(projectGraph.nodes);
@@ -178,7 +178,7 @@ const rule = createConformanceRule({
                 Struct.get('to'),
             );
             const generated = Map.groupBy(
-                [...importers.keys()].filter((path) => NxWorkspace.isWorkspacePath(path) && isGitIgnored(path)).flatMap((to) => Reach.from([to], (path) => (importers.get(path) ?? []).map(Struct.get('from')), true).map((from) => ({ from, to }))),
+                [...importers.keys()].filter((path) => NxWorkspace.isWorkspacePath(path) && isGitIgnored(path)).flatMap((to) => Traversal.from([to], (path) => (importers.get(path) ?? []).map(Struct.get('from')), true).map((from) => ({ from, to }))),
                 Struct.get('from'),
             );
             const producersByInput = new Map<string, readonly string[]>();

@@ -3,8 +3,8 @@ import { normalizePath } from '@nx/devkit';
 import { type BatchExecutorTaskResult, createProjectRootMappings, findProjectForPath } from '@nx/devkit/internal';
 import { install } from '@rasm/nx/delivery/install';
 import { executor } from '@rasm/nx/executor';
-import { Generator } from '@rasm/nx/generator';
-import { Reach } from '@rasm/nx/reach';
+import { CodegenModule } from '@rasm/nx/codegen-module';
+import { Traversal } from '@rasm/nx/traversal';
 import { Array, Cause, Clock, Deferred, Effect, FileSystem, Formatter, Function, Option, Order, Record, Result, Schema, Semaphore, Stream, Struct } from 'effect';
 
 import { openSolution } from '#/programs';
@@ -42,11 +42,11 @@ const build = executor.batch(
                         const { compiler, solution } = first.options;
                         const { api, library, programs } = yield* openSolution(root, compiler, solution);
                         const programAt = Record.fromIterableBy(programs, Struct.get('path'));
-                        const reached = Record.map(programAt, (_, path) => new Set(Reach.from([path], (from) => programAt[from]?.references ?? [])));
+                        const reached = Record.map(programAt, (_, path) => new Set(Traversal.from([path], (from) => programAt[from]?.references ?? [])));
                         const typed = Record.filter(projectGraph.nodes, ({ data }) => data.metadata?.technologies?.includes('typescript') === true);
                         const roots = createProjectRootMappings(typed);
                         const needed = new Set(
-                            Reach.from(
+                            Traversal.from(
                                 tasks.map(({ project }) => project.name),
                                 (name) => (projectGraph.dependencies[name] ?? []).map(Struct.get('target')),
                             ),
@@ -90,7 +90,7 @@ const build = executor.batch(
                                     Struct.get('depth'),
                                     Order.Number,
                                 );
-                                const dependencies = Reach.from([project.name], (name) => (projectGraph.dependencies[name] ?? []).map(Struct.get('target'))).flatMap((name) => (name === project.name ? [] : (packages[name] ?? [])));
+                                const dependencies = Traversal.from([project.name], (name) => (projectGraph.dependencies[name] ?? []).map(Struct.get('target'))).flatMap((name) => (name === project.name ? [] : (packages[name] ?? [])));
                                 const [, compiled] = Array.mapAccum(own, new Set<string>(), (earlier, { path, sources, sourceSet, ambient, references, compilerOptions }) => {
                                     const referenced = own.filter((other) => references.has(other.path) && sourceSet.isDisjointFrom(other.sourceSet));
                                     return [
@@ -98,7 +98,7 @@ const build = executor.batch(
                                         {
                                             path,
                                             sources,
-                                            emitted: sources.filter((file) => relative(join(root, project.data.root), file) !== Generator.file && !earlier.has(file)),
+                                            emitted: sources.filter((file) => relative(join(root, project.data.root), file) !== CodegenModule.file && !earlier.has(file)),
                                             program: {
                                                 rootFiles: [...sources, ...ambient, ...dependencies.flatMap((other) => (other.path === path ? other.ambient : []))],
                                                 compilerOptions,

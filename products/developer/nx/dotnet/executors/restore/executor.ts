@@ -3,7 +3,7 @@ import process from 'node:process';
 import type { ExecutorContext } from '@nx/devkit';
 import { hashFile, hashObject } from '@nx/devkit/internal';
 import { executor } from '@rasm/nx/executor';
-import { Runtime } from '@rasm/nx/runtime';
+import { NxRuntime } from '@rasm/nx/runtime';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { runProcess } from '@rasm/process/run';
 import { Array, Effect, FileSystem, Formatter, Option, Predicate, Record, Schema, Stream, Struct, UndefinedOr } from 'effect';
@@ -59,9 +59,9 @@ const prepare = Effect.fnUntraced(function* ({ root, projectGraph, projectName, 
     const fs = yield* FileSystem.FileSystem;
     const directory = NxWorkspace.dataDirectory(root, 'msbuild');
     const record = join(directory, 'restored.json');
-    yield* Runtime.hold(`${record}.lock`);
+    yield* NxRuntime.lock(`${record}.lock`);
     const sdk = yield* MsbuildAnalyzer.sdkVersion(root);
-    const restored = Option.getOrElse(Option.flatMap(yield* NxWorkspace.read(record), decodeRestored), Record.empty<string, string>);
+    const restored = Option.getOrElse(Option.flatMap(yield* NxWorkspace.readOptional(record), decodeRestored), Record.empty<string, string>);
     const planned = Record.values(taskGraph?.tasks ?? {}).map(Struct.get('target'));
     const own = projectName === undefined ? planned : [{ project: projectName, configuration: configurationName }];
     const find = (targets: readonly { readonly project: string; readonly configuration?: string | undefined }[]) =>
@@ -110,7 +110,7 @@ const prepare = Effect.fnUntraced(function* ({ root, projectGraph, projectName, 
         { discard: true },
     );
     yield* Record.isEmptyRecord(rows) ? Effect.void : fs.writeFileString(record, Formatter.formatJson({ ...restored, ...read(rows) }));
-}, Runtime.provide);
+}, NxRuntime.provide);
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 

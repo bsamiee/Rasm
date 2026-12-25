@@ -2,7 +2,7 @@ import { join, resolve } from 'node:path';
 import process from 'node:process';
 import { benchmarkExecutor } from '@rasm/benchmark/executor';
 import { PytestBenchmark } from '@rasm/benchmark/pytest-benchmark';
-import { ExecutorCommand } from '@rasm/nx/command';
+import { ExecutorCommand } from '@rasm/nx/executor-command';
 import { executor } from '@rasm/nx/executor';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { Array, Effect, type Record, Schema } from 'effect';

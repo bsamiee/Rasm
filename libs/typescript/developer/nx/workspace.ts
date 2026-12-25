@@ -51,8 +51,8 @@ const STORE_PATH = /^\/nix\/store\/[0-9a-df-np-sv-z]{32}-[^\/]+(?:\/|$)/v;
 
 const dependencyFields = Struct.Record(['dependencies', 'devDependencies', 'peerDependencies', 'optionalDependencies'] as const satisfies readonly PackageJsonDependencySection[], Schema.Record(Schema.String, Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))));
 const Platform = Schema.Literals(Struct.keys(PLATFORMS) satisfies readonly NodeJS.Platform[]);
-const Systems = Schema.Array(Platform).pipe(Schema.withDecodingDefaultKey(Effect.succeed([])));
-const Placement = Schema.Struct({ platforms: Systems, local: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))), configurations: Schema.Record(Schema.String, Schema.Struct({ platforms: Systems })).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))) });
+const Platforms = Schema.Array(Platform).pipe(Schema.withDecodingDefaultKey(Effect.succeed([])));
+const Placement = Schema.Struct({ platforms: Platforms, local: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))), configurations: Schema.Record(Schema.String, Schema.Struct({ platforms: Platforms })).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))) });
 const UNPLACED = Schema.decodeSync(Placement)({});
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -93,7 +93,7 @@ const readPackageManifest = (moduleUrl: string) =>
 const NxWorkspace = {
     Current: Context.Reference('@rasm/nx/workspace/Current', { defaultValue: () => workspaceRoot }),
     MANIFESTS: ['package.json', 'pnpm-workspace.yaml', 'lerna.json'] as const,
-    library: readPackageManifest(import.meta.url),
+    ownManifest: readPackageManifest(import.meta.url),
     listOf: <S extends Schema.Constraint>(item: S) => Schema.Array(item).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
     dependencyFields,
     dependencyNames: (held: Schema.Struct.Type<typeof dependencyFields>, sections: readonly PackageJsonDependencySection[] = Struct.keys(dependencyFields)): readonly string[] => Array.dedupe(sections.flatMap((section) => Record.keys(held[section]))),
@@ -111,14 +111,14 @@ const NxWorkspace = {
     isolatedDirectories: (root: string) => ({ NX_WORKSPACE_DATA_DIRECTORY: join(root, 'workspace-data'), NX_CACHE_DIRECTORY: join(root, 'cache') }),
     ancestorsOrSelf: (at: string): readonly string[] => [at, ...ancestors(at)],
     fileset: (path: string, ...globs: readonly string[]): string => posix.join('{workspaceRoot}', escapeGlob(path), ...globs),
-    excluded: (root: string, glob: string): string => {
+    exclusion: (root: string, glob: string): string => {
         const within = posix.relative(escapeGlob(root), glob);
         return `!${isContained(within) ? posix.join('{projectRoot}', within) : posix.join('{workspaceRoot}', glob)}`;
     },
     filesIn: (folder: string): readonly [files: string, markdown: string] => [NxWorkspace.fileset(folder, '**/*'), `!${NxWorkspace.fileset(folder, '**/*.md')}`],
-    cacheRoot: (root: string, { pluginsConfig }: Pick<NxJsonConfiguration, 'pluginsConfig'>): string => NxWorkspace.relativize(root, resolve(root, decodeSettings(pluginsConfig?.[NxWorkspace.library.name] ?? {}).cacheDirectory ?? process.env['CACHE_DIR'] ?? '.cache')),
+    cacheRoot: (root: string, { pluginsConfig }: Pick<NxJsonConfiguration, 'pluginsConfig'>): string => NxWorkspace.relativize(root, resolve(root, decodeSettings(pluginsConfig?.[NxWorkspace.ownManifest.name] ?? {}).cacheDirectory ?? process.env['CACHE_DIR'] ?? '.cache')),
     parallel: (): number => readParallelFromArgsAndEnv({}) ?? availableParallelism(),
-    projectAt: (root: string): string => `directory:${escapeGlob(root)}`,
+    projectSelector: (root: string): string => `directory:${escapeGlob(root)}`,
     slug: (name: string): string => name.replace(/^@/v, '').replaceAll('/', '-'),
     Root: Schema.NonEmptyString.pipe(Schema.decodeTo(Schema.NonEmptyString, SchemaTransformation.transform({ decode: normalizeRoot, encode: Function.identity }))),
     Platform,
@@ -172,8 +172,8 @@ const NxWorkspace = {
                 }),
             };
         }),
-    receiver: (root: string) => Option.filter(NxWorkspace.caller(root), (caller) => caller.platform === platform),
-    runs: (metadata: unknown, configuration?: string) => {
+    callerOnPlatform: (root: string) => Option.filter(NxWorkspace.caller(root), (caller) => caller.platform === platform),
+    placement: (metadata: unknown, configuration?: string) => {
         const { platforms, local, configurations } = Option.getOrElse(decodePlacement(metadata), () => UNPLACED);
         const called = Option.toArray(calling());
         const caller = called.map(Struct.get('system'));
@@ -187,14 +187,15 @@ const NxWorkspace = {
         const taking = Record.findFirst({ own: [platform], caller, remote: called.flatMap(Struct.get('remote')) }, (held) => held.some((system) => systems.some((taken) => taken === system)));
         return { local, systems, on: Option.match(taking, { onNone: () => 'none' as const, onSome: ([machine]) => machine }) };
     },
-    read: (at: string) =>
+    readOptional: (at: string) =>
         FileSystem.FileSystem.use((fs) => fs.readFileString(at)).pipe(
             Effect.asSome,
             Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(Option.none<string>())),
         ),
-    list: (at: string) => FileSystem.FileSystem.use((fs) => fs.readDirectory(at)).pipe(Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(Array.empty<string>()))),
+    listOptional: (at: string) => FileSystem.FileSystem.use((fs) => fs.readDirectory(at)).pipe(Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(Array.empty<string>()))),
     decodeFile: <S extends Schema.Top>(schema: S, file: string, { root = '', ...decoding }: Parameters<typeof decode<S, string>>[2] & { readonly root?: string } = {}) => FileSystem.FileSystem.use((fs) => fs.readFileString(join(root, file))).pipe(Effect.flatMap(decode<S, string>(schema, file, decoding))),
-    decodeOptionalFile: <S extends Schema.Top>(schema: S, file: string, { root = '', ...decoding }: Parameters<typeof decode<S, string>>[2] & { readonly root?: string } = {}) => NxWorkspace.read(join(root, file)).pipe(Effect.flatMap(flow(Option.map(decode<S, string>(schema, file, decoding)), Effect.transposeOption))),
+    decodeOptionalFile: <S extends Schema.Top>(schema: S, file: string, { root = '', ...decoding }: Parameters<typeof decode<S, string>>[2] & { readonly root?: string } = {}) =>
+        NxWorkspace.readOptional(join(root, file)).pipe(Effect.flatMap(flow(Option.map(decode<S, string>(schema, file, decoding)), Effect.transposeOption))),
     editJson: (text: string, edits: readonly (readonly [path: Readonly<JSONPath>, value: unknown])[], options: Omit<ModificationOptions, 'formattingOptions'> = {}): string => {
         const { type, amount } = detectIndent(text);
         const formattingOptions = { insertSpaces: type !== 'tab', tabSize: amount };

@@ -4,7 +4,7 @@ import { readCachedProjectGraph, type TargetConfiguration } from '@nx/devkit';
 import { findProjectForPath, globWithWorkspaceContext, readNxJsonFromDisk } from '@nx/devkit/internal';
 import { ModLayout } from '@rasm/claude-mods/plugin/layout';
 import { modVite } from '@rasm/claude-mods/plugin/vite.node';
-import { Generator } from '@rasm/nx/generator';
+import { CodegenModule } from '@rasm/nx/codegen-module';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { ExtensionManifest } from '@rasm/web-extension/manifest';
 import { extensionVite } from '@rasm/web-extension/vite.node';
@@ -42,7 +42,7 @@ const configuration = Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const workspaceRoot = dirname(import.meta.dirname);
     const [packageFile] = NxWorkspace.MANIFESTS;
-    const suffixes = { chromeManifests: ExtensionManifest.file, claudeManifests: ModLayout.manifest, generators: Generator.file, hostingConfigs: 'hosting.config.ts', packageManifests: packageFile, vitestConfigs: 'vitest.config.ts' };
+    const suffixes = { chromeManifests: ExtensionManifest.file, claudeManifests: ModLayout.manifest, generators: CodegenModule.file, hostingConfigs: 'hosting.config.ts', packageManifests: packageFile, vitestConfigs: 'vitest.config.ts' };
     const [nxConfig, paths] = yield* Effect.all(
         [
             Effect.sync(() => readNxJsonFromDisk(workspaceRoot)),
@@ -97,7 +97,7 @@ const configuration = Effect.gen(function* () {
         return workspaces.has(data.root) && Array.isReadonlyArrayNonEmpty(entry) ? [[data.root, { entry }] as const] : [];
     });
     const importedPackages = (files: readonly string[]) =>
-        Effect.forEach(files, (file) => NxWorkspace.read(resolve(workspaceRoot, file)), { concurrency: 'unbounded' }).pipe(
+        Effect.forEach(files, (file) => NxWorkspace.readOptional(resolve(workspaceRoot, file)), { concurrency: 'unbounded' }).pipe(
             Effect.map((texts) => new Set(Array.getSomes(texts).flatMap((text) => ts.preProcessFile(text).importedFiles.flatMap(({ fileName }) => Array.fromNullishOr(PACKAGE.exec(fileName)?.groups?.['name']))))),
         );
     const sources = Array.groupBy(yield* Effect.promise(() => globWithWorkspaceContext(workspaceRoot, ['**/*.{ts,tsx,mts,cts}'])), workspaceOf);
@@ -123,7 +123,7 @@ const configuration = Effect.gen(function* () {
         ([workspace, nodes]) => {
             const [typescriptProjects, otherProjects] = Array.partition(nodes, (node) => (node.data.metadata?.technologies?.includes('typescript') === true ? Result.succeed(node) : Result.fail(node)));
             const toolPackages = hashedDependencies(otherProjects.flatMap(({ data }) => Record.values(data.targets ?? {}))).union(new Set(workspace === '.' ? Array.fromNullishOr(compiler) : []));
-            const codegenPackages = hashedDependencies(typescriptProjects.flatMap(({ data }) => (generators.includes(join(data.root, Generator.file)) ? Array.fromNullishOr(data.targets?.['codegen']) : [])));
+            const codegenPackages = hashedDependencies(typescriptProjects.flatMap(({ data }) => (generators.includes(join(data.root, CodegenModule.file)) ? Array.fromNullishOr(data.targets?.['codegen']) : [])));
             const outDirs = typescriptProjects.flatMap(({ data }) => Record.values(data.targets ?? {}).flatMap(({ options }) => Option.toArray(decodePublished(options)).map(({ outDir }) => join(workspaceRoot, outDir))));
             const [published = [], tools = [], peers = []] = (['dependencies', 'devDependencies', 'peerDependencies'] as const).map((section) => Record.keys(manifests[workspace]?.[section] ?? {}));
             return Effect.all({

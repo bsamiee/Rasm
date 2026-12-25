@@ -15,7 +15,7 @@ const plugin = Plugin({
     technology: 'claude-code',
     versionActions: true,
     nodes:
-        (_missed, { options: { outputPath, marketplace }, workspaceRoot, isProject, input, nxExecutor, targetName, readProjectName, pack, install }) =>
+        (_missed, { options: { outputPath, marketplace }, workspaceRoot, isProject, namedInput, nxExecutor, targetName, readProjectName, pack, install }) =>
         (file) =>
             Effect.map(NxWorkspace.decodeFile(ClaudeCodeManifest.Json, file, { root: workspaceRoot }), ({ name, version }) => {
                 const root = ClaudeCodeManifest.root(file);
@@ -39,7 +39,7 @@ const plugin = Plugin({
                                                   target: {
                                                       executor: nxExecutor('run'),
                                                       cache: true,
-                                                      inputs: [input(root), { runtime: 'claude --version' }],
+                                                      inputs: [namedInput(root), { runtime: 'claude --version' }],
                                                       options: { commands: [['claude', 'plugin', 'validate', '--strict', root]] },
                                                       metadata: { description: `Validates ${name} through claude plugin validate --strict`, help: Plugin.help('claude plugin validate --help') },
                                                   },

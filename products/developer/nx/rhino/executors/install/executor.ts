@@ -49,7 +49,7 @@ if ($env:NX_YAK_ALL_USERS -eq '1') { [Yak.Folders]::DefaultMachinePackageFolder 
     const name = basename(folder);
     const now = yield* DateTime.nowAsDate;
     yield* Effect.forEach(yield* fs.glob(RHINO_PLUGINS, { root: staged }), (file) => fs.utimes(join(staged, file), now, now), { concurrency: 'unbounded', discard: true });
-    const [destination = name, ...duplicates] = (yield* NxWorkspace.list(live)).filter((entry) => entry.toLowerCase() === name.toLowerCase());
+    const [destination = name, ...duplicates] = (yield* NxWorkspace.listOptional(live)).filter((entry) => entry.toLowerCase() === name.toLowerCase());
     yield* install([[staged, join(live, destination)], ...duplicates.map((entry) => [undefined, join(live, entry)] as const)]);
     yield* Console.log(`installed: ${archive}`);
 });

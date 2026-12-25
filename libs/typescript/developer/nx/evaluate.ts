@@ -19,7 +19,7 @@ const IDLE_STRATEGY: Pool.Strategy<Worker, never> = { run: () => Effect.void, on
 class EvaluatorPool extends Context.Service<EvaluatorPool, Pool.Pool<Worker>>()('@rasm/nx/evaluate/EvaluatorPool') {}
 
 const EvaluateError = Schema.Struct({ message: Schema.String, stack: Schema.optionalKey(Schema.String) });
-const WorkerRequest = Schema.Struct({ worker: Schema.String, env: Schema.Record(Schema.String, Schema.String), source: Schema.optionalKey(Schema.Struct({ workspaceRoot: Schema.String, entry: Schema.String })), task: Schema.Record(Schema.String, Schema.Unknown) });
+const WorkerRequest = Schema.Struct({ module: Schema.String, env: Schema.Record(Schema.String, Schema.String), source: Schema.optionalKey(Schema.Struct({ workspaceRoot: Schema.String, entry: Schema.String })), task: Schema.Record(Schema.String, Schema.Unknown) });
 const WorkerReply = Schema.Union([Schema.Struct({ ok: Schema.Literal(true), value: Schema.Unknown, loaded: Schema.Array(Schema.String) }), Schema.Struct({ ok: Schema.Literal(false), error: EvaluateError })]);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -30,43 +30,43 @@ const toEvaluateError = (cause: unknown): typeof EvaluateError.Type => (Error.is
 
 const spawnWorker = Effect.acquireRelease(
     Effect.sync(() => {
-        const worker = new Worker(new URL(import.meta.url), { env: { ...process.env, NODE_OPTIONS: [...Array.fromNullishOr(process.env['NODE_OPTIONS']), '--disable-warning=ExperimentalWarning'].join(' ') } });
-        worker.on('error', Function.constVoid);
-        worker.unref();
-        return worker;
+        const module = new Worker(new URL(import.meta.url), { env: { ...process.env, NODE_OPTIONS: [...Array.fromNullishOr(process.env['NODE_OPTIONS']), '--disable-warning=ExperimentalWarning'].join(' ') } });
+        module.on('error', Function.constVoid);
+        module.unref();
+        return module;
     }),
-    (worker) => Effect.promise(() => worker.terminate()).pipe(Effect.asVoid),
+    (module) => Effect.promise(() => module.terminate()).pipe(Effect.asVoid),
 );
 
 const pooled = Pool.makeWithStrategy({ acquire: spawnWorker, min: 0, max: POOL_MAX, strategy: IDLE_STRATEGY }).pipe(Layer.effect(EvaluatorPool), ManagedRuntime.make);
 
-const received = (worker: Worker, subject: string, event: 'message' | 'exit') => Effect.tryPromise({ try: (signal): Promise<readonly unknown[]> => once(worker, event, { signal }), catch: (cause) => new Cause.UnknownError(cause, subject) });
+const received = (module: Worker, subject: string, event: 'message' | 'exit') => Effect.tryPromise({ try: (signal): Promise<readonly unknown[]> => once(module, event, { signal }), catch: (cause) => new Cause.UnknownError(cause, subject) });
 
 const send = (pool: Pool.Pool<Worker>, request: typeof WorkerRequest.Type, subject: string): Effect.Effect<typeof WorkerReply.Type, Cause.UnknownError> =>
-    Pool.use(pool, (worker) =>
-        worker.threadId === -1
-            ? Effect.as(Pool.invalidate(pool, worker), Option.none<typeof WorkerReply.Type>())
+    Pool.use(pool, (module) =>
+        module.threadId === -1
+            ? Effect.as(Pool.invalidate(pool, module), Option.none<typeof WorkerReply.Type>())
             : Effect.raceAllFirst([
-                  received(worker, subject, 'message'),
-                  Effect.flatMap(received(worker, subject, 'exit'), ([code]) => new Cause.UnknownError(code, `${subject}: worker exited with code ${Formatter.format(code)}`)),
+                  received(module, subject, 'message'),
+                  Effect.flatMap(received(module, subject, 'exit'), ([code]) => new Cause.UnknownError(code, `${subject}: worker exited with code ${Formatter.format(code)}`)),
                   Effect.andThen(
                       Effect.sync(() => {
-                          worker.ref();
-                          worker.postMessage(request, []);
+                          module.ref();
+                          module.postMessage(request, []);
                       }),
                       Effect.never,
                   ),
               ]).pipe(
                   Effect.flatMap(([raw]) => Effect.fromOption(decodeReply(raw), () => new Cause.UnknownError(raw, subject))),
-                  Effect.onExit((exit) => (Exit.isSuccess(exit) ? Effect.sync(() => worker.unref()) : Pool.invalidate(pool, worker))),
+                  Effect.onExit((exit) => (Exit.isSuccess(exit) ? Effect.sync(() => module.unref()) : Pool.invalidate(pool, module))),
                   Effect.asSome,
               ),
     ).pipe(Effect.flatMap(Option.match({ onNone: () => send(pool, request, subject), onSome: Effect.succeed })));
 
-const evaluate = Effect.fnUntraced(function* <S extends Schema.Decoder<object>>(spec: { readonly worker: string; readonly reply: S; readonly task?: Record.ReadonlyRecord<string, unknown>; readonly source?: { readonly workspaceRoot: string; readonly file: string } }) {
-    const { worker, reply, task = {}, source } = spec;
-    const subject = source?.file ?? worker;
-    const request = { worker, env: Record.filter(process.env, Predicate.isString), task, ...(source !== undefined && { source: { workspaceRoot: source.workspaceRoot, entry: join(source.workspaceRoot, source.file) } }) };
+const evaluate = Effect.fnUntraced(function* <S extends Schema.Decoder<object>>(spec: { readonly module: string; readonly reply: S; readonly task?: Record.ReadonlyRecord<string, unknown>; readonly source?: { readonly workspaceRoot: string; readonly file: string } }) {
+    const { module, reply, task = {}, source } = spec;
+    const subject = source?.file ?? module;
+    const request = { module, env: Record.filter(process.env, Predicate.isString), task, ...(source !== undefined && { source: { workspaceRoot: source.workspaceRoot, entry: join(source.workspaceRoot, source.file) } }) };
     const pool = Context.get(yield* pooled.contextEffect, EvaluatorPool);
     const answer = yield* send(pool, request, subject).pipe(
         Effect.filterOrFail(
@@ -108,12 +108,12 @@ Option.filter(Option.fromNullishOr(parentPort), () => import.meta.main).pipe(
                     );
                 },
             });
-            const run = Effect.fnUntraced(function* ({ worker, env, source, task }: typeof WorkerRequest.Type) {
+            const run = Effect.fnUntraced(function* ({ module, env, source, task }: typeof WorkerRequest.Type) {
                 type Reply = Record.ReadonlyRecord<string, unknown>;
-                const loadedModule = yield* Effect.tryPromise({ try: (): Promise<Reply> => import(worker), catch: toEvaluateError });
+                const loadedModule = yield* Effect.tryPromise({ try: (): Promise<Reply> => import(module), catch: toEvaluateError });
                 const handle = yield* Effect.fromOption(
                     Array.findFirst(Record.values(loadedModule), (held): held is (input: Reply) => Reply | Promise<Reply> | Effect.Effect<Reply, Error> => Predicate.isFunction(held)),
-                    () => ({ message: `${worker} exports no function` }),
+                    () => ({ message: `${module} exports no function` }),
                 );
                 Record.keys<string, unknown>(process.env).forEach((key) => {
                     Reflect.deleteProperty(process.env, key);

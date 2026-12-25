@@ -4,7 +4,7 @@ import { platform } from 'node:process';
 import { DependencyType, escapeGlob, type ProjectGraphExternalNode, type RawProjectGraphDependency, type TargetConfiguration } from '@nx/devkit';
 import { hashObject } from '@nx/devkit/internal';
 import { Plugin } from '@rasm/nx/plugin';
-import { Reach } from '@rasm/nx/reach';
+import { Traversal } from '@rasm/nx/traversal';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { Array, Effect, Option, Record, Result, Schema, String, Struct, UndefinedOr } from 'effect';
 
@@ -67,12 +67,12 @@ const plugin = Plugin({
         const projectReferences = nodes.flatMap((node) => node.references.flatMap((reference) => Array.fromNullishOr(roots[reference.root]).map((target) => ({ ...reference, node, target }))));
         const projectReferencesOf = Map.groupBy(projectReferences, Struct.get('node'));
         const edges = projectReferences.map(({ node, target }) => [node, target] as const);
-        const references = Reach(nodes, edges);
-        const compiled = Reach(
+        const references = Traversal(nodes, edges);
+        const compiled = Traversal(
             nodes,
             projectReferences.filter(Struct.get('linked')).map(({ node, target }) => [node, target] as const),
         );
-        const unreleased = Reach(
+        const unreleased = Traversal(
             nodes,
             edges.filter(([, target]) => !target.released),
         );
@@ -122,13 +122,13 @@ const plugin = Plugin({
             ...Record.fromIterableWith(nodes, (node) => [
                 node.file,
                 () => {
-                    const closure = references.reach([node]);
-                    const releases = Array.flatMapNullishOr(unreleased.reach([node]), Struct.get('releases'));
+                    const closure = references.reachable([node]);
+                    const releases = Array.flatMapNullishOr(unreleased.reachable([node]), Struct.get('releases'));
                     const inputs = Array.dedupe(closure.flatMap(Struct.get('inputs')));
                     const produced = (paths: readonly string[]) => Array.match(Array.dedupe(paths), { onEmpty: Array.empty<{ dependentTasksOutputFiles: string; transitive: boolean }>, onNonEmpty: (globs) => [{ dependentTasksOutputFiles: globs.length === 1 ? globs[0] : `{${globs.join(',')}}`, transitive: true }] });
                     const nativeInputs = produced(closure.flatMap(Struct.get('nativeAssets')).map(literal));
                     const linked = projectReferencesOf.get(node) ?? [];
-                    const compiles = compiled.reach([node], 'outgoing', true);
+                    const compiles = compiled.reachable([node], 'outgoing', true);
                     const compileInputs = [
                         ...(node.implicit.some(Struct.get('linked')) ? ['^default'] : []),
                         ...produced([
@@ -173,11 +173,19 @@ const plugin = Plugin({
                         ...runtimeInputs(node.runtime),
                     ];
                     const readInputs = (files: readonly string[], ...rows: NonNullable<TargetConfiguration['inputs']>): NonNullable<TargetConfiguration['inputs']> => [...rows, ...baseInputs, ...Array.dedupe(files).map((input) => posix.join('{workspaceRoot}', input))];
-                    const configure = (settings: (buildConfiguration: (typeof node)['evaluated']) => object) => ({ options: settings(node.evaluated), configurations: Record.fromIterableWith(node.declared, (buildConfiguration) => [buildConfiguration.configuration.toLowerCase(), settings(buildConfiguration)] as const) });
+                    const configure = (settings: (buildConfiguration: (typeof node)['evaluated']) => object) => ({
+                        options: settings(node.evaluated),
+                        configurations: Record.fromIterableWith(node.declared, (buildConfiguration) => [buildConfiguration.configuration.toLowerCase(), settings(buildConfiguration)] as const),
+                    });
                     const compile = (hashed: NonNullable<TargetConfiguration['inputs']>, command: (buildConfiguration: (typeof node)['evaluated']) => object): TargetConfiguration => ({
                         executor: context.executor('build'),
                         weight: buildWeight,
-                        ...configure((buildConfiguration) => ({ project: node.file, buildProjectReferences: false, solution: Record.fromIterableWith(closure, (each) => [each.file, { configuration: (selected(each, buildConfiguration.configuration) ?? each.evaluated).configuration, platform: each.platform }] as const), ...command(buildConfiguration) })),
+                        ...configure((buildConfiguration) => ({
+                            project: node.file,
+                            buildProjectReferences: false,
+                            solution: Record.fromIterableWith(closure, (each) => [each.file, { configuration: (selected(each, buildConfiguration.configuration) ?? each.evaluated).configuration, platform: each.platform }] as const),
+                            ...command(buildConfiguration),
+                        })),
                         cache: true,
                         inputs: hashed,
                     });
@@ -257,7 +265,7 @@ const plugin = Plugin({
                                               {
                                                   verb: hosted ? 'test-host' : 'test',
                                                   platforms: node.platforms,
-                                                  sampling: { flags: ['--seed'] },
+                                                  randomSeed: { flags: ['--seed'] },
                                                   toolchain: WORKLOADS,
                                                   target: {
                                                       executor: context.executor('test'),

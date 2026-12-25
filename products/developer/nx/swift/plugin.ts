@@ -3,7 +3,7 @@ import { basename, dirname, extname, posix, relative, resolve } from 'node:path'
 import { platform } from 'node:process';
 import { DependencyType, escapeGlob, getOutputsForTargetAndConfiguration, type RawProjectGraphDependency, type TargetConfiguration } from '@nx/devkit';
 import { Plugin } from '@rasm/nx/plugin';
-import { Reach } from '@rasm/nx/reach';
+import { Traversal } from '@rasm/nx/traversal';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { Array, Cause, Effect, Glob, Number, Option, Predicate, Record, RegExp, Result, Schema, Struct, UndefinedOr } from 'effect';
 import type { SwiftPackage } from '#/swift-package';
@@ -149,7 +149,7 @@ const plugin = Plugin({
                 ...used.flatMap(([{ from, used: product }, { owner }]) => productTargets(owner, [product]).map((to) => ({ from, to }))),
             ];
         });
-        const { reach } = Reach<PackageNode>(
+        const { reachable } = Traversal<PackageNode>(
             [...locals, ...modules],
             links.map(({ from, to }) => [from, to] as const),
         );
@@ -171,11 +171,11 @@ const plugin = Plugin({
             const technology = 'swift' as const;
             const scratch = SwiftPackage.scratch(cacheRoot, folder);
             const releaseProducts = SwiftPackage.products(scratch, 'Release');
-            const closure = Reach.from([local], ({ localDependencies }) => localDependencies.flatMap(({ path }) => Array.fromNullishOr(byFolder.get(path))));
+            const closure = Traversal.from([local], ({ localDependencies }) => localDependencies.flatMap(({ path }) => Array.fromNullishOr(byFolder.get(path))));
             const remote = closure.some(Struct.get('remote'));
             const localOwners = Array.dedupe(closure.map(Struct.get('name'))).filter((owner) => owner !== name);
             const resolvedLock = remote ? [NxWorkspace.fileset(folder, 'Package.resolved')] : [];
-            const hashed = (members: readonly PackageTarget[], from: readonly PackageNode[] = [local]) => [...inputsOf(reach([...from, ...members])), ...resolvedLock];
+            const hashed = (members: readonly PackageTarget[], from: readonly PackageNode[] = [local]) => [...inputsOf(reachable([...from, ...members])), ...resolvedLock];
             const buildInputs = hashed(targets.filter(({ type }) => type !== 'test'));
             const testInputs = hashed(targets);
             const releasing = products.some(({ shipped, dynamic }) => shipped || dynamic);
@@ -277,7 +277,7 @@ const plugin = Plugin({
                 .filter((target) => target.name === title || (!benchmarks && target.type !== 'test' && ownsCheck(target)))
                 .map((target): ProjectPart => {
                     const project = target.name === title ? { name, root } : { name: target.name, root: target.at };
-                    const reached = reach([target]);
+                    const reached = reachable([target]);
                     const included = Array.dedupe(reached.flatMap((node) => ('headerRoot' in node ? Array.fromNullishOr(node.headerRoot) : []))).map((dir) => `-I${dir}`);
                     const sources = Array.groupBy(
                         target.sources.map((at) => posix.join(target.at, at)),
@@ -374,13 +374,13 @@ const plugin = Plugin({
                 const generic = ['-destination', 'generic/platform=macOS'] as const;
 
                 const scopeOf = (entries: AnalyzedScheme['testables'], files: readonly string[]) => {
-                    const projects = Reach.from(
+                    const projects = Traversal.from(
                         [...entries.map(Struct.get('container')), ...(released ? [path] : [])].flatMap((at) => Array.fromNullishOr(projectContainers.get(at))),
                         ({ projects: held }) => held.flatMap((at) => Array.fromNullishOr(projectContainers.get(at))),
                     );
                     const entered = entries.flatMap(({ container: at, target }) => packageAt(at).flatMap((local) => [local, ...local.targets.filter((member) => member.name === target), ...productTargets(local, [target])]));
                     const linked = projects.flatMap(({ products }) => Record.collect(products, (at, names) => packageAt(at).flatMap((local) => [local, ...productTargets(local, names)])).flat());
-                    return { projects, files, members: reach([...entered, ...linked]) };
+                    return { projects, files, members: reachable([...entered, ...linked]) };
                 };
                 const scopeFor = (action: keyof AnalyzedScheme['actions'], selected = schemes) =>
                     scopeOf(
@@ -657,7 +657,7 @@ const plugin = Plugin({
                         buildFiles: Array.dedupe(scopes.flatMap(({ projects }) => projects.flatMap(({ buildFiles, scriptFiles }) => [...buildFiles, ...scriptFiles]))).filter(NxWorkspace.isContained),
                     },
                     ...linted.map(({ member, sources }): ProjectPart => {
-                        const members = reach([member]);
+                        const members = reachable([member]);
                         const folders = members.flatMap((node) => ('moduleType' in node && node.moduleType === 'SwiftTarget' ? [node.at] : []));
                         return {
                             file,
@@ -681,7 +681,7 @@ const plugin = Plugin({
                         const defaulted = eligible.filter(Struct.get('primary'));
                         const hosting = defaulted.length > 0 ? defaulted : eligible;
                         const variants = byPlan(Array.difference(eligible, hosting));
-                        const reached = reach([member]);
+                        const reached = reachable([member]);
                         const selected = (rows: readonly Row[]) => ({ ...runTests(rows.map((row) => ({ ...row, bundle: joinDefined(row.bundle, member.name), selection: [`-only-testing:${member.name}`] }))), ...(member.host === 'metal' && { within: GPU_SUITE_LIMIT }) });
                         return {
                             file,

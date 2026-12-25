@@ -15,7 +15,7 @@ Nx plugins infer `bench` without caching or parallelism, and CI runs none of the
 - Options of a filtered run follow `--` as well (`nx bench <project> -- --base=<ref> <filter>`), as Nx drops those before it without a word
 - Branches rebase onto `main` before a run, as the gate refuses a merge base from before a change of metrics or workloads
 - Configurations hold a runner's profiles (traces, stacks, analysis), which run without a verdict
-- `@rasm/nx/checkouts` keeps one detached Git worktree per repository under `$XDG_CACHE_HOME/merge-base/`, or the cache folder of the system where it is unset. Nx supplies the shared repository identity or selects a private cache for an isolated workspace
+- `@rasm/nx/check-out-merge-base` keeps one detached Git worktree per repository under `$XDG_CACHE_HOME/merge-base/`, or the cache folder of the system where it is unset. Nx supplies the shared repository identity or selects a private cache for an isolated workspace
 - Shared worktrees sit outside the checkout and `~/.nx`, as Cargo and Node read the folders above a package
 - Runs move that worktree to their merge base, keep what earlier runs installed and built there, and let Git repair missing links
 - Runs hold its lock to their end, so comparisons of every checkout on a host take turns

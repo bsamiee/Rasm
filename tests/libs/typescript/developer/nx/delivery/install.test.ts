@@ -3,7 +3,7 @@ import { chmodSync, existsSync, readdirSync, readFileSync, readlinkSync, rmSync,
 import { join, sep } from 'node:path';
 import { execPath, pid } from 'node:process';
 import { install } from '@rasm/nx/delivery/install';
-import { Runtime } from '@rasm/nx/runtime';
+import { NxRuntime } from '@rasm/nx/runtime';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { matchError } from '@rasm/testing-nx/match-error';
 import { Workspace } from '@rasm/testing-nx/workspace';
@@ -17,8 +17,8 @@ const test = Workspace.it.extend('installed', ({ workspace }) => {
     return {
         at,
         read: (folder: string) => Record.fromEntries([...workspace.files()].filter((file) => file.startsWith(`${folder}${sep}`)).map((file) => [file.slice(folder.length + 1), readFileSync(at(file), 'utf-8')] as const)),
-        run: (pairs: readonly (readonly [from: string | undefined, to: string])[], prepare?: (staged: string, to: string) => Effect.Effect<unknown, Error, Runtime['Services']>) =>
-            Runtime(install(pairs, prepare))
+        run: (pairs: readonly (readonly [from: string | undefined, to: string])[], prepare?: (staged: string, to: string) => Effect.Effect<unknown, Error, NxRuntime['Services']>) =>
+            NxRuntime(install(pairs, prepare))
                 .then(() => undefined)
                 .catch((error: unknown) => error),
     };
@@ -149,9 +149,9 @@ describe('install', () => {
         workspace.write({ 'src/tool.txt': 'new', 'dest/tool.txt': 'old' });
         vi.stubEnv('NX_WORKSPACE_DATA_DIRECTORY', '.nx/workspace-data');
 
-        const finished = await Runtime(
+        const finished = await NxRuntime(
             Effect.gen(function* () {
-                yield* Runtime.hold(NxWorkspace.dataDirectory(other, 'install.lock'));
+                yield* NxRuntime.lock(NxWorkspace.dataDirectory(other, 'install.lock'));
                 yield* Effect.provideService(install([[at('src/tool.txt'), at('dest/tool.txt')]]), NxWorkspace.Current, workspace.root);
                 const held = Effect.provideService(install([[at('src/tool.txt'), at('dest/other.txt')]]), NxWorkspace.Current, other);
                 return yield* Effect.timeoutOption(held, '500 millis');

@@ -31,7 +31,7 @@ export const { name, createNodes } = Plugin({
                     verb: 'check',
                     ...(variant !== '' && { variant, merge: true }),
                     platforms: [system],
-                    target: { executor: ${Formatter.formatJson(`${NxWorkspace.library.name}:run`)}, options: { commands: [['true']] } },
+                    target: { executor: ${Formatter.formatJson(`${NxWorkspace.ownManifest.name}:run`)}, options: { commands: [['true']] } },
                 })),
             },
         },

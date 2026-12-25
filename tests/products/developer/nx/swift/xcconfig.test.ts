@@ -1,5 +1,5 @@
 import { Xcconfig } from '@rasm/nx-swift/xcconfig';
-import { Runtime } from '@rasm/nx/runtime';
+import { NxRuntime } from '@rasm/nx/runtime';
 import { Workspace } from '@rasm/testing-nx/workspace';
 import { Function, Option, Record, Struct } from 'effect';
 import { describe, expect } from 'vitest';
@@ -20,7 +20,7 @@ describe(Xcconfig.evaluate, () => {
         { rule: 'a value keeps a dollar sign and a comment ends it', stated: ["FLAGS = -DX='$' // one", 'FLAGS = $(inherited) -DY;'], evaluated: { FLAGS: "-DX='$' -DY" } },
         { rule: 'a setting nothing states is no value, unless a default is', stated: ['A = $(MISSING)/one', 'B = $(MISSING:default=two)', 'C = $()/three'], evaluated: { A: undefined, B: 'two', C: '/three' } },
     ])('$rule', async ({ stated, evaluated }, { workspace }) => {
-        const { assignments } = await Runtime(Xcconfig.read(workspace.write({ 'App.xcconfig': `${stated.join('\n')}\n` }).root, 'App.xcconfig'));
+        const { assignments } = await NxRuntime(Xcconfig.read(workspace.write({ 'App.xcconfig': `${stated.join('\n')}\n` }).root, 'App.xcconfig'));
 
         const { setting } = Xcconfig.evaluate(assignments, { unstated: Function.constUndefined });
 
@@ -71,7 +71,7 @@ describe(Xcconfig.read, () => {
             'shared/Base.xcconfig': '#include "../App.xcconfig"\n#include "../Base.xcconfig"\nA = included\nB = included\n',
         });
 
-        const { files, assignments } = await Runtime(Xcconfig.read(workspace.root, 'App.xcconfig'));
+        const { files, assignments } = await NxRuntime(Xcconfig.read(workspace.root, 'App.xcconfig'));
 
         expect(files.map(Struct.get('path'))).toStrictEqual(['App.xcconfig', 'shared/Base.xcconfig', 'Base.xcconfig', 'Late.xcconfig']);
         expect(assignments.map(({ name, value }) => `${name}=${value}`)).toStrictEqual(['A=before', 'ROOT=yes', 'A=included', 'B=included', 'B=after', 'B=late']);
@@ -82,7 +82,7 @@ describe(Xcconfig.read, () => {
             'Lines.xcconfig': ['A = $(A) $(B) \\', '$(C)', String.raw`B = $(D) \ // comment 1`, '$(E) \\', "$(F); // note the trailing optional ';'", 'C = \\', '    $(G) \\', String.raw`    \ // comment 3`, '    $(H)', String.raw`D = \ // comment 4`, '    $(I);', 'E = // comment 5', String.raw`F = A \ B`].join('\r\n'),
         });
 
-        const { assignments } = await Runtime(Xcconfig.read(workspace.root, 'Lines.xcconfig'));
+        const { assignments } = await NxRuntime(Xcconfig.read(workspace.root, 'Lines.xcconfig'));
 
         expect(assignments.map(({ name, value }) => [name, value])).toStrictEqual([
             ['A', '$(A) $(B) $(C)'],

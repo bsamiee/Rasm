@@ -78,7 +78,7 @@ const decodePhase = Effect.fnUntraced(function* ({ phase, folder, output }: { re
     );
     const findings = [...output.filter((line) => EXPORT_FAILURE.test(line)), ...failed];
     yield* findings.length === 0 ? Effect.void : BenchmarkError.of({ _tag: 'Refused', detail: 'Swift benchmark run was incomplete', findings }, label);
-    const files = (yield* NxWorkspace.list(folder)).filter((file) => EXPORT_NAME.exec(file)?.groups?.['metric'] !== 'throughput').toSorted();
+    const files = (yield* NxWorkspace.listOptional(folder)).filter((file) => EXPORT_NAME.exec(file)?.groups?.['metric'] !== 'throughput').toSorted();
     return yield* Effect.forEach(files, (file) => Effect.map(decodeExport(folder, file), (row) => ({ ...row, phase })), { concurrency: 'unbounded' });
 });
 

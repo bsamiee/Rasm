@@ -6,8 +6,8 @@ import { parseArgs } from 'node:util';
 import type { ProjectGraphProjectNode } from '@nx/devkit';
 import { findProjectForPath, hashFile, hashObject } from '@nx/devkit/internal';
 import { NxError } from '@rasm/nx/errors';
-import { Reach } from '@rasm/nx/reach';
-import { Runtime } from '@rasm/nx/runtime';
+import { NxRuntime } from '@rasm/nx/runtime';
+import { Traversal } from '@rasm/nx/traversal';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { ProcessError } from '@rasm/process/errors';
 import { runProcess } from '@rasm/process/run';
@@ -136,8 +136,8 @@ class CMakeTree extends Data.Class<{ readonly workspaceRoot: string; readonly tr
             const markers = join(owned, hashObject([cwd]));
             const queries = join(folder, '.cmake/api/v1/query', CLIENT);
             const locks = [join(folder, owned, 'build.lock'), ...(vcpkg.manifests.length === 0 ? [] : [`${resolve(workspaceRoot, vcpkg.installed)}.lock`])];
-            yield* Effect.forEach(locks.toSorted(), Runtime.hold, { discard: true });
-            const kept = Option.contains(yield* NxWorkspace.read(join(folder, markers, preset)), settings);
+            yield* Effect.forEach(locks.toSorted(), NxRuntime.lock, { discard: true });
+            const kept = Option.contains(yield* NxWorkspace.readOptional(join(folder, markers, preset)), settings);
             const current = kept && args.length === 0 && (yield* Effect.filter(['build.ninja', 'CMakeCache.txt', '.cmake/api/v1/reply'], (at) => fs.exists(join(folder, at)))).length === 3;
             yield* kept ? Effect.void : fs.remove(join(folder, markers), { recursive: true, force: true });
             yield* Effect.forEach([...presets.caches(preset), join(folder, markers), queries], (directory) => fs.makeDirectory(resolve(cwd, directory), { recursive: true }), { ...UNBOUNDED, discard: true });
@@ -149,7 +149,7 @@ class CMakeTree extends Data.Class<{ readonly workspaceRoot: string; readonly tr
             yield* fs.writeFileString(join(folder, markers, preset), settings);
             const parent = dirname(folder);
             const retired = (yield* fs.glob(posix.join('*', markers, '*'), { root: parent })).filter((at) => !presets.declared.has(basename(at))).map((at) => resolve(parent, at.slice(0, at.indexOf(owned))));
-            yield* Effect.forEach(retired, (at) => Effect.andThen(Runtime.hold(join(at, owned, 'build.lock')), fs.remove(at, { recursive: true, force: true })), { discard: true });
+            yield* Effect.forEach(retired, (at) => Effect.andThen(NxRuntime.lock(join(at, owned, 'build.lock')), fs.remove(at, { recursive: true, force: true })), { discard: true });
             return { cwd, shell, presets, folder, parallel };
         });
     }
@@ -339,7 +339,7 @@ const readManifests = Effect.fnUntraced(function* (manifest: string) {
 });
 const dependencyNames = (dependencies: typeof Dependencies.Type = []) => dependencies.map((dependency) => (Predicate.isString(dependency) ? dependency : dependency.name));
 const overlayPorts = Effect.fnUntraced(function* (directory: string) {
-    const entries = yield* NxWorkspace.list(directory);
+    const entries = yield* NxWorkspace.listOptional(directory);
     const folders = entries.includes('vcpkg.json') || entries.includes('CONTROL') ? [directory] : entries.map((entry) => join(directory, entry)).filter((path) => statSync(path, { throwIfNoEntry: false })?.isDirectory());
     const found = yield* Effect.forEach(
         folders,
@@ -347,7 +347,7 @@ const overlayPorts = Effect.fnUntraced(function* (directory: string) {
             const manifest = join(root, 'vcpkg.json');
             const control = join(root, 'CONTROL');
             const document = Option.map(yield* NxWorkspace.decodeOptionalFile(Port, manifest), ({ name, dependencies }) => ({ root, manifest, name, dependencies: dependencyNames(dependencies) }));
-            return Option.isSome(document) ? document : Option.map(yield* NxWorkspace.read(control), (text) => ({ root, manifest: control, name: /^source:[\t ]*(?<name>\S+)/imv.exec(text)?.groups?.['name'] ?? basename(root), dependencies: Array.empty<string>() }));
+            return Option.isSome(document) ? document : Option.map(yield* NxWorkspace.readOptional(control), (text) => ({ root, manifest: control, name: /^source:[\t ]*(?<name>\S+)/imv.exec(text)?.groups?.['name'] ?? basename(root), dependencies: Array.empty<string>() }));
         }),
         UNBOUNDED,
     );
@@ -483,7 +483,7 @@ const readPresets = Effect.fnUntraced(function* (workspaceRoot: string, tree: st
                     .flatMap(({ document }) => [document, ...Record.values(document.features ?? {})])
                     .flatMap(({ dependencies = [] }) => dependencies.flatMap((dependency) => (Predicate.isString(dependency) || dependency.platform === undefined ? [] : [[dependency.name, dependency.platform.match(/[!&\(\),\|]|[^\s!&\(\),\|]+/gv) ?? []] as const]))),
             ),
-            selected: Reach.from(direct, (port) => held.get(port)?.dependencies ?? []),
+            selected: Traversal.from(direct, (port) => held.get(port)?.dependencies ?? []),
             vcpkg: [...held.values()].map((port) => ({ ...port, root: relative(port.root), manifest: relative(port.manifest) })).filter(({ root }) => NxWorkspace.isWorkspacePath(root)),
         };
     });
@@ -560,7 +560,7 @@ const readPresets = Effect.fnUntraced(function* (workspaceRoot: string, tree: st
 const loadReply = Effect.fnUntraced(function* (workspaceRoot: string, cwd: string, folder: string, selected?: string) {
     const reply = join(folder, '.cmake/api/v1/reply');
     const read = <S extends Schema.Top>(schema: S, { jsonFile }: { readonly jsonFile: string }) => NxWorkspace.decodeFile(schema, join(reply, jsonFile));
-    const jsonFile = yield* Effect.fromNullishOr((yield* NxWorkspace.list(reply)).filter(String.startsWith('index-')).toSorted().at(-1));
+    const jsonFile = yield* Effect.fromNullishOr((yield* NxWorkspace.listOptional(reply)).filter(String.startsWith('index-')).toSorted().at(-1));
     const kinds = yield* Effect.flatMap(read(Index, { jsonFile }), ({ reply: replies }) => Effect.fromNullishOr(replies[CLIENT]));
     const [{ paths, configurations }, { entries }] = yield* Effect.all([read(Codemodel, kinds['codemodel-v2']), read(CMakeCache, kinds['cache-v2'])], UNBOUNDED);
     const cache = new Map(entries.filter(({ value }) => value.length > 0).map(({ name, value }) => [name, value] as const));
@@ -570,7 +570,7 @@ const loadReply = Effect.fnUntraced(function* (workspaceRoot: string, cwd: strin
     const byId = new Map(targets.map((target) => [target.id, target] as const));
     const linked = targets.flatMap((target) => [...(target.dependencies ?? []), ...(target.linkLibraries ?? []), ...(target.interfaceLinkLibraries ?? [])].flatMap(({ id = '' }) => Array.fromNullishOr(byId.get(id))).map((held) => [target, held] as const));
     const benchmarked = new Set(
-        Reach(targets, linked).reach(
+        Traversal(targets, linked).reachable(
             targets.filter(({ name }) => BENCHMARK_TARGETS.has(name)),
             'incoming',
         ),

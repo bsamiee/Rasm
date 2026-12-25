@@ -1,5 +1,5 @@
 import { XcodeProject } from '@rasm/nx-swift/xcode-project';
-import { Runtime } from '@rasm/nx/runtime';
+import { NxRuntime } from '@rasm/nx/runtime';
 import { describe, expect } from 'vitest';
 import { test } from '@rasm/testing-nx/xcode-workspace';
 
@@ -37,7 +37,7 @@ describe(XcodeProject.analyze, () => {
         const {
             failures,
             containers: [viewer, apps],
-        } = await Runtime(XcodeProject.analyze(workspace.root, ['Viewer.xcodeproj/project.xcproj', 'Apps.xcworkspace/contents.xcworkspacedata']));
+        } = await NxRuntime(XcodeProject.analyze(workspace.root, ['Viewer.xcodeproj/project.xcproj', 'Apps.xcworkspace/contents.xcworkspacedata']));
 
         expect({ failures, inputs: viewer?.inputs, projects: viewer?.projects, products: viewer?.products, buildFiles: viewer?.buildFiles, archive: viewer?.schemes[0]?.archive, plans: viewer?.schemes[0]?.plans, members: apps?.projects }).toStrictEqual({
             failures: [],
@@ -69,7 +69,7 @@ describe(XcodeProject.analyze, () => {
     ])('fails a container holding $case, naming the file at fault', async ({ container, project, settings, files, failure }, { workspace, application }) => {
         workspace.write({ ...application(container, { project, target: { 'build-settings': settings } }), ...files });
 
-        const { failures, containers } = await Runtime(XcodeProject.analyze(workspace.root, [`${container}/project.xcproj`]));
+        const { failures, containers } = await NxRuntime(XcodeProject.analyze(workspace.root, [`${container}/project.xcproj`]));
 
         expect(containers).toStrictEqual([]);
         expect(failures.map(({ error }) => error.message)).toStrictEqual([expect.stringMatching(failure)]);
@@ -84,7 +84,7 @@ describe(XcodeProject.analyze, () => {
             'Mac.entitlements': '',
         });
 
-        const { containers, failures } = await Runtime(XcodeProject.analyze(workspace.root, ['Viewer.xcodeproj/project.xcproj']));
+        const { containers, failures } = await NxRuntime(XcodeProject.analyze(workspace.root, ['Viewer.xcodeproj/project.xcproj']));
 
         expect({ failures, inputs: containers[0]?.inputs, buildFiles: containers[0]?.buildFiles }).toStrictEqual({ failures: [], inputs: ['Mac.entitlements'], buildFiles: ['App.swift', 'Sources'] });
     });
@@ -95,7 +95,7 @@ describe(XcodeProject.analyze, () => {
     ])('archives a scheme by $case', async ({ actions, archive }, { workspace, application }) => {
         workspace.write(application('Viewer.xcodeproj', { target: { 'build-settings': { 'SKIP_INSTALL[config=Release]': 'YES' } }, actions }));
 
-        const { containers } = await Runtime(XcodeProject.analyze(workspace.root, ['Viewer.xcodeproj/project.xcproj']));
+        const { containers } = await NxRuntime(XcodeProject.analyze(workspace.root, ['Viewer.xcodeproj/project.xcproj']));
 
         expect(containers[0]?.schemes[0]?.archive).toStrictEqual(archive);
     });

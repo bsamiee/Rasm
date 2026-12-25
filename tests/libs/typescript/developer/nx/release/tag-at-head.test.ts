@@ -1,5 +1,5 @@
 import { tagAtHead } from '@rasm/nx/release/tag-at-head';
-import { Runtime } from '@rasm/nx/runtime';
+import { NxRuntime } from '@rasm/nx/runtime';
 import { Workspace } from '@rasm/testing-nx/workspace';
 import { Formatter, Option } from 'effect';
 import { expect } from 'vitest';
@@ -25,12 +25,12 @@ test.for([
 ])('finds $found.tag where HEAD holds $case', async ({ tags, release, found }, { workspace, graph }) => {
     workspace.write({ ...project, 'nx.json': Formatter.formatJson({ release }) }).committed(...tags);
 
-    await expect(Runtime(tagAtHead(workspace.context({ graph, project: 'marker', target: 'attach' }), { dryRun: true }))).resolves.toStrictEqual(Option.fromUndefinedOr(found));
+    await expect(NxRuntime(tagAtHead(workspace.context({ graph, project: 'marker', target: 'attach' }), { dryRun: true }))).resolves.toStrictEqual(Option.fromUndefinedOr(found));
 });
 
 test('ends a run that is no dry run where the project was tagged on the commit before HEAD, naming the project', async ({ workspace, graph }) => {
     const git = workspace.write({ ...project, 'nx.json': Formatter.formatJson({ release: independent }) }).committed('marker@1.2.4');
     git('commit', '--quiet', '--allow-empty', '--message', 'later');
 
-    await expect(Runtime(tagAtHead(workspace.context({ graph, project: 'marker', target: 'attach' }), { dryRun: false }))).rejects.toThrow('skipped marker: no tag at HEAD');
+    await expect(NxRuntime(tagAtHead(workspace.context({ graph, project: 'marker', target: 'attach' }), { dryRun: false }))).rejects.toThrow('skipped marker: no tag at HEAD');
 });

@@ -3,11 +3,11 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { escapeGlob } from '@nx/devkit';
 import { Array, Cause, Effect, Predicate, Record, Schema } from 'effect';
-import type { Runtime } from '#/runtime';
+import type { NxRuntime } from '#/runtime';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const Maker = Schema.declare((held): held is (sources: Record.ReadonlyRecord<string, string>, stage: string) => Effect.Effect<string | Uint8Array | Record.ReadonlyRecord<string, string | Uint8Array> | void, Error, Runtime['Services']> => Predicate.isFunction(held));
+const Maker = Schema.declare((held): held is (sources: Record.ReadonlyRecord<string, string>, stage: string) => Effect.Effect<string | Uint8Array | Record.ReadonlyRecord<string, string | Uint8Array> | void, Error, NxRuntime['Services']> => Predicate.isFunction(held));
 const Source = Schema.Union([
     Schema.Struct({ package: Schema.NonEmptyString, inputs: Schema.NonEmptyArray(Schema.NonEmptyString), system: Schema.optionalKey(Schema.NonEmptyString) }),
     Schema.Struct({ file: Schema.NonEmptyString }),
@@ -45,7 +45,7 @@ const load = Effect.fnUntraced(function* (workspaceRoot: string, generators: rea
 });
 const sources = (producers: Record.ReadonlyRecord<string, typeof Producer.Type>) => Array.dedupe(Record.values(producers).flatMap((producer) => ('source' in producer ? [producer.source] : Record.values(producer.sources))));
 
-const Generator = Object.assign(
+const CodegenModule = Object.assign(
     ({ workspaceRoot, generators }: { readonly workspaceRoot: string; readonly generators: readonly (typeof Module.Type)[] }) =>
         Effect.map(load(workspaceRoot, generators), (producers): typeof Description.Type => ({ outputs: Record.keys(producers), sources: sources(producers), binaries: Array.dedupe(Record.values(producers).flatMap((producer) => ('source' in producer ? producer.commands.map(([binary]) => binary) : []))) })),
     { file: 'codegen.ts', Module, Source, Description, resolve, load, sources, template: (output: string) => (output.startsWith('{') ? output : `{projectRoot}/${output}`) } as const,
@@ -53,4 +53,4 @@ const Generator = Object.assign(
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Generator };
+export { CodegenModule };

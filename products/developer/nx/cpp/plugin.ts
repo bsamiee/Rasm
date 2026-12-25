@@ -4,7 +4,7 @@ import { platform } from 'node:process';
 import { DependencyType, escapeGlob, type RawProjectGraphDependency, type TargetConfiguration } from '@nx/devkit';
 import { findProjectForPath, quoteShellArg } from '@nx/devkit/internal';
 import { Plugin } from '@rasm/nx/plugin';
-import { Reach } from '@rasm/nx/reach';
+import { Traversal } from '@rasm/nx/traversal';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { Array, Effect, Predicate, Record, Schema, Struct } from 'effect';
 import { CMakeLists } from '#/cmake-lists';
@@ -90,7 +90,7 @@ const inferProjects = Effect.fnUntraced(function* (file: string, context: Plugin
     const hosts = [...matches.map(({ name, regex }) => ({ name, test: (word: string) => regex.test(word) })), ...packaged];
     const hostOf = (words: readonly string[]) => hosts.find(({ test }) => words.some(test))?.name;
     const buildWeight = (rows: readonly { readonly jobs: number }[]) => rows.reduce((peak, { jobs }) => Math.max(peak, jobs), 1);
-    const rowOf = (verb: string, target: TargetConfiguration, extra?: Pick<Plugin['TargetRow'], 'merge' | 'sampling' | 'release' | 'local'>) => ({ verb, ...extra, target: { executor: context.executor('cmake'), ...target } });
+    const rowOf = (verb: string, target: TargetConfiguration, extra?: Pick<Plugin['TargetRow'], 'merge' | 'randomSeed' | 'release' | 'local'>) => ({ verb, ...extra, target: { executor: context.executor('cmake'), ...target } });
     const defaults = context.nxJsonConfiguration.namedInputs?.['default'] ?? ['{projectRoot}/**/*', '!{projectRoot}/**/*.md'];
 
     // --- [SYSTEMS]
@@ -121,7 +121,7 @@ const inferProjects = Effect.fnUntraced(function* (file: string, context: Plugin
         );
         const declared = Record.values(targets);
         const byRoot = Array.groupBy(declared, Struct.get('root'));
-        const { reach } = Reach(
+        const { reachable } = Traversal(
             declared,
             declared.flatMap((target) => target.words.flatMap((word) => Array.fromNullishOr(targets[word])).map((linked) => [target, linked] as const)),
         );
@@ -145,7 +145,7 @@ const inferProjects = Effect.fnUntraced(function* (file: string, context: Plugin
         const elsewhere = Array.groupBy(outside, Struct.get('root'));
 
         const installs = new Set(members.filter(({ root }) => (versioned.has(root) ? [...(calls[root] ?? []), ...included] : (calls[root] ?? [])).some(({ name }) => name === 'install')).map(Struct.get('root')));
-        const installable = Reach.from(
+        const installable = Traversal.from(
             [...installs].filter((root) => byRoot[root]?.some(Struct.get('executable')) === true),
             (root) => (dependenciesByRoot[root] ?? []).filter((dependency) => installs.has(dependency)),
         );
@@ -156,9 +156,9 @@ const inferProjects = Effect.fnUntraced(function* (file: string, context: Plugin
                 const name = root === tree ? title : member.name;
                 const ownCalls = calls[root] ?? [];
                 const mine = byRoot[root] ?? [];
-                const linked = mine.filter(Struct.get('executable')).map((target) => reach([target]).flatMap(Struct.get('words')));
+                const linked = mine.filter(Struct.get('executable')).map((target) => reachable([target]).flatMap(Struct.get('words')));
                 const includesPack = (commands: typeof stated.calls) => commands.some(({ name: command, words: [module] }) => command === 'include' && module === 'CPack');
-                const reached = Reach.from([root], (at) => dependenciesByRoot[at] ?? []);
+                const reached = Traversal.from([root], (at) => dependenciesByRoot[at] ?? []);
                 const hasTests = ownCalls.some(({ name: command }) => TEST_COMMANDS.test(command));
                 const host = hostOf(linked.flat());
                 const benched = linked.some((words) => words.some((word) => word === 'benchmark::benchmark' || word === 'benchmark::benchmark_main'));
@@ -235,7 +235,7 @@ const inferProjects = Effect.fnUntraced(function* (file: string, context: Plugin
                                 inputs: [...scopedInputs(held), ...Array.dedupe(held.flatMap(({ test }) => presets.testEnvironment(test))).map((variable) => ({ env: variable })), ...(testedMembers.length > 0 ? [{ input: 'default', projects: testedMembers.map(Struct.get('name')) }] : [])],
                                 metadata: describe(`Runs ${host === undefined ? '' : `${host} host `}CTest suites of ${name}`, 'ctest --help', '--output-on-failure'),
                             },
-                            testCalls.some((call) => call.name === 'catch_discover_tests') ? { sampling: { environment: 'TEST_RANDOM_SEED' } } : undefined,
+                            testCalls.some((call) => call.name === 'catch_discover_tests') ? { randomSeed: { environment: 'TEST_RANDOM_SEED' } } : undefined,
                         ),
                     ),
                     ...when(benched ? releases : [], (held) =>

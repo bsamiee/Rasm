@@ -2,7 +2,7 @@ import { posix } from 'node:path';
 import { escapeGlob, formatFiles, globAsync, type Tree, writeJson } from '@nx/devkit';
 import type { SyncGeneratorResult } from '@nx/devkit/internal';
 import { NxError } from '@rasm/nx/errors';
-import { Runtime } from '@rasm/nx/runtime';
+import { NxRuntime } from '@rasm/nx/runtime';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { Array, Effect, Equal, Order, Predicate, Record, Schema, Struct } from 'effect';
 import { ClaudeCodeManifest } from '#/manifest';
@@ -16,7 +16,7 @@ const decodeOptions = Schema.decodeEffect(Options);
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 const writeMarketplace = (tree: Tree, raw: typeof Options.Encoded = {}) =>
-    Runtime(
+    NxRuntime(
         Effect.gen(function* () {
             const { marketplace, pluginsDir } = yield* decodeOptions(raw);
             const read = (file: string) => Effect.fromNullishOr(tree.read(file, 'utf-8'));

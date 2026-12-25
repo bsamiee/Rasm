@@ -2,7 +2,7 @@ import { dirname, extname, join, relative } from 'node:path';
 import { globAsync, readJson, readNxJson, type Tree, updateJson } from '@nx/devkit';
 import type { SyncGeneratorResult } from '@nx/devkit/internal';
 import { Plugin } from '@rasm/nx/plugin';
-import { Runtime } from '@rasm/nx/runtime';
+import { NxRuntime } from '@rasm/nx/runtime';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { Array, Cache, Cause, Effect, Equal, Option, Order, Predicate, Record, Schema, Stream, Struct } from 'effect';
 import { Xml } from 'effect/encoding';
@@ -142,7 +142,7 @@ const syncWorkspace = Effect.fnUntraced(function* (tree: Tree, { workspace, fold
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 const generate = (tree: Tree) =>
-    Runtime(
+    NxRuntime(
         Effect.gen(function* () {
             const found = yield* Effect.tryPromise({
                 try: () => globAsync(tree, ['**/*.{xcodeproj,xcworkspace}/xcshareddata/xcschemes/*.xcscheme', '**/*.xcodeproj/project.xcproj', '**/Package.swift']),

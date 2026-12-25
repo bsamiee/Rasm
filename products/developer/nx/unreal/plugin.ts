@@ -2,7 +2,7 @@ import { existsSync } from 'node:fs';
 import { join, posix } from 'node:path';
 import { DependencyType, escapeGlob, normalizePath, type RawProjectGraphDependency, type TargetConfiguration, type TargetDependencyConfig } from '@nx/devkit';
 import { Plugin } from '@rasm/nx/plugin';
-import { Reach } from '@rasm/nx/reach';
+import { Traversal } from '@rasm/nx/traversal';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { Array, Effect, Function, Option, Order, Record, Result, Schema, String, Struct } from 'effect';
 import { Engine } from '#/engine';
@@ -42,7 +42,7 @@ const plugin = Plugin({
     technology: 'unreal',
     versionActions: true,
     dependencies: true,
-    nodes: Effect.fnUntraced(function* (_missed, { workspaceRoot, cores, configFiles, options, executor, targetName, input, isProject, readProjectName, glob, resolveOutput, platformInput }) {
+    nodes: Effect.fnUntraced(function* (_missed, { workspaceRoot, cores, configFiles, options, executor, targetName, namedInput, isProject, readProjectName, glob, resolveOutput, platformInput }) {
         const read = yield* Effect.forEach(
             Array.sort(configFiles, Order.String),
             Effect.fnUntraced(function* (file) {
@@ -62,11 +62,11 @@ const plugin = Plugin({
             referenced: used !== user && user.manifest.Plugins.some(({ name, enabled }) => enabled && name === used.name),
         })).filter(({ contained, referenced }) => contained || referenced);
         const containedIn = (used: Descriptor, user: Descriptor) => uses.some((edge) => edge.contained && edge.used === used && edge.user === user);
-        const graph = Reach(
+        const graph = Traversal(
             descriptors,
             uses.map(({ used, user }) => [used, user] as const),
         );
-        const loadersOf = (descriptor: Descriptor) => Array.intersection(projects, graph.reach([descriptor]));
+        const loadersOf = (descriptor: Descriptor) => Array.intersection(projects, graph.reachable([descriptor]));
         const outputOf = (root: string, name: string) => {
             const resolved = resolveOutput(options.outputPath, root, name);
             return resolved === '.' ? posix.join(root, 'Saved') : resolved;
@@ -84,7 +84,7 @@ const plugin = Plugin({
                       Record.toEntries(Array.groupBy(stated, Struct.get('root'))),
                       Effect.fnUntraced(function* ([root, packages]) {
                           const tree = NxWorkspace.ancestorsOrSelf(root).find((at) => existsSync(join(workspaceRoot, at, 'CMakePresets.json'))) ?? root;
-                          const lists = yield* NxWorkspace.read(join(workspaceRoot, root, CMakeLists.filename));
+                          const lists = yield* NxWorkspace.readOptional(join(workspaceRoot, root, CMakeLists.filename));
                           const declared = Option.map(lists, (text) => new CMakeLists({ text, file: posix.join(root, CMakeLists.filename) }).commands.find((command) => command.name === 'project')?.words[0]?.value);
                           const name = readProjectName(
                               root,
@@ -99,7 +99,7 @@ const plugin = Plugin({
                               Effect.fnUntraced(function* ({ owner, configuration, destination }) {
                                   const ports = (yield* presets.vcpkg(configuration)).sources.filter(NxWorkspace.isContained);
                                   const folder = posix.join(outputOf(root, name), 'prefix', configuration);
-                                  const inputs = [input(root), `^${input(root)}`, platformInput, ...presets.inputs, ...unique(ports).map((at) => NxWorkspace.fileset(at))];
+                                  const inputs = [namedInput(root), `^${namedInput(root)}`, platformInput, ...presets.inputs, ...unique(ports).map((at) => NxWorkspace.fileset(at))];
                                   return loadersOf(owner).flatMap((loader) =>
                                       releases(loader).map((release) => ({
                                           owner,
@@ -155,7 +155,7 @@ const plugin = Plugin({
             const nested = (isProjectFile ? [] : (yield* glob([pattern])).flat()).filter((at) => posix.dirname(at) !== root && isProject(posix.dirname(at))).toSorted();
             const dependencies = uses.filter(({ user }) => user === descriptor);
             const contained = new Set(dependencies.filter(Struct.get('contained')).map(Struct.get('used')));
-            const transitive = Array.intersection(plugins, graph.reach([descriptor], 'incoming', true));
+            const transitive = Array.intersection(plugins, graph.reachable([descriptor], 'incoming', true));
             const loaders = loadersOf(descriptor);
             const digests = unique(loaders.flatMap(enginesOf).map(Struct.get('digest')));
             const engines = Array.sort(Array.dedupe([...loaders.flatMap(releases), ...Option.toArray(Engine.release(manifest.EngineVersion))]), Engine.order);
@@ -174,9 +174,9 @@ const plugin = Plugin({
             const native = Struct.pick(installs, roots);
 
             const staged = prefixes.filter(({ owner, loader }) => (isProjectFile ? contained.has(owner) : owner === descriptor || transitive.includes(owner)) && loaders.includes(loader));
-            const producers = Array.dedupeWith(staged, (one, other) => one.root === other.root && one.target === other.target).map((prefix): TargetDependencyConfig => ({ projects: [NxWorkspace.projectAt(prefix.root)], target: prefix.target }));
+            const producers = Array.dedupeWith(staged, (one, other) => one.root === other.root && one.target === other.target).map((prefix): TargetDependencyConfig => ({ projects: [NxWorkspace.projectSelector(prefix.root)], target: prefix.target }));
             const prerequisites = [...(isProjectFile ? dep(Array.difference(transitive, [...contained]), install) : dep(transitive, build)), ...producers];
-            const inputs = [input(root), `^${input(root)}`, platformInput, ...unique(nested.map(posix.dirname)).map((at) => ({ input: input(at), projects: readProjectName(at) }))];
+            const inputs = [namedInput(root), `^${namedInput(root)}`, platformInput, ...unique(nested.map(posix.dirname)).map((at) => ({ input: namedInput(at), projects: readProjectName(at) }))];
             const step = { cache: true, weight: cores, inputs: [...inputs, ...(producers.length > 0 ? [{ dependentTasksOutputFiles: '**/*' }] : [])], ...(prerequisites.length > 0 && { dependsOn: prerequisites }) };
             const editor = { descriptor: file, hosts: loaders.map(Struct.get('file')), ...(digests.length > 0 && { engineIdentity: digests.join(':') }) };
             const compileOptions = { ...editor, ...(staged.length > 0 && { packages: Record.fromIterableWith(staged, ({ destination, folder }) => [destination, folder]) }) };
@@ -208,7 +208,7 @@ const plugin = Plugin({
                 row('check', `Checks ${base} through ${build} and Fab store rules`, { ...checkTarget, options: { ...packageOptions, builds: packaged, checkFab: true } }),
                 row('test', `Runs test of ${base} through UnrealEditor-Cmd Automation RunTests`, {
                     ...step,
-                    inputs: [...step.inputs, ...loaders.map((loader) => ({ input: input(loader.root), projects: loader.name }))],
+                    inputs: [...step.inputs, ...loaders.map((loader) => ({ input: namedInput(loader.root), projects: loader.name }))],
                     dependsOn: [install, ...dep(external, install), ...producers],
                     outputs: [NxWorkspace.fileset(output, 'report')],
                     options: { ...compileOptions, arguments: ['Development'], report: posix.join(output, 'report') },

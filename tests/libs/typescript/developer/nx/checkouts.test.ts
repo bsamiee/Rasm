@@ -1,7 +1,7 @@
 import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { delimiter, dirname, join } from 'node:path';
-import { checkouts } from '@rasm/nx/checkouts';
-import { Runtime } from '@rasm/nx/runtime';
+import { checkOutMergeBase } from '@rasm/nx/check-out-merge-base';
+import { NxRuntime } from '@rasm/nx/runtime';
 import { Workspace } from '@rasm/testing-nx/workspace';
 import { Effect } from 'effect';
 import { describe, expect, vi } from 'vitest';
@@ -28,9 +28,9 @@ const it = Workspace.it.extend('history', async ({ workspace }) => {
         fork,
         commit,
         read: (tree: string, file: string) => (existsSync(join(tree, file)) ? readFileSync(join(tree, file), 'utf-8') : undefined),
-        checkOut: <A>(base: string, use: (tree: string, sides: Effect.Success<ReturnType<typeof checkouts>>) => A) =>
-            Runtime(
-                checkouts(workspace.context(task), { base }).pipe(
+        checkOut: <A>(base: string, use: (tree: string, sides: Effect.Success<ReturnType<typeof checkOutMergeBase>>) => A) =>
+            NxRuntime(
+                checkOutMergeBase(workspace.context(task), { base }).pipe(
                     Effect.map((sides) => use(sides.base.root, sides)),
                     Effect.scoped,
                 ),
@@ -52,7 +52,7 @@ describe('checkouts', () => {
         const tree = join(root, '.cache', 'merge-base');
         vi.stubEnv('PATH', [join(root, 'node_modules', '.bin'), join(tree, 'tools'), dirname(root), `${root}-beside`].join(delimiter));
 
-        expect([tree, root].map((at) => checkouts.environmentIn({ root, tree: at })['PATH'])).toStrictEqual([[join(tree, 'node_modules', '.bin'), join(tree, 'tools'), dirname(root), `${root}-beside`].join(delimiter), undefined]);
+        expect([tree, root].map((at) => checkOutMergeBase.environmentIn({ root, tree: at })['PATH'])).toStrictEqual([[join(tree, 'node_modules', '.bin'), join(tree, 'tools'), dirname(root), `${root}-beside`].join(delimiter), undefined]);
     });
 
     it('moves the one tree of the repository between merge bases, keeping what a run built, dropping what it left untracked, and reading the root files Git ignores from the workspace', async ({ workspace, history: { commit, read, checkOut } }) => {

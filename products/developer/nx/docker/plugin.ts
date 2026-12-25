@@ -20,7 +20,7 @@ const plugin = Plugin({
             const manifest = posix.join(root, 'package.json');
             const beside = dockerfiles[root] ?? [];
             const pinned = Option.exists(context.readJson(manifest, Images), ({ nx }) => !Equal.equals(nx.metadata.docker.images, {}));
-            const isClient = file === manifest && NxWorkspace.dependencyNames(context.settings(root), ['dependencies', 'devDependencies', 'optionalDependencies']).some((name) => context.options.clients.some((client) => posix.matchesGlob(name, client)));
+            const isClient = file === manifest && NxWorkspace.dependencyNames(context.readProjectSettings(root), ['dependencies', 'devDependencies', 'optionalDependencies']).some((name) => context.options.clients.some((client) => posix.matchesGlob(name, client)));
             const upgrade = context.upgrade({
                 options: { commands: [{ executor: context.executor('upgrade'), options: { ...(pinned && { manifest }), dockerfiles: beside } }] },
                 inputs: [...(pinned ? [{ json: '{projectRoot}/package.json', fields: ['nx.metadata.docker.images'] }] : []), ...beside.map((at) => NxWorkspace.fileset(at))],

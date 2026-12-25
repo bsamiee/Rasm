@@ -137,7 +137,7 @@ const testHost = benchmarkExecutor(
                         Array.dedupe(built.map((file) => path.dirname(file))),
                         (folder) =>
                             Effect.map(
-                                NxWorkspace.list(path.join(tree, folder)),
+                                NxWorkspace.listOptional(path.join(tree, folder)),
                                 Array.map((name) => path.join(folder, name)),
                             ),
                         { concurrency: 'unbounded' },

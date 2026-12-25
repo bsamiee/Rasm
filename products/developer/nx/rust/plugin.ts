@@ -4,7 +4,7 @@ import process from 'node:process';
 import { DependencyType, escapeGlob, type RawProjectGraphDependency, type TargetConfiguration } from '@nx/devkit';
 import { getNamedInputs, mergeTargetConfigurations } from '@nx/devkit/internal';
 import { Plugin } from '@rasm/nx/plugin';
-import { Reach } from '@rasm/nx/reach';
+import { Traversal } from '@rasm/nx/traversal';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { runProcess } from '@rasm/process/run';
 import { Array, Effect, Option, Order, Predicate, Record, Result, Schema, String, Struct } from 'effect';
@@ -165,13 +165,13 @@ const plugin = Plugin({
             const toolchainFiles = first(above(cwd, CONFIGS.toolchain));
             const nextest = rooted(CONFIGS.nextest);
             const [mutants] = yield* Effect.forEach(rooted(CONFIGS.mutants), (at) => NxWorkspace.decodeFile(Mutants, at, { root: workspaceRoot, parse: Toml.parse }).pipe(Effect.map(({ output }) => ({ input: NxWorkspace.fileset(at), output }))));
-            const graph = Reach(
+            const graph = Traversal(
                 roots,
                 crates.flatMap(({ root, linked }) => linked.map((path) => [root, path] as const)),
             );
             const sheared = metadata?.['cargo-shear'] !== undefined || crates.some(Struct.get('sheared'));
             const artifacts = [targetDir].filter(NxWorkspace.isContained);
-            const dependsOnDigest = resolved ? { dependsOn: [{ projects: [NxWorkspace.projectAt(cwd)], target: context.targetName('resolve') }] } : {};
+            const dependsOnDigest = resolved ? { dependsOn: [{ projects: [NxWorkspace.projectSelector(cwd)], target: context.targetName('resolve') }] } : {};
             const cargoTarget = (help: string, stated: (typeof runCargo)['options']['Encoded'], extra: Partial<TargetConfiguration> = {}): TargetConfiguration => ({
                 executor: executor('cargo'),
                 weight: context.cores,
@@ -239,7 +239,7 @@ const plugin = Plugin({
                 const measured = benchmarks.some(({ profile: harness }) => harness !== 'timing') || crate.dependencies.has('criterion');
                 const installable = versioned && kinds('bin').length > 0;
                 const releaseProfile = installable && 'dist' in profile ? 'dist' : 'release';
-                const reached = new Set(graph.reach([root]));
+                const reached = new Set(graph.reachable([root]));
                 const linked = crates.filter((other) => other !== crate && reached.has(other.root));
                 const bundle = Record.fromIterableWith([...linked, crate], (held) => [held.name, held.root]);
                 const selected = { cwd, ...(warningsDenied && { warnings: 'deny' as const }), packages: { [name]: root }, ...(!unified && { batchGroup: name }) };
@@ -382,7 +382,7 @@ const plugin = Plugin({
                         name: projectName,
                         metadata: { ...(nx.platforms.length > 0 && { platforms: nx.platforms }), ...Struct.pick(nx, ['host']) },
                         namedInputs: { default: [...baseDefault, ...(resolved ? [] : lockInputs), ...configs, ...patched, ...compiler, ...linker, ...(crate.folders.length === 0 && resolved ? lockInputs : identity(root, kinds('lib', 'bin').length > 0 ? 'product' : 'development'))] },
-                        implicitDependencies: [...implicit, ...Array.dedupe(crate.linked.filter((at) => roots.includes(at) || configFiles.includes(posix.join(at, MANIFEST)))).map(NxWorkspace.projectAt)],
+                        implicitDependencies: [...implicit, ...Array.dedupe(crate.linked.filter((at) => roots.includes(at) || configFiles.includes(posix.join(at, MANIFEST)))).map(NxWorkspace.projectSelector)],
                         ...(versioned && { release: { version: { versionActionsOptions: { workspace: manifest, ...(registry !== undefined && { registry }) } } } }),
                         ...(nx.tags.length > 0 && { tags: Array.dedupe(nx.tags) }),
                         clean: cleaning(root === cwd ? [] : ['--package', name, '--locked']),

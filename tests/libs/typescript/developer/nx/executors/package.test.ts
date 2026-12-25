@@ -1,7 +1,7 @@
 import { chmodSync, readdirSync, readFileSync, utimesSync } from 'node:fs';
 import { join } from 'node:path';
 import { ZipFile } from 'node:zlib';
-import { packageArchive } from '@rasm/nx/executors/package/executor';
+import { pack } from '@rasm/nx/executors/pack/executor';
 import { Workspace } from '@rasm/testing-nx/workspace';
 import { Formatter } from 'effect';
 import { describe, expect } from 'vitest';
@@ -26,7 +26,7 @@ const unpacked = async (archive: string) => {
 
 const test = Workspace.it.extend('runPack', ({ workspace }) => async (files: Readonly<Record<string, string>>, options: object, targets: object = BUILT, project = '@scope/app') => {
     const graph = await workspace.write({ 'app/project.json': Formatter.formatJson({ name: project, targets: { ...targets, pack: { executor: 'nx:noop', dependsOn: Object.keys(targets), inputs: [{ dependentTasksOutputFiles: '**/*' }] } } }), ...files }).graph({});
-    await packageArchive(options, workspace.context({ graph, project, target: 'pack' }));
+    await pack(options, workspace.context({ graph, project, target: 'pack' }));
 });
 
 // --- [TESTS] ---------------------------------------------------------------------------

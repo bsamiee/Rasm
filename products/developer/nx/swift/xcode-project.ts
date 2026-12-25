@@ -85,7 +85,7 @@ const plistValues = (text: string, key: string) =>
 
 const parseSchemes = Effect.fnUntraced(function* (workspaceRoot: string, container: string, built: ReadonlyMap<string, { readonly configuration: string; readonly installed: Record.ReadonlyRecord<string, Record.ReadonlyRecord<string, string | undefined>> }>) {
     const sharedDir = Xcconfig.locate(container, 'xcshareddata/xcschemes');
-    const entries = (yield* NxWorkspace.list(resolve(workspaceRoot, sharedDir))).filter((entry) => extname(entry) === '.xcscheme').toSorted();
+    const entries = (yield* NxWorkspace.listOptional(resolve(workspaceRoot, sharedDir))).filter((entry) => extname(entry) === '.xcscheme').toSorted();
     const place = (reference: string) => Xcconfig.locate(posix.dirname(container), reference.replace(/^container:/v, ''));
     const buildables = (parents: readonly Xml.Element[]) => parents.flatMap(Xml.children('BuildableReference')).flatMap(({ attributes: { ReferencedContainer: held, BlueprintIdentifier: target } }) => (held !== undefined && target !== undefined ? [{ container: place(held), target }] : []));
     return yield* Effect.forEach(
@@ -101,7 +101,7 @@ const parseSchemes = Effect.fnUntraced(function* (workspaceRoot: string, contain
             const plans = yield* Effect.forEach(
                 descend(root, 'TestAction', 'TestPlans', 'TestPlanReference').flatMap(({ attributes }) => Array.fromNullishOr(attributes['reference']).map((reference) => ({ file: place(reference), default: attributes['default'] === 'YES' }))),
                 Effect.fnUntraced(function* (plan) {
-                    const text = yield* NxWorkspace.read(resolve(workspaceRoot, plan.file)).pipe(Effect.mapError(failWith(plan.file, 'unreadable')));
+                    const text = yield* NxWorkspace.readOptional(resolve(workspaceRoot, plan.file)).pipe(Effect.mapError(failWith(plan.file, 'unreadable')));
                     const { defaultOptions, configurations, testTargets } = yield* decodeJson5(
                         plan.file,
                         Option.getOrElse(text, () => '{}'),
@@ -226,7 +226,7 @@ const readProject = Effect.fnUntraced(function* (workspaceRoot: string, file: st
                     const placed = (texts: readonly string[]) => texts.flatMap((text) => Option.toArray(Option.map(settings.expand(text), (at) => Xcconfig.locate(root, at))));
                     const references = RESOLVED_SETTINGS.filter((setting) => settings.states(setting) && !Option.contains(settings.setting(setting), '')).map((setting): Reference => ({ owner, setting, path: Option.getOrUndefined(Option.map(settings.setting(setting), (at) => Xcconfig.locate(root, at))) }));
                     const fileLists = placed(scripted.flatMap(Struct.get('lists')));
-                    const lines = (yield* Effect.forEach(fileLists, (at) => NxWorkspace.read(resolve(workspaceRoot, at))))
+                    const lines = (yield* Effect.forEach(fileLists, (at) => NxWorkspace.readOptional(resolve(workspaceRoot, at))))
                         .flatMap((text) =>
                             Option.getOrElse(text, () => '')
                                 .split('\n')
@@ -243,7 +243,7 @@ const readProject = Effect.fnUntraced(function* (workspaceRoot: string, file: st
                     ).filter(NxWorkspace.isWorkspacePath);
                     const installable = APPLICATION_TYPES.has(target['product-type']) && !Option.contains(settings.setting('SKIP_INSTALL'), 'YES');
                     const plist = references.find(({ setting }) => setting === 'INFOPLIST_FILE')?.path;
-                    const plistText = installable && plist !== undefined ? yield* NxWorkspace.read(resolve(workspaceRoot, plist)).pipe(Effect.mapError(failWith(plist, 'unreadable'))) : Option.none();
+                    const plistText = installable && plist !== undefined ? yield* NxWorkspace.readOptional(resolve(workspaceRoot, plist)).pipe(Effect.mapError(failWith(plist, 'unreadable'))) : Option.none();
                     const values = yield* plistText.pipe(
                         Option.toArray,
                         Effect.forEach((text) => plistValues(text, 'SUFeedURL')),

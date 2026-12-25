@@ -26,12 +26,12 @@ const plugin = Plugin({
     technology: 'chrome',
     versionActions: true,
     nodes: Effect.fnUntraced(function* (_missed, context) {
-        const { workspaceRoot, options, isProject, readJson, readProjectName, settings, targetName } = context;
+        const { workspaceRoot, options, isProject, readJson, readProjectName, readProjectSettings, targetName } = context;
         const mediaSuites = yield* context.glob([options.mediaGlob]).pipe(
             Effect.map(([files = []]) => {
                 const folders = files.map((file) => NxWorkspace.ancestorsOrSelf(posix.dirname(file)));
                 const roots = Array.dedupe(folders.flatMap((held) => Option.toArray(Array.findFirst(held, isProject))));
-                return { suites: roots.map((root) => ({ root, names: NxWorkspace.dependencyNames(settings(root)) })), folders: Array.dedupe(folders.flat()) };
+                return { suites: roots.map((root) => ({ root, names: NxWorkspace.dependencyNames(readProjectSettings(root)) })), folders: Array.dedupe(folders.flat()) };
             }),
             Effect.cached,
         );

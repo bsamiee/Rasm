@@ -46,7 +46,7 @@ const plugin = Plugin({
     technology: 'blender',
     versionActions: true,
     nodes: Effect.fnUntraced(function* (missed, context) {
-        const { workspaceRoot, glob, input, executor, nxExecutor, targetName, resolveOutput, publish, install, options } = context;
+        const { workspaceRoot, glob, namedInput, executor, nxExecutor, targetName, resolveOutput, publish, install, options } = context;
         const { testsRoot, testSupport, suites } = options;
         const suiteDirs = (file: string) => {
             const dir = posix.dirname(file);
@@ -75,7 +75,7 @@ const plugin = Plugin({
             const isProbe = NxWorkspace.isContained(posix.relative(testsRoot, root)) || Array.isReadonlyArrayNonEmpty(suiteFiles.get(root) ?? []);
             const projectName = nameOf(root, declared.id);
             const owner = ownerOf(root);
-            const ownerRef = NxWorkspace.projectAt(root);
+            const ownerRef = NxWorkspace.projectSelector(root);
             const closure = owner === undefined ? [] : (workspaces.get(owner)?.localDependencies(root) ?? []);
             const lock = yield* UndefinedOr.match(owner, { onUndefined: () => Effect.undefined, onDefined: (at) => NxWorkspace.decodeFile(BlenderManifest.Lock, posix.join(at, 'uv.lock'), { root: workspaceRoot, parse: Toml.parse }) });
             const { platforms: supportedPlatforms } = declared.locked(lock);
@@ -107,7 +107,7 @@ const plugin = Plugin({
                                 : {
                                       verb: SUITES[group].verb,
                                       platforms,
-                                      sampling: { flags: ['--hypothesis-seed', '--randomly-seed'] },
+                                      randomSeed: { flags: ['--hypothesis-seed', '--randomly-seed'] },
                                       target: { ...target, options: { ...sharedOptions, sessionThreads: THREADS.session }, weight: sessions * THREADS.session, ...('ui' in sharedConfigs && { parallelism: false }), metadata: { description } } satisfies TargetConfiguration,
                                   };
                         });
@@ -129,7 +129,7 @@ const plugin = Plugin({
                                 target: {
                                     executor: executor('pack'),
                                     cache: true,
-                                    ...(closure.length > 0 && { dependsOn: [{ projects: closure.map(NxWorkspace.projectAt), target: targetName('build') }] }),
+                                    ...(closure.length > 0 && { dependsOn: [{ projects: closure.map(NxWorkspace.projectSelector), target: targetName('build') }] }),
                                     inputs: [{ dependentTasksOutputFiles: '**/*.whl' }, '{projectRoot}/**/*', ...Array.fromNullishOr(owner).flatMap(lockInputs), { runtime: 'uv --color never --project . self version --short' }, NxWorkspace.fileset('LICENSE')],
                                     options: { outputPath, outputs: archives(runningPlatforms), ...(wheelStore !== undefined && { wheelStore }), ...(owner !== undefined && { workspace: owner }), ...(splitPack && { platforms: runningPlatforms }), ...(builderIdentity !== undefined && { builderIdentity }) },
                                     ...(!isProbe && splitPack && { configurations: { release: { platforms: supportedPlatforms, outputs: archives(supportedPlatforms) } } }),
@@ -143,7 +143,7 @@ const plugin = Plugin({
                                     executor: nxExecutor('run'),
                                     cache: true,
                                     options: { commands: [{ command: ['uv', ...BlenderManifest.extensionCommand, 'validate', root], cwd: '.' }], ...(builderIdentity !== undefined && { builderIdentity }) },
-                                    inputs: [input(root)],
+                                    inputs: [namedInput(root)],
                                     metadata: { description: `Validates ${file} through blender_ext.py validate`, help: Plugin.help('blender_ext.py validate --help') },
                                 } satisfies TargetConfiguration,
                             },

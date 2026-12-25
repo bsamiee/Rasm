@@ -1,7 +1,7 @@
 import { relative, resolve } from 'node:path';
 import { executor } from '@rasm/nx/executor';
-import { Reach } from '@rasm/nx/reach';
-import { Runtime } from '@rasm/nx/runtime';
+import { NxRuntime } from '@rasm/nx/runtime';
+import { Traversal } from '@rasm/nx/traversal';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { runProcess } from '@rasm/process/run';
 import { Array, Chunk, Console, Deferred, Effect, FileSystem, Formatter, Function, Option, Order, Record, Ref, Schema, Stream, String, Struct } from 'effect';
@@ -28,7 +28,7 @@ const build = executor.batch(
         const members = tasks.map((task) => ({ ...task, file: resolve(root, task.options.project), run: Formatter.formatJson(Struct.pick(task.options, ['command', 'buildProjectReferences', '__unparsed__'])), result: Deferred.makeUnsafe<Option.Option<typeof Outcome.Type>>() }));
         type Member = (typeof members)[number];
         const byId = new Map(members.map((member) => [member.id, member] as const));
-        const required = new Map(members.map((subject) => [subject, Reach.from([subject], ({ id }) => (taskGraph?.dependencies[id] ?? []).flatMap((dependency) => Array.fromNullishOr(byId.get(dependency.id))), true)] as const));
+        const required = new Map(members.map((subject) => [subject, Traversal.from([subject], ({ id }) => (taskGraph?.dependencies[id] ?? []).flatMap((dependency) => Array.fromNullishOr(byId.get(dependency.id))), true)] as const));
         const requires = (subject: Member, test: (dependency: Member) => boolean) => required.get(subject)?.some(test) === true;
         return Stream.fromIterable(members).pipe(
             Stream.mapEffect(({ id, result }) => result.pipe(Deferred.await, Effect.map(Option.map((outcome) => ({ task: id, result: outcome }))), Effect.map(Option.toArray)), { concurrency: 'unbounded', unordered: true }),
@@ -46,7 +46,7 @@ const build = executor.batch(
                                 __unparsed__,
                             },
                         } = Array.headNonEmpty(group);
-                        yield* Effect.forEach(Array.dedupe(group.map(({ options }) => NxWorkspace.dataDirectory(root, 'msbuild', `${options.project}.lock`))).toSorted(), Runtime.hold, { discard: true });
+                        yield* Effect.forEach(Array.dedupe(group.map(({ options }) => NxWorkspace.dataDirectory(root, 'msbuild', `${options.project}.lock`))).toSorted(), NxRuntime.lock, { discard: true });
                         yield* Effect.forEach(
                             group.flatMap(({ options }) => options.outputs ?? []).map((at) => resolve(root, at.replaceAll('\\', ''))),
                             (at) =>

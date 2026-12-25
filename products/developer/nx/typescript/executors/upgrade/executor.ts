@@ -101,7 +101,7 @@ const upgrade = executor(
             Effect.forEach(
                 paths,
                 Effect.fnUntraced(function* (file) {
-                    const tokens = Option.toArray(yield* NxWorkspace.read(join(root, file))).flatMap((text) => [...new Parser().parse(text)]);
+                    const tokens = Option.toArray(yield* NxWorkspace.readOptional(join(root, file))).flatMap((text) => [...new Parser().parse(text)]);
                     return tokens.flatMap(pinRows).map((row) => ({ ...row, file, outside, tokens }));
                 }),
                 { concurrency: 'unbounded' },

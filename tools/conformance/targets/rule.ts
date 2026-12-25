@@ -9,12 +9,15 @@ import { refuseBySchema } from '#/refuse-by-schema';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const RELEASE_PUBLISH_EXECUTORS = new Set([`${NxWorkspace.library.name}:release-publish`, '@nx/js:release-publish']);
+const RELEASE_PUBLISH_EXECUTORS = new Set([`${NxWorkspace.ownManifest.name}:release-publish`, '@nx/js:release-publish']);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const refuseProject = refuseBySchema(projectSchema, 'project');
-const suggest = (input: string, candidates: readonly string[]) => findClosestMatches(input, candidates, 1).map((name) => `, did you mean ${name}?`).join('');
+const suggest = (input: string, candidates: readonly string[]) =>
+    findClosestMatches(input, candidates, 1)
+        .map((name) => `, did you mean ${name}?`)
+        .join('');
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

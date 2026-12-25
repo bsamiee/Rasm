@@ -31,14 +31,14 @@ const plugin = Plugin({
     technology: 'playwright',
     options: Schema.Struct({ outputPath: Schema.optionalKey(Schema.NonEmptyString) }),
     nodes: (_missed, context) => {
-        const { options, workspaceRoot, commands, nxExecutor, targetName, isProject, relativize, settings, resolveOutput, browserInputs } = context;
+        const { options, workspaceRoot, commands, nxExecutor, targetName, isProject, relativize, readProjectSettings, resolveOutput, browserInputs } = context;
         return (file: string) => {
             const home = posix.dirname(file);
             return isProject(home)
                 ? Effect.gen(function* () {
-                      const { platforms, ...sections } = settings(home);
+                      const { platforms, ...sections } = readProjectSettings(home);
                       const resolvedOutput = UndefinedOr.map(options.outputPath, (template) => resolveOutput(template, home));
-                      const config = yield* Plugin.config({ context, file, worker: import.meta.resolve('#/worker'), reply: Reply, task: { variables: resolvedOutput === undefined ? {} : { PLAYWRIGHT_OUTPUT_DIR: join(workspaceRoot, resolvedOutput) } }, specifiers: ['@playwright/test'], codegen: targetName('codegen') });
+                      const config = yield* Plugin.config({ context, file, module: import.meta.resolve('#/worker'), reply: Reply, task: { variables: resolvedOutput === undefined ? {} : { PLAYWRIGHT_OUTPUT_DIR: join(workspaceRoot, resolvedOutput) } }, specifiers: ['@playwright/test'], codegen: targetName('codegen') });
                       const resolved = config.evaluated;
                       const [tasks, unparsed] = Array.partition(resolved.commands, (command) => Result.mapError(decodeTarget(NX_RUN.exec(command)?.groups), () => command));
                       const suites = resolved.suites.map((suite) => ({ ...suite, testDir: relativize(suite.testDir), outputDir: relativize(suite.outputDir), files: suite.files.flatMap((at) => Option.toArray(Option.liftPredicate(relativize(at), NxWorkspace.isContained))) }));
@@ -105,7 +105,7 @@ const plugin = Plugin({
                               dependsOn,
                               cache: true,
                               ...(resolved.hasWebServer && tasks.length === 0 && { parallelism: false }),
-                              inputs: ['default', ...browserInputs, ...outsideTestDirs, ...config.inputs, ...envInputs, ...rows.flatMap((other) => (other.verb === verb ? [] : [...other.files.difference(files)])).map((at) => NxWorkspace.excluded(home, escapeGlob(at)))],
+                              inputs: ['default', ...browserInputs, ...outsideTestDirs, ...config.inputs, ...envInputs, ...rows.flatMap((other) => (other.verb === verb ? [] : [...other.files.difference(files)])).map((at) => NxWorkspace.exclusion(home, escapeGlob(at)))],
                               outputs: Array.dedupe(outputs.flatMap((at) => (NxWorkspace.isContained(at) ? [NxWorkspace.fileset(at)] : []))),
                               metadata: { description, help: Plugin.help(`${commands().exec} playwright test --help`, '--project', '<name>') },
                           },

@@ -1,7 +1,7 @@
 import { join, posix } from 'node:path';
 import type { CreateNodesContext } from '@nx/devkit';
 import { NxError } from '@rasm/nx/errors';
-import { Reach } from '@rasm/nx/reach';
+import { Traversal } from '@rasm/nx/traversal';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { runProcess } from '@rasm/process/run';
 import { inc, major, minor, minSatisfying, RANGE_PATTERN, validRange } from '@renovatebot/pep440';
@@ -56,11 +56,11 @@ class UvWorkspace {
         const folder = (at: string) => NxWorkspace.normalizeRoot(posix.join(root, NxWorkspace.relativize(workspace.path, at)));
         const locals = Record.getSomes(Record.map(resolution, ({ source }) => Option.map(Option.fromNullishOr(source?.editable ?? source?.virtual ?? source?.directory), folder)));
         const closure = (follows: (source: string) => boolean) => {
-            const { reach } = Reach(
+            const { reachable } = Traversal(
                 Record.keys(resolution),
                 Record.toEntries(resolution).flatMap(([source, { dependencies }]) => (follows(source) ? dependencies.map(({ id }) => [source, id] as const) : [])),
             );
-            return (ids: Iterable<string>) => new Set([...ids, ...reach(ids)]);
+            return (ids: Iterable<string>) => new Set([...ids, ...reachable(ids)]);
         };
         this.id = workspace.id;
         this.stale = stale;
@@ -132,11 +132,11 @@ class UvWorkspace {
                 return runProcess(['uv', 'tree', '--quiet', '--frozen', '--project', '.', '--all-groups', '--format', 'json', '--python-platform', triple, ...Array.fromNullishOr(python).flatMap((version) => ['--python-version', version])], { cwd: folder }).pipe(
                     Effect.flatMap(({ stdout }) => NxWorkspace.decode(Tree, folder)(stdout)),
                     Effect.map(({ resolution }) => {
-                        const { reach } = Reach(
+                        const { reachable } = Traversal(
                             Record.keys(this.resolution),
                             Record.toEntries(this.resolution).flatMap(([source, entry]) => (resolution[source] ?? entry).dependencies.map(({ id }) => [source, id] as const)),
                         );
-                        return { platform, needsBuild, reach };
+                        return { platform, needsBuild, reach: reachable };
                     }),
                 );
             },

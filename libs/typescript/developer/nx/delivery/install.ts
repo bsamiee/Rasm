@@ -5,7 +5,7 @@ import process, { pid } from 'node:process';
 import { runProcess } from '@rasm/process/run';
 import { systemError } from '@rasm/process/system-error';
 import { Array, Effect, Exit, FileSystem, Option, Path, PathFilter, PlatformError, Predicate, Result, Struct } from 'effect';
-import { Runtime } from '#/runtime';
+import { NxRuntime } from '#/runtime';
 import { NxWorkspace } from '#/workspace';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -38,7 +38,7 @@ const replace = Effect.fnUntraced(function* <E = never, R = never>(pairs: readon
     const [root, fs, { basename, dirname, join, relative, resolve, resolveWithin }] = yield* Effect.all([NxWorkspace.Current, FileSystem.FileSystem, Path.Path]);
     const holds = (outer: string, inner: string) => Option.isSome(resolveWithin(outer, relative(outer, inner)));
     const located = (at: string) => Effect.map(fs.realPath(dirname(resolve(at))), (directory) => ({ directory, at: join(directory, basename(resolve(at))) }));
-    const receiver = Option.filter(NxWorkspace.receiver(root), () => prepare === undefined);
+    const receiver = Option.filter(NxWorkspace.callerOnPlatform(root), () => prepare === undefined);
     const [fetches, placed] = Array.partition(pairs, ([source, destination]) =>
         Option.all({ caller: receiver, from: Option.fromUndefinedOr(source) }).pipe(
             Option.filter(({ from }) => holds(root, from) && !holds(root, destination)),
@@ -84,7 +84,7 @@ const replace = Effect.fnUntraced(function* <E = never, R = never>(pairs: readon
         }),
         { concurrency: 'unbounded' },
     );
-    yield* Runtime.hold(NxWorkspace.dataDirectory(root, 'install.lock'));
+    yield* NxRuntime.lock(NxWorkspace.dataDirectory(root, 'install.lock'));
     yield* Effect.forEach(
         staged,
         Effect.fnUntraced(function* ({ at, folder, artifact, previous, made }) {

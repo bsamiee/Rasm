@@ -4,7 +4,7 @@ import { arch, platform } from 'node:process';
 import { fileURLToPath } from 'node:url';
 import { escapeGlob, hashArray } from '@nx/devkit';
 import { NxError } from '@rasm/nx/errors';
-import { Runtime } from '@rasm/nx/runtime';
+import { NxRuntime } from '@rasm/nx/runtime';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { runProcess } from '@rasm/process/run';
 import { Boolean, Cache, Config, Effect, FileSystem, Iterable, Option, Schema, Stream, Struct } from 'effect';
@@ -56,7 +56,7 @@ const locateEvaluator = Effect.fnUntraced(function* (workspaceRoot: string) {
             yield* runProcess([dotnet, 'publish', PROJECT, '--artifacts-path', join(stage, 'artifacts'), '--output', output, '-consoleLoggerParameters:ErrorsOnly;NoSummary', ...options], { cwd, env: ENVIRONMENT }).pipe(Effect.catchTag('ProcessError', (failed) => failed.withOutput({ stderr: failed.stdout })));
             yield* fs.rename(output, directory);
         });
-        yield* Runtime.hold(`${directory}.lock`).pipe(Effect.andThen(Effect.when(publish, absent)), Effect.when(absent));
+        yield* NxRuntime.lock(`${directory}.lock`).pipe(Effect.andThen(Effect.when(publish, absent)), Effect.when(absent));
         return { dotnet, binary, sources, installed: [] };
     });
     return yield* editable ? Effect.scoped(published) : shipped;

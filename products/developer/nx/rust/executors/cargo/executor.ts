@@ -4,7 +4,7 @@ import { pathToFileURL } from 'node:url';
 import { createProjectFileMapUsingProjectGraph } from '@nx/devkit';
 import type { BatchExecutorTaskResult } from '@nx/devkit/internal';
 import { executor } from '@rasm/nx/executor';
-import { Reach } from '@rasm/nx/reach';
+import { Traversal } from '@rasm/nx/traversal';
 import { Array, Cause, Clock, Console, Effect, Equal, Match, Number, Option, Record, Result, Schema, Stream, String, Struct } from 'effect';
 import { ChildProcess, ChildProcessSpawner, CommandLine } from 'effect/process';
 
@@ -120,7 +120,7 @@ const runCargo = executor.batch(
                             const proven = hasSuites ? partArgs.length > 0 || own.some(Struct.get('tested')) : code === 0 || (launch.channels === undefined && group.length > 1 && events.some(Struct.get('buildFailed')) && own.some(Struct.get('built')));
                             const empty = code === 0 && !proven;
                             const failed = empty || own.some((event) => event.failed || (event.warned && task.warnings === 'deny'));
-                            const passed = !failed && proven && (failingProjects.size === 0 || failingProjects.isDisjointFrom(new Set(Reach.from([task.project], (project) => (projectGraph.dependencies[project] ?? []).map(Struct.get('target')), true))));
+                            const passed = !failed && proven && (failingProjects.size === 0 || failingProjects.isDisjointFrom(new Set(Traversal.from([task.project], (project) => (projectGraph.dependencies[project] ?? []).map(Struct.get('target')), true))));
                             const output = Array.dedupe([...task.output, ...own.flatMap(Struct.get('output')), ...(empty ? [`${task.project}: no tests to run\n`] : [])]);
                             return { ...task, failed, passed, output, startTime: Number.min(task.startTime, startTime), endTime: own.at(-1)?.at ?? ended };
                         });

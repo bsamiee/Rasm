@@ -16,8 +16,8 @@ const Reply = Schema.Struct({ label: Schema.String, value: Schema.Int });
 
 const dataConfig = (label: string) => `import data from './data.json' with { type: 'json' };\n\nexport default () => ({ label: '${label}', value: data.value });\n`;
 const test = Workspace.it.extend('evaluateConfig', ({ workspace }) => {
-    const worker = pathToFileURL(join(workspace.write({ 'worker.mjs': "import { pathToFileURL } from 'node:url';\n\nexport const handle = async ({ entry }) => (await import(pathToFileURL(entry).href)).default();\n" }).root, 'worker.mjs')).href;
-    return (file: string) => Effect.runPromise(evaluate({ worker, reply: Reply, source: { workspaceRoot: workspace.root, file } }));
+    const module = pathToFileURL(join(workspace.write({ 'worker.mjs': "import { pathToFileURL } from 'node:url';\n\nexport const handle = async ({ entry }) => (await import(pathToFileURL(entry).href)).default();\n" }).root, 'worker.mjs')).href;
+    return (file: string) => Effect.runPromise(evaluate({ module, reply: Reply, source: { workspaceRoot: workspace.root, file } }));
 });
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -69,7 +69,7 @@ describe('evaluate', () => {
                 "import { pathToFileURL } from 'node:url';\n\nexport const handle = async ({ entry, mutate }) => {\n    const { default: seen } = await import(pathToFileURL(entry).href);\n    const leaked = process.env.WORKER_LEAK ?? 'clean';\n    process.env.WORKER_LEAK = mutate ? 'leaked' : leaked;\n    return { label: `${seen}:${leaked}`, value: 1 };\n};\n",
             'a/#100% ready.mjs': "export default process.env.WORKER_STAGE ?? 'unset';\n",
         });
-        const run = (task: Record<string, unknown>) => Effect.runPromise(evaluate({ worker: pathToFileURL(join(workspace.root, 'variables.mjs')).href, reply: Reply, source: { workspaceRoot: workspace.root, file: 'a/#100% ready.mjs' }, task }));
+        const run = (task: Record<string, unknown>) => Effect.runPromise(evaluate({ module: pathToFileURL(join(workspace.root, 'variables.mjs')).href, reply: Reply, source: { workspaceRoot: workspace.root, file: 'a/#100% ready.mjs' }, task }));
 
         vi.stubEnv('WORKER_STAGE', 'first');
         const first = await run({ mutate: true });
@@ -86,7 +86,7 @@ describe('evaluate', () => {
     ])('fails naming the config where its worker $case', async ({ worker, reason }, { workspace }) => {
         workspace.write({ 'refusing.mjs': worker, 'a/config.mjs': 'export default {};\n' });
 
-        const failure = await Effect.runPromise(evaluate({ worker: pathToFileURL(join(workspace.root, 'refusing.mjs')).href, reply: Reply, source: { workspaceRoot: workspace.root, file: 'a/config.mjs' } }))
+        const failure = await Effect.runPromise(evaluate({ module: pathToFileURL(join(workspace.root, 'refusing.mjs')).href, reply: Reply, source: { workspaceRoot: workspace.root, file: 'a/config.mjs' } }))
             .then(() => undefined)
             .catch((error: unknown) => error);
 

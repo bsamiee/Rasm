@@ -45,7 +45,7 @@ class Engine extends Data.Class<{ readonly project: string; readonly root: strin
                     Effect.orElseSucceed(() => '/Applications/Xcode.app/Contents/Developer'),
                 );
                 const files = [resolve(developer, '..', 'version.plist'), join(root, 'Engine', 'Config', 'Mac', 'Mac_SDK.json')];
-                return { text: Array.getSomes(yield* Effect.forEach(files, NxWorkspace.read, { concurrency: 'unbounded' })).join('\n'), stampFiles: [link, ...files] };
+                return { text: Array.getSomes(yield* Effect.forEach(files, NxWorkspace.readOptional, { concurrency: 'unbounded' })).join('\n'), stampFiles: [link, ...files] };
             }),
         },
         linux: {
@@ -56,7 +56,7 @@ class Engine extends Data.Class<{ readonly project: string; readonly root: strin
             compiler: Effect.fnUntraced(function* (root: string) {
                 const multiarch = yield* Config.option(Config.NonEmptyString('LINUX_MULTIARCH_ROOT'));
                 const file = Option.match(multiarch, { onSome: (folder) => join(folder, 'ToolchainVersion.txt'), onNone: () => join(root, 'Engine', 'Config', 'Linux', 'Linux_SDK.json') });
-                const content = yield* NxWorkspace.read(file);
+                const content = yield* NxWorkspace.readOptional(file);
                 return { text: Option.getOrElse(content, () => Option.match(multiarch, { onSome: basename, onNone: () => '' })), stampFiles: [file] };
             }),
         },

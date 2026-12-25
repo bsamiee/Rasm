@@ -226,7 +226,7 @@ const plugin = Plugin({
                 const leaves = memberRoots.has(member.root) && !parents.has(member.root) ? [member.root] : [];
                 const others = isUvRoot ? projects.filter((o) => o.root !== member.root) : [];
                 const otherRoots = new Set(others.map(Struct.get('root')));
-                const namedInput = context.input(member.root);
+                const namedInput = context.namedInput(member.root);
                 const environment = (tool: string, { matches = PYTHON, groupName, pooled = false, alone = false }: { readonly matches?: readonly string[]; readonly groupName?: string; readonly pooled?: boolean; readonly alone?: boolean } = {}) =>
                     Option.gen(function* () {
                         const toolPackages = new Set((yield* Option.fromUndefinedOr(providers.get(tool))).map(Struct.get('id')));
@@ -462,7 +462,7 @@ const plugin = Plugin({
                         .flatMap((id) => Array.fromNullishOr(locals[id])),
                 )
                     .filter((at) => at !== member.root && knownRoots.has(at))
-                    .map(NxWorkspace.projectAt);
+                    .map(NxWorkspace.projectSelector);
                 const checkTargets = [
                     ...(isUvRoot
                         ? [{ technology: 'uv', target: { executor: context.nxExecutor('run'), cache: true, options: { commands: [{ command: ['uv', 'lock', '--check', '--project', '.'], cwd: root }] }, inputs: lockedInputs, metadata: { help: Plugin.help('uv lock --help', '--offline') } } satisfies TargetConfiguration }]
@@ -565,7 +565,7 @@ const plugin = Plugin({
                     project: { name: projectName, ...(versioned && { release: { version: { versionActionsOptions: { lock } } } }), ...(linked.length > 0 && { implicitDependencies: linked }), targets: [...checkTargets, ...upgrade, ...build, ...install, ...publish, ...test, ...bench] },
                 };
             });
-            const ownerDependencies = defined.flatMap(Struct.get('ownerChecks')).map((target) => ({ projects: [NxWorkspace.projectAt(root)], target }));
+            const ownerDependencies = defined.flatMap(Struct.get('ownerChecks')).map((target) => ({ projects: [NxWorkspace.projectSelector(root)], target }));
             const sharedPatterns = root === shallowest ? [] : Array.dedupe(defined.flatMap(Struct.get('sharedEnvs'))).map((at) => Glob.escape(at));
             return {
                 sources: [posix.join(root, 'uv.toml'), ...tables.keys()].map(escapeGlob),

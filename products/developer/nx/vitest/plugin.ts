@@ -39,7 +39,7 @@ const plugin = Plugin({
     glob: Plugin.configFile('{vite,vitest}'),
     options: Schema.Struct({ outputPath: Schema.optionalKey(Schema.NonEmptyString) }),
     nodes: (_missed, context) => {
-        const { workspaceRoot, configFiles, nxJsonConfiguration, options, commands, executor, targetName, isProject, input, settings, relativize, resolveOutput, glob, platformInput, browserInputs, readDeclaredTargets, readJson } = context;
+        const { workspaceRoot, configFiles, nxJsonConfiguration, options, commands, executor, targetName, isProject, namedInput, readProjectSettings, relativize, resolveOutput, glob, platformInput, browserInputs, readDeclaredTargets, readJson } = context;
         const testRootInput = 'test' in (nxJsonConfiguration.namedInputs ?? {}) ? 'test' : 'default';
         const configured = new Set(configFiles.map((at) => posix.dirname(at)));
         const manifests = buildPackageJsonPatterns(workspaceRoot, (at) => readJsonFile<PackageJson>(join(workspaceRoot, at))).positive;
@@ -50,7 +50,7 @@ const plugin = Plugin({
             return !isVitestFile && configFiles.some((other) => posix.dirname(other) === folder && posix.parse(other).name === 'vitest.config')
                 ? {}
                 : Effect.gen(function* () {
-                      const config = yield* Plugin.config({ context, file, worker: import.meta.resolve('#/worker'), reply: Reply, specifiers: isVitestFile ? ['vitest'] : ['vitest', 'vite'] });
+                      const config = yield* Plugin.config({ context, file, module: import.meta.resolve('#/worker'), reply: Reply, specifiers: isVitestFile ? ['vitest'] : ['vitest', 'vite'] });
                       return yield* Option.match(config.evaluated.suite, {
                           onNone: () => Effect.succeed({ sources: config.sources, installed: config.installed, environment: ['NODE_ENV'] }),
                           onSome: Effect.fnUntraced(function* (suite) {
@@ -80,7 +80,7 @@ const plugin = Plugin({
                                   (root) =>
                                       isProject(root) &&
                                       !listedRoots.has(root) &&
-                                      !settings(root).platforms.some((system) => system === process.platform) &&
+                                      !readProjectSettings(root).platforms.some((system) => system === process.platform) &&
                                       Option.exists(
                                           Array.findFirst(NxWorkspace.ancestors(posix.join(root, 'package.json')), (at) => configured.has(at)),
                                           (nearest) => nearest === folder,
@@ -121,10 +121,10 @@ const plugin = Plugin({
                               );
                               const projectNodes = prepared.map(({ root, group, setup, loadedConfigFiles, benches, tests }) => {
                                   const output = UndefinedOr.map(options.outputPath, (template) => resolveOutput(template, root));
-                                  const { host, platforms, implicitDependencies } = settings(root);
+                                  const { host, platforms, implicitDependencies } = readProjectSettings(root);
                                   const hosted = host !== undefined && host !== 'browser';
                                   const { packages, installed } = Plugin.imports({ workspaceRoot, file, files: loadedConfigFiles.filter((at) => existsSync(join(workspaceRoot, at))), specifiers: ['vitest'] });
-                                  const configInput = Plugin.configInputs({ workspaceRoot, root, input: input(root), loaded: loadedConfigFiles, packages, folders: [root, ...setup.map(posix.dirname)], codegen: targetName('codegen') });
+                                  const configInput = Plugin.configInputs({ workspaceRoot, root, input: namedInput(root), loaded: loadedConfigFiles, packages, folders: [root, ...setup.map(posix.dirname)], codegen: targetName('codegen') });
                                   const sharedInputs = [...group.flatMap(({ home }) => (home !== root && NxWorkspace.isContained(home) ? NxWorkspace.filesIn(home) : [])), ...triggers.map((trigger) => posix.join('{workspaceRoot}', trigger)), ...configInput.inputs, { env: 'NODE_ENV' }];
                                   const systemInputs = (providers: readonly string[]) => (providers.length > 0 || host === 'browser' ? browserInputs : [platformInput]);
                                   const benched = benches.filter((patterns) => patterns.files.length > 0);
@@ -158,7 +158,7 @@ const plugin = Plugin({
                                                   options: stated,
                                                   cache: !hosted,
                                                   dependsOn: [...configInput.dependsOn, ...buildDeps],
-                                                  inputs: [testRootInput, ...sharedInputs, ...systemInputs(providers), ...excluded.map((at) => NxWorkspace.excluded(root, at))],
+                                                  inputs: [testRootInput, ...sharedInputs, ...systemInputs(providers), ...excluded.map((at) => NxWorkspace.exclusion(root, at))],
                                                   outputs: written.flatMap((at) => (Array.isReadonlyArrayEmpty(Array.intersection(written, NxWorkspace.ancestors(at))) ? [NxWorkspace.fileset(at)] : [])),
                                                   metadata: { ...(hosted && { description: `Runs ${host} host tests of ${root}` }), help: Plugin.help(`${commands().exec} vitest run --help`, '--reporter', 'verbose') },
                                               },

@@ -1,7 +1,7 @@
 import { homedir } from 'node:os';
 import { basename, join, normalize, resolve } from 'node:path';
 import { executor } from '@rasm/nx/executor';
-import { Runtime } from '@rasm/nx/runtime';
+import { NxRuntime } from '@rasm/nx/runtime';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { runProcess } from '@rasm/process/run';
 import { Array, Cause, Console, Context, DateTime, Effect, FileSystem, Layer, Option, PathFilter, Schema, String, Struct, UndefinedOr } from 'effect';
@@ -61,7 +61,7 @@ const install = executor(
                 const native = yield* Effect.cached(Effect.promise(() => import('@rasm/darwin/launchd')).pipe(Effect.flatMap(({ Launchd }) => Effect.map(Layer.build(Launchd.layer), Context.get(Launchd)))));
                 const fs = yield* FileSystem.FileSystem;
                 const folders = Array.dedupe(runs.flatMap(({ folder }) => Array.fromNullishOr(folder)).map((at) => resolve(root, at))).toSorted();
-                yield* Effect.forEach(folders, (at) => Runtime.hold(`${at}.lock`), { discard: true });
+                yield* Effect.forEach(folders, (at) => NxRuntime.lock(`${at}.lock`), { discard: true });
                 const builds = yield* Effect.forEach(
                     runs,
                     Effect.fnUntraced(function* ({ run, folder: configured }, index) {

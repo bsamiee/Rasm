@@ -2,7 +2,7 @@ import { basename, dirname, extname, join, relative, resolve } from 'node:path';
 import { install } from '@rasm/nx/delivery/install';
 import { NxError } from '@rasm/nx/errors';
 import { executor } from '@rasm/nx/executor';
-import { Runtime } from '@rasm/nx/runtime';
+import { NxRuntime } from '@rasm/nx/runtime';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { Array, Duration, Effect, FileSystem, Option, Schema, Sink, Stdio, Stream, String, Struct, UndefinedOr } from 'effect';
 import { runSanitized } from '#/run-sanitized';
@@ -18,7 +18,7 @@ const Invocation = Schema.String.pipe(Schema.NonEmptyArray);
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const readInvocations = Effect.fnUntraced(function* (...logs: readonly string[]) {
-    const texts = yield* Effect.forEach(logs, NxWorkspace.read);
+    const texts = yield* Effect.forEach(logs, NxWorkspace.readOptional);
     const lines = texts.flatMap((text) =>
         Option.getOrElse(text, () => '')
             .split('\n')
@@ -28,7 +28,7 @@ const readInvocations = Effect.fnUntraced(function* (...logs: readonly string[])
     const records = yield* Effect.forEach(
         newest,
         ([list, line]) =>
-            Effect.map(NxWorkspace.read(list), (text) => ({
+            Effect.map(NxWorkspace.readOptional(list), (text) => ({
                 line,
                 sources: Option.getOrElse(text, () => '')
                     .split('\n')
@@ -114,7 +114,7 @@ const run = executor(
             yield* compiled;
             return records.flatMap(Struct.get('sources'));
         }, Effect.scoped);
-        const withLock = <A, E, R>(at: string, body: Effect.Effect<A, E, R>) => fs.makeDirectory(dirname(at), { recursive: true }).pipe(Effect.andThen(Runtime.hold(`${at}.lock`)), Effect.andThen(body), Effect.scoped);
+        const withLock = <A, E, R>(at: string, body: Effect.Effect<A, E, R>) => fs.makeDirectory(dirname(at), { recursive: true }).pipe(Effect.andThen(NxRuntime.lock(`${at}.lock`)), Effect.andThen(body), Effect.scoped);
         const refresh = record?.runs ?? runs;
         const refreshLog = Effect.fnUntraced(function* (at: string) {
             const update = Effect.flatMap(readCurrent(at), Option.match({ onSome: (held) => Effect.succeed(held), onNone: () => writeLog(at, refresh) }));

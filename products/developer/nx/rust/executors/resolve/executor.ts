@@ -3,7 +3,7 @@ import { hashArray } from '@nx/devkit';
 import { hashObject } from '@nx/devkit/internal';
 import { NxError } from '@rasm/nx/errors';
 import { executor } from '@rasm/nx/executor';
-import { Reach } from '@rasm/nx/reach';
+import { Traversal } from '@rasm/nx/traversal';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { runProcess } from '@rasm/process/run';
 import { Array, Effect, FileSystem, Record, Schema, Struct } from 'effect';
@@ -67,7 +67,7 @@ const resolveUnits = executor(
                     Effect.fromNullishOr(identities.get(pkg_id)).pipe(Effect.mapBoth({ onFailure: () => NxError.of({ _tag: 'Missing', expected: `cargo metadata package ${pkg_id}` }, lockfile), onSuccess: ({ folder, digest }) => ({ folder, dependencies, key: hashObject({ ...unit, digest }) }) })),
                 );
                 const digests = compiled.map(({ key, dependencies }) => hashObject({ key, dependencies: dependencies.map(({ index, ...edge }) => hashObject({ ...edge, key: compiled[index]?.key })).toSorted() }));
-                const graph = Reach(
+                const graph = Traversal(
                     [...units.keys()],
                     units.flatMap(({ dependencies }, source) => dependencies.map(({ index }) => [source, index] as const)),
                 );
@@ -81,7 +81,7 @@ const resolveUnits = executor(
                                     hashArray([
                                         shared,
                                         ...graph
-                                            .reach(own)
+                                            .reachable(own)
                                             .flatMap((index) => Array.fromNullishOr(digests[index]))
                                             .toSorted(),
                                     ]),

@@ -69,7 +69,7 @@ const runAutomation = Effect.fnUntraced(function* (root: string, name: string, f
             const log = join(reports, `${host}.log`);
             const saved = yield* editor.saved;
             const crashes = Effect.map(
-                Effect.forEach([saved, join(dirname(editor.project), 'Saved')], (at) => Effect.map(NxWorkspace.list(join(at, 'Crashes')), (entries) => entries.map((entry) => join(at, 'Crashes', entry))), { concurrency: 'unbounded' }),
+                Effect.forEach([saved, join(dirname(editor.project), 'Saved')], (at) => Effect.map(NxWorkspace.listOptional(join(at, 'Crashes')), (entries) => entries.map((entry) => join(at, 'Crashes', entry))), { concurrency: 'unbounded' }),
                 Array.flatten,
             );
             yield* fs.remove(reports, { recursive: true, force: true });

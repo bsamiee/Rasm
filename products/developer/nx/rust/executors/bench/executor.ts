@@ -4,7 +4,7 @@ import { hashArray } from '@nx/devkit';
 import { BenchmarkError } from '@rasm/benchmark/errors';
 import { benchmarkExecutor } from '@rasm/benchmark/executor';
 import type { Suite } from '@rasm/benchmark/suite';
-import { Runtime } from '@rasm/nx/runtime';
+import { NxRuntime } from '@rasm/nx/runtime';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { runProcess } from '@rasm/process/run';
 import { Array, Effect, FileSystem, Option, Record, Result, Schema, Struct } from 'effect';
@@ -66,7 +66,7 @@ const installRunner = Effect.fnUntraced(function* ({ at, environment }: Side) {
         yield* fs.remove(runner, { recursive: true, force: true });
         yield* fs.rename(staged, runner);
     });
-    yield* Runtime.hold(`${runner}.lock`).pipe(
+    yield* NxRuntime.lock(`${runner}.lock`).pipe(
         Effect.andThen(
             Effect.when(
                 install,

@@ -7,7 +7,7 @@ import { Array, Effect, FileSystem, Record, Result, Schema, String, Struct } fro
 import { UserDirectories } from 'effect/persistence';
 import { cacheDirectoryForWorkspace, resolveSharedDataLocation } from 'nx/src/utils/cache-directory';
 import { getBaseRef } from 'nx/src/utils/command-line-utils';
-import { Runtime } from '#/runtime';
+import { NxRuntime } from '#/runtime';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -24,7 +24,7 @@ const environmentIn = ({ root, tree }: { readonly root: string; readonly tree: s
         return mapped === value ? Result.failVoid : Result.succeed(mapped);
     });
 
-const checkouts = Object.assign(
+const checkOutMergeBase = Object.assign(
     Effect.fnUntraced(function* (
         { root, nxJsonConfiguration, projectName = '', targetName = '', configurationName }: Pick<ExecutorContext, 'root' | 'nxJsonConfiguration'> & Partial<Record<'projectName' | 'targetName' | 'configurationName', string | undefined>>,
         { base = getBaseRef(nxJsonConfiguration) }: { readonly base?: string | undefined } = {},
@@ -33,7 +33,7 @@ const checkouts = Object.assign(
         const tree = location.share === 'user' ? join(yield* UserDirectories.make().cache('merge-base'), location.dirName) : join(dirname(cacheDirectoryForWorkspace(root)), 'merge-base');
         const environment = environmentIn({ root, tree });
         const inside = { cwd: tree, env: { ...environment, NX_CACHE_DIRECTORY: undefined, NX_WORKSPACE_DATA_DIRECTORY: undefined, NX_PROJECT_GRAPH_CACHE_DIRECTORY: undefined, CALLER_PLATFORM: undefined } };
-        yield* Runtime.hold(`${tree}.lock`);
+        yield* NxRuntime.lock(`${tree}.lock`);
         const sha = yield* Effect.gen(function* () {
             const fs = yield* FileSystem.FileSystem;
             const commit = (yield* runProcess(['git', 'merge-base', '--', 'HEAD', base], { cwd: root })).stdout.trim();
@@ -67,7 +67,7 @@ const checkouts = Object.assign(
                 { discard: true },
             );
             return commit;
-        }).pipe(Runtime.provide);
+        }).pipe(NxRuntime.provide);
         return { base: { root: tree, environment, sha }, head: { root, environment: {} } };
     }),
     { environmentIn, options: { base: Schema.optionalKey(Schema.NonEmptyString).annotate({ description: 'Ref whose merge base with HEAD the run measures against, defaulting to the nx.json base' }) } },
@@ -75,4 +75,4 @@ const checkouts = Object.assign(
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { checkouts };
+export { checkOutMergeBase };

@@ -7,8 +7,8 @@ import process, { execPath } from 'node:process';
 import { fileURLToPath } from 'node:url';
 import { type ExecutorContext, type NxJsonConfiguration, type NxPlugin, type ProjectGraph, readJsonFile, readProjectsConfigurationFromProjectGraph, readTargetOptions, type Target, type TaskGraph, type TaskGraphExecutor, type Tree, workspaceRoot } from '@nx/devkit';
 import { type FileMapCache, getExecutorNameForTask, getLastValueFromAsyncIterableIterator, readNxJsonFromDisk } from '@nx/devkit/internal';
-import { Reach } from '@rasm/nx/reach';
-import { Runtime } from '@rasm/nx/runtime';
+import { NxRuntime } from '@rasm/nx/runtime';
+import { Traversal } from '@rasm/nx/traversal';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { ProcessError } from '@rasm/process/errors';
 import { runProcess } from '@rasm/process/run';
@@ -44,14 +44,14 @@ const DEFAULT_PLUGINS = [await import('nx/src/plugins/package-json'), ProjectJso
 // --- [EXECUTORS] -----------------------------------------------------------------------
 
 const packages = Record.fromEntries(
-    [NxWorkspace.library.name, ...(readNxJsonFromDisk(workspaceRoot).plugins ?? []).map((entry) => (Predicate.isString(entry) ? entry : entry.plugin))].flatMap((name) =>
+    [NxWorkspace.ownManifest.name, ...(readNxJsonFromDisk(workspaceRoot).plugins ?? []).map((entry) => (Predicate.isString(entry) ? entry : entry.plugin))].flatMap((name) =>
         Array.fromNullishOr(NxWorkspace.findManifest(name, join(workspaceRoot, 'package.json')))
             .map((manifest) => ({ manifest, root: relative(workspaceRoot, dirname(realpathSync(manifest))) }))
             .filter(({ root }) => NxWorkspace.isWorkspacePath(root))
             .map(({ manifest, root }) => [name, { root, metadata: getMetadataFromPackageJson(readJsonFile(manifest), true) }] as const),
     ),
 );
-resolveImplementation('./dist/executors/run/executor', dirname(fileURLToPath(import.meta.resolve('@rasm/nx/package.json'))), NxWorkspace.library.name, packages);
+resolveImplementation('./dist/executors/run/executor', dirname(fileURLToPath(import.meta.resolve('@rasm/nx/package.json'))), NxWorkspace.ownManifest.name, packages);
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -207,12 +207,12 @@ class Workspace {
 
     run(...call: Parameters<Workspace['spawned']>) {
         const [file, args, { cwd, env, timeout }] = this.spawned(...call);
-        return Runtime(runProcess([file, ...args], { cwd, env, extendEnv: false }).pipe(Effect.timeout(timeout)));
+        return NxRuntime(runProcess([file, ...args], { cwd, env, extendEnv: false }).pipe(Effect.timeout(timeout)));
     }
 
     // --- [GRAPH]
 
-    graph<T>({ name = NxWorkspace.library.name, createNodes, createDependencies }: Partial<Pick<NxPlugin<T>, 'name'>> & Pick<NxPlugin<T>, 'createNodes' | 'createDependencies'>, options?: T, previous?: ProjectGraph): Promise<ProjectGraph> {
+    graph<T>({ name = NxWorkspace.ownManifest.name, createNodes, createDependencies }: Partial<Pick<NxPlugin<T>, 'name'>> & Pick<NxPlugin<T>, 'createNodes' | 'createDependencies'>, options?: T, previous?: ProjectGraph): Promise<ProjectGraph> {
         const attempt = <A>(step: () => Promise<A>) =>
             Effect.tryPromise({
                 try: step,
@@ -357,7 +357,7 @@ class Workspace {
             const results = await globalThis.Array.fromAsync(executor(stamped, options, {}, context), ({ task, result }): readonly [string, R] => [task, result]);
             const [passed, failed] = Array.partition(results, ([task, { success }]) => (success ? Result.succeed(task) : Result.fail(task)));
             const dependents = calculateReverseDeps(stamped);
-            const left = removeTasksFromTaskGraph(stamped, [...passed, ...Reach.from(failed, (task) => dependents[task] ?? [])]);
+            const left = removeTasksFromTaskGraph(stamped, [...passed, ...Traversal.from(failed, (task) => dependents[task] ?? [])]);
             return results.length === 0 || Record.isEmptyRecord(left.tasks) ? results : [...results, ...(await complete(left))];
         };
         return this.capture(() => complete(taskGraph)).then(Record.fromEntries);

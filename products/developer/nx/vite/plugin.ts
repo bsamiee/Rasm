@@ -39,7 +39,7 @@ const plugin = Plugin({
     technology: 'vite',
     options: Schema.Struct({ outputPath: Schema.optionalKey(Schema.NonEmptyString) }),
     nodes: Effect.fnUntraced(function* (_missed, context) {
-        const { options, workspaceRoot, commands, targetName, isProject, input, readJson, settings, relativize, resolveOutput, glob, generatorAt, codegen } = context;
+        const { options, workspaceRoot, commands, targetName, isProject, namedInput, readJson, readProjectSettings, relativize, resolveOutput, glob, generatorAt, codegen } = context;
         const contained = (at: string) => Option.liftPredicate(relativize(at), NxWorkspace.isContained);
         const packages = yield* Cache.make({
             capacity: Infinity,
@@ -61,16 +61,16 @@ const plugin = Plugin({
             return isProject(root)
                 ? Effect.gen(function* () {
                       const outDir = UndefinedOr.map(options.outputPath, (template) => posix.relative(root, resolveOutput(template, root)) || '.');
-                      const { platforms, implicitDependencies, ...sections } = settings(root);
+                      const { platforms, implicitDependencies, ...sections } = readProjectSettings(root);
                       const build = targetName('build');
-                      const { evaluated, ...config } = yield* Plugin.config({ context, file, worker: import.meta.resolve('#/worker'), reply: Reply, specifiers: ['vite'], task: { environment: getGraphTimeDotEnvForTask(root, build), ...(outDir !== undefined && { outDir }) }, codegen: targetName('codegen') });
+                      const { evaluated, ...config } = yield* Plugin.config({ context, file, module: import.meta.resolve('#/worker'), reply: Reply, specifiers: ['vite'], task: { environment: getGraphTimeDotEnvForTask(root, build), ...(outDir !== undefined && { outDir }) }, codegen: targetName('codegen') });
                       const { workspace } = Plugin.imports({ workspaceRoot, file, files: evaluated.loaded, specifiers: NxWorkspace.dependencyNames(sections) });
                       const linked = yield* Effect.forEach(
                           workspace.filter((held) => held.root !== root && isProject(held.root)),
                           (held) => Cache.get(packages, held.root),
                           { concurrency: 'unbounded' },
                       );
-                      const prerequisites = [...implicitDependencies, ...linked.filter(Struct.get('needsBuild')).map((held) => NxWorkspace.projectAt(held.root))];
+                      const prerequisites = [...implicitDependencies, ...linked.filter(Struct.get('needsBuild')).map((held) => NxWorkspace.projectSelector(held.root))];
                       const prerequisiteDeps = prerequisites.length > 0 ? [{ projects: prerequisites, target: build }] : [];
                       const outDirArgs = outDir === undefined ? [] : ['--outDir', outDir];
                       const { files, keys } = evaluated.building;
@@ -87,7 +87,7 @@ const plugin = Plugin({
                                             dependsOn: [...config.dependsOn, ...prerequisiteDeps],
                                             cache: true,
                                             inputs: [
-                                                input(root),
+                                                namedInput(root),
                                                 ...config.inputs,
                                                 ...files
                                                     .filter(existsSync)

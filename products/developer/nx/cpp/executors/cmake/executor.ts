@@ -1,7 +1,7 @@
 import { join } from 'node:path';
 import { NxError } from '@rasm/nx/errors';
 import { executor } from '@rasm/nx/executor';
-import { Reach } from '@rasm/nx/reach';
+import { Traversal } from '@rasm/nx/traversal';
 import { ProcessError } from '@rasm/process/errors';
 import { runProcess } from '@rasm/process/run';
 import { Array, Cause, Deferred, Effect, Equal, Exit, FileSystem, Option, Result, Schema, Stream, String, Struct } from 'effect';
@@ -20,7 +20,7 @@ const runCmake = executor.batch(
     (tasks, { root, taskGraph }) => {
         const byId = new Map(tasks.map((task) => [task.id, task] as const));
         const required = (task: (typeof tasks)[number]) => (taskGraph?.dependencies[task.id] ?? []).flatMap(({ id }) => Array.fromNullishOr(byId.get(id)));
-        const steps = Reach(
+        const steps = Traversal(
             tasks,
             tasks.flatMap((task) => required(task).map((dependency) => [dependency, task] as const)),
         )
