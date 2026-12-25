@@ -19,7 +19,7 @@ public struct CardGroupBoxStyle: GroupBoxStyle {
 
     public func makeBody(configuration: Configuration) -> some View {
         VStack(alignment: .leading, spacing: theme.spacing.item) {
-            configuration.label.font(theme.typography.headline).foregroundStyle(theme.colors.primary).accessibilityAddTraits(.isHeader)
+            configuration.label.textRole(.headline).foregroundStyle(theme.colors.primary).accessibilityAddTraits(.isHeader)
             configuration.content.frame(maxWidth: .infinity, alignment: .leading)
         }.padding(theme.spacing.contentPadding).surface(tier, in: theme.surfaceShape(.card))
     }
@@ -36,7 +36,7 @@ public struct ReadableFormStyle: FormStyle {
         VStack(alignment: .leading, spacing: theme.spacing.section) {
             ForEach(sections: configuration.content) { section in
                 VStack(alignment: .leading, spacing: theme.spacing.xs) {
-                    section.header.font(theme.typography.headline).foregroundStyle(theme.colors.primary).accessibilityAddTraits(.isHeader)
+                    section.header.textRole(.headline).foregroundStyle(theme.colors.primary).accessibilityAddTraits(.isHeader)
                     DividedStack { section.content }.padding(theme.spacing.contentPadding).surface(.opaque(.raisedSurface), in: theme.surfaceShape(.card))
                     section.footer.font(theme.typography.footnote).foregroundStyle(theme.colors.secondary)
                 }
@@ -109,7 +109,7 @@ public struct HeaderDisclosureGroupStyle: DisclosureGroupStyle {
     private func header(_ configuration: Configuration, @ContentBuilder indicator: () -> some View) -> some View {
         HStack(spacing: theme.spacing.xs) {
             edge == .leading ? indicator() : nil
-            configuration.label.font(theme.typography.headline).foregroundStyle(theme.colors.primary)
+            configuration.label.textRole(.headline).foregroundStyle(theme.colors.primary)
             Spacer(minLength: 0)
             edge == .trailing ? indicator() : nil
         }

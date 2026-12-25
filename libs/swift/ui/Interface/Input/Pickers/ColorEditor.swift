@@ -165,7 +165,7 @@ struct ColorPanel: View {
         HStack(spacing: theme.spacing.xs) {
             ColorPicker(selection: $color.binding.swiftUI(in: appearance, supportsOpacity: options.supportsOpacity), supportsOpacity: options.supportsOpacity) { title }.labelsHidden()
             VStack(alignment: .leading, spacing: 1) {
-                title.font(theme.typography.headline).foregroundStyle(.theme(.primary))
+                title.textRole(.headline).foregroundStyle(.theme(.primary))
                 let readings = zip(planeParts + [.angle(Text("Hue", bundle: .module))], [point.value.x, point.value.y, hue.value.x]).map { part, value in part.describe(value, locale) }
                 HStack(spacing: theme.spacing.xs) { ForEach(readings.enumerated(), id: \.offset) { _, reading in reading } }.font(theme.typography.caption2).monospacedDigit().foregroundStyle(
                     .theme(.secondary)

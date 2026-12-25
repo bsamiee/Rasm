@@ -58,7 +58,7 @@ public struct GuidedFlow<ID: Hashable & Sendable, StepContent: View>: View {
                     HStack(alignment: .firstTextMidline, spacing: theme.spacing.sm) {
                         step.systemImage.map { name in Image(systemName: name).font(theme.typography.title2).foregroundStyle(theme.colors.accent).accessibilityHidden(true) }
                         VStack(alignment: .leading, spacing: theme.spacing.xxs) {
-                            Text(step.title).font(theme.typography.title2).foregroundStyle(theme.colors.primary).accessibilityAddTraits(.isHeader).accessibilityFocused($isTitleFocused)
+                            Text(step.title).textRole(.title2).foregroundStyle(theme.colors.primary).accessibilityAddTraits(.isHeader).accessibilityFocused($isTitleFocused)
                             step.subtitle.map { subtitle in Text(subtitle).font(theme.typography.callout).foregroundStyle(theme.colors.secondary) }
                         }.firstTextMidlineGuide(role: .title2)
                     }

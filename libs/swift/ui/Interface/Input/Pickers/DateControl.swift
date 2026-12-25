@@ -321,7 +321,7 @@ public struct DateControl: View {
         HStack(spacing: theme.spacing.xs) {
             monthButton(month: month, direction: -1)
             Spacer(minLength: 0)
-            Text(verbatim: monthTitle).font(theme.typography.headline).foregroundStyle(theme.colors.primary)
+            Text(verbatim: monthTitle).textRole(.headline).foregroundStyle(theme.colors.primary)
             Spacer(minLength: 0)
             monthButton(month: month, direction: 1)
         }

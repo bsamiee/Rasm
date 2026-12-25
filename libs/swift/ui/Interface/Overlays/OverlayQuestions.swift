@@ -27,7 +27,7 @@ private struct ChoiceCard<Item: Identifiable & Sendable, Row: View>: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: theme.spacing.sm) {
-            Text(title).font(theme.typography.headline).accessibilityAddTraits(.isHeader).padding([.horizontal, .top], theme.spacing.sm)
+            Text(title).textRole(.headline).accessibilityAddTraits(.isHeader).padding([.horizontal, .top], theme.spacing.sm)
             List(selection: $selection) { ForEach(items) { item in row(item).frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect).onTapGesture { choose(item) } } }.contextMenu(
                 forSelectionType: Item.ID.self
             ) { _ in
@@ -50,7 +50,7 @@ private struct HUDCard: View {
         HStack(spacing: theme.spacing.sm) {
             systemImage.map { Image(systemName: $0).imageScale(.large).foregroundStyle(theme.colors[tone]).accessibilityHidden(true) }
             VStack(alignment: .leading, spacing: theme.spacing.xxs) {
-                Text(title).font(theme.typography.headline)
+                Text(title).textRole(.headline)
                 subtitle.map { Text($0).font(theme.typography.subheadline).foregroundStyle(.secondary) }
             }
         }.padding(.horizontal, theme.spacing.md).padding(.vertical, theme.spacing.sm).surface(.panel, in: theme.surfaceShape(.pill)).accessibilityElement(children: .combine)

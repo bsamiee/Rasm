@@ -159,8 +159,7 @@ private struct CommandPaletteResults: View {
     private func activeHighlight(in order: [CommandID], eligible: Set<CommandID>) -> CommandID? { highlightedID.flatMap { eligible.contains($0) ? $0 : nil } ?? order.first }
 
     private func searchField(eligible: [CommandID], active: CommandID?) -> some View {
-        SearchField(configuration.placeholder, text: $query).font(theme.typography.title3).focused($searchFocused).onAppear { searchFocused = true }.onSubmit { active.map(onSelect) }.onListStep {
-            offset in
+        SearchField(configuration.placeholder, text: $query).textRole(.title3).focused($searchFocused).onAppear { searchFocused = true }.onSubmit { active.map(onSelect) }.onListStep { offset in
             let next = RovingFocus.step(in: eligible, current: highlightedID, offset: offset)
             highlightedID = next ?? highlightedID
             next.flatMap { id in eligible.firstIndex(of: id).flatMap { index in center.inventory[id].map { (index, $0.presentation.title) } } }.map { index, title in

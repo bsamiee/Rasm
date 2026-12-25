@@ -1,6 +1,7 @@
 internal import Algorithms
 internal import CasePathsCore
 internal import Color
+internal import CoreText
 internal import Foundation
 public import SwiftUI
 
@@ -188,7 +189,7 @@ public struct ThemeEditor<Preview: View>: View {
             number(
                 LocalizedStringResource("Type Scale", bundle: .module), selection: own.scale, inherited: typography.scale?.rawValue ?? 1, number: \.rawValue, value: Typography.Scale.init(rawValue:)
             ).help(Text("Allowed scale is \(range.lowerBound, format: .number) to \(range.upperBound, format: .number)", bundle: .module))
-            fontPicker(own.faces, preview: typography, following: followed)
+            styleFields(own.styles, preview: typography, following: followed)
         } header: {
             Text("Typography", bundle: .module)
         }
@@ -227,31 +228,29 @@ public struct ThemeEditor<Preview: View>: View {
         }
     }
 
-    private func fontPicker(_ faces: Binding<[Typography.Role: Typography.Face]>, preview: Typography, following followed: Typography) -> some View {
+    private func styleFields(_ styles: Binding<[Typography.Role: Typography.Style]>, preview: Typography, following followed: Typography) -> some View {
         let role = fontRole
-        let selection = Binding(get: { faces.wrappedValue[role] }, set: { faces.wrappedValue[role] = $0 })
-        let storedName: String? =
-            switch selection.wrappedValue {
-            case .custom(let name): name
-            default: nil
-            }
-        let installed = InstalledFonts.shared.names(for: role)
-        let fonts = installed + [storedName].compacted().filter { name in !installed.contains(name) }
+        let style = overrides(Binding(get: { styles.wrappedValue[role] }, set: { styles.wrappedValue[role] = $0 }), empty: Typography.Style())
+        let installed = InstalledFonts.shared.names(for: role).map(Typography.Face.custom(postScriptName:))
+        let faces = Array(chain(chain([Typography.Face.system], installed), [style.wrappedValue.face].compacted()).uniqued())
+        let named: [AttributedString.LineHeight] = [.variable, .tight, .normal, .loose]
+        let heights = Array(chain(named, [style.wrappedValue.lineHeight].compacted()).uniqued())
         return Group {
             Picker(LocalizedStringResource("Text Role", bundle: .module), selection: $fontRole) { ForEach(Typography.Role.allCases, id: \.self) { Text($0.title).tag($0) } }
-            InheritedPicker(
-                LocalizedStringResource("Font Face", bundle: .module), selection: selection, inherited: followed.faces[role] ?? .system,
-                values: [.system] + fonts.map(Typography.Face.custom(postScriptName:))
-            ) { face in
+            InheritedPicker(LocalizedStringResource("Font Face", bundle: .module), selection: style.face, inherited: followed.styles[role]?.face ?? .system, values: faces) { face in
                 switch face {
                 case .system: Text("System", bundle: .module)
                 case .custom(let name): Text(verbatim: name)
                 }
             }
-            Text("The quick brown fox jumps over the lazy dog.", bundle: .module).font(preview.font(for: role))
+            InheritedPicker(LocalizedStringResource("Weight", bundle: .module), selection: style.weight, inherited: followed.styles[role]?.weight, values: Typography.Weight.allCases) { weight in
+                Text(weight.rawValue, format: .number).fontWeight(weight.fontWeight)
+            }
+            number(LocalizedStringResource("Tracking", bundle: .module), selection: style.tracking, inherited: preview.styles[role]?.tracking ?? 0, number: \.self, value: { $0 })
+            InheritedPicker(LocalizedStringResource("Line Height", bundle: .module), selection: style.lineHeight, inherited: followed.styles[role]?.lineHeight, values: heights) { Text($0.title) }
+            Text("The quick brown fox jumps over the lazy dog.", bundle: .module).textRole(role).environment(\.configuredTheme.typography, preview)
         }
     }
-
 }
 
 public struct ThemePreview: View {
@@ -278,8 +277,8 @@ public struct ThemePreview: View {
         VStack(alignment: .leading, spacing: theme.spacing.item) {
             HStack(spacing: theme.spacing.item) {
                 VStack(alignment: .leading, spacing: theme.spacing.xxs) {
-                    Text("Theme Preview", bundle: .module).font(theme.typography.headline)
-                    Text("Secondary text", bundle: .module).font(theme.typography.callout).foregroundStyle(theme.colors.secondary)
+                    Text("Theme Preview", bundle: .module).textRole(.headline)
+                    Text("Secondary text", bundle: .module).textRole(.callout).foregroundStyle(theme.colors.secondary)
                 }
                 Spacer()
                 Badge(LocalizedStringResource("Selected", bundle: .module), tone: .accent, isSelected: true)
@@ -296,6 +295,20 @@ public struct ThemePreview: View {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension AttributedString.LineHeight {
+    fileprivate var title: LocalizedStringResource {
+        let title: String.LocalizationValue =
+            switch self {
+            case .variable: "Variable"
+            case .tight: "Tight"
+            case .normal: "Normal"
+            case .loose: "Loose"
+            default: "Custom"
+            }
+        return LocalizedStringResource(title, bundle: .module)
+    }
+}
 
 extension Density {
     fileprivate var title: LocalizedStringResource {

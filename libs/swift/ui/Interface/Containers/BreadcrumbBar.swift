@@ -108,9 +108,8 @@ public struct BreadcrumbBar<ID: Hashable & Sendable>: View {
             }
 
             isCurrent ? nil : separator
-        }.font(isCurrent ? theme.typography.headline : theme.typography.callout).foregroundStyle(isCurrent ? theme.colors.primary : theme.colors.secondary).accessibilityAddTraits(
-            isCurrent ? .isSelected : []
-        ).help(Text(item.title))
+        }.textRole(isCurrent ? .headline : .callout).foregroundStyle(isCurrent ? theme.colors.primary : theme.colors.secondary).accessibilityAddTraits(isCurrent ? .isSelected : []).help(
+            Text(item.title))
     }
 
     private func crumbLabel(_ item: BreadcrumbItem<ID>) -> some View {

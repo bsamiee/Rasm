@@ -120,7 +120,7 @@ private struct DefaultFileDropPrompt: View {
             Image(systemName: "tray.and.arrow.down").symbolVariant(isTargeted ? .fill : .none).font(theme.typography.title2).foregroundStyle(isTargeted ? theme.colors.accent : theme.colors.secondary)
                 .accessibilityHidden(true)
 
-            Text(title).font(theme.typography.headline).foregroundStyle(theme.colors.primary)
+            Text(title).textRole(.headline).foregroundStyle(theme.colors.primary)
 
             subtitle.map { subtitle in Text(subtitle).font(theme.typography.caption).foregroundStyle(theme.colors.secondary) }
         }.multilineTextAlignment(.center).padding(.vertical, metrics.promptVerticalPadding ?? theme.spacing.sm)

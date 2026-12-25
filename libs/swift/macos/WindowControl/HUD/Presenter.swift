@@ -418,7 +418,7 @@ private struct FlashToast: View {
 
     var body: some View {
         VStack(spacing: theme.spacing.xxs) {
-            Text(title).font(theme.typography.headline)
+            Text(title).textRole(.headline)
             subtitle.map { line in Text(line).font(theme.typography.caption).foregroundStyle(.secondary) }
         }.padding(.horizontal, theme.spacing.lg).padding(.vertical, theme.spacing.sm)
     }

@@ -1,5 +1,6 @@
 internal import AppKit
 internal import Color
+internal import CoreText
 internal import CustomDump
 internal import Foundation
 internal import SwiftUI
@@ -11,17 +12,19 @@ internal import Testing
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct TokensTests {
-    @Test(arguments: [#"{"scale":1.0,"extra":"invalid"}"#, #"{"scale":0.849}"#, #"{"scale":3.001}"#, #"{"faces":{"body":{"unknown":{}}}}"#, #"{"faces":{"body":{}}}"#])
-    func storedTypographyRefusesWhatNoTextCanUse(json: String) { #expect(throws: DecodingError.self) { try JSONDecoder().decode(Typography.self, from: Data(json.utf8)) } }
+    @Test(arguments: [
+        #"{"scale":1.0,"extra":"invalid"}"#, #"{"scale":0.849}"#, #"{"scale":3.001}"#, #"{"styles":{"body":{"face":{"unknown":{}}}}}"#, #"{"styles":{"body":{"face":{}}}}"#,
+        #"{"styles":{"body":{"weight":450}}}"#, #"{"styles":{"body":{"size":12}}}"#
+    ]) func storedTypographyRefusesWhatNoTextCanUse(json: String) { #expect(throws: DecodingError.self) { try JSONDecoder().decode(Typography.self, from: Data(json.utf8)) } }
 
     @Test(arguments: [0.85, 3]) func aScaleAtItsLimitReadsBack(scale: Double) throws {
         let limit = try #require(Typography.Scale(rawValue: scale))
-        let typography = Typography(faces: [.code: .custom(postScriptName: "Menlo-Regular")], scale: limit)
+        let typography = Typography(styles: [.code: .init(face: .custom(postScriptName: "Menlo-Regular"), weight: .bold, tracking: -0.02, lineHeight: .multiple(factor: 1.4))], scale: limit)
         expectNoDifference(try JSONDecoder().decode(Typography.self, from: JSONEncoder().encode(typography)), typography)
     }
 
     @Test func aFontThatIsNotInstalledFallsBackToTheSystems() {
-        expectNoDifference(Typography(faces: [.body: .custom(postScriptName: "NonExistentFontXYZ-Regular")]).font(for: .body), Font.system(.body))
+        expectNoDifference(Typography(styles: [.body: .init(face: .custom(postScriptName: "NonExistentFontXYZ-Regular"))]).font(for: .body), Font.system(.body))
     }
 
     @Test func aStoredTypographyKeepsItsLimitsAndTakesTheRestFromItsParent() throws {
@@ -30,8 +33,15 @@ struct TokensTests {
         expectNoDifference(Typography(minimumPointSize: 14).merging(over: own), Typography(stackingScale: 1.6, largeControlScale: 1.3, minimumPointSize: 14))
     }
 
+    @Test func aThemeCanChangeTheWeightOfARoleAndKeepTheRestOfItsParentsStyle() {
+        let parent = Typography(styles: [.title: .init(face: .system, weight: .light, tracking: -0.02, lineHeight: .tight)])
+        let merged = Typography(styles: [.title: .init(weight: .heavy)]).merging(over: parent)
+        expectNoDifference(merged.styles, [.title: .init(face: .system, weight: .heavy, tracking: -0.02, lineHeight: .tight)])
+        expectNoDifference(merged.font(for: .title), Font.system(.title).weight(.heavy))
+    }
+
     @Test func customFontValidationPreservesFixedPitchRequirementAcrossRoles() {
-        let typography = Typography(faces: [.body: .custom(postScriptName: "Helvetica"), .code: .custom(postScriptName: "Helvetica")])
+        let typography = Typography(styles: [.body: .init(face: .custom(postScriptName: "Helvetica")), .code: .init(face: .custom(postScriptName: "Helvetica"))])
         let customBody = Font.custom("Helvetica", size: 13, relativeTo: .body)
         let systemCode = Font.system(.body, design: .monospaced)
 

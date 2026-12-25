@@ -106,7 +106,7 @@ private struct FilterEditor<FieldID: Hashable & Sendable>: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: theme.spacing.sm) {
-            Toggle(isOn: $criterion.isEnabled) { Text(title).font(theme.typography.headline).frame(maxWidth: .infinity, alignment: .leading) }.toggleStyle(.switch).disabled(criterion.isLocked)
+            Toggle(isOn: $criterion.isEnabled) { Text(title).textRole(.headline).frame(maxWidth: .infinity, alignment: .leading) }.toggleStyle(.switch).disabled(criterion.isLocked)
             controls
         }.environment(\.fieldChrome, .inset)
     }

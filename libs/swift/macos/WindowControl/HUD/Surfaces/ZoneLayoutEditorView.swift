@@ -142,7 +142,7 @@ struct ZoneLayoutEditorView: View {
         let pattern = StrokeStyle(lineWidth: pixelLength, dash: [theme.spacing.xs, theme.spacing.xs])
         let text = ViewThatFits {
             VStack(spacing: theme.spacing.xxs) {
-                title.font(theme.typography.headline.monospacedDigit())
+                title.textRole(.headline).monospacedDigit()
                 Text(primary.traits.title).font(theme.typography.caption2).foregroundStyle(.secondary)
             }
             title.font(theme.typography.caption.monospacedDigit()).lineLimit(1)

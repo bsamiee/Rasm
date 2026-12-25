@@ -117,7 +117,7 @@ public struct BoardView<ColumnID: Hashable & Sendable, Card: Identifiable, CardC
         let count = column.cards.count
         return HStack(spacing: theme.spacing.xs) {
             column.tint.map { tint in Circle().fill(tint).frame(width: theme.board.markDiameter, height: theme.board.markDiameter).accessibilityHidden(true) }
-            Text(column.title).font(theme.typography.headline).foregroundStyle(theme.colors.primary).accessibilityAddTraits(.isHeader)
+            Text(column.title).textRole(.headline).foregroundStyle(theme.colors.primary).accessibilityAddTraits(.isHeader)
             Spacer(minLength: 0)
             switch column.capacity {
             case let capacity?:

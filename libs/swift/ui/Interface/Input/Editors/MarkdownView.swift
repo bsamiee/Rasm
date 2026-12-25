@@ -96,7 +96,7 @@ public struct MarkdownView<Picture: View>: View {
                     nodes: section.nodes, spacing: theme.spacing.sm, syntax: syntax, highlight: highlight,
                     toggle: onToggle.map { _ in { @MainActor box, isOn in toggle(at: section.offset + box, isOn) } }, picture: picture)
             }
-        }.font(theme.typography.body).foregroundStyle(theme.colors.primary).textSelection(.enabled).onChange(of: request, initial: true) { _, request in rendering.show(request) }
+        }.textRole(.reading).foregroundStyle(theme.colors.primary).textSelection(.enabled).onChange(of: request, initial: true) { _, request in rendering.show(request) }
     }
 
     private func toggle(at box: Int, _ isOn: Bool) {
@@ -129,8 +129,9 @@ private struct MarkdownNodesView<Picture: View>: View {
     @ContentBuilder private func content(_ node: MarkdownNode) -> some View {
         switch node.kind {
         case .header(let level):
-            line(node).font(theme.typography.font(for: [Typography.Role.title, .title2, .title3, .headline][min(level, 4) - 1])).padding(.top, level <= 2 ? theme.spacing.sm : theme.spacing.xs)
-                .accessibilityAddTraits(.isHeader).accessibilityHeading(AccessibilityHeadingLevel(rawValue: UInt(clamping: level)) ?? .unspecified)
+            line(node).textRole([Typography.Role.title, .title2, .title3, .headline][min(level, 4) - 1]).padding(.top, level <= 2 ? theme.spacing.sm : theme.spacing.xs).accessibilityAddTraits(
+                .isHeader
+            ).accessibilityHeading(AccessibilityHeadingLevel(rawValue: UInt(clamping: level)) ?? .unspecified)
 
         case .codeBlock(let language):
             let code = String(node.text.characters.dropLast(node.text.characters.last == "\n" ? 1 : 0))
@@ -153,7 +154,7 @@ private struct MarkdownNodesView<Picture: View>: View {
                             case (nil, .orderedList, .listItem(let ordinal)): Text(verbatim: "\(ordinal).").monospacedDigit()
                             default: Text(verbatim: "•")
                             }
-                        }.font(theme.typography.callout).foregroundStyle(theme.colors.secondary)
+                        }.textRole(.callout).foregroundStyle(theme.colors.secondary)
                         nested(item, spacing: theme.spacing.xxs)
                     }
                 }
@@ -195,12 +196,9 @@ private struct MarkdownNodesView<Picture: View>: View {
         let widest = columns.indices.compactMap { column in cells.filter { cell in cell.id % columns.count == column }.max { left, right in left.longestWord.count < right.longestWord.count } }
         return ScrollView(.horizontal) {
             MarkdownTableLayout(columns: columns.count, room: room, spacing: CGSize(width: theme.spacing.md, height: theme.spacing.xs)) {
-                ForEach(widest) { cell in Text(verbatim: cell.longestWord).font(theme.typography.headline).fixedSize().hidden().accessibilityHidden(true) }
+                ForEach(widest) { cell in Text(verbatim: cell.longestWord).textRole(.headline).fixedSize().hidden().accessibilityHidden(true) }
                 Divider()
-                ForEach(cells) { cell in
-                    content(of: cell).frame(maxWidth: .infinity, alignment: Alignment(horizontal: cell.alignment, vertical: .top)).font(
-                        cell.isHeader ? theme.typography.headline : theme.typography.body)
-                }
+                ForEach(cells) { cell in content(of: cell).frame(maxWidth: .infinity, alignment: Alignment(horizontal: cell.alignment, vertical: .top)).textRole(cell.isHeader ? .headline : .reading) }
             }
         }.scrollBounceBehavior(.basedOnSize, axes: .horizontal).onGeometryChange(for: CGFloat.self) { geometry in
             geometry.size.width
@@ -265,7 +263,7 @@ private struct MarkdownCodeBlockView: View {
 
         VStack(alignment: .leading, spacing: theme.spacing.xs) {
             HStack(spacing: theme.spacing.xs) {
-                language.map { language in Text(verbatim: language).font(theme.typography.caption2).foregroundStyle(theme.colors.secondary) }
+                language.map { language in Text(verbatim: language).textRole(.caption2).foregroundStyle(theme.colors.secondary) }
                 Spacer(minLength: 0)
                 CopyFeedbackButton(Text("Copy code", bundle: .module)) {
                     NSPasteboard.general.clearContents()
@@ -274,7 +272,7 @@ private struct MarkdownCodeBlockView: View {
             }
 
             ScrollView(.horizontal) {
-                Text(styled).accessibilityTextContentType(.sourceCode).font(theme.typography.code).foregroundStyle(syntax[.plain].swiftUIColor).frame(maxWidth: .infinity, alignment: .leading)
+                Text(styled).accessibilityTextContentType(.sourceCode).textRole(.code).foregroundStyle(syntax[.plain].swiftUIColor).frame(maxWidth: .infinity, alignment: .leading)
             }
         }.padding(theme.spacing.sm).background(syntax.canvas.swiftUIColor, in: shape).hairlineBorder(theme.colors.borderSubtle, in: shape).task(
             id: Request(language: language, code: code, highlighter: highlight?.id)

@@ -1,7 +1,8 @@
 private import Containers
 public import CoreFoundation
-private import CoreText
+public import CoreText
 internal import Encoding
+public import Foundation
 internal import MemberwiseInit
 public import SwiftUI
 private import Synchronization
@@ -9,7 +10,7 @@ private import Synchronization
 // --- [TYPES] ---------------------------------------------------------------------------
 
 private enum TypographyCodingKey: String, CodingKey {
-    case faces
+    case styles
     case scale
     case stackingScale
     case largeControlScale
@@ -83,6 +84,58 @@ private enum TypographyCodingKey: String, CodingKey {
         }
     }
 
+    public enum Weight: Int, CaseIterable, Codable, Hashable, Sendable {
+        case ultraLight = 100
+        case thin = 200
+        case light = 300
+        case regular = 400
+        case medium = 500
+        case semibold = 600
+        case bold = 700
+        case heavy = 800
+        case black = 900
+
+        public var fontWeight: Font.Weight {
+            switch self {
+            case .ultraLight: .ultraLight
+            case .thin: .thin
+            case .light: .light
+            case .regular: .regular
+            case .medium: .medium
+            case .semibold: .semibold
+            case .bold: .bold
+            case .heavy: .heavy
+            case .black: .black
+            }
+        }
+    }
+
+    @MemberwiseInit(.public, optionalsDefaultNil: true) public struct Style: Codable, Hashable, Sendable {
+        private enum CodingKeys: String, CodingKey {
+            case face
+            case weight
+            case tracking
+            case lineHeight
+        }
+
+        public var face: Face?
+        public var weight: Weight?
+        public var tracking: Double?
+        public var lineHeight: AttributedString.LineHeight?
+
+        public init(from decoder: any Decoder) throws(any Error) {
+            try decoder.rejectUnknownKeys(CodingKeys.self)
+            let fields = try decoder.container(keyedBy: CodingKeys.self)
+            try self.init(
+                face: fields.decodeIfPresent(Face.self, forKey: .face), weight: fields.decodeIfPresent(Weight.self, forKey: .weight), tracking: fields.decodeIfPresent(Double.self, forKey: .tracking),
+                lineHeight: fields.decodeIfPresent(AttributedString.LineHeight.self, forKey: .lineHeight))
+        }
+
+        func merging(over inherited: Self) -> Self {
+            Self(face: face ?? inherited.face, weight: weight ?? inherited.weight, tracking: tracking ?? inherited.tracking, lineHeight: lineHeight ?? inherited.lineHeight)
+        }
+    }
+
     public struct Scale: RawRepresentable, Codable, Hashable, Sendable {
         public static let range = 0.85...3
         public let rawValue: Double
@@ -102,7 +155,7 @@ private enum TypographyCodingKey: String, CodingKey {
 
     private static let measuredFontCache = Mutex(BoundedCache<Measured, (capHeight: CGFloat, lineHeight: CGFloat)>(capacity: 64))
 
-    public var faces: [Role: Face] = [:]
+    public var styles: [Role: Style] = [:]
     public var scale: Scale?
     public var stackingScale: Double = 1.4
     public var largeControlScale: Double = 1.2
@@ -111,7 +164,7 @@ private enum TypographyCodingKey: String, CodingKey {
     public init(from decoder: any Decoder) throws(any Error) {
         try decoder.rejectUnknownKeys(TypographyCodingKey.self)
         let fields = try decoder.container(keyedBy: TypographyCodingKey.self)
-        self = Self(faces: try fields.decodeIfPresent([Role: Face].self, forKey: .faces) ?? [:], scale: try fields.decodeIfPresent(Scale.self, forKey: .scale))
+        self = Self(styles: try fields.decodeIfPresent([Role: Style].self, forKey: .styles) ?? [:], scale: try fields.decodeIfPresent(Scale.self, forKey: .scale))
         stackingScale = try fields.decodeIfPresent(Double.self, forKey: .stackingScale) ?? stackingScale
         largeControlScale = try fields.decodeIfPresent(Double.self, forKey: .largeControlScale) ?? largeControlScale
         minimumPointSize = try fields.decodeIfPresent(CGFloat.self, forKey: .minimumPointSize) ?? minimumPointSize
@@ -120,7 +173,7 @@ private enum TypographyCodingKey: String, CodingKey {
     public func encode(to encoder: any Encoder) throws(any Error) {
         var fields = encoder.container(keyedBy: TypographyCodingKey.self)
         let standard = Self()
-        try fields.encodeIfPresent(faces.isEmpty ? nil : faces, forKey: .faces)
+        try fields.encodeIfPresent(styles.isEmpty ? nil : styles, forKey: .styles)
         try fields.encodeIfPresent(scale, forKey: .scale)
         try fields.encodeIfPresent(stackingScale == standard.stackingScale ? nil : stackingScale, forKey: .stackingScale)
         try fields.encodeIfPresent(largeControlScale == standard.largeControlScale ? nil : largeControlScale, forKey: .largeControlScale)
@@ -130,7 +183,7 @@ private enum TypographyCodingKey: String, CodingKey {
     public func merging(over inherited: Self?) -> Self {
         let standard = Self()
         var merged = inherited ?? self
-        merged.faces.merge(faces) { _, own in own }
+        merged.styles.merge(styles) { inherited, own in own.merging(over: inherited) }
         merged.scale = scale ?? merged.scale
         merged.stackingScale = stackingScale == standard.stackingScale ? merged.stackingScale : stackingScale
         merged.largeControlScale = largeControlScale == standard.largeControlScale ? merged.largeControlScale : largeControlScale
@@ -156,12 +209,13 @@ private enum TypographyCodingKey: String, CodingKey {
     public func font(for role: Role, inheriting inherited: Font? = nil) -> Font {
         let system = Font.system(role.textStyle, design: role.design)
         let selected: Font =
-            switch faces[role] {
+            switch styles[role]?.face {
             case .custom(let name) where InstalledFonts.shared.isFixedPitch(name).map({ $0 || role != .code }) == true: .custom(name, size: role.defaultPointSize, relativeTo: role.textStyle)
             case .custom, .system: system
             case nil: inherited ?? system
             }
-        return scale.map { selected.scaled(by: factor(of: role, at: $0)) } ?? selected
+        let weighted = styles[role]?.weight.map { weight in selected.weight(weight.fontWeight) } ?? selected
+        return scale.map { weighted.scaled(by: factor(of: role, at: $0)) } ?? weighted
     }
 
     func factor(of role: Role, at scale: Scale) -> Double { max(scale.rawValue, min(1, minimumPointSize / role.defaultPointSize)) }
@@ -187,6 +241,19 @@ private enum TypographyCodingKey: String, CodingKey {
     }
 }
 
+private struct TextRoleModifier: ViewModifier {
+    @Environment(\.configuredTheme.typography) private var typography
+    @Environment(\.fontResolutionContext) private var context
+
+    let role: Typography.Role
+
+    func body(content: Content) -> some View {
+        let (font, style) = (typography.font(for: role), typography.styles[role])
+        let tracking = style?.tracking.map { share in CGFloat(share) * font.resolve(in: context).pointSize } ?? 0
+        return content.font(font).tracking(tracking).lineHeight(style?.lineHeight)
+    }
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension Decoder {
@@ -202,3 +269,5 @@ extension Decoder {
 extension EnvironmentValues {
     public var prefersStackedText: Bool { dynamicTypeSize.isAccessibilitySize || (configuredTheme.typography.scale?.rawValue ?? 1) >= configuredTheme.typography.stackingScale }
 }
+
+extension View { public func textRole(_ role: Typography.Role) -> some View { modifier(TextRoleModifier(role: role)) } }

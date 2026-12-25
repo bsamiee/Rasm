@@ -334,7 +334,7 @@ public struct CodeEditor: View {
             switch header {
             case .visible, .automatic:
                 HStack {
-                    Text(title).font(theme.typography.headline)
+                    Text(title).textRole(.headline)
                     Spacer(minLength: 0)
                     CopyFeedbackButton(Text("Copy code", bundle: .module)) {
                         NSPasteboard.general.clearContents()

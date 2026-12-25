@@ -42,7 +42,7 @@ struct ThemeStoreTests {
         let document = ThemeDocument(
             name: "Paper", id: id(1), parent: id(2), variant: .tonal,
             metrics: MetricsOverride(density: .comfortable, radii: [.control: 10, .panel: 24], shadows: [.raised: [Elevation.Shadow(radius: 8, xOffset: 4, yOffset: 4, opacity: 0.2)], .modal: []]),
-            typography: Typography(faces: [.code: .custom(postScriptName: "Menlo-Regular")]))
+            typography: Typography(styles: [.code: .init(face: .custom(postScriptName: "Menlo-Regular"))]))
         expectNoDifference(try JSONDecoder().decode(ThemeDocument.self, from: document.encoded()), document)
         let colored = ThemeDocument(name: "Ink", colors: [.dark: [.surface: surface]])
         let stored = try #require(try JSONDecoder().decode(ThemeDocument.self, from: colored.encoded()).colors[.dark]?[.surface])

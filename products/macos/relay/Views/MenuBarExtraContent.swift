@@ -248,7 +248,7 @@ struct AccountCard: View {
         HStack(spacing: theme.spacing.xs) {
             HStack(alignment: .firstTextBaseline, spacing: theme.spacing.xs) {
                 HStack(alignment: .firstTextBaseline, spacing: theme.spacing.sm) {
-                    Text(model.account.personLabel).font(theme.typography.headline).truncationMode(.middle)
+                    Text(model.account.personLabel).textRole(.headline).truncationMode(.middle)
                     Text([model.provider.name, model.account.planLabel].compactMap(\.self).joined(separator: readingSeparator)).font(theme.typography.callout).foregroundStyle(theme.colors.secondary)
                         .layoutPriority(1)
                 }.lineLimit(1).allowsTightening(true).accessibilityElement(children: .ignore).accessibilityLabel(accountLabel).accessibilityAddTraits(.isHeader).help(accountLabel)
