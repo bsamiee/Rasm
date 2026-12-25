@@ -71,7 +71,7 @@ public struct SeriesChart<Position: Plottable & Sendable>: View where Position.P
         self.valueFormat = valueFormat
     }
 
-    private var visibleLength: Double? { model.visibleLength(in: plotFrames?.container.width ?? 0, limit: presentationStyle.maximumScrollWidth) }
+    private var visibleLength: Double? { model.visibleLength(in: plotFrames?.container.width ?? 0, limit: max(1, presentationStyle.maximumScrollWidth)) }
 
     private var visibleStart: Position.PrimitivePlottable? {
         (scroll?.wrappedValue ?? scrollPosition).flatMap { position in model.extent?.contains(position) ?? model.categories.contains(position) ? position : nil } ?? model.extent?.lowerBound

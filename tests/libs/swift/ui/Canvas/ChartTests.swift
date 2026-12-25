@@ -53,9 +53,9 @@ struct ChartTests {
     @Test func heatmapPaletteCannotLoseEveryUsableColorAfterStyleEdits() {
         var style = ChartStyle.Heatmap(intensityStops: [0.2, 0.8])
         style.intensityStops = [-2, .nan, 0.7, 2]
-        expectNoDifference(style.intensityStops, [0, 0.7, 1])
+        expectNoDifference(style.usableStops, [0, 0.7, 1])
         style.intensityStops = []
-        #expect(!style.intensityStops.isEmpty)
+        #expect(!style.usableStops.isEmpty)
     }
 
     @Test func histogramBinCounts() {

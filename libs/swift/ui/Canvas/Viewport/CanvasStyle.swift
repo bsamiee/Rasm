@@ -1,5 +1,6 @@
 public import CoreGraphics
 public import Effects
+internal import MemberwiseInit
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -59,54 +60,29 @@ public enum CanvasSnapping: Equatable, Sendable {
     }
 }
 
-public struct CanvasStyle: Equatable, Sendable {
-    public struct Image: Equatable, Sendable {
+@MemberwiseInit(.public) public struct CanvasStyle: Equatable, Sendable {
+    @MemberwiseInit(.public) public struct Image: Equatable, Sendable {
         public static let standard = Self()
 
-        public var scaleRange: ClosedRange<CGFloat>
-        public var stepFactor: CGFloat
-        public var doubleClickScale: CGFloat
-        public var zoomedInTolerance: CGFloat
-        public var pixelGrid: CanvasGridPolicy
-
-        public init(scaleRange: ClosedRange<CGFloat> = 0.5...5, stepFactor: CGFloat = 1.25, doubleClickScale: CGFloat = 2, zoomedInTolerance: CGFloat = 1.05, pixelGrid: CanvasGridPolicy = .pixelGrid)
-        {
-            let validRange = scaleRange.lowerBound > 0 && (1 / scaleRange.lowerBound).isFinite && scaleRange.upperBound.isFinite
-            self.scaleRange = validRange ? scaleRange : 0.5...5
-            self.stepFactor = stepFactor.isFinite && stepFactor > 1 ? stepFactor : 1.25
-            self.doubleClickScale = doubleClickScale.isFinite && doubleClickScale > 1 ? doubleClickScale : 2
-            self.zoomedInTolerance = zoomedInTolerance.isFinite && zoomedInTolerance >= 1 ? zoomedInTolerance : 1.05
-            self.pixelGrid = pixelGrid
-        }
+        public var scaleRange: ClosedRange<CGFloat> = 0.5...5
+        public var stepFactor: CGFloat = 1.25
+        public var doubleClickScale: CGFloat = 2
+        public var zoomedInTolerance: CGFloat = 1.05
+        public var pixelGrid: CanvasGridPolicy = .pixelGrid
     }
 
     public static let standard = Self()
     public static let defaultSnappingViewportRadii: ClosedRange<CGFloat> = 8...12
     public static let defaultSnappingSwitchingDistance: CGFloat = 2
 
-    public var grid: CanvasGridPolicy
-    public var wheelPolicy: CanvasWheelPolicy
-    public var panDragMinimumDistance: CGFloat
-    public var handleDragMinimumDistance: CGFloat
-    public var keyboardNudgeStep: CGFloat
-    public var zoomPresets: [CGFloat]
-    public var zoomStepFactor: CGFloat
-    public var image: Image
-
-    public init(
-        grid: CanvasGridPolicy = .standard, wheelPolicy: CanvasWheelPolicy = .standard, panDragMinimumDistance: CGFloat = 10, handleDragMinimumDistance: CGFloat = 0, keyboardNudgeStep: CGFloat = 1,
-        zoomPresets: [CGFloat] = [0.5, 1.0, 2.0], zoomStepFactor: CGFloat = 1.25, image: Image = .standard
-    ) {
-        self.grid = grid
-        self.wheelPolicy = wheelPolicy
-        self.panDragMinimumDistance = panDragMinimumDistance.isFinite && panDragMinimumDistance >= 0 ? panDragMinimumDistance : 10
-        self.handleDragMinimumDistance = handleDragMinimumDistance.isFinite && handleDragMinimumDistance >= 0 ? handleDragMinimumDistance : 0
-        self.keyboardNudgeStep = keyboardNudgeStep.isFinite && keyboardNudgeStep > 0 ? keyboardNudgeStep : 1
-        let validPresets = zoomPresets.filter { preset in preset.isFinite && preset > 0 }
-        self.zoomPresets = validPresets.isEmpty ? [0.5, 1.0, 2.0] : validPresets
-        self.zoomStepFactor = zoomStepFactor.isFinite && zoomStepFactor > 1 ? zoomStepFactor : 1.25
-        self.image = image
-    }
+    public var grid: CanvasGridPolicy = .standard
+    public var wheelPolicy: CanvasWheelPolicy = .standard
+    public var panDragMinimumDistance: CGFloat = 10
+    public var handleDragMinimumDistance: CGFloat = 0
+    public var keyboardNudgeStep: CGFloat = 1
+    public var zoomPresets: [CGFloat] = [0.5, 1, 2]
+    public var zoomStepFactor: CGFloat = 1.25
+    public var image: Image = .standard
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

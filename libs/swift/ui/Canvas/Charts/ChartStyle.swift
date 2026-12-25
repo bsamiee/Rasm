@@ -1,6 +1,7 @@
 internal import Algorithms
 public import Charts
 internal import Interface
+internal import MemberwiseInit
 internal import OrderedCollections
 public import SwiftUI
 
@@ -45,69 +46,39 @@ extension ChartSeriesStyle.Symbol {
     }
 }
 
-public struct ChartStyle: Equatable, Hashable, Sendable {
-    public struct Heatmap: Equatable, Hashable, Sendable {
+@MemberwiseInit(.public) public struct ChartStyle: Equatable, Hashable, Sendable {
+    @MemberwiseInit(.public) public struct Heatmap: Equatable, Hashable, Sendable {
         public static let standard = Self()
 
-        public var cellSize: CGFloat
-        public var cellFillRatio: Double
-        public var legendSwatchScale: CGFloat
-        public var legendSwatchCornerRatio: CGFloat
-        public var intensityStops: [Double] { didSet { intensityStops = Self.normalized(intensityStops) } }
+        public var cellSize: CGFloat = 13
+        public var cellFillRatio: Double = 0.84
+        public var legendSwatchScale: CGFloat = 0.78
+        public var legendSwatchCornerRatio: CGFloat = 0.25
+        public var intensityStops: [Double] = [0, 0.25, 0.5, 0.75, 1]
 
-        public init(cellSize: CGFloat = 13, cellFillRatio: Double = 0.84, legendSwatchScale: CGFloat = 0.78, legendSwatchCornerRatio: CGFloat = 0.25, intensityStops: [Double] = []) {
-            self.cellSize = cellSize.isFinite && cellSize > 0 ? cellSize : 13
-            self.cellFillRatio = cellFillRatio.isFinite && cellFillRatio > 0 ? min(cellFillRatio, 1) : 0.84
-            self.legendSwatchScale = legendSwatchScale.isFinite && legendSwatchScale > 0 ? legendSwatchScale : 0.78
-            self.legendSwatchCornerRatio = legendSwatchCornerRatio.isFinite && legendSwatchCornerRatio >= 0 ? min(legendSwatchCornerRatio, 0.5) : 0.25
-            self.intensityStops = Self.normalized(intensityStops)
-        }
-
-        private static func normalized(_ stops: [Double]) -> [Double] {
-            let valid = stops.filter(\.isFinite).map { min(max($0, 0), 1) }
-            return valid.isEmpty ? [0, 0.25, 0.5, 0.75, 1] : valid
+        var usableStops: [Double] {
+            let stops = intensityStops.filter(\.isFinite).map { min(max($0, 0), 1) }
+            return stops.isEmpty ? Self.standard.intensityStops : stops
         }
     }
 
     public static let standard = Self()
 
-    public var areaFillOpacity: Double
-    public var defaultMarkBudget: Int
-    public var lineWidth: CGFloat
-    public var seriesDashPatterns: [[CGFloat]]
-    public var maximumScrollWidth: CGFloat
-    public var axisLineWidthMultiplier: CGFloat
-    public var guideLineWidth: CGFloat
-    public var guideDashPattern: [CGFloat]?
-    public var legendIndicatorSize: CGFloat?
-    public var heatmap: Heatmap
-
-    public init(
-        areaFillOpacity: Double = 0.2, defaultMarkBudget: Int = 256, lineWidth: CGFloat = 2, seriesDashPatterns: [[CGFloat]] = [[], [6, 4], [2, 3], [8, 3, 2, 3]],
-        maximumScrollWidth: CGFloat = 100_000, axisLineWidthMultiplier: CGFloat = 1, guideLineWidth: CGFloat = 1, guideDashPattern: [CGFloat]? = nil, legendIndicatorSize: CGFloat? = nil,
-        heatmap: Heatmap = .standard
-    ) {
-        self.areaFillOpacity = areaFillOpacity.isFinite ? min(max(areaFillOpacity, 0), 1) : 0.2
-        self.defaultMarkBudget = max(1, defaultMarkBudget)
-        self.lineWidth = lineWidth.isFinite && lineWidth > 0 ? lineWidth : 2
-        self.seriesDashPatterns = seriesDashPatterns
-        self.maximumScrollWidth = maximumScrollWidth.isFinite && maximumScrollWidth > 0 ? maximumScrollWidth : 100_000
-        self.axisLineWidthMultiplier = axisLineWidthMultiplier.isFinite && axisLineWidthMultiplier > 0 ? axisLineWidthMultiplier : 1
-        self.guideLineWidth = guideLineWidth.isFinite && guideLineWidth > 0 ? guideLineWidth : 1
-        self.guideDashPattern = guideDashPattern.flatMap { pattern in
-            let valid = pattern.filter { segment in segment.isFinite && segment > 0 }
-            return valid.isEmpty ? nil : valid
-        }
-        self.legendIndicatorSize = legendIndicatorSize.flatMap { size in size.isFinite && size > 0 ? size : nil }
-        self.heatmap = heatmap
-    }
+    public var areaFillOpacity: Double = 0.2
+    public var defaultMarkBudget: Int = 256
+    public var lineWidth: CGFloat = 2
+    public var seriesDashPatterns: [[CGFloat]] = [[], [6, 4], [2, 3], [8, 3, 2, 3]]
+    public var maximumScrollWidth: CGFloat = 100_000
+    public var axisLineWidthMultiplier: CGFloat = 1
+    public var guideLineWidth: CGFloat = 1
+    public var guideDashPattern: [CGFloat]? = nil
+    public var legendIndicatorSize: CGFloat? = nil
+    public var heatmap: Heatmap = .standard
 }
 
 struct ChartAppearance<Series: Plottable & Hashable>: ViewModifier {
     @Environment(\.chartStyle) private var chartStyle
     @Environment(\.theme) private var theme
-    @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.hairlineWidth) private var hairline
 
     let series: [Series]
@@ -117,15 +88,10 @@ struct ChartAppearance<Series: Plottable & Hashable>: ViewModifier {
     var xLabel: (@MainActor (AxisValue) -> Text?)?
     var yLabel: (@MainActor (AxisValue) -> Text?)?
 
-    private var colors: [Color] {
-        let palette = theme.colors.chartSeries
-        return (palette.isEmpty ? [theme.colors.accent] : palette).map { color in color.color(for: colorScheme, contrast: contrast).swiftUIColor }
-    }
-
     func body(content: Content) -> some View {
-        let palette = colors
+        let palette = theme.colors.chartSeries.isEmpty ? [theme.colors.accent] : theme.colors.chartSeries
         let axisStroke = showsAxes ? StrokeStyle(lineWidth: hairline * chartStyle.axisLineWidthMultiplier) : nil
-        let range = zip(series, palette.cycled()).map { id, color in overrides[id] ?? color }
+        let range = zip(series, palette.cycled()).map { id, color in overrides[id].map(AdaptiveColor.init) ?? color }
         return chart(content, palette: palette, range: range).chartXAxis {
             axisStroke.map { stroke in
                 AxisMarks { tick in
@@ -150,7 +116,7 @@ struct ChartAppearance<Series: Plottable & Hashable>: ViewModifier {
         }.background(theme.colors.canvas)
     }
 
-    @ContentBuilder private func chart(_ content: Content, palette: [Color], range: [Color]) -> some View {
+    @ContentBuilder private func chart(_ content: Content, palette: [AdaptiveColor], range: [AdaptiveColor]) -> some View {
         let styled = styled(content, colors: palette, range: range)
         switch labels {
         case let labels? where !labels.isEmpty:
@@ -165,7 +131,7 @@ struct ChartAppearance<Series: Plottable & Hashable>: ViewModifier {
         }
     }
 
-    private func legend(_ labels: OrderedDictionary<Series, String>, colors: [Color]) -> some View {
+    private func legend(_ labels: OrderedDictionary<Series, String>, colors: [AdaptiveColor]) -> some View {
         let indicatorSize = chartStyle.legendIndicatorSize ?? theme.spacing.xs
         return ForEach(Array(zip(series, colors)), id: \.0) { id, color in
             HStack(spacing: theme.spacing.xxs) {
@@ -175,7 +141,7 @@ struct ChartAppearance<Series: Plottable & Hashable>: ViewModifier {
         }
     }
 
-    @ContentBuilder private func styled(_ content: Content, colors: [Color], range: [Color]) -> some View {
+    @ContentBuilder private func styled(_ content: Content, colors: [AdaptiveColor], range: [AdaptiveColor]) -> some View {
         switch series {
         case []: content.chartForegroundStyleScale(range: colors).foregroundStyle(colors[0])
         default: content.chartForegroundStyleScale(domain: series, range: range, type: .category).foregroundStyle(colors[0])

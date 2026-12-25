@@ -230,12 +230,12 @@ public struct ActivityHeatmap: View {
         }
     }
 
-    private var cellMetric: CGFloat { chartStyle.heatmap.cellSize * CGFloat(theme.typography.scale?.rawValue ?? 1) }
+    private var cellMetric: CGFloat { max(1, chartStyle.heatmap.cellSize) * CGFloat(theme.typography.scale?.rawValue ?? 1) }
 
     private var selected: Binding<Date?> { selection ?? $pinned }
     private var scrollPosition: Binding<Double> { scroll ?? $scrollWeek }
 
-    private var intensityRamp: [SwiftUI.Color] { customColors ?? Self.defaultRamp(theme: theme, colorScheme: colorScheme, contrast: contrast, stops: chartStyle.heatmap.intensityStops) }
+    private var intensityRamp: [SwiftUI.Color] { customColors ?? Self.defaultRamp(theme: theme, colorScheme: colorScheme, contrast: contrast, stops: chartStyle.heatmap.usableStops) }
 
     private static func defaultRamp(theme: Theme, colorScheme: ColorScheme, contrast: ColorSchemeContrast, stops: [Double]) -> [SwiftUI.Color] {
         let resolved = theme.colors.resolved(for: colorScheme, contrast: contrast)
@@ -300,7 +300,7 @@ public struct ActivityHeatmap: View {
         let weeks = max(0, first - 1)...(first + min(count, dates.weekCount - 1 - first))
         let dateFormat = Date.FormatStyle(locale: dates.calendar.locale ?? locale, calendar: dates.calendar, timeZone: dates.calendar.timeZone)
         let weekdays = dates.calendar.shortStandaloneWeekdaySymbols
-        let (cells, months) = model.visibleProjection(weeks: weeks, colors: colors, fillRatio: chartStyle.heatmap.cellFillRatio, locale: locale)
+        let (cells, months) = model.visibleProjection(weeks: weeks, colors: colors, fillRatio: min(1, chartStyle.heatmap.cellFillRatio), locale: locale)
         let pin = selected.wrappedValue.flatMap { dates.days.contains($0) ? dates.calendar.startOfDay(for: $0) : nil }
         let inspectedDate = isEnabled ? (pin ?? (showsHover && !suppressesPointerHover ? hovered : nil)) : nil
         let inspectedOutcome = inspectedDate.map { model.probe(date: $0) }
@@ -308,7 +308,7 @@ public struct ActivityHeatmap: View {
         let weekdayDomain: [Int] = model.weekdayOrder.reversed()
         let axes: Axis.Set = lastScrollWeek > 0 ? .horizontal : []
 
-        return ActivityHeatmapMarksView(cells: cells, fillRatio: chartStyle.heatmap.cellFillRatio).chartXScale(domain: weekDomain, range: .plotDimension(padding: 0), type: .linear).chartYScale(
+        return ActivityHeatmapMarksView(cells: cells, fillRatio: min(1, chartStyle.heatmap.cellFillRatio)).chartXScale(domain: weekDomain, range: .plotDimension(padding: 0), type: .linear).chartYScale(
             domain: weekdayDomain, type: .category
         ).chartScrollableAxes(axes).chartXVisibleDomain(length: Double(count)).chartScrollPosition(x: Binding(get: { left }, set: { scrollPosition.wrappedValue = $0 })).chartGesture { proxy in
             SpatialTapGesture().onEnded { tap in

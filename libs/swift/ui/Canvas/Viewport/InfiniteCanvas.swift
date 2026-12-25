@@ -710,8 +710,6 @@ extension InfiniteCanvas where Background == CanvasDotGrid {
 public struct CanvasDotGrid: View {
     @Environment(\.canvasStyle) private var canvasStyle
     @Environment(\.theme) private var theme
-    @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.colorSchemeContrast) private var contrast
     private let viewport: CanvasViewport
     private let requestedPolicy: CanvasGridPolicy?
 
@@ -728,8 +726,7 @@ public struct CanvasDotGrid: View {
         let worldStep = activePolicy.worldStep(in: viewport)
         let screenStep = worldStep * viewport.scale
         let radius = min(activePolicy.diameter, screenStep) / 2
-        let baseColor = activePolicy.color ?? theme.colors.border.color(for: colorScheme, contrast: contrast).swiftUIColor
-        let tint = baseColor.opacity(activePolicy.opacity)
+        let tint = activePolicy.color.map { AnyShapeStyle($0.opacity(activePolicy.opacity)) } ?? AnyShapeStyle(theme.colors.border.opacity(activePolicy.opacity))
 
         SwiftUI.Canvas(opaque: false, rendersAsynchronously: false) { graphics, size in
             let validViewport = size.width.isFinite && size.height.isFinite && size.width > 0 && size.height > 0 && worldStep.isFinite && worldStep > 0 && screenStep.isFinite && screenStep > 0
@@ -747,7 +744,8 @@ public struct CanvasDotGrid: View {
     }
 
     private static func drawPattern(
-        _ pattern: FieldEffect.GridPattern, in graphics: GraphicsContext, visibleWorld: CGRect, worldStep: CGFloat, viewport: CanvasViewport, radius: CGFloat, policy: CanvasGridPolicy, tint: Color
+        _ pattern: FieldEffect.GridPattern, in graphics: GraphicsContext, visibleWorld: CGRect, worldStep: CGFloat, viewport: CanvasViewport, radius: CGFloat, policy: CanvasGridPolicy,
+        tint: AnyShapeStyle
     ) {
         let minimumPitch = max(visibleWorld.width, visibleWorld.height) / CGFloat(policy.maximumVisibleIntervals)
         let matchedPitch = worldStep * max(1, ceil(minimumPitch / worldStep))
@@ -813,8 +811,8 @@ public struct CanvasDotGrid: View {
                 }
             }.applying(local)
             switch pattern {
-            case .dots, .checker: graphics.fill(path, with: .color(tint))
-            case .grid, .brick, .hexagon, .triangle: graphics.stroke(path, with: .color(tint), lineWidth: max(0.5, policy.strokeWidth))
+            case .dots, .checker: graphics.fill(path, with: .style(tint))
+            case .grid, .brick, .hexagon, .triangle: graphics.stroke(path, with: .style(tint), lineWidth: max(0.5, policy.strokeWidth))
             }
         default: ()
         }
