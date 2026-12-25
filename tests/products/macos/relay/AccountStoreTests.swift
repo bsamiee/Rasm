@@ -132,8 +132,9 @@ private actor InMemoryClient: ProviderClient {
             running.store.activate(bo)
             await running.settled(bo)
             expectNoDifference(running.active, "bo")
-            expectNoDifference(await running.client.login(in: .active)?.identity.email, "bo")
-            expectNoDifference(await running.client.login(in: .saved(ada.id))?.renewed, .testEpoch)
+            let (active, outgoing) = (await running.client.login(in: .active), await running.client.login(in: .saved(ada.id)))
+            expectNoDifference(active?.identity.email, "bo")
+            expectNoDifference(outgoing?.renewed, .testEpoch)
         }
     }
 
@@ -173,7 +174,8 @@ private actor InMemoryClient: ProviderClient {
             running.store.accounts.forEach(running.store.checkUsage)
             var arrivals = calls.makeAsyncIterator()
             let first = [try #require(await arrivals.next()), try #require(await arrivals.next())]
-            expectNoDifference(await Task.withDeadline(in: .milliseconds(50)) { await calls.first { @Sendable _ in true }?.input } ?? nil, nil)
+            let third = await Task.withDeadline(in: .milliseconds(50)) { await calls.first { @Sendable _ in true }?.input } ?? nil
+            expectNoDifference(third, nil)
             first.forEach { call in call.answer(AccountUsage(observedAt: .testEpoch)) }
         }
     }
@@ -204,7 +206,8 @@ private actor InMemoryClient: ProviderClient {
         let (pauses, pause) = Call<Duration, Void>.held()
         try await Running.store(["ada"], active: "ada", clock: HeldClock(pause: pause), folder: TemporaryFolder.current.url) { running in
             running.conditions.yield(.init(displayIsAwake: true, networkIsReachable: true, savesEnergy: false))
-            expectNoDifference(await pauses.first { @Sendable _ in true }?.input, RefreshSchedule.spacing.inactive)
+            let rest = await pauses.first { @Sendable _ in true }?.input
+            expectNoDifference(rest, RefreshSchedule.spacing.inactive)
             running.store.menuOpened()
             let next = await Task.withDeadline(in: .seconds(3)) { await pauses.first { @Sendable _ in true }?.input } ?? nil
             expectNoDifference(next, RefreshSchedule.spacing.active)
@@ -220,7 +223,8 @@ private actor InMemoryClient: ProviderClient {
             expectNoDifference(running.store.accounts.map(\.account.identity.email), ["ada", "cy"])
             expectNoDifference(running.active, "ada")
             let cy = try running.account("cy")
-            expectNoDifference(await running.client.login(in: .saved(cy.id))?.identity.email, "cy")
+            let saved = await running.client.login(in: .saved(cy.id))
+            expectNoDifference(saved?.identity.email, "cy")
         }
     }
 
@@ -230,7 +234,8 @@ private actor InMemoryClient: ProviderClient {
             running.store.signIn(bo)
             await Running.until { running.store.signIn?.phase.is(\.refused) == true }
             expectNoDifference(running.store.signIn?.phase[case: \.refused]?[case: \.signedInToOtherAccount], "cy")
-            expectNoDifference(await running.client.login(in: .saved(bo.id))?.identity.email, "bo")
+            let saved = await running.client.login(in: .saved(bo.id))
+            expectNoDifference(saved?.identity.email, "bo")
             expectNoDifference(running.store.accounts.count, 2)
         }
     }
