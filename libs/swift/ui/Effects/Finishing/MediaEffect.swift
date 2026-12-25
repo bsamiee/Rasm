@@ -314,8 +314,8 @@ public enum MediaEffect: DrawnEffect {
             let authored = PixelEncoding(space: context.destination)
             let prepare = try stages[0].map { target throws(RenderingError) in [try ImagePresentation.copy(source, into: target, color: .init(from: authored, to: codes))] } ?? []
             let finish = try stages[1].map { source throws(RenderingError) in [try ImagePresentation.copy(source, into: destination, color: .init(from: codes, to: authored))] } ?? []
-            let pass = try ImageFinish.jpeg(quality: Self.percent(quality), color: color, generations: generations).pass(from: stored, into: decoded)
-            try EffectLibrary.encode(prepare + [pass] + finish, into: &graph, label: "JPEG")
+            let passes = try JPEGParameters(quality: Self.percent(quality), color: color, generations: generations).passes(from: stored, into: decoded)
+            try EffectLibrary.encode(prepare + passes + finish, into: &graph, label: "JPEG")
         case .jpegDegrade:
             let encoding = PixelEncoding(space: context.destination)
             try graph.encode(ImagePresentation.copy(source, into: destination, color: .init(from: encoding, to: encoding)))

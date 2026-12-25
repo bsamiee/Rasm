@@ -1,62 +1,8 @@
 public import ImagingLayout
 @unsafe @preconcurrency public import Metal
-internal import ShadingLayout
+public import ShadingLayout
 
 // --- [TYPES] ---------------------------------------------------------------------------
-
-public enum ImageFinish: Sendable {
-    public enum Offsets: Sendable {
-        case glitch(GlitchOffsets, densityCoverage: (any MTLTexture)? = nil, sizeCoverage: (any MTLTexture)? = nil, gainCoverage: (any MTLTexture)? = nil)
-        case video(VideoSyncParameters, taps: ImageColorTable)
-
-        public func pass(into target: any MTLTexture) throws(RenderingError) -> Pass {
-            try RenderingError.require(target.pixelFormat == .rgba16Float || target.pixelFormat == .rgba32Float, .pixelFormat(.rgba16Float))
-            switch self {
-            case .glitch(let settings, let density, let size, let gain):
-                try RenderingError.require(settings.tearPeriod > 0, .parameters)
-                return try ImageFinish.glitch(settings, \.blocks, settings.aspect, density, size, gain, into: target, reading: [], function: "glitch_offsets")
-            case .video(let settings, let taps):
-                try RenderingError.require(taps.texture.height == 1 && settings.lines > 0 && settings.wrinkleBand > 0 && settings.switchBand > 0, .parameters)
-                return ImageGPU.kernel("video_sync", into: target, reading: [taps.texture], buffers: [.value(settings), ImageGPU.origin])
-            }
-        }
-    }
-
-    case glitch(GlitchCorruption, densityCoverage: (any MTLTexture)? = nil, sizeCoverage: (any MTLTexture)? = nil, gainCoverage: (any MTLTexture)? = nil)
-    case jpeg(quality: Int32, color: JPEGColorSpace, generations: Int32 = 1, codedSize: SIMD2<UInt32>? = nil)
-
-    public func pass(from image: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> Pass {
-        switch self {
-        case .glitch(let settings, let density, let size, let gain):
-            try ImageGPU.match([image], target)
-            try RenderingError.require(settings.stops.isFinite, .parameters)
-            return try Self.glitch(settings, \.blocks, settings.aspect, density, size, gain, into: target, reading: [image], function: "glitch_corruption")
-        case .jpeg(let quality, let color, let generations, let codedSize):
-            try ImageGPU.match([], target, sampling: [image])
-            let limit = UInt32(target.device.maximumTexture2DExtent)
-            let colorCodes = JPEGColorSpace.luminance.rawValue...JPEGColorSpace.ycck.rawValue
-            try RenderingError.require(
-                (1...100).contains(quality) && colorCodes.contains(color.rawValue) && generations >= 0
-                    && (codedSize.map { size in (1...limit).contains(size.x) && (1...limit).contains(size.y) } ?? true), .parameters)
-            let record = JPEGParameters(quality: quality, color: color, generations: generations, hasCodedSize: codedSize == nil ? 0 : 1, width: codedSize?.x ?? 0, height: codedSize?.y ?? 0)
-            return ImageGPU.kernel("jpeg", into: target, reading: [image], buffers: [.value(record), ImageGPU.origin])
-        }
-    }
-
-    private static func glitch<T: BitwiseCopyable>(
-        _ settings: T, _ path: WritableKeyPath<T, ScatterParameters>, _ aspect: Float, _ density: (any MTLTexture)?, _ size: (any MTLTexture)?, _ gain: (any MTLTexture)?, into target: any MTLTexture,
-        reading inputs: [any MTLTexture], function: String
-    ) throws(RenderingError) -> Pass {
-        let reads = [density, size, gain].compactMap(\.self)
-        try ImageGPU.requireDisjoint(reads, from: target)
-        let blocks = settings[keyPath: path]
-        try RenderingError.require(
-            aspect.isFinite && aspect > 0 && blocks.spacing.isFinite && blocks.spacing > 0 && (1...32).contains(blocks.levels)
-                && [blocks.density, blocks.size, blocks.gain].allSatisfy { $0.value.isFinite && $0.least.isFinite }, .parameters)
-        let record = ImageGPU.attach(settings, [(path.appending(path: \.density.coverage), density), (path.appending(path: \.size.coverage), size), (path.appending(path: \.gain.coverage), gain)])
-        return ImageGPU.kernel(function, into: target, reading: inputs, buffers: [.value(record)], indirectReads: reads)
-    }
-}
 
 public struct ImageColorMatch: Sendable {
     public var settings: ColorMatchParameters
@@ -176,5 +122,69 @@ extension JPEGColorSpace {
             case .luminance, .yCbCr444, .rgb, .cmyk, .ycck: SIMD2(repeating: 1)
             }
         return lumaBlocks &* 8
+    }
+}
+
+// --- [DAMAGE] --------------------------------------------------------------------------
+
+extension GlitchOffsets: ImageKernel {
+    public static let function = "glitch_offsets"
+
+    public func validate(into target: any MTLTexture) throws(RenderingError) {
+        try RenderingError.require(target.pixelFormat == .rgba16Float || target.pixelFormat == .rgba32Float, .pixelFormat(.rgba16Float))
+        try RenderingError.require(tearPeriod > 0 && blocks.isGlitch(at: aspect), .parameters)
+    }
+
+    public func passes(attaching coverage: [(WritableKeyPath<Self, TextureTableHandle>, (any MTLTexture)?)] = [], into target: any MTLTexture) throws(RenderingError) -> [Pass] {
+        [try ImageGPU.pass(self, into: target, attaching: coverage)]
+    }
+}
+
+extension GlitchCorruption: ImageKernel {
+    public static let function = "glitch_corruption"
+
+    public func validate(into target: any MTLTexture) throws(RenderingError) { try RenderingError.require(stops.isFinite && blocks.isGlitch(at: aspect), .parameters) }
+
+    public func passes(
+        from source: any MTLTexture, attaching coverage: [(WritableKeyPath<Self, TextureTableHandle>, (any MTLTexture)?)] = [], into target: any MTLTexture
+    ) throws(RenderingError) -> [Pass] { [try ImageGPU.pass(self, into: target, matching: [source], attaching: coverage)] }
+}
+
+extension ScatterParameters {
+    fileprivate func isGlitch(at aspect: Float) -> Bool {
+        aspect.isFinite && aspect > 0 && spacing.isFinite && spacing > 0 && (1...32).contains(levels) && [density, size, gain].allSatisfy { $0.value.isFinite && $0.least.isFinite }
+    }
+}
+
+extension VideoSyncParameters: ImageKernel {
+    public static let function = "video_sync"
+
+    public func validate(into target: any MTLTexture) throws(RenderingError) {
+        try RenderingError.require(target.pixelFormat == .rgba16Float || target.pixelFormat == .rgba32Float, .pixelFormat(.rgba16Float))
+        try RenderingError.require(lines > 0 && wrinkleBand > 0 && switchBand > 0, .parameters)
+    }
+
+    public func passes(taps: ImageColorTable, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
+        try RenderingError.require(taps.texture.height == 1, .parameters)
+        return [try ImageGPU.pass(self, into: target, sampling: [taps.texture], buffers: [ImageGPU.origin])]
+    }
+}
+
+extension JPEGParameters: ImageKernel {
+    public static let function = "jpeg"
+
+    public init(quality: Int32, color: JPEGColorSpace, generations: Int32 = 1, codedSize: SIMD2<UInt32>? = nil) {
+        self.init(quality: quality, color: color, generations: generations, hasCodedSize: codedSize == nil ? 0 : 1, width: codedSize?.x ?? 0, height: codedSize?.y ?? 0)
+    }
+
+    public func validate(into target: any MTLTexture) throws(RenderingError) {
+        let limit = UInt32(target.device.maximumTexture2DExtent)
+        let colors = JPEGColorSpace.luminance.rawValue...JPEGColorSpace.ycck.rawValue
+        try RenderingError.require(
+            (1...100).contains(quality) && colors.contains(color.rawValue) && generations >= 0 && (hasCodedSize == 0 || ((1...limit).contains(width) && (1...limit).contains(height))), .parameters)
+    }
+
+    public func passes(from source: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
+        [try ImageGPU.pass(self, into: target, sampling: [source], buffers: [ImageGPU.origin])]
     }
 }
