@@ -1,7 +1,6 @@
 internal import Algorithms
 internal import AsyncAlgorithms
 internal import Concurrency
-internal import Containers
 public import CoreGraphics
 @unsafe @preconcurrency public import CoreImage
 internal import CoreImage.CIFilterBuiltins
@@ -412,14 +411,6 @@ public final class RasterCache: Sendable {
         }
     }
 
-    private struct CacheEntry: Sendable {
-        let texture: any MTLTexture
-        let allocatedSize: Int
-        var pinned: Bool
-        var lastFrame: UInt64
-        var lastElapsed: Duration
-    }
-
     private struct Preparation: Hashable, Sendable {
         let key: RasterCacheKey
         let id: UUID
@@ -432,33 +423,17 @@ public final class RasterCache: Sendable {
     }
 
     private struct CacheState {
-        var currentFrame: UInt64 = 0
-        var entries: [CacheTier: BoundedCache<RasterCacheKey, CacheEntry>]
+        var textures: TieredCache<RasterCacheKey, any MTLTexture>
         var waiters: [UUID: Waiter] = [:]
-
-        var count: Int { entries.values.reduce(0) { count, tier in count + tier.count } }
-
-        mutating func removeEntries(where predicate: (RasterCacheKey, CacheEntry) -> Bool) { CacheTier.allCases.forEach { entries[$0]?.removeAll(where: predicate) } }
-
-        mutating func touch(_ key: RasterCacheKey, at now: Duration, pinning: Bool = false) -> (any MTLTexture)? {
-            entries[key.tier]?.peek(key).map { existing in
-                var entry = existing
-                (entry.lastFrame, entry.lastElapsed, entry.pinned) = (currentFrame, now, entry.pinned || pinning)
-                entries[key.tier]?[key] = entry
-                return entry.texture
-            }
-        }
 
         mutating func insert(_ texture: any MTLTexture, for key: RasterCacheKey, pinned: Bool, at now: Duration) {
             let root = storage(of: texture) as? any MTLResource
             let surface = (root as? any MTLTexture)?.iosurface
             let cost = max(texture.allocatedSize, root?.allocatedSize ?? 0, root?.heap?.allocatedSize ?? 0, surface.map(IOSurfaceGetAllocSize) ?? 0)
-            entries[key.tier]?[key] = CacheEntry(texture: texture, allocatedSize: cost, pinned: pinned, lastFrame: currentFrame, lastElapsed: now)
+            textures.insert(texture, for: key, in: key.tier, cost: cost, isPinned: pinned, at: now)
         }
     }
 
-    private let frameTTL: UInt64
-    private let idleDuration: Duration
     private let editBakeDimensionLimit: Int
     private let elapsed: @Sendable () -> Duration
     private let state: Mutex<CacheState>
@@ -467,27 +442,24 @@ public final class RasterCache: Sendable {
 
     public init<C: Clock<Duration>>(configuration: Configuration = .standard, clock: C = ContinuousClock()) {
         let start = clock.now
-        self.frameTTL = configuration.frameTTL
-        self.idleDuration = configuration.idleDuration
         self.editBakeDimensionLimit = configuration.maxEditBakeDimension
         self.elapsed = { start.duration(to: clock.now) }
-        let tier = BoundedCache<RasterCacheKey, CacheEntry>(capacity: configuration.maxEntriesPerTier, costLimit: configuration.maxBytesPerTier) { _, entry in (entry.allocatedSize, entry.pinned) }
-        self.state = Mutex(CacheState(entries: Dictionary(uniqueKeysWithValues: CacheTier.allCases.map { ($0, tier) })))
+        self.state = Mutex(CacheState(textures: TieredCache(configuration)))
         switch configuration.pressurePolicy {
         case .manual: ()
         case .automatic: observeSystemPressure()
         }
     }
 
-    public var count: Int { state.withLock { held in held.count } }
+    public var count: Int { state.withLock { held in held.textures.count } }
 
     // --- [LOOKUPS]
 
-    public func count(in tier: CacheTier) -> Int { state.withLock { held in held.entries[tier]?.count ?? 0 } }
+    public func count(in tier: CacheTier) -> Int { state.withLock { held in held.textures.count(in: tier) } }
 
     public func texture(for key: RasterCacheKey) -> (any MTLTexture)? {
         let now = elapsed()
-        return state.withLock { held in held.touch(key, at: now) }
+        return state.withLock { held in held.textures.read(key, in: key.tier, at: now) }
     }
 
     // --- [POPULATION]
@@ -496,7 +468,7 @@ public final class RasterCache: Sendable {
         try RenderingError.checkCancellation()
         let (now, waiter) = (elapsed(), UUID())
         let (cached, preparation) = state.withLock { held in
-            let cached = held.touch(key, at: now, pinning: pinned)
+            let cached = held.textures.read(key, in: key.tier, at: now, pinning: pinned)
             let preparation = held.waiters.values.lazy.map(\.preparation).first { $0.key == key } ?? Preparation(key: key, id: waiter)
             held.waiters[waiter] = cached == nil ? Waiter(preparation: preparation, pinned: pinned, publishes: true) : nil
             return (cached, preparation)
@@ -518,7 +490,7 @@ public final class RasterCache: Sendable {
         return state.withLock { held in
             let publishing = held.waiters.values.filter { waiter in waiter.publishes && waiter.preparation == preparation }
             let pinned = publishing.contains(where: \.pinned)
-            switch publishing.isEmpty ? texture : held.touch(preparation.key, at: now, pinning: pinned) {
+            switch publishing.isEmpty ? texture : held.textures.read(preparation.key, in: preparation.key.tier, at: now, pinning: pinned) {
             case let existing?: return existing
             case nil:
                 held.insert(texture, for: preparation.key, pinned: pinned, at: now)
@@ -585,28 +557,18 @@ public final class RasterCache: Sendable {
 
     @discardableResult public func advanceFrame() -> Int {
         let now = elapsed()
-        return state.withLock { held in
-            held.currentFrame &+= 1
-            return evictExpired(in: &held, now: now)
-        }
+        return state.withLock { held in held.textures.advanceFrame(at: now) }
     }
 
     @discardableResult public func sweepExpired() -> Int {
         let now = elapsed()
-        return state.withLock { held in evictExpired(in: &held, now: now) }
-    }
-
-    private func evictExpired(in held: inout CacheState, now: Duration) -> Int {
-        let currentFrame = held.currentFrame
-        let before = held.count
-        held.removeEntries { _, entry in !entry.pinned && (currentFrame &- entry.lastFrame >= frameTTL || now - entry.lastElapsed >= idleDuration) }
-        return before - held.count
+        return state.withLock { held in held.textures.removeExpired(at: now) }
     }
 
     public func invalidate(_ revision: RasterRevision, tier: CacheTier? = nil) {
         state.withLock { held in
             let matches: (RasterCacheKey) -> Bool = { key in key.revision == revision.id && (tier == nil || key.tier == tier) }
-            held.removeEntries { key, _ in matches(key) }
+            held.textures.removeAll(where: matches)
             held.waiters = held.waiters.filter { _, waiter in !matches(waiter.preparation.key) }
         }
     }
@@ -621,20 +583,10 @@ public final class RasterCache: Sendable {
 
     @discardableResult public func applyMemoryPressure(_ level: MemoryPressure) -> Int {
         state.withLock { held in
-            let initialCount = held.count
-            held.removeEntries { key, entry in !Self.shouldRetain(tier: key.tier, pinned: entry.pinned, under: level) }
             held.waiters = held.waiters.mapValues { waiter in
-                Waiter(preparation: waiter.preparation, pinned: waiter.pinned, publishes: waiter.publishes && Self.shouldRetain(tier: waiter.preparation.key.tier, pinned: waiter.pinned, under: level))
+                Waiter(preparation: waiter.preparation, pinned: waiter.pinned, publishes: waiter.publishes && waiter.preparation.key.tier.isKept(under: level, isPinned: waiter.pinned))
             }
-            return initialCount - held.count
-        }
-    }
-
-    private static func shouldRetain(tier: CacheTier, pinned: Bool, under level: MemoryPressure) -> Bool {
-        switch level {
-        case .critical: pinned
-        case .normal: true
-        case .warning: pinned || (tier != .viewportLayer && tier != .postCrop)
+            return held.textures.release(under: level)
         }
     }
 

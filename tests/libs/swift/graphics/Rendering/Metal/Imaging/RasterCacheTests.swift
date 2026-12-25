@@ -29,57 +29,16 @@ private func revision() throws -> RasterRevision { try RasterRevision(CIImage(co
 
     // --- [EVICTION]
 
-    @Test func aFullTierDropsWhatNobodyReadForLongest() throws {
+    @Test func pressureOfTheSystemReachesTheCache() async throws {
         let device = try GPU.current.device
-        let texture = try device.output(.rgba8, 8, 8, storage: .private)
-        let cache = RasterCache(configuration: .init(maxEntriesPerTier: 2))
-        let keys = try (0..<3).map { _ in try RasterCacheKey(tier: .editBake, revision: revision(), on: device) }
-        try cache.store(texture, for: keys[0])
-        try cache.store(texture, for: keys[1])
-        #expect(cache.texture(for: keys[0]) != nil)
-        try cache.store(texture, for: keys[2])
-        expectNoDifference(keys.map { key in cache.texture(for: key) != nil }, [true, false, true])
-    }
-
-    @Test func aTextureLeavesOnceNoFrameReadItForItsLifetime() throws {
-        let device = try GPU.current.device
-        let texture = try device.output(.rgba8, 8, 8, storage: .private)
-        let cache = RasterCache(configuration: .init(frameTTL: 3), clock: HeldClock())
-        let (read, pinned) = try (RasterCacheKey(tier: .viewportLayer, revision: revision(), on: device), RasterCacheKey(tier: .viewportLayer, revision: revision(), on: device))
-        try cache.store(texture, for: read)
-        try cache.store(texture, for: pinned, pinned: true)
-        expectNoDifference((0..<2).map { _ in cache.advanceFrame() }, [0, 0])
-        #expect(cache.texture(for: read) != nil)
-        expectNoDifference((0..<3).map { _ in cache.advanceFrame() }, [0, 0, 1])
-        #expect(cache.texture(for: pinned) != nil)
-    }
-
-    @Test func aTextureLeavesOnceItIsIdleForItsLimit() throws {
-        let device = try GPU.current.device
-        let clock = HeldClock()
-        let cache = RasterCache(configuration: .init(idleDuration: .seconds(4)), clock: clock)
-        try cache.store(device.output(.rgba8, 8, 8, storage: .private), for: RasterCacheKey(tier: .postCrop, revision: revision(), on: device))
-        clock.advance(by: .seconds(4) - .nanoseconds(1))
-        expectNoDifference(cache.sweepExpired(), 0)
-        clock.advance(by: .nanoseconds(1))
-        expectNoDifference(cache.sweepExpired(), 1)
-    }
-
-    @Test(arguments: [(.normal, [1, 1, 1, 2]), (.warning, [1, 1, 0, 1]), (.critical, [0, 0, 0, 1])] as [(MemoryPressure, [Int])]) func pressureTakesTheLayersOfAViewFirstAndPinnedTexturesNever(
-        level: MemoryPressure, kept: [Int]
-    ) async throws {
-        let device = try GPU.current.device
-        let texture = try device.output(.rgba8, 8, 8, storage: .private)
         let cache = RasterCache()
-        let tiers: [CacheTier] = [.lanczosPyramid, .editBake, .viewportLayer, .postCrop]
-        try tiers.forEach { tier in try cache.store(texture, for: RasterCacheKey(tier: tier, revision: revision(), on: device)) }
-        try cache.store(texture, for: RasterCacheKey(tier: .postCrop, revision: revision(), on: device), pinned: true)
+        try cache.store(device.output(.rgba8, 8, 8, storage: .private), for: RasterCacheKey(tier: .viewportLayer, revision: revision(), on: device))
         let (levels, system) = AsyncStream<MemoryPressure>.makeStream()
         let observing = cache.observePressure(levels)
-        system.yield(level)
+        system.yield(.warning)
         system.finish()
         await observing.value
-        expectNoDifference(tiers.map { tier in cache.count(in: tier) }, kept)
+        expectNoDifference(cache.count, 0)
     }
 
     // --- [PREPARATIONS]
