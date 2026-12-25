@@ -7,19 +7,18 @@ import { createProjectRootMappings, createTaskId, findProjectForPath, getExecuto
 import { Plugin } from '@rasm/nx/plugin';
 import { Reach } from '@rasm/nx/reach';
 import { NxWorkspace } from '@rasm/nx/workspace';
-import { Array, Config, ConfigProvider, Effect, Filter, Function, Iterable, Match, Option, Predicate, Record, Result, Schema, Struct, UndefinedOr } from 'effect';
+import { Array, Config, ConfigProvider, Effect, Filter, Function, Match, Option, Predicate, Record, Result, Schema, Struct, UndefinedOr } from 'effect';
 import { getNamedInputs, splitInputsIntoSelfAndDependencies } from 'nx/src/hasher/task-hasher';
 import { HashPlanInspector, HashPlanner, matchOutputPaths, taskGraphReference } from 'nx/src/native';
 import { transformProjectGraphForRust } from 'nx/src/native/transform-objects';
 import { createTaskGraph } from 'nx/src/tasks-runner/create-task-graph';
 import { createAncestorAwareIgnoreChecker, createIgnoreChainResolver } from 'nx/src/utils/ignore';
 import { getNxWorkspaceFilesFromContext } from 'nx/src/utils/workspace-context';
-import { getIntersectionWordSets, JS, NFA, Words } from 'refa';
+import { DFA, JS, NFA } from 'refa';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
 const CLEAN_EXECUTOR = `${NxWorkspace.library.name}:clean`;
-const MAX_WORD_SETS = 256;
 const GLOB_TOKEN = /\\.|\*\*\/|\*\*|\[!|./gsv;
 const GLOB_SOURCES: Record.ReadonlyRecord<string, string> = { '**/': '(?:.*/)?', '**': '.*', '*': '[^/]*', '?': '[^/]', '{': '(?:', ',': '|', '}': ')', '[!': '[^', '[': '[', ']': ']', '-': '-' };
 const GLOB_SYNTAX = /(?<!\\)[!\(\)*?\[\]\{\}]/v;
@@ -57,10 +56,14 @@ const globAutomaton = (pattern: string) => {
 
 const isExclusion = (pattern: string) => pattern.startsWith('!');
 
-const findSharedPath = (left: readonly string[], right: readonly string[]): Option.Option<string> =>
-    Array.findFirst(Array.cartesian(Array.filter(left, Predicate.not(isExclusion)), Array.filter(right, Predicate.not(isExclusion))), ([first, second]) =>
-        Array.findFirst(Iterable.take(getIntersectionWordSets(globAutomaton(first), globAutomaton(second)), MAX_WORD_SETS), (set) => Option.liftPredicate(Words.fromUnicodeToString(Words.pickMostReadableWord(set)), (path) => [left, right].every((patterns) => matchOutputPaths([...patterns], [path])[0] === true))),
-    );
+const sharesPath = (left: readonly string[], right: readonly string[]): boolean => {
+    const kept = [...left, ...right].filter(isExclusion).map((pattern) => {
+        const paths = DFA.fromFA(globAutomaton(pattern.slice(1)));
+        paths.complement();
+        return paths;
+    });
+    return Array.cartesian(Array.filter(left, Predicate.not(isExclusion)), Array.filter(right, Predicate.not(isExclusion))).some(([first, second]) => !kept.reduce((shared, paths) => NFA.fromIntersection(shared, paths), NFA.fromIntersection(globAutomaton(first), globAutomaton(second))).isEmpty);
+};
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -149,7 +152,7 @@ const rule = createConformanceRule({
                     .flatMap((inner) =>
                         NxWorkspace.ancestorsOrSelf(inner.base)
                             .flatMap((folder) => writersByFolder[folder] ?? [])
-                            .filter((outer) => outer.cache && outer.owner !== inner.owner && (outer.base !== inner.base || outer.owner < inner.owner) && Option.isSome(findSharedPath(outer.patterns, inner.patterns)))
+                            .filter((outer) => outer.cache && outer.owner !== inner.owner && (outer.base !== inner.base || outer.owner < inner.owner) && sharesPath(outer.patterns, inner.patterns))
                             .map((outer) => ({ inner, outer })),
                     ),
                 (first, next) => first.inner.owner === next.inner.owner && first.outer.owner === next.outer.owner && first.inner.base === next.inner.base && first.outer.base === next.outer.base,
@@ -190,7 +193,7 @@ const rule = createConformanceRule({
                         producersByInput
                             .getOrInsertComputed(read, () => {
                                 const at = literalFolder(read);
-                                return Array.dedupe(writers.filter(({ base, patterns }) => (NxWorkspace.isContained(posix.relative(base, at)) || NxWorkspace.isContained(posix.relative(at, base))) && Option.isSome(findSharedPath(patterns, [read]))).map(Struct.get('owner')));
+                                return Array.dedupe(writers.filter(({ base, patterns }) => (NxWorkspace.isContained(posix.relative(base, at)) || NxWorkspace.isContained(posix.relative(at, base))) && sharesPath(patterns, [read])).map(Struct.get('owner')));
                             })
                             .filter((producer) => producer !== owner && !upstream(task.id).has(producer))
                             .map((producer) => ({ owner, producer, sourceProject: task.target.project, message: `${owner} reads ${named}, which ${producer} writes and no dependency of ${owner} runs, depend on ${producer}` })),
@@ -250,7 +253,7 @@ const rule = createConformanceRule({
                                 Array.match(
                                     outputFiles.filter((file) => NxWorkspace.isContained(posix.relative(base, file))),
                                     {
-                                        onEmpty: () => read.filter(({ fileset, ignored }) => (ignored || NxWorkspace.isContained(posix.relative(base, literalFolder(fileset)))) && Option.isSome(findSharedPath(patterns, [resolveLinks(fileset), ...(ignored ? [] : excluded)]))).map(Struct.get('fileset')),
+                                        onEmpty: () => read.filter(({ fileset, ignored }) => (ignored || NxWorkspace.isContained(posix.relative(base, literalFolder(fileset)))) && sharesPath(patterns, [resolveLinks(fileset), ...(ignored ? [] : excluded)])).map(Struct.get('fileset')),
                                         onNonEmpty: Function.identity<readonly string[]>,
                                     },
                                 ).map((held) => ({ sourceProject: node.name, message: `${label} hashes ${held} inside its own output ${base}, exclude outputs from its inputs` })),
