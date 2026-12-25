@@ -353,7 +353,7 @@ public actor PipelineLibrary {
         try validateFunctionNames(chain(CollectionOfOne(functionName), linkage.functions))
         let linkage: ComputeLinkage =
             switch linkage {
-            case .binaryFunctions(let names) where GPUCapture.isCaptureDevice(device): .staticFunctions(names)
+            case .binaryFunctions(let names) where device.isCaptured: .staticFunctions(names)
             default: linkage
             }
         let key = ComputePipelineKey(

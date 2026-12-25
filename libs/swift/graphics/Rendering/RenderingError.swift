@@ -22,7 +22,6 @@ public import Tagged
     case renderTimedOut(Duration)
     case suspended(for: Duration)
     case unmet(Requirement)
-    case captureUnsupported(MTLCaptureDestination)
     case captureFailed(NSError)
     case colorSpaceUnavailable(PixelColorSpace)
     case unreadableImage(URL?)

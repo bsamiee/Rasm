@@ -20,9 +20,9 @@ internal import Synchronization
 public struct PassGraph: ~Copyable, ~Sendable {
     public let commandQueue: any MTL4CommandQueue
     public let commandBuffer: any MTL4CommandBuffer
-    public var scratch: ScratchArena
-    public var argumentTables: ArgumentTablePool
-    public var residency = RecordingResidency()
+    public package(set) var scratch: ScratchArena
+    public package(set) var argumentTables: ArgumentTablePool
+    public package(set) var residency = RecordingResidency()
     private let reservedAllocations = Mutex(SubmissionRetentions())
     private var measurements: PassMeasurements?
     private var timestampHeap: (any MTL4CounterHeap)?
@@ -51,6 +51,8 @@ public struct PassGraph: ~Copyable, ~Sendable {
     package var historyRevision: UInt64 { history.revision }
 
     // --- [RESOURCES]
+
+    public mutating func retain(_ allocation: any MTLAllocation) { residency.retain(allocation) }
 
     public mutating func argumentTable(buffers: [BufferBinding] = [], textures: [(any MTLTexture)?] = [], samplers: [(any MTLSamplerState)?] = []) throws(RenderingError) -> any MTL4ArgumentTable {
         try argumentTables.acquire(residency: &residency, buffers: buffers, textures: textures, samplers: samplers)
@@ -220,10 +222,9 @@ public struct PassGraph: ~Copyable, ~Sendable {
         commandBuffer.writeTimestamp(counterHeap: counterHeap, index: index)
     }
 
-    mutating func measurePasses(labels: [String]) throws(RenderingError) -> PassMeasurements {
-        let measurements = try PassMeasurements(labels: labels, device: commandQueue.device, reusing: timestampHeap)
-        timestampHeap = measurements.heap
-        self.measurements = measurements
+    mutating func measurePasses(labels: [String]) -> PassMeasurements? {
+        measurements = try? PassMeasurements(labels: labels, device: commandQueue.device, reusing: timestampHeap)
+        timestampHeap = measurements?.heap ?? timestampHeap
         return measurements
     }
 

@@ -24,7 +24,8 @@ public struct VectorPaint: Sendable {
 
     var functionConstants: FunctionConstants {
         var constants = FunctionConstants()
-        constants[VectorTileUniforms.coverageSamplesPerAxisIndex] = samplesPerAxis == UInt32(VectorTileUniforms.defaultCoverageSamplesPerAxis) ? nil : .uint32(samplesPerAxis)
+        let samples = min(max(samplesPerAxis, 1), 64)
+        constants[VectorTileUniforms.coverageSamplesPerAxisIndex] = samples == UInt32(VectorTileUniforms.defaultCoverageSamplesPerAxis) ? nil : .uint32(samples)
         constants[VectorTileUniforms.coverageErrorPixelsIndex] = errorPixels.map(FunctionConstantValue.float)
         return constants
     }

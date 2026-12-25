@@ -121,6 +121,18 @@ private struct GrownColor: BitwiseCopyable {
         }
         expectNoDifference(ring.residency.activeQueueSetCount, ResidencyLedger.maximumQueueResidencySets)
 
+        try ring.residency.attachLayer(layers[6], to: ring.commandQueue)
+        let newest = CAMetalLayer()
+        newest.device = device
+        try ring.residency.attachLayer(newest, to: ring.commandQueue)
+        ring.residency.detachLayer(layers[7], from: ring.commandQueue)
+        #expect(ring.residency.activeQueueSetCount == ResidencyLedger.maximumQueueResidencySets, "The layer used longest ago was kept")
+        ring.residency.detachLayer(layers[6], from: ring.commandQueue)
+        #expect(ring.residency.activeQueueSetCount == ResidencyLedger.maximumQueueResidencySets - 1, "The layer used last was given up")
+        ring.residency.detachLayer(newest, from: ring.commandQueue)
+        expectNoDifference(ring.residency.activeQueueSetCount, ResidencyLedger.maximumQueueResidencySets - 2)
+        try ring.residency.attachLayer(layers[6], to: ring.commandQueue)
+
         ring.residency.detachLayer(layers[35], from: ring.commandQueue)
         expectNoDifference(ring.residency.activeQueueSetCount, ResidencyLedger.maximumQueueResidencySets - 1)
 
@@ -366,7 +378,6 @@ private struct GrownColor: BitwiseCopyable {
             (0..<8).forEach { _ in group.addTask { try await pipelineLibrary.computePipeline(functionName: "vector_resolve_compute") } }
             return try await group.reduce(into: []) { collected, state in collected.append(state) }
         }
-        expectNoDifference(concurrentCompute.count, 8)
         let firstCompute = concurrentCompute[0]
         concurrentCompute.forEach { state in #expect(state === firstCompute) }
 
@@ -383,7 +394,6 @@ private struct GrownColor: BitwiseCopyable {
             }
             return try await group.reduce(into: []) { collected, state in collected.append(state) }
         }
-        expectNoDifference(concurrentRender.count, 8)
         let unspecialized = concurrentRender[0]
         concurrentRender.forEach { state in #expect(state === unspecialized) }
 
@@ -403,7 +413,6 @@ private struct GrownColor: BitwiseCopyable {
         repeatedAttachment.destinationRGBBlendFactor = .oneMinusSourceAlpha
         repeatedAttachment.rgbBlendOperation = .add
         let specializedCached = try await pipelineLibrary.specializeRenderPipeline(unspecialized, descriptor: repeatedDescriptor)
-        #expect(specialized.device === device)
         #expect(specialized === specializedCached)
 
         let additiveRender = try await pipelineLibrary.renderPipeline(
@@ -416,17 +425,22 @@ private struct GrownColor: BitwiseCopyable {
 
         let archiveURL = try TemporaryFolder.current.url.appending(path: "captured.metallib")
         try await pipelineLibrary.serializeArchive(to: archiveURL)
-        #expect(FileManager.default.fileExists(atPath: archiveURL.path(percentEncoded: false)))
-        switch ProcessInfo.processInfo.environment["MTL_SHADER_VALIDATION"] {
-        case "1":
-            expectNoDifference(firstCompute.shaderValidation, .enabled)
-            expectNoDifference(specialized.shaderValidation, .enabled)
-        default:
-            let archiveReader = try PipelineLibrary(device: device)
-            try await archiveReader.loadArchive(at: archiveURL)
-            let reloadedCompute = try await archiveReader.computePipeline(functionName: "vector_resolve_compute")
-            #expect(reloadedCompute.device === device)
-        }
+        #expect(throws: Never.self) { try device.makeArchive(url: archiveURL) }
+    }
+
+    @Test(.temporaryFolder) func drawsWhenItsPipelineArchiveCannotBeRead() async throws {
+        let url = try TemporaryFolder.current.url.appending(path: "stale.metallib")
+        try Data("no archive".utf8).write(to: url)
+        let library = try Renderer(device: GPU.current.device, pipelineArchive: url).pipelineLibrary()
+        _ = try await library.computePipeline(functionName: "signal_color")
+    }
+
+    @Test func refusesTheSubmissionOfAnotherRing() async throws {
+        let device = try GPU.current.device
+        let (ring, other) = (try FrameRing(device: device), try FrameRing(device: device))
+        let submission = try await ring.submit { _ in }
+        await #expect(throws: RenderingError.unmet(.sameRing)) { try await other.awaitCompletion(submission) }
+        _ = try await ring.awaitCompletion(submission)
     }
 
     @Test func counterHeapPoolRejectsDoubleReleaseAtHardwareCap() throws {

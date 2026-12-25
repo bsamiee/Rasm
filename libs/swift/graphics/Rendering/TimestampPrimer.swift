@@ -13,15 +13,7 @@ internal import Synchronization
     public var elapsedTicks: UInt64 { endTicks >= startTicks ? endTicks - startTicks : 0 }
 
     public func duration(timestampFrequency: UInt64) -> Duration? {
-        switch (timestampFrequency, endTicks) {
-        case (1..., startTicks...):
-            let (seconds, remainder) = elapsedTicks.quotientAndRemainder(dividingBy: timestampFrequency)
-            return Int64(exactly: seconds).map { seconds in
-                let attoseconds = timestampFrequency.dividingFullWidth(remainder.multipliedFullWidth(by: 1_000_000_000_000_000_000)).quotient
-                return Duration(secondsComponent: seconds, attosecondsComponent: Int64(attoseconds))
-            }
-        default: return nil
-        }
+        timestampFrequency > 0 && endTicks >= startTicks ? Duration(attoseconds: Int128(elapsedTicks) * 1_000_000_000_000_000_000 / Int128(timestampFrequency)) : nil
     }
 }
 

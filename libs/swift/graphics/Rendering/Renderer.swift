@@ -293,13 +293,8 @@ public final class Renderer: Sendable {
             case let library?: return library
             case nil:
                 let archiveURL = key == .rendering ? pipelineArchive : nil
-                let lookup: [any MTL4Archive] =
-                    switch archiveURL {
-                    case let url? where FileManager.default.fileExists(atPath: url.path(percentEncoded: false)):
-                        [try RenderingError.bridging(as: { error in .archiveSerializationFailed(url, error) }) { try device.makeArchive(url: url) }]
-                    default: []
-                    }
-                let library = try PipelineLibrary(device: device, bundle: key, capture: archiveURL == nil ? [] : .captureBinaries, lookupArchives: lookup)
+                let archive = archiveURL.flatMap { url in try? device.makeArchive(url: url) }
+                let library = try PipelineLibrary(device: device, bundle: key, capture: archiveURL == nil ? [] : [.captureBinaries, .captureDescriptors], lookupArchives: [archive].compactMap(\.self))
                 libraries[key] = library
                 return library
             }
@@ -423,7 +418,7 @@ public final class Renderer: Sendable {
     }
 
     private static func encode(_ passes: [PreparedPass], into graph: inout PassGraph, label: String?, measured: Bool) throws(RenderingError) {
-        let measurements = measured && !passes.isEmpty ? try graph.measurePasses(labels: passes.map(\.label)) : nil
+        let measurements = measured && !passes.isEmpty ? graph.measurePasses(labels: passes.map(\.label)) : nil
         switch measurements {
         case let measurements?:
             graph.writeTimestamp(counterHeap: measurements.heap, index: 0)
@@ -653,7 +648,11 @@ public final class Renderer: Sendable {
             switch grid {
             case .threads(let threads): isCountable(threads)
             case .threadgroups(let groups): isCountable(groups, by: objectThreads)
-            case .indirect: true
+            case .indirect:
+                try { () throws(RenderingError) in
+                    try RenderingError.require(device.supportsFamily(.apple9), .deviceFamily(.apple9))
+                    return true
+                }()
             }
         try RenderingError.require(
             validGrid && objectMatches && meshMatches && validGroup(objectThreads, total: max(state.maxTotalThreadsPerObjectThreadgroup, 1), limit: limit)

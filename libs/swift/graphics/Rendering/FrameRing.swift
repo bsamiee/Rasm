@@ -384,6 +384,8 @@ public final class FrameRing: Sendable {
         }
     }
 
+    func drained() async throws(RenderingError) { try await schedule.drained() }
+
     public func recoverFromFault() async throws(RenderingError) {
         try await schedule.settled()
         try submissions.withLock { tracker throws(RenderingError) in

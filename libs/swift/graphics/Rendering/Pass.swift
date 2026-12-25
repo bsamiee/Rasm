@@ -9,7 +9,7 @@ internal import Synchronization
 
 final class FrameHistory: Sendable {
     private struct State {
-        var textures: [String: any MTLTexture] = [:]
+        var textures: [AnyHashable: any MTLTexture] = [:]
         var revision: UInt64 = 0
     }
 
@@ -18,8 +18,9 @@ final class FrameHistory: Sendable {
 
     var revision: UInt64 { state.withLock { $0.revision } }
 
-    func texture(_ key: String, like template: any MTLTexture, usage: MTLTextureUsage) throws(RenderingError) -> any MTLTexture {
+    func texture(_ name: some Hashable & Sendable, like template: any MTLTexture, usage: MTLTextureUsage) throws(RenderingError) -> any MTLTexture {
         try state.withLock { state throws(RenderingError) in
+            let key = AnyHashable(name)
             switch state.textures[key] {
             case let texture?
             where texture.width == template.width && texture.height == template.height && texture.depth == template.depth && texture.pixelFormat == template.pixelFormat
@@ -59,9 +60,9 @@ public struct Frame: Sendable {
         try Self.makeTexture(like: template ?? target, usage: usage)
     }
 
-    public func history(_ key: String, like template: (any MTLTexture)? = nil, usage: MTLTextureUsage = [.shaderRead, .shaderWrite, .renderTarget]) throws(RenderingError) -> any MTLTexture {
-        try history.texture(key, like: template ?? target, usage: usage)
-    }
+    public func history(
+        _ key: some Hashable & Sendable, like template: (any MTLTexture)? = nil, usage: MTLTextureUsage = [.shaderRead, .shaderWrite, .renderTarget]
+    ) throws(RenderingError) -> any MTLTexture { try history.texture(key, like: template ?? target, usage: usage) }
 
     static func makeTexture(like template: any MTLTexture, usage: MTLTextureUsage) throws(RenderingError) -> any MTLTexture {
         let descriptor = MTLTextureDescriptor()

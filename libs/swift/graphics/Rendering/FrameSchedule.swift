@@ -301,7 +301,7 @@ final class FrameSchedule: Sendable {
         }
     }
 
-    private func drained() async throws(RenderingError) {
+    func drained() async throws(RenderingError) {
         let (overdue, draining) = state.withLock { held in (held.overdue, held.drain()) }
         switch overdue {
         case let overdue?: throw overdue
