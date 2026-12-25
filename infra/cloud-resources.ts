@@ -38,14 +38,14 @@ const configureZone = ({ domain, hosts, publicServices, cloudflare: { accountId 
     };
 };
 
-const createCloudResources = Effect.fnUntraced(function* ({ description, owner, name, project, hosted, localDomain }: Readonly<Record<'description' | 'owner' | 'name' | 'project' | 'localDomain', string>> & { readonly hosted: readonly string[] }) {
+const createCloudResources = Effect.fnUntraced(function* ({ description, owner, name, project, googleProject, hosted, localDomain }: Readonly<Record<'description' | 'owner' | 'name' | 'project' | 'googleProject' | 'localDomain', string>> & { readonly hosted: readonly string[] }) {
     const inventory = yield* Inventory.read;
     const {
         cloudflare: { accountId, buckets },
         nixCacheUrl: { hostname },
         secretReferences,
     } = inventory;
-    const webhooks = yield* HostedApp.webhooks(hosted);
+    const webhooks = yield* HostedApp.readWebhooks(hosted);
     const feedHostname = yield* Xcconfig.read(workspaceRoot, '.config/xcode/app.xcconfig').pipe(
         Effect.flatMap(({ assignments }) =>
             Effect.fromOption(
@@ -95,7 +95,13 @@ const createCloudResources = Effect.fnUntraced(function* ({ description, owner, 
 
     // --- [IDENTITIES]
 
-    const workloadIdentityFederation = createWorkloadIdentityFederation({ ...origin, project, provider, repository, environments: { release: { ...environments.release, variables: { CHROME_WEB_STORE_PUBLISHER: inventory.chromeWebStore.publisherId } }, deploy: { ...environments.deploy, variables: {} } } });
+    const workloadIdentityFederation = createWorkloadIdentityFederation({
+        ...origin,
+        project: googleProject,
+        provider,
+        repository,
+        environments: { release: { ...environments.release, variables: { CHROME_WEB_STORE_PUBLISHER: inventory.chromeWebStore.publisherId } }, deploy: { ...environments.deploy, variables: {} } },
+    });
     const organization = getZeroTrustOrganizationOutput({ accountId });
 
     // --- [SANDBOXES]

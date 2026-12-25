@@ -53,13 +53,15 @@ const program = Effect.fnUntraced(function* ({ scope, hosted, app }) {
         );
     return yield* {
         local: Effect.gen(function* () {
-            const engine = yield* DockerHost.engine(localDomain);
-            const stack = app === undefined ? DockerHost.stack(engine) : (yield* load(app.config)).containerStack(engine, app.outputs);
+            const engine = yield* DockerHost.readEngine(localDomain);
+            const stack = app === undefined ? DockerHost.createStack(engine) : (yield* load(app.config)).createContainerStack(engine, app.outputs);
             return { ...stack, ...(engine.name === null ? { env: { ...env, ...(yield* localBackend) } } : { organization, env }) };
         }),
         cloud: Effect.gen(function* () {
-            const stack = app === undefined ? { name: project, resources: (yield* Effect.promise(() => import('#/cloud-resources'))).createCloudResources({ description, owner: organization, name, project, hosted, localDomain }) } : (yield* load(app.config)).cloudflareStack(yield* environment, project);
-            return { ...stack, organization, env: { ...env, ...Record.getSomes({ DOPPLER_TOKEN: Record.get(secrets, 'DOPPLER_IAC_TOKEN') }) } };
+            const googleProject = `${project}-release`;
+            const stack =
+                app === undefined ? { name: project, resources: (yield* Effect.promise(() => import('#/cloud-resources'))).createCloudResources({ description, owner: organization, name, project, googleProject, hosted, localDomain }) } : (yield* load(app.config)).createCloudflareStack(yield* environment, project);
+            return { ...stack, organization, env: { ...env, GOOGLE_PROJECT: googleProject, ...Record.getSomes({ DOPPLER_TOKEN: Record.get(secrets, 'DOPPLER_IAC_TOKEN') }) } };
         }),
     }[scope];
 }) satisfies PulumiProgram;

@@ -16,20 +16,22 @@ const decodePolicy = Schema.decodeUnknownPromise(Schema.fromJsonString(Schema.St
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const createWorkloadIdentityFederation = (
-    repositoryInputs: Readonly<Record<'key' | 'project', string>> & {
-        readonly provider: github.Provider;
-        readonly repoId: Input<number>;
-        readonly repository: Input<string>;
-        readonly environments: Readonly<Record<keyof typeof serviceAccounts, { readonly environment: Input<string>; readonly variables: Record.ReadonlyRecord<string, Input<string>> }>>;
-    },
-) => {
-    const { key, provider, repoId, repository, environments } = repositoryInputs;
-    const project = `${repositoryInputs.project}-release`;
-    const dependsOn = ['serviceusage', 'cloudresourcemanager', 'iam', 'iamcredentials', 'sts', 'chromewebstore'].map((api) => new projects.Service(`${project}-${api}`, { project, service: `${api}.googleapis.com`, disableOnDestroy: false }));
-    const pool = new iam.WorkloadIdentityPool(`${project}-github`, { project, workloadIdentityPoolId: 'github', displayName: 'GitHub Actions' }, { dependsOn });
+const createWorkloadIdentityFederation = ({
+    key,
+    project,
+    provider,
+    repoId,
+    repository,
+    environments,
+}: Readonly<Record<'key' | 'project', string>> & {
+    readonly provider: github.Provider;
+    readonly repoId: Input<number>;
+    readonly repository: Input<string>;
+    readonly environments: Readonly<Record<keyof typeof serviceAccounts, { readonly environment: Input<string>; readonly variables: Record.ReadonlyRecord<string, Input<string>> }>>;
+}) => {
+    const dependsOn = ['serviceusage', 'cloudresourcemanager', 'iam', 'iamcredentials', 'sts', 'chromewebstore'].map((api) => new projects.Service(`${project}-${api}`, { service: `${api}.googleapis.com`, disableOnDestroy: false }));
+    const pool = new iam.WorkloadIdentityPool(`${project}-github`, { workloadIdentityPoolId: 'github', displayName: 'GitHub Actions' }, { dependsOn });
     const poolProvider = new iam.WorkloadIdentityPoolProvider(`${project}-github`, {
-        project,
         workloadIdentityPoolId: pool.workloadIdentityPoolId,
         workloadIdentityPoolProviderId: 'github',
         displayName: key,
@@ -39,7 +41,7 @@ const createWorkloadIdentityFederation = (
     });
     const accounts = Record.map(serviceAccounts, ({ accountId, displayName, roles }, purpose) => {
         const { environment, variables } = environments[purpose];
-        const account = new serviceaccount.Account(`${project}-${accountId}`, { project, accountId, displayName }, { dependsOn });
+        const account = new serviceaccount.Account(`${project}-${accountId}`, { accountId, displayName }, { dependsOn });
         return {
             account,
             workloadIdentityUser: new serviceaccount.IAMMember(`${project}-${accountId}-github`, { serviceAccountId: account.name, role: 'roles/iam.workloadIdentityUser', member: interpolate`principalSet://iam.googleapis.com/${pool.name}/attribute.environment/${environment}` }),
