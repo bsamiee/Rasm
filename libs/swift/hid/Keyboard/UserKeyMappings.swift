@@ -4,7 +4,7 @@ public import CoreHID
 internal import Foundation
 internal import IOKit.hid
 internal import IOKit.hidsystem
-public import MemberwiseInit
+internal import MemberwiseInit
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

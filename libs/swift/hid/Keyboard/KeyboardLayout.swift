@@ -1,5 +1,5 @@
 internal import Algorithms
-public import AsyncAlgorithms
+internal import AsyncAlgorithms
 internal import Carbon.HIToolbox
 internal import Containers
 @unsafe @preconcurrency internal import CoreFoundation

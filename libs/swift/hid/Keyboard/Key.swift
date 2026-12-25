@@ -3,7 +3,7 @@ public import AppKit
 internal import Carbon.HIToolbox
 public import CoreGraphics
 internal import Encoding
-public import MemberwiseInit
+internal import MemberwiseInit
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

@@ -216,7 +216,7 @@ internal import Synchronization
 
     private func install() throws(KeyboardError) {
         let kinds = [kEventHotKeyPressed, kEventHotKeyReleased].map { kind in EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kind)) }
-        handler =
+        let current: EventHandlerRef =
             switch unsafe handler {
             case let installed?: unsafe installed
             case nil:
@@ -224,6 +224,7 @@ internal import Synchronization
                     unsafe InstallEventHandler(GetApplicationEventTarget(), Self.callback, kinds.count, kinds, nil, &installed)
                 }
             }
+        unsafe handler = current
     }
 
     // --- [PRESSES]
