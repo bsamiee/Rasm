@@ -9,7 +9,7 @@ public import Foundation
 internal import Search
 internal import Synchronization
 internal import System
-internal import UniformTypeIdentifiers
+public import UniformTypeIdentifiers
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -182,6 +182,18 @@ extension Installation {
             }
             return (found ?? [.failure(Listing.Unreadable(url: root, failure: .refused))]) + refused.withLock(\.self).map(Result.failure)
         }
+    }
+
+    public static func copies(ofBundleIdentifier identifier: String) async -> Listing { await read(NSWorkspace.shared.urlsForApplications(withBundleIdentifier: identifier)).listing }
+
+    public static func opening(_ contentType: UTType) async -> Listing { await read(NSWorkspace.shared.urlsForApplications(toOpen: contentType)).listing }
+
+    public func makeDefault(for contentType: UTType) async throws(ApplicationError) {
+        try await ApplicationError.catching { try await NSWorkspace.shared.setDefaultApplication(at: url, toOpen: contentType) }
+    }
+
+    public func makeDefault(forURLsWithScheme scheme: String) async throws(ApplicationError) {
+        try await ApplicationError.catching { try await NSWorkspace.shared.setDefaultApplication(at: url, toOpenURLsWithScheme: scheme) }
     }
 
     public static func opening(_ document: URL, matching predicate: NSPredicate = NSPredicate(value: true)) async throws(ApplicationError) -> Listing {
