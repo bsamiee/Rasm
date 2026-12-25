@@ -390,6 +390,12 @@ catalogs:
     '@material-symbols/svg-400':
       specifier: 0.51.0
       version: 0.51.0
+    '@mediabunny/aac-encoder':
+      specifier: 1.66.8
+      version: 1.66.8
+    '@mediabunny/flac-encoder':
+      specifier: 1.66.8
+      version: 1.66.8
     '@mediabunny/mp3-encoder':
       specifier: 1.66.8
       version: 1.66.8
@@ -1101,7 +1107,7 @@ patchedDependencies:
   '@6over3/zeroperl-ts@1.0.10': 0291cb432c61dca80fc88806b4f49719f3cf1daca9a0f864fcd05f09b651d846
   '@effect/platform-node-shared@4.2.2': 5d4395adcc0a314f2433581de566752eefdf202c9a9ca7a2ea0675e97cf8c2db
   '@effect/tsgo@0.80.0': e3130edcb44d274ca29dcc3e77380399ad01ed483e77fa7209864aedfc1007d8
-  '@google/model-viewer@4.4.0': 55e2aaf4fab0816cf96b9a6bc8313c323d7fb912245bd60419ff659c64ccbc3e
+  '@google/model-viewer@4.4.0': d0c34642ee2b8b275a4ac81e4275f4bef614d35a170966548b1153b28266f572
   '@grpc/proto-loader@0.8.1': 23d0a999c659608088cb342a741625aaf8ddbb6cf6e4c6e0475f2ce733f4757c
   '@libpdf/core@0.5.4': e95a65c57e13050d91b92427b9aa046d71673b5b5504584ca18799b59b3e371c
   '@projectwallace/stylelint-plugin@1.1.1': 124def8d931bb38774d77496c7aa9e4f3b52643384bc13f5b8dd504abe35e90e
@@ -1116,6 +1122,7 @@ patchedDependencies:
   effect@4.2.2: 7f4dac840de0d7c635eec74813ac3cdb1cf7e323c73e33ed63bf9358ca3d1d5b
   jscolorengine@1.7.3: 1531d7a13cfcd8e625b5b153c09cea1ba36ac955c1d7b36148cecd20ab8f0b54
   kura-pdf-wasm@1.4.1: 5feea3475166eb00bbdf98beb184edb2a0e3dc706cbf27a28b06f6a46712a5b5
+  mediabunny@1.66.8: c89cd87238e89d9d41386caa6f55541bb3bc871c14712ef1ea4fd170c3ce2f7c
   nx@24.2.1: b2d0b0917f57e9e125b63a7ecdd31d71695940d1b8f523cabe8ed285369ad871
   paper@1.0.0-rc.8: 13e648a18118d288910a6a82d4d6bc9d1bf4fb6967d5c135a677096b71966269
   playwright-core@1.67.0-alpha-2026-12-24: af129b26cbcaad0ec7ecc313d65d2c7c1e6f0a02b19dc1a8d5260ef61f1bb9e7
@@ -3086,7 +3093,7 @@ importers:
         version: 4.2.2(effect@4.2.2(patch_hash=7f4dac840de0d7c635eec74813ac3cdb1cf7e323c73e33ed63bf9358ca3d1d5b))
       '@google/model-viewer':
         specifier: 'catalog:'
-        version: 4.4.0(patch_hash=55e2aaf4fab0816cf96b9a6bc8313c323d7fb912245bd60419ff659c64ccbc3e)(three@0.188.0)
+        version: 4.4.0(patch_hash=d0c34642ee2b8b275a4ac81e4275f4bef614d35a170966548b1153b28266f572)(three@0.188.0)
       '@jsquash/avif':
         specifier: 'catalog:'
         version: 2.1.1
@@ -3096,6 +3103,15 @@ importers:
       '@jsquash/webp':
         specifier: 'catalog:'
         version: 1.5.0
+      '@mediabunny/aac-encoder':
+        specifier: 'catalog:'
+        version: 1.66.8(mediabunny@1.66.8(patch_hash=c89cd87238e89d9d41386caa6f55541bb3bc871c14712ef1ea4fd170c3ce2f7c))
+      '@mediabunny/flac-encoder':
+        specifier: 'catalog:'
+        version: 1.66.8(mediabunny@1.66.8(patch_hash=c89cd87238e89d9d41386caa6f55541bb3bc871c14712ef1ea4fd170c3ce2f7c))
+      '@mediabunny/mp3-encoder':
+        specifier: 'catalog:'
+        version: 1.66.8(mediabunny@1.66.8(patch_hash=c89cd87238e89d9d41386caa6f55541bb3bc871c14712ef1ea4fd170c3ce2f7c))
       '@rasm/web-motion':
         specifier: workspace:*
         version: link:../motion
@@ -3119,7 +3135,7 @@ importers:
         version: 1.96.0
       mediabunny:
         specifier: 'catalog:'
-        version: 1.66.8
+        version: 1.66.8(patch_hash=c89cd87238e89d9d41386caa6f55541bb3bc871c14712ef1ea4fd170c3ce2f7c)
       three:
         specifier: 'catalog:'
         version: 0.188.0
@@ -4399,7 +4415,7 @@ importers:
         version: 1.96.0
       mediabunny:
         specifier: 'catalog:'
-        version: 1.66.8
+        version: 1.66.8(patch_hash=c89cd87238e89d9d41386caa6f55541bb3bc871c14712ef1ea4fd170c3ce2f7c)
       pdfjs-dist:
         specifier: 'catalog:'
         version: 6.5.438
@@ -6518,7 +6534,7 @@ importers:
         version: 4.2.2(effect@4.2.2(patch_hash=7f4dac840de0d7c635eec74813ac3cdb1cf7e323c73e33ed63bf9358ca3d1d5b))(vitest@5.2.0-beta.3)
       '@mediabunny/mp3-encoder':
         specifier: 'catalog:'
-        version: 1.66.8(mediabunny@1.66.8)
+        version: 1.66.8(mediabunny@1.66.8(patch_hash=c89cd87238e89d9d41386caa6f55541bb3bc871c14712ef1ea4fd170c3ce2f7c))
       '@napi-rs/canvas':
         specifier: 'catalog:'
         version: 1.2.1
@@ -6557,7 +6573,7 @@ importers:
         version: 11.30.0(vitest@5.2.0-beta.3)
       mediabunny:
         specifier: 'catalog:'
-        version: 1.66.8
+        version: 1.66.8(patch_hash=c89cd87238e89d9d41386caa6f55541bb3bc871c14712ef1ea4fd170c3ce2f7c)
       vite:
         specifier: 'catalog:'
         version: 8.4.6(@types/node@26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854))(@vitejs/devtools@0.9.2)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1)
@@ -9947,6 +9963,16 @@ packages:
 
   '@material-symbols/svg-400@0.51.0':
     resolution: {integrity: sha512-PYDkdBO+hmIkI+2+AKXdQChuF7r+s6YvjfOJG9HaNE8K6e2t6lYb5xjTt+iu8LwJQsc0oOBwKj0n97wgge/Uxg==}
+
+  '@mediabunny/aac-encoder@1.66.8':
+    resolution: {integrity: sha512-5hmiSA0KRHbQh8K+xvVBIjzfLQUckiNPpv8Kw9DQ7tbj0xZlTHsx9VMblF11afxnHjcsYdIHQRh+MV5djPbFCA==}
+    peerDependencies:
+      mediabunny: ^1.0.0
+
+  '@mediabunny/flac-encoder@1.66.8':
+    resolution: {integrity: sha512-/z8J+KjOs+9tHAuHzIa0ZOjhOLSDqJwld3/mwJ30y89lRHKf+UKlqf6npNdmTftSu8Z9EfqByzceXUrrp+6vzw==}
+    peerDependencies:
+      mediabunny: ^1.0.0
 
   '@mediabunny/mp3-encoder@1.66.8':
     resolution: {integrity: sha512-tXxbuLebApXCMSiimv+1L0Qvrm8bvoEmlfSIRzMGsMeUDLp6bSJZGhf/T0Jcdzm/Z3iXY+qtkiRgSusHCQCbaA==}
@@ -18796,7 +18822,7 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  '@google/model-viewer@4.4.0(patch_hash=55e2aaf4fab0816cf96b9a6bc8313c323d7fb912245bd60419ff659c64ccbc3e)(three@0.188.0)':
+  '@google/model-viewer@4.4.0(patch_hash=d0c34642ee2b8b275a4ac81e4275f4bef614d35a170966548b1153b28266f572)(three@0.188.0)':
     dependencies:
       '@monogrid/gainmap-js': 3.7.4(three@0.188.0)
       lit: 3.3.3
@@ -19223,9 +19249,17 @@ snapshots:
 
   '@material-symbols/svg-400@0.51.0': {}
 
-  '@mediabunny/mp3-encoder@1.66.8(mediabunny@1.66.8)':
+  '@mediabunny/aac-encoder@1.66.8(mediabunny@1.66.8(patch_hash=c89cd87238e89d9d41386caa6f55541bb3bc871c14712ef1ea4fd170c3ce2f7c))':
     dependencies:
-      mediabunny: 1.66.8
+      mediabunny: 1.66.8(patch_hash=c89cd87238e89d9d41386caa6f55541bb3bc871c14712ef1ea4fd170c3ce2f7c)
+
+  '@mediabunny/flac-encoder@1.66.8(mediabunny@1.66.8(patch_hash=c89cd87238e89d9d41386caa6f55541bb3bc871c14712ef1ea4fd170c3ce2f7c))':
+    dependencies:
+      mediabunny: 1.66.8(patch_hash=c89cd87238e89d9d41386caa6f55541bb3bc871c14712ef1ea4fd170c3ce2f7c)
+
+  '@mediabunny/mp3-encoder@1.66.8(mediabunny@1.66.8(patch_hash=c89cd87238e89d9d41386caa6f55541bb3bc871c14712ef1ea4fd170c3ce2f7c))':
+    dependencies:
+      mediabunny: 1.66.8(patch_hash=c89cd87238e89d9d41386caa6f55541bb3bc871c14712ef1ea4fd170c3ce2f7c)
 
   '@modelcontextprotocol/client@2.5.0':
     dependencies:
@@ -24212,7 +24246,7 @@ snapshots:
 
   media-typer@1.1.1: {}
 
-  mediabunny@1.66.8:
+  mediabunny@1.66.8(patch_hash=c89cd87238e89d9d41386caa6f55541bb3bc871c14712ef1ea4fd170c3ce2f7c):
     dependencies:
       '@types/dom-mediacapture-transform': 0.1.12
       '@types/dom-webcodecs': 0.1.13

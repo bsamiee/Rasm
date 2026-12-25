@@ -1,5 +1,6 @@
-import { Context, type Duration, Effect, Layer, Scope, Stream } from 'effect';
+import { Array, Context, type Duration, Effect, Layer, Scope, Stream } from 'effect';
 import { RpcClient, type RpcClientError } from 'effect/rpc';
+import { MediaAsset } from '#/asset';
 import { WebMediaError } from '#/errors';
 import type { MediaConversion } from '#/ingest/media-conversion';
 import { IngestRpcs } from '#/ingest/rpcs';
@@ -24,7 +25,11 @@ class IngestWorker extends Context.Service<IngestWorker>()('@rasm/web-media/inge
         const workerLost = (file: File) => WebMediaError.from({ _tag: 'Unavailable' }, file.name);
         const call = <A>(file: File, send: (client: Effect.Success<typeof started>) => Effect.Effect<A, WebMediaError | RpcClientError.RpcClientError>) => Effect.flatMap(started, send).pipe(Effect.catchTag('RpcClientError', workerLost(file)));
         return {
-            ingest: (file: File, options: Omit<Parameters<Effect.Success<typeof started>['ingest']>[0], 'file'>) => call(file, ({ ingest }) => ingest({ file, ...options })),
+            ingest: Effect.fnUntraced(function* (file: File, { renderModel, ...options }: Omit<Parameters<Effect.Success<typeof started>['ingest']>[0], 'file'> & { readonly renderModel?: ((file: File) => Effect.Effect<Blob, WebMediaError>) | undefined }) {
+                const send = (given: File, poster = options.poster) => call(given, ({ ingest }) => ingest({ ...options, file: given, poster }));
+                const ingested = yield* send(file);
+                return renderModel !== undefined && MediaAsset.guards.model(ingested.asset) && Array.isReadonlyArrayEmpty(ingested.asset.poster) ? yield* send(ingested.file, yield* renderModel(ingested.file)) : ingested;
+            }),
             convert: (file: File, conversion: MediaConversion) =>
                 Effect.map(started, ({ convert }) => convert({ file, conversion })).pipe(
                     Stream.unwrap,

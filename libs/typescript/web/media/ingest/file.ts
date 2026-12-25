@@ -42,7 +42,7 @@ const ingestFile = Effect.fn('ingestFile')(function* (given: File, { ladder, con
         const encoded = Option.match(shown, { onNone: () => [], onSome: Struct.get('encoded') });
         return { encoded, pictures: { ...Option.match(shown, { onNone: () => ({}), onSome: Struct.pick(['placeholder']) }), poster: encoded.map(Struct.get('rendition')) } };
     });
-    return yield* Match.value(file.type).pipe(
+    const described = yield* Match.value(file.type).pipe(
         Match.when(
             kinds.image,
             Effect.fnUntraced(function* (type: typeof MediaAsset.cases.image.fields.mime.Type) {
@@ -80,6 +80,7 @@ const ingestFile = Effect.fn('ingestFile')(function* (given: File, { ladder, con
         ),
         Match.orElse(() => WebMediaError.of({ _tag: 'Unsupported' }, file.name)),
     );
+    return { ...described, file };
 }, Effect.scoped);
 
 // --- [EXPORTS] -------------------------------------------------------------------------

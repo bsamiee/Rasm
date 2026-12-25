@@ -12,9 +12,13 @@ import { WebMediaMetadata } from '#/metadata';
 
 const handlers = IngestRpcs.toLayer(
     Effect.map(FileMetadata, ({ read, strip, write }) => ({
-        ingest: Effect.fnUntraced(function* ({ file, metadata = false, ...options }) {
-            const { asset, encoded } = yield* ingestFile(file, options);
-            return { asset: metadata ? { ...asset, metadata: WebMediaMetadata.make({ ...asset.metadata, ...(yield* read(file)) }) } : asset, encoded };
+        ingest: Effect.fnUntraced(function* ({ file: given, metadata = 'strip', ...options }) {
+            const { asset, file, encoded } = yield* ingestFile(given, options);
+            return {
+                asset: metadata === 'skip' ? asset : { ...asset, metadata: WebMediaMetadata.make({ ...asset.metadata, ...(yield* read(file)) }) },
+                file: metadata === 'strip' ? yield* Effect.catchReason(strip(file), 'WebMediaError', 'Unsupported', () => Effect.succeed(file)) : file,
+                encoded,
+            };
         }),
         convert: ({ file, conversion }) =>
             Effect.tryPromise({ try: () => import('#/ingest/convert-file'), catch: WebMediaError.from({ _tag: 'Unavailable' }, 'mediabunny') }).pipe(
