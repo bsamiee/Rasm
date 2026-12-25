@@ -3,7 +3,7 @@ import { MediaAsset } from '@rasm/web-media/asset';
 import { Conversion } from '@rasm/web-media/ingest/conversion';
 import { convertFile } from '@rasm/web-media/ingest/convert-file';
 import { ingestFile } from '@rasm/web-media/ingest/file';
-import { Rendition } from '@rasm/web-media/rendition';
+import { Ladder } from '@rasm/web-media/ladder';
 import { Array, Duration, Effect, Number, Option, Stream, Struct } from 'effect';
 import { Conversion as MediabunnyConversion, MovOutputFormat, Mp4OutputFormat, WavOutputFormat, WebMOutputFormat } from 'mediabunny';
 import { vi } from 'vitest';
@@ -11,7 +11,7 @@ import { sampleMedia } from '#/sample-media';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const options = { ladder: Rendition.Ladder.make({ widths: { _tag: 'Layout', slots: [{ minimum: 32, maximum: 32 }], density: { minimum: 1, maximum: 1 } }, formats: [{ mime: 'image/png' }] }) } as const;
+const options = { ladder: Ladder.make({ widths: { _tag: 'Layout', slots: [{ minimum: 32, maximum: 32 }], density: { minimum: 1, maximum: 1 } }, formats: [{ mime: 'image/png' }] }) } as const;
 
 const filesOf = (conversion: Conversion, file: File) => Effect.map(Stream.runCollect(convertFile(file, conversion)), (events) => events.filter(Conversion.Event.guards.Written));
 
@@ -30,10 +30,7 @@ it.effect(
 
         assert.deepStrictEqual([file.name, file.type.split(';')[0], isRoot, video.width, video.height, video.hasAudio], ['sample.mp4', 'video/mp4', true, 32, 24, false]);
         assert.approximately(Duration.toMillis(video.duration), 500, 30);
-        assert.deepStrictEqual(
-            progress,
-            progress.toSorted(Number.Order),
-        );
+        assert.deepStrictEqual(progress, progress.toSorted(Number.Order));
         assert.strictEqual(progress.at(-1), 1);
     }),
 );
@@ -51,7 +48,10 @@ it.effect(
         const referenced = playlists.flatMap((playlist) => [...playlist.matchAll(/^[^\n#].*|(?<=URI=")[^"]+/gmv)].map(([path]) => path));
 
         assert.strictEqual(main.file.name, 'sample.m3u8');
-        assert.deepStrictEqual([...(yield* Effect.promise(() => main.file.text())).matchAll(/RESOLUTION=(?<size>\d+x\d+)/gv)].map(({ groups }) => groups?.['size']), ['64x48', '32x24']);
+        assert.deepStrictEqual(
+            [...(yield* Effect.promise(() => main.file.text())).matchAll(/RESOLUTION=(?<size>\d+x\d+)/gv)].map(({ groups }) => groups?.['size']),
+            ['64x48', '32x24'],
+        );
         assert.sameMembers([...referenced, 'sample.m3u8'], names);
     }),
 );

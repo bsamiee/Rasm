@@ -2,7 +2,7 @@ import { Effect, Match, Option, Predicate, Schema, Struct, type Types } from 'ef
 import { MediaAsset } from '#/asset';
 import { WebMediaError } from '#/errors';
 import { DecodedImage } from '#/ingest/decoded-image';
-import type { Rendition } from '#/rendition';
+import type { Ladder } from '#/ladder';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -25,10 +25,7 @@ const decodeColorSpace = Effect.fnUntraced(function* (file: File, type: string) 
     return colorSpace;
 }, Effect.scoped);
 
-const ingestFile = Effect.fn('ingestFile')(function* (
-    given: File,
-    { ladder, concurrency = 1, peakCount = 1000, poster = 0.5 }: { readonly ladder: typeof Rendition.Ladder.Type; readonly concurrency?: Types.Concurrency | undefined; readonly peakCount?: number | undefined; readonly poster?: Blob | number | undefined },
-) {
+const ingestFile = Effect.fn('ingestFile')(function* (given: File, { ladder, concurrency = 1, peakCount = 1000, poster = 0.5 }: { readonly ladder: Ladder; readonly concurrency?: Types.Concurrency | undefined; readonly peakCount?: number | undefined; readonly poster?: Blob | number | undefined }) {
     const file =
         given.type === ''
             ? yield* Effect.tryPromise({ try: () => import('effect/http'), catch: WebMediaError.from({ _tag: 'Unavailable' }, 'effect/http') }).pipe(

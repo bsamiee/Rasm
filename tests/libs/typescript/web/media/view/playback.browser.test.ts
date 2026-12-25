@@ -2,7 +2,7 @@ import { assert, expect, it } from '@effect/vitest';
 import { attachElement } from '@rasm/testing/web/attach-element';
 import { MediaAsset } from '@rasm/web-media/asset';
 import { ingestFile } from '@rasm/web-media/ingest/file';
-import { Rendition } from '@rasm/web-media/rendition';
+import { Ladder } from '@rasm/web-media/ladder';
 import { AudioPlayer } from '@rasm/web-media/view/audio-player';
 import { Playback } from '@rasm/web-media/view/playback';
 import { VideoPlayer } from '@rasm/web-media/view/video-player';
@@ -20,7 +20,7 @@ const Message = UiSchema.TaggedEnum({ Pressed: { player: Schema.String, time: Sc
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const options = { ladder: Rendition.Ladder.make({ widths: { _tag: 'Layout', slots: [{ minimum: 32, maximum: 32 }], density: { minimum: 1, maximum: 1 } }, formats: [{ mime: 'image/png' }] }), peakCount: 8 } as const;
+const options = { ladder: Ladder.make({ widths: { _tag: 'Layout', slots: [{ minimum: 32, maximum: 32 }], density: { minimum: 1, maximum: 1 } }, formats: [{ mime: 'image/png' }] }), peakCount: 8 } as const;
 
 const recorded = Effect.fnUntraced(function* (format: Parameters<typeof sampleMedia>[0]) {
     const file = yield* sampleMedia(format);

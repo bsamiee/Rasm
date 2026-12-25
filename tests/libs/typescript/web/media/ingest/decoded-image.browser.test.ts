@@ -1,14 +1,15 @@
-import { assert, it } from '@effect/vitest';
+import { assert, it, vi } from '@effect/vitest';
 import { DecodedImage } from '@rasm/web-media/ingest/decoded-image';
+import { Ladder } from '@rasm/web-media/ladder';
 import { Rendition } from '@rasm/web-media/rendition';
-import { ByteSize, Effect } from 'effect';
+import { ByteSize, Effect, Result, Struct } from 'effect';
 import { samplePicture } from '#/sample-picture';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const pixelAt = Effect.fnUntraced(function* (blob: Blob, x: number, y: number) {
     const { bitmap, sample } = yield* DecodedImage.decode(blob, 'encoded');
-    const { data } = yield* sample({ max: Math.max(bitmap.width, bitmap.height), colorSpace: 'srgb' });
+    const { data } = yield* sample({ maxSize: Math.max(bitmap.width, bitmap.height), colorSpace: 'srgb' });
     const start = 4 * (y * bitmap.width + x);
     return { width: bitmap.width, height: bitmap.height, rgba: [...data.subarray(start, start + 4)] };
 }, Effect.scoped);
@@ -58,14 +59,14 @@ it.effect.each([
 );
 
 it.effect.each([
-    { max: 40, extent: [40, 20] },
-    { max: 80, extent: [80, 40] },
-    { max: 81, extent: [80, 40] },
+    { maxSize: 40, extent: [40, 20] },
+    { maxSize: 80, extent: [80, 40] },
+    { maxSize: 81, extent: [80, 40] },
 ])(
-    'samples an 80 by 40 image within $max pixels without enlarging it',
-    Effect.fnUntraced(function* ({ max, extent }) {
+    'samples an 80 by 40 image within $maxSize pixels without enlarging it',
+    Effect.fnUntraced(function* ({ maxSize, extent }) {
         const { sample } = yield* DecodedImage.decode((yield* redThenBlue(80, 40)).canvas, 'halves');
-        const { width, height } = yield* sample({ max });
+        const { width, height } = yield* sample({ maxSize });
 
         assert.deepStrictEqual([width, height], extent);
     }),
@@ -76,7 +77,7 @@ it.effect(
     Effect.fnUntraced(function* () {
         const { file } = yield* redThenBlue(8, 4);
         const { renditions } = yield* DecodedImage.decode(file, 'halves.png');
-        const ladder = Rendition.Ladder.make({ widths: { _tag: 'Layout', slots: [{ minimum: 4, maximum: 8 }], density: { minimum: 1, maximum: 1 } }, formats: [{ mime: 'image/jpeg' }] });
+        const ladder = Ladder.make({ widths: { _tag: 'Layout', slots: [{ minimum: 4, maximum: 8 }], density: { minimum: 1, maximum: 1 } }, formats: [{ mime: 'image/jpeg' }] });
         const written = yield* renditions(ladder);
 
         assert.deepStrictEqual([written.map(({ rendition }) => rendition.width), yield* renditions(ladder, { original: file })], [[8, 4], []]);
@@ -107,5 +108,26 @@ it.effect(
                 ['halves', 'Unsupported'],
             ],
         );
+    }),
+);
+
+it.effect(
+    'asks a canvas again about a format it could not try for want of memory',
+    Effect.fnUntraced(function* () {
+        const { canvas } = yield* redThenBlue(8, 4);
+        const { encode } = yield* DecodedImage.decode(canvas, 'halves');
+        const copy = Effect.result(encode({ width: 8, mime: 'image/webp' }));
+        using tried = vi.spyOn(OffscreenCanvas.prototype, 'convertToBlob').mockRejectedValueOnce(new DOMException('Out of memory', 'EncodingError'));
+        const refused = yield* Effect.flip(Effect.fromResult(yield* copy));
+        const written = yield* Effect.filter(Struct.keys(Rendition.Format.cases), (type) =>
+            Effect.map(
+                Effect.promise(() => canvas.convertToBlob({ type })),
+                (blob) => blob.type === type,
+            ),
+        );
+
+        assert.deepStrictEqual([refused.reason._tag, tried.mock.settledResults[0]?.type], ['Unsupported', 'rejected']);
+        assert.strictEqual(Result.isSuccess(yield* copy), written.includes('image/webp'));
+        assert.sameMembers([...(yield* DecodedImage.formats)], written);
     }),
 );

@@ -1,6 +1,7 @@
-import { Array, ByteSize, Context, Effect, Number, Option, Predicate, type Record, type Scope, Stream, Struct, type Types } from 'effect';
+import { Array, ByteSize, Context, Duration, Effect, Exit, Function, Number, Option, Predicate, Record, type Scope, Stream, Struct, type Types } from 'effect';
 import { rgbaToThumbHash } from 'thumbhash';
 import { WebMediaError } from '#/errors';
+import type { Ladder } from '#/ladder';
 import { Placeholder } from '#/placeholder';
 import { Rendition } from '#/rendition';
 
@@ -8,99 +9,101 @@ import { Rendition } from '#/rendition';
 
 type Mime = (typeof Rendition.Format.Type)['mime'];
 
-type Encoding = { readonly quality?: number | 'lossless'; readonly effort?: number; readonly progressive?: boolean };
+type EncodeOptions = Omit<(typeof Rendition.Format.cases)['image/jxl']['Type'], 'mime'>;
 
-type Drawing = { readonly crop?: { readonly aspect: number; readonly focalPoint?: typeof Rendition.FocalPoint.Type } | undefined; readonly colorSpace?: PredefinedColorSpace | undefined; readonly resizeQuality?: ResizeQuality | undefined };
+type DrawOptions = { readonly crop?: { readonly aspect: number; readonly focalPoint?: typeof Rendition.FocalPoint.Type } | undefined; readonly colorSpace?: PredefinedColorSpace | undefined; readonly resizeQuality?: ResizeQuality | undefined };
 
 class DecodedImage {
     readonly bitmap: ImageBitmap;
     readonly subject: string;
+    readonly #unreadable: (cause?: unknown) => WebMediaError;
 
     private constructor(bitmap: ImageBitmap, subject: string) {
         this.bitmap = bitmap;
         this.subject = subject;
+        this.#unreadable = WebMediaError.from({ _tag: 'Unreadable' }, subject);
     }
 
-    static readonly Encoders = Context.Reference<Partial<Record.ReadonlyRecord<Mime, Effect.Effect<(pixels: ImageData, encoding: Encoding) => Promise<ArrayBuffer>, WebMediaError>>>>('@rasm/web-media/ingest/decoded-image/Encoders', { defaultValue: () => ({}) });
+    static readonly Encoders = Context.Reference<Partial<Record.ReadonlyRecord<Mime, Effect.Effect<(pixels: ImageData, encoding: EncodeOptions) => Promise<ArrayBuffer>, WebMediaError>>>>('@rasm/web-media/ingest/decoded-image/Encoders', { defaultValue: () => ({}) });
 
-    static readonly #canvasFormats = Effect.filter(
-        Struct.keys(Rendition.Format.cases),
-        (type) => {
-            const canvas = new OffscreenCanvas(1, 1);
-            canvas.getContext('2d');
-            return Effect.map(
-                Effect.promise(() => canvas.convertToBlob({ type })),
-                (blob) => blob.type === type,
-            );
-        },
-        { concurrency: 'unbounded' },
-    ).pipe(
-        Effect.map((types) => new Set(types)),
-        Effect.cached,
-        Effect.runSync,
+    static readonly #isCanvasFormat = Record.map(Rendition.Format.cases, (_format, type) =>
+        Effect.tryPromise({
+            try: () => {
+                const canvas = new OffscreenCanvas(1, 1);
+                canvas.getContext('2d');
+                return canvas.convertToBlob({ type });
+            },
+            catch: WebMediaError.from({ _tag: 'Unavailable' }, type),
+        }).pipe(
+            Effect.map((blob) => blob.type === type),
+            Effect.cachedWithTTL((exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero)),
+            Effect.runSync,
+            Effect.orElseSucceed(Function.constFalse),
+        ),
     );
 
     static readonly formats: Effect.Effect<ReadonlySet<Mime>> = Effect.gen(function* () {
-        const encoders = yield* DecodedImage.Encoders;
-        return (yield* DecodedImage.#canvasFormats).union(new Set(Struct.keys(encoders)));
+        const written = yield* Effect.filter(Struct.keys(DecodedImage.#isCanvasFormat), (type) => DecodedImage.#isCanvasFormat[type], { concurrency: 'unbounded' });
+        return new Set([...written, ...Struct.keys(yield* DecodedImage.Encoders)]);
     });
 
     static readonly decode = (source: ImageBitmapSource, subject: string, options?: ImageBitmapOptions): Effect.Effect<DecodedImage, WebMediaError, Scope.Scope> =>
         Effect.acquireRelease(Effect.tryPromise({ try: () => createImageBitmap(source, options), catch: WebMediaError.from({ _tag: 'Unreadable' }, subject) }), (bitmap) => Effect.sync(() => bitmap.close())).pipe(Effect.map((bitmap) => new DecodedImage(bitmap, subject)));
 
-    #draw<A>(width: number, height: number, { crop, colorSpace = 'display-p3', resizeQuality = 'high' }: Drawing, read: (context: OffscreenCanvasRenderingContext2D) => Promise<A>) {
-        return Effect.gen({ self: this }, function* () {
-            const { bitmap, subject } = this;
-            const { aspect, focalPoint = { x: 0.5, y: 0.5 } } = crop ?? { aspect: bitmap.width / bitmap.height };
-            const span = { width: Number.min(bitmap.width, bitmap.height * aspect), height: Number.min(bitmap.height, bitmap.width / aspect) };
-            const canvas = yield* Effect.acquireRelease(
-                Effect.sync(() => new OffscreenCanvas(width, height)),
-                (drawn) => Effect.sync(() => Object.assign(drawn, { width: 0, height: 0 })),
-            );
-            const context = yield* Effect.mapError(Effect.fromNullishOr(canvas.getContext('2d', { colorSpace })), WebMediaError.from({ _tag: 'Unsupported' }, subject));
-            return yield* Effect.tryPromise({
-                try: () => {
-                    Object.assign(context, resizeQuality === 'pixelated' ? { imageSmoothingEnabled: false } : { imageSmoothingQuality: resizeQuality });
-                    context.drawImage(bitmap, focalPoint.x * (bitmap.width - span.width), focalPoint.y * (bitmap.height - span.height), span.width, span.height, 0, 0, width, height);
-                    return read(context);
-                },
-                catch: WebMediaError.from({ _tag: 'Unreadable' }, subject),
-            });
-        }).pipe(Effect.scoped);
-    }
-
-    readonly sample = Effect.fn('DecodedImage.sample')({ self: this }, function* ({ max, colorSpace }: { readonly max: number } & Pick<Drawing, 'colorSpace'>) {
-        const scale = Number.min(1, max / Number.max(this.bitmap.width, this.bitmap.height));
-        const width = Number.max(1, Math.round(this.bitmap.width * scale));
-        const height = Number.max(1, Math.round(this.bitmap.height * scale));
-        return yield* this.#draw(width, height, { colorSpace }, (context) => Promise.resolve(context.getImageData(0, 0, width, height)));
-    });
-
-    readonly placeholder = Effect.suspend(() => this.sample({ max: 100, colorSpace: 'srgb' })).pipe(Effect.map(({ width, height, data }) => Placeholder.make({ hash: rgbaToThumbHash(width, height, data) })));
-
-    readonly encode = Effect.fn('DecodedImage.encode')({ self: this }, function* ({ width, crop, colorSpace, resizeQuality, ...format }: typeof Rendition.Format.Type & Drawing & { readonly width: number }) {
-        const { mime, ...encoding }: { readonly mime: Mime } & Encoding = format;
-        const { quality, effort, progressive = false } = encoding;
-        const written = (yield* DecodedImage.#canvasFormats).has(mime) && quality !== 'lossless' && effort === undefined && !progressive;
-        const encode = yield* written ? Effect.undefined : ((yield* DecodedImage.Encoders)[mime] ?? WebMediaError.of({ _tag: 'Unsupported' }, this.subject));
-        const height = Number.max(1, Math.round(width / (crop?.aspect ?? this.bitmap.width / this.bitmap.height)));
-        const blob = yield* this.#draw(width, height, { crop, colorSpace: encode === undefined ? colorSpace : 'srgb', resizeQuality }, (context) =>
-            encode === undefined ? context.canvas.convertToBlob({ type: mime, ...(Predicate.isNumber(quality) && { quality }) }) : encode(context.getImageData(0, 0, width, height), encoding).then((bytes) => new Blob([bytes], { type: mime })),
+    readonly #draw = Effect.fnUntraced({ self: this }, function* (width: number, { crop, colorSpace = 'display-p3', resizeQuality = 'high' }: DrawOptions) {
+        const { bitmap, subject } = this;
+        const { aspect, focalPoint = { x: 0.5, y: 0.5 } } = crop ?? { aspect: bitmap.width / bitmap.height };
+        const span = { width: Number.min(bitmap.width, bitmap.height * aspect), height: Number.min(bitmap.height, bitmap.width / aspect) };
+        const canvas = yield* Effect.acquireRelease(
+            Effect.sync(() => new OffscreenCanvas(Number.max(1, Math.round(width)), Number.max(1, Math.round(width / aspect)))),
+            (held) => Effect.sync(() => Object.assign(held, { width: 0, height: 0 })),
         );
-        return { rendition: Rendition.make({ width, height, mime, size: ByteSize.bytes(blob.size) }), blob };
+        const context = yield* Effect.mapError(Effect.fromNullishOr(canvas.getContext('2d', { colorSpace })), WebMediaError.from({ _tag: 'Unsupported' }, subject));
+        Object.assign(context, resizeQuality === 'pixelated' ? { imageSmoothingEnabled: false } : { imageSmoothingQuality: resizeQuality });
+        yield* Effect.try({ try: () => context.drawImage(bitmap, focalPoint.x * (bitmap.width - span.width), focalPoint.y * (bitmap.height - span.height), span.width, span.height, 0, 0, canvas.width, canvas.height), catch: this.#unreadable });
+        return context;
     });
 
-    readonly renditions = Effect.fn('DecodedImage.renditions')({ self: this }, function* (ladder: typeof Rendition.Ladder.Type, { original, concurrency = 1 }: { readonly original?: Blob | undefined; readonly concurrency?: Types.Concurrency | undefined } = {}) {
-        const { width: native } = this.bitmap;
-        const ladders = yield* Effect.forEach(
+    readonly sample = Effect.fn('DecodedImage.sample')(
+        { self: this },
+        function* ({ maxSize, colorSpace }: { readonly maxSize: number } & Pick<DrawOptions, 'colorSpace'>) {
+            const { width, height } = this.bitmap;
+            const context = yield* this.#draw(width * Number.min(1, maxSize / Number.max(width, height)), { colorSpace });
+            return yield* Effect.try({ try: () => context.getImageData(0, 0, context.canvas.width, context.canvas.height), catch: this.#unreadable });
+        },
+        Effect.scoped,
+    );
+
+    readonly placeholder = Effect.map(this.sample({ maxSize: 100, colorSpace: 'srgb' }), ({ width, height, data }) => Placeholder.make({ hash: rgbaToThumbHash(width, height, data) }));
+
+    readonly encode = Effect.fn('DecodedImage.encode')(
+        { self: this },
+        function* ({ width: target, crop, colorSpace, resizeQuality, ...format }: typeof Rendition.Format.Type & DrawOptions & { readonly width: number }) {
+            const { mime, ...encoding }: { readonly mime: Mime } & EncodeOptions = format;
+            const { quality, effort, progressive } = encoding;
+            const { [mime]: encoder } = yield* DecodedImage.Encoders;
+            const encode = quality !== 'lossless' && effort === undefined && progressive === undefined && (yield* DecodedImage.#isCanvasFormat[mime]) ? undefined : yield* encoder ?? WebMediaError.of({ _tag: 'Unsupported' }, this.subject);
+            const context = yield* this.#draw(target, { crop, colorSpace: encode === undefined ? colorSpace : 'srgb', resizeQuality });
+            const { width, height } = context.canvas;
+            const blob = yield* encode === undefined
+                ? Effect.tryPromise({ try: () => context.canvas.convertToBlob({ type: mime, ...(Predicate.isNumber(quality) && { quality }) }), catch: this.#unreadable })
+                : Effect.map(Effect.tryPromise({ try: () => encode(context.getImageData(0, 0, width, height), encoding), catch: this.#unreadable }), (bytes) => new Blob([bytes], { type: mime }));
+            return { rendition: Rendition.make({ width, height, mime, size: ByteSize.bytes(blob.size) }), blob };
+        },
+        Effect.scoped,
+    );
+
+    readonly renditions = Effect.fn('DecodedImage.renditions')({ self: this }, function* (ladder: Ladder, { original, concurrency = 1 }: { readonly original?: Blob | undefined; readonly concurrency?: Types.Concurrency | undefined } = {}) {
+        const { width: sourceWidth } = this.bitmap;
+        const encoded = yield* Effect.forEach(
             ladder.formats,
             (format) =>
-                Stream.unfold<readonly Pick<Rendition, 'width' | 'size'>[], Effect.Success<ReturnType<DecodedImage['encode']>>, WebMediaError, never>(original?.type === format.mime ? [{ width: native, size: ByteSize.bytes(original.size) }] : [], (rungs) =>
-                    Option.match(Rendition.next(ladder, native, rungs), { onNone: () => Effect.undefined, onSome: (width) => Effect.map(this.encode({ ...format, width }), (encoded) => [encoded, Array.append(rungs, encoded.rendition)] as const) }),
+                Stream.unfold<readonly Pick<Rendition, 'width' | 'size'>[], Effect.Success<ReturnType<DecodedImage['encode']>>, WebMediaError, never>(original?.type === format.mime ? [{ width: sourceWidth, size: ByteSize.bytes(original.size) }] : [], (rungs) =>
+                    Option.match(ladder.nextWidth(sourceWidth, rungs), { onNone: () => Effect.undefined, onSome: (width) => Effect.map(this.encode({ ...format, width }), (rung) => [rung, Array.append(rungs, rung.rendition)] as const) }),
                 ).pipe(Stream.runCollect),
             { concurrency },
         );
-        return Array.flatten(ladders).filter(({ blob }) => original === undefined || blob.size < original.size);
+        return Array.flatten(encoded).filter(({ blob }) => original === undefined || blob.size < original.size);
     });
 }
 

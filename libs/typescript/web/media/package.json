@@ -1,7 +1,7 @@
 {
     "name": "@rasm/web-media",
     "version": "0.1.0",
-    "description": "Image, video, audio, and 3D model assets for the browser: probing, renditions, placeholders, and metadata",
+    "description": "Image, video, audio, and 3D model assets for the browser: ingest, conversion, renditions, placeholders, metadata, and viewers",
     "files": [
         "dist/**/*.js",
         "dist/**/*.d.ts",
@@ -25,9 +25,12 @@
         "./ingest/file": "./ingest/file.ts",
         "./ingest/file-metadata": "./ingest/file-metadata.ts",
         "./ingest/render-model.browser": "./ingest/render-model.browser.ts",
+        "./ingest/rpcs": "./ingest/rpcs.ts",
+        "./ingest/serve": "./ingest/serve.ts",
         "./ingest/vite.node": "./ingest/vite.node.ts",
         "./ingest/wasm-encoders": "./ingest/wasm-encoders.ts",
         "./ingest/worker": "./ingest/worker.ts",
+        "./ladder": "./ladder.ts",
         "./metadata": "./metadata.ts",
         "./placeholder": "./placeholder.ts",
         "./rendition": "./rendition.ts",
