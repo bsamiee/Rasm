@@ -473,7 +473,7 @@ final class EditorViewport: NSScrollView {
     }
 
     func restoreScroll(to position: EditorSession.ScrollPosition?) {
-        restored = position ?? EditorSession.ScrollPosition(offset: 0, distance: textView.textContainerOrigin.y, x: 0)
+        restored = position ?? EditorSession.ScrollPosition(offset: 0, distance: CGFloat(Int32.max), x: 0)
         (revealed, findTarget) = (nil, nil)
     }
 
