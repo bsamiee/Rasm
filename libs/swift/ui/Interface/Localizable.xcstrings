@@ -5991,6 +5991,65 @@
         }
       }
     },
+    "Finish or cancel the work on this page first.": {
+      "comment": "Shown when a page cannot be left because its work is not finished.",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Schließe die Arbeit auf dieser Seite zuerst ab oder brich sie ab."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Primero termina o cancela el trabajo de esta página."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Terminez ou annulez d’abord le travail sur cette page."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Prima completa o annulla il lavoro in questa pagina."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "先にこのページでの作業を完了するか、キャンセルしてください。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "먼저 이 페이지의 작업을 완료하거나 취소하십시오."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Primeiro conclua ou cancele o trabalho nesta página."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Сначала завершите или отмените работу на этой странице."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请先完成或取消此页面上的工作。"
+          }
+        }
+      }
+    },
     "Focused Border": {
       "localizations": {
         "de": {

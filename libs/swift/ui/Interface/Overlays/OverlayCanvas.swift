@@ -12,17 +12,19 @@ public struct WindowRoot<Content: View>: View {
     @State private var owned = OwnedOverlays()
 
     private let controller: OverlayController?
+    private let page: NavigationPage?
     private let content: Content
 
-    public init(overlays: OverlayController? = nil, @ContentBuilder content: () -> Content) {
+    public init(overlays: OverlayController? = nil, page: NavigationPage? = nil, @ContentBuilder content: () -> Content) {
         controller = overlays
+        self.page = page
         self.content = content()
     }
 
     public var body: some View {
         switch controller ?? (enclosing == nil ? owned.controller : nil) {
-        case let controller?: OverlayHost(controller: controller, content: content).observeWindow()
-        case nil: content
+        case let controller?: OverlayHost(controller: controller, page: page, content: content).observeWindow()
+        case nil: content.transformEnvironment(\.navigationPage) { inherited in inherited = page ?? inherited }
         }
     }
 }
@@ -50,8 +52,10 @@ private struct OverlayHost<Content: View>: View {
     @State private var commands = CommandCenter()
     @State private var triggers = ActionTriggerCenter()
     @State private var focusStack = FocusRestoreStack()
+    @State private var ownPage = NavigationPage()
 
     let controller: OverlayController
+    let page: NavigationPage?
     let content: Content
 
     var body: some View {
@@ -70,13 +74,12 @@ private struct OverlayHost<Content: View>: View {
         content.disabled(hasModal).allowsHitTesting(!hasModal).accessibilityHidden(hasModal).overlay { OverlayCanvas(controller: controller, focusStack: focusStack, takesKeys: takesKeys) }
             .windowCommandScope(commands, admission: isEnabled && commandScopeDepth != nil ? input.admission : .inactive, parent: inheritedCommands, context: enclosing).commandPalette(
                 using: controller, commands: commands
-            ).environment(controller).environment(\.actionTriggerCenter, inherited ?? commands.windowActionTriggers ?? triggers).environment(\.overlayFocusStack, focusStack).environment(
-                \.windowFocusModality, tracker?.modality ?? .pointer
-            ).environment(\.windowInputTracker, tracker).environment(\.renderActivity, activity).captureWindowScope(controller.scope).observingSystemColors().onExitCommand(
-                perform: takesKeys && controller.consumesEscape ? { controller.escape() } : nil
-            ).onChange(of: OverlayMount(window: window.map(ObjectIdentifier.init), exposure: exposure, controller: ObjectIdentifier(controller), isFree: controller.isAttached), initial: true) {
-                controller.mount(window, exposure: exposure, from: root)
-            }.onDisappear { controller.mount(nil, exposure: .hidden, from: root) }
+            ).environment(controller).environment(\.navigationPage, page ?? ownPage).environment(\.actionTriggerCenter, inherited ?? commands.windowActionTriggers ?? triggers).environment(
+                \.overlayFocusStack, focusStack
+            ).environment(\.windowFocusModality, tracker?.modality ?? .pointer).environment(\.windowInputTracker, tracker).environment(\.renderActivity, activity).captureWindowScope(controller.scope)
+            .observingSystemColors().onExitCommand(perform: takesKeys && controller.consumesEscape ? { controller.escape() } : nil).onChange(
+                of: OverlayMount(window: window.map(ObjectIdentifier.init), exposure: exposure, controller: ObjectIdentifier(controller), isFree: controller.isAttached), initial: true
+            ) { controller.mount(window, exposure: exposure, from: root) }.onDisappear { controller.mount(nil, exposure: .hidden, from: root) }
     }
 }
 
