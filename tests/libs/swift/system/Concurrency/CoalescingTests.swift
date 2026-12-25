@@ -46,4 +46,32 @@ private func read(_ changes: [Change], limit: Int = .max) async -> [Change] {
         #expect(received.count <= 9)
         #expect(received.first == Change(key: nil, value: 0))
     }
+
+    @Test func readsAgainPastItsLimitOnceWhatWaitedIsTaken() async {
+        let (source, continuation) = AsyncStream<Int>.makeStream()
+        var received: [Int] = []
+        var iterator = source.coalesced(by: { _ in Int?.none }, limit: 1).makeAsyncIterator()
+        for value in 0..<3 {
+            continuation.yield(value)
+            await iterator.next().map { value in received.append(value) }
+        }
+        #expect(received == [0, 1, 2])
+    }
+
+    @Test func releasingItEndsItsSource() async {
+        let ended = Deferred<Void, Never>()
+        let (source, continuation) = AsyncStream<Int>.makeStream()
+        continuation.onTermination = { _ in ended.resolve() }
+        var coalesced: AsyncStream<Int>? = source.coalesced(by: \.self, limit: 1)
+        continuation.yield(1)
+        #expect(await coalesced?.first { _ in true } == 1)
+        coalesced = nil
+        #expect(await ended.outcome() != nil)
+    }
+
+    @Test func keepsAnElementWithoutAKeyThoughManyKeysWait() async {
+        let received = await read((0..<100).map { value in Change(key: value, value: value) } + [Change(key: nil, value: 100)], limit: 8)
+        #expect(received.last == Change(key: nil, value: 100))
+        #expect(received.count == 101)
+    }
 }
