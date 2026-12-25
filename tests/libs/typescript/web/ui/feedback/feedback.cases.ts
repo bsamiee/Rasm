@@ -44,6 +44,7 @@ const views = {
             FeedbackProgress(h, { label: 'Reading file', value: null }),
             FeedbackProgress(h, { label: 'Second of two equal names', value: null }),
             FeedbackProgress(h, { label: 'Second of two equal names', value: null }),
+            FeedbackProgress(h, { label: 'Backup', value: 1, status: 'Backup finished' }),
             FeedbackProgress(h, {
                 label: 'Disk',
                 role: 'meter',

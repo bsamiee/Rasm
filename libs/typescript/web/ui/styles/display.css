@@ -199,14 +199,4 @@
             @media print { white-space: pre-wrap; }
         }
     }
-
-    /* --- [READINGS] */
-
-    [data-progress] { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--space-3xs) var(--space-2xs); align-items: baseline; }
-
-    [data-progress-value] { font-variant-numeric: tabular-nums; color: var(--color-muted); }
-
-    [data-progress-track] { position: relative; grid-column: 1 / -1; block-size: var(--space-3xs); overflow: clip; background: var(--color-panel); border-radius: var(--radius-control); }
-
-    [data-progress-indicator] { position: absolute; inset-block: 0; background: var(--color-accent-fill); }
 }

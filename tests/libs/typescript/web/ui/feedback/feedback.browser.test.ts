@@ -27,18 +27,28 @@ it.effect(
     'reads a share, a threshold and parts that add up, and moves while a share is unknown',
     Effect.fnUntraced(function* () {
         yield* openCase(FeedbackCases.progress);
-        const progressOf = (role: 'progressbar' | 'meter', name: string) => page.getByRole(role, { name }).element();
-        const percentages = [...(progressOf('meter', 'Storage').parentElement?.querySelectorAll('[part=FeedbackProgress-share]') ?? [])].map(({ textContent }) => globalThis.Number.parseInt(textContent, 10));
-        const indeterminate = progressOf('progressbar', 'Reading file');
+        const getProgress = (role: 'progressbar' | 'meter', name: string) => page.getByRole(role, { name }).element();
+        const percentages = [...(getProgress('meter', 'Storage').parentElement?.querySelectorAll('[part=FeedbackProgress-share]') ?? [])].map(({ textContent }) => globalThis.Number.parseInt(textContent, 10));
+        const indeterminate = getProgress('progressbar', 'Reading file');
 
-        assert.strictEqual(progressOf('progressbar', 'Upload').getAttribute('aria-valuetext'), '42%');
-        assert.strictEqual(progressOf('meter', 'Disk').parentElement?.dataset['tone'], 'danger');
-        assert.strictEqual(progressOf('meter', 'Quota').getAttribute('aria-valuetext'), '140%');
+        assert.strictEqual(getProgress('progressbar', 'Upload').getAttribute('aria-valuetext'), '42%');
+        assert.strictEqual(getProgress('meter', 'Disk').parentElement?.dataset['tone'], 'danger');
+        assert.strictEqual(getProgress('meter', 'Quota').getAttribute('aria-valuetext'), '140%');
         assert.strictEqual(Number.sumAll(percentages), 100);
         assert.isFalse(indeterminate.hasAttribute('aria-valuenow'));
         assert.isAbove(indeterminate.getAnimations({ subtree: true }).length, 0);
         yield* Effect.promise(() => page.getByRole('button', { name: 'Cancel Upload' }).click());
         yield* Effect.promise(() => expect.element(page.getByLabelText('Pressed')).toHaveTextContent('cancel'));
+    }),
+);
+
+it.effect(
+    'speaks the line under running work once it is finished, not at each step on the way',
+    Effect.fnUntraced(function* () {
+        yield* openCase(FeedbackCases.progress);
+
+        assert.strictEqual(page.getByText('4 of 10 files').element().getAttribute('aria-live'), 'off');
+        assert.isFalse(page.getByText('Backup finished').element().hasAttribute('aria-live'));
     }),
 );
 

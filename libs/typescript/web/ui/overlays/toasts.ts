@@ -7,9 +7,10 @@ import { Array, Cause, Clock, Data, Duration, Effect, Option, Predicate, Schema,
 import { Atom, AtomRegistry } from 'effect/reactivity';
 import { Component, Mount, Subscription, UiAtom, UiSchema, View } from 'effect/ui';
 import { Html, HtmlSubscription } from 'effect/ui/html';
-import { Button, DirectionProvider, Progress, ToastProvider, VirtualKeyboard } from 'effect/ui/kit';
+import { Button, DirectionProvider, ToastProvider, VirtualKeyboard } from 'effect/ui/kit';
 import { decorate, type StyleOptions } from '#/decorate';
-import { LocaleProvider } from '#/localization';
+import { FeedbackProgress } from '#/feedback/progress';
+import { type Localized, LocaleProvider } from '#/localization';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -64,15 +65,11 @@ const Message = UiSchema.TaggedEnum({ Dismissed: { key: Schema.Int, dismissal: D
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const texts = translate(
-    'en',
-    { toasts: 'Notifications', success: 'Success', warning: 'Warning', danger: 'Error', details: 'Details' },
-    { ar: { toasts: 'الإشعارات', success: 'نجاح', warning: 'تحذير', danger: 'خطأ', details: 'التفاصيل' }, fa: { toasts: 'اعلان‌ها', success: 'موفق', warning: 'هشدار', danger: 'خطا', details: 'جزئیات' } },
-);
+const texts = translate('en', { toasts: 'Notifications' }, { ar: { toasts: 'الإشعارات' }, fa: { toasts: 'اعلان‌ها' } });
 
 const isSeverity = Schema.is(Schema.Literals(['success', 'warning', 'danger']));
 
-const formatSeverity = ({ tone }: Toast<unknown>, text: ReturnType<typeof texts>) => (isSeverity(tone) ? `${text[tone]}: ` : undefined);
+const formatSeverity = ({ tone }: Toast<unknown>, text: ReturnType<typeof LocaleProvider.text>) => (isSeverity(tone) ? `${text[tone]}: ` : undefined);
 
 const isOpen = ({ dismissal, retryable = false }: Entry) => dismissal === undefined || (retryable && dismissal.reason === 'action');
 
@@ -172,7 +169,7 @@ const track =
         );
     };
 
-const diffRequests = (previous: readonly Entry[], current: readonly Entry[], text: ReturnType<typeof texts>) => {
+const diffRequests = (previous: readonly Entry[], current: readonly Entry[], text: ReturnType<typeof LocaleProvider.text>) => {
     const currentKeys = new Set(current.map(({ key }) => key));
     const previousTimerIds = new Set(previous.map(toTimerId));
     return [
@@ -197,7 +194,7 @@ const Relay = Html.component({ name: 'ToastsRelay', props: Schema.Struct({ local
     init: () => null,
     update: ($, request) => $.send(ToastProvider, request),
     subscriptions: ({ props: { locale, timerIds } }) => {
-        const text = texts(locale);
+        const text = LocaleProvider.text(locale);
         return [
             Subscription.make('requests', [text.locale.baseName], () =>
                 Atom.toStream(entries.atom).pipe(
@@ -218,47 +215,40 @@ const Relay = Html.component({ name: 'ToastsRelay', props: Schema.Struct({ local
 
 const Provider = decorate(ToastProvider);
 
-const renderCard =
-    (h: Html.H<typeof Message.Type>, parts: Component.Headless.Parts<typeof ToastProvider>, { text, closeLabel, drag }: { readonly text: ReturnType<typeof texts>; readonly closeLabel: string; readonly drag: Parameters<typeof Drag>[0] }) =>
-    (toast: (typeof parts)['toasts'][number], entry: Entry) => {
-        const { key, revision, label, description, tone, leading, details, progress, actions = [], dismissal, dismissible = true } = entry;
-        const dismiss = (by: typeof Dismissal.Type) => Message.Dismissed({ key, dismissal: by });
-        return parts
-            .content({ element: h.div, toast })
-            .onMount(Drag({ ...drag, disabled: !dismissible || dismissal !== undefined }).pipe(Mount.map((event) => Message.Dragged({ key, event }))))
-            .children(
-                decorate(h.div.attr('part', 'Toasts-popup'), 'popup', { tone }).children(
-                    h.span.attr('part', 'Toasts-swipe-area'),
-                    revision === 0 ? undefined : h.span.key(`highlight-${revision}`).attrs({ part: 'Toasts-highlight', 'data-phase': 'once' }),
-                    h.div.attr('part', 'Toasts-content').children(
-                        leading === undefined && progress !== null && !isSeverity(tone)
-                            ? undefined
-                            : h.span
-                                  .key(`icon-${revision}`)
-                                  .attrs({ part: 'Toasts-icon', 'data-phase': progress === null ? '' : undefined, 'data-presence': revision > 0 && progress !== null ? 'added' : undefined, 'aria-hidden': 'true' })
-                                  .style(Presence.style({ enter: { opacity: 0, scale: 0.8 } }))
-                                  .children(progress === null ? undefined : leading?.(h)),
-                        h.div.attr('part', 'Toasts-text').children(
-                            parts.title({ element: h.p, toast }).children(
-                                UndefinedOr.map(formatSeverity(entry, text), (severity) => h.span.attr('data-visually-hidden', '').children(severity)),
-                                label,
-                            ),
-                            description === undefined ? undefined : parts.description({ element: h.p, toast }).children(description),
+const renderCard = (h: Localized<typeof Message.Type>, parts: Component.Headless.Parts<typeof ToastProvider>, drag: Parameters<typeof Drag>[0]) => (toast: (typeof parts)['toasts'][number], entry: Entry) => {
+    const { key, revision, label, description, tone, leading, details, progress, actions = [], dismissal, dismissible = true } = entry;
+    const text = LocaleProvider.text(h.reads.locale);
+    const dismiss = (by: typeof Dismissal.Type) => Message.Dismissed({ key, dismissal: by });
+    return parts
+        .content({ element: h.div, toast })
+        .onMount(Drag({ ...drag, disabled: !dismissible || dismissal !== undefined }).pipe(Mount.map((event) => Message.Dragged({ key, event }))))
+        .children(
+            decorate(h.div.attr('part', 'Toasts-popup'), 'popup', { tone }).children(
+                h.span.attr('part', 'Toasts-swipe-area'),
+                revision === 0 ? undefined : h.span.key(`highlight-${revision}`).attrs({ part: 'Toasts-highlight', 'data-phase': 'once' }),
+                h.div.attr('part', 'Toasts-content').children(
+                    leading === undefined && progress !== null && !isSeverity(tone)
+                        ? undefined
+                        : h.span
+                              .key(`icon-${revision}`)
+                              .attrs({ part: 'Toasts-icon', 'data-phase': progress === null ? '' : undefined, 'data-presence': revision > 0 && progress !== null ? 'added' : undefined, 'aria-hidden': 'true' })
+                              .style(Presence.style({ enter: { opacity: 0, scale: 0.8 } }))
+                              .children(progress === null ? undefined : leading?.(h)),
+                    h.div.attr('part', 'Toasts-text').children(
+                        parts.title({ element: h.p, toast }).children(
+                            UndefinedOr.map(formatSeverity(entry, text), (severity) => h.span.attr('data-visually-hidden', '').children(severity)),
+                            label,
                         ),
-                        actions.map((action, index) => Button(h, { element: parts.action({ element: decorate(h.button.key(`action-${index}`), 'button', { size: 's' }), toast }), onPress: dismiss({ reason: 'action', index }) }).children(action.label)),
-                        dismissible ? Button(h, { element: decorate(h.button.attrs({ part: 'Toasts-close', 'aria-label': closeLabel }), 'button', { size: 's', variant: 'ghost', shape: 'square' }), onPress: dismiss({ reason: 'close' }) }) : undefined,
+                        description === undefined ? undefined : parts.description({ element: h.p, toast }).children(description),
                     ),
-                    typeof progress === 'number'
-                        ? Progress(h, {
-                              key: 'progress',
-                              props: { value: progress, max: 1 },
-                              view: ({ root, label: title, track: groove, indicator }) => root(h.div.attr('data-progress', '')).children(title(h.span.attr('data-visually-hidden', '')).children(label), groove(h.div.attr('data-progress-track', '')).children(indicator(h.div.attr('data-progress-indicator', '')))),
-                          })
-                        : undefined,
-                    details === undefined ? undefined : decorate(h.details.attr('part', 'Toasts-details'), 'disclosure').children(h.summary(text.details), h.p(details)),
+                    actions.map((action, index) => Button(h, { element: parts.action({ element: decorate(h.button.key(`action-${index}`), 'button', { size: 's' }), toast }), onPress: dismiss({ reason: 'action', index }) }).children(action.label)),
+                    dismissible ? Button(h, { element: decorate(h.button.attrs({ part: 'Toasts-close', 'aria-label': text.close }), 'button', { size: 's', variant: 'ghost', shape: 'square' }), onPress: dismiss({ reason: 'close' }) }) : undefined,
                 ),
-            );
-    };
+                typeof progress === 'number' ? FeedbackProgress(h, { label, value: progress, labels: 'hidden', tone }) : undefined,
+                details === undefined ? undefined : decorate(h.details.attr('part', 'Toasts-details'), 'disclosure').children(h.summary(text.details), h.p(details)),
+            ),
+        );
+};
 
 const Host = Html.component({
     name: 'Toasts',
@@ -283,7 +273,6 @@ const Host = Html.component({
     subscriptions: () => [HtmlSubscription.onWindow('focus', Message.ChangedWindowFocus({ focused: true })), HtmlSubscription.onWindow('blur', ({ within }) => Message.ChangedWindowFocus({ focused: within === true })), HtmlSubscription.onVisibility((visible) => Message.ChangedVisibility({ visible }))],
     view: (h, { draggedKey, isWindowFocused, isPageVisible }) => {
         const { place: { block = 'end', inline = 'end' } = {}, limit = 3 } = h.props;
-        const text = texts(h.reads.locale);
         const inlineDirection = h.reads.direction?.direction === 'rtl' ? -1 : 1;
         const limits = { positive: { minimum: 0 }, negative: { maximum: 0 } };
         const origin = Snap.cases.Detents.make({ at: [0], tolerance: SWIPE_THRESHOLD });
@@ -304,13 +293,13 @@ const Host = Html.component({
             view: (parts) => {
                 const isExpanded = parts.expanded || draggedKey !== null;
                 const isPaused = isExpanded || !isWindowFocused || !isPageVisible;
-                const renderToast = renderCard(h, parts, { text, drag, closeLabel: LocaleProvider.text(h.reads.locale).close });
+                const renderToast = renderCard(h, parts, drag);
                 return h.div
                     .attrs({ part: 'Toasts', 'data-block': block, 'data-inline': inline, 'data-expanded': isExpanded ? '' : undefined })
                     .onMount(VirtualKeyboard.TrackKeyboard().pipe(Mount.map(() => Component.noop)))
                     .children(
                         Relay(h, { key: 'relay', props: { ...(h.reads.locale !== undefined && { locale: h.reads.locale }), timerIds: isPaused ? [] : timedEntries.map(toTimerId) } }),
-                        parts.viewport(h.div.attrs({ 'aria-label': text.toasts, 'aria-keyshortcuts': 'F6' })).children(
+                        parts.viewport(h.div.attrs({ 'aria-label': texts(h.reads.locale).toasts, 'aria-keyshortcuts': 'F6' })).children(
                             parts.toasts.map((toast) => {
                                 const entry = entriesByKey.get(toast.id);
                                 const element = entry?.dismissal?.reason === 'swipe' ? h.div.style(Presence.style({ exit: { x: `${entry.dismissal.direction.x * inlineDirection * 100}%`, y: `${entry.dismissal.direction.y * 100}%` } })) : h.div;
