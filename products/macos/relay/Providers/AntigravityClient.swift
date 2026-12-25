@@ -210,7 +210,7 @@ nonisolated struct AntigravityUsageReport: Decodable, Sendable {
 
     private func report(in home: URL) async throws(AccountError) -> AccountUsage {
         let directory = Self.dataDirectory(in: home)
-        try directory.appending(path: "log", directoryHint: .isDirectory).remove()
+        _ = try AccountError.catching { try directory.appending(path: "log", directoryHint: .isDirectory).remove() }
         do throws(AccountError) { return try AntigravityUsageReport.decode(await output(of: invocation(["usage", "--json"], in: home), within: Self.usageLimit)).usage(observedAt: Date()) } catch {
             let log = try directory.appending(path: "cli.log").contents().map { data in String(decoding: data, as: UTF8.self) }
             throw log?.contains("\"invalid_grant\"") == true && !error.isCancellation ? AccountError.signInRequired(.antigravity, .ended) : error

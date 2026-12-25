@@ -42,8 +42,6 @@ nonisolated extension URL {
         }
     }
 
-    @discardableResult func remove() throws(AccountError) -> Bool { try AccountError.catching { try FileError.ifPresent(self) { try FileManager.default.removeItem(at: self) } != nil } }
-
     @concurrent func write(_ data: Data, permissions: FilePermissions = .ownerReadWrite) async throws(AccountError) {
         try AccountError.catching { try writeAtomically(data, permissions: permissions) }
     }

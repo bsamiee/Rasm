@@ -46,6 +46,14 @@ struct RefreshScheduleTests {
         expectNoDifference(wait(schedule(), after: -86_400), .seconds(180))
     }
 
+    @MainActor @Test(arguments: [(0, false), (1_799, false), (1_800, true), (-60, true)] as [(TimeInterval, Bool)]) func accountIsReadAgainAfterItsRestAndAfterAClockSetBack(
+        elapsed: TimeInterval, isDue: Bool
+    ) throws {
+        let model = AccountModel(Account(id: UUID(), provider: .claude, identity: try AccountIdentity(accountID: "ada", organizationID: nil, email: nil, plan: nil)))
+        model.recordUsage(AccountUsage(observedAt: .testEpoch), at: .testEpoch)
+        expectNoDifference(model.needsUsage(at: .testEpoch + elapsed), isDue)
+    }
+
     @Test func signInThatEndsWakesWithoutRead() {
         var schedule = schedule()
         let next = schedule.next(resets: [], signInEnds: [.testEpoch.addingTimeInterval(20)], now: .testEpoch)

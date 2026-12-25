@@ -167,7 +167,7 @@ internal import Tracing
                 await self.withTurn(provider) { client in await Result { () async throws(AccountError) in try await client.releaseStore(id: id) } } ?? .failure(.cancelled)
             }
             _ = try released.mapCollectingErrors { result throws(AccountError) in try result.get() }
-            try locations.accountDirectory(id).remove()
+            _ = try AccountError.catching { try locations.accountDirectory(id).remove() }
         } catch { logger.error("orphan private store delete failed", error: error, metadata: ["account": "\(id, privacy: .public)"]) }
     }
 
@@ -481,7 +481,7 @@ internal import Tracing
 
     private func deletePrivateStore(_ id: UUID, through client: any ProviderClient) async throws(AccountError) {
         try await client.releaseStore(id: id)
-        try locations.accountDirectory(id).remove()
+        _ = try AccountError.catching { try locations.accountDirectory(id).remove() }
         logger.info("deleted private store", metadata: client.provider.metadata(id))
     }
 

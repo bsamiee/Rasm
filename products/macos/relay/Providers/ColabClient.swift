@@ -98,12 +98,12 @@ nonisolated struct ColabUsageReport: Sendable {
             case nil: throw AccountError.signInRequired(.colab, .missing)
             }
         }
-        _ = try AccountError.combine(outcome, Result { () throws(AccountError) in try staging.remove() })
+        _ = try AccountError.combine(outcome, Result { () throws(AccountError) in try AccountError.catching { try staging.remove() } })
     }
 
     func endLogin(of _: Account, in store: LoginStore) throws(AccountError) {
         switch store {
-        case .active: try locations.colabActiveFile.remove()
+        case .active: _ = try AccountError.catching { try locations.colabActiveFile.remove() }
         case .saved: break
         }
     }

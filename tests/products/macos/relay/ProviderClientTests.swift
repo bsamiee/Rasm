@@ -39,7 +39,7 @@ private func appears(_ file: URL, within checks: Int = 200) async -> Bool {
         #expect(await appears(trace))
         reading.cancel()
         #expect(await reading.value[case: \.failure]?.isCancellation == true)
-        try trace.remove()
+        try FileManager.default.removeItem(at: trace)
         #expect(await !appears(trace, within: 25))
     }
 
