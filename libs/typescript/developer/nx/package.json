@@ -33,9 +33,11 @@
         "./launch": "./launch.ts",
         "./plugin": "./plugin.ts",
         "./reach": "./reach.ts",
-        "./release": "./release.ts",
+        "./release/newest-release": "./release/newest-release.ts",
+        "./release/tag-at-head": "./release/tag-at-head.ts",
+        "./release/update-locks": "./release/update-locks.ts",
+        "./release/version-actions": "./release/version-actions.ts",
         "./runtime": "./runtime.ts",
-        "./version-actions": "./version-actions.ts",
         "./workspace": "./workspace.ts",
         "./package.json": "./package.json"
     },

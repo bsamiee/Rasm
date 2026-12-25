@@ -1,6 +1,6 @@
 import { join, posix } from 'node:path';
 import { executor } from '@rasm/nx/executor';
-import { Release } from '@rasm/nx/release';
+import { newestRelease } from '@rasm/nx/release/newest-release';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { run } from '@rasm/process/child/run';
 import { Array, Console, DateTime, Effect, FileSystem, Record, Result, Schema, SemVer, String, Struct } from 'effect';
@@ -68,7 +68,7 @@ const upgrade = executor(Options, function* ({ dryRun }, { parallel, project, ro
     const moves = pins.flatMap(({ file, path, subject, from, current, edits }) => {
         const versions = listings[subject] ?? [];
         const releases = Array.filterMap(versions, (release) => Result.map(SemVer.parse(release.version), (version) => ({ version, published: release.discovered, edits: edits(release.version, release.assets) }))).filter((release) => release.edits.length > 0);
-        return Array.fromOption(Release.selectNewest(current, releases)).map((to) => ({ file, path, subject, from, ...to }));
+        return Array.fromOption(newestRelease(releases, current)).map((to) => ({ file, path, subject, from, ...to }));
     });
     yield* Effect.forEach(moves, ({ file, path, subject, from, version, published }) => Console.log([path.join('.'), subject, from, '->', SemVer.format(version), ...Array.fromNullishOr(published).map((at) => `published ${DateTime.formatIso(at)}`), 'in', file].join(' ')), { discard: true });
     yield* Effect.forEach(

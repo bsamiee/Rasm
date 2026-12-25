@@ -4,7 +4,7 @@ import { run } from '@rasm/process/child/run';
 import { Array, Cause, Console, Effect, FileSystem, Function, Option, Record, Result, Schema } from 'effect';
 import { CommandLine } from 'effect/process';
 import { executor } from '#/executor';
-import { Release } from '#/release';
+import { tagAtHead } from '#/release/tag-at-head';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -22,7 +22,7 @@ const attach = executor(
     }),
     function* ({ dryRun, __unparsed__ }, context) {
         const { files, root } = context;
-        const { tag } = Option.getOrElse(yield* Release.tag(context, { dryRun }), () => ({ tag: '<tag>' }));
+        const { tag } = Option.getOrElse(yield* tagAtHead(context, { dryRun }), () => ({ tag: '<tag>' }));
         const [fs, packed] = yield* Effect.all([FileSystem.FileSystem, files]);
         const upload = (items: readonly string[]) => ['gh', 'release', 'upload', tag, ...items, ...__unparsed__] as const;
         const create = ['gh', 'release', 'create', tag, '--verify-tag', ...packed, ...__unparsed__] as const;

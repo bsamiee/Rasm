@@ -109,7 +109,7 @@ describe(SwiftVersionActions, () => {
         tree.write(`packages/my-lib/${manifest}`, input);
         const actions = await createVersionActions(tree, { manifest });
 
-        await expect(actions.updateProjectVersion(tree, '1.1.0')).rejects.toThrow(`Cannot read the version of packages/my-lib/${manifest}`);
+        await expect(actions.updateProjectVersion(tree, '1.1.0')).rejects.toThrow(`packages/my-lib/${manifest}: undecodable (`);
         expect(tree.read(`packages/my-lib/${manifest}`, 'utf-8')).toBe(input);
     });
 
@@ -128,7 +128,7 @@ describe(SwiftVersionActions, () => {
         tree.write('packages/my-lib/Viewer.xcodeproj/project.xcproj', MANIFESTS['Viewer.xcodeproj/project.xcproj'].text.replace('    "MARKETING_VERSION": "1.0.0",\n', ''));
         const actions = await createVersionActions(tree, { manifest: 'Viewer.xcodeproj/project.xcproj' });
 
-        await expect(actions.readCurrentVersionFromSourceManifest(tree)).rejects.toThrow(/^Cannot read the version of packages\/my-lib\/Viewer\.xcodeproj\/project\.xcproj: .*no MARKETING_VERSION/sv);
+        await expect(actions.readCurrentVersionFromSourceManifest(tree)).rejects.toThrow(/^packages\/my-lib\/Viewer\.xcodeproj\/project\.xcproj: undecodable .*no MARKETING_VERSION/sv);
     });
 
     it.each([

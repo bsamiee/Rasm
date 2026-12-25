@@ -1,6 +1,6 @@
 import { dirname, join, relative } from 'node:path';
 import { executor } from '@rasm/nx/executor';
-import { Release } from '@rasm/nx/release';
+import { newestRelease } from '@rasm/nx/release/newest-release';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { run } from '@rasm/process/child/run';
 import { Array, Cache, Cause, Console, DateTime, Effect, FileSystem, Formatter, Option, Predicate, Record, Schema, SemVer, Struct } from 'effect';
@@ -91,11 +91,11 @@ const upgrade = executor(
                 const bounds = graph.get(url) ?? [];
                 const file = join(root, folder, 'Package.swift');
                 const stated = SemVer.format(from);
-                const fitting = Release.selectNewest(
-                    from,
+                const fitting = newestRelease(
                     tags.filter(({ version }) => !SemVer.isGreaterThan(version, from) || bounds.every(admits(version))),
+                    from,
                 );
-                const capped = Option.flatMap(Release.selectNewest(from, tags), ({ tag, version }) =>
+                const capped = Option.flatMap(newestRelease(tags, from), ({ tag, version }) =>
                     Option.map(
                         Option.liftPredicate(bounds.filter(version.pipe(admits, Predicate.not)), Array.isReadonlyArrayNonEmpty),
                         (caps) => `tag ${tag} is excluded by ${caps.map(({ dependent, lowerBound, upperBound }) => `${dependent} states ${SemVer.equals(lowerBound, upperBound) ? SemVer.format(lowerBound) : `${SemVer.format(lowerBound)}..<${SemVer.format(upperBound)}`}`).join(', ')}`,

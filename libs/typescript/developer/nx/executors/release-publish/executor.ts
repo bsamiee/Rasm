@@ -1,11 +1,14 @@
 import { join } from 'node:path';
 import { FsTree, quoteShellArg, runCommandsExecutor } from '@nx/devkit/internal';
 import { Array, Cause, Config, Console, Effect, FileSystem, Option, Predicate, Record, Schema, SemVer, Struct } from 'effect';
+import { DEFAULT_VERSION_ACTIONS_PATH } from 'nx/src/command-line/release/config/config';
+import { createReleaseGraph } from 'nx/src/command-line/release/utils/release-graph';
 import { packageRegistryView } from 'nx/src/utils/package-manager';
 import { getPackageScope } from 'nx/src/utils/registry-config/index';
 import { NxError } from '#/errors';
 import { executor } from '#/executor';
-import { Release } from '#/release';
+import { readConfig } from '#/release/read-config';
+import { tagAtHead } from '#/release/tag-at-head';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -58,7 +61,7 @@ const releasePublish = executor(
     }).annotate({ hidden: true, description: 'Publishes release files after gating on HEAD tag, credentials, and registry version check, substituting shell-quoted tokens' }),
     function* ({ dryRun, commands, preview, credentials, cwd, env, __unparsed__ }, context) {
         const { files, project, projectGraph, root } = context;
-        const [released, unset] = yield* Effect.all([Release.tag(context, { dryRun }), Effect.filter(credentials, (name) => Config.NonEmptyString(name).pipe(Config.option, Effect.map(Option.isNone)))], { concurrency: 'unbounded' });
+        const [released, unset] = yield* Effect.all([tagAtHead(context, { dryRun }), Effect.filter(credentials, (name) => Config.NonEmptyString(name).pipe(Config.option, Effect.map(Option.isNone)))], { concurrency: 'unbounded' });
         const head = Option.getOrElse(released, () => ({ tag: '<tag>', extractedVersion: '<version>' }));
         yield* Array.match(unset, { onEmpty: () => Effect.void, onNonEmpty: (names) => (dryRun ? Console.log(`dry-run ${project.name}: ${names.join(', ')} not set`) : NxError.of({ _tag: 'Refused', detail: `${names.join(', ')} not set` }, project.name)) });
         const [fs, packed] = yield* Effect.all([FileSystem.FileSystem, files]);
@@ -70,7 +73,7 @@ const releasePublish = executor(
         );
         const tree = new FsTree(root, false);
         const graph = yield* Option.isSome(released) && (project.data.release?.version?.versionActions !== undefined || tree.exists(join(project.data.root, 'package.json')))
-            ? Effect.asSome(Release.config(context).pipe(Effect.flatMap((nxReleaseConfig) => Release.graph({ tree, projectGraph, nxReleaseConfig, projects: [project.name], verbose: context.isVerbose }))))
+            ? Effect.asSome(Effect.flatMap(readConfig(context), (nxReleaseConfig) => Effect.promise(() => createReleaseGraph({ tree, projectGraph, nxReleaseConfig, filters: { projects: [project.name] }, firstRelease: false, verbose: context.isVerbose, skipVersionResolution: true }))))
             : Effect.succeedNone;
         const targets = graph
             .pipe(
@@ -82,9 +85,10 @@ const releasePublish = executor(
             targets,
             ({ actions, file }) => {
                 const meta = actions.finalConfigForProject.currentVersionResolverMetadata ?? {};
-                const lookup = Release.isDefaultVersionActions(project.data.release?.version?.versionActions ?? actions.releaseGroup.version.versionActions)
-                    ? readNpmVersion(join(root, project.data.root, 'package.json'), head.extractedVersion, meta)
-                    : Effect.promise(() => actions.readCurrentVersionFromRegistry(tree, { ...meta, ...(file !== undefined && { file }), tag: distTag }));
+                const lookup =
+                    (project.data.release?.version?.versionActions ?? actions.releaseGroup.version.versionActions) === DEFAULT_VERSION_ACTIONS_PATH
+                        ? readNpmVersion(join(root, project.data.root, 'package.json'), head.extractedVersion, meta)
+                        : Effect.promise(() => actions.readCurrentVersionFromRegistry(tree, { ...meta, ...(file !== undefined && { file }), tag: distTag }));
                 return Effect.map(lookup, (found) => ({ file, found }));
             },
             { concurrency: 'unbounded' },

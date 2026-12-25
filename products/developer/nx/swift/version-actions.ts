@@ -1,7 +1,6 @@
 import { extname } from 'node:path';
-import { Release } from '@rasm/nx/release';
-import { versionActions } from '@rasm/nx/version-actions';
-import { Array, Cause, Effect, Formatter, Function, Option, Schema, String, UndefinedOr } from 'effect';
+import { versionActions } from '@rasm/nx/release/version-actions';
+import { Array, Cause, Effect, Function, Option, Result, Schema, SemVer, String, UndefinedOr } from 'effect';
 import { Xml } from 'effect/encoding';
 import { HttpClient, HttpClientResponse } from 'effect/http';
 import { XcodeProject } from '#/xcode-project';
@@ -27,17 +26,14 @@ const plistVersion = Effect.fnUntraced(function* (text: string, version?: string
 
 const SwiftVersionActions = versionActions({
     options: Options,
-    manifests: (_, { manifest }) => Array.fromNullishOr(manifest),
-    decode: ({ text, file }) => {
-        const fail = (cause: unknown) => new Cause.UnknownError(cause, `Cannot read the version of ${file}: ${Error.isError(cause) ? cause.message : Formatter.format(cause)}`);
-        return extname(file) === '.plist' ? plistVersion(text).pipe(Effect.mapBoth({ onSuccess: String.trim, onFailure: fail })) : XcodeProject.readVersion(text).pipe(Effect.mapError(fail));
-    },
+    manifests: ({ manifest }) => Array.fromNullishOr(manifest),
+    manifest: ({ text, file }) => (extname(file) === '.plist' ? Effect.map(plistVersion(text), String.trim) : XcodeProject.readVersion(text)),
 })({
-    readVersion: ({ manifest }) => Effect.succeed(manifest),
-    writeVersion: ({ text, file }, version) => (extname(file) === '.plist' ? plistVersion(text, version) : Effect.succeed(XcodeProject.writeVersion(text, version))),
+    readVersion: ({ manifest }) => manifest,
+    writeVersion: ({ text, file }, version) => (extname(file) === '.plist' ? plistVersion(text, version) : XcodeProject.writeVersion(text, version)),
     readRegistry: ({ options: { feed } }) =>
         UndefinedOr.match(feed, {
-            onUndefined: () => Effect.succeed(null),
+            onUndefined: () => null,
             onDefined: Effect.fnUntraced(function* (url) {
                 const body = yield* HttpClient.get(url).pipe(
                     Effect.flatMap(
@@ -63,13 +59,8 @@ const SwiftVersionActions = versionActions({
                         const stated = ['shortVersionString', 'version'].flatMap((name) => [Option.map(Xml.child(item, `{${SPARKLE}}${name}`), Xml.text), Option.flatMap(enclosure, (held) => Xml.attribute(held, SPARKLE, name))]);
                         return Option.toArray(Array.findFirst(Array.getSomes(stated).map(String.trim), String.isNonEmpty));
                     });
-                return (
-                    Release.latestSemver(versions, `Sparkle appcast at ${url}`) ??
-                    Array.head(versions).pipe(
-                        Option.map((currentVersion) => ({ currentVersion, logText: `Sparkle appcast at ${url}` })),
-                        Option.getOrNull,
-                    )
-                );
+                const logText = `Sparkle appcast at ${url}`;
+                return versions.some(Function.flow(SemVer.parse, Result.isSuccess)) ? { versions, logText } : { currentVersion: versions[0] ?? null, logText };
             }),
         }),
 });
