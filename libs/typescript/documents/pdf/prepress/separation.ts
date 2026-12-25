@@ -45,18 +45,13 @@ class Separation extends Schema.Class<Separation, { readonly brand: unique symbo
     readonly coverage = Effect.fn('Separation.coverage')({ self: this }, function* (this: Separation, { limit = 0 }: { readonly limit?: number } = {}) {
         const engine = yield* Mupdf.load;
         return yield* engine.attempt(`page ${this.page + 1} ink coverage`, ({ Image }, own) => {
-            const inks = this.plates.map(({ plate, tiff }) => {
+            const pixmaps = this.plates.map(({ tiff }) => {
                 const pixmap = own(own(new Image(tiff)).toPixmap());
                 pixmap.invert();
-                return { plate, samples: pixmap.getPixels().slice() };
+                return pixmap;
             });
-            const total = new Uint16Array(inks[0]?.samples.length ?? 0);
-            inks.forEach(({ samples }) =>
-                samples.forEach((sample, pixel) => {
-                    total[pixel] = (total[pixel] ?? 0) + sample;
-                }),
-            );
-            return { plates: inks.map(({ plate, samples }) => ({ plate, ...measured(samples, 0) })), total: measured(total, limit * SAMPLE_MAX) };
+            const { inks, total } = tallied(pixmaps.map((pixmap) => pixmap.getPixels()));
+            return { plates: Array.zipWith(this.plates, inks, ({ plate }, counts) => ({ plate, ...measured(counts, 0) })), total: measured(total, limit * SAMPLE_MAX) };
         });
     });
 }
@@ -67,15 +62,34 @@ const decodeOptions = Schema.decodeEffect(Schema.toType(Options));
 const decodeComposite = Schema.decodeUnknownOption(Schema.TemplateLiteralParser([FILE.prefix, Schema.Int, FILE.suffix]));
 const decodeSeparation = Schema.decodeUnknownOption(Schema.TemplateLiteralParser([FILE.prefix, Schema.Int, '(', Colorant, `)${FILE.suffix}`]));
 
-const measured = (samples: Uint8ClampedArray | Uint16Array, above: number) => {
-    const stats = { sum: 0, peak: 0, count: 0 };
-    samples.forEach((sample) => {
-        stats.sum += sample;
-        stats.peak = Math.max(stats.peak, sample);
-        stats.count += sample > above ? 1 : 0;
+const tallied = (sheets: readonly Uint8ClampedArray[]) => {
+    const levels = SAMPLE_MAX + 1;
+    const inks = new Uint32Array(sheets.length * levels);
+    const total = new Uint32Array(sheets.length * SAMPLE_MAX + 1);
+    sheets[0]?.forEach((_, pixel) => {
+        const sum = sheets.reduce((held, samples, sheet) => {
+            const sample = samples[pixel] ?? 0;
+            const at = sheet * levels + sample;
+            inks[at] = (inks[at] ?? 0) + 1;
+            return held + sample;
+        }, 0);
+        total[sum] = (total[sum] ?? 0) + 1;
     });
-    const pixels = Math.max(1, samples.length);
-    return { mean: stats.sum / (pixels * SAMPLE_MAX), peak: stats.peak / SAMPLE_MAX, area: stats.count / pixels };
+    return { inks: sheets.map((_, sheet) => inks.subarray(sheet * levels, (sheet + 1) * levels)), total };
+};
+
+const measured = (counts: Uint32Array, above: number) => {
+    const { pixels, sum, area } = counts.reduce((held, count, level) => ({ pixels: held.pixels + count, sum: held.sum + count * level, area: held.area + (level > above ? count : 0) }), { pixels: 0, sum: 0, area: 0 });
+    const over = Math.max(1, pixels);
+    return {
+        mean: sum / (over * SAMPLE_MAX),
+        peak:
+            Math.max(
+                0,
+                counts.findLastIndex((count) => count > 0),
+            ) / SAMPLE_MAX,
+        area: area / over,
+    };
 };
 
 // --- [EXPORTS] -------------------------------------------------------------------------

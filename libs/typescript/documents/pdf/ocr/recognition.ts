@@ -5,7 +5,8 @@ import { Length } from '@rasm/vector/primitives/length';
 import { Point } from '@rasm/vector/primitives/point';
 import { Quad } from '@rasm/vector/primitives/quad';
 import { Transform } from '@rasm/vector/primitives/transform';
-import { Array, Effect, Option, Order, Record, Schema, Stream, Struct } from 'effect';
+import { SpatialIndex } from '@rasm/vector/queries/spatial-index';
+import { Array, Effect, Function, Option, Order, Record, Schema, Stream, Struct } from 'effect';
 import type { PDFDocument, PDFObject } from 'mupdf';
 import { Raster } from '#/content/raster';
 import { TextLayout } from '#/content/text-layout';
@@ -172,14 +173,17 @@ const allocated = (pdf: PDFDocument, fonts: readonly Glyphs[], wanted: ReadonlyS
 
 const written = Effect.fn('Recognition.write')(function* (page: Page, recognition: Recognition) {
     const { words } = yield* TextLayout.of(page);
-    const existing = words.flatMap(({ characters }) => characters.map(({ quad }) => quad.bounds));
+    const existing = SpatialIndex.of(
+        words.flatMap(({ characters }) => characters.map(({ quad }) => quad.bounds)),
+        Function.identity,
+    );
     const { user } = page;
     const { placed } = recognition;
     const lines = recognition.lines.map((line) =>
         line.words.flatMap(({ text, quad }) => {
             const corners = Record.map(Struct.pick(quad, Struct.keys(Quad.fields)), (corner) => placed.apply(corner));
             const { bounds } = Quad.make(corners);
-            const covered = bounds.isEmpty || existing.some((other) => Option.exists(bounds.intersect(other), ({ area }) => area > 0));
+            const covered = bounds.isEmpty || existing.collides(bounds, (other) => Option.exists(bounds.intersect(other), ({ area }) => area > 0));
             const glyphs = Array.sortWith(Recognition.graphemes(text), Struct.get('slot'), Order.Number).map(Struct.get('text'));
             return covered || glyphs.length === 0 ? [] : [{ glyphs, corners: Record.map(corners, (corner) => user.apply(corner)) }];
         }),

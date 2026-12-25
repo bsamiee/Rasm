@@ -324,7 +324,7 @@ const lineOf = ({ bbox, wmode, dir, flags, children }: typeof EngineLine.Type, d
                 text: group.map(Struct.get('c')).join(''),
                 ...Struct.pick(shared, ['direction', 'font']),
                 color: painted(color, alpha),
-                bounds: Box.unionAll(Array.map(group, ({ quad }) => quad.bounds)).value,
+                bounds: Box.fromPoints(Array.flatMap(group, ({ quad }) => quad.corners)).value,
                 characters: Array.map(group, (character) => ({ text: character.c, quad: character.quad, origin: Point.of(character.x, character.y), flags: Struct.keys(FLAGS).filter((flag) => (character.flags & FLAGS[flag]) !== 0) })),
             };
         }),
