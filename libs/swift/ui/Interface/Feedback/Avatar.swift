@@ -121,8 +121,8 @@ public struct Avatar<Artwork: View>: View {
                 return ZStack {
                     Circle().fill(theme.colors.surface)
                     switch symbol {
-                    case let symbol?: Image(systemName: symbol).font(.system(size: max(border, dot - 2 * border))).accessibilityHidden(true)
-                    case nil: Circle().inset(by: border)
+                    case let symbol?: Image(systemName: symbol).font(.system(size: max(hairline, dot - 2 * hairline))).accessibilityHidden(true)
+                    case nil: Circle().inset(by: hairline)
                     }
                 }.foregroundStyle(theme.colors.foreground(theme.colors[traits.role], on: theme.colors.surface, requirement: .ui)).frame(width: dot, height: dot)
             }
