@@ -216,5 +216,8 @@ extension Installation {
 
     static func resolvedDirectory(_ url: URL) -> URL { URL(filePath: url.resolvingSymlinksInPath().standardizedFileURL.path(percentEncoded: false), directoryHint: .isDirectory) }
 
-    static func infoPlist(in bundle: URL) -> URL { bundle.appending(components: "Contents", "Info.plist") }
+    static func infoPlist(in bundle: URL) -> URL {
+        let wrapped = bundle.appending(components: "WrappedBundle", "Info.plist")
+        return FileManager.default.fileExists(atPath: wrapped.path(percentEncoded: false)) ? wrapped : bundle.appending(components: "Contents", "Info.plist")
+    }
 }

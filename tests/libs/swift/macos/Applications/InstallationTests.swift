@@ -80,6 +80,13 @@ private func application(_ name: String, _ plist: [String: Any] = [:], in folder
         expectNoDifference(try installation.infoPlistValue(Claim.self, forKey: "ServerClaim"), Claim(server: "fixture", scope: "all"))
     }
 
+    @Test func readsAnApplicationWrappedForAnotherDevice() throws {
+        let folder = try TemporaryFolder.current.url
+        let wrapped = try application("Reader", in: folder.appending(component: "Reader.app").appending(component: "Wrapper"), information: ["Info.plist"])
+        try FileManager.default.createSymbolicLink(at: folder.appending(component: "Reader.app").appending(component: "WrappedBundle"), withDestinationURL: wrapped)
+        expectNoDifference(try Installation(at: folder.appending(component: "Reader.app")).identifier, "com.example.reader")
+    }
+
     @Test func refusesAnApplicationOutsideTheScopeOfItsCaller() throws {
         let bundle = try application("Fixture", in: TemporaryFolder.current.url)
         let other = NSPredicate(format: "%K == %@", NSMetadataItemCFBundleIdentifierKey, "com.example.other")
