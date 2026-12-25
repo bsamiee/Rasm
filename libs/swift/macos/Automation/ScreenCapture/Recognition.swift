@@ -3,7 +3,7 @@ internal import Encoding
 internal import Foundation
 internal import Rendering
 internal import Vision
-public import VisionRecognition
+internal import VisionRecognition
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -46,14 +46,11 @@ public struct Recognition: Sendable {
         public var minimumEnabledContrast: Float
         public var labelCandidateCount: Int
         public var captureCandidateCount: Int
-        public var minimumTextHeight: MinimumTextHeight
+        public var minimumTextHeightFraction: Float?
 
-        public init(
-            enabledContrastRatio: Float = 0.625, minimumEnabledContrast: Float = 0.08, labelCandidateCount: Int = DocumentRecognitionParameters.candidateCountRange.upperBound,
-            captureCandidateCount: Int = DocumentRecognitionParameters.candidateCountRange.lowerBound, minimumTextHeight: MinimumTextHeight = .any
-        ) {
-            (self.enabledContrastRatio, self.minimumEnabledContrast, self.labelCandidateCount, self.captureCandidateCount, self.minimumTextHeight) = (
-                enabledContrastRatio, minimumEnabledContrast, labelCandidateCount, captureCandidateCount, minimumTextHeight
+        public init(enabledContrastRatio: Float = 0.625, minimumEnabledContrast: Float = 0.08, labelCandidateCount: Int = 10, captureCandidateCount: Int = 1, minimumTextHeightFraction: Float? = 0) {
+            (self.enabledContrastRatio, self.minimumEnabledContrast, self.labelCandidateCount, self.captureCandidateCount, self.minimumTextHeightFraction) = (
+                enabledContrastRatio, minimumEnabledContrast, labelCandidateCount, captureCandidateCount, minimumTextHeightFraction
             )
         }
     }
@@ -76,18 +73,19 @@ extension Recognition {
             case .capture(let delivered): ([], delivered, true)
             case .labels(let labels): (labels, pixels, false)
             }
-        let parameters = DocumentRecognitionParameters(
-            minimumTextHeight: policy.minimumTextHeight, maximumCandidateCount: labels.isEmpty ? policy.captureCandidateCount : policy.labelCandidateCount, detectsBarcodes: barcodes)
-        let result = try await Result { () async throws(VisionRecognitionError) in
-            try await VisionRecognizer.observeDocuments(in: image, options: RecognitionOptions(parameters: parameters, languages: [language], words: Array(labels)), allowingLanguageFallback: true)
-        }.mapError { error -> AutomationError in
-            switch error.reason {
+        var request = RecognizeDocumentsRequest()
+        request.textRecognitionOptions.customWords = Array(labels)
+        request.textRecognitionOptions.maximumCandidateCount = labels.isEmpty ? policy.captureCandidateCount : policy.labelCandidateCount
+        request.textRecognitionOptions.minimumTextHeightFraction = policy.minimumTextHeightFraction ?? request.textRecognitionOptions.minimumTextHeightFraction
+        request.barcodeDetectionOptions.enabled = barcodes
+        request.preferLanguages([language])
+        let observations = try await Result { () async throws(RecognitionError) in try await request.observations(in: .image(image)) }.mapError { error -> AutomationError in
+            switch error {
             case .cancelled: .cancelled
             case .vision(let cause): .foundation(cause)
-            case .unsupportedLanguages: .foundation(error as NSError)
             }
         }.get()
-        let documents = result.documents.map(\.document)
+        let documents = observations.map(\.document)
         let placed = { (box: NormalizedRect) -> CGRect in box.toImageCoordinates(frame.size, origin: .upperLeft).offsetBy(dx: frame.minX, dy: frame.minY) }
         let tables: [DocumentObservation.Container.Table] = documents.flatMap(\.tables)
         let trailing: Set<NormalizedRect> = Set(
@@ -98,7 +96,7 @@ extension Recognition {
         let lines: [(text: String, box: NormalizedRect, trailing: Bool)] = documents.flatMap(\.text.lines).flatMap {
             (line: RecognizedTextObservation) -> [(text: String, box: NormalizedRect, trailing: Bool)] in
             let marked = trailing.contains(line.boundingBox)
-            let matched: (candidate: Vision.RecognizedText, spans: [Range<String.Index>])? = line.topCandidates(result.request.textRecognitionOptions.maximumCandidateCount).lazy.map {
+            let matched: (candidate: Vision.RecognizedText, spans: [Range<String.Index>])? = line.topCandidates(request.textRecognitionOptions.maximumCandidateCount).lazy.map {
                 (candidate: Vision.RecognizedText) -> (candidate: Vision.RecognizedText, spans: [Range<String.Index>]) in
                 let words: [Substring] = candidate.string.split(whereSeparator: \.isWhitespace)
                 let named: [Range<String.Index>] = words.indices.flatMap { first in words.indices[first...].prefix(reach).map { last in words[first].startIndex..<words[last].endIndex } }.filter {

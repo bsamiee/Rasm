@@ -13,10 +13,12 @@ private struct WireError: Decodable {
     private enum CodingKeys: String, CodingKey {
         case tag = "_tag"
         case reason
+        case values
     }
 
     let tag: String
     let reason: String
+    let values: [String]
 }
 
 private struct WireErrorEnvelope: Decodable {
@@ -24,6 +26,11 @@ private struct WireErrorEnvelope: Decodable {
 
     let error: WireError
 }
+
+private let refusedOptions: [(key: String, value: String)] = [
+    ("level", #""Unknown""#), ("orientation", "0"), ("orientation", "9"), ("minimumTextHeightFraction", "1.5"), ("maximumCandidateCount", "0"), ("maximumCandidateCount", "11"),
+    ("regionOfInterest", #"{"x":0.5,"y":0,"width":0.6,"height":1}"#), ("regionOfInterest", #"{"x":0,"y":0,"width":0,"height":1}"#)
+]
 
 private func recognitionError(for options: String, from recognize: (CGImage, Span<UInt8>, UnsafeMutablePointer<CFString?>) -> RecognitionStatus) throws -> WireError {
     let maybeContext = unsafe CGContext(
@@ -70,11 +77,18 @@ struct DarwinExportsTests {
         DarwinExportsABI.closeUnifiedLog(nil)
     }
 
-    @Test(arguments: [("{", "malformed"), (#"{"languages":["en-US"],"words":[],"level":"Unknown"}"#, "malformed"), (#"{"languages":["xx-Unsupported"],"words":[],"level":"Accurate"}"#, "unsupported")])
-    func reportsInvalidTextOptions(options: String, reason: String) throws {
-        let error = try unsafe recognitionError(for: options, from: DarwinExportsABI.recognizeText)
-        #expect(error.tag == "DarwinExportsError")
-        #expect(error.reason == reason)
+    @Test func refusesTextOptionsThatAreNoJSONAndALanguageVisionReadsNone() throws {
+        let truncated = try unsafe recognitionError(for: "{", from: DarwinExportsABI.recognizeText)
+        let unsupported = try unsafe recognitionError(for: #"{"languages":["en-US","tlh"],"words":[]}"#, from: DarwinExportsABI.recognizeText)
+        expectNoDifference([truncated, unsupported].map(\.tag), ["DarwinExportsError", "DarwinExportsError"])
+        expectNoDifference([truncated, unsupported].map(\.reason), ["malformed", "unsupported"])
+        expectNoDifference(unsupported.values, ["tlh"])
+    }
+
+    @Test(arguments: refusedOptions) func namesTheOptionItRefuses(key: String, value: String) throws {
+        let error = try unsafe recognitionError(for: #"{"languages":[],"words":[],"\#(key)":\#(value)}"#, from: DarwinExportsABI.recognizeDocument)
+        expectNoDifference(error.reason, "malformed")
+        #expect(error.values.contains { value in value.contains(key) })
     }
 
     @Test func documentRecognitionRejectsEmbeddedNul() throws {

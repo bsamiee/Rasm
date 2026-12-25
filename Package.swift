@@ -219,7 +219,7 @@ let exported: [(target: Target, suite: Suite?)] = [
             ]),
         ["Encoding", "Files", "Processes", "CasePathsCore", "Clocks", "Configuration", "InMemoryLogging", "InMemoryTracing", "Instrumentation", "Logging", "OTel", "ServiceLifecycle", "Tracing"]
     ), (library("Privacy", "libs/swift/macos/Privacy", ["Concurrency", "Encoding", "Host", "MacOSSPI", "Processes", "AsyncAlgorithms", "CasePaths", "MemberwiseInit"]), ["CasePathsCore"]),
-    (library("VisionRecognition", "libs/swift/macos/VisionRecognition", []), []),
+    (library("VisionRecognition", "libs/swift/macos/VisionRecognition", ["Encoding", "CasePaths"]), []),
     (
         library(
             "WindowControl", "libs/swift/macos/WindowControl",

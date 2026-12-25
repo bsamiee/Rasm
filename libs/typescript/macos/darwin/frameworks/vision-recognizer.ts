@@ -103,7 +103,7 @@ const VisionRecognizer = (options: typeof Recognizer.VisionOptions.Type) =>
                 const blocks = yield* Match.value(options).pipe(
                     Match.discriminatorsExhaustive('request')({
                         Text: ({ words = [], level = 'Accurate' }) => Effect.map(vision.recognizeText(bitmap, { languages, words, level }), (lines): readonly Block[] => imageLines(lines).map((line) => ({ _tag: 'Paragraph', lines: [line] }))),
-                        Documents: ({ words = [] }) => Effect.map(vision.recognizeDocument(bitmap, { languages, words }), ({ documents }) => documents.flatMap((document) => project(document).map(({ block }) => block))),
+                        Documents: ({ words = [] }) => Effect.map(vision.recognizeDocument(bitmap, { languages, words, minimumTextHeightFraction: 0 }), ({ documents }) => documents.flatMap((document) => project(document).map(({ block }) => block))),
                     }),
                     Effect.catchReason(
                         'PlatformError',

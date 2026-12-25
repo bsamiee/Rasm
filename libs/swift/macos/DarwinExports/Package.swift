@@ -26,7 +26,7 @@ let package = Package(
     targets: [
         .systemLibrary(name: "DarwinExportsABI", path: "include"),
         .target(
-            name: "DarwinExports", dependencies: ["DarwinExportsABI", .product(name: "VisionRecognition", package: workspaceIdentity)], path: "Exports",
+            name: "DarwinExports", dependencies: ["DarwinExportsABI"] + ["Concurrency", "Encoding", "VisionRecognition"].map { .product(name: $0, package: workspaceIdentity) }, path: "Exports",
             swiftSettings: [.defaults, .treatWarning("UntypedThrows", as: .error), compilerFlags, .unsafeFlags(["-Osize"], .when(configuration: .release))], linkerSettings: linkerSettings),
         .testTarget(
             name: "DarwinExportsTests",

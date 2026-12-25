@@ -5,12 +5,10 @@ internal import VisionRecognition
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-struct VisionRecognizerTests {
-    @Test func matchesRequestedLanguagesByCodeAndScriptAmongTheSupportedOnes() {
+struct TextRecognitionRequestTests {
+    @Test func matchesALanguageByCodeAndScriptAmongTheSupportedOnes() {
         let supported = ["en-US", "fr-FR", "zh-Hans"].map(Locale.Language.init(identifier:))
         let requested = ["en-US", "tlh", "zh-Hant", "zh-Hans"].map(Locale.Language.init(identifier:))
-        let result = VisionRecognizer.matchLanguages(requested, against: supported)
-        expectNoDifference(result.matched, [supported[0], supported[2]])
-        expectNoDifference(result.unmatched, [requested[1], requested[2]])
+        expectNoDifference(requested.map { language in language.bestMatch(among: supported) }, [supported[0], nil, nil, supported[2]])
     }
 }

@@ -41,6 +41,7 @@ const Line = Schema.Struct({
     alternatives: Schema.Struct({ text: Schema.String, confidence: Geometry.confidence }).pipe(Schema.Array, Schema.optionalKey),
     languages: Schema.Array(Schema.String),
     direction: Schema.optionalKey(Schema.String),
+    isTitle: Schema.optionalKey(Schema.Boolean),
     shouldWrapToNextLine: Schema.optionalKey(Schema.Boolean),
 });
 
@@ -55,7 +56,7 @@ class DocumentContainer extends Schema.Opaque<DocumentContainer>()(
         text: Text,
         title: Schema.optionalKey(Text),
         paragraphs: Schema.Array(Text),
-        barcodes: Schema.Array(Schema.Struct({ symbology: Schema.String, payloadText: Schema.optionalKey(Schema.String), payloadData: Schema.optionalKey(Schema.String), quad: Geometry.quad })),
+        barcodes: Schema.Array(Schema.Struct({ symbology: Schema.String, payloadText: Schema.optionalKey(Schema.String), payloadData: Schema.optionalKey(Schema.String), supplementalPayloadText: Schema.optionalKey(Schema.String), supplementalPayloadData: Schema.optionalKey(Schema.String), isGS1DataCarrier: Schema.optionalKey(Schema.Boolean), isColorInverted: Schema.optionalKey(Schema.Boolean), quad: Geometry.quad })),
         lists: Schema.Array(Schema.Struct({ bounds: Schema.optionalKey(Bounds), items: Schema.Array(Schema.Struct({ marker: Schema.String, markerType: Schema.optionalKey(Schema.String), transcript: Schema.String, content: Child })) })),
         tables: Schema.Array(Schema.Struct({ bounds: Schema.optionalKey(Bounds), cells: Schema.Array(Schema.Struct({ rows: Span, columns: Span, content: Child })) })),
     }),
@@ -75,11 +76,13 @@ const RequestFields = {
     usesLanguageCorrection: Schema.optionalKey(Schema.Boolean),
     regionOfInterest: Schema.optionalKey(Schema.Struct({ x: Unit, y: Unit, width: Unit, height: Unit })),
     orientation: Schema.optionalKey(Schema.Literals([1, 2, 3, 4, 5, 6, 7, 8])),
+    minimumTextHeightFraction: Schema.optionalKey(Unit),
+    maximumCandidateCount: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 10 }))),
 };
 
-const DocumentRequest = Schema.fromJsonString(Schema.Struct({ ...RequestFields, minimumTextHeightFraction: Unit.pipe(Schema.NullOr, Schema.optionalKey), maximumCandidateCount: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThan(0))), detectsBarcodes: Schema.optionalKey(Schema.Boolean) }));
+const DocumentRequest = Schema.fromJsonString(Schema.Struct({ ...RequestFields, detectsBarcodes: Schema.optionalKey(Schema.Boolean) }));
 
-const TextRequest = Schema.fromJsonString(Schema.Struct({ ...RequestFields, minimumTextHeightFraction: Schema.optionalKey(Unit), level: Schema.Literals(['Accurate', 'Fast']) }));
+const TextRequest = Schema.fromJsonString(Schema.Struct({ ...RequestFields, level: Schema.Literals(['Accurate', 'Fast']) }));
 
 class Vision extends Context.Service<Vision>()('@rasm/darwin/frameworks/vision', {
     make: Effect.gen(function* () {
