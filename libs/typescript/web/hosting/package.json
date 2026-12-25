@@ -86,6 +86,7 @@
         "@rasm/iconography": "workspace:^",
         "@rasm/object-storage": "workspace:^",
         "@rasm/telemetry": "workspace:^",
+        "@types/node": "catalog:peers",
         "effect": "catalog:peers",
         "miniflare": "catalog:peers",
         "resvg-napi": "catalog:peers",
@@ -135,6 +136,9 @@
             "optional": true
         },
         "@rasm/telemetry": {
+            "optional": true
+        },
+        "@types/node": {
             "optional": true
         },
         "miniflare": {

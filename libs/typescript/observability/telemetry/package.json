@@ -50,6 +50,7 @@
         "@opentelemetry/resources": "catalog:peers",
         "@opentelemetry/sdk-logs": "catalog:peers",
         "@opentelemetry/sdk-trace": "catalog:peers",
+        "@types/node": "catalog:peers",
         "effect": "catalog:peers"
     },
     "peerDependenciesMeta": {
@@ -78,6 +79,9 @@
             "optional": true
         },
         "@opentelemetry/sdk-trace": {
+            "optional": true
+        },
+        "@types/node": {
             "optional": true
         }
     }
