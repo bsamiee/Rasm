@@ -60,12 +60,12 @@ const OrderForm = SchemaForm.of(Order, (h, form) => [
 
 const Message = UiSchema.TaggedEnum({ Loaded: { value: Schema.toType(Order) } });
 
-const Page = Html.component({ name: 'Page', props: Schema.Struct({ commit: Schema.Literals(['submit', 'field']) }), model: Schema.Struct({ value: Schema.toType(Order) }), message: Message }).make({
+const Page = Html.component({ name: 'Page', props: Schema.Struct({ commit: Schema.Literals(['submit', 'field']), title: Schema.optional(Schema.String) }), model: Schema.Struct({ value: Schema.toType(Order) }), message: Message }).make({
     init: () => ({ value: Server.stored }),
     update: { Loaded: ($, { value }) => $.set({ value }) },
     view: (h, { value }) =>
         h.main(
-            OrderForm(h, { value, commit: h.props.commit, save: (change) => SaveOrder.make({ value: change.value, changed: Object.keys(change.changed) }), toErrors: (error) => (isRefused(error) ? { fields: [{ path: error.path, message: error.message }] } : {}) }),
+            OrderForm(h, { value, title: h.props.title, commit: h.props.commit, save: (change) => SaveOrder.make({ value: change.value, changed: Object.keys(change.changed) }), toErrors: (error) => (isRefused(error) ? { fields: [{ path: error.path, message: error.message }] } : {}) }),
             Button(h, { onPress: Message.Loaded({ value: { ...value, customer: 'Ada Lovelace' } }) }).children('Load'),
         ),
 });

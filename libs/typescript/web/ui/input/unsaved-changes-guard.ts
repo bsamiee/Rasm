@@ -1,3 +1,4 @@
+import { Format } from '@rasm/intl/format';
 import { LocaleKey } from '@rasm/intl/locale-key';
 import { translate } from '@rasm/intl/translate';
 import { Array, Effect, Queue, Schema, Stream, Struct } from 'effect';
@@ -13,7 +14,7 @@ type Request = 'save' | 'discard';
 
 interface Draft {
     readonly id: string;
-    readonly title: string;
+    readonly title?: string | undefined;
     readonly status: typeof Status.Type;
     readonly request: (request: Request) => void;
 }
@@ -48,10 +49,13 @@ const askToLeave = (locale: Intl.Locale) => {
     return Effect.gen(function* () {
         const registry = yield* AtomRegistry.AtomRegistry;
         const { Question } = yield* Effect.promise(() => import('#/overlays/question'));
-        const description = registry.get(drafts).filter(isUnsent).map(Struct.get('title')).join(', ');
+        const titles = registry
+            .get(drafts)
+            .filter(isUnsent)
+            .flatMap(({ title }) => Array.fromNullishOr(title));
         const answer = yield* Question.ask<'save' | 'discard' | 'stay'>({
             title: labels.title,
-            description,
+            description: Array.match(titles, { onEmpty: () => undefined, onNonEmpty: (named) => Format.of(locale).list(named) }),
             answers: [
                 { label: labels.save, value: 'save' },
                 { label: labels.discard, value: 'discard', tone: 'danger' },
@@ -92,7 +96,7 @@ const UnsavedChangesGuard = Object.assign(
         view: (h) => h.span.attr('hidden', ''),
     }),
     {
-        register: Effect.fnUntraced(function* ({ id, title, status = 'saved' }: { readonly id: string; readonly title: string; readonly status?: typeof Status.Type }) {
+        register: Effect.fnUntraced(function* ({ id, title, status = 'saved' }: { readonly id: string; readonly title?: string | undefined; readonly status?: typeof Status.Type }) {
             const registry = yield* AtomRegistry.AtomRegistry;
             const requests = yield* Queue.unbounded<Request>();
             const draft: Draft = {

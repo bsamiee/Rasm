@@ -35,6 +35,20 @@ it.live(
     }, Effect.scoped),
 );
 
+it.live.each([
+    { state: UnsavedChangesGuardCases.order, description: '' },
+    { state: UnsavedChangesGuardCases.titled, description: 'Order 12' },
+])(
+    'names the form that holds the changes by its title, "$description", and never by an identifier',
+    Effect.fnUntraced(function* ({ state, description }) {
+        yield* openCase(state);
+        yield* Effect.promise(() => userEvent.fill(customer, 'Eve'));
+        yield* press('Members');
+        yield* Effect.promise(() => expect.element(question).toHaveAccessibleDescription(description));
+        yield* press('Stay');
+    }, Effect.scoped),
+);
+
 it.live(
     'keeps what a person typed when they stay, and lets it go when they leave without saving',
     Effect.fnUntraced(function* () {

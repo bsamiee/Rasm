@@ -16,16 +16,19 @@ const Message = UiSchema.TaggedEnum({ RequestedMembers: {}, Navigated: { route: 
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const App = Html.component({ name: 'App', model: Schema.Struct({ route: AppRoute }), message: Message }).make({
+const App = Html.component({ name: 'App', props: Schema.Struct({ title: Schema.optional(Schema.String) }), model: Schema.Struct({ route: AppRoute }), message: Message }).make({
     init: () => ({ route: AppRoute.Order() }),
     update: { RequestedMembers: ($) => $.run(Router.push(AppRoute, AppRoute.Members()).pipe(Command.asNoop)), Navigated: ($, { route }) => $.set({ route }) },
     subscriptions: ({ model }) => [Router.subscription(AppRoute, model.route, (route) => Message.Navigated({ route }))],
-    view: (h, { route }) => h.div.children(Button(h, { onPress: Message.RequestedMembers() }).children('Members'), AppRoute.match(route, { Order: () => Page(h, { key: 'order', props: { commit: 'submit' } }), Members: () => h.h1.children('Members page') }), Overlay(h, {}), UnsavedChangesGuard(h, {})),
+    view: (h, { route }) =>
+        h.div.children(Button(h, { onPress: Message.RequestedMembers() }).children('Members'), AppRoute.match(route, { Order: () => Page(h, { key: 'order', props: { commit: 'submit', title: h.props.title } }), Members: () => h.h1.children('Members page') }), Overlay(h, {}), UnsavedChangesGuard(h, {})),
 });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const UnsavedChangesGuardCases = Case.make(App, { order: { props: {}, layer: Layer.mergeAll(AtomRegistry.layer, SaveOrder.layer, Layer.unwrap(Effect.sync(() => Router.memory({ routes: AppRoute, history: Router.memoryHistory('/') })))) } } as const);
+const layer = Layer.mergeAll(AtomRegistry.layer, SaveOrder.layer, Layer.unwrap(Effect.sync(() => Router.memory({ routes: AppRoute, history: Router.memoryHistory('/') }))));
+
+const UnsavedChangesGuardCases = Case.make(App, { order: { props: {}, layer }, titled: { props: { title: 'Order 12' }, layer } } as const);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

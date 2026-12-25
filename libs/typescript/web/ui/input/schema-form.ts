@@ -452,8 +452,8 @@ const SchemaForm = {
                     Focused: ({ path }) => $.run(InputField.Focus.make({ container: FormRef, path })),
                 });
             },
-            subscriptions: ({ props: { id, title = id } }) => [
-                Subscription.make('unsaved-changes', [id, title], () =>
+            subscriptions: ({ props: { id, title } }) => [
+                Subscription.make('unsaved-changes', [id, title ?? ''], () =>
                     Stream.unwrap(
                         Effect.map(
                             UnsavedChangesGuard.register({ id, title }),
@@ -506,15 +506,18 @@ const SchemaForm = {
         type Value = Schema.Struct<Fields>['Type'];
         function renderForm<Msg, R = never>(
             h: Html.H<Msg>,
-            options: { readonly key?: string; readonly value?: Partial<Value> | undefined; readonly commit?: 'submit' | 'field' | undefined } & (
+            options: { readonly key?: string; readonly title?: string | undefined; readonly value?: Partial<Value> | undefined; readonly commit?: 'submit' | 'field' | undefined } & (
                 | { readonly save: (change: { readonly value: Value; readonly changed: Partial<Value> }) => Command.Unmatched<unknown, unknown, R, 'Effect'>; readonly toErrors?: ((error: unknown) => FormErrors) | undefined; readonly onSubmit?: undefined }
                 | { readonly onSubmit: (value: Value, details: { readonly skipped: readonly (keyof Value & string)[] }) => Msg; readonly save?: undefined; readonly toErrors?: undefined }
             ),
         ): View.Child<Msg, R | AtomRegistry.AtomRegistry>;
-        function renderForm(h: Html.H<unknown>, { key = 'form', value, commit = 'submit', save, toErrors, onSubmit }: { readonly key?: string; readonly value?: unknown; readonly commit?: 'submit' | 'field' | undefined; readonly save?: unknown; readonly toErrors?: unknown; readonly onSubmit?: unknown }): unknown {
+        function renderForm(
+            h: Html.H<unknown>,
+            { key = 'form', title, value, commit = 'submit', save, toErrors, onSubmit }: { readonly key?: string; readonly title?: string | undefined; readonly value?: unknown; readonly commit?: 'submit' | 'field' | undefined; readonly save?: unknown; readonly toErrors?: unknown; readonly onSubmit?: unknown },
+        ): unknown {
             return FormComponent(h, {
                 key,
-                props: { id: h.id(key), value: value === undefined ? undefined : toRecord(value), commit, save: isWork(save) ? save : undefined, toErrors: isErrorMapper(toErrors) ? toErrors : undefined },
+                props: { id: h.id(key), title, value: value === undefined ? undefined : toRecord(value), commit, save: isWork(save) ? save : undefined, toErrors: isErrorMapper(toErrors) ? toErrors : undefined },
                 onEmit: { Submitted: ({ value: sent, skipped }) => (isSubmit(onSubmit) ? onSubmit(sent, { skipped }) : undefined) },
             });
         }
