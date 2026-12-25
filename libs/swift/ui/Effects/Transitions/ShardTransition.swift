@@ -93,7 +93,7 @@ public struct ShardTransition: Equatable, Sendable {
     @concurrent public func prepare(
         on device: any MTLDevice, image: (any MTLTexture)? = nil, context: EffectContext = EffectContext(destination: .sRGB)
     ) async throws(RenderingError) -> Prepared {
-        try RenderingError.require(pieces.pictures.isEmpty && !pieces.needsLight || image != nil, .requiredInput)
+        try RenderingError.require(!pieces.readsPicture && !pieces.needsLight || image != nil, .requiredInput)
         let points = try device.buffer(of: SIMD4<Float>.self, count: count, options: .storageModeShared)
         let encoding = image.map { context.destination.stored(in: $0.pixelFormat).displayEncoding } ?? DisplayEncoding.srgb
         let placement = EffectLibrary.pass(

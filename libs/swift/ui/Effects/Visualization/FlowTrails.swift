@@ -25,7 +25,7 @@ public struct FlowTrails: Sendable {
     ) throws(RenderingError) -> (state: Self, passes: [Pass]) {
         try RenderingError.require(size.x > 0 && size.y > 0 && count > 0 && count <= Int(UInt32.max) && lifetime.lowerBound > 0 && lifetime.upperBound.isFinite, .parameters)
         let scatter = starts?.record(at: 0) ?? ScatterRecord()
-        let needsPicture = starts.map { $0.needsLight || !$0.pictures.isEmpty } ?? false
+        let needsPicture = starts.map { $0.needsLight || $0.readsPicture } ?? false
         try RenderingError.require(!needsPicture || picture != nil, .effectCase)
         let extent = SIMD2<Float>(size)
         let smallestCell = 0.5 / Double(min(size.x, size.y))

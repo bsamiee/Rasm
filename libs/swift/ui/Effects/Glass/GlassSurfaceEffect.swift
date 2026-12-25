@@ -184,12 +184,12 @@ public enum GlassEffect: Sendable {
         public var drivers: EffectDriver { height?.drivers ?? [] }
         public var authoredColors: Set<Color> { .stated(highlightColor) }
 
-        public func draw(in _: CGSize, context: EffectContext, budget _: EffectBudget) -> EffectDraw {
+        public func draw(in size: CGSize, context: EffectContext, budget _: EffectBudget) -> EffectDraw {
             let record = GlassReliefRecord(
                 field: (height ?? .whole).record(at: context.time), depth: Float(max(depth, 0)), smoothness: Float(max(smoothness, context.pixelLength)), bearing: Float(lightAngle.radians),
                 index: Float(max(refractiveIndex, 1)), dispersion: Float(max(dispersion, 0)), fromAlpha: height == nil ? 1 : 0)
             let ink = context.resolveColor(highlightColor, fallback: \.primaryInk, opacity: min(max(highlightOpacity, 0), 1))
-            return EffectDraw(GlassFunction.relief, record, colors: [ink], images: [height?.picture?.image], reach: .square(max(record.depth, record.smoothness)))
+            return EffectDraw(GlassFunction.relief, record, colors: [ink], images: [height?.picture(in: size)?.image], reach: .square(max(record.depth, record.smoothness)))
         }
     }
 }

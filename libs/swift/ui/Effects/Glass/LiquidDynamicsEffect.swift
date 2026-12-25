@@ -77,7 +77,7 @@ public enum LiquidDynamicsEffect: Sendable {
                 count: UInt32(min(max(dropCount, 1), 32)), seed: seed, radius: min(Float(max(dropRadius, 0)), side * 0.25), orbit: min(Float(max(orbitRadius, 0)), side * 0.425),
                 smoothness: Float(max(morphSmoothness, 0)))
             return EffectDraw(
-                LiquidFunction.drops, record, payload: reflection.lights, colors: [context.resolveColor(rimColor, fallback: \.border)], images: [density.follows?.picture?.image],
+                LiquidFunction.drops, record, payload: reflection.lights, colors: [context.resolveColor(rimColor, fallback: \.border)], images: [density.follows?.picture(in: size)?.image],
                 reach: .square(record.radius + record.smoothness + pixel))
         }
     }
@@ -106,7 +106,7 @@ public enum LiquidDynamicsEffect: Sendable {
             let spread: Float = (1 - scatter.evenness) * scatter.spacing * exp2(Float(scatter.levels - 1)) * side
             let siteReach = drops.needsLight ? (radius + spread) * Float(2).squareRoot() : 0
             return EffectDraw(
-                LiquidFunction.droplets, record, payload: reflection.lights, colors: [context.resolveColor(rimColor, fallback: \.border)], images: drops.pictures,
+                LiquidFunction.droplets, record, payload: reflection.lights, colors: [context.resolveColor(rimColor, fallback: \.border)], images: drops.pictures(in: size),
                 reach: .square(max(record.depth * radius, siteReach)))
         }
     }

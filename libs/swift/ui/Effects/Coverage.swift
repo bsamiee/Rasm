@@ -116,8 +116,6 @@ public indirect enum Coverage: DrawnEffect {
         }
     }
 
-    internal var picture: (image: Image, fit: ImageFit)? { picture(in: CGSize(width: 256, height: 256)) }
-
     public func draw(in size: CGSize, context: EffectContext, budget _: EffectBudget) -> EffectDraw {
         EffectDraw(CoverageFunction.coverage, record(at: context.time), images: [picture(in: size)?.image])
     }
@@ -194,7 +192,7 @@ public struct Varying: Equatable, Sendable, ExpressibleByFloatLiteral, Expressib
     private var coverages: [Coverage] { [density, size, brightness].compactMap(\.follows) }
 
     internal var needsLight: Bool { coverages.contains(where: \.needsLight) }
-    internal var pictures: [Image] { pictures(in: CGSize(width: 256, height: 256)) }
+    internal var readsPicture: Bool { coverages.contains(where: \.readsPicture) }
 
     internal func pictures(in size: CGSize) -> [Image] {
         let sources = coverages.compactMap(\.pictured)
