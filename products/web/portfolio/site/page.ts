@@ -81,7 +81,7 @@ const Reach = Command.make('Site.Reach', { args: { section: Schema.String, focus
     committed(() => {
         const followed = focus !== undefined && getComputedStyle(document.documentElement).getPropertyValue('--motion-scroll') === 'smooth';
         document.getElementById(section)?.scrollIntoView({ behavior: followed ? 'smooth' : 'instant' });
-        document.getElementById(focus ?? '')?.focus({ preventScroll: true });
+        (focus === undefined ? undefined : document.getElementById(focus))?.focus({ preventScroll: true });
         return Component.noop;
     }),
 );
