@@ -90,7 +90,7 @@ class Master extends Schema.Class<Master, { readonly brand: unique symbol }>('Ma
         ];
     }
 
-    withoutScripts(): Xml.Element {
+    removeScripts(): Xml.Element {
         return removeScripts(this.root);
     }
 
