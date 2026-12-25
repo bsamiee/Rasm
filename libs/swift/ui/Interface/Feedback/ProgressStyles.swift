@@ -122,7 +122,7 @@ struct MeterReading: Equatable, Sendable {
 
     init(values: [Double], capacity: Double? = nil) {
         self.values = values.map(\.nonnegative)
-        self.capacity = capacity.flatMap { limit in limit.isFinite && limit >= 0 ? limit : nil }
+        self.capacity = capacity.flatMap(\.nonnegativeFinite)
         total = self.values.reduce(0, +)
     }
 

@@ -498,7 +498,7 @@ extension DesktopState {
             let nativeTabs = Set(
                 nativeGroups.values.flatMap { entries -> [WindowSnapshot.ID] in
                     let ids = entries.map(\.0.id)
-                    let selected = focusedWindowID.flatMap { id in ids.contains(id) ? id : nil } ?? workspace?.focused.flatMap { id in ids.contains(id) ? id : nil } ?? ids.first
+                    let selected = [focusedWindowID, workspace?.focused].compactMap(\.self).first(where: ids.contains) ?? ids.first
                     return ids.filter { id in id != selected }
                 })
             let scratch = Set(scratchpads.values)

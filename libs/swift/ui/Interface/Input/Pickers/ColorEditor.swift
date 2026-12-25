@@ -33,21 +33,21 @@ public struct ColorEditorMetrics: Codable, Hashable, Sendable {
         editorSwatchSize: CGFloat = 20, swatchBarSize: CGFloat = 24, swatchMinSize: CGFloat = 12, selectedSwatchBorderMultiplier: CGFloat = 2, swatchBorderMultiplier: CGFloat = 1,
         checkerboardTileSize: CGFloat = 5
     ) {
-        self.headerTitleSpacing = headerTitleSpacing.isFinite && headerTitleSpacing >= 0 ? headerTitleSpacing : 1
-        self.contrastBadgeVerticalPadding = contrastBadgeVerticalPadding.flatMap { value in value.isFinite && value >= 0 ? value : nil }
-        self.eyedropperButtonSize = eyedropperButtonSize.isFinite && eyedropperButtonSize > 0 ? eyedropperButtonSize : 26
-        self.planeHeight = planeHeight.isFinite && planeHeight > 0 ? planeHeight : 136
+        self.headerTitleSpacing = headerTitleSpacing.nonnegativeFinite ?? 1
+        self.contrastBadgeVerticalPadding = contrastBadgeVerticalPadding.flatMap(\.nonnegativeFinite)
+        self.eyedropperButtonSize = eyedropperButtonSize.positiveFinite ?? 26
+        self.planeHeight = planeHeight.positiveFinite ?? 136
         self.planeGridColumns = max(2, planeGridColumns)
         self.planeGridRows = max(2, planeGridRows)
-        self.planeThumbDiameter = planeThumbDiameter.isFinite && planeThumbDiameter > 0 ? planeThumbDiameter : 14
-        self.planeThumbBorderMultiplier = planeThumbBorderMultiplier.isFinite && planeThumbBorderMultiplier >= 0 ? planeThumbBorderMultiplier : 2
-        self.planeThumbShadowRadius = planeThumbShadowRadius.isFinite && planeThumbShadowRadius >= 0 ? planeThumbShadowRadius : 2
-        self.channelLabelWidth = channelLabelWidth.isFinite && channelLabelWidth >= 0 ? channelLabelWidth : 52
-        self.swatchMinSize = swatchMinSize.isFinite && swatchMinSize > 0 ? swatchMinSize : 12
+        self.planeThumbDiameter = planeThumbDiameter.positiveFinite ?? 14
+        self.planeThumbBorderMultiplier = planeThumbBorderMultiplier.nonnegativeFinite ?? 2
+        self.planeThumbShadowRadius = planeThumbShadowRadius.nonnegativeFinite ?? 2
+        self.channelLabelWidth = channelLabelWidth.nonnegativeFinite ?? 52
+        self.swatchMinSize = swatchMinSize.positiveFinite ?? 12
         self.editorSwatchSize = max(self.swatchMinSize, editorSwatchSize.isFinite ? editorSwatchSize : 20)
         self.swatchBarSize = max(self.swatchMinSize, swatchBarSize.isFinite ? swatchBarSize : 24)
-        self.selectedSwatchBorderMultiplier = selectedSwatchBorderMultiplier.isFinite && selectedSwatchBorderMultiplier >= 0 ? selectedSwatchBorderMultiplier : 2
-        self.swatchBorderMultiplier = swatchBorderMultiplier.isFinite && swatchBorderMultiplier >= 0 ? swatchBorderMultiplier : 1
+        self.selectedSwatchBorderMultiplier = selectedSwatchBorderMultiplier.nonnegativeFinite ?? 2
+        self.swatchBorderMultiplier = swatchBorderMultiplier.nonnegativeFinite ?? 1
         self.checkerboardTileSize = checkerboardTileSize.isFinite ? max(2, checkerboardTileSize) : 5
     }
 }
@@ -515,7 +515,7 @@ public struct ColorSwatchBar: View {
     public init(swatches: [ColorSwatch], selectedSwatch: ColorSwatch? = nil, swatchSize: CGFloat? = nil, showsWeights: Bool = false, onSelect: (@MainActor (ColorSwatch) -> Void)? = nil) {
         self.swatches = swatches
         self.selectedSwatch = selectedSwatch
-        requestedSwatchSize = swatchSize.flatMap { value in value.isFinite && value > 0 ? value : nil }
+        requestedSwatchSize = swatchSize.flatMap(\.positiveFinite)
         self.showsWeights = showsWeights
         self.onSelect = onSelect
     }

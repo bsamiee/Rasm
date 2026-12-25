@@ -59,12 +59,12 @@ public struct ValueSliderMetrics: Codable, Hashable, Sendable {
         minimumTickSpacing: CGFloat? = nil, thumbDiameter: CGFloat? = nil, trackThickness: CGFloat? = nil, trackPadding: CGFloat? = nil, verticalMinimumLength: CGFloat? = nil,
         controlSpacing: CGFloat? = nil
     ) {
-        self.minimumTickSpacing = minimumTickSpacing.flatMap { value in value.isFinite && value > 0 ? value : nil }
-        self.thumbDiameter = thumbDiameter.flatMap { value in value.isFinite && value > 0 ? value : nil }
-        self.trackThickness = trackThickness.flatMap { value in value.isFinite && value > 0 ? value : nil }
-        self.trackPadding = trackPadding.flatMap { value in value.isFinite && value >= 0 ? value : nil }
-        self.verticalMinimumLength = verticalMinimumLength.flatMap { value in value.isFinite && value > 0 ? value : nil }
-        self.controlSpacing = controlSpacing.flatMap { value in value.isFinite && value >= 0 ? value : nil }
+        self.minimumTickSpacing = minimumTickSpacing.flatMap(\.positiveFinite)
+        self.thumbDiameter = thumbDiameter.flatMap(\.positiveFinite)
+        self.trackThickness = trackThickness.flatMap(\.positiveFinite)
+        self.trackPadding = trackPadding.flatMap(\.nonnegativeFinite)
+        self.verticalMinimumLength = verticalMinimumLength.flatMap(\.positiveFinite)
+        self.controlSpacing = controlSpacing.flatMap(\.nonnegativeFinite)
     }
 }
 

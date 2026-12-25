@@ -39,26 +39,25 @@ public struct WorkbenchMetrics: Codable, Hashable, Sendable {
         tabCornerRadius: CGFloat? = nil, trailingDropTargetWidth: CGFloat? = nil, dropZoneEdgeFraction: CGFloat = 0.25, dropPreviewOpacity: Double? = nil, dividerHitHalo: CGFloat = 3,
         dividerAccessibilityStep: CGFloat = 0.05, splitResizeDuration: TimeInterval? = nil
     ) {
-        self.headerHorizontalPadding = Self.sanitizedMetric(headerHorizontalPadding)
-        self.headerVerticalPadding = Self.sanitizedMetric(headerVerticalPadding)
-        self.headerItemSpacing = Self.sanitizedMetric(headerItemSpacing)
-        self.headerLabelSpacing = Self.sanitizedMetric(headerLabelSpacing)
-        self.tabBarHorizontalPadding = Self.sanitizedMetric(tabBarHorizontalPadding)
-        self.tabSpacing = Self.sanitizedMetric(tabSpacing)
-        self.tabHorizontalPadding = Self.sanitizedMetric(tabHorizontalPadding)
-        self.tabVerticalPadding = Self.sanitizedMetric(tabVerticalPadding)
-        self.tabContentSpacing = Self.sanitizedMetric(tabContentSpacing)
-        self.tabLabelSpacing = Self.sanitizedMetric(tabLabelSpacing)
-        self.tabCornerRadius = Self.sanitizedMetric(tabCornerRadius)
-        self.trailingDropTargetWidth = Self.sanitizedMetric(trailingDropTargetWidth)
+        self.headerHorizontalPadding = headerHorizontalPadding.flatMap(\.nonnegativeFinite)
+        self.headerVerticalPadding = headerVerticalPadding.flatMap(\.nonnegativeFinite)
+        self.headerItemSpacing = headerItemSpacing.flatMap(\.nonnegativeFinite)
+        self.headerLabelSpacing = headerLabelSpacing.flatMap(\.nonnegativeFinite)
+        self.tabBarHorizontalPadding = tabBarHorizontalPadding.flatMap(\.nonnegativeFinite)
+        self.tabSpacing = tabSpacing.flatMap(\.nonnegativeFinite)
+        self.tabHorizontalPadding = tabHorizontalPadding.flatMap(\.nonnegativeFinite)
+        self.tabVerticalPadding = tabVerticalPadding.flatMap(\.nonnegativeFinite)
+        self.tabContentSpacing = tabContentSpacing.flatMap(\.nonnegativeFinite)
+        self.tabLabelSpacing = tabLabelSpacing.flatMap(\.nonnegativeFinite)
+        self.tabCornerRadius = tabCornerRadius.flatMap(\.nonnegativeFinite)
+        self.trailingDropTargetWidth = trailingDropTargetWidth.flatMap(\.nonnegativeFinite)
         self.dropZoneEdgeFraction = SplitDropZone.clampedEdgeFraction(dropZoneEdgeFraction)
         self.dropPreviewOpacity = dropPreviewOpacity.flatMap { value in value.isFinite ? min(max(value, 0), 1) : nil }
-        self.dividerHitHalo = dividerHitHalo.isFinite && dividerHitHalo >= 0 ? dividerHitHalo : 3
+        self.dividerHitHalo = dividerHitHalo.nonnegativeFinite ?? 3
         self.dividerAccessibilityStep = dividerAccessibilityStep.isFinite ? min(max(dividerAccessibilityStep, 0.01), 0.5) : 0.05
-        self.splitResizeDuration = splitResizeDuration.flatMap { value in value.isFinite && value >= 0 ? value : nil }
+        self.splitResizeDuration = splitResizeDuration.flatMap(\.nonnegativeFinite)
     }
 
-    private static func sanitizedMetric(_ value: CGFloat?) -> CGFloat? { value.flatMap { metric in metric.isFinite && metric >= 0 ? metric : nil } }
 }
 
 @MainActor final class WorkbenchWindow<Pane> {

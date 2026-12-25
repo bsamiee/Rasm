@@ -62,17 +62,17 @@ public struct EditorMetrics: Equatable, Hashable, Sendable {
         textContainerVerticalInset: CGFloat = 8, gutterMinimumWidth: CGFloat = 38, gutterHorizontalPadding: CGFloat = 20, gutterDiffMarkerWidth: CGFloat = 3, gutterBreakpointDiameter: CGFloat = 6,
         blockquoteBarWidth: CGFloat = 3
     ) {
-        self.richTextMinimumHeight = richTextMinimumHeight.isFinite && richTextMinimumHeight > 0 ? richTextMinimumHeight : 140
-        self.richTextFloorHeight = richTextFloorHeight.isFinite && richTextFloorHeight > 0 ? richTextFloorHeight : 64
-        self.commandButtonWidth = commandButtonWidth.isFinite && commandButtonWidth > 0 ? commandButtonWidth : 26
-        self.commandButtonHeight = commandButtonHeight.isFinite && commandButtonHeight > 0 ? commandButtonHeight : 24
-        self.textContainerHorizontalInset = textContainerHorizontalInset.isFinite && textContainerHorizontalInset >= 0 ? textContainerHorizontalInset : 8
-        self.textContainerVerticalInset = textContainerVerticalInset.isFinite && textContainerVerticalInset >= 0 ? textContainerVerticalInset : 8
-        self.gutterMinimumWidth = gutterMinimumWidth.isFinite && gutterMinimumWidth > 0 ? gutterMinimumWidth : 38
-        self.gutterHorizontalPadding = gutterHorizontalPadding.isFinite && gutterHorizontalPadding >= 0 ? gutterHorizontalPadding : 20
-        self.gutterDiffMarkerWidth = gutterDiffMarkerWidth.isFinite && gutterDiffMarkerWidth > 0 ? gutterDiffMarkerWidth : 3
-        self.gutterBreakpointDiameter = gutterBreakpointDiameter.isFinite && gutterBreakpointDiameter > 0 ? gutterBreakpointDiameter : 6
-        self.blockquoteBarWidth = blockquoteBarWidth.isFinite && blockquoteBarWidth > 0 ? blockquoteBarWidth : 3
+        self.richTextMinimumHeight = richTextMinimumHeight.positiveFinite ?? 140
+        self.richTextFloorHeight = richTextFloorHeight.positiveFinite ?? 64
+        self.commandButtonWidth = commandButtonWidth.positiveFinite ?? 26
+        self.commandButtonHeight = commandButtonHeight.positiveFinite ?? 24
+        self.textContainerHorizontalInset = textContainerHorizontalInset.nonnegativeFinite ?? 8
+        self.textContainerVerticalInset = textContainerVerticalInset.nonnegativeFinite ?? 8
+        self.gutterMinimumWidth = gutterMinimumWidth.positiveFinite ?? 38
+        self.gutterHorizontalPadding = gutterHorizontalPadding.nonnegativeFinite ?? 20
+        self.gutterDiffMarkerWidth = gutterDiffMarkerWidth.positiveFinite ?? 3
+        self.gutterBreakpointDiameter = gutterBreakpointDiameter.positiveFinite ?? 6
+        self.blockquoteBarWidth = blockquoteBarWidth.positiveFinite ?? 3
     }
 
     public var textContainerInset: CGSize { CGSize(width: textContainerHorizontalInset, height: textContainerVerticalInset) }

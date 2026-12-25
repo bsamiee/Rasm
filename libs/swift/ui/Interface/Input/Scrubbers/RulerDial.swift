@@ -21,14 +21,14 @@ public struct RulerDialMetrics: Codable, Hashable, Sendable {
         defaultTickSpacing: CGFloat? = nil, breadth: CGFloat? = nil, tickPadding: CGFloat? = nil, majorTickDepthRatio: CGFloat = 0.5, minorTickDepthRatio: CGFloat = 0.25,
         tickWidthMultiplier: CGFloat = 1, detentWidthMultiplier: CGFloat = 2, needleWidthMultiplier: CGFloat = 2, needleInsetRatio: CGFloat = 0.5
     ) {
-        self.defaultTickSpacing = defaultTickSpacing.flatMap { value in value.isFinite && value > 0 ? value : nil }
-        self.breadth = breadth.flatMap { value in value.isFinite && value > 0 ? value : nil }
-        self.tickPadding = tickPadding.flatMap { value in value.isFinite && value >= 0 ? value : nil }
+        self.defaultTickSpacing = defaultTickSpacing.flatMap(\.positiveFinite)
+        self.breadth = breadth.flatMap(\.positiveFinite)
+        self.tickPadding = tickPadding.flatMap(\.nonnegativeFinite)
         self.majorTickDepthRatio = majorTickDepthRatio.isFinite ? min(max(majorTickDepthRatio, 0), 1) : 0.5
         self.minorTickDepthRatio = minorTickDepthRatio.isFinite ? min(max(minorTickDepthRatio, 0), 1) : 0.25
-        self.tickWidthMultiplier = tickWidthMultiplier.isFinite && tickWidthMultiplier > 0 ? tickWidthMultiplier : 1
-        self.detentWidthMultiplier = detentWidthMultiplier.isFinite && detentWidthMultiplier > 0 ? detentWidthMultiplier : 2
-        self.needleWidthMultiplier = needleWidthMultiplier.isFinite && needleWidthMultiplier > 0 ? needleWidthMultiplier : 2
+        self.tickWidthMultiplier = tickWidthMultiplier.positiveFinite ?? 1
+        self.detentWidthMultiplier = detentWidthMultiplier.positiveFinite ?? 2
+        self.needleWidthMultiplier = needleWidthMultiplier.positiveFinite ?? 2
         self.needleInsetRatio = needleInsetRatio.isFinite ? min(max(needleInsetRatio, 0), 1) : 0.5
     }
 }

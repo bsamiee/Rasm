@@ -109,8 +109,8 @@ private enum FlowLineBreakKey: LayoutValueKey { static var defaultValue: Bool { 
     // --- [ARRANGEMENT]
 
     private func arrange(in proposal: ProposedViewSize, subviews: Subviews, cache: inout CacheData) -> Arrangement {
-        let normalized = ProposedViewSize(
-            width: proposal.width.flatMap { value in value.isFinite ? max(0, value) : nil }, height: proposal.height.flatMap { value in value.isFinite ? max(0, value) : nil })
+        func limited(_ length: CGFloat?) -> CGFloat? { length.flatMap { length in length.isFinite ? max(0, length) : nil } }
+        let normalized = ProposedViewSize(width: limited(proposal.width), height: limited(proposal.height))
         cache = cache.layout == self && cache.ideal.count == subviews.count ? cache : makeCache(subviews: subviews)
         let arrangement = cache.arrangement.flatMap { previous in previous.proposal == normalized ? previous : nil } ?? flow(in: normalized, subviews: subviews, cache: cache)
         cache.arrangement = arrangement

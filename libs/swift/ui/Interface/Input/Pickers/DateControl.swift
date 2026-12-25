@@ -35,14 +35,14 @@ public struct DateControlMetrics: Codable, Hashable, Sendable {
         gridHorizontalSpacing: CGFloat? = nil, gridVerticalSpacing: CGFloat? = nil, weekdayHeaderMinHeight: CGFloat = 20, navigationButtonSize: CGFloat = 24, dayCellMinHeight: CGFloat = 28,
         todayBorderMultiplier: CGFloat = 1.5, contentPadding: CGFloat? = nil, sectionSpacing: CGFloat? = nil
     ) {
-        self.gridHorizontalSpacing = gridHorizontalSpacing.flatMap { value in value.isFinite && value >= 0 ? value : nil }
-        self.gridVerticalSpacing = gridVerticalSpacing.flatMap { value in value.isFinite && value >= 0 ? value : nil }
-        self.weekdayHeaderMinHeight = weekdayHeaderMinHeight.isFinite && weekdayHeaderMinHeight > 0 ? weekdayHeaderMinHeight : 20
-        self.navigationButtonSize = navigationButtonSize.isFinite && navigationButtonSize > 0 ? navigationButtonSize : 24
-        self.dayCellMinHeight = dayCellMinHeight.isFinite && dayCellMinHeight > 0 ? dayCellMinHeight : 28
-        self.todayBorderMultiplier = todayBorderMultiplier.isFinite && todayBorderMultiplier >= 0 ? todayBorderMultiplier : 1.5
-        self.contentPadding = contentPadding.flatMap { value in value.isFinite && value >= 0 ? value : nil }
-        self.sectionSpacing = sectionSpacing.flatMap { value in value.isFinite && value >= 0 ? value : nil }
+        self.gridHorizontalSpacing = gridHorizontalSpacing.flatMap(\.nonnegativeFinite)
+        self.gridVerticalSpacing = gridVerticalSpacing.flatMap(\.nonnegativeFinite)
+        self.weekdayHeaderMinHeight = weekdayHeaderMinHeight.positiveFinite ?? 20
+        self.navigationButtonSize = navigationButtonSize.positiveFinite ?? 24
+        self.dayCellMinHeight = dayCellMinHeight.positiveFinite ?? 28
+        self.todayBorderMultiplier = todayBorderMultiplier.nonnegativeFinite ?? 1.5
+        self.contentPadding = contentPadding.flatMap(\.nonnegativeFinite)
+        self.sectionSpacing = sectionSpacing.flatMap(\.nonnegativeFinite)
     }
 }
 

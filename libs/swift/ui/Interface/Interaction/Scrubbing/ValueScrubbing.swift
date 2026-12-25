@@ -379,7 +379,7 @@ private struct ValueScrubbingModifier: ViewModifier {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public enum ValueScrubbingMath: Sendable {
-    private static func resolvedDivisor(pointsPerStep: CGFloat) -> Double { Double(pointsPerStep.isFinite && pointsPerStep > 0 ? pointsPerStep : 1) }
+    private static func resolvedDivisor(pointsPerStep: CGFloat) -> Double { Double(pointsPerStep.positiveFinite ?? 1) }
 
     public static func directionalSign(axis: Axis, layoutDirection: LayoutDirection) -> Double { axis == .horizontal && layoutDirection == .rightToLeft ? -1 : 1 }
 

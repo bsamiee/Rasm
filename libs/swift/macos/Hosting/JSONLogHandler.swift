@@ -151,8 +151,9 @@ public struct JSONLogHandler: LogHandler {
             traceID: attributes.removeValue(forKey: trace.traceIDKey).map(LogRecord.Attribute.init), spanID: attributes.removeValue(forKey: trace.spanIDKey).map(LogRecord.Attribute.init),
             traceFlags: attributes.removeValue(forKey: trace.traceFlagsKey).map(LogRecord.Attribute.init), attributes: attributes.isEmpty ? nil : attributes.mapValues(LogRecord.Attribute.init),
             resource: resource)
-        terminal.flatMap { sink in sink.logLevel <= event.level ? sink : nil }?.log(event: event)
-        let exportAction: (() -> Void)? = export.flatMap { sink in sink.logLevel <= event.level ? sink : nil }.map { sink in
+        func accepting(_ sink: (any LogHandler)?) -> (any LogHandler)? { sink.flatMap { sink in sink.logLevel <= event.level ? sink : nil } }
+        accepting(terminal)?.log(event: event)
+        let exportAction: (() -> Void)? = accepting(export).map { sink in
             {
                 var exported = event
                 exported.error = nil

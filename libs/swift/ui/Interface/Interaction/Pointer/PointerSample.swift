@@ -39,7 +39,7 @@ public struct PointerVelocityFilter: Equatable, Sendable {
     private var latest: Sample?
 
     public init(maximumSampleGap: TimeInterval = 0.2, smoothing: Double = 0.35) {
-        self.maximumSampleGap = maximumSampleGap.isFinite && maximumSampleGap > 0 ? maximumSampleGap : 0.2
+        self.maximumSampleGap = maximumSampleGap.positiveFinite ?? 0.2
         self.smoothing = smoothing.isFinite ? min(max(smoothing, 0), 1) : 0.35
     }
 

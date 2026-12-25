@@ -33,7 +33,7 @@ public struct SurfaceTransitionConfiguration: Equatable, Sendable {
     public init(openDuration: TimeInterval, closeDuration: TimeInterval, closedScale: CGFloat = Motion().scaleFadeFactor, curve: UnitCurve = .easeOut) {
         self.openDuration = openDuration.isFinite ? max(0, openDuration) : 0
         self.closeDuration = closeDuration.isFinite ? max(0, closeDuration) : 0
-        self.closedScale = closedScale.isFinite && closedScale > 0 ? closedScale : Self.defaultClosedScale
+        self.closedScale = closedScale.positiveFinite ?? Self.defaultClosedScale
         self.curve = curve
     }
 

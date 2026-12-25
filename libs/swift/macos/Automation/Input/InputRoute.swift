@@ -380,14 +380,13 @@ extension InputRoute {
         let receiver = described.ownerPID
         let serial = ProcessSerial.of(receiver)
         let unserved = AutomationError.absent
-        let direct: UInt32? = try (described.ownerConnection != 0 ? described.ownerConnection : nil).flatMap { owner throws(AutomationError) in
+        let served = { (owner: Int32) throws(AutomationError) -> UInt32? in
             try AutomationError.catching { try connection.connectionIdentity(of: owner) }.flatMap { identity in identity.process == receiver ? identity.version : nil }
         }
+        let direct: UInt32? = try (described.ownerConnection != 0 ? described.ownerConnection : nil).flatMap(served)
         let owned: UInt32? = try (direct == nil ? serial : nil).flatMap { serial throws(AutomationError) in try AutomationError.catching { try serial.owner()?.version } }
         let scanned: UInt32? = try (direct == nil && owned == nil ? connection.windows(reading: []).first { row in row.ownerPID == receiver && row.ownerConnection != 0 }?.ownerConnection : nil)
-            .flatMap { owner throws(AutomationError) in
-                try AutomationError.catching { try connection.connectionIdentity(of: owner) }.flatMap { identity in identity.process == receiver ? identity.version : nil }
-            }
+            .flatMap(served)
         let version = direct ?? owned ?? scanned
         switch (keyboard, version) {
         case (.some, nil): throw unserved

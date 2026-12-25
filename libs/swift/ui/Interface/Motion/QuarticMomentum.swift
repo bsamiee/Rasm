@@ -18,8 +18,8 @@ public struct QuarticMomentum: Equatable, Hashable, Sendable {
 
     public init(initialVelocity: Double, deceleration: Double = Self.defaultDeceleration, maxDuration: TimeInterval = Self.defaultMaxDuration) {
         self.initialVelocity = initialVelocity.isFinite ? initialVelocity : 0
-        self.deceleration = deceleration.isFinite && deceleration > 0 ? deceleration : Self.defaultDeceleration
-        self.maxDuration = maxDuration.isFinite && maxDuration > 0 ? maxDuration : Self.defaultMaxDuration
+        self.deceleration = deceleration.positiveFinite ?? Self.defaultDeceleration
+        self.maxDuration = maxDuration.positiveFinite ?? Self.defaultMaxDuration
     }
 
     public var duration: TimeInterval { initialVelocity == 0 ? 0 : min(maxDuration, abs(initialVelocity) / deceleration) }

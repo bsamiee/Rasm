@@ -39,7 +39,7 @@ public struct NotchGeometry: Equatable, Sendable {
         self.rightWingWidth = max(0, rightWingWidth)
         self.expandedSize = expandedSize.isPositiveFinite ? expandedSize : Self.defaultExpandedSize
         self.notchCenterX = notchCenterX.flatMap { $0.isFinite ? $0 : nil } ?? screenFrame.midX
-        self.backingScaleFactor = backingScaleFactor.isFinite && backingScaleFactor > 0 ? backingScaleFactor : Self.defaultBackingScale
+        self.backingScaleFactor = backingScaleFactor.positiveFinite ?? Self.defaultBackingScale
     }
 
     public var hasHardwareNotch: Bool { notchWidth > 0 && notchHeight > 0 }

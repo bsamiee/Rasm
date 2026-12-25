@@ -9,7 +9,7 @@ public struct ReadableFormMetrics: Equatable, Hashable, Sendable {
 
     public var maxWidth: CGFloat
 
-    public init(maxWidth: CGFloat = 680) { self.maxWidth = maxWidth.isFinite && maxWidth > 0 ? maxWidth : 680 }
+    public init(maxWidth: CGFloat = 680) { self.maxWidth = maxWidth.positiveFinite ?? 680 }
 }
 
 public struct CardGroupBoxStyle: GroupBoxStyle {

@@ -25,10 +25,10 @@ public struct FindReplacePanelMetrics: Codable, Hashable, Sendable {
     public var controlSpacing: CGFloat?
 
     public init(summaryMinWidth: CGFloat = 52, optionButtonSize: CGFloat = 22, contentPadding: CGFloat? = nil, controlSpacing: CGFloat? = nil) {
-        self.summaryMinWidth = summaryMinWidth.isFinite && summaryMinWidth >= 0 ? summaryMinWidth : 52
-        self.optionButtonSize = optionButtonSize.isFinite && optionButtonSize > 0 ? optionButtonSize : 22
-        self.contentPadding = contentPadding.flatMap { value in value.isFinite && value >= 0 ? value : nil }
-        self.controlSpacing = controlSpacing.flatMap { value in value.isFinite && value >= 0 ? value : nil }
+        self.summaryMinWidth = summaryMinWidth.nonnegativeFinite ?? 52
+        self.optionButtonSize = optionButtonSize.positiveFinite ?? 22
+        self.contentPadding = contentPadding.flatMap(\.nonnegativeFinite)
+        self.controlSpacing = controlSpacing.flatMap(\.nonnegativeFinite)
     }
 }
 

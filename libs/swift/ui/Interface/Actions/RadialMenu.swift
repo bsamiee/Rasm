@@ -21,10 +21,10 @@ public struct RadialMenuAppearance: Equatable, Hashable, Sendable {
     public var slotRingFraction: Double
 
     public init(highlightScale: CGFloat = 1.08, minimumHubDiameter: CGFloat? = nil, hubRadiusMultiplier: Double = 1.45, slotRingFraction: Double = 0.52) {
-        self.highlightScale = highlightScale.isFinite && highlightScale > 0 ? highlightScale : 1.08
-        self.minimumHubDiameter = minimumHubDiameter.flatMap { value in value.isFinite && value >= 0 ? value : nil }
-        self.hubRadiusMultiplier = hubRadiusMultiplier.isFinite && hubRadiusMultiplier > 0 ? hubRadiusMultiplier : 1.45
-        self.slotRingFraction = slotRingFraction.isFinite && slotRingFraction > 0 ? slotRingFraction : 0.52
+        self.highlightScale = highlightScale.positiveFinite ?? 1.08
+        self.minimumHubDiameter = minimumHubDiameter.flatMap(\.nonnegativeFinite)
+        self.hubRadiusMultiplier = hubRadiusMultiplier.positiveFinite ?? 1.45
+        self.slotRingFraction = slotRingFraction.positiveFinite ?? 0.52
     }
 }
 

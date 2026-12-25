@@ -52,18 +52,18 @@ public struct GradientEditorMetrics: Codable, Hashable, Sendable {
         stopBorderMultiplier: CGFloat = 2, stopShadowRadius: CGFloat = 2, meshPreviewHeight: CGFloat = 100, meshPointSwatchSize: CGFloat = 12, contentPadding: CGFloat? = nil,
         sectionSpacing: CGFloat? = nil, controlSpacing: CGFloat? = nil
     ) {
-        self.colorSpacePickerWidth = colorSpacePickerWidth.isFinite && colorSpacePickerWidth > 0 ? colorSpacePickerWidth : 108
-        self.stopHandleDiameter = stopHandleDiameter.isFinite && stopHandleDiameter > 0 ? stopHandleDiameter : 18
-        self.barHeight = barHeight.isFinite && barHeight > 0 ? barHeight : 28
-        self.trackHeight = trackHeight.isFinite && trackHeight > 0 ? trackHeight : 36
-        self.selectedStopBorderMultiplier = selectedStopBorderMultiplier.isFinite && selectedStopBorderMultiplier >= 0 ? selectedStopBorderMultiplier : 2.5
-        self.stopBorderMultiplier = stopBorderMultiplier.isFinite && stopBorderMultiplier >= 0 ? stopBorderMultiplier : 2
-        self.stopShadowRadius = stopShadowRadius.isFinite && stopShadowRadius >= 0 ? stopShadowRadius : 2
-        self.meshPreviewHeight = meshPreviewHeight.isFinite && meshPreviewHeight > 0 ? meshPreviewHeight : 100
-        self.meshPointSwatchSize = meshPointSwatchSize.isFinite && meshPointSwatchSize > 0 ? meshPointSwatchSize : 12
-        self.contentPadding = contentPadding.flatMap { value in value.isFinite && value >= 0 ? value : nil }
-        self.sectionSpacing = sectionSpacing.flatMap { value in value.isFinite && value >= 0 ? value : nil }
-        self.controlSpacing = controlSpacing.flatMap { value in value.isFinite && value >= 0 ? value : nil }
+        self.colorSpacePickerWidth = colorSpacePickerWidth.positiveFinite ?? 108
+        self.stopHandleDiameter = stopHandleDiameter.positiveFinite ?? 18
+        self.barHeight = barHeight.positiveFinite ?? 28
+        self.trackHeight = trackHeight.positiveFinite ?? 36
+        self.selectedStopBorderMultiplier = selectedStopBorderMultiplier.nonnegativeFinite ?? 2.5
+        self.stopBorderMultiplier = stopBorderMultiplier.nonnegativeFinite ?? 2
+        self.stopShadowRadius = stopShadowRadius.nonnegativeFinite ?? 2
+        self.meshPreviewHeight = meshPreviewHeight.positiveFinite ?? 100
+        self.meshPointSwatchSize = meshPointSwatchSize.positiveFinite ?? 12
+        self.contentPadding = contentPadding.flatMap(\.nonnegativeFinite)
+        self.sectionSpacing = sectionSpacing.flatMap(\.nonnegativeFinite)
+        self.controlSpacing = controlSpacing.flatMap(\.nonnegativeFinite)
     }
 }
 
@@ -313,6 +313,10 @@ public struct GradientEditor: View {
         }
     }
 
+    private func unmoved(_ drag: (id: ColorGradient.Stop.ID, origin: Double, written: Double)?) -> (id: ColorGradient.Stop.ID, origin: Double, written: Double)? {
+        drag.flatMap { active in fill.gradient.stops[id: active.id]?.location == active.written ? active : nil }
+    }
+
     private func handleStopDrag(stop: ColorGradient.Stop, transition: Drag.Transition, geometry: SliderTrackGeometry) {
         switch (transition.phase, transition.sample) {
         case (.active, let sample?) where geometry.travel > 0, (.ended, let sample?) where geometry.travel > 0:
@@ -323,7 +327,7 @@ public struct GradientEditor: View {
                 selectedStopID = stop.id
                 focusedStopID = stop.id
             }
-            switch drag.flatMap({ active in fill.gradient.stops[id: active.id]?.location == active.written ? active : nil }) {
+            switch unmoved(drag) {
             case let active?:
                 let sign = ValueScrubbingMath.directionalSign(axis: .horizontal, layoutDirection: layoutDirection)
                 let location = Self.locationScale.clamp(active.origin + sign * Double(sample.translation.width / geometry.travel))
@@ -334,7 +338,7 @@ public struct GradientEditor: View {
             drag = transition.phase == .ended ? nil : drag
         case (.ended, _): drag = nil
         case (.cancelled, _):
-            switch drag.take().flatMap({ active in fill.gradient.stops[id: active.id]?.location == active.written ? active : nil }) {
+            switch unmoved(drag.take()) {
             case let active?: moveStop(active.id, to: active.origin)
             case nil: ()
             }

@@ -18,13 +18,13 @@ public struct FileDropZoneMetrics: Codable, Hashable, Sendable {
         targetedBorderWidth: CGFloat? = nil, idleBorderWidth: CGFloat = 1, idleBorderDash: [CGFloat] = [5, 4], contentPadding: CGFloat? = nil, promptSpacing: CGFloat? = nil,
         promptVerticalPadding: CGFloat? = nil
     ) {
-        self.targetedBorderWidth = targetedBorderWidth.flatMap { value in value.isFinite && value >= 0 ? value : nil }
-        self.idleBorderWidth = idleBorderWidth.isFinite && idleBorderWidth >= 0 ? idleBorderWidth : 1
+        self.targetedBorderWidth = targetedBorderWidth.flatMap(\.nonnegativeFinite)
+        self.idleBorderWidth = idleBorderWidth.nonnegativeFinite ?? 1
         let dash = idleBorderDash.filter { segment in segment.isFinite && segment > 0 }
         self.idleBorderDash = dash.isEmpty ? [5, 4] : dash
-        self.contentPadding = contentPadding.flatMap { value in value.isFinite && value >= 0 ? value : nil }
-        self.promptSpacing = promptSpacing.flatMap { value in value.isFinite && value >= 0 ? value : nil }
-        self.promptVerticalPadding = promptVerticalPadding.flatMap { value in value.isFinite && value >= 0 ? value : nil }
+        self.contentPadding = contentPadding.flatMap(\.nonnegativeFinite)
+        self.promptSpacing = promptSpacing.flatMap(\.nonnegativeFinite)
+        self.promptVerticalPadding = promptVerticalPadding.flatMap(\.nonnegativeFinite)
     }
 }
 

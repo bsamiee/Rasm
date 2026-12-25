@@ -44,7 +44,7 @@ public struct DrawerStops: Equatable, Sendable {
     private let allowsDismissal: Bool
 
     public init(_ detents: [DrawerExtent], selection: DrawerExtent, limit: CGFloat, allowsDismissal: Bool, gripDepth: CGFloat = PanelMetrics().drawerGripDepth) {
-        let safeLimit = limit.isFinite && limit > 0 ? limit : 0
+        let safeLimit = limit.positiveFinite ?? 0
         self.detents = detents
         self.selection = selection
         self.preferredGripDepth = gripDepth.isFinite && gripDepth >= 0 ? gripDepth : PanelMetrics().drawerGripDepth
@@ -515,8 +515,8 @@ public struct Drawer<Content: View>: View {
     }
 
     private func availableSize(_ proposal: ProposedViewSize, content: LayoutSubview?) -> CGSize {
-        let width = proposal.width.flatMap { length in length.isFinite && length >= 0 ? length : nil }
-        let height = proposal.height.flatMap { length in length.isFinite && length >= 0 ? length : nil }
+        let width = proposal.width.flatMap(\.nonnegativeFinite)
+        let height = proposal.height.flatMap(\.nonnegativeFinite)
         let ideal = width == nil || height == nil ? content?.sizeThatFits(.unspecified) ?? .zero : .zero
         return CGSize(width: width ?? (ideal.width.isFinite ? ideal.width : 0), height: height ?? (ideal.height.isFinite ? ideal.height : 0))
     }

@@ -25,8 +25,8 @@ public struct BreadcrumbMetrics: Equatable, Hashable, Sendable {
     public var compressionExponent: Double
 
     public init(minimumCrumbWidth: CGFloat = 24, compressionExponent: Double = 5) {
-        self.minimumCrumbWidth = minimumCrumbWidth.isFinite && minimumCrumbWidth >= 0 ? minimumCrumbWidth : 24
-        self.compressionExponent = compressionExponent.isFinite && compressionExponent > 0 ? compressionExponent : 5
+        self.minimumCrumbWidth = minimumCrumbWidth.nonnegativeFinite ?? 24
+        self.compressionExponent = compressionExponent.positiveFinite ?? 5
     }
 }
 

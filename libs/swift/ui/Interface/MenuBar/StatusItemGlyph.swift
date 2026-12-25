@@ -228,7 +228,7 @@ package enum StatusItemPixelGrid: Sendable {
     public static func snap(_ value: CGFloat, scale: CGFloat) -> CGFloat { value.pixelAligned(scale: scale) }
 
     public static func snapRect(_ rect: CGRect, scale: CGFloat) -> CGRect {
-        let factor = scale.isFinite && scale > 0 ? scale : 1
+        let factor = scale.positiveFinite ?? 1
         let aligned = rect.pixelAligned(scale: factor)
         return CGRect(x: aligned.minX, y: aligned.minY, width: max(1 / factor, aligned.width), height: max(1 / factor, aligned.height))
     }
@@ -236,7 +236,7 @@ package enum StatusItemPixelGrid: Sendable {
     public static func sparklineColumnRects(values: [Double], in bounds: CGRect, scale: CGFloat) -> [CGRect] {
         switch bounds.size {
         case let size where size.isPositiveFinite:
-            let factor = scale.isFinite && scale > 0 ? scale : 1
+            let factor = scale.positiveFinite ?? 1
             let minimumWidth = max(StatusItemGlyphMetrics.minimumColumnWidth, 2 / factor)
             let limit = Int(min(CGFloat(values.count), max(1, size.width / minimumWidth)))
             let capped = values.suffix(limit)
