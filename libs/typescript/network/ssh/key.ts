@@ -1,6 +1,6 @@
-import { AlgorithmRegistry, getCrypto, parsePublicKey, SSH, SshCertificate, type SshDigestAlgorithm, SshPrivateKey, SshPublicKey, SshSignature } from '@peculiar/ssh';
+import { AlgorithmRegistry, getCrypto, parsePublicKey, SSH, type SshDigestAlgorithm, SshPrivateKey, SshPublicKey, SshSignature } from '@peculiar/ssh';
 import { run } from '@rasm/process/child/run';
-import { Array, Bytes, Duration, Effect, Redacted, Result, Schema, String } from 'effect';
+import { Array, Bytes, Duration, Effect, Redacted, Result, Schema, SchemaTransformation, String } from 'effect';
 import { SecureRandom } from 'effect/crypto';
 import { Host } from 'effect/net';
 import { SshError } from '#/errors';
@@ -13,7 +13,7 @@ const isKey = (text: string) =>
     line.test(text) &&
     Result.match(
         Result.try(() => parsePublicKey(text)),
-        { onFailure: () => false, onSuccess: ({ type, keyData }) => keyData.length > 4 + type.length },
+        { onFailure: () => false, onSuccess: ({ type, keyData }) => keyData.length > 4 + type.length && !type.includes('-cert-v') },
     );
 
 const attempt = <A>(detail: string, task: () => Promise<A>) => Effect.tryPromise({ try: task, catch: SshError.from({ _tag: 'Protocol', detail }, 'ssh-key') });
@@ -30,38 +30,65 @@ const ecdsaText = (d: string, publicBlob: Uint8Array) => {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const SshKey = Object.assign(Schema.String.check(Schema.makeFilter(isKey, { expected: 'OpenSSH public key' })), {
-    fingerprint: Effect.fn('SshKey.fingerprint')(function* (publicKey: string, algorithm: SshDigestAlgorithm = 'sha256') {
-        const blob = yield* Effect.try({ try: () => parsePublicKey(publicKey), catch: SshError.from({ _tag: 'Protocol', detail: 'invalid public key' }, 'ssh-key') });
-        const key = AlgorithmRegistry.certTypeToKeyType(blob.type) === undefined ? new SshPublicKey(blob) : yield* attempt('invalid certificate', () => SshCertificate.fromSSH(publicKey).then((certificate) => certificate.publicKey));
-        const digest = yield* attempt('key digest', () => key.thumbprint(algorithm));
-        return `${algorithm.toUpperCase()}:${digest.toBase64({ omitPadding: true })}`;
-    }),
-    generate: Effect.fn('SshKey.generate')(function* (algorithm: 'ed25519' | 'ecdsa-p256' | 'ecdsa-p384' | 'ecdsa-p521' | { readonly name: 'rsa'; readonly modulusLength?: 2048 | 3072 | 4096 } = 'ed25519') {
+class SshKey extends Schema.Class<SshKey, { readonly brand: unique symbol }>('SshKey')({ type: Schema.NonEmptyString, data: Schema.Uint8Array, comment: Schema.optionalKey(Schema.NonEmptyString) }) {
+    static readonly Line: Schema.Codec<SshKey, string> = Schema.String.check(Schema.makeFilter(isKey, { expected: 'OpenSSH public key' })).pipe(
+        Schema.decodeTo(
+            SshKey,
+            SchemaTransformation.transform<typeof SshKey.Encoded, string>({
+                decode: (text) => {
+                    const { type, keyData, comment } = parsePublicKey(text);
+                    return { type, data: keyData, ...(comment !== undefined && { comment }) };
+                },
+                encode: ({ type, data, comment }) => [type, data.toBase64(), ...Array.fromNullishOr(comment)].join(' '),
+            }),
+        ),
+    );
+
+    static readonly generate = Effect.fn('SshKey.generate')(function* (algorithm: 'ed25519' | 'ecdsa-p256' | 'ecdsa-p384' | 'ecdsa-p521' | { readonly name: 'rsa'; readonly modulusLength?: 2048 | 3072 | 4096 } = 'ed25519') {
         const pair = yield* attempt('key generation', () => SSH.createKeyPair(algorithm));
-        const [{ kty, d = '' }, publicKey] = yield* attempt('key export', () => Promise.all([getCrypto().subtle.exportKey('jwk', pair.privateKey.toWebCrypto()), pair.publicKey.toSSH()]));
-        const privateKey = yield* kty === 'EC' ? Effect.sync(() => ecdsaText(d, pair.publicKey.getBlob().keyData)) : attempt('key export', () => pair.privateKey.toSSH());
-        return { privateKey: Redacted.make(privateKey), publicKey };
-    }),
-    sign: Effect.fn('SshKey.sign')(function* (privateKey: Redacted.Redacted<string>, data: Uint8Array, { namespace = 'file' }: { readonly namespace?: string | undefined } = {}) {
+        const { type, keyData } = pair.publicKey.getBlob();
+        const { kty, d = '' } = yield* attempt('key export', () => getCrypto().subtle.exportKey('jwk', pair.privateKey.toWebCrypto()));
+        const privateKey = yield* kty === 'EC' ? Effect.sync(() => ecdsaText(d, keyData)) : attempt('key export', () => pair.privateKey.toSSH());
+        return { privateKey: Redacted.make(privateKey), publicKey: new SshKey({ type, data: keyData }) };
+    });
+
+    static readonly sign = Effect.fn('SshKey.sign')(function* (privateKey: Redacted.Redacted<string>, data: Uint8Array, { namespace = 'file' }: { readonly namespace?: string | undefined } = {}) {
         const key = yield* attempt('invalid private key', () => SshPrivateKey.fromSSH(Redacted.value(privateKey)));
         const signature = yield* attempt('signing', () => SshSignature.sign(AlgorithmRegistry.get(key.keyType).getSignatureAlgo(), key, data, { format: 'ssh-signature', namespace }));
         return `${signature.toText()}\n`;
-    }),
-    verify: Effect.fn('SshKey.verify')(function* (publicKey: string, signature: string, data: Uint8Array, { namespace = 'file' }: { readonly namespace?: string | undefined } = {}) {
-        const [key, stated] = yield* Effect.try({ try: () => [new SshPublicKey(parsePublicKey(publicKey)), SshSignature.fromText(signature)] as const, catch: SshError.from({ _tag: 'Protocol', detail: 'invalid public key or signature' }, 'ssh-key') });
-        return stated.namespace === namespace && stated.publicKey?.keyType === key.keyType && (yield* attempt('signature verification', () => stated.verify(data, key)));
-    }),
-    scan: Effect.fn('SshKey.scan')(function* (host: string, { port = 22, types = [], timeout = Duration.infinity }: { readonly port?: number | undefined; readonly types?: readonly ('ed25519' | 'ecdsa' | 'rsa' | 'ed25519-sk' | 'ecdsa-sk')[] | undefined; readonly timeout?: Duration.Input | undefined } = {}) {
+    });
+
+    static readonly scan = Effect.fn('SshKey.scan')(function* (
+        host: string,
+        { port = 22, types = [], timeout = Duration.infinity }: { readonly port?: number | undefined; readonly types?: readonly ('ed25519' | 'ecdsa' | 'rsa' | 'ed25519-sk' | 'ecdsa-sk')[] | undefined; readonly timeout?: Duration.Input | undefined } = {},
+    ) {
         const target = yield* Effect.mapError(Effect.fromResult(Host.hostPortFromInput({ host, port })), SshError.from({ _tag: 'Protocol', detail: 'invalid host or port' }, host));
         const limit = Duration.fromInputUnsafe(timeout);
         const { stdout, stderr } = yield* run(['ssh-keyscan', '-q', '-p', `${target.port}`, ...(types.length > 0 ? ['-t', Array.dedupe(types).join(',')] : []), ...(Duration.isFinite(limit) ? ['-T', `${Math.max(1, Math.ceil(Duration.toSeconds(limit)))}`] : []), '--', Host.formatHost(target.host)], {
             within: limit,
         }).pipe(Effect.catchTags({ ExitError: (exit) => SshError.of({ _tag: 'Unreachable', output: exit.stderr.trim() }, host, exit), TimeoutError: SshError.from({ _tag: 'Unreachable' }, host) }));
-        const keys = Array.filterMap(String.split(stdout, '\n'), (row) => Result.liftPredicate(row.trim().split(/\s+/v).slice(1).join(' '), isKey, () => undefined));
+        const keys = Array.filterMap(String.split(stdout, '\n'), (row) => Schema.decodeResult(SshKey.Line)(row.trim().split(/\s+/v).slice(1).join(' ')));
         return Array.isArrayNonEmpty(keys) ? keys : yield* SshError.of({ _tag: 'Unreachable', output: stderr.trim() === '' ? 'no host keys returned' : stderr.trim() }, host);
-    }),
-});
+    });
+
+    override toString() {
+        return Schema.encodeSync(SshKey.Line)(this);
+    }
+
+    fingerprint(algorithm: SshDigestAlgorithm = 'sha256') {
+        return attempt('key digest', () => new SshPublicKey(parsePublicKey(this.toString())).thumbprint(algorithm)).pipe(
+            Effect.map((digest) => `${algorithm.toUpperCase()}:${digest.toBase64({ omitPadding: true })}`),
+            Effect.withSpan('SshKey.fingerprint'),
+        );
+    }
+
+    verify(signature: string, data: Uint8Array, { namespace = 'file' }: { readonly namespace?: string | undefined } = {}) {
+        return Effect.try({ try: () => SshSignature.fromText(signature), catch: SshError.from({ _tag: 'Protocol', detail: 'invalid signature' }, 'ssh-key') }).pipe(
+            Effect.flatMap((stated) => (stated.namespace === namespace && stated.publicKey?.keyType === this.type ? attempt('signature verification', () => stated.verify(data, new SshPublicKey(parsePublicKey(this.toString())))) : Effect.succeed(false))),
+            Effect.withSpan('SshKey.verify'),
+        );
+    }
+}
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

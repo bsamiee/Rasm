@@ -4,7 +4,7 @@ import { assert } from '@effect/vitest';
 import { SshCertificate } from '@rasm/ssh/certificate';
 import { SshClient } from '@rasm/ssh/client';
 import { SshKey } from '@rasm/ssh/key';
-import { Array, DateTime, Duration, Effect, Exit, Fiber, FileSystem, Option, Path, Redacted, Schedule, Schema, Scope, Stream, Struct } from 'effect';
+import { Array, DateTime, Duration, Effect, Exit, Fiber, FileSystem, Option, Path, Predicate, Redacted, Schedule, Schema, Scope, Stream, Struct } from 'effect';
 import { NetAddress } from 'effect/net';
 import { ChildProcess, ChildProcessSpawner } from 'effect/process';
 import { SecondClientRequest } from '#/second-client';
@@ -133,10 +133,12 @@ Sshd.describe('SshClient', (it) => {
             const sshd = yield* Sshd;
             const { inside } = yield* sshd.port;
             yield* sshd.startSshd(inside);
-            const hop = { name: 'hop', user: 'root', ...sshd.served.dial, identity: { _tag: 'File', path: sshd.files.client }, trust: { _tag: 'HostKeys', keys: [sshd.trusted] } } as const;
+            const hop = { name: 'hop', user: 'root', ...sshd.served.dial, identity: { _tag: 'File', paths: [sshd.files.client] }, trust: { _tag: 'HostKeys', keys: [sshd.trusted] } } as const;
             const { connection, run } = yield* sshd.client('jumped', { host: sshd.name, port: inside, route: { _tag: 'Jump', hops: [hop] } });
-            const own = yield* connection.command(ChildProcess.make('set -- $SSH_CONNECTION; echo "$4 $SENT"', { shell: true }), { env: { SENT: 'sent' }, stdin: 'ignore' });
-            assert.deepStrictEqual([yield* run(listener), yield* Effect.flatMap(own, firstLine)], [`${inside}\n`, `${inside} sent`]);
+            const script = 'set -- $SSH_CONNECTION; echo "$4 $SENT"';
+            const own = yield* Effect.all([connection.command(ChildProcess.make(script, { shell: true }), { env: { SENT: 'sent' }, stdin: 'ignore' }), connection.command(ChildProcess.make(script, { shell: true, env: { SENT: Redacted.make('hidden') } }), { stdin: 'ignore' })]);
+            const printed = yield* Effect.forEach(own, (command) => Effect.flatMap(command, firstLine));
+            assert.deepStrictEqual([yield* run(listener), ...printed, own.some(({ args }) => args.some((word) => !Predicate.isString(word) || word.includes('hidden')))], [`${inside}\n`, `${inside} sent`, `${inside} hidden`, false]);
         }),
     );
 
@@ -201,7 +203,7 @@ Sshd.describe('SshClient', (it) => {
         Effect.fnUntraced(function* () {
             const sshd = yield* Sshd;
             const file = sshd.files.certified;
-            const [{ run }, bare] = yield* Effect.all([sshd.client(sshd.principal, { identity: { _tag: 'File', path: file, certificate: sshd.files['certificate.pub'] }, trust: { _tag: 'CertAuthority', keys: [sshd.signer] } }), sshd.client('bare', { identity: { _tag: 'File', path: file } })]);
+            const [{ run }, bare] = yield* Effect.all([sshd.client(sshd.principal, { identity: { _tag: 'File', paths: [file], certificate: sshd.files['certificate.pub'] }, trust: { _tag: 'CertAuthority', keys: [sshd.signer] } }), sshd.client('bare', { identity: { _tag: 'File', paths: [file] } })]);
             assert.deepStrictEqual([yield* run(listener), (yield* Effect.flip(bare.connection.start)).reason._tag], [`${sshd.served.inside}\n`, 'Unreachable']);
         }),
     );
@@ -211,8 +213,8 @@ Sshd.describe('SshClient', (it) => {
         Effect.fnUntraced(function* () {
             const [sshd, fs] = yield* Effect.all([Sshd, FileSystem.FileSystem]);
             const [subject, authority, now] = yield* Effect.all([SshKey.generate('ed25519'), fs.readFileString(sshd.files.authority), DateTime.now]);
-            const certificate = yield* SshCertificate.issue({ publicKey: subject.publicKey, caPrivateKey: Redacted.make(authority), keyId: 'issued', principals: ['root'], validAfter: DateTime.subtractDuration(now, Duration.minutes(5)), validBefore: Duration.hours(1), criticalOptions: { 'force-command': 'id -un' } });
-            const { run } = yield* sshd.client('issued', { identity: { _tag: 'PrivateKey', key: subject.privateKey, certificate: certificate.toString() } });
+            const certificate = yield* SshCertificate.issue(subject.publicKey, { authority: Redacted.make(authority), keyId: 'issued', principals: ['root'], validAfter: DateTime.subtractDuration(now, Duration.minutes(5)), validBefore: Duration.hours(1), criticalOptions: { 'force-command': 'id -un' } });
+            const { run } = yield* sshd.client('issued', { identity: { _tag: 'PrivateKey', key: subject.privateKey, certificate } });
             assert.strictEqual(yield* run(['true']), 'root\n');
         }),
     );
@@ -289,10 +291,12 @@ Sshd.describe('SshClient', (it) => {
     );
 
     it.effect(
-        'scans the host key a server offers',
+        'scans the host key a server offers, and trusts that server by it',
         Effect.fnUntraced(function* () {
             const sshd = yield* Sshd;
-            assert.include(yield* SshKey.scan(sshd.served.dial.host, { port: sshd.served.dial.port, types: ['ed25519'], timeout: handshake }), sshd.trusted);
+            const keys = yield* SshKey.scan(sshd.served.dial.host, { port: sshd.served.dial.port, types: ['ed25519'], timeout: handshake });
+            const { run } = yield* sshd.client('scanned', { trust: { _tag: 'HostKeys', keys } });
+            assert.deepStrictEqual([keys.map(String), yield* run(listener)], [[sshd.trusted], `${sshd.served.inside}\n`]);
         }),
     );
 

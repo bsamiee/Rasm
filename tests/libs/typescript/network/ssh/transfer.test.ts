@@ -78,8 +78,8 @@ Sshd.describe('transfer', (it) => {
             const files = { 'app.js': 'app', 'app.js.map': 'map', 'cache/kept.js': 'cached', 'out/page.js': 'page', 'out/cache/deep.js': 'deep' };
             yield* Effect.forEach(Record.toEntries(files), ([file, text]) => fs.writeFileString(path.join(local, file), text));
             const written = yield* Ref.make<readonly (readonly [string, bigint])[]>([]);
-            const ignored = PathFilter.fromInput([PathFilter.exclude('*.map'), PathFilter.exclude('cache')]);
-            yield* transfer({ fs, path: local }, { fs: sftp, path: `${folder}/kept` }, { filter: (entry, { type }) => !PathFilter.excludes(ignored, entry, { directory: type === 'Directory' }), onFile: (entry, { size }) => Ref.update(written, Array.append([entry, size] as const)) });
+            const ignored = [PathFilter.exclude('*.map'), PathFilter.exclude('cache')];
+            yield* transfer({ fs, path: local }, { fs: sftp, path: `${folder}/kept` }, { filter: ignored, onFile: (entry, { size }) => Ref.update(written, Array.append([entry, size] as const)) });
             const listed = yield* sftp.list(`${folder}/kept`);
             assert.deepStrictEqual(
                 [
@@ -98,6 +98,28 @@ Sshd.describe('transfer', (it) => {
                         ['out/page.js', 4n],
                     ],
                     ['Directory true true out', 'File false true app.js'],
+                ],
+            );
+        }),
+    );
+
+    it.effect(
+        'uploads the files a pattern selects at any depth with the folders holding them alone, and downloads what an inherited exclusion includes again',
+        Effect.fnUntraced(function* () {
+            const [sshd, fs, path] = yield* Effect.all([Sshd, FileSystem.FileSystem, Path.Path]);
+            const [{ connection, run }, folder, local] = yield* Effect.all([sshd.client('members'), sshd.scratch, fs.makeTempDirectoryScoped()]);
+            const files = ['app.js', 'notes.md', 'docs/guide.md', 'lib/deep/page.js', 'lib/deep/page.md'];
+            yield* Effect.forEach(files, (file) => Effect.andThen(fs.makeDirectory(path.join(local, 'site', path.dirname(file)), { recursive: true }), fs.writeFileString(path.join(local, 'site', file), file)));
+            yield* fs.symlink('/run/none', path.join(local, 'site', 'dangling.md'));
+            yield* connection.upload(path.join(local, 'site'), `${folder}/site`, { filter: ['**/*.js', '!dangling.md'] });
+            yield* run(['sh', '-c', `cd ${folder}/site && mkdir logs empty && echo one > logs/keep.log && echo two > logs/debug.log`]);
+            yield* connection.download(`${folder}/site`, path.join(local, 'back'), { filter: PathFilter.make([PathFilter.exclude('logs', { subtree: 'inherit' }), PathFilter.include('logs/keep.log')]) });
+            const listed = yield* run(['sh', '-c', `cd ${folder}/site && find . -mindepth 1 -not -path './logs*' -not -name empty | sort`]);
+            assert.deepStrictEqual(
+                [listed.trim().split('\n'), Array.sort(yield* fs.readDirectory(path.join(local, 'back'), { recursive: true }), Order.String)],
+                [
+                    ['./app.js', './lib', './lib/deep', './lib/deep/page.js'],
+                    ['app.js', 'empty', 'lib', 'lib/deep', 'lib/deep/page.js', 'logs', 'logs/keep.log'],
                 ],
             );
         }),

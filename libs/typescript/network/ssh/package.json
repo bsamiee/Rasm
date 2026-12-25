@@ -1,7 +1,7 @@
 {
     "name": "@rasm/ssh",
     "version": "0.1.0",
-    "description": "Effect SSH SDK over the OpenSSH client and its ControlMaster protocol: shared connections, commands, shells, a remote FileSystem and ChildProcessSpawner over SFTP v3, tree transfers, sockets, forwards, keys, and certificates",
+    "description": "Effect SSH SDK over the OpenSSH client and its ControlMaster protocol: shared connections, commands, shells, a remote FileSystem and ChildProcessSpawner over SFTP v3, tree transfers, tunnels, forwards, keys, and certificates. A plain environment variable the server refuses stands in the remote command line, where every user of the host reads it. A Redacted one never does, and refusedEnv: 'fail' keeps plain ones off it too",
     "files": [
         "dist/**/*.js",
         "dist/**/*.d.ts"

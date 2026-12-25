@@ -8,6 +8,7 @@ import { SSHConfig } from 'ssh-config';
 import { SshConnection } from '#/connection';
 import { Destination } from '#/destination';
 import { SshError } from '#/errors';
+import type { SshKey } from '#/key';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -18,7 +19,7 @@ const SHUTDOWN = Duration.seconds(5);
 
 type Endpoint = Pick<Destination, 'name' | 'host' | 'port' | 'user' | 'identity' | 'trust'>;
 type Directives = Record.ReadonlyRecord<string, string | string[]>;
-type Rendered = readonly [directives: Directives, files: Record.ReadonlyRecord<string, string>];
+type Rendered = readonly [directives: Directives, files: Record.ReadonlyRecord<string, string>, repeated?: readonly Directives[]];
 
 class SshClient extends Context.Service<SshClient>()('@rasm/ssh/client/SshClient', {
     make: Effect.fnUntraced(function* (folder?: string) {
@@ -74,18 +75,19 @@ class SshClient extends Context.Service<SshClient>()('@rasm/ssh/client/SshClient
                 Effect.catchTags({ ExitError: (exit) => SshError.of({ _tag: 'Unreachable', output: exit.stderr.trim() }, name, exit), TimeoutError: unreachable, PlatformError: unreachable }),
                 Effect.asVoid,
             );
-            return new SshConnection({ name, control, args: ['-F', config], shell: destination.shell, timeout: Option.getOrElse(destination.timeout, () => Duration.infinity), establish });
+            return new SshConnection({ name, control, args: ['-F', config], shell: destination.shell, refusedEnv: destination.refusedEnv, timeout: Option.getOrElse(destination.timeout, () => Duration.infinity), establish });
         });
         const connections = yield* Cache.makeWith(open, { capacity: Infinity, timeToLive: (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero) });
         return {
-            connect: Effect.fn('SshClient.connect')(function* (target: string | typeof Destination.Encoded | Destination) {
-                const destination = yield* Schema.is(Destination)(target) ? Effect.succeed(target) : Schema.decodeEffect(Destination)(Predicate.isString(target) ? addressed(target) : target);
+            connect: Effect.fn('SshClient.connect')(function* (...[target, stated]: readonly [target: string, stated?: Partial<typeof Destination.Encoded>] | readonly [target: typeof Destination.Encoded | Destination]) {
+                const destination = yield* Schema.is(Destination)(target) ? Effect.succeed(target) : Schema.decodeEffect(Destination)(Predicate.isString(target) ? { ...addressed(target), ...stated } : target);
                 return yield* Cache.get(connections, destination);
             }),
         };
     }),
 }) {
-    static readonly layer = (folder?: string) => Layer.effect(this, this.make(folder));
+    static readonly layer = Layer.effect(this, this.make());
+    static readonly layerShared = (folder: string) => Layer.effect(this, this.make(folder));
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -94,8 +96,6 @@ const addressed = (target: string): typeof Destination.Encoded => {
     const { user, host = '', port } = { ...(/^ssh:\/\/(?:(?<user>[^@]*)@)?\[?(?<host>[^\/\[\]]+?)\]?(?::(?<port>\d+))?\/?$/v.exec(target) ?? /^(?:(?<user>.*)@)?(?<host>[^@]*)$/v.exec(target))?.groups };
     return { name: host.replaceAll(':', '_'), ...(host.includes(':') && { host }), ...(user !== undefined && { user }), ...(port !== undefined && { port: Number(port) }), config: ['~/.ssh/config', '/etc/ssh/ssh_config'] };
 };
-
-const withNewline = (text: string) => (text.endsWith('\n') ? text : `${text}\n`);
 
 const render = (destination: Destination, state: string, home: string) => {
     const { route, persist, keepalive, timeout, compression, config: included } = destination;
@@ -107,14 +107,14 @@ const render = (destination: Destination, state: string, home: string) => {
             return Match.value(stated).pipe(
                 Match.withReturnType<Rendered>(),
                 Match.tagsExhaustive({
-                    File: ({ path, certificate }) => [{ IdentityFile: path, ...Record.getSomes({ CertificateFile: certificate }), IdentitiesOnly: 'yes', IdentityAgent: 'none' }, {}],
+                    File: ({ paths: [first, ...others], certificate }) => [{ IdentityFile: first, ...Record.getSomes({ CertificateFile: certificate }), IdentitiesOnly: 'yes', IdentityAgent: 'none' }, {}, others.map((path) => ({ IdentityFile: path }))],
                     PrivateKey: ({ key, certificate }) => [
                         { IdentityFile: `${file}.key`, ...Record.getSomes({ CertificateFile: Option.as(certificate, `${file}-cert.pub`) }), IdentitiesOnly: 'yes', IdentityAgent: 'none' },
-                        { [`${file}.key`]: key.pipe(Redacted.value, withNewline), ...Record.getSomes({ [`${file}-cert.pub`]: Option.map(certificate, withNewline) }) },
+                        { [`${file}.key`]: `${Redacted.value(key).trimEnd()}\n`, ...Record.getSomes({ [`${file}-cert.pub`]: Option.map(certificate, (held) => `${held.toString()}\n`) }) },
                     ],
                     Agent: ({ socket, key, forwarded }) => [
                         { IdentityFile: Option.isSome(key) ? `${file}.pub` : 'none', ...Record.getSomes({ IdentityAgent: socket, IdentitiesOnly: Option.as(key, 'yes') }), ...(forwarded && { ForwardAgent: [Option.getOrElse(socket, () => 'yes')] }) },
-                        Record.getSomes({ [`${file}.pub`]: Option.map(key, withNewline) }),
+                        Record.getSomes({ [`${file}.pub`]: Option.map(key, (held) => `${held.toString()}\n`) }),
                     ],
                     None: () => [{ IdentityFile: 'none', IdentityAgent: 'none' }, {}],
                 }),
@@ -122,7 +122,7 @@ const render = (destination: Destination, state: string, home: string) => {
         });
         const trusted = Option.map(trust, (stated) => {
             const file = `${state}${name}.known`;
-            const pinned = (marker: string, keys: readonly string[]): Rendered => [{ ...strict, HostKeyAlias: name, UserKnownHostsFile: [file] }, { [file]: keys.map((key) => `${marker}${name} ${key}\n`).join('') }];
+            const pinned = (marker: string, keys: readonly SshKey[]): Rendered => [{ ...strict, HostKeyAlias: name, UserKnownHostsFile: [file] }, { [file]: keys.map((key) => `${marker}${name} ${key.toString()}\n`).join('') }];
             return Match.value(stated).pipe(
                 Match.withReturnType<Rendered>(),
                 Match.tagsExhaustive({
@@ -136,10 +136,13 @@ const render = (destination: Destination, state: string, home: string) => {
         const stated = Array.getSomes([keyed, trusted]);
         return {
             files: stated.flatMap(([, files]) => Record.toEntries(files)),
-            block: Record.fromEntries([{ Host: name, ...Record.getSomes({ HostName: Option.map(host, Host.formatHost), User: user, Port: Option.map(port, String) }) }, ...stated.map(([directives]) => directives)].flatMap((directives: Directives) => Record.toEntries(directives))),
+            blocks: Array.make<[Directives, ...Directives[]]>(
+                Record.fromEntries([{ Host: name, ...Record.getSomes({ HostName: Option.map(host, Host.formatHost), User: user, Port: Option.map(port, String) }) }, ...stated.map(([directives]) => directives)].flatMap((directives: Directives) => Record.toEntries(directives))),
+                ...stated.flatMap((rendered) => rendered[2] ?? []),
+            ),
         };
     });
-    const [main, ...hops] = Array.map(endpoints, ({ block }) => block);
+    const [[main, ...repeated], ...hops] = Array.map(endpoints, ({ blocks }) => blocks);
     const through = Match.valueTags(route, {
         Direct: () => ({}),
         Jump: ({ hops: jumps }) => ({ ProxyJump: jumps.map(({ name }) => name).join(',') }),
@@ -147,7 +150,8 @@ const render = (destination: Destination, state: string, home: string) => {
     });
     const text = [
         { ...main, ...through, ControlMaster: 'auto', ControlPath: [control], ControlPersist: `${Duration.toSeconds(persist)}` },
-        ...hops,
+        ...repeated,
+        ...hops.flat(),
         {
             Host: '*',
             BatchMode: 'yes',

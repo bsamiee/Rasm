@@ -63,6 +63,17 @@ Sshd.describe('SshConnection', (it) => {
     );
 
     it.effect(
+        'sets the variables of a login shell the server accepts, and refuses one it does not by its name',
+        Effect.fnUntraced(function* () {
+            const sshd = yield* Sshd;
+            const { connection } = yield* sshd.client('login');
+            const session = yield* connection.session(undefined, { env: { SENT: 'sent' }, stdin: Stream.make(new TextEncoder().encode('echo "$SENT"\n')) });
+            const refused = yield* Effect.flip(connection.session(undefined, { env: { UNLISTED: 'plain' } }));
+            assert.deepStrictEqual([yield* session.stdout.pipe(Stream.decodeText, Stream.mkString), refused._tag === 'SshError' && refused.reason], ['sent\n', { _tag: 'Refused', detail: 'env UNLISTED' }]);
+        }),
+    );
+
+    it.effect(
         'delivers a signal to a running command, which names no process of this machine, and reports the command ended by it',
         Effect.fnUntraced(function* () {
             const sshd = yield* Sshd;
@@ -117,6 +128,7 @@ Sshd.describe('SshConnection', (it) => {
         { label: 'through a shell with its environment', command: (folder: string) => ChildProcess.make('printf "%s:%s" "$PWD" "$SENT"', { shell: true, cwd: folder, env: { SENT: "it's sent" } }), printed: (folder: string) => `${folder}:it's sent` },
         { label: 'with its input', command: () => ChildProcess.make('tr', ['a-z', 'A-Z'], { stdin: Stream.make(new TextEncoder().encode('sent')) }), printed: () => 'SENT' },
         { label: 'piping its output to another in a folder of its own', command: (folder: string) => ChildProcess.make('printf', ['alpha\nbeta\n']).pipe(ChildProcess.pipeTo(ChildProcess.make('grep beta; pwd', { shell: true, cwd: folder }))), printed: (folder: string) => `beta\n${folder}\n` },
+        { label: 'giving a variable to the one command of a pipeline that states it', command: () => ChildProcess.make('printenv', ['SENT'], { env: { SENT: 'sent' } }).pipe(ChildProcess.pipeTo(ChildProcess.make('cat; echo "[$SENT]"', { shell: true }))), printed: () => 'sent\n[]\n' },
         { label: 'piping its errors to another', command: () => ChildProcess.make('sh', ['-c', 'echo refused >&2; echo printed']).pipe(ChildProcess.pipeTo(ChildProcess.make('tr', ['a-z', 'A-Z']), { from: 'stderr' })), printed: () => 'REFUSED\n' },
         { label: 'piping its output and errors to another', command: () => ChildProcess.make('sh', ['-c', 'echo refused >&2; echo printed']).pipe(ChildProcess.pipeTo(ChildProcess.make('tr', ['a-z', 'A-Z']), { from: 'all' })), printed: () => 'REFUSED\nPRINTED\n' },
         { label: 'ignoring its errors', command: () => ChildProcess.make('sh', ['-c', 'echo printed; echo refused >&2'], { stderr: 'ignore' }), printed: () => 'printed\n' },
@@ -196,12 +208,11 @@ Sshd.describe('SshConnection', (it) => {
     // --- [FORWARDS]
 
     it.effect(
-        'forwards a local port this system chooses to an address the server dials, and stops listening on it with its scope',
+        'tunnels a local port this system chooses to an address the server dials, and stops listening on it with its scope',
         Effect.fnUntraced(function* () {
             const sshd = yield* Sshd;
             const { connection } = yield* sshd.client('local');
-            const [at, open] = yield* connection.forward({ _tag: 'Local', connect: `127.0.0.1:${sshd.served.inside}` }).pipe(
-                Effect.flatMap(({ bind }) => Effect.fromOption(Option.liftPredicate(bind, Host.isHostPort))),
+            const [at, open] = yield* connection.tunnel(`127.0.0.1:${sshd.served.inside}`).pipe(
                 Effect.map(({ host, port }) => ({ host: Host.formatHost(host), port })),
                 Effect.flatMap((bound) => Effect.map(probe(bound), (banner) => [bound, banner] as const)),
                 Effect.scoped,

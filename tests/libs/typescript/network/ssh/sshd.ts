@@ -23,7 +23,7 @@ class Sshd extends Context.Service<Sshd>()('@rasm/test-ssh/sshd', {
         const served = endpoint(22);
         const exec = (...words: readonly [string, ...string[]]) =>
             Effect.map(run(['ssh', '-F', 'none', '-o', 'BatchMode=yes', '-o', 'HostKeyAlgorithms=ssh-ed25519', '-o', 'StrictHostKeyChecking=no', '-o', 'UserKnownHostsFile=/dev/null', '-o', 'LogLevel=ERROR', '-i', files.client, '-p', `${served.dial.port}`, `root@${host}`, ...words]), ({ stdout }) => stdout.trim());
-        const destination = (alias: string, fields: Partial<typeof Destination.Encoded> = {}): typeof Destination.Encoded => ({ name: alias, user: 'root', ...served.dial, identity: { _tag: 'File', path: files.client }, trust: { _tag: 'HostKeys', keys: [trusted] }, persist: 30_000, ...fields });
+        const destination = (alias: string, fields: Partial<typeof Destination.Encoded> = {}): typeof Destination.Encoded => ({ name: alias, user: 'root', ...served.dial, identity: { _tag: 'File', paths: [files.client] }, trust: { _tag: 'HostKeys', keys: [trusted] }, persist: 30_000, ...fields });
         const free = yield* Queue.bounded<number>(16);
         yield* Queue.offerAll(free, Array.range(2201, 2216));
         const over =

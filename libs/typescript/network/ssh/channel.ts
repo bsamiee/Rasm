@@ -38,7 +38,7 @@ const receive = <A, E>(wire: Link['wire'], frame: Uint8Array, handlers: Readonly
         })
         .pipe(Effect.flatten);
 
-const openChannel = Effect.fnUntraced(function* ({ timeout, wire, rest, writer }: Link, kind: string, fields: Fields, requests: readonly (readonly [detail: string, name: string, ...body: Fields])[]) {
+const openChannel = Effect.fnUntraced(function* ({ timeout, wire, rest, writer }: Link, kind: string, fields: Fields) {
     const lost = (detail: string) => SshError.from({ _tag: 'Disconnected', detail }, wire.subject);
     const unreachable = SshError.from({ _tag: 'Unreachable' }, wire.subject);
     const [opening, tail] = yield* writer.write(encode(MESSAGE.open, kind, 0, INITIAL_WINDOW_SIZE, MAXIMUM_PACKET_SIZE, ...fields)).pipe(Effect.andThen(wire.next(rest)), Effect.timeout(timeout), Effect.catchTags({ SocketError: unreachable, TimeoutError: unreachable }));
@@ -53,7 +53,6 @@ const openChannel = Effect.fnUntraced(function* ({ timeout, wire, rest, writer }
     const put = (frames: Array.NonEmptyReadonlyArray<Uint8Array>) => Effect.mapError(writer.writeAll(frames), lost('connection lost'));
     const emit = (...frames: Array.NonEmptyReadonlyArray<Uint8Array>) => SynchronizedRef.updateEffect(live, (open) => (open ? Effect.as(put(frames), true) : lost('channel closed')()));
     const close = SynchronizedRef.updateEffect(live, (open) => Effect.as(open ? Effect.ignore(put([encode(MESSAGE.close, peer.senderChannel)])) : Effect.void, false));
-    const ask = (name: string, reply: boolean, body: Fields) => emit(encode(MESSAGE.request, peer.senderChannel, name, reply, ...body));
 
     const initial: Result.Result<number, SshError> = Result.succeed(peer.windowSize);
     const credit = TxRef.makeUnsafe(initial);
@@ -129,10 +128,6 @@ const openChannel = Effect.fnUntraced(function* ({ timeout, wire, rest, writer }
         Effect.forkScoped,
     );
 
-    yield* Effect.forEach(requests, ([detail, name, ...body]) => Effect.andThen(ask(name, true, body), Queue.take(replies)).pipe(Effect.filterOrFail(Function.identity, () => SshError.of({ _tag: 'Refused', detail }, wire.subject))), { discard: true }).pipe(
-        Effect.timeout(timeout),
-        Effect.catchTag('TimeoutError', lost('timed out awaiting channel reply')),
-    );
     const order = Semaphore.makeUnsafe(1);
     return {
         status,
@@ -144,7 +139,12 @@ const openChannel = Effect.fnUntraced(function* ({ timeout, wire, rest, writer }
             Effect.flatMap((writable) => (writable ? emit(encode(MESSAGE.eof, peer.senderChannel)) : Effect.void)),
             order.withPermit,
         ),
-        request: (name: string, ...body: Fields) => ask(name, false, body),
+        request: (name: string, ...body: Fields) => emit(encode(MESSAGE.request, peer.senderChannel, name, false, ...body)),
+        ask: (requests: readonly (readonly [name: string, ...body: Fields])[]) =>
+            Array.match(requests, {
+                onEmpty: () => Effect.succeed(Array.empty<boolean>()),
+                onNonEmpty: (stated) => emit(...Array.map(stated, ([name, ...body]) => encode(MESSAGE.request, peer.senderChannel, name, true, ...body))).pipe(Effect.andThen(Queue.takeN(replies, stated.length)), Effect.timeout(timeout), Effect.catchTag('TimeoutError', lost('timed out awaiting channel reply'))),
+            }),
     };
 });
 

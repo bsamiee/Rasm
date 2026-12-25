@@ -3,15 +3,15 @@ import { assert, it } from '@effect/vitest';
 import { SshConnection } from '@rasm/ssh/connection';
 import { SshError } from '@rasm/ssh/errors';
 import { fakeControlMaster } from '@rasm/testing/ssh/fake-control-master';
-import { Array, Bytes, Deferred, Effect, Exit, FileSystem, Queue, Schema, Stream } from 'effect';
+import { Array, Bytes, Deferred, Effect, Exit, FileSystem, Queue, Redacted, Schema, Stream } from 'effect';
 import { ChildProcess } from 'effect/process';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const served = Effect.fnUntraced(function* (handlers: Parameters<typeof fakeControlMaster>[1]) {
+const served = Effect.fnUntraced(function* (handlers: Parameters<typeof fakeControlMaster>[1], options: Partial<Parameters<typeof SshConnection.attach>[1]> = {}) {
     const control = `${yield* FileSystem.FileSystem.use((fs) => fs.makeTempDirectoryScoped())}/control`;
     yield* fakeControlMaster(control, handlers);
-    return SshConnection.attach(control, { name: 'master' });
+    return SshConnection.attach(control, { name: 'master', ...options });
 });
 
 // --- [FIXTURES] ------------------------------------------------------------------------
@@ -50,6 +50,54 @@ it.layer(layer, { excludeTestServices: true, concurrent: true })('SshConnection 
             const connection = yield* served({ request: (_, send) => send('failure') });
             const refused = yield* Effect.flip(connection.session(command));
             assert.strictEqual(refused._tag === 'SshError' && refused.reason._tag, 'Refused');
+        }),
+    );
+
+    master.effect(
+        'asks the server for each variable first, and states in the command line only a plain one it refused',
+        Effect.fnUntraced(function* () {
+            const requests = yield* Queue.unbounded<readonly string[]>();
+            const connection = yield* served({
+                request: (message, send) => {
+                    const name = message.readString();
+                    message.readUint8();
+                    const stated = name === 'env' ? [name, message.readString(), message.readString()] : [name, message.readString()];
+                    Queue.offerUnsafe(requests, stated);
+                    send(stated[1] === 'REFUSED' ? 'failure' : 'success');
+                },
+            });
+            yield* connection.session(ChildProcess.make('any', [], { env: { GRANTED: 'kept off', REFUSED: 'shown', SECRET: Redacted.make('hidden') } }));
+            const [granted, refused, secret, exec] = yield* Queue.takeN(requests, 4);
+            assert.deepStrictEqual(
+                [granted, refused, secret],
+                [
+                    ['env', 'GRANTED', 'kept off'],
+                    ['env', 'REFUSED', 'shown'],
+                    ['env', 'SECRET', 'hidden'],
+                ],
+            );
+            assert.match(exec?.join(' ') ?? '', /^exec (?!.*(?:GRANTED|SECRET)).*export REFUSED=shown/sv);
+        }),
+    );
+
+    master.effect.each([
+        { label: 'a redacted variable', env: { SECRET: Redacted.make('hidden') }, refusedEnv: 'expose' },
+        { label: 'a plain variable under a connection that exposes none', env: { SECRET: 'hidden' }, refusedEnv: 'fail' },
+    ] as const)(
+        'refuses a session by the name of $label the server refuses, and runs no command',
+        Effect.fnUntraced(function* ({ env, refusedEnv }) {
+            const requests = yield* Queue.unbounded<string>();
+            const connection = yield* served(
+                {
+                    request: (message, send) => {
+                        Queue.offerUnsafe(requests, message.readString());
+                        send('failure');
+                    },
+                },
+                { refusedEnv },
+            );
+            const refused = yield* Effect.flip(connection.session(ChildProcess.make('any', [], { env })));
+            assert.deepStrictEqual([refused._tag === 'SshError' && refused.reason, yield* Queue.takeAll(requests)], [{ _tag: 'Refused', detail: 'env SECRET' }, ['env']]);
         }),
     );
 
