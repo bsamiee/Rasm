@@ -1,6 +1,7 @@
 import process from 'node:process';
 import { isSea } from 'node:sea';
 import { AfterEffectsDeclarations } from '@rasm/aftereffects/declarations.node';
+import type { CompiledScript } from '@rasm/extendscript/compiled-script';
 import { ExtendScriptDeclarations } from '@rasm/extendscript/declarations';
 import { IllustratorDeclarations } from '@rasm/illustrator/declarations.node';
 import { InDesignDeclarations } from '@rasm/indesign/declarations.node';
@@ -67,15 +68,15 @@ class Declarations extends Context.Service<Declarations>()('@rasm/atelier/declar
         return {
             index: (host: typeof Host.Type) => Effect.map(resolved[host], Struct.get('index')),
             definition: (host: typeof Host.Type, name: string) => Effect.flatMap(resolved[host], (catalog) => catalog.definition(name)),
-            check: (row: Effect.Success<typeof entries>[number], program: string, line: (at: number) => Option.Option<number>) =>
+            check: (row: Effect.Success<typeof entries>[number], program: CompiledScript['program']) =>
                 Option.match(Record.get(PRODUCTS, row.product), {
                     onNone: () => Effect.void,
                     onSome: Effect.fnUntraced(function* (host) {
-                        const [diagnostics, { index }, { add }] = yield* Effect.all([Effect.flatMap(compiled[host], (loaded) => loaded.check(program)), resolved[host], ToolCall]);
+                        const [diagnostics, { index }, { add }] = yield* Effect.all([Effect.flatMap(compiled[host], (loaded) => loaded.check(program.text)), resolved[host], ToolCall]);
                         const named = Array.intersection(Array.dedupe(Array.getSomes(Array.map(diagnostics, ({ declared }) => declared))), [...index.classes, ...index.enumerations]);
                         const linked = [...Array.map(named, (name) => ({ uri: server.uri(`object-model/${host}/${name}`), name: `${host} ${name}` })), { uri: server.uri(`object-model/${host}`), name: `${host} object model` }];
                         const refusal = new Cause.IllegalArgumentError(
-                            [`${row.name} declarations refused the body before it ran:`, ...Array.map(diagnostics, (diagnostic) => `${diagnostic.line.pipe(Option.flatMap(line), Option.match({ onNone: () => '', onSome: (at) => `line ${at}: ` }))}${diagnostic.text}`)].join('\n'),
+                            [`${row.name} declarations refused the body before it ran:`, ...Array.map(diagnostics, (diagnostic) => `${diagnostic.line.pipe(Option.flatMap(program.line), Option.match({ onNone: () => '', onSome: (at) => `line ${at}: ` }))}${diagnostic.text}`)].join('\n'),
                         );
                         yield* Array.isReadonlyArrayNonEmpty(diagnostics) ? Effect.forEach(linked, (link) => add(McpSchema.ResourceLink.make({ ...link, mimeType: 'application/json' })), { discard: true }).pipe(Effect.andThen(refusal)) : Effect.void;
                     }),

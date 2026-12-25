@@ -1,19 +1,7 @@
 import { assert, it } from '@effect/vitest';
-import { Containment } from '@rasm/object-model/containment';
 import { UxpPeer } from '@rasm/uxp/peer';
-import { Effect, Option } from 'effect';
-import { vi } from 'vitest';
 
 // --- [TESTS] ---------------------------------------------------------------------------
-
-it.effect('answers alert with undefined, confirm with false, and prompt with null inside an evaluated body, reaching no host dialog', () => {
-    ['alert', 'confirm', 'prompt'].forEach((name) => {
-        vi.stubGlobal(name, () => {
-            throw new Error(`host ${name}`);
-        });
-    });
-    return Effect.map(new Containment({}, {}).evaluate(UxpPeer.wrapBody("return Number(alert('saved') === undefined) + Number(confirm('replace?')) * 2 + Number(prompt('name', 'untitled') === null) * 4;")), (result) => assert.deepStrictEqual(result, Option.some(5)));
-});
 
 it.each([
     { actual: 'Photoshop Beta', expected: false },

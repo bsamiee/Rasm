@@ -7,7 +7,7 @@ import type { DebugProtocol } from '@vscode/debugprotocol';
 import { parse } from 'acorn-loose';
 import { base, simple } from 'acorn-walk';
 import { Array, Cause, Context, Deferred, Effect, Exit, FileSystem, Formatter, Function, Iterable, Layer, Logger, ManagedRuntime, Option, Order, Path, Predicate, Queue, Record, Ref, Schema, SchemaGetter, Semaphore, Stream, Struct } from 'effect';
-import { ExtendScript } from '#/script';
+import { lower } from '#/lower';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -260,7 +260,7 @@ class Engine extends Context.Service<Engine>()('@rasm/extendscript/debug-adapter
                 Arguments.launch,
                 Effect.fnUntraced(function* ({ program, stopOnEntry, ...target }) {
                     const source = yield* fs.readFileString(program);
-                    const { code, origin } = ['.jsx', '.jsxinc'].includes(path.extname(program).toLowerCase()) ? { code: source, origin: Option.some<number> } : yield* ExtendScript.lower(source, { filename: program });
+                    const { code, origin } = ['.jsx', '.jsxinc'].includes(path.extname(program).toLowerCase()) ? { code: source, origin: Option.some<number> } : yield* lower(source, { filename: program });
                     yield* Ref.update(state, (current) => ({ ...current, maps: Record.set(current.maps, program, buildLineMap(code, origin)), stop: stopOnEntry ? ('entry' as const) : ('breakpoint' as const) }));
                     const { specifier, engine } = yield* connect(target, 'launch');
                     const session = yield* Ref.get(state);

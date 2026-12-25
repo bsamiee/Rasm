@@ -1,12 +1,28 @@
 {
     "name": "@rasm/acrobat",
     "private": true,
-    "description": "Acrobat JavaScript do script envelope answering or refusing each host dialog",
+    "description": "Acrobat JavaScript engine for the do script command, answering or refusing each host dialog",
     "type": "module",
     "sideEffects": false,
+    "imports": {
+        "#/*": "./*.ts",
+        "#/dist/*": "./dist/*.js"
+    },
     "exports": {
         "./script.node": "./script.node.ts",
         "./suppress-dialogs.es5": "./suppress-dialogs.es5.ts",
         "./package.json": "./package.json"
+    },
+    "dependencies": {
+        "@rasm/extendscript": "workspace:*",
+        "@rasm/object-model": "workspace:*"
+    },
+    "devDependencies": {
+        "@types/node": "catalog:",
+        "effect": "catalog:",
+        "vite": "catalog:"
+    },
+    "peerDependencies": {
+        "effect": "catalog:peers"
     }
 }

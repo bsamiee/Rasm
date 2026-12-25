@@ -52,7 +52,6 @@ class UxpPeer extends Schema.Class<UxpPeer, { readonly brand: unique symbol }>('
         const handlers = protocol.map((entry: Protocol[number]): Protocol[number][1] => entry[1]);
         return yield* Peer.dial(UxpPeer.group(group), { url: new URL(UxpPeer.path, endpoint), peer: identity, concurrency: 1 }).pipe(Layer.provide([gate, UxpPeer.Events.toLayer({ events: () => Rpc.fork(events) }), RpcSerialization.layerJson, ...handlers]), Layer.launch);
     });
-    static readonly wrapBody = (body: string, { awaits = false }: { readonly awaits?: boolean } = {}) => `((alert, confirm, prompt) => ${awaits ? 'async ' : ''}function body() {\n${body}\n})((...message) => undefined, (...message) => false, (...message) => null)`;
     static readonly listener = (origin: string = UxpPeer.origin) => ({ path: UxpPeer.path, origin: OriginPolicy.make({ trustedOrigins: [origin] }), peer: UxpPeer, key: ({ application, plugin }: UxpPeer) => `${plugin} in ${Predicate.isString(application) ? application : application.href}` });
     static readonly runsIn =
         ({ url, name }: { readonly url: { readonly href: string }; readonly name: string }) =>

@@ -10,7 +10,6 @@
         "@types/node": "catalog:",
         "acorn": "catalog:",
         "effect": "catalog:",
-        "es5-shim": "catalog:",
         "vitest": "catalog:"
     }
 }

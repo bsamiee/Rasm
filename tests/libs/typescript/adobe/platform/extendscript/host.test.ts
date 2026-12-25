@@ -1,6 +1,6 @@
 import { assert, describe, it } from '@effect/vitest';
+import { CompiledScript } from '@rasm/extendscript/compiled-script';
 import { ExtendScriptHost } from '@rasm/extendscript/host.es5';
-import { ExtendScript } from '@rasm/extendscript/script';
 import { ObjectModelError } from '@rasm/object-model/errors';
 import { Arbitrary, Effect, flow, Option, Schema, Struct } from 'effect';
 
@@ -16,7 +16,7 @@ const Refusal = Schema.fromJsonString(Schema.Struct({ _tag: Schema.Literals(['Il
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const answered = flow(encodeURIComponent, ExtendScript.decode(Schema.Json, SUBJECT));
+const answered = flow(encodeURIComponent, new CompiledScript({ label: SUBJECT, program: { text: '', line: Option.some }, source: { text: '', line: Option.some } }).decode(Schema.Json));
 const raising = (error: unknown) => (): never => {
     throw error;
 };
@@ -52,7 +52,7 @@ describe(ExtendScriptHost.reply, () => {
     it.effect.each([
         { named: 'line it threw on as Thrown at that line, its error number typed', error: { message: 'No such element', number: 1302, line: 3, lineNumber: 17 }, expected: { reason: { _tag: 'Thrown', line: Option.some(3) }, subject: `${SUBJECT}: No such element`, number: Option.some(1302) } },
         { named: 'invalid line with a valid lineNumber fallback', error: { message: 'No such element', number: Number.POSITIVE_INFINITY, line: 0.5, lineNumber: 17 }, expected: { reason: { _tag: 'Thrown', line: Option.some(17) }, subject: `${SUBJECT}: No such element`, number: Option.none() } },
-        { named: 'throw holding no line as Refused', error: { message: 'Target is locked', line: Number.MAX_SAFE_INTEGER + 1 }, expected: { reason: { _tag: 'Refused' }, subject: SUBJECT, number: Option.none() } },
+        { named: 'throw holding no line as Thrown at none', error: { message: 'Target is locked', line: Number.MAX_SAFE_INTEGER + 1 }, expected: { reason: { _tag: 'Thrown', line: Option.none() }, subject: `${SUBJECT}: Target is locked`, number: Option.none() } },
     ] as const)(
         'answers $named',
         Effect.fnUntraced(function* ({ error, expected }) {
