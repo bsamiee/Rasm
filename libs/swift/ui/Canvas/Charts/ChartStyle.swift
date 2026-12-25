@@ -143,7 +143,7 @@ struct ChartAppearance<Series: Plottable & Hashable>: ViewModifier {
         }.background(theme.colors.canvas)
     }
 
-    @ViewBuilder private func chart(_ content: Content, palette: [Color], range: [Color]) -> some View {
+    @ContentBuilder private func chart(_ content: Content, palette: [Color], range: [Color]) -> some View {
         let styled = styled(content, colors: palette, range: range)
         switch labels {
         case let labels? where !labels.isEmpty:
@@ -168,7 +168,7 @@ struct ChartAppearance<Series: Plottable & Hashable>: ViewModifier {
         }
     }
 
-    @ViewBuilder private func styled(_ content: Content, colors: [Color], range: [Color]) -> some View {
+    @ContentBuilder private func styled(_ content: Content, colors: [Color], range: [Color]) -> some View {
         switch series {
         case []: content.chartForegroundStyleScale(range: colors).foregroundStyle(colors[0])
         default: content.chartForegroundStyleScale(domain: series, range: range, type: .category).foregroundStyle(colors[0])

@@ -79,7 +79,7 @@ struct ZoneLayoutEditorView: View {
         }.padding(theme.spacing.contentPadding).onModifierKeysChanged(mask: .shift) { _, keys in axis = keys.contains(.shift) ? .vertical : .horizontal }
     }
 
-    @ViewBuilder private func geometryControls(size: CGSize, reference: CGRect) -> some View {
+    @ContentBuilder private func geometryControls(size: CGSize, reference: CGRect) -> some View {
         let minimumSize = model.metrics.minimumZoneSize
         let origin = model
         switch (model.mode, size.isPositiveFinite, model.selection.first) {

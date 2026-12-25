@@ -180,7 +180,7 @@ public struct CanvasSpatialCollection<ID: Hashable & Sendable, Content: View>: V
     private let pinned: Set<ID>
     private let content: (SpatialIndex<ID>.Entry) -> Content
 
-    public init(viewport: CanvasViewport, index: SpatialIndex<ID>, viewportMargin: CGFloat = 96, pinned: Set<ID> = [], @ViewBuilder content: @escaping (SpatialIndex<ID>.Entry) -> Content) {
+    public init(viewport: CanvasViewport, index: SpatialIndex<ID>, viewportMargin: CGFloat = 96, pinned: Set<ID> = [], @ContentBuilder content: @escaping (SpatialIndex<ID>.Entry) -> Content) {
         self.viewport = viewport
         self.index = index
         self.viewportMargin = viewportMargin

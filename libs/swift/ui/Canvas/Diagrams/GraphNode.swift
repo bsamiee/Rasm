@@ -66,7 +66,7 @@ public struct GraphNode<ContextMenuContent: View>: View {
         interactiveCard.accessibilityAddTraits(state.isSelectedState ? .isSelected : []).accessibilityValue(label ?? Text(verbatim: ""), isEnabled: label != nil)
     }
 
-    @ViewBuilder private var interactiveCard: some View {
+    @ContentBuilder private var interactiveCard: some View {
         let pointerStyle: PointerStyle? =
             switch (isEnabled && !suppressesPointerHover, onDrag != nil, isDragging, action != nil) {
             case (true, true, true, _): .grabActive

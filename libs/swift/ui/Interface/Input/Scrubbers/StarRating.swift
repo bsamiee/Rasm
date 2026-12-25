@@ -79,7 +79,7 @@ public struct StarRating: View {
     private var isInteractive: Bool { access == .editable }
     private var displayedRating: Double { hoveredRating ?? scale.clamped(rating) }
 
-    @ViewBuilder public var body: some View {
+    @ContentBuilder public var body: some View {
         let current = scale.clamped(rating)
 
         let clearLabel = LocalizedStringResource("Clear rating", bundle: .module)

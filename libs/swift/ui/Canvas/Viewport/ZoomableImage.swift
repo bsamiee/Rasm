@@ -195,7 +195,7 @@ public struct ZoomableImage: View {
         }.onDisappear { zoom = nil }
     }
 
-    @ViewBuilder private func imageContent(_ active: CanvasViewport) -> some View {
+    @ContentBuilder private func imageContent(_ active: CanvasViewport) -> some View {
         let pixelScale = pixelSize.map { size in active.scale * imageBounds.width / size.width } ?? active.scale
         let interpolation: Image.Interpolation = pixelScale * active.backingScale >= active.nearestSamplingMinimumZoom ? .none : .high
         switch source {

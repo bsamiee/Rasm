@@ -174,14 +174,14 @@ public struct SeriesChart<Position: Plottable & Sendable>: View where Position.P
         }
     }
 
-    @ViewBuilder private func selecting(_ position: Binding<Position.PrimitivePlottable?>, along axis: Axis) -> some View {
+    @ContentBuilder private func selecting(_ position: Binding<Position.PrimitivePlottable?>, along axis: Axis) -> some View {
         switch axis {
         case .vertical: scaledChart.chartYSelection(value: position)
         case .horizontal: scaledChart.chartXSelection(value: position)
         }
     }
 
-    @ViewBuilder private var scaledChart: some View {
+    @ContentBuilder private var scaledChart: some View {
         switch (model.scrollDomain, visibleStart) {
         case (let domain?, let start?):
             let length = visibleLength
@@ -191,7 +191,7 @@ public struct SeriesChart<Position: Plottable & Sendable>: View where Position.P
         }
     }
 
-    @ViewBuilder private var domainChart: some View {
+    @ContentBuilder private var domainChart: some View {
         let range: PlotDimensionScaleRange = model.scrollDomain == nil ? .plotDimension : .plotDimension(padding: 0)
         switch (model.verticalDomain, SeriesChartModel<Position>.isCategorical, model.extent) {
         case (true, _, _): plot.chartYScale(domain: Array(model.categories.reversed()), type: .category)
@@ -201,7 +201,7 @@ public struct SeriesChart<Position: Plottable & Sendable>: View where Position.P
         }
     }
 
-    @ViewBuilder private var plot: some View {
+    @ContentBuilder private var plot: some View {
         switch (style, model.lineViewport) {
         case (.line(let interpolation, _, _), let viewport?):
             let positions = visibleLength == nil ? nil : visiblePositions
@@ -264,7 +264,7 @@ public struct SeriesChart<Position: Plottable & Sendable>: View where Position.P
 
     // --- [INSPECTION]
 
-    @ViewBuilder private func inspectionOverlay(using proxy: ChartProxy) -> some View {
+    @ContentBuilder private func inspectionOverlay(using proxy: ChartProxy) -> some View {
         switch inspectedOutcome {
         case .hit(let position, let values)?:
             let coordinate = model.verticalDomain ? proxy.position(forY: position) : proxy.position(forX: position)

@@ -256,7 +256,7 @@ struct RadialMenuOverlayView: View {
             .accessibilityLabel(Text(title))
     }
 
-    @ViewBuilder private func symbol(_ icon: RadialIcon, side: CGFloat) -> some View {
+    @ContentBuilder private func symbol(_ icon: RadialIcon, side: CGFloat) -> some View {
         switch icon {
         case .symbol(let name): Image(systemName: name).font(.system(size: side * configuration.glyphScaleRatio, weight: .semibold))
         case .region(let region):

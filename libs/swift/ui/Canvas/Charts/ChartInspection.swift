@@ -19,7 +19,7 @@ struct ChartInspectionCallout<Body: View>: View {
     let heading: Text
     let content: Body
 
-    init(heading: Text, @ViewBuilder content: () -> Body) {
+    init(heading: Text, @ContentBuilder content: () -> Body) {
         self.heading = heading
         self.content = content()
     }

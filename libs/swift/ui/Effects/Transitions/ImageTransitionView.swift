@@ -102,7 +102,7 @@ public struct ImageTransitionView<Key: Hashable & Sendable, Source: Sendable, Co
 
     public init(
         key: Key, source: Source, transition: ImageTransition = .linearCrossfade(), duration: TimeInterval? = nil, destinationImage: (@Sendable (Source) -> Image?)? = nil,
-        @ViewBuilder content: @escaping (Source) -> Content
+        @ContentBuilder content: @escaping (Source) -> Content
     ) {
         self.key = key
         self.source = source

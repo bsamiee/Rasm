@@ -131,7 +131,7 @@ public struct MetalSurface<State: Equatable & Sendable>: View {
             case .faulted, .unavailable: true
             case .idle, .preparing, .active, .paused: false
             }
-        }, @ViewBuilder _ content: @escaping (MetalSurfaceStatus) -> Fallback
+        }, @ContentBuilder _ content: @escaping (MetalSurfaceStatus) -> Fallback
     ) -> some View { MetalSurfaceFallbackView(surface: self, showsFallback: predicate, fallback: content) }
 }
 
