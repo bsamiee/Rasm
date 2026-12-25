@@ -119,6 +119,14 @@ class Format extends Data.Class<{
         return this.#datesAt(start, options).formatRange(toFormattable(start), toFormattable(end));
     }
 
+    dateParts(at: Instant, options?: Intl.DateTimeFormatOptions) {
+        return this.#datesAt(at, options).formatToParts(toFormattable(at));
+    }
+
+    dateOptions(options?: Intl.DateTimeFormatOptions) {
+        return this.#dates(options).resolvedOptions();
+    }
+
     #datesAt(at: Instant, options?: Intl.DateTimeFormatOptions) {
         return this.#dates(DateTime.isDateTime(at) && DateTime.isZoned(at) ? { timeZone: DateTime.zoneToString(at.zone), ...this.dateTimeFormat, ...options } : options);
     }
