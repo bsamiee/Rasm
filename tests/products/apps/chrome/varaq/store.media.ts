@@ -139,10 +139,14 @@ storeMedia({ folder: outDir, mark: join(root, 'icons/mark.svg'), color: varaq.co
         ...stage,
         name: 'cycle-dark',
         colorScheme: 'dark',
-        after: showPanel((panel) =>
-            Effect.repeat(
-                Effect.promise(() => panel.locator('.query-input').press('ArrowRight')),
-                { times: 2 },
+        after: showPanel((panel, page) =>
+            Effect.promise(() => page.keyboard.down('Alt')).pipe(
+                Effect.andThen(
+                    Effect.repeat(
+                        Effect.promise(() => panel.locator('.query-input').press('ArrowRight')),
+                        { times: 2 },
+                    ),
+                ),
             ),
         ),
     },
