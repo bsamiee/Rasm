@@ -209,7 +209,7 @@ internal sealed record DeliveryPlan(Seq<PlannedFile> Files, long FreeBytes, Fold
                ? IO.pure(HashMap<int, (FilePath Path, FileReceipt Receipt)>())
                : Published(folder, capture.Output, requested, published, versions)
            from paths in Paths(folder, capture.Output, names, received, reusable.Map(static (_, row) => row.Path))
-           from saved in received.Filter(static receipt => !receipt.Written.IsEmpty || receipt.Pending.Exists(static held => held.State is StageState.Published))
+           from saved in received.Filter(static receipt => !receipt.Written.IsEmpty || receipt.Pending.Exists(static held => !held.Receipts.IsEmpty))
                .Map(receipt => new FolderAddress(folder, Owner: FolderOwner.Caller).Use(IO.lift(static () => DarkroomPlugIn.Now), store => receipt.Confirmed(store)))
                .IfNone(static () => IO.pure(Seq<FileReceipt>()))
            let files = requested.Zip(paths).Map(static row => row.First.File(row.Second)).Strict()

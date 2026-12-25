@@ -79,7 +79,7 @@ internal sealed partial class FolderInterpreter {
                from result in FilePublication.Answered(stage.Folder, Serialized(stage.Lock.To(), mode switch {
                    StageGate.Acquire => iff(IO.lift(() => owner._stages.ContainsKey(stage.Lock)), body, Acquire(stage, body)).As(),
                    StageGate.Hold => owner.Held(stage, body),
-                   StageGate.Release => owner.Held(stage, body).Ensuring(result => Released(owner.Unlocked(stage), result)),
+                   StageGate.Release => owner.Held(stage, body).Ensuring(result => Released(owner.Unlocked(stage) >> Vacated(owner._address, stage.Lock.Folder), result)),
                }))
                select result;
 
@@ -282,6 +282,7 @@ internal sealed partial class FolderInterpreter {
             => from stage in IO.lift(owner.Stage(stageId, prefix))
                from removed in FilePublication.RemoveScratchDir(stage.Folder)
                from deleted in FilePublication.OffUi(IO.lift(() => File.Delete(stage.Manifest)) | @catch(FilePublication.Missing, static _ => IO.pure(unit)))
+               from forgotten in owner.Forgotten(stage)
                from flushed in FilePublication.Flushed(stage.Manifest.Folder, owner._address.Durability)
                select unit;
 
@@ -301,7 +302,8 @@ internal sealed partial class FolderInterpreter {
                from confined in IO.lift(() => Confined(stage))
                from recovered in FilePublication.Answered(stage.Folder, Serialized(stage.Lock.To(),
                    IO.lift(() => !owner._stages.ContainsKey(stage.Lock) && stage.Exists && Stale(stage, cutoff))
-                       .Bind(ready => ready ? Recover(stage, cutoff, body) : IO.pure(Option<StageManifest>.None))))
+                       .Bind(ready => ready ? Recover(stage, cutoff, body) : IO.pure(Option<StageManifest>.None))
+                       .Ensuring(Vacated(owner._address, stage.Lock.Folder))))
                select recovered;
 
         private static IO<Option<StageManifest>> Recover(StageFiles stage, Option<Instant> cutoff, IO<Option<StageManifest>> body)
@@ -321,6 +323,12 @@ internal sealed partial class FolderInterpreter {
            from complete in Beside(path, FolderAddress.Complete)
            from gate in Beside(path, FolderAddress.Lock)
            select new StageFiles(Path.GetRelativePath(_address.Root, path).Replace(Path.DirectorySeparatorChar, '/'), folder, manifest, complete, gate);
+
+    private IO<Unit> Forgotten(StageFiles stage)
+        => _address.Owner switch {
+            FolderOwner.Store => unitIO,
+            FolderOwner.Caller => FilePublication.OffUi(IO.lift(() => File.Delete(stage.Complete)) | @catch(FilePublication.Missing, static _ => IO.pure(unit))),
+        };
 
     private IO<T> Held<T>(StageFiles stage, IO<T> body)
         => iff(IO.lift(() => _stages.ContainsKey(stage.Lock)),

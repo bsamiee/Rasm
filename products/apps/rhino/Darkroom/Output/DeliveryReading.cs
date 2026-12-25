@@ -45,7 +45,7 @@ internal sealed record DeliveryReceipt(Seq<FilePath> Paths, Seq<FileReceipt> Wri
                static error => IO.lift(() => Session.Failed(error)).Map(static _ => Option<DeliveryReceipt>.None));
 
     internal IO<Seq<FileReceipt>> Confirmed(Rasm.Storage.Store store, Seq<FileReceipt> recovered = default)
-        => (recovered + Pending.Filter(static held => held.State is StageState.Published).Map(static held => held.Receipts).IfNone([]) + Written).Distinct()
+        => (recovered + Pending.Map(static held => held.Receipts).IfNone([]) + Written).Distinct()
             .MapM(receipt => store.Run(receipt.Confirm()).Map(found => Conversions.Present(found, receipt)))
             .Map(static rows => toSeq(rows.Somes().DistinctBy(static receipt => receipt.Key, StringComparer.Ordinal)).Strict());
 

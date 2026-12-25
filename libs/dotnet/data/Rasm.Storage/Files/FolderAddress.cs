@@ -47,8 +47,10 @@ public sealed record FolderAddress(FolderPath Root, Durability Durability = Dura
 
     internal Fin<FolderPath> ResolvedFolder(string key) => Parts(key).Bind(Root.Subfolder);
 
+    internal string Staging => Path.Join(Root.To(), FilePublication.Temporary.To());
+
     internal Fin<T> Staged<T>(string key) where T : DomainType<T, string>
-        => Parts(key).Bind(parts => T.From(Path.Join([Root.To(), FilePublication.Temporary.To(), .. parts.Map(static part => part.To())])));
+        => Parts(key).Bind(parts => T.From(Path.Join([Staging, .. parts.Map(static part => part.To())])));
 
     internal Fin<Seq<(CodecKind Kind, FilePath Path)>> Documents(string collection, string key)
         => ResolvedFile($"{collection}/{key}").Bind(static stem => toSeq(CodecKind.Items).Traverse(kind => Document(stem, kind)).As());

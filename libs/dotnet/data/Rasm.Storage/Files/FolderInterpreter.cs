@@ -305,7 +305,7 @@ internal sealed partial class FolderInterpreter : StoreInterpreter {
         Func<SidecarEntry, IO<Unit>>? accepted = null, string? key = null, bool durable = false)
         => Locked(
             target.Folder,
-            _address.Owner,
+            _address,
             from found in current
             let prior = found.Map(static held => held.Entry)
             from tested in IO.lift(Tested(when, prior, target))
@@ -345,7 +345,7 @@ internal sealed partial class FolderInterpreter : StoreInterpreter {
             .Bind(found => IO.lift(found.ToFin(Fault.Of(StorageReason.PreconditionFailed, key, inner: error))));
 
     private IO<bool> Removed(FolderPath folder, IO<Option<(FilePath Path, SidecarEntry Entry)>> current, Option<Precondition> when) {
-        return IO.lift(() => _address.Confined(folder)).Bind(_ => Locked(folder, _address.Owner,
+        return IO.lift(() => _address.Confined(folder)).Bind(_ => Locked(folder, _address,
             from found in current
             from tested in IO.lift(Tested(when, found.Map(static held => held.Entry), folder))
             from deleted in found.Traverse(Remove).As()
@@ -357,12 +357,22 @@ internal sealed partial class FolderInterpreter : StoreInterpreter {
 
     // --- [LOCKS]
 
-    internal static IO<T> Locked<T>(FolderPath folder, FolderOwner owner, IO<T> body)
+    internal static IO<T> Locked<T>(FolderPath folder, FolderAddress address, IO<T> body)
         => Serialized(folder.To(),
-            from created in FilePublication.OffUi(IO.lift(() => Directory.CreateDirectory(folder)))
-            from lockPath in IO.lift(FilePath.From(Path.Join(folder.To(), FolderAddress.Lock)))
-            from value in StageLock.WaitAcquire(lockPath, unlinkOnDispose: owner is FolderOwner.Caller).Using(_ => body, static (lease, result) => Released(IO.lift(lease.Dispose), result))
-            select value);
+            (from created in FilePublication.OffUi(IO.lift(() => Directory.CreateDirectory(folder)))
+             from lockPath in IO.lift(FilePath.From(Path.Join(folder.To(), FolderAddress.Lock)))
+             from value in StageLock.WaitAcquire(lockPath, unlinkOnDispose: address.Owner is FolderOwner.Caller).Using(_ => body, static (lease, result) => Released(IO.lift(lease.Dispose), result))
+             select value).Ensuring(Vacated(address, folder)));
+
+    internal static IO<Unit> Vacated(FolderAddress address, FolderPath folder)
+        => address.Owner switch {
+            FolderOwner.Store => unitIO,
+            FolderOwner.Caller => FilePublication.OffUi(IO.lift(() => toSeq(SuperLinq.SuperEnumerable.Generate(folder.To(), static held => Path.GetDirectoryName(held) ?? held)
+                        .TakeWhile(held => FolderPath.IsWithin(address.Staging, held))
+                        .TakeWhile(static held => !Directory.EnumerateFileSystemEntries(held).Any()))
+                    .Iter(static held => Directory.Delete(held)))
+                | @catch(static error => error.HasException<IOException>() || error.HasException<UnauthorizedAccessException>(), static _ => unitIO)),
+        };
 
     private static IO<T> Serialized<T>(string key, IO<T> body)
         => IO.lift(() => s_gates.Swap(held => held.AddOrUpdate(key, static lease => (lease.Gate, Users: lease.Users + 1),

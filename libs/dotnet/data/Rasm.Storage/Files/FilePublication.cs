@@ -85,7 +85,7 @@ public static partial class FilePublication {
     public static IO<T> Serialized<T>(FolderAddress address, NamePart purpose, IO<T> body)
         => from gate in IO.lift(address.Staged<FolderPath>(purpose.To()))
            from confined in IO.lift(() => address.Confined(gate))
-           from value in FolderInterpreter.Locked(gate, address.Owner, body)
+           from value in FolderInterpreter.Locked(gate, address, body)
            select value;
 
     internal static IO<Unit> PublishReady(FilePath staged, FilePath target, FileWriteMode mode, Durability durability, Option<IO<Unit>> refused = default,
