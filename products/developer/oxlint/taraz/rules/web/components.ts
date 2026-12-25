@@ -1,4 +1,5 @@
 import type { ESTree } from '@oxlint/plugins';
+import globals from 'globals';
 import { DEFINITIONS, Lifecycle } from '#/ast/lifecycle';
 import { Nodes, type Site } from '#/ast/nodes';
 import type { Program } from '#/ast/program';
@@ -10,15 +11,19 @@ const RERUN = ['head', 'onPropsChange', 'parts', 'subscriptions', 'update', 'vie
 const RENDER = new Set(['parts', 'view']);
 const FORMATTERS = new Set(Object.getOwnPropertyNames(Intl).filter((name) => /^[A-Z]/v.test(name) && name !== Intl.Locale.name));
 const CALLABLE = new Set([Intl.Collator.name, Intl.DateTimeFormat.name, Intl.NumberFormat.name]);
-const BROWSER = new Set(['IntersectionObserver', 'MutationObserver', 'ResizeObserver', 'cancelAnimationFrame', 'customElements', 'document', 'getComputedStyle', 'history', 'localStorage', 'location', 'matchMedia', 'navigation', 'navigator', 'requestAnimationFrame', 'sessionStorage', 'visualViewport', 'window']);
 const AMBIENT = new Map([
     ['Date', new Set(['now'])],
     ['Math', new Set(['random'])],
+    ['Temporal', new Set(['Now'])],
     ['crypto', new Set(['getRandomValues', 'randomUUID'])],
     ['performance', new Set(['now'])],
 ]);
 const CONNECTIONS = new Set(['WebSocket', 'EventSource', 'XMLHttpRequest']);
 const CALLS = new Set(['Date', 'fetch', 'setTimeout', 'setInterval', 'clearTimeout', 'clearInterval', 'addEventListener', 'removeEventListener']);
+const BROWSER = new Set(Object.keys(globals.browser))
+    .difference(new Set(Object.keys(globals['shared-node-browser'])))
+    .union(new Set(['localStorage', 'navigator', 'sessionStorage', 'window']))
+    .difference(new Set(['self', ...AMBIENT.keys(), ...CONNECTIONS, ...CALLS]));
 const GLOBALS = new Set([...AMBIENT.keys(), ...CONNECTIONS, ...CALLS]);
 const DEFINERS = { ...DEFINITIONS, Component: [...DEFINITIONS.Component, 'lazy'], Html: [...DEFINITIONS.Html, 'customElement'], Mount: ['make', 'makeStream'] };
 
@@ -34,6 +39,8 @@ const reached = (program: Program, node: ESTree.Node): readonly Access[] =>
         const name = Nodes.key(member);
         return member === undefined || name === undefined ? [] : [{ node: member, name }];
     });
+
+const isValue = ({ parent }: ESTree.Node): boolean => parent?.type.startsWith('TS') !== true || Nodes.is('TSAsExpression', 'TSNonNullExpression', 'TSSatisfiesExpression')(parent);
 
 const isFreshKey = (program: Program, key: Site, lifecycle: Lifecycle): boolean => {
     const origin = program.origin(key);
@@ -59,7 +66,7 @@ const ambient = (program: Program, { node, name }: Access): readonly ESTree.Node
     program.uses(node).flatMap((read) => {
         const member = Nodes.owner(read, 'MemberExpression', 'object');
         const creation = Nodes.owner(read, 'NewExpression', 'callee');
-        const methods = AMBIENT.get(name)?.has(Nodes.key(member) ?? '') === true && member !== undefined ? program.uses(member) : [];
+        const methods = AMBIENT.get(name)?.has(Nodes.key(member) ?? '') === true && member !== undefined ? program.uses(member).map((use) => (name === 'Temporal' ? Nodes.owner(use, 'MemberExpression', 'object') : use)) : [];
         const isRead = creation !== undefined && (CONNECTIONS.has(name) || (name === 'Date' && creation.arguments.length === 0));
         return [...[...(CALLS.has(name) ? [read] : []), ...methods].flatMap((use) => Nodes.call(use)?.callee ?? []), ...(isRead ? [read] : [])];
     });
@@ -113,7 +120,7 @@ const components = defineRules(import.meta.url, {
             Program: (_, program, { options: [option] }) => {
                 const lifecycles = Lifecycle.of(program, ['init', ...RERUN]);
                 const called = (selector: Parameters<Program['members']>[0]) => program.members(selector).filter((member) => Nodes.call(member) !== undefined);
-                const [browser = [], hosted = []] = lifecycles.length === 0 ? [] : [BROWSER, GLOBALS].map((names) => program.globals(names));
+                const [browser = [], hosted = []] = lifecycles.length === 0 ? [] : [BROWSER, GLOBALS].map((names) => program.globals(names).filter(({ node }) => isValue(node)));
                 const reads = { global: browser.map(({ node }) => node), ambient: hosted.flatMap((access) => ambient(program, access)), definition: called(DEFINERS), run: program.runs };
                 const found = (['global', 'ambient', 'definition', 'run'] as const).flatMap((messageId) => reads[messageId].map((node) => lifecycles.map((lifecycle) => lifecycle.evaluates(node) && { node, messageId, data: { name: program.text(node), callback: lifecycle.callback } })));
                 const factories = called(DEFINITIONS).map((node) => {

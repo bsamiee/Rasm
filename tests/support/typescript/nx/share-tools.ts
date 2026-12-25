@@ -38,7 +38,7 @@ const lease = Effect.fnUntraced(function* (...args: readonly string[]) {
         },
     );
     const [folder] = yield* Effect.flatMap(
-        Effect.promise(() => Promise.race([once(holder, 'message'), ended])),
+        Effect.promise((signal) => Promise.race([once(holder, 'message', { signal }), ended])),
         decodeFolder,
     );
     return folder;
@@ -47,16 +47,16 @@ const lease = Effect.fnUntraced(function* (...args: readonly string[]) {
 const serveTurns = Effect.fnUntraced(function* (count: number, at: string) {
     const [free, services] = yield* Effect.all([Semaphore.make(count), Effect.context<never>()]);
     const server = createServer((socket) => {
-        const taken = Effect.promise(() => {
+        const taken = Effect.promise((signal) => {
             socket.write('.');
-            return finished(socket).catch(Function.constVoid);
+            return finished(socket, { signal }).catch(Function.constVoid);
         });
         socket.on('error', Function.constVoid);
         Effect.runForkWith(services)(free.withPermit(taken));
     });
     yield* Effect.acquireRelease(
-        Effect.promise(() => once(server.listen(at), 'listening')),
-        () => Effect.promise(() => once(server.close(), 'close')),
+        Effect.promise((signal) => once(server.listen(at), 'listening', { signal })),
+        () => Effect.promise((signal) => once(server.close(), 'close', { signal })),
     );
 });
 
@@ -75,7 +75,7 @@ const [runs, compilers] = Effect.all([
         lookup: Effect.fnUntraced(function* (folder: string) {
             const project = join(folder, 'Compiler.csproj');
             const pipe = `${basename(folder)}.roslyn`;
-            yield* Effect.promise(() => writeFile(project, '<Project Sdk="Microsoft.NET.Sdk" />'));
+            yield* Effect.promise((signal) => writeFile(project, '<Project Sdk="Microsoft.NET.Sdk" />', { signal }));
             const { stdout } = yield* run(['dotnet', 'msbuild', project, '-getProperty:RoslynTargetsPath'], { cwd: folder, env: { TMPDIR: folder } });
             yield* lease('--remove', join('/tmp', pipe), '--', 'dotnet', join(stdout.trim(), 'bincore', 'VBCSCompiler.dll'), `-pipename:${pipe}`);
             return { MSBUILDDISABLENODEREUSE: '1', SharedCompilationId: pipe, UseSharedCompilation: 'true' };

@@ -75,7 +75,7 @@ const stream = (node: HTMLElement, args: typeof Options.Type, changes: Stream.St
                 }
             };
             const lift = (event: Event) => {
-                const lifts = ({ ended, pointerId }: Press) => ended === Infinity && !(event instanceof PointerEvent && event.pointerId !== pointerId);
+                const lifts = ({ ended, pointerId }: Press) => ended === Infinity && (!(event instanceof PointerEvent) || event.pointerId === pointerId);
                 if (MutableRef.get(alive).some(lifts)) {
                     change(
                         Array.map((press) => (lifts(press) ? { ...press, ended: event.timeStamp } : press)),

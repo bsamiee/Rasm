@@ -38,7 +38,8 @@
     "dependencies": {
         "@babel/helper-validator-identifier": "catalog:",
         "@oxlint/plugins": "catalog:",
-        "acorn": "catalog:"
+        "acorn": "catalog:",
+        "globals": "catalog:"
     },
     "devDependencies": {
         "@types/node": "catalog:",

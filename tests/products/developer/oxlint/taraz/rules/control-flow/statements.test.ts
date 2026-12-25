@@ -4,6 +4,8 @@ import { testRule } from '#/test-rule';
 
 testRule('no-discarded-branch', {
     valid: [
+        { name: 'accepts an arm that runs its effect', code: `import { Effect, Option } from 'effect'; Option.map(x, (row) => save(row).pipe(Effect.runFork)); Option.map(x, (row) => Effect.runPromise(save(row)));` },
+        { name: 'accepts an arm that tests a value', code: `import { Effect, Option } from 'effect'; Option.exists(x, (row) => Effect.isEffect(row));` },
         { name: 'accepts a projection whose result is kept', code: `import { Function, Option } from 'effect'; const kept = Option.map(x, Function.identity);` },
         { name: 'accepts a match whose arms return values to a caller', code: `import { Function, Option } from 'effect'; const run = () => Option.match(x, { onNone: () => undefined, onSome: Function.identity });` },
         { name: 'allows match returning constVoid when its return value is consumed', code: `import { Function, Option } from 'effect'; const result = Option.match(x, { onNone: Function.constVoid, onSome: length }); consume(result);` },
@@ -17,6 +19,24 @@ testRule('no-discarded-branch', {
         { name: 'allows yielding an Effect returned by Option.match', code: `import { Effect, Option } from 'effect'; function* run() { yield* Option.match(x, { onNone: () => Effect.void, onSome: Effect.succeed }); }` },
     ],
     invalid: [
+        {
+            name: 'reports an Effect an arm returns from a function of the module, after a step, or from a ternary',
+            code: `import { Effect, Option } from 'effect';\nfunction write(id: number) { return Effect.sync(() => store(id)); }\nOption.map(x, write);\nOption.map(x, (id) => { audit(id); return Effect.sync(() => store(id)); });\nOption.map(x, (id) => (id > 0 ? Effect.sync(() => store(id)) : undefined));`,
+            errors: [
+                { messageId: 'effect', line: 3 },
+                { messageId: 'effect', line: 4 },
+                { messageId: 'effect', line: 5 },
+            ],
+        },
+        ...[
+            ['a traversal', '(rows) => Effect.forEach(rows, write)'],
+            ['a collection', '(rows) => Effect.all(rows)'],
+            ['a piped step', '(row) => save(row).pipe(Effect.orDie)'],
+            ['a curried step', '(row) => Effect.timeout(second)(save(row))'],
+            ['a data-first step', '(row) => Effect.retry(save(row), policy)'],
+            ['an effect value', '() => Effect.never'],
+            ['a member passed as the arm', 'Effect.scoped'],
+        ].map(([form, arm]) => ({ name: `reports a projection that drops ${form}`, code: `import { Effect, Option } from 'effect';\nOption.map(x, ${arm});`, errors: [{ messageId: 'effect', line: 2 }] })),
         { name: 'reports discarded Option.map with Function.identity', code: `import { Function, Option } from 'effect';\nOption.map(x, Function.identity);`, errors: [{ messageId: 'value', line: 2 }] },
         { name: 'reports discarded Array.match with pure arms', code: `import { Array, Function } from 'effect';\nArray.match(xs, { onEmpty: () => false, onNonEmpty: Function.identity });`, errors: [{ messageId: 'value', line: 2 }] },
         { name: 'reports pure Option.map discarded via void sequence and satisfies', code: `import { Function, Option } from 'effect';\nvoid (audit(), Option.map(value, Function.identity) satisfies Option.Option<number>);`, errors: [{ messageId: 'value', line: 2 }] },
@@ -63,6 +83,7 @@ testRule(
             { name: 'accepts one if that completes a Deferred from a host callback', code: `import { Deferred, Effect } from 'effect'; register({ onAdd: () => { if (ready()) { Deferred.doneUnsafe(opened, Effect.void); } } });` },
             { name: 'accepts one if that offers to a Queue from a listener', code: `import { offerUnsafe } from 'effect/Queue'; element.addEventListener('message', (event) => { if (wanted(event)) { offerUnsafe(queue, event); } });` },
             { name: 'allows top-level import.meta.main entrypoint guard', code: `import { Effect } from 'effect'; import { NodeRuntime } from '@effect/platform-node/NodeRuntime'; export const io = 1; if (import.meta.main) { NodeRuntime.runMain(Effect.gen(function* () { return yield* Effect.succeed(io); })); }` },
+            { name: 'accepts a sole throw beside a type import and an unread import of effect', code: `import type { Effect } from 'effect'; import { Option } from 'effect'; export const check = (x: Effect.Effect<number>) => { if (x === held) { throw new RangeError('limit'); } return x; };` },
             { name: 'accepts a sole throw outside Effect code', code: `export const check = (x: number) => { if (x > 1) { throw new RangeError('limit'); } return x; };` },
         ],
         invalid: [

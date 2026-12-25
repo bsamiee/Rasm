@@ -26,6 +26,7 @@ testRule('no-growing-array-in-reduce', {
         { name: 'accepts a combine of two batches', code: `import { Array } from 'effect'; Array.makeReducerConcat().combine(batch, other);` },
     ],
     invalid: [
+        { name: 'reports a native reducer growing an array with concat', code: `const rows = [1, 2]; rows.reduceRight((xs, x) => xs.concat(x), []);`, errors: [{ messageId: 'growing', line: 1 }] },
         { name: 'reports Array.reduce growing an array with concat', code: `import { Array } from 'effect'; Array.reduce(rows, [], (xs, row) => xs.concat(row));`, errors: [{ messageId: 'growing', line: 1 }] },
         { name: 'reports a native reducer growing a field with spread', code: `const rows = Array.from(values); rows.reduce((acc, row) => ({ kept: [...acc.kept, row] }), { kept: [] });`, errors: [{ messageId: 'growing', line: 1 }] },
         { name: 'reports a record field grown by spread in Array.reduce', code: `import { Array } from 'effect'; Array.reduce(rows, { kept: [] }, (state, row) => ({ ...state, kept: [...state.kept, row] }));`, errors: [{ messageId: 'growing', line: 1 }] },

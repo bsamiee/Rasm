@@ -84,7 +84,7 @@ const stream = (node: HTMLElement, args: typeof Options.Type, changes: Stream.St
             };
             const canPan = ({ target, isPrimary, button, pointerType }: PointerEvent) => {
                 const { pan = true, pointers = Pointer.literals, except, disabled = false } = MutableRef.get(latest);
-                return pan && !disabled && isPrimary && button === 0 && pointers.some((pointer) => pointer === pointerType) && !(except !== undefined && target instanceof Element && target.closest(except) !== null);
+                return pan && !disabled && isPrimary && button === 0 && pointers.some((pointer) => pointer === pointerType) && (except === undefined || !(target instanceof Element) || target.closest(except) === null);
             };
             yield* Effect.acquireRelease(
                 Effect.sync(() =>

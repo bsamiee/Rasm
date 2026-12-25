@@ -5,12 +5,18 @@ import { testRule } from '#/test-rule';
 testRule('no-eager-acquire', {
     valid: [
         { name: 'accepts a socket opened in Effect.sync', code: `import { Effect } from 'effect'; const socket = Effect.sync(() => new WebSocket(endpoint));` },
-        { name: 'accepts a session opened in acquisition', code: `import { Effect } from 'effect'; Effect.acquireUseRelease(Effect.sync(() => new Session()), use, close);` },
+        { name: 'accepts a socket opened in acquisition', code: `import { Effect } from 'effect'; Effect.acquireUseRelease(Effect.sync(() => new WebSocket(endpoint)), use, close);` },
         { name: 'accepts a parameter that is already open', code: `import { Effect } from 'effect'; const capture = (host) => Effect.acquireRelease(Effect.succeed(host), detach);` },
         { name: 'accepts a value another object looks up', code: `import { Effect } from 'effect'; Effect.acquireRelease(Effect.succeed(shared.lookup()), release);` },
         { name: 'accepts a URL, which opens nothing', code: `import { Effect } from 'effect'; Effect.acquireRelease(Effect.succeed(new URL(address)), record);` },
     ],
     invalid: [
+        ...[
+            [`import { DatabaseSync } from 'node:sqlite';`, 'new DatabaseSync(path)'],
+            [`import { Database } from 'node:sqlite';`, 'new Database(path)'],
+            [`import { connect } from 'node:http2';`, 'connect(origin)'],
+            ['', 'new WebSocketStream(origin)'],
+        ].map(([imports, opened]) => ({ name: `reports ${opened} opened before its effect runs`, code: `import { Effect } from 'effect';\n${imports}\nEffect.succeed(${opened});`, errors: [{ messageId: 'escape', line: 3 }] })),
         { name: 'reports standalone Effect.succeed wrapping a freshly constructed host resource', code: `import { Effect } from 'effect';\nEffect.succeed(new WebSocket(endpoint));`, errors: [{ messageId: 'escape', line: 2 }] },
         {
             name: 'suggests wrapping an inline resource inside acquireRelease with Effect.sync',

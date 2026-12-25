@@ -23,7 +23,39 @@ testRule('no-empty-object-spread', {
     invalid: [
         { name: 'reports empty fallback object without autofix for non-boolean tests', code: `const out = { ...(ready ? { value } : {}) };`, errors: [{ messageId: 'empty', line: 1 }] },
         { name: 'reports an empty consequent under another test without a fix', code: `const out = { ...(isEmpty(x) ? {} : { x }) };`, errors: [{ messageId: 'empty', line: 1 }] },
+        ...[
+            ['x !== y', 'x === y'],
+            ['a < b', '!(a < b)'],
+            [`'k' in o`, `!('k' in o)`],
+            ['x instanceof Y', '!(x instanceof Y)'],
+            ['!x', '!!x'],
+            ['!(a < b)', 'a < b'],
+            ['a < b && c < d', '!(a < b && c < d)'],
+            ['a !== b && c !== d', '(a === b || c === d)'],
+            ['a !== b || !c', '(a === b && !!c)'],
+        ].map(([test, inverse]) => ({ name: `fixes an empty consequent under ${test}`, code: `const out = { ...(${test} ? {} : { x }) };`, output: `const out = { ...(${inverse?.replace(/^\((?<inner>a === b && .*)\)$/v, '$<inner>')} && { x }) };`, errors: [{ messageId: 'empty' as const, line: 1 }] })),
         { name: 'fixes empty consequent by negating a boolean comparison', code: `const out = { ...(x === undefined ? {} : { x }) };`, output: `const out = { ...(x !== undefined && { x }) };`, errors: [{ messageId: 'empty', line: 1 }] },
+    ],
+});
+
+testRule('no-negated-group', {
+    valid: [
+        ...['!(a && b)', '!(a || b)', '!(a || b || !c)', '!(a < b && c >= d)', '!(a ?? !b)', '!!(!a || !b)', '!(a === b || c === d)'].map((test) => ({ name: `accepts ${test}`, code: `if (${test}) {}` })),
+        { name: 'accepts a value whose operand would lose its boolean', code: `const isIdle = !(!task || isBlocked);` },
+    ],
+    invalid: [
+        ...[
+            ['!(!a && !b)', 'a || b'],
+            ['!(!a || b)', 'a && !b'],
+            ['!(a !== b && c)', 'a === b || !c'],
+            ['!(!a || b < c)', 'a && !(b < c)'],
+            ['!(!a || (b && c))', 'a && !(b && c)'],
+            ['!((!a && !b) || c)', '(a || b) && !c'],
+            ['!(a || !b || c || d !== e)', '!a && b && !c && d === e'],
+            ['!(!a || !(b || c)) && d', 'a && (b || c) && d'],
+            ['!(!a && b) && c', '(a || !b) && c'],
+        ].map(([test, inverse]) => ({ name: `fixes ${test}`, code: `if (${test}) {}`, output: `if (${inverse}) {}`, errors: [{ messageId: 'negated' as const, line: 1 }] })),
+        { name: 'fixes a value whose parts are all boolean', code: `const canPan = isPrimary && !(target !== undefined && target.closest(except) !== null);`, output: `const canPan = isPrimary && (target === undefined || target.closest(except) === null);`, errors: [{ messageId: 'negated', line: 1 }] },
     ],
 });
 

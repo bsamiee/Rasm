@@ -460,10 +460,15 @@ class Program {
     }
 
     get runs(): readonly ESTree.Node[] {
-        return this.members(RUNNERS)
+        const held = this.members({ ManagedRuntime: ['make'] })
+            .flatMap((member) => this.uses(Nodes.call(member) ?? member))
+            .flatMap((use) => Nodes.owner(use, 'MemberExpression', 'object') ?? [])
+            .filter((member) => RUNNERS.Effect.test(Nodes.key(member) ?? '') && Nodes.call(member) !== undefined);
+        const direct = this.members(RUNNERS)
             .flatMap((member) => (this.member(member)?.name.endsWith('With') === true ? this.uses(member).flatMap((use) => Nodes.call(use) ?? []) : [member]))
             .flatMap((runner) => this.uses(runner))
             .filter((use) => Nodes.call(use) !== undefined || this.steps(use.parent).indexOf(use) > 0);
+        return [...direct, ...held];
     }
 
     isIndefinite(duration: Site): boolean {

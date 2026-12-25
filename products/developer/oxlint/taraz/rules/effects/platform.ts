@@ -1,5 +1,5 @@
 import fs from 'node:fs';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import type { ESTree } from '@oxlint/plugins';
 import { Nodes, type Site } from '#/ast/nodes';
 import type { Program } from '#/ast/program';
@@ -40,10 +40,40 @@ const paths = (program: Program, input: ESTree.Node): readonly ESTree.Node[] =>
 
 const isModuleUrl = (program: Program, node: ESTree.Node | undefined): boolean => node !== undefined && Templates.match(program, 'import.meta.url', node) !== undefined;
 
-const isUnchanged = (use: ESTree.Node): boolean => {
+const isConverted = (program: Program, use: ESTree.Node): boolean => {
+    const converter = program.builtin(Nodes.argument(use, 0)?.callee);
+    return converter?.source === 'url' && converter.name === fileURLToPath.name;
+};
+
+const isUnchanged = (program: Program, use: ESTree.Node): boolean => {
     const { member } = Nodes.access(use);
     const isWritten = Nodes.owner(member, 'AssignmentExpression', 'left') !== undefined;
-    return Nodes.constant(use.parent)?.id.type === 'Identifier' || (member !== undefined && !isWritten) || Nodes.is('TSNonNullExpression', 'TSSatisfiesExpression', 'TSAsExpression')(use.parent);
+    return Nodes.constant(use.parent)?.id.type === 'Identifier' || (member !== undefined && !isWritten) || Nodes.is('TSNonNullExpression', 'TSSatisfiesExpression', 'TSAsExpression')(use.parent) || isConverted(program, use);
+};
+
+const precedes = (step: ESTree.Node, site: ESTree.Node): boolean => {
+    const { parent } = step;
+    const isSkipped = parent === null || Nodes.isCallable(parent) || Nodes.is('ForInStatement', 'ForOfStatement', 'TryStatement')(parent) || ('test' in parent && parent.test !== step) || (parent.type === 'LogicalExpression' && parent.left !== step);
+    return !isSkipped && (Nodes.contains(parent, site) || precedes(parent, site));
+};
+
+const guards = (test: ESTree.Node, site: ESTree.Node): boolean => {
+    const { parent } = test;
+    const choice = Nodes.as(parent, 'ConditionalExpression', 'IfStatement');
+    const both = parent?.type === 'LogicalExpression' && parent.operator === '&&' ? parent : undefined;
+    return (choice?.test === test && Nodes.contains(choice.consequent, site)) || (both !== undefined && ((both.left === test && Nodes.contains(both.right, site)) || guards(both, site)));
+};
+
+const isProved = (program: Program, address: ESTree.Node, site: ESTree.Node): boolean => {
+    const [given] = program.urlInput(address) ?? [];
+    const input = Nodes.as(program.origin(given), 'Identifier');
+    const isScheme = (use: ESTree.Node): boolean => {
+        const { member, name } = Nodes.access(use);
+        const test = Nodes.as(member?.parent, 'BinaryExpression');
+        return name === 'protocol' && (test?.operator === '===' || test?.operator === '==') && [test.left, test.right].some((side) => program.value(side)?.value === fileRoot.protocol) && guards(test, site);
+    };
+    const uses = program.uses(address);
+    return given !== undefined && (uses.some(isScheme) || [...uses, ...(program.isFixed(input) ? program.reads(input) : [])].some((use) => isConverted(program, use) && use.range[1] <= site.range[0] && precedes(use, site)));
 };
 
 const fileUrl = (program: Program, projection: Site, { isLocal = false, key = 'pathname' } = {}): ESTree.Node | undefined => {
@@ -56,7 +86,7 @@ const fileUrl = (program: Program, projection: Site, { isLocal = false, key = 'p
     const url = typeof known === 'string' ? URL.parse(known, typeof root === 'string' ? root : undefined) : undefined;
     const converter = address?.type === 'CallExpression' ? program.builtin(address.callee) : undefined;
     const isFile = (isLocal && isModuleUrl(program, program.origin(input))) || (converter?.source === 'url' && converter.name === pathToFileURL.name) || url?.protocol === fileRoot.protocol;
-    return address !== undefined && member !== undefined && isFile && program.uses(address).every((use) => use.range[0] >= member.range[0] || isUnchanged(use)) ? address : undefined;
+    return address !== undefined && member !== undefined && (isFile || isProved(program, address, member)) && program.uses(address).every((use) => use.range[0] >= member.range[0] || isUnchanged(program, use)) ? address : undefined;
 };
 
 const isPathname = (program: Program, argument: ESTree.Node): boolean => {

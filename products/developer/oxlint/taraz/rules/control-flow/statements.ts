@@ -13,10 +13,7 @@ const BRANCHES = new Map([
     ['Result', ['onFailure', 'onSuccess']],
     ['UndefinedOr', ['onUndefined', 'onDefined']],
 ]);
-const LAZY = { Console: ['debug', 'error', 'info', 'log', 'warn'], Effect: ['callback', 'die', 'fail', 'failSync', 'gen', 'log', 'logDebug', 'logError', 'logInfo', 'logWarning', 'promise', 'sleep', 'succeed', 'suspend', 'sync', 'try', 'tryPromise'] };
-const COMPOSED = { Effect: ['andThen', 'as', 'catch', 'catchCause', 'catchTag', 'ensuring', 'flatMap', 'map', 'onExit', 'provide', 'retry', 'tap', 'when', 'withSpan'] };
-const UNARY = { Effect: ['asVoid', 'scoped'] };
-const SUSPENDED = { Effect: ['interrupt', 'never'] };
+const BUILDS_EFFECT = { Console: /^[a-z]/v, Effect: /^(?!fn|is[A-Z]|run|.*Unsafe$)[a-z]/v };
 const PURE = { Function: ['constFalse', 'constNull', 'constTrue', 'constUndefined', 'constVoid', 'identity'] };
 const CARRIERS = Object.fromEntries(
     ['Cache', 'Channel', 'Deferred', 'Effect', 'Fiber', 'FiberHandle', 'FiberMap', 'FiberSet', 'Layer', 'Pool', 'PubSub', 'Queue', 'RcMap', 'Ref', 'Request', 'RequestResolver', 'Resource', 'Schedule', 'ScopedCache', 'Sink', 'Stream', 'SubscriptionRef', 'SynchronizedRef', 'TxRef'].map((module) => [
@@ -45,17 +42,7 @@ const isOutput = (node: ESTree.Node): boolean => {
     return (parent?.type === 'ConditionalExpression' && parent.test !== node) || (parent?.type === 'SequenceExpression' && parent.expressions.at(-1) === node) || (parent !== null && Nodes.unwrap(parent) === node);
 };
 
-const isEffect = (program: Program, result: ESTree.Node): boolean =>
-    program.has(
-        Nodes.unwrap(result),
-        (value) => {
-            const call = Nodes.as(value, 'CallExpression');
-            const last = program.steps(value).at(-1);
-            const isComposed = call !== undefined && (call.arguments.length > 1 || call.callee.type === 'CallExpression') && program.is(Nodes.head(call), COMPOSED);
-            return program.is(value, SUSPENDED) || program.is(call?.callee, LAZY) || program.is(call?.callee, UNARY) || isComposed || program.is(last, UNARY) || program.is(Nodes.as(last, 'CallExpression')?.callee, COMPOSED);
-        },
-        isOutput,
-    );
+const isEffect = (program: Program, result: ESTree.Node): boolean => program.has(Nodes.unwrap(result), (value) => [value, program.steps(value).at(-1)].some((site) => program.is(Nodes.head(site), BUILDS_EFFECT)), isOutput);
 
 const outcome = (program: Program, arm: Site): 'effect' | 'value' | undefined => {
     const origin = program.origin(arm);
@@ -65,7 +52,7 @@ const outcome = (program: Program, arm: Site): 'effect' | 'value' | undefined =>
     const returned = Nodes.returned(plain) ?? constant?.arguments[0];
     const block = returned === undefined ? Nodes.as(plain?.body, 'BlockStatement') : undefined;
     const isLazy =
-        program.is(callable, LAZY) ||
+        program.is(callable, BUILDS_EFFECT) ||
         (returned !== undefined && isEffect(program, returned)) ||
         (block !== undefined &&
             program.has(

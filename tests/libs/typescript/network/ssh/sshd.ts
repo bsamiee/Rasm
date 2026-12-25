@@ -44,9 +44,9 @@ class Sshd extends Context.Service<Sshd>()('@rasm/test-ssh/sshd', {
             reasonOf: (error: unknown) => (Schema.is(SshError)(error) ? error.reason._tag : undefined),
             vacant: Effect.acquireDisposable(
                 Effect.tryPromise({
-                    try: async () => {
+                    try: async (signal) => {
                         const held = connect({ ...served.dial, localAddress: '127.0.0.1' });
-                        await once(held, 'connect');
+                        await once(held, 'connect', { signal });
                         return held;
                     },
                     catch: (cause) => new Cause.UnknownError(cause, 'sshd took no connection to hold a loopback port'),

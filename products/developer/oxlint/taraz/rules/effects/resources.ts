@@ -11,12 +11,14 @@ const OPEN = new Map([
     ['fs', ['open', 'openSync', 'opendir', 'opendirSync', 'watch']],
     ['fs/promises', ['open', 'opendir']],
     ['child_process', ['exec', 'execFile', 'fork', 'spawn']],
+    ['http2', ['connect']],
     ['net', ['connect', 'createConnection']],
+    ['sqlite', ['Database', 'DatabaseSync']],
     ['tls', ['connect']],
     ['dgram', ['createSocket']],
     ['worker_threads', ['BroadcastChannel', 'MessageChannel', 'Worker']],
 ]);
-const HOSTS = ['AudioContext', 'BroadcastChannel', 'EventSource', 'MessageChannel', 'RTCPeerConnection', 'SharedWorker', 'WebSocket', 'WebTransport', 'Worker'];
+const HOSTS = ['AudioContext', 'BroadcastChannel', 'EventSource', 'MessageChannel', 'RTCPeerConnection', 'SharedWorker', 'WebSocket', 'WebSocketStream', 'WebTransport', 'Worker'];
 const ROOTS = { ManagedRuntime: ['make'], Layer: ['launch'] };
 const COMPOSES = ['provide', 'provideMerge', 'merge', 'fresh', 'orDie'];
 const LAYERS = { Layer: ['effect', 'effectContext', 'effectDiscard', 'empty', 'fresh', 'merge', 'mergeAll', 'mock', 'provide', 'provideMerge', 'succeed', 'succeedContext', 'suspend', 'sync', 'syncContext', 'unwrap'] };

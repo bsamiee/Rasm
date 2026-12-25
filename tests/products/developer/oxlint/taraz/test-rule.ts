@@ -17,7 +17,28 @@ const IMPORTS = /\bimport (?:type )?(?:\* as )?\{? ?(?<names>[^"'\}]*?) ?\}? fro
 const DECLARED = /\b(?:class|const|function\*?|interface|let|type|var) (?<name>[\w$]+)/gv;
 const NAMES = /(?<![\w"'.])[A-Za-z]\w*(?![\w"':])/gv;
 const TOKENS = /"[^"]*"|'[^']*'|`[^`]*`|[\w$]+|[\(\),;\[\]\{\}]/gv;
-const GLOBALS = new Set([...Object.getOwnPropertyNames(globalThis).filter((name) => /^(?!Promise$)[A-Z]/v.test(name)), 'Readonly', 'ReadonlyArray', 'ReadonlyMap', 'ReadonlySet', 'Worker', 'console', 'document', 'fetch', 'globalThis', 'process', 'self', 'window']);
+const GLOBALS = new Set([
+    ...Object.getOwnPropertyNames(globalThis).filter((name) => /^(?!Promise$)[A-Z]/v.test(name)),
+    'Readonly',
+    'ReadonlyArray',
+    'ReadonlyMap',
+    'ReadonlySet',
+    'Worker',
+    'console',
+    'devicePixelRatio',
+    'document',
+    'fetch',
+    'globalThis',
+    'indexedDB',
+    'innerWidth',
+    'matchMedia',
+    'process',
+    'screen',
+    'scrollY',
+    'self',
+    'setTimeout',
+    'window',
+]);
 const OXLINT = fileURLToPath(new URL('bin/oxlint', import.meta.resolve('oxlint/package.json')));
 const PLUGIN = fileURLToPath(import.meta.resolve('oxlint-plugin-taraz'));
 const registry = new Map<string, readonly Sample[]>();

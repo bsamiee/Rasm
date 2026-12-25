@@ -89,6 +89,32 @@ const agrees = <A>(left: A | undefined, right: A | undefined): boolean => left =
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const hosts = defineRules(import.meta.url, {
+    'no-composed-eval': {
+        type: 'problem',
+        description: 'Report text run as code that is put together where it runs',
+        messages: { composed: 'This text is put together where it runs, so a value in it can become code. Run constant text and pass values as arguments, or take the whole text as a parameter', timer: 'A string given to `{{name}}` runs as code. Pass a function' },
+        check: {
+            Program: (_, program) => {
+                const isConstant = (text: Site): boolean => {
+                    const origin = program.origin(text);
+                    return typeof program.value(origin)?.value === 'string' || (origin?.type === 'BinaryExpression' && origin.operator === '+' && [origin.left, origin.right].every(isConstant));
+                };
+                const isWhole = (text: Site): boolean => {
+                    const origin = program.origin(text);
+                    return isConstant(origin) || (program.parameter(origin) !== undefined && program.isFixed(origin));
+                };
+                const run = (name: string) =>
+                    program
+                        .globals(new Set([name]))
+                        .flatMap(({ node }) => program.uses(node))
+                        .map((use) => (Nodes.owner(use, 'SequenceExpression', 'expressions')?.expressions.at(-1) === use ? use.parent : use))
+                        .flatMap((callee) => Nodes.call(callee) ?? Nodes.owner(callee, 'NewExpression', 'callee') ?? []);
+                const composed = ['eval', 'Function'].flatMap(run).map((node) => node.arguments.some((text) => !isWhole(text)) && { node, messageId: 'composed' as const });
+                const timers = ['setInterval', 'setTimeout'].flatMap((name) => run(name).map((node) => typeof program.value(node.arguments[0])?.value === 'string' && { node, messageId: 'timer' as const, data: { name } }));
+                return [composed, timers];
+            },
+        },
+    },
     'no-eval-worker': {
         type: 'problem',
         description: 'Report a worker built from source text',
@@ -118,7 +144,12 @@ const hosts = defineRules(import.meta.url, {
                 const targets = [...program.globals(new Set(EVENT_TARGETS)), ...body.flatMap((statement) => processes(program, statement)).map((node) => ({ node, name: 'process' }))];
                 const called = [
                     ...program.globals(new Set(DOM.keys())).map(({ node }) => [node, 'globalThis'] as const),
-                    ...targets.flatMap(({ node, name }) => program.uses(node).flatMap((use) => Nodes.access(use).member ?? []).map((member) => [member, name] as const)),
+                    ...targets.flatMap(({ node, name }) =>
+                        program
+                            .uses(node)
+                            .flatMap((use) => Nodes.access(use).member ?? [])
+                            .map((member) => [member, name] as const),
+                    ),
                 ];
                 const [removals, additions] = Map.groupBy(
                     called.flatMap(([callee, target]) => operation(program, callee, target)),

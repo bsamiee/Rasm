@@ -139,8 +139,8 @@ const exports = defineRules(import.meta.url, {
         description: 'Report a second path to a name declared in another module',
         messages: { reexport: 'Readers import from the module declaring the name, remove the second path to it' },
         check: {
-            ExportAllDeclaration: (node) => ({ node, messageId: 'reexport' }),
-            ExportNamedDeclaration: (node, program) => (node.source !== null || node.specifiers.some(({ local }) => program.definition(local)?.type === 'ImportBinding')) && { node, messageId: 'reexport' },
+            ExportAllDeclaration: (node) => node.parent.type === 'Program' && { node, messageId: 'reexport' },
+            ExportNamedDeclaration: (node, program) => node.parent.type === 'Program' && (node.source !== null || node.specifiers.some(({ local }) => program.definition(local)?.type === 'ImportBinding')) && { node, messageId: 'reexport' },
             Program: (_, program) =>
                 Exports.of(program).list.map(({ node, declared, binding, typeOnly }) => {
                     const isDefault = node.type === 'ExportDefaultDeclaration';

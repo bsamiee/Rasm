@@ -125,6 +125,7 @@ testRule('no-forwarded-member', {
 
 testRule('no-reexport', {
     valid: [
+        { name: 'accepts exports that type a host module', code: `declare module 'adobe:indesign' { export * from '#/objects'; export { app } from '#/host'; }` },
         { name: 'accepts a value derived from an import', code: `import { a } from 'x'; const b = a(); export { b };` },
         { name: 'accepts a named import exported as default', code: `import { config } from 'testing'; export default config;` },
     ],

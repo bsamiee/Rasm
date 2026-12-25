@@ -7,7 +7,7 @@ import { defineRules } from '#/define-rules';
 
 const SETTLERS = new Set(['catch', 'finally', 'then']);
 const PUBLISHES = { Queue: ['end', 'endUnsafe', 'fail', 'failCause', 'failCauseUnsafe', 'failUnsafe', 'offer', 'offerAll', 'offerAllUnsafe', 'offerUnsafe'] };
-const OPTIONS: Partial<Record<string, Partial<Record<string, number>>>> = { 'fs/promises': { readFile: 1 }, 'timers/promises': { setImmediate: 1, setTimeout: 2, wait: 1 } };
+const OPTIONS: Partial<Record<string, Partial<Record<string, number>>>> = { events: { once: 2 }, 'fs/promises': { readFile: 1, writeFile: 2 }, 'stream/promises': { finished: 1 }, 'timers/promises': { setImmediate: 1, setTimeout: 2, wait: 1 } };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -49,6 +49,18 @@ const watched = (program: Program, node: ESTree.CallExpression) => {
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const promises = defineRules(import.meta.url, {
+    'no-async-function': {
+        type: 'problem',
+        description: 'Report an async function whose steps Effect or a stream can hold',
+        messages: { steps: 'An async function runs its steps outside Effect. Return an Effect built with `Effect.gen`, and bridge each promise through `Effect.tryPromise`', elements: 'An async generator yields its elements outside Effect. Return a `Stream`, such as `Stream.paginate` or `Stream.fromAsyncIterable`' },
+        check: {
+            ':matches(ArrowFunctionExpression, FunctionDeclaration, FunctionExpression)[async=true]': (node: ESTree.ArrowFunctionExpression | ESTree.Function, program) => {
+                const isResult = (held: ESTree.Node): boolean => held.type === 'ReturnStatement' && held.argument !== null;
+                const hasResult = node.generator && node.body !== null && program.has(node.body, isResult, Nodes.isOwn);
+                return !hasResult && { node, messageId: node.generator ? 'elements' : 'steps' };
+            },
+        },
+    },
     'no-promise-in-callback': {
         type: 'problem',
         description: 'Report a promise settled by hand into an effect callback',

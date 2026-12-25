@@ -1,5 +1,5 @@
 import type { ESTree } from '@oxlint/plugins';
-import { Edits } from '#/ast/edits';
+import { Edits, type Pieces } from '#/ast/edits';
 import { Nodes } from '#/ast/nodes';
 import type { Program } from '#/ast/program';
 import { defineRules } from '#/define-rules';
@@ -7,6 +7,10 @@ import { defineRules } from '#/define-rules';
 // --- [VALUES] --------------------------------------------------------------------------
 
 const OPPOSITE: Partial<Record<ESTree.BinaryOperator, string>> = { '==': '!=', '!=': '==', '===': '!==', '!==': '===' };
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+type Group = ESTree.LogicalExpression & { readonly operator: '&&' | '||' };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -23,6 +27,40 @@ const opposite = (program: Program, test: ESTree.Expression) => {
     const text = test.type === 'BinaryExpression' ? OPPOSITE[test.operator] : undefined;
     const operator = test.type === 'BinaryExpression' ? program.source.getFirstTokenBetween(test.left, test.right, ({ value }) => value === test.operator) : null;
     return operator === null || text === undefined ? undefined : Edits.apply(program, test, [{ range: operator.range, text }]);
+};
+
+// --- [NEGATIONS]
+
+const isNot = (node: ESTree.Node | null): node is ESTree.UnaryExpression => node?.type === 'UnaryExpression' && node.operator === '!';
+
+const isGroup = (node: ESTree.Node | null): node is Group => node?.type === 'LogicalExpression' && node.operator !== '??';
+
+const testsTruth = (node: ESTree.Node): boolean => {
+    const { parent } = node;
+    const isTest = Nodes.is('ConditionalExpression', 'DoWhileStatement', 'ForStatement', 'IfStatement', 'WhileStatement')(parent) && parent.test === node;
+    return isTest || isNot(parent) || ((isGroup(parent) || parent?.type === 'ConditionalExpression') && testsTruth(parent));
+};
+
+const negations = (node: ESTree.Node): number => {
+    const own = isNot(node) ? 1 + negations(node.argument) : Number(node.type === 'BinaryExpression' && node.operator.startsWith('!='));
+    return isGroup(node) ? negations(node.left) + negations(node.right) : own;
+};
+
+const inverse = (program: Program, node: ESTree.Expression, isTruth: boolean, { label = '$', chain }: { readonly label?: string; readonly chain?: Group['operator'] } = {}): { readonly text: string; readonly pieces: Pieces; readonly negations: number; readonly operator?: Group['operator'] } => {
+    const bare = isNot(node) && (isTruth || Nodes.isBoolean(node.argument)) ? node.argument : undefined;
+    const piece = bare ?? opposite(program, node) ?? node;
+    const count = negations(node);
+    const whole = { text: piece === node ? `!${label}` : label, pieces: { [label]: piece }, negations: piece === node ? count + 1 : Math.abs(count - 1) };
+    const group = isGroup(node) ? node : undefined;
+    const operator = group?.operator === '&&' ? '||' : '&&';
+    const sides = group === undefined ? [] : [group.left, group.right].map((side, position) => inverse(program, side, isTruth, { label: `${label}${position}`, chain: group.operator }));
+    const parts = {
+        text: sides.map((side) => (side.operator === undefined || side.operator === operator ? side.text : `(${side.text})`)).join(` ${operator} `),
+        pieces: Object.fromEntries(sides.flatMap(({ pieces }) => Object.entries(pieces))),
+        negations: sides.reduce((total, side) => total + side.negations, 0),
+        operator,
+    } as const;
+    return group !== undefined && (group.operator === chain || parts.negations < whole.negations) ? parts : whole;
 };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -47,8 +85,21 @@ const conditions = defineRules(import.meta.url, {
             'ObjectExpression > SpreadElement[argument.type="ConditionalExpression"]': (node: ESTree.SpreadElement & { readonly argument: ESTree.ConditionalExpression }, program) => {
                 const { test, consequent, alternate } = node.argument;
                 const [holds, inverts] = [alternate, consequent].map((arm) => Nodes.as(arm, 'ObjectExpression')?.properties.length === 0);
-                const $test = holds === true ? test : opposite(program, test);
-                return (holds === true || inverts === true) && { node, messageId: 'empty', to: $test !== undefined && Nodes.isBoolean(test) ? Edits.to(program, node.argument, '$test && $fields', { $test, $fields: holds === true ? consequent : alternate }) : undefined };
+                const { text, pieces, operator } = holds === true ? { text: '$test', pieces: { $test: test }, operator: undefined } : inverse(program, test, false);
+                const $fields = holds === true ? consequent : alternate;
+                return (holds === true || inverts === true) && { node, messageId: 'empty', to: Nodes.isBoolean(test) ? Edits.to(program, node.argument, `${operator === '||' ? `(${text})` : text} && $fields`, { ...pieces, $fields }) : undefined };
+            },
+        },
+    },
+    'no-negated-group': {
+        type: 'suggestion',
+        description: 'Report `!` over a group whose parts read with fewer negations on their own',
+        messages: { negated: { fix: 'This group takes fewer negations once `!` goes to its parts. Negate each part, and swap `&&` with `||`' } },
+        check: {
+            'UnaryExpression[operator="!"][argument.type="LogicalExpression"]': (node: ESTree.UnaryExpression, program) => {
+                const { argument, parent } = node;
+                const parts = inverse(program, argument, testsTruth(node));
+                return !isNot(parent) && parts.negations < negations(node) && { node, messageId: 'negated', to: parts.text, captures: parts.pieces };
             },
         },
     },

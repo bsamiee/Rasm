@@ -24,7 +24,7 @@ const annotations = defineRules(import.meta.url, {
     },
     'no-readonly-wrapper': {
         type: 'problem',
-        description: 'Report `Readonly` around an inline array or tuple type',
+        description: 'Report `Readonly` around an inline tuple type or an array already marked `readonly`',
         messages: { sequence: { fix: 'Write the array or tuple as `readonly` directly' } },
         check: {
             'TSTypeReference[typeName.name="Readonly"][typeArguments.params.length=1]': (node, program) => {
@@ -33,7 +33,7 @@ const annotations = defineRules(import.meta.url, {
                 const isMarked = sequence?.type === 'TSTypeOperator' && sequence.operator === 'readonly';
                 const [open, close] = Nodes.owner(node, 'TSArrayType', 'elementType') !== undefined || Nodes.owner(node, 'TSIndexedAccessType', 'objectType') !== undefined ? ['(', ')'] : ['', ''];
                 return (
-                    (isMarked || sequence?.type === 'TSArrayType' || sequence?.type === 'TSTupleType') && {
+                    (isMarked || sequence?.type === 'TSTupleType') && {
                         node,
                         messageId: 'sequence',
                         to: [
