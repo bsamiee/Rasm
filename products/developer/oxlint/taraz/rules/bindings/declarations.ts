@@ -21,6 +21,8 @@ const LOCAL = { kind: 'local', ...VALUES };
 const PRIMITIVES: ReadonlySet<ESTree.TSType['type']> = new Set(['TSBigIntKeyword', 'TSBooleanKeyword', 'TSNeverKeyword', 'TSNullKeyword', 'TSNumberKeyword', 'TSObjectKeyword', 'TSStringKeyword', 'TSSymbolKeyword', 'TSUndefinedKeyword', 'TSUnknownKeyword', 'TSVoidKeyword']);
 const SIMPLE_SCHEMAS = { Schema: ['Array', 'Literal', 'Literals', 'NonEmptyArray', 'NullOr', 'Option', 'UndefinedOr', 'optional', 'optionalKey'] };
 const TABLE_RUNNERS = new Set(['each', 'for']);
+const TESTS = new Set(['endsWith', 'every', 'has', 'includes', 'some', 'startsWith', 'test']);
+const COMPARISONS: ReadonlySet<ESTree.BinaryExpression['operator']> = new Set(['!=', '!==', '<', '<=', '==', '===', '>', '>=', 'in', 'instanceof']);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -93,9 +95,16 @@ const unread = (program: Program, node: ESTree.Node, kind: 'expression' | 'type'
     return isEligible && !isHeld && { node: variable.identifiers[0] ?? node, messageId: 'singleUse' as const, data: { name: variable.name, kind }, to: kind === 'value' && !isQueried && isText ? Edits.inline(program, node, read) : undefined };
 };
 
+const isTest = (node: ESTree.Node): boolean =>
+    (node.type === 'BinaryExpression' && COMPARISONS.has(node.operator)) ||
+    (node.type === 'LogicalExpression' && [node.left, node.right].some(isTest)) ||
+    (node.type === 'UnaryExpression' && node.operator === '!') ||
+    (node.type === 'CallExpression' && node.callee.type === 'MemberExpression' && TESTS.has(Nodes.key(node.callee) ?? ''));
+
 const expression = (program: Program, node: ESTree.Node, held: Site) => {
     const body = Nodes.isCallable(held) && !held.generator ? Nodes.returned(held) : undefined;
-    return body !== undefined && !program.has(body, Nodes.is('ArrowFunctionExpression', 'ConditionalExpression', 'FunctionExpression')) && unread(program, node, 'expression');
+    const isPredicate = Nodes.is('TSBooleanKeyword', 'TSTypePredicate')(Nodes.isCallable(held) ? held.returnType?.typeAnnotation : undefined);
+    return body !== undefined && !isPredicate && !isTest(body) && !program.has(body, Nodes.is('ArrowFunctionExpression', 'ConditionalExpression', 'FunctionExpression')) && unread(program, node, 'expression');
 };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
