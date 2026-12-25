@@ -1,7 +1,7 @@
 import { assert, it } from '@effect/vitest';
 import { AutomationTools } from '@rasm/automation-tools/toolkit';
 import { Installation } from '@rasm/macos-automation/application/installation';
-import { Deferred, Effect, Fiber, Option, Record, Result, Schema, Struct, SubscriptionRef } from 'effect';
+import { Deferred, Effect, Fiber, Formatter, Option, Record, Result, Schema, Struct, SubscriptionRef } from 'effect';
 import { McpSchema } from 'effect/ai';
 import { SyntheticApplication } from '#/synthetic-application';
 
@@ -10,6 +10,7 @@ import { SyntheticApplication } from '#/synthetic-application';
 const decodeHandle = Schema.decodeUnknownEffect(Schema.Struct({ handle: Schema.String }));
 const decodeEarly = Schema.decodeUnknownEffect(Schema.Struct({ early: Schema.Struct({ tool: Schema.String, ended: Schema.JsonObject }) }));
 const decodeSubject = Schema.decodeUnknownEffect(Schema.Struct({ of: Schema.Struct({ description: Schema.String }) }));
+const decodeSteps = Schema.decodeUnknownEffect(Schema.Struct({ steps: Schema.StructWithRest(Schema.Struct({ minItems: Schema.Int }), [Schema.Record(Schema.String, Schema.Json)]) }));
 const isImage = Schema.is(McpSchema.ImageContent);
 
 // --- [FIXTURES] ------------------------------------------------------------------------
@@ -43,6 +44,15 @@ it.effect('adds each description given to the tool it names, and loads view alwa
             [view, diagnostics].map((tool) => tool?._meta?.['anthropic/alwaysLoad']),
             [true, undefined],
         );
+    }),
+);
+
+it.effect('states each kind of act step once in the schema a model reads', () =>
+    Effect.gen(function* () {
+        const { act } = yield* listed(AutomationTools.layer());
+        const { steps } = yield* decodeSteps(act?.inputSchema.properties);
+        const described = Formatter.formatJson(steps).split('Element or [x, y] point, with optional pen pressure and tilt');
+        assert.deepStrictEqual([steps.minItems, described.length - 1], [1, 1]);
     }),
 );
 

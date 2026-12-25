@@ -66,7 +66,6 @@ describe('Action.Step', () => {
         { raw: { ...POINTER, pointer: [13, -29, 0.5], by: [2, 1] }, expected: 'left press without by' },
         { raw: { ...POINTER, pointer: [13, -29, 1.01] }, expected: 'pointer' },
         { raw: { ...POINTER, pointer: [13, -29, 0.5, -1.01, 0] }, expected: 'pointer' },
-        { raw: { _tag: 'press', at: 5, action: 'AXRaise' }, expected: 'action other than AXRaise' },
         { raw: { _tag: 'press', at: 5, to: false, range: { location: 1, length: 2 } }, expected: 'to as text beside range' },
         { raw: { _tag: 'hold', modifiers: [], hold: 1 }, expected: 'modifiers' },
         { raw: { _tag: 'hold', modifiers: ['shift'], hold: 120_001 }, expected: 'hold' },

@@ -79,7 +79,6 @@ const Step = Schema.Union([
     ),
     gesture(Schema.Union([Target, Sample])).mapFields((fields) => ({ _tag: Schema.tag('pointer'), ...fields, windows: Element.WindowNumber.pipe(Schema.Array, Schema.optionalKey), from }), { unsafePreserveChecks: true }),
     Schema.TaggedStruct('press', { at: Target, action: Schema.optionalKey(Schema.String), to: Schema.optionalKey(Element.Value), range: Schema.optionalKey(Schema.Union([Element.TextRange, Schema.String])), from }).check(
-        Schema.makeFilter(({ action }) => action !== 'AXRaise', { expected: 'action other than AXRaise' }),
         Schema.makeFilter(({ to, range }) => range === undefined || to === undefined || Predicate.isString(to), { expected: 'to as text beside range' }),
     ),
     Schema.TaggedStruct('hold', { modifiers: Schema.NonEmptyArray(Shortcut.Modifier), hold: Span }),

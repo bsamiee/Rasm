@@ -1,6 +1,5 @@
 import { assert, it } from '@effect/vitest';
 import { assertNone, assertSome } from '@effect/vitest/utils';
-import { InterfaceIndex } from '@rasm/automation-tools/handle/interface-index';
 import { Target } from '@rasm/automation-tools/target';
 import { Instance } from '@rasm/macos-automation/application/instance';
 import { InstanceEvent } from '@rasm/macos-automation/application/instance-event';
@@ -30,7 +29,7 @@ const targeted = Effect.fnUntraced(function* (settle: Effect.Effect<void>, shown
     const { run, events, running } = yield* open({ read: (scope) => Effect.succeed(scope._tag === 'application' ? shown : { ...shown, elements: [] }) });
     const happen = (sequence: number, change: typeof InstanceEvent.fields.change.Type) => PubSub.publish(events, InstanceEvent.make({ instance: instance.instance, sequence, at: DateTime.makeUnsafe(sequence * 1000), change })).pipe(Effect.andThen(settle));
     yield* run(Target.set({ row: installation, instance: instance.instance }));
-    yield* run(InterfaceIndex.read(target));
+    yield* run(target.read());
     yield* happen(1, { _tag: 'started', name: installation.name, url: installation.url });
     const holding = Effect.fnUntraced(function* <E>(holds: Parameters<typeof Target.hold>[0], meanwhile: Effect.Effect<unknown, E>) {
         const [entered, release] = yield* Effect.all([Deferred.make<void>(), Deferred.make<void>()]);

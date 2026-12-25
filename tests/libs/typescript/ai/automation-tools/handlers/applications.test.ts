@@ -1,7 +1,7 @@
 import { assert, it } from '@effect/vitest';
 import { assertInstanceOf, assertTrue, assertUndefined } from '@effect/vitest/utils';
 import { AutomationToolsError } from '@rasm/automation-tools/errors';
-import { Applications } from '@rasm/automation-tools/handlers/applications';
+import { applications } from '@rasm/automation-tools/handlers/applications';
 import { Target } from '@rasm/automation-tools/target';
 import { Tools } from '@rasm/automation-tools/tools';
 import { ApplicationCatalog } from '@rasm/macos-automation/application/catalog.node';
@@ -17,7 +17,8 @@ import { SyntheticApplication } from '#/synthetic-application';
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const state = ServerHandle.use((handle) => handle.get(Target));
-const decodeLaunched = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Struct({ launched: Schema.JsonObject })));
+const decodeDictionary = Schema.decodeEffect(Schema.toCodecJson(Installation.Dictionary));
+const encodeApplications = Schema.encodeEffect(Tools.applications.successSchema);
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -33,7 +34,7 @@ const gallery = ApplicationCatalog.Application.make({ ...plain, url: new URL('fi
 it.effect('refuses to open documents whose default applications differ, naming the defaults and every application that opens them all', () =>
     Effect.gen(function* () {
         const { run } = yield* open({ client: { installationsOpening: ({ document }) => Effect.succeed({ installations: document.pathname.endsWith('.sketch') ? [installation, gallery] : [gallery, installation], unreadable: [] }) } });
-        const { value } = yield* run(Effect.flip(Applications.run({ action: 'open', documents: [new URL('file:///synthetic/draft.sketch'), new URL('file:///synthetic/palette.gallery')] })));
+        const { value } = yield* run(Effect.flip(applications({ action: 'open', documents: [new URL('file:///synthetic/draft.sketch'), new URL('file:///synthetic/palette.gallery')] })));
         assertInstanceOf(value, McpSchema.InvalidParams);
         assert.include(value.message, 'documents open by default in Sketchbook and Gallery');
         assert.include(value.message, 'every document opens in Sketchbook and Gallery');
@@ -65,7 +66,7 @@ it.effect('reopens an application when open is given the instance id of a proces
             Stream.filter((targets) => targets.some(({ held: target }) => Option.isNone(target))),
             Stream.runHead,
         );
-        const { value } = yield* run(Applications.run({ action: 'open', application: gone }));
+        const { value } = yield* run(applications({ action: 'open', application: gone }));
         assert('launched' in value);
         assert.strictEqual(value.target, relaunched.instance);
         assert.strictEqual(value.launched.created, true);
@@ -76,7 +77,7 @@ it.effect('targets a running instance by instance id without launching and activ
     Effect.gen(function* () {
         const activations = yield* Ref.make<readonly string[]>([]);
         const { run } = yield* open({ read: () => Effect.succeed({ sequence: 1, elements: [container(1, 'main', { title: 'Canvas', children: [] })] }), client: { activate: ({ instance: given }) => Ref.update(activations, Array.append(given)).pipe(Effect.as({ _tag: 'foreground' as const })) } });
-        const { value } = yield* run(Applications.run({ action: 'open', application: instance.instance, activate: true }));
+        const { value } = yield* run(applications({ action: 'open', application: instance.instance, activate: true }));
         assert('launched' in value);
         assert.strictEqual(value.target, instance.instance);
         assert.deepStrictEqual(value.activation, Result.succeed({ _tag: 'foreground' }));
@@ -114,7 +115,7 @@ it.effect('keeps the target of an open while the running list changes during it'
         });
         yield* Deferred.succeed(handles, { running, states });
         yield* SubscriptionRef.set(running, []);
-        const opened = yield* run(Applications.run({ action: 'open', application: 'Sketchbook' }));
+        const opened = yield* run(applications({ action: 'open', application: 'Sketchbook' }));
         assert('launched' in opened.value);
         assert.strictEqual(opened.value.target, instance.instance);
         const after = yield* run(state);
@@ -144,9 +145,9 @@ it.effect('refuses the target to a launch an open after it overtook', () =>
         });
         yield* SubscriptionRef.set(running, [instance, newer]);
         yield* run(Effect.void);
-        const older = yield* Effect.forkChild(run(Effect.flip(Applications.run({ action: 'open', application: installation.name, documents: [new URL('file:///synthetic/first.sketch')] }))));
+        const older = yield* Effect.forkChild(run(Effect.flip(applications({ action: 'open', application: installation.name, documents: [new URL('file:///synthetic/first.sketch')] }))));
         yield* Deferred.await(entered);
-        const recent = yield* run(Applications.run({ action: 'open', application: installation.name, documents: [new URL('file:///synthetic/second.sketch')] }));
+        const recent = yield* run(applications({ action: 'open', application: installation.name, documents: [new URL('file:///synthetic/second.sketch')] }));
         yield* Deferred.succeed(release, undefined);
         const refused = yield* Fiber.join(older);
         assertInstanceOf(refused.value, AutomationToolsError);
@@ -158,12 +159,13 @@ it.effect('refuses the target to a launch an open after it overtook', () =>
     }),
 );
 
-it.effect.each([false, true])('shows that an application was replaced on disk since its launch only where it was: %j', (replacedOnDisk) =>
+it.effect('prints what a launch found: a replaced installation, the reply of its open command, and each document that failed', () =>
     Effect.gen(function* () {
-        const { run } = yield* open({ launch: () => Effect.succeed({ _tag: 'launched' as const, instance: instance.instance, identifier: instance.identifier, created: true, replacedOnDisk, state: Option.some(instance.state), opened: Option.none(), failed: [] }) });
-        const opened = yield* run(Applications.run({ action: 'open', application: installation.name }));
-        const { launched } = yield* Effect.flatMap(Schema.encodeEffect(Schema.fromJsonString(Tools.applications.successSchema))(opened.value), decodeLaunched);
-        assert.deepStrictEqual(launched, { created: true, ...(replacedOnDisk && { replacedOnDisk }) });
+        const missing = AutomationError.of({ _tag: 'absent' }, 'draft.sketch');
+        const { run } = yield* open({ launch: () => Effect.succeed({ _tag: 'launched' as const, instance: instance.instance, identifier: instance.identifier, created: false, replacedOnDisk: true, state: Option.some(instance.state), opened: Option.some('board'), failed: [missing] }) });
+        const { value } = yield* run(applications({ action: 'open', application: installation.name, documents: [new URL('file:///synthetic/draft.sketch')] }));
+        const shown = yield* encodeApplications(value);
+        assert.deepStrictEqual(shown.launched, { replacedOnDisk: true, reply: 'board', failed: [{ _tag: 'AutomationError', reason: 'absent', values: [], message: missing.message }] });
     }),
 );
 
@@ -172,7 +174,7 @@ it.effect.each([false, true])('shows that an application was replaced on disk si
 it.effect('refuses to close when this handle opened nothing', () =>
     Effect.gen(function* () {
         const { run } = yield* open();
-        const { value } = yield* run(Effect.flip(Applications.run({ action: 'close' })));
+        const { value } = yield* run(Effect.flip(applications({ action: 'close' })));
         assertInstanceOf(value, McpSchema.InvalidParams);
         assert.include(value.message, 'no opened application running');
     }),
@@ -182,7 +184,7 @@ it.effect('refuses to close a copy of the application run from another place, na
     Effect.gen(function* () {
         const { run, running } = yield* open();
         yield* SubscriptionRef.set(running, [Instance.Watched.make(Struct.assign(instance, { instance: Instance.fields.instance.make('555@1'), url: new URL('file:///Volumes/Other/Sketchbook.app/') }))]);
-        const { value } = yield* run(Effect.flip(Applications.run({ action: 'close', application: 'Sketchbook' })));
+        const { value } = yield* run(Effect.flip(applications({ action: 'close', application: 'Sketchbook' })));
         assertInstanceOf(value, AutomationError);
         assert.strictEqual(value.reason._tag, 'notOpen');
         assert.deepStrictEqual(value.values, ['runs from file:///Volumes/Other/Sketchbook.app/, not opened by you']);
@@ -194,7 +196,7 @@ it.effect('reports a quit unanswered within the wait given as failed, the applic
         const asked = yield* Deferred.make<void>();
         const { run } = yield* open({ client: { quit: () => asked.pipe(Deferred.succeed<void>(undefined), Effect.andThen(Effect.never)) } });
         yield* run(Target.set({ row: installation, instance: instance.instance }));
-        const closing = yield* Effect.forkChild(run(Applications.run({ action: 'close', wait: Duration.seconds(5) })));
+        const closing = yield* Effect.forkChild(run(applications({ action: 'close', wait: Duration.seconds(5) })));
         yield* Deferred.await(asked);
         yield* TestClock.adjust('4999 millis');
         assertUndefined(closing.pollUnsafe());
@@ -214,7 +216,7 @@ it.effect('returns from close once the process that answered its quit leaves the
             const exited = Instance.State.cases.exited.make({ termination: { _tag: 'status', status: 0 } });
             const { run, running } = yield* open({ client: { quit: () => Effect.succeed({ state: exited }) } });
             yield* run(Target.set({ row: installation, instance: instance.instance }));
-            const closing = yield* Effect.forkChild(run(Applications.run({ action: 'close' })));
+            const closing = yield* Effect.forkChild(run(applications({ action: 'close' })));
             yield* settle;
             assertUndefined(closing.pollUnsafe());
             yield* SubscriptionRef.set(running, []);
@@ -248,11 +250,11 @@ it.effect('counts top-level installations and lists unregistered helpers only wh
             Struct.assign(reporter, { instance: Instance.fields.instance.make('987@654'), state: Instance.State.cases.running.make({ active: false, status: { _tag: 'responding' }, windows: [Struct.assign(reportWindow, { presented: false }), { ...reportWindow, number: reportWindow.number + 1, kind: 'menu' }] }) }),
         );
         yield* SubscriptionRef.set(running, [instance, reporter, idle]);
-        const counted = yield* run(Applications.run({}));
+        const counted = yield* run(applications({}));
         const found = ApplicationCatalog.Application.make({ ...plain, url: reporter.url, identifier: reporter.identifier, name: reporter.identifier, product: reporter.identifier, activationPolicy: 'accessory' });
         yield* SubscriptionRef.update(bundles, (rows) => ({ ...rows, [found.url.href]: found }));
         yield* SubscriptionRef.set(running, [instance, idle]);
-        const named = yield* run(Applications.run({ installed: true }));
+        const named = yield* run(applications({ installed: true }));
         assert('installed' in counted.value && 'installed' in named.value);
         assert.deepStrictEqual([counted.value.installed, named.value.installed], [2, ['Gallery']]);
         assert.deepStrictEqual(
@@ -270,26 +272,27 @@ it.effect('lists the applications that open a document, and refuses a document n
     Effect.gen(function* () {
         const { run } = yield* open({ catalog: { byBundle: Effect.succeed({ [installation.url.href]: installation, [gallery.url.href]: gallery }) }, client: { installationsOpening: ({ document }) => Effect.succeed({ installations: document.pathname.endsWith('.sketch') ? [installation] : [], unreadable: [] }) } });
         const draft = new URL('file:///synthetic/draft.sketch');
-        const { value } = yield* run(Applications.run({ documents: [draft] }));
+        const { value } = yield* run(applications({ documents: [draft] }));
         assert('applications' in value);
         assert.deepStrictEqual(
             value.applications.map(({ name, opens }) => [name, opens]),
             [['Sketchbook', [draft]]],
         );
-        const refused = yield* run(Effect.flip(Applications.run({ documents: [new URL('file:///synthetic/unknown.xyz')] })));
+        const refused = yield* run(Effect.flip(applications({ documents: [new URL('file:///synthetic/unknown.xyz')] })));
         assertTrue(Predicate.isTagged(refused.value, 'SearchError'));
     }),
 );
 
 // --- [DESCRIBING]
 
-it.effect('describes the parameters the open command of an application takes', () =>
+it.effect('prints the parameters of an open command as the dictionary of TextEdit states them', () =>
     Effect.gen(function* () {
-        const profile = { name: 'profile', code: 'prof', types: ['text'], list: false, enumerators: [] };
-        const { run } = yield* open({ client: { dictionary: () => Effect.succeed(Installation.Dictionary.make({ suite: [], command: [], class: [], 'record-type': [], 'value-type': [], enumeration: [], open: Option.some({ name: 'open', code: 'aevtodoc', parameters: [profile] }) })) } });
-        const { value } = yield* run(Applications.run({ application: 'Sketchbook' }));
-        assert('installation' in value);
-        assert.deepStrictEqual([value.opening, value.unread], [[profile], []]);
+        const parameters = [{ name: 'direct', code: '----', types: ['file'], list: true, enumerators: [] }];
+        const dictionary = yield* decodeDictionary({ suite: [{ name: 'Standard Suite', code: 'core' }], class: [], 'record-type': [], 'value-type': [], enumeration: [], command: [{ name: 'open', code: 'aevtodoc', parameters }], open: { name: 'open', code: 'aevtodoc', parameters } });
+        const { run } = yield* open({ client: { dictionary: () => Effect.succeed(dictionary) } });
+        const { value } = yield* run(applications({ application: 'Sketchbook' }));
+        const shown = yield* encodeApplications(value);
+        assert.deepStrictEqual(shown.opening, parameters);
     }),
 );
 
@@ -300,7 +303,7 @@ it.effect.each([
     Effect.gen(function* () {
         const row = ApplicationCatalog.Application.make({ ...gallery, scriptable });
         const { run } = yield* open({ catalog: { find: () => Effect.succeed(row) }, client: { dictionary: () => AutomationError.of({ _tag: 'absent' }, 'dictionary') } });
-        const { value } = yield* run(Applications.run({ application: 'Gallery' }));
+        const { value } = yield* run(applications({ application: 'Gallery' }));
         assert('installation' in value);
         assert.deepStrictEqual(value.unread.map(Struct.get('message')), unread);
     }),

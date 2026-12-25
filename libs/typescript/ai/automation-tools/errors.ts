@@ -9,7 +9,7 @@ class AutomationToolsError extends ReasonError.tagged<AutomationToolsError>()(
         NoTarget: { next: Schema.String, status: Schema.optionalKey(Schema.String), showing: Schema.NonEmptyArray(Schema.String).pipe(Schema.optionalKey) },
         TargetPreempted: {},
         StaleImage: { windows: Schema.NonEmptyArray(Schema.Finite) },
-        WatchEnded: { beforeReady: Schema.Boolean },
+        WatchEnded: {},
         NotInterned: {},
         Unsupported: { capability: Schema.Literals(['linkedSource', 'renderer']) },
     },

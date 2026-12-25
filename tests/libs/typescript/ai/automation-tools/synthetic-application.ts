@@ -1,7 +1,8 @@
 import { layerAead, layerSecureRandom } from '@effect/platform-node/NodeCrypto';
 import { layer } from '@effect/platform-node/NodeFileSystem';
-import { Notices } from '@rasm/automation-tools/handle/notices';
-import { View } from '@rasm/automation-tools/handlers/view';
+import { ApplicationInterface } from '@rasm/automation-tools/handle/application-interface';
+import { notices } from '@rasm/automation-tools/handle/notices';
+import { ShownImages } from '@rasm/automation-tools/handle/shown-images';
 import { Target } from '@rasm/automation-tools/target';
 import { Host } from '@rasm/darwin/host';
 import { ApplicationCatalog } from '@rasm/macos-automation/application/catalog.node';
@@ -58,7 +59,7 @@ const instance = Instance.Watched.make({
     listeningPorts: Result.succeed([]),
 });
 const frame: typeof Capture.Frame.Type = Capture.Frame.make({ png: Uint8Array.of(137, 80, 78, 71), width: 120, height: 80, frame: window.frame, windows: [window.number], backingStore: true });
-const target = { row: installation, live: instance };
+const target = new ApplicationInterface({ row: installation, live: instance });
 const stats = ({ first = '2026-01-01T00:00:00Z', ...stated }: { readonly first?: string; readonly verified?: string } = {}) => ({ seen: 1, missed: 0, first, last: first, revision: first, persistent: true, unexplained: [], ...stated });
 const remembered = (text: string, stated?: Parameters<typeof stats>[0]) => ({ kind: 'action', role: 'AXButton', positional: false, label: { text }, stats: stats(stated) });
 const unexpected = () => Effect.die(new Error('unexpected host call'));
@@ -80,11 +81,11 @@ const SyntheticApplication: {
         readonly catalog?: Partial<ApplicationCatalog['Service']>;
         readonly launch?: AutomationClient['Service']['launch'];
         readonly restored?: { readonly handle: string; readonly body: typeof ServerHandleStore.Record.Type };
-        readonly install?: Layer.Layer<never, Error, AutomationClient | ApplicationCatalog | Host | Cli | Path.Path | FileSystem.FileSystem | Context.Service.Identifier<typeof View.Side> | Server | McpServer.McpServer | McpServer.McpRequest.From<'Requires', ServerHandle>>;
+        readonly install?: Layer.Layer<never, Error, AutomationClient | ApplicationCatalog | Host | Cli | Path.Path | FileSystem.FileSystem | Context.Service.Identifier<typeof ShownImages.LongestSide> | Server | McpServer.McpServer | McpServer.McpRequest.From<'Requires', ServerHandle>>;
     }) => Effect.Effect<
         {
             readonly run: <A, E>(
-                task: Effect.Effect<A, E, Server | ServerHandle | AutomationClient | ApplicationCatalog | InterfaceMap | Host | Cli | Path.Path | Context.Service.Identifier<typeof View.Side> | SecureRandom.SecureRandom>,
+                task: Effect.Effect<A, E, Server | ServerHandle | Layer.Success<typeof Target.layer> | AutomationClient | ApplicationCatalog | InterfaceMap | Host | Cli | Path.Path | Context.Service.Identifier<typeof ShownImages.LongestSide> | SecureRandom.SecureRandom>,
             ) => Effect.Effect<{ readonly value: A; readonly result: McpSchema.CallToolResult }, E | Error | McpSchema.McpErrorBase>;
             readonly client: McpTest.Client;
             readonly running: SubscriptionRef.SubscriptionRef<readonly Instance[]>;
@@ -176,24 +177,24 @@ const SyntheticApplication: {
             Context.add(Host, host),
             Context.add(Path.Path, path),
             Context.add(SecureRandom.SecureRandom, random),
-            Context.add(View.Side, 640),
+            Context.add(ShownImages.LongestSide, 640),
             Context.add(Cli, { logs: '/synthetic/logs', state, cache: (owner, kind) => `${owner}/${kind}`, user: { username: 'artist', homedir: '/Users/artist' } }),
         );
-        const pending = yield* Queue.unbounded<Effect.Effect<void, never, ServerHandle | Server>>();
+        const pending = yield* Queue.unbounded<Effect.Effect<void, never, ServerHandle | Server | Layer.Success<typeof Target.layer>>>();
         const handler = Effect.gen(function* () {
             yield* Effect.flatten(Queue.take(pending));
             return { complete: true };
         });
         const service = yield* Deferred.make<Server['Service']>();
         const registration = Layer.unwrap(
-            Effect.all([Server, Effect.context<Server>()]).pipe(
+            Effect.all([Server, Effect.context<Server | Layer.Success<typeof Target.layer>>()]).pipe(
                 Effect.tap(([server]) => Deferred.succeed(service, server)),
                 Effect.map(([, built]) => Layer.effectDiscard(ToolCall.register(Probe)).pipe(Layer.provide(Probe.toLayer({ probe: () => Effect.updateContext(handler, (request) => Context.merge(built, request)) })))),
             ),
         );
         const app =
             install === undefined
-                ? Layer.merge(registration, Notices.layer).pipe(Layer.provide(Target.layer), Layer.provide(Layer.succeedContext(services)))
+                ? Layer.merge(registration, notices).pipe(Layer.provide(Target.layer), Layer.provide(Layer.succeedContext(services)))
                 : Layer.merge(Server.use((server) => Deferred.succeed(service, server)).pipe(Layer.effectDiscard), install).pipe(Layer.provide([Layer.succeedContext(services), layer]));
         const scheme = yield* Server.scheme('test-automation');
         const persisted = Layer.effect(ServerHandleStore, Jwk.generateSecret('dir').pipe(Effect.map((secret) => ServerHandleStore.of({ open: () => Effect.succeed({ secret, sequence: 0, entries: restored === undefined ? [] : [restored], sync: () => Effect.void }) })))).pipe(
@@ -209,7 +210,7 @@ const SyntheticApplication: {
             { protocols: [McpProtocol.v2025_11_25] },
         );
         const handle = yield* Ref.make<string | undefined>(restored?.handle);
-        const run = Effect.fnUntraced(function* <A, E>(task: Effect.Effect<A, E, Server | ServerHandle | AutomationClient | ApplicationCatalog | InterfaceMap | Host | Cli | Path.Path | Context.Service.Identifier<typeof View.Side> | SecureRandom.SecureRandom>) {
+        const run = Effect.fnUntraced(function* <A, E>(task: Effect.Effect<A, E, Server | ServerHandle | Layer.Success<typeof Target.layer> | AutomationClient | ApplicationCatalog | InterfaceMap | Host | Cli | Path.Path | Context.Service.Identifier<typeof ShownImages.LongestSide> | SecureRandom.SecureRandom>) {
             const done = yield* Deferred.make<Exit.Exit<A, E>>();
             const action = task.pipe(
                 Effect.provideContext(services),

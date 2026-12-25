@@ -82,7 +82,7 @@ Target and attachment decide what an agent hears.
 - Active observation sets `AXManualAccessibility` where an application accepts it, and passive observation clears it
 - Other attached instances use passive observation, which registers Accessibility notifications for window, sheet, and drawer creation
 - Passive sessions read a window when the window server reports it, which is how they see a new dialog
-- `Watches` in `target.ts` holds one watch per attached running instance, switches its mode as handles change, and releases it when unattached
+- `handle/target-watches.ts` holds one watch per attached running instance, switches its mode as handles change, and releases it when unattached
 - Failed watches reach every handle attaching the instance as a notice
 
 Notices reaching a handle depend on its target and attachments:
@@ -100,7 +100,7 @@ Dialogs in an attached application other than the target name `applications open
 `act` sends a step to the selected application and returns the evidence it received:
 - Select an Accessibility action when available. For canvas input, pass the `image` ID returned by `view` as `space`. Use `in` to select a window
 - `act`, `view` rectangles, and `inspect` point queries share the same pixel transform. Set `space: "screen"` for absolute screen points
-- Image points fail with `StaleImage` once their window moves, resizes, or closes, and an omitted `space` takes the window's latest image
+- Image points fail with `StaleImage` once their window moves, resizes, or closes, and an omitted `space` takes the last image of the whole window, else the newest rectangle of it
 - `inspect` with `at: [x, y]` reports role, attributes, and actions of the Accessibility hit, and `act` takes its session reference
 - Set `through: "window"` to exclude temporary window promotion. Set `from: "focused"` to request it when the target needs local focus
 - Background focus, chrome buttons, `Cmd+<key>`, and Chromium `contenteditable` route through `InputRoute.withActivation` or keyboard entry

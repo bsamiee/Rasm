@@ -1,4 +1,4 @@
-import { Array, Filter, Function, Record, Schema, Struct } from 'effect';
+import { Array, Filter, Function, Option, Record, Schema, Struct } from 'effect';
 import { AutomationError } from '#/errors';
 import { Element } from '#/interface/element';
 import { omitDefault } from '#/omit-default';
@@ -8,9 +8,11 @@ import { omitDefault } from '#/omit-default';
 const spent = {
     ...Struct.Record(['user', 'system', 'runnable', 'pageWait', 'performanceUser', 'performanceSystem', 'secureSystem', 'performanceSecureSystem', 'billedSystem', 'servicedSystem', 'childUser', 'childSystem', 'childElapsed'], Schema.DurationFromMillis),
     cpuByQoS: Schema.Record(Schema.String, Schema.DurationFromMillis),
-    ...Struct.Record(['diskBytesRead', 'diskBytesWritten', 'logicalBytesWritten'], Schema.ByteSizeFromNumber),
+    diskBytesRead: Schema.ByteSizeFromNumber,
     ...Struct.Record(
         [
+            'diskBytesWritten',
+            'logicalBytesWritten',
             'pageins',
             'pageCacheHits',
             'faults',
@@ -118,6 +120,14 @@ class Instance extends Schema.Opaque<Instance>()(
     static readonly QuitMode = Schema.Literals(['asking', 'saving', 'discarding', 'forcing']);
     static readonly ObservationMode = Schema.Literals(['passive', 'active']);
     static readonly Watched = Instance.pipe(Schema.refine((instance): instance is Instance & { readonly language: string } => instance.language !== undefined, { expected: 'instance with language' }));
+    static readonly windows = State.matchOrElse({ running: Struct.get('windows') }, Array.empty);
+    static readonly frontWindow = (state: typeof State.Type) => {
+        const shown = Instance.windows(state).filter(({ presented, kind }) => presented && kind !== 'menu');
+        return Option.orElse(
+            Array.findFirst(shown, ({ prompting, kind }) => prompting || kind === 'window'),
+            () => Array.head(shown),
+        );
+    };
     static readonly byInstance = Function.memoize((rows: readonly Instance[]) => Record.fromIterableBy(rows, Struct.get('instance')));
     static readonly isAlive = ({ state }: Pick<Instance, 'state'>) => state._tag !== 'exited';
     static readonly running = Function.memoize((rows: readonly Instance[]) => Record.filter(Instance.byInstance(rows), Instance.isAlive));

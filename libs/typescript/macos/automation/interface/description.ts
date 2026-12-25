@@ -227,7 +227,7 @@ class InterfaceDescription extends Schema.Opaque<InterfaceDescription>()(
         const texts = paths.map((path) => encodePath(path));
         const refs = yield* intern(texts).pipe(
             Effect.filterOrFail(
-                (held) => held.length >= paths.length,
+                (held) => held.length === paths.length,
                 (held) => new Cause.NoSuchElementError(`intern returned ${held.length} references for ${paths.length} locators`),
             ),
         );

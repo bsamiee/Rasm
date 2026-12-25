@@ -48,7 +48,7 @@ const reline = (line: (at: number) => Option.Option<number>) => (error: ObjectMo
 const makeScriptRunner = Effect.fnUntraced(function* (links: { readonly peers: Effect.Effect<readonly EvaluationPeer[]>; readonly changes: Stream.Stream<readonly EvaluationPeer[]> }, identifier: string) {
     const [server, declarations, platform] = yield* Effect.all([AutomationClient, Declarations, Effect.map(Effect.context<FileSystem.FileSystem | Path.Path>(), Context.pick(FileSystem.FileSystem, Path.Path))]);
     const dictionaries = yield* Cache.makeWith(({ href }: { readonly href: string; readonly version: Option.Option<string> }) => server.dictionary({ url: new URL(href) }), { capacity: 128, timeToLive: (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero) });
-    return Effect.fnUntraced(function* ({ row, live }: Effect.Success<typeof Target.current>, code: string) {
+    return Effect.fnUntraced(function* ({ row, live }: Pick<Effect.Success<typeof Target.current>, 'row' | 'live'>, code: string) {
         const [peers, { returnEarly }] = yield* Effect.all([links.peers, ToolCall]);
         const serving = (peer: EvaluationPeer) => UxpPeer.runsIn(row)(peer.identity) && peer.serves(UxpPeer.Evaluate);
         const found = yield* Option.match(Array.findFirst(peers, serving), {

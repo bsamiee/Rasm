@@ -1,6 +1,7 @@
 import { assert, describe, it } from '@effect/vitest';
 import { assertInstanceOf } from '@effect/vitest/utils';
 import { AutomationError } from '@rasm/macos-automation/errors';
+import { AutomationRpcs } from '@rasm/macos-automation/rpcs';
 import { SearchError } from '@rasm/search/errors';
 import { ErrorReporter, Result, Schema } from 'effect';
 
@@ -95,6 +96,14 @@ describe('AutomationError.Result', () => {
         const failure = Schema.decodeSync(unknown, STRICT)({ $error: ABSENT_JSON }).pipe(Result.flip, Result.getOrThrow);
         assertInstanceOf(failure, AutomationError);
         assert.strictEqual(failure.message, 'window absent');
+    });
+
+    it.each([
+        { name: 'a session whose every field has a default', value: AutomationRpcs.Session, failure: { reason: 'screenLocked' }, message: '{"reason":"screenLocked"}' },
+        { name: 'text', value: Schema.String, failure: 'locked', message: 'locked' },
+    ])('keeps a failure it cannot read a failure, over $name', ({ value, failure, message }) => {
+        const read = Schema.decodeSync(Schema.toCodecJson(AutomationError.Result(value)))({ $error: failure }).pipe(Result.flip, Result.getOrThrow);
+        assert.strictEqual(read.message, message);
     });
 
     it('reads $error beside other keys as a value', () => {

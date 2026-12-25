@@ -110,7 +110,7 @@ const Strain = Host.Pressure.mapFields(
     }),
 );
 const condition = { session: Schema.optionalKey(AutomationRpcs.Session), pressure: Schema.optionalKey(AutomationError.Result(Strain)) };
-class ShownFrame extends Schema.Opaque<ShownFrame>()(Capture.Frame.mapFields((fields) => ({ ...Struct.omit(fields, ['png']), image: Schema.optionalKey(Image).annotate({ description: 'Pixel coordinates in this image can be passed to space' }) }))) {}
+const ShownFrame = Capture.Frame.mapFields((fields) => ({ ...Struct.omit(fields, ['png']), image: Schema.optionalKey(Image).annotate({ description: 'Pixel coordinates in this image can be passed to space' }) }));
 
 const Label = Schema.Union([Schema.String, Element.cases.control.fields.label.schema]).pipe(
     Schema.decodeTo(Schema.toType(Element.cases.control.fields.label.schema), SchemaTransformation.transform({ decode: (given) => (Predicate.isString(given) ? { text: given } : given), encode: (label) => (label.source === undefined ? label.text : label) })),
@@ -154,7 +154,7 @@ const isIdentified = Schema.is(Shown.pick(['document', 'object']));
 const isObject = Schema.is(Shown.pick(['object']));
 const isRectangle = Schema.is(Rectangle);
 
-const parameters = <Shown extends Schema.Literals<readonly string[]>>(shown: Shown) => {
+const parameters = (shown: Schema.Literals<readonly (typeof Shown.literals)[number][]>) => {
     const named = shown.literals.filter(isIdentified);
     const objects = named.some(isObject);
     return Schema.Struct({
@@ -213,7 +213,7 @@ const applications = Tool.make('applications', {
     .annotate(Server.Instructions, ['Start with applications, open sets the target of later calls.', 'Results open with events, dialogs, hangs, and exits of attached applications since the last call.']);
 const view = Tool.make('view', {
     description: 'Shows windows, elements, documents, or rectangles as images or key frames. Use the returned image ID for pixel coordinates.',
-    parameters: parameters(Shown.pick(['front', 'all', 'document'])),
+    parameters: parameters(Shown),
     success: Schema.Struct({
         captures: omitDefault(Schema.Array(Capture.Outcome.mapFields(Struct.assign({ instance: Schema.optionalKey(Instance.fields.instance), frames: Schema.Array(AutomationError.Result(ShownFrame)), movie: Schema.optionalKey(Schema.URL) }))), []),
         elements: omitDefault.optional(Schema.Array(ShownElement), []),
@@ -256,8 +256,7 @@ const inspect = Tool.make('inspect', {
 
 const Tools = {
     applications,
-    view,
-    viewWithObject: view.setParameters(parameters(Shown)),
+    view: (rendersObjects: boolean) => view.setParameters(parameters(Schema.Literals(Shown.literals.filter((shown) => rendersObjects || shown !== 'object')))),
     inspect,
     clipboard: Tool.make('clipboard', {
         description: 'Reads the clipboard with the reference a press step takes as to, copying its text',
@@ -277,9 +276,11 @@ const Tools = {
         success: Schema.Struct({
             steps: Schema.Array(Schema.Struct({ index: Schema.Natural, opener: omitDefault(Schema.Boolean, false), outcome: Action.Outcome.fields.outcomes.value })),
             diagnosis: Action.Outcome.fields.diagnosis.schema.pipe(Schema.revealCodec, Schema.optionalKey),
-            ...Struct.pick(Action.Outcome.fields, ['state', 'written', 'pasteboardChange', 'released']),
+            ...Struct.pick(Action.Outcome.fields, ['state', 'pasteboardChange', 'released']),
+            written: Schema.URL.pipe(Schema.Array, Schema.optionalKey),
             pasteboard: Schema.optionalKey(AutomationError.Result(Pasteboard)),
-            frames: Schema.optionalKey(AutomationError.Result(Schema.Array(ShownFrame))),
+            frames: omitDefault.optional(Schema.Array(ShownFrame), []),
+            unread: omitDefault.optional(Schema.Array(AutomationError.Thrown).annotate({ description: 'Written files or key frames of a part of the run that could not be read, beside those that could' }), []),
             movies: omitDefault.optional(Schema.Array(Schema.URL), []),
             events: omitDefault(Schema.Array(InstanceEvent.fields.change), []),
             ...condition,
@@ -340,4 +341,4 @@ const Tools = {
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { ShownElement, ShownFrame, Tools };
+export { Tools };

@@ -3,7 +3,7 @@ import { Workload } from '@rasm/bench/workload';
 import { Instance } from '@rasm/macos-automation/application/instance';
 import { Element } from '@rasm/macos-automation/interface/element';
 import { InterfaceMap, InterfaceMapEntry } from '@rasm/macos-automation/interface/map.node';
-import { Array, HashMap, Option, Record, Schema } from 'effect';
+import { Array, Option, Record, Schema } from 'effect';
 import { assert, describe, it } from 'vitest';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
@@ -14,12 +14,10 @@ const STATS = { seen: 1, missed: 0, first: '2026-12-01T10:00:00.000Z', last: '20
 
 const control = (index: number) => ({ kind: 'text', label: { text: `Field ${index}` }, section: `Panel ${Math.floor(index / 50)}` }) as const;
 
-const pathOf = (title: string, index: number) => `${title} > ${control(index).section} > ${control(index).label.text}`;
-
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 
 describe('@rasm/automation-tools', () => {
-    it('locator lookup and recall over a captured interface', async ({ bench }) => {
+    it('locator lookup over a captured interface', async ({ bench }) => {
         await Workload.measure(
             bench,
             [1000, 10_000].map(
@@ -28,10 +26,9 @@ describe('@rasm/automation-tools', () => {
                         count,
                         {
                             count,
-                            captured: {
-                                instance: Instance.fields.instance.make('4242@1'),
-                                tree: { sequence: 1, elements: [Element.cases.container.make({ ref: 1, ...OPENED, kind: 'panel', children: Array.makeBy(count, (index) => Element.cases.control.make({ ref: index + 2, locator: `live-${index}`, ...control(index) })) })] },
-                                map: new InterfaceMap({
+                            captured: InterfaceIndex.unread(
+                                Instance.fields.instance.make('4242@1'),
+                                new InterfaceMap({
                                     application: InterfaceMap.empty.application,
                                     containers: {
                                         [CLOSED.locator]: Schema.decodeSync(InterfaceMapEntry)({
@@ -40,32 +37,20 @@ describe('@rasm/automation-tools', () => {
                                         }),
                                     },
                                 }),
-                                snapshots: HashMap.empty(),
-                                unvisited: HashMap.empty(),
-                                routes: HashMap.empty(),
-                                filled: HashMap.empty(),
-                            } satisfies ConstructorParameters<typeof InterfaceIndex>[0],
+                                [Element.cases.container.make({ ref: 1, ...OPENED, kind: 'panel', children: Array.makeBy(count, (index) => Element.cases.control.make({ ref: index + 2, locator: `live-${index}`, ...control(index) })) })],
+                            ),
                         },
                     ] as const,
             ),
             (workload) => [
                 workload('InterfaceIndex.locate elements', {
-                    work: ({ count, captured }) => InterfaceIndex.locate(new InterfaceIndex(captured), `live-${count - 1}`),
+                    work: ({ count, captured }) => new InterfaceIndex(captured).locate(`live-${count - 1}`),
                     verify: (nodes, { count }) =>
                         assert.deepStrictEqual(
                             nodes.map(({ live, element, path }) => [live, 'ref' in element ? element.ref : undefined, Option.getOrNull(path)]),
-                            [[true, count + 1, pathOf(OPENED.title, count - 1)]],
+                            [[true, count + 1, `${OPENED.title} > ${control(count - 1).section} > ${control(count - 1).label.text}`]],
                         ),
                     digest: (nodes) => nodes.map(({ path }) => Option.getOrNull(path)),
-                }),
-                workload('InterfaceIndex.recall elements', {
-                    work: ({ captured }) => InterfaceIndex.recall(new InterfaceIndex(captured), CLOSED.locator),
-                    verify: (nodes, { count }) =>
-                        assert.deepStrictEqual(
-                            nodes.map(({ live, token }) => [live, Option.getOrNull(token)]),
-                            Array.makeBy(count, (index) => [false, pathOf(CLOSED.title, index)]),
-                        ),
-                    digest: (nodes) => nodes.map(({ token }) => Option.getOrNull(token)),
                 }),
             ],
         );
