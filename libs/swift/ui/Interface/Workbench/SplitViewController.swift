@@ -115,6 +115,8 @@ private final class WorkbenchNodeSplitController: NSSplitViewController {
         divider.accessibilityStepFraction = metrics.dividerAccessibilityStep
     }
 
+    func prefer(_ ratio: Double) { zip(splitViewItems, [ratio, 1 - ratio]).forEach { item, share in item.preferredThicknessFraction = share } }
+
     func position(at ratio: Double, collapsing branch: Int?) {
         let first = splitViewItems[0]
         let second = splitViewItems[1]
@@ -296,7 +298,7 @@ final class WorkbenchSplitViewController<Pane: Hashable & Sendable, Content: Vie
         }
         controller.divider.onCommit = { [weak self, weak controller] state in
             switch (self, controller) {
-            case (let host?, let controller?): host.commitDivider(splitID: split.id, state: state, available: controller.availableExtent)
+            case (let host?, let controller?): host.commitDivider(splitID: split.id, state: state, in: controller)
             default: break
             }
         }
@@ -596,6 +598,7 @@ final class WorkbenchSplitViewController<Pane: Hashable & Sendable, Content: Vie
                 }
             let start = prior?.ratio ?? split.ratio
             host.position(at: start + (split.ratio - start) * progress, collapsing: collapsed)
+            host.prefer(split.ratio)
             position(split.first, previous: prior?.first, in: host.splitViewItems[0].viewController, progress: progress)
             position(split.second, previous: prior?.second, in: host.splitViewItems[1].viewController, progress: progress)
         default: break
@@ -628,7 +631,8 @@ final class WorkbenchSplitViewController<Pane: Hashable & Sendable, Content: Vie
         item.isSpringLoaded = item.canCollapse
     }
 
-    private func commitDivider(splitID: UUID, state: WorkbenchDividerSplitView.DividerState, available: CGFloat) {
+    private func commitDivider(splitID: UUID, state: WorkbenchDividerSplitView.DividerState, in controller: WorkbenchNodeSplitController) {
+        let available = controller.availableExtent
         let collapsed: SplitTree<Pane>.Branch? =
             switch state.collapsedIndex {
             case 0: .first
@@ -645,7 +649,8 @@ final class WorkbenchSplitViewController<Pane: Hashable & Sendable, Content: Vie
                 tree = next
                 switch collapsed {
                 case nil where !SplitTree<Pane>.ratioLimits.contains(ratio): applySplitPositions()
-                default: break
+                case nil: controller.prefer(ratio)
+                case .first, .second: break
                 }
                 onTreeChanged?(next)
             case true: ()

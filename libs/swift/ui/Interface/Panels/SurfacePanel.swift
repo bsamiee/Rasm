@@ -726,6 +726,7 @@ private struct EditingRegionReader: ViewModifier {
         panel.allowsMainFocus = profile.allowsMainWindow
         panel.ignoresMouseEvents = ignoresPointerInput
         panel.hidesOnDeactivate = profile.hidesOnDeactivate
+        panel.worksWhenModal = profile.worksWhenModal
         panel.allowsToolTipsWhenApplicationIsInactive = profile.allowsInactiveToolTips
         panel.acceptsMouseMovedEvents = profile.prefersMouseMovedEvents
         panel.hasShadow = profile.chrome.hasShadow
