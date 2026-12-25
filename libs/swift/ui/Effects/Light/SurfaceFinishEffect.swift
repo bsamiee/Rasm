@@ -1,6 +1,7 @@
 public import CoreGraphics
-public import EffectsLayout
+internal import EffectsLayout
 internal import Interface
+internal import MemberwiseInit
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -27,7 +28,7 @@ internal enum FinishFunction: String, EffectFunction {
     }
 }
 
-public enum SurfaceFinishEffect: DrawnEffect {
+public enum SurfaceFinishEffect {
     public enum Position: Equatable, Sendable {
         case fixed(UnitPoint)
         case pointer(resting: UnitPoint = .center)
@@ -42,11 +43,11 @@ public enum SurfaceFinishEffect: DrawnEffect {
         }
 
         fileprivate func resolve(_ context: EffectContext) -> SIMD2<Float> {
-            let interaction = context.interaction
-            let point: UnitPoint =
+            let point =
                 switch self {
-                case .pointer where interaction.isActive, .drag where interaction.isPressed: UnitPoint(x: interaction.normalizedLocation.x, y: interaction.normalizedLocation.y)
-                case .fixed(let point), .pointer(let point), .drag(let point): point
+                case .fixed(let point): point
+                case .pointer(let resting): context.interaction.location(resting: resting)
+                case .drag(let resting): context.interaction.location(resting: resting, whilePressed: true)
                 }
             return SIMD2(Float(point.x.isFinite ? min(max(point.x, 0), 1) : 0.5), Float(point.y.isFinite ? min(max(point.y, 0), 1) : 0.5))
         }
@@ -82,95 +83,188 @@ public enum SurfaceFinishEffect: DrawnEffect {
         }
     }
 
-    case foil(
-        variant: FoilPattern = .rainbow, intensity: CGFloat = 0.35, scale: CGFloat = 1.5, phaseShift: CGFloat = 0, tint: Color? = nil,
-        orientation: Position = .pointer(resting: UnitPoint(x: 0.8, y: 0.7)), phaseCyclesPerSecond: Double = 0.15, patternDepth: Float = 1, seed: UInt32 = 0, hueRange: ClosedRange<Float> = 0...1,
-        roughness: Float = 0.24, light: MaterialLighting.Light = .key, stars: Scatter = .init(spacing: 0.025, size: 0.0012, density: 0.22, brightness: -2, levels: 3, rise: 0.65),
-        starSoftness: Float = 0.35)
-    case glitter(
-        flakes: Scatter = .init(spacing: 0.012, size: 0.0012, density: 0.32, brightness: -1, evenness: 0.3, levels: 3, growth: 0.3, rise: 0.55), tint: Color? = nil, opacity: CGFloat = 0.85,
-        orientation: Position = .pointer(), tilt: Angle = .degrees(65), roughness: Float = 0.13, light: MaterialLighting.Light = .key, edgeSoftness: Float = 0.35, spikeGain: Float = 0.55,
-        spikeReach: Float = 2.2, spikeAngle: Angle = .zero)
-    case metallicCoat(
-        preset: MetallicPreset? = nil, roughness: CGFloat? = nil, metalness: CGFloat? = nil, brushAmount: CGFloat? = nil, tint: Color? = nil, specularColor: Color? = nil,
-        highlight: Position = .pointer(), brushFrequency: SIMD2<Float> = SIMD2(180, 12), brushAngle: Angle = .zero, highlightStrength: Float = 0.45, light: MaterialLighting.Light = .key,
-        seed: UInt32 = 0)
-    case specularSweep(angle: Angle = .degrees(35), progress: CGFloat? = nil, width: CGFloat = 0.18, intensity: CGFloat = 0.6, tint: Color? = nil, sweepsPerSecond: Double = 0.45, pause: Double = 0)
-    case pointGlare(radius: CGFloat, position: Position = .pointer(), intensity: CGFloat = 0.6, tint: Color? = nil)
+    public struct Relief: Equatable, Sendable {
+        fileprivate let pattern: FoilPattern
+        fileprivate let shape: SIMD4<Float>
 
-    public var drivers: EffectDriver {
-        switch self {
-        case .foil(let pattern, let intensity, _, _, _, let orientation, let rate, _, _, _, _, _, let stars, _) where intensity > 0:
-            orientation.drivers.union(rate.isFinite && rate != 0 ? .clock : []).union(pattern.hasStars ? stars.drivers : [])
-        case .foil: []
-        case .specularSweep(_, let progress, _, _, _, let rate, _): progress == nil && rate.isFinite && rate != 0 ? .clock : []
-        case .glitter(let flakes, _, _, let orientation, _, _, _, _, _, _, _): orientation.drivers.union(flakes.drivers)
-        case .metallicCoat(_, _, _, _, _, _, let orientation, _, _, _, _, _), .pointGlare(_, let orientation, _, _): orientation.drivers
+        public static let flat = Self(pattern: .flat, shape: .zero)
+
+        public static func etched(lines: Float = 80, crossLines: Float = 26, angle: Angle = .degrees(50), crossing: Float = 0.45) -> Self {
+            Self(pattern: .etched, shape: SIMD4(max(lines, 0), max(crossLines, 0), angle.turned, max(crossing, 0)))
         }
+
+        public static func lattice(columns: Float = 24, rows: Float = 40, spread: Float = 0.6) -> Self {
+            Self(pattern: .lattice, shape: SIMD4(max(columns, 0), max(rows, 0), spread, 0))
+        }
+
+        public static func rings(_ count: Float = 20, arms: Int = 2) -> Self { Self(pattern: .rings, shape: SIMD4(max(count, 0), Float(arms), 0, 0)) }
+
+        public static func spiral(arms: Int = 3, twist: Float = 3) -> Self { Self(pattern: .spiral, shape: SIMD4(Float(arms), twist, 0, 0)) }
+
+        public static func sunburst(rays: Int = 24) -> Self { Self(pattern: .sunburst, shape: SIMD4(Float(rays), 0, 0, 0)) }
+
+        public static func liquid(waves: Float = 9) -> Self { Self(pattern: .liquid, shape: SIMD4(max(waves, 0), 0, 0, 0)) }
+
+        public static func crackedIce(cells: Float = 7.5) -> Self { Self(pattern: .crackedIce, shape: SIMD4(max(cells, 0), 0, 0, 0)) }
     }
 
-    public var authoredColors: Set<Color> {
-        switch self {
-        case .foil(_, _, _, _, let tint, _, _, _, _, _, _, let light, _, _), .glitter(_, let tint, _, _, _, _, let light, _, _, _, _): Set([tint, light.color].compactMap(\.self))
-        case .specularSweep(_, _, _, _, let tint, _, _), .pointGlare(_, _, _, let tint): Set([tint].compactMap(\.self))
-        case .metallicCoat(_, _, _, _, let tint, let specular, _, _, _, _, let light, _): Set([tint, specular, light.color].compactMap(\.self))
-        }
-    }
+    // --- [EFFECTS]
 
-    public func draw(in size: CGSize, context: EffectContext, budget _: EffectBudget) -> EffectDraw {
-        let ink: (Color?) -> SIMD4<Float> = { tint in tint.map(context.resolveRGBA) ?? SIMD4(repeating: 1) }
-        func beam(_ light: MaterialLighting.Light, _ color: SIMD4<Float>) -> SIMD4<Float> {
-            let resolved = context.resolveRGBA(light.color) * color
-            return SIMD4(SIMD3(resolved.x, resolved.y, resolved.z) * (max(0, light.intensity) * resolved.w), 1)
+    @MemberwiseInit(.public) public struct Foil: DrawnEffect {
+        public var relief: Relief = .flat
+        public var intensity: CGFloat = 0.35
+        public var scale: CGFloat = 1.5
+        public var phaseShift: CGFloat = 0
+        public var tint: Color? = nil
+        public var orientation: Position = .pointer(resting: UnitPoint(x: 0.8, y: 0.7))
+        public var phaseCyclesPerSecond: Double = 0.15
+        public var patternDepth: Float = 1
+        public var seed: UInt32 = 0
+        public var hueRange: ClosedRange<Float> = 0...1
+        public var roll: Float = 0
+        public var roughness: Float = 0.24
+        public var light: MaterialLighting.Light = .key
+        public var stars: Scatter? = nil
+        public var starSoftness: Float = 0.35
+
+        public var drivers: EffectDriver {
+            let turning: EffectDriver = phaseCyclesPerSecond.isFinite && phaseCyclesPerSecond != 0 ? .clock : []
+            return intensity > 0 ? orientation.drivers.union(turning).union(stars?.drivers ?? []) : []
         }
-        func samples(_ scatter: ScatterRecord) -> CGSize {
-            let side = min(size.width, size.height)
-            let reach = min(max(size.width, size.height), side * CGFloat(Double(scatter.elements.spacing) * exp2(Double(scatter.elements.levels))))
-            return CGSize(width: reach, height: reach)
-        }
-        switch self {
-        case .foil(let variant, let intensity, let scale, let shift, let tint, let orientation, let rate, let depth, let seed, let hue, let roughness, let light, let stars, let softness):
-            let active = variant.hasStars ? stars : nil
-            let scatter = active?.record(at: context.time) ?? ScatterRecord()
+        public var authoredColors: Set<Color> { .stated(tint, light.color) }
+
+        public func draw(in size: CGSize, context: EffectContext, budget _: EffectBudget) -> EffectDraw {
+            let scatter = stars?.record(at: context.time) ?? ScatterRecord()
             let record = FoilRecord(
-                stars: scatter, light: light.bearing(), center: orientation.resolve(context), hue: SIMD2(hue.lowerBound, hue.upperBound - hue.lowerBound), scale: Float(max(0.25, scale)),
-                intensity: Float(min(max(intensity, 0), 1)), phase: Self.turn(Double(shift) + rate * context.time), depth: depth.isFinite ? depth : 0, roughness: min(max(roughness, 0.02), 1),
-                seed: seed, pattern: variant, softness: min(max(softness, 0), 1))
-            return EffectDraw(FinishFunction.foil, record, colors: [beam(light, ink(tint))], images: active?.pictures ?? [], reach: samples(scatter))
-        case .glitter(let flakes, let tint, let opacity, let orientation, let tilt, let roughness, let light, let softness, let spikeGain, let spikeReach, let spikeAngle):
+                stars: scatter, light: light.bearing(), shape: relief.shape, center: orientation.resolve(context), hue: SIMD2(hueRange.lowerBound, hueRange.upperBound - hueRange.lowerBound),
+                scale: Float(max(0.25, scale)), intensity: Float(min(max(intensity, 0), 1)), phase: turn(Double(phaseShift) + phaseCyclesPerSecond * context.time),
+                depth: patternDepth.isFinite ? patternDepth : 0, roughness: min(max(roughness, 0.02), 1), seed: seed, pattern: relief.pattern, softness: min(max(starSoftness, 0), 1),
+                roll: min(max(roll, 0), 1))
+            return EffectDraw(FinishFunction.foil, record, colors: [light.beam(tint, in: context)], images: stars?.pictures ?? [], reach: scatter.reach(in: size))
+        }
+    }
+
+    @MemberwiseInit(.public) public struct Glitter: DrawnEffect {
+        public var flakes: Scatter = .flakes
+        public var tint: Color? = nil
+        public var opacity: CGFloat = 0.85
+        public var orientation: Position = .pointer()
+        public var tilt: Angle = .degrees(65)
+        public var roughness: Float = 0.13
+        public var light: MaterialLighting.Light = .key
+        public var edgeSoftness: Float = 0.35
+        public var spikeGain: Float = 0.55
+        public var spikeReach: Float = 2.2
+        public var spikeAngle: Angle = .zero
+
+        public var drivers: EffectDriver { orientation.drivers.union(flakes.drivers) }
+        public var authoredColors: Set<Color> { .stated(tint, light.color) }
+
+        public func draw(in size: CGSize, context: EffectContext, budget _: EffectBudget) -> EffectDraw {
             let scatter = flakes.record(at: context.time)
             let record = GlitterRecord(
                 flakes: scatter, light: light.bearing(offset: (orientation.resolve(context) - 0.5) * 1.4), tilt: min(max(0, Float(tilt.radians)), .pi / 2), roughness: min(max(roughness, 0.02), 1),
-                opacity: Float(min(max(opacity, 0), 1)), softness: min(max(softness, 0), 1), spikeGain: max(spikeGain, 0), spikeReach: max(spikeReach, 0), spikeAngle: Float(spikeAngle.radians))
-            return EffectDraw(FinishFunction.glitter, record, colors: [beam(light, ink(tint))], images: flakes.pictures, reach: samples(scatter))
-        case .metallicCoat(let preset, let roughness, let metalness, let brush, let tint, let specular, let highlight, let frequency, let angle, let strength, let light, let seed):
-            let base = preset?.parameters
-            let record = CoatRecord(
-                light: light.bearing(), center: highlight.resolve(context), pitch: pointwiseMax(.zero, frequency), angle: Float(angle.radians),
-                roughness: Float(min(max(roughness ?? base?.roughness ?? 0.28, 0.02), 1)), metalness: Float(min(max(metalness ?? base?.metalness ?? 0.75, 0), 1)),
-                brush: Float(min(max(brush ?? base?.brushAmount ?? 0.35, 0), 0.99)), intensity: max(0, strength), seed: seed)
-            return EffectDraw(
-                FinishFunction.coat, record,
-                colors: [tint.map(context.resolveRGBA) ?? base?.tint ?? SIMD4(repeating: 1), beam(light, specular.map(context.resolveRGBA) ?? base?.specular ?? SIMD4(repeating: 1))])
-        case .specularSweep(let angle, let progress, let width, let intensity, let tint, let rate, let pause):
-            let duty = 1 / (1 + abs(rate) * max(0, pause))
-            let phase = rate.isFinite && duty > 0 ? min(1, Double(Self.turn(context.time * abs(rate) * duty)) / duty) : 0
-            let travelled = progress.map { value in min(max(value, 0), 1) } ?? CGFloat(rate >= 0 ? phase : 1 - phase)
-            let record = SweepRecord(axis: SIMD2(Float(cos(angle.radians)), Float(sin(angle.radians))), progress: Float(travelled), width: Float(max(0.02, width)), intensity: Float(max(0, intensity)))
-            return EffectDraw(FinishFunction.sweep, record, colors: [ink(tint)])
-        case .pointGlare(let radius, let position, let intensity, let tint):
-            let record = GlareRecord(center: position.resolve(context), radius: radius.isFinite ? Float(max(radius, 0)) : 0, intensity: intensity.isFinite ? Float(min(max(intensity, 0), 1)) : 0)
-            return EffectDraw(FinishFunction.glare, record, colors: [ink(tint)])
+                opacity: Float(min(max(opacity, 0), 1)), softness: min(max(edgeSoftness, 0), 1), spikeGain: max(spikeGain, 0), spikeReach: max(spikeReach, 0), spikeAngle: Float(spikeAngle.radians))
+            return EffectDraw(FinishFunction.glitter, record, colors: [light.beam(tint, in: context)], images: flakes.pictures, reach: scatter.reach(in: size))
         }
     }
 
-    private static func turn(_ value: Double) -> Float { value.isFinite ? Float(value - floor(value)) : 0 }
+    @MemberwiseInit(.public) public struct MetallicCoat: DrawnEffect {
+        public var roughness: CGFloat = 0.28
+        public var metalness: CGFloat = 0.75
+        public var brushAmount: CGFloat = 0.35
+        public var tint: Color = .white
+        public var specularColor: Color = .white
+        public var highlight: Position = .pointer()
+        public var brushFrequency: SIMD2<Float> = SIMD2(180, 12)
+        public var brushAngle: Angle = .zero
+        public var highlightStrength: Float = 0.45
+        public var light: MaterialLighting.Light = .key
+        public var seed: UInt32 = 0
+
+        public init(_ preset: MetallicPreset) {
+            let look = preset.parameters
+            self.init(
+                roughness: look.roughness, metalness: look.metalness, brushAmount: look.brushAmount, tint: EffectContext.color(inLinearDisplayP3: look.tint),
+                specularColor: EffectContext.color(inLinearDisplayP3: look.specular))
+        }
+
+        public var drivers: EffectDriver { highlight.drivers }
+        public var authoredColors: Set<Color> { [tint, specularColor, light.color] }
+
+        public func draw(in _: CGSize, context: EffectContext, budget _: EffectBudget) -> EffectDraw {
+            let record = CoatRecord(
+                light: light.bearing(), center: highlight.resolve(context), pitch: pointwiseMax(.zero, brushFrequency), angle: Float(brushAngle.radians), roughness: Float(min(max(roughness, 0.02), 1)),
+                metalness: Float(min(max(metalness, 0), 1)), brush: Float(min(max(brushAmount, 0), 0.99)), intensity: max(0, highlightStrength), seed: seed)
+            return EffectDraw(FinishFunction.coat, record, colors: [context.resolveRGBA(tint), light.beam(specularColor, in: context)])
+        }
+    }
+
+    @MemberwiseInit(.public) public struct SpecularSweep: DrawnEffect {
+        public var angle: Angle = .degrees(35)
+        public var progress: CGFloat? = nil
+        public var width: CGFloat = 0.18
+        public var intensity: CGFloat = 0.6
+        public var tint: Color? = nil
+        public var sweepsPerSecond: Double = 0.45
+        public var pause: Double = 0
+
+        public var drivers: EffectDriver { progress == nil && sweepsPerSecond.isFinite && sweepsPerSecond != 0 ? .clock : [] }
+        public var authoredColors: Set<Color> { .stated(tint) }
+
+        public func draw(in _: CGSize, context: EffectContext, budget _: EffectBudget) -> EffectDraw {
+            let duty = 1 / (1 + abs(sweepsPerSecond) * max(0, pause))
+            let phase = sweepsPerSecond.isFinite && duty > 0 ? min(1, Double(turn(context.time * abs(sweepsPerSecond) * duty)) / duty) : 0
+            let travelled = progress.map { value in min(max(value, 0), 1) } ?? CGFloat(sweepsPerSecond >= 0 ? phase : 1 - phase)
+            let record = SweepRecord(axis: SIMD2(Float(cos(angle.radians)), Float(sin(angle.radians))), progress: Float(travelled), width: Float(max(0.02, width)), intensity: Float(max(0, intensity)))
+            return EffectDraw(FinishFunction.sweep, record, colors: [context.resolveRGBA(tint ?? .white)])
+        }
+    }
+
+    @MemberwiseInit(.public) public struct PointGlare: DrawnEffect {
+        public var radius: CGFloat = 120
+        public var position: Position = .pointer()
+        public var intensity: CGFloat = 0.6
+        public var tint: Color? = nil
+
+        public var drivers: EffectDriver { position.drivers }
+        public var authoredColors: Set<Color> { .stated(tint) }
+
+        public func draw(in _: CGSize, context: EffectContext, budget _: EffectBudget) -> EffectDraw {
+            let record = GlareRecord(center: position.resolve(context), radius: radius.isFinite ? Float(max(radius, 0)) : 0, intensity: intensity.isFinite ? Float(min(max(intensity, 0), 1)) : 0)
+            return EffectDraw(FinishFunction.glare, record, colors: [context.resolveRGBA(tint ?? .white)])
+        }
+    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension FoilPattern {
-    public static let allCases: [Self] = [.rainbow, .etched, .liquid, .crackedIce, .cosmos, .galaxy, .sunburst]
+private func turn(_ value: Double) -> Float { value.isFinite ? Float(value - floor(value)) : 0 }
 
-    fileprivate var hasStars: Bool { self == .cosmos || self == .galaxy }
+extension ScatterRecord {
+    fileprivate func reach(in size: CGSize) -> CGSize {
+        let side = Float(min(size.width, size.height))
+        return .square(min(Float(max(size.width, size.height)), side * elements.spacing * exp2(Float(elements.levels))))
+    }
 }
+
+extension MaterialLighting.Light {
+    fileprivate func beam(_ tint: Color?, in context: EffectContext) -> SIMD4<Float> {
+        let resolved = context.resolveRGBA(color) * context.resolveRGBA(tint ?? .white)
+        return SIMD4(SIMD3(resolved.x, resolved.y, resolved.z) * (max(0, intensity) * resolved.w), 1)
+    }
+}
+
+extension Scatter {
+    public static let foilStars = Self(spacing: 0.025, size: 0.0012, density: 0.22, brightness: -2, levels: 3, rise: 0.65)
+    public static let flakes = Self(spacing: 0.012, size: 0.0012, density: 0.32, brightness: -1, evenness: 0.3, levels: 3, growth: 0.3, rise: 0.55)
+}
+
+extension SurfaceEffect where Self == SurfaceFinishEffect.Foil { public static var foil: Self { Self() } }
+extension SurfaceEffect where Self == SurfaceFinishEffect.Glitter { public static var glitter: Self { Self() } }
+extension SurfaceEffect where Self == SurfaceFinishEffect.MetallicCoat {
+    public static var metallicCoat: Self { Self() }
+    public static func metallicCoat(_ preset: SurfaceFinishEffect.MetallicPreset) -> Self { Self(preset) }
+}
+extension SurfaceEffect where Self == SurfaceFinishEffect.SpecularSweep { public static var specularSweep: Self { Self() } }
+extension SurfaceEffect where Self == SurfaceFinishEffect.PointGlare { public static var pointGlare: Self { Self() } }

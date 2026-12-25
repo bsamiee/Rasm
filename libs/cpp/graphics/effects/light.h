@@ -17,18 +17,20 @@
 // --- [FINISHES]
 
 typedef enum shader_foil_pattern : uint32_t {
-    shader_foil_pattern_rainbow,
+    shader_foil_pattern_flat,
     shader_foil_pattern_etched,
     shader_foil_pattern_liquid,
     shader_foil_pattern_cracked_ice,
-    shader_foil_pattern_cosmos,
-    shader_foil_pattern_galaxy,
-    shader_foil_pattern_sunburst
+    shader_foil_pattern_spiral,
+    shader_foil_pattern_sunburst,
+    shader_foil_pattern_lattice,
+    shader_foil_pattern_rings
 } shader_foil_pattern;
 
 typedef struct shader_foil {
     shader_scatter stars;
     simd_float4 light;
+    simd_float4 shape;
     simd_float2 center;
     simd_float2 hue;
     float scale;
@@ -39,6 +41,7 @@ typedef struct shader_foil {
     uint32_t seed;
     shader_foil_pattern pattern;
     float softness;
+    float roll;
 } shader_foil;
 
 typedef struct shader_glitter {
@@ -78,7 +81,7 @@ typedef struct shader_glare {
     float intensity;
 } shader_glare;
 
-static_assert(sizeof(shader_foil) == 336U && alignof(shader_foil) == 16U);
+static_assert(sizeof(shader_foil) == 368U && alignof(shader_foil) == 16U);
 static_assert(sizeof(shader_glitter) == 320U && alignof(shader_glitter) == 16U);
 static_assert(sizeof(shader_coat) == 64U && alignof(shader_coat) == 16U);
 static_assert(sizeof(shader_sweep) == 24U && alignof(shader_sweep) == 8U);

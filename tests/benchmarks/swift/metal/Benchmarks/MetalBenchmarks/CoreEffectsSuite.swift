@@ -94,13 +94,13 @@ private func warmCube() throws(RenderingError) -> ColorCube {
         })
 }
 
-private let foils: KeyValuePairs<String, FoilPattern> = [
-    "rainbow": .rainbow, "etched": .etched, "liquid": .liquid, "crackedIce": .crackedIce, "cosmos": .cosmos, "galaxy": .galaxy, "sunburst": .sunburst
+private let foils: KeyValuePairs<String, SurfaceFinishEffect.Relief> = [
+    "flat": .flat, "etched": .etched(), "liquid": .liquid(), "crackedIce": .crackedIce(), "spiral": .spiral(), "sunburst": .sunburst(), "lattice": .lattice(), "rings": .rings()
 ]
 
-private let finishCatalog: KeyValuePairs<[String: String], SurfaceFinishEffect> = [
-    ["variant": "glitter"]: .glitter(), ["variant": "metallicCoat", "preset": "brushedAluminum"]: .metallicCoat(preset: .brushedAluminum), ["variant": "specularSweep"]: .specularSweep(),
-    ["variant": "pointGlare"]: .pointGlare(radius: 120)
+private let finishCatalog: KeyValuePairs<[String: String], any DrawnEffect> = [
+    ["variant": "glitter"]: SurfaceFinishEffect.Glitter(), ["variant": "metallicCoat", "preset": "brushedAluminum"]: SurfaceFinishEffect.MetallicCoat(.brushedAluminum),
+    ["variant": "specularSweep"]: SurfaceFinishEffect.SpecularSweep(), ["variant": "pointGlare"]: SurfaceFinishEffect.PointGlare()
 ]
 
 private let learnedToneWeights: [Float] = (0..<110).map { index in 0.08 * sin(Float(index) * 0.37) + 0.02 }
@@ -144,7 +144,7 @@ internal enum CoreEffectsSuite {
 
         registerEffect("ColorGradeEffect.encode", tags: ["variant": "colorLUT", "lattice": "\(lutSize)"]) { _ throws(RenderingError) in try ColorGradeEffect.colorLUT(warmCube()) }
 
-        foils.forEach { name, pattern in registerEffect("SurfaceFinishEffect.encode", tags: ["variant": "foil", "pattern": name]) { _ in SurfaceFinishEffect.foil(variant: pattern) } }
+        foils.forEach { name, relief in registerEffect("SurfaceFinishEffect.encode", tags: ["variant": "foil", "pattern": name]) { _ in SurfaceFinishEffect.Foil(relief: relief, stars: .foilStars) } }
 
         finishCatalog.forEach { tags, finish in registerEffect("SurfaceFinishEffect.encode", tags: tags) { _ in finish } }
 

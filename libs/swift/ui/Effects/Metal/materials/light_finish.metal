@@ -27,28 +27,52 @@ static inline auto specular_lobe(const float4 light, const float roughness) {
     };
 }
 
-static inline auto foil_relief(const shader_foil record, const float2 point) -> float {
-    const float2 field = point * record.scale;
-    const auto cracked = [](const Noise_sample first, const Noise_sample second) { return first.site.x * 0.5F + second.value - first.value; };
-    const auto spiral = [&] {
-        const float radius = metal::fast::length(point);
-        const float angle = metal::precise::atan2(point.y, point.x);
-        return metal::cos(angle * 3.0F + 2.0F * metal::fast::log2(metal::max(radius, 0.015F)) * record.scale) * metal::fast::exp(-3.0F * radius);
+static inline auto engraved(const float4 shape, const float2 point, const float pixel) -> float {
+    const float2 along = bearing(shape.z);
+    const auto lines = [&](const float2 axis, const float pitch) {
+        const float span = pitch * pixel * (metal::abs(axis.x) + metal::abs(axis.y));
+        return period_response(span) * metal::cospi(2.0F * period_product(pitch, metal::dot(point, axis)));
     };
+    return 0.25F * (lines(along, shape.x) + shape.w * lines(float2(-along.y, along.x), shape.y));
+}
+
+static inline auto faceted(const float4 shape, const float2 point, const float pixel, const uint seed) -> float {
+    const float2 scaled = point * shape.xy;
+    const float2 skewed(scaled.x + scaled.y, scaled.x - scaled.y);
+    const float2 cell = metal::floor(skewed);
+    const float cover = box_coverage(skewed, float4(cell, float2(1.0F)), float2(pixel * (shape.x + shape.y)));
+    const float facet = unit_draws(pcg(uint3(as_type<uint2>(int2(cell)), seed))).x - 0.5F;
+    return shape.z * facet * cover;
+}
+
+static inline auto coiled(const float4 shape, const float2 point, const float pixel) -> float {
+    const float radius = metal::fast::length(point);
+    const float turn = metal::precise::atan2(point.y, point.x) / math_tau;
+    const float span = pixel * (shape.x + metal::abs(shape.y) / metal::max(math_tau * radius, pixel));
+    return 0.3F * period_response(span) * metal::cospi(2.0F * (shape.x * radius - shape.y * turn));
+}
+
+static inline auto foil_relief(const shader_foil record, const float2 point, const float pixel) -> float {
+    const auto cracked = [](const Noise_sample first, const Noise_sample second) { return first.site.x * 0.5F + second.value - first.value; };
+    const float radius = metal::fast::length(point);
+    const auto spokes = [&](const float count, const float twist) { return metal::cos(metal::precise::atan2(point.y, point.x) * count + twist); };
     switch (record.pattern) {
-    case shader_foil_pattern_rainbow:
-    case shader_foil_pattern_cosmos:
+    case shader_foil_pattern_flat:
         return 0.0F;
     case shader_foil_pattern_etched:
-        return 0.25F * metal::sin(field.x * 24.0F) * metal::cos(field.y * 24.0F);
+        return engraved(record.shape, point, pixel);
     case shader_foil_pattern_liquid:
-        return 0.35F * gradient_noise(field * 6.0F, record.seed);
+        return 0.35F * gradient_noise(point * record.shape.x, record.seed);
     case shader_foil_pattern_cracked_ice:
-        return cell_ranked(field * 5.0F, 2.0F, 1.0F, record.seed, cracked);
-    case shader_foil_pattern_galaxy:
-        return 0.3F * spiral();
+        return cell_ranked(point * record.shape.x, 2.0F, 1.0F, record.seed, cracked);
+    case shader_foil_pattern_spiral:
+        return 0.3F * spokes(record.shape.x, record.shape.y * metal::fast::log2(metal::max(radius, 0.015F))) * metal::fast::exp(-3.0F * radius);
     case shader_foil_pattern_sunburst:
-        return 0.44F * metal::cos(24.0F * metal::precise::atan2(point.y, point.x)) * metal::smoothstep(0.0F, 0.1F, metal::fast::length(point));
+        return 0.44F * spokes(record.shape.x, 0.0F) * metal::smoothstep(0.0F, 0.1F, radius);
+    case shader_foil_pattern_lattice:
+        return faceted(record.shape, point, pixel, record.seed);
+    case shader_foil_pattern_rings:
+        return coiled(record.shape, point, pixel);
     }
 }
 
@@ -70,14 +94,19 @@ struct Foil {
         const half4 original = at.center();
         const auto coated = [&] {
             const float2 extent = at.site.extent();
-            const float2 aspect = extent / metal::min(extent.x, extent.y);
+            const float side = metal::min(extent.x, extent.y);
+            const float2 aspect = extent / side;
             const float2 point = (at.site.uv() - 0.5F) * aspect;
             const float3 normal = safe_normalize(float3(-(at.site.uv() - record.center) * aspect, 1.0F));
             const auto [match, specular] = specular_lobe(record.light, record.roughness)(normal);
-            const float relief = record.depth == 0.0F ? 0.0F : foil_relief(record, point) * record.depth;
-            const float turn = record.phase + record.scale * (1.0F - match) + relief;
-            const float phase = record.hue.y == 1.0F ? metal::fract(turn) : 0.5F - 0.5F * metal::cospi(2.0F * turn);
-            const float3 fringe = foil_interference(2.0F * (record.hue.x + record.hue.y * phase), 0.0F);
+            const float relief = record.depth == 0.0F ? 0.0F : foil_relief(record, point, at.site.pixel / side) * record.depth;
+            const float path = record.scale * (1.0F - match);
+            const auto spectrum = [&](const float turn) {
+                const float phase = record.hue.y == 1.0F ? metal::fract(turn) : 0.5F - 0.5F * metal::cospi(2.0F * turn);
+                return foil_interference(2.0F * (record.hue.x + record.hue.y * phase), 0.0F);
+            };
+            const float3 rising = spectrum(record.phase + path + relief);
+            const float3 fringe = record.roll > 0.0F ? metal::mix(rising, metal::abs(rising - spectrum(record.phase - path + relief)), record.roll) : rising;
             const float stars = flake_light(at, record.stars, record.softness, 1.0F, 0.0F, [](const Scattered, const float2, const float disc) { return disc; });
             const float3 light = at.site.linear(at.site.colors[0]).rgb;
             const float4 base = at.site.linear(original);
