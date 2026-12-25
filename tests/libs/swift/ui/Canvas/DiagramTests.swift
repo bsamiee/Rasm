@@ -136,4 +136,16 @@ struct DiagramTests {
         #expect(merged.cachedOutcome(for: 0, request: request(to: 200)) != nil)
         #expect(merged.cachedOutcome(for: 1, request: request(to: 300)) != nil)
     }
+
+    @Test(arguments: Edge.allCases, Edge.allCases) func anOrthogonalEdgeLeavesAndMeetsItsPortsOutward(startEdge: Edge, endEdge: Edge) {
+        let ends = [CGPoint(x: 120, y: 80), CGPoint(x: -120, y: 80), CGPoint(x: 0, y: 80), CGPoint(x: 120, y: 0), CGPoint(x: -60, y: -200)]
+        ends.forEach { end in
+            let vertices = GraphEdgeGeometry(start: .zero, end: end, startEdge: startEdge, endEdge: endEdge, style: .orthogonal(), clearance: 10).orthogonalVertices()
+            let legs = zip(vertices, vertices.dropFirst()).map { from, to in CGVector(dx: to.x - from.x, dy: to.y - from.y) }
+            func outward(_ leg: CGVector, _ edge: Edge) -> CGFloat { leg.dx * edge.outwardNormal.dx + leg.dy * edge.outwardNormal.dy }
+            #expect(legs.allSatisfy { $0.dx == 0 || $0.dy == 0 }, "to \(end)")
+            #expect(outward(legs[0], startEdge) > 0 && outward(legs[1], startEdge) >= 0, "to \(end)")
+            #expect(outward(legs[legs.count - 1], endEdge) < 0 && outward(legs[legs.count - 2], endEdge) <= 0, "to \(end)")
+        }
+    }
 }

@@ -10,7 +10,7 @@ internal import Testing
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-struct ChartAndDiagramTests {
+struct ChartTests {
     @Test func relabelingDataDoesNotChangeThePlotSeriesOrJoinAcrossMissingSamples() {
         func chart(_ title: String) -> SeriesChartModel<Double> {
             let samples: [ChartSeries<Double>.Sample] = [.init(0, 10), .init(1, nil), .init(2, 30)]
@@ -68,24 +68,5 @@ struct ChartAndDiagramTests {
 
         let singleDay = try #require(ActivityCalendar(start...start, calendar: calendar))
         expectNoDifference(singleDay.weekCount, 1)
-    }
-
-    @Test func graphEdgeRoutingGeometry() {
-        let bezier = GraphEdgeGeometry(start: .zero, end: CGPoint(x: 100, y: 0), startEdge: .trailing, endEdge: .leading, style: .bezier())
-        #expect(abs(bezier.midpoint.x - 50) < 1e-6)
-        #expect(abs(bezier.midpoint.y - 0) < 1e-6)
-        #expect(!bezier.path.isEmpty)
-
-        let orthogonal = GraphEdgeGeometry(start: .zero, end: CGPoint(x: 120, y: 80), startEdge: .trailing, endEdge: .leading, style: .orthogonal(cornerRadius: 8))
-        let vertices = orthogonal.orthogonalVertices()
-        expectNoDifference(vertices.count, 6)
-        expectNoDifference(vertices.first, .zero)
-        expectNoDifference(vertices.last, CGPoint(x: 120, y: 80))
-        #expect(!orthogonal.path.isEmpty)
-
-        let corner = GraphEdgeGeometry(start: .zero, end: CGPoint(x: 100, y: 100), startEdge: .trailing, endEdge: .top, style: .orthogonal(cornerRadius: 0))
-        expectNoDifference(corner.orthogonalVertices().count, 5)
-        #expect(abs(corner.midpoint.x - 100) < 1e-6)
-        #expect(abs(corner.midpoint.y - 0) < 1e-6)
     }
 }
