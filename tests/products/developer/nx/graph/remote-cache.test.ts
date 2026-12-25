@@ -51,19 +51,19 @@ it('ends a run before the cache server takes its results, which reach it whole a
         const names = Array.makeBy(24, (index) => `project-${index}`);
         const taking = yield* Latch.make();
         const server = yield* serveRemoteCache((answer, { method }) => (method === 'PUT' ? Latch.whenOpen(taking, answer) : answer));
-        const built = () => names.map((name) => readFileSync(join(repository.root, 'out', name), 'utf-8'));
+        const readOutputs = () => names.map((name) => readFileSync(join(repository.root, 'out', name), 'utf-8'));
         repository.write({ 'nx.json': '{ "analytics": false, "maxCacheSize": "1B" }' });
         names.forEach((name) => {
             repository.write(project(name));
         });
 
         yield* build(repository, server.variables);
-        const written = built();
+        const outputs = readOutputs();
         yield* Latch.open(taking);
         yield* server.holds(names.length);
         yield* build(repository, { ...server.variables, NX_CACHE_DIRECTORY: join(repository.root, '.cache/other/cache'), NX_WORKSPACE_DATA_DIRECTORY: join(repository.root, '.cache/other/data') });
 
-        expect(built()).toStrictEqual(written);
+        expect(readOutputs()).toStrictEqual(outputs);
     }).pipe(Effect.scoped, Effect.provide(layer), Effect.runPromise));
 
 it('leaves the results of a CI run on the cache server as the run ends', ({ repository }) =>
@@ -77,11 +77,11 @@ it('leaves the results of a CI run on the cache server as the run ends', ({ repo
     }).pipe(Effect.scoped, Effect.provide(layer), Effect.runPromise));
 
 it.for([
-    { status: 409, CI: undefined, told: [false, false] },
-    { status: 403, CI: undefined, told: [false, false] },
-    { status: 401, CI: undefined, told: [false, true] },
-    { status: 507, CI: 'true', told: [true, false] },
-])('offers a result once to a server answering $status with CI=$CI, telling the refused run and the next one $told', ({ status, CI, told }, { repository }) =>
+    { status: 409, CI: undefined, notices: [false, false] },
+    { status: 403, CI: undefined, notices: [false, false] },
+    { status: 401, CI: undefined, notices: [false, true] },
+    { status: 507, CI: 'true', notices: [true, false] },
+])('offers a result once to a server answering $status with CI=$CI, telling the refused run and the next one $notices', ({ status, CI, notices }, { repository }) =>
     Effect.gen(function* () {
         const server = yield* serveRefusal(status);
         repository.write(project('one'));
@@ -92,7 +92,7 @@ it.for([
         yield* server.holds(1);
         const uploads = yield* server.uploads;
 
-        expect({ uploads: uploads.length, results: new Set(uploads).size, told: [refused, next].map((output) => output.includes('remote cache')) }).toStrictEqual({ uploads: 2, results: 2, told });
+        expect({ uploads: uploads.length, results: new Set(uploads).size, notices: [refused, next].map((output) => output.includes('remote cache')) }).toStrictEqual({ uploads: 2, results: 2, notices });
     }).pipe(Effect.scoped, Effect.provide(layer), Effect.runPromise),
 );
 
@@ -104,5 +104,5 @@ it('ends the uploads of a run at the first failure, which the next run writing r
         const outputs = yield* Effect.forEach(['1', '1', '2', '3'], (ROUND) => build(repository, { ...server.variables, ROUND }));
         yield* server.holds(4);
 
-        expect({ uploads: (yield* server.uploads).length, told: outputs.map((output) => output.includes('507 Insufficient Storage')) }).toStrictEqual({ uploads: 5, told: [false, false, true, false] });
+        expect({ uploads: (yield* server.uploads).length, notices: outputs.map((output) => output.includes('507 Insufficient Storage')) }).toStrictEqual({ uploads: 5, notices: [false, false, true, false] });
     }).pipe(Effect.scoped, Effect.provide(layer), Effect.runPromise));

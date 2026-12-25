@@ -36,7 +36,7 @@ const it = Workspace.it.extend('inferred', ({ workspace, scratch }) => async (pl
         .install(...[plugin, NxWorkspace.ownManifest.name, ...packages].map((name) => [name === '@typescript/native' ? 'typescript' : name, pathToFileURL(manifestOf(name)).href] as const))
         .write({
             '.gitignore': '.cache\nnode_modules\n',
-            'nx.json': Formatter.formatJson({ plugins: [{ plugin, options, ...(plain !== undefined && { exclude: [`${plain}/**`] }) }, ...Array.fromNullishOr(plain).map((at) => ({ plugin, include: [`${at}/**`] }))] }),
+            'nx.json': Formatter.formatJson({ plugins: [{ plugin, options, ...(plain !== undefined && { exclude: [`${plain}/**`] }) }, ...Array.fromNullishOr(plain).map((plainFolder) => ({ plugin, include: [`${plainFolder}/**`] }))] }),
             'package.json': '{ "name": "repository", "private": true }',
             'package-lock.json': LOCK,
             ...files,
@@ -48,9 +48,9 @@ const it = Workspace.it.extend('inferred', ({ workspace, scratch }) => async (pl
     Record.toEntries(tools).forEach(([name, body]) => {
         writeFileSync(join(bin, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
     });
-    const [file, args, { env, ...placed }] = workspace.spawned(execPath, [...NODE, folder]);
+    const [file, args, { env, ...placement }] = workspace.spawned(execPath, [...NODE, folder]);
     const inference = spawn(file, args, {
-        ...placed,
+        ...placement,
         stdio: ['ignore', 'ignore', 'pipe'],
         env: { ...TRACED, ...NxWorkspace.isolatedDirectories(join(folder, 'nx')), CACHE_DIR: join(workspace.root, '.cache'), GRAPH_TRACE: join(folder, 'trace.jsonl'), HOME: join(folder, 'home'), PATH: [bin, env.PATH].join(delimiter), TMPDIR: folder, XDG_CONFIG_HOME: join(folder, 'home/.config'), ...variables },
     });
@@ -67,6 +67,6 @@ it.for(PLUGINS)('%s infers one graph from the same files, with its cache as with
     const { rows, ...base } = await inferred(plugin);
 
     expect(base).toStrictEqual({ refused: [], stable: true, separated: [] });
-    expect(rows.filter(({ moved }) => moved)).not.toStrictEqual([]);
+    expect(rows.filter(({ changesGraph }) => changesGraph)).not.toStrictEqual([]);
     expect(rows.filter(({ stale, reverted }) => stale.length + reverted.length > 0)).toStrictEqual([]);
 });

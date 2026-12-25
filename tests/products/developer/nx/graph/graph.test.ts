@@ -13,8 +13,8 @@ import { TraceEvent } from '#/trace-event';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const projects = Schema.decodeSync(Schema.fromJsonString(Schema.NonEmptyArray(Schema.String)));
-const events = Schema.decodeSync(Schema.Array(TraceEvent));
+const decodeProjects = Schema.decodeSync(Schema.fromJsonString(Schema.NonEmptyArray(Schema.String)));
+const decodeEvents = Schema.decodeSync(Schema.Array(TraceEvent));
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -28,14 +28,9 @@ const it = Workspace.it
         { scope: 'file' },
         ({ fileWorkspace }) =>
             (env: NodeJS.ProcessEnv = {}) =>
-                projects(
+                decodeProjects(
                     execFileSync(
-                        ...fileWorkspace.spawned(execPath, [NX, 'show', 'projects', '--json'], {
-                            cwd: checkout.root,
-                            env: { ...checkout.variables, NX_ISOLATE_PLUGINS: 'false', NX_NATIVE_FILE_CACHE_DIRECTORY: join(fileWorkspace.root, '.cache/native'), ...env },
-                            encoding: 'utf-8',
-                            stdio: ['ignore', 'pipe', 'pipe'],
-                        }),
+                        ...fileWorkspace.spawned(execPath, [NX, 'show', 'projects', '--json'], { cwd: checkout.root, env: { ...checkout.variables, NX_ISOLATE_PLUGINS: 'false', NX_NATIVE_FILE_CACHE_DIRECTORY: join(fileWorkspace.root, '.cache/native'), ...env }, encoding: 'utf-8', stdio: ['ignore', 'pipe', 'pipe'] }),
                     ),
                 ).toSorted(),
     )
@@ -54,9 +49,9 @@ it('starts no process or thread, reads or writes no files, and imports no heavy 
     const trace = join(fileWorkspace.root, 'trace.jsonl');
     const cache = NxWorkspace.dataDirectory(fileWorkspace.root, basename(nxFileMap));
     const warm = graph({ ...OWNERS, NODE_OPTIONS: `--import=${import.meta.resolve('#/trace')}`, GRAPH_TRACE: trace });
-    const observed = events(readFileSync(trace, 'utf-8').trimEnd().split('\n'));
+    const observed = decodeEvents(readFileSync(trace, 'utf-8').trimEnd().split('\n'));
 
     expect(warm).toStrictEqual(inferred);
-    expect(observed).toContainEqual({ kind: 'readFileSync', what: cache, at: '', owned: false });
-    expect(observed.filter(({ owned }) => owned)).toStrictEqual([]);
+    expect(observed).toContainEqual({ kind: 'readFileSync', resource: cache, caller: '', fromPlugin: false });
+    expect(observed.filter(({ fromPlugin }) => fromPlugin)).toStrictEqual([]);
 });

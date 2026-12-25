@@ -24,16 +24,16 @@ const digest = (path: string) => hash('sha256', readFileSync(path));
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-it.for<{ readonly state: string; readonly held: string; readonly kept: Record.ReadonlyRecord<string, string> }>([
-    { state: 'as its package holds it', held: 'stock', kept: {} },
-    { state: 'patched by an earlier release', held: 'an earlier patch', kept: { '.original': 'stock' } },
-])('patches a compiler $state from several checkouts at once, whole whenever another reads it', ({ held, kept }, { workspace, compiler: { installed, artifact, root } }) =>
+it.for<{ readonly state: string; readonly content: string; readonly siblingFiles: Record.ReadonlyRecord<string, string> }>([
+    { state: 'as its package holds it', content: 'stock', siblingFiles: {} },
+    { state: 'patched by an earlier release', content: 'an earlier patch', siblingFiles: { '.original': 'stock' } },
+])('patches a compiler $state from several checkouts at once, whole whenever another reads it', ({ content, siblingFiles }, { workspace, compiler: { installed, artifact, root } }) =>
     Effect.gen(function* () {
         const shared = join(root, installed);
-        workspace.write({ [installed]: held, ...Record.mapKeys(kept, (suffix) => `${installed}${suffix}`) });
+        workspace.write({ [installed]: content, ...Record.mapKeys(siblingFiles, (suffix) => `${installed}${suffix}`) });
         const [file, args, { cwd, env }] = workspace.spawned('effect-tsgo', ['patch', '--typescript']);
-        const seen = new Set<number | undefined>();
-        const read = Effect.sync(() => seen.add(statSync(shared, { throwIfNoEntry: false })?.size)).pipe(Effect.andThen(Effect.yieldNow), Effect.forever);
+        const observedSizes = new Set<number | undefined>();
+        const read = Effect.sync(() => observedSizes.add(statSync(shared, { throwIfNoEntry: false })?.size)).pipe(Effect.andThen(Effect.yieldNow), Effect.forever);
         yield* Effect.raceFirst(
             Effect.all(
                 Array.makeBy(4, () => runProcess([file, ...args], { cwd, env, extendEnv: false })),
@@ -42,8 +42,8 @@ it.for<{ readonly state: string; readonly held: string; readonly kept: Record.Re
             read,
         );
 
-        expect({ seen, patched: digest(shared), original: digest(`${shared}.original`), files: readdirSync(dirname(shared)) }).toStrictEqual({
-            seen: new Set([held.length, statSync(artifact).size]),
+        expect({ observedSizes, patched: digest(shared), original: digest(`${shared}.original`), files: readdirSync(dirname(shared)) }).toStrictEqual({
+            observedSizes: new Set([content.length, statSync(artifact).size]),
             patched: digest(artifact),
             original: hash('sha256', 'stock'),
             files: ['', '.original'].map((suffix) => `${basename(shared)}${suffix}`),

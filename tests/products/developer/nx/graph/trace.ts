@@ -21,14 +21,14 @@ const NX_READERS = ['plugin-cache-utils', '/daemon/client/'];
 const Trace = { recording: true };
 
 const locations = (path: string) => [path, pathToFileURL(path).href];
-const ownedBy = (scripts: readonly string[], at: string) => scripts.some((script) => at.startsWith(script));
+const ownedBy = (scripts: readonly string[], location: string) => scripts.some((script) => location.startsWith(script));
 
-const wrap = <O extends object, K extends keyof O & string>(owner: O, names: readonly K[], record: (kind: K, what: unknown) => void) =>
+const wrap = <O extends object, K extends keyof O & string>(owner: O, names: readonly K[], record: (kind: K, resource: unknown) => void) =>
     names.forEach((name) => {
-        const held = owner[name];
-        assert.ok(typeof held === 'function');
+        const original = owner[name];
+        assert.ok(typeof original === 'function');
         Object.defineProperty(owner, name, {
-            value: new Proxy(held, {
+            value: new Proxy(original, {
                 apply(target, receiver: unknown, args: readonly unknown[]): unknown {
                     (Trace.recording ? [name] : []).forEach((kind) => record(kind, args[0]));
                     return Reflect.apply(target, receiver, args);
@@ -62,30 +62,30 @@ const writeEvent = (event: typeof TraceEvent.Type) => {
 
 const stackInfo = () => {
     const frames = getCallSites().map(({ scriptName }) => scriptName);
-    return { at: frames.find((frame) => ownedBy(owners, frame)) ?? '', throughNx: frames.some((frame) => ownedBy(nx, frame) && NX_READERS.some((reader) => frame.includes(reader))), outsideNx: !frames.some((frame) => ownedBy(nx, frame)) };
+    return { caller: frames.find((frame) => ownedBy(owners, frame)) ?? '', throughNx: frames.some((frame) => ownedBy(nx, frame) && NX_READERS.some((reader) => frame.includes(reader))), outsideNx: !frames.some((frame) => ownedBy(nx, frame)) };
 };
-const logEffect = (kind: string, what: unknown) => {
-    const { at, outsideNx } = stackInfo();
-    writeEvent({ kind, what: describe(what), at, owned: at !== '' || outsideNx });
+const recordEffect = (kind: string, resource: unknown) => {
+    const { caller, outsideNx } = stackInfo();
+    writeEvent({ kind, resource: describe(resource), caller, fromPlugin: caller !== '' || outsideNx });
 };
-const logRead = (kind: string, what: unknown) => {
-    const { at, throughNx } = stackInfo();
-    writeEvent({ kind, what: describe(what), at, owned: at !== '' && !throughNx });
+const recordRead = (kind: string, resource: unknown) => {
+    const { caller, throughNx } = stackInfo();
+    writeEvent({ kind, resource: describe(resource), caller, fromPlugin: caller !== '' && !throughNx });
 };
-const logLookup = (kind: string, what: unknown) => writeEvent({ kind, what: describe(what), at: '', owned: false });
-wrap(childProcess, ['spawn', 'spawnSync', 'exec', 'execSync', 'execFile', 'execFileSync', 'fork'], logEffect);
-wrap(fs, ['writeFile', 'writeFileSync', 'appendFile', 'appendFileSync'], logEffect);
-wrap(fs.promises, ['writeFile', 'appendFile'], logEffect);
-wrap(fs, ['readFile', 'readFileSync', 'readdir', 'readdirSync'], logRead);
-wrap(fs.promises, ['readFile', 'readdir'], logRead);
-wrap(fs, ['access', 'accessSync', 'existsSync', 'lstat', 'lstatSync', 'open', 'openSync', 'readlink', 'readlinkSync', 'realpath', 'realpathSync', 'stat', 'statSync'], logLookup);
-wrap(fs.promises, ['access', 'lstat', 'open', 'readlink', 'realpath', 'stat'], logLookup);
+const recordLookup = (kind: string, resource: unknown) => writeEvent({ kind, resource: describe(resource), caller: '', fromPlugin: false });
+wrap(childProcess, ['spawn', 'spawnSync', 'exec', 'execSync', 'execFile', 'execFileSync', 'fork'], recordEffect);
+wrap(fs, ['writeFile', 'writeFileSync', 'appendFile', 'appendFileSync'], recordEffect);
+wrap(fs.promises, ['writeFile', 'appendFile'], recordEffect);
+wrap(fs, ['readFile', 'readFileSync', 'readdir', 'readdirSync'], recordRead);
+wrap(fs.promises, ['readFile', 'readdir'], recordRead);
+wrap(fs, ['access', 'accessSync', 'existsSync', 'lstat', 'lstatSync', 'open', 'openSync', 'readlink', 'readlinkSync', 'realpath', 'realpathSync', 'stat', 'statSync'], recordLookup);
+wrap(fs.promises, ['access', 'lstat', 'open', 'readlink', 'realpath', 'stat'], recordLookup);
 Object.defineProperty(process, 'env', {
     value: new Proxy(process.env, {
         get(target, name): unknown {
             const { scriptName: reader = '' } = getCallSites().find(({ scriptName }) => scriptName !== import.meta.url) ?? {};
             (Trace.recording && !/^node:|\/node_modules\//v.test(reader) ? [name] : []).filter(Predicate.isString).forEach((read) => {
-                logLookup('variable', read);
+                recordLookup('variable', read);
             });
             return Reflect.get(target, name);
         },
@@ -95,7 +95,7 @@ Object.defineProperty(process, 'env', {
 Object.assign(workerThreads, {
     Worker: class extends workerThreads.Worker {
         constructor(...args: ConstructorParameters<typeof workerThreads.Worker>) {
-            logEffect('Worker', args[0]);
+            recordEffect('Worker', args[0]);
             super(...args);
         }
     },
@@ -105,19 +105,19 @@ const SEPARATED = { url: 'separated:path', format: 'module', shortCircuit: true 
 const separated = `import { Separators } from '${import.meta.resolve('#/separators')}';
 export const { ${Object.keys(Separators.path).join(', ')} } = Separators.path;
 export default Separators.path;`;
-const pendingImports = new Map<string, { readonly specifier: string; readonly at: string }>();
+const pendingImports = new Map<string, { readonly specifier: string; readonly caller: string }>();
 registerHooks({
     resolve: (specifier, context, nextResolve) => {
-        const at = context.parentURL ?? '';
-        const resolved = specifier === 'node:path' && ownedBy(owners, at) ? SEPARATED : nextResolve(specifier, context);
-        pendingImports.set(resolved.url, { specifier, at });
+        const caller = context.parentURL ?? '';
+        const resolved = specifier === 'node:path' && ownedBy(owners, caller) ? SEPARATED : nextResolve(specifier, context);
+        pendingImports.set(resolved.url, { specifier, caller });
         return resolved;
     },
     load: (url, context, nextLoad) => {
-        Array.fromNullishOr(ownedBy(owners, url) ? url : undefined).forEach((loaded) => logLookup('load', loaded));
+        Array.fromNullishOr(ownedBy(owners, url) ? url : undefined).forEach((loaded) => recordLookup('load', loaded));
         Array.fromNullishOr(pendingImports.get(url))
-            .filter(({ specifier, at }) => HEAVY.test(specifier) && ownedBy(owners, at))
-            .forEach(({ specifier, at }) => writeEvent({ kind: 'import', what: specifier, at, owned: true }));
+            .filter(({ specifier, caller }) => HEAVY.test(specifier) && ownedBy(owners, caller))
+            .forEach(({ specifier, caller }) => writeEvent({ kind: 'import', resource: specifier, caller, fromPlugin: true }));
         pendingImports.delete(url);
         return url === SEPARATED.url ? { ...SEPARATED, source: separated } : nextLoad(url, context);
     },

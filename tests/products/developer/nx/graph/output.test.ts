@@ -15,16 +15,16 @@ const NX = fileURLToPath(import.meta.resolve('nx/bin/nx'));
 const plugins = createRequire(join(workspaceRoot, 'package.json'));
 const EXECUTORS = Record.map(
     {
-        cmake: '@rasm/nx-cpp/executors/cmake/executor#runCmake',
-        cargo: '@rasm/nx-rust/executors/cargo/executor#runCargo',
-        check: '@rasm/nx-python/executors/run/executor#run',
-        test: '@rasm/nx-vitest/executors/run/executor#run',
-        build: '@rasm/nx-typescript/executors/build/executor#build',
-        dotnet: '@rasm/nx-dotnet/executors/build/executor#build',
-        style: '@rasm/nx-dotnet/executors/format/executor#format',
+        cmake: '@rasm/nx-cpp/executors/cmake/executor#cmakeExecutor',
+        cargo: '@rasm/nx-rust/executors/cargo/executor#cargoExecutor',
+        check: '@rasm/nx-python/executors/run/executor#runExecutor',
+        test: '@rasm/nx-vitest/executors/run/executor#runExecutor',
+        build: '@rasm/nx-typescript/executors/build/executor#buildExecutor',
+        dotnet: '@rasm/nx-dotnet/executors/build/executor#buildExecutor',
+        style: '@rasm/nx-dotnet/executors/format/executor#formatExecutor',
     },
-    (at) => {
-        const [module = '', name = ''] = at.split('#');
+    (reference) => {
+        const [module = '', name = ''] = reference.split('#');
         const implementation = `${plugins.resolve(module)}#${name}`;
         return { implementation, batchImplementation: implementation, preferBatch: true, schema: './schema.json' };
     },
@@ -36,7 +36,7 @@ const cmake = (name: string, status: number) =>
     project(
         name,
         'said:cmake',
-        { tree: '.', presets: [{ configure: 'default', build: ['build'] }], commands: [['cmake', '-E', 'cat', `${name}/command.txt`]] },
+        { tree: '.', steps: [{ configure: 'default', build: ['build'] }], commands: [['cmake', '-E', 'cat', `${name}/command.txt`]] },
         {
             'CMakeLists.txt': `project(${name} LANGUAGES NONE)\nadd_custom_command(OUTPUT done COMMAND \${CMAKE_COMMAND} -E cat \${CMAKE_CURRENT_SOURCE_DIR}/step.txt COMMAND sh -c "exit ${status}" COMMAND \${CMAKE_COMMAND} -E touch done)\nadd_custom_target(${name} DEPENDS done)\n`,
             'step.txt': `said:${name}:step:\n`,
