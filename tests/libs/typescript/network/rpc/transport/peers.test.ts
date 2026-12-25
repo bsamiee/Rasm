@@ -71,17 +71,19 @@ it.live.each([
     { refusal: 'a foreign origin', headers: { origin: 'http://foreign.example' }, authorize: Effect.void, status: 403, retryAfter: undefined },
     { refusal: 'a missing origin', headers: {}, authorize: Effect.void, status: 403, retryAfter: undefined },
     { refusal: 'Unauthorized', authorize: RpcError.of({ _tag: 'Unauthorized' }, PATH), status: 401 },
+    { refusal: 'InvalidArgument', authorize: RpcError.of({ _tag: 'InvalidArgument', detail: 'missing device' }, PATH), status: 400, detail: 'missing device' },
     { refusal: 'RateLimited', authorize: RpcError.of({ _tag: 'RateLimited', retryAfter: Duration.seconds(15) }, PATH), status: 429, retryAfter: '15' },
     { refusal: 'RateLimited without an end', authorize: RpcError.of({ _tag: 'RateLimited', retryAfter: Duration.infinity }, PATH), status: 429 },
     { refusal: 'Unavailable', authorize: RpcError.of({ _tag: 'Unavailable', retryAfter: Duration.millis(1500) }, PATH), status: 503, retryAfter: '2' },
 ])(
     'listen answers $refusal with $status before the WebSocket handshake',
-    Effect.fnUntraced(function* ({ headers = { origin: ORIGIN }, authorize, status, retryAfter }) {
+    Effect.fnUntraced(function* ({ headers = { origin: ORIGIN }, authorize, status, retryAfter, detail }) {
         const { http } = yield* serve(Peers.make(Device, { path: PATH, origin: OriginPolicy.make({ trustedOrigins: [ORIGIN] }), authorize: () => authorize }));
         const response = yield* http.get(PATH, { headers });
         assert.strictEqual(response.status, status);
         assert.strictEqual(response.headers['retry-after'], retryAfter);
         assert.match(response.headers['content-type'] ?? '', /^application\/problem\+json\b/v);
+        assert.deepInclude(yield* response.json, { type: 'about:blank', status, ...(detail !== undefined && { detail }) });
     }),
 );
 

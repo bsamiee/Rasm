@@ -1,10 +1,14 @@
+import process from 'node:process';
+import { layer } from '@effect/platform-node/NodeServices';
 import { assert, it } from '@effect/vitest';
+import { assertTrue } from '@effect/vitest/utils';
 import { Subprocess } from '@rasm/rpc/transport/subprocess';
-import { Array, type Cause, Deferred, Effect, Exit, Fiber, Layer, Number, PlatformError, Predicate, Queue, Ref, Schedule, Schema, Scope, Sink, Stdio, Stream } from 'effect';
-import { ChildProcessSpawner } from 'effect/process';
+import { Array, type Cause, Deferred, Effect, Exit, Fiber, Layer, Number, Path, PlatformError, Predicate, Queue, Ref, Schedule, Schema, Scope, Sink, Stdio, Stream } from 'effect';
+import { ChildProcess, ChildProcessSpawner } from 'effect/process';
 import { Rpc, RpcClient, RpcGroup, RpcSerialization } from 'effect/rpc';
 import { Socket } from 'effect/socket';
 import { TestClock } from 'effect/testing';
+import { Child } from '#/transport/child';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -14,7 +18,7 @@ const Request = Schema.TaggedStruct('Request', { id: Schema.Int, tag: Schema.Str
 
 const Worker = RpcGroup.make(Rpc.make('run', { success: Schema.Int }), Rpc.make('crash'));
 
-const connect = <E>(spawn: Parameters<typeof Subprocess.makeProtocol<E, never>>[0], options?: Parameters<typeof Subprocess.makeProtocol>[1]) => RpcClient.make(Worker).pipe(Effect.provideServiceEffect(RpcClient.Protocol, Subprocess.makeProtocol(spawn, options)), Effect.provide(RpcSerialization.layerNdjson));
+const connect = <Rpcs extends Rpc.Any, E, R>(group: RpcGroup.RpcGroup<Rpcs>, ...child: Parameters<typeof Subprocess.makeProtocol<E, R>>) => RpcClient.make(group).pipe(Effect.provideServiceEffect(RpcClient.Protocol, Subprocess.makeProtocol(...child)), Effect.provide(RpcSerialization.layerNdjson));
 
 const worker = Effect.fnUntraced(function* (generation: number) {
     const requests = yield* Queue.unbounded<unknown, Cause.Done>();
@@ -43,7 +47,7 @@ it.effect.each([
     'fails calls without starting another child when the child $child',
     Effect.fnUntraced(function* ({ spawned }) {
         const spawns = yield* Ref.make(0);
-        const client = yield* spawns.pipe(Ref.update(Number.increment), Effect.andThen(spawned), connect);
+        const client = yield* spawns.pipe(Ref.update(Number.increment), Effect.andThen(spawned), (spawn) => connect(Worker, spawn));
         const failed = yield* Effect.flip(client.run());
         yield* TestClock.adjust('1 minute');
         assert.strictEqual(failed.reason._tag, 'SocketOpenError');
@@ -55,7 +59,7 @@ it.effect(
     'starts another child after one that answered crashes',
     Effect.fnUntraced(function* () {
         const spawns = yield* Ref.make(0);
-        const client = yield* spawns.pipe(Ref.updateAndGet(Number.increment), Effect.flatMap(worker), connect);
+        const client = yield* spawns.pipe(Ref.updateAndGet(Number.increment), Effect.flatMap(worker), (spawn) => connect(Worker, spawn));
         assert.strictEqual(yield* client.run(), 1);
         yield* Effect.flip(client.crash());
         yield* TestClock.adjust('1 second');
@@ -69,7 +73,7 @@ it.effect(
         const [reading, crash] = yield* Effect.all([Deferred.make<void>(), Deferred.make<ChildProcessSpawner.ExitCode>()]);
         const exitCode = Deferred.await(crash);
         const stalled = { stdin: Deferred.succeed(reading, undefined).pipe(Effect.andThen(Effect.never), Sink.fromEffect), stdout: Stream.make('{"_tag":"Pong"}\n').pipe(Stream.encodeText, Stream.concat(Stream.fromEffectDrain(exitCode))), exitCode };
-        const client = yield* connect(Effect.succeed(stalled), { retryPolicy: Schedule.recurs(0) });
+        const client = yield* connect(Worker, Effect.succeed(stalled), { retryPolicy: Schedule.recurs(0) });
         const blocked = yield* client.run().pipe(Effect.flip, Effect.forkChild({ startImmediately: true }));
         yield* Deferred.await(reading);
         yield* Deferred.succeed(crash, ChildProcessSpawner.ExitCode(3));
@@ -131,4 +135,23 @@ it.effect(
             [expected, expected],
         );
     }),
+);
+
+it.live(
+    'reads answers beside the log lines of a real process, starts another after its exit, and with none left fails calls with its exit code and last words',
+    Effect.fnUntraced(function* () {
+        const child = ChildProcess.make(process.execPath, [yield* Path.Path.use((path) => path.fromFileUrl(new URL('./child.ts', import.meta.url)))]);
+        const started = yield* Queue.unbounded<void>();
+        const restarting = yield* Effect.provideService(connect(Child, child), RpcClient.ConnectionHooks, { onConnect: Effect.asVoid(Queue.offer(started, undefined)), onDisconnect: Effect.void });
+        const pid = Effect.andThen(Queue.take(started), restarting.pid());
+        const first = yield* pid;
+        yield* Effect.exit(restarting.crash());
+        assert.notStrictEqual(yield* pid, first);
+        const last = yield* connect(Child, child, { retryPolicy: Schedule.recurs(0) });
+        yield* last.pid();
+        const crashed = yield* Effect.flip(last.crash());
+        assertTrue(crashed.reason._tag === 'SocketCloseError');
+        assert.match(crashed.reason.closeReason ?? '', /^exit code 1: [\s\S]*pid asked[\s\S]*disk full$/v);
+        assert.deepStrictEqual((yield* Effect.flip(last.pid())).reason, crashed.reason);
+    }, Effect.provide(layer)),
 );
