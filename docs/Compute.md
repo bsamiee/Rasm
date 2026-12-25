@@ -309,6 +309,12 @@ Machines run linked names in sandboxes where their Forge host row states `sandbo
 - Mac Nix daemons and sccache servers run in launchd's interactive band at nice 20, as its daemon band runs their compilers at a quarter of that speed
 - One sandbox bounds a command, so tools keep their own job counts
 
+[DISKS]:
+- NixOS agent hosts with a second disk hold `/home`, `/tmp` and `/var/tmp` on one XFS file system of that disk
+- Btrfs stalls every reader of a subvolume behind each delete, rename and overwrite in it, so system, Nix store and logs alone keep it
+- Scratch goes in `/tmp`, which an agent host empties at boot
+- Files unchanged for a day leave `/tmp` and `/var/tmp` at a daily run, so scratch of an ended session goes without its session
+
 ## [06]-[STORES]
 
 Sandboxes of every machine run one Nix closure at one checkout path, so they hit each other's entries in full, and a machine hits a sandbox's entry under an equal key:
