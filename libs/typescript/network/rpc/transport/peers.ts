@@ -118,7 +118,7 @@ class Peers<Rpcs extends Rpc.Any, Identity = undefined, Client = RpcClient.RpcCl
             ),
             Effect.provideContext(services),
         );
-        const redial = retryPolicy.pipe(
+        const retrySchedule = retryPolicy.pipe(
             Schedule.while(({ input }) => !isSuperseded(input)),
             Schedule.tap(
                 Effect.fnUntraced(function* ({ input }) {
@@ -129,7 +129,7 @@ class Peers<Rpcs extends Rpc.Any, Identity = undefined, Client = RpcClient.RpcCl
                 }),
             ),
         );
-        const { closed } = yield* Duplex.make({ local: group, remote: RpcGroup.make(), server: { disableFatalDefects: true, ...server }, retryPolicy: redial }).pipe(Effect.provideService(Socket.Socket, Socket.make({ reader: Effect.andThen(identify, reader), writer })));
+        const { closed } = yield* Duplex.make({ local: group, remote: RpcGroup.make(), server: { disableFatalDefects: true, ...server }, retryPolicy: retrySchedule }).pipe(Effect.provideService(Socket.Socket, Socket.make({ reader: Effect.andThen(identify, reader), writer })));
         yield* closed.pipe(Effect.raceFirst(Deferred.await(unidentified)), Effect.filterOrFail(isSuperseded, Function.identity));
     }, Effect.scoped);
 }
