@@ -82,6 +82,13 @@ struct JSONDocumentTests {
         expectNoDifference(try json(document), #"{"theme":"dark","x_a":1}"#)
     }
 
+    @Test(arguments: [#"{"accessToken":"a","refresh_token":1}"#, #"{"access_token":"a","accessToken":"b"}"#, #"{"access_token":"a"}"#]) func refusesAStrategyThatRenamesAField(text: String) throws {
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        #expect(throws: DecodingError.self) { try decoder.decode(JSONDocument<Token>.self, from: Data(text.utf8)) }
+        expectNoDifference(try decoder.decode(JSONDocument<Token>.self, from: Data(#"{"accessToken":"a","theme":"dark"}"#.utf8)).unknown, ["theme": .string("dark")])
+    }
+
     @Test func dropsTheFieldsOfTheCaseItReplaces() throws {
         var document = try decoded(JSONDocument<Login>.self, #"{"_tag":"key","value":"a","note":"kept"}"#)
         document.known = .account(id: 2)

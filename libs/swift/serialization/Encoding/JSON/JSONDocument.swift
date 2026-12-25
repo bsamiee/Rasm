@@ -10,7 +10,12 @@ public struct JSONDocument<Known: Codable>: Codable {
         var read: Set<String> = []
         known = try Known(from: PayloadDecoder(base: decoder, position: "_0", didRead: { key in read.insert(key) }))
         let fields = try decoder.container(keyedBy: StringCodingKey.self)
-        unknown = try Dictionary(uniqueKeysWithValues: fields.allKeys.filter { !read.contains($0.stringValue) }.map { ($0.stringValue, try fields.decode(JSONValue.self, forKey: $0)) })
+        unknown =
+            switch try decoder.objectKeys().subtracting(fields.allKeys.map(\.stringValue)).min() {
+            case nil: try Dictionary(uniqueKeysWithValues: fields.allKeys.filter { !read.contains($0.stringValue) }.map { ($0.stringValue, try fields.decode(JSONValue.self, forKey: $0)) })
+            case let renamed?:
+                throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "A document keeps each field under its written name, and the decoder's key strategy renames '\(renamed)'"))
+            }
     }
 
     public func encode(to encoder: any Encoder) throws(any Error) {

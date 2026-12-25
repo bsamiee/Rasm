@@ -7,6 +7,32 @@ internal import Testing
 
 private struct Numbered: Codable, Equatable { let number: Int }
 
+private struct Nested: Encodable {
+    let list: StringCodingKey
+    let object: StringCodingKey
+
+    func encode(to encoder: any Encoder) throws {
+        var fields = encoder.container(keyedBy: StringCodingKey.self)
+        var leaves = fields.nestedUnkeyedContainer(forKey: list)
+        try leaves.encode(7)
+        var parts = fields.nestedContainer(keyedBy: StringCodingKey.self, forKey: object)
+        try parts.encode(8, forKey: "size")
+    }
+}
+
+@TaggedEncodable private enum Branch { case grown(Nested, number: Int) }
+
+private class Plant: Encodable {}
+
+private final class Tree: Plant {
+    override func encode(to encoder: any Encoder) throws {
+        var fields = encoder.container(keyedBy: StringCodingKey.self)
+        try super.encode(to: fields.superEncoder())
+    }
+}
+
+@TaggedEncodable private enum Wood { case grown(Tree, super: Int) }
+
 private enum Direction: String, Codable { case left }
 
 private struct WideOptional: Codable, Equatable {
@@ -100,6 +126,19 @@ struct TaggedCodingTests {
             default: Issue.record("Expected a refused value, found \(String(describing: failure))")
             }
         }
+    }
+
+    @Test(arguments: [("_tag", "parts"), ("leaves", "number"), ("_tag", "number")] as [(StringCodingKey, StringCodingKey)])
+    func refusesANestedPayloadContainerUnderAKeyItsCaseWrites(list: StringCodingKey, object: StringCodingKey) {
+        #expect(throws: EncodingError.self) { try JSONEncoder().encode(Branch.grown(Nested(list: list, object: object), number: 1)) }
+    }
+
+    @Test func refusesTheFieldsOfASuperclassUnderAKeyItsCaseWrites() { #expect(throws: EncodingError.self) { try JSONEncoder().encode(Wood.grown(Tree(), super: 1)) } }
+
+    @Test func writesANestedPayloadContainer() throws {
+        expectNoDifference(
+            String(decoding: try JSONEncoder(outputFormatting: .sortedKeys).encode(Branch.grown(Nested(list: "leaves", object: "parts"), number: 1)), as: UTF8.self),
+            #"{"_tag":"grown","leaves":[7],"number":1,"parts":{"size":8}}"#)
     }
 
     @Test func hidesTheTagFromAPayload() {

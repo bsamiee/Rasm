@@ -44,7 +44,7 @@ extension AnnotatedEnum {
     fileprivate var reasonSwitch: String {
         let arms = cases.map { entry in
             let payload = entry.parameters.map(\.binding).joined(separator: ", ")
-            return "case \(entry.pattern): Encoding::ErrorReason(\(StringLiteralExprSyntax(content: entry.name)), [\(payload)])"
+            return "case \(entry.pattern): Encoding::ErrorReason(\(StringLiteralExprSyntax(content: entry.name)), \(entry.name == "aggregate" ? "aggregating: \(payload)" : "[\(payload)]"))"
         }
         return "switch self {\n\(arms.joined(separator: "\n"))\n}"
     }

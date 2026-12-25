@@ -1,13 +1,17 @@
 internal import Foundation
-internal import MemberwiseInit
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 @attached(extension, conformances: CustomStringConvertible, names: named(description)) public macro CaseDescription() = #externalMacro(module: "EncodingMacros", type: "CaseDescriptionMacro")
 
-@MemberwiseInit(.public) public struct ErrorReason: CustomStringConvertible, Equatable, Sendable {
-    @Init(label: "_") public let name: String
-    @Init(.public, default: [], label: "_") private let payload: [(any Sendable)?]
+public struct ErrorReason: CustomStringConvertible, Equatable, Sendable {
+    public let name: String
+    private let payload: [(any Sendable)?]
+    private let isAggregate: Bool
+
+    public init(_ name: String, _ payload: [(any Sendable)?] = []) { (self.name, self.payload, isAggregate) = (name, payload, false) }
+
+    public init(_ name: String, aggregating errors: [any Error]) { (self.name, payload, isAggregate) = (name, errors, true) }
 
     public var values: [String] { payload.compactMap { $0.flatMap(text) } }
 
@@ -15,7 +19,9 @@ internal import MemberwiseInit
 
     public var description: String { sentence(stating: values) }
 
-    func sentence(stating values: [String]) -> String { ([words(in: name)] + (values.isEmpty ? [] : [values.joined(separator: ", ")])).joined(separator: " ") }
+    func sentence(stating values: [String]) -> String {
+        isAggregate ? values.joined(separator: "\n") : ([words(in: name)] + (values.isEmpty ? [] : [values.joined(separator: ", ")])).joined(separator: " ")
+    }
 
     public static func == (lhs: Self, rhs: Self) -> Bool { lhs.name == rhs.name && lhs.payload.elementsEqual(rhs.payload, by: isEqual) }
 }
@@ -24,6 +30,7 @@ internal import MemberwiseInit
 
 private func parts(of value: Any) -> (values: [Any], separator: String, isOrdered: Bool)? {
     switch value {
+    case let errors as [any Error]: (errors, "\n", true)
     case let list as [Any?]: (list.compactMap(\.self), ", ", true)
     case let set as Set<AnyHashable>: (set.map(\.base), ", ", false)
     case let fields as [AnyHashable: Any]: (fields.map { ($0.key.base, $0.value) }, ", ", false)

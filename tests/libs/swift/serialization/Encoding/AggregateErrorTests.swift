@@ -62,6 +62,15 @@ struct AggregateErrorTests {
         expectNoDifference((both as NSError).underlyingErrors.count, 3)
     }
 
+    @Test func statesEachErrorOfAnAggregateOnItsOwnLine() throws {
+        let both = FormError.refused(field: 1).adding([.unreleased])
+        expectNoDifference(both.errorDescription, "refused 1\nunreleased")
+        expectNoDifference(
+            String(decoding: try JSONEncoder(outputFormatting: .sortedKeys).encode(EncodedError(both)), as: UTF8.self),
+            #"{"_tag":"FormError","cause":{"_tag":"FormError","message":"refused 1","reason":"refused","values":["1"]},"message":"refused 1\nunreleased","reason":"aggregate","values":["refused 1","unreleased"]}"#
+        )
+    }
+
     @Test(arguments: cleanupCases) private func runsCleanupAfterEveryOutcome(body: Result<Int, FormError>, closing: Result<Void, FormError>, expected: Result<Int, FormError>) {
         var calls: [String] = []
         let outcome = Result { () throws(FormError) in

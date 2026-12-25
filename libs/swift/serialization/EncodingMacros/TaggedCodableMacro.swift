@@ -45,7 +45,7 @@ public struct TaggedCodableMacro: ExtensionMacro, Sendable {
             let writes = entry.parameters.enumerated().map { position, parameter in
                 switch parameter.label {
                 case let label?: "try fields.\(isOptional(parameter.type) ? "encodeIfPresent" : "encode")(\(parameter.binding), forKey: \(literal(label)))"
-                case nil: "try \(parameter.binding).encode(to: encoder.payload(at: \(position), besides: \(keys(beside: entry, key: key))))"
+                case nil: "try encoder.encodePayload(\(parameter.binding), at: \(position), besides: \(keys(beside: entry, key: key)))"
                 }
             }
             return (["case \(entry.pattern):", "try fields.encode(\(literal(tag)), forKey: \(literal(key)))"] + writes).joined(separator: "\n")
