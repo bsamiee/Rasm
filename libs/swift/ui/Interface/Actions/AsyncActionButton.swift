@@ -336,42 +336,6 @@ extension AsyncActionButton where Label == Text {
     ) { self.init(role: role, concurrency: concurrency, run: run, cancelsOnDisappear: cancelsOnDisappear, onFailure: onFailure, action: action) { Text(title) } }
 }
 
-struct CopyFeedbackButton: View {
-    let title: Text
-    let feedbackDuration: Duration
-    let action: @MainActor () -> Bool
-
-    @Environment(\.configuredTheme.typography) private var typography
-    @State private var copied: UUID?
-
-    init(_ title: Text, feedbackDuration: Duration = .seconds(2), action: @escaping @MainActor () -> Bool) {
-        self.title = title
-        self.feedbackDuration = feedbackDuration
-        self.action = action
-    }
-
-    var body: some View {
-        Button {
-            copied = action() ? UUID() : nil
-        } label: {
-            Label {
-                title
-            } icon: {
-                SystemSymbol(copied == nil ? "doc.on.doc" : "checkmark").resolved
-            }.labelStyle(.iconOnly).font(typography.caption)
-        }.buttonStyle(.surface(in: .circle)).actionPresentation(.icon).help(title).accessibilityValue(Text("Copied", bundle: .module), isEnabled: copied != nil).task(id: copied) {
-            switch copied {
-            case let token?:
-                switch await Result(catching: { try await Task.sleep(for: feedbackDuration) }) {
-                case .success where copied == token: copied = nil
-                case .success, .failure: break
-                }
-            case nil: break
-            }
-        }
-    }
-}
-
 struct ActionIconLabel: View {
     let systemImage: String
     let title: Text

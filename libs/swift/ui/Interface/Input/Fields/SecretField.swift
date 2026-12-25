@@ -38,7 +38,7 @@ public struct SecretField: View {
                 }
             }.textFieldStyle(.plain).textContentType(contentType).autocorrectionDisabled().writingToolsBehavior(.disabled)
 
-            (text.isEmpty ? nil : copyLifetime).map { lifetime in CopyFeedbackButton(Text("Copy secret", bundle: .module)) { NSPasteboard.general.writeSecret(text, expiringAfter: lifetime) != nil } }
+            (text.isEmpty ? nil : copyLifetime).map { lifetime in CopyButton(Text("Copy secret", bundle: .module)) { NSPasteboard.general.writeSecret(text, expiringAfter: lifetime) != nil }.labelStyle(.iconOnly).imageScale(.small).buttonStyle(.surface(in: .circle)).actionPresentation(.icon) }
             let toggle: (title: LocalizedStringResource, symbol: String) =
                 isRevealed ? (LocalizedStringResource("Hide value", bundle: .module), "eye.slash") : (LocalizedStringResource("Show value", bundle: .module), "eye")
             reveal == .never

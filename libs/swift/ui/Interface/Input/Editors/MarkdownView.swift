@@ -265,10 +265,7 @@ private struct MarkdownCodeBlockView: View {
             HStack(spacing: theme.spacing.xs) {
                 language.map { language in Text(verbatim: language).textRole(.caption2).foregroundStyle(theme.colors.secondary) }
                 Spacer(minLength: 0)
-                CopyFeedbackButton(Text("Copy code", bundle: .module)) {
-                    NSPasteboard.general.clearContents()
-                    return NSPasteboard.general.setString(code, forType: .string)
-                }
+                CopyButton(Text("Copy code", bundle: .module), text: code).labelStyle(.iconOnly).imageScale(.small).buttonStyle(.surface(in: .circle)).actionPresentation(.icon)
             }
 
             ScrollView(.horizontal) {
