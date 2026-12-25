@@ -137,13 +137,16 @@ class Workspace {
         return this;
     }
     files(...ignored: readonly string[]) {
-        const omitted = ignored.map((path) => resolve(this.root, path));
-        return new Set(
-            readdirSync(this.root, { recursive: true, withFileTypes: true }).flatMap((entry) => {
-                const path = join(entry.parentPath, entry.name);
-                return entry.isFile() && !omitted.some((at) => path === at || path.startsWith(`${at}${sep}`)) ? [relative(this.root, path)] : [];
-            }),
-        );
+        const omitted = new Set(ignored.map((path) => resolve(this.root, path)));
+        const within = (folder: string): readonly string[] =>
+            readdirSync(folder, { withFileTypes: true })
+                .filter((entry) => !omitted.has(join(folder, entry.name)))
+                .flatMap((entry) => {
+                    const path = join(folder, entry.name);
+                    const own = entry.isFile() ? [relative(this.root, path)] : [];
+                    return entry.isDirectory() ? within(path) : own;
+                });
+        return new Set(within(this.root));
     }
     committed(...tags: readonly string[]) {
         const git = (...args: readonly string[]) => execFileSync(...this.spawned('git', args, { env: { GIT_CONFIG_GLOBAL: devNull, GIT_CONFIG_NOSYSTEM: '1', GIT_AUTHOR_NAME: 'Suite', GIT_AUTHOR_EMAIL: 'suite@example.com', GIT_COMMITTER_NAME: 'Suite', GIT_COMMITTER_EMAIL: 'suite@example.com' } }));
