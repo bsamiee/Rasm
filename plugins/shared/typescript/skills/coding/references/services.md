@@ -15,13 +15,14 @@ class Documents extends Context.Service<Documents>()('@app/Documents', {
         const timeout = yield* ReadTimeout;
         return { read: Effect.fn('Documents.read')((id: string) => Effect.timeout(fs.readFileString(`${root}/${id}`), timeout)) };
     }),
-}) {}
-
-const layer = (root: string) => Layer.effect(Documents, Documents.make(root));
+}) {
+    static readonly layer = (root: string) => Layer.effect(this, this.make(root));
+}
 ```
 
-- Layers sit at module level, where bundlers drop them from importers reading the key alone
-- Entries import service modules as namespaces (`documents.layer`)
+- Services own their layers as statics, `layer` ready to use and `layer<Variant>` for another implementation in the same module
+- `layerNoDeps` leaves out services of the same package where a caller replaces one, and `layer` provides them to it
+- Implementations a caller chooses, or ones importing a package of their own, take a module each beside the contract
 - `Context.Service<Self, Shape>()('@pkg/Name')` states the shape where hosts implement it without a shared `make`
 - Callers reach one operation through `Documents.use(({ read }) => read(id))`, `useSync` for a synchronous member
 - `Context.Reference` holds a setting with a default, set for a scope by `Layer.succeed` and for one effect by `Effect.provideService`
@@ -42,7 +43,7 @@ const Settings = Config.all({
     token: Config.Redacted('token'),
     mirror: Config.option(Config.URL('mirror')),
 }).pipe(Config.nested('storage'));
-const DocumentsLive = Layer.unwrap(Effect.map(Settings, ({ root }) => layer(root)));
+const DocumentsLive = Layer.unwrap(Effect.map(Settings, ({ root }) => Documents.layer(root)));
 
 const Environment = ConfigProvider.layer(ConfigProvider.fromEnv().pipe(ConfigProvider.nested('app'), ConfigProvider.constantCase));
 ```

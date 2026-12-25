@@ -57,20 +57,20 @@ class TenantMissing extends Schema.TaggedError<TenantMissing>()('TenantMissing',
 class Tenancy extends RpcMiddleware.Service<Tenancy, { provides: Tenant }>()('@app/Tenancy', {
     error: TenantMissing,
     requiredForClient: true,
-}) {}
-
-const layer = Layer.succeed(Tenancy, (handled, { headers }) =>
-    Effect.provideServiceEffect(
-        handled,
-        Tenant,
-        Effect.mapBoth(Effect.fromOption(Headers.get(headers, 'x-tenant')), {
-            onFailure: () => new TenantMissing(),
-            onSuccess: (id) => ({ id }),
-        }),
-    ),
-);
-const layerClient = (id: string) =>
-    RpcMiddleware.layerClient(Tenancy, ({ next, request }) => next({ ...request, headers: Headers.set(request.headers, 'x-tenant', id) }));
+}) {
+    static readonly layer = Layer.succeed(this, (handled, { headers }) =>
+        Effect.provideServiceEffect(
+            handled,
+            Tenant,
+            Effect.mapBoth(Effect.fromOption(Headers.get(headers, 'x-tenant')), {
+                onFailure: () => new TenantMissing(),
+                onSuccess: (id) => ({ id }),
+            }),
+        ),
+    );
+    static readonly layerClient = (id: string) =>
+        RpcMiddleware.layerClient(this, ({ next, request }) => next({ ...request, headers: Headers.set(request.headers, 'x-tenant', id) }));
+}
 ```
 
 - `group.middleware(Tenancy)` covers the procedures above it

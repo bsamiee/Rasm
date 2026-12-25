@@ -40,7 +40,7 @@ Libraries have no entry file, no `.` entry, and no index module, and the manifes
 ## [04]-[MODULES]
 
 Each module has at most one export, the concept its callers use. One name can serve as both type and value.
-- Concepts are a schema, a class with members acting on its instances, a service with its layer, or a tagged union with its matcher
+- Concepts are a schema, a class with members acting on its instances, a service with its layers as statics, or a tagged union with its matcher
 - Schemas are `const` values read as `typeof Page.Type`. Classes serve a schema with members, a brand, recursion, or a type consumers name
 - Constructors, codecs and variants derive from their class (`Manifest.Json`)
 - Derive input and result types from the public schema or operation so downstream declarations can name them

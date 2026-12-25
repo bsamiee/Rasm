@@ -43,6 +43,7 @@ export default defineConfig({
         'effecttsgo/missing-concurrency-option': 'off',
         'effecttsgo/missing-pipeable-signature': 'off',
         'effecttsgo/new-schema-class': 'off',
+        'effecttsgo/no-static-layer-on-service': 'off',
         'effecttsgo/node-builtin-import': 'off',
         'effecttsgo/prefer-effect-array': 'off',
         'effecttsgo/prefer-effect-record': 'off',
