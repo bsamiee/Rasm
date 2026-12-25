@@ -69,4 +69,11 @@ struct SurfaceFaultTests {
         }
         #expect(answers == [true, true, true, true, true, true, false])
     }
+
+    @Test func aFrameThatTookLongerThanItsRefreshIsStillShown() throws {
+        let requests = SurfacePresentationRequests(.display)
+        let slow = SurfaceAttempt(generation: 0, revision: 0, content: 0, begun: ProcessInfo.processInfo.systemUptime - 1)
+        try slow.validate(for: .display, requests: requests)
+        #expect(requests.claim(slow, during: slow, for: .display) === slow)
+    }
 }

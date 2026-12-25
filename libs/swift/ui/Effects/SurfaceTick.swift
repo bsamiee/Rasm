@@ -5,68 +5,6 @@ internal import Rendering
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public struct GPUCircuitBreaker: Equatable, Sendable {
-    public enum Phase: Equatable, Sendable {
-        case closed
-        case open(remainingSkips: Int)
-        case halfOpen
-    }
-
-    public let frameBudgetSeconds: TimeInterval
-    public let tripConsecutiveOverruns: Int
-    public let cooldownFrames: Int
-    public private(set) var consecutiveOverruns: Int
-    public private(set) var totalOverruns: Int
-    public private(set) var phase: Phase
-
-    public init(frameBudgetSeconds: TimeInterval = 0.008, tripConsecutiveOverruns: Int = 3, cooldownFrames: Int = 30) {
-        self.frameBudgetSeconds = max(0.001, frameBudgetSeconds)
-        self.tripConsecutiveOverruns = max(1, tripConsecutiveOverruns)
-        self.cooldownFrames = max(1, cooldownFrames)
-        self.consecutiveOverruns = 0
-        self.totalOverruns = 0
-        self.phase = .closed
-    }
-
-    public var isTripped: Bool {
-        switch phase {
-        case .open: true
-        case .closed, .halfOpen: false
-        }
-    }
-
-    public mutating func shouldAttemptFrame() -> Bool {
-        switch phase {
-        case .closed, .halfOpen: return true
-        case .open(let remaining):
-            phase = remaining <= 1 ? .halfOpen : .open(remainingSkips: remaining - 1)
-            return false
-        }
-    }
-
-    public mutating func recordCommitDuration(_ duration: TimeInterval, available: TimeInterval? = nil) {
-        switch duration {
-        case 0... where duration.isFinite:
-            let estimated = available.flatMap { $0.isFinite && $0 > 0 ? max(0.001, $0) : nil }
-            let isOverrun = duration > min(frameBudgetSeconds, estimated ?? frameBudgetSeconds)
-            consecutiveOverruns = isOverrun ? consecutiveOverruns + 1 : 0
-            totalOverruns += isOverrun ? 1 : 0
-            phase =
-                switch (isOverrun, phase, consecutiveOverruns >= tripConsecutiveOverruns) {
-                case (true, .halfOpen, _), (true, _, true): .open(remainingSkips: cooldownFrames)
-                case (true, _, false): phase
-                case (false, _, _): .closed
-                }
-        default: ()
-        }
-    }
-
-    public mutating func reset() {
-        consecutiveOverruns = 0
-        phase = .closed
-    }
-}
-
 struct SurfaceRenderClock: Sendable {
     private var elapsed: Double = 0
     private var previousPresentation: Double?
@@ -78,13 +16,11 @@ struct SurfaceRenderClock: Sendable {
         return copy
     }
 
-    func admits(presentation: CFTimeInterval, configuration: MetalSurfaceConfiguration) -> Bool {
+    func admits(presentation: CFTimeInterval, configuration: MetalSurfaceConfiguration, pacing: FramePacing? = nil) -> Bool {
         let interval = configuration.minimumPresentationInterval.isFinite ? max(0, configuration.minimumPresentationInterval) : 0
         let tolerance = min(0.0005, interval * 0.05)
-        return lastSubmission.map { previous in presentation - previous + tolerance >= interval } ?? true
+        return pacing?.admits(presentation, after: lastSubmission) != false && lastSubmission.map { previous in presentation - previous + tolerance >= interval } ?? true
     }
-
-    func admits(_ tick: SurfaceTick, configuration: MetalSurfaceConfiguration) -> Bool { admits(presentation: tick.presentation, configuration: configuration) }
 
     func advancing(
         presentation: CFTimeInterval, deadline: CFTimeInterval?, context: EffectContext, configuration: MetalSurfaceConfiguration, budget: EffectBudget, nominalInterval: TimeInterval? = nil
@@ -118,7 +54,6 @@ struct SurfaceTick: Sendable {
     }
 
     var extent: CGSize { CGSize(width: drawable.texture.width, height: drawable.texture.height) }
-    var gpuTime: TimeInterval { presentation - deadline }
     var isStale: Bool { deadline - CACurrentMediaTime() <= 0 }
 
     func present(transactionally: Bool) {
@@ -156,22 +91,5 @@ struct SurfaceCompletion: Sendable {
     let ring: FrameRing
     let session: ComputeEffectSession?
     let attempt: SurfaceAttempt
-    let available: TimeInterval
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension SurfaceAttempt {
-    func validate(_ tick: SurfaceTick, for cadence: EffectPass.Cadence, requests: SurfacePresentationRequests) throws(RenderingError) {
-        switch tick.deadline {
-        case let deadline where deadline > CACurrentMediaTime() && isValid && !Task.isCancelled && requests.needsFrame(for: cadence): ()
-        default: throw .cancelled
-        }
-    }
-}
-
-extension SurfacePresentationRequests {
-    func claim(_ attempt: SurfaceAttempt, during encoding: SurfaceAttempt?, tick: SurfaceTick, for cadence: EffectPass.Cadence) -> SurfaceAttempt? {
-        encoding === attempt && !tick.isStale && !Task.isCancelled && needsFrame(for: cadence, claiming: attempt) ? attempt : nil
-    }
+    let encoded: TimeInterval
 }

@@ -22,7 +22,7 @@ public struct MetalSurfaceConfiguration: Equatable, Sendable {
     public var minimumPresentationInterval: TimeInterval
     public var presentsWithTransaction: Bool
     public var ringDepth: RingDepth
-    public var frameBudgetSeconds: TimeInterval
+    public var pacing: FramePacing.Limits
     public var drawableAccess: DrawableAccess
     public var preferredFrameLatency: Float?
     public var maximumFrameDelta: TimeInterval?
@@ -32,7 +32,7 @@ public struct MetalSurfaceConfiguration: Equatable, Sendable {
 
     public init(
         pixels: PixelContract = .edr, preferredFrameRateRange: CAFrameRateRange = .default, minimumPresentationInterval: TimeInterval = 0, presentsWithTransaction: Bool = false,
-        ringDepth: RingDepth = .triple, frameBudgetSeconds: TimeInterval = 1.0 / 60.0, drawableAccess: DrawableAccess = .shaderReadWrite, preferredFrameLatency: Float? = nil,
+        ringDepth: RingDepth = .triple, pacing: FramePacing.Limits = .init(), drawableAccess: DrawableAccess = .shaderReadWrite, preferredFrameLatency: Float? = nil,
         maximumFrameDelta: TimeInterval? = 0.1, dynamicRangePreference: SurfaceDynamicRange? = nil, contentsGravity: CALayerContentsGravity = .resize, emptyFrame: EmptyFrame = .skip
     ) {
         self.pixels = pixels
@@ -40,7 +40,7 @@ public struct MetalSurfaceConfiguration: Equatable, Sendable {
         self.minimumPresentationInterval = minimumPresentationInterval
         self.presentsWithTransaction = presentsWithTransaction
         self.ringDepth = ringDepth
-        self.frameBudgetSeconds = frameBudgetSeconds
+        self.pacing = pacing
         self.drawableAccess = drawableAccess
         self.preferredFrameLatency = preferredFrameLatency
         self.maximumFrameDelta = maximumFrameDelta

@@ -88,7 +88,7 @@ private struct SurfaceHostState: Sendable {
     private var clock = SurfaceRenderClock()
     private let requests: SurfacePresentationRequests
     private var recovery: (id: UUID, task: Task<Void, Never>)?
-    private var circuitBreaker: GPUCircuitBreaker
+    private var pacing: FramePacing
     private var pipelineError: RenderingError?
     private var presentationGeneration: UInt64 = 0
     private var lastPresentation: (order: (CFTimeInterval, Int), state: State)?
@@ -118,7 +118,7 @@ private struct SurfaceHostState: Sendable {
         self.renderActivity = renderActivity
         self.pipelines = pipelines
         self.requests = SurfacePresentationRequests(content.cadence)
-        self.circuitBreaker = GPUCircuitBreaker(frameBudgetSeconds: configuration.frameBudgetSeconds)
+        self.pacing = FramePacing(limits: configuration.pacing)
         super.init(frame: .zero)
         wantsLayer = true
         layerContentsRedrawPolicy = .duringViewResize
@@ -143,7 +143,7 @@ private struct SurfaceHostState: Sendable {
         }
     }
 
-    public var currentCircuitBreaker: GPUCircuitBreaker { background?.delegate.currentCircuitBreaker ?? circuitBreaker }
+    public var currentPacing: FramePacing { background?.delegate.currentPacing ?? pacing }
 
     private var isAttachedToWindow: Bool { !isHiddenOrHasHiddenAncestor && (unsafe window != nil) }
 
@@ -187,6 +187,8 @@ private struct SurfaceHostState: Sendable {
             capabilities?.resolvedFrameLatency(for: configuration, cadence: cadence) ?? Float(cadence != .display || configuration.presentsWithTransaction ? 1 : configuration.ringDepth.rawValue)
         return .init(range: range, latency: latency)
     }
+
+    private var framesInFlight: Int { cadence == .display ? pacing.framesInFlight(of: configuration.ringDepth.rawValue) : configuration.ringDepth.rawValue }
 
     private var nominalFrameInterval: TimeInterval? {
         let range = playback.range
@@ -268,10 +270,7 @@ private struct SurfaceHostState: Sendable {
         self.renderActivity = renderActivity
         self.pipelines = pipelines
 
-        switch configuration.frameBudgetSeconds {
-        case previousConfiguration.frameBudgetSeconds: ()
-        default: circuitBreaker = GPUCircuitBreaker(frameBudgetSeconds: configuration.frameBudgetSeconds)
-        }
+        pacing = previousConfiguration.pacing == configuration.pacing ? pacing : FramePacing(limits: configuration.pacing)
 
         let signatureChanged = configureLayer()
         switch (previousConfiguration.ringDepth == configuration.ringDepth, isRescheduled) {
@@ -628,7 +627,7 @@ private struct SurfaceHostState: Sendable {
         let wantsFrame =
             content.program.execution == nil && canSubmit && hostState.encoding == nil && recovery == nil && (cadence == .display || hostState.demand.needsFrame)
             && requests.needsFrame(for: content.cadence)
-        let full = frameRing.map { $0.inFlightCount >= configuration.ringDepth.rawValue } ?? true
+        let full = frameRing.map { $0.inFlightCount >= framesInFlight } ?? true
         hostState.waitingForCapacity = wantsFrame && full
         let enabled = wantsFrame && !full
         switch (displayLink, metalLayer) {
@@ -712,14 +711,16 @@ private struct SurfaceHostState: Sendable {
 
     private func processDisplayTick(_ tick: SurfaceTick) {
         let cadence = cadence
+        nominalFrameInterval.map { interval in pacing.target(interval) }
         switch frameRing {
         case let ring? where canSubmit && recovery == nil && hostState.encoding == nil && tick.extent == hostState.drawableSize && requests.needsFrame(for: content.cadence):
             switch ring.inFlightCount {
-            case configuration.ringDepth.rawValue...:
+            case framesInFlight...:
                 hostState.waitingForCapacity = true
                 displayLink?.isPaused = true
-            case _ where clock.admits(tick, configuration: configuration) && (cadence == .display ? circuitBreaker.shouldAttemptFrame() : hostState.demand.needsFrame):
-                let attempt = SurfaceAttempt(generation: hostState.generation, revision: hostState.demand.revision, content: requests.content)
+            case _
+            where clock.admits(presentation: tick.presentation, configuration: configuration, pacing: cadence == .display ? pacing : nil) && (cadence == .display || hostState.demand.needsFrame):
+                let attempt = SurfaceAttempt(generation: hostState.generation, revision: hostState.demand.revision, content: requests.content, begun: CACurrentMediaTime())
                 let (content, configuration) = (content, configuration)
                 hostState.encoding = attempt
                 hostState.waitingForCapacity = false
@@ -727,7 +728,7 @@ private struct SurfaceHostState: Sendable {
                 let (nextClock, context) = clock.advancing(to: tick, context: drawableContext, configuration: configuration, budget: budget, nominalInterval: nominalFrameInterval)
                 do throws(RenderingError) {
                     @MainActor func submitFrame(session: ComputeEffectSession? = nil, encode: (inout PassGraph) throws(RenderingError) -> Void) throws(RenderingError) {
-                        let validate = { [requests] () throws(RenderingError) in try attempt.validate(tick, for: content.cadence, requests: requests) }
+                        let validate = { [requests] () throws(RenderingError) in try attempt.validate(for: content.cadence, requests: requests) }
                         let ticket = try tick.submit(
                             on: ring, library: prepared?.library, label: "Effects.MetalSurface", validate: validate,
                             encode: { graph throws(RenderingError) in
@@ -761,7 +762,7 @@ private struct SurfaceHostState: Sendable {
             finishAttempt(job.attempt)
         case (true, .skip): ()
         case (true, .clear):
-            let ticket = try job.tick.clear(on: job.ring) { [requests] () throws(RenderingError) in try job.attempt.validate(job.tick, for: job.content.cadence, requests: requests) }
+            let ticket = try job.tick.clear(on: job.ring) { [requests] () throws(RenderingError) in try job.attempt.validate(for: job.content.cadence, requests: requests) }
             finishSubmission(ticket, content: job.content, tick: job.tick, ring: job.ring, session: nil, clock: job.clock, configuration: job.configuration, attempt: job.attempt)
         case (false, _): passContinuation?.yield(job)
         }
@@ -769,7 +770,7 @@ private struct SurfaceHostState: Sendable {
 
     private func executeMainPassJob(_ job: MainPassJob) async {
         do throws(RenderingError) {
-            let validate = { @Sendable [requests] () throws(RenderingError) in try job.attempt.validate(job.tick, for: job.content.cadence, requests: requests) }
+            let validate = { @Sendable [requests] () throws(RenderingError) in try job.attempt.validate(for: job.content.cadence, requests: requests) }
             try validate()
             let ticket = try await job.renderer.submit(
                 job.passes, on: job.ring, bundle: job.content.program.bundle, drawable: job.tick.drawable, presentation: .manual, label: "Effects.MetalSurface", validate: validate)
@@ -782,13 +783,13 @@ private struct SurfaceHostState: Sendable {
         configuration: MetalSurfaceConfiguration, attempt: SurfaceAttempt
     ) {
         ticket.map { submission in
-            requests.claim(attempt, during: hostState.encoding, tick: tick, for: content.cadence).map { accepted in
+            requests.claim(attempt, during: hostState.encoding, for: content.cadence).map { accepted in
                 self.clock = clock
                 hostState.demand.accept(accepted)
                 presentationObserver()?(content.state, tick.drawable, accepted)
                 tick.present(transactionally: configuration.presentsWithTransaction)
             }
-            completionContinuation?.yield(SurfaceCompletion(ticket: submission, ring: ring, session: session, attempt: attempt, available: tick.gpuTime))
+            completionContinuation?.yield(SurfaceCompletion(ticket: submission, ring: ring, session: session, attempt: attempt, encoded: CACurrentMediaTime() - attempt.begun))
         }
         finishAttempt(attempt)
     }
@@ -813,7 +814,7 @@ private struct SurfaceHostState: Sendable {
         case .success: requests.recordFaults { faults in faults.complete() }
         }
         switch frameRing {
-        case let ring? where ring === job.ring && hostState.generation == job.attempt.generation: recordResult(result, on: ring, available: job.available)
+        case let ring? where ring === job.ring && hostState.generation == job.attempt.generation: recordResult(result, on: ring, encoded: job.encoded)
         default: ()
         }
         switch frameRing {
@@ -832,14 +833,14 @@ private struct SurfaceHostState: Sendable {
         finishAttempt(attempt)
     }
 
-    private func recordResult(_ result: Result<GPUCommitMetrics, RenderingError>, on ring: FrameRing, available: TimeInterval? = nil) {
+    private func recordResult(_ result: Result<GPUCommitMetrics, RenderingError>, on ring: FrameRing, encoded: TimeInterval = 0) {
         switch result {
         case .success(let metrics):
             pipelineError = nil
-            circuitBreaker.recordCommitDuration(max(0, metrics.gpuEndTime - metrics.gpuStartTime), available: available)
+            pacing.record(max(metrics.gpuEndTime - metrics.gpuStartTime, encoded), at: CACurrentMediaTime())
         case .failure(let error) where error != .cancelled:
             pipelineError = error
-            circuitBreaker.recordCommitDuration(circuitBreaker.frameBudgetSeconds.nextUp)
+            pacing.rest(at: CACurrentMediaTime())
             switch (ring.faultedSubmissionID, recovery) {
             case (.some, nil):
                 let id = UUID()
@@ -865,7 +866,6 @@ private struct SurfaceHostState: Sendable {
             switch result {
             case .success:
                 pipelineError = nil
-                circuitBreaker.reset()
                 syncScheduling(invalidatingDemand: true)
             case .failure(let error):
                 requests.recordFaults { faults in faults.refuse(error) }

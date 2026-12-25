@@ -53,34 +53,6 @@ struct EffectsOracleTests {
         #expect(!critical.permitsShaders)
     }
 
-    @Test func circuitBreakerStateMachine() {
-        var breaker = GPUCircuitBreaker(frameBudgetSeconds: 0.008, tripConsecutiveOverruns: 3, cooldownFrames: 4)
-        #expect(!breaker.isTripped)
-        let initialAttempt = breaker.shouldAttemptFrame()
-        #expect(initialAttempt)
-
-        breaker.recordCommitDuration(0.012)
-        breaker.recordCommitDuration(0.010)
-        #expect(!breaker.isTripped)
-
-        breaker.recordCommitDuration(0.009)
-        let overrunsOK = breaker.totalOverruns == 3
-        #expect(breaker.isTripped)
-        #expect(overrunsOK)
-
-        let skipped = (0..<4).map { _ in breaker.shouldAttemptFrame() }
-        let skipsMatch = skipped == [false, false, false, false]
-        let isHalfOpen = breaker.phase == .halfOpen
-        #expect(skipsMatch)
-        #expect(isHalfOpen)
-        let probeAttempt = breaker.shouldAttemptFrame()
-        #expect(probeAttempt)
-
-        breaker.recordCommitDuration(0.002)
-        let recovered = !breaker.isTripped && breaker.phase == .closed && breaker.consecutiveOverruns == 0
-        #expect(recovered)
-    }
-
     // --- [LUMINANCE]
 
     @Test func lumaHysteresisDeadband() {

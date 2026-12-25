@@ -1,3 +1,4 @@
+internal import Foundation
 internal import Rendering
 internal import Synchronization
 
@@ -48,13 +49,21 @@ final class SurfaceAttempt: Sendable {
     let generation: UInt64
     let revision: UInt64
     let content: UInt64
+    let begun: TimeInterval
     private let invalidated = Atomic(false)
 
-    init(generation: UInt64, revision: UInt64, content: UInt64) { (self.generation, self.revision, self.content) = (generation, revision, content) }
+    init(generation: UInt64, revision: UInt64, content: UInt64, begun: TimeInterval) { (self.generation, self.revision, self.content, self.begun) = (generation, revision, content, begun) }
 
     var isValid: Bool { !invalidated.load(ordering: .acquiring) }
 
     func invalidate() { invalidated.store(true, ordering: .releasing) }
+
+    func validate(for cadence: EffectPass.Cadence, requests: SurfacePresentationRequests) throws(RenderingError) {
+        switch isValid && !Task.isCancelled && requests.needsFrame(for: cadence) {
+        case true: ()
+        case false: throw .cancelled
+        }
+    }
 }
 
 struct SurfaceDemand: Sendable {
@@ -103,6 +112,10 @@ final class SurfacePresentationRequests: Sendable {
             default: return false
             }
         }
+    }
+
+    func claim(_ attempt: SurfaceAttempt, during encoding: SurfaceAttempt?, for cadence: EffectPass.Cadence) -> SurfaceAttempt? {
+        encoding === attempt && !Task.isCancelled && needsFrame(for: cadence, claiming: attempt) ? attempt : nil
     }
 
     @discardableResult func retry(_ attempt: SurfaceAttempt) -> Bool {
