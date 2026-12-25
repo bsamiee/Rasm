@@ -116,7 +116,7 @@ const CodeEditing = Mount.makeStream('InputOneTimeCodeEditing', {}, (root: HTMLE
                 (text === '' ? [] : slots.slice(0, 1)).forEach((slot) => dispatchPaste(slot, text));
             };
             const insertText = (slot: HTMLInputElement, text: string): void => (MutableRef.get(stateRef).isAllSelected || [...text].length === getSlots().length ? replaceCode(text) : dispatchPaste(slot, text));
-            const listen = <Type extends keyof HTMLElementEventMap>(type: Type, handle: (event: HTMLElementEventMap[Type], context: EditingContext) => EditingResult): void => {
+            const listen = <Type extends keyof DocumentEventMap>(type: Type, handle: (event: DocumentEventMap[Type], context: EditingContext) => EditingResult): void => {
                 root.ownerDocument.addEventListener(
                     type,
                     (event) => {
