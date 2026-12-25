@@ -71,7 +71,7 @@ public static class Populations {
                        new population_emission {
                            population = population.Parameters(static _ => default), origin = center - new Vector2(side / 2f), tile = side / tiles, clearance = clearance, contact = contact,
                        }, tiles, ((population.Elements.Places.Levels + 1) * population.Elements.Places.Layers) + 1,
-                       (long)PitchesPerTile * PitchesPerTile * (1L + (clearance > 0f || contact > 0f ? population.Cells : 0L)))
+                       (long)PitchesPerTile * PitchesPerTile * population.Elements.Places.Levels, population.Cells)
                    select held;
         }
     }

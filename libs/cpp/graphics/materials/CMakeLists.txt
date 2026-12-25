@@ -11,6 +11,7 @@ file(GLOB interface CONFIGURE_DEPENDS "*.h")
 file(GLOB private_headers CONFIGURE_DEPENDS "*.hpp")
 file(GLOB records CONFIGURE_DEPENDS "*/*.h")
 file(GLOB implementations CONFIGURE_DEPENDS "*.mm")
+file(GLOB filters CONFIGURE_DEPENDS "*.jq")
 file(GLOB_RECURSE kernels CONFIGURE_DEPENDS "*.metal")
 get_target_property(relief rasm-imaging-shaders SOURCE_SET_kernels)
 list(FILTER relief INCLUDE REGEX "/relief/(conversion|exposure|weathering)\\.metal$")
@@ -20,12 +21,8 @@ list(FILTER relief INCLUDE REGEX "/relief/(conversion|exposure|weathering)\\.met
 add_library(${PROJECT_NAME} SHARED ${implementations})
 target_sources(
     ${PROJECT_NAME}
-    PUBLIC
-        FILE_SET HEADERS BASE_DIRS ../.. FILES ${interface}
-        FILE_SET records TYPE HEADERS BASE_DIRS ../.. FILES ${records}
-    INTERFACE
-        FILE_SET kernels TYPE SOURCES BASE_DIRS ../.. FILES ${kernels}
-        FILE_SET clang_module TYPE HEADERS BASE_DIRS ../.. FILES module.modulemap MaterialsLayout.apinotes
+    PUBLIC FILE_SET HEADERS BASE_DIRS ../.. FILES ${interface} FILE_SET records TYPE HEADERS BASE_DIRS ../.. FILES ${records}
+    INTERFACE FILE_SET kernels TYPE SOURCES BASE_DIRS ../.. FILES ${kernels} FILE_SET clang_module TYPE HEADERS BASE_DIRS ../.. FILES module.modulemap MaterialsLayout.apinotes
     PRIVATE FILE_SET private_headers TYPE HEADERS BASE_DIRS ../.. FILES ${private_headers}
 )
 target_link_libraries(${PROJECT_NAME} PUBLIC rasm-imaging-shaders rasm-shading PRIVATE rasm-scheduling)
@@ -34,15 +31,10 @@ target_frameworks(${PROJECT_NAME} PRIVATE Foundation Metal MetalFX)
 
 # --- [SHADERS]
 
-target_metallib(
-    ${PROJECT_NAME}
-    INTERFACE materials.h
-    SOURCES ${kernels} ${relief}
-    INCLUDE_TARGETS ${PROJECT_NAME} rasm-imaging-shaders
-)
+target_metallib(${PROJECT_NAME} INTERFACE materials.h SOURCES ${kernels} ${relief} INCLUDE_TARGETS ${PROJECT_NAME} rasm-imaging-shaders)
 
 # --- [INSTALL] --------------------------------------------------------------------------
 
 install(FILES "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/${PROJECT_NAME}.metallib" "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/${PROJECT_NAME}.json" DESTINATION "${CMAKE_INSTALL_DATADIR}/${PROJECT_NAME}")
 install(PROGRAMS listing.sh DESTINATION "${CMAKE_INSTALL_DATADIR}/${PROJECT_NAME}")
-install(FILES declarations.jq listing.jq listing.c measured.jq notes.jq DESTINATION "${CMAKE_INSTALL_DATADIR}/${PROJECT_NAME}")
+install(FILES listing.c ${filters} DESTINATION "${CMAKE_INSTALL_DATADIR}/${PROJECT_NAME}")

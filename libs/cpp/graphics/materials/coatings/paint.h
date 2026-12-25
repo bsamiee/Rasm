@@ -2,6 +2,9 @@
 
 #include "../../shading/substances.h"
 #include "films.h"
+#include "../../shading/primitives.h"
+#include "../stage.h"
+#include "strokes.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

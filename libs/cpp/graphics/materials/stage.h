@@ -1,6 +1,7 @@
 #pragma once
 
-#include "../shading/parameter.h"
+#include "../shading/parameter.h" // IWYU pragma: export
+#include "../shading/primitives.h"
 #include "../shading/surface_properties.h"
 #include "texel.h"
 
@@ -18,8 +19,8 @@ typedef enum material_role : uint32_t {
 
 #ifdef __METAL_VERSION__
 struct Surface_state;
-#define STAGE auto operator()(const Surface_state held) const -> Surface_state;
-#define JOIN auto operator()(const Surface_state held, const Surface_state second, const Dual<2> area) const -> Surface_state;
+#define STAGE auto operator()(const Surface_state held) const->Surface_state;
+#define JOIN auto operator()(const Surface_state held, const Surface_state second, const Dual<2> area) const->Surface_state;
 #else
 #define STAGE
 #define JOIN
@@ -61,9 +62,7 @@ struct Surface_state {
 
     template <auto... Member, typename... Values>
     auto with(const Values... values) const -> Surface_state {
-        Surface_state next = *this;
-        ((next.*Member = values), ...);
-        return next;
+        return ::with<Member...>(*this, values...);
     }
 
     auto replaced(const metal_surface_properties other, const Dual<2> share, const uint kind) const -> Surface_state {
@@ -87,7 +86,9 @@ static inline auto operator>>(const Surface_state held, const Stage stage) -> Su
     return stage(held);
 }
 
-static inline auto unformed(const Surface_location at, const Surface_surroundings surroundings = {.sky = float4(float3(material_texel_unformed().sky), material_texel_unformed().visibility)}, const float2 period = float2(0.0F)) -> Surface_state {
+static inline auto unformed(const Surface_location at,
+    const Surface_surroundings surroundings = {.sky = float4(float3(material_texel_unformed().sky), material_texel_unformed().visibility)},
+    const float2 period = float2(0.0F)) -> Surface_state {
     return {.surface = dielectric_surface(), .surroundings = surroundings, .site = at, .stock = at, .period = period, .edge = material_texel_unformed().edge_distance, .bed = -INFINITY};
 }
 

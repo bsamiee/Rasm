@@ -55,7 +55,7 @@
     <ItemGroup Label="Material Listing">
         <_MaterialShader Include="$(NativeIncludeRoot)graphics/materials/**/*.metal" />
         <_MaterialHeader Include="$(NativeIncludeRoot)graphics/materials/**/*.h" />
-        <_MaterialListingInput Include="@(_MaterialShader);@(_MaterialHeader);$(RepositoryRoot).config/cmake/digest.cmake;$(NativeIncludeRoot)graphics/shading/**/*.h;$(NativeIncludeRoot)graphics/imaging/relief/*.h;$(NativeIncludeRoot)graphics/materials/listing.*;Materials/presets.jq;$(NativeIncludeRoot)graphics/materials/*.jq" />
+        <_MaterialListingInput Include="@(_MaterialShader);@(_MaterialHeader);$(RepositoryRoot).config/cmake/digest.cmake;$(NativeIncludeRoot)graphics/shading/**/*.h;$(NativeIncludeRoot)graphics/imaging/relief/*.h;$(NativeIncludeRoot)graphics/materials/listing.*;Materials/presets.jq;$(NativeIncludeRoot)graphics/materials/*.jq;$(NativeIncludeRoot)graphics/materials/**/*.json" />
         <EmbeddedResource Include="$(IntermediateOutputPath)materials.json" LogicalName="materials.json" WithCulture="false" />
         <Compile Include="$(IntermediateOutputPath)MaterialPresets.g.cs" />
         <FileWrites Include="$(IntermediateOutputPath)materials.json;$(IntermediateOutputPath)materials.digest;$(IntermediateOutputPath)MaterialPresets.g.cs" />

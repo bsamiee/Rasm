@@ -4,6 +4,11 @@
 
 #include "lighting.h"
 #include "materials.h"
+#include "../scheduling/pace.h"
+#include "../shading/lights.h"
+#include "../shading/parameter.h"
+#include "../shading/primitives.h"
+#include "texel.h"
 
 #ifdef __cplusplus
 extern "C" {

@@ -3,6 +3,7 @@
 #include "../shading/lights.h"
 #include "../shading/parameter.h"
 #include "material.h"
+#include "../shading/primitives.h"
 
 #if defined(__cplusplus) && !defined(__METAL_VERSION__)
 extern "C" {

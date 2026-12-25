@@ -1,6 +1,9 @@
 #pragma once
 
 #include "paper.h"
+#include "../../shading/parameter.h"
+#include "../../shading/primitives.h"
+#include "spot_colors.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

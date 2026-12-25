@@ -2,6 +2,7 @@
 
 #include "../../shading/parameter.h"
 #include "domain.h"
+#include "../../shading/primitives.h"
 #ifdef __METAL_VERSION__
 #include "../../shading/gradient_noise.h"
 #endif

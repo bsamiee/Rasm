@@ -14,6 +14,8 @@
 #include "../shading/projections.h"
 #include "../shading/visibility.h"
 #include "coverage.h"
+#include "../shading/parameter.h"
+#include "../shading/primitives.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 

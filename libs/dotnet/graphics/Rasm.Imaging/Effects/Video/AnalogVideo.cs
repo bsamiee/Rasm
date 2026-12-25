@@ -4,6 +4,7 @@ using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Media;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
+using Rasm.Imaging.Warping;
 using static Rasm.Imaging.Media.MediaTypes;
 
 namespace Rasm.Imaging.Effects.Video;

@@ -1,8 +1,8 @@
 #include "graphics/materials/program.h"
-#include "graphics/materials/textiles/embroidery.h"
 #include "graphics/materials/textiles/finishing.h"
 #include "graphics/materials/textiles/knit.h"
 #include "graphics/materials/textiles/pile.h"
+#include "graphics/materials/textiles/stitching.h"
 #include "graphics/materials/textiles/weave.h"
 #include "graphics/materials/textiles/yarn.h"
 

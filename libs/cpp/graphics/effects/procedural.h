@@ -9,6 +9,7 @@
 
 #include "../imaging/procedural/patterns.h"
 #include "../imaging/procedural/shapes.h"
+#include "particles/populations.h"
 #include "../shading/aperture.h"
 #include "../shading/hash.h"
 #include "../shading/noise.h"
@@ -39,37 +40,6 @@ typedef struct shader_starfield {
     simd_float2 dust_range;
     uint32_t palette_count;
 } shader_starfield;
-
-typedef struct shader_noise_field {
-    shader_coverage coverage;
-    metal_noise_source_parameters source;
-    metal_seed_parameters seed;
-    simd_float2 axis;
-    simd_float2 center;
-    float contrast;
-    float opacity;
-    float depth;
-    float falloff;
-    uint32_t colors;
-} shader_noise_field;
-
-typedef struct shader_plasma_bands {
-    float scale;
-    float frequency;
-    float warp;
-    simd_float2 phase;
-    float drift;
-    float threshold;
-    float opacity;
-    uint32_t seed;
-} shader_plasma_bands;
-
-typedef struct shader_plasma_field {
-    simd_float4 phase;
-    float frequency;
-    float intensity;
-    float interference;
-} shader_plasma_field;
 
 typedef struct shader_lightning {
     Bolt_path path;
@@ -131,6 +101,13 @@ typedef struct shader_bokeh_field {
     uint32_t strata;
 } shader_bokeh_field;
 
+typedef struct shader_population_field {
+    shader_scatter elements;
+    metal_scatter_parameters clusters;
+    metal_cluster_parameters cluster;
+    population_sprite sprite;
+} shader_population_field;
+
 typedef struct shader_alpha_outline {
     shader_varying width;
     float reach;
@@ -140,11 +117,9 @@ typedef struct shader_alpha_outline {
 
 static_assert(sizeof(shader_reaction_diffusion_uniforms) == 144U && alignof(shader_reaction_diffusion_uniforms) == 16U);
 static_assert(sizeof(shader_starfield) == 1408U && alignof(shader_starfield) == 16U);
-static_assert(sizeof(shader_noise_field) == 208U && alignof(shader_noise_field) == 16U);
-static_assert(sizeof(shader_plasma_bands) == 40U && alignof(shader_plasma_bands) == 8U);
-static_assert(sizeof(shader_plasma_field) == 32U && alignof(shader_plasma_field) == 16U);
 static_assert(sizeof(shader_lightning) == 104U && alignof(shader_lightning) == 4U);
 static_assert(sizeof(shader_pattern_grid) == 52U && alignof(shader_pattern_grid) == 4U);
 static_assert(sizeof(shader_shape_composer) == 656U && alignof(shader_shape_composer) == 16U);
+static_assert(sizeof(shader_population_field) == 1152U && alignof(shader_population_field) == 16U);
 static_assert(sizeof(shader_bokeh_field) == 576U && alignof(shader_bokeh_field) == 16U);
 static_assert(sizeof(shader_alpha_outline) == 80U && alignof(shader_alpha_outline) == 16U);

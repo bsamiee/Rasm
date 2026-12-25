@@ -4,6 +4,7 @@
 #include "effect.h"
 #include "graphics/effects/light.h"
 #include "graphics/shading/cells.h"
+#include "graphics/shading/filter.h"
 #include "graphics/shading/hash.h"
 #include "graphics/shading/noise.h"
 #include "graphics/shading/primitives.h"

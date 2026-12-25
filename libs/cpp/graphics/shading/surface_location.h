@@ -16,6 +16,8 @@ struct Surface_location {
 
     auto differential(const float3 direction) const -> float2 { return float2(metal::dot(dx, direction), metal::dot(dy, direction)); }
 
+    auto normal() const -> float3 { return safe_normalize(metal::cross(dx, dy)); }
+
     auto span() const -> float3 { return metal::abs(dx) + metal::abs(dy); }
 
     auto footprint() const -> float {

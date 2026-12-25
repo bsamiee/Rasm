@@ -40,6 +40,10 @@ struct Step_arguments {};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+static inline auto table_missing(const Table_texels table) -> bool { return table.extent.x == 0U; }
+
+static inline auto table_missing(const metal_table_texture table) -> bool { return metal::is_null_texture(table); }
+
 static inline auto table_entry(const Table_texels table, const uint index) -> float4 { return table.texels[index]; }
 
 template <typename Call>

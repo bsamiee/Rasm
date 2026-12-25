@@ -173,7 +173,7 @@ public sealed record Equalize(
     public LevelRange Stops { get; init; } = new(-9.5f, 4.5f);
 
     public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context) {
-        int Tiles(int length) => int.Clamp((int)double.Round(length / double.Max(1d, Tile.Pixels(context.Extent))), 1, 64);
+        int Tiles(int length) => int.Clamp((int)double.Round(length / double.Max(1d, Tile.Pixels(context.Extent)), MidpointRounding.ToEven), 1, 64);
         return Amount is 0f ? Option<EffectResult>.None
             : Some<EffectResult>(new PixelPass.Filtered(input,
                 new ImageFilter.Equalized(Tiles(context.Extent.Width), Tiles(context.Extent.Height), Stops, Limit, Amount, context.Working)));
@@ -214,7 +214,7 @@ public sealed record DustRemoval(
     [Range(0f, 1f)] public float Bright { get; init; } = 1f;
 
     public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context) {
-        double radius = double.Round(Radius.Pixels(context.Extent));
+        double radius = double.Round(Radius.Pixels(context.Extent), MidpointRounding.ToEven);
         return radius is 0d || this is { Dark: 0f, Bright: 0f } ? Option<EffectResult>.None
             : Some<EffectResult>(new PixelPass.Filtered(input, new ImageFilter.DefectRepair(new DefectBounds.Small(radius), Threshold, context.Working) {
                 Isolation = Isolation, Dark = Dark, Bright = Bright, Reach = (float)(5d * radius),

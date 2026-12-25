@@ -2,6 +2,8 @@
 
 #include "../aggregates/matrix.h"
 #include "../composition.h"
+#include "../../shading/primitives.h"
+#include "../stage.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

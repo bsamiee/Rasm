@@ -2,6 +2,9 @@
 
 #include "inks.h"
 #include "screens.h"
+#include "../../shading/parameter.h"
+#include "../../shading/primitives.h"
+#include "../../shading/spectra.h"
 #ifdef __METAL_VERSION__
 #include "../../shading/dual.h"
 #include "../../shading/gradient_noise.h"

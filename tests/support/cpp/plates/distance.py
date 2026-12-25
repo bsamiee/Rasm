@@ -2,13 +2,18 @@
 
 import ctypes
 import json
-from concurrent.futures import ProcessPoolExecutor
+import os
+import subprocess
+import tempfile
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from pathlib import Path
 from typing import NamedTuple
 
 import numpy
 
-BUILT = Path(__file__).resolve().parents[4] / ".artifacts/plates"
+ROOT = Path(__file__).resolve().parents[4]
+BUILT = ROOT / ".artifacts/plates"
+SOURCES = Path(os.environ.get("TREE", ROOT)) / "libs/cpp"
 TEXELS = (0.25e-3, 1e-3, 4e-3)
 ACROSS = 128
 FIELD = 4.0
@@ -33,7 +38,8 @@ class Reading(NamedTuple):
 
 
 def seen(library: ctypes.CDLL, stage: str, preset: str, points: numpy.ndarray, texel: float) -> numpy.ndarray:
-    step = Step(ctypes.cast(getattr(library, f"formed_{stage}"), ctypes.c_void_p).value, ctypes.addressof(ctypes.c_char.in_dll(library, f"{stage}_{preset}")))
+    record = next(name for name in (f"{stage}_{preset}", f"material_{preset}") if hasattr(library, name))
+    step = Step(ctypes.cast(getattr(library, f"formed_{stage}"), ctypes.c_void_p).value, ctypes.addressof(ctypes.c_char.in_dll(library, record)))
     states = ctypes.create_string_buffer(ctypes.c_uint.in_dll(library, "plate_state_size").value + 64)
     state = ctypes.c_void_p((ctypes.addressof(states) + 63) & ~63)
     corners = (points - 0.5 * texel).astype(numpy.float32)
@@ -59,16 +65,26 @@ def read(subject: tuple[str, str, float]) -> Reading:
     return Reading(f"{stage}/{preset}", means, float(moved.max() / level), bool((moved > CERTAIN * doubt)[moved > TOLERANCE * level].any()))
 
 
+def listed(unit: Path) -> list[dict]:
+    with tempfile.TemporaryDirectory() as work:
+        output = Path(work) / "listing.json"
+        made = subprocess.run(["bash", str(SOURCES / "graphics/materials/listing.sh"), str(output), str(SOURCES), str(unit)], capture_output=True, text=True, check=False)
+        return json.loads(output.read_text())["stages"] if made.returncode == 0 else [{"name": unit.parent.name, "width": 1.0, "surfaces": 1, "presets": [{"name": "unlisted"}]}]
+
+
 def main() -> None:
-    stages = [stage for path in sorted(BUILT.glob("*.json")) for stage in json.loads(path.read_text())["stages"]]
+    with ThreadPoolExecutor() as pool:
+        stages = [stage for made in pool.map(listed, sorted(SOURCES.glob("graphics/materials/*/stages.metal"))) for stage in made]
     subjects = [(stage["name"], preset["name"], stage["width"]) for stage in stages if stage["surfaces"] == 1 for preset in stage["presets"]]
+    library = ctypes.CDLL(str(BUILT / "libplates.so"))
+    absent = sorted({stage for stage, _, _ in subjects if not hasattr(library, f"formed_{stage}")})
     with ProcessPoolExecutor() as pool:
-        readings = sorted(pool.map(read, subjects), key=lambda reading: -numpy.nan_to_num(reading.drift, nan=numpy.inf))
+        readings = sorted(pool.map(read, [subject for subject in subjects if subject[0] not in absent]), key=lambda reading: -numpy.nan_to_num(reading.drift, nan=numpy.inf))
     failing = [reading for reading in readings if reading.fails]
     for reading in readings:
         print(f"{'MOVES' if reading.fails else 'holds'} {100 * reading.drift:6.1f}% {reading.name:52} {' '.join('/'.join(f'{value:.3f}' for value in mean) for mean in reading.means)}")
-    if failing:
-        raise SystemExit(f"{len(failing)} of {len(readings)} presets change their mean color with distance")
+    if failing or absent:
+        raise SystemExit(f"{len(failing)} of {len(readings)} presets change their mean color with distance. Not built: {', '.join(absent) or 'none'}")
 
 
 main()

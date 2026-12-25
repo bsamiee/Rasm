@@ -3,6 +3,7 @@
 #include "../../shading/grid.h"
 #include "../../shading/hash.h"
 #include "../../shading/parameter.h"
+#include "../../shading/primitives.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 

@@ -1,11 +1,27 @@
 #pragma once
 
+#include <objc/NSObjCRuntime.h>
+#include <objc/objc.h>
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
 #include <deque>
 #include <map>
+#include <memory>
+#include <ranges>
+#include <span>
+#include <string>
+#include <string_view>
 #include <unordered_map>
+#include <utility>
+#include <vector>
 
 #include "graphics/materials/bake.h"
 #include "graphics/materials/materials.h"
+#include "graphics/materials/program.h"
+#include "graphics/materials/stage.h"
+#include "graphics/scheduling/outcome.hpp"
 #include "graphics/scheduling/schedule.hpp"
 
 #pragma clang assume_nonnull begin
@@ -19,8 +35,6 @@ struct material_error {
 };
 
 namespace graphics::materials {
-
-using Names = std::map<std::string, std::string>;
 
 struct Listed {
     std::string name;
@@ -48,8 +62,10 @@ struct Node {
     std::uint32_t second{};
     std::string base{};
     std::string name{};
-    Names names{};
-    std::vector<material_entry> entries{names | std::views::transform([](const auto& named) static { return material_entry{.place = named.first.c_str(), .name = named.second.c_str()}; }) | std::ranges::to<std::vector>()};
+    std::map<std::string, std::string> names{};
+    std::vector<material_entry> entries{
+        names | std::views::transform([](const auto& named) static { return material_entry{.place = named.first.c_str(), .name = named.second.c_str()}; }) | std::ranges::to<std::vector>()
+    };
 };
 
 struct Graph {
@@ -117,9 +133,11 @@ auto viewed(const Item* _Nullable first, std::size_t length) -> std::span<const 
 #pragma clang unsafe_buffer_usage end
 }
 
-constexpr auto scalar_size(material_scalar scalar) -> std::size_t { return scalar == material_scalar_uint8 ? sizeof(std::uint8_t) : scalar == material_scalar_uint16 ? sizeof(std::uint16_t) : sizeof(float); }
+constexpr auto scalar_size(material_scalar scalar) -> std::size_t {
+    return scalar == material_scalar_uint8 ? sizeof(std::uint8_t) : scalar == material_scalar_uint16 ? sizeof(std::uint16_t) : sizeof(float);
+}
 
-auto named(const material_entry* _Nullable entries, std::size_t count) -> Names;
+auto named(const material_entry* _Nullable entries, std::size_t count) -> std::map<std::string, std::string>;
 
 auto kept(const material_node& node) -> Node;
 

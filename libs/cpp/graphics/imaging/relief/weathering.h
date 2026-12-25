@@ -1,5 +1,7 @@
 #pragma once
 
+#include "../../shading/parameter.h"
+#include "../../shading/primitives.h"
 #include "domain.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -7,6 +9,13 @@
 typedef struct Relief_weathering {
     Relief_domain domain;
     packed_float2 drift MEANING("Slope of the mean plane downhill, 0 on a floor and (0, 1) on a wall, y down");
+    packed_float2 slant PARAMETER(parameter_unit_one,
+        -100.0F,
+        100.0F,
+        "Distance rain and falling matter cross the surface for each meter they come down to it, right and down. Faces turned toward them receive more, and one turned away nothing")
+        USUAL(-2.0F, 2.0F);
+    packed_float2 wind PARAMETER(parameter_unit_one, -100.0F, 100.0F, "Slope that would push loose matter and water as hard as the wind does in the open, right and down") USUAL(-1.0F, 1.0F);
+    float wake PARAMETER(parameter_unit_one, 0.0F, 100.0F, "Slope of the line from the top of an obstacle to where the wind behind it starts to return, 0 for none behind any") USUAL(0.06F, 0.15F);
     float rain PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Depth of water gained per meter of travel") USUAL(0.0001F, 0.01F);
     float evaporation PARAMETER(parameter_unit_per_meter, 0.0F, 1.0e6F, "Share of water lost per meter of travel") USUAL(0.0F, 10.0F);
     float fall PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Depth of loose matter gained per meter of travel") USUAL(0.0F, 0.01F);
@@ -18,5 +27,5 @@ typedef struct Relief_weathering {
     float settling PARAMETER(parameter_unit_per_meter, 0.0F, 1.0e6F, "Share of excess load dropped per meter of travel") USUAL(5.0F, 100.0F);
 } Relief_weathering;
 
-static_assert(sizeof(Relief_weathering) == 60U && alignof(Relief_weathering) == 4U);
-static_assert(__builtin_offsetof(Relief_weathering, rain) == 24U && __builtin_offsetof(Relief_weathering, settling) == 56U);
+static_assert(sizeof(Relief_weathering) == 80U && alignof(Relief_weathering) == 4U);
+static_assert(__builtin_offsetof(Relief_weathering, wake) == 40U && __builtin_offsetof(Relief_weathering, settling) == 76U);

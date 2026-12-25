@@ -3,29 +3,6 @@
 #include "graphics/shading/random/sequences.h"
 #include "graphics/shading/spectra.h"
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-namespace {
-
-struct Sight {
-    float3 origin;
-    float3 direction;
-    float projection;
-
-    static auto through(const metal_camera_parameters camera, const float2 pixel) -> Sight {
-        const metal::float4x4 placed = transform(camera.view_to_world);
-        const Ray view = ray(camera.lens, window_of(camera.lens), pixel);
-        return {(placed * float4(view.origin, 1.0F)).xyz, metal::normalize((placed * float4(view.direction, 0.0F)).xyz), view_depth(camera.lens, metal::normalize(view.direction))};
-    }
-
-    auto reach(const metal::texture2d<float, metal::access::read> depth, const uint2 pixel, const float limit) const -> float {
-        const float raw = metal::is_null_texture(depth) ? INFINITY : depth.read(pixel).r;
-        return projection > 0.0F && raw > 0.0F && metal::isfinite(raw) ? metal::min(raw / projection, limit) : limit;
-    }
-};
-
-}
-
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 [[kernel]] void fire_spectrum(metal::texture2d<float, metal::access::write> output [[texture(0)]], constant fire_medium& medium [[buffer(0)]]) {
@@ -46,7 +23,8 @@ struct Sight {
             return held + band.energy * metal::exp(-0.5F * offset * offset) / (width * metal::sqrt(math_tau));
         });
     };
-    output.write(float4((index.y > 0U ? observed(visible, chemical) : observed(visible, glowing, absorbing)).light(), 1.0F), index);
+    const auto hot = [&] { return index.y == fire_row_soot ? observed(visible, glowing, absorbing) : observed(visible, glowing); };
+    output.write(float4((index.y == fire_row_reaction ? observed(visible, chemical) : hot()).light(), 1.0F), index);
 }
 
 [[kernel]] void fire_radiance(Grid_output output [[texture(0)]],
@@ -121,9 +99,9 @@ struct Sight {
     constexpr metal::sampler bounded(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
     const uint2 pixel = grid_index().xy;
     const Fire fire{layer, quantity, reaction, spectrum};
-    const Sight sight = Sight::through(layer.camera, shading::sample_position(pixel));
+    const Sight sight = Sight::through(layer.view, shading::sample_position(pixel));
     const shading::Ray_interval held = fire.inside(sight.origin, sight.direction);
-    const shading::Ray_path path{{held.first, metal::min(held.last, sight.reach(depth, pixel, layer.reach))}};
+    const shading::Ray_path path{{held.first, metal::min(held.last, sight.reach(layer.view, depth, pixel, layer.reach))}};
     const float2 draws = sample_sequence(pixel, layer.frame, seeded(layer.seed))(0U).square;
     const shading::Lobed_phase phase{layer.medium.phase};
     const float3 extinction = fire.extinction();
@@ -153,9 +131,9 @@ struct Sight {
     constant fire_layer& layer [[buffer(0)]]) {
     const uint2 pixel = grid_index().xy;
     const Fire fire{layer, quantity, Grid_field(), metal_table_texture()};
-    const Sight sight = Sight::through(layer.camera, shading::sample_position(pixel));
+    const Sight sight = Sight::through(layer.view, shading::sample_position(pixel));
     const shading::Ray_interval held = fire.inside(sight.origin, sight.direction);
-    const shading::Ray_path path{{held.first, metal::min(held.last, sight.reach(depth, pixel, layer.reach))}};
+    const shading::Ray_path path{{held.first, metal::min(held.last, sight.reach(layer.view, depth, pixel, layer.reach))}};
     const float3 cell = fire.size() / float3(Grid::extent(quantity));
     const auto dense = [&](const float3 point) {
         constexpr metal::sampler bounded(metal::coord::normalized, metal::address::clamp_to_zero, metal::filter::linear);
@@ -165,6 +143,6 @@ struct Sight {
         const float3 point = sight.origin + sight.direction * place;
         return summed + width * volume_slope(cell, [&](const int3 beside) { return dense(point + float3(beside) * cell); });
     });
-    const metal::float4x4 placed = transform(layer.camera.view_to_world);
+    const metal::float4x4 placed = transform(layer.view.camera.view_to_world);
     deflection.write(float4(metal::dot(bent, placed[0].xyz), metal::dot(bent, placed[1].xyz), 0.0F, 0.0F), pixel);
 }

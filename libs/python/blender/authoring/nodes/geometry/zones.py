@@ -8,9 +8,9 @@ from expression import NOTHING, Option
 import msgspec
 
 from rasm.datablocks.ids.marks import Key
-from rasm.nodes.expressions.regions import carried_zone, items, projected, region_input, region_output, wired
+from rasm.nodes.expressions.regions import carried_zone, declared, projected, region_input, region_output, Terms, wired
 from rasm.nodes.expressions.terms import Expr, Term
-from rasm.nodes.interfaces.zones import ZoneItems, ZoneSection
+from rasm.nodes.interfaces.zones import ZoneSection
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
@@ -22,7 +22,7 @@ class Empty(msgspec.Struct, frozen=True):
     """Record without values, for a body that generates nothing."""
 
 
-class ForeachResult[M: msgspec.Struct, G: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True):
+class ForeachResult[M: Terms, G: Terms](msgspec.Struct, frozen=True, kw_only=True):
     """Original geometry with the record of each element, and the joined records the bodies generated."""
 
     geometry: Expr
@@ -33,14 +33,13 @@ class ForeachResult[M: msgspec.Struct, G: msgspec.Struct](msgspec.Struct, frozen
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def simulation_zone[S: msgspec.Struct](state: S, body: Callable[[Expr, S], S], /, *, skip: Term = False, key: Option[Key] = NOTHING) -> S:
-    """Carries a record through frame updates, the body reading the seconds since the last one."""
-    return carried_zone(
-        (bpy.types.GeometryNodeSimulationInput, bpy.types.GeometryNodeSimulationOutput), ZoneSection.STATE, state, ("Delta Time", bpy.types.NodeSocketFloat), body, key, final=(("Skip", skip),)
-    )
+def simulation_zone[S: Terms](state: S, body: Callable[[Expr, S], S], /, *, skip: Term = False, key: Option[Key] = NOTHING) -> S:
+    """Carries a record through frame updates, the body reading the seconds since the last one, a field stored on the domain its annotation names, points without one."""
+    pair = (bpy.types.GeometryNodeSimulationInput, bpy.types.GeometryNodeSimulationOutput)
+    return carried_zone(pair, ZoneSection.STATE, state, ("Delta Time", bpy.types.NodeSocketFloat), body, key, final=(("Skip", skip),))
 
 
-def foreach_zone[S: msgspec.Struct, M: msgspec.Struct, G: msgspec.Struct](
+def foreach_zone[S: Terms, M: Terms, G: Terms](
     geometry: Term,
     fields: S,
     body: Callable[[Expr, Expr | None, S], tuple[M, G]],
@@ -51,26 +50,20 @@ def foreach_zone[S: msgspec.Struct, M: msgspec.Struct, G: msgspec.Struct](
     inspection_index: int = 0,
     key: Option[Key] = NOTHING,
 ) -> ForeachResult[M, G]:
-    """Applies a body on selected elements, which returns a record for the element and one of generated geometry with its fields."""
+    """Applies a body on selected elements, which returns a record for the element and one of generated geometry, each followed by its fields."""
     entry = region_input(bpy.types.GeometryNodeForeachGeometryElementInput, key, ("Geometry", geometry), ("Selection", selection), *wired(ZoneSection.INPUT, fields))
     main, generated = body(
         entry.at("Index", bpy.types.NodeSocketInt, structure_type="SINGLE"),
         None if domain == "CORNER" else entry.at("Element", bpy.types.NodeSocketGeometry),
-        projected(fields, entry, ZoneSection.INPUT, structure_type="SINGLE"),
+        projected(fields, entry, ZoneSection.INPUT, lambda _: "SINGLE"),
     )
-    output = region_output(
-        bpy.types.GeometryNodeForeachGeometryElementOutput,
-        entry,
-        key,
-        ZoneItems(sections=((ZoneSection.INPUT, items(fields)), (ZoneSection.MAIN, items(main)), (ZoneSection.GENERATION, items(generated)))),
-        {"domain": domain, "inspection_index": inspection_index},
-        *wired(ZoneSection.MAIN, main),
-        *wired(ZoneSection.GENERATION, generated),
-    )
+    content = declared((ZoneSection.INPUT, fields), (ZoneSection.MAIN, main), (ZoneSection.GENERATION, generated))
+    members, results = {"domain": domain, "inspection_index": inspection_index}, (*wired(ZoneSection.MAIN, main), *wired(ZoneSection.GENERATION, generated))
+    output = region_output(bpy.types.GeometryNodeForeachGeometryElementOutput, entry, key, content, members, *results)
     return ForeachResult(
         geometry=output.at("Geometry", bpy.types.NodeSocketGeometry),
-        main=projected(main, output, ZoneSection.MAIN, structure_type="FIELD"),
-        generated=projected(generated, output, ZoneSection.GENERATION),
+        main=projected(main, output, ZoneSection.MAIN, lambda _: "FIELD"),
+        generated=projected(generated, output, ZoneSection.GENERATION, lambda item: "AUTO" if item.kind is bpy.types.NodeSocketGeometry else "FIELD"),
     )
 
 

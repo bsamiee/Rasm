@@ -4,6 +4,8 @@
 #include "../../shading/sampling.h"
 #include "../../shading/varying.h"
 #include "displacements.h"
+#include "../../shading/parameter.h"
+#include "../../shading/primitives.h"
 
 #ifdef __METAL_VERSION__
 #include "../lens/lens.h"

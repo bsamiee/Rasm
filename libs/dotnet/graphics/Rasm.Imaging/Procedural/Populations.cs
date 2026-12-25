@@ -3,6 +3,7 @@ using System.ComponentModel.DataAnnotations;
 using System.Numerics;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Pixels;
+using Rasm.Imaging.Shading;
 
 namespace Rasm.Imaging.Procedural;
 
@@ -139,9 +140,15 @@ public sealed record PointScatter(Scatter Places, VaryingNumber Density, Varying
         => !Density.IsVarying && !Size.IsVarying && !Gain.IsVarying && !Attractor.IsVarying && Sites.IsNone && Stream.IsNone
             && Places is { Sizes: not Distribution.Tabulated, Lights: not Distribution.Tabulated };
 
-    public double Largest(int level) {
+    [Description("Largest radius an element of a level takes")]
+    public double Largest(int level) => Most(level, Places.Sizes, Places.SizeByRank, Size.Magnitude * double.Exp2(float.Abs(Places.SizeVariation)));
+
+    [Description("Most light or weight an element of a level takes")]
+    public double Brightest(int level) => Most(level, Places.Lights, Places.LightByRank, Gain.Magnitude * double.Exp2(float.Abs(Places.BrightnessVariation)));
+
+    private double Most(int level, Distribution law, float rank, double scale) {
         double rarest = double.ScaleB(1d, -2 * Places.Levels);
-        return Size.Magnitude * double.Exp2(float.Abs(Places.SizeVariation)) * Places.Sizes.Largest(Places.SizeByRank switch {
+        return scale * law.Largest(rank switch {
             >= 1f => Above(level + 1),
             <= -1f => 1d - Above(level),
             _ => 0d,
@@ -150,9 +157,21 @@ public sealed record PointScatter(Scatter Places, VaryingNumber Density, Varying
         double Above(int depth) => (double.ScaleB(1d, -2 * depth) - rarest) / (1d - rarest);
     }
 
-    public bool Fits(Func<double, double> reach)
-        => (double)float.Abs(Places.Attraction) + Places.Launch + Places.Fall.Length() + Places.Wander <= 8d * Places.Spacing
-            && Seq(0, Places.Levels - 1).ForAll(level => reach(Largest(level)) <= double.ScaleB(Places.Spacing, level + 1));
+    [Description("Most places one pixel looks at, where elements of a level show as far from their place as its reach")]
+    public long Visits(Func<int, double> reach) {
+        double margin = (double)float.Abs(Places.Attraction) + Places.Launch + Places.Fall.Length() + Places.Wander;
+        int first = Zoom.IsSome ? -1 : 0;
+        return Places.Layers * toSeq(Range(first, Places.Levels - first)).Sum(level => Walked((margin + reach(int.Max(level, 0))) / double.ScaleB(Places.Spacing, level)));
+
+        static long Walked(double cells) {
+            long side = (long)double.Clamp(double.Floor(2d * cells) + 2d, 1d, ShadingTypes.metal_scatter_cells);
+            return side * side;
+        }
+    }
+
+    public long Cells => Visits(Largest);
+
+    public bool Fits(Func<double, double> reach) => Visits(level => reach(Largest(level))) <= ShadingTypes.metal_scatter_visits;
 }
 
 public sealed record ClusterShape {
@@ -206,6 +225,9 @@ public sealed record PointClusters(PointScatter Places, ClusterShape Shape);
 
 public sealed record PointPopulation(PointScatter Elements, Option<PointClusters> Clusters = default) {
     public bool Uniform => Elements.Uniform && Clusters.ForAll(static held => held.Places.Uniform);
+
+    [Description("Places one pixel looks at, each cluster it lies in counted with every knot and level")]
+    public long Cells => Elements.Cells + Clusters.Map(held => held.Places.Cells + ((1L + (held.Shape.Knots > 0f ? held.Shape.KnotCount : 0)) * Elements.Cells)).IfNone(0L);
 
     [Description("Distance between places where elements stand closest")]
     public double Pitch

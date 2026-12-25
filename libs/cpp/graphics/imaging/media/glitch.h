@@ -4,6 +4,8 @@
 #include "../../shading/sampling.h"
 #include "../../shading/scatter.h"
 #include "jpeg.h"
+#include "../../shading/parameter.h"
+#include "../../shading/primitives.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

@@ -3,6 +3,8 @@
 #include "medium.h"
 #include "pigment.h"
 #include "spectra.h"
+#include "parameter.h"
+#include "primitives.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

@@ -6,6 +6,7 @@ using System.Text;
 using CommunityToolkit.HighPerformance;
 using CommunityToolkit.HighPerformance.Enumerables;
 using Rasm.Imaging.Grade;
+using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Tone;
 using TinyEXR;
 using UnitsNet;

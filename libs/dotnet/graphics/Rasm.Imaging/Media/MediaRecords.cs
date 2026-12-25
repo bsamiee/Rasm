@@ -2,10 +2,10 @@ using System.ComponentModel;
 using System.Globalization;
 using System.Numerics;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Text.Json.Serialization;
-using CommunityToolkit.HighPerformance;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Pixels;
 
@@ -13,45 +13,22 @@ namespace Rasm.Imaging.Media;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-internal sealed class RowConverter<TRows, TRow> : JsonConverter<TRows> where TRows : unmanaged where TRow : unmanaged {
-    public override TRows Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
-        => MediaRecords.Held<TRows, TRow>(JsonSerializer.Deserialize<TRow[]>(ref reader, options) ?? []);
+internal sealed class RowConverter : JsonConverterFactory {
+    private sealed class Rows<TRows, TRow> : JsonConverter<TRows> where TRows : unmanaged where TRow : unmanaged {
+        public override TRows Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) {
+            TRows held = default;
+            JsonSerializer.Deserialize<TRow[]>(ref reader, options).AsSpan().CopyTo(MemoryMarshal.Cast<TRows, TRow>(new Span<TRows>(ref held)));
+            return held;
+        }
 
-    public override void Write(Utf8JsonWriter writer, TRows value, JsonSerializerOptions options)
-        => JsonSerializer.Serialize(writer, MemoryMarshal.Cast<byte, TRow>(MediaRecords.Bytes(in value)).ToArray(), options);
-}
-
-public partial struct Display_layout {
-    [JsonConverter(typeof(RowConverter<_apertures_e__FixedBuffer, Display_aperture>))]
-    public partial struct _apertures_e__FixedBuffer {
-        public static implicit operator _apertures_e__FixedBuffer(Display_aperture[] rows) => MediaRecords.Held<_apertures_e__FixedBuffer, Display_aperture>(rows);
-
-        public readonly override bool Equals(object? obj) => MediaRecords.Same(in this, obj);
-
-        public readonly override int GetHashCode() => MediaRecords.Bytes(in this).GetDjb2HashCode();
+        public override void Write(Utf8JsonWriter writer, TRows value, JsonSerializerOptions options)
+            => JsonSerializer.Serialize(writer, MemoryMarshal.Cast<TRows, TRow>(new ReadOnlySpan<TRows>(in value)).ToArray(), options);
     }
-}
 
-public partial struct Print_process {
-    [JsonConverter(typeof(RowConverter<_plates_e__FixedBuffer, Print_plate>))]
-    public partial struct _plates_e__FixedBuffer {
-        public static implicit operator _plates_e__FixedBuffer(Print_plate[] rows) => MediaRecords.Held<_plates_e__FixedBuffer, Print_plate>(rows);
+    public override bool CanConvert(Type typeToConvert) => typeToConvert.IsDefined(typeof(InlineArrayAttribute), inherit: false);
 
-        public readonly override bool Equals(object? obj) => MediaRecords.Same(in this, obj);
-
-        public readonly override int GetHashCode() => MediaRecords.Bytes(in this).GetDjb2HashCode();
-    }
-}
-
-public partial struct Paper_sheet {
-    [JsonConverter(typeof(RowConverter<_folds_e__FixedBuffer, Paper_fold>))]
-    public partial struct _folds_e__FixedBuffer {
-        public static implicit operator _folds_e__FixedBuffer(Paper_fold[] rows) => MediaRecords.Held<_folds_e__FixedBuffer, Paper_fold>(rows);
-
-        public readonly override bool Equals(object? obj) => MediaRecords.Same(in this, obj);
-
-        public readonly override int GetHashCode() => MediaRecords.Bytes(in this).GetDjb2HashCode();
-    }
+    public override JsonConverter? CreateConverter(Type typeToConvert, JsonSerializerOptions options)
+        => (JsonConverter?)Activator.CreateInstance(typeof(Rows<,>).MakeGenericType(typeToConvert, typeToConvert.GetFields()[0].FieldType));
 }
 
 public closed record DisplayMachine {
@@ -94,16 +71,6 @@ public static class MediaRecords {
         internal float w { set => held.W = value; }
     }
 
-    internal static TRows Held<TRows, TRow>(ReadOnlySpan<TRow> rows) where TRows : unmanaged where TRow : unmanaged {
-        TRows held = default;
-        MemoryMarshal.AsBytes(rows).CopyTo(MemoryMarshal.AsBytes(new Span<TRows>(ref held)));
-        return held;
-    }
-
-    internal static bool Same<TRows>(in TRows held, object? other) where TRows : unmanaged => other is TRows rows && Bytes(in held).SequenceEqual(Bytes(in rows));
-
-    internal static ReadOnlySpan<byte> Bytes<TRows>(in TRows held) where TRows : unmanaged => MemoryMarshal.AsBytes(new ReadOnlySpan<TRows>(in held));
-
     // --- [LOOKS]
 
     internal static Seq<EffectLook<TEffect>> Looks<TEffect, TRecord>(Func<TRecord, TEffect> opened) where TEffect : class, IEffect<TEffect> where TRecord : unmanaged
@@ -136,7 +103,7 @@ public static class MediaRecords {
         public Fin<PixelExtent> Halo(float perRadius = 8f) {
             float radius = 2f * face.glass.thickness / float.Sqrt(face.glass.index * face.glass.index - 1f);
             int width = int.Clamp(int.CreateSaturating(float.Ceiling(perRadius * face.size.X / radius)), 16, 256);
-            return PixelExtent.Validated(width, int.Max(1, int.CreateSaturating(float.Round(width * face.size.Y / face.size.X))));
+            return PixelExtent.Validated(width, int.Max(1, int.CreateSaturating(float.Round(width * face.size.Y / face.size.X, MidpointRounding.ToEven))));
         }
     }
 

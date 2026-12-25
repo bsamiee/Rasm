@@ -34,15 +34,21 @@ struct Lit_texel {
     static auto facing(const material_texel texel, const Tangent_plane plane, const float3 toward) -> Lit_texel {
         const float side = 1.0F - 2.0F * float(metal::dot(plane.outward, toward) < 0.0F);
         const float2 upward(1.0F, -side);
+        const float3 outward = side * plane.outward;
+        const float lowest = metal::min(metal::dot(outward, toward), grazing_cosine);
         const auto framed = [&](const float2 slope) {
-            const float3 normal = side * plane.tilted(slope);
-            return basis(safe_normalize(normal + metal::fdim(grazing_cosine, metal::dot(normal, toward)) * toward), plane.across);
+            const float3 tilted = side * plane.tilted(slope);
+            const float3 normal = safe_normalize(tilted + metal::fdim(grazing_cosine, metal::dot(tilted, toward)) * toward);
+            const float3 mirrored = metal::reflect(-toward, normal);
+            const float rise = metal::dot(mirrored, outward);
+            const float3 raised = metal::sqrt(1.0F - lowest * lowest) * safe_normalize(mirrored - rise * outward) + lowest * outward;
+            return basis(rise < lowest ? safe_normalize(toward + raised) : normal, plane.across);
         };
         return {
             .surface = meant(texel, upward),
             .frame = framed(float2(texel.slope)),
             .coat_frame = framed(float2(texel.coat_slope)),
-            .outward = side * plane.outward,
+            .outward = outward,
             .variance = texel.coat_slope_variance,
             .front = side > 0.0F,
         };

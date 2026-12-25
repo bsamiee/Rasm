@@ -1,6 +1,10 @@
 #pragma once
 
 #include "granular.h"
+#include "../aggregates/minerals.h"
+#include "../aggregates/packing.h"
+#include "../stage.h"
+#include "../structure/fractures.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

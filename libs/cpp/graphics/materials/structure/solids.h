@@ -1,11 +1,14 @@
 #pragma once
 
+#include "../../shading/diffuse.h"
 #include "../../shading/optics.h"
 #include "../../shading/pigment.h"
 #include "../weathering/handling.h"
 #include "fractures.h"
 #include "layering.h"
 #include "strands.h"
+#include "../../shading/primitives.h"
+#include "../stage.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -89,7 +92,9 @@ typedef struct ROLE(finish, 0.2F) material_clefts {
     material_fractures cracks;
     float depth PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Depth the cracks reach below the face, 0 for none");
     float air PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of a crack that stayed open and turns light back");
-    float hackle PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Width of the steps a crack leaves as it runs");
+    float hackle PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Width of the largest steps a crack leaves as it runs");
+    float stretch PARAMETER(parameter_unit_one, 0.0F, 50.0F, "Further length of a step along the run over its width");
+    float fraying PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the depth over which a crack ends in tongues");
     float contrast PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Deviation of that share between open and healed places");
     float groove PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Depth of the cut where a crack meets the face");
     STAGE
@@ -169,7 +174,7 @@ static inline auto filled(const metal_surface_properties surface, const material
     const float3 albedo = safe_div(float3(medium.scattering), extinction);
     const float depth = safe_div(1.0F, metal::dot(extinction, float3(1.0F / 3.0F)));
     const float3 similarity = metal::sqrt((1.0F - albedo) / (1.0F - medium.asymmetry * albedo));
-    const float3 diffused = (1.0F - similarity) * (1.0F - 0.139F * similarity) / (1.0F + 1.17F * similarity);
+    const float3 diffused = (1.0F - similarity) * (1.0F - shading::hulst_color.x * similarity) / (1.0F + shading::hulst_color.y * similarity);
     return with<&metal_surface_properties::transmission, &metal_surface_properties::scattering, &metal_surface_properties::transmission_depth, &metal_surface_properties::subsurface, &metal_surface_properties::subsurface_radius, &metal_surface_properties::ior, &metal_surface_properties::dispersion, &metal_surface_properties::thickness>(
         surface, float4(metal::exp(-extinction * depth), absorbed(medium, thickness).a), float4(albedo, medium.asymmetry), depth, float4(diffused, 1.0F), float4(safe_div(float3(1.0F), extinction), medium.asymmetry), medium.ior, medium.dispersion, thickness);
 }
@@ -195,16 +200,14 @@ static inline auto immersed(const Surface_state held, const Immersed found, cons
 static inline auto swelled(const Surface_location at, const float draw, const float2 swell, const float hurst, const uint seed) -> Dual<2> {
     constexpr uint octaves = 6U;
     const Surface_location drawn_out = at * (1.0F / float3(1.0F, 1.0F + draw, 1.0F));
-    const auto waved = [&] {
-        const Wander field = wander<octaves>(drawn_out.point, swell.y, hurst, 1.0F, drawn_out.footprint(), seed);
-        return Dual<2>(field.shift.x, drawn_out.differential(float3(field.rate[0].x, field.rate[1].x, field.rate[2].x))) * swell.x;
-    };
+    const auto waved = [&] { return along(broken_face<octaves>({.amplitude = swell.x, .reach = swell.y, .hurst = hurst, .ductility = 1.0F}, drawn_out, seed), drawn_out); };
     return swell.x > 0.0F && swell.y > 0.0F ? waved() : Dual<2>(0.0F);
 }
 
 inline auto material_figure::operator()(const Surface_location at, const uint field) const -> Figure_relief {
     constexpr float sharpest = 0x1p-6F;
     constexpr float fading = 4.0F;
+    const float window = 1.5F - 0.5F * scatter;
     const float2 heading = bearing(direction);
     const float2 rate = safe_div(float2(1.0F), float2(pitch));
     const Dual<2> across = plane_axis(at, heading) * rate.x;
@@ -216,7 +219,7 @@ inline auto material_figure::operator()(const Surface_location at, const uint fi
         const float unmet = -1.0F - 0.5F * spread;
         const auto joined = [&](const Dual<2> a, const Dual<2> b) { return max(a, b) + log(exp(abs(a - b) * (-1.0F / softness)) + 1.0F) * softness; };
         const auto near = [&](const Dual<2> offset) {
-            const Dual<2> inside = saturate((1.0F - abs(offset) * (1.0F / (1.5F - 0.5F * scatter))) * fading);
+            const Dual<2> inside = saturate((1.0F - abs(offset) * (1.0F / window)) * fading);
             return inside * inside * (3.0F - inside * 2.0F);
         };
         const Dual<2> met = fold(Steps<9U>(ended > 0.0F ? 9U : 3U), Dual<2>(unmet), [&](const uint index, const Dual<2> held) {
@@ -277,6 +280,7 @@ inline auto material_inclusions::operator()(const Surface_state held) const -> S
     constexpr float ripened_area = 2.0F / 3.0F;
     constexpr float ripened_volume = 3.0F / 16.0F * M_PI_F;
     constexpr float refracted = 0.25F;
+    constexpr float shadow_of_ball = 1.5F;
     const Surface_location at = held.stock;
     const material_medium host = medium_in(held.surface);
     const float body = held.surface.thickness;
@@ -288,7 +292,7 @@ inline auto material_inclusions::operator()(const Surface_state held) const -> S
         const float falloff = metal::exp2(spread);
         const float largest = diameter * falloff;
         const float filling = content / float(grades) * metal::max(depth.y - depth.x, 0.0F) * uneven(at.point, cluster, brownian, clustering, pixel, branch(seed, 2U));
-        const float share = 1.5F * filling * body * drawn_out * bounded * bounded / (ripened_volume * largest) * (1.0F + falloff + falloff * falloff);
+        const float share = shadow_of_ball * filling * body * drawn_out * bounded * bounded / (ripened_volume * largest) * (1.0F + falloff + falloff * falloff);
         const float2 strayed = raggedness > 0.0F ? raggedness * wander(at.point, diameter, brownian, 1.0F, pixel, branch(seed, 3U)).standard().xy : float2(0.0F);
         const float reflected = 1.0F - critical * critical;
         const float3 turned = metal::mix(float3(reflected * (reflected + refracted)), color.rgb, color.a);
@@ -316,16 +320,14 @@ inline auto material_clefts::operator()(const Surface_state held) const -> Surfa
         Dual<2> cut;
     };
 
-    constexpr float drawn_out = 7.0F;
-    constexpr float ragged = 0.2F;
-    constexpr float whole = 0.35F;
     const auto cracked = [&] {
+        const float ragged = fraying / farthest_deviation;
         material_fractures set = cracks;
         set.filling.alteration_reach = depth;
         const material_medium host = medium_in(held.surface);
         const Fracture_frame frame = framed(set, held.stock);
         const float3 pole = inward(held.stock);
-        const Fractured sound{Dual<2>(INFINITY), 0.0F, 0.0F, 0.0F, float3(0.0F), 0U, held.stock, 0U};
+        const Fractured sound{.edge = INFINITY, .stock = held.stock, .gathering = frame.gathering};
         const auto veiled = [&](const Fracture at, const Veiled over) {
             const Fractured found = opened(set, frame, at, 0.0F, sound);
             const float facing = -metal::dot(found.normal, pole);
@@ -334,16 +336,16 @@ inline auto material_clefts::operator()(const Surface_state held) const -> Surfa
                 const float3 strike = safe_normalize(metal::cross(found.normal, pole));
                 const float3 dip = metal::cross(found.normal, strike);
                 const float3 place = held.stock.point + run * pole;
-                const float3 stepped(metal::dot(place, strike), metal::dot(place, dip) / drawn_out, float(found.name & 0xFFFU) * hackle);
-                const float4 broken = wander(stepped, 8.0F * hackle, 0.45F, 1.0F, frame.blur, branch(set.seed, 60U)).standard();
-                const float ended = 1.0F - metal::smoothstep(whole, 1.0F, run / depth + ragged * broken.x);
+                const float3 stepped(metal::dot(place, strike), metal::dot(place, dip) / (1.0F + stretch), float(found.name & 0xFFFU) * hackle);
+                const float4 broken = wander(stepped, hackle, set.walls.hurst, 1.0F, frame.blur, branch(set.seed, 60U)).standard();
+                const float ended = 1.0F - smootherstep(1.0F - fraying, 1.0F, run / depth + ragged * broken.x);
                 const float face = dielectric_fresnel(facing, 1.0F / held.surface.ior);
                 return ended * 2.0F * face / (1.0F + face) * metal::saturate(air * (1.0F + contrast * broken.y));
             };
             const auto seen = [&] {
                 const Dual<2> line = coverage(found.edge) * found.presence;
                 const float4 passed = absorbed(host, 2.0F * run);
-                const float share = facing > 0.0F && run < depth * (1.0F + farthest_deviation * ragged) ? found.presence * sheet() * passed.a : 0.0F;
+                const float share = facing > 0.0F && run < depth * (1.0F + fraying) ? found.presence * sheet() * passed.a : 0.0F;
                 return Veiled{over.seen.behind(float3(1.0F), air * line.value).behind(passed.rgb, share), max(over.cut, line)};
             };
             return found.presence > 0.0F ? seen() : over;
@@ -395,7 +397,7 @@ PRESET material_inclusions material_inclusions_stones = {.color = {0.75F, 0.72F,
 
 PRESET material_clefts material_clefts_quenched = {
     .cracks = {.walls = {.amplitude = 0.002F, .reach = 0.03F, .hurst = 0.8F, .ductility = 0.4F}, .across = 0.05F, .along = 0.05F, .down = 0.03F, .turn = 0.7F, .spread = 0.8F, .bend = 0.5F, .share = 1.0F, .aperture = 4.0e-4F, .aperture_spread = 0.5F, .scaling = 0.7F, .divisions = 8U, .division = 0.85F},
-    .depth = 0.0045F, .air = 0.35F, .hackle = 6.0e-4F, .contrast = 1.0F, .groove = 4.0e-4F
+    .depth = 0.0045F, .air = 0.35F, .hackle = 0.0048F, .stretch = 6.0F, .fraying = 0.65F, .contrast = 1.0F, .groove = 4.0e-4F
 };
 
 PRESET material_zoning material_zoning_agate = {

@@ -1,6 +1,10 @@
 #pragma once
 
 #include "lens.h"
+#include "../../shading/aperture.h"
+#include "../../shading/parameter.h"
+#include "../../shading/primitives.h"
+#include "../../shading/spectra.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 

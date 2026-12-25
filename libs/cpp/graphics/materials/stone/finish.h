@@ -1,6 +1,8 @@
 #pragma once
 
 #include "../structure/fractures.h"
+#include "../../shading/primitives.h"
+#include "../stage.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -64,6 +66,7 @@ struct Stone_grain {
 static inline auto bruised(const float3 color, const float bruising) -> float3 { return bruising > 0.0F ? deep_reflectance(absorption_ratio(color), float3(1.0F + bruising)) : color; }
 
 inline auto material_slabs::operator()(const Surface_state held) const -> Surface_state {
+    constexpr float quarry = 32.0F;
     const float2 place = safe_div(held.stock.point.xy, extent);
     const float2 cell = metal::floor(place);
     const float2 inside = place - cell;
@@ -72,7 +75,8 @@ inline auto material_slabs::operator()(const Surface_state held) const -> Surfac
     const bool2 cut = extent > 0.0F;
     const float2 local = metal::select(held.stock.point.xy, extent * (flipped + facing * inside), cut);
     const float2 page = metal::select(float2(0.0F), cell, cut);
-    const float leaf = page.x + 7.0F * page.y;
+    const float leaf = page.x + 0.5F * flipped.y;
+    const float3 start = float(metal::any(cut)) * quarry * unit_draws(int4(int(page.y - flipped.y), 0, 0, 0), held.element).xyz;
     const metal::float3x3 block = turned(float3(0.0F, 0.0F, 1.0F), strike) * turned(float3(1.0F, 0.0F, 0.0F), dip) * turned(float3(0.0F, 0.0F, 1.0F), turn);
     const auto carried = [&](const float3 step) { return block * float3(facing * step.xy, step.z); };
     const float2 margin = extent * (0.5F - metal::abs(inside - 0.5F));
@@ -80,30 +84,30 @@ inline auto material_slabs::operator()(const Surface_state held) const -> Surfac
     const float2 way = float2(across, !across) * metal::sign(inside - 0.5F);
     const Dual<2> edge(-(across ? margin.x : margin.y), float2(metal::dot(way, held.stock.dx.xy), metal::dot(way, held.stock.dy.xy)));
     return held.with<&Surface_state::stock, &Surface_state::edge, &Surface_state::element>(
-        Surface_location{block * float3(local, leaf * kerf + held.stock.point.z), carried(held.stock.dx), carried(held.stock.dy)},
+        Surface_location{block * (float3(local, leaf * kerf + held.stock.point.z) + start), carried(held.stock.dx), carried(held.stock.dy)},
         metal::any(cut) ? max(edge, held.edge) : held.edge,
         metal::any(cut) ? hashed(int4(int2(page), 0, 0), held.element).x : held.element);
 }
 
 inline auto material_stone_finish::dressed(const Surface_state held, const Stone_grain grain) const -> Surface_state {
-    auto surface = held.surface;
-    const auto worn_smooth = [&](const float own) { return metal::sqrt(metal::length(float2(own * own, roughness * roughness))); };
-    const bool coated = surface.coat.a > 0.0F;
-    surface.roughness = coated ? surface.roughness : worn_smooth(surface.roughness);
-    surface.coat_roughness = coated ? worn_smooth(surface.coat_roughness) : surface.coat_roughness;
-    surface.base.rgb = bruised(surface.base.rgb, bruising);
-    surface.subsurface.rgb = bruised(surface.subsurface.rgb, bruising);
-    surface.subsurface_radius.rgb /= 1.0F + bruising;
+    const float coated = float(held.surface.coat.a > 0.0F);
+    const auto crushed = [&](const float4 color) { return float4(bruised(color.rgb, bruising), color.a); };
+    const auto worn_smooth = [&](const float own, const float reached) { return metal::mix(own, metal::sqrt(metal::length(float2(own * own, roughness * roughness))), reached); };
+    const auto surface = with<&metal_surface_properties::base, &metal_surface_properties::subsurface, &metal_surface_properties::subsurface_radius, &metal_surface_properties::roughness, &metal_surface_properties::coat_roughness>(held.surface,
+        crushed(held.surface.base),
+        crushed(held.surface.subsurface),
+        held.surface.subsurface_radius / float4(float3(1.0F + bruising), 1.0F),
+        worn_smooth(held.surface.roughness, 1.0F - coated),
+        worn_smooth(held.surface.coat_roughness, coated));
     const auto swelled = [&] { return along(broken_face({.amplitude = swell, .reach = swell_pitch, .hurst = 1.0F, .ductility = 1.0F}, held.stock, seed), held.stock); };
     const auto struck = [&] {
-        const auto pitted = [&](const Dual<2> face, const Strewn<3> blow) { return min(face, (dot(blow.local, blow.local) - 1.0F) * swell); };
+        const float rise = safe_div(2.0F * swell, swell_pitch);
+        const auto pitted = [&](const Dual<2> face, const Strewn<2> blow) { return min(face, (dot(blow.local, blow.local) - 1.0F) * (rise * blow.radius)); };
         const auto merged = [&](const Dual<2>, const Dual<2> pits, const Strewn_level level) {
-            const float unseen = 1.0F - level.seen;
-            const float steepness = 2.0F * swell / (0.5F * level.size);
-            const float hidden = 0.25F * steepness * steepness * (1.0F - level.seen * level.seen) * (metal::length_squared(held.stock.dx) + metal::length_squared(held.stock.dy));
-            return pits * level.seen + Dual<2>(-0.5F * swell * unseen, 0.0F, metal::float2x2(0.0F), 0.0F, hidden);
+            const Strewn_level once{.share = 1.0F - metal::exp(-level.share), .size = level.size, .seen = level.seen, .radius = level.radius, .spread = level.spread};
+            return pits * level.seen + once.bowls(-rise);
         };
-        return strewn<3>({.share = blows, .size = swell_pitch, .least = 0.5F}, held.stock, seed, Dual<2>(0.0F), pitted, merged);
+        return strewn<2>({.share = blows, .size = swell_pitch, .least = 0.5F}, held.site, seed, Dual<2>(0.0F), pitted, merged);
     };
     const auto spalled = [&] {
         const float steepness = metal::length(grain.plane.slope) / metal::max(held.stock.footprint(), FLT_MIN);

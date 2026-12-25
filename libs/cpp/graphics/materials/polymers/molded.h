@@ -4,6 +4,8 @@
 #include "../organic/hide.h"
 #include "../structure/relief.h"
 #include "../weathering/handling.h"
+#include "../../shading/primitives.h"
+#include "../stage.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 

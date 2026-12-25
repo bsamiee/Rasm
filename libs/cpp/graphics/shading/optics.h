@@ -1,6 +1,7 @@
 #pragma once
 
 #include "spectra.h"
+#include "parameter.h"
 #ifdef __METAL_VERSION__
 #include "fields.h"
 #endif

@@ -235,6 +235,8 @@ struct Light {
 
     auto distant() const -> bool { return held.shape == metal_light_shape_distant; }
 
+    auto flat() const -> bool { return held.shape == metal_light_shape_rectangle || held.shape == metal_light_shape_ellipse; }
+
     auto round() const -> bool { return held.shape != metal_light_shape_rectangle && held.shape != metal_light_shape_tube; }
 
     auto seen_from(const float3 point) const -> Face {
@@ -250,7 +252,7 @@ struct Light {
             const metal::float3x3 frame = basis(-reach, across) * (radius * metal::sqrt(1.0F - share));
             return Face{offset - share * reach, tube ? across : frame[0], frame[1]};
         };
-        return held.shape == metal_light_shape_rectangle || held.shape == metal_light_shape_ellipse ? Face{offset, across, up} : silhouette();
+        return flat() ? Face{offset, across, up} : silhouette();
     }
 
     auto emitted(const float cosine, const float2 at, const float level = 0.0F) const -> float3 {
@@ -316,6 +318,11 @@ struct Light {
 };
 
 struct Lamps {
+    struct Choice {
+        Light_sample light;
+        float strength;
+    };
+
     constant metal_light* held;
     uint count;
 
@@ -325,19 +332,20 @@ struct Lamps {
 
     auto strength(const uint lamp, const float3 point) const -> float {
         const Light light{held[lamp]};
-        const auto face = light.seen_from(point);
-        const float3 area = 4.0F * face.normal();
-        const float squared = metal::max(metal::length_squared(face.middle), metal::length(area) / math_tau);
-        return rec709_luma(float3(light.held.radiance)) * metal::fdim(0.0F, metal::dot(area, face.middle)) / (squared * metal::sqrt(squared));
-    }
-
-    auto strength(const float3 point) const -> float {
-        return fold(Steps<most>(count), 0.0F, [&](const uint lamp, const float sum) { return sum + strength(lamp, point); });
+        const float3 across(light.held.across);
+        const float3 up(light.held.up);
+        const float3 offset = float3(light.held.center) - float(!light.distant()) * point;
+        const float breadth = light.held.shape == metal_light_shape_tube ? metal::length(up) : metal::length(across);
+        const float size = light.distant() ? light.held.angular_radius * light.held.angular_radius : metal::length(across) * breadth;
+        const float3 heading = safe_normalize(offset);
+        const float seen = light.flat() ? metal::max(-metal::dot(metal::cross(across, up), heading), 0.0F) : size;
+        const float squared = light.distant() ? 1.0F : metal::max(metal::length_squared(offset), size);
+        return rec709_luma(float3(light.held.radiance)) * safe_div(seen, squared);
     }
 
     // --- [SAMPLED]
 
-    auto sample(const float3 point, const float3 random) const -> Light_sample {
+    auto sample(const float3 point, const float3 random) const -> Choice {
         struct Reservoir {
             float total;
             float held;
@@ -352,14 +360,13 @@ struct Lamps {
         });
         const auto drawn = [&] { return Light{held[chosen.lamp]}.sample(point, random.xy); };
         const Light_sample found = chosen.held > 0.0F ? drawn() : Light_sample::absent(float3(0.0F));
-        return with<&Light_sample::density>(found, found.density * safe_div(chosen.held, chosen.total));
+        return {with<&Light_sample::density>(found, found.density * safe_div(chosen.held, chosen.total)), chosen.total};
     }
 
-    auto balanced(const float3 point, const float3 direction, const float2 interval, const float density) const -> float3 {
-        const float share = safe_div(1.0F, strength(point));
+    auto balanced(const float3 point, const float3 direction, const float2 interval, const float density, const float whole) const -> float3 {
         return fold(Steps<most>(count), float3(0.0F), [&](const uint lamp, const float3 sum) {
             const Light_sample light = Light{held[lamp]}.found(point, direction);
-            const auto weighed = [&] { return density / (density + light.density * strength(lamp, point) * share) * light.radiance; };
+            const auto weighed = [&] { return density / (density + light.density * safe_div(strength(lamp, point), whole)) * light.radiance; };
             return light.distance > interval.x && light.distance <= interval.y ? sum + weighed() : sum;
         });
     }

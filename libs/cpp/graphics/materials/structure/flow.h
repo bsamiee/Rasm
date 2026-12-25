@@ -2,6 +2,8 @@
 
 #include "fractures.h"
 #include "layering.h"
+#include "../../shading/primitives.h"
+#include "../stage.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 

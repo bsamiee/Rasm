@@ -7,28 +7,10 @@
 #include "graphics/imaging/color/steps.h"
 #include "graphics/imaging/color/tone.h"
 #include "graphics/imaging/color/transfers.h"
-#include "graphics/shading/grid.h"
 #include "graphics/shading/color.h"
+#include "graphics/shading/grid.h"
 #include "graphics/shading/instantiation.h"
 #include "graphics/shading/sampling.h"
-
-// --- [TYPES] ---------------------------------------------------------------------------
-
-typedef metal::visible_function_table<float4(float4, uint2, uint2, const device uchar*)> Color_steps;
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-static inline auto tabled(
-    const Color_steps table, const uint count, constant uint* const indices, const float4 color, const uint2 position, const uint2 extent, const device uchar* const steps) -> float4 {
-    struct Stage {
-        float4 color;
-        const device uchar* record;
-    };
-
-    return fold(Steps<color_program_limit_steps>(count), Stage{color, steps}, [&](const uint index, const Stage prior) {
-        return Stage{table[indices[index]](prior.color, position, extent, prior.record), next_record(prior.record)};
-    }).color;
-}
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
@@ -88,9 +70,8 @@ INSTANTIATE_TONE_CURVE(aces_fitted, Tone_curve_parameters);
 
 [[visible]] auto color_run(float4 color, uint2 position, uint2 extent, const device uchar* step) -> float4;
 
-[[kernel]] void color_program(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    metal::texture2d<float, metal::access::read> input [[texture(1)]],
-    const device uchar* steps [[buffer(0)]]) {
+[[kernel]] void color_program(
+    metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> input [[texture(1)]], const device uchar* steps [[buffer(0)]]) {
     const uint2 position = grid_position();
     output.write(color_run(input.read(position), position, texture_extent(output), steps), position);
 }
@@ -104,11 +85,21 @@ INSTANTIATE_TONE_CURVE(aces_fitted, Tone_curve_parameters);
 [[kernel]] void color_program_table(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> input [[texture(1)]],
     const device uchar* steps [[buffer(0)]],
-    Color_steps table [[buffer(2)]],
+    metal::visible_function_table<float4(float4, uint2, uint2, const device uchar*)> table [[buffer(2)]],
     constant uint& step_count [[buffer(3)]],
     constant uint* step_indices [[buffer(4)]]) {
     const uint2 position = grid_position();
-    output.write(tabled(table, step_count, step_indices, input.read(position), position, texture_extent(output), steps), position);
+    const uint2 extent = texture_extent(output);
+
+    struct Stage {
+        float4 color;
+        const device uchar* record;
+    };
+
+    const Stage last = fold(Steps<color_program_limit_steps>(step_count), Stage{input.read(position), steps}, [&](const uint index, const Stage prior) {
+        return Stage{table[step_indices[index]](prior.color, position, extent, prior.record), next_record(prior.record)};
+    });
+    output.write(last.color, position);
 }
 
 [[kernel]] void signal_color(metal::texture2d<float, metal::access::write> output [[texture(0)]], constant Signal_color& parameters [[buffer(0)]]) {

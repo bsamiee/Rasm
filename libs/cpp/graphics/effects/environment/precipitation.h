@@ -11,6 +11,7 @@
 #endif
 
 #include "../coverage.h"
+#include "../../shading/primitives.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 

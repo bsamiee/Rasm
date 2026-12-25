@@ -3,6 +3,8 @@
 #include "../ground/granular.h"
 #include "../layouts/joints.h"
 #include "../layouts/units.h"
+#include "../aggregates/packing.h"
+#include "../stage.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

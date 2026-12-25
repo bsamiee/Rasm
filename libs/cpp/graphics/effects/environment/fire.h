@@ -6,10 +6,14 @@
 #include "../../shading/projections.h"
 #include "../../shading/transport.h"
 #include "../simulation/combustion.h"
+#include "../../shading/primitives.h"
+#include "../simulation/domain.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 
 enum { fire_spectrum_temperatures = 512, fire_line_count = 4, fire_most_shadow_samples = 256, fire_most_block_samples = 32, fire_most_emitters = 8192, fire_most_light_block = 32 };
+
+typedef enum fire_row : uint32_t { fire_row_soot, fire_row_reaction, fire_row_blackbody, fire_rows } fire_row;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -37,7 +41,7 @@ typedef struct fire_layer {
     metal_march_parameters march;
     metal_distant_light sun MEANING("Light of the sun, in lux");
     metal_dome_light dome MEANING("Light of the sky, in cd/m2");
-    metal_camera_parameters camera;
+    metal_depth_view view;
     metal_seed_parameters seed;
     float ambient_temperature PARAMETER("K", 1.0F, 1000.0F, "Temperature of the air");
     float refractivity PARAMETER("1", 0.0F, 0.01F, "Refractive index of the air above 1, which bends light where air is hot") USUAL(0.00027F, 0.0003F);
@@ -48,11 +52,29 @@ typedef struct fire_layer {
 } fire_layer;
 
 static_assert(sizeof(fire_medium) == 104U && alignof(fire_medium) == 4U && __builtin_offsetof(fire_medium, albedo) == 68U);
-static_assert(__builtin_offsetof(fire_layer, medium) == 60U && __builtin_offsetof(fire_layer, march) == 164U && __builtin_offsetof(fire_layer, camera) == 228U);
+static_assert(__builtin_offsetof(fire_layer, medium) == 60U && __builtin_offsetof(fire_layer, march) == 164U && __builtin_offsetof(fire_layer, view) == 228U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 #ifdef __METAL_VERSION__
+
+struct Sight {
+    float3 origin;
+    float3 direction;
+    float projection;
+
+    static auto through(const metal_depth_view view, const float2 pixel) -> Sight {
+        const metal_projection_parameters lens = view.camera.lens;
+        const metal::float4x4 placed = transform(view.camera.view_to_world);
+        const Ray seen = ray(lens, window_of(lens), pixel - float2(view.jitter));
+        return {(placed * float4(seen.origin, 1.0F)).xyz, metal::normalize((placed * float4(seen.direction, 0.0F)).xyz), view_depth(lens, metal::normalize(seen.direction))};
+    }
+
+    auto reach(const metal_depth_view view, const metal::texture2d<float, metal::access::read> depth, const uint2 pixel, const float limit) const -> float {
+        const float meters = metal::is_null_texture(depth) ? INFINITY : view.depth(depth.read(pixel).r);
+        return projection > 0.0F ? metal::min(meters / projection, limit) : limit;
+    }
+};
 
 struct Fire {
     fire_layer layer;
@@ -66,13 +88,13 @@ struct Fire {
 
     auto extinction() const -> float3 { return float3(layer.medium.tint) * layer.medium.extinction * metal::powr(550e-9F / shading::primary_wavelengths, float3(layer.medium.exponent)); }
 
-    auto glow(const float temperature) const -> float3 {
+    auto glow(const float temperature, const fire_row row) const -> float3 {
         const float place = metal::saturate(temperature / layer.medium.hottest) * float(fire_spectrum_temperatures - 1);
         const uint first = metal::min(uint(place), uint(fire_spectrum_temperatures) - 2U);
-        return metal::mix(spectrum.read(uint2(first, 0U)).rgb, spectrum.read(uint2(first + 1U, 0U)).rgb, place - float(first));
+        return metal::mix(spectrum.read(uint2(first, row)).rgb, spectrum.read(uint2(first + 1U, row)).rgb, place - float(first));
     }
 
-    auto emitted(const Burning_gas gas, const float rate) const -> float3 { return gas.soot * glow(layer.ambient_temperature + gas.excess) + rate * spectrum.read(uint2(0U, 1U)).rgb; }
+    auto emitted(const Burning_gas gas, const float rate) const -> float3 { return gas.soot * glow(layer.ambient_temperature + gas.excess, fire_row_soot) + rate * spectrum.read(uint2(0U, fire_row_reaction)).rgb; }
 
     auto operator()(const float3 point) const -> shading::Medium {
         constexpr metal::sampler bounded(metal::coord::normalized, metal::address::clamp_to_zero, metal::filter::linear);

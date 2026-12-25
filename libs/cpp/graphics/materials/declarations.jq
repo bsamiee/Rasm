@@ -43,7 +43,7 @@ def interface($records): [declared("FunctionDecl")[] | select(.name | startswith
 
 def meaning: (annotations(5) // annotations(4) // annotations(1)) as $words | if $words == null then "" else $words | map(select(.. | objects | .kind == "StringLiteral")) | last | literal end;
 
-def fields: records as $records | enumerations as $enumerations | scalars as $scalars | $records | map_values(map(select(.name != "reserved")
+def fields: records as $records | enumerations as $enumerations | scalars as $scalars | $records | map_values(map(select(.name != null and .name != "reserved")
     | held as $held | (annotations(5) // annotations(4)) as $limits | $scalars[$held.name] as $scalar | {key: .name, value: (
         {type: $held.name, meaning: meaning, count: ($held.count | if . == null then null else tonumber end)}
         + if $scalar != null then {scalar: $scalar[0], lanes: ($scalar[1] * ($held.count // "1" | tonumber)), least: ($limits | if . == null then null else .[1] | constant end), most: ($limits | if . == null then null else .[2] | constant end)}

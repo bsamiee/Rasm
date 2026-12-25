@@ -1,6 +1,8 @@
 #pragma once
 
 #include "neural_network.h"
+#include "parameter.h"
+#include "primitives.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 

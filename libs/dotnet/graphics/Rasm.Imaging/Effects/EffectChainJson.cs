@@ -184,7 +184,7 @@ internal static class EffectChainJson {
             UnmappedMemberHandling = JsonUnmappedMemberHandling.Skip,
             Converters = {
                 new ChainConverter(catalog), new OpenConverter(typeof(Varying<>), typeof(VaryingConverter<>)), new OpenConverter(typeof(HashMap<,>), typeof(HashMapConverter<,>)),
-                new UnicolourConverter(), new JsonStringEnumConverter(), new ThinktectureJsonConverterFactory(), new OptionConverterFactory(), new SeqConverterFactory(),
+                new UnicolourConverter(), new RowConverter(), new JsonStringEnumConverter(), new ThinktectureJsonConverterFactory(), new OptionConverterFactory(), new SeqConverterFactory(),
                 new AbbreviatedQuantityConverter(new QuantityValueDecimalNotationConverter()),
             },
         }.ConfigureForNodaTime(NodaTime.DateTimeZoneProviders.Tzdb).GetTypeInfo(typeof(EffectChain));

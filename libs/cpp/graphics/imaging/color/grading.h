@@ -435,9 +435,7 @@ template <typename Table>
 inline auto ramp_from(const float3 color, const Ramp_parameters parameters, const Table colors, const Table opacity) -> float3 {
     const float luma = metal::dot(float3(parameters.luminance), color);
     const float lightness = metal::copysign(metal::fast::powr(metal::abs(luma), 1.0F / 3.0F), luma);
-    const auto mapped = [&](const Table table) {
-        return ramp_sample(table, 0U, table.get_width(), parameters.offset, (lightness - parameters.darkest) / (parameters.lightest - parameters.darkest));
-    };
+    const auto mapped = [&](const Table table) { return ramp_sample(table, 0U, table.get_width(), parameters.offset, (lightness - parameters.darkest) / (parameters.lightest - parameters.darkest)); };
     return metal::mix(color, mapped(colors).rgb, mapped(opacity).x);
 }
 

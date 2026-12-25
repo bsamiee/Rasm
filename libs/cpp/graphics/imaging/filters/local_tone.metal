@@ -14,7 +14,7 @@ constexpr metal::sampler half_step(metal::coord::pixel, metal::address::clamp_to
 namespace {
 
 auto field_at(const metal::texture2d_array<float, metal::access::sample> fields, const float2 at, const float level, const Local_tone tone, const uint first) -> float2 {
-    const uint last = local_tone::reference_count(tone) - 1U;
+    const uint last = toning::reference_count(tone) - 1U;
     const float place = metal::clamp((level - tone.first_reference) / tone.reference_spacing, 0.0F, float(last));
     const uint low = metal::min(uint(place), last - 1U);
     const float4 near = fields.sample(half_step, at, first + low / 2U);
@@ -45,7 +45,7 @@ auto air_toward(const metal::texture2d<float, metal::access::sample> measured, c
     const auto placed = [&](const float4 stored) {
         const float4 color = unpremultiply_translucent(stored);
         const float passed = hazy ? metal::powr(dehazing::least_transmission(color.rgb, light), tone.veil_power) : 0.0F;
-        return float3(local_tone::light_level(color.rgb, tone), metal::saturate(color.a), passed);
+        return float3(toning::light_level(color.rgb, tone), metal::saturate(color.a), passed);
     };
     const auto row = [&](const int y, const float weight) {
         const auto [a, b] = clamped_pair<2, 1>(picture, int2(2U * position), int2(-1, y));
@@ -58,14 +58,14 @@ auto air_toward(const metal::texture2d<float, metal::access::sample> measured, c
     const float4 whole(1.0F);
     output.write(float4(summed([&](const metal::float3x4 taps) { return float2(metal::dot(taps[0], taps[1]), metal::dot(taps[1], whole)); }), 0.0F, 0.0F), position, 0U);
     const auto filtered = [&](const uint index) {
-        const float reference = local_tone::reference_level(index, tone);
+        const float reference = toning::reference_level(index, tone);
         return summed([&](const metal::float3x4 taps) {
-            const auto field = local_tone::remapped(taps[0], reference, tone);
+            const auto field = toning::remapped(taps[0], reference, tone);
             const float4 near = taps[1] * field.nearness;
             return float4(metal::dot(field.tone, taps[1]), metal::dot(field.detail, taps[1]), metal::dot(taps[2], near), metal::dot(near, whole));
         });
     };
-    const uint pairs = local_tone::reference_pairs(tone);
+    const uint pairs = toning::reference_pairs(tone);
     each(Steps<local_tone_references / 2U>(pairs), [&](const uint pair) {
         const float4 low = filtered(2U * pair);
         const float4 high = filtered(2U * pair + 1U);
@@ -116,15 +116,15 @@ auto air_toward(const metal::texture2d<float, metal::access::sample> measured, c
     const auto adjusted = [&] {
         const float2 at = shading::sample_position(position);
         const float3 straight = unpremultiply_translucent(color).rgb;
-        const float level = local_tone::light_level(straight, tone);
+        const float level = toning::light_level(straight, tone);
         const auto toned = [&] {
             const float2 surround = local_change(fields, 0.5F * at, level, tone);
-            return change.sample(half_step, 0.5F * at).r + local_tone::tone_change(level, tone) - surround.x - tone.gain * surround.y;
+            return change.sample(half_step, 0.5F * at).r + toning::tone_change(level, tone) - surround.x - tone.gain * surround.y;
         };
         const auto cleared = [&] {
             const float3 light = air_toward(air, at / float2(texture_extent(picture)), tone);
             const auto found = [&] {
-                const float2 passed = field_at(veils, metal::exp2(-float(tone.veil_level)) * at, level, tone, 1U + local_tone::reference_pairs(tone));
+                const float2 passed = field_at(veils, metal::exp2(-float(tone.veil_level)) * at, level, tone, 1U + toning::reference_pairs(tone));
                 return passed.y > 0.0F ? metal::powr(metal::saturate(passed.x / passed.y), 1.0F / tone.veil_power) : 1.0F;
             };
             const auto given = [&] { return metal::max(1.0F - metal::saturate(veil.read(position).r), dehazing::least_transmission(straight, light)); };

@@ -1,6 +1,3 @@
-using Rasm.Imaging.Effects;
-using Rasm.Imaging.Procedural;
-
 namespace Rasm.Metal.Pipelines;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -34,27 +31,4 @@ internal static class ShaderCosts {
     }
 
     private static long Powered(int side, int dimensions) => (long)double.Pow(side, dimensions);
-
-    // --- [POPULATIONS]
-
-    extension(PointScatter scatter) {
-        internal long Cells {
-            get {
-                Scatter places = scatter.Places;
-                double margin = (double)float.Abs(places.Attraction) + places.Launch + places.Fall.Length() + places.Wander;
-                int first = scatter.Zoom.IsSome ? -1 : 0;
-                return places.Layers * toSeq(Range(first, places.Levels - first)).Sum(level => Walked((margin + scatter.Largest(int.Max(level, 0))) / double.ScaleB(places.Spacing, level)));
-
-                static long Walked(double reach) {
-                    long side = (long)double.Clamp(2d * double.Ceiling(reach) + 1d, 1d, ShadingTypes.metal_scatter_cells);
-                    return side * side;
-                }
-            }
-        }
-    }
-
-    extension(PointPopulation points) {
-        internal long Cells
-            => points.Elements.Cells + points.Clusters.Map(held => held.Places.Cells * (1L + (held.Shape.Knots > 0f ? held.Shape.KnotCount : 0)) * 9L * points.Elements.Places.Levels).IfNone(0L);
-    }
 }

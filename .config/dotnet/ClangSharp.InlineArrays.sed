@@ -1,0 +1,9 @@
+/partial struct _[A-Za-z0-9_]+_e__FixedBuffer$/ {
+N
+N
+s/struct ([A-Za-z0-9_]+)\n *\{\n *public ([A-Za-z0-9_.]+) e0;/&\
+        public static implicit operator \1(\2[] rows) { \1 held = default; rows.CopyTo((System.Span<\2>)held); return held; }\
+        private readonly System.ReadOnlySpan<byte> Bytes => System.Runtime.InteropServices.MemoryMarshal.AsBytes((System.ReadOnlySpan<\2>)this);\
+        public readonly override bool Equals(object other) => other is \1 held \&\& System.MemoryExtensions.SequenceEqual(Bytes, held.Bytes);\
+        public readonly override int GetHashCode() { System.HashCode hash = default; hash.AddBytes(Bytes); return hash.ToHashCode(); }/
+}

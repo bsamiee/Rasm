@@ -1,6 +1,8 @@
 #pragma once
 
 #include "domain.h"
+#include "../../shading/parameter.h"
+#include "../../shading/primitives.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -15,6 +17,8 @@ typedef enum pressure_constant : uint32_t {
     pressure_constant_inverse
 } pressure_constant;
 
+typedef enum pressure_sum : uint32_t { pressure_sum_curved, pressure_sum_gained, pressure_sum_aligned, pressure_sums } pressure_sum;
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct pressure_sweep {
@@ -28,5 +32,6 @@ typedef struct pressure_bottom_solve {
     float relaxation PARAMETER("1", 0.0F, 2.0F, "Share of the change each relaxation takes") USUAL(1.0F, 1.9F);
 } pressure_bottom_solve;
 
+static_assert(pressure_bottom_cells % pressure_bottom_lanes == 0);
 static_assert(sizeof(pressure_sweep) == 40U && alignof(pressure_sweep) == 4U);
 static_assert(sizeof(pressure_bottom_solve) == 44U && alignof(pressure_bottom_solve) == 4U);

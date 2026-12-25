@@ -6,9 +6,8 @@
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-[[kernel]] void relief_downslope(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    metal::texture2d<float, metal::access::sample> heights [[texture(1)]],
-    constant Relief_downslope& settings [[buffer(0)]]) {
+[[kernel]] void relief_downslope(
+    metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::sample> heights [[texture(1)]], constant Relief_downslope& settings [[buffer(0)]]) {
     const uint2 pixel = grid_position();
     const float2 pull = float2(settings.drift) - relief_slope(heights, settings.domain, shading::sample_position(pixel), settings.radius);
     output.write(float4(safe_div(pull, float2(metal::length(pull) + settings.steepness)), 0.0F, 1.0F), pixel);
@@ -75,5 +74,5 @@
         return planes([&](const uint plane) { return extreme.rank > 0.0F ? metal::mix(here[plane], sampled(plane, extreme.found), weight(extreme.found)) : here[plane]; });
     };
     const auto carried = settings.carried == transport_code_average ? averaged() : spread();
-    each(Steps<relief_planes>(), [&](const uint plane) { metal::is_null_texture(outputs[plane]) ? void() : outputs[plane].write(carried[plane], pixel); });
+    each(Steps<relief_planes>(), [&](const uint plane) { write_bound(outputs[plane], carried[plane], pixel); });
 }

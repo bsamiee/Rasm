@@ -2,10 +2,12 @@
 
 #include "../structure/nap.h"
 #include "yarn.h"
+#include "../../shading/primitives.h"
+#include "../stage.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { material_tuft_reach = 5 };
+enum { material_tuft_reach = 7 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -42,87 +44,98 @@ typedef struct ROLE(substance, 0.1F) material_pile {
 #ifdef __METAL_VERSION__
 
 struct Pile_strand {
-    Yarn_section section;
+    Yarn_path path;
+    float level;
     float tone;
     uint clump;
 };
 
+struct Pile_band {
+    float standing;
+    float level;
+    float slope;
+};
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+static inline auto pile_band(const material_wales wales, const float x, const float width) -> Pile_band {
+    constexpr float steepest = 0.95F;
+    const auto ridged = [&]() -> Pile_band {
+        const float half_width = 0.5F * wales.width * (1.0F - wales.valley);
+        const float across = (metal::fract(x / wales.width) - 0.5F) * wales.width;
+        const float place = metal::clamp(across / half_width, -steepest, steepest);
+        const float dome = metal::sqrt(1.0F - place * place);
+        const float lost = metal::smoothstep(0.25F, 1.0F, width / wales.width);
+        return {metal::mix(metal::saturate(0.5F + (half_width - metal::abs(across)) / metal::max(width, FLT_MIN)), 1.0F - wales.valley, lost), metal::mix(1.0F, metal::mix(dome, 0.25F * M_PI_F, lost), wales.crown), (lost - 1.0F) * wales.crown * place / (dome * half_width)};
+    };
+    return wales.width > 0.0F ? ridged() : Pile_band{1.0F, 1.0F, 0.0F};
+}
 
 inline auto material_pile::operator()(const Surface_state held) const -> Surface_state {
     constexpr float trodden = 0.3F;
     constexpr float triangular = 2.4495F;
-    constexpr float tipped = 0.35F;
     constexpr uint widest = 2U * material_tuft_reach + 1U;
     const Lattice_repeat grid = Lattice_repeat::fitted(held.period, tufts.pitch, float2(1.0F, 2.0F));
     const float2 pitch = grid.pitch;
     const float narrow = metal::min(pitch.x, pitch.y);
     const float2 members = metal::max(metal::round(nap.clump / pitch), 1.0F);
-    const float3 heathered = heather.rgb;
-
-    const auto ridge = [&](const float x) {
-        const float2 crest(metal::fract(x / wales.width) - 0.5F, 0.5F * (1.0F - wales.valley));
-        const float place = crest.x / crest.y;
-        const float level = metal::sqrt(metal::max(1.0F - place * place, 0.0F));
-        const bool standing = metal::abs(place) < 1.0F;
-        return wales.width > 0.0F ? float2(standing ? metal::mix(1.0F, level, wales.crown) : 0.0F, standing ? -wales.crown * place / (metal::max(level, 1.0F - wales.crown) * crest.y * wales.width) : 0.0F) : float2(1.0F, 0.0F);
-    };
+    const float2 together = metal::sqrt(float2(tufts.gathering, 1.0F - tufts.gathering)) * nap.disorder;
+    const float thickest = 0.5F * yarn.diameter * (1.0F + tufts.splay);
+    const float wandering = (tufts.bow + 0.5F * tufts.looped * tufts.reach) * narrow;
     const auto spread = [&](const float2 draws) { return triangular * float2(triangular_quantile(draws.x), triangular_quantile(draws.y)); };
+    const auto ground = [&](const float share) { return Cloth_sample::lying(yarn.fiber, backing.rgb * (1.0F - nap.hollow), float3(1.0F, 0.0F, 0.0F), float4(0.0F, 0.0F, 1.0F, 0.0F), 1.0F, 0U) * share; };
 
     const auto near = [&](const float2 point, const float pixel) {
         const Nap_lie lie = nap.lying(point, pixel);
-        const float2 cell = metal::floor((point - tipped * lie.lean * lie.upright * nap.length) / pitch);
-        const float reach = nap.length * ((1.0F - tipped) * metal::length(lie.lean) + nap.disorder) * lie.upright + (0.5F * tufts.looped * tufts.reach + tufts.bow + tufts.scatter) * narrow + 0.5F * tufts.gathering * nap.clump + 0.5F * yarn.diameter * (1.0F + tufts.splay);
-        const uint window = 2U * metal::clamp(uint(metal::min(metal::ceil(reach / narrow), float(material_tuft_reach))), 1U, uint(material_tuft_reach)) + 1U;
-        const auto grown = [&](const uint index, const Pile_strand top) {
+        const float2 carried = lie.lean * lie.upright * nap.length;
+        const float2 cell = metal::floor((point - 0.5F * carried) / pitch);
+        const float reach = 0.5F * metal::length(carried) + nap.length * nap.disorder * lie.upright + wandering + tufts.scatter * narrow + 0.5F * tufts.gathering * nap.clump + thickest;
+        const uint window = 2U * uint(metal::clamp(metal::ceil(reach / narrow), 1.0F, float(material_tuft_reach))) + 1U;
+        const Pile_strand top = fold(Steps<widest * widest>(nap.length > 0.0F ? window * window : 0U), Pile_strand{{}, 0.0F, 0.0F, 0U}, [&](const uint index, const Pile_strand held_strand) {
             const float2 place = cell + float2(float(index % window), float(index / window)) - float(window / 2U);
             const float2 clump = metal::floor(place / members);
             const uint4 key = grid.key(place, seed, 1U);
             const float4 draw = unit_draws(key);
-            const float4 form = unit_draws(pcg(key));
-            const float2 shared = spread(unit_draws(grid.key(members * clump, seed, 2U)).xy);
+            const uint4 clumped = grid.key(members * clump, seed, 2U);
             const float2 even = float2(place.x + 0.5F + tufts.stagger * (place.y - 2.0F * metal::floor(0.5F * place.y)), place.y + 0.5F) + tufts.scatter * (draw.xy - 0.5F);
-            const float2 apart = (even - members * (clump + 0.5F)) * pitch;
-            const float2 root = even * pitch - tufts.gathering * apart;
-            const float length = nap.length * (form.w < nap.cover ? 1.0F : trodden) * metal::max(1.0F + tufts.height_spread * triangular * triangular_quantile(draw.z), trodden) * ridge(root.x).x;
-            const float2 tilt = lie.lean + M_SQRT1_2_F * nap.disorder * (shared + spread(form.xy));
-            const float stand = metal::rsqrt(1.0F + metal::length_squared(tilt));
+            const float2 apart = tufts.gathering * (even - members * (clump + 0.5F)) * pitch;
+            const float2 root = even * pitch - apart;
+            const float4 form = unit_draws(pcg(key));
+            const Pile_band band = pile_band(wales, root.x, 0.0F);
+            const float length = nap.length * metal::mix(trodden, 1.0F, float(form.w < nap.cover)) * metal::max(1.0F + tufts.height_spread * triangular * triangular_quantile(draw.z), trodden) * band.level;
+            const float2 tilt = lie.lean + together.x * spread(unit_draws(clumped).xy) + together.y * spread(form.xy);
+            const float stand = metal::rsqrt(1.0F + metal::length_squared(tilt)) * length;
             const float2 way = bearing(math_tau * form.z);
             const float2 curl = tufts.bow * narrow * (2.0F * draw.w - 1.0F) * float2(-way.y, way.x);
-            const auto curve = [&](const float u) {
-                const float arch = 4.0F * u * (1.0F - u);
-                const float rise = metal::mix(u * (2.0F - u), arch, tufts.looped);
-                const float swing = metal::mix(u * u, arch, tufts.looped);
-                return float4(root + tilt * (stand * length * swing) + tufts.gathering * apart * u + tufts.looped * tufts.reach * narrow * (u - 0.5F) * way + curl * arch, stand * length * rise, 0.5F * yarn.diameter * (1.0F + tufts.splay * u * (1.0F - tufts.looped)));
+            const float2 carry = stand * tilt + (1.0F - tufts.looped) * apart;
+            const auto grown = [&]() -> Pile_strand {
+                const auto curve = [&](const float u) {
+                    const float arch = 4.0F * u * (1.0F - u);
+                    return float4(root + carry * metal::mix(u * u, arch, tufts.looped) + tufts.looped * tufts.reach * narrow * (u - 0.5F) * way + curl * arch * (1.0F + (1.0F - tufts.looped) * (1.0F - 2.0F * u)), stand * metal::mix(u * (2.0F - u), arch, tufts.looped), 0.5F * yarn.diameter * (1.0F + tufts.splay * u * (1.0F - tufts.looped)));
+                };
+                const Yarn_path path = yarn_highest<6U>(curve, point, float2(0.0F, 1.0F), length, 1.0F, key.x);
+                const float level = path.top();
+                return level > held_strand.level ? Pile_strand{path, level, lie.leaned(tilt - lie.lean).tone, clumped.z} : held_strand;
             };
-            const auto cut = [&] {
-                const Yarn_section next = yarn_section(yarn, yarn_highest<6U>(curve, point, float2(0.0F, 1.0F), length, 1.0F, key.x), pixel);
-                return next.cover > 0.5F && next.height > top.section.height ? Pile_strand{next, lie.leaned(tilt - lie.lean).tone, grid.key(members * clump, seed, 3U).x} : top;
-            };
-            return length > 0.0F ? cut() : top;
-        };
-        Pile_strand bare{};
-        bare.section.height = -INFINITY;
-        const Pile_strand top = fold(Steps<widest * widest>(nap.length > 0.0F ? window * window : 0U), bare, grown);
+            const bool near_enough = metal::length_squared(segment_offset(point, root, root + carry)) < (wandering + thickest) * (wandering + thickest);
+            return near_enough && band.standing > 0.5F && stand + thickest > held_strand.level ? grown() : held_strand;
+        });
         const auto lit = [&] {
-            const float depth = metal::mix(1.0F, metal::saturate(top.section.height / nap.length), tipped * nap.hollow);
-            const bool second = unit_draws(uint2(top.clump)).x < heather.a;
-            return yarn_shaded(yarn, top.section, (second ? heathered : yarn.color.rgb) * (top.tone * depth), pixel);
+            const float depth = 1.0F - nap.hollow * metal::saturate(1.0F - top.level / nap.length);
+            const float3 dyed = unit_draws(uint2(top.clump)).x < heather.a ? heather.rgb : yarn.color.rgb;
+            const Yarn_section section = yarn_section(yarn, top.path, pixel);
+            return yarn_shaded(yarn, section, dyed * (top.tone * depth), pixel) * section.cover + ground(1.0F - section.cover);
         };
-        const auto ground = [&] { return Cloth_sample::lying(yarn.fiber, backing.rgb * (1.0F - nap.hollow), float3(1.0F, 0.0F, 0.0F), float4(0.0F, 0.0F, 1.0F, 0.0F), 1.0F, 0U); };
-        return top.section.height > 0.0F ? lit() : ground();
+        return top.level > 0.0F ? lit() : ground(1.0F);
     };
     const auto far = [&](const float width) {
-        constexpr float parted = 0.8F;
         const float2 point = held.stock.point.xy;
         const Nap_lie lie = nap.lying(point, width);
-        const float2 band = ridge(point.x);
+        const Pile_band band = pile_band(wales, point.x, width);
         const float grain = gradient_noise(branch(seed, 4U))(point / (3.0F * width)).value / noise_deviation * metal::min(1.0F, metal::max(nap.clump, narrow) / width);
-        const float3 color = metal::mix(metal::mix(yarn.color.rgb, yarn.blend.rgb, yarn.blend.a), heathered, heather.a) * (lie.tone * (1.0F - 0.5F * tipped * nap.hollow) * metal::exp(yarn.shade * grain));
-        const float3 normal = metal::normalize(float3(-band.y * nap.length - tipped * lie.lean.x * lie.upright, -tipped * lie.lean.y * lie.upright, 1.0F));
-        const Cloth_sample standing = Cloth_sample::lying(yarn.fiber, color, lie.axis(), float4(normal, nap.length * band.x * lie.upright), parted, 0U);
-        const Cloth_sample valley = Cloth_sample::lying(yarn.fiber, backing.rgb * (1.0F - nap.hollow), float3(1.0F, 0.0F, 0.0F), float4(0.0F, 0.0F, 1.0F, 0.0F), 1.0F, 0U);
-        return band.x > 0.0F ? standing : valley;
+        const float3 color = metal::mix(metal::mix(yarn.color.rgb, yarn.blend.rgb, yarn.blend.a), heather.rgb, heather.a) * (lie.tone * metal::exp(yarn.shade * grain));
+        const float3 normal = metal::normalize(float3(-band.slope * nap.length, 0.0F, 1.0F));
+        return Cloth_sample::lying(yarn.fiber, color, lie.axis(), float4(normal, nap.length * band.level * lie.upright), 0.5F * yarn.fiber.roundness, 0U) * band.standing + ground(1.0F - band.standing);
     };
     return hairs(cloth_sampled<2U>(held.stock, narrow, near, far).over(held, 0.0F));
 }
@@ -133,9 +146,9 @@ inline auto material_pile::operator()(const Surface_state held) const -> Surface
 
 PRESET material_pile material_pile_velvet = {
     .yarn = {.color = {0.52F, 0.02F, 0.045F, 1.0F}, .fiber = material_fiber_pile, .diameter = 0.00019F, .reach = 0.012F, .shade = 0.06F, .wander = 0.06F, .twist = 80.0F},
-    .tufts = {.pitch = {0.00018F, 0.00018F}, .stagger = 0.5F, .scatter = 0.7F, .height_spread = 0.03F, .splay = 0.4F},
-    .nap = {.direction = -1.2F, .lean = 0.35F, .disorder = 0.16F, .strokes = 0.25F, .stroke_length = 0.05F, .stroke_width = 0.018F, .length = 0.0015F, .clump = 0.0006F, .hollow = 0.5F, .cover = 1.0F, .seed = 7U},
-    .hairs = {.color = {1.0F, 1.0F, 1.0F, 0.25F}, .fuzz = 0.55F, .lie = 0.25F},
+    .tufts = {.pitch = {0.00018F, 0.00018F}, .stagger = 0.5F, .scatter = 0.7F, .gathering = 0.25F, .height_spread = 0.02F, .splay = 0.6F},
+    .nap = {.direction = -1.2F, .lean = 0.6F, .disorder = 0.14F, .strokes = 0.25F, .stroke_length = 0.05F, .stroke_width = 0.018F, .length = 0.0015F, .clump = 0.0006F, .hollow = 0.5F, .cover = 1.0F, .seed = 7U},
+    .hairs = {.fiber = material_fiber_pile, .color = {1.0F, 1.0F, 1.0F, 0.25F}, .fuzz = 0.55F, .lie = 0.25F},
     .backing = {0.1F, 0.006F, 0.012F, 1.0F},
     .seed = 5U
 };
@@ -144,7 +157,7 @@ PRESET material_pile material_pile_crushed_velvet = {
     .yarn = {.color = {0.07F, 0.044F, 0.2F, 1.0F}, .fiber = material_fiber_pile, .diameter = 0.00019F, .reach = 0.012F, .shade = 0.06F, .wander = 0.06F, .twist = 80.0F},
     .tufts = {.pitch = {0.00018F, 0.00018F}, .stagger = 0.5F, .scatter = 0.7F, .height_spread = 0.04F, .splay = 0.4F},
     .nap = {.direction = -1.2F, .lean = 0.3F, .disorder = 0.15F, .strokes = 2.2F, .stroke_length = 0.03F, .stroke_width = 0.008F, .length = 0.0014F, .clump = 0.0006F, .hollow = 0.6F, .cover = 1.0F, .seed = 7U},
-    .hairs = {.color = {1.0F, 1.0F, 1.0F, 0.25F}, .fuzz = 0.6F, .lie = 0.25F},
+    .hairs = {.fiber = material_fiber_pile, .color = {1.0F, 1.0F, 1.0F, 0.25F}, .fuzz = 0.6F, .lie = 0.25F},
     .backing = {0.01F, 0.008F, 0.03F, 1.0F},
     .seed = 5U
 };
@@ -154,7 +167,7 @@ PRESET material_pile material_pile_corduroy = {
     .tufts = {.pitch = {0.00019F, 0.0002F}, .stagger = 0.5F, .scatter = 0.6F, .height_spread = 0.08F, .splay = 0.4F},
     .nap = {.direction = -1.57F, .lean = 0.25F, .disorder = 0.18F, .strokes = 0.15F, .stroke_length = 0.08F, .stroke_width = 0.03F, .length = 0.0013F, .clump = 0.0005F, .hollow = 0.5F, .cover = 1.0F, .seed = 7U},
     .wales = {.width = 0.00231F, .valley = 0.2F, .crown = 0.75F},
-    .hairs = {.color = {1.0F, 1.0F, 1.0F, 0.25F}, .fuzz = 0.3F, .lie = 0.25F},
+    .hairs = {.fiber = material_fiber_pile, .color = {1.0F, 1.0F, 1.0F, 0.25F}, .fuzz = 0.3F, .lie = 0.25F},
     .backing = {0.13F, 0.062F, 0.022F, 1.0F},
     .seed = 5U
 };
@@ -178,9 +191,9 @@ PRESET material_pile material_pile_boucle = {
 };
 
 PRESET material_pile material_pile_carpet_loop = {
-    .yarn = {.color = {0.68F, 0.58F, 0.38F, 1.0F}, .blend = {0.6F, 0.47F, 0.27F, 0.3F}, .fiber = material_fiber_wool, .diameter = 0.0125F, .reach = 0.012F, .shade = 0.04F, .wander = 0.06F, .twist = 12.0F, .unevenness = 0.15F, .looseness = 0.7F},
-    .tufts = {.pitch = {0.0125F, 0.014F}, .stagger = 0.5F, .scatter = 0.55F, .height_spread = 0.2F, .looped = 1.0F, .reach = 0.45F, .bow = 0.2F},
-    .nap = {.direction = 1.57F, .lean = 0.1F, .disorder = 0.12F, .length = 0.008F, .clump = 0.0125F, .hollow = 0.15F, .cover = 1.0F, .seed = 7U},
+    .yarn = {.color = {0.6F, 0.52F, 0.36F, 1.0F}, .blend = {0.52F, 0.42F, 0.26F, 0.3F}, .fiber = material_fiber_wool, .diameter = 0.015F, .reach = 0.012F, .shade = 0.04F, .wander = 0.06F, .twist = 12.0F, .unevenness = 0.15F, .looseness = 0.7F},
+    .tufts = {.pitch = {0.0125F, 0.013F}, .stagger = 0.5F, .scatter = 0.35F, .height_spread = 0.12F, .looped = 1.0F, .reach = 0.4F, .bow = 0.1F},
+    .nap = {.direction = 1.57F, .lean = 0.1F, .disorder = 0.12F, .length = 0.006F, .clump = 0.0125F, .hollow = 0.1F, .cover = 1.0F, .seed = 7U},
     .hairs = material_hairs_wool,
     .backing = {0.4F, 0.33F, 0.2F, 1.0F},
     .heather = {0.52F, 0.3F, 0.09F, 0.06F},
@@ -188,9 +201,9 @@ PRESET material_pile material_pile_carpet_loop = {
 };
 
 PRESET material_pile material_pile_carpet_cut = {
-    .yarn = {.color = {0.055F, 0.046F, 0.036F, 1.0F}, .blend = {0.13F, 0.105F, 0.075F, 0.3F}, .fiber = material_fiber_wool, .diameter = 0.00055F, .reach = 0.012F, .shade = 0.14F, .wander = 0.06F, .twist = 60.0F, .unevenness = 0.1F, .looseness = 0.4F},
-    .tufts = {.pitch = {0.0016F, 0.0016F}, .stagger = 0.5F, .scatter = 0.95F, .gathering = 0.75F, .height_spread = 0.12F, .bow = 0.8F},
-    .nap = {.direction = -1.2F, .lean = 0.55F, .disorder = 0.4F, .strokes = 0.2F, .stroke_length = 0.25F, .stroke_width = 0.08F, .length = 0.006F, .clump = 0.0088F, .hollow = 0.45F, .cover = 1.0F, .seed = 7U},
+    .yarn = {.color = {0.075F, 0.062F, 0.048F, 1.0F}, .blend = {0.17F, 0.135F, 0.095F, 0.3F}, .fiber = material_fiber_wool, .diameter = 0.00055F, .reach = 0.012F, .shade = 0.14F, .wander = 0.06F, .twist = 60.0F, .unevenness = 0.1F, .looseness = 0.4F},
+    .tufts = {.pitch = {0.0011F, 0.0011F}, .stagger = 0.5F, .scatter = 0.95F, .gathering = 0.7F, .height_spread = 0.12F, .bow = 1.0F},
+    .nap = {.direction = -1.2F, .lean = 0.75F, .disorder = 0.75F, .strokes = 0.2F, .stroke_length = 0.25F, .stroke_width = 0.08F, .length = 0.006F, .clump = 0.0088F, .hollow = 0.45F, .cover = 1.0F, .seed = 7U},
     .hairs = material_hairs_wool,
     .backing = {0.012F, 0.01F, 0.008F, 1.0F},
     .heather = {0.26F, 0.2F, 0.03F, 0.04F},
@@ -200,7 +213,7 @@ PRESET material_pile material_pile_carpet_cut = {
 PRESET material_pile material_pile_felt = {
     .yarn = {.color = {0.2F, 0.21F, 0.22F, 1.0F}, .fiber = material_fiber_wool, .diameter = 0.0001F, .reach = 0.012F, .shade = 0.05F, .wander = 0.06F},
     .tufts = {.pitch = {0.0003F, 0.0003F}},
-    .hairs = {.strands = {.length = 0.004F, .length_spread = 1.0F, .width = 0.00008F, .width_spread = 0.8F, .depth = 0.00002F, .depth_spread = 0.6F, .curvature_spread = 900.0F, .orientation_spread = 3.1416F, .density = 1.5F, .density_spread = 1.6F, .taper = 0.4F, .seed = 9U}, .color = {0.3F, 0.31F, 0.32F, 0.3F}, .lift = 0.00004F, .fuzz = 0.35F, .lie = 0.6F},
+    .hairs = {.fiber = material_fiber_wool, .curl = 600.0F, .strands = {.length = 0.004F, .length_spread = 1.0F, .width = 0.00008F, .width_spread = 0.8F, .depth = 0.00002F, .depth_spread = 0.6F, .curvature_spread = 900.0F, .orientation_spread = 3.1416F, .density = 1.5F, .density_spread = 1.6F, .taper = 0.4F, .seed = 9U}, .color = {0.3F, 0.31F, 0.32F, 0.3F}, .lift = 0.00004F, .fuzz = 0.35F, .lie = 0.6F},
     .backing = {0.19F, 0.2F, 0.21F, 1.0F},
     .seed = 5U
 };

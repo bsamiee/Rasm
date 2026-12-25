@@ -2,6 +2,8 @@
 
 #include "../../shading/pigment.h"
 #include "../structure/solids.h"
+#include "../../shading/primitives.h"
+#include "../stage.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 

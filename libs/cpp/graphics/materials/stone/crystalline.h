@@ -3,6 +3,8 @@
 #include "../structure/crystals.h"
 #include "../structure/layering.h"
 #include "finish.h"
+#include "../../shading/primitives.h"
+#include "../stage.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

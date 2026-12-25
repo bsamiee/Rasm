@@ -206,7 +206,8 @@ struct Voice_orb {
         const float2 position = at.centered() / radius;
         const float distance = (metal::length(position) - 1.0F) * radius;
         const float coverage = field_coverage(distance, at.pixel);
-        const float halo = record.color.a * record.halo_gain * (record.resting + record.level) * sdf_analytic_shadow(metal::max(distance, 0.0F), metal::max(record.rim / float(shader_shadow_deviations), at.pixel)) * (1.0F - coverage);
+        const float halo = record.color.a * record.halo_gain * (record.resting + record.level)
+                           * sdf_analytic_shadow(metal::max(distance, 0.0F), metal::max(record.rim / float(shader_shadow_deviations), at.pixel)) * (1.0F - coverage);
         const auto body = [&]() -> Lit_matter {
             const float facing = metal::sqrt(metal::max(1.0F - metal::length_squared(position), 0.0F));
             const float step = 2.0F * facing / float(shader_orb_steps);

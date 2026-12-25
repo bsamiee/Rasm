@@ -4,6 +4,10 @@
 #include "../aggregates/minerals.h"
 #include "../structure/relief.h"
 #include "../structure/solids.h"
+#include "../../shading/primitives.h"
+#include "../aggregates/packing.h"
+#include "../stage.h"
+#include "../structure/fractures.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -133,7 +137,7 @@ inline auto material_treads::operator()(const Surface_location at) const -> Trod
         const Response mean = bars.averaged(across.value, Blur::of(across.slope, 0.0F));
         return across.mapped(mean.level, mean.rate, mean.bend) * tread;
     };
-    return strewn(at, cell, Steps<2U>(), seed, Trodden{}, [&](const Scattered_place place, const Trodden over) {
+    return strewn(at, cell, Steps<2U>(spacing * width * size > 0.0F ? 2U : 0U), seed, Trodden{}, [&](const Scattered_place place, const Trodden over) {
         const auto stepped = [&] {
             const Scattered_place foot = place.turned(direction + disorder * (2.0F * place.form.x - 1.0F));
             const float hand = metal::copysign(1.0F, place.form.y - 0.5F);
@@ -156,7 +160,7 @@ inline auto material_treads::operator()(const Surface_location at) const -> Trod
 }
 
 inline auto material_treads::operator()(const Surface_state held) const -> Surface_state {
-    const Trodden found = spacing > 0.0F ? (*this)(held.stock) : Trodden{};
+    const Trodden found = (*this)(held.stock);
     return held.with<&Surface_state::wear>(metal::max(held.wear, found.pressed.value)).raised(found.rise);
 }
 
@@ -164,7 +168,7 @@ inline auto material_treads::operator()(const Surface_state held) const -> Surfa
 
 inline auto material_bed::operator()(const Surface_state held) const -> Surface_state {
     const Surface_location at = held.stock;
-    const Trodden trodden = treads.spacing > 0.0F ? treads(at) : Trodden{};
+    const Trodden trodden = treads(at);
     const Dual<2> untouched = 1.0F - trodden.pressed;
     const Dual<2> blown = ripples.wavelength > 0.0F ? ripples(at) * untouched : Dual<2>();
     const Dual<2> rough = (relief + speckle) * grain > 0.0F ? ruggedness(at, grain, persistence, branch(seed, 1U)) : Dual<2>();

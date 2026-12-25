@@ -74,11 +74,13 @@ auto emitted(const imaging::Image& image, const metal_population_parameters& pop
     const auto elements = test::metal::checked(image.gpu.buffer(total * sizeof(population_element)));
     const auto draw = image.uniform(population_draw{.count = 0, .capacity = total, .groups = {0, 1, 1}});
     run("population_emit", grid, {{.index = 0, .buffer = elements}, {.index = 1, .buffer = emission}, {.index = 2, .buffer = draw}, {.index = 3, .buffer = ranks}});
+    run("population_part", MTLSizeMake(total, 1, 1), {{.index = 0, .buffer = elements}, {.index = 1, .buffer = emission}, {.index = 2, .buffer = draw}});
     run("population_drawn", MTLSizeMake(1, 1, 1), {{.index = 0, .buffer = draw}, {.index = 1, .buffer = ranks, .offset = threads * sizeof(std::uint32_t)}});
     const auto drawn = test::metal::buffer_span<const population_draw>(draw).front();
     CHECK(drawn.count == total);
     CHECK(drawn.groups[0] == (total + population_batch - 1) / population_batch);
-    return test::metal::buffer_span<const population_element>(elements) | std::ranges::to<std::vector>();
+    constexpr auto present = [](const population_element& element) static { return element.share > 0; };
+    return test::metal::buffer_span<const population_element>(elements) | std::views::filter(present) | std::ranges::to<std::vector>();
 }
 
 // --- [TESTS] ---------------------------------------------------------------------------

@@ -287,6 +287,113 @@ TEST_CASE_METHOD(Library, "sand falls at the speed its drag balances", "[simulat
     CHECK_THAT(-falling.front().velocity.y, WithinRel(balance, 0.03F));
 }
 
+// --- [PICTURE] -------------------------------------------------------------------------
+
+TEST_CASE_METHOD(Library, "a grain sends as much light through a pixel, a disc or a streak as its size gives", "[simulation]") {
+    constexpr auto side = 64UZ;
+    const auto lit = [&](float diameter, float speed) {
+        const particle_step step{
+            .domain = {.size = {10.0F, 10.0F, 10.0F}, .lower = {}, .upper = {}},
+            .material = {.density = 1000.0F, .heat_capacity = 1000.0F, .emissivity = 0.0F, .bounce = 0.0F, .grip = 0.0F},
+            .birth = {.life = 100.0F, .life_spread = 0.0F, .diameter = diameter, .diameter_spread = 0.0F, .temperature = 1500.0F, .scatter = 0.0F},
+            .interval = 0.1F,
+            .seed = 1U,
+        };
+        fluid_source spark{};
+        spark.shape = ball({5.0F, 5.0F, 5.0F}, 0.01F);
+        spark.velocity = {speed, 0.0F, 0.0F};
+        simulation_particles* made = nullptr;
+        done([&](const simulation_error** error) { return simulation_particles_create(held.get(), 1U, &made, error); });
+        const std::unique_ptr<simulation_particles, Destroyed<simulation_particles_destroy>> grain{made};
+        std::ranges::for_each(std::array{1.0F, 0.0F}, [&](float births) { done([&](const simulation_error** error) { return simulation_particles_advance(grain.get(), &step, &spark, births, nullptr, error); }); });
+        REQUIRE(simulation_particles_count_read(grain.get()) == 1U);
+        MTLTextureDescriptor* const descriptor = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA32Float width:side height:side mipmapped:NO];
+        descriptor.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite;
+        descriptor.storageMode = MTLStorageModeShared;
+        const id<MTLTexture> target = [device newTextureWithDescriptor:descriptor];
+        simulation_drawing drawing{};
+        drawing.layer.view.camera.view_to_world = {{{1.0F, 0.0F, 0.0F, 0.0F}, {0.0F, 1.0F, 0.0F, 0.0F}, {0.0F, 0.0F, 1.0F, 0.0F}, {5.0F, 5.0F, 9.0F, 1.0F}}};
+        drawing.layer.view.camera.lens.kind = metal_projection_code_rectilinear;
+        drawing.layer.view.camera.lens.width = side;
+        drawing.layer.view.camera.lens.height = side;
+        drawing.layer.view.camera.lens.size = {1.0F, 1.0F};
+        drawing.layer.medium.hottest = 3000.0F;
+        drawing.layer.march.samples = 1U;
+        drawing.grains.emissivity = 1.0F;
+        drawing.grains.shutter = step.interval;
+        drawing.light_cells = 1U;
+        drawing.particles = grain.get();
+        drawing.target = (__bridge void*)target;
+        done([&](const simulation_error** error) { return simulation_draw(held.get(), &drawing, error); });
+        std::vector<std::array<float, 4>> pixels(side * side);
+        [target getBytes:pixels.data() bytesPerRow:side * sizeof(pixels.front()) fromRegion:MTLRegionMake2D(0U, 0U, side, side) mipmapLevel:0U];
+        return std::ranges::fold_left(pixels, 0.0, [](double sum, const auto& pixel) static { return sum + static_cast<double>(pixel[0]); }) / std::pow(static_cast<double>(diameter), 2.0);
+    };
+    const auto small = lit(0.02F, 0.0F);
+    REQUIRE(small > 0.0);
+    CHECK_THAT(lit(0.5F, 0.0F), WithinRel(small, 0.05));
+    CHECK_THAT(lit(0.02F, 10.0F), WithinRel(small, 0.05));
+    CHECK_THAT(lit(0.2F, 10.0F), WithinRel(small, 0.05));
+}
+
+// --- [POTENTIAL] -----------------------------------------------------------------------
+
+struct Pictures : Library {
+    using Picture = std::vector<float>;
+
+    static constexpr auto width = 131UZ;
+    static constexpr auto height = 97UZ;
+
+    static auto drawn(auto value) -> Picture {
+        return std::views::indices(width * height) | std::views::transform([&](std::size_t at) { return value(static_cast<float>(at % width) + 0.5F, static_cast<float>(at / width) + 0.5F); }) | std::ranges::to<std::vector>();
+    }
+
+    auto stored(const Picture& picture) const -> id<MTLTexture> {
+        MTLTextureDescriptor* const descriptor = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatR32Float width:width height:height mipmapped:NO];
+        descriptor.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite;
+        descriptor.storageMode = MTLStorageModeShared;
+        const id<MTLTexture> made = [device newTextureWithDescriptor:descriptor];
+        [made replaceRegion:MTLRegionMake2D(0U, 0U, width, height) mipmapLevel:0U withBytes:picture.data() bytesPerRow:width * sizeof(float)];
+        return made;
+    }
+
+    auto solved(simulation_potential potential) const -> Picture {
+        Picture picture(width * height);
+        const id<MTLTexture> result = stored(picture);
+        potential.problem.pitch = 1.0F;
+        potential.problem.channels = 1U;
+        potential.cycles = 12U;
+        potential.result = (__bridge void*)result;
+        done([&](const simulation_error** error) { return simulation_potential_solve(held.get(), &potential, error); });
+        [result getBytes:picture.data() bytesPerRow:width * sizeof(float) fromRegion:MTLRegionMake2D(0U, 0U, width, height) mipmapLevel:0U];
+        return picture;
+    }
+
+    static auto farthest(const Picture& found, const Picture& expected) -> float {
+        return std::ranges::max(std::views::zip_transform([](float a, float b) static { return std::abs(a - b); }, found, expected));
+    }
+};
+
+TEST_CASE_METHOD(Pictures, "a dome over a disc is the paraboloid of its curvature", "[simulation]") {
+    constexpr auto radius = 40.0F;
+    const auto beyond = [](float x, float y) static { return std::hypot(x - 65.5F, y - 48.5F); };
+    const auto mask = stored(drawn([&](float x, float y) { return std::clamp(0.5F + radius - beyond(x, y), 0.0F, 1.0F); }));
+    const auto dome = solved({.problem = {.load = {-4.0F / (radius * radius), 0.0F, 0.0F, 0.0F}}, .mask = (__bridge void*)mask});
+    CHECK(farthest(dome, drawn([&](float x, float y) { return std::max(1.0F - std::pow(beyond(x, y) / radius, 2.0F), 0.0F); })) < 0.03F);
+}
+
+TEST_CASE_METHOD(Pictures, "a hole filled from another picture keeps its changes and meets the rim", "[simulation]") {
+    const auto detail = [](float x, float y) static { return std::sin(0.4F * x) * std::cos(0.3F * y); };
+    const auto ramp = [](float x, float y) static { return 3.0F + 0.02F * x - 0.01F * y; };
+    const auto guide = stored(drawn(detail));
+    const auto expected = drawn([&](float x, float y) { return detail(x, y) + ramp(x, y); });
+    const auto inside = [](float x, float y) static { return std::abs(x - 70.0F) < 25.0F && std::abs(y - 50.0F) < 30.0F; };
+    const auto rim = stored(drawn([&](float x, float y) { return inside(x, y) ? 0.0F : detail(x, y) + ramp(x, y); }));
+    const auto mask = stored(drawn([&](float x, float y) { return inside(x, y) ? 1.0F : 0.0F; }));
+    const auto filled = solved({.guide = (__bridge void*)guide, .mask = (__bridge void*)mask, .held = (__bridge void*)rim});
+    CHECK(farthest(filled, expected) < 0.01F);
+}
+
 // --- [NEIGHBORS] -----------------------------------------------------------------------
 
 TEST_CASE_METHOD(Library, "every point stands once in the span of its own cell", "[simulation]") {

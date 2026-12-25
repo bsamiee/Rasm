@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../shading/primitives.h"
 #include "stage.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -38,13 +39,37 @@ static inline auto blended(const Surface_state first, const Surface_state second
     const auto mean = [t = share.value](const float a, const float b) { return metal::mix(a, b, t); };
     const auto level = [&](const Dual<2> a, const Dual<2> b) { return a * (1.0F - share) + b * share; };
     const Surface_state seen = share.value > 0.5F ? second : first;
-    return first.with<&Surface_state::surface, &Surface_state::stock, &Surface_state::height, &Surface_state::coat, &Surface_state::edge, &Surface_state::bed, &Surface_state::gap, &Surface_state::pores, &Surface_state::moisture, &Surface_state::oxide,
-        &Surface_state::deposit, &Surface_state::wear, &Surface_state::element, &Surface_state::constituent>(phase_mixed(first.surface, second.surface, share.value), seen.stock, level(first.height, second.height), level(first.coat, second.coat), seen.edge,
-        seen.bed, seen.gap, mean(first.pores, second.pores), mean(first.moisture, second.moisture), mean(first.oxide, second.oxide), mean(first.deposit, second.deposit), mean(first.wear, second.wear), seen.element, seen.constituent);
+    return first.with<&Surface_state::surface,
+        &Surface_state::stock,
+        &Surface_state::height,
+        &Surface_state::coat,
+        &Surface_state::edge,
+        &Surface_state::bed,
+        &Surface_state::gap,
+        &Surface_state::pores,
+        &Surface_state::moisture,
+        &Surface_state::oxide,
+        &Surface_state::deposit,
+        &Surface_state::wear,
+        &Surface_state::element,
+        &Surface_state::constituent>(phase_mixed(first.surface, second.surface, share.value),
+        seen.stock,
+        level(first.height, second.height),
+        level(first.coat, second.coat),
+        seen.edge,
+        seen.bed,
+        seen.gap,
+        mean(first.pores, second.pores),
+        mean(first.moisture, second.moisture),
+        mean(first.oxide, second.oxide),
+        mean(first.deposit, second.deposit),
+        mean(first.wear, second.wear),
+        seen.element,
+        seen.constituent);
 }
 
 inline auto material_mixture::operator()(const Surface_state held, const Surface_state second, const Dual<2> area) const -> Surface_state {
-    const Dual<2> centered = area - 0.5F + (second.coat - held.coat) * relief;
+    const Dual<2> centered = area - 0.5F + (second.coat - held.coat) * (area * (1.0F - area) * (4.0F * relief));
     const float width = metal::max(metal::length(float2(1.0F - contrast, metal::length(centered.slope))), FLT_MIN);
     const Dual<2> taken = saturate(centered * (1.0F / width) + 0.5F);
     return blended(held, second, taken);

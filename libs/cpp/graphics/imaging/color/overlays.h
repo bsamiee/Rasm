@@ -1,77 +1,37 @@
 #pragma once
 
+#include "../../shading/parameter.h"
 #include "../../shading/primitives.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct Hatch_geometry {
-    float turn;
-    float duty;
-    float phase;
-    float filter_width;
-} Hatch_geometry;
-
-typedef struct Contours_parameters {
-    metal_table_texture light;
-    metal_table_texture above;
-    metal_table_texture below;
-    metal_table_texture burn;
-    packed_float3 luminance;
-    float step;
-    float burn_stops;
-    float saturation;
-    float dim;
-    float line_width;
-    float zero_width;
-    packed_float2 line_opacity;
-    float hatch_pitch;
-    float burn_opacity;
-    Hatch_geometry hatch_geometry;
-    float reference_light;
-} Contours_parameters;
-
-typedef struct Isolation_parameters {
-    metal_table_texture mask;
-    metal_table_texture outline;
-    metal_table_texture hatch;
-    packed_float3 luminance;
-    float saturation;
-    float dim;
-    float line_width;
-    float outline_opacity;
-    float hatch_pitch;
-    float hatch_opacity;
-    float boundary;
-    Hatch_geometry hatch_geometry;
-} Isolation_parameters;
-
-static_assert(sizeof(Hatch_geometry) == 16U && alignof(Hatch_geometry) == 4U);
-static_assert(sizeof(Contours_parameters) == 104U && alignof(Contours_parameters) == 8U);
-static_assert(sizeof(Isolation_parameters) == 80U && alignof(Isolation_parameters) == 8U);
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
+typedef struct Overlay {
 #ifdef __METAL_VERSION__
-
-static inline auto hatch_coverage(const Hatch_geometry geometry, const float2 point, const float pitch) -> float {
-    const auto covered = [&] {
-        const float duty = metal::saturate(geometry.duty);
-        const float2 normal = rotation(geometry.turn) * float2(1.0F);
-        const float width = geometry.filter_width * metal::dot(metal::abs(normal), float2(1.0F)) / pitch;
-        const auto filtered = [&] {
-            const float span = metal::fract(width);
-            const auto partial = [&] {
-                const float phase = metal::fract(metal::fract(metal::dot(point, normal) / pitch) + geometry.phase);
-                const float start = metal::fract(phase - metal::fract(width * 0.5F));
-                const float before_wrap = metal::min(span, 1.0F - start);
-                const float ink = metal::clamp(duty - start, 0.0F, before_wrap) + metal::min(span - before_wrap, duty);
-                return width <= FLT_EPSILON ? float(phase < duty) : metal::saturate(duty + (ink - span * duty) / width);
-            };
-            return span != 0.0F || width == 0.0F ? partial() : duty;
-        };
-        return duty > 0.0F && duty < 1.0F && metal::isfinite(width) ? filtered() : duty;
-    };
-    return pitch > 0.0F ? covered() : 0.0F;
-}
-
+    metal::texture2d<float, metal::access::sample> field;
+#else
+    metal_table_texture field MEANING("Light or a mask over the picture, at any size");
 #endif
+    metal_table_texture above MEANING("Ink of the lines above the origin");
+    metal_table_texture below MEANING("Ink of the line at the origin and of those below it");
+    metal_table_texture hatch MEANING("Ink of the hatch");
+    packed_float3 luminance;
+    float reference MEANING("Light at level 0, from where levels count in stops, or 0 to take the red channel as the level");
+    float origin MEANING("Level of the first line");
+    float spacing MEANING("Levels from line to line, 0 for the first line alone");
+    float origin_width MEANING("Pixels of the line at the origin");
+    float line_width MEANING("Pixels of the others");
+    float above_opacity;
+    float below_opacity;
+    float kept_from MEANING("Level from which the picture stays as it is");
+    float saturation MEANING("Color the picture keeps below that level");
+    float dim MEANING("Light it keeps there");
+    float hatched_from MEANING("Level from which the hatch is drawn");
+    float hatch_opacity;
+    float hatch_phase MEANING("Offset as a share of one repeat");
+    float hatch_duty MEANING("Filled share of each repeat");
+    float hatch_filter MEANING("Pixels over which the hatch is averaged");
+    packed_float2 hatch_wave MEANING("Repeats for each pixel to the right and down");
+} Overlay;
+
+static_assert(sizeof(Overlay) == 112U && alignof(Overlay) == 8U);
+static_assert(__builtin_offsetof(Overlay, luminance) == 32U && __builtin_offsetof(Overlay, hatch_wave) == 104U);

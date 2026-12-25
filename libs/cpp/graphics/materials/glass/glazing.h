@@ -3,6 +3,9 @@
 #include "../layouts/joints.h"
 #include "../layouts/units.h"
 #include "sheet.h"
+#include "../stage.h"
+#include "../structure/fractures.h"
+#include "../structure/solids.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

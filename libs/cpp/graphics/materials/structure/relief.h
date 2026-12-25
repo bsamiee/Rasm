@@ -1,7 +1,15 @@
 #pragma once
 
 #include "../stage.h"
-#include "fractures.h"
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+typedef struct material_fracture_walls {
+    float amplitude PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Distance a wall strays from its plane over the reach");
+    float reach PARAMETER(parameter_unit_meter, 0.001F, 10.0F, "Longest wavelength of the wall");
+    float hurst PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Self-affine exponent, 0.8 for broken stone and 0.45 for sandstone");
+    float ductility PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Facets with sharp kinks at 0 and flowing bends at 1");
+} material_fracture_walls;
 
 #ifdef __METAL_VERSION__
 
@@ -11,8 +19,45 @@
 
 constexpr constant float farthest_deviation = 3.0F;
 constexpr constant float finest_relief = 1.0e-4F;
+constexpr constant float brownian = 0.5F;
+constexpr constant uint wander_octaves = 12U;
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+struct Unevenness {
+    float standard = 0.0F;
+    float seen = 1.0F;
+
+    auto operator()(const float deviation) const -> float { return metal::exp(deviation * (standard - 0.5F * deviation * seen)); }
+};
+
+struct Wander {
+    float4 shift;
+    metal::matrix<float, 3, 4> rate;
+    float deviation = 1.0F;
+    float seen = 1.0F;
+    float unseen_slope = 0.0F;
+
+    auto standard() const -> float4 { return shift / deviation; }
+
+    auto uneven(const int lane) const -> Unevenness { return {shift[lane] / deviation, seen}; }
+
+    auto relief(const int lane, const Surface_location at) const -> Dual<3> {
+        return {shift[lane], float3(rate[0][lane], rate[1][lane], rate[2][lane]), metal::float3x3(0.0F), 0.0F, at.hidden(2.0F * unseen_slope).slope_variance};
+    }
+};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [DRAWS]
+
+static inline auto keyed(const int4 key, const uint field) -> uint4 { return pcg(as_type<uint4>(key) + uint4(0U, 0U, 0U, field)); }
+
+static inline auto drawn(const int4 key, const uint field) -> float4 { return unit_draws(keyed(key, field)); }
+
+static inline auto signed_draws(const uint4 words) -> float4 { return 2.0F * unit_draws(words) - 1.0F; }
+
+static inline auto lognormal(const float deviation, const float standard) -> float { return Unevenness{standard}(deviation); }
 
 // --- [SELF_AFFINE]
 
@@ -21,8 +66,8 @@ static inline auto undulation(const Surface_location at, const float3 pitch, con
 }
 
 static inline auto ruggedness(const Surface_location at, const float3 pitch, const float persistence, const uint seed) -> Dual<2> {
-    constexpr Lattice_kernel kernel = lattice_quadratures[2];
-    constexpr float steepness = (0.5F + kernel.falloff / 3.0F) / kernel.width;
+    constexpr Lattice_kernel support = lattice_quadratures[2];
+    constexpr float steepness = (0.5F + support.falloff / 3.0F) / support.width;
     const Surface_location scaled = at * (1.0F / pitch);
     const float drawable = metal::max(metal::log2(metal::min3(pitch.x, pitch.y, pitch.z) / finest_relief), 0.0F);
     const float octaves = metal::clamp(-metal::log2(scaled.footprint()), 0.0F, drawable);
@@ -35,16 +80,59 @@ static inline auto ruggedness(const Surface_location at, const float3 pitch, con
     return drawn + scaled.hidden(2.0F * steepness * (1.0F - lasting) * finer);
 }
 
+static inline auto summed_octaves(const float ratio, const float octaves) -> float {
+    const float whole = metal::floor(octaves);
+    const float last = metal::powr(ratio, whole);
+    return safe_div(1.0F - last, 1.0F - ratio, whole) + (octaves - whole) * (octaves - whole) * last;
+}
+
+template <uint Most = wander_octaves>
+static inline auto wander(const float3 at, const float reach, const float hurst, const float ductility, const float blur, const uint seed) -> Wander {
+    constexpr float quintic = 30.0F;
+    constexpr float corner_variance = 1.0F / 3.0F;
+    constexpr float straight = 1.0F / 3.0F;
+    constexpr float crossed = 5.0F / 14.0F;
+    constexpr float smooth = 181.0F / 462.0F;
+    constexpr float smooth_steepness = 10.0F / 7.0F;
+    const float drawable = metal::min(1.0F + metal::max(metal::log2(reach / finest_relief), 0.0F), float(Most));
+    const float drawn_octaves = metal::clamp(metal::log2(reach / metal::max(blur, FLT_MIN)), 0.0F, drawable);
+    const float2 ratios = metal::exp2(float2(-2.0F * hurst, 2.0F - 2.0F * hurst));
+    const float averaged = 2.0F * metal::mix(metal::mix(straight, crossed, ductility), metal::mix(crossed, smooth, ductility), ductility);
+    const float steepness = 2.0F * metal::mix(1.0F, metal::mix(1.0F, smooth_steepness, ductility), ductility);
+    const float whole_energy = summed_octaves(ratios.x, drawable);
+    const Wander none{.shift = 0.0F,
+        .rate = metal::matrix<float, 3, 4>(0.0F),
+        .deviation = metal::sqrt(corner_variance * averaged * averaged * averaged * whole_energy),
+        .seen = summed_octaves(ratios.x, drawn_octaves) / whole_energy,
+        .unseen_slope = safe_div(corner_variance * averaged * averaged * steepness * (summed_octaves(ratios.y, drawable) - summed_octaves(ratios.y, drawn_octaves)), reach * reach)};
+    return fold(Steps<Most>(metal::ceil(drawn_octaves)), none, [&](const uint octave, const Wander held) {
+        const float frequency = metal::exp2(float(octave)) / reach;
+        const uint3 words = pcg(uint3(seed, octave, 0U));
+        const float3 point = at * frequency + unit_draws(words);
+        const float3 whole = metal::floor(point);
+        const float3 local = point - whole;
+        const float3 slope = local * (1.0F - local);
+        const float3 rise = metal::mix(local, smootherstep(local), ductility);
+        const float3 rate = metal::mix(float3(1.0F), quintic * slope * slope, ductility) * frequency;
+        const float gain = metal::saturate(drawn_octaves - float(octave)) * metal::exp2(-hurst * float(octave));
+        return fold(Steps<8U>(), held, [&](const uint index, const Wander sum) {
+            const int3 corner = int3(index & 1U, (index >> 1U) & 1U, index >> 2U);
+            const float3 upper = float3(corner);
+            const float3 share = metal::mix(1.0F - rise, rise, upper);
+            const float4 draw = gain * signed_draws(keyed(int4(int3(whole) + corner, 0), words.x));
+            const float3 change = rate * (2.0F * upper - 1.0F) * share.yxx * share.zzy;
+            return Wander{sum.shift + share.x * share.y * share.z * draw, sum.rate + metal::matrix<float, 3, 4>(draw * change.x, draw * change.y, draw * change.z), sum.deviation, sum.seen, sum.unseen_slope};
+        });
+    });
+}
+
+template <uint Most = wander_octaves>
+static inline auto broken_face(const material_fracture_walls walls, const Surface_location at, const uint seed) -> Dual<3> {
+    return wander<Most>(at.point, walls.reach, walls.hurst, walls.ductility, at.footprint(), seed).relief(0, at) * walls.amplitude;
+}
+
 static inline auto uneven(const float3 at, const float size, const float hurst, const float deviation, const float blur, const uint seed) -> float {
-    const auto gathered = [&] {
-        const float kept = metal::exp2(-2.0F * metal::max(hurst, 0x1p-6F));
-        const float resolved = metal::clamp(metal::log2(size / metal::max(blur, FLT_MIN)), 0.0F, float(wander_octaves));
-        const float finest = metal::fract(resolved);
-        const float seen = 1.0F - metal::powr(kept, metal::floor(resolved)) * (1.0F - finest * finest * (1.0F - kept));
-        const float visible = metal::sqrt(seen / (1.0F - metal::powr(kept, float(wander_octaves))));
-        return lognormal(deviation * visible, safe_div(wander(at, size, hurst, 1.0F, blur, seed).standard().x, visible));
-    };
-    return deviation > 0.0F && size > 0.0F ? gathered() : 1.0F;
+    return deviation > 0.0F && size > 0.0F ? wander(at, size, hurst, 1.0F, blur, seed).uneven(0)(deviation) : 1.0F;
 }
 
 // --- [PROFILES]

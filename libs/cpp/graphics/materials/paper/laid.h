@@ -2,6 +2,7 @@
 
 #include "../stage.h"
 #include "../structure/strands.h"
+#include "../../shading/primitives.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 

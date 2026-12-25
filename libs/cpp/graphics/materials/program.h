@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../shading/parameter.h"
 #include "../shading/primitives.h"
 #include "bake.h"
 #include "texel.h"
@@ -52,8 +53,8 @@ static_assert(sizeof(material_field) == 56U && sizeof(material_varying) == 104U)
 
 #ifdef __METAL_VERSION__
 
-#include "../shading/grid.h"
 #include "../imaging/relief/domain.h"
+#include "../shading/grid.h"
 #include "../shading/instantiation.h"
 #include "../shading/noise.h"
 #include "stage.h"
@@ -121,7 +122,9 @@ static inline auto property_value(const Row row, const uint property) -> float4 
         return float4(lane(0U), lane(1U), lane(2U), lane(3U));
     };
     const auto normal = [&](const uint slope) { return float4(raster_up(slope_normal(held(slope).xy)), 0.0F); };
-    const auto resolved = [&](const uint roughness, const uint variance) { return float4(metal::sqrt(metal::sqrt(metal::saturate(metal::powr(held(roughness).x, 4.0F) + held(variance).x))), 0.0F, 0.0F, 0.0F); };
+    const auto resolved = [&](const uint roughness, const uint variance) {
+        return float4(metal::sqrt(metal::sqrt(metal::saturate(metal::powr(held(roughness).x, 4.0F) + held(variance).x))), 0.0F, 0.0F, 0.0F);
+    };
     const auto color = [&] {
         const float4 base = held(material_property_base);
         const float4 conductor = held(material_property_conductor);
@@ -138,7 +141,7 @@ static inline auto property_value(const Row row, const uint property) -> float4 
            : property == material_property_resolved_roughness      ? resolved(material_property_roughness, material_property_slope_variance)
            : property == material_property_coat_resolved_roughness ? resolved(material_property_coat_roughness, material_property_coat_slope_variance)
            : property == material_property_direction               ? direction()
-                                                                  : held(property);
+                                                                   : held(property);
 }
 
 template <typename Step, uint... Row>
@@ -153,43 +156,79 @@ template <typename Step>
 
 // --- [STAGES]
 
-template <typename Stage>
-[[kernel]] void material_formed(const device Stage* records [[buffer(0)]],
-    constant Material_region& region [[buffer(2)]],
-    const device Surface_state* before [[buffer(3)]],
-    device Surface_state* after [[buffer(4)]]) {
-    const uint index = Texel{region}.index;
-    after[index] = records[index * region.varied](before[index]);
-}
+template <typename Stage, bool Varied>
+struct Stage_records {
+    const device Stage& record;
+    const device material_varying* controls;
+    const device uint* values;
+
+    auto at(const constant Material_region& region, const uint index) const -> Stage {
+        Stage own = record;
+        thread uint* const words = reinterpret_cast<thread uint*>(&own);
+        fold(Steps<material_most_controls>(region.controls), index * region.words, [&](const uint control, const uint from) {
+            const uint first = controls[control].offset / sizeof(uint);
+            const Steps<4U> lanes(controls[control].lanes);
+            each(lanes, [&](const uint lane) { first + lane < sizeof(Stage) / sizeof(uint) ? void(words[first + lane] = values[from + lane]) : void(); });
+            return from + lanes.count;
+        });
+        return own;
+    }
+};
 
 template <typename Stage>
-[[kernel]] void material_led(const device Stage* records [[buffer(0)]],
+struct Stage_records<Stage, false> {
+    const device Stage& record;
+    const device material_varying* controls;
+    const device uint* values;
+
+    auto at(const constant Material_region&, const uint) const -> const device Stage& { return record; }
+};
+
+template <typename Stage, bool Varied>
+[[kernel]] void material_formed(const device Stage& record [[buffer(0)]],
+    const device material_varying* controls [[buffer(1)]],
     constant Material_region& region [[buffer(2)]],
     const device Surface_state* before [[buffer(3)]],
     device Surface_state* after [[buffer(4)]],
-    const device Dual<2>* shares [[buffer(6)]]) {
+    const device uint* values [[buffer(7)]]) {
     const uint index = Texel{region}.index;
-    const device Stage& stage = records[index * region.varied];
-    after[index] = stage(before[index], region.varied != 0U ? shares[index] : Dual<2>(stage.height));
+    after[index] = Stage_records<Stage, Varied>{record, controls, values}.at(region, index)(before[index]);
 }
 
-template <typename Stage>
-[[kernel]] void material_joined(const device Stage* records [[buffer(0)]],
+template <typename Stage, bool Varied>
+[[kernel]] void material_led(const device Stage& record [[buffer(0)]],
+    const device material_varying* controls [[buffer(1)]],
+    constant Material_region& region [[buffer(2)]],
+    const device Surface_state* before [[buffer(3)]],
+    device Surface_state* after [[buffer(4)]],
+    const device Dual<2>* shares [[buffer(6)]],
+    const device uint* values [[buffer(7)]]) {
+    const uint index = Texel{region}.index;
+    after[index] = Stage_records<Stage, Varied>{record, controls, values}.at(region, index)(before[index], region.led != 0U ? shares[index] : Dual<2>(record.height));
+}
+
+template <typename Stage, bool Varied>
+[[kernel]] void material_joined(const device Stage& record [[buffer(0)]],
+    const device material_varying* controls [[buffer(1)]],
     constant Material_region& region [[buffer(2)]],
     const device Surface_state* before [[buffer(3)]],
     device Surface_state* after [[buffer(4)]],
     const device Surface_state* second [[buffer(5)]],
-    const device Dual<2>* shares [[buffer(6)]]) {
+    const device Dual<2>* shares [[buffer(6)]],
+    const device uint* values [[buffer(7)]]) {
     const uint index = Texel{region}.index;
-    const device Stage& stage = records[index * region.varied];
-    after[index] = stage(before[index], second[index], region.varied != 0U ? shares[index] : Dual<2>(stage.share));
+    after[index] = Stage_records<Stage, Varied>{record, controls, values}.at(region, index)(before[index], second[index], region.led != 0U ? shares[index] : Dual<2>(record.share));
 }
 
-#define MATERIAL_STAGE(stage) INSTANTIATE_KERNEL(#stage, material_formed, stage)
+#define MATERIAL_FORM(stage, form) \
+    INSTANTIATE_KERNEL(#stage, form, stage, false); \
+    INSTANTIATE_KERNEL(#stage "_varied", form, stage, true)
 
-#define MATERIAL_FIELD_STAGE(stage) INSTANTIATE_KERNEL(#stage, material_led, stage)
+#define MATERIAL_STAGE(stage) MATERIAL_FORM(stage, material_formed)
 
-#define MATERIAL_JOIN(stage) INSTANTIATE_KERNEL(#stage, material_joined, stage)
+#define MATERIAL_FIELD_STAGE(stage) MATERIAL_FORM(stage, material_led)
+
+#define MATERIAL_JOIN(stage) MATERIAL_FORM(stage, material_joined)
 
 #else
 

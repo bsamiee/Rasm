@@ -11,6 +11,12 @@
 #include <vector>
 
 #include "graphics/scheduling/outcome.hpp"
+#include <Metal/MTLDataType.h>
+#include <cstddef>
+#include <cstdint>
+#include <objc/objc.h>
+#include <string>
+#include <utility>
 
 #pragma clang assume_nonnull begin
 

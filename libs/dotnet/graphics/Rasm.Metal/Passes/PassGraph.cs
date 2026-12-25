@@ -246,9 +246,8 @@ internal sealed class PassGraph {
             },
             PixelPass.Filtered filtered => Lower(filtered, Filtering.Plan(filtered)),
             PixelPass.Warped warped => WarpMaps.Encode(warped).Bind(dispatch => Lower(warped, new Work.Kernel(dispatch, [warped.Input]))),
-            PixelPass.Generated { Field: ProceduralField.NoiseLayer layer } generated when layer.Source.Basis is not NoiseBasis.White =>
-                Sampled(generated, frame => layer with { Frame = frame * layer.Frame },
-                    layer.Flame.IsSome ? 3 : layer.Leaks.IsSome || layer.Source.Basis is NoiseBasis.Voronoi ? 2 : 1,
+            PixelPass.Generated { Field: ProceduralField.CloudLayer layer } generated when layer.Source.Basis is not NoiseBasis.White =>
+                Sampled(generated, frame => layer with { Frame = frame * layer.Frame }, layer.Source.Basis is NoiseBasis.Voronoi ? 2 : 1,
                     double.Min(double.Abs(layer.Source.ScaleX), double.Abs(layer.Source.ScaleY))),
             PixelPass.Generated { Field: ProceduralField.Bolt bolt } generated => Sampled(generated, frame => bolt with { Frame = frame * bolt.Frame }),
             PixelPass.Generated { Field: ProceduralField.Surface { Glass: GlassSurface.Raindrops } drops } generated => Sampled(generated, _ => drops, 3),

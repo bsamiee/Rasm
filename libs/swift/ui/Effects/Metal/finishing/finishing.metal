@@ -4,6 +4,8 @@
 #include "graphics/imaging/color/gain_maps.h"
 #include "graphics/imaging/filters/antialiasing.h"
 #include "graphics/imaging/filters/debanding.h"
+#include "graphics/imaging/filters/guided.h"
+#include "graphics/imaging/filters/local_tone.h"
 #include "graphics/imaging/lens/light_leaks.h"
 #include "graphics/imaging/print/engraving.h"
 
@@ -15,7 +17,7 @@ constexpr metal::sampler finishing_uv(metal::coord::normalized, metal::address::
 
 namespace finishing {
 
-auto mapped(const Site at) {
+static inline auto mapped(const Site at) {
     return [=](const float2 point) { return float4(at.image.sample(finishing_uv, (point - at.bounds.xy) / at.extent())); };
 }
 
@@ -61,6 +63,36 @@ struct Antialias_view {
     }
 };
 
+struct Guided_view {
+    Nearby_guided record;
+
+    auto operator()(const Layer_site at) const -> half4 {
+        const half4 center = at.center();
+        const auto smoothed = [&] {
+            return at.site.shown(guided::nearby(at.site.linear(center), record, [&](const float2 offset) { return at.site.linear(at.clamped(at.site.position + offset)); }));
+        };
+        return center.a > 0.0H && record.radius > 0.0F ? smoothed() : center;
+    }
+};
+
+struct Tone_view {
+    Nearby_tone record;
+
+    auto operator()(const Layer_site at) const -> half4 {
+        const half4 center = at.center();
+        const auto toned = [&] {
+            const float4 light = at.site.linear(center);
+            const auto level = [&](const float4 color) { return toning::light_level(unpremultiply_translucent(color).rgb, record.tone); };
+            const float stops = toning::nearby(level(light), record, [&](const float2 offset) {
+                const float4 color = at.site.linear(at.clamped(at.site.position + offset));
+                return float2(level(color), color.a);
+            });
+            return at.site.shown(float4(light.rgb * metal::exp2(stops), light.a));
+        };
+        return center.a > 0.0H ? toned() : center;
+    }
+};
+
 struct Engraving_view {
     Engraving record;
 
@@ -78,4 +110,6 @@ INSTANTIATE_EFFECT("gain_decode", half4, finishing::Gain_view);
 INSTANTIATE_EFFECT("light_leak", half4, finishing::Leak_view);
 INSTANTIATE_EFFECT("deband", SwiftUI::Layer, finishing::Deband_view);
 INSTANTIATE_EFFECT("antialias", SwiftUI::Layer, finishing::Antialias_view);
+INSTANTIATE_EFFECT("nearby_guided", SwiftUI::Layer, finishing::Guided_view);
+INSTANTIATE_EFFECT("nearby_tone", SwiftUI::Layer, finishing::Tone_view);
 INSTANTIATE_EFFECT("engraving", half4, finishing::Engraving_view);

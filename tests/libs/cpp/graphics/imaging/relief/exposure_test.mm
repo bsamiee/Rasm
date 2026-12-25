@@ -65,8 +65,8 @@ TEST_CASE("Sheets with nothing to hide the sky, no size or no height at a texel 
 }
 
 TEST_CASE("Walls hide the sky through a periodic or mirrored edge and none stand past a clamped or empty one", "[gpu][relief]") {
-    const auto [across, hidden] = GENERATE(table<metal_wrap_mode_code, bool>(
-        {{metal_wrap_mode_code_black, false}, {metal_wrap_mode_code_clamp, false}, {metal_wrap_mode_code_periodic, true}, {metal_wrap_mode_code_mirror, true}}));
+    const auto [across, hidden] = GENERATE(
+        table<metal_wrap_mode_code, bool>({{metal_wrap_mode_code_black, false}, {metal_wrap_mode_code_clamp, false}, {metal_wrap_mode_code_periodic, true}, {metal_wrap_mode_code_mirror, true}}));
     const bool turned = GENERATE(false, true);
     constexpr auto side = 16UZ;
     with_image(side, side, [&](const Image& image) {

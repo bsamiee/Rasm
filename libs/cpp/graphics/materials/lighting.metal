@@ -48,8 +48,10 @@ struct Path {
     float3 entry;
     float density;
     float crossed;
+    float strength;
     Body body;
     uint bounce;
+    uint walked;
     bool alive;
 };
 
@@ -253,7 +255,7 @@ struct Scene {
         const bool viewed = path.density == INFINITY;
         const float3 scattered_at = path.origin - path.crossed * path.direction;
         const float2 interval(path.crossed, path.crossed + distance);
-        const float3 shone = viewed ? float3(0.0F) : lamps().balanced(scattered_at, path.direction, interval, path.density);
+        const float3 shone = viewed ? float3(0.0F) : lamps().balanced(scattered_at, path.direction, interval, path.density, path.strength);
         const auto open = [&] {
             const Light_sample sky = Environment{view->environment}.found(scattered_at, path.direction);
             return viewed ? sky.radiance : path.density / (path.density + sky.density) * sky.radiance;
@@ -279,7 +281,7 @@ struct Scene {
         const Path reached = with<&Path::throughput>(path, path.throughput * passed / density);
         const auto turned = [&] {
             const float3 direction = cone_sample(basis(path.direction), forward_cosine(path.body.asymmetry, random.z), random.w);
-            return with<&Path::origin, &Path::direction>(reached, path.origin + free * path.direction, direction);
+            return with<&Path::origin, &Path::direction, &Path::walked>(reached, path.origin + free * path.direction, direction, path.walked + 1U);
         };
         return {scattered ? turned() : reached, hit, scattered};
     }
@@ -298,6 +300,13 @@ struct Scene {
         return {with<&Path::direction, &Path::throughput, &Path::alive>(path, returned ? path.entry : -path.entry, throughput, weight.x + weight.y > 0.0F), returned ? near : far, false};
     }
 
+    auto travelled(const Path path, const uint key) const -> Flight {
+        const uint left = metal::max(metal::subsat(view->shot.scatterings, path.walked), 1U);
+        const auto step = [&](const uint index, const Flight held) { return flown(held.path, pcg(uint3(key, index, 2U)).x); };
+        const Flight walked = fold(Steps<material_most_scatterings>(left), Flight{path, {}, true}, step, [](const Flight held) { return held.scattered; });
+        return walked.scattered ? diffused(walked.path, key) : walked;
+    }
+
     // --- [SURFACES]
 
     template <typename Draws, typename Record>
@@ -312,7 +321,8 @@ struct Scene {
         const float4 drawn = draws(first + 2U);
         const Passage passage = texel.passage(emerging ? texel.frame[2] : -path.direction, view->shot.exterior_ior);
         const Lit_surface lit = Lit_surface::seen(texel, with<&Passage::spectrum>(passage, wavelength_bundle(choice.x, 0.0F)));
-        const float3 direct = illuminated(lit, {texel, at.point, at.extent}, Environment{view->environment}.sample(at.point, placed.xy), lamps().sample(at.point, float3(placed.zw, drawn.w)));
+        const Lamps::Choice lamp = lamps().sample(at.point, float3(placed.zw, drawn.w));
+        const float3 direct = illuminated(lit, {texel, at.point, at.extent}, Environment{view->environment}.sample(at.point, placed.xy), lamp.light);
         const float3 emitted = safe_div(lit.response.emitted(), float3(view->shot.white_luminance));
 
         const Leaving leaving{texel, lit.sample(drawn.xyz), emerging};
@@ -328,8 +338,10 @@ struct Scene {
             .entry = texel.outward,
             .density = leaving.straight() ? path.density : leaving.next.density,
             .crossed = float(leaving.straight()) * (path.crossed + hit.distance),
+            .strength = leaving.straight() ? path.strength : lamp.strength,
             .body = leaving.body(path.body),
             .bounce = path.bounce + 1U,
+            .walked = path.walked,
             .alive = strongest > 0.0F && choice.y < survival,
         };
     }
@@ -354,23 +366,20 @@ struct Scene {
             .entry = 0.0F,
             .density = INFINITY,
             .crossed = 0.0F,
+            .strength = 0.0F,
             .body = {},
             .bounce = 0U,
+            .walked = 0U,
             .alive = true,
         };
         const uint bounces = metal::min(shot.bounces, uint(material_most_bounces));
-        const uint scatterings = metal::min(shot.scatterings, uint(material_most_scatterings));
-        const auto advance = [&](const uint step, const Path path) {
-            const uint segment = pcg(uint3(key, step, 1U)).x;
-            const bool scatters = path.body.scatters();
-            const Flight flight = scatters && step - path.bounce >= scatterings ? diffused(path, segment) : flown(path, segment);
+        const auto surfaced = [&](const uint, const Path path) {
+            const Flight flight = travelled(path, pcg(uint3(key, path.bounce, 1U)).x);
             const bool landed = !missed(flight.hit);
-            const auto arrived = [&] { return scatters ? flight.path : limited(flight.path, arriving(flight.path, landed ? flight.hit.distance : INFINITY)); };
-            const auto ended = [&] { return landed && flight.path.alive && path.bounce <= bounces ? shaded(arrived(), flight.hit, draws, record) : with<&Path::alive>(arrived(), false); };
-            return flight.scattered ? flight.path : ended();
+            const Path arrived = path.body.scatters() ? flight.path : limited(flight.path, arriving(flight.path, landed ? flight.hit.distance : INFINITY));
+            return landed && arrived.alive && path.bounce <= bounces ? shaded(arrived, flight.hit, draws, record) : with<&Path::alive>(arrived, false);
         };
-        const Steps<uint(material_most_bounces) + uint(material_most_scatterings) + 2U> steps(bounces + scatterings + 2U);
-        return fold(steps, first, advance, [](const Path path) { return path.alive; });
+        return fold(Steps<uint(material_most_bounces) + 2U>(bounces + 2U), first, surfaced, [](const Path path) { return path.alive; });
     }
 };
 

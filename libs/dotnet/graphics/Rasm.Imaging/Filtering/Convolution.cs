@@ -113,8 +113,8 @@ public closed record ImageFilter {
         [Description("Pigment added where a wash ends")] public float EdgeDarkening { get; init; } = 0.6f;
         [Description("Pixels the paint wanders")] public float Bleed { get; init; } = 2f;
         [Description("Pigment the valleys of the paper hold")] public float Granulation { get; init; } = 0.5f;
-        [Description("Unevenness along the end of a wash")] public float Bloom { get; init; } = 0.4f;
-        [Description("Pixels between waves of the paint")] public float Scale { get; init; } = 16f;
+        [Description("Unevenness along the end of a wash")] public float Backrun { get; init; } = 0.4f;
+        [Description("Pixels between waves of the paint")] public float Wavelength { get; init; } = 16f;
         public float PaperRepeat { get; init; } = 1f;
         public Angle PaperTurn { get; init; } = Angle.Zero;
         public uint Seed { get; init; }

@@ -3,6 +3,7 @@
 #include "../stage.h"
 #include "../structure/relief.h"
 #include "../structure/strands.h"
+#include "../../shading/primitives.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 

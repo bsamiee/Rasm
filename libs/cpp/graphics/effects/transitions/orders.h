@@ -110,7 +110,8 @@ struct Order_field {
         const float2 half_piece(1.0F, order.hexagonal != 0U ? 0.5F / hexagon_row : 1.0F);
         const Outline outline{.corners = order.corners, .inset = order.inset, .angle = order.angle};
         const Outline hole{.corners = order.cell_corners, .inset = 0.0F, .angle = order.cell_angle};
-        return {.pictures = pictures,
+        return {
+            .pictures = pictures,
             .order = order,
             .outline = outline,
             .hole = hole,
@@ -120,7 +121,8 @@ struct Order_field {
             .reach = metal::length(half_size + metal::abs(origin)),
             .opening = order.cell > 0.0F ? hole.range(half_piece, float2(0.0F)).y : 1.0F,
             .step = at.step().y,
-            .seed = seed};
+            .seed = seed
+        };
     }
 
     auto opened(const float start, const float outward) const -> float { return metal::mix(start, order.growth < 0.0F ? 1.0F - outward : outward, metal::abs(order.growth)); }
@@ -128,10 +130,8 @@ struct Order_field {
     auto outlined(const float2 point) const -> float {
         const float gauge = (outline(point) - range.x) / (range.y - range.x);
         const auto wound = [&] {
-            const float share = metal::abs(order.winding);
-            const float closing = (1.0F - share) * gauge;
-            const float turns = closing / share - metal::copysign(outline.turn(point), order.winding);
-            return closing + share * (metal::ceil(turns) - turns);
+            const float arms = order.turns * gauge - metal::copysign(outline.turn(point), order.winding);
+            return metal::mix(gauge, metal::ceil(arms) - arms, metal::abs(order.winding));
         };
         return order.winding != 0.0F ? wound() : gauge;
     }
@@ -225,9 +225,7 @@ static inline auto fronted(const shader_order_transition& transition, const Tran
     const float hold = metal::max(1.0F - whole, 0.0F);
     const auto measured = [&] {
         const auto field = Order_field<Pictures>::of(transition.order, transition.frame.seed, at, pictures);
-        return fold(Steps<4U>(), float4(0.0F), [&](const uint tap, const float4 held) {
-            return metal::select(held, float4(field(at.beside(taps[tap]))), uint4(0U, 1U, 2U, 3U) == tap);
-        });
+        return fold(Steps<4U>(), float4(0.0F), [&](const uint tap, const float4 held) { return metal::select(held, float4(field(at.beside(taps[tap]))), uint4(0U, 1U, 2U, 3U) == tap); });
     };
     const float4 orders = hold > 0.0F ? measured() : float4(0.0F);
     const float2 slope = (orders.x * taps[0] + orders.y * taps[1] + orders.z * taps[2] + orders.w * taps[3]) / tap_moment;
@@ -239,7 +237,13 @@ static inline auto fronted(const shader_order_transition& transition, const Tran
     const float footprint = gaps_over_kept * hold * (gaps.x + gaps.y + gaps.z - metal::max3(gaps.x, gaps.y, gaps.z));
     const float4 times = at.progress * metal::max(whole, 1.0F) - orders * hold - start;
     const float4 later = times - trailing.lag;
-    return {Front_state::at(leading, times, footprint), Front_state::at(trailing, later, footprint), safe_normalize(slope), hold * metal::length(slope) * at.side() / at.pixel.y, metal::dot(later, float4(1.0F / 4.0F))};
+    return {
+        Front_state::at(leading, times, footprint),
+        Front_state::at(trailing, later, footprint),
+        safe_normalize(slope),
+        hold * metal::length(slope) * at.side() / at.pixel.y,
+        metal::dot(later, float4(1.0F / 4.0F))
+    };
 }
 
 // --- [FLOWS]

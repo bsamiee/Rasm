@@ -100,8 +100,9 @@ function(target_metallib target)
         add_custom_command(
             OUTPUT "${sources}/digest" "${sources}/layout.metal"
             COMMAND
-                "${CMAKE_COMMAND}" "-Dinterface_root=${CMAKE_SOURCE_DIR}" "-Dinterface_include=${CMAKE_SOURCE_DIR}/libs/cpp" "-Dinterface_headers=${published}" "-Dinterface_depfile=${sources}/dependencies"
-                "-Dinterface_output=${sources}/digest;${sources}/layout.metal" "-Dinterface_content=@digest@;[[visible]] void layout_@digest@() {}" -P "${script}"
+                "${CMAKE_COMMAND}" "-Dinterface_root=${CMAKE_SOURCE_DIR}" "-Dinterface_include=${CMAKE_SOURCE_DIR}/libs/cpp" "-Dinterface_headers=${published}"
+                "-Dinterface_depfile=${sources}/dependencies" "-Dinterface_output=${sources}/digest;${sources}/layout.metal" "-Dinterface_content=@digest@;[[visible]] void layout_@digest@() {}" -P
+                "${script}"
             DEPENDS ${published} "${script}"
             DEPFILE "${sources}/dependencies"
             VERBATIM
@@ -109,11 +110,14 @@ function(target_metallib target)
         compile_metal("${sources}/layout.metal" "")
         set(listing "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/${target}.json")
         set(folder "${CMAKE_SOURCE_DIR}/libs/cpp/graphics/materials")
-        file(GLOB_RECURSE records CONFIGURE_DEPENDS "${folder}/*.h")
+        file(GLOB_RECURSE records CONFIGURE_DEPENDS "${folder}/*.h" "${folder}/*.json")
+        file(GLOB program CONFIGURE_DEPENDS "${folder}/listing.*" "${folder}/*.jq")
         add_custom_command(
             OUTPUT "${listing}"
-            COMMAND "${CMAKE_COMMAND}" -E env "CC=${CMAKE_C_COMPILER}" "INTERFACE_DIGEST=${library_DIGEST}" "LISTING_DIGEST=${sources}/digest" "${folder}/listing.sh" "${listing}" "${CMAKE_SOURCE_DIR}/libs/cpp" ${published}
-            DEPENDS ${published} ${records} ${library_DIGEST} "${sources}/digest" "${folder}/listing.sh" "${folder}/declarations.jq" "${folder}/listing.jq" "${folder}/listing.c" "${folder}/measured.jq"
+            COMMAND
+                "${CMAKE_COMMAND}" -E env "CC=${CMAKE_C_COMPILER}" "INTERFACE_DIGEST=${library_DIGEST}" "LISTING_DIGEST=${sources}/digest" "${folder}/listing.sh" "${listing}"
+                "${CMAKE_SOURCE_DIR}/libs/cpp" ${published}
+            DEPENDS ${published} ${records} ${library_DIGEST} "${sources}/digest" ${program}
             VERBATIM
         )
         add_custom_target(${target}_listing ALL DEPENDS "${listing}")

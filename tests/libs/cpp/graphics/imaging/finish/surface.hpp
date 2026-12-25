@@ -6,6 +6,9 @@
 #include <functional>
 
 #include "metal/image.hpp"
+#include "graphics/shading/sampling.h"
+#include <objc/NSObjCRuntime.h>
+#include <objc/objc.h>
 
 extern "C" {
 #include "graphics/shading/projections.h"

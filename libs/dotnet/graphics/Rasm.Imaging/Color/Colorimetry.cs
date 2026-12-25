@@ -48,13 +48,13 @@ public static class StandardObserver {
            let total = bands.Fold(Vector3.Zero, static (sum, band) => sum + band)
            from lit in Fault.Unless(Vector3.GreaterThanAll(total, Vector3.Zero), ImagingReason.Degenerate, (shortest, longest, count))
            let balance = Vector3.Transform(Vector3.One, working.ToXyz) / total
-           select toArr(bands.Index().Select(band => (shortest + (band.Index + 0.5f) * width, Vector3.Transform(band.Item * balance, working.FromXyz))));
+           select toArray(bands.Index().Select(band => (shortest + (band.Index + 0.5f) * width, Vector3.Transform(band.Item * balance, working.FromXyz))));
 
     public static Fin<Arr<float>> Sampled(Arr<(float Wavelength, float Value)> measured, float shortest, float interval, int count)
-        => from _ in Fault.Unless(measured.Count > 2 && count > 0 && interval > 0f, ImagingReason.Range, (measured.Count, shortest, interval, count))
+        => from known in Fault.Unless(measured.Count > 2 && count > 0 && interval > 0f, ImagingReason.Range, (measured.Count, shortest, interval, count))
            let spline = CubicSpline.InterpolatePchip(measured.Map(static row => (double)row.Wavelength), measured.Map(static row => (double)row.Value))
            let ends = (First: measured.Min(static row => row.Wavelength), Last: measured.Max(static row => row.Wavelength))
-           select toArr(Enumerable.Range(0, count).Select(row => (float)spline.Interpolate(float.Clamp(shortest + row * interval, ends.First, ends.Last))));
+           select toArray(Enumerable.Range(0, count).Select(row => (float)spline.Interpolate(float.Clamp(shortest + row * interval, ends.First, ends.Last))));
 
     extension(Observer observer) {
         public Fin<Arr<(float Wavelength, Vector3 Matching)>> ColorMatching => s_resources.Find(observer).ToFin(Fault.Of(ImagingReason.Missing, observer.Name)).Bind(s_spectra);
@@ -64,7 +64,7 @@ public static class StandardObserver {
                from x in StandardObserver.Sampled(rows.Map(static row => (row.Wavelength, row.Matching.X)), shortest, interval, count)
                from y in StandardObserver.Sampled(rows.Map(static row => (row.Wavelength, row.Matching.Y)), shortest, interval, count)
                from z in StandardObserver.Sampled(rows.Map(static row => (row.Wavelength, row.Matching.Z)), shortest, interval, count)
-               select toArr(Enumerable.Range(0, count).Select(row => new Vector3(x[row], y[row], z[row])));
+               select toArray(Enumerable.Range(0, count).Select(row => new Vector3(x[row], y[row], z[row])));
 
         public Fin<Arr<Vector2>> Locus
             => s_resources.Find(observer).Match(

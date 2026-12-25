@@ -1,5 +1,8 @@
 #pragma once
 
+#include "../../shading/parameter.h"
+#include "../../shading/primitives.h"
+#include "../../shading/sampling.h"
 #include "domain.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------

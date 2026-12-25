@@ -7,13 +7,13 @@ from typing import Annotated
 import bpy
 import msgspec.structs
 
-from rasm.materials.weathering.events import event_value, Exposed, Fate, Load, Packet, published
+from rasm.materials.weathering.events import Crossing, Exposed, Fate, Load, Packet, Stock, Stored, ZERO
 from rasm.nodes.expressions.choices import compare, switched
-from rasm.nodes.expressions.regions import repeat_zone
+from rasm.nodes.expressions.regions import mapped, repeat_zone
 from rasm.nodes.expressions.terms import clamped, Expr, float_to_int, integer_math, math, positive, Scalar, Term, vector, xyz
-from rasm.nodes.geometry.fields import at_index, capture, POSITION
+from rasm.nodes.geometry.fields import at_index, capture, INDEX, POSITION
 from rasm.nodes.geometry.matrices import composed, inverted, transform, transformed
-from rasm.nodes.geometry.meshes import EdgeFaces, element_count, element_points, face_delivery, face_of, face_sum, joined, on_corner, selected
+from rasm.nodes.geometry.meshes import EdgeFaces, element_count, element_points, face_delivery, face_of, face_sum, grouped_sum, joined, on_corner
 from rasm.nodes.geometry.queries import receiver_transform, sampled_index
 from rasm.nodes.geometry.zones import simulation_zone
 from rasm.nodes.graphs.groups import grouped
@@ -84,60 +84,43 @@ class Moment(msgspec.Struct, frozen=True):
 
 
 class Face(msgspec.Struct, frozen=True, kw_only=True):
-    """Geometry of a face in meters, with the pressure gravity puts on a film of unit depth."""
+    """Face in meters, with the pressure gravity puts on a film of unit depth and the ease it moves with."""
 
     area: Expr
     normal: Expr
-    pressure: Expr
     center: Expr
+    pressure: Expr
+    mobility: Expr
 
 
-class Edge(msgspec.Struct, frozen=True, kw_only=True):
-    """Sides of an edge and the resistance, pull and height a film meets across it."""
+class Way(msgspec.Struct, frozen=True, kw_only=True):
+    """Edge a face meets after each of its corners, with the rise, resistance and pull a film meets on its way out."""
 
-    left: Expr
-    right: Expr
-    shared: Expr
-    outlet: Expr
-    elevation: Expr
-    left_crest: Expr
-    right_crest: Expr
+    outward: Expr
+    axis: Expr
+    lever: Expr
+    length: Expr
+    crest: Expr
     conductance: Expr
     coupling: Expr
-    curvature: Expr
-    launch: Expr
-    length: Expr
-    axis: Expr
-    midpoint: Expr
+    hysteresis: Expr
 
 
-class Store(msgspec.Struct, frozen=True, kw_only=True):
-    """What a face holds between steps, water in cubic meters and salt in kilograms, with its exchanges since the start."""
+class Outflow(Stored, frozen=True, kw_only=True):
+    """What leaves over an open edge per second and since the start, water in cubic meters and salt in kilograms, with its speed in meters per second."""
 
-    film: Expr
-    pores: Expr
-    dissolved: Expr
-    crystals: Expr
-    pore_salt: Expr
-    contact: Expr
-    velocity: Expr
-    received: Load
-    evaporated: Expr
-
-
-class Outflow(msgspec.Struct, frozen=True, kw_only=True):
-    """What leaves over an open edge: the rate, the sum since the start and the speed it leaves with."""
-
-    rate: Load
-    total: Load
-    launch: Expr
+    release: Expr = ZERO
+    release_solute: Expr = ZERO
+    release_velocity: Annotated[Expr, bpy.types.NodeSocketVector] = xyz()
+    release_volume: Expr = ZERO
+    released_solute: Expr = ZERO
 
 
 class March(msgspec.Struct, frozen=True, kw_only=True):
-    """Mesh with its stores and outflows, and the packets released so far."""
+    """Mesh with the stock of its faces and the outflow of its edges, and the packets released so far."""
 
-    geometry: Expr
-    store: Store
+    mesh: Expr
+    stock: Stock
     outflow: Outflow
     packets: Expr
 
@@ -182,280 +165,172 @@ def transport(
     vary spatially with the exposed material.
 
     Returns:
-        Mesh with face film, pinned and pore_water depths in meters, absorbed
-        saturation, dissolved, pore_solute and residue loadings in kilograms
-        per square meter, wet contact in seconds, velocity in meters per second
-        and local flow direction. Edge release and release_solute are cubic
-        meters and kilograms per second, release_velocity is in world meters
-        per second, and the interval's release_volume and released_solute are
-        cubic meters and kilograms. Received water, solute and evaporation
-        record the interval's exchanges per square meter. When enabled,
-        outlet packets carry launch velocity, interval start and duration,
-        water volume and solute mass on the geometry's point cloud.
+        Mesh whose faces hold an `Exposed` record and whose edges hold an `Outflow` record under the
+        prefix, received, evaporated and released amounts counting this interval alone, with a
+        `Packet` record on a point for each outlet and step when enabled.
     """
-    integer, direction, matrix = bpy.types.NodeSocketInt, bpy.types.NodeSocketVector, bpy.types.NodeSocketMatrix
     frame = composed(transform(scale=positive(flow.meters_per_unit)), receiver_transform())
-    inverse = inverted(frame)
-    normal_frame = Expr.of(bpy.types.FunctionNodeTransposeMatrix, inverse, socket_type=matrix)
-    original_normal = Expr.of(bpy.types.GeometryNodeInputNormal, socket="True Normal", socket_type=direction)
-    covector = transformed(original_normal, normal_frame, kind=bpy.types.FunctionNodeTransformDirection)
-    determinant = Expr.of(bpy.types.FunctionNodeMatrixDeterminant, frame)
-    area = Expr.of(bpy.types.GeometryNodeInputMeshFaceArea) * abs(determinant) * vector("LENGTH", covector)
-    normal = vector("NORMALIZE", covector)
-    pressure = positive(-vector("DOT_PRODUCT", flow.gravity, normal))
-    center = transformed(POSITION, frame, kind=bpy.types.FunctionNodeTransformDirection)
-    mesh, face = capture(geometry, "FACE", Face(area=area, normal=normal, pressure=pressure, center=center))
+    inverse, determinant = inverted(frame), Expr.of(bpy.types.FunctionNodeMatrixDeterminant, frame)
 
-    faces = EdgeFaces.of(flow.chart)
-    shared, outlet, sides = faces.shared, faces.boundary, faces.sides
+    def turned(value: Term, source: Expr) -> Expr:
+        return transformed(value, source, kind=bpy.types.FunctionNodeTransformDirection)
 
-    left_area, right_area = sides(face.area)
-    crossing = shared * positive(flow.edge_conductivity)
-    opening = crossing + outlet * positive(flow.outlet)
+    # --- [GEOMETRY]
 
-    ends = Expr(kind=bpy.types.GeometryNodeInputMeshEdgeVertices, socket="Position 1", socket_type=direction)
-    start, end = (transformed(ends.at(f"Position {side}", direction), frame, kind=bpy.types.FunctionNodeTransformDirection) for side in (1, 2))
-    span = end - start
-    axis = vector("NORMALIZE", span)
-    length = vector("LENGTH", span)
-    midpoint = (start + end) * 0.5
-    left_normal, right_normal = sides(face.normal)
-    left_center, right_center = sides(face.center)
+    upright = Expr.of(bpy.types.GeometryNodeInputNormal, socket="True Normal", socket_type=bpy.types.NodeSocketVector)
+    covector = turned(upright, Expr.of(bpy.types.FunctionNodeTransposeMatrix, inverse, socket_type=bpy.types.NodeSocketMatrix))
+    area, normal = Expr.of(bpy.types.GeometryNodeInputMeshFaceArea) * abs(determinant) * vector("LENGTH", covector), vector("NORMALIZE", covector)
+    pressure, mobility = positive(-vector("DOT_PRODUCT", flow.gravity, normal)), (area > 0.0) * positive(flow.permeability) / positive(flow.viscosity)
+    held = Face(area=area, normal=normal, center=turned(POSITION, frame), pressure=pressure, mobility=mobility)
+    touched = msgspec.structs.replace(mapped(wetting, positive), affinity=clamped(wetting.affinity, -1.0, 1.0))
+    mesh, (face, contact, pores, solute) = capture(geometry, "FACE", (held, touched, mapped(pores, positive), mapped(solute, positive)))
+    mesh, crossing = Crossing.captured(mesh, flow.chart)
 
-    def outward(corner: Expr, facing: Expr) -> Expr:
-        vertex = Expr.of(bpy.types.GeometryNodeVertexOfCorner, corner, socket="Vertex Index", socket_type=integer)
-        winding = compare("EQUAL", vertex, ends.at("Vertex Index 1", integer))
-        tangent = vector("SCALE", axis, switched(winding, -1.0, 1.0) * math("SIGN", determinant))
-        return vector("NORMALIZE", vector("CROSS_PRODUCT", tangent, facing))
-
-    left_outward, right_outward = outward(faces.first, left_normal), outward(faces.second, right_normal)
-    left_distance, right_distance = (abs(vector("DOT_PRODUCT", midpoint - center, normal)) for center, normal in ((left_center, left_outward), (right_center, right_outward)))
-    left_crest, right_crest = (-vector("DOT_PRODUCT", flow.gravity, outward) * distance for outward, distance in ((left_outward, left_distance), (right_outward, right_distance)))
-    left_mobility, right_mobility = sides(positive(flow.permeability) / positive(flow.viscosity))
-    resistance = left_distance / left_mobility + shared * right_distance / right_mobility
-    active = (left_area > 0.0) * (left_mobility > 0.0) * switched(shared, 1.0, (right_area > 0.0) * (right_mobility > 0.0))
-    angle = math("ARCTAN2", vector("DOT_PRODUCT", right_normal, left_outward), vector("DOT_PRODUCT", left_normal, right_normal))
-    mesh, edge = capture(
-        mesh,
-        "EDGE",
-        Edge(
-            left=faces.left,
-            right=faces.right,
-            shared=shared,
-            outlet=outlet,
-            elevation=shared * right_crest - left_crest,
-            left_crest=positive(left_crest),
-            right_crest=positive(right_crest),
-            conductance=active * opening * length / (3.0 * resistance),
-            coupling=active * crossing * length / (left_distance + right_distance),
-            curvature=shared * 0.5 * length * angle,
-            launch=left_outward,
-            length=length,
-            axis=axis,
-            midpoint=midpoint,
-        ),
+    start = turned(POSITION, frame)
+    span = at_index(start, "CORNER", Expr.of(bpy.types.GeometryNodeOffsetCornerInFace, INDEX, 1, socket_type=bpy.types.NodeSocketInt)) - start
+    axis, length = vector("NORMALIZE", span), vector("LENGTH", span)
+    outward = vector("NORMALIZE", vector("CROSS_PRODUCT", vector("SCALE", axis, math("SIGN", determinant)), face.normal))
+    lever = start + span * 0.5 - face.center
+    reach = abs(vector("DOT_PRODUCT", lever, outward))
+    open_way = (face.mobility > 0.0) * switched(crossing.shared, 1.0, crossing.facing(face.mobility) > 0.0)
+    joining = open_way * crossing.shared * on_corner(positive(flow.edge_conductivity))
+    leaving = open_way * crossing.boundary * on_corner(positive(flow.outlet))
+    resistance = reach / face.mobility + crossing.shared * crossing.across(reach) / crossing.facing(face.mobility)
+    ways = Way(
+        outward=outward,
+        axis=axis,
+        lever=lever - vector("PROJECT", lever, face.normal),
+        length=length,
+        crest=-vector("DOT_PRODUCT", flow.gravity, outward) * reach,
+        conductance=(joining + leaving) * length / (3.0 * resistance),
+        coupling=joining * length / (reach + crossing.across(reach)),
+        hysteresis=on_corner(positive(wetting.contact_hysteresis)),
     )
-    faces = msgspec.structs.replace(faces, left=edge.left, right=edge.right, shared=edge.shared, boundary=edge.outlet)
-    shared, sides = faces.shared, faces.sides
+    mesh, way = capture(mesh, "CORNER", ways)
+    beside = crossing.facing(face.normal)
+    fold = crossing.shared * 0.5 * way.length * math("ARCTAN2", vector("DOT_PRODUCT", beside, way.outward), vector("DOT_PRODUCT", face.normal, beside))
+    mesh, capillary = capture(mesh, "FACE", {"Damping": face_sum(way.coupling) / face.area, "Curvature": face_sum(fold) / face.area})
+    edges, own = EdgeFaces.of(flow.chart), face_of(INDEX)
+    mesh, rim = capture(mesh, "EDGE", {"Corner": edges.first, "Open": edges.boundary})
 
-    index = Expr.of(bpy.types.GeometryNodeInputIndex, socket_type=integer)
-    orientation = switched(compare("EQUAL", face_of(index), on_corner(faces.left)), -1.0, 1.0)
-    lever = on_corner(edge.midpoint) - face.center
-    tangent_lever = lever - vector("PROJECT", lever, face.normal)
+    # --- [INTERVALS]
 
-    cell_area = face.area
-    storage = cell_area * positive(pores.pore_capacity)
-    pinned = cell_area * positive(wetting.pinning_depth)
-    tension, texture = positive(wetting.surface_tension), positive(wetting.depth)
-    affinity = clamped(wetting.affinity, -1.0, 1.0)
-    mesh, capillary = capture(mesh, "FACE", {"Damping": face_sum(on_corner(edge.coupling)) / cell_area, "Curvature": face_sum(on_corner(edge.curvature)) / cell_area})
-    soluble = positive(solute.solubility)
-    supplied_rate = positive(supply) * cell_area
-    supplied = Load(supplied_rate, supplied_rate * positive(solute.concentration))
-    drying, secondary, dissolution = (positive(rate) for rate in (pores.pore_drying, pores.uptake_rate, solute.dissolution_rate))
-    soaking, rest, step_size = (positive(interval) for interval in (exposure.wet_time, exposure.dry_time, exposure.time_step))
-    wet_steps, dry_steps = (float_to_int(interval / step_size, rounding_mode="CEILING") for interval in (soaking, rest))
+    soaking, rest, longest = (positive(interval) for interval in (exposure.wet_time, exposure.dry_time, exposure.time_step))
+    wet_steps, dry_steps = (float_to_int(interval / longest, rounding_mode="CEILING") for interval in (soaking, rest))
     dated = compare("NOT_EQUAL", exposure.events_attribute, "")
-    arriving = Packet.read(exposure.events_attribute)
-    arrivals = arriving.waiting(geometry, exposure.events_attribute, Fate.LANDED)
+    arrivals, arriving = Packet.arriving(geometry, exposure.events_attribute, Fate.LANDED)
 
-    def fraction(rate: Expr, elapsed: Expr) -> Expr:
+    def fraction(rate: Scalar, elapsed: Expr) -> Expr:
         return 1.0 - math("EXPONENT", -elapsed * rate)
 
     def wetted(depth: Expr) -> Expr:
-        return depth / (depth + texture)
+        return depth / (depth + contact.depth)
 
-    def arrived(begin: Expr, elapsed: Expr) -> Load:
-        overlap = positive(math("MINIMUM", begin + elapsed, arriving.start + arriving.duration) - math("MAXIMUM", begin, arriving.start))
-        return face_delivery(mesh, arrivals, arriving.face, arriving.load.each(lambda held: held * overlap / arriving.duration)).each(lambda held: switched(dated, 0.0, held))
+    def crossed(work: Expr, depth: Expr, elapsed: Expr) -> tuple[Expr, Expr, Expr]:
+        """Moves the film out over each edge by the head that overcomes contact hysteresis, no face giving more than is mobile, with the depth it has there."""
+        mobile, relief = positive(math("SUBTRACT", depth, contact.pinning_depth)), depth + contact.depth
+        adhesion = math("MULTIPLY", contact.affinity, contact.depth) / relief**2.0
+        laplacian = face_sum(way.coupling * (crossing.facing(depth) - depth)) / face.area
+        bend, bound = capillary["Curvature"] - laplacian - adhesion, 2.0 * (capillary["Damping"] + abs(adhesion) / relief)
+        heads = {"Potential": depth * face.pressure + bend * contact.surface_tension, "Slope": (face.pressure + bound * contact.surface_tension) / face.area}
+        work, film = capture(work, "FACE", heads)
 
-    def crossed(work: Expr, depth: Expr, volume: Expr, mobile_salt: Expr, elapsed: Expr) -> tuple[Expr, Load, Expr]:
-        """Moves the film over each edge by the head that overcomes contact hysteresis, no face giving more than it holds."""
-        left_depth, right_depth = sides(depth)
-        laplacian = face_sum(orientation * on_corner(edge.coupling * (right_depth - left_depth))) / cell_area
-        adhesion = affinity * texture / (depth + texture) ** 2.0
-        potential = depth * face.pressure + tension * (capillary["Curvature"] - laplacian - adhesion)
-        head_left, head_right = sides(potential)
-        head = edge.elevation + head_left - shared * head_right
-        driving = switched(shared, positive(head), head)
-        from_left = driving > 0.0
-        donor = switched(from_left, faces.right, faces.left)
-
-        def given(value: Expr) -> Expr:
-            return at_index(value, "FACE", donor)
-
-        mobile_volume = positive(volume - pinned)
-        mobile_depth, donor_pressure = given(mobile_volume / cell_area), given(face.pressure)
-        crest = switched(from_left, edge.right_crest, edge.left_crest)
-        depth_at_crest = switched(crest > 0.0, mobile_depth, positive(mobile_depth - crest / donor_pressure) * (donor_pressure > 0.0))
-        contact = abs(wetted(left_depth) - shared * wetted(right_depth))
-        threshold = tension * positive(wetting.contact_hysteresis) * contact / math("MAXIMUM", mobile_depth, given(texture))
-        mobility = edge.conductance * depth_at_crest**3.0
-        demand = mobility * math("SIGN", driving) * positive(abs(driving) - threshold)
-        capillary_bound = 2.0 * tension * (capillary["Damping"] + abs(adhesion) / (depth + texture))
-        left_slope, right_slope = sides((face.pressure + capillary_bound) / cell_area)
-        stiffness = mobility * (left_slope + shared * right_slope) + 3.0 * abs(demand) / (depth_at_crest * given(cell_area))
-        work, requested = capture(work, "EDGE", {"Demand": demand, "Stiffness": stiffness, "Depth": depth_at_crest})
-        left_damping, right_damping = sides(face_sum(on_corner(requested["Stiffness"])))
-        work, limited = capture(work, "EDGE", {"Rate": requested["Demand"] / (1.0 + elapsed * math("MAXIMUM", left_damping, shared * right_damping))})
-        outgoing = face_sum(positive(orientation * on_corner(limited["Rate"])))
-        flux = limited["Rate"] * math("MINIMUM", 1.0, given(mobile_volume) / given(elapsed * outgoing))
-        work, discharge = capture(work, "EDGE", Load(flux, flux * given(mobile_salt / volume)))
-        return work, discharge, requested["Depth"]
-
-    def released(surface: Expr, outflow: Outflow, begin: Expr, elapsed: Expr) -> Expr:
-        """Turns the water leaving each open edge into a packet at its middle."""
-
-        def carried(value: Expr) -> Expr:
-            return sampled_index(surface, value, index, domain="EDGE")
-
-        points = Expr.of(bpy.types.GeometryNodePoints, element_count(surface, "EDGE"), carried(POSITION), 0.0, socket_type=bpy.types.NodeSocketGeometry)
-        points, leaving = capture(points, "POINT", {"Launch": carried(outflow.launch)})
-        points, load = capture(points, "POINT", outflow.rate.each(lambda rate: carried(rate) * elapsed))
-        packet = Packet(fate=integer_math("ADD", Fate.RELEASED.value, 0), face=integer_math("ADD", 0, 0), load=load, start=begin, duration=elapsed, launch=leaving["Launch"])
-        return packet.published(selected(points, load.water > 0.0), attribute)
+        head = film["Potential"] - crossing.shared * crossing.facing(film["Potential"]) - crossing.net(way.crest)
+        held = way.hysteresis * contact.surface_tension * abs(wetted(depth) - crossing.shared * crossing.facing(wetted(depth)))
+        excess = positive(head - held / math("MAXIMUM", mobile, contact.depth))
+        passing = switched(way.crest > 0.0, mobile, positive(mobile - way.crest / face.pressure) * (face.pressure > 0.0))
+        mobility = way.conductance * passing**3.0 * (excess > 0.0)
+        demand = mobility * excess
+        stiffness = mobility * (film["Slope"] + crossing.shared * crossing.facing(film["Slope"])) + 3.0 * demand / (passing * face.area)
+        work, asked = capture(work, "CORNER", {"Demand": demand, "Stiffness": stiffness})
+        work, damped = capture(work, "FACE", {"Rate": face_sum(asked["Stiffness"] + crossing.shared * crossing.across(asked["Stiffness"]))})
+        work, slowed = capture(work, "CORNER", {"Flux": asked["Demand"] / (1.0 + elapsed * math("MAXIMUM", damped["Rate"], crossing.shared * crossing.facing(damped["Rate"])))})
+        return work, slowed["Flux"] * math("MINIMUM", 1.0, mobile * face.area / (elapsed * grouped_sum(slowed["Flux"], own, "CORNER"))), passing
 
     def step(iteration: Expr, held: March) -> March:
-        store = held.store
+        stock = held.stock
         wet = compare("LESS_THAN", iteration, wet_steps)
         elapsed = switched(wet, rest / dry_steps, soaking / wet_steps)
         begin = exposure.start_time + switched(wet, soaking + (iteration - wet_steps) * elapsed, iteration * elapsed)
-        half = (supplied.each(lambda rate: rate * elapsed * wet) + arrived(begin, elapsed)).each(lambda load: 0.5 * load)
-        volume = store.film + half.water
-        depth = volume / cell_area
-        offered = store.dissolved + half.salt
-        soluble_mass = volume * soluble
-        dissolved = math("MINIMUM", offered, soluble_mass)
-        redissolved = math("MINIMUM", store.crystals, positive(soluble_mass - offered)) * fraction(dissolution, elapsed * wetted(depth))
-        mobile_salt = dissolved + redissolved
-        work, discharge, edge_depth = crossed(held.geometry, depth, volume, mobile_salt, elapsed)
+        overlap = positive(math("MINIMUM", begin + elapsed, arriving.start + arriving.duration) - math("MAXIMUM", begin, arriving.start))
+        landed = face_delivery(mesh, arrivals, arriving.face, arriving.each(lambda part: part * overlap / arriving.duration)).each(lambda part: switched(dated, 0.0, part) / face.area)
+        rain = elapsed * wet * positive(supply)
+        work, half = capture(held.mesh, "FACE", Load(water=0.5 * (rain + landed.water), salt=0.5 * (rain * solute.concentration + landed.salt)))
 
-        advected = discharge.each(lambda rate: on_corner(rate) * orientation)
-        net = advected.each(face_sum)
-        remaining = positive(volume - elapsed * net.water + half.water)
-        contact_time = elapsed * 0.5 * (wetted(depth) + wetted(remaining / cell_area))
-        pore_loss = fraction(drying, elapsed - contact_time)
-        absorbed = store.pores * (1.0 - pore_loss)
-        absorbed_depth = absorbed / cell_area
-        advance = positive(pores.sorptivity) ** 2.0 * contact_time
-        front = advance / (math("SQRT", absorbed_depth**2.0 + advance) + absorbed_depth)
-        pore_room = positive(storage - absorbed)
-        capacity = front * cell_area + pore_room * fraction(secondary, contact_time)
-        pore_fill = math("MINIMUM", remaining, math("MINIMUM", pore_room, capacity))
-        mobile_solute = positive(mobile_salt - elapsed * net.salt + half.salt)
-        to_pores = (pore_fill / remaining) * math("MINIMUM", mobile_solute, remaining * soluble)
-        film = positive(remaining - pore_fill - contact_time * cell_area * positive(exposure.evaporation))
-        in_solution = math("MINIMUM", mobile_solute - to_pores, film * soluble)
-        drained_salt = store.pore_salt * pore_loss
+        depth, offered = stock.film + half.water, stock.dissolved + half.salt
+        dissolved = math("MINIMUM", offered, depth * solute.solubility)
+        redissolved = math("MINIMUM", stock.residue, positive(depth * solute.solubility - offered)) * fraction(solute.dissolution_rate, elapsed * wetted(depth))
+        work, flux, passing = crossed(work, depth, elapsed)
+        work, given = capture(work, "CORNER", Load(water=flux, salt=flux * (dissolved + redissolved) / depth))
+        net = given.each(lambda part: elapsed * face_sum(crossing.net(part)) / face.area)
 
-        surface, left_behind = capture(
-            work,
-            "FACE",
-            Store(
-                film=film,
-                pores=absorbed + pore_fill,
-                dissolved=in_solution,
-                crystals=store.crystals - redissolved + (offered - dissolved) + (mobile_solute - to_pores - in_solution) + drained_salt,
-                pore_salt=store.pore_salt - drained_salt + to_pores,
-                contact=store.contact + contact_time,
-                velocity=face_sum(vector("SCALE", tangent_lever, advected.water)) / math("MAXIMUM", volume, remaining),
-                received=store.received + half + half,
-                evaporated=store.evaporated + remaining - pore_fill - film + store.pores - absorbed,
-            ),
+        remaining = positive(depth - net.water + half.water)
+        contact_time = elapsed * 0.5 * (wetted(depth) + wetted(remaining))
+        drained = fraction(pores.pore_drying, elapsed - contact_time)
+        absorbed = stock.pore_water * (1.0 - drained)
+        advance = contact_time * pores.sorptivity * pores.sorptivity
+        front = advance / (math("SQRT", absorbed**2.0 + advance) + absorbed)
+        room = positive(math("SUBTRACT", pores.pore_capacity, absorbed))
+        fill = math("MINIMUM", remaining, math("MINIMUM", room, front + room * fraction(pores.uptake_rate, contact_time)))
+        solution = positive(dissolved + redissolved - net.salt + half.salt)
+        to_pores = fill / remaining * math("MINIMUM", solution, remaining * solute.solubility)
+        film = positive(remaining - fill - contact_time * positive(exposure.evaporation))
+        in_solution = math("MINIMUM", solution - to_pores, film * solute.solubility)
+        velocity = face_sum(vector("SCALE", way.lever, crossing.net(given.water))) / (face.area * math("MAXIMUM", depth, remaining))
+        left = Stock(
+            film=film,
+            pore_water=absorbed + fill,
+            dissolved=in_solution,
+            residue=stock.residue - redissolved + (offered - dissolved) + (solution - to_pores - in_solution) + stock.pore_solute * drained,
+            pore_solute=stock.pore_solute * (1.0 - drained) + to_pores,
+            contact=stock.contact + contact_time,
+            direction=vector("NORMALIZE", turned(velocity, inverse)),
+            velocity=vector("LENGTH", velocity),
+            received_water=stock.received_water + 2.0 * half.water,
+            received_solute=stock.received_solute + 2.0 * half.salt,
+            evaporated_water=stock.evaporated_water + (remaining - fill - film) + stock.pore_water * drained,
         )
-        rate = discharge.each(lambda flux: flux * edge.outlet)
-        normal_speed = rate.water / (edge.length * edge_depth)
-        along_edge = vector("PROJECT", at_index(left_behind.velocity, "FACE", faces.left), edge.axis)
-        launch = vector("SCALE", edge.launch, normal_speed) + vector("SCALE", along_edge, normal_speed > 0.0)
-        surface, outflow = capture(surface, "EDGE", Outflow(rate=rate, total=held.outflow.total + rate.each(lambda flux: flux * elapsed), launch=launch))
-        packets = joined(held.packets, released(surface, outflow, begin, elapsed))
-        return March(geometry=surface, store=left_behind, outflow=outflow, packets=switched(exposure.release_events, held.packets, packets))
+        surface, left = capture(work, "FACE", left)
 
-    continuing = compare("NOT_EQUAL", exposure.initial_attribute, "")
-    previous = switched(element_count(exposure.initial_geometry, "FACE") > 0.0, geometry, exposure.initial_geometry)
+        speed = given.water / (way.length * passing)
+        launch = vector("SCALE", way.outward, speed) + vector("SCALE", vector("PROJECT", at_index(velocity, "FACE", own), way.axis), speed > 0.0)
+        rate = given.each(lambda part: at_index(part, "CORNER", rim["Corner"]) * rim["Open"])
+        released = Outflow(
+            release=rate.water,
+            release_solute=rate.salt,
+            release_velocity=vector("SCALE", at_index(launch, "CORNER", rim["Corner"]), rim["Open"]),
+            release_volume=held.outflow.release_volume + rate.water * elapsed,
+            released_solute=held.outflow.released_solute + rate.salt * elapsed,
+        )
+        surface, released = capture(surface, "EDGE", released)
+        packet = Packet(water=released.release * elapsed, salt=released.release_solute * elapsed, start=begin, duration=elapsed, launch=released.release_velocity)
+        packets = packet.published(element_points(surface, selection=released.release > 0.0, mode="EDGES"), attribute, "POINT")
+        return March(mesh=surface, stock=left, outflow=released, packets=switched(exposure.release_events, held.packets, joined(held.packets, packets)))
 
-    def previous_field(field: Expr) -> Expr:
-        return sampled_index(previous, field, index, domain="FACE")
+    # --- [STATE]
 
-    prior = Exposed.read(lambda name, kind: switched(continuing, 0.0, previous_field(event_value(exposure.initial_attribute, name, kind))))
-    prior_area = event_value(exposure.initial_attribute, "area")
-    original_area = switched(previous_field(prior_area.at("Exists", bpy.types.NodeSocketBool)), cell_area, previous_field(prior_area))
-    saved_pores, saved_salt = (field * original_area for field in (prior.pore_water, prior.pore_solute))
-    initial_pores = math("MINIMUM", saved_pores, storage)
-    initial_salt = saved_salt * (initial_pores / saved_pores)
-    zero = math("ADD", 0.0, 0.0)
-    nothing = Load(zero, zero)
-    mesh, starting = capture(
-        mesh,
-        "FACE",
-        Store(
-            film=prior.film * original_area + saved_pores - initial_pores,
-            pores=initial_pores,
-            dissolved=prior.dissolved * original_area + saved_salt - initial_salt,
-            crystals=prior.residue * original_area,
-            pore_salt=initial_salt,
-            contact=prior.contact,
-            velocity=xyz(),
-            received=nothing,
-            evaporated=zero,
-        ),
+    nothing = element_points(mesh, selection=False)
+    earlier = switched(element_count(exposure.initial_geometry, "FACE") > 0.0, geometry, exposure.initial_geometry)
+    source = switched(compare("NOT_EQUAL", exposure.initial_attribute, ""), nothing, earlier)
+    prior = mapped(Exposed.under(exposure.initial_attribute), lambda field: positive(sampled_index(source, field, INDEX, domain="FACE")))
+    stretch = switched(prior.area > 0.0, 1.0, prior.area / face.area)
+    pore_water, pore_solute = prior.pore_water * stretch, prior.pore_solute * stretch
+    kept = math("MINIMUM", pore_water, pores.pore_capacity)
+    kept_solute = pore_solute * (kept / pore_water)
+    initial = Stock(
+        film=prior.film * stretch + (pore_water - kept),
+        pore_water=kept,
+        dissolved=prior.dissolved * stretch + (pore_solute - kept_solute),
+        residue=prior.residue * stretch,
+        pore_solute=kept_solute,
+        contact=prior.contact,
     )
-    start = March(geometry=mesh, store=starting, outflow=Outflow(rate=nothing, total=nothing, launch=xyz()), packets=element_points(mesh, selection=False))
-    result = repeat_zone(integer_math("ADD", wet_steps, dry_steps), start, step)
-    store, outflow = result.store, result.outflow
-    local = transformed(store.velocity, inverse, kind=bpy.types.FunctionNodeTransformDirection)
-    fields = published(
-        result.geometry,
-        attribute,
-        msgspec.structs.asdict(
-            Exposed(
-                area=cell_area,
-                film=store.film / cell_area,
-                pinned=math("MINIMUM", store.film, pinned) / cell_area,
-                absorbed=store.pores / storage,
-                pore_water=store.pores / cell_area,
-                dissolved=store.dissolved / cell_area,
-                residue=store.crystals / cell_area,
-                pore_solute=store.pore_salt / cell_area,
-                contact=store.contact,
-                direction=vector("NORMALIZE", local),
-                velocity=vector("LENGTH", store.velocity),
-                received_water=store.received.water / cell_area,
-                received_solute=store.received.salt / cell_area,
-                evaporated_water=store.evaporated / cell_area,
-            )
-        ),
-        domain="FACE",
-    )
-    discharged = published(
-        fields,
-        attribute,
-        {"release": outflow.rate.water, "release_solute": outflow.rate.salt, "release_velocity": outflow.launch, "release_volume": outflow.total.water, "released_solute": outflow.total.salt},
-        domain="EDGE",
-    )
-    return joined(discharged, result.packets)
+    mesh, initial = capture(mesh, "FACE", initial)
+    end = repeat_zone(integer_math("ADD", wet_steps, dry_steps), March(mesh=mesh, stock=initial, outflow=Outflow(), packets=nothing), step)
+    exposed = Exposed(**msgspec.structs.asdict(end.stock), area=face.area, pinned=math("MINIMUM", end.stock.film, contact.pinning_depth), absorbed=end.stock.pore_water / pores.pore_capacity)
+    return joined(end.outflow.published(exposed.published(end.mesh, attribute, "FACE"), attribute, "EDGE"), end.packets)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["simulate", "transport"]
+__all__ = ["Exposure", "Flow", "Moment", "Pores", "Solute", "Wetting", "simulate", "transport"]

@@ -3,20 +3,28 @@
 #include <map>
 #include <optional>
 
-#include "graphics/effects/simulation/simulation.hpp"
+#include "graphics/effects/simulation/pressure.hpp"
+#include "graphics/effects/simulation/combustion.h"
+#include "graphics/effects/simulation/domain.h"
+#include "graphics/effects/simulation/fluids.h"
+#include "graphics/effects/simulation/simulation.h"
+#include "graphics/scheduling/outcome.hpp"
+#include "graphics/scheduling/schedule.hpp"
+#include "graphics/scheduling/transients.hpp"
+#include <MacTypes.h>
+#include <Metal/MTLTypes.h>
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <objc/objc.h>
+#include <simd/packed.h>
+#include <vector>
 
 #pragma clang assume_nonnull begin
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 namespace graphics::simulation {
-
-struct Level {
-    MTLSize cells;
-    id<MTLTexture> pressure;
-    id<MTLTexture> source;
-    id<MTLTexture> _Nullable faces;
-};
 
 struct Line {
     std::size_t axis;
@@ -43,11 +51,6 @@ struct Checkpoint {
     std::array<id<MTLTexture> _Nullable, 4> state;
 };
 
-struct Spectrum {
-    fire_medium medium;
-    id<MTLTexture> table;
-};
-
 }
 
 struct simulation_fluid {
@@ -70,20 +73,17 @@ struct simulation_fluid {
     std::shared_ptr<const graphics::simulation::Scene> scene{};
     std::map<std::uint64_t, graphics::simulation::Checkpoint> history{};
     std::uint64_t spacing{1U};
-    std::optional<graphics::simulation::Spectrum> spectrum{};
 
     auto open(std::size_t level) const -> id<MTLTexture> _Nullable { return scene->obstacles.count > 0U ? levels[level].faces : nil; }
 
     auto change(const simulation_scene& next) -> graphics::scheduling::Outcome<>;
     auto advance(double time) -> graphics::scheduling::Outcome<>;
-    auto draw(const fire_layer& layer, const simulation_drawing& drawing) -> graphics::scheduling::Outcome<>;
 
 private:
     auto state() const -> std::array<id<MTLTexture> _Nullable, 4> { return {velocity, quantity, levels.front().pressure, reaction}; }
 
     auto lines() const -> std::vector<graphics::simulation::Line>;
     auto direct(const graphics::simulation::Shapes& obstacles) const -> bool;
-    auto cycled(std::size_t level, bool guessed) const -> std::vector<graphics::scheduling::Pass>;
     auto transformed() const -> std::vector<graphics::scheduling::Pass>;
     auto entered(graphics::scheduling::Schedule& schedule) -> graphics::scheduling::Outcome<>;
     auto stepped(graphics::scheduling::Schedule& schedule, double time, float interval) -> graphics::scheduling::Outcome<>;

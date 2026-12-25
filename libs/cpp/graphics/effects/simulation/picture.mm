@@ -114,7 +114,7 @@ auto drawn(const simulation_library& library, const simulation_drawing& drawing,
         const Pass compose{.kernel = {"picture_compose"}, .grid = picture, .textures = {images.target, images.background, held.radiance, held.transmission, held.deflection}, .arguments = {{0U, Range{marks}}, {1U, bytes(layers)}}};
         return (grains > 0U ? splat() : Outcome<>{}).and_then([&] { return images.target != nil ? schedule.run(compose) : Outcome<>{}; });
     };
-    return scratch(held.radiance, fluid != nullptr, MTLPixelFormatRGBA16Float)
+    return scratch(held.radiance, fluid != nullptr, MTLPixelFormatRGBA32Float)
         .and_then([&] { return scratch(held.transmission, fluid != nullptr, MTLPixelFormatRGBA16Float); })
         .and_then([&] { return scratch(held.deflection, fluid != nullptr && images.background != nil && layer.refractivity > 0.0F, MTLPixelFormatRG16Float); })
         .and_then([&] { return buffer(device, grains > 0U ? count_of(picture) * sizeof(simd_float4) : sizeof(simd_float4)); })

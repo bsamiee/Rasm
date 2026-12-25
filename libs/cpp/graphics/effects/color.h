@@ -24,13 +24,4 @@ typedef struct shader_color_view {
     float share MEANING("Share of the change that shows, mixed in those numbers");
 } shader_color_view;
 
-typedef struct shader_clarity {
-    simd_float4 tone;
-    float radius;
-    float amount;
-    float spatial_sigma;
-    float range_sigma;
-} shader_clarity;
-
 static_assert(sizeof(shader_color_view) == 8U && alignof(shader_color_view) == 4U);
-static_assert(sizeof(shader_clarity) == 32U && alignof(shader_clarity) == 16U);

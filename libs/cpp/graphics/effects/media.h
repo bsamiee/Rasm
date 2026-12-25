@@ -11,6 +11,7 @@
 #include "../imaging/procedural/cells.h"
 #include "../shading/primitives.h"
 #include "coverage.h"
+#include "../imaging/media/displays.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

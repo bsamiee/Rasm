@@ -76,7 +76,7 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
 
     public Fin<PointScatter> Scattered<TEffect>(PixelPass input, Scatter scatter, NodaTime.Duration time, float reach = 1f, uint period = 0u)
         => from valid in Fault.Unless(scatter.IsValid && reach is >= 0f and < float.PositiveInfinity, ImagingReason.Range, (scatter, reach))
-           let places = scatter.Fitted(Extent)
+           from places in scatter.Fitted(Extent)
            from size in Varied(input, places.Size.Map(static side => (float)side))
            from density in Varied(input, places.Density)
            from gain in Varied(input, places.Brightness.Map(float.Exp2))

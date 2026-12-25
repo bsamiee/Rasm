@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../stage.h"
+#include "../../shading/primitives.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -71,8 +72,8 @@ inline auto material_nap::operator()(const Surface_state held) const -> Surface_
         surface.fuzz = float4(metal::sqrt(held.surface.base.rgb), cover);
         surface.fuzz_roughness = metal::mix(0.8F, 0.25F, lie.upright);
         const float level = cover * length * lie.upright;
-        const float2 slope = cover * (0.5F * length * tufted.slope / clump - 0.3F * lie.lean * lie.upright);
-        return held.raised(Dual<2>(level * (1.0F + 0.5F * tufted.value), at.differential(float3(slope, 0.0F)))).with<&Surface_state::surface>(surface);
+        const Dual<2> tufts(tufted.value, at.differential(float3(tufted.slope / clump, 0.0F)), metal::float2x2(0.0F), tufted.variance, tufted.slope_variance / (clump * clump));
+        return held.raised(level * (1.0F + tufts * 0.5F)).with<&Surface_state::surface>(surface);
     };
     return cover > 0.0F ? raised() : held;
 }

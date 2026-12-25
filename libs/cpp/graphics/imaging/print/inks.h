@@ -1,6 +1,9 @@
 #pragma once
 
 #include "../../shading/substances.h"
+#include "../../shading/parameter.h"
+#include "../../shading/primitives.h"
+#include "../../shading/spectra.h"
 #ifdef __METAL_VERSION__
 #include "../../shading/pigment.h"
 #endif

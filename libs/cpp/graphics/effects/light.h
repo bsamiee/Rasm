@@ -13,6 +13,9 @@
 #include "../shading/color.h"
 #include "coverage.h"
 #include "illumination.h"
+#include "../shading/parameter.h"
+#include "../shading/primitives.h"
+#include "../shading/spectra.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 

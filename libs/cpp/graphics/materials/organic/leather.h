@@ -4,6 +4,8 @@
 #include "../coatings/dye.h"
 #include "../coatings/films.h"
 #include "hide.h"
+#include "../../shading/primitives.h"
+#include "../stage.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

@@ -4,6 +4,8 @@
 #include "../structure/nap.h"
 #include "../structure/relief.h"
 #include "../structure/strands.h"
+#include "../../shading/primitives.h"
+#include "../stage.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -326,7 +328,7 @@ static inline auto creased(const material_creases set, const Surface_location at
         return metal::saturate(0.5F + (standard - normal_quantile(1.0F - set.gathered)) / band_edge);
     };
     const float reached = set.gathered > 0.0F ? banded() : 1.0F;
-    const float least = shortest * finest * coarseness * metal::exp2(set.coarsening * metal::saturate(0.5F + 0.5F * frame.gathering));
+    const float least = shortest * finest * coarseness * metal::exp2(set.coarsening * metal::saturate(0.5F + 0.5F * frame.gathering.standard));
     const auto met = [&](const Fracture found, const Creased held) {
         const float formed = lines.share < 1.0F ? openness(lines, frame, found.name) : 1.0F;
         const float open = reached * formed * metal::smoothstep(opening_up.x * least, opening_up.y * least, found.length);

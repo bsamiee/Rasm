@@ -4,6 +4,9 @@
 #include "../aggregates/matrix.h"
 #include "../coatings/films.h"
 #include "brick.h"
+#include "../layouts/joints.h"
+#include "../layouts/units.h"
+#include "../stage.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

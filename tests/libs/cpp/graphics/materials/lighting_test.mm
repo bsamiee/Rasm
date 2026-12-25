@@ -135,7 +135,7 @@ auto shot_from(simd_float3 eye, float reach, std::uint32_t samples) -> material_
         .eye = stored(eye), .perspective = 0, .forward = stored(forward), .nearest = 0.01F, .across = stored(reach * across), .farthest = 100, .up = stored(reach * up), .reserved = 0
     };
     constexpr auto unset = std::numeric_limits<float>::quiet_NaN();
-    return {.camera = camera, .previous = camera, .jitter = {unset, unset}, .frame = 0, .samples = samples, .bounces = 32, .scatterings = 64, .seed = 3, .brightest = std::numeric_limits<float>::infinity(), .white_luminance = 1, .exterior_ior = 1};
+    return {.camera = camera, .previous = camera, .jitter = {unset, unset}, .frame = 0, .samples = samples, .bounces = 24, .scatterings = 32, .seed = 3, .brightest = std::numeric_limits<float>::infinity(), .white_luminance = 1, .exterior_ior = 1};
 }
 
 auto shape_of(material_form form, const material_texel& texel, float side) -> material_shape {

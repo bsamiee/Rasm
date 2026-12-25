@@ -1,6 +1,7 @@
 #pragma once
 
 #include "packing.h"
+#include "../../shading/parameter.h"
 
 // --- [PRESETS] -------------------------------------------------------------------------
 

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "relief.h"
+#include "../../shading/primitives.h"
 #include "../stage.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -25,13 +27,6 @@ typedef struct material_attitude {
     auto operator()() const -> metal::float3x3;
 #endif
 } material_attitude;
-
-typedef struct material_fracture_walls {
-    float amplitude PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Distance a wall strays from its plane over the reach");
-    float reach PARAMETER(parameter_unit_meter, 0.001F, 10.0F, "Longest wavelength of the wall");
-    float hurst PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Self-affine exponent, 0.8 for broken stone and 0.45 for sandstone");
-    float ductility PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Facets with sharp kinks at 0 and flowing bends at 1");
-} material_fracture_walls;
 
 typedef struct material_fracture_filling {
     material_constituent body MEANING("Mineral that filled the opening");
@@ -62,7 +57,7 @@ typedef struct ROLE(finish, 1.0F) material_fractures {
     float along PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Length of the oldest fractures, or of a fragment along the set") USUAL(0.01F, 4.0F);
     float down PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Their depth into the body, 0 for a surface alone") USUAL(0.01F, 4.0F);
     material_attitude attitude MEANING("Direction of the set");
-    float turn PARAMETER(parameter_unit_radian, 0.0F, 1.5F, "Spread of orientation about the set");
+    float turn PARAMETER(parameter_unit_radian, 0.0F, 1.5F, "Spread of orientation about the set, sheets close together turning no farther than the distance between them allows");
     float spread PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Variation of spacing");
     float bend PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Bow of a fracture over its length");
     float share PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the fractures that opened");
@@ -101,25 +96,13 @@ typedef struct ROLE(finish, 1.0F) material_fractures {
 
 #ifdef __METAL_VERSION__
 
-#include "../../shading/hash.h"
-
 // --- [VALUES] --------------------------------------------------------------------------
 
-constexpr constant uint wander_octaves = 12U;
 constexpr constant uint sheet_layers = 6U;
-constexpr constant float brownian = 0.5F;
 constexpr constant float uniform_half_width = 1.7320508F;
 constexpr constant float least_share = 1.0F / 256.0F;
 
 // --- [TYPES] ---------------------------------------------------------------------------
-
-struct Wander {
-    float4 shift;
-    metal::matrix<float, 3, 4> rate;
-    float deviation = 1.0F;
-
-    auto standard() const -> float4 { return shift / deviation; }
-};
 
 struct Fracture_frame {
     float3 at;
@@ -127,7 +110,8 @@ struct Fracture_frame {
     metal::float3x3 axes;
     Surface_location stock;
     float texture;
-    float gathering;
+    float textured;
+    Unevenness gathering;
     float zone;
     float blur;
     float influence;
@@ -162,7 +146,7 @@ struct Fractured {
     Surface_location stock;
     uint piece;
     float closed = INFINITY;
-    float gathering = 0.0F;
+    Unevenness gathering;
     float gap = 0.0F;
     float side = 0.0F;
 
@@ -198,58 +182,7 @@ struct Divided {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [DRAWS]
-
-static inline auto keyed(const int4 key, const uint field) -> uint4 { return pcg(as_type<uint4>(key) + uint4(0U, 0U, 0U, field)); }
-
-static inline auto drawn(const int4 key, const uint field) -> float4 { return unit_draws(keyed(key, field)); }
-
-static inline auto signed_draws(const uint4 words) -> float4 { return 2.0F * unit_draws(words) - 1.0F; }
-
-static inline auto lognormal(const float deviation, const float standard) -> float { return metal::exp(deviation * (standard - 0.5F * deviation)); }
-
-// --- [ROUGHNESS]
-
-static inline auto wander_deviation(const float hurst, const float ductility, const uint octaves) -> float {
-    constexpr float straight = 1.0F / 3.0F;
-    constexpr float crossed = 5.0F / 14.0F;
-    constexpr float smooth = 181.0F / 462.0F;
-    const float averaged = 2.0F * metal::mix(metal::mix(straight, crossed, ductility), metal::mix(crossed, smooth, ductility), ductility);
-    const float kept = metal::exp2(-2.0F * hurst);
-    const float total = kept < 1.0F ? (1.0F - metal::powr(kept, float(octaves))) / (1.0F - kept) : float(octaves);
-    return metal::sqrt(averaged * averaged * averaged * total / 3.0F);
-}
-
-template <uint Most = wander_octaves>
-static inline auto wander(const float3 at, const float reach, const float hurst, const float ductility, const float blur, const uint seed) -> Wander {
-    constexpr float quintic = 30.0F;
-    const float resolved = metal::log2(reach / metal::max(blur, FLT_MIN));
-    return fold(Steps<Most>(metal::ceil(resolved)), Wander{float4(0.0F), metal::matrix<float, 3, 4>(0.0F), wander_deviation(hurst, ductility, Most)}, [&](const uint octave, const Wander held) {
-        const float frequency = metal::exp2(float(octave)) / reach;
-        const uint3 words = pcg(uint3(seed, octave, 0U));
-        const float3 point = at * frequency + unit_draws(words);
-        const float3 whole = metal::floor(point);
-        const float3 local = point - whole;
-        const float3 slope = local * (1.0F - local);
-        const float3 rise = metal::mix(local, smootherstep(local), ductility);
-        const float3 rate = metal::mix(float3(1.0F), quintic * slope * slope, ductility) * frequency;
-        const float gain = metal::saturate(resolved - float(octave)) * metal::exp2(-hurst * float(octave));
-        return fold(Steps<8U>(), held, [&](const uint index, const Wander sum) {
-            const int3 corner = int3(index & 1U, (index >> 1U) & 1U, index >> 2U);
-            const float3 upper = float3(corner);
-            const float3 share = metal::mix(1.0F - rise, rise, upper);
-            const float4 draw = gain * signed_draws(keyed(int4(int3(whole) + corner, 0), words.x));
-            const float3 change = rate * (2.0F * upper - 1.0F) * share.yxx * share.zzy;
-            return Wander{sum.shift + share.x * share.y * share.z * draw, sum.rate + metal::matrix<float, 3, 4>(draw * change.x, draw * change.y, draw * change.z), sum.deviation};
-        });
-    });
-}
-
-template <uint Most = wander_octaves>
-static inline auto broken_face(const material_fracture_walls walls, const Surface_location at, const uint seed) -> Dual<3> {
-    const Wander face = wander<Most>(at.point, walls.reach, walls.hurst, walls.ductility, at.footprint(), seed);
-    return Dual<3>(face.shift.x, float3(face.rate[0].x, face.rate[1].x, face.rate[2].x)) * walls.amplitude;
-}
+// --- [FRAME]
 
 static inline auto turned(const float3 axis, const float angle) -> metal::float3x3 {
     const float2 turn = bearing(angle);
@@ -278,8 +211,8 @@ static inline auto framed(const material_fractures& set, const Surface_location 
     const auto bent = [&](const uint axis) { return float3(uint3(0U, 1U, 2U) == axis) + set.walls.amplitude * strayed.rate[int(axis)].xyz; };
     const auto strung = [&] {
         const float reach = filling.bead / float(bead_octaves);
-        const Dual<3> field = broken_face<bead_octaves>({.amplitude = 1.0F / wander_deviation(brownian, 1.0F, bead_octaves), .reach = reach, .hurst = brownian, .ductility = 1.0F}, stock, branch(set.seed, beads));
-        const Dual<2> swell = saturate(along(field, stock) + 1.0F);
+        const Wander field = wander<bead_octaves>(stock.point, reach, brownian, 1.0F, blur, branch(set.seed, beads));
+        const Dual<2> swell = saturate(along(field.relief(0, stock), stock) * (1.0F / field.deviation) + 1.0F);
         const float seen = metal::saturate(metal::log2(reach / metal::max(blur, FLT_MIN)));
         return ((1.0F - swell * swell * (3.0F - 2.0F * swell)) * seen + mean_gap * (1.0F - seen)) * filling.beading;
     };
@@ -289,7 +222,8 @@ static inline auto framed(const material_fractures& set, const Surface_location 
         .axes = axes,
         .stock = stock,
         .texture = slow.standard().y,
-        .gathering = strayed.standard().w,
+        .textured = slow.seen,
+        .gathering = strayed.uneven(3),
         .zone = set.zoning * slow.shift.x,
         .blur = blur,
         .influence = -metal::log(least_share) * faded + widest_margin(filling) + filling.asymmetry * filling.fade + blur,
@@ -312,7 +246,7 @@ static inline auto opened(const material_fractures& set, const Fracture_frame fr
     const float left = remote * (2.0F - remote);
     const auto joined = [&](const float mean) {
         const float standard = M_SQRT1_2_F * (normal_quantile(unit_draws(uint2(found.name << 16U)).x) + frame.texture);
-        const float widest = metal::min(mean * lognormal(set.aperture_spread, standard), found.limit);
+        const float widest = metal::min(mean * Unevenness{standard, 0.5F + 0.5F * frame.textured}(set.aperture_spread), found.limit);
         const Dual<2> opening = widest - frame.gap * metal::min(widest, slenderness * set.filling.bead);
         const float presence = open * left * found.end;
         const Dual<2> edge = distance - opening;
@@ -352,12 +286,14 @@ static inline auto sheets(const material_fractures& set, const Fracture_frame fr
     const float3 at = safe_div(frame.at, size);
     const uint seed = branch(set.seed, first_sheet + generation);
     const float mean = set.aperture * metal::powr(scale, set.scaling);
-    const float2 leaning = metal::tan(float2(set.turn, set.branch_angle));
+    const float forking = metal::tan(set.branch_angle);
     const float shifting = scale * set.step;
-    const float branched = float(set.branches > 0U) * leaning.y * set.branch_length;
-    const float stray = 0.5F * (leaning.x * (size.y + size.z) + (0.5F * set.bend + branched) * size.y + shifting);
+    const float branched = float(set.branches > 0U) * forking * set.branch_length;
     const float reached = metal::max(mean * metal::exp(set.aperture_spread) * (1.0F + set.filling.feathering) + frame.influence, 2.0F * widest * size.x);
-    const float bound = 0.5F * set.spread + safe_div(metal::min(reached, size.x) + stray, size.x);
+    const float settled = 0.5F * (set.spread * size.x + (0.5F * set.bend + branched) * size.y + shifting) + metal::min(reached, size.x);
+    const float arm = 0.5F * (size.y + size.z);
+    const float leaning = metal::min(metal::tan(set.turn), safe_div(metal::max(0.5F * float(sheet_layers) * size.x - settled, 0.0F), arm));
+    const float bound = safe_div(settled + leaning * arm, size.x);
     const float first = metal::ceil(at.x - 0.5F - metal::min(bound, 0.5F * float(sheet_layers)));
     return fold(Steps<sheet_layers>(float(set.sized()) * (metal::floor(at.x - 0.5F + bound) - first + 1.0F)), state, [&](const uint index, const State found) {
         const int layer = int(first) + int(index);
@@ -373,7 +309,7 @@ static inline auto sheets(const material_fractures& set, const Fracture_frame fr
             const float2 inside = (patch - cell - 0.5F - (0.5F - reach) * pose.xy) * held.yz;
             const float2 place = inside * size.yz;
             const float half_length = reach * size.y;
-            const float2 slope = leaning.x * pose.zw;
+            const float2 slope = leaning * pose.zw;
             const float bow = set.bend * (2.0F * draw.w - 1.0F) / half_length;
             const auto stepped = [&] {
                 const float segment = scale * set.segment;
@@ -409,7 +345,7 @@ static inline auto sheets(const material_fractures& set, const Fracture_frame fr
                 const float2 smaller = 1.0F - (1.0F - ratio) * metal::abs(fork.yw);
                 const float travel = (place.x - root.x * half_length) * heading;
                 const float left = 1.0F - travel / (2.0F * set.branch_length * half_length * smaller.x);
-                const float side = metal::copysign(leaning.y, fork.z) * smaller.y;
+                const float side = metal::copysign(forking, fork.z) * smaller.y;
                 return travel > 0.0F && left > 0.0F ? traced(path + side * float2(0.5F * travel * (1.0F + left), heading * left), ratio * left * (1.0F - metal::length_squared(root)), before) : before;
             });
         };
@@ -552,7 +488,7 @@ static inline auto filled(const material_fractures& set, const Fractured& found)
     const float split = filling.feathering * found.opening;
     const Dual<2> bare = found.presence > 0.0F ? coverage((found.edge + found.opening) * found.side) * filling.asymmetry : 0.0F;
     const float batter = filling.batter * (1.0F - filling.asymmetry + bare.value);
-    const float residue = 0.5F * (1.0F - bare.value) * (1.0F - found.gap) * metal::min(found.presence * filling.margin_width * lognormal(filling.margin_spread, found.gathering), widest_margin(filling));
+    const float residue = 0.5F * (1.0F - bare.value) * (1.0F - found.gap) * metal::min(found.presence * filling.margin_width * found.gathering(filling.margin_spread), widest_margin(filling));
     const bool near = found.presence > 0.0F && found.edge.value < residue + split + blur;
     const float facing = metal::dot(found.normal, safe_normalize(metal::cross(found.stock.dx, found.stock.dy)));
     const float shown = facing < 0.0F && found.edge.value > 0.0F ? 0.5F * found.presence * metal::saturate(found.opening / blur) * metal::exp(safe_div(found.edge.value, filling.clarity * facing, -INFINITY)) : 0.0F;
@@ -573,7 +509,7 @@ static inline auto filled(const material_fractures& set, const Fractured& found)
     const Dual<2> lift = (exp(min(max(found.edge, 0.0F), -metal::log(least_share) * set.curl_reach) * -steep) - least_share) * (set.curl * set.curl_reach * steep);
     const material_constituent body = share.value > 0.0F ? mingled(mingled(filling.body, filling.margin, metal::saturate(filling.banding * layered.w)), filling.core, core) : filling.body;
     const Dual<2> rise = share * body.relief + margin * filling.margin.relief + lift;
-    return {body, share, margin, rise, metal::mix(float3(1.0F), filling.alteration.rgb, metal::saturate(filling.alteration.a * found.altered * lognormal(filling.alteration_spread, found.gathering)))};
+    return {body, share, margin, rise, metal::mix(float3(1.0F), filling.alteration.rgb, metal::saturate(filling.alteration.a * found.altered * found.gathering(filling.alteration_spread)))};
 }
 
 template <typename Older>

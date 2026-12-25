@@ -5,64 +5,58 @@ from typing import Literal
 import bpy
 
 from rasm.nodes.expressions.terms import Expr, Scalar, Term
-from rasm.nodes.interfaces.sockets import base_socket, DATA_TYPES
+from rasm.nodes.interfaces.sockets import DATA_TYPES
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
-type DistanceFilter = (
-    bpy.types.GeometryNodeSDFGridFillet | bpy.types.GeometryNodeSDFGridLaplacian | bpy.types.GeometryNodeSDFGridMean | bpy.types.GeometryNodeSDFGridMeanCurvature | bpy.types.GeometryNodeSDFGridMedian
+type Smoothing = (
+    bpy.types.GeometryNodeSDFGridFillet
+    | bpy.types.GeometryNodeSDFGridLaplacian
+    | bpy.types.GeometryNodeSDFGridMean
+    | bpy.types.GeometryNodeSDFGridMeanCurvature
+    | bpy.types.GeometryNodeSDFGridMedian
+    | bpy.types.GeometryNodeGridMean
+    | bpy.types.GeometryNodeGridMedian
 )
 type Derivative = bpy.types.GeometryNodeGridCurl | bpy.types.GeometryNodeGridDivergence | bpy.types.GeometryNodeGridGradient | bpy.types.GeometryNodeGridLaplacian
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
-
-
-def grid(kind: type[bpy.types.GeometryNode], socket: str | int, /, *inputs: tuple[str, Term], socket_type: type[bpy.types.NodeSocket] = bpy.types.NodeSocketFloat, **members: str) -> Expr:
-    """Reads the grid a node computes."""
-    return Expr(kind=kind, inputs=inputs, members=members, socket=socket, socket_type=socket_type, structure_type="GRID")
-
 
 # --- [DISTANCES]
 
 
 def mesh_distance(mesh: Term, voxel: Scalar, /, *, band: Term = 3) -> Expr:
     """Signed distance to a closed mesh, negative inside, known within a band of voxels around its surface."""
-    return grid(bpy.types.GeometryNodeMeshToSDFGrid, "SDF Grid", ("Mesh", mesh), ("Voxel Size", voxel), ("Band Width", band))
+    return Expr.of(bpy.types.GeometryNodeMeshToSDFGrid, mesh, voxel, band, structure_type="GRID")
 
 
 def point_distance(points: Term, radius: Scalar, voxel: Scalar, /) -> Expr:
     """Signed distance to spheres around points."""
-    return grid(bpy.types.GeometryNodePointsToSDFGrid, "SDF Grid", ("Points", points), ("Radius", radius), ("Voxel Size", voxel))
+    return Expr.of(bpy.types.GeometryNodePointsToSDFGrid, points, radius, voxel, structure_type="GRID")
 
 
-def united(*distances: Term) -> Expr:
-    """Solid covered by any of the grids."""
-    return grid(bpy.types.GeometryNodeSDFGridBoolean, "Grid", *(("Grid 2", distance) for distance in distances), operation="UNION")
+def solid(operation: Literal["UNION", "INTERSECT", "DIFFERENCE"], first: Term, /, *others: Term) -> Expr:
+    """Solid that any of the distance grids covers, that all of them cover, or that the others leave of the first."""
+    lead = "Grid 1" if operation == "DIFFERENCE" else "Grid 2"
+    inputs = ((lead, first), *(("Grid 2", other) for other in others))
+    return Expr(kind=bpy.types.GeometryNodeSDFGridBoolean, inputs=inputs, members={"operation": operation}, socket="Grid", structure_type="GRID")
 
 
-def intersected(*distances: Term) -> Expr:
-    """Solid covered by every grid."""
-    return grid(bpy.types.GeometryNodeSDFGridBoolean, "Grid", *(("Grid 2", distance) for distance in distances), operation="INTERSECT")
-
-
-def subtracted(solid: Term, /, *cutters: Term) -> Expr:
-    """Solid left after each cutter took its part."""
-    return grid(bpy.types.GeometryNodeSDFGridBoolean, "Grid", ("Grid 1", solid), *(("Grid 2", cutter) for cutter in cutters), operation="DIFFERENCE")
-
-
-def swollen(solid: Term, distance: Scalar, /) -> Expr:
+def swollen(source: Term, distance: Scalar, /) -> Expr:
     """Solid whose surface moved outward by a distance, inward by a negative one."""
-    return grid(bpy.types.GeometryNodeSDFGridOffset, "Grid", ("Grid", solid), ("Distance", distance))
+    return Expr.of(bpy.types.GeometryNodeSDFGridOffset, source, distance, structure_type="GRID")
 
 
-def filtered(solid: Term, kind: type[DistanceFilter], iterations: Term = 1, /, *, width: Term = None) -> Expr:
-    """Solid smoothed by a distance filter: fillets fill concave edges, curvature flow wears convex ones."""
-    return grid(kind, "Grid", ("Grid", solid), *(() if width is None else (("Width", width),)), ("Iterations", iterations))
+def smoothed(source: Expr, kind: type[Smoothing], iterations: Term = 1, /, *, width: Term = None) -> Expr:
+    """Grid smoothed by a filter, a mean or median over a width in voxels. Among distances, fillets fill concave edges and curvature flow wears convex ones."""
+    inputs = (("Grid", source), ("Iterations", iterations), *(() if width is None else (("Width", width),)))
+    members = {"data_type": DATA_TYPES[source.socket_type]} if "data_type" in kind.bl_rna.properties else {}
+    return Expr(kind=kind, inputs=inputs, members=members, socket="Grid", socket_type=source.socket_type, structure_type="GRID")
 
 
-def distance_mesh(solid: Term, /, *, threshold: Scalar = 0.0, adaptivity: Scalar = 0.0) -> Expr:
+def distance_mesh(source: Term, /, *, threshold: Scalar = 0.0, adaptivity: Scalar = 0.0) -> Expr:
     """Meshes the surface where a grid crosses a threshold."""
-    return Expr(kind=bpy.types.GeometryNodeGridToMesh, inputs=(("Grid", solid), ("Threshold", threshold), ("Adaptivity", adaptivity)), socket="Mesh", socket_type=bpy.types.NodeSocketGeometry)
+    return Expr.of(bpy.types.GeometryNodeGridToMesh, source, threshold, adaptivity, socket_type=bpy.types.NodeSocketGeometry)
 
 
 # --- [FIELDS]
@@ -70,29 +64,29 @@ def distance_mesh(solid: Term, /, *, threshold: Scalar = 0.0, adaptivity: Scalar
 
 def grid_value(source: Expr, position: Term, /, *, interpolation: Literal["Nearest Neighbor", "Trilinear", "Triquadratic", "Tricubic"] = "Trilinear") -> Expr:
     """Samples a grid at a position."""
-    shape = base_socket(source.socket_type)
-    return Expr(kind=bpy.types.GeometryNodeSampleGrid, inputs=(("Grid", source), ("Position", position), ("Interpolation", interpolation)), members={"data_type": DATA_TYPES[shape]}, socket_type=shape)
+    return Expr.of(bpy.types.GeometryNodeSampleGrid, source, position, interpolation, socket_type=source.socket_type, members={"data_type": DATA_TYPES[source.socket_type]})
 
 
 def derivative(source: Term, kind: type[Derivative], /) -> Expr:
     """Derivative of a grid: the gradient or Laplacian of a scalar one, the divergence or curl of a vector one."""
-    vectors = {bpy.types.GeometryNodeGridGradient, bpy.types.GeometryNodeGridCurl}
-    return grid(kind, 0, ("Grid", source), socket_type=bpy.types.NodeSocketVector if kind in vectors else bpy.types.NodeSocketFloat)
+    shape = bpy.types.NodeSocketVector if kind in {bpy.types.GeometryNodeGridGradient, bpy.types.GeometryNodeGridCurl} else bpy.types.NodeSocketFloat
+    return Expr.of(kind, source, socket_type=shape, structure_type="GRID")
 
 
-def advected(source: Expr, velocity: Term, time_step: Scalar, /) -> Expr:
-    """Carries a grid along a velocity grid for one time step."""
-    return grid(
-        bpy.types.GeometryNodeGridAdvect,
-        "Grid",
-        ("Grid", source),
-        ("Velocity", velocity),
-        ("Time Step", time_step),
-        socket_type=source.socket_type,
-        data_type=DATA_TYPES[base_socket(source.socket_type)],
-    )
+def advected(
+    source: Expr,
+    velocity: Term,
+    time_step: Scalar,
+    /,
+    *,
+    scheme: Literal["Semi-Lagrangian", "Midpoint", "Runge-Kutta 3", "Runge-Kutta 4", "MacCormack", "BFECC"] = "Runge-Kutta 3",
+    limiter: Literal["None", "Clamp", "Revert"] = "Clamp",
+) -> Expr:
+    """Carries a grid along a velocity grid for one time step in seconds."""
+    shape = source.socket_type
+    return Expr.of(bpy.types.GeometryNodeGridAdvect, source, velocity, time_step, scheme, limiter, socket_type=shape, structure_type="GRID", members={"data_type": DATA_TYPES[shape]})
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Derivative", "DistanceFilter", "advected", "derivative", "distance_mesh", "filtered", "grid_value", "intersected", "mesh_distance", "point_distance", "subtracted", "swollen", "united"]
+__all__ = ["Derivative", "Smoothing", "advected", "derivative", "distance_mesh", "grid_value", "mesh_distance", "point_distance", "smoothed", "solid", "swollen"]

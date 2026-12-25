@@ -1,7 +1,7 @@
 #include <stddef.h>
+#include <stdint.h>
 #include <stdio.h>
 
-#include "stages.h"
 #include "presets.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------

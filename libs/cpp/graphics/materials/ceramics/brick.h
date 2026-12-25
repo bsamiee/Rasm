@@ -3,6 +3,9 @@
 #include "../layouts/joints.h"
 #include "../layouts/units.h"
 #include "../structure/strands.h"
+#include "../../shading/primitives.h"
+#include "../aggregates/matrix.h"
+#include "../stage.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

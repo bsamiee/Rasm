@@ -1,6 +1,8 @@
 #pragma once
 
 #include "../../shading/fields.h"
+#include "../../shading/parameter.h"
+#include "../../shading/primitives.h"
 #include "lens.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------

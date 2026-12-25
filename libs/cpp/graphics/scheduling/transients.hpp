@@ -7,6 +7,11 @@
 #include <vector>
 
 #include "graphics/scheduling/outcome.hpp"
+#include <Metal/MTLPixelFormat.h>
+#include <Metal/MTLTexture.h>
+#include <Metal/MTLTypes.h>
+#include <cstddef>
+#include <objc/objc.h>
 
 #pragma clang assume_nonnull begin
 

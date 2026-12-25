@@ -62,6 +62,12 @@ def faults(channels: list[dict], rows: numpy.ndarray) -> Iterator[str]:
         yield f"flat: one color {light.mean():.3f} and {1e6 * numpy.ptp(flat[72]):.2f} um of relief"
 
 
+def measured(rows: numpy.ndarray) -> dict[str, numpy.ndarray]:
+    metal = rows[1, ..., 3:]
+    color = (1 - metal) * rows[0, ..., :3] * rows[0, ..., 3:] + metal * rows[1, ..., :3]
+    return {"color": color.astype(numpy.float16), "metalness": metal[..., 0].astype(numpy.float16), "roughness": rows[4, ..., 0].astype(numpy.float16), "height": rows[18, ..., 0], "slope": rows[18, ..., 1:3].astype(numpy.float16)}
+
+
 def main(jobs: Path) -> None:
     work = jobs.parent
     subjects = json.loads(jobs.read_text())
@@ -79,8 +85,13 @@ def main(jobs: Path) -> None:
         found = [f"{view}: {fault}" for view, rows in planes.items() for fault in faults(channels, rows)]
         height = planes["whole"][18, ..., 0]
         print(f"[{time.perf_counter():.0f}s] {name}: {'; '.join(found) or 'sound'}. Relief {1e6 * numpy.ptp(height):.0f} um whole, {1e6 * numpy.ptp(planes['close'][18, ..., 0]):.0f} um close", flush=True)
+        if any("not finite" in fault for fault in found):
+            missing.append(name)
+            continue
         for view, rows in planes.items():
             numpy.save(work / f"{name}-{view}.npy", rows)
+        if os.environ.get("PLANES"):
+            numpy.savez_compressed(work / f"{name}.npz", **{f"{view}_{key}": value for view, rows in planes.items() for key, value in measured(rows).items()}, whole_m=extent, close_m=close)
         ready.append({**subject, "faults": found})
     jobs.write_text(json.dumps(ready))
     if ready:

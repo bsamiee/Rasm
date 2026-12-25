@@ -2,6 +2,7 @@
 
 #include "../../shading/parameter.h"
 #include "../../shading/spectra.h"
+#include "../../shading/primitives.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 

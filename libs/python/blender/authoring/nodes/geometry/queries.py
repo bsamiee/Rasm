@@ -4,8 +4,8 @@ from typing import Literal, TYPE_CHECKING
 
 import bpy
 
-from rasm.nodes.expressions.terms import Expr, Term, vector
-from rasm.nodes.geometry.fields import STORED_ATTRIBUTES
+from rasm.nodes.expressions.terms import Expr, SCALAR_SOCKETS, Term, vector, widest
+from rasm.nodes.geometry.fields import attribute_type, STORED_ATTRIBUTES
 from rasm.nodes.geometry.matrices import composed
 
 if TYPE_CHECKING:
@@ -41,8 +41,9 @@ def located(source: Term, frame: Expr, /) -> Expr:
 # --- [SAMPLES]
 
 
-def raycast(target: Term, origin: Term, offset: Expr, value: Expr, /) -> Expr:
-    """Reports a hit along a finite ray, with the field at output `Attribute` and the hit's own outputs beside."""
+def raycast(target: Term, origin: Term, offset: Expr, value: Term = 0, /) -> Expr:
+    """Reports a hit along a finite ray, with the field at output `Attribute` and the hit's own outputs beside, whole numbers and flags read unmixed."""
+    shape = widest(value)
     return Expr(
         kind=bpy.types.GeometryNodeRaycast,
         inputs=(
@@ -51,9 +52,9 @@ def raycast(target: Term, origin: Term, offset: Expr, value: Expr, /) -> Expr:
             ("Source Position", origin),
             ("Ray Direction", offset),
             ("Ray Length", vector("LENGTH", offset)),
-            ("Interpolation", "Nearest" if value.socket_type is bpy.types.NodeSocketInt else "Interpolated"),
+            ("Interpolation", "Nearest" if shape in {bpy.types.NodeSocketInt, bpy.types.NodeSocketBool} else "Interpolated"),
         ),
-        members={"data_type": STORED_ATTRIBUTES[value.socket_type][0]},
+        members={"data_type": attribute_type(value)},
         socket="Is Hit",
         socket_type=bpy.types.NodeSocketBool,
     )
@@ -70,22 +71,22 @@ def closest(target: Term, position: Term, /, *, group: Term = 0, sample_group: T
     )
 
 
-def surface_value(mesh: Term, position: Term, field: Expr, /) -> Expr:
-    """Samples a field at the closest point of a surface."""
+def surface_value(mesh: Term, position: Term, field: Term, /, *, group: Term = 0, sample_group: Term = 0) -> Expr:
+    """Samples a field at the closest point on the faces of one group, with output `Is Valid` beside."""
     return Expr(
         kind=bpy.types.GeometryNodeSampleNearestSurface,
-        inputs=(("Mesh", mesh), ("Value", field), ("Sample Position", position)),
-        members={"data_type": STORED_ATTRIBUTES[field.socket_type][0]},
-        socket_type=field.socket_type,
+        inputs=(("Mesh", mesh), ("Value", field), ("Group ID", group), ("Sample Position", position), ("Sample Group ID", sample_group)),
+        members={"data_type": attribute_type(field)},
+        socket_type=widest(field),
     )
 
 
-def sampled_index(geometry: Term, field: Expr, index: Term, /, *, domain: "rna_enums.AttributeDomainItems" = "POINT") -> Expr:
-    """Samples a field on an element of another geometry."""
-    return Expr.of(bpy.types.GeometryNodeSampleIndex, geometry, field, index, members={"data_type": STORED_ATTRIBUTES[field.socket_type][0], "domain": domain}, socket_type=field.socket_type)
+def sampled_index(geometry: Term, field: Term, index: Term, /, *, domain: "rna_enums.AttributeDomainItems" = "POINT", clamp: bool = False) -> Expr:
+    """Samples a field on an element of another geometry, zero past its last element unless clamped to it."""
+    return Expr.of(bpy.types.GeometryNodeSampleIndex, geometry, field, index, members={"data_type": attribute_type(field), "domain": domain, "clamp": clamp}, socket_type=widest(field))
 
 
-def nearest_value(geometry: Term, field: Expr, position: Term, /, *, domain: "rna_enums.AttributeDomainItems" = "POINT") -> Expr:
+def nearest_value(geometry: Term, field: Term, position: Term, /, *, domain: "rna_enums.AttributeDomainItems" = "POINT") -> Expr:
     """Samples a field on the element whose center lies nearest to a position."""
     nearest = Expr.of(bpy.types.GeometryNodeSampleNearest, geometry, position, members={"domain": domain}, socket_type=bpy.types.NodeSocketInt)
     return sampled_index(geometry, field, nearest, domain=domain)
@@ -100,10 +101,10 @@ def statistic(
     selection: Term = True,
     domain: "rna_enums.AttributeDomainItems" = "POINT",
 ) -> Expr:
-    """Computes one statistic of a scalar field over a geometry domain."""
-    return Expr(
-        kind=bpy.types.GeometryNodeAttributeStatistic, inputs=(("Geometry", geometry), ("Selection", selection), ("Attribute", field)), members={"data_type": "FLOAT", "domain": domain}, socket=output
-    )
+    """Computes one statistic of a number or of each component of a vector over a geometry domain."""
+    shape = bpy.types.NodeSocketFloat if widest(field) in SCALAR_SOCKETS else bpy.types.NodeSocketVector
+    members = {"data_type": STORED_ATTRIBUTES[shape][0], "domain": domain}
+    return Expr.of(bpy.types.GeometryNodeAttributeStatistic, geometry, selection, field, socket=output, socket_type=shape, members=members)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

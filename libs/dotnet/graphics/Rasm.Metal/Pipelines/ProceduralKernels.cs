@@ -216,15 +216,17 @@ internal static class ProceduralKernels {
                     pupil = new Lens_pupil { iris = bokeh.Iris.Parameters(), axial_color = (float)bokeh.Fringe }, radii = bokeh.Radii,
                 }, [], taps: 4L * (1L + bokeh.Iris.Blades)),
             },
-            ProceduralField.Surface surface => (surface.Glass, new Surface_parameters { scale = surface.Scale, seed = surface.Seed.Parameters() }) switch {
+            ProceduralField.Surface surface => (surface.Glass, new Glass_texture { cell = surface.Scale, seed = surface.Seed.Parameters(), edge = 2f, dome = 1f, pressed = 1f }) switch {
                 (GlassSurface.Raindrops rain, _) => surface.Drops.ToFin(Fault.Of(MetalReason.Missing, rain))
                 .Map<Work>(placed => new Work.Kernel(Parameters.Of(bind => new Surface_raindrops_parameters {
                     elements = Scattering(placed, plane => bind(plane)), variation = rain.Variation, softness = rain.Softness, lens = rain.Lens,
                     trails = rain.Trails, direction = (float)rain.Direction.Radians, length = rain.Length,
                 }).Called(surface, rain, placed.Cells))),
-                (GlassSurface.Frosted frosted, var header) => new Work.Kernel(
-                    Parameters.Of(new Surface_frosted_parameters { surface = header, octaves = frosted.Octaves.Parameters() }).Called(surface, frosted, 4L * frosted.Octaves.Parameters().Folds)),
-                (GlassSurface.Blocks or GlassSurface.Canvas or GlassSurface.TinyLens, var header) => new Work.Kernel(Parameters.Of(header).Called(surface, surface.Glass)),
+                (GlassSurface.Frosted frosted, var glass) => Dispatch(glass with { pressed = 0f, roughness = 1f, octaves = frosted.Octaves.Parameters() }, [],
+                    taps: 4L * frosted.Octaves.Parameters().Folds),
+                (GlassSurface.Blocks, var glass) => Dispatch(glass with { edge = 4f, corners = 1f, mean = 0.64f }, []),
+                (GlassSurface.Canvas, var glass) => Dispatch(glass with { cell = 0.5f * glass.cell, corners = 1f, woven = 1f, mean = 0.5f }, []),
+                (GlassSurface.TinyLens, var glass) => Dispatch(glass with { dome = 0.5f, mean = float.Pi / 6f }, []),
             },
             ProceduralField.Glyphs glyphs => Fault.Unless(generated.Extent == glyphs.Extent, MetalReason.Mismatch, (generated.Extent, glyphs.Extent))
                 .Map(_ => Work.Draw(glyphs, new TensorImage(glyphs.Extent), CoreImageRendering.Glyphs)),
@@ -233,26 +235,36 @@ internal static class ProceduralKernels {
                     source = source, frame = noise.Frame, seed = noise.Seed.Parameters(), fourth_coordinate = noise.FourthCoordinate,
                 }).Called(noise, taps: source.Units))),
             ProceduralField.STMap stMap => WarpMaps.Encode(stMap),
-            ProceduralField.NoiseLayer layer =>
+            ProceduralField.CloudLayer layer =>
                 from noise in layer.Source.Parameters(layer.Time)
-                from warp in layer.Warp is 0f ? default(metal_noise_source_parameters) : (layer.Source with { Basis = layer.WarpBasis }).Parameters(layer.Time)
-                let vortex = layer.Vortex.IfNone(VortexField.Default)
+                from bend in layer.Warp is 0f ? default(metal_noise_source_parameters) : (layer.Source with { Basis = layer.WarpBasis }).Parameters(layer.Time)
+                let vortex = layer.Vortex.IfNone(static () => VortexField.Default with { Radius = ShortSideLength.Create(0f) })
                 select (Work)Dispatch(
-                    bind => new Noise_layer {
-                        noise = noise, warp_basis = warp,
-                        frame = layer.Frame, seed = layer.Seed.Parameters(), colors = (uint)layer.Colors.Samples.Length,
-                        warp = layer.Warp, has_vortex_shape = layer.Vortex.IsSome.Flag,
-                        arms = vortex.Arms, twist = (float)vortex.Twist.Revolutions, radius = vortex.Radius, tunnel = vortex.Tunnel, turns = vortex.Turns(layer.Time),
-                        envelope_reciprocal = layer.Envelope.Map(static envelope => Vector2.One / new Vector2(envelope.Width, envelope.Height)).IfNone(Vector2.Zero),
-                        has_extinction = layer.Extinction.IsSome.Flag, extinction = layer.Extinction.IfNone(0f), contrast = layer.Contrast,
-                        flame = layer.Flame.Map(static flame => new Vector2(flame.Width, flame.Height)).IfNone(Vector2.Zero), lean = layer.Lean, flicker = layer.Flicker,
-                        lighting = layer.Lighting, shadow = layer.Shadow, bank = layer.Bank, within = layer.Shares,
-                        sparks = layer.Sparks.Map(scatter => Scattering(scatter, bind)).IfNone(default(metal_scatter_parameters)),
-                        leaks = layer.Leaks.Map(scatter => Scattering(scatter, bind)).IfNone(default(metal_scatter_parameters)),
+                    bind => new Cloud_layer {
+                        colors = bind(ColorKernels.Table(layer.Colors.Samples.AsSpan(), layer.Encoding.Transfer)),
+                        glow = layer.Glow.Map(ramp => bind(ColorKernels.Table(ramp.Samples.AsSpan(), layer.Encoding.Transfer))).IfNone(default(metal_table_texture)),
+                        noise = noise, bend = bend, frame = layer.Frame, seed = layer.Seed.Parameters(), bend_reach = layer.Warp,
+                        vortex_radius = vortex.Radius, vortex_twist = (float)vortex.Twist.Revolutions, vortex_tunnel = vortex.Tunnel, vortex_turns = vortex.Turns(layer.Time),
+                        vortex_arms = (uint)vortex.Arms,
+                        envelope = layer.Envelope.Map(static envelope => Vector2.One / new Vector2(envelope.Width, envelope.Height)).IfNone(Vector2.Zero),
+                        contrast = layer.Contrast, extinction = new Vector3(layer.Extinction.IfNone(-1f)), absorbed = 1f, cover = new metal_varying_parameters { value = 1f, least = 1f }, toward_light = layer.Lighting, shadow = layer.Shadow, bank = layer.Bank,
                     },
-                    [ColorKernels.Table([.. layer.Colors.Samples, .. layer.Glow.ToSeq().Bind(static ramp => toSeq(ramp.Samples))], layer.Encoding.Transfer)],
-                    taps: ((layer.Flame.IsSome ? 8L : 2L) * noise.Units) + (layer.Warp is 0f ? 0L : 6L * warp.Units)
-                        + (layer.Sparks.ToSeq() + layer.Leaks.ToSeq()).Sum(static scatter => scatter.Cells)),
+                    [], taps: (2L * noise.Units) + (layer.Warp is 0f ? 0L : 6L * bend.Units)),
+            ProceduralField.Flame { Shape: var shape } flame => Dispatch(
+                bind => new Flame {
+                    glow = bind(ColorKernels.Table(flame.Glow.Samples.AsSpan(), flame.Encoding.Transfer)), frame = flame.Frame, seed = flame.Seed.Parameters(),
+                    width = shape.Width, height = shape.Height, root = (float)shape.Root, lean = flame.Lean, climb = flame.Climb, churn = flame.Churn,
+                    fold = shape.Fold, stretch = shape.Stretch, octaves = shape.Folds.Parameters(), turbulence = shape.Turbulence, sway = shape.Sway,
+                    sheet = (float)shape.Sheet, soot = shape.Soot, cooling = (float)shape.Cooling, slices = (uint)shape.Slices,
+                },
+                [], taps: (shape.Slices + 1L) * (3L + shape.Folds.Parameters().Folds)),
+            ProceduralField.Embers { Style: var style } embers => Dispatch(
+                bind => new Embers {
+                    glow = bind(ColorKernels.Table(embers.Glow.Samples.AsSpan(), embers.Encoding.Transfer)), sparks = Scattering(embers.Sparks, bind), frame = embers.Frame, within = embers.Shares,
+                    width = embers.Plume.Map(static shape => (float)shape.Width).IfNone(0f), height = embers.Plume.Map(static shape => (float)shape.Height).IfNone(1f),
+                    lean = embers.Lean, streak = style.Streak, halo = (float)style.Halo, halo_reach = style.HaloReach, reflected = (float)style.Reflected,
+                },
+                [], taps: embers.Sparks.Cells),
             ProceduralField.Particles particles => Particles.Encode(particles, generated.Extent),
             ProceduralField.RampGradient gradient => Dispatch(
                 new Ramp_gradient {

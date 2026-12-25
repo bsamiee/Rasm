@@ -3,6 +3,10 @@
 #include "../../shading/pigment.h"
 #include "../weathering/handling.h"
 #include "strokes.h"
+#include "../../shading/primitives.h"
+#include "../stage.h"
+#include "../structure/fractures.h"
+#include "../weathering/fronts.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 

@@ -1,4 +1,5 @@
 #include "graphics/effects/simulation/fluids.hpp"
+#include "graphics/effects/simulation/particles.hpp"
 
 using graphics::scheduling::buffer;
 using graphics::scheduling::bytes;
@@ -9,16 +10,6 @@ using graphics::simulation::reported;
 using graphics::simulation::Shapes;
 using graphics::simulation::shapes;
 using graphics::simulation::valid;
-
-// --- [TYPES] ---------------------------------------------------------------------------
-
-struct simulation_particles {
-    simulation_library library;
-    std::uint32_t capacity;
-    std::array<id<MTLBuffer>, 3> buffers;
-    std::uint32_t first{};
-    double owed{};
-};
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 

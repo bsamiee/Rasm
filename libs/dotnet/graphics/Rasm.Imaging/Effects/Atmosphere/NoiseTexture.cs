@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using System.Numerics;
 using MathNet.Numerics;
+using Rasm.Imaging.Effects.Warping;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
 using Rasm.Imaging.Warping;
@@ -66,21 +67,6 @@ public sealed record NoiseTexture(float Warp = 0f, int Seed = 0) : IEffect<Noise
         },
     };
 
-    public static EffectLook<NoiseTexture> LightLeak { get; } = new(nameof(LightLeak), Default with {
-        Noise = NoiseSource.Default with {
-            Basis = NoiseBasis.Perlin.Plain,
-            ScaleX = ShortSideLength.Create(1f / 0.7f),
-            ScaleY = ShortSideLength.Create(1f / 0.7f),
-            Evolution = 0.5f,
-        },
-        Leaks = new Scatter(ShortSideLength.Create(0.34f), ShortSideLength.Create(0.26f)) { Density = 0.55f, Brightness = 0.6f, Sizes = Distribution.PerLevel(0.75f, 1) },
-        Drift = 0.1f,
-        Colors = Ramps.Stops(
-            (0f, new Unicolour(ColourSpace.RgbLinear, 1d, 0.72d, 0.26d)),
-            (0.45f, new Unicolour(ColourSpace.RgbLinear, 1d, 0.16d, 0.025d)),
-            (1f, new Unicolour(ColourSpace.RgbLinear, 0.48d, 0.015d, 0.008d))),
-    });
-
     public static EffectLook<NoiseTexture> Flow { get; } = new(nameof(Flow), Default with {
         Noise = NoiseSource.Default with {
             Basis = NoiseBasis.Perlin.Fbm(Octaves.Create(2.48f, 0f, 12.4f), 7.25f).ThrowIfFail(),
@@ -110,28 +96,15 @@ public sealed record NoiseTexture(float Warp = 0f, int Seed = 0) : IEffect<Noise
     };
 
     public static NoiseTexture Fire { get; } = Default with {
-        Noise = NoiseSource.Default with {
-            Basis = NoiseBasis.Perlin.Fbm(Octaves.Create(5f, 0.55f, 2.1f), 0.7f).ThrowIfFail(),
-            ScaleX = ShortSideLength.Create(0.055f),
-            ScaleY = ShortSideLength.Create(0.105f),
-            DriftY = 0.36f,
-            Evolution = 0.65f,
-        },
-        Warp = 0.11f,
-        WarpBasis = NoiseBasis.Perlin.Fbm(Octaves.Create(3f, 0.55f, 2f), 0.3f).ThrowIfFail(),
+        Noise = NoiseSource.Default with { DriftY = 0.9f, Evolution = 0.5f },
         Placement = FieldPlacement.Default with { Center = UnitPoint.Bottom },
-        Colors = Ramps.Threshold(new Unicolour(ColourSpace.RgbLinear, 1d), Fraction.Clamped(0.075f), Fraction.MaxValue),
-        Flame = new FieldEnvelope(ShortSideLength.Create(0.42f), ShortSideLength.Create(0.68f)),
+        Flame = FlameShape.Default,
         Sparks = new Scatter(ShortSideLength.Create(0.032f), ShortSideLength.Create(0.0018f)) {
-            Density = 0.16f, Brightness = 1.5f, Sizes = Distribution.PerLevel(0.75f, 1), Life = NodaTime.Duration.FromSeconds(1.1d), Onset = 0.08f,
+            Density = 0.16f, Brightness = 3f, Sizes = Distribution.PerLevel(0.75f, 1), Life = NodaTime.Duration.FromSeconds(1.1d), Onset = 0.08f,
         },
-        Lean = 0.06f,
-        Flicker = 0.55f,
-        Shadow = 0.65f,
-        Contrast = 2.4f,
-        Extinction = 3.5f,
-        Cooling = 0.5f,
-        Incandescence = new Blackbody(UnitsNet.Temperature.FromKelvins(1050), UnitsNet.Temperature.FromKelvins(3200)),
+        Lean = 0.05f,
+        Cooling = 1f,
+        Incandescence = new Blackbody(UnitsNet.Temperature.FromKelvins(1150), UnitsNet.Temperature.FromKelvins(2050)),
     };
 
     public static NoiseTexture Smoke { get; } = Default with {
@@ -174,13 +147,10 @@ public sealed record NoiseTexture(float Warp = 0f, int Seed = 0) : IEffect<Noise
     public ColorRamp Colors { get; init; } = Ramps.Sampled(
         static value => new Unicolour(ColourSpace.RgbLinear, value, value, value, 0.5d * value * value), 0f, 0.5f, 1f);
     [Range(0d, double.PositiveInfinity)] public float Contrast { get; init; } = 1f;
-    [Description("Width at the base and height of the flame")] public Option<FieldEnvelope> Flame { get; init; }
+    [Description("A burning flame in place of the cloud, risen and turned over by the drift and evolution of the noise")] public Option<FlameShape> Flame { get; init; }
     [Description("Horizontal displacement per unit of rise")] public float Lean { get; init; }
-    public float Flicker { get; init; }
     public Option<Scatter> Sparks { get; init; }
-    [Description("Light along the film edges, with each radius setting its reach into the frame")]
-    public Option<Scatter> Leaks { get; init; }
-    [Description("Short sides the leaks drift each second")] public float Drift { get; init; }
+    public EmberStyle Embers { get; init; } = EmberStyle.Default;
     public Angle Lighting { get; init; } = Angle.FromDegrees(135);
     [Description("Shadow depth in stops")] public float Shadow { get; init; }
     [Description("Height over which the cloud thins to clear")] public Option<ShortSideLength> SourceHeight { get; init; }
@@ -194,32 +164,33 @@ public sealed record NoiseTexture(float Warp = 0f, int Seed = 0) : IEffect<Noise
     public Option<float> Extinction { get; init; }
 
     public EffectNeeds Needs
-        => (Noise.Animated || VortexShape.Exists(static shape => shape.Spin is not 0f) || Sparks.IsSome
-                || Leaks.Exists(scatter => Drift is not 0f || scatter.Life.IsSome) ? Clock.Needs : EffectNeeds.None)
-            + Sparks.Map(static scatter => scatter.Needs).IfNone(EffectNeeds.None) + Leaks.Map(static scatter => scatter.Needs).IfNone(EffectNeeds.None);
+        => (Noise.Animated || VortexShape.Exists(static shape => shape.Spin is not 0f) || Sparks.IsSome ? Clock.Needs : EffectNeeds.None)
+            + Sparks.Map(static scatter => scatter.Needs).IfNone(EffectNeeds.None);
 
     public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
         => from noise in Noise.Validated()
-           from vortex in Fault.Unless(!VortexShape.Exists(static shape => (float)shape.Radius is 0f), ImagingReason.Range, VortexShape)
+           from vortex in Fault.Unless(!VortexShape.Exists(static shape => (float)shape.Radius is 0f || shape.Arms < 0), ImagingReason.Range, VortexShape)
            from valid in Fault.Unless(
-               Flame.ForAll(static shape => shape.Width > 0f && shape.Height > 0f) && Contrast is >= 0f and < float.PositiveInfinity
+               Flame.ForAll(static shape => shape.IsValid) && Embers.IsValid && Contrast is >= 0f and < float.PositiveInfinity
                && Extinction.ForAll(static value => value is >= 0f and < float.PositiveInfinity)
-               && Cooling is >= 0f and <= 1f && float.IsFinite(Warp) && float.IsFinite(Lean) && float.IsFinite(Flicker) && float.IsFinite(Shadow),
-               ImagingReason.Range, (Flame, Contrast, Extinction, Cooling, Warp, Lean, Flicker, Shadow))
-           from colors in context.Ramp(Colors)
+               && Cooling is >= 0f and <= 1f && float.IsFinite(Warp) && float.IsFinite(Lean) && float.IsFinite(Shadow),
+               ImagingReason.Range, (Flame, Embers, Contrast, Extinction, Cooling, Warp, Lean, Shadow))
            let time = Clock.At(context).Held
-           from sparks in Sparks.Traverse(scatter => context.Scattered<NoiseTexture>(input, scatter, time, period: 1u)).As()
-           from leaks in Leaks.Traverse(scatter => context.Scattered<NoiseTexture>(input, scatter, time, period: 2u)).As()
-           from incandescence in Incandescence.Traverse(emission => emission.Glow(context.Working, radiance: 4f * Cooling)).As()
+           let seconds = (float)time.TotalSeconds
            let frame = Placement.Frame(context.Extent)
+           from colors in context.Ramp(Colors)
+           from sparks in Sparks.Traverse(scatter => context.Scattered<NoiseTexture>(input, scatter, time, period: 1u)).As()
+           from hot in (Flame.IsSome || Sparks.IsSome ? Incandescence.IfNone(Blackbody.Default) : Incandescence)
+               .Traverse(emission => emission.Glow(context.Working, radiance: 4f * Cooling)).As()
            let lighting = double.SinCos(Lighting.Radians)
-           let field = new ProceduralField.NoiseLayer(
-               noise, WarpBasis, Warp, time.TotalSeconds, frame, HashSeed.Of<NoiseTexture>(Seed), colors,
-               incandescence, context.Encoding,
-               VortexShape, Envelope, Extinction, Contrast, Flame, Lean, Flicker,
-               new Vector2((float)lighting.Cos * noise.ScaleX, (float)lighting.Sin * noise.ScaleY), Shadow, SourceHeight.Share, Placement.Shares(context.Extent),
-               sparks.Map(placed => placed with { Travel = new Vector2(noise.DriftX, noise.DriftY) * (float)time.TotalSeconds }),
-               leaks.Map(placed => placed with { Travel = new Vector2(Drift * (float)time.TotalSeconds) }))
+           let body = Flame.Match(
+               Some: shape => new ProceduralField.Flame(
+                   shape, hot.IfNone(colors), context.Encoding, frame, HashSeed.Of<NoiseTexture>(Seed), Lean, noise.DriftY * seconds, noise.Evolution * seconds),
+               None: ProceduralField () => new ProceduralField.CloudLayer(
+                   noise, WarpBasis, Warp, time.TotalSeconds, frame, HashSeed.Of<NoiseTexture>(Seed), colors, Incandescence.Bind(_ => hot), context.Encoding,
+                   VortexShape, Envelope, Extinction, Contrast, new Vector2((float)lighting.Cos * noise.ScaleX, (float)lighting.Sin * noise.ScaleY), Shadow, SourceHeight.Share))
+           let layer = sparks.Fold(context.Field(body), (under, placed) => BlendingMode.Normal.Composite(under, context.Field(new ProceduralField.Embers(
+               placed with { Travel = new Vector2(noise.DriftX, noise.DriftY) * seconds }, Embers, hot.IfNone(colors), context.Encoding, frame, Placement.Shares(context.Extent), Flame, Lean)), 1f, []))
            from shimmer in Flame.Traverse(flame =>
                from scaleX in ShortSideLength.Of(double.Max(0.032d, 0.14d * flame.Width) * context.Extent.ShortSide, context.Extent)
                from scaleY in ShortSideLength.Of(double.Max(0.06d, 0.24d * flame.Height) * context.Extent.ShortSide, context.Extent)
@@ -231,7 +202,7 @@ public sealed record NoiseTexture(float Warp = 0f, int Seed = 0) : IEffect<Noise
                select new PixelPass.Warped(input, [new WarpSample(new CoordinateMap.Displacement(
                    new Displacement.Turbulence(air, new Vector2(0.006f, 0.0026f), time.TotalSeconds, HashSeed.Of<Turbulence>(Seed)),
                    UnitPoint.Center.Vector, Sampling.Linear, (WrapMode.Clamp, WrapMode.Clamp)), Vector4.One)]) { Share = new VaryingNumber(1f, Coverage: Some(heat)) }).As()
-           select Some(shimmer.Match(
-               Some: backdrop => new EffectResult.Layer(context.Field(field)) { Backdrop = Some<PixelPass>(backdrop) },
-               None: () => incandescence.IsSome && Flame.IsNone ? context.Light(field) : context.Layer(field)));
+           select Some<EffectResult>(shimmer.Match(
+               Some: backdrop => new EffectResult.Layer(layer) { Backdrop = Some<PixelPass>(backdrop) },
+               None: EffectResult () => Incandescence.IsSome ? new EffectResult.Light(layer) : new EffectResult.Layer(layer)));
 }

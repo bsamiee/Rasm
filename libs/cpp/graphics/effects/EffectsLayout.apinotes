@@ -100,7 +100,6 @@ Tags:
     - { Name: shader_directional_blur, SwiftName: DirectionalBlurRecord }
     - { Name: shader_bokeh_blur, SwiftName: BokehBlurRecord }
     - { Name: shader_kuwahara, SwiftName: KuwaharaRecord }
-    - { Name: shader_bilateral, SwiftName: BilateralRecord }
     - { Name: shader_diffraction, SwiftName: DiffractionRecord }
     - { Name: shader_blur_stage, SwiftName: BlurStageRecord }
     - { Name: shader_blur_import, SwiftName: BlurImportRecord }
@@ -135,11 +134,6 @@ Tags:
 
     - { Name: shader_working_space, SwiftName: ColorWorkingSpace, EnumKind: CFClosedEnum }
     - { Name: shader_color_view, SwiftName: ColorViewRecord }
-    - Name: shader_clarity
-      SwiftName: ClarityRecord
-      Fields:
-          - { Name: spatial_sigma, SwiftName: spatialSigma }
-          - { Name: range_sigma, SwiftName: rangeSigma }
 
     # --- [MATERIALS]
 
@@ -349,11 +343,10 @@ Tags:
     - { Name: Star_drawing, SwiftName: StarDrawing }
     - { Name: population_emission, SwiftName: PopulationEmission }
     - { Name: population_relaxation, SwiftName: PopulationRelaxation }
+    - { Name: population_lens, SwiftName: PopulationLens }
+    - { Name: population_wind, SwiftName: PopulationWind }
     - { Name: population_sprite, SwiftName: PopulationSprite }
     - { Name: Population_layer, SwiftName: PopulationLayer }
-    - { Name: shader_noise_field, SwiftName: NoiseFieldRecord }
-    - { Name: shader_plasma_bands, SwiftName: PlasmaBandsRecord }
-    - { Name: shader_plasma_field, SwiftName: PlasmaFieldRecord }
     - Name: shader_lightning
       SwiftName: LightningRecord
       Fields:
@@ -361,6 +354,7 @@ Tags:
           - { Name: glow_gain, SwiftName: glowGain }
           - { Name: units_per_point, SwiftName: unitsPerPoint }
     - { Name: shader_bokeh_field, SwiftName: BokehFieldRecord }
+    - { Name: shader_population_field, SwiftName: PopulationFieldRecord }
     - Name: shader_pattern_grid
       SwiftName: PatternGridRecord
       Fields:

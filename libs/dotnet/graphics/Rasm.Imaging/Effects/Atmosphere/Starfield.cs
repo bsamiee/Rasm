@@ -3,6 +3,7 @@ using System.ComponentModel.DataAnnotations;
 using System.Numerics;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
+using Rasm.Imaging.Shading;
 using Rasm.Skia.Editing.Properties;
 using Rasm.Skia.Editing.Quantities;
 using Rasm.Skia.Editing.Values;
@@ -57,6 +58,8 @@ public sealed record StarInstrument(
     [Description("Points averaged over each texel, along a side")]
     [Range(1, 32)]
     public int Samples { get; init; } = 8;
+
+    internal double Fringe => 2d * double.Sqrt((1d - Obstruction) / ((1d + Obstruction) * double.Pi * double.Pi * double.Pi));
 
     internal Fin<PixelPass> Spread
         => from valid in Fault.Unless(
@@ -325,7 +328,22 @@ public sealed record Starfield : IEffect<Starfield>, IDomains<Starfield> {
               let stars = placed with {
                   Elements = placed.Elements with { Travel = placed.Elements.Travel + Velocity * elapsed, Parallax = Parallax, Zoom = Flight is 0f ? Option<float>.None : Flight * elapsed },
               }
+              from seen in Fault.Unless(stars.Elements.Visits(level => Reach(stars.Elements, level, 1d / context.Extent.ShortSide)) <= ShadingTypes.metal_scatter_visits,
+                  ImagingReason.Range, (Stars, HaloRadius, SpikeLength, Floor))
               let field = new ProceduralField.Starfield(
                   this, stars, colors, spread, clouds, nebulaMask.Flatten(), dustMask.Flatten(), context.Encoding, Placement.Frame(context.Extent), Placement.Shares(context.Extent))
               select Some(SkyExposure is 0f ? context.Light(field) : context.Layer(field));
+
+    private double Reach(PointScatter stars, int level, double pixel) {
+        double size = stars.Largest(level);
+        double light = double.Tau * size * size * stars.Brightest(level);
+        double width = double.Hypot(size, pixel);
+        double lit = Points * 0.5d * double.Pi * SpikeLength * double.Sqrt(double.Tau) * SpikeWidth * size;
+        double core = width * double.Sqrt(2d * double.Log(Above((1d - Halo - Spikes) / (double.Tau * width * width)))) + pixel;
+        double halo = HaloRadius * double.Sqrt(double.Pow(Above(Halo * (HaloFalloff - 1d) / (double.Pi * HaloRadius * HaloRadius)), 1d / HaloFalloff) - 1d);
+        double spike = lit > 0d ? SpikeLength * double.Sqrt(Above(Spikes / lit) - 1d) : 0d;
+        return Instrument.Map(held => double.Min(held.Field / View, held.Fringe * double.Sqrt(light / Floor)) + pixel).IfNone(double.Max(core, double.Max(halo, spike)));
+
+        double Above(double height) => double.Max(1d, light * height / Floor);
+    }
 }

@@ -2,6 +2,10 @@
 
 #include "../structure/flow.h"
 #include "finish.h"
+#include "../stage.h"
+#include "../structure/fractures.h"
+#include "../structure/layering.h"
+#include "../../shading/primitives.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -112,10 +116,10 @@ inline auto material_ground::mineral(const Surface_location at, const uint eleme
     enum Stream : uint { clouds = 1U, crystals };
     const Layered layers = foliation(at);
     const float blur = at.footprint();
-    const float cloudy = wander<5U>(layers.point.position() / float3(stretch, 1.0F, stretch), cloud, brownian, 1.0F, blur, branch(seed, clouds)).standard().x;
+    const Unevenness cloudy = wander<5U>(layers.point.position() / float3(stretch, 1.0F, stretch), cloud, brownian, 1.0F, blur, branch(seed, clouds)).uneven(0);
     const float own = normal_quantile(unit_draws(pcg(uint4(element, seed, 0U, 0U))).x);
     const float crystal = sparkle > 0.0F ? sparkle * wander<2U>(at.point, grain, 1.0F, 0.0F, blur, branch(seed, crystals)).shift.x : 0.0F;
-    const float load = share * layers.grade.x * (1.0F + straining * strain) * lognormal(clouding, cloudy) * lognormal(variety, own) + crystal;
+    const float load = share * layers.grade.x * (1.0F + straining * strain) * cloudy(clouding) * lognormal(variety, own) + crystal;
     return mingled(matrix, impurity, 1.0F - metal::exp(-metal::max(load, 0.0F)));
 }
 
@@ -136,13 +140,13 @@ inline auto material_flecks::cover(const Surface_location at) const -> float {
     };
     const auto merged = [&](const Fleck_cover held, const Fleck_cover placed, const Strewn_level level) {
         const auto outlined = [&] {
-            const float ragged = raggedness > 0.0F ? raggedness * level.size * wander<4U>(at.point, level.size, outline, outline, at.footprint(), branch(seed, outlines)).shift.x : 0.0F;
+            const float ragged = raggedness > 0.0F ? raggedness * level.size * metal::clamp(wander<4U>(at.point, level.size, outline, outline, at.footprint(), branch(seed, outlines)).shift.x, -0.5F, 0.5F) : 0.0F;
             return coverage(placed.edge + ragged, grading * level.size).value;
         };
         const float seen = placed.edge.value < level.size ? outlined() : 0.0F;
         return Fleck_cover{held.edge, held.share + (1.0F - held.share) * metal::mix(level.share * filled_share, seen, level.seen)};
     };
-    return strewn<3>({.share = share, .size = size, .least = least, .levels = levels}, at, seed, Fleck_cover{INFINITY, 0.0F}, painted, merged).share;
+    return strewn<3>({.share = share, .size = size, .least = least, .levels = levels, .stray = grading + raggedness}, at, seed, Fleck_cover{INFINITY, 0.0F}, painted, merged).share;
 }
 
 inline auto material_flecks::operator()(const Surface_state held) const -> Surface_state { return held.replaced(surfaced(body, held.surface), cover(held.stock) * opacity, 1U); }

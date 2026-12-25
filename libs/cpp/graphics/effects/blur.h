@@ -92,13 +92,7 @@ typedef struct shader_kuwahara {
     float eccentricity;
 } shader_kuwahara;
 
-typedef struct shader_bilateral {
-    float sigma;
-    float step;
-} shader_bilateral;
-
 static_assert(sizeof(shader_kuwahara) == 80U && alignof(shader_kuwahara) == 16U);
-static_assert(sizeof(shader_bilateral) == 8U && alignof(shader_bilateral) == 4U);
 
 // --- [OPTICS]
 

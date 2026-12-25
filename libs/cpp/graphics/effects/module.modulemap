@@ -37,6 +37,8 @@ module EffectsLayout {
     header "environment/clouds.h"
     header "environment/precipitation.h"
     header "environment/fire.h"
+    header "simulation/picture.h"
+    header "simulation/potential.h"
     header "environment/volumes.h"
     header "environment/water.h"
     header "simulation/simulation.h"

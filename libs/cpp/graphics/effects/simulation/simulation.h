@@ -9,7 +9,12 @@
 #include "neighbor_grid.h"
 #include "ocean.h"
 #include "particles.h"
+#include "picture.h"
+#include "potential.h"
 #include "waves.h"
+#include "../../shading/parameter.h"
+#include "../../shading/primitives.h"
+#include "domain.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -95,12 +100,17 @@ typedef struct simulation_scene {
 } simulation_scene;
 
 typedef struct simulation_drawing {
-    void* radiance MEANING("Image that receives light in cd/m2");
-    void* transmission MEANING("Image that receives the share of light behind that passes");
-    void* _Nullable depth MEANING("Image of depth in meters that hides what lies beyond it");
-    void* _Nullable deflection MEANING("Image that receives how far hot air bends each ray, in radians across and up");
+    fire_layer layer MEANING("Camera, light and matter. A fluid brings its own domain");
+    picture_grains grains;
     uint32_t light_cells PARAMETER("1", 1, simulation_most_light_cells, "Cells along the longest side of the grid that carries light from the flame to the smoke");
-    uint32_t reserved;
+    const simulation_fluid* _Nullable fluid;
+    const simulation_particles* _Nullable particles MEANING("Grains in the coordinates of the domain");
+    void* _Nullable target MEANING("Image that receives the finished picture in scene light, premultiplied");
+    void* _Nullable background MEANING("Image of what lies behind, which hot air bends");
+    void* _Nullable depth MEANING("Image of depth, coded as the view states, that hides what lies beyond it");
+    void* _Nullable radiance MEANING("Image that receives the light of fire and smoke alone, in cd/m2");
+    void* _Nullable transmission MEANING("Image that receives the share of light behind that fire and smoke let pass");
+    void* _Nullable deflection MEANING("Image that receives how far hot air bends each ray, in radians across and up");
 } simulation_drawing;
 
 typedef struct simulation_foam {
@@ -108,6 +118,20 @@ typedef struct simulation_foam {
     packed_float2 drift PARAMETER("m/s", -100.0F, 100.0F, "Way foam travels over the water");
     float half_life PARAMETER("s", 0.0F, __FLT_MAX__, "Time in which half the foam is gone. 0 keeps it on breaking crests alone");
 } simulation_foam;
+
+// --- [POTENTIAL]
+
+typedef struct simulation_potential {
+    potential_problem problem;
+    uint32_t cycles PARAMETER("1", 1, simulation_most_cycles, "Multigrid cycles. 8 leave under a thousandth of the error, whatever the mask") USUAL(4.0F, 10.0F);
+    uint32_t reserved;
+    void* _Nullable source MEANING("Picture of curvature asked of each channel, in 1/m2");
+    void* _Nullable slopes MEANING("Picture of slopes across and down to rise from, as of a normal map");
+    void* _Nullable guide MEANING("Picture whose changes from pixel to pixel the result repeats");
+    void* _Nullable mask MEANING("Coverage of what is solved, in its first value. The rest keeps the held picture");
+    void* _Nullable held MEANING("Picture the result meets at the rim of the mask, 0 where it is null");
+    void* result;
+} simulation_potential;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -135,9 +159,11 @@ typedef struct simulation_foam {
 
 [[gnu::nothrow]] MEANING("Volume texture that holds until the next call on the fluid, null before the first state and for openness where nothing stands") void* _Nullable simulation_fluid_field_read(const simulation_fluid* fluid, simulation_field field);
 
-[[gnu::nothrow]] simulation_status simulation_fluid_draw(simulation_fluid* fluid, const fire_layer* layer, const simulation_drawing* drawing, const simulation_error* _Nullable* _Nullable error);
-
 [[gnu::nothrow]] void simulation_fluid_destroy(simulation_fluid* _Nullable fluid);
+
+// --- [PICTURE]
+
+[[gnu::nothrow]] MEANING("Draws a fluid, its fire and grains in one picture, any of them left out") simulation_status simulation_draw(simulation_library* library, const simulation_drawing* drawing, const simulation_error* _Nullable* _Nullable error);
 
 // --- [PARTICLES]
 
@@ -178,6 +204,10 @@ typedef struct simulation_foam {
 [[gnu::nothrow]] MEANING("Array texture of foam, null after an advance without foam") void* _Nullable simulation_ocean_foam_read(const simulation_ocean* ocean);
 
 [[gnu::nothrow]] void simulation_ocean_destroy(simulation_ocean* _Nullable ocean);
+
+// --- [POTENTIAL]
+
+[[gnu::nothrow]] MEANING("Solves for the smoothest picture of a stated curvature: domes under a mask, height from slopes, seamless fills, tone from gradients") simulation_status simulation_potential_solve(simulation_library* library, const simulation_potential* potential, const simulation_error* _Nullable* _Nullable error);
 
 // --- [NEIGHBORS]
 

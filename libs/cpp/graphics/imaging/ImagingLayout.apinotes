@@ -162,29 +162,20 @@ Tags:
     - { Name: Range_parameters, SwiftName: ColorRangeParameters }
     - { Name: Cdl_parameters, SwiftName: CDLParameters }
     - { Name: Signal_color, SwiftName: SignalColor }
-    - Name: Hatch_geometry
-      SwiftName: HatchGeometry
+    - Name: Overlay
+      SwiftName: OverlayParameters
       Fields:
-          - { Name: filter_width, SwiftName: filterWidth }
-    - Name: Contours_parameters
-      SwiftName: ContoursParameters
-      Fields:
-          - { Name: burn_stops, SwiftName: burnStops }
+          - { Name: origin_width, SwiftName: originWidth }
           - { Name: line_width, SwiftName: lineWidth }
-          - { Name: zero_width, SwiftName: zeroWidth }
-          - { Name: line_opacity, SwiftName: lineOpacity }
-          - { Name: hatch_pitch, SwiftName: hatchPitch }
-          - { Name: burn_opacity, SwiftName: burnOpacity }
-          - { Name: hatch_geometry, SwiftName: hatchGeometry }
-          - { Name: reference_light, SwiftName: referenceLight }
-    - Name: Isolation_parameters
-      SwiftName: IsolationParameters
-      Fields:
-          - { Name: line_width, SwiftName: lineWidth }
-          - { Name: outline_opacity, SwiftName: outlineOpacity }
-          - { Name: hatch_pitch, SwiftName: hatchPitch }
+          - { Name: above_opacity, SwiftName: aboveOpacity }
+          - { Name: below_opacity, SwiftName: belowOpacity }
+          - { Name: kept_from, SwiftName: keptFrom }
+          - { Name: hatched_from, SwiftName: hatchedFrom }
           - { Name: hatch_opacity, SwiftName: hatchOpacity }
-          - { Name: hatch_geometry, SwiftName: hatchGeometry }
+          - { Name: hatch_phase, SwiftName: hatchPhase }
+          - { Name: hatch_duty, SwiftName: hatchDuty }
+          - { Name: hatch_filter, SwiftName: hatchFilter }
+          - { Name: hatch_wave, SwiftName: hatchWave }
     - Name: Tone_curve_parameters
       SwiftName: ToneCurveParameters
       Fields:
@@ -346,6 +337,8 @@ Tags:
     - { Name: Isoline_band, SwiftName: IsolineBandParameters }
     - { Name: Guide_light, SwiftName: GuideLightParameters }
     - { Name: Guided_average, SwiftName: GuidedAverageParameters }
+    - { Name: Nearby_guided, SwiftName: NearbyGuidedParameters }
+    - { Name: Nearby_tone, SwiftName: NearbyToneParameters }
     - { Name: Airlight, SwiftName: AirlightParameters }
     - { Name: Depth_veil, SwiftName: DepthVeilParameters }
     - Name: Haze
@@ -742,9 +735,8 @@ Tags:
           - { Name: mortar_size, SwiftName: mortarSize }
           - { Name: color_spread, SwiftName: colorSpread }
     - { Name: Color_field_layer, SwiftName: ColorFieldLayer }
-    - { Name: Surface_parameters, SwiftName: SurfaceParameters }
+    - { Name: Glass_texture, SwiftName: GlassTextureParameters }
     - { Name: Surface_raindrops_parameters, SwiftName: RaindropSurfaceParameters }
-    - { Name: Surface_frosted_parameters, SwiftName: FrostedSurfaceParameters }
     - { Name: Bolt_limit, SwiftName: BoltLimit, EnumKind: CFClosedEnum }
     - { Name: Noise_mask_domain_code, SwiftName: NoiseMaskDomain, EnumKind: CFClosedEnum }
     - { Name: Noise_mask_limit, SwiftName: NoiseMaskLimit, EnumKind: CFClosedEnum }
@@ -760,13 +752,22 @@ Tags:
       SwiftName: ShapeCopies
       Fields:
           - { Name: size_spread, SwiftName: sizeSpread }
-    - Name: Noise_layer
-      SwiftName: NoiseLayer
+    - Name: Cloud_layer
+      SwiftName: CloudLayer
       Fields:
-          - { Name: warp_basis, SwiftName: warpBasis }
-          - { Name: has_vortex_shape, SwiftName: hasVortexShape }
-          - { Name: envelope_reciprocal, SwiftName: envelopeReciprocal }
-          - { Name: has_extinction, SwiftName: hasExtinction }
+          - { Name: bend_reach, SwiftName: bendReach }
+          - { Name: vortex_radius, SwiftName: vortexRadius }
+          - { Name: vortex_twist, SwiftName: vortexTwist }
+          - { Name: vortex_tunnel, SwiftName: vortexTunnel }
+          - { Name: vortex_turns, SwiftName: vortexTurns }
+          - { Name: vortex_arms, SwiftName: vortexArms }
+          - { Name: toward_light, SwiftName: towardLight }
+    - { Name: Flame_limit, SwiftName: FlameLimit, EnumKind: CFClosedEnum }
+    - { Name: Flame, SwiftName: FlameParameters }
+    - Name: Embers
+      SwiftName: EmberParameters
+      Fields:
+          - { Name: halo_reach, SwiftName: haloReach }
 
     # --- [RELIEF]
 

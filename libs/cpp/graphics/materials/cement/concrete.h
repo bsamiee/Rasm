@@ -3,6 +3,10 @@
 #include "../aggregates/minerals.h"
 #include "../layouts/joints.h"
 #include "../layouts/units.h"
+#include "../../shading/primitives.h"
+#include "../aggregates/packing.h"
+#include "../stage.h"
+#include "../structure/fractures.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -203,18 +207,20 @@ inline auto material_concrete_form::operator()(const Surface_state held) const -
             const Dual<2> bent = along(broken_face({.amplitude = 3.0F * ring, .reach = 12.0F * ring, .hurst = 0.6F, .ductility = 1.0F}, grown, key), grown);
             const Dual<2> across = plane_axis(stock, float2(0.0F, 1.0F));
             const Dual<2> lengthwise = plane_axis(stock, float2(1.0F, 0.0F));
-            const bool knotted = knot_spacing > 0.0F;
-            const float place = knotted ? metal::floor(lengthwise.value / knot_spacing) : 0.0F;
-            const float4 spot = unit_draws(pcg(uint4(key, as_type<uint>(int(place)), 7U, 9U)));
-            const float size = knot * metal::mix(smallest, 1.0F, spot.z);
-            const Dual<2> x = (lengthwise - (place + metal::mix(margin, 1.0F - margin, spot.x)) * knot_spacing) * (slender / size);
-            const Dual<2> y = (across - across.value + panel.local.y - (2.0F * spot.y - 1.0F) * panel.half_extent.y) * (1.0F / size);
-            const Dual<2> radius = sqrt(x * x + y * y + heart);
-            const Dual<2> pushed = knotted ? y * exp(radius * -recovery) * (swerve * size) : Dual<2>();
-            const Dual<2> rings = line_noise((across + bent - pushed) * (1.0F / ring) + trunks.x * standard, key);
-            const Dual<2> fibers = line_noise((across + bent) * (1.0F / (fiber * ring)) + trunks.y * standard, key + 1U);
-            const Dual<2> eye = knotted ? coverage(radius - rim, bark) : Dual<2>();
-            return mix(rings + fibers * fibrous, line_noise(radius * growth_rings, key + 2U), eye);
+            const auto ringed = [&](const Dual<2> pushed) {
+                const Dual<2> rings = line_noise((across + bent - pushed) * (1.0F / ring) + trunks.x * standard, key);
+                return rings + line_noise((across + bent) * (1.0F / (fiber * ring)) + trunks.y * standard, key + 1U) * fibrous;
+            };
+            const auto knotted = [&] {
+                const float place = metal::floor(lengthwise.value / knot_spacing);
+                const float4 spot = unit_draws(pcg(uint4(key, as_type<uint>(int(place)), 7U, 9U)));
+                const float size = knot * metal::mix(smallest, 1.0F, spot.z);
+                const Dual<2> x = (lengthwise - (place + metal::mix(margin, 1.0F - margin, spot.x)) * knot_spacing) * (slender / size);
+                const Dual<2> y = (across - across.value + panel.local.y - (2.0F * spot.y - 1.0F) * panel.half_extent.y) * (1.0F / size);
+                const Dual<2> radius = sqrt(x * x + y * y + heart);
+                return mix(ringed(y * exp(radius * -recovery) * (swerve * size)), line_noise(radius * growth_rings, key + 2U), coverage(radius - rim, bark));
+            };
+            return knot_spacing * knot > 0.0F ? knotted() : ringed(Dual<2>());
         };
         const Dual<2> print = grain > 0.0F || thirst != 0.0F ? wood() : Dual<2>();
         const auto kerfed = [&]() -> Dual<2> {

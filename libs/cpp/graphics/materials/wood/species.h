@@ -1,6 +1,9 @@
 #pragma once
 
 #include "surfaces.h"
+#include "../../shading/parameter.h"
+#include "../structure/layering.h"
+#include "log.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 

@@ -2,11 +2,13 @@
 
 #include "../../shading/parameter.h"
 #include "../../shading/projections.h"
+#include "../../shading/transport.h"
 #include "particles.h"
+#include "../../shading/primitives.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { picture_widest_grain = 32, picture_longest_streak = 2048, picture_most_side = 16384 };
+enum { picture_widest_grain = 32, picture_widest_row = 48, picture_longest_streak = 1024, picture_most_side = 16384 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

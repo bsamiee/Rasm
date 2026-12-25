@@ -63,10 +63,10 @@ public sealed record MaterialListing(string Digest, ImmutableArray<MaterialStage
     public Option<MaterialStage> Stage(string name) => (toSeq(Stages) + toSeq(Parts)).Find(stage => string.Equals(stage.Name, name, StringComparison.Ordinal));
 
     internal static TRecord Preset<TRecord>(string name) where TRecord : unmanaged {
-        MaterialStage stage = Current.Stage(typeof(TRecord).Name).ValueUnsafe()!;
+        MaterialStage stage = Current.Stage(typeof(TRecord).Name).IfNone(static () => throw new MissingManifestResourceException(typeof(TRecord).Name));
         ImmutableDictionary<string, ImmutableArray<double>> values = stage.Presets.First(held => string.Equals(held.Name, name, StringComparison.Ordinal)).Values;
         byte[] record = new byte[stage.Size];
-        _ = toSeq(stage.Parameters).Iter(parameter => values.GetValueOrDefault(parameter.Path, []).AsSpan() switch {
+        _ = toSeq(stage.Parameters).Fold(unit, (_, parameter) => values.GetValueOrDefault(parameter.Path, []).AsSpan() switch {
             [] => unit,
             var lanes => parameter.Scalar switch {
                 material_scalar.float32 => Stored<float>(lanes, record.AsSpan(parameter.Offset)),

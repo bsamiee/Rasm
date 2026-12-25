@@ -27,7 +27,7 @@ target_frameworks(${PROJECT_NAME} PRIVATE Foundation Metal)
 
 target_metallib(
     ${PROJECT_NAME}
-    SOURCES combustion.metal fluids.metal neighbor_grid.metal ocean.metal particles.metal pressure.metal waves.metal ../environment/fire.metal
+    SOURCES combustion.metal fluids.metal neighbor_grid.metal ocean.metal particles.metal picture.metal potential.metal pressure.metal waves.metal ../environment/fire.metal
     INCLUDE_TARGETS rasm-effects-layouts
 )
 

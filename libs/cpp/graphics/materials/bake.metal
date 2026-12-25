@@ -13,6 +13,7 @@ struct Field_level {
 
     Field_level(const Dual<2> seen)
         : Field_level(seen, float4(seen.value)) {}
+
     Field_level(const Dual<2> seen, const float4 each)
         : level(seen), lanes(each) {}
 };
@@ -105,31 +106,25 @@ auto own_share(const device float* const cuts, const constant Material_region& r
     const material_placement placement = region.placement;
     const uint2 extent = extent_of(region);
     const float2 period = placement.texel * metal::select(float2(0.0F), float2(extent), wraps(region.domain, metal_wrap_mode_code_periodic));
-    const auto stated = [&] { return region.footprint > 0.0F ? planar(positions.read(texel.pixel).xyz, region.footprint) : surface_steps(positions, texel.pixel, positions.read(texel.pixel), same_chart(charts, texel.pixel)); };
+    const auto stated = [&] {
+        return region.footprint > 0.0F ? planar(positions.read(texel.pixel).xyz, region.footprint)
+                                       : surface_steps(positions, texel.pixel, positions.read(texel.pixel), same_chart(charts, texel.pixel));
+    };
     const auto flat = [&] { return planar(float3(shading::sample_position(texel.pixel + extent * uint2(region.continued.x, region.continued.y)) * placement.texel, 0.0F), placement.texel); };
     after[texel.index] = unformed(placed(metal::is_null_texture(positions) ? flat() : stated(), placement), {.sky = float4(0.0F, 0.0F, 1.0F, 1.0F)}, period);
 }
 
-[[kernel]] void material_varied(const device uint* record [[buffer(0)]],
-    constant Material_region& region [[buffer(2)]],
+[[kernel]] void material_varied(constant Material_region& region [[buffer(2)]],
     const device Surface_state* before [[buffer(3)]],
-    const device material_varying* controls [[buffer(4)]],
-    device uint* records [[buffer(5)]],
+    const device material_varying& control [[buffer(4)]],
+    device uint* values [[buffer(5)]],
     device Dual<2>* shares [[buffer(6)]]) {
     const Texel texel{region};
-    const Surface_state held = before[texel.index];
-    device uint* const own = records + texel.index * region.words;
-    each(Steps<material_most_words>(region.words), [&](const uint word) { own[word] = record[word]; });
-    shares[texel.index] = Dual<2>(as_type<float>(record[0]));
-    each(Steps<material_most_controls>(region.controls), [&](const uint index) {
-        const device material_varying& control = controls[index];
-        const Field_level share = field_share(control.field, before[texel.index], held, region, texel.pixel);
-        const float4 value = metal::mix(float4(control.least), float4(control.most), share.lanes);
-        const uint4 stored = control.scalar == material_scalar_float32 ? as_type<uint4>(value) : as_type<uint4>(int4(metal::rint(value)));
-        const uint first = control.offset / sizeof(uint);
-        each(Steps<4U>(control.lanes), [&](const uint lane) { first + lane < region.words ? void(own[first + lane] = stored[lane]) : void(); });
-        first == 0U ? void(shares[texel.index] = share.level * (control.most.x - control.least.x) + control.least.x) : void();
-    });
+    const Field_level share = field_share(control.field, before[texel.index], before[texel.index], region, texel.pixel);
+    const float4 value = metal::mix(float4(control.least), float4(control.most), share.lanes);
+    const uint4 stored = control.scalar == material_scalar_float32 ? as_type<uint4>(value) : as_type<uint4>(int4(metal::rint(value)));
+    each(Steps<4U>(control.lanes), [&](const uint lane) { values[texel.index * region.words + region.word + lane] = stored[lane]; });
+    region.led != 0U ? void(shares[texel.index] = share.level * (control.most.x - control.least.x) + control.least.x) : void();
 }
 
 [[kernel]] void material_surrounded(metal::texture2d<float, metal::access::read> sky [[texture(0)]],
@@ -144,7 +139,15 @@ auto own_share(const device float* const cuts, const constant Material_region& r
     const float2 at = shading::sample_position(texel.pixel);
     const auto read = [&](const auto image, const auto absent) { return metal::is_null_texture(image) ? absent : image.read(texel.pixel); };
     const auto surrounded = [&](const Dual<2> loose, const Dual<2> water, const Dual<2> worn) -> Surface_surroundings {
-        return {.sky = read(sky, float4(0.0F, 0.0F, 1.0F, 1.0F)), .convexity = read(curvature, float4(0.0F)).xy, .runoff = read(runoff, float4(0.0F)).xy, .loose = loose, .water = water, .worn = worn, .region = read(regions, uint4(0U)).x};
+        return {
+            .sky = read(sky, float4(0.0F, 0.0F, 1.0F, 1.0F)),
+            .convexity = read(curvature, float4(0.0F)).xy,
+            .runoff = read(runoff, float4(0.0F)).xy,
+            .loose = loose,
+            .water = water,
+            .worn = worn,
+            .region = read(regions, uint4(0U)).x
+        };
     };
     const auto weathered = [&] {
         const auto levels = image_duals(ground, region.domain, at);
@@ -154,10 +157,8 @@ auto own_share(const device float* const cuts, const constant Material_region& r
     states[texel.index] = states[texel.index].with<&Surface_state::surroundings>(found).raised(-found.worn);
 }
 
-[[kernel]] void material_closed(const device float* cuts [[buffer(0)]],
-    constant Material_region& region [[buffer(2)]],
-    device Surface_state* own [[buffer(4)]],
-    const device Surface_state* continuation [[buffer(5)]]) {
+[[kernel]] void material_closed(
+    const device float* cuts [[buffer(0)]], constant Material_region& region [[buffer(2)]], device Surface_state* own [[buffer(4)]], const device Surface_state* continuation [[buffer(5)]]) {
     const Texel texel{region};
     const Dual<2> share = own_share(cuts, region, texel.pixel + extent_of(region) * uint2(region.continued.x, region.continued.y));
     const auto continued = [&]() -> Surface_state { return share.value > 0.0F ? blended(continuation[texel.index], own[texel.index], share) : continuation[texel.index]; };
@@ -178,9 +179,8 @@ auto own_share(const device float* const cuts, const constant Material_region& r
 }
 
 template <typename Channel>
-[[kernel]] void material_export(metal::texture2d<Channel, metal::access::write> output [[texture(0)]],
-    metal::texture2d_array<float, metal::access::read> rows [[texture(1)]],
-    constant Material_region& region [[buffer(2)]]) {
+[[kernel]] void material_export(
+    metal::texture2d<Channel, metal::access::write> output [[texture(0)]], metal::texture2d_array<float, metal::access::read> rows [[texture(1)]], constant Material_region& region [[buffer(2)]]) {
     const Texel texel{region};
     const float4 value = property_value([&](const uint row) { return rows.read(texel.stored, material_row_slice(region.rows, row)); }, region.property);
     if constexpr (metal::is_same_v<Channel, uint>) {
@@ -195,19 +195,16 @@ INSTANTIATE_KERNEL("material_export_counts", material_export, uint);
 
 // --- [TILES]
 
-[[kernel]] void material_difference(constant Material_region& region [[buffer(2)]],
-    const device Surface_state* own [[buffer(3)]],
-    const device Surface_state* continuation [[buffer(4)]],
-    device float* costs [[buffer(5)]]) {
+[[kernel]] void material_difference(
+    constant Material_region& region [[buffer(2)]], const device Surface_state* own [[buffer(3)]], const device Surface_state* continuation [[buffer(4)]], device float* costs [[buffer(5)]]) {
     const Texel texel{region};
     const uint2 place = cut_place(region, texel.pixel);
     const material_texel a = texel_of(own[texel.index], 1.0F);
     const material_texel b = texel_of(continuation[texel.index], 1.0F);
     const auto squared = [](const auto difference) { return metal::length_squared(float4(difference)); };
     const float step = (a.coat_height - b.coat_height) / (region.feather * region.placement.texel);
-    costs[place.y * region.cut.x + place.x] =
-        squared(a.surface.base * a.surface.base.a - b.surface.base * b.surface.base.a) + squared(a.surface.conductor - b.surface.conductor)
-        + squared(float4(float2(a.coat_slope) - float2(b.coat_slope), step, a.surface.roughness - b.surface.roughness));
+    costs[place.y * region.cut.x + place.x] = squared(a.surface.base * a.surface.base.a - b.surface.base * b.surface.base.a) + squared(a.surface.conductor - b.surface.conductor)
+                                              + squared(float4(float2(a.coat_slope) - float2(b.coat_slope), step, a.surface.roughness - b.surface.roughness));
 }
 
 [[kernel, max_total_threads_per_threadgroup(material_cut_columns)]] void material_cut(constant Material_region& region [[buffer(2)]],
@@ -232,10 +229,7 @@ INSTANTIATE_KERNEL("material_export_counts", material_export, uint);
     });
 }
 
-[[kernel]] void material_cut_traced(device float* cuts [[buffer(0)]],
-    constant Material_region& region [[buffer(2)]],
-    device uint& place [[buffer(3)]],
-    const device uchar* moves [[buffer(4)]]) {
+[[kernel]] void material_cut_traced(device float* cuts [[buffer(0)]], constant Material_region& region [[buffer(2)]], device uint& place [[buffer(3)]], const device uchar* moves [[buffer(4)]]) {
     const uint width = region.cut.x;
     const uint last = region.cut.y - 1U;
     place = fold(Steps<material_cut_rows>(region.extent.y), region.first.y == 0U ? width / 2U : place, [&](const uint index, const uint across) {

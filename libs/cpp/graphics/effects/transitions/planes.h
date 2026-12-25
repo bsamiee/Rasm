@@ -23,11 +23,13 @@ struct Solid_hit {
         const bool entered = rate < 0.0F && at > near;
         const bool left = rate > 0.0F && at < far;
         const bool missed = rate == 0.0F && gap < 0.0F;
-        return {metal::select(normal, plane, bool3(entered)),
+        return {
+            metal::select(normal, plane, bool3(entered)),
             metal::select(near, at, entered),
             metal::select(metal::select(far, at, left), -INFINITY, missed),
             metal::select(slant, float2(metal::abs(1.0F / rate)), bool2(entered, left)),
-            metal::select(face, id, entered)};
+            metal::select(face, id, entered)
+        };
     }
 
     auto between(const shading::Ray_segment ray, const float3 plane, const float2 distances, const uint2 faces) const -> Solid_hit {
@@ -45,16 +47,18 @@ struct Bounds_pass {
     float along;
     float radius;
     float margin;
+    float sweep;
 };
 
 struct Solid_bounds {
     float3 center;
     float radius;
+    float sweep = 0.0F;
 
     auto passed(const shading::Ray_segment ray) const -> Bounds_pass {
         const float3 offset = center - ray.origin;
         const float along = metal::dot(offset, ray.direction) / metal::length_squared(ray.direction);
-        return {along, radius, radius - metal::distance(offset, along * ray.direction)};
+        return {along, radius, radius - metal::distance(offset, along * ray.direction), sweep};
     }
 };
 
@@ -107,6 +111,8 @@ struct Lamp {
     auto slide(const float height) const -> float2 { return direction.xy * travel(height); }
 
     auto blur(const float distance, const float footprint) const -> float { return metal::max(distance, 0.0F) * radius + footprint; }
+
+    auto reached(const Bounds_pass pass, const float footprint) const -> float { return pass.margin + blur(pass.along + pass.radius, footprint + pass.sweep); }
 
     auto shaded(const float margin, const float distance, const float footprint) const -> float { return depth * metal::smoothstep(-1.0F, 1.0F, margin / blur(distance, footprint)); }
 };
@@ -187,9 +193,10 @@ static inline auto shaded(const Walk walk, const Lamp lamp, const float3 point, 
         const auto cast = [&] {
             const Solid_hit hit = solid.cut(ray);
             const float distance = metal::clamp(hit.closest(), pass.along - pass.radius, farthest);
-            return distance > 0.0F ? lamp.shaded(metal::min(hit.margin(), pass.margin), distance, footprint) : 0.0F;
+            const float hidden = metal::saturate(0.5F * solid.breadth(lamp.direction) / lamp.blur(distance, footprint + pass.sweep));
+            return distance > 0.0F ? hidden * lamp.shaded(metal::min(hit.margin(), pass.margin), distance, footprint + pass.sweep) : 0.0F;
         };
-        return farthest > 0.0F && pass.margin > -lamp.blur(farthest, footprint) ? metal::max(held, cast()) : held;
+        return farthest > 0.0F && lamp.reached(pass, footprint) > 0.0F ? metal::max(held, cast()) : held;
     });
 }
 
@@ -246,6 +253,8 @@ struct Prism {
 
     auto bounds() const -> Solid_bounds { return {center, metal::length(float2(form->swing, form->half_size.y))}; }
 
+    auto breadth(const float3) const -> float { return 2.0F * form->apothem; }
+
     auto cut(const shading::Ray_segment ray) const -> Solid_hit {
         const shading::Ray_segment local{ray.origin - center, ray.direction};
         const float2 depths = form->half_size.x * form->half_turn.y + float2(1.0F, -1.0F) * form->apothem * form->half_turn.x;
@@ -301,7 +310,9 @@ inline auto shader_prism_transition::operator()(const Transition_location at, co
         const float crowd = metal::any(form.count > 1.0F) ? metal::saturate((-away - found.point.z) / (-away - wall)) : 0.0F;
         return lit(light, found.hit.face == 2U ? side : print(picture), found.hit.normal, view, 1.0F - occluded(found.point, found.hit.normal), 1.0F - light.shadow * crowd);
     };
-    const Eye_ray sight = Eye_ray::through(at, Eye_ray::clear_of(lift + form.swing - form.apothem, perspective), at.jitter);
+    const float walked = 2.0F * float(Cell_path::most_slices / 2U) * metal::min(form.half_size.x, form.half_size.y);
+    const float steepest = walked / (metal::length(frame_half) * (lift + 2.0F * form.swing));
+    const Eye_ray sight = Eye_ray::through(at, metal::min(Eye_ray::clear_of(lift + form.swing - form.apothem, perspective), steepest), at.jitter);
     const shading::Ray_segment falling = sight.falling(1.0F + top + away);
     const Traced<Prism> found = nearest<Prism>(along(falling, float2(top, low), at.step().y), falling);
     const auto background = [&] {
@@ -334,6 +345,8 @@ struct Panel {
     auto across() const -> float2 { return float2(-heading.y, heading.x); }
 
     auto bounds() const -> Solid_bounds { return {origin + 0.5F * (size.x * along - size.z * normal), metal::length(float3(0.5F * size.x, size.y, 0.5F * size.z))}; }
+
+    auto breadth(const float3 direction) const -> float { return size.z + metal::abs(metal::dot(normal, direction)) * size.x; }
 
     auto cut(const shading::Ray_segment ray) const -> Solid_hit {
         const shading::Ray_segment local{ray.origin - origin, ray.direction};
@@ -496,7 +509,7 @@ inline auto shader_page_transition::operator()(const Transition_location at, con
     return page.reach(top.xy) >= page.line && page.inset(page.over(top)) >= 0.0F ? turned_over()
            : held(upper)                                                         ? shaped(upper, 1.0F)
            : held(lower)                                                         ? shaped(lower, -1.0F)
-                                                                                 : page.reach(sight.point) >= page.line                                      ? flat(pictures.first)
+           : page.reach(sight.point) >= page.line                                ? flat(pictures.first)
                                                                                  : flat(pictures.second);
 }
 

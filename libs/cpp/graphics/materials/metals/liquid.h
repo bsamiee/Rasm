@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../stage.h"
+#include "../../shading/primitives.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 

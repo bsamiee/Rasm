@@ -1,6 +1,9 @@
 #pragma once
 
 #include "growth.h"
+#include "../../shading/primitives.h"
+#include "../stage.h"
+#include "fronts.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -18,14 +21,14 @@ typedef struct ROLE(wear, 0.3F) material_leaks {
     float spreading PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Half width a run gains over the distance it fell") USUAL(0.0F, 0.05F);
     float thickness PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Thickness left at the source of a full run") USUAL(0.000001F, 0.0005F);
     float fall PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Direction water runs in, 1.5708 down the picture");
-    uint32_t reserved;
+    uint32_t reserved[3];
     STAGE
 #ifdef __METAL_VERSION__
     auto over(const struct Surface_state held, const struct Surface_state source) const -> struct Surface_state;
 #endif
 } material_leaks;
 
-static_assert(sizeof(material_leaks) == 208U);
+static_assert(sizeof(material_leaks) == 256U);
 
 #ifdef __METAL_VERSION__
 
@@ -66,7 +69,7 @@ inline auto material_leaks::over(const Surface_state held, const Surface_state s
             });
         });
         const Dual<2> depth = load * thickness;
-        const Deposit left{max(depth - held.surroundings.worn, 0.0F), age * load.value, 0.0F, 0.0F};
+        const Deposit left{max(depth - held.surroundings.worn, 0.0F), age * load.value, {}, 0.0F};
         return held.replaced(laid(held.surface, matter, left), 1.0F, held.constituent).raised(depth).with<&Surface_state::deposit>(metal::max(held.deposit, 1.0F - metal::exp(-left.depth.value * matter.scattering)));
     };
     return metal::min(age, sources.sites.spacing) > 0.0F ? run() : held;

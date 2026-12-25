@@ -1,6 +1,8 @@
 #pragma once
 
 #include "spot_colors.h"
+#include "../../shading/parameter.h"
+#include "../../shading/primitives.h"
 #ifdef __METAL_VERSION__
 #include "../../shading/dual.h"
 #include "../../shading/microfacet.h"

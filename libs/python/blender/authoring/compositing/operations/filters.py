@@ -4,7 +4,7 @@ from collections.abc import Iterator, Mapping
 from functools import reduce
 from itertools import starmap
 from types import MappingProxyType
-from typing import Final, Literal
+from typing import Annotated, Final, Literal
 
 import bpy
 from expression import Some
@@ -36,7 +36,7 @@ HIGHLIGHTS: Final = Interface(
 class Lifting(msgspec.Struct, frozen=True, kw_only=True):
     """Sums over runs of pixels that double each pass, and the part of a bin still to add."""
 
-    block: Expr
+    block: Annotated[Expr, bpy.types.NodeSocketColor]
     total: Expr
     cursor: Expr
     remaining: Expr
@@ -225,7 +225,7 @@ def block_mean(frame: FrameSpace, source: Expr, length: Scalar) -> Expr:
                 step=held.step * 2.0,
             )
 
-        start = Lifting(block=image.at(image.socket, bpy.types.NodeSocketColor), total=rgba(0.0, 0.0, 0.0, 0.0), cursor=lower[axis], remaining=count[axis], step=positive(1.0))
+        start = Lifting(block=image, total=rgba(0.0, 0.0, 0.0, 0.0), cursor=lower[axis], remaining=count[axis], step=positive(1.0))
         finished = repeat_zone(iterations, start, lifted)
         reciprocal = math("DIVIDE", 1.0, count[axis])
         return rgba(*(finished.total[channel] * reciprocal for channel in channels))

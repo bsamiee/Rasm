@@ -70,7 +70,7 @@ static inline auto strip_coverage(const float position, const float footprint, c
     const auto overlap = [&](const float at, const float length) { return metal::max(0.0F, metal::min(length, edges.y - at) - metal::max(0.0F, edges.x - at)) / length; };
     return duty <= 0.0F || duty >= 1.0F ? duty
            : footprint > 0.0F           ? metal::saturate(periodic_box_average(position - metal::round(position) + 0.5F, footprint, duty, 1.0F, overlap))
-                                        : float(periodic_distance(position) <= 0.5F * duty);
+                                        : float(metal::fract(position + 0.5F * duty) < duty);
 }
 
 // --- [ISOLINES]

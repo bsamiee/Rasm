@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -39,14 +40,16 @@ TEST_CASE("Heights return from the normals they shaded on a tile of any size, an
         const auto normals = passes.target();
         const auto heights = image.plane(width, height, [&](std::size_t x, std::size_t y) { return std::array{static_cast<float>(signal(x, y)), 0.0F, 0.0F, 1.0F}; });
         std::vector rises{passes.target()};
-        std::vector steps{step("height_normals", image.extent, {{.index = 0U, .texture = normals}, {.index = 1U, .texture = heights}, {.index = 2U, .texture = passes.target()}}, metric),
-            step("relief_rises", image.extent, {{.index = 0U, .texture = rises.front()}, {.index = 1U, .texture = normals}}, metric)};
-        while (rises.back().width * rises.back().height > 1U) {
+        std::vector steps{
+            step("height_normals", image.extent, {{.index = 0U, .texture = normals}, {.index = 1U, .texture = heights}, {.index = 2U, .texture = passes.target()}}, metric),
+            step("relief_rises", image.extent, {{.index = 0U, .texture = rises.front()}, {.index = 1U, .texture = normals}}, metric)
+        };
+        std::ranges::for_each(std::views::indices(std::bit_width(std::max(width, height) - 1U)), [&](auto) {
             const auto extent = MTLSizeMake((rises.back().width + 1U) / 2U, (rises.back().height + 1U) / 2U, 1U);
             const auto reduced = passes.target(extent);
             steps.push_back(step("relief_rises_reduced", extent, {{.index = 0U, .texture = reduced}, {.index = 1U, .texture = rises.back()}}));
             rises.push_back(reduced);
-        }
+        });
         const auto solved = std::ranges::fold_left(rises | std::views::reverse, image.solid({}), [&](id<MTLTexture> coarse, id<MTLTexture> rise) {
             const auto extent = MTLSizeMake(rise.width, rise.height, 1U);
             const auto made = passes.target(extent);
@@ -54,12 +57,10 @@ TEST_CASE("Heights return from the normals they shaded on a tile of any size, an
             return made;
         });
         const auto relaxation = image.uniform(Relief_relaxation{.domain = domain, .relaxation = 0.8F});
-        const auto relaxed = std::ranges::fold_left(std::views::iota(0, 8), solved, [&](id<MTLTexture> held, int) {
+        const auto relaxed = std::ranges::fold_left(std::views::indices(8), solved, [&](id<MTLTexture> held, int) {
             const auto made = passes.target();
-            steps.push_back(step("relief_relaxation",
-                image.extent,
-                {{.index = 0U, .texture = made}, {.index = 1U, .texture = rises.front()}, {.index = 2U, .texture = held}},
-                {{.index = 0U, .buffer = relaxation}}));
+            steps.push_back(step(
+                "relief_relaxation", image.extent, {{.index = 0U, .texture = made}, {.index = 1U, .texture = rises.front()}, {.index = 2U, .texture = held}}, {{.index = 0U, .buffer = relaxation}}));
             return made;
         });
         const auto observed = image.read(relaxed, steps);
@@ -105,11 +106,13 @@ TEST_CASE("Reductions in one step or two hold the range, mean and variance of an
         const auto middle = passes.target(MTLSizeMake(split, split, 1U));
         const auto whole = passes.target();
         const auto level = image.uniform(Relief_level{.reduced = 0U, .channel = 1U});
-        const std::array steps{step("relief_statistics", MTLSizeMake(split, split, 1U), {{.index = 0U, .texture = middle}, {.index = 1U, .texture = field}}, {{.index = 0U, .buffer = level}}),
+        const std::array steps{
+            step("relief_statistics", MTLSizeMake(split, split, 1U), {{.index = 0U, .texture = middle}, {.index = 1U, .texture = field}}, {{.index = 0U, .buffer = level}}),
             step("relief_statistics",
                 image.extent,
                 {{.index = 0U, .texture = whole}, {.index = 1U, .texture = middle}},
-                {{.index = 0U, .buffer = image.uniform(Relief_level{.reduced = 1U, .channel = 0U})}})};
+                {{.index = 0U, .buffer = image.uniform(Relief_level{.reduced = 1U, .channel = 0U})}})
+        };
         const auto observed = image.read(whole, steps).front();
         const auto samples = std::views::indices(width * height) | std::views::filter([&](std::size_t at) { return at != hole; }) | std::views::transform(signal) | std::ranges::to<std::vector>();
         const auto size = static_cast<double>(samples.size());

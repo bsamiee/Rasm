@@ -5,6 +5,9 @@
 #include "../imaging/relief/weathering.h"
 #include "../scheduling/pace.h"
 #include "../shading/parameter.h"
+#include "../shading/primitives.h"
+#include "../shading/sampling.h"
+#include "bake.h"
 #include "program.h"
 #include "stage.h"
 #include "texel.h"
@@ -24,7 +27,8 @@ typedef enum material_status : uint32_t {
     material_status_unsupported,
     material_status_missing,
     material_status_out_of_memory,
-    material_status_stalled MEANING("A command ran past the patience of its pace and still holds the GPU. Every later call returns this too. It frees the caller and not the screen, and ending the process may not free the GPU")
+    material_status_stalled MEANING(
+        "A command ran past the patience of its pace and still holds the GPU. Every later call returns this too. It frees the caller and not the screen, and ending the process may not free the GPU")
 } material_status;
 
 typedef struct material_error material_error;
@@ -140,7 +144,7 @@ typedef struct material_node {
 } material_node;
 
 typedef struct material_graph {
-    const material_node* nodes MEANING("Stages in order, the last one making the finished surface");
+    const material_node* nodes MEANING("Stages in order, the last one making the finished surface, none leaving it untouched");
     size_t count;
     size_t formed MEANING("Node whose surface the relief passes read and erosion lowers, so nodes after it weather it, 0 for the last");
 } material_graph;
@@ -214,13 +218,15 @@ typedef struct material_bake {
 
 // --- [LIBRARY]
 
-[[gnu::nothrow]] MEANING("Opens shader libraries built from the headers of this package. archives names a folder of compiled pipelines the package owns, null to compile them each time") material_status material_library_open(uint64_t interface_digest,
-    void* device,
-    const material_shaders* shaders,
-    size_t count,
-    const char* _Nullable archives,
-    material_library* _Nullable* _Nonnull library,
-    const material_error* _Nullable* _Nullable error);
+[[gnu::nothrow]] MEANING(
+    "Opens shader libraries built from the headers of this package. archives names a folder of compiled pipelines the package owns, null to compile them each time") material_status
+    material_library_open(uint64_t interface_digest,
+        void* device,
+        const material_shaders* shaders,
+        size_t count,
+        const char* _Nullable archives,
+        material_library* _Nullable* _Nonnull library,
+        const material_error* _Nullable* _Nullable error);
 
 [[gnu::nothrow]] size_t material_library_stages_read(const material_library* library, const material_stage* _Nullable* _Nonnull stages);
 
@@ -241,39 +247,46 @@ typedef struct material_bake {
 
 [[gnu::nothrow]] material_status material_program_bake(material_program* program, const material_bake* bake, const material_error* _Nullable* _Nullable error);
 
-[[gnu::nothrow]] MEANING("Adds a bake to the caller's MTLComputeCommandEncoder of serial dispatch. Refuses a material no bake has timed, and a domain longer than one command of the pace, naming the texels that fit") material_status material_program_encode(
-    material_program* program, void* encoder, const material_bake* bake, const material_error* _Nullable* _Nullable error);
+[[gnu::nothrow]] MEANING(
+    "Adds a bake to the caller's MTLComputeCommandEncoder of serial dispatch. Refuses a material no bake has timed, and a domain longer than one command of the pace, naming the texels that fit")
+    material_status material_program_encode(material_program* program, void* encoder, const material_bake* bake, const material_error* _Nullable* _Nullable error);
 
-[[gnu::nothrow]] material_status material_program_sample(material_program* program,
-    const packed_float3* points,
-    size_t count,
-    float footprint,
-    material_property property,
-    packed_float4* values,
-    const material_error* _Nullable* _Nullable error);
+[[gnu::nothrow]] material_status material_program_sample(
+    material_program* program, const packed_float3* points, size_t count, float footprint, material_property property, packed_float4* values, const material_error* _Nullable* _Nullable error);
 
 [[gnu::nothrow]] void material_program_destroy(material_program* _Nullable program);
 
 // --- [DESIGN]
 
-[[gnu::nothrow]] MEANING("Reads a design from its JSON text. The library must outlive it. Nothing here or in the calls below touches the GPU") material_status material_design_read(
-    const material_library* library, const char* text, size_t size, material_design* _Nullable* _Nonnull design, const material_error* _Nullable* _Nullable error);
+[[gnu::nothrow]] MEANING("Reads a design from its JSON text. The library must outlive it. Nothing here or in the calls below touches the GPU") material_status
+    material_design_read(const material_library* library, const char* text, size_t size, material_design* _Nullable* _Nonnull design, const material_error* _Nullable* _Nullable error);
 
-[[gnu::nothrow]] MEANING("Makes a design of a graph built in code. images names the files of the textures its fields follow. A node without a base takes the nearest preset") material_status material_design_create(
-    const material_library* library, const material_graph* graph, const material_image* _Nullable images, size_t count, material_design* _Nullable* _Nonnull design, const material_error* _Nullable* _Nullable error);
+[[gnu::nothrow]] MEANING("Makes a design of a graph built in code. images names the files of the textures its fields follow. A node without a base is written without one") material_status
+    material_design_create(const material_library* library,
+        const material_graph* graph,
+        const material_image* _Nullable images,
+        size_t count,
+        material_design* _Nullable* _Nonnull design,
+        const material_error* _Nullable* _Nullable error);
 
-[[gnu::nothrow]] MEANING("Makes the design with one place changed, keeping the textures of images whose path stays. value is JSON in the grammar of the design, null to return the place to its base") material_status material_design_edit(
-    const material_design* design, const char* place, const char* _Nullable value, material_design* _Nullable* _Nonnull edited, const material_error* _Nullable* _Nullable error);
+[[gnu::nothrow]] MEANING(
+    "Makes the design with one place changed, keeping the textures of images whose path stays. value is JSON in the grammar of the design, null to return the place to its base") material_status
+    material_design_edit(const material_design* design, const char* place, const char* _Nullable value, material_design* _Nullable* _Nonnull edited, const material_error* _Nullable* _Nullable error);
 
 [[gnu::nothrow]] MEANING("Graph of the design, which lives as long as it") const material_graph* material_design_graph_read(const material_design* design);
 
 [[gnu::nothrow]] MEANING("Text that states every value. Reading it and writing it again gives the same bytes") const char* material_design_text_read(const material_design* design);
 
-[[gnu::nothrow]] MEANING("Place of a node in the text, as formed[1].with[0], empty where the finished surface does not use it") const char* material_design_place_read(const material_design* design, size_t node);
+[[gnu::nothrow]] MEANING("Place of a node in the text, as formed[1].with[0], empty where the finished surface does not use it") const
+    char* material_design_place_read(const material_design* design, size_t node);
 
 [[gnu::nothrow]] size_t material_design_images_read(const material_design* design, const material_image* _Nullable* _Nonnull images);
 
-[[gnu::nothrow]] MEANING("Gives an image its texture, which the design retains. A design changes through this call alone, so any thread may read it once its images are set") void material_design_image_set(material_design* design, size_t image, void* _Nullable texture);
+[[gnu::nothrow]] MEANING(
+    "Gives an image its texture, which the design retains. A design changes through this call alone, so any thread may read it once its images are set") void material_design_image_set(material_design*
+                                                                                                                                                                                            design,
+    size_t image,
+    void* _Nullable texture);
 
 [[gnu::nothrow]] void material_design_destroy(material_design* _Nullable design);
 

@@ -2,6 +2,8 @@
 
 #include "../composition.h"
 #include "granular.h"
+#include "../../shading/primitives.h"
+#include "../stage.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

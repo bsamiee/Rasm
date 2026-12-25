@@ -9,10 +9,6 @@
 #include "graphics/shading/primitives.h"
 #include "surface.h"
 
-// --- [VALUES] --------------------------------------------------------------------------
-
-constexpr constant float bilateral_spatial_variance = 5.0F;
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct Layer_picture {
@@ -119,29 +115,6 @@ struct Sharpen {
     }
 };
 
-struct Bilateral {
-    shader_bilateral record;
-
-    auto operator()(const Layer_site at) const -> half4 {
-        const half4 center = at.center();
-        const auto filtered = [&] {
-            const float4 central = at.site.linear(center);
-            const float4 guide = unpremultiply(central);
-            const auto similar = [&](const int index) {
-                const float2 cell = float2(int2(index % 3, index / 3) - 1);
-                const float4 color = at.site.linear(at.clamped(at.site.position + cell * record.step));
-                const float4 delta = unpremultiply(color) - guide;
-                const float contrast = metal::length_squared(delta.rgb) * metal::min(color.a, guide.a) + delta.a * delta.a;
-                const float weight = gaussian_weight(contrast + record.sigma * record.sigma * metal::length_squared(cell) / bilateral_spatial_variance, record.sigma);
-                return weight * metal::float2x4(color, float4(1.0F));
-            };
-            const auto denoised = [&](const auto... index) { return (metal::float2x4(central, float4(1.0F)) + ... + similar(index)); };
-            return at.site.shown(blur_average(denoised(0, 1, 2, 3, 5, 6, 7, 8)));
-        };
-        return center.a > 0.0H && record.step > 0.0F ? filtered() : center;
-    }
-};
-
 // --- [OPTICS]
 
 struct Starburst {
@@ -176,6 +149,5 @@ INSTANTIATE_EFFECT("backdrop_blur", SwiftUI::Layer, Backdrop_blur);
 INSTANTIATE_IMAGE_EFFECT("directional_blur", SwiftUI::Layer, Layer_blur<shader_directional_blur>);
 INSTANTIATE_EFFECT("bokeh_blur", SwiftUI::Layer, Layer_blur<shader_bokeh_blur>);
 INSTANTIATE_EFFECT("kuwahara", SwiftUI::Layer, Kuwahara);
-INSTANTIATE_IMAGE_EFFECT("sharpen", SwiftUI::Layer, Sharpen);
-INSTANTIATE_IMAGE_EFFECT("bilateral", SwiftUI::Layer, Bilateral);
+INSTANTIATE_EFFECT("sharpen", SwiftUI::Layer, Sharpen);
 INSTANTIATE_EFFECT("diffraction", SwiftUI::Layer, Starburst);

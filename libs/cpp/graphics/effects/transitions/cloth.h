@@ -57,7 +57,14 @@ struct Drape {
     static auto of(const shader_cloth_transition& settings, const float opened, const uint field) -> Drape {
         constexpr float widest_width = 0.7F;
         constexpr float widest_place = 0.3F;
-        return {metal::max(metal::floor(settings.folds / float(settings.leaves)), 1.0F), settings.irregularity * widest_width, settings.irregularity * widest_place, metal::max(1.0F - opened, 1.0F / settings.fullness), opened, field};
+        return {
+            metal::max(metal::floor(settings.folds / float(settings.leaves)), 1.0F),
+            settings.irregularity * widest_width,
+            settings.irregularity * widest_place,
+            metal::max(1.0F - opened, 1.0F / settings.fullness),
+            opened,
+            field
+        };
     }
 
     auto bound(const float index) const -> float2 {

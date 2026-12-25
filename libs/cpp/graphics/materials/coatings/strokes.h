@@ -5,6 +5,7 @@
 #include "../structure/relief.h"
 #include "../structure/strands.h"
 #include "../weathering/fronts.h"
+#include "../../shading/primitives.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

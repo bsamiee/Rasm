@@ -26,10 +26,10 @@ extern "C" {
 #include "graphics/imaging/analysis/sorting.h"
 #include "graphics/imaging/procedural/atmosphere.h"
 #include "graphics/imaging/procedural/cells.h"
+#include "graphics/imaging/procedural/clouds.h"
 #include "graphics/imaging/procedural/particles.h"
 #include "graphics/imaging/procedural/patterns.h"
 #include "graphics/imaging/procedural/shapes.h"
-#include "graphics/imaging/procedural/textures.h"
 #include "graphics/shading/aperture.h"
 #include "graphics/shading/fields.h"
 #include "graphics/shading/noise.h"
@@ -105,9 +105,10 @@ auto fog_layer_workload(const Compute_harness& harness, const benchmark::State& 
     const Extent extent = extent_of(state);
     const Fog_layer settings{
         .density = uniform_varying(1.0F),
-        .view = {.camera = {.view_to_world = {.rows = {{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}, {0, 0, 0, 1}}}, .lens = default_projection(extent)},
-            .depth = {.scale = 1.0F, .offset = 0.0F, .empty = std::numeric_limits<float>::infinity(), .reciprocal = 0U},
-            .jitter = {}},
+        .view =
+            {.camera = {.view_to_world = {.rows = {{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}, {0, 0, 0, 1}}}, .lens = default_projection(extent)},
+                .depth = {.scale = 1.0F, .offset = 0.0F, .empty = std::numeric_limits<float>::infinity(), .reciprocal = 0U},
+                .jitter = {}},
         .noise = default_noise(),
         .frame = lattice_frame,
         .seed = default_seed(0U),
@@ -140,39 +141,42 @@ auto starfield_layer_workload(const Compute_harness& harness, const benchmark::S
     const auto layer = [&](std::uint32_t frame) {
         return Starfield_layer{
             .stars =
-                {.population = {.elements =
-                        {.density = uniform_varying(0.35F),
-                            .size = uniform_varying(0.0009F),
-                            .gain = uniform_varying(0.018F),
-                            .attractor = {},
-                            .size_spread = {.table = {}, .law = metal_distribution_code_fixed, .location = 0.0F, .spread = 0.0F, .least = 0.0F, .most = 1.0F, .reserved = 0U},
-                            .gain_spread = {.table = {}, .law = metal_distribution_code_power, .location = 0.0F, .spread = 1.5F, .least = 1.0F, .most = 1625.5F, .reserved = 0U},
-                            .sites = {},
-                            .stream = {},
-                            .attitude = {},
-                            .ranks = {1.0F, 1.0F, 0.0F, 0.0F},
-                            .seed = default_seed(0U),
-                            .variation = {},
-                            .travel = {},
-                            .fall = {},
-                            .spacing = 1.0F / 130.0F,
-                            .separation = 0.0F,
-                            .evenness = 0.0F,
-                            .attraction = 0.0F,
-                            .alignment = 0.0F,
-                            .launch = 0.0F,
-                            .wander = 0.0F,
-                            .wander_rate = 0.0F,
-                            .lifetime = 0.0F,
-                            .onset = 0.5F,
-                            .time = 0.25F + (1.5F * static_cast<float>(frame)),
-                            .fade = 0.0F,
-                            .zoom = 0.0F,
-                            .parallax = 0.0F,
-                            .recession = 1.0F,
-                            .levels = 8U,
-                            .layers = 1U,
-                            .flying = 0U}, .clusters = {}, .cluster = {}},
+                {.population =
+                        {.elements =
+                                {.density = uniform_varying(0.35F),
+                                    .size = uniform_varying(0.0009F),
+                                    .gain = uniform_varying(0.018F),
+                                    .attractor = {},
+                                    .size_spread = {.table = {}, .law = metal_distribution_code_fixed, .location = 0.0F, .spread = 0.0F, .least = 0.0F, .most = 1.0F, .reserved = 0U},
+                                    .gain_spread = {.table = {}, .law = metal_distribution_code_power, .location = 0.0F, .spread = 1.5F, .least = 1.0F, .most = 1625.5F, .reserved = 0U},
+                                    .sites = {},
+                                    .stream = {},
+                                    .attitude = {},
+                                    .ranks = {1.0F, 1.0F, 0.0F, 0.0F},
+                                    .seed = default_seed(0U),
+                                    .variation = {},
+                                    .travel = {},
+                                    .fall = {},
+                                    .spacing = 1.0F / 130.0F,
+                                    .separation = 0.0F,
+                                    .evenness = 0.0F,
+                                    .attraction = 0.0F,
+                                    .alignment = 0.0F,
+                                    .launch = 0.0F,
+                                    .wander = 0.0F,
+                                    .wander_rate = 0.0F,
+                                    .lifetime = 0.0F,
+                                    .onset = 0.5F,
+                                    .time = 0.25F + (1.5F * static_cast<float>(frame)),
+                                    .fade = 0.0F,
+                                    .zoom = 0.0F,
+                                    .parallax = 0.0F,
+                                    .recession = 1.0F,
+                                    .levels = 8U,
+                                    .layers = 1U,
+                                    .flying = 0U},
+                            .clusters = {},
+                            .cluster = {}},
                     .instrument = {},
                     .streak = {},
                     .zenith = {},
@@ -255,8 +259,7 @@ auto mosaic_sites_workload(const Compute_harness& harness, const benchmark::Stat
                     kernel({.entry = "mosaic_sites"}, extent, output, {source, site_means, grout}, {record})
                 };
             };
-            return sampled_workload(
-                harness, extent, output, {.alpha = metal_pixel_alpha_premultiplied}, frame);
+            return sampled_workload(harness, extent, output, {.alpha = metal_pixel_alpha_premultiplied}, frame);
         },
         harness.upload(std::views::single(settings)),
         texel_of(harness, {0.0F, 0.0F, 0.0F, 1.0F}),
@@ -575,40 +578,35 @@ auto bolt_workload(const Compute_harness& harness, const benchmark::State& state
         plane_of(harness, extent, MTLPixelFormatRGBA32Float));
 }
 
-auto noise_layer_workload(const Compute_harness& harness, const benchmark::State& state) -> std::expected<Gpu_workload, Compute_error> {
+auto cloud_layer_workload(const Compute_harness& harness, const benchmark::State& state) -> std::expected<Gpu_workload, Compute_error> {
     const Extent extent = extent_of(state);
-    const auto layer = [&extent](std::uint32_t frame) {
-        return Noise_layer{
-            .noise = default_noise(),
-            .warp_basis = default_noise(),
-            .frame = {.rows = {{2.0F / static_cast<float>(extent.width), 0.0F}, {0.0F, 2.0F / static_cast<float>(extent.height)}, {-1.0F, -1.0F}}},
-            .seed = default_seed(frame),
-            .colors = 32U,
-            .warp = 0.25F,
-            .has_vortex_shape = 1U,
-            .arms = 3,
-            .twist = 1.2F,
-            .radius = 0.9F,
-            .tunnel = 0.4F,
-            .turns = 0.2F + (0.5F * static_cast<float>(frame)),
-            .envelope_reciprocal = {1.0F, 1.0F},
-            .has_extinction = 1U,
-            .extinction = 1.4F,
-            .contrast = 1.0F,
-            .flame = {0.0F, 0.0F},
-            .lean = 0.0F,
-            .flicker = 0.0F,
-            .lighting = {0.0F, 0.0F},
-            .shadow = 0.0F,
-            .bank = 0.0F,
-            .within = identity_frame(),
-            .sparks = {},
-            .leaks = {}
-        };
-    };
     return ramp_of(harness, 32U, 0U).and_then([&](id<MTLTexture> colors) {
-        return generator_of(
-            harness, extent, {.entry = "noise_layer", .textures = {{.index = 1, .texture = colors}}}, harness.upload(std::views::single(layer(0U))), harness.upload(std::views::single(layer(1U))));
+        const auto layer = [&](std::uint32_t frame) {
+            return Cloud_layer{
+                .colors = table_handle(colors),
+                .glow = {},
+                .cover = {.coverage = {}, .value = 1.0F, .least = 1.0F},
+                .noise = default_noise(),
+                .bend = default_noise(),
+                .frame = {.rows = {{2.0F / static_cast<float>(extent.width), 0.0F}, {0.0F, 2.0F / static_cast<float>(extent.height)}, {-1.0F, -1.0F}}},
+                .within = identity_frame(),
+                .seed = default_seed(frame),
+                .bend_reach = 0.25F,
+                .vortex_radius = 0.9F,
+                .vortex_twist = 1.2F,
+                .vortex_tunnel = 0.4F,
+                .vortex_turns = 0.2F + (0.5F * static_cast<float>(frame)),
+                .vortex_arms = 3U,
+                .envelope = {1.0F, 1.0F},
+                .contrast = 1.0F,
+                .extinction = {.x = 1.4F, .y = 1.4F, .z = 1.4F},
+                .absorbed = 1.0F,
+                .toward_light = {0.0F, 0.0F},
+                .shadow = 0.0F,
+                .bank = 0.0F
+            };
+        };
+        return generator_of(harness, extent, {.entry = "cloud_layer", .indirect_resources = {colors}}, harness.upload(std::views::single(layer(0U))), harness.upload(std::views::single(layer(1U))));
     });
 }
 
@@ -636,7 +634,7 @@ auto register_procedural(const std::expected<std::shared_ptr<Bench_context>, std
     register_workload(context, "imaging/procedural/particle_layer", particle_layer_workload, Parameter{.name = "samples", .values = shutter_samples});
     register_workload(context, "imaging/procedural/ramp_gradient", ramp_gradient_workload);
     register_workload(context, "imaging/procedural/bolt", bolt_workload);
-    register_workload(context, "imaging/procedural/noise_layer", noise_layer_workload);
+    register_workload(context, "imaging/procedural/cloud_layer", cloud_layer_workload);
 }
 
 }

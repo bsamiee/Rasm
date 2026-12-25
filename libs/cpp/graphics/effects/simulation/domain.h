@@ -4,6 +4,7 @@
 #include "../../shading/hash.h"
 #include "../../shading/parameter.h"
 #include "../../shading/projections.h"
+#include "../../shading/primitives.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

@@ -1,6 +1,8 @@
 #pragma once
 
 #include "displays.h"
+#include "../../shading/parameter.h"
+#include "../../shading/primitives.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

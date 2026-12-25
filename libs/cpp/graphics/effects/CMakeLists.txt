@@ -44,6 +44,8 @@ target_sources(
                 simulation/neighbor_grid.h
                 simulation/ocean.h
                 simulation/particles.h
+                simulation/picture.h
+                simulation/potential.h
                 simulation/pressure.h
                 simulation/simulation.h
                 simulation/waves.h

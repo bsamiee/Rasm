@@ -399,20 +399,22 @@ public sealed class PassEncoder : IDisposable {
 
     // --- [POPULATIONS]
 
-    internal unsafe IO<ReadOnlyMemory<population_element>> Emitted(population_emission emission, int tiles, int strata, long units) {
+    internal unsafe IO<ReadOnlyMemory<population_element>> Emitted(population_emission emission, int tiles, int strata, long units, long neighbors) {
         int threads = checked(tiles * tiles * strata);
         return (from ranks in CommandStream.Shared(Device, (nuint)threads * sizeof(uint))
-                from counted in Run("population_count", [(ranks, 0u)])
+                from counted in Run("population_count", new MTLSize(tiles, tiles, strata), units, [(ranks, 0u)])
                 let found = Offsets(new Span<uint>((void*)ranks.Contents, threads))
                 from stored in CommandStream.Shared(Device, nuint.Max(1u, found) * (nuint)sizeof(population_element))
                 from draw in CommandStream.Shared(Device, (nuint)sizeof(population_draw))
                 from prepared in IO.lift(() => ignore(*(population_draw*)draw.Contents = new population_draw { capacity = found }))
-                from written in Run("population_emit", [(stored, 0u), (draw, 2u), (ranks, 3u)])
-                select (ReadOnlyMemory<population_element>)new ReadOnlySpan<population_element>((void*)stored.Contents, (int)found).ToArray()).Bracket();
+                from written in Run("population_emit", new MTLSize(tiles, tiles, strata), units, [(stored, 0u), (draw, 2u), (ranks, 3u)])
+                from parted in emission is { clearance: 0f, contact: 0f } || found is 0u
+                    ? IO.pure(unit) : Run("population_part", new MTLSize((nint)found, 1, 1), neighbors, [(stored, 0u), (draw, 2u)])
+                select (ReadOnlyMemory<population_element>)toSeq(new ReadOnlySpan<population_element>((void*)stored.Contents, (int)found).ToArray()).Filter(static element => element.share > 0f).ToArray()).Bracket();
 
-        IO<Unit> Run(string kernel, Seq<(IMTLBuffer Buffer, uint Slot)> buffers)
+        IO<Unit> Run(string kernel, MTLSize grid, long work, Seq<(IMTLBuffer Buffer, uint Slot)> buffers)
             => (from stream in use(Opened())
-                from issued in Threads(stream, kernel, new MTLSize(tiles, tiles, strata), units, emission, 1, buffers)
+                from issued in Threads(stream, kernel, grid, work, emission, 1, buffers)
                 from completed in Completed(stream).Uninterrupted
                 select completed).Bracket();
 

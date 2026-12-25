@@ -11,7 +11,25 @@ _ROOT = next(folder for folder in Path(__file__).resolve().parents if (folder / 
 def material_listing(target: Path, /) -> Path:
     """Lists every material stage and property from its declarations, with no shader compiled."""
     folder = _ROOT / "libs/cpp/graphics/materials"
-    subprocess.run((folder / "listing.sh", target, _ROOT / "libs/cpp", folder / "materials.h", folder / "composition.metal", *sorted(folder.glob("*/stages.metal"))), check=True)
+    subprocess.run(
+        (
+            "env",
+            "-u",
+            "CC",
+            "flakenv",
+            "exec",
+            "--dev-shell",
+            "default",
+            "--",
+            folder / "listing.sh",
+            target,
+            _ROOT / "libs/cpp",
+            folder / "materials.h",
+            folder / "composition.metal",
+            *sorted(folder.glob("*/stages.metal")),
+        ),
+        check=True,
+    )
     return target
 
 

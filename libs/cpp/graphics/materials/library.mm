@@ -11,24 +11,28 @@ using graphics::scheduling::required;
 namespace graphics::materials {
 namespace {
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-using Json = NSDictionary<NSString*, id>;
-
 // --- [VALUES] --------------------------------------------------------------------------
 
 constexpr std::array scalar_names{
-    std::pair{"float32", material_scalar_float32}, std::pair{"uint32", material_scalar_uint32}, std::pair{"int32", material_scalar_int32}, std::pair{"uint16", material_scalar_uint16}, std::pair{"uint8", material_scalar_uint8}
+    std::pair{"float32", material_scalar_float32},
+    std::pair{"uint32", material_scalar_uint32},
+    std::pair{"int32", material_scalar_int32},
+    std::pair{"uint16", material_scalar_uint16},
+    std::pair{"uint8", material_scalar_uint8}
 };
 constexpr std::array role_names{
-    std::pair{"part", material_role_part}, std::pair{"substance", material_role_substance}, std::pair{"finish", material_role_finish}, std::pair{"wear", material_role_wear}, std::pair{"join", material_role_join}
+    std::pair{"part", material_role_part},
+    std::pair{"substance", material_role_substance},
+    std::pair{"finish", material_role_finish},
+    std::pair{"wear", material_role_wear},
+    std::pair{"join", material_role_join}
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [JSON]
 
-auto text(Json* of, NSString* key) -> std::string {
+auto text(NSDictionary<NSString*, id>* of, NSString* key) -> std::string {
     NSString* const held = of[key];
     return std::string{scheduling::text(held)};
 }
@@ -42,9 +46,9 @@ auto numbers(NSArray<NSNumber*>* _Nullable held) -> std::array<Lane, 4U> {
     return values;
 }
 
-auto each_item(Json* of, NSString* key, std::invocable<Json*> auto step) -> void {
-    NSArray<Json*>* const held = of[key];
-    [held enumerateObjectsUsingBlock:[&](Json* item, NSUInteger, BOOL*) { step(item); }];
+auto each_item(NSDictionary<NSString*, id>* of, NSString* key, std::invocable<NSDictionary<NSString*, id>*> auto step) -> void {
+    NSArray<NSDictionary<NSString*, id>*>* const held = of[key];
+    [held enumerateObjectsUsingBlock:[&](NSDictionary<NSString*, id>* item, NSUInteger, BOOL*) { step(item); }];
 }
 
 // --- [LISTING]
@@ -59,16 +63,17 @@ auto written(std::span<std::byte> record, const material_parameter& at, const st
     std::ranges::for_each(std::views::indices(std::size_t{at.lanes}), [&](std::size_t lane) { store(record.subspan(at.offset + lane * scalar_size(at.scalar)), at.scalar, values[lane]); });
 }
 
-auto listed(Json* stage) -> std::unique_ptr<Listed> {
-    const auto whole = [](Json* of, NSString* key) static { return static_cast<std::uint32_t>(number(of[key])); };
-    auto made = std::make_unique<Listed>(Listed{.name = text(stage, @"name"), .size = whole(stage, @"size"), .surfaces = whole(stage, @"surfaces"), .role = coded(role_names, text(stage, @"role")), .width = number(stage[@"width"])});
+auto listed(NSDictionary<NSString*, id>* stage) -> std::unique_ptr<Listed> {
+    const auto whole = [](NSDictionary<NSString*, id>* of, NSString* key) static { return static_cast<std::uint32_t>(number(of[key])); };
+    auto made = std::make_unique<Listed>(
+        Listed{.name = text(stage, @"name"), .size = whole(stage, @"size"), .surfaces = whole(stage, @"surfaces"), .role = coded(role_names, text(stage, @"role")), .width = number(stage[@"width"])});
     std::unordered_map<std::string, std::size_t> places{};
-    const auto kept = [&](Json* of, NSString* key) { return made->text.emplace_back(text(of, key)).c_str(); };
-    each_item(stage, @"parameters", [&](Json* parameter) {
+    const auto kept = [&](NSDictionary<NSString*, id>* of, NSString* key) { return made->text.emplace_back(text(of, key)).c_str(); };
+    each_item(stage, @"parameters", [&](NSDictionary<NSString*, id>* parameter) {
         const auto least = number(parameter[@"least"], -INFINITY);
         const auto most = number(parameter[@"most"], INFINITY);
         auto& cases = made->cases.emplace_back();
-        each_item(parameter, @"cases", [&](Json* choice) { cases.push_back({.name = kept(choice, @"name"), .value = whole(choice, @"value")}); });
+        each_item(parameter, @"cases", [&](NSDictionary<NSString*, id>* choice) { cases.push_back({.name = kept(choice, @"name"), .value = whole(choice, @"value")}); });
         places.emplace(text(parameter, @"path"), made->parameters.size());
         made->enumerations.push_back(text(parameter, @"enumeration"));
         made->parameters.push_back({
@@ -88,12 +93,12 @@ auto listed(Json* stage) -> std::unique_ptr<Listed> {
             .color = whole(parameter, @"color"),
         });
     });
-    each_item(stage, @"parts", [&](Json* member) { made->members.push_back({.path = kept(member, @"path"), .part = kept(member, @"part"), .offset = whole(member, @"offset")}); });
-    each_item(stage, @"presets", [&](Json* preset) {
+    each_item(stage, @"parts", [&](NSDictionary<NSString*, id>* member) { made->members.push_back({.path = kept(member, @"path"), .part = kept(member, @"part"), .offset = whole(member, @"offset")}); });
+    each_item(stage, @"presets", [&](NSDictionary<NSString*, id>* preset) {
         auto& record = made->records.emplace_back(made->size);
         auto& entries = made->entries.emplace_back();
-        Json* const values = preset[@"values"];
-        Json* const names = preset[@"names"];
+        NSDictionary<NSString*, id>* const values = preset[@"values"];
+        NSDictionary<NSString*, id>* const names = preset[@"names"];
         [values enumerateKeysAndObjectsUsingBlock:[&](NSString* path, id value, BOOL*) { written(record, made->parameters[places.at(std::string{scheduling::text(path)})], numbers<double>(value)); }];
         [names enumerateKeysAndObjectsUsingBlock:[&](NSString* place, id name, BOOL*) {
             entries.push_back({.place = made->text.emplace_back(scheduling::text(place)).c_str(), .name = made->text.emplace_back(scheduling::text(static_cast<NSString*>(name))).c_str()});
@@ -112,8 +117,8 @@ auto Listed::preset(std::string_view wanted) const -> const material_preset* _Nu
     return found != presets.end() ? &*found : nullptr;
 }
 
-auto named(const material_entry* _Nullable entries, std::size_t count) -> Names {
-    return viewed(entries, count) | std::views::transform([](const material_entry& entry) static { return std::pair{std::string{entry.place}, std::string{entry.name}}; }) | std::ranges::to<Names>();
+auto named(const material_entry* _Nullable entries, std::size_t count) -> std::map<std::string, std::string> {
+    return viewed(entries, count) | std::views::transform([](const material_entry& entry) static { return std::pair{std::string{entry.place}, std::string{entry.name}}; }) | std::ranges::to<std::map<std::string, std::string>>();
 }
 
 auto kept(const material_node& node) -> Node {
@@ -134,7 +139,9 @@ auto loaded(std::span<const std::byte> record, const material_parameter& paramet
     const auto size = scalar_size(parameter.scalar);
     std::array<std::byte, sizeof(float)> word{};
     std::ranges::copy(record.subspan(parameter.offset + lane * size, size), word.begin());
-    return parameter.scalar == material_scalar_float32 ? double{std::bit_cast<float>(word)} : parameter.scalar == material_scalar_int32 ? static_cast<double>(std::bit_cast<std::int32_t>(word)) : static_cast<double>(std::bit_cast<std::uint32_t>(word));
+    return parameter.scalar == material_scalar_float32 ? double{std::bit_cast<float>(word)}
+           : parameter.scalar == material_scalar_int32 ? static_cast<double>(std::bit_cast<std::int32_t>(word))
+                                                       : static_cast<double>(std::bit_cast<std::uint32_t>(word));
 }
 
 auto store(std::span<std::byte> record, material_scalar scalar, double value) -> void {
@@ -149,16 +156,19 @@ auto broken(const Listed& stage, std::span<const std::byte> record, std::span<co
         const std::string_view path{parameter.path};
         const auto part = path.substr(0U, path.ends_with(']') ? path.size() : path.rfind('.') + 1U);
         const auto empty = [&](const material_parameter& other) {
-            return !std::string_view{other.path}.starts_with(part) || std::ranges::all_of(record.subspan(other.offset, other.lanes * scalar_size(other.scalar)), [](std::byte held) static { return held == std::byte{}; });
+            return !std::string_view{other.path}.starts_with(part)
+                   || std::ranges::all_of(record.subspan(other.offset, other.lanes * scalar_size(other.scalar)), [](std::byte held) static { return held == std::byte{}; });
         };
         return !part.empty() && std::ranges::all_of(stage.parameters, empty);
     };
     const auto outside = [&](const material_parameter& parameter) {
         const auto limited = [&](double value) { return std::isfinite(value) && value >= double{parameter.least} && value <= double{parameter.most}; };
         const auto known = [&](double value) {
-            return parameter.case_count == 0U || std::ranges::any_of(viewed(parameter.cases, parameter.case_count), [value](const material_case& held) { return std::is_eq(static_cast<double>(held.value) <=> value); });
+            return parameter.case_count == 0U
+                   || std::ranges::any_of(viewed(parameter.cases, parameter.case_count), [value](const material_case& held) { return std::is_eq(static_cast<double>(held.value) <=> value); });
         };
-        const auto fixed = std::ranges::all_of(std::views::indices(std::size_t{parameter.lanes}), [&](std::size_t lane) { return limited(loaded(record, parameter, lane)) && known(loaded(record, parameter, lane)); });
+        const auto fixed = std::ranges::all_of(
+            std::views::indices(std::size_t{parameter.lanes}), [&](std::size_t lane) { return limited(loaded(record, parameter, lane)) && known(loaded(record, parameter, lane)); });
         const auto driven = std::ranges::all_of(varying, [&](const material_varying& control) {
             return std::ranges::all_of(std::views::indices(std::size_t{control.lanes}), [&](std::size_t lane) {
                 const auto offset = control.offset + lane * sizeof(float);
@@ -175,7 +185,6 @@ auto broken(const Listed& stage, std::span<const std::byte> record, std::span<co
 }
 
 using graphics::materials::each_item;
-using graphics::materials::Json;
 using graphics::materials::Listed;
 using graphics::materials::listed;
 using graphics::materials::number;
@@ -189,7 +198,9 @@ auto material_library::binding(const std::string& kernel, NSUInteger slot) const
     NSArray<id<MTLBinding>>* const none = @[];
     const id<MTLLibrary> holder = machine->pipelines().library(kernel);
     NSArray<id<MTLBinding>>* const bindings = holder != nil ? [holder reflectionForFunctionWithName:name].bindings : none;
-    const auto at = [bindings indexOfObjectPassingTest:^BOOL(id<MTLBinding> held, NSUInteger, BOOL*) { return held.type == MTLBindingTypeBuffer && held.index == slot; }];
+    const auto at = [bindings indexOfObjectPassingTest:^BOOL(id<MTLBinding> held, NSUInteger, BOOL*) {
+        return held.type == MTLBindingTypeBuffer && held.index == slot;
+    }];
     return at != NSNotFound ? static_cast<id<MTLBufferBinding>>(bindings[at]) : nil;
 }
 
@@ -198,18 +209,18 @@ auto material_library::open(const material_shaders& source) -> Outcome<> {
     const std::string path{located != nullptr ? located : ""};
     NSData* const stated = [NSData dataWithBytes:source.listing length:source.listing_size];
     NSData* const listing = stated.length > 0U || path.empty() ? stated : [NSData dataWithContentsOfURL:graphics::materials::file_at(path.substr(0U, path.find_last_of('.')) + ".json")];
-    const auto staged = [&](Json* stage, NSString* layout) -> Outcome<> {
+    const auto staged = [&](NSDictionary<NSString*, id>* stage, NSString* layout) -> Outcome<> {
         const auto name = text(stage, @"name");
         const id<MTLLibrary> holder = machine->pipelines().library(name);
         const auto keep = [&]() -> Outcome<> {
             listings.push_back(listed(stage));
             return {};
         };
-        return holder == nil                                     ? failure(Cause::missing, name + " is in no opened shader library")
+        return holder == nil                                   ? failure(Cause::missing, name + " is in no opened shader library")
                : ![holder.functionNames containsObject:layout] ? failure(Cause::unsupported, name + ": the listing was made from other headers than the shader library")
-                                                                 : keep();
+                                                               : keep();
     };
-    const auto channelled = [&](Json* row) {
+    const auto channelled = [&](NSDictionary<NSString*, id>* row) {
         const auto kept = [&](NSString* key) { return names.emplace_back(text(row, key)).c_str(); };
         const auto value = [&](NSString* key) { return number(row[key]); };
         channels.push_back({
@@ -226,21 +237,23 @@ auto material_library::open(const material_shaders& source) -> Outcome<> {
             .unformed = std::bit_cast<simd_float4>(numbers<float>(row[@"unformed"])),
         });
     };
-    const auto described = [&](Json* document) {
-        NSArray<Json*>* const rows = document[@"stages"];
+    const auto described = [&](NSDictionary<NSString*, id>* document) {
+        NSArray<NSDictionary<NSString*, id>*>* const rows = document[@"stages"];
         NSDictionary<NSString*, NSDictionary<NSString*, NSNumber*>*>* const enumerations = document[@"interface"][@"cases"];
         NSString* const layout = [NSString stringWithFormat:@"layout_%@", document[@"digest"]];
         channels.empty() ? each_item(document, @"channels", channelled) : void();
-        each_item(document, @"parts", [&](Json* part) { components.push_back(listed(part)); });
+        each_item(document, @"parts", [&](NSDictionary<NSString*, id>* part) { components.push_back(listed(part)); });
         [enumerations enumerateKeysAndObjectsUsingBlock:[&](NSString* name, NSDictionary<NSString*, NSNumber*>* values, BOOL*) {
-            [values enumerateKeysAndObjectsUsingBlock:[&](NSString* choice, NSNumber* value, BOOL*) { cases[std::string{graphics::scheduling::text(name)}].emplace(graphics::scheduling::text(choice), value.unsignedIntValue); }];
+            [values enumerateKeysAndObjectsUsingBlock:[&](NSString* choice, NSNumber* value, BOOL*) {
+                cases[std::string{graphics::scheduling::text(name)}].emplace(graphics::scheduling::text(choice), value.unsignedIntValue);
+            }];
         }];
         return each(std::views::indices(rows.count), [&](NSUInteger row) { return staged(rows[row], layout); });
     };
     auto& pipelines = machine->pipelines();
     return (path.empty() ? pipelines.add(graphics::materials::viewed(static_cast<const std::byte*>(source.bytes), source.size)) : pipelines.add(graphics::materials::file_at(path))).and_then([&] {
         NSError* error = nil;
-        Json* const document = listing.length > 0U ? [NSJSONSerialization JSONObjectWithData:listing options:0 error:&error] : @{};
+        NSDictionary<NSString*, id>* const document = listing.length > 0U ? [NSJSONSerialization JSONObjectWithData:listing options:0 error:&error] : @{};
         return required(document, error, "the listing could not be read").and_then(described);
     });
 }

@@ -8,6 +8,7 @@
 #endif
 
 #include "../shading/optics.h"
+#include "../shading/parameter.h"
 #include "coverage.h"
 #include "illumination.h"
 
@@ -200,20 +201,27 @@ struct Glass {
         const float path = form.surface.height * metal::length(ray.run);
         const float3 tint = float3(held.transmittance);
         const float3 absorbed = metal::powr(metal::max(tint, FLT_MIN), float3(safe_div(path, held.thickness)));
-        const float3 entered = absorbed * (1.0F - illumination.mirrored(normal.z, index));
+        const float open = 1.0F - illumination.mirrored(normal.z, index);
+        const bool backed = held.lift > 0.0F;
         const float cloud = optical_coverage(held.scattering * path);
         const auto place = [&](const float at) { return position + Glass_ray::through(normal, at).offset(form.surface.height, held.lift); };
         const float4 behind = lens_light(content, place, held.lens, metal::max(pixel, held.frost));
-        const float4 passed = behind * float4(entered * (1.0F - illumination.mirrored(facing.z, index)), 1.0F);
+        const float4 passed = behind * float4(absorbed * (open * (backed ? 1.0F - illumination.mirrored(facing.z, index) : 1.0F)), 1.0F);
         const float4 body = blend_normal_premul(passed, premultiply(float4(tint * illumination.room(normal, 1.0F), 1.0F), cloud));
-        const float bend = 0.5F * (index - 1.0F);
-        const float grain = safe_div(held.frost, 2.0F * held.lift * bend);
-        const float3 returned = (1.0F - cloud) * entered * absorbed * illumination.reflected(back, index, form.slope_variance * bend * bend + grain * grain, facing);
+        const auto returned = [&] {
+            const float bend = 0.5F * (index - 1.0F);
+            const float grain = safe_div(held.frost, 2.0F * held.lift * bend);
+            const float3 light = illumination.reflected(back, index, form.slope_variance * bend * bend + grain * grain, facing);
+            return (1.0F - cloud) * open * open * absorbed * absorbed * light;
+        };
         const float line = field_stroke(form.distance + 0.5F * held.rim, held.rim, pixel);
         const float away = metal::saturate(-metal::dot(form.slope, float2(held.room.bearing)));
         const float4 tinted = blend_normal_premul(body, inks[shader_glass_ink_tint]);
         const float4 recessed = blend_normal_premul(tinted, inks[shader_glass_ink_recess] * (held.recess * line * away));
-        return {blend_normal_premul(recessed, inks[shader_glass_ink_rim] * (line * illumination.edge(form.slope))), illumination.reflected(normal, index, form.slope_variance) + returned};
+        return {
+            blend_normal_premul(recessed, inks[shader_glass_ink_rim] * (line * illumination.edge(form.slope))),
+            illumination.reflected(normal, index, form.slope_variance) + (backed ? returned() : float3(0.0F))
+        };
     }
 };
 #endif

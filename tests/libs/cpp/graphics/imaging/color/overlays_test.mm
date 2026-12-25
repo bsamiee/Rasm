@@ -27,15 +27,15 @@ constexpr std::array blue{0.0F, 0.0F, 1.0F, 1.0F};
 constexpr std::array green{0.0F, 1.0F, 0.0F, 1.0F};
 
 constexpr float hatch_pitch = 4;
-constexpr Hatch_geometry hatching{.turn = 0, .duty = 0.5F, .phase = 0, .filter_width = 0};
+constexpr float hatch_duty = 0.5F;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 constexpr auto hatched = [](std::size_t x, std::size_t y, float filter_width) static -> float {
     const float phase = std::fmod(static_cast<float>(x + y + 1), hatch_pitch) / hatch_pitch;
     const float width = 2 * filter_width / hatch_pitch;
-    const auto inked = [](float at) static { return std::floor(at) * hatching.duty + std::min(at - std::floor(at), hatching.duty); };
-    return width == 0.0F ? static_cast<float>(phase < hatching.duty) : std::isinf(width) ? hatching.duty : (inked(phase + width / 2) - inked(phase - width / 2)) / width;
+    const auto inked = [](float at) static { return std::floor(at) * hatch_duty + std::min(at - std::floor(at), hatch_duty); };
+    return width == 0.0F ? static_cast<float>(phase < hatch_duty) : std::isinf(width) ? hatch_duty : (inked(phase + width / 2) - inked(phase - width / 2)) / width;
 };
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -54,25 +54,28 @@ TEST_CASE("Quarter-size light places a signed isoline at the interpolated stop a
         const auto above = image.solid(red);
         const auto below = image.solid(blue);
         const auto burn = image.solid(green);
-        const Contours_parameters settings{
-            .light = std::bit_cast<metal_table_texture>(light.gpuResourceID),
+        const Overlay settings{
+            .field = std::bit_cast<metal_table_texture>(light.gpuResourceID),
             .above = std::bit_cast<metal_table_texture>(above.gpuResourceID),
             .below = std::bit_cast<metal_table_texture>(below.gpuResourceID),
-            .burn = std::bit_cast<metal_table_texture>(burn.gpuResourceID),
+            .hatch = std::bit_cast<metal_table_texture>(burn.gpuResourceID),
             .luminance = {.x = 0.25F, .y = 0.25F, .z = 0.5F},
-            .step = 2,
-            .burn_stops = static_cast<float>(stops) + 0.5F,
+            .reference = reference,
+            .spacing = 2,
+            .origin_width = 0.5F,
+            .line_width = 1,
+            .above_opacity = 0.5F,
+            .below_opacity = 0.5F,
+            .kept_from = std::numeric_limits<float>::infinity(),
             .saturation = 0,
             .dim = 0.5F,
-            .line_width = 1,
-            .zero_width = 0.5F,
-            .line_opacity = {0.5F, 0.5F},
-            .hatch_pitch = hatch_pitch,
-            .burn_opacity = 0.75F,
-            .hatch_geometry = {.turn = hatching.turn, .duty = hatching.duty, .phase = hatching.phase, .filter_width = filter_width},
-            .reference_light = reference
+            .hatched_from = static_cast<float>(stops) + 0.5F,
+            .hatch_opacity = 0.75F,
+            .hatch_duty = hatch_duty,
+            .hatch_filter = filter_width,
+            .hatch_wave = {1 / hatch_pitch, 1 / hatch_pitch}
         };
-        const auto actual = image.color_program("contours", settings, image.solid(subject, image.extent.width, image.extent.height), {light, above, below, burn});
+        const auto actual = image.color_program("overlay", settings, image.solid(subject, image.extent.width, image.extent.height), {light, above, below, burn});
         image.each_pixel(actual, [&](std::size_t x, std::size_t y, const auto& pixel) {
             const auto ink = x == 3 ? (stops > 0 ? red : blue) : green;
             const float coverage = x == 3 ? (stops == 0 ? 0.25F : 0.5F) : x >= 5 ? 0.75F * hatched(x, y, filter_width) : 0.0F;
@@ -94,22 +97,25 @@ TEST_CASE("Isolation outlines hard and soft masks alike with exactly the stated 
         const auto mask = image.plane(side, 1, [=](std::size_t x, std::size_t) { return std::array{covered(x), 0.0F, 0.0F, 1.0F}; });
         const auto outline = image.solid(red);
         const auto hatch = image.solid(blue);
-        const Isolation_parameters settings{
-            .mask = std::bit_cast<metal_table_texture>(mask.gpuResourceID),
-            .outline = std::bit_cast<metal_table_texture>(outline.gpuResourceID),
+        const Overlay settings{
+            .field = std::bit_cast<metal_table_texture>(mask.gpuResourceID),
+            .below = std::bit_cast<metal_table_texture>(outline.gpuResourceID),
             .hatch = std::bit_cast<metal_table_texture>(hatch.gpuResourceID),
             .luminance = {.x = 0.25F, .y = 0.25F, .z = 0.5F},
+            .origin = boundary,
+            .origin_width = width,
+            .below_opacity = 1,
+            .kept_from = boundary,
             .saturation = 0,
             .dim = 0.5F,
-            .line_width = width,
-            .outline_opacity = 1,
-            .hatch_pitch = hatch_pitch,
+            .hatched_from = boundary,
             .hatch_opacity = 1,
-            .boundary = boundary,
-            .hatch_geometry = {.turn = hatching.turn, .duty = hatching.duty, .phase = hatching.phase, .filter_width = std::numeric_limits<float>::infinity()}
+            .hatch_duty = hatch_duty,
+            .hatch_filter = std::numeric_limits<float>::infinity(),
+            .hatch_wave = {1 / hatch_pitch, 1 / hatch_pitch}
         };
         float inked = 0;
-        image.each_pixel(image.color_program("isolation", settings, image.solid(subject, side, 1), {mask, outline, hatch}), [&](std::size_t x, std::size_t, const auto& pixel) {
+        image.each_pixel(image.color_program("overlay", settings, image.solid(subject, side, 1), {mask, outline, hatch}), [&](std::size_t x, std::size_t, const auto& pixel) {
             const auto base = covered(x) >= boundary ? std::array{0.375F, 0.125F, 0.75F, 1.0F} : std::array{0.25F, 0.25F, 0.25F, 1.0F};
             const float ink = (pixel[0] - base[0]) / (1 - base[0]);
             inked += ink;

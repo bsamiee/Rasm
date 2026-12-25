@@ -3,6 +3,7 @@
 #include "../../shading/primitives.h"
 #include "../../shading/projections.h"
 #include "../../shading/visibility.h"
+#include "../../shading/parameter.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 

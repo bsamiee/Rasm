@@ -17,17 +17,9 @@ template <typename Store, uint... At>
     (store(At), ...);
 }
 
-template <uint Most, int L, typename T, typename Row, typename Step>
-[[gnu::always_inline]] static inline auto walked_cells(const metal::vec<int, L> first, const metal::vec<int, L> last, const T initial, const Row row, const Step step) -> T {
-    const auto length = [](const int low, const int high) { return low <= high ? uint(high) - uint(low) + 1U : 0U; };
-    const uint across = Steps<Most>(length(first[1], last[1])).count;
-    const uint deep = Steps<Most>(length(first[L - 1], last[L - 1])).count;
-    return fold(Steps<(L > 2 ? Most * Most : Most)>(L > 2 ? across * deep : across), initial, [&](const uint index, const T held) __attribute__((always_inline)) {
-        const auto outer = lanes_of<L, int>([&](const int axis) { return axis == 0 ? first[0] : first[axis] + int(axis == 1 ? index % across : index / across); });
-        const int2 span = row(outer, int2(first[0], last[0]));
-        return fold(Steps<Most>(length(span.x, span.y)), held, [&](const uint along, const T state) __attribute__((always_inline)) {
-            return step(state, lanes_of<L, int>([&](const int axis) { return axis == 0 ? span.x + int(along) : outer[axis]; }));
-        });
-    });
+template <int L>
+static inline auto cell_at(const uint index, const metal::vec<uint, L> extent) -> metal::vec<int, L> {
+    return lanes_of<L, int>([&](const int axis) { return int(axis == 0 ? index % extent[0] : axis == L - 1 ? index / (L > 2 ? extent[0] * extent[1] : extent[0]) : index / extent[0] % extent[1]); });
 }
+
 #endif

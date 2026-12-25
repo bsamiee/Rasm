@@ -235,6 +235,38 @@ public sealed record FieldEnvelope(ShortSideLength Width, ShortSideLength Height
     public static FieldEnvelope Default { get; } = new(ShortSideLength.Create(1f), ShortSideLength.Create(1f));
 }
 
+public sealed record FlameShape(
+    [property: Description("Width of the fuel at the root")] ShortSideLength Width,
+    [property: Description("Height at which still air has burned it")] ShortSideLength Height) {
+    public static FlameShape Default { get; } = new(ShortSideLength.Create(0.36f), ShortSideLength.Create(0.72f));
+
+    [Description("Share of the height over which the flame rounds in under itself")] public Fraction Root { get; init; } = Fraction.Clamped(0.18f);
+    [Description("Width of a fold")] public ShortSideLength Fold { get; init; } = ShortSideLength.Create(0.12f);
+    [Description("Height of a fold over its width")] public float Stretch { get; init; } = 2.2f;
+    [Description("Folds within folds")] public Octaves Folds { get; init; } = Octaves.Create(2f, 0.45f, 2.1f);
+    [Description("Swing of the fuel around its mean, with zero for a still flame")] public float Turbulence { get; init; } = 1.2f;
+    [Description("Widths the tip is carried to the side")] public float Sway { get; init; } = 0.6f;
+    [Description("Share of the fuel burning at once, which sets the thickness of the glowing sheet")] public Fraction Sheet { get; init; } = Fraction.Clamped(0.11f);
+    [Description("Optical depth of a radius filled with soot")] public float Soot { get; init; } = 1.6f;
+    [Description("Heat the gas loses on its way to the tip")] public Fraction Cooling { get; init; } = Fraction.Clamped(0.3f);
+    public int Slices { get; init; } = 6;
+
+    internal bool IsValid
+        => Width > 0f && Height > 0f && Fold > 0f && (float)Sheet > 0f && Slices > 0 && Stretch is > 0f and < float.PositiveInfinity && Turbulence is >= 0f and < float.PositiveInfinity
+            && Sway is >= 0f and < float.PositiveInfinity && Soot is >= 0f and < float.PositiveInfinity;
+}
+
+public sealed record EmberStyle {
+    public static EmberStyle Default { get; } = new();
+
+    [Description("Length of an ember along its way over its width")] public float Streak { get; init; } = 1.6f;
+    [Description("Light spread around an ember over the light in it")] public Fraction Halo { get; init; } = Fraction.Clamped(0.14f);
+    [Description("Radii over which it spreads")] public float HaloReach { get; init; } = 3f;
+    [Description("Light a cold ember returns")] public Fraction Reflected { get; init; } = Fraction.Clamped(0.014f);
+
+    internal bool IsValid => Streak is >= 1f and < float.PositiveInfinity && HaloReach is >= 1f and < float.PositiveInfinity;
+}
+
 public sealed record NoiseSource(NoiseBasis Basis, ShortSideLength ScaleX, ShortSideLength ScaleY, float DriftX, float DriftY, float Evolution) {
     public static NoiseSource Default { get; } = new(NoiseBasis.Perlin.Default, ShortSideLength.Create(1f), ShortSideLength.Create(1f), 0f, 0f, 0f);
 

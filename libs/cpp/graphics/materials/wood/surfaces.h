@@ -4,6 +4,9 @@
 #include "../layouts/units.h"
 #include "../structure/fractures.h"
 #include "log.h"
+#include "../../shading/primitives.h"
+#include "../stage.h"
+#include "../structure/strands.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

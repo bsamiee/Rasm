@@ -2,6 +2,7 @@
 
 #include "../../shading/accumulation.h"
 #include "../../shading/projections.h"
+#include "../../shading/parameter.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

@@ -2,6 +2,7 @@
 
 #include "../../shading/substances.h"
 #include "../stage.h"
+#include "../../shading/primitives.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 

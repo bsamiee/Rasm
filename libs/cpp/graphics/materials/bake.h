@@ -1,11 +1,12 @@
 #pragma once
 
 #include "../imaging/relief/domain.h"
+#include "../shading/parameter.h"
 #include "../shading/primitives.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { material_most_controls = 64, material_most_words = 4096, material_cut_columns = 1024, material_cut_rows = 64 };
+enum { material_most_controls = 64, material_cut_columns = 1024, material_cut_rows = 64 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -23,8 +24,9 @@ typedef struct Material_region {
     metal_grid_origin continued;
     metal_grid_origin cut MEANING("Texels across the overlap a cut runs through and along it");
     uint32_t stride;
-    uint32_t varied;
-    uint32_t words;
+    uint32_t led MEANING("1 where the first control of the record varies");
+    uint32_t words MEANING("Words the varying controls of a texel take");
+    uint32_t word MEANING("First of them a control writes");
     uint32_t controls;
     uint32_t rows;
     uint32_t axis;
@@ -38,4 +40,4 @@ typedef struct Material_region {
     uint32_t whole;
 } Material_region;
 
-static_assert(sizeof(material_placement) == 32U && sizeof(Material_region) == 136U);
+static_assert(sizeof(material_placement) == 32U && sizeof(Material_region) == 140U);

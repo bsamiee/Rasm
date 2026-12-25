@@ -75,8 +75,10 @@ struct Prepared {
     Outlines outlines;
     std::array<id<MTLBuffer>, slot_count> bound;
     id<MTLResidencySet> resident;
-    std::shared_ptr<std::atomic<bool>> settled;
+    std::shared_ptr<std::atomic<MTLCommandBufferStatus>> status;
     bool painted{true};
+
+    auto pending() const -> bool { return status->load() < MTLCommandBufferStatusCompleted; }
 };
 
 struct Storing {
@@ -380,7 +382,7 @@ auto resident(id<MTLDevice> device, std::span<const id<MTLBuffer>> buffers, std:
     });
 }
 
-auto sorted(vector_picture& picture, const vector_viewport& viewport, Outlines outlines, id<MTLCommandBuffer> _Nullable commands) -> Outcome<> {
+auto sorted(vector_picture& picture, const vector_viewport& viewport, Outlines outlines, bool pending, id<MTLCommandBuffer> _Nullable commands) -> Outcome<> {
     auto& library = picture.library;
     auto& view = outlines.view;
     view.background = viewport.background;
@@ -413,19 +415,19 @@ auto sorted(vector_picture& picture, const vector_viewport& viewport, Outlines o
             Pass{.kernel = {.name = "vector_tile_bins"}, .grid = rows((grid.x + lanes - 1U) / lanes, grid.y), .arguments = bindings(sorting)},
         };
         const auto needed = passes | std::views::filter([](const Pass& pass) static { return pass.grid.width > 0U && pass.grid.height > 0U; }) | std::ranges::to<std::vector>();
-        const bool lent = commands != nil && brief(library, needed);
-        const auto settled = std::make_shared<std::atomic<bool>>(!lent);
+        const bool lent = commands != nil && (pending || brief(library, needed));
+        const auto status = std::make_shared<std::atomic<MTLCommandBufferStatus>>(lent ? MTLCommandBufferStatusNotEnqueued : MTLCommandBufferStatusCompleted);
         const auto here = [&] {
             Schedule schedule{*library.machine, library.queue, library.pace};
             return schedule.run(needed).and_then([&] { return schedule.finish(); });
         };
         const auto there = [&] {
-            [commands addCompletedHandler:^(id<MTLCommandBuffer> done) { settled->store(done.status == MTLCommandBufferStatusCompleted); }];
+            [commands addCompletedHandler:^(id<MTLCommandBuffer> done) { status->store(done.status); }];
             return recorded(library, needed, commands);
         };
         return (lent ? there() : here()).and_then([&] { return resident(library.device(), bound, picture.images); }).transform([&](id<MTLResidencySet> set) {
             outlines.stored = true;
-            picture.prepared.emplace(Prepared{.viewport = viewport, .outlines = outlines, .bound = bound, .resident = set, .settled = settled});
+            picture.prepared.emplace(Prepared{.viewport = viewport, .outlines = outlines, .bound = bound, .resident = set, .status = status});
         });
     };
     return storing.outcome.and_then(run);
@@ -433,12 +435,13 @@ auto sorted(vector_picture& picture, const vector_viewport& viewport, Outlines o
 
 auto prepared(vector_picture& picture, const vector_viewport& viewport, id<MTLCommandBuffer> _Nullable commands) -> Outcome<> {
     const auto& held = picture.prepared;
-    const bool reachable = held && (commands != nil || held->settled->load());
+    const bool pending = held && held->pending();
+    const bool reachable = held && held->status->load() != MTLCommandBufferStatusError && (commands != nil || !pending);
     const bool traced_before =
         reachable && alike(held->viewport.transform, viewport.transform) && held->viewport.width == viewport.width && held->viewport.height == viewport.height && alike(held->viewport.tolerance, viewport.tolerance);
     const bool ready = traced_before && held->painted && alike(held->viewport, viewport);
     const auto build = [&] {
-        return (traced_before ? Outcome<Outlines>{held->outlines} : traced(picture, viewport)).and_then([&](const Outlines& outlines) { return sorted(picture, viewport, outlines, commands); });
+        return (traced_before ? Outcome<Outlines>{held->outlines} : traced(picture, viewport)).and_then([&](const Outlines& outlines) { return sorted(picture, viewport, outlines, traced_before && pending, commands); });
     };
     return viewport.width == 0U || viewport.height == 0U ? failure(Cause::invalid, "a view has at least one pixel") : ready ? Outcome<>{} : build();
 }
@@ -663,7 +666,7 @@ auto contoured(vector_library& library, const vector_field& field) -> Outcome<st
         const auto run = [&] {
             Schedule schedule{*library.machine, library.queue, library.pace};
             return schedule.fill({.buffer = used})
-                .and_then([&] { return schedule.run(Pass{.kernel = {.name = "vector_contours"}, .grid = MTLSizeMake(grid.x, grid.y, 1U), .textures = {source}, .arguments = std::move(tracing), .whole = true}); })
+                .and_then([&] { return schedule.run(Pass{.kernel = {.name = "vector_contours"}, .grid = MTLSizeMake(grid.x, grid.y, 1U), .textures = {source}, .arguments = std::move(tracing)}); })
                 .and_then([&] { return schedule.run(Pass{.kernel = {.name = "vector_contour_links"}, .grid = MTLSizeMake(capacity, 1U, 1U), .arguments = std::move(linking)}); })
                 .and_then([&] { return schedule.finish(); });
         };

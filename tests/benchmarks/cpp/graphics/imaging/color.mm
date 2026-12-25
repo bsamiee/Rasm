@@ -155,8 +155,9 @@ auto grading(const Compute_harness& harness, const benchmark::State& state) -> s
                     step("rgb_curve", Rgb_curve_parameters{.curves = table_handle(rgb_curves), .style = default_style(), .preserve_hue = 0.25F}, {rgb_curves}),
                     step("hue_curve", Hue_curve_parameters{.curves = table_handle(hue_curves), .style = default_style(), .luminance = rec709_luminance}, {hue_curves}),
                     step("hue_range", hue_range),
-                    step(
-                        "ramp", Ramp_parameters{.luminance = rec709_luminance, .offset = 0.0F, .darkest = 0.0F, .lightest = 1.0F, .colors = table_handle(ramp_colors), .opacity = table_handle(ramp_opacity)}, {ramp_colors, ramp_opacity})
+                    step("ramp",
+                        Ramp_parameters{.luminance = rec709_luminance, .offset = 0.0F, .darkest = 0.0F, .lightest = 1.0F, .colors = table_handle(ramp_colors), .opacity = table_handle(ramp_opacity)},
+                        {ramp_colors, ramp_opacity})
                 });
         },
         table(4U, zone),
@@ -171,7 +172,16 @@ auto cube_of(const Compute_harness& harness, const benchmark::State& state, Lut_
     const auto size = static_cast<std::uint32_t>(state.range(2));
     return cube_texture_of(harness, size).and_then([&](id<MTLTexture> lattice) {
         const Cube_parameters cube{
-            .interpolation = interpolation, .size = size, .domain_minimum = {.x = 0.0F, .y = 0.0F, .z = 0.0F}, .domain_maximum = {.x = 1.0F, .y = 1.0F, .z = 1.0F}, .lattice = table_handle(lattice), .volume = {}, .kept_tone = 0.0F, .kept_color = 0.0F, .extended = 0U, .reserved = 0U
+            .interpolation = interpolation,
+            .size = size,
+            .domain_minimum = {.x = 0.0F, .y = 0.0F, .z = 0.0F},
+            .domain_maximum = {.x = 1.0F, .y = 1.0F, .z = 1.0F},
+            .lattice = table_handle(lattice),
+            .volume = {},
+            .kept_tone = 0.0F,
+            .kept_color = 0.0F,
+            .extended = 0U,
+            .reserved = 0U
         };
         return stitched_of(harness, extent_of(state), std::array{step("cube", cube, {lattice})});
     });
@@ -196,18 +206,19 @@ auto composite_of(const Compute_harness& harness, const benchmark::State& state,
             composition.ground = table_handle(ground);
             const auto record = std::views::concat(std::as_bytes(std::span{&composition, 1U}), masks | std::views::join) | std::ranges::to<std::vector>();
             return harness.upload(record).and_then([&](id<MTLBuffer> settings) {
-                return sampled_workload(
-                    harness, extent, output, {.alpha = metal_pixel_alpha_premultiplied}, [=](id<MTLTexture> layer) {
-                        return test::metal::Render_pass{
-                            .label = "composited",
-                            .colors = {{.texture = output, .load = MTLLoadActionDontCare}},
-                            .draws = {{.vertex_entry = "present_vertex",
+                return sampled_workload(harness, extent, output, {.alpha = metal_pixel_alpha_premultiplied}, [=](id<MTLTexture> layer) {
+                    return test::metal::Render_pass{
+                        .label = "composited",
+                        .colors = {{.texture = output, .load = MTLLoadActionDontCare}},
+                        .draws = {
+                            {.vertex_entry = "present_vertex",
                                 .fragment_entry = "composited",
                                 .fragment_buffers = {{.buffer = settings}, {.index = 1U, .buffer = size}},
                                 .fragment_textures = {{.index = 1U, .texture = layer}},
-                                .indirect_resources = {ground, matte}}}
-                        };
-                    });
+                                .indirect_resources = {ground, matte}}
+                        }
+                    };
+                });
             });
         },
         image_of(harness, extent, 2U, Content::natural, metal_pixel_alpha_premultiplied),

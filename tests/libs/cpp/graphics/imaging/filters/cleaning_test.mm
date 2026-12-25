@@ -38,7 +38,7 @@ TEST_CASE("Quieting photon noise keeps the mean light of a flat picture", "[gpu]
         const test::metal::Dispatch filter{.entry = "noise_filtered", .buffers = {{.buffer = settings}}, .textures = {{.texture = quiet}, {.index = 1, .texture = stable}, {.index = 2, .texture = deviations}}};
         const auto actual = image.pass(
             {.entry = "noise_restored", .buffers = {{.buffer = settings}}, .textures = {{.index = 1, .texture = quiet}, {.index = 2, .texture = source}, {.index = 3, .texture = source}}}, {stabilize, filter});
-        const auto mean = [](const auto& pixels) { return std::ranges::fold_left(pixels, 0.0, [](double sum, const auto& pixel) { return sum + pixel[1]; }) / static_cast<double>(std::ranges::size(pixels)); };
+        const auto mean = [](const auto& pixels) { return std::ranges::fold_left(pixels, 0.0, [](double sum, const auto& pixel) { return sum + static_cast<double>(pixel[1]); }) / static_cast<double>(std::ranges::size(pixels)); };
         CHECK_THAT(mean(actual), Catch::Matchers::WithinRel(mean(image.pass("present_copy", {source}, {})), 0.01));
     });
 }

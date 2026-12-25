@@ -10,6 +10,7 @@ constexpr constant uint region_numbered = 1U << 31U;
 constexpr constant uint region_member = 1U << 15U;
 constexpr constant uint region_walk = 4U * uint(relief_side);
 constexpr constant uint region_links = uint(region_seam_lines) * uint(relief_side);
+constexpr constant uint region_seam_walk = 1U << 14U;
 
 static_assert(uint(relief_side) <= region_member);
 
@@ -65,9 +66,11 @@ inline auto crossed(const Links links, const uint seam, const Region_link held) 
     return seam == 0U ? held : Region_link{links[seam - 1U].piece, held.across + links[seam - 1U].across, held.down + links[seam - 1U].down};
 }
 
+inline auto rank(const uint piece) -> uint { return nested_scramble(piece, 0U); }
+
 inline auto region_place(const device Region_piece* const pieces, const uint number) -> Region_link {
     const Region_link region = pieces[number].region;
-    const int2 open = ~(int(pieces[region.piece].endless) >> int2(0, 1)) & 1;
+    const int2 open = ~(int2(int(pieces[region.piece].endless)) >> int2(0, 1)) & 1;
     return {region.piece, open.x * region.across, open.y * region.down};
 }
 
@@ -136,39 +139,38 @@ inline auto gram_determinant(const long3 moments) -> float {
             [](const uint2 link) { return link.x != link.y; });
         return uint(left.x != left.y);
     };
-    const auto corner = [&](const bool held, const Member member, const int column) {
-        return cut(held && joining.joined(own[1], member) && !(straight && joining.joined(above[1], member)), column);
-    };
+    const auto corner = [&](const bool held, const Member member, const int column) { return cut(held && joining.joined(own[1], member) && !(straight && joining.joined(above[1], member)), column); };
     const auto corners = [&] { return corner(open.x, above[0], -1) + corner(at.x + 1U < values.get_width(), joining.members(at, int2(0, -1))[1], 1); };
     added(tallies[at.y + 1U].unfinished, cut(straight && !repeated, 0) + (open.y && rule.diagonal != 0U ? corners() : 0U));
 }
 
 [[kernel]] void region_roots(metal::texture2d<uint, metal::access::read_write> labels [[texture(2)]], device Region_tally* tallies [[buffer(2)]]) {
     struct Climb {
-        Region_tally tally;
-        uint steps;
+        uint column;
+        uint child;
+        uint at;
+        uint regions;
     };
 
     const uint row = grid_position().x;
-    const auto climbed = fold(Steps<relief_side>(labels.get_width()), Climb{{0U, tallies[row + 1U].unfinished}, 0U}, [&](const uint column, const Climb held) {
+    const uint width = labels.get_width();
+    const auto opened = [&](const uint column, const uint regions) {
         const uint own = label(uint2(column, row));
-        const uint parent = labels.atomic_load(place(own)).x;
-        const auto climb = [&] {
-            const uint3 link = fold(
-                Steps<region_walk>(region_walk - held.steps),
-                uint3(own, parent, held.steps),
-                [&](const uint, const uint3 from) {
-                    const uint above = labels.atomic_load(place(from.y)).x;
-                    labels.atomic_fetch_min(place(from.x), uint4(above));
-                    return uint3(from.y, above, from.z + 1U);
-                },
-                [](const uint3 from) { return from.x != from.y; });
-            labels.atomic_fetch_min(place(own), uint4(link.y));
-            return Climb{{held.tally.regions + uint(link.y == own), held.tally.unfinished + uint(link.x != link.y)}, link.z};
-        };
-        return (parent & (region_numbered | region_member)) == 0U ? climb() : held;
-    });
-    tallies[row + 1U] = climbed.tally;
+        return Climb{column, own, own, regions};
+    };
+    const Climb climbed = fold(
+        Steps<region_walk>(),
+        opened(0U, 0U),
+        [&](const uint, const Climb held) {
+            const uint own = label(uint2(held.column, row));
+            const uint above = labels.atomic_load(place(held.at)).x;
+            const bool start = (above & (region_numbered | region_member)) == 0U;
+            const bool ended = !start || above == held.at;
+            each(Steps<1U>(uint(start)), [&](const uint) { labels.atomic_fetch_min(place(ended ? own : held.child), uint4(above)); });
+            return ended ? opened(held.column + 1U, held.regions + uint(above == own)) : Climb{held.column, held.at, above, held.regions};
+        },
+        [&](const Climb held) { return held.column < width; });
+    tallies[row + 1U] = Region_tally{climbed.regions, tallies[row + 1U].unfinished + width - climbed.column};
 }
 
 [[kernel]] void region_offsets(metal::texture2d<uint, metal::access::read> labels [[texture(2)]], device Region_tally* tallies [[buffer(2)]]) {
@@ -205,6 +207,7 @@ inline auto gram_determinant(const long3 moments) -> float {
     metal::texture2d<uint, metal::access::read> elements [[texture(1)]],
     metal::texture2d<uint, metal::access::read> labels [[texture(2)]],
     constant Region_rule& rule [[buffer(0)]],
+    device Region_tally* tallies [[buffer(2)]],
     coherent(device) device Region_piece* pieces [[buffer(3)]],
     coherent(device) device Region_link* links [[buffer(4)]]) {
     struct Meeting {
@@ -235,15 +238,15 @@ inline auto gram_determinant(const long3 moments) -> float {
         return Meeting{};
     };
     const auto linked = [&](const Meeting held) {
-        const int2 toward = metal::select(held.turn, -held.turn, held.pieces.x > held.pieces.y);
-        links[slot].piece = metal::min(held.pieces.x, held.pieces.y);
+        const bool forward = rank(held.pieces.x) < rank(held.pieces.y);
+        const uint2 ends = metal::select(held.pieces.yx, held.pieces, forward);
+        const int2 toward = metal::select(held.turn, -held.turn, forward);
+        links[slot].piece = ends.y;
         links[slot].across = toward.x;
         links[slot].down = toward.y;
         uint unlinked = 0U;
-        return metal::atomic_compare_exchange_weak_explicit(
-                   word(metal::max(held.pieces.x, held.pieces.y)), &unlinked, slot + 1U, metal::memory_order_release, metal::memory_order_relaxed, metal::mem_flags::mem_device)
-                   ? Meeting{}
-                   : held;
+        return metal::atomic_compare_exchange_weak_explicit(word(ends.x), &unlinked, slot + 1U, metal::memory_order_release, metal::memory_order_relaxed, metal::mem_flags::mem_device) ? Meeting{}
+                                                                                                                                                                                        : held;
     };
     const auto walked = [&](const Meeting held, const uint2 seams) {
         const Region_link first = crossed(links, seams.x, Region_link{held.pieces.x, held.turn.x, held.turn.y});
@@ -252,19 +255,21 @@ inline auto gram_determinant(const long3 moments) -> float {
     };
     const bool meets = metal::all(from < extent) && (at.y < 2U || rule.diagonal != 0U) && metal::all(turn == 0 || wraps(rule.domain, metal_wrap_mode_code_periodic))
                        && joining.joined(joining.member(uint2(from)), joining.member(uint2(to)));
-    fold(
-        Steps<2U * region_links>(),
+    const Meeting left = fold(
+        Steps<region_seam_walk>(),
         meets ? found() : Meeting{},
         [&](const uint, const Meeting held) {
             const uint2 seams(seam(held.pieces.x), seam(held.pieces.y));
             return metal::any(seams != 0U) ? walked(held, seams) : held.pieces.x == held.pieces.y ? closed(held) : linked(held);
         },
         [](const Meeting held) { return held.pieces.x != 0U; });
+    added(tallies->unfinished, uint(left.pieces.x != 0U));
 }
 
-[[kernel]] void region_places(constant Region_tally* tallies [[buffer(2)]], device Region_piece* pieces [[buffer(3)]], const device Region_link* links [[buffer(4)]]) {
+[[kernel]] void region_places(
+    constant Region_tally* tallies [[buffer(2)]], device Region_piece* pieces [[buffer(3)]], const device Region_link* links [[buffer(4)]], device Region* regions [[buffer(5)]]) {
     const uint number = grid_position().x;
-    const auto placed = [&] {
+    const auto placed = [&](const uint) {
         const Region_link region = fold(
             Steps<region_links>(),
             Region_link{number, 0, 0},
@@ -273,8 +278,10 @@ inline auto gram_determinant(const long3 moments) -> float {
         const auto endless = [&](const uint piece) { return reinterpret_cast<device metal::atomic_uint*>(&pieces[piece].endless); };
         pieces[number].region = region;
         metal::atomic_fetch_or_explicit(endless(region.piece), metal::atomic_load_explicit(endless(number), metal::memory_order_relaxed), metal::memory_order_relaxed);
+        each(Steps<1U>(uint(region.piece != number)),
+            [&](const uint) { metal::atomic_fetch_min_explicit(reinterpret_cast<device metal::atomic_uint*>(&regions[region.piece].key), regions[number].key, metal::memory_order_relaxed); });
     };
-    number > 0U && tallies->regions > number ? placed() : void();
+    each(Steps<1U>(uint(number > 0U && tallies->regions > number)), placed);
 }
 
 [[kernel]] void region_measures(metal::texture2d<uint, metal::access::read> labels [[texture(2)]], device Region_piece* pieces [[buffer(3)]]) {
@@ -287,7 +294,7 @@ inline auto gram_determinant(const long3 moments) -> float {
     const uint2 extent = texture_extent(labels);
     const auto closed = [&](const Run run, const uint end) {
         const uint number = piece_number(labels, run.label);
-        const auto summed = [&] {
+        const auto summed = [&](const uint) {
             const Region_link region = region_place(pieces, number);
             const long2 first = long2(uint2(run.start, row)) + long2(int2(region.across, region.down)) * long2(extent);
             const long count = long(end - run.start);
@@ -302,7 +309,7 @@ inline auto gram_determinant(const long3 moments) -> float {
                 added(words[1], uint(sums[index] >> 32) + uint(prior + low < prior));
             });
         };
-        number != 0U ? summed() : void();
+        each(Steps<1U>(number), summed);
     };
     const Run last = fold(Steps<relief_side>(extent.x), Run{region_numbered, 0U}, [&](const uint column, const Run run) {
         const uint held = labels.read(uint2(column, row)).x;
@@ -319,7 +326,7 @@ inline auto gram_determinant(const long3 moments) -> float {
     constant Region_rule& rule [[buffer(0)]], constant Region_tally* tallies [[buffer(2)]], const device Region_piece* pieces [[buffer(3)]], device Region* regions [[buffer(5)]]) {
     const uint number = grid_position().x;
     const device Region_piece& piece = pieces[number];
-    const auto shaped = [&] {
+    const auto shaped = [&](const uint) {
         const auto sum = [&](const uint index) { return as_type<long>(uint2(piece.sums[index][0], piece.sums[index][1])); };
         const long count = sum(0U);
         const long2 sums(sum(1U), sum(2U));
@@ -350,7 +357,7 @@ inline auto gram_determinant(const long3 moments) -> float {
         };
     };
     const bool whole = number > 0U && tallies->regions > number && piece.region.piece == number;
-    whole ? shaped() : void();
+    each(Steps<1U>(uint(whole)), shaped);
 }
 
 [[kernel]] void region_frames(metal::texture2d<uint, metal::access::write> charts [[texture(0)]],

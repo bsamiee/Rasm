@@ -1,6 +1,8 @@
 #pragma once
 
 #include "displays.h"
+#include "../../shading/parameter.h"
+#include "../../shading/primitives.h"
 
 #ifdef __METAL_VERSION__
 #include "../../shading/cells.h"

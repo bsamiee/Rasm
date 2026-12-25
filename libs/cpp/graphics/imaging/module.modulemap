@@ -108,11 +108,12 @@ module ImagingLayout {
 
     header "procedural/atmosphere.h"
     header "procedural/cells.h"
+    header "procedural/clouds.h"
+    header "procedural/flames.h"
     header "procedural/particles.h"
     header "procedural/patterns.h"
     header "procedural/relief.h"
     header "procedural/shapes.h"
-    header "procedural/textures.h"
 
     // --- [RELIEF]
 

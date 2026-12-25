@@ -1,18 +1,36 @@
 """Mesh elements, their adjacency, paths along edges, and loads delivered to faces."""
 
-from typing import Literal, TYPE_CHECKING
+from collections.abc import Mapping
+from types import MappingProxyType
+from typing import Final, Literal, TYPE_CHECKING
 
 import bpy
 import msgspec
 
 from rasm.nodes.expressions.choices import compare
-from rasm.nodes.expressions.regions import mapped
-from rasm.nodes.expressions.terms import boolean_math, Expr, integer_math, Scalar, Term
-from rasm.nodes.geometry.fields import at_index, capture, POSITION, STORED_ATTRIBUTES
+from rasm.nodes.expressions.regions import mapped, Terms
+from rasm.nodes.expressions.terms import boolean_math, Expr, integer_math, Scalar, Term, widest
+from rasm.nodes.geometry.fields import at_index, attribute_type, capture, INDEX
 from rasm.nodes.geometry.queries import sampled_index
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
+
+# --- [VALUES] ---------------------------------------------------------------------------
+
+COUNTS: Final[Mapping["rna_enums.AttributeDomainItems", tuple[str, str]]] = MappingProxyType({
+    "POINT": ("MESH", "Point Count"),
+    "EDGE": ("MESH", "Edge Count"),
+    "FACE": ("MESH", "Face Count"),
+    "CORNER": ("MESH", "Face Corner Count"),
+    "CURVE": ("CURVE", "Spline Count"),
+    "INSTANCE": ("INSTANCES", "Instance Count"),
+    "LAYER": ("GREASEPENCIL", "Layer Count"),
+})
+SUMS: Final[Mapping[type[bpy.types.NodeSocket], tuple[type[bpy.types.NodeSocket], str]]] = MappingProxyType({
+    bpy.types.NodeSocketBool: (bpy.types.NodeSocketInt, "INT"),
+    bpy.types.NodeSocketMatrix: (bpy.types.NodeSocketMatrix, "TRANSFORM"),
+})
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -30,7 +48,9 @@ class EdgeFaces(msgspec.Struct, frozen=True, kw_only=True):
     @classmethod
     def of(cls, chart: Term, /) -> "EdgeFaces":
         """Resolves the two faces of each edge, shared where both lie in one chart."""
-        first, second = (Expr(kind=bpy.types.GeometryNodeCornersOfEdge, inputs=(("Sort Index", order),), socket="Corner Index", socket_type=bpy.types.NodeSocketInt) for order in (0, 1))
+        first, second = (
+            Expr(kind=bpy.types.GeometryNodeCornersOfEdge, inputs=(("Sort Index", order),), socket="Corner Index", socket_type=bpy.types.NodeSocketInt, structure_type="FIELD") for order in (0, 1)
+        )
         left, right = face_of(first), face_of(second)
         count = first.at("Total", bpy.types.NodeSocketInt)
         same_chart = compare("EQUAL", at_index(chart, "FACE", left), at_index(chart, "FACE", right))
@@ -48,18 +68,20 @@ class EdgeFaces(msgspec.Struct, frozen=True, kw_only=True):
 
 
 def selected(geometry: Term, selection: Term, *, domain: "rna_enums.AttributeDomainItems" = "POINT") -> Expr:
-    """Separates the selected elements of a geometry domain."""
+    """Separates the selected elements of a geometry domain, the rest at output `Inverted`."""
     return Expr.of(bpy.types.GeometryNodeSeparateGeometry, geometry, selection, members={"domain": domain}, socket_type=bpy.types.NodeSocketGeometry)
 
 
-def element_points(mesh: Term, *, selection: Term = True, mode: Literal["VERTICES", "EDGES", "FACES"] = "VERTICES") -> Expr:
+def element_points(mesh: Term, *, selection: Term = True, mode: Literal["VERTICES", "EDGES", "FACES", "CORNERS"] = "VERTICES") -> Expr:
     """Converts selected mesh elements to points at their centers."""
-    return Expr.of(bpy.types.GeometryNodeMeshToPoints, mesh, selection, POSITION, 0.0, members={"mode": mode}, socket_type=bpy.types.NodeSocketGeometry)
+    inputs = (("Mesh", mesh), ("Selection", selection), ("Radius", 0.0))
+    return Expr(kind=bpy.types.GeometryNodeMeshToPoints, inputs=inputs, members={"mode": mode}, socket="Points", socket_type=bpy.types.NodeSocketGeometry)
 
 
-def element_count(mesh: Term, domain: Literal["FACE", "EDGE"], /) -> Expr:
-    """Counts the mesh elements of a domain."""
-    return Expr.of(bpy.types.GeometryNodeAttributeDomainSize, mesh, members={"component": "MESH"}, socket=f"{domain.title()} Count", socket_type=bpy.types.NodeSocketInt)
+def element_count(geometry: Term, domain: "rna_enums.AttributeDomainItems", /, *, component: "rna_enums.GeometryComponentTypeItems | None" = None) -> Expr:
+    """Counts the elements of a domain, points being those of a mesh unless another component is named."""
+    holder, socket = COUNTS[domain]
+    return Expr.of(bpy.types.GeometryNodeAttributeDomainSize, geometry, members={"component": component or holder}, socket=socket, socket_type=bpy.types.NodeSocketInt)
 
 
 def joined(*geometries: Term) -> Expr:
@@ -67,9 +89,9 @@ def joined(*geometries: Term) -> Expr:
     return Expr(kind=bpy.types.GeometryNodeJoinGeometry, inputs=tuple(("Geometry", geometry) for geometry in geometries), socket="Geometry", socket_type=bpy.types.NodeSocketGeometry)
 
 
-def moved(geometry: Term, position: Term, /) -> Expr:
-    """Moves every point of a geometry to a position."""
-    return Expr(kind=bpy.types.GeometryNodeSetPosition, inputs=(("Geometry", geometry), ("Position", position)), socket="Geometry", socket_type=bpy.types.NodeSocketGeometry)
+def moved(geometry: Term, position: Term, /, *, selection: Term = True) -> Expr:
+    """Moves the selected points of a geometry to a position."""
+    return Expr.of(bpy.types.GeometryNodeSetPosition, geometry, selection, position, socket_type=bpy.types.NodeSocketGeometry)
 
 
 def instanced(points: Term, instance: Term, /, *, selection: Term = True, index: Term = None, rotation: Term = (0.0, 0.0, 0.0), scale: Term = (1.0, 1.0, 1.0)) -> Expr:
@@ -88,7 +110,7 @@ def instanced(points: Term, instance: Term, /, *, selection: Term = True, index:
 
 def face_of(corner: Term, /) -> Expr:
     """Finds the face that owns a loop corner."""
-    return Expr.of(bpy.types.GeometryNodeFaceOfCorner, corner, socket="Face Index", socket_type=bpy.types.NodeSocketInt)
+    return Expr.of(bpy.types.GeometryNodeFaceOfCorner, corner, socket="Face Index", socket_type=bpy.types.NodeSocketInt, structure_type="FIELD")
 
 
 def on_corner(value: Term, /) -> Expr:
@@ -96,29 +118,27 @@ def on_corner(value: Term, /) -> Expr:
     return at_index(value, "EDGE", Expr.of(bpy.types.GeometryNodeEdgesOfCorner, socket="Next Edge Index", socket_type=bpy.types.NodeSocketInt))
 
 
-def grouped_sum(value: Expr, group: Term, domain: "rna_enums.AttributeDomainItems", /) -> Expr:
-    """Sums a field over the elements of each group."""
-    return Expr.of(bpy.types.GeometryNodeAccumulateField, value, group, members={"data_type": STORED_ATTRIBUTES[value.socket_type][0], "domain": domain}, socket="Total", socket_type=value.socket_type)
+def grouped_sum(value: Term, group: Term, domain: "rna_enums.AttributeDomainItems", /) -> Expr:
+    """Sums a field over the elements of each group, flags as a count and matrices as their product."""
+    shape, data_type = SUMS.get(widest(value), (widest(value), attribute_type(value)))
+    return Expr.of(bpy.types.GeometryNodeAccumulateField, value, group, members={"data_type": data_type, "domain": domain}, socket="Total", socket_type=shape, structure_type="FIELD")
 
 
-def face_sum(value: Expr, /) -> Expr:
+def face_sum(value: Term, /) -> Expr:
     """Sums the corners of each face."""
-    face = face_of(Expr.of(bpy.types.GeometryNodeInputIndex, socket_type=bpy.types.NodeSocketInt))
     corner = Expr(kind=bpy.types.GeometryNodeCornersOfFace, inputs=(("Sort Index", 0),), socket="Corner Index", socket_type=bpy.types.NodeSocketInt)
-    return at_index(grouped_sum(value, face, "CORNER"), "CORNER", corner)
+    return at_index(grouped_sum(value, face_of(INDEX), "CORNER"), "CORNER", corner)
 
 
-def face_delivery[S: msgspec.Struct](mesh: Term, arrivals: Term, destination: Expr, values: S, /) -> S:
+def face_delivery[S: Terms](mesh: Term, arrivals: Term, destination: Expr, values: S, /) -> S:
     """Sums a record of arriving points on the face each names, zero on a face none reaches."""
-    index = Expr.of(bpy.types.GeometryNodeInputIndex, socket_type=bpy.types.NodeSocketInt)
     faces = Expr.of(bpy.types.GeometryNodePoints, element_count(mesh, "FACE"), socket_type=bpy.types.NodeSocketGeometry)
-    sites, site = capture(faces, "POINT", {"Face": index, "Receives": compare("GREATER_EQUAL", index, 0)})
-    points, point = capture(arrivals, "POINT", {"Face": destination})
-    points, held = capture(points, "POINT", values)
-    group = integer_math("ADD", site["Face"], point["Face"])
+    sites, site = capture(faces, "POINT", {"Face": INDEX, "Receives": compare("GREATER_EQUAL", INDEX, 0)})
+    points, (face, held) = capture(arrivals, "POINT", (destination, values))
+    group = integer_math("ADD", site["Face"], face)
     merged, sums = capture(joined(sites, points), "POINT", mapped(held, lambda value: grouped_sum(value, group, "POINT")))
     totals = selected(merged, site["Receives"])
-    return mapped(sums, lambda value: sampled_index(totals, value, index))
+    return mapped(sums, lambda value: sampled_index(totals, value, INDEX))
 
 
 # --- [PATHS]
@@ -126,27 +146,17 @@ def face_delivery[S: msgspec.Struct](mesh: Term, arrivals: Term, destination: Ex
 
 def shortest_paths(ends: Term, cost: Scalar = 1.0, /) -> Expr:
     """Finds the next vertex on the cheapest way along edges to an end vertex, the whole cost at output `Total Cost`."""
-    return Expr(
-        kind=bpy.types.GeometryNodeInputShortestEdgePaths, inputs=(("End Vertex", ends), ("Edge Cost", cost)), socket="Next Vertex Index", socket_type=bpy.types.NodeSocketInt, structure_type="FIELD"
-    )
+    return Expr.of(bpy.types.GeometryNodeInputShortestEdgePaths, ends, cost, socket_type=bpy.types.NodeSocketInt, structure_type="FIELD")
 
 
 def path_curves(mesh: Term, starts: Term, following: Term, /) -> Expr:
     """Traces each path from its start vertex as a curve."""
-    return Expr(
-        kind=bpy.types.GeometryNodeEdgePathsToCurves, inputs=(("Mesh", mesh), ("Start Vertices", starts), ("Next Vertex Index", following)), socket="Curves", socket_type=bpy.types.NodeSocketGeometry
-    )
+    return Expr.of(bpy.types.GeometryNodeEdgePathsToCurves, mesh, starts, following, socket_type=bpy.types.NodeSocketGeometry)
 
 
 def path_edges(starts: Term, following: Term, /) -> Expr:
     """Selects the edges the paths from the start vertices use."""
-    return Expr(
-        kind=bpy.types.GeometryNodeEdgePathsToSelection,
-        inputs=(("Start Vertices", starts), ("Next Vertex Index", following)),
-        socket="Selection",
-        socket_type=bpy.types.NodeSocketBool,
-        structure_type="FIELD",
-    )
+    return Expr.of(bpy.types.GeometryNodeEdgePathsToSelection, starts, following, socket_type=bpy.types.NodeSocketBool, structure_type="FIELD")
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

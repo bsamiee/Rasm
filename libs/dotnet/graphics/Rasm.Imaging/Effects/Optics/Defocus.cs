@@ -54,7 +54,7 @@ public closed record Defocus : IEffect<Defocus>, IDomains<Defocus> {
     [Description("Extra weight of white highlights in stops")]
     [Range(0d, 16d)] public float Highlights { get; init; }
 
-    bool IEffect<Defocus>.Idle => (float)Radius.Value is 0f || Aperture.Obstruction is 1d;
+    public bool Idle => (float)Radius.Value is 0f || Aperture.Obstruction is 1d;
 
     public EffectNeeds Needs => this is Depth ? new EffectNeeds { Guides = [GuideRole.Depth] } + Radius.Needs : Radius.Needs;
 

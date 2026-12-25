@@ -1,7 +1,7 @@
 #include <metal_stdlib>
 
-#include "graphics/shading/grid.h"
 #include "graphics/imaging/relief/conversion.h"
+#include "graphics/shading/grid.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -100,9 +100,8 @@ struct Block_rise {
     output.write(point.w > 0.0F && present(point) && present(height) && framed ? solved() : float4(0.0F, 0.0F, 1.0F, 0.0F), pixel);
 }
 
-[[kernel]] void relief_statistics(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    metal::texture2d<float, metal::access::read> source [[texture(1)]],
-    constant Relief_level& level [[buffer(0)]]) {
+[[kernel]] void relief_statistics(
+    metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> source [[texture(1)]], constant Relief_level& level [[buffer(0)]]) {
     struct Pool {
         float3 moments;
         float2 range;
@@ -125,9 +124,8 @@ struct Block_rise {
     output.write(float4(pivot + mean.x, range, metal::max(0.0F, mean.y - mean.x * mean.x)), pixel);
 }
 
-[[kernel]] void relief_rises(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    metal::texture2d<float, metal::access::read> normals [[texture(1)]],
-    constant Relief_domain& domain [[buffer(0)]]) {
+[[kernel]] void relief_rises(
+    metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> normals [[texture(1)]], constant Relief_domain& domain [[buffer(0)]]) {
     const uint2 pixel = grid_position();
     const auto slope = [&](const int2 offset) {
         const float3 normal = raster_up(texel(normals, int2(pixel) + offset, domain.across, domain.down).xyz);
@@ -138,8 +136,7 @@ struct Block_rise {
     output.write(float4(0.5F * float2(domain.texel_size) * (slope(int2(0)) + next), 0.0F, 1.0F), pixel);
 }
 
-[[kernel]] void relief_rises_reduced(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    metal::texture2d<float, metal::access::read> rises [[texture(1)]]) {
+[[kernel]] void relief_rises_reduced(metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> rises [[texture(1)]]) {
     const uint2 pixel = grid_position();
     const auto block = [&](const uint2 step) { return Block_rise::of(rises, int2((pixel + step) % texture_extent(output))); };
     const Block_rise own = block(uint2(0U));

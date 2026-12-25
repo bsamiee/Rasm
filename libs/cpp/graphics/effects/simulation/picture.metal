@@ -42,7 +42,7 @@ struct Streak {
             const float middle = start.y + slope * metal::clamp(place - start.x, metal::min(travel.x, 0.0F), metal::max(travel.x, 0.0F));
             const float lowest = metal::floor(metal::max(middle - beside, 0.0F));
             const float highest = metal::min(middle + beside, bounds.y);
-            each(Steps<2 * picture_widest_grain>(metal::ceil(highest - lowest)), [&](const uint across) { mark(ordered(float2(place, lowest + float(across) + 0.5F))); });
+            each(Steps<picture_widest_row>(metal::ceil(highest - lowest)), [&](const uint across) { mark(ordered(float2(place, lowest + float(across) + 0.5F))); });
         });
     }
 };
@@ -99,13 +99,14 @@ struct Grain_light {
     const auto drawn = [&] {
         const Sight sight = Sight::through(layer.view, now.point);
         const Fire fire{layer, quantity, Grid_field(), spectrum};
+        const metal_depth_coding coded = layer.view.depth;
         const float distance = metal::length(point - sight.origin);
         const float3 kept = metal::is_null_texture(quantity) ? float3(1.0F) : metal::exp(-fire.depth(sight.origin, sight.direction, distance, look.samples, 0.5F));
         const float3 light = kept * Grain_light{fire, fluence, depths, look}(grain, point, sight.direction);
         streak.over(size, [&](const float2 pixel) {
             const float covered = streak.covered(pixel);
             const uint2 at = uint2(pixel);
-            const bool seen = covered > 0.0F && now.depth <= (metal::is_null_texture(depth) ? INFINITY : layer.view.depth(depth.read(at).r));
+            const bool seen = covered > 0.0F && now.depth <= (metal::is_null_texture(depth) ? INFINITY : coded(depth.read(at).r));
             const float4 mark = -metal::log(1.0F - metal::min(covered, densest)) * float4(light, 1.0F);
             const uint first = 4U * (at.y * uint(size.x) + at.x);
             each(Steps<4U>(seen ? 4U : 0U), [&](const uint lane) { metal::atomic_fetch_add_explicit(picture + first + lane, mark[lane], metal::memory_order_relaxed); });

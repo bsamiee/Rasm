@@ -362,7 +362,7 @@ class MaterialLibrary(msgspec.Struct, frozen=True, kw_only=True, eq=False, weakr
         raster = self._raster(shape, scalar, lanes)
         return rasters.setdefault(raster.address, raster)
 
-    def _uploaded(self, values: NDArray[numpy.float32 | numpy.uint32], rasters: dict[int, _Raster], /) -> int:
+    def _uploaded(self, values: "NDArray[numpy.generic[object]]", rasters: dict[int, _Raster], /) -> int:
         """Returns the address of a texture holding a plane, integers as 32 bits unsigned, all else as single floats, and a missing fourth lane as 1."""
         rows, columns = values.shape[:2]
         lanes = values.size // (rows * columns)

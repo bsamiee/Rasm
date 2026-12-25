@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.Json.Nodes;
+using LanguageExt.Traits.Domain;
 
 namespace Rasm.Imaging.Materials;
 

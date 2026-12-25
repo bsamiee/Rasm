@@ -3,6 +3,10 @@
 #include "../structure/layering.h"
 #include "../structure/solids.h"
 #include "finish.h"
+#include "../../shading/primitives.h"
+#include "../stage.h"
+#include "../structure/fractures.h"
+#include "../structure/relief.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 

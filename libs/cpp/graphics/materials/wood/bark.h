@@ -4,6 +4,9 @@
 #include "../structure/fractures.h"
 #include "../weathering/growth.h"
 #include "log.h"
+#include "../../shading/primitives.h"
+#include "../stage.h"
+#include "../structure/layering.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

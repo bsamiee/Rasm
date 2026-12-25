@@ -19,6 +19,8 @@
 #include <type_traits>
 #include <utility>
 #include <vector>
+#include <MacTypes.h>
+#include <cstddef>
 
 #pragma clang assume_nonnull begin
 

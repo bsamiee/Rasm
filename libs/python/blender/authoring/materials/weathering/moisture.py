@@ -48,6 +48,7 @@ class Water(msgspec.Struct, frozen=True, kw_only=True):
     relief: Distance = 0.000025
     roughness: Factor = 0.11
     ior: Ior = 1.333
+    darkening: Factor = 1.0
     direction: Annotated[Term, bpy.types.NodeSocketVector] = (0.0, 0.0, 0.0)
     speed: Annotated[Scalar, msgspec.Meta(ge=0.0)] = 0.0
     hastening: Annotated[Scalar, msgspec.Meta(gt=0.0)] = 0.10
@@ -75,23 +76,31 @@ def transmittance(loading: Scalar, extinction: Term, /) -> Expr:
 
 
 def soaked(surface: SurfaceFields, pores: Pores, /) -> SurfaceFields:
-    """Darkens a surface as liquid replaces the air in its pores and weakens their scattering, by Kubelka and Munk."""
+    """Darkens a surface as liquid replaces the air in its pores and weakens their scattering, by Kubelka and Munk, on its base and the body beneath."""
     kind = bpy.types.ShaderNodeBsdfOpenPBR
-    dry = value_or(surface.base_color, stock_default(kind, "Base Color"))
     grain = positive(value_or(surface.substrate_ior, stock_default(kind, "Specular IOR")))
-    filled = product(unit_factor(pores.porosity), unit_factor(pores.moisture))
+    filled, stain = product(unit_factor(pores.porosity), unit_factor(pores.moisture)), transmittance(pores.solute, pores.extinction)
 
     def contrast(medium: Scalar, /) -> Expr:
         squared = (grain / medium) ** 2.0
         return ((squared - 1.0) / (squared + 2.0)) ** 2.0
 
-    scattering = mixed(filled, 1.0, contrast(pores.ior) / contrast(1.0))
-    held = vector("MINIMUM", vector("MAXIMUM", dry, 0.001), 1.0)
-    absorption = (1.0 - held) * (1.0 - held) / (2.0 * held)
-    root = (absorption * (absorption + 2.0 * scattering)) ** 0.5
-    wet = scattering / (absorption + scattering + root)
+    air = contrast(1.0)
+    scattering = mixed(filled * (air > 0.0), 1.0, contrast(pores.ior) / air)
+
+    def darkened(color: Term, /) -> Expr:
+        held = vector("MINIMUM", vector("MAXIMUM", color, 0.001), 1.0)
+        absorption = (1.0 - held) * (1.0 - held) / (2.0 * held)
+        return scattering / (absorption + scattering + (absorption * (absorption + 2.0 * scattering)) ** 0.5) * stain
+
     rough = value_or(surface.diffuse_roughness, stock_default(kind, "Base Diffuse Roughness"))
-    return msgspec.structs.replace(surface, base_color=wet * transmittance(pores.solute, pores.extinction), diffuse_roughness=product(rough, math("SUBTRACT", 1.0, filled)))
+    return msgspec.structs.replace(
+        surface,
+        base_color=darkened(value_or(surface.base_color, stock_default(kind, "Base Color"))),
+        diffuse_roughness=product(rough, math("SUBTRACT", 1.0, filled)),
+        parameters={role: darkened(term) if role in {"Base Color", "Subsurface Color"} else term for role, term in surface.parameters.items()},
+        lengths={role: math("DIVIDE", length, scattering) if role == "Subsurface Radius" else length for role, length in surface.lengths.items()},
+    )
 
 
 def wetted(surface: SurfaceFields, water: Water, /) -> SurfaceFields:
@@ -106,10 +115,9 @@ def wetted(surface: SurfaceFields, water: Water, /) -> SurfaceFields:
         The surface under its film, with the covered share and the depth of the water as controls.
     """
     film, span = positive(water.film), positive(water.relief)
-    coverage = mixed(2.0 * film < span, 1.0, math("SQRT", 2.0 * film / span)) * (film > 0.0)
-    depth = film / coverage
-    level = mixed(2.0 * film < span, film, span * (coverage - 0.5))
-    bare = 1.0 - coverage
+    partial = 2.0 * film < span
+    coverage = mixed(partial, 1.0, math("SQRT", 2.0 * film / span)) * (film > 0.0)
+    depth, bare = film / coverage, 1.0 - coverage
 
     crossed = 2.0 * depth
     silt = crossed * positive(water.sediment)
@@ -119,23 +127,31 @@ def wetted(surface: SurfaceFields, water: Water, /) -> SurfaceFields:
     along = shading_vector(water.direction, vector_type="VECTOR", to="WORLD")
     speed = positive(water.speed)
     stretch = speed / (speed + water.hastening) * water.stretch * (vector("LENGTH", along) > 0.0)
-    kind, ground = bpy.types.ShaderNodeBsdfOpenPBR, value_or(surface.height_m, 0.0)
-    under = surface.coat or Coat(weight=0.0, roughness=water.roughness, ior=water.ior, color=tint)
-    beneath = under.height_m if under.height_m is not None else math("ADD", ground, value_or(surface.residual_m, 0.0))
-    kept = value_or(under.slope_variance, 0.0)
 
-    def over(held: Term, role: str, laid: Term, /) -> Term:
-        return mix_terms(coverage, value_or(held, stock_default(kind, role)), laid)
+    kind, under = bpy.types.ShaderNodeBsdfOpenPBR, surface.coat or Coat()
+    white, coated = (1.0, 1.0, 1.0, 1.0), unit_factor(value_or(under.weight, stock_default(kind, "Coat Weight")))
+    weight = mix_terms(coverage, coated, 1.0)
+    laid = coverage / weight
 
+    def over(held: Term, role: str, wet: Term, /) -> Term:
+        return mix_terms(laid, value_or(held, stock_default(kind, role)), wet)
+
+    residual = value_or(surface.residual_m, 0.0)
+    relief = math("ADD", value_or(surface.height_m, 0.0), residual)
+    beneath = relief if under.height_m is None else mix_terms(unit_factor(value_or(under.height_weight, coated)), relief, under.height_m)
+    level = math("SUBTRACT", beneath, residual) + mixed(partial, film, span * (coverage - 0.5))
+    unresolved = math("ADD", value_or(surface.slope_variance, 0.0), math("POWER", value_or(surface.roughness, stock_default(kind, "Specular Roughness")), 4.0))
     coat = msgspec.structs.replace(
         under,
-        weight=over(under.weight, "Coat Weight", 1.0),
-        roughness=over(under.roughness, "Coat Roughness", water.roughness),
+        weight=weight,
+        roughness=math("POWER", mix_terms(laid, *(math("POWER", rough, 4.0) for rough in (value_or(under.roughness, stock_default(kind, "Coat Roughness")), water.roughness))), 0.25),
         ior=over(under.ior, "Coat IOR", water.ior),
-        color=over(under.color, "Coat Color", tint),
+        color=over(under.color, "Coat Color", tint * mix_terms(coated, white, value_or(under.color, white))),
+        darkening=over(under.darkening, "Coat Darkening", water.darkening),
         orientation=under.orientation or Orientation.from_tangent(along, stretch),
-        slope_variance=math("ADD", kept, bare**2.0 * math("POWER", value_or(surface.roughness, 0.0), 4.0)),
-        height_m=mixed(coverage, beneath, math("ADD", ground, level)),
+        slope_variance=mix_terms(laid, value_or(under.slope_variance, 0.0), bare**2.0 * unresolved),
+        height_m=mixed(coverage, beneath, level),
+        height_weight=1.0,
     )
     color = value_or(surface.base_color, stock_default(kind, "Base Color"))
     return msgspec.structs.replace(surface, base_color=mixed(clouded, color, water.sediment_color), coat=coat, controls={**surface.controls, "wetness": coverage, "water_m": depth})

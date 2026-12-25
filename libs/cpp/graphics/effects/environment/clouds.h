@@ -2,6 +2,9 @@
 
 #include "../../shading/transport.h"
 #include "sky.h"
+#include "../../shading/parameter.h"
+#include "../../shading/primitives.h"
+#include "../../shading/projections.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 

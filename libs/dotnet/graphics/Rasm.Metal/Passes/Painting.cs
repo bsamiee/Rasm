@@ -33,13 +33,13 @@ internal static class Painting {
 
     internal static IO<Unit> Wash(Target target, ImageFilter.Watercolor wash)
         => (from valid in IO.lift(Fault.Unless(
-                wash.EdgeDarkening >= 0f && wash.Bleed >= 0f && wash.Granulation >= 0f && wash.Bloom >= 0f && wash.Scale is >= 1f and < float.PositiveInfinity
+                wash.EdgeDarkening >= 0f && wash.Bleed >= 0f && wash.Granulation >= 0f && wash.Backrun >= 0f && wash.Wavelength is >= 1f and < float.PositiveInfinity
                     && wash.PaperRepeat is > 0f and < float.PositiveInfinity && wash.Edge.High > wash.Edge.Low, ImagingReason.Range, wash))
             from paper in target.Scope.Image(wash.Paper)
             from regions in wash.Regions.Traverse(target.Read).As()
             from washed in target.Dispatch(KernelPrograms.Kernel(new Watercolor {
                 luminance = wash.Working.Luminance, edge_least = wash.Edge.Low, edge_most = wash.Edge.High, edge_darkening = wash.EdgeDarkening, bleed = wash.Bleed,
-                granulation = wash.Granulation, bloom = wash.Bloom, scale = wash.Scale, paper_repeat = wash.PaperRepeat, paper_angle = (float)wash.PaperTurn.Radians, seed = wash.Seed,
+                granulation = wash.Granulation, bloom = wash.Backrun, scale = wash.Wavelength, paper_repeat = wash.PaperRepeat, paper_angle = (float)wash.PaperTurn.Radians, seed = wash.Seed,
             }, regions.IsSome ? 46L : 7L) with { Constants = [((int)InternalMetalTypes.region_constant_numbers, regions.IsSome.Flag)] }, [target.Source, paper, .. regions.ToSeq()])
             select washed).Bracket();
 

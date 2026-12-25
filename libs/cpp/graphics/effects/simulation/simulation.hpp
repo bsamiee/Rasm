@@ -23,6 +23,16 @@
 #include "graphics/effects/simulation/simulation.h"
 #include "graphics/scheduling/schedule.hpp"
 #include "graphics/scheduling/transients.hpp"
+#include "graphics/effects/environment/fire.h"
+#include "graphics/effects/simulation/domain.h"
+#include "graphics/effects/simulation/fluids.h"
+#include "graphics/scheduling/outcome.hpp"
+#include "graphics/scheduling/pace.h"
+#include <MacTypes.h>
+#include <Metal/MTLPixelFormat.h>
+#include <Metal/MTLTexture.h>
+#include <Metal/MTLTypes.h>
+#include <objc/objc.h>
 
 #pragma clang assume_nonnull begin
 
@@ -33,10 +43,20 @@ struct simulation_error {
     std::string message;
 };
 
+namespace graphics::simulation {
+
+struct Spectrum {
+    fire_medium medium;
+    id<MTLTexture> _Nullable table;
+};
+
+}
+
 struct simulation_library {
     std::shared_ptr<graphics::scheduling::Machine> machine;
     id<MTL4CommandQueue> queue;
     scheduling_pace pace;
+    std::shared_ptr<graphics::simulation::Spectrum> spectrum{std::make_shared<graphics::simulation::Spectrum>()};
 
     auto device() const -> id<MTLDevice> { return machine->device(); }
 
@@ -123,6 +143,12 @@ inline auto resolved(const simulation_domain& domain, float cell) -> MTLSize {
     const auto [x, y, z] = dimensions(domain);
     return {wanted(x), wanted(y), wanted(z)};
 }
+
+constexpr auto count_of(MTLSize cells) -> std::size_t { return cells.width * cells.height * cells.depth; }
+
+constexpr auto longest_of(MTLSize cells) -> std::size_t { return std::max({cells.width, cells.height, cells.depth}); }
+
+constexpr auto within(std::uint32_t count, std::uint32_t most) -> bool { return count > 0U && count <= most; }
 
 // --- [MEMORY]
 

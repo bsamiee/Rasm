@@ -1,4 +1,5 @@
 #include "graphics/effects/simulation/pressure.h"
+#include "graphics/shading/instantiation.h"
 #include "graphics/shading/numerics/fourier.h"
 #include "graphics/shading/numerics/reduction.h"
 
@@ -13,16 +14,50 @@ constant uint pressure_inverse [[function_constant(pressure_constant_inverse)]];
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+struct Deep {
+    template <metal::access Access>
+    using Cells = metal::texture3d<float, Access>;
+};
+
+struct Flat {
+    template <metal::access Access>
+    using Cells = metal::texture2d<float, Access>;
+};
+
 namespace {
+
+template <metal::access Access>
+struct Layer {
+    metal::texture2d<float, Access> held;
+
+    auto get_width() const -> uint { return held.get_width(); }
+
+    auto get_height() const -> uint { return held.get_height(); }
+
+    auto get_depth() const -> uint { return 1U; }
+
+    auto read(const uint3 at) const -> float4 { return held.read(at.xy); }
+
+    auto write(const float4 value, const uint3 at) const -> void { held.write(value, at.xy); }
+
+    auto sample(const metal::sampler filter, const float3 at) const -> float4 { return held.sample(filter, at.xy); }
+};
+
+template <metal::access Access>
+inline auto layered(const metal::texture3d<float, Access> cells) { return cells; }
+
+template <metal::access Access>
+inline auto layered(const metal::texture2d<float, Access> cells) { return Layer<Access>{cells}; }
 
 struct Conductance {
     Grid grid;
     int3 cell;
     float3 below;
     float3 above;
+    float drain;
 
     template <typename Openness>
-    static auto between(const Grid grid, const int3 cell, const Openness openness) -> Conductance {
+    static auto between(const Grid grid, const int3 cell, const float drain, const Openness openness) -> Conductance {
         constexpr float half_cell = 2.0F;
         const auto beyond = [&](const uint axis) {
             const int3 next = grid.wrapped(cell + axis_unit(axis));
@@ -32,14 +67,16 @@ struct Conductance {
             const float3 walls = metal::select(metal::select(float3(0.0F), float3(half_cell), opened), float3(1.0F), grid.joined);
             return open * metal::select(float3(1.0F), walls, outside) / (grid.spacing * grid.spacing);
         };
-        return {grid, cell, passing(openness(uint3(cell)), cell == 0, grid.open_below), passing(along_axes(beyond), cell == grid.cells - 1, grid.open_above)};
+        return {grid, cell, passing(openness(uint3(cell)), cell == 0, grid.open_below), passing(along_axes(beyond), cell == grid.cells - 1, grid.open_above), drain};
     }
 
-    static auto of(const Grid grid, const int3 cell, const Grid_cells faces) -> Conductance {
-        return between(grid, cell, [&](const uint3 at) { return metal::is_null_texture(faces) ? float3(1.0F) : faces.read(at).xyz; });
+    template <typename Cells>
+    static auto of(const Grid grid, const int3 cell, const Cells faces, const Cells drains) -> Conductance {
+        const float drain = metal::is_null_texture(drains) ? 0.0F : layered(drains).read(uint3(cell)).r;
+        return between(grid, cell, drain, [&](const uint3 at) { return metal::is_null_texture(faces) ? float3(1.0F) : layered(faces).read(at).xyz; });
     }
 
-    auto total() const -> float { return metal::dot(below + above, 1.0F); }
+    auto total() const -> float { return metal::dot(below + above, 1.0F) + drain; }
 
     template <typename Read>
     auto gathered(const Read read) const -> float {
@@ -59,6 +96,7 @@ struct Conductance {
 struct Bottom_cell {
     float value;
     float source;
+    float drain;
     packed_half3 below;
 };
 
@@ -153,86 +191,162 @@ struct Row_bundle {
 
 // --- [MULTIGRID]
 
-[[kernel]] void pressure_relax(metal::texture3d<float, metal::access::read_write> pressure [[texture(0)]],
-    const Grid_cells source [[texture(1)]],
-    const Grid_cells faces [[texture(2)]],
-    const Grid_field coarse [[texture(3), function_constant(pressure_corrected)]],
+template <typename Space>
+[[kernel]] void relax(typename Space::template Cells<metal::access::read_write> pressure [[texture(0)]],
+    const typename Space::template Cells<metal::access::read> source [[texture(1)]],
+    const typename Space::template Cells<metal::access::read> faces [[texture(2)]],
+    const typename Space::template Cells<metal::access::sample> coarse [[texture(3), function_constant(pressure_corrected)]],
+    const typename Space::template Cells<metal::access::read> drains [[texture(4)]],
     constant pressure_sweep& sweep [[buffer(0)]]) {
     const uint3 index = grid_index();
-    const Grid grid = Grid::of(sweep.domain, source);
+    const auto stored = layered(pressure);
+    const Grid grid = Grid::of(sweep.domain, stored);
     const int3 cell(int(2U * index.x + ((index.y + index.z + sweep.parity) & 1U)), int2(index.yz));
     const auto correction = [&](const int3 at) {
-        const Grid held = Grid::of(sweep.domain, coarse);
+        const auto below = layered(coarse);
+        const Grid held = Grid::of(sweep.domain, below);
         const float3 place = grid.center(at) / held.spacing;
-        return coarse.sample(grid_linear, held.coordinate(place)).r * held.fallen(place);
+        return below.sample(grid_linear, held.coordinate(place)).r * held.fallen(place);
     };
-    const auto guess = [&](const int3 at) { return (pressure_blank != 0U ? 0.0F : pressure.read(uint3(at)).r) + (pressure_corrected != 0U ? correction(at) : 0.0F); };
-    cell.x < grid.cells.x ? pressure.write(float4(Conductance::of(grid, cell, faces).balanced(source.read(uint3(cell)).r, guess)), uint3(cell)) : void();
+    const auto guess = [&](const int3 at) { return (pressure_blank != 0U ? 0.0F : stored.read(uint3(at)).r) + (pressure_corrected != 0U ? correction(at) : 0.0F); };
+    cell.x < grid.cells.x ? stored.write(float4(Conductance::of(grid, cell, faces, drains).balanced(layered(source).read(uint3(cell)).r, guess)), uint3(cell)) : void();
 }
 
-[[kernel]] void pressure_restrict(Grid_output coarse [[texture(0)]],
-    const Grid_cells pressure [[texture(1)]],
-    const Grid_cells source [[texture(2)]],
-    const Grid_cells faces [[texture(3)]],
+template <typename Space>
+[[kernel]] void restricted(typename Space::template Cells<metal::access::write> coarse [[texture(0)]],
+    const typename Space::template Cells<metal::access::read> pressure [[texture(1)]],
+    const typename Space::template Cells<metal::access::read> source [[texture(2)]],
+    const typename Space::template Cells<metal::access::read> faces [[texture(3)]],
+    const typename Space::template Cells<metal::access::read> drains [[texture(4)]],
     constant simulation_domain& domain [[buffer(0)]]) {
     const uint3 index = grid_index();
-    const Grid grid = Grid::of(domain, source);
+    const auto wanted = layered(source);
+    const Grid grid = Grid::of(domain, wanted);
     const auto remaining = [&](const uint3 at) {
         const int3 cell = int3(at);
-        const Conductance conductance = Conductance::of(grid, cell, faces);
-        const auto stored = [&](const int3 beside) { return pressure.read(uint3(beside)).r; };
+        const Conductance conductance = Conductance::of(grid, cell, faces, drains);
+        const auto stored = [&](const int3 beside) { return layered(pressure).read(uint3(beside)).r; };
         const bool solved = ((at.x + at.y + at.z) & 1U) != 0U || conductance.total() == 0.0F;
-        return solved ? 0.0F : source.read(at).r - conductance.gathered(stored) + conductance.total() * stored(cell);
+        return solved ? 0.0F : wanted.read(at).r - conductance.gathered(stored) + conductance.total() * stored(cell);
     };
-    coarse.write(float4(block_mean<2U>(Blocks::between(source, coarse), index, remaining)), index);
+    layered(coarse).write(float4(block_mean<2U>(Blocks::between(wanted, layered(coarse)), index, remaining)), index);
 }
 
-[[kernel]] void pressure_faces(Grid_output coarse [[texture(0)]], const Grid_cells faces [[texture(1)]]) {
+template <typename Space>
+[[kernel]] void coarsened(typename Space::template Cells<metal::access::write> coarse [[texture(0)]],
+    const typename Space::template Cells<metal::access::read> faces [[texture(1)]],
+    typename Space::template Cells<metal::access::write> pooled [[texture(2)]],
+    const typename Space::template Cells<metal::access::read> drains [[texture(3)]]) {
     const uint3 index = grid_index();
-    const Blocks blocks = Blocks::between(faces, coarse);
-    coarse.write(float4(along_axes([&](const uint axis) { return block_mean<2U>(blocks.face(axis), index, [&](const uint3 at) { return faces.read(at)[axis]; }); }), 1.0F), index);
+    const Blocks blocks = Blocks::between(layered(faces), layered(coarse));
+    const auto opened = [&](const uint axis) { return block_mean<2U>(blocks.face(axis), index, [&](const uint3 at) { return layered(faces).read(at)[axis]; }); };
+    layered(coarse).write(float4(along_axes(opened), 1.0F), index);
+    metal::is_null_texture(pooled) ? void() : layered(pooled).write(float4(block_mean<2U>(blocks, index, [&](const uint3 at) { return layered(drains).read(at).r; })), index);
 }
 
-[[kernel, required_threads_per_threadgroup(pressure_bottom_lanes, 1, 1)]] void pressure_bottom(Grid_output pressure [[texture(0)]],
-    const Grid_cells source [[texture(1)]],
-    const Grid_cells faces [[texture(2)]],
+template <typename Space>
+[[kernel, required_threads_per_threadgroup(pressure_bottom_lanes, 1, 1)]] void settled(typename Space::template Cells<metal::access::write> pressure [[texture(0)]],
+    const typename Space::template Cells<metal::access::read> source [[texture(1)]],
+    const typename Space::template Cells<metal::access::read> faces [[texture(2)]],
+    const typename Space::template Cells<metal::access::read> drains [[texture(3)]],
     constant pressure_bottom_solve& solve [[buffer(0)]],
     const uint lane [[thread_index_in_threadgroup]],
     const uint part [[simdgroup_index_in_threadgroup]],
     const uint parts [[simdgroups_per_threadgroup]]) {
     threadgroup Bottom_cell cells[pressure_bottom_cells];
-    threadgroup float2 subtotals[group_threads / 32U];
-    threadgroup float2 whole;
+    threadgroup float3 subtotals[group_threads / 32U];
+    threadgroup float3 whole;
+    constexpr uint turns = pressure_bottom_cells / pressure_bottom_lanes;
     const Worker worker{lane, pressure_bottom_lanes};
-    const Grid grid = Grid::of(solve.domain, source);
+    const Grid grid = Grid::of(solve.domain, layered(source));
     const uint3 size = uint3(grid.cells);
     const uint count = metal::min(size.x * size.y * size.z, uint(pressure_bottom_cells));
     const bool free = metal::is_null_texture(faces);
+    const bool kept = metal::is_null_texture(drains);
     const auto placed = [&](const uint3 at) { return at.x + size.x * (at.y + size.y * at.z); };
-    const auto conductance = [&](const uint index) { return Conductance::between(grid, int3(cell_of(index, size)), [&](const uint3 at) { return float3(half3(cells[placed(at)].below)); }); };
+    const auto conductance = [&](const uint index) {
+        return Conductance::between(grid, int3(cell_of(index, size)), cells[index].drain, [&](const uint3 at) { return float3(half3(cells[placed(at)].below)); });
+    };
     const auto held = [&](const int3 at) { return cells[placed(uint3(at))].value; };
-    each_share<pressure_bottom_cells>(count, worker, [&](const uint index) {
+    each_share<turns>(count, worker, [&](const uint index) {
         const uint3 cell = cell_of(index, size);
-        cells[index] = {0.0F, source.read(cell).r, packed_half3(free ? half3(1.0H) : half3(faces.read(cell).xyz))};
+        cells[index] = {0.0F, layered(source).read(cell).r, kept ? 0.0F : layered(drains).read(cell).r, packed_half3(free ? half3(1.0H) : half3(layered(faces).read(cell).xyz))};
     });
     metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
-    const float2 own = fold_share<pressure_bottom_cells>(count, worker, float2(0.0F), [&](const uint index, const float2 summed) {
+    const float3 own = fold_share<turns>(count, worker, float3(0.0F), [&](const uint index, const float3 summed) {
         const float wet = float(conductance(index).total() > 0.0F);
-        cells[index].source *= wet;
-        return summed + float2(cells[index].source, wet);
+        return summed + float3(wet * cells[index].source, wet, cells[index].drain);
     });
-    const float2 total = group_reduced(own, float2(0.0F), subtotals, whole, {part, parts}, [](const float2 share) { return metal::simd_sum(share); }, metal::plus<float2>{});
-    const float surplus = metal::any(grid.open_below | grid.open_above) ? 0.0F : safe_div(total.x, total.y);
+    const float3 total = group_reduced(own, float3(0.0F), subtotals, whole, {part, parts}, [](const float3 share) { return metal::simd_sum(share); }, metal::plus<float3>{});
+    const float surplus = metal::any(grid.open_below | grid.open_above) || total.z > 0.0F ? 0.0F : safe_div(total.x, total.y);
     metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
     each(Steps<2U * pressure_most_sweeps>(2U * solve.sweeps), [&](const uint pass) {
-        each_share<pressure_bottom_cells>(count, worker, [&](const uint index) {
+        each_share<turns>(count, worker, [&](const uint index) {
             const uint3 cell = cell_of(index, size);
             const auto relaxed = [&] { return metal::mix(cells[index].value, conductance(index).balanced(cells[index].source - surplus, held), solve.relaxation); };
             ((cell.x + cell.y + cell.z + pass) & 1U) == 0U ? void(cells[index].value = relaxed()) : void();
         });
         metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
     });
-    each_share<pressure_bottom_cells>(count, worker, [&](const uint index) { pressure.write(float4(cells[index].value), cell_of(index, size)); });
+    each_share<turns>(count, worker, [&](const uint index) { layered(pressure).write(float4(cells[index].value), cell_of(index, size)); });
+}
+
+INSTANTIATE_KERNEL("pressure_relax", relax, Deep);
+INSTANTIATE_KERNEL("pressure_relax_flat", relax, Flat);
+INSTANTIATE_KERNEL("pressure_restrict", restricted, Deep);
+INSTANTIATE_KERNEL("pressure_restrict_flat", restricted, Flat);
+INSTANTIATE_KERNEL("pressure_faces", coarsened, Deep);
+INSTANTIATE_KERNEL("pressure_faces_flat", coarsened, Flat);
+INSTANTIATE_KERNEL("pressure_bottom", settled, Deep);
+INSTANTIATE_KERNEL("pressure_bottom_flat", settled, Flat);
+
+// --- [STEERING]
+
+static inline auto add_sum(device metal::atomic_float* const sums, const pressure_sum slot, const float share) -> void {
+    const float total = metal::simd_sum(share);
+    metal::simd_is_first() ? void(metal::atomic_fetch_add_explicit(sums + slot, total, metal::memory_order_relaxed)) : void();
+}
+
+[[kernel]] void pressure_align(const metal::texture2d<float, metal::access::read> change [[texture(0)]],
+    const metal::texture2d<float, metal::access::read> curved [[texture(1)]],
+    device metal::atomic_float* const sums [[buffer(0)]]) {
+    const uint2 at = grid_position();
+    add_sum(sums, pressure_sum_aligned, change.read(at).r * curved.read(at).r);
+}
+
+[[kernel]] void pressure_search(
+    metal::texture2d<float, metal::access::read_write> way [[texture(0)]], const metal::texture2d<float, metal::access::read> change [[texture(1)]], const device float* const sums [[buffer(0)]]) {
+    const uint2 at = grid_position();
+    const float kept = safe_div(sums[pressure_sum_aligned], sums[pressure_sum_curved]);
+    way.write(float4(change.read(at).r - (kept != 0.0F ? kept * way.read(at).r : 0.0F)), at);
+}
+
+[[kernel]] void pressure_measure(metal::texture2d<float, metal::access::write> curved [[texture(0)]],
+    const metal::texture2d<float, metal::access::read> way [[texture(1)]],
+    const metal::texture2d<float, metal::access::read> remaining [[texture(2)]],
+    const metal::texture2d<float, metal::access::read> faces [[texture(3)]],
+    const metal::texture2d<float, metal::access::read> drains [[texture(4)]],
+    constant simulation_domain& domain [[buffer(0)]],
+    device metal::atomic_float* const sums [[buffer(1)]]) {
+    const uint3 index = grid_index();
+    const auto stored = [&](const int3 beside) { return way.read(uint2(beside.xy)).r; };
+    const Conductance conductance = Conductance::of(Grid::of(domain, layered(way)), int3(index), faces, drains);
+    const float own = stored(int3(index));
+    const float bent = conductance.gathered(stored) - conductance.total() * own;
+    curved.write(float4(bent), index.xy);
+    add_sum(sums, pressure_sum_curved, own * bent);
+    add_sum(sums, pressure_sum_gained, own * remaining.read(index.xy).r);
+}
+
+[[kernel]] void pressure_advance(metal::texture2d<float, metal::access::read_write> pressure [[texture(0)]],
+    metal::texture2d<float, metal::access::read_write> remaining [[texture(1)]],
+    const metal::texture2d<float, metal::access::read> way [[texture(2)]],
+    const metal::texture2d<float, metal::access::read> curved [[texture(3)]],
+    const device float* const sums [[buffer(0)]]) {
+    const uint2 at = grid_position();
+    const float share = safe_div(sums[pressure_sum_gained], sums[pressure_sum_curved]);
+    pressure.write(float4(pressure.read(at).r + share * way.read(at).r), at);
+    remaining.write(float4(remaining.read(at).r - share * curved.read(at).r), at);
 }
 
 // --- [TRANSFORMS]

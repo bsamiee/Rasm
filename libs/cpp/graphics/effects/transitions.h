@@ -18,12 +18,12 @@
 
 #ifdef __METAL_VERSION__
 struct Transition_location;
-#define TRANSITION(taps) \
-    enum : uint { least_taps = taps }; \
+#define TRANSITION(taps, reads) \
+    enum : uint { least_taps = taps, visits = reads, slabs = 0U }; \
     template <typename Pictures> \
     auto operator()(const Transition_location at, const Pictures pictures) const->float4;
 #else
-#define TRANSITION(taps)
+#define TRANSITION(taps, reads)
 #endif
 
 // --- [FRAME]
@@ -34,6 +34,8 @@ typedef enum shader_transition_limit : uint32_t {
     shader_transition_limit_folds = 64U,
     shader_transition_limit_shards = 1024U,
     shader_transition_limit_corners = 8U,
+    shader_transition_limit_visits = 32768U,
+    shader_transition_limit_meetings = 67108864U,
     shader_transition_limit_tile = 32U
 } shader_transition_limit;
 
@@ -43,7 +45,7 @@ typedef struct shader_transition_frame {
     simd_float4 surround MEANING("Light beside a picture that does not fill the frame, linear and premultiplied");
     metal_shutter shutter MEANING("Exposure around progress. Its interval is the length of the transition in seconds");
     float progress PARAMETER("1", 0.0F, 1.0F, "Time through the transition, eased by the host. 0 is the first picture and 1 the second");
-    metal_pixel_encoding source;
+    metal_pixel_encoding source MEANING("Form of the first picture. One with mip levels is linear and premultiplied");
     metal_pixel_encoding destination;
     metal_pixel_encoding output;
     packed_float3 delay PARAMETER("1", 0.0F, 0.95F, "Start of red, green and blue, in shares of the transition");
@@ -77,6 +79,7 @@ typedef struct shader_order {
     float corners PARAMETER("1", 0.0F, 64.0F, "Sides of the outline that grows. 0 is a circle, 1 a straight edge, 2 a slit, 4 a diamond or a square");
     float inset PARAMETER("1", 0.0F, 0.95F, "How far those sides draw in to a star");
     float winding PARAMETER("1", -1.0F, 1.0F, "Share of the order that runs around the center. 0 closes in, 1 sweeps like a clock, less winds a spiral, below 0 turns back");
+    float turns PARAMETER("1", 0.0F, 32.0F, "Turns an arm of that spiral makes on its way out");
     float repeats PARAMETER("1", 0.0F, 256.0F, "Times the order runs its course across the frame. Up to 1 it runs once");
     float branches PARAMETER("1", 0.0F, 64.0F, "Channels that leave the center and fork. 0 for none");
     float roughness PARAMETER("1", 0.0F, 1.0F, "Share of the order noise decides, or the disorder of the branches");
@@ -92,7 +95,6 @@ typedef struct shader_order {
     float influence PARAMETER("1", 0.0F, 1.0F, "Share of the coverage against the outline");
     uint32_t hexagonal MEANING("Six-sided pieces in place of squares");
     uint32_t inverted MEANING("Runs the order from its end");
-    uint32_t reserved;
 } shader_order;
 
 typedef struct shader_front {
@@ -132,7 +134,7 @@ typedef struct shader_order_transition {
     shader_front trailing MEANING("Opens the second picture");
     shader_flow flow;
     shader_transition_light light;
-    TRANSITION(1U)
+    TRANSITION(1U, 64U)
 } shader_order_transition;
 
 static_assert(sizeof(shader_order) == 144U && alignof(shader_order) == 16U);
@@ -158,7 +160,7 @@ typedef struct shader_camera_transition {
     float dissolve PARAMETER("1", 0.0F, 1.0F, "Share of the transition over which the pictures mix");
     shader_picture_edge edge MEANING("What the camera sees beside a picture");
     uint32_t reserved[3];
-    TRANSITION(1U)
+    TRANSITION(1U, 2U)
 } shader_camera_transition;
 
 typedef struct shader_container_transition {
@@ -170,7 +172,7 @@ typedef struct shader_container_transition {
     float to_radius PARAMETER("px", 0.0F, 4096.0F, "Corner at the end");
     float dissolve PARAMETER("1", 0.0F, 1.0F, "Share of the transition over which the pictures mix");
     float shadow_feather PARAMETER("px", 0.0F, 1024.0F, "Softness of the shadow");
-    TRANSITION(1U)
+    TRANSITION(1U, 2U)
 } shader_container_transition;
 
 typedef struct shader_genie_transition {
@@ -179,7 +181,7 @@ typedef struct shader_genie_transition {
     float pinch PARAMETER("1", 0.0F, 0.99F, "Width lost at the neck");
     float lift PARAMETER("1", 0.0F, 0.99F, "Share of the height the top edge falls");
     uint32_t reserved;
-    TRANSITION(1U)
+    TRANSITION(1U, 2U)
 } shader_genie_transition;
 
 typedef struct shader_morph_transition {
@@ -188,7 +190,7 @@ typedef struct shader_morph_transition {
     float strength PARAMETER("1", 0.0F, 1.0F, "Share of the flow followed");
     float longest PARAMETER("1", 0.0001F, 1.0F, "Longest flow followed, in frames");
     uint32_t reserved;
-    TRANSITION(1U)
+    TRANSITION(1U, 6U)
 } shader_morph_transition;
 
 typedef struct shader_parallax_transition {
@@ -197,7 +199,7 @@ typedef struct shader_parallax_transition {
     float angle PARAMETER("rad", -6.2831853F, 6.2831853F, "Heading of the shift");
     uint32_t steps PARAMETER("1", 4U, 256U, "Depths each ray visits");
     uint32_t reserved;
-    TRANSITION(1U)
+    TRANSITION(1U, 514U)
 } shader_parallax_transition;
 
 static_assert(sizeof(shader_camera_transition) == 208U && alignof(shader_camera_transition) == 16U);
@@ -224,7 +226,7 @@ typedef struct shader_prism_transition {
     float recede PARAMETER("1", 0.0F, 4.0F, "Retreat from the eye halfway, in short sides");
     float mirror PARAMETER("1", 0.0F, 1.0F, "Share of light the floor returns straight on") USUAL(0.0F, 0.2F);
     uint32_t reserved[2];
-    TRANSITION(4U)
+    TRANSITION(4U, 384U)
 } shader_prism_transition;
 
 typedef struct shader_panel_transition {
@@ -238,7 +240,7 @@ typedef struct shader_panel_transition {
     float thickness PARAMETER("1", 0.0F, 0.5F, "Thickness of a panel, in short sides");
     float recede PARAMETER("1", 0.0F, 4.0F, "Distance the second picture starts behind the panels, in short sides");
     uint32_t reserved[2];
-    TRANSITION(4U)
+    TRANSITION(4U, 192U)
 } shader_panel_transition;
 
 typedef struct shader_page_transition {
@@ -250,7 +252,7 @@ typedef struct shader_page_transition {
     float radius PARAMETER("1", 0.001F, 2.0F, "Radius of the curl, in short sides");
     float perspective PARAMETER("1", 0.0F, 1.0F, "Short side of the frame over the distance of the eye");
     uint32_t reserved[3];
-    TRANSITION(4U)
+    TRANSITION(4U, 8U)
 } shader_page_transition;
 
 typedef struct shader_cloth_transition {
@@ -264,7 +266,7 @@ typedef struct shader_cloth_transition {
     float perspective PARAMETER("1", 0.0F, 1.0F, "Short side of the frame over the distance of the eye");
     uint32_t leaves PARAMETER("1", 1U, 2U, "1 draws the cloth to one side, 2 parts it in the middle");
     uint32_t reserved;
-    TRANSITION(4U)
+    TRANSITION(4U, 384U)
 } shader_cloth_transition;
 
 static_assert(sizeof(shader_prism_transition) == 384U && alignof(shader_prism_transition) == 16U);
@@ -300,8 +302,8 @@ typedef struct shader_shatter_transition {
     float clarity PARAMETER("1", 0.0F, 1.0F, "Share of the light the cracked pane lets through, bent by its thickness");
     float clearing PARAMETER("1", 0.0F, 1.0F, "Share of the transition over which the pieces fade at its end");
     float reveal PARAMETER("1", 0.0F, 1.0F, "Share of the transition the second picture takes to light up");
-    uint32_t steps PARAMETER("1", 1U, 256U, "Steps the motion is solved in. 1 is exact while nothing bounces");
-    uint32_t reserved;
+    uint32_t steps PARAMETER("1", 1U, 256U, "Steps the whole flight is solved in, which times the square of the shards stays within the limit of meetings. 1 is exact while nothing bounces");
+    uint32_t shards PARAMETER("1", 1U, 1024U, "Shards held in the buffers. Cracks spread until they need more, from 24 up");
 } shader_shatter_transition;
 
 typedef struct shader_shard {
@@ -344,7 +346,7 @@ typedef struct shader_melt_transition {
     float unevenness PARAMETER("1", 0.0F, 4.0F, "Extra speed of the fastest run");
     float stretch PARAMETER("1", 0.0F, 0.9F, "How far the lower part runs ahead of the upper");
     float thickness PARAMETER("1", 0.0F, 0.5F, "Thickness of the film, in short sides") USUAL(0.005F, 0.05F);
-    TRANSITION(4U)
+    TRANSITION(4U, 4U)
 } shader_melt_transition;
 
 static_assert(sizeof(shader_shatter_transition) == 288U && alignof(shader_shatter_transition) == 16U);
@@ -355,101 +357,125 @@ static_assert(sizeof(shader_melt_transition) == 176U && alignof(shader_melt_tran
 
 // --- [PRESETS] -------------------------------------------------------------------------
 
-#define LAMP(light_ambient, polish, depth) {.direction = {-0.42F, -0.5F, 0.75F, 0.1F}, .color = {1.0F, 1.0F, 1.0F, 1.0F}, .ambient = light_ambient, .roughness = polish, .ior = 1.5F, .shadow = depth}
-#define SECONDS(length) .shutter = {.interval = length}
-#define FILMED(length, share, moments) .shutter = {.exposure = (length) * (share), .interval = length, .opening = 0.3F, .closing = 0.3F}, .taps = moments
-#define CARD {0.8F, 0.78F, 0.74F, 0.85F}
-#define MIDDLE .center = {0.5F, 0.5F}
-#define EDGE(heading) MIDDLE, .angle = heading, .corners = 1.0F
+#define KEY_LIGHT .direction = {-0.42F, -0.5F, 0.75F, 0.1F}, .color = {1.0F, 1.0F, 1.0F, 1.0F}, .ior = 1.5F
+#define GLASS_PANE \
+    .toughness = 8.0F, .side = 1.0F, .thickness = 0.006F, .irregularity = 0.9F, .rupture = 0.12F, .hold = 0.35F, .settle = 0.05F, .reach = 0.35F, .tumble = 7.0F, .gravity = 9.81F, .bevel = 0.004F, \
+    .depth = 0.12F, .perspective = 0.45F
 
 // --- [ORDERS]
 
-PRESET shader_order_transition shader_order_transition_crossfade = {.frame = {SECONDS(0.4F)}, .trailing = {.duration = 1.0F}};
-PRESET shader_order_transition shader_order_transition_wipe = {.frame = {SECONDS(0.6F)}, .order = {EDGE(0.0F)}, .trailing = {.duration = 0.08F}};
-PRESET shader_order_transition shader_order_transition_iris = {.frame = {SECONDS(0.6F)}, .order = {MIDDLE}, .trailing = {.duration = 0.02F}};
-PRESET shader_order_transition shader_order_transition_star = {.frame = {SECONDS(0.6F)}, .order = {MIDDLE, .angle = -0.9424778F, .corners = 5.0F, .inset = 0.55F}, .trailing = {.duration = 0.02F}};
-PRESET shader_order_transition shader_order_transition_clock = {.frame = {SECONDS(0.8F)}, .order = {MIDDLE, .angle = -1.5707963F, .winding = 1.0F}, .trailing = {.duration = 0.02F}};
-PRESET shader_order_transition shader_order_transition_spiral = {.frame = {SECONDS(0.9F)}, .order = {MIDDLE, .winding = 0.2F}, .trailing = {.duration = 0.04F}};
-PRESET shader_order_transition shader_order_transition_blinds = {.frame = {SECONDS(0.6F)}, .order = {EDGE(0.0F), .repeats = 9.0F}, .trailing = {.duration = 0.05F}};
-PRESET shader_order_transition shader_order_transition_honeycomb = {
-    .frame = {SECONDS(0.8F)}, .order = {EDGE(0.6F), .cell = 0.1F, .growth = 0.35F, .cell_corners = 6.0F, .hexagonal = 1U}, .trailing = {.duration = 0.02F}
+PRESET shader_order_transition shader_order_transition_crossfade = {.frame = {.shutter = {.interval = 0.4F}}, .trailing = {.duration = 1.0F}};
+PRESET shader_order_transition shader_order_transition_wipe = {.frame = {.shutter = {.interval = 0.6F}}, .order = {.center = {0.5F, 0.5F}, .corners = 1.0F}, .trailing = {.duration = 0.08F}};
+PRESET shader_order_transition shader_order_transition_iris = {.frame = {.shutter = {.interval = 0.6F}}, .order = {.center = {0.5F, 0.5F}}, .trailing = {.duration = 0.02F}};
+PRESET shader_order_transition shader_order_transition_star = {
+    .frame = {.shutter = {.interval = 0.6F}}, .order = {.center = {0.5F, 0.5F}, .angle = -0.9424778F, .corners = 5.0F, .inset = 0.55F}, .trailing = {.duration = 0.02F}
 };
-PRESET shader_order_transition shader_order_transition_splinters = {.frame = {SECONDS(0.8F)}, .order = {EDGE(0.4F), .scatter = 0.5F, .cell = 0.12F, .jitter = 1.0F}, .trailing = {.duration = 0.06F}};
+PRESET shader_order_transition shader_order_transition_clock = {
+    .frame = {.shutter = {.interval = 0.8F}}, .order = {.center = {0.5F, 0.5F}, .angle = -1.5707963F, .winding = 1.0F}, .trailing = {.duration = 0.02F}
+};
+PRESET shader_order_transition shader_order_transition_spiral = {
+    .frame = {.shutter = {.interval = 0.9F}}, .order = {.center = {0.5F, 0.5F}, .winding = 0.45F, .turns = 2.5F}, .trailing = {.duration = 0.04F}
+};
+PRESET shader_order_transition shader_order_transition_blinds = {
+    .frame = {.shutter = {.interval = 0.6F}}, .order = {.center = {0.5F, 0.5F}, .corners = 1.0F, .repeats = 9.0F}, .trailing = {.duration = 0.05F}
+};
+PRESET shader_order_transition shader_order_transition_honeycomb = {
+    .frame = {.shutter = {.interval = 0.8F}},
+    .order = {.center = {0.5F, 0.5F}, .angle = 0.6F, .corners = 1.0F, .cell = 0.1F, .growth = 0.35F, .cell_corners = 6.0F, .hexagonal = 1U},
+    .trailing = {.duration = 0.02F}
+};
+PRESET shader_order_transition shader_order_transition_splinters = {
+    .frame = {.shutter = {.interval = 0.8F}}, .order = {.center = {0.5F, 0.5F}, .angle = 0.4F, .corners = 1.0F, .scatter = 0.5F, .cell = 0.12F, .jitter = 1.0F}, .trailing = {.duration = 0.06F}
+};
 PRESET shader_order_transition shader_order_transition_burn = {
-    .frame = {SECONDS(2.2F)},
-    .order = {EDGE(0.5F), .roughness = 0.55F, .grain = 4.0F},
+    .frame = {.shutter = {.interval = 2.2F}},
+    .order = {.center = {0.5F, 0.5F}, .angle = 0.5F, .corners = 1.0F, .roughness = 0.55F, .grain = 4.0F},
     .leading = {.emission = {0.0F, 0.0F, 0.0F, 0.3F}, .stain = {0.05F, 0.025F, 0.012F, 1.0F}, .duration = 0.02F, .ahead = 0.08F, .behind = 0.06F},
     .trailing = {.emission = {14.0F, 3.2F, 0.35F, 0.2F}, .duration = 0.008F, .lag = 0.05F, .ahead = 0.02F, .behind = 0.012F, .breakup = 0.7F, .grain = 26.0F, .relief = 0.006F},
-    .light = LAMP(0.5F, 0.6F, 0.6F)
+    .light = {KEY_LIGHT, .ambient = 0.5F, .roughness = 0.6F, .shadow = 0.6F}
 };
 PRESET shader_order_transition shader_order_transition_discharge = {
-    .frame = {SECONDS(1.8F)},
+    .frame = {.shutter = {.interval = 1.8F}},
     .order = {.center = {0.5F, 1.0F}, .branches = 7.0F, .roughness = 0.5F, .grain = 14.0F, .growth = 0.45F},
     .leading = {.emission = {2.4F, 5.0F, 14.0F, 0.0F}, .stain = {0.08F, 0.05F, 0.04F, 0.9F}, .duration = 0.01F, .ahead = 0.015F, .behind = 0.05F},
     .trailing = {.emission = {3.0F, 0.7F, 0.1F, 0.0F}, .duration = 0.01F, .lag = 0.12F, .behind = 0.02F},
-    .light = LAMP(0.5F, 0.6F, 0.0F)
+    .light = {KEY_LIGHT, .ambient = 0.5F, .roughness = 0.6F}
 };
 PRESET shader_order_transition shader_order_transition_tear = {
-    .frame = {SECONDS(0.9F)},
-    .order = {EDGE(0.25F), .roughness = 0.12F, .grain = 5.0F},
+    .frame = {.shutter = {.interval = 0.9F}},
+    .order = {.center = {0.5F, 0.5F}, .angle = 0.25F, .corners = 1.0F, .roughness = 0.12F, .grain = 5.0F},
     .trailing = {.emission = {0.85F, 0.83F, 0.79F, 1.0F}, .duration = 0.002F, .ahead = 0.012F, .breakup = 0.4F, .grain = 40.0F, .relief = 0.008F},
-    .light = LAMP(0.5F, 0.9F, 0.7F)
+    .light = {KEY_LIGHT, .ambient = 0.5F, .roughness = 0.9F, .shadow = 0.7F}
 };
 PRESET shader_order_transition shader_order_transition_ink = {
-    .frame = {SECONDS(1.8F)},
-    .order = {MIDDLE, .roughness = 0.6F, .grain = 3.0F},
+    .frame = {.shutter = {.interval = 1.8F}},
+    .order = {.center = {0.5F, 0.5F}, .roughness = 0.6F, .grain = 3.0F},
     .leading = {.stain = {0.02F, 0.02F, 0.05F, 1.0F}, .duration = 0.05F, .ahead = 0.04F, .behind = 0.2F},
     .trailing = {.duration = 0.18F, .lag = 0.16F},
     .flow = {.turbulence = 24.0F, .eddies = 5.0F}
 };
 PRESET shader_order_transition shader_order_transition_smoke = {
-    .frame = {SECONDS(1.6F)},
-    .order = {EDGE(-1.5707963F), .roughness = 0.75F, .grain = 3.0F},
+    .frame = {.shutter = {.interval = 1.6F}},
+    .order = {.center = {0.5F, 0.5F}, .angle = -1.5707963F, .corners = 1.0F, .roughness = 0.75F, .grain = 3.0F},
     .trailing = {.emission = {0.25F, 0.25F, 0.27F, 0.6F}, .duration = 0.3F, .ahead = 0.12F, .behind = 0.2F, .breakup = 0.6F, .grain = 5.0F},
     .flow = {.turbulence = 48.0F, .eddies = 3.0F}
 };
 PRESET shader_order_transition shader_order_transition_wind = {
-    .frame = {SECONDS(0.8F)},
-    .order = {EDGE(0.0F), .roughness = 0.35F, .grain = 60.0F, .stretch = 16.0F},
+    .frame = {.shutter = {.interval = 0.8F}},
+    .order = {.center = {0.5F, 0.5F}, .corners = 1.0F, .roughness = 0.35F, .grain = 60.0F, .stretch = 16.0F},
     .trailing = {.duration = 0.1F},
     .flow = {.drift = {160.0F, 0.0F}, .streaks = 160.0F, .unevenness = 1.0F}
 };
 PRESET shader_order_transition shader_order_transition_meniscus = {
-    .frame = {SECONDS(0.9F)},
-    .order = {EDGE(0.0F), .roughness = 0.1F, .grain = 3.0F, .smoothness = 1.0F},
+    .frame = {.shutter = {.interval = 0.9F}},
+    .order = {.center = {0.5F, 0.5F}, .corners = 1.0F, .roughness = 0.1F, .grain = 3.0F, .smoothness = 1.0F},
     .leading = {.duration = 0.01F, .ahead = 0.04F, .refraction = 26.0F},
     .trailing = {.emission = {0.5F, 0.55F, 0.6F, 0.0F}, .duration = 0.01F, .ahead = 0.04F, .behind = 0.04F, .refraction = -26.0F, .relief = 0.01F},
-    .light = LAMP(0.4F, 0.08F, 0.4F)
+    .light = {KEY_LIGHT, .ambient = 0.4F, .roughness = 0.08F, .shadow = 0.4F}
 };
 PRESET shader_order_transition shader_order_transition_sound_figure = {
-    .frame = {SECONDS(1.4F)}, .order = {MIDDLE, .modes = {3.0F, 5.0F}, .roughness = 0.08F, .grain = 200.0F}, .trailing = {.duration = 0.03F}
+    .frame = {.shutter = {.interval = 1.4F}}, .order = {.center = {0.5F, 0.5F}, .modes = {3.0F, 5.0F}, .roughness = 0.08F, .grain = 200.0F}, .trailing = {.duration = 0.03F}
 };
-PRESET shader_order_transition shader_order_transition_swirl = {.frame = {SECONDS(0.9F)}, .trailing = {.duration = 1.0F}, .flow = {MIDDLE, .turn = 8.0F, .radius = 0.75F, .falloff = 2.0F}};
+PRESET shader_order_transition shader_order_transition_swirl = {
+    .frame = {.shutter = {.interval = 0.9F}}, .trailing = {.duration = 1.0F}, .flow = {.center = {0.5F, 0.5F}, .turn = 8.0F, .radius = 0.75F, .falloff = 2.0F}
+};
 
 // --- [MOTION]
 
-PRESET shader_camera_transition shader_camera_transition_push = {.frame = {SECONDS(0.5F)}, MIDDLE, .travel = {1.0F, 0.0F}, .edge = shader_picture_edge_open};
-PRESET shader_camera_transition shader_camera_transition_whip = {.frame = {FILMED(0.35F, 0.12F, 24U)}, MIDDLE, .travel = {2.0F, 0.0F}, .dissolve = 0.3F};
-PRESET shader_camera_transition shader_camera_transition_zoom = {.frame = {FILMED(0.5F, 0.14F, 24U)}, MIDDLE, .zoom = 2.5F, .dissolve = 0.35F};
-PRESET shader_camera_transition shader_camera_transition_spin = {.frame = {FILMED(0.6F, 0.12F, 24U)}, MIDDLE, .zoom = 1.2F, .roll = 2.2F, .dissolve = 0.3F};
+PRESET shader_camera_transition shader_camera_transition_push = {.frame = {.shutter = {.interval = 0.5F}}, .center = {0.5F, 0.5F}, .travel = {1.0F, 0.0F}, .edge = shader_picture_edge_open};
+PRESET shader_camera_transition shader_camera_transition_whip = {
+    .frame = {.shutter = {.exposure = 0.042F, .interval = 0.35F, .opening = 0.3F, .closing = 0.3F}, .taps = 24U}, .center = {0.5F, 0.5F}, .travel = {2.0F, 0.0F}, .dissolve = 0.3F
+};
+PRESET shader_camera_transition shader_camera_transition_zoom = {
+    .frame = {.shutter = {.exposure = 0.07F, .interval = 0.5F, .opening = 0.3F, .closing = 0.3F}, .taps = 24U}, .center = {0.5F, 0.5F}, .zoom = 2.5F, .dissolve = 0.35F
+};
+PRESET shader_camera_transition shader_camera_transition_spin = {
+    .frame = {.shutter = {.exposure = 0.072F, .interval = 0.6F, .opening = 0.3F, .closing = 0.3F}, .taps = 24U}, .center = {0.5F, 0.5F}, .zoom = 1.2F, .roll = 2.2F, .dissolve = 0.3F
+};
 PRESET shader_camera_transition shader_camera_transition_defocus = {
-    .frame = {SECONDS(0.7F), .highlights = 3.0F, .taps = 48U}, MIDDLE, .iris = {.blades = 6, .roundness = 0.25F, .squeeze = 1.0F, .circumradius = 1.0F}, .defocus = 0.05F, .dissolve = 0.4F
+    .frame = {.shutter = {.interval = 0.7F}, .highlights = 3.0F, .taps = 48U},
+    .center = {0.5F, 0.5F},
+    .iris = {.blades = 6, .roundness = 0.25F, .squeeze = 1.0F, .circumradius = 1.0F},
+    .defocus = 0.05F,
+    .dissolve = 0.4F
 };
-PRESET shader_camera_transition shader_camera_transition_flash = {.frame = {SECONDS(0.4F)}, MIDDLE, .exposure = 4.0F, .dissolve = 0.25F};
-PRESET shader_camera_transition shader_camera_transition_dip = {.frame = {SECONDS(0.8F)}, .veil = {0.0F, 0.0F, 0.0F, 1.0F}, MIDDLE};
-PRESET shader_camera_transition shader_camera_transition_light_leak = {.frame = {SECONDS(0.8F)}, .veil = {6.0F, 1.6F, 0.25F, 0.85F}, MIDDLE, .exposure = 1.0F, .dissolve = 0.4F};
-PRESET shader_camera_transition shader_camera_transition_pixelate = {.frame = {SECONDS(0.6F)}, MIDDLE, .mosaic = 42.0F, .dissolve = 0.5F};
+PRESET shader_camera_transition shader_camera_transition_flash = {.frame = {.shutter = {.interval = 0.4F}}, .center = {0.5F, 0.5F}, .exposure = 4.0F, .dissolve = 0.25F};
+PRESET shader_camera_transition shader_camera_transition_dip = {.frame = {.shutter = {.interval = 0.8F}}, .veil = {0.0F, 0.0F, 0.0F, 1.0F}, .center = {0.5F, 0.5F}};
+PRESET shader_camera_transition shader_camera_transition_light_leak = {
+    .frame = {.shutter = {.interval = 0.8F}}, .veil = {6.0F, 1.6F, 0.25F, 0.85F}, .center = {0.5F, 0.5F}, .exposure = 1.0F, .dissolve = 0.4F
+};
+PRESET shader_camera_transition shader_camera_transition_pixelate = {.frame = {.shutter = {.interval = 0.6F}}, .center = {0.5F, 0.5F}, .mosaic = 42.0F, .dissolve = 0.5F};
 PRESET shader_camera_transition shader_camera_transition_glitch = {
-    .frame = {SECONDS(0.4F), .delay = {0.0F, 0.06F, 0.12F}}, MIDDLE, .travel = {1.0F, 0.0F}, .mosaic = 6.0F, .edge = shader_picture_edge_open
+    .frame = {.shutter = {.interval = 0.4F}, .delay = {0.0F, 0.06F, 0.12F}}, .center = {0.5F, 0.5F}, .travel = {1.0F, 0.0F}, .mosaic = 6.0F, .edge = shader_picture_edge_open
 };
-PRESET shader_genie_transition shader_genie_transition_dock = {.frame = {SECONDS(0.5F)}, .target = 0.5F, .pinch = 0.92F, .lift = 0.85F};
-PRESET shader_parallax_transition shader_parallax_transition_depth = {.frame = {SECONDS(0.8F)}, .distance = 80.0F, .steps = 24U};
+PRESET shader_genie_transition shader_genie_transition_dock = {.frame = {.shutter = {.interval = 0.5F}}, .target = 0.5F, .pinch = 0.92F, .lift = 0.85F};
+PRESET shader_parallax_transition shader_parallax_transition_depth = {.frame = {.shutter = {.interval = 0.8F}}, .distance = 80.0F, .steps = 24U};
 
 // --- [PLANES]
 
 PRESET shader_prism_transition shader_prism_transition_cube = {
-    .frame = {SECONDS(0.9F)},
-    .light = LAMP(0.4F, 0.3F, 0.75F),
+    .frame = {.shutter = {.interval = 0.9F}},
+    .light = {KEY_LIGHT, .ambient = 0.4F, .roughness = 0.3F, .shadow = 0.75F},
     .ground = {0.012F, 0.012F, 0.015F, 1.0F},
     .side = {0.1F, 0.1F, 0.1F, 1.0F},
     .count = {1.0F, 1.0F},
@@ -460,9 +486,9 @@ PRESET shader_prism_transition shader_prism_transition_cube = {
     .mirror = 0.12F
 };
 PRESET shader_prism_transition shader_prism_transition_cards = {
-    .frame = {SECONDS(1.1F)},
-    .order = {EDGE(0.5F)},
-    .light = LAMP(0.4F, 0.3F, 0.75F),
+    .frame = {.shutter = {.interval = 1.1F}},
+    .order = {.center = {0.5F, 0.5F}, .angle = 0.5F, .corners = 1.0F},
+    .light = {KEY_LIGHT, .ambient = 0.4F, .roughness = 0.3F, .shadow = 0.75F},
     .ground = {0.02F, 0.02F, 0.025F, 1.0F},
     .side = {0.6F, 0.6F, 0.58F, 1.0F},
     .count = {6.0F, 4.0F},
@@ -473,9 +499,9 @@ PRESET shader_prism_transition shader_prism_transition_cards = {
     .lift = 0.12F
 };
 PRESET shader_prism_transition shader_prism_transition_slats = {
-    .frame = {SECONDS(1.0F)},
-    .order = {EDGE(0.0F)},
-    .light = LAMP(0.4F, 0.3F, 0.75F),
+    .frame = {.shutter = {.interval = 1.0F}},
+    .order = {.center = {0.5F, 0.5F}, .corners = 1.0F},
+    .light = {KEY_LIGHT, .ambient = 0.4F, .roughness = 0.3F, .shadow = 0.75F},
     .ground = {0.02F, 0.02F, 0.02F, 1.0F},
     .side = {0.05F, 0.05F, 0.05F, 1.0F},
     .count = {9.0F, 1.0F},
@@ -484,8 +510,8 @@ PRESET shader_prism_transition shader_prism_transition_slats = {
     .stagger = 0.55F
 };
 PRESET shader_panel_transition shader_panel_transition_doors = {
-    .frame = {.surround = {0.0F, 0.0F, 0.0F, 1.0F}, SECONDS(1.0F)},
-    .light = LAMP(0.4F, 0.3F, 0.75F),
+    .frame = {.surround = {0.0F, 0.0F, 0.0F, 1.0F}, .shutter = {.interval = 1.0F}},
+    .light = {KEY_LIGHT, .ambient = 0.4F, .roughness = 0.3F, .shadow = 0.75F},
     .back = {0.2F, 0.12F, 0.07F, 1.0F},
     .count = 2.0F,
     .swing = 1.75F,
@@ -493,32 +519,99 @@ PRESET shader_panel_transition shader_panel_transition_doors = {
     .thickness = 0.02F,
     .recede = 0.8F
 };
-PRESET shader_panel_transition shader_panel_transition_screen = {.frame = {SECONDS(0.9F)}, .light = LAMP(0.4F, 0.3F, 0.75F), .back = CARD, .count = 6.0F, .perspective = 0.45F, .thickness = 0.006F};
-PRESET shader_page_transition shader_page_transition_corner = {.frame = {SECONDS(0.9F)}, .light = LAMP(0.4F, 0.3F, 0.75F), .back = CARD, .corner = {1.0F, 1.0F}, .radius = 0.13F, .perspective = 0.35F};
+PRESET shader_panel_transition shader_panel_transition_screen = {
+    .frame = {.shutter = {.interval = 0.9F}},
+    .light = {KEY_LIGHT, .ambient = 0.4F, .roughness = 0.3F, .shadow = 0.75F},
+    .back = {0.8F, 0.78F, 0.74F, 0.85F},
+    .count = 6.0F,
+    .perspective = 0.45F,
+    .thickness = 0.006F
+};
+PRESET shader_page_transition shader_page_transition_corner = {
+    .frame = {.shutter = {.interval = 0.9F}},
+    .light = {KEY_LIGHT, .ambient = 0.4F, .roughness = 0.3F, .shadow = 0.75F},
+    .back = {0.8F, 0.78F, 0.74F, 0.85F},
+    .corner = {1.0F, 1.0F},
+    .radius = 0.13F,
+    .perspective = 0.35F
+};
 PRESET shader_page_transition shader_page_transition_book = {
-    .frame = {SECONDS(0.9F)}, .light = LAMP(0.4F, 0.3F, 0.75F), .back = CARD, .corner = {1.0F, 1.0F}, .angle = 0.75F, .radius = 0.2F, .perspective = 0.35F
+    .frame = {.shutter = {.interval = 0.9F}},
+    .light = {KEY_LIGHT, .ambient = 0.4F, .roughness = 0.3F, .shadow = 0.75F},
+    .back = {0.8F, 0.78F, 0.74F, 0.85F},
+    .corner = {1.0F, 1.0F},
+    .angle = 0.75F,
+    .radius = 0.2F,
+    .perspective = 0.35F
 };
 PRESET shader_cloth_transition shader_cloth_transition_curtain = {
-    .frame = {SECONDS(1.3F)}, .light = LAMP(0.4F, 0.6F, 0.75F), .folds = 9.0F, .fullness = 5.0F, .irregularity = 0.8F, .sway = 0.25F, .perspective = 0.4F, .leaves = 1U
+    .frame = {.shutter = {.interval = 1.3F}},
+    .light = {KEY_LIGHT, .ambient = 0.4F, .roughness = 0.6F, .shadow = 0.75F},
+    .folds = 9.0F,
+    .fullness = 5.0F,
+    .irregularity = 0.8F,
+    .sway = 0.25F,
+    .perspective = 0.4F,
+    .leaves = 1U
 };
 PRESET shader_cloth_transition shader_cloth_transition_stage = {
-    .frame = {SECONDS(1.6F)}, .light = LAMP(0.4F, 0.6F, 0.75F), .folds = 14.0F, .fullness = 5.0F, .irregularity = 0.8F, .sway = 0.2F, .perspective = 0.4F, .leaves = 2U
+    .frame = {.shutter = {.interval = 1.6F}},
+    .light = {KEY_LIGHT, .ambient = 0.4F, .roughness = 0.6F, .shadow = 0.75F},
+    .folds = 14.0F,
+    .fullness = 5.0F,
+    .irregularity = 0.8F,
+    .sway = 0.2F,
+    .perspective = 0.4F,
+    .leaves = 2U
 };
 
 // --- [MATTER]
 
-#define PANE(joules, right, down) \
-    .light = LAMP(0.4F, 0.12F, 0.6F), .edge = {0.72F, 0.86F, 0.82F, 0.5F}, .back = {0.25F, 0.28F, 0.28F, 1.0F}, .impact = {right, down}, .energy = joules, .toughness = 8.0F, .side = 1.0F, \
-    .thickness = 0.006F, .irregularity = 0.9F, .rupture = 0.12F, .hold = 0.35F, .settle = 0.05F, .reach = 0.35F, .tumble = 7.0F, .gravity = 9.81F, .bevel = 0.004F, .depth = 0.12F, \
-    .perspective = 0.45F
-
-PRESET shader_shatter_transition shader_shatter_transition_pane = {.frame = {FILMED(1.4F, 0.02F, 16U)}, PANE(1.6F, 0.42F, 0.45F), .speed = 2.6F, .push = 0.55F, .steps = 1U};
-PRESET shader_shatter_transition shader_shatter_transition_window = {.frame = {FILMED(1.4F, 0.02F, 16U)}, PANE(1.0F, 0.65F, 0.35F), .speed = 2.6F, .push = 0.55F, .clarity = 0.75F, .steps = 1U};
-PRESET shader_shatter_transition shader_shatter_transition_blast = {.frame = {FILMED(1.4F, 0.02F, 16U)}, PANE(1.6F, 0.5F, 0.8F), .speed = 4.0F, .push = -0.3F, .bounce = 0.4F, .steps = 48U};
+PRESET shader_shatter_transition shader_shatter_transition_pane = {
+    .frame = {.shutter = {.exposure = 0.028F, .interval = 1.4F, .opening = 0.3F, .closing = 0.3F}, .taps = 16U},
+    .light = {KEY_LIGHT, .ambient = 0.4F, .roughness = 0.12F, .shadow = 0.6F},
+    .edge = {0.72F, 0.86F, 0.82F, 0.5F},
+    .back = {0.25F, 0.28F, 0.28F, 1.0F},
+    .impact = {0.42F, 0.45F},
+    .energy = 1.6F,
+    GLASS_PANE,
+    .speed = 2.6F,
+    .push = 0.55F,
+    .steps = 1U,
+    .shards = shader_transition_limit_shards
+};
+PRESET shader_shatter_transition shader_shatter_transition_window = {
+    .frame = {.shutter = {.exposure = 0.028F, .interval = 1.4F, .opening = 0.3F, .closing = 0.3F}, .taps = 16U},
+    .light = {KEY_LIGHT, .ambient = 0.4F, .roughness = 0.12F, .shadow = 0.6F},
+    .edge = {0.72F, 0.86F, 0.82F, 0.5F},
+    .back = {0.25F, 0.28F, 0.28F, 1.0F},
+    .impact = {0.65F, 0.35F},
+    .energy = 1.0F,
+    GLASS_PANE,
+    .speed = 2.6F,
+    .push = 0.55F,
+    .clarity = 0.75F,
+    .steps = 1U,
+    .shards = shader_transition_limit_shards
+};
+PRESET shader_shatter_transition shader_shatter_transition_blast = {
+    .frame = {.shutter = {.exposure = 0.028F, .interval = 1.4F, .opening = 0.3F, .closing = 0.3F}, .taps = 16U},
+    .light = {KEY_LIGHT, .ambient = 0.4F, .roughness = 0.12F, .shadow = 0.6F},
+    .edge = {0.72F, 0.86F, 0.82F, 0.5F},
+    .back = {0.25F, 0.28F, 0.28F, 1.0F},
+    .impact = {0.5F, 0.8F},
+    .energy = 1.6F,
+    GLASS_PANE,
+    .speed = 4.0F,
+    .push = -0.3F,
+    .bounce = 0.4F,
+    .steps = 48U,
+    .shards = shader_transition_limit_shards
+};
 PRESET shader_sand_transition shader_sand_transition_sand = {
-    .frame = {SECONDS(1.2F)},
-    .order = {EDGE(0.4F), .roughness = 0.35F, .grain = 5.0F},
-    .light = LAMP(0.5F, 0.8F, 0.6F),
+    .frame = {.shutter = {.interval = 1.2F}},
+    .order = {.center = {0.5F, 0.5F}, .angle = 0.4F, .corners = 1.0F, .roughness = 0.35F, .grain = 5.0F},
+    .light = {KEY_LIGHT, .ambient = 0.5F, .roughness = 0.8F, .shadow = 0.6F},
     .wind = {1.6F, -0.2F},
     .grain = 2.0F,
     .side = 1.2F,
@@ -531,9 +624,9 @@ PRESET shader_sand_transition shader_sand_transition_sand = {
     .clearing = 0.12F
 };
 PRESET shader_sand_transition shader_sand_transition_dust = {
-    .frame = {SECONDS(1.5F)},
-    .order = {EDGE(3.1415927F), .roughness = 0.4F, .grain = 4.0F},
-    .light = LAMP(0.7F, 0.9F, 0.2F),
+    .frame = {.shutter = {.interval = 1.5F}},
+    .order = {.center = {0.5F, 0.5F}, .angle = 3.1415927F, .corners = 1.0F, .roughness = 0.4F, .grain = 4.0F},
+    .light = {KEY_LIGHT, .ambient = 0.7F, .roughness = 0.9F, .shadow = 0.2F},
     .wind = {2.2F, -0.9F},
     .grain = 1.5F,
     .side = 1.2F,
@@ -545,12 +638,9 @@ PRESET shader_sand_transition shader_sand_transition_dust = {
     .pour = 0.62F,
     .clearing = 0.3F
 };
-PRESET shader_melt_transition shader_melt_transition_paint = {.frame = {SECONDS(1.6F)}, .light = LAMP(0.4F, 0.2F, 0.6F), .runs = 6.0F, .unevenness = 1.4F, .stretch = 0.45F, .thickness = 0.02F};
+PRESET shader_melt_transition shader_melt_transition_paint = {
+    .frame = {.shutter = {.interval = 1.6F}}, .light = {KEY_LIGHT, .ambient = 0.4F, .roughness = 0.2F, .shadow = 0.6F}, .runs = 6.0F, .unevenness = 1.4F, .stretch = 0.45F, .thickness = 0.02F
+};
 
-#undef LAMP
-#undef SECONDS
-#undef FILMED
-#undef CARD
-#undef MIDDLE
-#undef EDGE
-#undef PANE
+#undef KEY_LIGHT
+#undef GLASS_PANE

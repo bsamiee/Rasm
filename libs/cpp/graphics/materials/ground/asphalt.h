@@ -1,6 +1,12 @@
 #pragma once
 
 #include "granular.h"
+#include "../../shading/primitives.h"
+#include "../aggregates/minerals.h"
+#include "../aggregates/packing.h"
+#include "../stage.h"
+#include "../structure/fractures.h"
+#include "../structure/relief.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

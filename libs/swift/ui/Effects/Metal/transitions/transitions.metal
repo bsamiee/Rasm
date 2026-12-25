@@ -65,7 +65,8 @@ struct Layer_pair {
     auto map(const float2 uv) const -> float4 { return grid.count != 0U ? bilinear(grid, uv * float2(grid.extent), metal_wrap_mode_code_clamp, metal_wrap_mode_code_clamp) : float4(0.0F); }
 
     auto coverage(const shader_coverage field, const float2 uv) const -> float {
-        return grid.count != 0U ? coverage_value(field, map(uv).x) : covered(field, {first.bounds, metal::fma(uv, first.bounds.zw, first.bounds.xy), pixel, first.pixels.encoding, second.image}, [&] { return first.stored(uv); });
+        return grid.count != 0U ? coverage_value(field, map(uv).x)
+                                : covered(field, {first.bounds, metal::fma(uv, first.bounds.zw, first.bounds.xy), pixel, first.pixels.encoding, second.image}, [&] { return first.stored(uv); });
     }
 };
 

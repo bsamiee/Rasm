@@ -2,12 +2,15 @@
 
 #import <Metal/MTLPixelFormat.h>
 #import <Metal/MTLTexture.h>
+#include <Metal/MTLTypes.h>
+#include <objc/objc.h>
 
 #include <cstddef>
 #include <string>
 #include <utility>
 #include <vector>
 
+#include "metal/compute.hpp"
 #include "metal/image.hpp"
 
 extern "C" {

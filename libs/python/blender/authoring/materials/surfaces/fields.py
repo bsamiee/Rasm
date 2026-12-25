@@ -364,7 +364,8 @@ def _openpbr(maps: MaterialMaps, white_luminance: float, /) -> tuple[_Planes, _P
     colors: _Planes = {channels[key].inputs[0]: tint for key, tint in tints.items() if channels[key].inputs}
     scalars: _Planes = {term: lanes for key, channel in channels.items() for term, lanes in zip(channel.inputs, (held[key][..., :3], held[key][..., 3:]), strict=False) if term not in colors}
     fields: _Planes = {key: held[key] for key, channel in channels.items() if channel.lanes == 1 and not channel.inputs}
-    tiny, metalness = numpy.finfo(numpy.float32).tiny, numpy.maximum(held["conductor"][..., 3:], scalars["base_metalness"])
+    tiny = numpy.finfo(numpy.float32).tiny
+    metalness: NDArray[numpy.float32 | numpy.float64] = numpy.maximum(held["conductor"][..., 3:], scalars["base_metalness"])
 
     def joined(body: NDArray[numpy.float32 | numpy.float64], metal: NDArray[numpy.float32 | numpy.float64], /) -> NDArray[numpy.float32 | numpy.float64]:
         return body + metalness * (metal - body)

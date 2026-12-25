@@ -133,7 +133,7 @@ public sealed record Scatter(
     public bool IsEmpty => Density.Value is 0f || (float)Size.Value is 0f || ExpectedCount.Exists(static count => count <= 0);
 
     public EffectNeeds Needs
-        => Size.Needs + Density.Needs + Brightness.Needs + Attractor.Filter(_ => Attraction is not 0f).Map(static field => field.Needs).IfNone(EffectNeeds.None)
+        => Size.Needs + Density.Needs + Brightness.Needs + Attractor.Filter(_ => Attraction is not 0f).Map(static pull => pull.Needs).IfNone(EffectNeeds.None)
             + (Alignment > 0f ? new EffectNeeds { Guides = Stream.ToSeq() } : EffectNeeds.None);
 
     internal bool Moves => Life.Exists(static life => life > NodaTime.Duration.Zero) || Wander * WanderRate is not 0f || Attitude.Rate != Vector3.Zero;
@@ -153,19 +153,17 @@ public sealed record Scatter(
     public double CountOver(double area)
         => Density.Value * Strata * area / double.Pow(Spacing, 2d) * Enumerable.Range(0, Layers).Sum(layer => double.Pow(Recession, 2 * layer));
 
-    internal Scatter Fitted(PixelExtent extent)
-        => ExpectedCount.Map(count => {
-            double share = int.Max(0, count) / CountOver(extent.Across(1f));
-            return this with {
-                Density = Density.Map(held => held * (float)double.MinNumber(share, 1d)),
-                Spacing = share is > 1d and < double.PositiveInfinity ? ShortSideLength.Create((float)(Spacing / double.Sqrt(share))) : Spacing,
-            };
-        }).IfNone(this);
+    internal Fin<Scatter> Fitted(PixelExtent extent)
+        => ExpectedCount.Map(count => int.Max(0, count) / CountOver(extent.Across(1f))).Traverse(share =>
+            from spacing in ShortSideLength.Validated((float)(Spacing / double.Sqrt(share is < double.PositiveInfinity ? double.MaxNumber(share, 1d) : 1d)))
+            select this with { Density = Density.Map(held => held * (float)double.MinNumber(share, 1d)), Spacing = spacing }).As().Map(fitted => fitted.IfNone(this));
 }
 
 public sealed record Clustering(
     [property: Description("Places and radii of clusters. Their light is their richness, over which members multiply")] Scatter Places,
     [property: Description("Members of a cluster of richness 1")] float Members) {
+    private static readonly ShortSideLength s_alone = ShortSideLength.Create(16f);
+
     public ClusterShape Shape { get; init; } = new();
 
     [Description("Clusters of measured spreads in radius and richness, spread over the frame")]
@@ -179,7 +177,7 @@ public sealed record Clustering(
 
     [Description("One cluster around a place on the frame")]
     public static Clustering At(UnitPoint place, ShortSideLength radius, float members)
-        => new(new Scatter(ShortSideLength.Create(16f * float.Max(1f, (float)radius)), radius) { Density = 1f, Evenness = 1f, Anchor = place }, members);
+        => new(new Scatter(s_alone, radius) { Density = 1f, Evenness = 1f, Anchor = place }, members);
 }
 
 [Description("Thin pieces of one outline scattered over the picture, each turned and tilted by itself")]
@@ -225,7 +223,7 @@ public sealed record Flakes(
 
     public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
         => Elements.IsEmpty ? Option<EffectResult>.None
-            : from look in Fault.Unless(this is { Softness: >= 0f and <= 1f, Additivity: >= 0f and <= 1f, Crowding: >= 0f }, ImagingReason.Range, (Softness, Additivity, Crowding))
+            : from look in Fault.Unless(Softness is >= 0f and <= 1f && Additivity is >= 0f and <= 1f && Crowding >= 0f, ImagingReason.Range, (Softness, Additivity, Crowding))
               from outline in Outline.Traverse(shape => {
                   Vector2 center = DistanceField.Point(context.Extent, shape.Placement.Center);
                   return shape.Field(context.Extent).Map(field => (Field: (DistanceField)new DistanceField.Placed(field, -center, Angle.Zero), Radius: shape.Reach(context.Extent, center)));

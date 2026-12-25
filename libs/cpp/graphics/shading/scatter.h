@@ -14,7 +14,7 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-enum { metal_scatter_levels = 32, metal_scatter_layers = 16, metal_scatter_strata = (metal_scatter_levels + 1) * metal_scatter_layers, metal_scatter_cells = 64, metal_cluster_knots = 16 };
+enum { metal_scatter_levels = 32, metal_scatter_layers = 16, metal_scatter_strata = (metal_scatter_levels + 1) * metal_scatter_layers, metal_scatter_cells = 64, metal_scatter_visits = 256, metal_cluster_knots = 16 };
 
 typedef struct metal_attitude_parameters {
     packed_float3 turn MEANING("Heading in the plane, tilt out of it and spin about the element's own axis, in radians");
@@ -107,18 +107,22 @@ struct Scatter_band {
     float across;
     float reach;
     bool major_x;
-    bool oriented;
+    uint width;
+    uint count;
 
-    template <typename T, typename Step>
-    [[gnu::always_inline]] auto walked(const T initial, const Step step) const -> T {
+    static auto of(const Scatter_lattice lattice, const float4 axes, const int4 cells, const float reach, const bool major_x = false, const float slope = 0.0F, const float across = INFINITY) -> Scatter_band {
+        const uint2 extent = uint2(metal::clamp(cells.yw - cells.xz + 1, 0, int(metal_scatter_cells)));
+        const uint width = metal::min(extent.y, Steps<metal_scatter_cells>(2.0F * across + 2.0F).count);
+        return {axes, cells, lattice, slope, across, reach, major_x, width, lattice.share > 0.0F ? extent.x * width : 0U};
+    }
+
+    auto cell(const uint index) const -> int2 {
+        const int2 step = cell_at(index, uint2(width, metal_scatter_cells));
+        const int column = cells.x + step.y;
         const float2 target = (axes.zw - axes.xy) / lattice.cell - 0.5F;
-        const auto row = [&](const int2 cell, const int2 whole) {
-            const float middle = metal::fma(float(cell.y) - target.x, slope, target.y);
-            const float2 cut(metal::ceil(metal::nextafter(middle - across, -INFINITY)), metal::floor(metal::nextafter(middle + across, INFINITY)));
-            return oriented ? int2(metal::max(whole.x, int(cut.x)), metal::min(whole.y, int(cut.y))) : whole;
-        };
-        const int2 last = lattice.share > 0.0F ? cells.wy : cells.zx - 1;
-        return walked_cells<metal_scatter_cells>(cells.zx, last, initial, row, [&](const T held, const int2 cell) __attribute__((always_inline)) { return step(held, major_x ? cell.yx : cell); });
+        const float low = metal::ceil(metal::nextafter(metal::fma(float(column) - target.x, slope, target.y) - across, -INFINITY));
+        const int2 found(column, metal::max(cells.z, int(metal::max(low, float(cells.z)))) + step.x);
+        return major_x ? found : found.yx;
     }
 };
 
@@ -434,12 +438,10 @@ static inline auto scatter_facing(const metal_scatter_parameters scatter) -> flo
 // --- [TRAVERSAL]
 
 template <typename T, typename Read, typename Paint, typename Near = Scatter_everywhere, typename Place = Scatter_even>
-[[gnu::always_inline]] static inline auto scatter_band_fold(
-    const Scatter_population drawn, const Scatter_band plan, const float2 at, const float finest, const Read read, const T initial, const Paint paint, const Near near = {}, const Place place = {}) -> T {
-    return plan.walked(initial, [&](const T sum, const int2 cell) __attribute__((always_inline)) -> T {
-        const Scattered element = scatter_element(drawn, plan.lattice, cell, finest, read, [&](const float2 site) __attribute__((always_inline)) { return near(plan, site); }, place);
-        return element.share > 0.0F ? paint(sum, element, at - element.site, plan.lattice) : sum;
-    });
+[[gnu::always_inline]] static inline auto scatter_visited(
+    const Scatter_population drawn, const Scatter_band plan, const uint index, const float2 at, const float finest, const Read read, const T held, const Paint paint, const Near near = {}, const Place place = {}) -> T {
+    const Scattered element = scatter_element(drawn, plan.lattice, plan.cell(index), finest, read, [&](const float2 site) __attribute__((always_inline)) { return near(plan, site); }, place);
+    return element.share > 0.0F ? paint(held, element, at - element.site, plan.lattice) : held;
 }
 
 [[gnu::always_inline]] static inline auto scatter_window(
@@ -454,7 +456,9 @@ template <typename T, typename Read, typename Paint, typename Near = Scatter_eve
     const float4 axes = float4(lattice.origin, at);
     const int4 cells(first.x, last.x, first.y, last.y);
     const float across = width / lattice.cell + margin * (metal::abs(axis.x) + metal::abs(axis.y));
-    return {major_x ? axes : axes.yxwz, major_x ? cells : cells.zwxy, lattice, oriented ? major.y / major.x : 0.0F, oriented ? across / metal::abs(major.x) : 0.0F, reach, major_x, oriented};
+    const float4 framed = major_x ? axes : axes.yxwz;
+    const int4 spanned = major_x ? cells : cells.zwxy;
+    return oriented ? Scatter_band::of(lattice, framed, spanned, reach, major_x, major.y / major.x, across / metal::abs(major.x)) : Scatter_band::of(lattice, framed, spanned, reach, major_x);
 }
 
 template <typename Reach>
@@ -467,8 +471,9 @@ template <typename Reach>
 template <typename T, typename Read, typename Plan, typename Paint, typename Near = Scatter_everywhere>
 [[gnu::always_inline]] static inline auto scatter_swept(
     const Scatter_population drawn, const float2 at, const float finest, const Read read, const T initial, const Plan planned, const Paint paint, const Near near = {}) -> T {
-    return fold(Steps<metal_scatter_strata>(scatter_strata(drawn.scatter)), initial, [&](const uint stratum, const T held) __attribute__((always_inline)) {
-        return scatter_band_fold(drawn, planned(scatter_lattice(drawn.scatter, scatter_start(drawn.scatter) + int(stratum))), at, finest, read, held, paint, near);
+    const auto opened = [&](const uint stratum) __attribute__((always_inline)) { return planned(scatter_lattice(drawn.scatter, scatter_start(drawn.scatter) + int(stratum))); };
+    return fold_groups(Steps<metal_scatter_visits>(), scatter_strata(drawn.scatter), initial, opened, [&](const Scatter_band plan, const uint index, const T held) __attribute__((always_inline)) {
+        return scatter_visited(drawn, plan, index, at, finest, read, held, paint, near);
     });
 }
 
@@ -480,10 +485,11 @@ template <typename T, typename Reach, typename Read, typename Paint>
 // --- [CLUSTERS]
 
 struct Cluster {
-    metal_cluster_parameters shape;
     float2 center;
     metal::float2x2 axes;
     float core;
+    float bend;
+    float edge;
     float members;
     float presence;
     float scale;
@@ -492,36 +498,39 @@ struct Cluster {
     static auto of(const metal_cluster_parameters shape, const Scattered parent, const float scale) -> Cluster {
         const metal::float2x2 turn = rotation(M_PI_F * parent.draw.w);
         const metal::float2x2 axes(turn[0] * parent.size, turn[1] * (parent.size * (1.0F - shape.flattening * parent.draw.z)));
-        const Cluster whole{shape, parent.site, axes, metal::max(shape.core, metal::sqrt(FLT_EPSILON)), parent.gain, parent.share, scale, parent.key};
+        const Cluster whole{parent.site, axes, metal::max(shape.core, metal::sqrt(FLT_EPSILON)), shape.falloff - 1.0F, shape.edge, parent.gain, parent.share, scale, parent.key};
         return with<&Cluster::members>(whole, whole.members / whole.kept());
     }
 
-    auto knot(const uint index) const -> Cluster {
-        const uint3 drawn = pcg(uint3(key, index, 0U));
-        return with<&Cluster::center, &Cluster::axes, &Cluster::members, &Cluster::key>(
-            *this, (*this)(Sample_point{unit_draws(drawn.xy)}.disc()), axes * shape.knot_radius, members * shape.knots / float(shape.knot_count), drawn.z);
+    auto held(const metal_cluster_parameters shape, const uint knots, const uint index) const -> Cluster {
+        const uint3 drawn = pcg(uint3(key, index - 1U, 0U));
+        const auto knot = [&] {
+            return with<&Cluster::center, &Cluster::axes, &Cluster::members, &Cluster::key>(
+                *this, (*this)(Sample_point{unit_draws(drawn.xy)}.disc()), axes * shape.knot_radius, members * shape.knots / float(shape.knot_count), drawn.z);
+        };
+        return index > 0U ? knot() : with<&Cluster::members>(*this, members * (knots > 0U ? 1.0F - shape.knots : 1.0F));
     }
 
     auto slimmest() const -> float { return metal::length(axes[1]); }
 
-    auto grown(const float radius) const -> float { return power_integral(1.0F + radius * radius / (core * core), shape.falloff - 1.0F); }
+    auto grown(const float radius) const -> float { return power_integral(1.0F + radius * radius / (core * core), bend); }
 
     auto enclosed(const float radius) const -> float { return metal::sqrt(metal::saturate(grown(radius) / grown(1.0F))); }
 
     auto stretch(const float radius) const -> float { return radius > core * metal::sqrt(FLT_EPSILON) ? enclosed(radius) / radius : 1.0F / (core * metal::sqrt(grown(1.0F))); }
 
-    auto radius(const float inside) const -> float { return core * metal::sqrt(metal::max(power_extent(inside * inside * grown(1.0F), shape.falloff - 1.0F) - 1.0F, 0.0F)); }
+    auto radius(const float inside) const -> float { return core * metal::sqrt(metal::max(power_extent(inside * inside * grown(1.0F), bend) - 1.0F, 0.0F)); }
 
-    auto thinning(const float radius) const -> float { return radius < 1.0F ? metal::smoothstep(0.0F, metal::max(shape.edge, FLT_MIN), 1.0F - radius) : 0.0F; }
+    auto thinning(const float radius) const -> float { return radius < 1.0F ? metal::smoothstep(0.0F, metal::max(edge, FLT_MIN), 1.0F - radius) : 0.0F; }
 
     auto density(const float2 at) const -> float {
         const float radius = metal::length(local(at));
-        return thinning(radius) * metal::powr(1.0F + radius * radius / (core * core), -shape.falloff) / (M_PI_F * core * core * grown(1.0F) * metal::determinant(axes));
+        return thinning(radius) * metal::powr(1.0F + radius * radius / (core * core), -bend - 1.0F) / (M_PI_F * core * core * grown(1.0F) * metal::determinant(axes));
     }
 
-    auto kept() const -> float { return shape.edge > 0.0F ? tail_mean(float2(0.0F, 1.0F), [&](const float outer) { return thinning(radius(metal::sqrt(1.0F - outer))); }) : 1.0F; }
+    auto kept() const -> float { return edge > 0.0F ? tail_mean(float2(0.0F, 1.0F), [&](const float outer) { return thinning(radius(metal::sqrt(1.0F - outer))); }) : 1.0F; }
 
-    auto share(const float2 even) const -> float { return metal::length_squared(even) < 1.0F ? thinning(radius(metal::length(even))) : 0.0F; }
+    auto share(const float2 even) const -> float { return core == 0.0F ? 1.0F : metal::length_squared(even) < 1.0F ? thinning(radius(metal::length(even))) : 0.0F; }
 
     auto local(const float2 at) const -> float2 {
         const float2 offset = at - center;
@@ -529,8 +538,11 @@ struct Cluster {
     }
 
     auto operator()(const float2 even) const -> float2 {
-        const float inside = metal::length(even);
-        return center + axes * (even * safe_div(radius(inside), inside));
+        const auto warped = [&] {
+            const float inside = metal::length(even);
+            return center + axes * (even * safe_div(radius(inside), inside));
+        };
+        return core == 0.0F ? even : warped();
     }
 
     auto lattice(const Scatter_population drawn, const uint level) const -> Scatter_lattice {
@@ -547,7 +559,7 @@ struct Cluster {
         const float width = metal::min(near * stretch(metal::max(radius - near, 0.0F)), enclosed(radius) + enclosed(radius + near)) + 0.5F * jitter * lattice.cell;
         const float2 even = place * stretch(radius);
         const int4 cells(int2(metal::floor((metal::max(even - width, -1.0F) - lattice.origin) / lattice.cell)), int2(metal::floor((metal::min(even + width, 1.0F) - lattice.origin) / lattice.cell)));
-        return {float4(lattice.origin, at), radius > 1.0F + near ? int4(0, -1, 0, -1) : cells.xzyw, lattice, 0.0F, 0.0F, reach, true, false};
+        return Scatter_band::of(lattice, float4(lattice.origin, at), radius > 1.0F + near ? int4(0, -1, 0, -1) : cells.xzyw, reach, true);
     }
 };
 
@@ -561,6 +573,22 @@ struct Population_view {
     int stratum = -1;
 };
 
+struct Population_cursor {
+    Scatter_band band;
+    Scatter_band parents;
+    Cluster place;
+    Cluster whole;
+    float unseen;
+    uint stratum;
+    uint last;
+    uint parent;
+    uint member;
+    uint wanted;
+    uint count;
+
+    auto pending() const -> bool { return member < wanted || parent < parents.count || stratum < last; }
+};
+
 struct Population_still {
     auto operator()(const Scatter_lattice) const -> float2 { return float2(0.0F); }
 };
@@ -572,7 +600,7 @@ struct Population_resolved {
     }
 };
 
-template <typename T, typename Reach, typename Read, typename Paint, typename Average = Population_resolved, typename Sweep = Population_still>
+template <uint Most = metal_scatter_visits, typename T, typename Reach, typename Read, typename Paint, typename Average = Population_resolved, typename Sweep = Population_still>
 [[gnu::always_inline]] static inline auto population_fold(const metal_population_parameters population,
     const Population_view view,
     const Reach reach,
@@ -583,54 +611,71 @@ template <typename T, typename Reach, typename Read, typename Paint, typename Av
     const Sweep sweep = {}) -> T {
     const metal_cluster_parameters shape = population.cluster;
     const Scatter_population field(population.elements);
+    const Scatter_population centers(population.clusters);
+    const uint levels = scatter_levels(field.scatter);
+    const uint strata = scatter_strata(field.scatter);
+    const uint knots = Steps<metal_cluster_knots>(shape.knots > 0.0F ? shape.knot_count : 0U).count;
+    const float rim = knots > 0U ? 1.0F + shape.knot_radius : 1.0F;
     const float dense = scatter_presence(field.scatter, scatter_density(field.scatter, read, view.at));
     const auto spread_at = [&](const Scatter_lattice lattice) {
         const float2 most = scatter_attribute_bound(field, lattice);
         return reach(metal::max(most.x, view.finest), most.y, lattice);
     };
-    const auto seen = [&](const T held, const Scatter_lattice whole, const float count, const Scatter_population drawn, const auto window, const auto... place) __attribute__((always_inline)) -> T {
-        const float share = view.crowding > 0.0F ? metal::saturate(2.0F - count * view.area / view.crowding) : 1.0F;
-        const T near = scatter_band_fold(drawn, window(with<&Scatter_lattice::share>(whole, whole.share * share)), view.at, view.finest, read, held, paint, Scatter_everywhere{}, place...);
-        return share < 1.0F ? averaged(near, count * (1.0F - share) * whole.share, whole) : near;
+    const auto widened = [&](const uint level) {
+        const Scatter_lattice open = scatter_lattice(field.scatter, int(level));
+        const Scatter_lattice pitched = with<&Scatter_lattice::pitch>(open, open.pitch > 0.0F ? open.pitch : population.clusters.spacing);
+        return spread_at(pitched) + metal::length(sweep(pitched));
     };
-    const uint strata = scatter_strata(field.scatter);
-    const bool every = view.stratum < 0;
-    const auto spread = [&](const uint index, const T held) __attribute__((always_inline)) {
-        const Scatter_lattice lattice = scatter_lattice(field.scatter, scatter_start(field.scatter) + (every ? int(index) : view.stratum));
+    const uint groups = levels > 0U ? scatter_strata(centers.scatter) : 0U;
+    const float margin = groups > 0U ? scatter_margin(field.scatter) + metal::max(widened(0U), widened(levels - 1U)) : 0.0F;
+    const auto opened = [&](const Population_cursor held, const Scatter_lattice whole, const float count, const Cluster place, const auto window) __attribute__((always_inline)) {
+        const float share = view.crowding > 0.0F ? metal::saturate(2.0F - count * view.area / view.crowding) : 1.0F;
+        const Scatter_band band = window(with<&Scatter_lattice::share>(whole, whole.share * share));
+        const float unseen = count * (1.0F - share) * whole.share;
+        return with<&Population_cursor::band, &Population_cursor::place, &Population_cursor::unseen, &Population_cursor::count>(held, band, place, unseen, band.count + uint(unseen > 0.0F));
+    };
+    const auto spread = [&](const Population_cursor held) __attribute__((always_inline)) {
+        const Scatter_lattice lattice = scatter_lattice(field.scatter, scatter_start(field.scatter) + int(held.stratum));
         const float reached = spread_at(lattice);
         const float2 swept = sweep(lattice);
         const float4 bounds(metal::min(swept, 0.0F) - reached, metal::max(swept, 0.0F) + reached);
-        return seen(held, lattice, dense / (lattice.cell * lattice.cell), field, [&](const Scatter_lattice lit) { return scatter_window(lit, view.at, bounds, field.jitter, safe_normalize(swept), reached, reached); });
+        const auto window = [&](const Scatter_lattice lit) { return scatter_window(lit, view.at, bounds, field.jitter, safe_normalize(swept), reached, reached); };
+        return opened(with<&Population_cursor::stratum>(held, held.stratum + 1U), lattice, dense / (lattice.cell * lattice.cell), Cluster{}, window);
     };
-    const auto gathered = [&](const T held, const Cluster whole) __attribute__((always_inline)) {
-        return fold(Steps<metal_scatter_levels>(whole.members > 0.0F ? field.scatter.levels : 0U), held, [&](const uint level, const T sum) __attribute__((always_inline)) {
-            const Cluster inner = with<&Cluster::core>(whole, whole.core * metal::exp2(-shape.segregation * float(level)));
-            const Scatter_lattice lattice = inner.lattice(field, level);
-            const float count = inner.density(view.at) * M_PI_F * dense / (lattice.cell * lattice.cell);
-            const float reached = spread_at(lattice) + metal::length(sweep(lattice));
-            return seen(sum, lattice, count, with<&Scatter_population::field>(field, inner.key), [&](const Scatter_lattice lit) { return inner.window(lit, view.at, field.jitter, reached); }, inner);
-        });
+    const auto gathered = [&](const Population_cursor held) __attribute__((always_inline)) {
+        const uint level = held.member % levels;
+        const Cluster part = held.whole.held(shape, knots, held.member / levels);
+        const Cluster inner = with<&Cluster::core>(part, part.core * metal::exp2(-shape.segregation * float(level)));
+        const Scatter_lattice lattice = inner.lattice(field, level);
+        const float count = inner.density(view.at) * M_PI_F * dense / (lattice.cell * lattice.cell);
+        const float reached = spread_at(lattice) + metal::length(sweep(lattice));
+        return opened(with<&Population_cursor::member>(held, held.member + 1U), lattice, count, inner, [&](const Scatter_lattice lit) { return inner.window(lit, view.at, field.jitter, reached); });
     };
-    const auto clustered = [&](const T held) {
-        const auto pitched = [&](const int level) {
-            const Scatter_lattice open = scatter_lattice(field.scatter, level);
-            return with<&Scatter_lattice::pitch>(open, open.pitch > 0.0F ? open.pitch : population.clusters.spacing);
+    const auto centered = [&](const Population_cursor held) __attribute__((always_inline)) {
+        const Scattered parent = scatter_element(centers, held.parents.lattice, held.parents.cell(held.parent), 0.0F, read);
+        const bool near = parent.share > 0.0F && parent.gain > 0.0F && metal::distance(view.at, parent.site) < rim * parent.size + margin;
+        const Cluster whole = near ? Cluster::of(shape, parent, held.parents.lattice.scale) : Cluster{};
+        return with<&Population_cursor::whole, &Population_cursor::parent, &Population_cursor::member, &Population_cursor::wanted, &Population_cursor::count>(held, whole, held.parent + 1U, 0U, near ? levels * (1U + knots) : 0U, 0U);
+    };
+    const auto parented = [&](const Population_cursor held) __attribute__((always_inline)) {
+        const Scatter_lattice lattice = scatter_lattice(centers.scatter, scatter_start(centers.scatter) + int(held.stratum - strata));
+        const Scatter_band parents = scatter_window(centers, lattice, view.at, [&](const float radius, const float, const Scatter_lattice) { return rim * radius + margin; }, 0.0F);
+        return with<&Population_cursor::parents, &Population_cursor::parent, &Population_cursor::stratum, &Population_cursor::count>(held, parents, 0U, held.stratum + 1U, 0U);
+    };
+    const auto next = [&](const Population_cursor held) __attribute__((always_inline)) {
+        return held.member < held.wanted ? gathered(held) : held.parent < held.parents.count ? centered(held) : held.stratum < strata ? spread(held) : parented(held);
+    };
+    const auto step = [&](const Population_cursor held, const uint index, const T state) __attribute__((always_inline)) {
+        const auto visited = [&]() __attribute__((always_inline)) {
+            const Scatter_population drawn = held.place.core == 0.0F ? field : with<&Scatter_population::field>(field, held.place.key);
+            return scatter_visited(drawn, held.band, index, view.at, view.finest, read, state, paint, Scatter_everywhere{}, held.place);
         };
-        const Scatter_lattice finest = pitched(0);
-        const Scatter_lattice widest = pitched(int(scatter_levels(field.scatter)) - 1);
-        const float margin = scatter_margin(field.scatter) + metal::length(sweep(widest)) + metal::max(spread_at(finest), spread_at(widest));
-        const uint knots = Steps<metal_cluster_knots>(shape.knots > 0.0F ? shape.knot_count : 0U).count;
-        const float rim = knots > 0U ? 1.0F + shape.knot_radius : 1.0F;
-        const auto members = [&](const T sum, const Scattered parent, const float2 offset, const Scatter_lattice lattice) {
-            const Cluster whole = Cluster::of(shape, parent, lattice.scale);
-            const Cluster loose = with<&Cluster::members>(whole, whole.members * (knots > 0U ? 1.0F - shape.knots : 1.0F));
-            const auto within = [&](const uint index, const T state) __attribute__((always_inline)) { return gathered(state, index == 0U ? loose : whole.knot(index - 1U)); };
-            return fold(Steps<metal_cluster_knots + 1>(metal::length(offset) < rim * parent.size + margin ? 1U + knots : 0U), sum, within);
-        };
-        return scatter_fold(population.clusters, view.at, [&](const float radius, const float, const Scatter_lattice) { return rim * radius + margin; }, 0.0F, read, held, members);
+        return index < held.band.count ? visited() : averaged(state, held.unseen, held.band.lattice);
     };
-    const T open = fold(Steps<metal_scatter_strata>(every ? strata : uint(uint(view.stratum) < strata)), initial, spread);
-    return (every || uint(view.stratum) == strata) && field.scatter.levels > 0U && varying_maximum(population.clusters.density) > 0.0F ? clustered(open) : open;
+    const bool every = view.stratum < 0;
+    const uint first = every ? 0U : metal::min(uint(view.stratum), strata);
+    const uint last = every || first == strata ? strata + groups : first + 1U;
+    return fold_sources(Steps<Most>(), Population_cursor{{}, {}, {}, {}, 0.0F, first, last, 0U, 0U, 0U, 0U}, initial, next, step);
 }
 
 template <typename Read>

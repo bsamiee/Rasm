@@ -1,6 +1,8 @@
 #pragma once
 
 #include "paths.h"
+#include "../shading/parameter.h"
+#include "../shading/primitives.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 

@@ -10,14 +10,6 @@
 
 constexpr metal::sampler half_step(metal::coord::pixel, metal::address::clamp_to_edge, metal::filter::linear);
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-namespace {
-
-auto guide_level(const float4 color, const packed_float3 weights) -> float { return metal::dot(float3(weights), unpremultiply_translucent(color).rgb); }
-
-}
-
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 [[kernel]] void guided_moments(metal::texture2d_array<float, metal::access::write> output [[texture(0)]],
@@ -33,7 +25,7 @@ auto guide_level(const float4 color, const packed_float3 weights) -> float { ret
     const auto moments = [&](const int2 at, const float share) {
         const float2 uv = (float2(at) + 0.5F) / texels;
         const float4 color = input.sample(half_step, uv * source);
-        const float level = guide_level(external ? guide.sample(half_step, uv * guidance) : color, parameters.luminance);
+        const float level = guided::level_of(external ? guide.sample(half_step, uv * guidance) : color, parameters.luminance);
         return share * metal::float3x4(color, color * level, float4(level, level * level, 0.0F, 0.0F));
     };
     const metal::float3x4 mean = area_sum((float2(position) + 0.5F) * cell, cell, metal::float3x4(0.0F), [&](const int2 at, const float2 shares) {
@@ -70,11 +62,9 @@ auto guide_level(const float4 color, const packed_float3 weights) -> float { ret
         const float4 value = single ? first.yyyy : first;
         const float4 product = single ? first.zzzz : mean(1U);
         const float2 level = single ? first.xw : mean(2U).xy;
-        const float variance = metal::max(0.0F, metal::fma(-level.x, level.x, level.y));
-        const float4 slope = metal::fma(value, -level.x, product) / (variance + parameters.tolerance);
-        const float4 offset = metal::fma(slope, -level.x, value);
-        output.write(single ? float4(slope.x, offset.x, 0.0F, 0.0F) : slope, position, 0U);
-        single ? void() : output.write(offset, position, 1U);
+        const metal::float2x4 line = guided::line(value, product, level, parameters.tolerance);
+        output.write(single ? float4(line[0].x, line[1].x, 0.0F, 0.0F) : line[0], position, 0U);
+        single ? void() : output.write(line[1], position, 1U);
     };
     const auto smoothed = [&] { each(Steps<3U>(slices), [&](const uint slice) { output.write(mean(slice), position, slice); }); };
     parameters.tolerance > 0.0F ? fitted() : smoothed();
@@ -86,12 +76,9 @@ auto guide_level(const float4 color, const packed_float3 weights) -> float { ret
     constant Guide_light& parameters [[buffer(0)]]) {
     const uint2 position = grid_position();
     const float2 uv = shading::sample_position(position) / float2(texture_extent(output));
-    const float level = guide_level(guide.sample(half_step, uv * float2(texture_extent(guide))), parameters.luminance);
+    const float level = guided::level_of(guide.sample(half_step, uv * float2(texture_extent(guide))), parameters.luminance);
     const auto part = [&](const uint slice) { return fit.sample(half_step, uv * float2(texture_extent(fit)), slice); };
     const float4 slope = part(0U);
-    const auto color = [&] {
-        const float4 value = metal::fma(slope, level, part(1U));
-        return value.a > 0.0F ? float4(value.rgb / metal::max(value.a, 1.0F), metal::min(value.a, 1.0F)) : float4(0.0F);
-    };
+    const auto color = [&] { return guided::color_at({slope, part(1U)}, level); };
     output.write(fit.get_array_size() == 1U ? float4(metal::fma(slope.x, level, slope.y), 0.0F, 0.0F, 1.0F) : color(), position);
 }

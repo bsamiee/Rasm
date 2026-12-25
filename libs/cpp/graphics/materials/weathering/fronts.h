@@ -1,6 +1,8 @@
 #pragma once
 
 #include "../structure/fractures.h"
+#include "../../shading/parameter.h"
+#include "../../shading/primitives.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -55,7 +57,7 @@ constexpr constant float growth_hurst = 0.5F;
 
 struct Front {
     Dual<2> age;
-    Dual<2> depth = -INFINITY;
+    Dual<2> depth = -1.0F / FLT_EPSILON;
     Dual<2> seam;
     Dual<2> radius;
     Dual<2> covered;
@@ -65,6 +67,16 @@ struct Front {
     float size;
 
     auto beyond(const float reach) const -> Dual<2> { return reach > 0.0F ? exp(min(depth, 0.0F) * (1.0F / reach)) : Dual<2>(); }
+};
+
+struct Unit_fields {
+    Wander field;
+    Surface_location at;
+    float scale;
+
+    auto operator[](const int lane) const -> Dual<2> {
+        return Dual<2>(field.shift[lane], at.differential(float3(field.rate[0][lane], field.rate[1][lane], field.rate[2][lane]))) * scale;
+    }
 };
 
 struct Colony {
@@ -81,33 +93,31 @@ struct Front_ground {
     float carry;
     Dual<2> along;
     Dual<2> across;
-    Dual<2> outline;
     Dual<2> rate;
+    Surface_location turned;
+    float grain;
+    Dual<2> outline;
 
     auto colony(const int3 site) const -> Colony {
         const float4 draws = unit_draws(int4(site, 0), seed);
         return {(float2(site.xy) + draws.xy) * metal::ldexp(cell, int2(-site.z)), -sites.delay * metal::log(draws.z), sites.speed * metal::ldexp(metal::exp2(sites.speed_spread * (2.0F * draws.w - 1.0F)), -site.z)};
     }
 
-    auto place(const int size) const -> float2 { return metal::ldexp(float2(along.value, across.value) / cell, int2(size)); }
-};
-
-struct Unit_fields {
-    Wander field;
-    Surface_location at;
-    float scale;
-
-    auto operator[](const int lane) const -> Dual<2> {
-        return Dual<2>(field.shift[lane], at.differential(float3(field.rate[0][lane], field.rate[1][lane], field.rate[2][lane]))) * scale;
+    auto strayed(const int size) const -> Dual<2> {
+        const float finest = metal::max(turned.footprint(), metal::ldexp(grain, -size));
+        const auto smoothed = [&] { return Unit_fields{wander(turned.point, grain, growth_hurst, 1.0F, finest, branch(seed, 2U)), turned, 1.0F}[2]; };
+        return (size > 0 ? outline - smoothed() : outline) * (sites.raggedness * sites.spacing * metal::exp2(-growth_hurst * float(size)));
     }
+
+    auto place(const int size) const -> float2 { return metal::ldexp(float2(along.value, across.value) / cell, int2(size)); }
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+template <uint Octaves = wander_octaves>
 static inline auto unit_fields(const Surface_location at, const float reach, const float hurst, const uint seed) -> Unit_fields {
-    constexpr float squared_weights = 181.0F / 231.0F;
-    constexpr float corner_variance = squared_weights * squared_weights * squared_weights / 3.0F;
-    return {wander(at.point, reach, hurst, 1.0F, at.footprint(), seed), at, metal::sqrt((1.0F - metal::exp2(-2.0F * hurst)) / corner_variance)};
+    const Wander field = wander<Octaves>(at.point, reach, hurst, 1.0F, at.footprint(), seed);
+    return {field, at, 1.0F / field.deviation};
 }
 
 static inline auto growth_rate(const material_preference preference, const Surface_state held, const uint seed) -> Dual<2> {
@@ -147,8 +157,10 @@ inline auto material_fronts::drawn(const Surface_state held) const -> Front_grou
     const float2 axis = safe_div(drift, float2(carried), float2(1.0F, 0.0F));
     const float2 side(-axis.y, axis.x);
     const metal::float3x3 turned(float3(axis.x / stretch, side.x * stretch, 0.0F), float3(axis.y / stretch, side.y * stretch, 0.0F), float3(0.0F));
-    const Unit_fields ground = sites.raggedness + wander > 0.0F ? unit_fields(turned * held.site, grain > 0.0F ? grain : sites.spacing, growth_hurst, branch(seed, 2U)) : Unit_fields{};
-    return {sites, seed, axis, sites.spacing * float2(stretch, 1.0F / stretch), carry, plane_axis(held.site, axis) + ground[0] * wander, plane_axis(held.site, side) + ground[1] * wander, ground[2] * sites.raggedness, growth_rate(preference, held, branch(seed, 1U))};
+    const Surface_location at = turned * held.site;
+    const float longest = grain > 0.0F ? grain : sites.spacing;
+    const Unit_fields ground = sites.raggedness + wander > 0.0F ? unit_fields(at, longest, growth_hurst, branch(seed, 2U)) : Unit_fields{};
+    return {sites, seed, axis, sites.spacing * float2(stretch, 1.0F / stretch), carry, plane_axis(held.site, axis) + ground[0] * wander, plane_axis(held.site, side) + ground[1] * wander, growth_rate(preference, held, branch(seed, 1U)), at, longest, ground[2]};
 }
 
 inline auto material_fronts::operator()(const Surface_state held, const Dual<2> dose) const -> Front {
@@ -162,6 +174,7 @@ inline auto material_fronts::operator()(const Surface_state held, const Dual<2> 
         Dual<2> arrival;
         Dual<2> along;
         Dual<2> across;
+        Dual<2> path;
         float pace;
     };
 
@@ -174,7 +187,7 @@ inline auto material_fronts::operator()(const Surface_state held, const Dual<2> 
         const float pixel = metal::max(metal::length(ground.along.slope) / cell.x, metal::length(ground.across.slope) / cell.y);
         const auto resolved = [&](const int generation) { return noise_visibility(metal::ldexp(pixel, generation)); };
 
-        const auto runner = [&](const int3 site) -> Runner {
+        const auto runner = [&](const int3 site, const Dual<2> outline) -> Runner {
             const float2 support = site.z == 0 ? float2(1.0F, 1.5F) : float2(0.5F, 1.0F);
             const float2 size = metal::ldexp(cell, int2(-site.z));
             const Colony colony = ground.colony(site);
@@ -183,24 +196,25 @@ inline auto material_fronts::operator()(const Surface_state held, const Dual<2> 
             const Dual<2> away = max(length(x * (1.0F / size.x), y * (1.0F / size.y)), FLT_EPSILON);
             const Dual<2> closed = 1.0F - coverage(away - 0.5F * (support.x + support.y), support.y - support.x) * resolved(site.z);
             const float widened = metal::powr(away.value, growth_exponent);
-            const Dual<2> strayed = ground.outline * away.mapped(widened, growth_exponent * widened / away.value) * metal::ldexp(sites.spacing, -site.z);
+            const Dual<2> strayed = outline * away.mapped(widened, growth_exponent * widened / away.value);
             const Dual<2> path = max(travelled(x, y, ground.carry), FLT_EPSILON * sites.spacing);
             const Dual<2> bent = strayed.value > 0.0F ? path + strayed : path * path / (path - strayed);
             const Dual<2> arrival = bent * (1.0F / colony.pace) + colony.wait;
-            return {arrival + closed * (arrival + exposure), x, y, colony.pace};
+            return {arrival + closed * (arrival + exposure), x, y, bent, colony.pace};
         };
         const Race race = fold(sizes, Race{float2(INFINITY), int3(0), int3(0)}, [&](const uint generation, const Race before) {
             const int size = int(generation);
             const int span = size == 0 ? 4 : 3;
+            const Dual<2> outline = ground.strayed(size);
             const int2 base = int2(metal::floor(ground.place(size) - 0.5F * float(size == 0))) - 1;
             return fold(Steps<16U>(uint(span * span)), before, [&](const uint index, const Race best) {
                 const int3 site(base + int2(int(index) % span, int(index) / span), size);
-                const float arrival = runner(site).arrival.value;
+                const float arrival = runner(site, outline).arrival.value;
                 return arrival < best.arrival.x ? Race{float2(arrival, best.arrival.x), site, best.winner} : arrival < best.arrival.y ? Race{float2(best.arrival.x, arrival), best.winner, site} : best;
             });
         });
-        const Runner first = runner(race.winner);
-        const Runner second = runner(race.second);
+        const Runner first = runner(race.winner, ground.strayed(race.winner.z));
+        const Runner second = runner(race.second, ground.strayed(race.second.z));
 
         const float lost = fold(sizes, 0.0F, [&](const uint generation, const float sum) { return sum + 1.0F - resolved(int(generation)); });
         const auto averaged = [&]() -> Front {
@@ -225,16 +239,16 @@ inline auto material_fronts::operator()(const Surface_state held, const Dual<2> 
             return {.age = age, .depth = age * sites.speed, .covered = share};
         };
         const Front mean = metal::min(lost, exposure.value) > FLT_EPSILON ? averaged() : Front{};
-        const Dual<2> age = exposure - first.arrival;
-        const Dual<2> reached = coverage(-age);
+        const Dual<2> passed = exposure - first.arrival;
+        const Dual<2> reached = coverage(-passed);
         const Dual<2> covered = 1.0F - (1.0F - reached) * (1.0F - mean.covered);
         const float unresolved = safe_div(covered.value - reached.value, covered.value);
         const float seen = 1.0F - unresolved;
         const uint4 words = hashed(int4(race.winner, 1), seed);
-        return {age * seen + mean.age * unresolved,
-            age * (first.pace * seen) + mean.depth * unresolved,
+        return {(passed * seen + mean.age * unresolved) / ground.rate,
+            passed * (first.pace * seen) + mean.depth * unresolved,
             (second.arrival - first.arrival) * (0.5F * first.pace * seen) + 0.5F * sites.spacing * unresolved,
-            length(first.along, first.across) * seen,
+            first.path * seen,
             covered,
             rotation(ground.axis) * float2(first.along.value, first.across.value),
             metal::mix(float4(0.5F), unit_draws(words), seen),

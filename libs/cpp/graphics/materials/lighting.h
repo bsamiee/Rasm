@@ -3,10 +3,11 @@
 #include "../shading/lights.h"
 #include "../shading/parameter.h"
 #include "texel.h"
+#include "../shading/primitives.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { material_most_bounces = 64, material_most_scatterings = 64 };
+enum { material_most_bounces = 24, material_most_scatterings = 32 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -85,7 +86,7 @@ typedef struct material_shot {
     uint32_t frame MEANING("Samples already gathered in the picture");
     uint32_t samples PARAMETER(parameter_unit_one, 1.0F, 65536.0F, "Paths through every pixel in this pass, one for each dispatch");
     uint32_t bounces PARAMETER(parameter_unit_one, 0.0F, material_most_bounces, "Surfaces a path meets after the first") USUAL(2.0F, 12.0F);
-    uint32_t scatterings PARAMETER(parameter_unit_one, 1.0F, material_most_scatterings, "Scattering events along a path before diffusion takes over") USUAL(8.0F, 32.0F);
+    uint32_t scatterings PARAMETER(parameter_unit_one, 1.0F, material_most_scatterings, "Scattering events along a path before diffusion takes over") USUAL(8.0F, 24.0F);
     uint32_t seed;
     float brightest MEANING("Most light one bounced path may add, in W/(m² sr). Infinity removes nothing");
     float white_luminance PARAMETER(parameter_unit_candela_per_square_meter, 0.0F, INFINITY, "Luminance of a radiance of 1") USUAL(1.0F, 1000.0F);

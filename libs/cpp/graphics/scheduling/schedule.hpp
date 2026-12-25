@@ -10,6 +10,20 @@
 
 #include "graphics/scheduling/pace.h"
 #include "graphics/scheduling/pipelines.hpp"
+#include "graphics/scheduling/outcome.hpp"
+#include <Metal/MTLTypes.h>
+#include <concepts>
+#include <cstdint>
+#include <dispatch/dispatch.h>
+#include <functional>
+#include <memory>
+#include <mutex>
+#include <objc/objc.h>
+#include <optional>
+#include <ranges>
+#include <simd/vector_types.h>
+#include <utility>
+#include <vector>
 
 #pragma clang assume_nonnull begin
 

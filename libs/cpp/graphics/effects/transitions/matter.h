@@ -25,12 +25,17 @@ struct Shard_edge {
 };
 
 struct Shard_tiles {
-    enum : uint { words = shader_transition_limit_shards / 32U };
+    enum : uint { most_words = shader_transition_limit_shards / 32U };
 
-    static auto start(const uint2 tile, const float2 extent) -> uint {
-        const uint across = (uint(extent.x) + shader_transition_limit_tile - 1U) / shader_transition_limit_tile;
-        return 2U * words * (tile.y * across + tile.x);
+    uint words;
+    uint across;
+
+    static auto of(const shader_shatter_transition& settings, const float2 extent) -> Shard_tiles {
+        constexpr uint side = shader_transition_limit_tile;
+        return {(metal::min(settings.shards, uint(shader_transition_limit_shards)) + 31U) / 32U, (uint(extent.x) + side - 1U) / side};
     }
+
+    auto start(const uint2 tile) const -> uint { return 2U * words * (tile.y * across + tile.x); }
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -53,35 +58,133 @@ static inline auto pane_thickness(const shader_shatter_transition& settings) -> 
     return metal::max(settings.thickness / settings.side, thinnest);
 }
 
+static inline auto pane_wall(const shader_shatter_transition& settings) -> float { return -settings.depth / settings.side - pane_thickness(settings); }
+
+struct Shard_ray {
+    shading::Ray_segment ray;
+    float3 drift;
+
+    auto at(const float time) const -> shading::Ray_segment { return {ray.origin + drift * time, ray.direction}; }
+};
+
+struct Shard_span {
+    float share;
+    float time;
+};
+
 struct Placed_shard {
     const shader_shard* shard;
     uint index;
     float3 position;
     float4 attitude;
+    float3 velocity;
+    float3 spin;
     float thickness;
     float loose;
+    float half_time;
 
-    static auto at(const shader_shard* const shards, const shader_shard_pose* const poses, const uint index, const float thickness, const float seconds, const float moment) -> Placed_shard {
+    static auto at(const shader_shard* const shards, const shader_shard_pose* const poses, const uint index, const shader_shatter_transition& settings, const float2 moments) -> Placed_shard {
         const shader_shard_pose pose = poses[index];
-        const float loose = seconds + moment - shards[index].release;
-        const float moved = loose > 0.0F ? moment : 0.0F;
-        const float3 position = float3(pose.position) + float3(pose.velocity) * moved;
-        return {shards + index, index, position, quaternion_product(quaternion_about(float3(pose.spin) * moved), float4(pose.attitude)), thickness, loose};
+        const shader_shard* const shard = shards + index;
+        const float loose = settings.frame.progress * settings.frame.shutter.interval - shard->release;
+        const float2 flown = metal::max(loose + moments, 0.0F) - metal::max(loose, 0.0F);
+        const float middle = 0.5F * (flown.x + flown.y);
+        const float3 pull(0.0F, shard->fall * middle, 0.0F);
+        return {
+            .shard = shard,
+            .index = index,
+            .position = float3(pose.position) + middle * (float3(pose.velocity) + 0.5F * pull),
+            .attitude = quaternion_product(quaternion_about(middle * float3(pose.spin)), float4(pose.attitude)),
+            .velocity = float3(pose.velocity) + pull,
+            .spin = float3(pose.spin),
+            .thickness = pane_thickness(settings),
+            .loose = loose + 0.5F * (moments.x + moments.y),
+            .half_time = 0.5F * (flown.y - flown.x)
+        };
     }
 
-    auto bounds() const -> Solid_bounds { return {position, shard->radius + thickness}; }
+    auto after(const float time) const -> Placed_shard {
+        return {shard, index, position + velocity * time, quaternion_product(quaternion_about(spin * time), attitude), velocity, spin, thickness, loose + time, 0.0F};
+    }
 
-    auto cut(const shading::Ray_segment ray) const -> Solid_hit {
-        const shading::Ray_segment inside{released(attitude, ray.origin - position), released(attitude, ray.direction)};
-        const Solid_hit sheet = Solid_hit{}.between(inside, float3(0.0F, 0.0F, 1.0F), float2(0.0F, thickness), uint2(0U, 1U));
-        const Solid_hit hit = fold(Steps<shader_transition_limit_corners>(shard->corners), sheet, [&](const uint corner, const Solid_hit held) {
-            const Shard_edge edge = Shard_edge::of(*shard, corner);
-            return held.cut(inside, float3(edge.outward, 0.0F), edge.distance, 2U);
-        });
+    auto bounds() const -> Solid_bounds {
+        const float sweep = half_time * (metal::length(velocity) + 0.5F * shard->fall * half_time);
+        return {position, shard->radius + thickness + sweep, sweep};
+    }
+
+    auto breadth(const float3 direction) const -> float { return thickness + 2.0F * shard->radius * metal::abs(released(attitude, direction).z); }
+
+    auto plane(const uint side) const -> float4 {
+        const auto edged = [&] {
+            const Shard_edge edge = Shard_edge::of(*shard, side - 2U);
+            return float4(edge.outward, 0.0F, edge.distance);
+        };
+        return side < 2U ? float4(0.0F, 0.0F, 1.0F - 2.0F * float(side), thickness * float(side)) : edged();
+    }
+
+    template <typename Held, typename Step>
+    auto sides(const Held initial, const Step step) const -> Held {
+        return fold(Steps<shader_transition_limit_corners + 2U>(shard->corners + 2U), initial, [&](const uint side, const Held held) { return step(side, plane(side), held); });
+    }
+
+    auto met(const shading::Ray_segment ray) const -> Shard_ray {
+        const float3 offset = ray.origin - position;
+        const float3 closest = offset - ray.direction * (metal::dot(offset, ray.direction) / metal::length_squared(ray.direction));
+        return {{released(attitude, offset), released(attitude, ray.direction)}, -released(attitude, velocity + metal::cross(spin, closest))};
+    }
+
+    auto struck(const shading::Ray_segment inside) const -> Solid_hit {
+        const Solid_hit hit = sides(Solid_hit{}, [&](const uint side, const float4 plane, const Solid_hit held) { return held.cut(inside, plane.xyz, plane.w, metal::min(side, 2U)); });
         return {rotated(attitude, hit.normal), hit.near, hit.far, hit.slant, hit.face};
     }
 
+    auto cut(const shading::Ray_segment ray) const -> Solid_hit { return struck(met(ray).ray); }
+
+    auto gap(const Shard_ray ray, const float time) const -> float2 {
+        const shading::Ray_segment inside = ray.at(time);
+        const auto narrowed = [&](const uint, const float4 plane, const float4 held) {
+            const float rate = metal::dot(plane.xyz, inside.direction);
+            const float2 crossed = float2(plane.w - metal::dot(plane.xyz, inside.origin), -metal::dot(plane.xyz, ray.drift)) / rate;
+            return float4(rate < 0.0F && crossed.x > held.x ? crossed : held.xy, rate > 0.0F && crossed.x < held.z ? crossed : held.zw);
+        };
+        const float4 ends = sides(float4(-INFINITY, 0.0F, INFINITY, 0.0F), narrowed);
+        return ends.zw - ends.xy;
+    }
+
+    auto crossing_span(const Shard_ray ray, const float draw) const -> Shard_span {
+        const auto end = [&](const float side) {
+            const auto nearer = [&](const uint, const float time) {
+                const float2 open = gap(ray, time);
+                return open.x >= 0.0F ? time : side * open.y < 0.0F ? time - open.x / open.y : -side * INFINITY;
+            };
+            return fold(Steps<3U>(), side * half_time, nearer, [&](const float time) { return metal::abs(time) <= half_time; });
+        };
+        const auto swept = [&] {
+            const float2 ends(end(-1.0F), end(1.0F));
+            return ends.y > ends.x ? Shard_span{.share = (ends.y - ends.x) / (2.0F * half_time), .time = metal::mix(ends.x, ends.y, draw)} : Shard_span{.share = 0.0F, .time = 0.0F};
+        };
+        return half_time > 0.0F ? swept() : Shard_span{.share = 1.0F, .time = 0.0F};
+    }
+
     auto source(const float3 point, const uint) const -> float2 { return float2(shard->home) + released(attitude, point - position).xy; }
+};
+
+struct Shard_layer {
+    uint index;
+    float near;
+    Shard_span span;
+};
+
+struct Shard_layers {
+    Shard_layer front;
+    Shard_layer behind;
+
+    auto with(const Shard_layer layer) const -> Shard_layers { return layer.near < front.near ? Shard_layers{layer, front} : layer.near < behind.near ? Shard_layers{front, layer} : *this; }
+};
+
+struct Shard_light {
+    float4 color;
+    float left;
 };
 
 template <typename Held>
@@ -94,7 +197,7 @@ template <typename Held>
 Bit_walk(uint, Held) -> Bit_walk<Held>;
 
 struct Shattered {
-    enum : uint { least_taps = 4U };
+    enum : uint { least_taps = 4U, visits = 64U, slabs = 2U };
 
     const shader_shatter_transition& settings;
     const shader_shard* shards;
@@ -106,33 +209,45 @@ struct Shattered {
         constexpr float farthest_eye = 64.0F;
         const shader_transition_light& light = settings.light;
         const float interval = settings.frame.shutter.interval;
-        const float seconds = settings.frame.progress * interval;
-        const float moment = (at.progress - settings.frame.progress) * interval;
-        const float thickness = pane_thickness(settings);
-        const float wall = -settings.depth / settings.side - thickness;
+        const float seconds = at.progress * interval;
+        const float2 moments = (at.progress - settings.frame.progress + 0.5F * at.span * float2(-1.0F, 1.0F)) * interval;
+        const float wall = pane_wall(settings);
         const Lamp lamp = Lamp::leaving(light, at.progress);
         const Eye_ray sight = Eye_ray::through(at, settings.perspective, at.jitter);
-        const uint tile = Shard_tiles::start(uint2(at.uv * at.extent) / uint(shader_transition_limit_tile), at.extent);
+        const shading::Ray_segment falling = sight.falling(farthest_eye);
+        const Shard_tiles lists = Shard_tiles::of(settings, at.extent);
+        const uint tile = lists.start(uint2(at.uv * at.extent) / uint(shader_transition_limit_tile));
+        const auto placed = [&](const uint index) { return Placed_shard::at(shards, poses, index, settings, moments); };
         const auto listed = [&](const uint start) {
             return [&, start](const auto initial, const auto step) {
-                return fold(Steps<Shard_tiles::words>(), initial, [&](const uint word, const auto outer) {
+                return fold(Steps<Shard_tiles::most_words>(lists.words), initial, [&](const uint word, const auto outer) {
                     const uint mask = tiles[start + word];
                     return fold(Steps<32U>(metal::popcount(mask)), Bit_walk{mask, outer}, [&](const uint, const auto walk) {
-                        const Placed_shard piece = Placed_shard::at(shards, poses, 32U * word + metal::ctz(walk.left), thickness, seconds, moment);
-                        return Bit_walk{walk.left & (walk.left - 1U), step(piece, walk.held)};
+                        return Bit_walk{walk.left & (walk.left - 1U), step(placed(32U * word + metal::ctz(walk.left)), walk.held)};
                     }).held;
                 });
             };
         };
-        const Traced<Placed_shard> found = nearest<Placed_shard>(listed(tile), sight.falling(farthest_eye));
-        const auto shown = [&] {
-            const Placed_shard piece = found.solid;
+        const Shard_layer none{.index = 0U, .near = INFINITY, .span = {.share = 0.0F, .time = 0.0F}};
+        const Shard_layers layers = listed(tile)(Shard_layers{none, none}, [&](const Placed_shard piece, const Shard_layers held) {
+            const auto crossed = [&] {
+                const Shard_ray ray = piece.met(falling);
+                const Shard_span span = piece.crossing_span(ray, at.lens.x);
+                const Solid_hit hit = piece.struck(ray.at(span.time));
+                return hit.met() && falling.origin.z + hit.near * falling.direction.z > wall && span.share > 0.0F ? held.with({piece.index, hit.near, span}) : held;
+            };
+            return piece.bounds().passed(falling).margin >= 0.0F ? crossed() : held;
+        });
+        const auto shown = [&](const Shard_layer layer) {
+            const Placed_shard early = placed(layer.index);
+            const Placed_shard piece = early.after(layer.span.time);
+            const Traced<Placed_shard> found{piece, early.struck(early.met(falling).at(layer.span.time)), falling.origin + layer.near * falling.direction};
             const shader_shard& shard = *piece.shard;
             const float2 half_size = at.half_size();
             const float2 origin = (2.0F * settings.impact - 1.0F) * half_size;
             const float running = settings.rupture * interval / metal::length(half_size + metal::abs(origin));
             const float2 pane = piece.source(found.point, found.hit.face);
-            const float opening = piece.loose > 0.0F ? 1.0F : ramp(seconds + moment - running * metal::distance(pane, origin), running * at.step().y);
+            const float opening = piece.loose > 0.0F ? 1.0F : ramp(seconds - running * metal::distance(pane, origin), running * at.step().y);
             const float3 rim = fold(Steps<shader_transition_limit_corners>(shard.corners), float3(0.0F, 0.0F, INFINITY), [&](const uint corner, const float3 held) {
                 const Shard_edge edge = Shard_edge::of(shard, corner);
                 const float2 border = half_size - metal::abs(float2(shard.home) + edge.middle);
@@ -146,7 +261,7 @@ struct Shattered {
             const auto refracted = [&] {
                 constexpr float edge_on = 0.2F;
                 const float2 bend = (light.ior - 1.0F) * (surface.xy - found.hit.normal.xy) * (found.point.z - wall);
-                const float2 slab = thickness * (1.0F - 1.0F / light.ior) * found.hit.normal.xy;
+                const float2 slab = piece.thickness * (1.0F - 1.0F / light.ior) * found.hit.normal.xy;
                 const float4 beyond = pictures.second(at.frame_uv(sight.point - bend - slab));
                 return float4(beyond.rgb * metal::powr(metal::max(settings.edge.rgb, FLT_EPSILON), 1.0F / metal::max(metal::abs(found.hit.normal.z), edge_on)), beyond.a);
             };
@@ -160,12 +275,17 @@ struct Shattered {
             const float whitened = settings.edge.a * chipped * metal::saturate(width / at.step().y);
             return lit(light, float4(metal::mix(color.rgb, settings.edge.rgb * color.a, whitened), color.a), surface, sight.toward(), 1.0F, 1.0F);
         };
-        const float left = settings.clearing > 0.0F ? ramp(1.0F - at.progress, settings.clearing) : 1.0F;
+        const float held = settings.clearing > 0.0F ? ramp(1.0F - at.progress, settings.clearing) : 1.0F;
+        const Shard_light gathered = fold(Steps<2U>(), Shard_light{float4(0.0F), 1.0F}, [&](const uint depth, const Shard_light sum) {
+            const Shard_layer layer = depth == 0U ? layers.front : layers.behind;
+            const float share = sum.left * held * layer.span.share;
+            return share > 0.0F ? Shard_light{sum.color + share * shown(layer), sum.left - share} : sum;
+        });
         const auto bared = [&] {
-            const float shade = left * shaded(listed(tile + Shard_tiles::words), lamp, float3(at.point(), wall), at.step().y);
+            const float shade = held * shaded(listed(tile + lists.words), lamp, float3(at.point(), wall), at.step().y);
             return dimmed(pictures.second(at.uv), 1.0F - (1.0F - shade) * (settings.reveal > 0.0F ? ramp(at.progress, settings.reveal) : 1.0F));
         };
-        return !found.hit.met() ? bared() : left < 1.0F ? metal::mix(bared(), shown(), left) : shown();
+        return gathered.left > 0.0F ? gathered.color + gathered.left * bared() : gathered.color;
     }
 };
 
@@ -227,7 +347,7 @@ struct Grain_field {
 };
 
 struct Sanded {
-    enum : uint { least_taps = 1U };
+    enum : uint { least_taps = 1U, visits = 8U, slabs = 0U };
 
     const shader_sand_transition& settings;
     const uint* grains;

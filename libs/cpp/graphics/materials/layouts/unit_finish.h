@@ -1,6 +1,8 @@
 #pragma once
 
+#include "../../shading/primitives.h"
 #include "../aggregates/packing.h"
+#include "../stage.h"
 #include "units.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -49,7 +51,8 @@ inline auto material_unit_variety::operator()(const Surface_state held) const ->
         const float4 draw = normal_quantile(unit_draws(pcg(uint4(unit, seed, 0U, 0U))));
         const Dual<2> inside = coverage(held.edge);
         const auto toned = recolored(held.surface, held.surface.base.rgb * metal::exp(float3(density) * (draw.x * inside.value)));
-        return held.with<&Surface_state::surface>(with<&metal_surface_properties::roughness>(toned, metal::saturate(toned.roughness + roughness * draw.y * inside.value))).raised(inside * (rise * draw.z));
+        return held.with<&Surface_state::surface>(with<&metal_surface_properties::roughness>(toned, metal::saturate(toned.roughness + roughness * draw.y * inside.value)))
+            .raised(inside * (rise * draw.z));
     };
     return unit != 0U ? varied() : held;
 }

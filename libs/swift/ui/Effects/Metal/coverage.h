@@ -108,7 +108,8 @@ static inline auto covered(const shader_coverage field, const Site at, const Col
             return ramped();
         case shader_coverage_kind_focal: {
             const float2 offset = (local - field.shape.xy * at.bounds.zw) / side;
-            const float distance = field.shape.z > 0.0F && field.radius > 0.0F ? superellipse(float2(field.radius / field.shape.z, field.radius), 2.0F)(offset.x, offset.y).distance : metal::abs(offset.y) - field.radius;
+            const float distance =
+                field.shape.z > 0.0F && field.radius > 0.0F ? superellipse(float2(field.radius / field.shape.z, field.radius), 2.0F)(offset.x, offset.y).distance : metal::abs(offset.y) - field.radius;
             return defocus_fraction(distance, field.feather, field.shape.w);
         }
         case shader_coverage_kind_rounded:
@@ -145,7 +146,8 @@ struct Scatter_reader {
 
     [[gnu::always_inline]] auto at(const shader_coverage coverage, const metal_varying_parameters number, const float2 site) const -> float {
         const float2 position = metal::fma(site, float2(scale), float2(center));
-        return number.least == 1.0F ? number.value : varied(number.value, number.least, covered(coverage, with<&Site::position>(frame, position), [sample = color, position] { return sample(position); }));
+        return number.least == 1.0F ? number.value
+                                    : varied(number.value, number.least, covered(coverage, with<&Site::position>(frame, position), [sample = color, position] { return sample(position); }));
     }
 };
 

@@ -112,7 +112,6 @@ TEST_CASE("Every inverse tone curve returns the scene light its curve took", "[g
         returns("tone_curve_peak", Tone_curve_peak_parameters{.middle_gray = 0.18F, .shown_gray = 0.18F, .contrast = 1.2F, .peak = 4}, within);
         returns("tone_curve_sigmoid", Tone_curve_sigmoid_parameters{.white = 1, .exponent = 1.5F, .skew = 1, .middle_gray = 0.18F}, within);
         returns("tone_curve_reinhard", Tone_curve_parameters{}, itself);
-        returns("aces_fitted", Tone_curve_parameters{}, itself);
         returns("tone_curve_reinhard_extended", Tone_curve_reinhard_extended_parameters{.white = 16}, within);
         returns("tone_curve_hable", Tone_curve_hable_parameters{.white = 11.2F, .a = 0.22F, .b = 0.3F, .c = 0.1F, .d = 0.2F, .e = 0.01F, .f = 0.3F}, within);
     });

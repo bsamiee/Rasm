@@ -43,7 +43,7 @@ auto drawn(int across, int down, Value value) -> Field {
     return {
         .width = across,
         .height = down,
-        .values = std::views::iota(0, across * down) | std::views::transform([&](int at) { return value(at % across, at / across); }) | std::ranges::to<std::vector<float>>(),
+        .values = std::views::indices(across * down) | std::views::transform([&](int at) { return value(at % across, at / across); }) | std::ranges::to<std::vector<float>>(),
         .elements = std::vector<std::uint32_t>(static_cast<std::size_t>(across * down))
     };
 }
@@ -96,13 +96,15 @@ struct Flooding {
     std::vector<std::size_t> labels;
     std::vector<Flooded> regions = std::vector<Flooded>(1U);
 
-    Flooding(const Field& field, const Region_rule& rule) : labels(field.values.size()) {
+    Flooding(const Field& field, const Region_rule& rule)
+        : labels(field.values.size()) {
         const bool periodic = rule.domain.across == metal_wrap_mode_code_periodic;
         const auto wrapped = [](int at, int size) static { return ((at % size) + size) % size; };
         const auto inside = [&](std::size_t at) { return field.values[at] >= rule.low && field.values[at] <= rule.high; };
         const auto joined = [&](std::size_t a, std::size_t b) { return inside(a) && inside(b) && std::abs(field.values[a] - field.values[b]) <= rule.step && field.elements[a] == field.elements[b]; };
-        const auto steps = std::views::iota(0, 9) | std::views::transform([](int at) static { return std::array{(at % 3) - 1, (at / 3) - 1}; })
-                           | std::views::filter([&](const auto& step) { return std::abs(step[0]) + std::abs(step[1]) <= (rule.diagonal != 0U ? 2 : 1); }) | std::ranges::to<std::vector>();
+        const auto steps = std::views::indices(9) | std::views::transform([](int at) static { return std::array{(at % 3) - 1, (at / 3) - 1}; }) | std::views::filter([&](const auto& step) {
+            return std::abs(step[0]) + std::abs(step[1]) <= (rule.diagonal != 0U ? 2 : 1);
+        }) | std::ranges::to<std::vector>();
         std::vector<std::array<int, 2>> places(labels.size());
         for (const auto seed : std::views::indices(labels.size()) | std::views::filter([&](std::size_t at) { return inside(at) && labels[at] == 0U; })) {
             const auto x0 = static_cast<int>(seed) % field.width;
@@ -171,9 +173,8 @@ auto labeled(const Image& image, const Field& field, const Region_rule& rule, st
     const auto entries = MTLSizeMake(rule.capacity, 1U, 1U);
     std::vector<Step> steps{step("region_runs", rows, textures, buffers)};
     std::ranges::for_each(std::views::indices(rounds), [&](std::size_t) {
-        steps.append_range(std::array{
-            step("region_joins", image.extent, textures, buffers), step("region_roots", rows, textures, buffers), step("region_offsets", MTLSizeMake(1U, 1U, 1U), textures, buffers)
-        });
+        steps.append_range(
+            std::array{step("region_joins", image.extent, textures, buffers), step("region_roots", rows, textures, buffers), step("region_offsets", MTLSizeMake(1U, 1U, 1U), textures, buffers)});
     });
     steps.append_range(std::array{
         step("region_numbers", rows, textures, buffers),
@@ -229,7 +230,8 @@ TEST_CASE("Regions match a flood fill on a sheet and a torus in membership, key,
             const std::array texel{double{rule.domain.texel_size.x}, double{rule.domain.texel_size.y}};
             const auto count = static_cast<double>(flooded.places.size());
             const auto mean = [&](auto term) { return std::ranges::fold_left(flooded.places | std::views::transform(term), 0.0, std::plus{}) / count; };
-            const auto own = std::views::zip(found.numbers, found.locals) | std::views::filter([&](const auto& at) { return std::get<0>(at) == pair.second; }) | std::views::values | std::ranges::to<std::vector>();
+            const auto own =
+                std::views::zip(found.numbers, found.locals) | std::views::filter([&](const auto& at) { return std::get<0>(at) == pair.second; }) | std::views::values | std::ranges::to<std::vector>();
             const auto framed = [&](auto term) { return std::ranges::fold_left(own | std::views::transform(term), 0.0, std::plus{}) / count; };
             const double x = mean([](const auto& at) static { return at[0]; });
             const double y = mean([](const auto& at) static { return at[1]; });
@@ -268,7 +270,7 @@ TEST_CASE("A diagonal crack one texel wide keeps its width at any length", "[gpu
         CHECK(found.tally.regions == 2U);
         CHECK(std::abs((double{found.regions[1].half_extent.x} / std::sqrt(3.0 * longest)) - 1.0) < 1e-4);
         CHECK(std::abs((double{found.regions[1].half_extent.y} / std::sqrt(3.0 * shortest)) - 1.0) < 1e-3);
-        CHECK(std::ranges::all_of(std::views::iota(0U, std::size_t{side}), [&](std::size_t at) { return std::abs(found.locals[at * (side + 1U)][2]) < 1.0F; }));
+        CHECK(std::ranges::all_of(std::views::indices(std::size_t{side}), [&](std::size_t at) { return std::abs(found.locals[at * (side + 1U)][2]) < 1.0F; }));
     });
 }
 

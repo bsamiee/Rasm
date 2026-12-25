@@ -42,29 +42,23 @@ internal static class PixelKernels {
             PositionalOperation.Contours contours =>
                 from levels in Fault.Unless(contours.Step is > 0f and < float.PositiveInfinity && contours.ReferenceLight is > 0f and < float.PositiveInfinity,
                     ImagingReason.Range, (contours.Step, contours.ReferenceLight))
-                from hatch in Hatching(contours.Hatch, contours.HatchPitch)
-                select Parameters.Of(bind => new Contours_parameters {
-                    light = bind(contours.Light), above = bind(ColorKernels.Lit(contours.Above)), below = bind(ColorKernels.Lit(contours.Below)), burn = bind(ColorKernels.Lit(contours.Burn)),
-                    luminance = contours.Working.Luminance, step = contours.Step, burn_stops = contours.BurnStops.IfNone(float.PositiveInfinity),
-                    saturation = contours.Saturation, dim = contours.Dim, line_width = contours.LineWidth, zero_width = contours.ZeroWidth,
-                    line_opacity = contours.LineOpacity * new Vector2(contours.Above.Linear.W, contours.Below.Linear.W),
-                    hatch_pitch = contours.HatchPitch, burn_opacity = contours.BurnOpacity * contours.Burn.Linear.W,
-                    hatch_geometry = hatch, reference_light = contours.ReferenceLight,
-                }).Called(contours),
+                from hatched in Hatched(contours.Hatch, contours.HatchPitch, contours.Burn, contours.BurnOpacity)
+                select Parameters.Of(bind => hatched(bind, new Overlay {
+                    field = bind(contours.Light), above = bind(ColorKernels.Lit(contours.Above)), below = bind(ColorKernels.Lit(contours.Below)),
+                    luminance = contours.Working.Luminance, reference = contours.ReferenceLight, spacing = contours.Step,
+                    origin_width = contours.ZeroWidth, line_width = contours.LineWidth,
+                    above_opacity = contours.LineOpacity * contours.Above.Linear.W, below_opacity = contours.LineOpacity * contours.Below.Linear.W,
+                    kept_from = float.PositiveInfinity, saturation = contours.Saturation, dim = contours.Dim, hatched_from = contours.BurnStops.IfNone(float.PositiveInfinity),
+                })).Called(PixelKernel.DefaultEntry<Overlay>()),
             PositionalOperation.Isolation isolation =>
-                from hatch in isolation.Hatch.Traverse(held => Hatching(held.Geometry, held.Pitch).Map(geometry => (Style: held, Geometry: geometry))).As()
-                select Parameters.Of(bind => hatch.Fold(
-                    new Isolation_parameters {
-                        mask = bind(isolation.Mask), outline = bind(ColorKernels.Lit(isolation.Outline)), luminance = isolation.Working.Luminance,
-                        saturation = isolation.Saturation, dim = isolation.Dim, line_width = isolation.LineWidth,
-                        outline_opacity = isolation.OutlineOpacity * isolation.Outline.Linear.W, boundary = (float)isolation.Boundary,
+                from hatched in isolation.Hatch.Traverse(static held => Hatched(held.Geometry, held.Pitch, held.Color, held.Opacity)).As()
+                select Parameters.Of(bind => hatched.Fold(
+                    new Overlay {
+                        field = bind(isolation.Mask), below = bind(ColorKernels.Lit(isolation.Outline)), luminance = isolation.Working.Luminance,
+                        origin = (float)isolation.Boundary, origin_width = isolation.LineWidth, below_opacity = isolation.OutlineOpacity * isolation.Outline.Linear.W,
+                        kept_from = (float)isolation.Boundary, saturation = isolation.Saturation, dim = isolation.Dim, hatched_from = (float)isolation.Boundary,
                     },
-                    (parameters, pattern) => parameters with {
-                        hatch = bind(ColorKernels.Lit(pattern.Style.Color)),
-                        hatch_pitch = pattern.Style.Pitch,
-                        hatch_opacity = pattern.Style.Opacity * pattern.Style.Color.Linear.W,
-                        hatch_geometry = pattern.Geometry,
-                    })).Called(isolation),
+                    (overlay, hatch) => hatch(bind, overlay))).Called(PixelKernel.DefaultEntry<Overlay>()),
             PositionalOperation.Pull pull => pull.Field switch {
                 PullField.Illumination illumination => Parameters.Of(bind => new Lens_vignette {
                     color = bind(ColorKernels.Lit(pull.Color)), lens = new Lens { projection = illumination.Lens.Parameters() },
@@ -153,11 +147,15 @@ internal static class PixelKernels {
     internal static metal_scatter_parameters Scattering(PointScatter scatter, Func<PixelPass, metal_table_texture> bind)
         => scatter.Parameters(bind);
 
-    private static Fin<Hatch_geometry> Hatching(HatchGeometry geometry, float pitch)
+    private static Fin<Func<Func<TextureBinding, metal_table_texture>, Overlay, Overlay>> Hatched(HatchGeometry geometry, float pitch, SignalLight ink, float opacity)
         => Fault.Unless(pitch is >= 0f and < float.PositiveInfinity && geometry.FilterWidth is >= 0f and < float.PositiveInfinity
                 && double.IsFinite((double)geometry.Normal.Radians), ImagingReason.Range, (pitch, geometry.FilterWidth, geometry.Normal))
-            .Map(_ => new Hatch_geometry {
-                turn = (float)double.Ieee754Remainder((double)geometry.Normal.Radians - (double)HatchGeometry.Default.Normal.Radians, double.Tau),
-                duty = (float)geometry.Duty, phase = (float)geometry.Phase, filter_width = geometry.FilterWidth,
+            .Map(Func<Func<TextureBinding, metal_table_texture>, Overlay, Overlay> (_) => (bind, overlay) => pitch is 0f ? overlay : overlay with {
+                hatch = bind(ColorKernels.Lit(ink)),
+                hatch_opacity = opacity * ink.Linear.W,
+                hatch_phase = (float)geometry.Phase,
+                hatch_duty = (float)geometry.Duty,
+                hatch_filter = geometry.FilterWidth,
+                hatch_wave = new Vector2((float)double.Cos((double)geometry.Normal.Radians), (float)double.Sin((double)geometry.Normal.Radians)) * (float.Sqrt(2f) / pitch),
             });
 }

@@ -10,6 +10,11 @@
 #include <ranges>
 #include <tuple>
 #include <utility>
+#include <Metal/MTLPixelFormat.h>
+#include <Metal/MTLTypes.h>
+#include <objc/objc.h>
+#include <simd/types.h>
+#include <simd/vector_types.h>
 
 #pragma clang assume_nonnull begin
 

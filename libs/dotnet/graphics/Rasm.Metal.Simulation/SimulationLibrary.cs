@@ -70,6 +70,53 @@ public sealed unsafe class SimulationLibrary : SafeHandleZeroOrMinusOneIsInvalid
         }
     }
 
+    // --- [PICTURE]
+
+    public IO<Unit> Draw(SimulationPicture picture)
+        => IO.lift(() => {
+            lock (Gate)
+                return Called(error => {
+                    simulation_drawing stated = new() {
+                        layer = picture.Layer,
+                        grains = picture.Grains,
+                        light_cells = picture.LightCells,
+                        fluid = (simulation_fluid*)picture.Fluid.Map(static fluid => fluid.DangerousGetHandle()).IfNone(0),
+                        particles = (simulation_particles*)picture.Particles.Map(static particles => particles.DangerousGetHandle()).IfNone(0),
+                        target = Pointer(picture.Target),
+                        background = Pointer(picture.Background),
+                        depth = Pointer(picture.Depth),
+                        radiance = Pointer(picture.Radiance),
+                        transmission = Pointer(picture.Transmission),
+                        deflection = Pointer(picture.Deflection),
+                    };
+                    simulation_status status = NativeMethods.simulation_draw(Native, &stated, error);
+                    GC.KeepAlive(picture);
+                    return status;
+                }, picture);
+        });
+
+    // --- [POTENTIAL]
+
+    public IO<Unit> Solve(PotentialPicture picture)
+        => IO.lift(() => {
+            lock (Gate)
+                return Called(error => {
+                    simulation_potential stated = new() {
+                        problem = picture.Problem,
+                        cycles = picture.Cycles,
+                        source = Pointer(picture.Source),
+                        slopes = Pointer(picture.Slopes),
+                        guide = Pointer(picture.Guide),
+                        mask = Pointer(picture.Mask),
+                        held = Pointer(picture.Held),
+                        result = Pointer(picture.Result),
+                    };
+                    simulation_status status = NativeMethods.simulation_potential_solve(Native, &stated, error);
+                    GC.KeepAlive(picture);
+                    return status;
+                }, picture);
+        });
+
     // --- [NEIGHBORS]
 
     public IO<Unit> Index(IMTLBuffer points, uint count, neighbor_grid grid, IMTLBuffer offsets, IMTLBuffer ordered)

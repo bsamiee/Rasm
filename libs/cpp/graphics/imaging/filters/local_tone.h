@@ -1,6 +1,8 @@
 #pragma once
 
 #include "dehazing.h"
+#include "../../shading/parameter.h"
+#include "../../shading/primitives.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -28,12 +30,18 @@ typedef struct Local_tone {
     Haze haze;
 } Local_tone;
 
+typedef struct Nearby_tone {
+    Local_tone tone;
+    float radius MEANING("Reach of the surround in the units of the place");
+} Nearby_tone;
+
 static_assert(sizeof(Local_tone) == 108U && alignof(Local_tone) == 4U);
+static_assert(sizeof(Nearby_tone) == 112U && alignof(Nearby_tone) == 4U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 #ifdef __METAL_VERSION__
-namespace local_tone {
+namespace toning {
 
 static inline auto reference_count(const Local_tone tone) -> uint { return metal::clamp(tone.references, 2U, uint(local_tone_references)); }
 
@@ -72,13 +80,15 @@ static inline auto remapped(const float4 levels, const float reference, const Lo
 }
 
 template <typename Tap>
-static inline auto nearby_stops(const float level, const Local_tone tone, const Tap tap) -> float {
-    constexpr uint taps = 16U;
-    const float2 detail = fold(Steps<taps / 4U>(), float2(0.0F), [&](const uint ring, const float2 held) {
-        const metal::float2x4 seen = tap(ring, taps);
-        return held + float2(metal::dot(remapped(seen[0], level, tone).detail, seen[1]), metal::dot(seen[1], float4(1.0F)));
+static inline auto nearby(const float level, const Nearby_tone record, const Tap tap) -> float {
+    constexpr uint rings = 4U;
+    const float2 detail = fold(Steps<rings>(), float2(0.0F), [&](const uint ring, const float2 held) {
+        const float2 arm = record.radius * metal::sqrt((float(ring) + 0.5F) / float(rings)) * bearing(float(ring) * math_golden_angle);
+        const float2 turned(-arm.y, arm.x);
+        const metal::float2x4 seen = metal::transpose(metal::float4x2(tap(arm), tap(turned), tap(-arm), tap(-turned)));
+        return held + float2(metal::dot(remapped(seen[0], level, record.tone).detail, seen[1]), metal::dot(seen[1], float4(1.0F)));
     });
-    return tone_change(level, tone) - tone.gain * safe_div(detail.x, detail.y);
+    return tone_change(level, record.tone) - record.tone.gain * safe_div(detail.x, detail.y);
 }
 
 }

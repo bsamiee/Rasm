@@ -10,6 +10,8 @@ namespace Rasm.Metal.Pipelines;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class EffectKernels {
+    private static readonly PixelPass s_black = PixelPass.Table([Vector4.UnitW]).ThrowIfFail();
+
     // --- [DRAFTING]
 
     internal static Fin<Work> Encode(Drafting field)
@@ -133,7 +135,7 @@ internal static class EffectKernels {
             Finishing.Leak leak => Dispatch(new Light_leak {
                 color = leak.Color,
                 light = leak.Settings.Parameters((float)double.Ieee754Remainder(leak.Settings.Angle.Radians, double.Tau), leak.Time, leak.Exposure),
-            }, [], taps: leak.Settings.Lobes),
+            }, [s_black], taps: leak.Settings.Lobes),
             Finishing.Engraving engraving => Dispatch(engraving.Parameters(engraving.Relief.Map(static map => map.Kind.Map(height: 1u, normal: 2u)).IfNone(0u)),
                 [engraving.Picture, engraving.Palette, engraving.Relief.Map(static map => map.Picture).IfNone(Clear)]),
         };

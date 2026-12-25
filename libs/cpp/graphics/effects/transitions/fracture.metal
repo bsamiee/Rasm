@@ -1,4 +1,5 @@
 #include "graphics/effects/transitions/matter.h"
+#include "graphics/shading/grid.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -46,13 +47,17 @@ struct Crack_web {
     static auto of(const shader_shatter_transition& settings, const float2 half_size) -> Crack_web {
         constexpr float ring_length = 1.5F;
         constexpr float core_share = 0.04F;
-        constexpr float2 sector_range(5.0F, 28.0F);
+        constexpr float fewest_sectors = 3.0F;
         const float2 origin = (2.0F * settings.impact - 1.0F) * half_size;
         const float reach = metal::length(half_size + metal::abs(origin));
         const float length = safe_div(settings.energy, settings.toughness * pane_thickness(settings) * settings.side * settings.side);
-        const float sectors = metal::clamp(metal::round(length / ((1.0F + ring_length) * reach)), sector_range.x, sector_range.y);
+        const float falloff = -metal::log(core_share);
+        const float ring_rate = falloff / math_tau;
+        const float ring_start = 0.5F * falloff + 2.0F;
+        const float most_sectors = (metal::sqrt(ring_start * ring_start + 2.0F * ring_rate * float(settings.shards)) - ring_start) / (2.0F * ring_rate);
+        const float sectors = metal::max(metal::min(metal::round(length / ((1.0F + ring_length) * reach)), metal::floor(most_sectors)), fewest_sectors);
         const float ratio = 1.0F + math_tau / sectors;
-        return {origin, reach, core_share * reach, sectors, metal::ceil(-metal::log(core_share) / metal::log(ratio)) + 1.0F, ratio, settings.irregularity, branch(settings.frame.seed, 0U)};
+        return {origin, reach, core_share * reach, sectors, metal::ceil(falloff / metal::log(ratio)) + 1.0F, ratio, settings.irregularity, branch(settings.frame.seed, 0U)};
     }
 
     auto heading(const uint sector) const -> float2 {
@@ -97,17 +102,17 @@ struct Contact {
 [[kernel]] void fracture(device shader_shard* const shards [[buffer(0)]],
     device shader_shard_pose* const poses [[buffer(1)]],
     const device shader_shatter_transition& settings [[buffer(2)]],
-    constant simd_float2& extent [[buffer(3)]],
-    const uint index [[thread_position_in_grid]]) {
+    constant simd_float2& extent [[buffer(3)]]) {
+    const uint index = grid_index().x;
     constexpr float2 speed_spread(0.7F, 1.3F);
     constexpr float latest = 0.9F;
     const float2 half_size = Transition_location{float2(0.5F), extent}.half_size();
     const Crack_web web = Crack_web::of(settings, half_size);
     const Shard_outline outline = web.piece(index)
-                                .clipped(float2(1.0F, 0.0F), half_size.x - web.origin.x)
-                                .clipped(float2(-1.0F, 0.0F), half_size.x + web.origin.x)
-                                .clipped(float2(0.0F, 1.0F), half_size.y - web.origin.y)
-                                .clipped(float2(0.0F, -1.0F), half_size.y + web.origin.y);
+                                      .clipped(float2(1.0F, 0.0F), half_size.x - web.origin.x)
+                                      .clipped(float2(-1.0F, 0.0F), half_size.x + web.origin.x)
+                                      .clipped(float2(0.0F, 1.0F), half_size.y - web.origin.y)
+                                      .clipped(float2(0.0F, -1.0F), half_size.y + web.origin.y);
     const float3 moment = outline.moment();
     const bool formed = outline.count > 2U && moment.z > FLT_EPSILON;
     const float2 middle = safe_div(moment.xy, float2(moment.z));
@@ -144,15 +149,20 @@ struct Contact {
     const device shader_shard_pose* const poses [[buffer(1)]],
     const device shader_shatter_transition& settings [[buffer(2)]],
     const device shader_shard* const shards [[buffer(3)]],
-    constant uint& step [[buffer(4)]],
-    const uint index [[thread_position_in_grid]]) {
+    constant uint& step [[buffer(4)]]) {
     constexpr float solidity = 0.7F;
     constexpr float coplanar = 0.1F;
     constexpr float friction = 0.4F;
+    const uint index = grid_index().x;
+    const uint count = metal::clamp(settings.shards, 1U, uint(shader_transition_limit_shards));
+    const uint affordable = metal::min(uint(shader_transition_limit_meetings) / (count * count), uint(shader_transition_limit_steps));
     const device shader_shard& shard = shards[index];
     const device shader_shard_pose& pose = poses[index];
-    const float stride = settings.frame.progress * settings.frame.shutter.interval / float(metal::clamp(settings.steps, 1U, uint(shader_transition_limit_steps)));
-    const auto loose = [&](const float release) { return metal::clamp(float(step + 1U) * stride - release, 0.0F, stride); };
+    const float interval = settings.frame.shutter.interval;
+    const float stride = interval / float(metal::clamp(settings.steps, 1U, affordable));
+    const float start = float(step) * stride;
+    const float stop = metal::min(start + stride, settings.frame.progress * interval);
+    const auto loose = [&](const float release) { return metal::max(stop - metal::max(start, release), 0.0F); };
     const float time = shard.radius > 0.0F ? loose(shard.release) : 0.0F;
     const auto struck = [&](const uint other, const Contact held) {
         const device shader_shard_pose& near = poses[other];
@@ -169,12 +179,13 @@ struct Contact {
         const bool apart = other != index && radius > 0.0F && loose(shards[other].release) > 0.0F && metal::abs(offset.z) > metal::max(pane_thickness(settings), coplanar * shard.radius);
         return apart && metal::length(offset) < solidity * (shard.radius + radius) ? pushed() : held;
     };
-    const Contact met =
-        fold(Steps<shader_transition_limit_shards>(settings.bounce > 0.0F && time > 0.0F ? uint(shader_transition_limit_shards) : 0U), Contact{float3(pose.velocity), float3(pose.spin)}, struck);
+    const Contact met = fold(Steps<shader_transition_limit_shards>(settings.bounce > 0.0F && time > 0.0F ? count : 0U), Contact{float3(pose.velocity), float3(pose.spin)}, struck);
+    const bool landed = settings.bounce > 0.0F && met.velocity.z < 0.0F && pose.position[2] + time * met.velocity.z < pane_wall(settings) + coplanar * shard.radius;
+    const float3 velocity = met.velocity * float3(1.0F, 1.0F, landed ? -settings.bounce : 1.0F);
     const float3 pull(0.0F, shard.fall * time, 0.0F);
     moved[index] = shader_shard_pose{
-        packed_float3(float3(pose.position) + time * (met.velocity + 0.5F * pull)),
-        packed_float3(met.velocity + pull),
+        packed_float3(float3(pose.position) + time * (velocity + 0.5F * pull)),
+        packed_float3(velocity + pull),
         packed_float3(met.spin),
         metal_packed_quaternion(metal::normalize(quaternion_product(quaternion_about(time * met.spin), float4(pose.attitude))))
     };
@@ -184,32 +195,32 @@ struct Contact {
     const device shader_shard_pose* const poses [[buffer(1)]],
     const device shader_shatter_transition& settings [[buffer(2)]],
     const device shader_shard* const shards [[buffer(3)]],
-    constant simd_float2& extent [[buffer(4)]],
-    const uint2 tile [[thread_position_in_grid]]) {
+    constant simd_float2& extent [[buffer(4)]]) {
+    constexpr uint tile_side = shader_transition_limit_tile;
+    const uint2 tile = grid_position();
+    const uint count = metal::min(settings.shards, uint(shader_transition_limit_shards));
     const float side = metal::min(extent.x, extent.y);
-    const float2 low = (float2(tile * uint(shader_transition_limit_tile)) - 0.5F * extent - 1.0F) / side;
-    const float2 high = low + float(shader_transition_limit_tile + 2U) / side;
+    const float2 middle = ((float2(tile) + 0.5F) * float(tile_side) - 0.5F * extent) / side;
+    const float reach = M_SQRT1_2_F * float(tile_side + 2U) / side;
     const Lamp lamp = Lamp::of(settings.light);
-    const float seconds = settings.frame.progress * settings.frame.shutter.interval;
-    const float open = settings.frame.shutter.exposure > 0.0F ? settings.frame.shutter.reach() * settings.frame.shutter.interval : 0.0F;
-    const float thickness = pane_thickness(settings);
-    const float wall = -settings.depth / settings.side - thickness;
-    const uint start = Shard_tiles::start(tile, extent);
-    const auto overlapped = [&](const float2 middle, const float radius) { return metal::distance_squared(middle, metal::clamp(middle, low, high)) <= radius * radius; };
+    const Eye_ray sight{middle, settings.perspective};
+    const float3 times = channel_times(settings.frame);
+    const float open = settings.frame.shutter.reach();
+    const float2 exposed(metal::max(metal::min3(times.x, times.y, times.z) - open, 0.0F), metal::min(metal::max3(times.x, times.y, times.z) + open, 1.0F));
+    const float2 moments = (exposed - settings.frame.progress) * settings.frame.shutter.interval;
+    const Shard_tiles lists = Shard_tiles::of(settings, extent);
     const auto listed = [&](const uint index) {
-        const device shader_shard_pose& pose = poses[index];
-        const float3 middle(pose.position);
-        const float swept = seconds + open > shards[index].release ? open * metal::length(float3(pose.velocity)) : 0.0F;
-        const float radius = shards[index].radius + thickness + swept;
-        const float nearest_scale = 1.0F - settings.perspective * (middle.z + radius);
-        const float2 projected = middle.xy / metal::max(1.0F - settings.perspective * middle.z, FLT_EPSILON);
-        const float height = middle.z - wall;
-        const bool seen = nearest_scale <= 0.0F || overlapped(projected, radius * (1.0F + settings.perspective * metal::length(projected)) / nearest_scale);
-        return uint2(seen, overlapped(middle.xy - lamp.slide(height), lamp.travel(radius + lamp.travel(height + radius) * lamp.radius + 1.0F / side)));
+        const Solid_bounds bounds = Placed_shard::at(shards, poses, index, settings, moments).bounds();
+        const float scale = 1.0F - settings.perspective * (bounds.center.z - bounds.radius);
+        const bool seen = scale > 0.0F && bounds.passed({sight.at(0.0F), -sight.rising()}).margin > -reach * scale;
+        const bool shadowing = lamp.reached(bounds.passed({float3(middle, pane_wall(settings)), lamp.direction}), 1.0F / side) > -reach * (1.0F + lamp.radius);
+        return uint2(seen, shadowing);
     };
-    each(Steps<Shard_tiles::words>(), [&](const uint word) {
-        const uint2 masks = fold(Steps<32U>(), uint2(0U), [&](const uint bit, const uint2 held) { return shards[32U * word + bit].radius > 0.0F ? held | (listed(32U * word + bit) << bit) : held; });
-        tiles[start + word] = masks.x;
-        tiles[start + Shard_tiles::words + word] = masks.y;
+    each(Steps<Shard_tiles::most_words>(lists.words), [&](const uint word) {
+        const uint first = 32U * word;
+        const uint2 masks =
+            fold(Steps<32U>(metal::subsat(count, first)), uint2(0U), [&](const uint bit, const uint2 held) { return shards[first + bit].radius > 0.0F ? held | (listed(first + bit) << bit) : held; });
+        tiles[lists.start(tile) + word] = masks.x;
+        tiles[lists.start(tile) + lists.words + word] = masks.y;
     });
 }

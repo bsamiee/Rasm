@@ -144,7 +144,7 @@
 
     <!-- [GENERATED_SOURCES] -->
 
-    <Target Name="GenerateBindings" DependsOnTargets="ListIncludedHeaders" Inputs="@(BindingHeader);@(_IncludedHeader);@(_BindingInputs);@(_BindingSource);$(MSBuildThisFileFullPath)" Outputs="$(_BindingOutputDir)%(MethodClassName).headers">
+    <Target Name="GenerateBindings" DependsOnTargets="ListIncludedHeaders" Inputs="@(BindingHeader);@(_IncludedHeader);@(_BindingInputs);@(_BindingSource);$(MSBuildThisFileFullPath);$(MSBuildThisFileDirectory)ClangSharp.InlineArrays.sed" Outputs="$(_BindingOutputDir)%(MethodClassName).headers">
         <PropertyGroup>
             <_BindingClass>%(BindingHeader.MethodClassName)</_BindingClass>
             <_BindingNamespace>@(_BindingSet->WithMetadataValue('MethodClassName', '$(_BindingClass)')->'%(Namespace)')</_BindingNamespace>
@@ -156,6 +156,7 @@
             <Output TaskParameter="ConsoleOutput" PropertyName="_BindingResources" />
         </Exec>
         <Exec Command="ClangSharpPInvokeGenerator @$(_BindingClass).inputs --resource-directory=&quot;$(_BindingResources)&quot;" WorkingDirectory="$(_BindingOutputDir)" StandardOutputImportance="low" CustomErrorRegularExpression="^\s*(Error|Warning)\b|: (fatal )?error: |^\s*Info: Excluded .* by (config option|conflicting definition)$|^\s+at ClangSharp\." />
+        <Exec Command="sed -E -f &quot;$(MSBuildThisFileDirectory)ClangSharp.InlineArrays.sed&quot; source &gt; rows &amp;&amp; mv rows source" WorkingDirectory="$(_BindingScratchDir)" />
         <ReadLinesFromFile File="$(_BindingScratchDir)headers">
             <Output TaskParameter="Lines" ItemName="_BindingDeclarationFile" />
         </ReadLinesFromFile>

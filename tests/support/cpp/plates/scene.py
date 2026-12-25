@@ -10,6 +10,7 @@ from mathutils import Vector
 
 work = Path(sys.argv[-1]).parent
 PIXELS, SAMPLES = 480, 48
+TRUSTED = 0.5
 EMPTY = numpy.array((0.055, 0.055, 0.06, 1.0), numpy.float32)
 
 
@@ -126,22 +127,26 @@ def maps_of(folder):
 
 
 def relief_of(found, extent):
+    """Height in meters of the full range of a height map by its normal map, how far their slopes agree, and the level most of it lies under."""
     if not (found["height"] and found["normal"]):
-        return 0.0
+        return 0.0, 0.0, 1.0
     height, normal = (loaded(found[key]) for key in ("height", "normal"))
     side = min(*height.shape[:2], *normal.shape[:2])
-    level = height[:side, :side, 0]
-    facing = 2 * normal[:side, :side, :2] - 1
-    step = extent / side
-    rise = (numpy.roll(level, -1, 1) - numpy.roll(level, 1, 1))[1:-1, 1:-1] / (2 * step), (numpy.roll(level, 1, 0) - numpy.roll(level, -1, 0))[1:-1, 1:-1] / (2 * step)
-    lean = [-held[1:-1, 1:-1] / numpy.sqrt(numpy.maximum(1 - (facing**2).sum(2), 0.04))[1:-1, 1:-1] for held in (facing[..., 0], facing[..., 1])]
-    return max(float(sum((a * b).sum() for a, b in zip(rise, lean)) / max(sum((a * a).sum() for a in rise), 1e-30)), 0.0)
+    level, facing = height[:side, :side, 0], 2 * normal[:side, :side, :2] - 1
+    inside, step = (slice(1, -1), slice(1, -1)), 2 * extent / side
+    rise = numpy.stack([(numpy.roll(level, -1, 1) - numpy.roll(level, 1, 1))[inside] / step, (numpy.roll(level, 1, 0) - numpy.roll(level, -1, 0))[inside] / step])
+    lean = -facing[inside].transpose(2, 0, 1) / numpy.sqrt(numpy.maximum(1 - (facing[inside] ** 2).sum(2), 0.04))
+    low, high = numpy.percentile(level, (0.2, 99.8))
+    agreement = float((rise * lean).sum() / max(float(numpy.sqrt((rise**2).sum() * (lean**2).sum())), 1e-30))
+    relief = float((rise * lean).sum() / max(float((rise**2).sum()), 1e-30))
+    trusted = agreement > TRUSTED
+    print(f"REFERENCE {Path(found['height']).parent.parent.name}: " + (f"relief {1e3 * relief * (high - low):.2f} mm" if trusted else "relief unknown, drawn without displacement") + f", height and normal map agree at {agreement:.2f}", flush=True)
+    return relief if trusted else 0.0, agreement, float(high)
 
 
 def photographed(folder, extent):
     found = maps_of(folder)
-    relief = relief_of(found, extent)
-    print("REFERENCE RELIEF", folder, f"{1e6 * relief:.0f} um for its full range")
+    relief, _, datum = relief_of(found, extent)
     material = bpy.data.materials.new("reference")
     tree = material.node_tree
     shader = next(node for node in tree.nodes if node.type == "BSDF_PRINCIPLED")
@@ -166,7 +171,7 @@ def photographed(folder, extent):
         tree.links.new(texture("metal"), shader.inputs["Metallic"])
     if found["height"] and relief > 0:
         shift = tree.nodes.new("ShaderNodeDisplacement")
-        shift.inputs["Scale"].default_value, shift.inputs["Midlevel"].default_value = relief, 1.0
+        shift.inputs["Scale"].default_value, shift.inputs["Midlevel"].default_value = relief, datum
         tree.links.new(texture("height"), shift.inputs["Height"])
         tree.links.new(shift.outputs[0], output.inputs["Displacement"])
         material.displacement_method = "DISPLACEMENT" if found["normal"] else "BOTH"

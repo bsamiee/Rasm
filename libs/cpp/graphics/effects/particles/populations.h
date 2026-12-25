@@ -1,5 +1,7 @@
 #pragma once
 
+#include "../../imaging/procedural/shapes.h"
+#include "../../shading/aperture.h"
 #include "../../shading/fields.h"
 #include "../../shading/instantiation.h"
 #include "../../shading/parameter.h"
@@ -8,7 +10,7 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-enum { population_batch = 32 };
+enum { population_batch = 32, population_visits = 4096 };
 
 typedef struct population_element {
     uint32_t draw MEANING("Four uniform draws of 16 bits. The first two follow rank as far as the population ties tint and phase to it")[2];
@@ -29,7 +31,7 @@ typedef struct population_emission {
     metal_packed_float3x2 within MEANING("Places of the field over the maps that vary density, size and gain");
     packed_float2 origin MEANING("Corner of the first tile");
     float tile PARAMETER("field", 0.0F, __FLT_MAX__, "Side of the square whose elements one thread emits. Threads span the tiles across and down, and in depth each stratum with a last one for clusters");
-    float clearance PARAMETER("field", 0.0F, __FLT_MAX__, "Least distance between any two elements. The larger one stays");
+    float clearance PARAMETER("field", 0.0F, __FLT_MAX__, "Least distance between any two elements. The larger one stays, and the pass that parts them takes the share of the other to 0");
     float contact PARAMETER("1", 0.0F, 1.0F, "Share of both radii kept apart, 1 for elements that never overlap");
     uint32_t reserved;
 } population_emission;
@@ -47,17 +49,38 @@ typedef struct population_relaxation {
     float step PARAMETER("cells", 0.0F, 1.0F, "Farthest a site moves in one round");
 } population_relaxation;
 
+typedef struct population_lens {
+    metal_iris_parameters iris MEANING("Opening the light of an element spreads over. A circumradius of 0 leaves elements in focus");
+    float defocus PARAMETER("field", 0.0F, __FLT_MAX__, "Radius an element gains for each unit its scale departs from the focal one");
+    float focus PARAMETER("1", 0.0F, __FLT_MAX__, "Scale of elements in focus, 1 for the nearest layer");
+    float spread PARAMETER("1", 1.0F, __FLT_MAX__, "Distance of the farthest element of a layer over the nearest one");
+    float fringe PARAMETER("1", -1.0F, 1.0F, "Difference in radius between red and blue");
+    float clipping PARAMETER("1", 0.0F, 1.0F, "Share of the opening the barrel hides at the edge of the frame");
+    float rim PARAMETER("1", 0.0F, __FLT_MAX__, "Light a bright rim adds");
+    float rim_width PARAMETER("1", 0.0F, 1.0F, "Share of the radius that rim takes") USUAL(0.1F, 0.4F);
+} population_lens;
+
+typedef struct population_wind {
+    float strength PARAMETER("field", 0.0F, __FLT_MAX__, "Farthest an eddy carries an element from its place");
+    float eddy PARAMETER("field", 0.0F, __FLT_MAX__, "Size of the eddies that carry neighbors together");
+    float evolution MEANING("Turns the eddies have taken");
+} population_wind;
+
 typedef struct population_sprite {
     metal_packed_float3x2 frame MEANING("Pixels to places of the field");
     metal_packed_float3x2 within MEANING("Places of the field over the maps that vary density, size and gain");
     packed_float2 extent MEANING("Pixels of the target along each axis");
     metal_field_program_parameters program MEANING("Outline of an element, empty for a disc");
+    Shape_layer style MEANING("Feather, outline and rough edge of an element, and whether the elements cut holes into the fill");
+    population_lens lens;
+    population_wind wind;
     float radius PARAMETER("1", 0.0F, __FLT_MAX__, "Radius of that outline in its own units");
     float softness PARAMETER("1", 0.0F, 1.0F, "Share of a disc's radius over which its rim fades");
     float thinness PARAMETER("1", 0.0F, 1.0F, "Thickness over width, the least an element narrows to when edge-on");
     float additivity PARAMETER("1", 0.0F, 1.0F, "0 covers what is behind, 1 adds light to it");
     float crowding PARAMETER("1", 0.0F, __FLT_MAX__, "Elements of a level a pixel holds before it takes their mean, 0 for never");
-    uint32_t colors MEANING("Entries of the color ramp");
+    uint32_t colors MEANING("Entries of the color ramp. The entry after them is the outline's");
+    uint32_t whole MEANING("Leave out elements the frame would cut");
 } population_sprite;
 
 typedef struct Population_layer {
@@ -69,8 +92,9 @@ static_assert(sizeof(population_element) == 52U && alignof(population_element) =
 static_assert(sizeof(population_emission) == 688U && alignof(population_emission) == 8U);
 static_assert(sizeof(population_draw) == 20U && alignof(population_draw) == 4U);
 static_assert(sizeof(population_relaxation) == 16U && alignof(population_relaxation) == 4U);
-static_assert(sizeof(population_sprite) == 88U && alignof(population_sprite) == 4U);
-static_assert(sizeof(Population_layer) == 728U && alignof(Population_layer) == 8U);
+static_assert(sizeof(population_lens) == 52U && alignof(population_lens) == 4U);
+static_assert(sizeof(population_sprite) == 320U && alignof(population_sprite) == 4U);
+static_assert(sizeof(Population_layer) == 960U && alignof(Population_layer) == 8U);
 
 #ifdef __METAL_VERSION__
 
@@ -122,40 +146,124 @@ struct Sprite {
     const device uchar* outline;
     float pixel;
 
-    auto reach(const float size) const -> float { return size + pixel; }
+    auto lensed() const -> bool { return drawn.lens.iris.circumradius > 0.0F; }
 
-    auto filled(const metal_scatter_parameters elements) const -> float {
-        return metal::max(scatter_facing(elements), drawn.thinness) * (drawn.program.count == 0U ? soft_disc_share(drawn.softness) : 1.0F);
+    auto plain() const -> bool { return drawn.program.count == 0U && drawn.style.outline_width <= 0.0F && drawn.style.roughness == 0.0F && drawn.style.inverted == 0U; }
+
+    auto rim() const -> float {
+        const float outer = drawn.style.inverted != 0U ? -drawn.style.outline_offset : drawn.style.outline_offset + drawn.style.outline_width;
+        return metal::max(outer, 0.0F) + metal::abs(drawn.style.roughness) + 0.5F * drawn.style.band;
     }
 
-    auto covered(const Scattered element, const float4 attitude, const float2 offset) const -> float {
+    auto reach(const float size, const float scale) const -> float {
+        const auto opened = [&] {
+            const float2 ends = metal::abs(scale / float2(1.0F, metal::max(drawn.lens.spread, 1.0F)) - drawn.lens.focus);
+            const float radius = size + drawn.lens.defocus * metal::max(ends.x, ends.y);
+            return (radius * drawn.lens.iris.circumradius + 0.5F * metal::max(pixel, radius * drawn.softness)) / metal::min(1.0F, drawn.lens.iris.squeeze);
+        };
+        return pixel + drawn.wind.strength + (lensed() ? opened() : size + (plain() ? 0.0F : rim()));
+    }
+
+    auto swayed(const float2 site) const -> float2 {
+        const auto carried = [&] {
+            const float3 place(site / drawn.wind.eddy, drawn.wind.evolution);
+            const uint field = seeded(drawn.style.seed);
+            return drawn.wind.strength * metal::clamp(float2(gradient_noise(place, branch(field, 0U)), gradient_noise(place, branch(field, 1U))), -M_SQRT1_2_F, M_SQRT1_2_F);
+        };
+        return drawn.wind.strength > 0.0F && drawn.wind.eddy > 0.0F ? carried() : float2(0.0F);
+    }
+
+    auto filled(const metal_scatter_parameters elements) const -> float {
+        return lensed() ? 1.0F : metal::max(scatter_facing(elements), drawn.thinness) * (plain() ? soft_disc_share(drawn.softness) : 1.0F);
+    }
+
+    auto framed(const Scattered element, const float limit) const -> bool {
+        const metal::float3x2 within = transform(drawn.within);
+        return drawn.whole == 0U || metal::all(metal::abs(within * float3(element.site, 1.0F) - 0.5F) + limit * (metal::abs(within[0]) + metal::abs(within[1])) <= 0.5F);
+    }
+
+    auto covered(const Scattered element, const float4 attitude, const float2 offset) const -> float2 {
         const Facing facing(attitude, drawn.thinness);
         const auto rounded = [&] {
             const float2 axis = facing.upright() ? float2(1.0F, 0.0F) : facing.lean;
             const float2 along(metal::dot(offset, axis) / facing.squeeze, metal::dot(offset, float2(-axis.y, axis.x)));
-            return soft_disc_coverage(element.size, along, drawn.softness, float2(pixel / facing.squeeze, pixel));
+            return float2(soft_disc_coverage(element.size, along, drawn.softness, float2(pixel / facing.squeeze, pixel)), 0.0F);
         };
         const auto outlined = [&] {
             const float size = metal::max(element.size, pixel);
             const float scale = size / drawn.radius;
-            const auto sampled = [&](const float2 place) { return field_sample(outline, drawn.program, facing.local(place) / scale); };
-            const Field_sample field = sampled(offset);
-            const float band = pixel * facing.steepness([&](const float2 place) { return scale * sampled(place).distance; }, offset, pixel);
+            const auto sampled = [&](const float2 place) {
+                const float2 local = facing.local(place);
+                const Field_sample held = drawn.program.count == 0U ? Field_sample{metal::length(local) - size, INFINITY} : field_sample(outline, drawn.program, local / scale);
+                return drawn.program.count == 0U ? held : Field_sample{held.distance * scale, held.width * scale};
+            };
+            const float band = metal::max(drawn.style.band, pixel) * facing.steepness([&](const float2 place) { return sampled(place).distance; }, offset, pixel);
             const float kept = element.size / size;
-            return field_coverage({field.distance * scale, field.width * scale}, 0.0F, band) * (kept * kept);
+            return shape_coverages(with<&Shape_layer::band>(drawn.style, band), sampled(offset), facing.local(offset), branch(seeded(drawn.style.seed), element.key), pixel) * (kept * kept);
         };
-        return drawn.program.count == 0U ? rounded() : outlined();
+        return plain() ? rounded() : outlined();
     }
 
-    auto painted(const Scattered element, const float4 color, const float coverage) const -> float4 {
-        const float weight = metal::saturate(coverage) * element.share * color.a;
-        return float4(color.rgb * (element.gain * weight), weight * (1.0F - drawn.additivity));
+    auto spread(const Scattered element, const float2 offset, const float scale) const -> float4 {
+        const float nearer = metal::powr(metal::max(drawn.lens.spread, 1.0F), -element.draw.y);
+        const float core = element.size * nearer;
+        const float radius = core + drawn.lens.defocus * metal::abs(scale * nearer - drawn.lens.focus);
+        const float2 oblique = drawn.lens.clipping * radius * (2.0F * (transform(drawn.within) * float3(element.site, 1.0F)) - 1.0F);
+        const auto outlines = iris_outline(drawn.lens.iris);
+        const auto weights = iris_weights(drawn.lens.iris, drawn.lens.fringe);
+        const auto opening = [&](const float size) {
+            const float ramp = metal::max(size * drawn.softness, pixel);
+            const float4 front = weights(outlines(offset), size, ramp);
+            return drawn.lens.clipping > 0.0F ? metal::min(front, weights(outlines(offset - oblique), size, ramp)) : front;
+        };
+        const float4 disc = opening(radius);
+        const float4 bright = drawn.lens.rim > 0.0F ? disc + drawn.lens.rim * metal::max(disc - opening(radius * (1.0F - drawn.lens.rim_width)), 0.0F) : disc;
+        return float4(bright.rgb, disc.a) * safe_div(core * core, radius * radius);
+    }
+
+    auto painted(const float4 held, const Scattered element, const float4 attitude, const float2 offset, const float scale, const float4 fill, const float4 ink) const -> float4 {
+        const auto blurred = [&] {
+            const float4 light = spread(element, offset, scale) * (element.share * fill.a);
+            return float4(light.rgb * fill.rgb * element.gain, metal::saturate(light.a) * (1.0F - drawn.additivity));
+        };
+        const auto stamped = [&] {
+            const float2 cover = covered(element, attitude, offset);
+            const float4 drawn_over = shape_paint(metal::saturate(cover), fill, ink) * element.share;
+            const float4 lit(drawn_over.rgb * element.gain, drawn_over.a * (1.0F - drawn.additivity));
+            return drawn.style.inverted == 0U ? lit : float4(1.0F - cover.x, cover.y, 0.0F, 0.0F) * metal::saturate(element.gain * element.share);
+        };
+        const float4 front = lensed() ? blurred() : stamped();
+        return drawn.style.inverted == 0U ? blend_normal_premul(held, front) : metal::max(held, front);
     }
 };
 
 static inline auto element_bounds(const population_sprite sprite, const population_element element) -> float4 {
-    const float reach = Sprite{sprite, nullptr, pixel_length(sprite.frame)}.reach(element.size);
+    const float reach = Sprite{sprite, nullptr, pixel_length(sprite.frame)}.reach(element.size, element.scale);
     return float2(element.site).xyxy + float4(-reach, -reach, reach, reach);
+}
+
+template <typename Read, typename Tint>
+[[gnu::always_inline]] static inline auto population_light(const metal_population_parameters population, const Sprite stamp, const float2 at, const Read read, const Tint tint, const float4 ink) -> float4 {
+    const metal_scatter_parameters elements = population.elements;
+    const auto reach = [&](const float size, const float, const Scatter_lattice lattice) { return stamp.reach(size, lattice.scale); };
+    const auto painted = [&](const float4 held, const Scattered element, const float2 offset, const Scatter_lattice lattice) {
+        const float limit = stamp.reach(element.size, lattice.scale);
+        const auto stamped = [&] {
+            const float4 attitude = scatter_attitude(elements, element, scatter_stream(elements, read, element.site));
+            return stamp.painted(held, element, attitude, offset - stamp.swayed(element.site), lattice.scale, tint(element.draw.x), ink);
+        };
+        return metal::length(offset) < limit && stamp.framed(element, limit) ? stamped() : held;
+    };
+    const auto averaged = [&](const float4 held, const float count, const Scatter_lattice lattice) {
+        const float2 values = scatter_values(elements, read, at);
+        const float2 moments = scatter_moments(elements, lattice) * float2(values.x * values.x, values.y);
+        const float4 color = scatter_tint(elements, lattice, [&](const float draw) { return premultiply(tint(draw)); });
+        const float cover = 1.0F - metal::exp(-M_PI_F * stamp.filled(elements) * count * moments.x);
+        return blend_normal_premul(held, cover * float4(color.rgb * moments.y, color.a * (1.0F - stamp.drawn.additivity)));
+    };
+    const bool holed = stamp.drawn.style.inverted != 0U;
+    const float4 found = population_fold(population, Population_view{at, stamp.pixel * stamp.pixel, holed ? 0.0F : stamp.drawn.crowding}, reach, read, float4(0.0F), painted, averaged);
+    return holed ? shape_paint(float2(1.0F - found.x, found.y), tint(0.0F), ink) : found;
 }
 
 // --- [DRAWS]

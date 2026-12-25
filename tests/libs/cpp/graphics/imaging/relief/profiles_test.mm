@@ -50,13 +50,15 @@ TEST_CASE("Distances reach a disc's edge through the nearest tile seam, inside a
             {.index = 0U, .buffer = image.uniform(boundary)},
             {.index = 2U, .buffer = passes.storage(width * height * 4U)},
             {.index = 3U, .buffer = passes.storage(width * height * 16U)},
-            {.index = 4U, .buffer = passes.storage(width * height * 4U)}
+            {.index = 4U, .buffer = passes.storage(width * height * 4U)},
+            {.index = 5U, .buffer = passes.storage(width * height * 2U)}
         };
         const std::vector<test::metal::Texture_binding> textures{{.index = 0U, .texture = mask}, {.index = 1U, .texture = distances}};
         const std::array steps{
             step("boundary_edges", image.extent, textures, buffers),
             step("boundary_rows", MTLSizeMake(height, 2U, 1U), textures, buffers),
-            step("boundary_distances", MTLSizeMake(width, 2U, 1U), textures, buffers)
+            step("boundary_columns", MTLSizeMake(width, 2U, 1U), textures, buffers),
+            step("boundary_distances", image.extent, textures, buffers)
         };
         const auto observed = image.read(distances, steps);
         const auto coarse = std::max(texel[0], texel[1]);

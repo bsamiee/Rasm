@@ -2,6 +2,8 @@
 
 #include "../structure/solids.h"
 #include "../weathering/fronts.h"
+#include "../../shading/primitives.h"
+#include "../stage.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 

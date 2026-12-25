@@ -150,10 +150,11 @@ static inline auto glazing(const shader_glass_drops record, const Layer_site at)
     const float2 point = site.centered() / side;
     const auto read = scatter_reader(record.drops, site, [&](const float2 position) __attribute__((always_inline)) { return at.clamped(position); });
     const auto reach = [](const float radius, const float, const Scatter_lattice lattice) { return metal::min(radius, 2.0F * lattice.cell); };
-    const Drop_hit found = scatter_fold(record.drops.elements, point, reach, pixel, read, Drop_hit{}, [&](const Drop_hit held, const Scattered drop, const float2 offset, const Scatter_lattice) __attribute__((always_inline)) {
-        const float cover = scatter_disc(drop, offset, record.softness, pixel) * drop.share;
-        return cover > held.cover ? Drop_hit{packed_float2(drop.site), drop.size, drop.gain, cover} : held;
-    });
+    const Drop_hit found = scatter_fold(
+        record.drops.elements, point, reach, pixel, read, Drop_hit{}, [&](const Drop_hit held, const Scattered drop, const float2 offset, const Scatter_lattice) __attribute__((always_inline)) {
+            const float cover = scatter_disc(drop, offset, record.softness, pixel) * drop.share;
+            return cover > held.cover ? Drop_hit{packed_float2(drop.site), drop.size, drop.gain, cover} : held;
+        });
     const float2 radial = (point - float2(found.site)) / metal::max(found.size, pixel);
     const float radius = metal::length(radial);
     const float dome = metal::sqrt(metal::saturate(1.0F - radius * radius));
@@ -192,7 +193,9 @@ struct Glazed {
         const float share = pane.form.coverage * held.opacity;
         const float shadow = held.shadow > 0.0F ? held.opacity * sdf_analytic_shadow(pane.form.distance, held.shadow) * (1.0F - pane.form.coverage) : 0.0F;
         const auto glazed = [&] {
-            const Glass glass{held, {held.room, site.items<shader_finish_light>()}, collected([&](const uint name) { return site.linear(site.colors[name]); }, metal::make_integer_sequence<uint, 4U>{})};
+            const Glass glass{
+                held, {held.room, site.items<shader_finish_light>()}, collected([&](const uint name) { return site.linear(site.colors[name]); }, metal::make_integer_sequence<uint, 4U>{})
+            };
             const float4 under = blend_normal_premul(site.linear(at.center()), glass.inks[shader_glass_ink_shadow] * shadow);
             const auto seen = [&]() -> Lit_matter {
                 const Lit_matter through = glass(pane.form, site.position, site.pixel, pane.content);

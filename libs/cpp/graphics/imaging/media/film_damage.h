@@ -3,6 +3,9 @@
 #include "../../shading/hash.h"
 #include "../../shading/noise.h"
 #include "film_stocks.h"
+#include "../../shading/parameter.h"
+#include "../../shading/primitives.h"
+#include "emulsions.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

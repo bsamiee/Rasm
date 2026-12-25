@@ -2,6 +2,9 @@
 
 #include "../structure/layering.h"
 #include "alloys.h"
+#include "../../shading/primitives.h"
+#include "../stage.h"
+#include "finishes.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

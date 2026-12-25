@@ -1,8 +1,10 @@
 #pragma once
 
-#include "primitives.h"
+#include "primitives.h" // IWYU pragma: export
 #if defined(__cplusplus) && !defined(__METAL_VERSION__)
 #include <cmath> // IWYU pragma: export
+#elif !defined(__METAL_VERSION__) && __STDC_HOSTED__ && __has_include(<math.h>)
+#include <math.h> // IWYU pragma: export
 #elif !defined(__METAL_VERSION__)
 #include <float.h> // IWYU pragma: export
 #endif

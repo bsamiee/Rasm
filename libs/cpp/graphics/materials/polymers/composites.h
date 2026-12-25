@@ -3,6 +3,10 @@
 #include "../coatings/paint.h"
 #include "../structure/strands.h"
 #include "../textiles/weave.h"
+#include "../../shading/primitives.h"
+#include "../coatings/films.h"
+#include "../stage.h"
+#include "../textiles/yarn.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -27,26 +31,20 @@ typedef struct ROLE(substance, 0.3F) material_composite {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-static inline auto bedded(const Surface_state ground, const Surface_state fibers) -> Surface_state {
-    const float share = fibers.surface.opacity;
-    auto surface = phase_mixed(ground.surface, with<&metal_surface_properties::opacity>(fibers.surface, 1.0F), share);
-    return fibers.with<&Surface_state::surface, &Surface_state::height, &Surface_state::coat>(surface, mix(ground.height, fibers.height, share), mix(ground.coat, fibers.coat, share));
-}
-
 inline auto material_chips::operator()(const Surface_state held) const -> Surface_state {
     const Strand_sample sample = chips(straight_guide(held.stock, 0.0F));
     const float3 draw = normal_quantile(unit_draws(pcg(uint3(sample.element, 1U, 0U))));
     const float2 way = safe_normalize(sample.tangent);
     const float3 normal = metal::normalize(float3(tilt * draw.xy, 1.0F));
     const Cloth_sample laid = Cloth_sample::lying(fiber, color.rgb * metal::exp(shade * draw.z), metal::normalize(float3(way, -metal::dot(way, normal.xy))), float4(normal, 0.0F), fiber.relief, sample.element);
-    const Surface_state plate = bedded(held, (laid * metal::saturate(sample.coverage())).over(held, 0.0F));
+    const Surface_state plate = (laid * metal::saturate(sample.coverage())).bedded(held);
     return plate.with<&Surface_state::surface, &Surface_state::height, &Surface_state::coat>(roughened(plate.surface, sample.spread, held.stock), held.height + sample.height, held.coat + sample.height);
 }
 
 inline auto material_composite::operator()(const Surface_state held) const -> Surface_state {
     return finish.over(held, [&](const Surface_state raw) {
         const Surface_state filled = raw.with<&Surface_state::surface>(dielectric_surface(matrix.rgb, matrix.a));
-        const Surface_state woven = cloth.warp.yarn.diameter > 0.0F ? bedded(filled, cloth(filled)) : filled;
+        const Surface_state woven = cloth.warp.yarn.diameter > 0.0F ? laid_in(filled, cloth(filled)) : filled;
         return chopped.chips.density > 0.0F ? chopped(woven) : woven;
     });
 }

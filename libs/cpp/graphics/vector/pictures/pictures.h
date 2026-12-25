@@ -8,6 +8,8 @@
 #include "../contours.h"
 #include "../paints.h"
 #include "../paths.h"
+#include "../../shading/parameter.h"
+#include "../../shading/primitives.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -161,7 +163,7 @@ static_assert(sizeof(vector_attachments) == 44U && alignof(vector_attachments) =
 
 // --- [PICTURE]
 
-[[gnu::nothrow]] MEANING("Copies the drawing. Lengths, bounds and storage follow from it") vector_status vector_picture_create(
+[[gnu::nothrow]] MEANING("Copies the drawing. Lengths, bounds and storage follow from it. One thread at a time uses a picture") vector_status vector_picture_create(
     vector_library* library, const vector_drawing* drawing, vector_picture* _Nullable* _Nonnull picture, const vector_error* _Nullable* _Nullable error);
 
 [[gnu::nothrow]] MEANING("Exchanges paints, fill rules and blending, and keeps the traced outlines") vector_status vector_picture_paint(
@@ -170,7 +172,7 @@ static_assert(sizeof(vector_attachments) == 44U && alignof(vector_attachments) =
 [[gnu::nothrow]] MEANING("Draws the finished picture over the background and waits for it. target is an MTLTexture of any color format shaders write or passes draw into, which no other queue uses meanwhile. One without shader writes is drawn, which is the faster route") vector_status
 vector_picture_draw(vector_picture* picture, const vector_viewport* viewport, void* target, const vector_error* _Nullable* _Nullable error);
 
-[[gnu::nothrow]] MEANING("Traces and sorts the picture for a view. Waits for the GPU once per new view to count what it stores. command_buffer is an MTLCommandBuffer with no open encoder that takes the rest and is committed before the frame, on the same queue. Null finishes all of it here, as does work longer than one command of the pace") vector_status
+[[gnu::nothrow]] MEANING("Traces and sorts the picture for a view. Waits for the GPU once per new view to count what it stores. command_buffer is an MTLCommandBuffer with no open encoder that takes the rest and is committed before the frame, on the same queue, or the picture is made again. Null finishes all of it here, as does work longer than one command of the pace") vector_status
 vector_picture_prepare(vector_picture* picture, const vector_viewport* viewport, void* _Nullable command_buffer, const vector_error* _Nullable* _Nullable error);
 
 [[gnu::nothrow]] MEANING("Blends the view last prepared over the first color attachment of an open MTLRenderCommandEncoder or MTL4RenderCommandEncoder, from its top left corner and at any depth. Leaves the encoder with its own pipeline, bindings, viewport, depth state and culling") vector_status
@@ -185,7 +187,7 @@ vector_picture_write(vector_picture* picture, void* target, void* encoder, const
 
 // --- [DISTANCE]
 
-[[gnu::nothrow]] MEANING("Writes the signed distance in pixels to the outline of one layer, negative inside, the offset to its nearest point and the coverage, and waits for them. Distances end at reach. target is an MTLTexture of four float channels that shaders write") vector_status
+[[gnu::nothrow]] MEANING("Writes the signed distance in pixels to the outline of one layer, negative inside, the offset to its nearest point and the coverage, and waits for them. Distances end at reach and see the outline within the view alone. target is an MTLTexture of four float channels that shaders write") vector_status
 vector_distance_draw(vector_picture* picture, const vector_viewport* viewport, uint32_t layer, float reach, void* target, const vector_error* _Nullable* _Nullable error);
 
 // --- [FIELDS]

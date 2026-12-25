@@ -2,6 +2,8 @@
 
 #include "../../shading/parameter.h"
 #include "fluids.h"
+#include "../../shading/primitives.h"
+#include "domain.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

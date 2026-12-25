@@ -4,6 +4,10 @@
 #include "../weathering/leaks.h"
 #include "alloys.h"
 #include "corrosion.h"
+#include "../../shading/primitives.h"
+#include "../stage.h"
+#include "../weathering/fronts.h"
+#include "finishes.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

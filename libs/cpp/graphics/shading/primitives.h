@@ -6,6 +6,7 @@
 #include <stdint.h> // IWYU pragma: export
 #if __STDC_HOSTED__ && __has_include(<simd/packed.h>)
 #include <simd/packed.h> // IWYU pragma: export
+#include <simd/vector_types.h> // IWYU pragma: export
 #endif
 #endif
 
@@ -270,21 +271,38 @@ template <uint Most, typename Body>
     return fold(steps, 0U, [&](const uint index, const uint) { return (body(index), index + 1U); });
 }
 
-template <uint Most, typename State, typename Open, typename Step>
-[[gnu::always_inline]] static inline auto fold_groups(const Steps<Most> budget, const uint groups, const State start, const Open open, const Step step) -> State {
+template <uint Most, typename State, typename Source, typename Next, typename Step>
+[[gnu::always_inline]] static inline auto fold_sources(const Steps<Most> budget, const Source first, const State start, const Next next, const Step step) -> State {
     struct Cursor {
-        uint group;
+        Source source;
         uint item;
-        decltype(open(0U)) opened;
         State state;
     };
 
-    const auto advanced = [&](const uint, const Cursor held) {
-        const auto visited = [&] { return Cursor{held.group, held.item + 1U, held.opened, step(held.opened, held.item, held.state)}; };
-        const auto entered = [&] { return Cursor{held.group + 1U, 0U, open(held.group), held.state}; };
-        return held.item < held.opened.count ? visited() : entered();
+    const auto advanced = [&](const uint, const Cursor held) __attribute__((always_inline)) {
+        const auto visited = [&]() __attribute__((always_inline)) { return Cursor{held.source, held.item + 1U, step(held.source, held.item, held.state)}; };
+        const auto entered = [&]() __attribute__((always_inline)) { return Cursor{next(held.source), 0U, held.state}; };
+        return held.item < held.source.count ? visited() : entered();
     };
-    return fold(budget, Cursor{0U, 0U, {}, start}, advanced, [&](const Cursor held) { return held.item < held.opened.count || held.group < groups; }).state;
+    return fold(budget, Cursor{first, 0U, start}, advanced, [](const Cursor held) { return held.item < held.source.count || held.source.pending(); }).state;
+}
+
+template <uint Most, typename State, typename Open, typename Step>
+[[gnu::always_inline]] static inline auto fold_groups(const Steps<Most> budget, const uint groups, const State start, const Open open, const Step step) -> State {
+    struct Group {
+        decltype(open(0U)) opened;
+        uint count;
+        uint next;
+        uint last;
+
+        auto pending() const -> bool { return next < last; }
+    };
+
+    const auto entered = [&](const Group held) __attribute__((always_inline)) {
+        const auto opened = open(held.next);
+        return Group{opened, opened.count, held.next + 1U, held.last};
+    };
+    return fold_sources(budget, Group{{}, 0U, 0U, groups}, start, entered, [&](const Group held, const uint item, const State state) __attribute__((always_inline)) { return step(held.opened, item, state); });
 }
 
 template <typename Predicate>

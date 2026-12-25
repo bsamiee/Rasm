@@ -21,12 +21,6 @@ public sealed record FluidScene(fluid_parameters Fluid, simulation_air Air) {
     public Option<IMTLTexture> Force { get; init; }
 }
 
-public sealed record FluidDrawing(IMTLTexture Radiance, IMTLTexture Transmission) {
-    public Option<IMTLTexture> Depth { get; init; }
-    public Option<IMTLTexture> Deflection { get; init; }
-    public uint LightCells { get; init; } = 24u;
-}
-
 public sealed unsafe class FluidSimulation : SolverState {
     private delegate simulation_status SceneCall(simulation_scene* scene, simulation_error** error);
 
@@ -59,21 +53,6 @@ public sealed unsafe class FluidSimulation : SolverState {
 
     public Option<IMTLTexture> Field(simulation_field field)
         => Shared<IMTLTexture>(state => (nint)NativeMethods.simulation_fluid_field_read((simulation_fluid*)state, field));
-
-    public IO<Unit> Draw(fire_layer layer, FluidDrawing drawing)
-        => IO.lift(() => Read(state => SimulationLibrary.Called(error => {
-            fire_layer placed = layer;
-            simulation_drawing images = new() {
-                radiance = SimulationLibrary.Pointer(drawing.Radiance),
-                transmission = SimulationLibrary.Pointer(drawing.Transmission),
-                depth = SimulationLibrary.Pointer(drawing.Depth),
-                deflection = SimulationLibrary.Pointer(drawing.Deflection),
-                light_cells = drawing.LightCells,
-            };
-            simulation_status status = NativeMethods.simulation_fluid_draw((simulation_fluid*)state, &placed, &images, error);
-            GC.KeepAlive(drawing);
-            return status;
-        }, drawing)));
 
     // --- [SCENES]
 

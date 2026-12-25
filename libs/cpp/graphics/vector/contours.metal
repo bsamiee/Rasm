@@ -1,5 +1,6 @@
 #include <metal_stdlib>
 
+#include "graphics/shading/grid.h"
 #include "graphics/shading/numerics/reservation.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/sampling.h"
@@ -71,9 +72,8 @@ struct Field_corners {
     device vector_contour_piece* const pieces [[buffer(3)]],
     device metal::atomic_uint& used [[buffer(4)]],
     device vector_curve* const curves [[buffer(5)]],
-    device vector_contour* const contours [[buffer(6)]],
-    const uint2 cell [[thread_position_in_grid]],
-    const uint2 grid [[threads_per_grid]]) {
+    device vector_contour* const contours [[buffer(6)]]) {
+    const uint2 cell = grid_position();
     const uint2 extent = texture_extent(field);
     const auto row = [&](const int down) {
         const auto [a, b] = clamped_pair<2, 1>(field, int2(cell), int2(-1, down));
@@ -101,7 +101,7 @@ struct Field_corners {
     const uint count =
         fold(Steps<vector_level_limit>(last - first), 0U, [&](const uint index, const uint sum) { return sum + uint(metal::dot(float4(corners.falling(levels[first + index])), float4(1.0F))); });
     const uint start = reserved(used, count);
-    const uint position = cell.y * grid.x + cell.x;
+    const uint position = cell.y * (extent.x - 1U) + cell.x;
     const metal::float3x2 frame = transform(view.frame);
     cells[position] = {start, metal::min(count, metal::subsat(view.capacity, start))};
     fold(Steps<cell_edges * vector_level_limit>(cell_edges * (last - first)), start, [&](const uint slot, const uint piece) {
@@ -122,8 +122,8 @@ struct Field_corners {
 
 [[kernel]] void vector_contour_links(constant uint2& grid [[buffer(0)]],
     const device vector_field_cell* const cells [[buffer(2)]],
-    device vector_contour_piece* const pieces [[buffer(3)]],
-    const uint index [[thread_position_in_grid]]) {
+    device vector_contour_piece* const pieces [[buffer(3)]]) {
+    const uint index = grid_index().x;
     constexpr metal::array<int2, cell_edges> steps{{int2(0, -1), int2(1, 0), int2(0, 1), int2(-1, 0)}};
     const uint exit = pieces[index].exit_edge;
     const uint own = pieces[index].cell;

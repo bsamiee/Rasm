@@ -43,9 +43,7 @@ inline auto shader_camera_transition::operator()(const Transition_location at, c
         return metal::float2x4(incoming ? pictures.second(shown, steps) : pictures.first(shown, steps), float4(covered));
     };
     const float share = crossing(at.progress, dissolve);
-    const auto seen = [&](const float phase, const float weight, const bool incoming) {
-        return weight > 0.0F || edge == shader_picture_edge_open ? view(phase, incoming) : metal::float2x4(0.0F);
-    };
+    const auto seen = [&](const float phase, const float weight, const bool incoming) { return weight > 0.0F || edge == shader_picture_edge_open ? view(phase, incoming) : metal::float2x4(0.0F); };
     const metal::float2x4 first = seen(at.progress, 1.0F - share, false);
     const metal::float2x4 second = seen(at.progress - 1.0F, share, true);
     const float2 weights = (float2(1.0F - share, share) + FLT_EPSILON) * float2(first[1].x, second[1].x);

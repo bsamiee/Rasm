@@ -24,7 +24,7 @@ public closed record MapDisplacement : IEffect<MapDisplacement> {
 
     public static MapDisplacement Default { get; } = new Displaced(MapReading.Gradient) { Field = CoverageSource.Clouds.Default, Amount = new(0.035f) };
 
-    bool IEffect<MapDisplacement>.Idle => this is Displaced { Amount: { X: 0f, Y: 0f } };
+    public bool Idle => this is Displaced { Amount: { X: 0f, Y: 0f } };
 
     public EffectNeeds Needs
         => this switch {
