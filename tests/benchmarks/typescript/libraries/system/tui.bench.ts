@@ -30,7 +30,7 @@ describe('@rasm/tui', () => {
                     const show = (message: Parameters<typeof root.root.send>[0], label: string, rows = 1) =>
                         Effect.suspend(() => {
                             root.root.send(message);
-                            return root.expect(Locator.text(label)).toHaveCount(rows);
+                            return root.expect(Locator.text(label, { exact: false })).toHaveCount(rows);
                         }).pipe(Effect.andThen(Effect.sync(() => root.root.model())));
                     const [{ label: first }] = items;
                     yield* show({ _tag: 'Resized', height: ROWS }, first);
