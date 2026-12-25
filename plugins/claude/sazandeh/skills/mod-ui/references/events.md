@@ -49,6 +49,7 @@ Every hook has a budget of its own time per dispatch, which `next.budget` states
 - Synchronous stretches of seconds block every plugin's hooks, as one worker runs them all
 - `/clear` and `--resume` keep the runtime and its layers, so a service holding session facts resets them with `Engine.session.onEnd` in its `make`
   - `onEnd((reason) => effect)` runs before every end of the session, `/clear` and `--resume` included
+  - `onCompact((trigger) => effect)` runs after each compaction of the main conversation, never after one skipped, precomputed, or of an agent
 - Module variables start over on every reload of the mod, and state that must survive goes in `Store`
 
 ## [03]-[TOOLS]
@@ -111,7 +112,7 @@ Every layer and hook reads the library's services and Effect's platform services
 | [INDEX] | [SERVICE]             | [HOLDS]                                                                                         |
 | :-----: | :-------------------- | :---------------------------------------------------------------------------------------------- |
 |  [01]   | `Engine`              | Every `$.noun.method(args)` as `engine.noun.method(args)`, an Effect, and what the library adds |
-|  [02]   | `Ui`                  | `ask`, `band`, `openPane`, `place`, `placed`, `theme`, `paintDraft`, `Ui.raster`                |
+|  [02]   | `Ui`                  | `ask`, `band`, `openPane`, `place`, `placedRows`, `theme`, `paintDraft`, `Ui.raster`                |
 |  [03]   | `Store`               | `get`, `set`, `update`, `lock`: values by schema, kept across sessions                          |
 |  [04]   | `FileSystem`, `Path`  | Files of the session's machine                                                                  |
 |  [05]   | `ChildProcessSpawner` | Children with `pid`, `stdin`, and streamed output                                               |
@@ -129,4 +130,4 @@ Services a mod adds to its `layer`, each from `@rasm/claude-mods/session/<file>`
   - Plugins using it hold the parser at `hooks/main.wasm`, which the library's Vite plugin copies in
 - `DetachedProcesses.layer` (`detached-processes`) runs programs that outlive a reload: `start`, `find`, `claim`, `wait`, `kill`, `stop`
   - Programs end with their session, and those of a session that is gone end at the next start
-- `EngineLanguageModel.layer(options)` (`language-model`) is Effect's `LanguageModel` over the session: a named `model`, or a fork of the conversation
+- `EngineLanguageModel.layer(options)` (`engine-language-model`) is Effect's `LanguageModel` over the session: a named `model`, or a fork of the conversation

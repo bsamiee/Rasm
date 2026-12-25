@@ -32,11 +32,6 @@ const AnalyzeCommand = Context.Reference<(command: string, agentId?: string) => 
 class ToolCalls extends Context.Service<ToolCalls>()('@rasm/claude-mods/session/tool-calls/ToolCalls', {
     make: Effect.gen(function* () {
         const records = yield* SubscriptionRef.make(HashMap.empty<string, ToolCallRecord>());
-        const updateRecord = (call: string, facts: Partial<ToolCallRecord>) =>
-            SubscriptionRef.update(
-                records,
-                HashMap.modify(call, (record) => new ToolCallRecord({ ...record, ...facts })),
-            );
         return {
             records,
             track: Effect.fnUntraced(function* <E, R>(e: Frozen<ToolCallInput>, run: Effect.Effect<ToolCallResult, E, R>) {
@@ -44,16 +39,19 @@ class ToolCalls extends Context.Service<ToolCalls>()('@rasm/claude-mods/session/
                 const { tool, tool_use_id: call, agentId } = e;
                 const command = e.tool === 'Bash' ? Option.some(e.command) : Option.none<string>();
                 const record = new ToolCallRecord({ call, agent: Option.fromUndefinedOr(agentId), tool, command, outcome: 'running', start, end: Option.none(), commit: Option.none(), background: Option.none(), programs: [], changes: [], opaque: true });
-                const isFirst = yield* SubscriptionRef.modify(records, (held) => (HashMap.has(held, call) ? [false, held] : [true, HashMap.set(held, call, record)]));
+                const isFirst = yield* SubscriptionRef.modify(records, (current) => (HashMap.has(current, call) ? [false, current] : [true, HashMap.set(current, call, record)]));
                 const recordEnd = Effect.fnUntraced(function* (exit: Exit.Exit<ToolCallResult, E>) {
                     const answer = Exit.getSuccess(exit);
                     const result = Option.filter(answer, ({ deny }) => deny === undefined);
                     const [end, analyzeCommand] = yield* Effect.all([DateTime.now, AnalyzeCommand]);
-                    const read = yield* Option.map(Option.all({ command, result }), (held) => analyzeCommand(held.command, agentId)).pipe(Effect.transposeOption);
-                    const { background = Option.none(), opaque = true, ...facts } = { ...Option.getOrUndefined(read), ...Option.getOrUndefined(Option.flatMap(result, reportOf(tool))) };
+                    const analysis = yield* Option.map(Option.all({ command, result }), (ran) => analyzeCommand(ran.command, agentId)).pipe(Effect.transposeOption);
+                    const { background = Option.none(), opaque = true, ...facts } = { ...Option.getOrUndefined(analysis), ...Option.getOrUndefined(Option.flatMap(result, reportOf(tool))) };
                     const isHarmless = Option.exists(answer, ({ deny, isReadOnly }) => deny !== undefined || isReadOnly === true);
                     const ending = Option.isSome(background) ? {} : { end: Option.some(end), outcome: Option.match(answer, { onNone: (): ToolCallRecord['outcome'] => 'failed', onSome: outcomeOf }) };
-                    yield* updateRecord(call, { ...facts, ...ending, background, opaque: opaque && !isHarmless });
+                    yield* SubscriptionRef.update(
+                        records,
+                        HashMap.modify(call, (current) => new ToolCallRecord({ ...current, ...facts, ...ending, background, opaque: opaque && !isHarmless })),
+                    );
                 });
                 return yield* isFirst ? Effect.onExit(run, recordEnd) : run;
             }),
@@ -64,7 +62,7 @@ class ToolCalls extends Context.Service<ToolCalls>()('@rasm/claude-mods/session/
                     records,
                     HashMap.map((record) => {
                         const outcome = record.outcome === 'running' ? Option.flatMapNullishOr(record.background, ({ task }) => ended.get(task)) : Option.none();
-                        return Option.match(outcome, { onNone: () => record, onSome: (found) => new ToolCallRecord({ ...record, outcome: found, end: Option.some(end) }) });
+                        return Option.match(outcome, { onNone: () => record, onSome: (status) => new ToolCallRecord({ ...record, outcome: status, end: Option.some(end) }) });
                     }),
                 );
             }),

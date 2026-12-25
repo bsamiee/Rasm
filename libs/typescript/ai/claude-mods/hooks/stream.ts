@@ -1,6 +1,6 @@
 import type { EngineInterface, HookStream, StreamNext } from 'claude-code';
 import { Cause, Channel, Effect, Exit, Option, Pull, Scope } from 'effect';
-import { startRuntime } from '#/host/runtime';
+import { startRuntime } from '#/host/start-runtime';
 import type { Mod } from '#/mod';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

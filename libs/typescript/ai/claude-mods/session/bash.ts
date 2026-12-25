@@ -38,9 +38,9 @@ class Bash extends Context.Service<Bash>()('@rasm/claude-mods/session/bash', {
             const read = (name: string) => Option.filter(Record.get(variables, name), String.isNonEmpty);
             const binary = Option.orElse(read('CLAUDE_CODE_SHELL'), () => read('SHELL'));
             const home = Option.orElse(read('CLAUDE_CONFIG_DIR'), () => Option.map(read('HOME'), (folder) => path.join(folder, '.claude')));
-            const missing = [...(Option.isNone(binary) ? ['SHELL'] : []), ...(Option.isNone(home) ? ['HOME'] : [])];
-            const found = yield* Effect.fromOption(Option.all({ binary, home }), () => ModError.of({ _tag: 'Unconfigured', ...(Array.isReadonlyArrayNonEmpty(missing) && { missing }) }, 'bash environment'));
-            return { ...found, variables, launch: read('CLAUDE_ENV_FILE') };
+            const missing = Record.keys(Record.filter({ SHELL: binary, HOME: home }, Option.isNone));
+            const paths = yield* Effect.fromOption(Option.all({ binary, home }), () => ModError.of({ _tag: 'Unconfigured', ...(Array.isReadonlyArrayNonEmpty(missing) && { missing }) }, 'bash environment'));
+            return { ...paths, variables, launch: read('CLAUDE_ENV_FILE') };
         }).pipe(Effect.provideContext(context), Effect.cachedWithTTL(lasting));
         const dialectCache = yield* Cache.makeWith(
             Effect.fnUntraced(function* (sources: readonly { readonly file: string; readonly mtime: Option.Option<Date> }[]) {
@@ -83,13 +83,13 @@ class Bash extends Context.Service<Bash>()('@rasm/claude-mods/session/bash', {
             });
             return {
                 environment,
-                parse: (source: string) => Effect.flatMap(Effect.all([parser, environment], { concurrency: 'unbounded' }), ([syntax, at]) => syntax.parse(source, at)),
+                parse: (source: string) => Effect.flatMap(Effect.all([parser, environment], { concurrency: 'unbounded' }), ([syntax, parseOptions]) => syntax.parse(source, parseOptions)),
                 path: Path.make({ ...path, resolve: (...segments) => path.resolve(cwd, ...segments), relative: (from, to) => path.relative(path.resolve(cwd, from), path.resolve(cwd, to)), toFileUrl: (file) => path.toFileUrl(path.isAbsolute(file) ? file : path.join(cwd, file)) }),
                 command,
                 exec: Effect.fnUntraced(function* (script: Script) {
-                    const asked = yield* command(script);
-                    const child = yield* processes.spawn(asked);
-                    return yield* child.pid > 0 ? Effect.succeed(child) : child.kill({ killSignal: 'SIGKILL' }).pipe(Effect.ignore, Effect.andThen(PlatformError.systemError({ _tag: 'Unknown', module: 'Bash', method: 'exec', pathOrDescriptor: asked.command, description: 'missing child process id' })));
+                    const childCommand = yield* command(script);
+                    const child = yield* processes.spawn(childCommand);
+                    return yield* child.pid > 0 ? Effect.succeed(child) : child.kill({ killSignal: 'SIGKILL' }).pipe(Effect.ignore, Effect.andThen(PlatformError.systemError({ _tag: 'Unknown', module: 'Bash', method: 'exec', pathOrDescriptor: childCommand.command, description: 'missing child process id' })));
                 }),
             };
         });
@@ -98,11 +98,12 @@ class Bash extends Context.Service<Bash>()('@rasm/claude-mods/session/bash', {
             analyze: Effect.fnUntraced(function* (command: string, agentId?: string) {
                 const { parse } = yield* shell(agentId);
                 const invocations = yield* Effect.flatMap(parse(command), (script) => script.invocations);
-                const changes = invocations.filter(({ host }) => host._tag === 'Local').flatMap(({ writes, deletes }) => [...writes.map(({ text }) => ({ text, removed: false })), ...deletes.map(({ text }) => ({ text, removed: true }))]);
+                const localInvocations = invocations.filter(({ host }) => host._tag === 'Local');
+                const changes = localInvocations.flatMap(({ writes, deletes }) => [...writes.map(({ text }) => ({ text, removed: false })), ...deletes.map(({ text }) => ({ text, removed: true }))]);
                 return {
                     programs: invocations.flatMap(({ name, subcommands, arguments: { operands }, cwd }) => Option.toArray(Option.map(name, (program) => ({ program, path: subcommands, operands: Array.getSomes(operands.map(({ word }) => word.text)), cwd })))),
                     changes: Array.getSomes(changes.map(({ text, removed }) => Option.map(text, (file) => ({ path: file, removed })))),
-                    opaque: invocations.some(({ host, opaque }) => host._tag === 'Local' && opaque) || changes.some(({ text }) => Option.isNone(text)),
+                    opaque: localInvocations.some(({ opaque }) => opaque) || changes.some(({ text }) => Option.isNone(text)),
                 };
             }),
         };
@@ -114,7 +115,7 @@ class Bash extends Context.Service<Bash>()('@rasm/claude-mods/session/bash', {
         Bash.useSync(
             ({ analyze }) =>
                 (command, agentId) =>
-                    Effect.catchCause(analyze(command, agentId), (cause) => Effect.as(Effect.logWarning('command unread', cause), { programs: [], changes: [], opaque: true })),
+                    Effect.catchCause(analyze(command, agentId), (cause) => Effect.andThen(Effect.logWarning('command unread', cause), ToolCalls.AnalyzeCommand.defaultValue()(command, agentId))),
         ),
     ).pipe(Layer.provideMerge(Layer.effect(this, this.make)));
 }

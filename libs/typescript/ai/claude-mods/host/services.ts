@@ -42,12 +42,11 @@ import { KeyValueStore } from 'effect/persistence';
 import { ChildProcess, ChildProcessSpawner, type CommandLine } from 'effect/process';
 import { FormDataEncoder, isFormData } from 'form-data-encoder';
 import type { ModError } from '#/errors';
-import type { makeCalls } from '#/host/calls';
+import type { makeCalls } from '#/host/make-calls';
 import { Engine } from '#/session/engine';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const KEY_PREFIX = 'key-value/';
 const CHUNK_LIMIT = ByteSize.toNumberUnsafe(ByteSize.mebibytes(4));
 const EMPTY_FILE_INFO = { ...Struct.Record(['atime', 'birthtime', 'ino', 'nlink', 'uid', 'gid', 'rdev', 'blksize', 'blocks'], Option.none()), dev: 0n, mode: 0 };
 const ENCODER = new TextEncoder();
@@ -82,7 +81,7 @@ const decodeSignal = Schema.decodeUnknownOption(Signal);
 const joinPath = (folder: string, name: string) => (folder === '' || folder.endsWith('/') ? `${folder}${name}` : `${folder}/${name}`);
 const decodeBytesPiece = (piece: Partial<HttpStreamChunk>) => UndefinedOr.match(piece.base64, { onUndefined: () => ENCODER.encode(piece.text), onDefined: Uint8Array.fromBase64 });
 const encodeBytes = (bytes: Uint8Array): EncodedBody => (bytes.byteLength === 0 ? {} : { body: { base64: bytes.toBase64() } });
-const failed = (_tag: PlatformError.SystemErrorTag, method: string, pathOrDescriptor: string) => PlatformError.systemError({ _tag, module: 'FileSystem', method, pathOrDescriptor });
+const fileError = (_tag: PlatformError.SystemErrorTag, method: string, pathOrDescriptor: string) => PlatformError.systemError({ _tag, module: 'FileSystem', method, pathOrDescriptor });
 const toCount = Function.flow(ByteSize.fromInputUnsafe, ByteSize.toNumberUnsafe);
 const isFolder = ({ isLink, kind }: Pick<FsStat, 'isLink' | 'kind'>) => !isLink && kind === 'dir';
 const ignoreMissing = (effect: Effect.Effect<void, PlatformError.PlatformError>, force: boolean) => (force ? Effect.catchReason(effect, 'PlatformError', 'NotFound', () => Effect.void) : effect);
@@ -100,11 +99,11 @@ const makeFileSystem = Effect.fnUntraced(function* (calls: ReturnType<typeof mak
     const { exists, list, stat } = calls.fs;
     const readChunk = (path: string, range: Omit<FsReadBytesOptions, 'as'>) => Effect.map(calls.fs.read(path, { as: 'bytes', ...range }), decodeBytesPiece);
     const stream = (path: string, { bytesToRead, chunkSize = CHUNK_LIMIT, offset = 0 }: Parameters<FileSystem.FileSystem['stream']>[1] = {}) =>
-        Stream.paginate({ at: toCount(offset), left: UndefinedOr.match(bytesToRead, { onUndefined: () => Number.POSITIVE_INFINITY, onDefined: toCount }) }, ({ at, left }) => {
-            const length = Math.min(chunkSize, CHUNK_LIMIT, left);
-            return Effect.map(readChunk(path, { offset: at, length }), (piece) => {
-                const rest = { at: at + piece.byteLength, left: left - piece.byteLength };
-                return [Array.liftPredicate((bytes: Uint8Array) => bytes.byteLength > 0)(piece), piece.byteLength < Math.max(length, 1) || rest.left === 0 ? Option.none() : Option.some(rest)];
+        Stream.paginate({ position: toCount(offset), remaining: UndefinedOr.match(bytesToRead, { onUndefined: () => Number.POSITIVE_INFINITY, onDefined: toCount }) }, ({ position, remaining }) => {
+            const length = Math.min(chunkSize, CHUNK_LIMIT, remaining);
+            return Effect.map(readChunk(path, { offset: position, length }), (piece) => {
+                const rest = { position: position + piece.byteLength, remaining: remaining - piece.byteLength };
+                return [Array.liftPredicate((bytes: Uint8Array) => bytes.byteLength > 0)(piece), piece.byteLength < Math.max(length, 1) || rest.remaining === 0 ? Option.none() : Option.some(rest)];
             });
         });
     const writeData = (path: string, payload: string | FsBytes, options?: Parameters<FileSystem.FileSystem['writeFile']>[2]) =>
@@ -112,7 +111,7 @@ const makeFileSystem = Effect.fnUntraced(function* (calls: ReturnType<typeof mak
             Match.when({ flag: 'w', mode: undefined }, () => calls.fs.write(path, payload)),
             Match.when({ flag: 'wx', mode: undefined }, () =>
                 calls.fs.write(path, payload, { ifVersion: 0 }).pipe(
-                    Effect.filterOrFail(Struct.get('isSet'), () => failed('AlreadyExists', 'writeFile', path)),
+                    Effect.filterOrFail(Struct.get('isSet'), () => fileError('AlreadyExists', 'writeFile', path)),
                     Effect.asVoid,
                 ),
             ),
@@ -152,9 +151,9 @@ const makeFileSystem = Effect.fnUntraced(function* (calls: ReturnType<typeof mak
         });
     const makeDirectory: FileSystem.FileSystem['makeDirectory'] = Effect.fnUntraced(function* (path, { mode, recursive = false } = {}) {
         yield* mode === undefined ? Effect.void : unsupportedOption('FileSystem', 'makeDirectory', 'mode');
-        const [standing, parent] = yield* Effect.all([kindAt(path), recursive ? Effect.succeedSome('dir' as const) : kindAt(dirname(path))], { concurrency: 'unbounded' });
-        yield* Option.contains(parent, 'dir') ? Effect.void : failed('NotFound', 'makeDirectory', path);
-        yield* Option.match(standing, { onNone: () => plant(path), onSome: (kind) => (recursive && kind === 'dir' ? Effect.void : failed('AlreadyExists', 'makeDirectory', path)) });
+        const [existing, parent] = yield* Effect.all([kindAt(path), recursive ? Effect.succeedSome('dir' as const) : kindAt(dirname(path))], { concurrency: 'unbounded' });
+        yield* Option.contains(parent, 'dir') ? Effect.void : fileError('NotFound', 'makeDirectory', path);
+        yield* Option.match(existing, { onNone: () => plant(path), onSome: (kind) => (recursive && kind === 'dir' ? Effect.void : fileError('AlreadyExists', 'makeDirectory', path)) });
     });
     const copy: FileSystem.FileSystem['copy'] = Effect.fnUntraced(function* (fromPath, toPath, { overwrite = false } = {}) {
         const root = yield* stat(fromPath);
@@ -169,7 +168,7 @@ const makeFileSystem = Effect.fnUntraced(function* (calls: ReturnType<typeof mak
         .pipe(
             Effect.option,
             Effect.map(Option.flatMapNullishOr(Struct.get('scratchpadDir'))),
-            Effect.flatMap(Option.match({ onNone: () => Effect.flatMap(calls.process.hookEnv(), ({ CLAUDE_PLUGIN_DATA }) => (CLAUDE_PLUGIN_DATA === undefined ? failed('NotFound', 'makeTempDirectory', 'CLAUDE_PLUGIN_DATA') : Effect.succeed(CLAUDE_PLUGIN_DATA))), onSome: Effect.succeed })),
+            Effect.flatMap(Option.match({ onNone: () => Effect.flatMap(calls.process.hookEnv(), ({ CLAUDE_PLUGIN_DATA }) => (CLAUDE_PLUGIN_DATA === undefined ? fileError('NotFound', 'makeTempDirectory', 'CLAUDE_PLUGIN_DATA') : Effect.succeed(CLAUDE_PLUGIN_DATA))), onSome: Effect.succeed })),
         );
     const makeTempDirectory: FileSystem.FileSystem['makeTempDirectory'] = Effect.fnUntraced(function* ({ directory, prefix = '' } = {}) {
         const folder = joinPath(directory ?? (yield* scratch), `${prefix}${yield* random.uuidV7()}`);
@@ -184,7 +183,7 @@ const makeFileSystem = Effect.fnUntraced(function* (calls: ReturnType<typeof mak
 
     const files = FileSystem.make({
         ...Record.map(Struct.Record(['chmod', 'chown', 'link', 'symlink', 'truncate', 'utimes'], 'FileSystem'), (module, method) => () => unsupportedOption(module, method, method)),
-        access: (path, options) => (options?.readable === true || options?.writable === true ? unsupportedOption('FileSystem', 'access', 'readable or writable check') : exists(path).pipe(Effect.filterOrFail(Predicate.isTruthy, () => failed('NotFound', 'access', path)))).pipe(Effect.asVoid),
+        access: (path, options) => (options?.readable === true || options?.writable === true ? unsupportedOption('FileSystem', 'access', 'readable or writable check') : exists(path).pipe(Effect.filterOrFail(Predicate.isTruthy, () => fileError('NotFound', 'access', path)))).pipe(Effect.asVoid),
         copy,
         copyFile: calls.fs.copy,
         lstat: (path) => Effect.map(stat(path), (info) => toFileInfo(info, info.isLink)),
@@ -197,15 +196,15 @@ const makeFileSystem = Effect.fnUntraced(function* (calls: ReturnType<typeof mak
         readDirectory: (path, options) => (options?.recursive === true ? Effect.map(walk(path, ''), Array.map(Struct.get('path'))) : Effect.map(list(path), Array.map(Struct.get('name')))),
         readDirectoryEntries: (path) => Effect.map(list(path), (entries) => entries.map(({ name, kind, isLink }) => ({ name, type: isLink ? 'SymbolicLink' : KINDS[kind] }))),
         readFile: (path) => Effect.flatMap(stat(path), ({ kind }) => (kind === 'file' ? Stream.mkUint8Array(stream(path)) : readChunk(path, {}))),
-        readLink: (path) => Effect.flatMap(stat(path, { resolve: true }), ({ isLink, realPath }) => (isLink && realPath !== undefined ? Effect.succeed(realPath) : failed('NotFound', 'readLink', path))),
-        realPath: (path) => Effect.flatMap(stat(path, { resolve: true }), ({ realPath }) => UndefinedOr.match(realPath, { onUndefined: () => failed('NotFound', 'realPath', path), onDefined: Effect.succeed })),
+        readLink: (path) => Effect.flatMap(stat(path, { resolve: true }), ({ isLink, realPath }) => (isLink && realPath !== undefined ? Effect.succeed(realPath) : fileError('NotFound', 'readLink', path))),
+        realPath: (path) => Effect.flatMap(stat(path, { resolve: true }), ({ realPath }) => UndefinedOr.match(realPath, { onUndefined: () => fileError('NotFound', 'realPath', path), onDefined: Effect.succeed })),
         remove,
         rename: calls.fs.rename,
         stat: (path) =>
             Effect.filterOrElse(
                 stat(path),
                 (info) => !info.isLink || info.kind !== 'other',
-                () => Effect.filterOrFail(stat(path, { resolve: true }), Function.flow(Struct.get('realPath'), Predicate.isNotUndefined), () => failed('NotFound', 'stat', path)),
+                () => Effect.filterOrFail(stat(path, { resolve: true }), Function.flow(Struct.get('realPath'), Predicate.isNotUndefined), () => fileError('NotFound', 'stat', path)),
             ).pipe(Effect.map((info) => toFileInfo(info, false))),
         watch: () => Stream.fail(unsupportedOption('FileSystem', 'watch', 'watch')),
         writeFile: (path, data, options) => writeData(path, { base64: data.toBase64() }, options),
@@ -262,8 +261,8 @@ const makeSpawner = (calls: ReturnType<typeof makeCalls>) =>
             const { command, args, options } = yield* spawned.pipe(
                 Result.liftPredicate(ChildProcess.isStandardCommand, () => unsupportedOption('ChildProcess', 'spawn', 'pipeline')),
                 Result.filterOrFail(
-                    ({ options: given }) => (given.shell ?? false) === false && given.additionalFds === undefined,
-                    ({ options: given }) => unsupportedOption('ChildProcess', 'spawn', given.additionalFds === undefined ? 'shell' : 'descriptors past stderr'),
+                    ({ options: { additionalFds, shell = false } }) => shell === false && additionalFds === undefined,
+                    ({ options: { additionalFds } }) => unsupportedOption('ChildProcess', 'spawn', additionalFds === undefined ? 'shell' : 'descriptors past stderr'),
                 ),
                 Effect.fromResult,
             );
@@ -359,21 +358,22 @@ const makeSpawner = (calls: ReturnType<typeof makeCalls>) =>
     );
 
 const makeKeyValueStore = ({ store }: ReturnType<typeof makeCalls>) => {
-    const named = (method: string, key?: string) => Effect.mapError((cause: ModError) => new KeyValueStore.KeyValueStoreError({ method, message: cause.message, cause, ...(key !== undefined && { key }) }));
-    const keys = store.keys().pipe(Effect.map(Array.flatMap((key) => (key.startsWith(KEY_PREFIX) ? [key.slice(KEY_PREFIX.length)] : []))), named('keys'));
-    const remove = (key: string) => store.delete(`${KEY_PREFIX}${key}`).pipe(named('delete', key));
-    return KeyValueStore.makeStringOnly({
+    const mapFailure = (method: string, key?: string) => Effect.mapError((cause: ModError) => new KeyValueStore.KeyValueStoreError({ method, message: cause.message, cause, ...(key !== undefined && { key }) }));
+    const keys = store.keys().pipe(mapFailure('keys'));
+    const remove = (key: string) => store.delete(key).pipe(mapFailure('delete', key));
+    const values = KeyValueStore.makeStringOnly({
         get: (key) =>
-            store.get(`${KEY_PREFIX}${key}`).pipe(
+            store.get(key).pipe(
                 Effect.map((value) => (Predicate.isString(value) ? value : undefined)),
-                named('get', key),
+                mapFailure('get', key),
             ),
-        set: (key, value) => store.set(`${KEY_PREFIX}${key}`, value).pipe(named('set', key)),
+        set: (key, value) => store.set(key, value).pipe(mapFailure('set', key)),
         remove,
         clear: Effect.flatMap(keys, Effect.forEach(remove, { discard: true })),
         size: Effect.map(keys, Array.length),
         keys,
     });
+    return KeyValueStore.prefix(values, 'key-value/');
 };
 
 const makeConfigProvider = (calls: ReturnType<typeof makeCalls>, pluginOptions: PluginOptions) =>

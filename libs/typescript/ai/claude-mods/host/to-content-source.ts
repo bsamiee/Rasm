@@ -20,13 +20,13 @@ const readUrl = Effect.fnUntraced(function* (url: URL) {
           );
 });
 
-const toSource = ({ mediaType, data }: Pick<Prompt.FilePart, 'data' | 'mediaType'>) => {
+const toContentSource = ({ mediaType, data }: Pick<Prompt.FilePart, 'data' | 'mediaType'>) => {
     const file = Predicate.isString(data) && FILE_URL.test(data) && URL.canParse(data) ? new URL(data) : data;
-    return Effect.map(file instanceof URL ? readUrl(file) : Effect.succeed(file), (held) =>
-        mediaType.startsWith('text/') ? { type: 'text' as const, media_type: 'text/plain' as const, data: Predicate.isUint8Array(held) ? new TextDecoder().decode(held) : held } : { type: 'base64' as const, media_type: mediaType, data: Predicate.isUint8Array(held) ? held.toBase64() : held },
+    return Effect.map(file instanceof URL ? readUrl(file) : Effect.succeed(file), (content) =>
+        mediaType.startsWith('text/') ? { type: 'text' as const, media_type: 'text/plain' as const, data: Predicate.isUint8Array(content) ? new TextDecoder().decode(content) : content } : { type: 'base64' as const, media_type: mediaType, data: Predicate.isUint8Array(content) ? content.toBase64() : content },
     );
 };
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { toSource };
+export { toContentSource };

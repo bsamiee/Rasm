@@ -9,6 +9,7 @@ import type { Mod } from '#/mod';
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const matchNames = (prefix: string, names: readonly string[]) => new RegExp(`^${prefix}(?:${names.map(RegExp.escape).join('|')})$`, 'u');
+const runHandlers = <A>(handlers: Ref.Ref<HashSet.HashSet<(fact: A) => Effect.Effect<void>>>, fact: A) => handlers.pipe(Ref.get, Effect.flatMap(Effect.forEach((handler) => handler(fact), { concurrency: 'unbounded', discard: true })));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -19,18 +20,12 @@ const registerMod = <A, S>(on: On, options: PluginOptions, mod: Mod<A, S>): void
     on('session.end', {}, ($, e, next) =>
         Effect.runPromise(
             Effect.ensuring(
-                Effect.promise(() =>
-                    runHook($, mod, next, (proceed) =>
-                        SessionState.use(({ endings, running }) =>
-                            Ref.get(endings).pipe(Effect.flatMap(Effect.forEach((end) => end(e.reason), { concurrency: 'unbounded', discard: true })), Effect.andThen(SubscriptionRef.set(running, HashSet.empty())), Effect.andThen(Dispatch.use(({ onClear }) => onClear)), Effect.andThen(proceed(e))),
-                        ),
-                    ),
-                ),
+                Effect.promise(() => runHook($, mod, next, (proceed) => SessionState.use(({ endings, running }) => runHandlers(endings, e.reason).pipe(Effect.andThen(SubscriptionRef.set(running, HashSet.empty())), Effect.andThen(proceed(e)))))),
                 Effect.suspend(() => (e.reason === 'clear' || e.reason === 'resume' ? Effect.void : Option.match(MutableRef.getAndSet(mod.runtime, Option.none()), { onNone: () => Effect.void, onSome: ({ disposeEffect }) => disposeEffect }))),
             ),
         ),
     );
-    on('session.compact', { messages: {} }, ($, e, next) => runHook($, mod, next, (proceed) => Effect.tap(proceed(e), ({ skip }) => (skip === undefined && e.trigger !== 'precompute' && e.agentId === undefined ? Dispatch.use(({ onCompact }) => onCompact) : Effect.void))));
+    on('session.compact', { messages: {} }, ($, e, next) => runHook($, mod, next, (proceed) => Effect.tap(proceed(e), ({ skip }) => (skip === undefined && e.trigger !== 'precompute' && e.agentId === undefined ? SessionState.use(({ compactions }) => runHandlers(compactions, e.trigger)) : Effect.void))));
     on('turn.start', {}, ($, e, next) =>
         runHook($, mod, next, (proceed) =>
             Effect.andThen(
@@ -75,7 +70,9 @@ const registerMod = <A, S>(on: On, options: PluginOptions, mod: Mod<A, S>): void
     );
     on('theme.*', {}, ($, e, next) => {
         const { plugin } = next.origin;
-        return plugin === $.plugin.name ? next(e) : runHook($, mod, next, (proceed) => Effect.tap(proceed(e), ({ deny }) => (deny === undefined ? SessionState.use(({ theme }) => Ref.set(theme, { standing: next.is('theme.set', e) ? Option.some({ plugin, attributes: e }) : Option.none(), previews: [] })) : Effect.void)));
+        return plugin === $.plugin.name
+            ? next(e)
+            : runHook($, mod, next, (proceed) => Effect.tap(proceed(e), ({ deny }) => (deny === undefined ? SessionState.use(({ theme }) => Ref.set(theme, { standing: next.is('theme.set', e) ? Option.some({ plugin, attributes: e }) : Option.none(), previews: [] })) : Effect.void)));
     });
 };
 

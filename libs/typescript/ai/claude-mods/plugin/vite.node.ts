@@ -9,11 +9,11 @@ import { workspace } from '@rasm/vite/workspace';
 import { exactRegex } from '@rolldown/pluginutils';
 import { Array, Effect, FileSystem, Function, Record, Schema } from 'effect';
 import type { UserConfig } from 'vite';
-import { ModLayout } from '#/plugin/layout';
+import { PluginLayout } from '#/plugin/layout';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const HOOKS = posix.dirname(ModLayout.hooks);
+const HOOKS = posix.dirname(PluginLayout.hooks);
 const PACKAGE = 'package.json';
 const SHELL_PARSERS = { 'sh-syntax': 'lib/common.js', 'sh-syntax/sync': 'lib/sync/processor.js' };
 
@@ -28,8 +28,8 @@ const read = <A>(file: string, content: Schema.Codec<A, string>) => {
     const decode = Schema.decodeEffect(content);
     return (root: string) => FileSystem.FileSystem.use((fs) => fs.readFileString(join(root, file))).pipe(Effect.flatMap(decode));
 };
-const readHooks = read(ModLayout.hooks, HooksManifest);
-const readPlugin = read(ModLayout.manifest, Schema.fromJsonString(Schema.Struct({ types: Schema.optionalKey(Schema.NonEmptyString) })));
+const readHooks = read(PluginLayout.hooks, HooksManifest);
+const readPlugin = read(PluginLayout.manifest, Schema.fromJsonString(Schema.Struct({ types: Schema.optionalKey(Schema.NonEmptyString) })));
 const readPackage = read(PACKAGE, Schema.fromJsonString(Schema.Struct({ files: Schema.String.pipe(Schema.Array, Schema.optionalKey) })));
 
 const readFiles = (root: string) =>
@@ -53,7 +53,7 @@ const modVite = Object.assign(
             assetsInlineLimit: 0,
             chunkSizeWarningLimit: Number.POSITIVE_INFINITY,
             reportCompressedSize: false,
-            rolldownOptions: { input: [], external: [ModLayout.module], output: { chunkFileNames: posix.join(HOOKS, '[name]-[hash].js'), minify: { compress: false, mangle: false, codegen: { removeWhitespace: true } }, topLevelVar: false } },
+            rolldownOptions: { input: [], external: [PluginLayout.module], output: { chunkFileNames: posix.join(HOOKS, '[name]-[hash].js'), minify: { compress: false, mangle: false, codegen: { removeWhitespace: true } }, topLevelVar: false } },
         },
         experimental: { renderBuiltUrl: Function.identity },
         oxc: { jsx: { runtime: 'classic', pragma: 'h', pragmaFrag: 'Fragment', development: false } },
@@ -62,22 +62,22 @@ const modVite = Object.assign(
             buildDefaults(),
             workspace(),
             nxTask({ inputs: [{ runtime: 'claude --version' }] }),
-            emitFiles({ files: (root) => Effect.zipWith(readPlugin(root), readFiles(root), ({ types }, packed) => [[ModLayout.manifest], Array.fromNullishOr(types).map(posix.normalize), packed].filter(Array.isReadonlyArrayNonEmpty).map((include) => ({ include }))) }),
+            emitFiles({ files: (root) => Effect.zipWith(readPlugin(root), readFiles(root), ({ types }, packed) => [[PluginLayout.manifest], Array.fromNullishOr(types).map(posix.normalize), packed].filter(Array.isReadonlyArrayNonEmpty).map((include) => ({ include }))) }),
             {
                 name: '@rasm/claude-mods/plugin/vite.node',
                 sharedDuringBuild: true,
                 buildStart() {
                     const { root } = this.environment.config;
-                    [ModLayout.hooks, PACKAGE].forEach((file) => {
+                    [PluginLayout.hooks, PACKAGE].forEach((file) => {
                         this.addWatchFile(join(root, file));
                     });
                     return Effect.gen({ self: this }, function* () {
                         const hooks = yield* readHooks(root);
                         const [module] = hooks.modules;
                         const { dir, name } = posix.parse(module);
-                        const built = posix.format({ dir, name, ext: '.js' });
-                        this.emitFile({ type: 'chunk', id: join(root, HOOKS, module), fileName: posix.join(HOOKS, built), preserveSignature: 'strict' });
-                        this.emitFile({ type: 'asset', fileName: ModLayout.hooks, source: yield* encodeHooks({ ...hooks, modules: [built] }) });
+                        const entry = posix.format({ dir, name, ext: '.js' });
+                        this.emitFile({ type: 'chunk', id: join(root, HOOKS, module), fileName: posix.join(HOOKS, entry), preserveSignature: 'strict' });
+                        this.emitFile({ type: 'asset', fileName: PluginLayout.hooks, source: yield* encodeHooks({ ...hooks, modules: [entry] }) });
                     }).pipe(Effect.provide(layer), Effect.runPromise);
                 },
                 outputOptions(options) {

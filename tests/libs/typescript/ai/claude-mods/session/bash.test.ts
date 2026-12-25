@@ -2,11 +2,10 @@ import { expect, layer } from '@effect/vitest';
 import { runProcess } from '@rasm/process/run';
 import { DateTime, Effect, FileSystem, Path, Schema } from 'effect';
 import { PluginSession } from '#/plugin-session';
-import { runsAfter } from '#/runs-after';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const { evaluate } = PluginSession;
+const { evaluate, runsAfter } = PluginSession;
 const decodeFailed = Schema.decodeUnknownEffect(Schema.Struct({ value: Schema.Struct({ message: Schema.String, pid: Schema.Int }) }));
 const decodeId = Schema.decodeUnknownEffect(Schema.Struct({ value: Schema.String }));
 
@@ -16,10 +15,10 @@ layer(PluginSession.layer({ plugin: 'shell-plugin' }), { excludeTestServices: tr
     it.effect(
         'runs one simple command, and refuses every other form',
         Effect.fnUntraced(function* () {
-            const refused = ['echo blue; echo green', 'echo blue | cat', 'COLOR=blue echo green', 'echo blue &', '! true', 'if true; then echo blue; fi'];
+            const unsupportedCommands = ['echo blue; echo green', 'echo blue | cat', 'COLOR=blue echo green', 'echo blue &', '! true', 'if true; then echo blue; fi'];
 
             expect(yield* evaluate('Commands.run', 'echo "$(printf blue)"')).toStrictEqual({ value: { code: 0, stdout: 'blue\n' } });
-            expect(yield* Effect.forEach(refused, (source) => evaluate('Commands.run', source))).toMatchObject(refused.map(() => ({ failure: { _tag: 'BadArgument' } })));
+            expect(yield* Effect.forEach(unsupportedCommands, (source) => evaluate('Commands.run', source))).toMatchObject(unsupportedCommands.map(() => ({ failure: { _tag: 'BadArgument' } })));
         }),
     );
 
@@ -35,7 +34,7 @@ layer(PluginSession.layer({ plugin: 'shell-plugin' }), { excludeTestServices: tr
             const hooks = path.join(folder, 'config', 'session-env', value);
             const tomorrow = yield* Effect.map(DateTime.now, DateTime.add({ days: 1 }));
             const later = DateTime.toDate(tomorrow);
-            yield* Effect.forEach([snapshots, hooks], (at) => fs.makeDirectory(at, { recursive: true }));
+            yield* Effect.forEach([snapshots, hooks], (folderPath) => fs.makeDirectory(folderPath, { recursive: true }));
             yield* Effect.forEach(
                 [
                     [path.join(snapshots, 'snapshot-bash-2.sh'), 'newest'],
@@ -92,7 +91,7 @@ layer(PluginSession.layer({ plugin: 'shell-plugin' }), { excludeTestServices: tr
             const source = 'curl --oauth2-bearer cobalt https://example.invalid';
             const line: unknown = expect.stringMatching(/(?:^|\n)exec curl --oauth2-bearer cobalt https:\/\/example\.invalid$/v);
 
-            expect(yield* evaluate('Commands.argumentsOf', source, 'cobalt')).toStrictEqual({ value: { shown: ['-c', line], hidden: ['-c', { secret: line }] } });
+            expect(yield* evaluate('Commands.argumentsOf', source, 'cobalt')).toStrictEqual({ value: { plain: ['-c', line], redacted: ['-c', { secret: line }] } });
         }),
     );
 

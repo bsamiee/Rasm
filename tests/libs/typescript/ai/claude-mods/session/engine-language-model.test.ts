@@ -14,13 +14,13 @@ const THOUGHT = { thinking: 'Dark or light?', signature: 'signed' };
 const media = (type: 'document' | 'image', mediaType: string) => ({ type, source: { type: 'base64', media_type: mediaType, data: PNG } });
 const bytes = { _tag: 'Uint8Array', base64: PNG };
 const file = (mediaType: string, data: Schema.Json = bytes) => ({ type: 'file', mediaType, data });
-const asked = (...content: readonly Schema.Json[]) => [{ role: 'user', content }];
+const userMessage = (...content: readonly Schema.Json[]) => [{ role: 'user', content }];
 
 const Sent = Schema.Struct({ tools: Schema.Array(Schema.Struct({ name: Schema.String })).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))), system: Schema.Array(Schema.Json), messages: Schema.Array(Schema.Struct({ role: Schema.String, content: Schema.Json })) });
-const named = (model: string): unknown => expect.stringContaining(model);
+const idContaining = (model: string): unknown => expect.stringContaining(model);
 const decodeSent = Schema.decodeUnknownEffect(Sent);
 
-class Studio extends Context.Service<Studio>()('@rasm/test-claude-mods/session/language-model.test/Studio', {
+class Studio extends Context.Service<Studio>()('@rasm/test-claude-mods/session/engine-language-model.test/Studio', {
     make: Effect.gen(function* () {
         const [isWaiting, isGone] = yield* Effect.all([Deferred.make<void>(), Deferred.make<void>()]);
         yield* Layer.build(HttpRouter.serve(HttpRouter.add('GET', '/swatch', HttpServerResponse.uint8Array(Uint8Array.fromBase64(PNG))), { disableListenLog: true, disableLogger: true }));
@@ -37,17 +37,17 @@ class Studio extends Context.Service<Studio>()('@rasm/test-claude-mods/session/l
             'Show your document.': show('mcp__sample__swatch', 'application/pdf'),
         };
         const { url, requests } = yield* serveModel(({ unanswered }) => {
-            const said = Object.entries(answers).map(([words, answer]) => ({ at: unanswered.lastIndexOf(words), answer }));
+            const matches = Object.entries(answers).map(([words, answer]) => ({ position: unanswered.lastIndexOf(words), answer }));
             return (
-                said
-                    .filter(({ at }) => at !== -1)
-                    .toSorted((left, right) => left.at - right.at)
+                matches
+                    .filter(({ position }) => position !== -1)
+                    .toSorted((left, right) => left.position - right.position)
                     .at(-1)?.answer ?? Effect.succeed({ text: ['noted'] })
             );
         });
         const { evaluate, prompt } = yield* PluginSession.make({ plugin: 'sample-plugin', env: { ANTHROPIC_BASE_URL: url }, flags: ['--allowedTools', 'mcp__sample__swatch'] });
-        const sent = Queue.clear(requests).pipe(Effect.flatMap(Effect.forEach(({ body }) => decodeSent(body))), Effect.map(Array.map(({ messages, system, tools }) => ({ messages, system: system.slice(1), tools: tools.map(({ name }) => name) }))));
-        return { address, evaluate, isGone, isWaiting, prompt, sent };
+        const sentRequests = Queue.clear(requests).pipe(Effect.flatMap(Effect.forEach(({ body }) => decodeSent(body))), Effect.map(Array.map(({ messages, system, tools }) => ({ messages, system: system.slice(1), tools: tools.map(({ name }) => name) }))));
+        return { address, evaluate, isGone, isWaiting, prompt, sentRequests };
     }),
 }) {}
 
@@ -57,18 +57,18 @@ layer(Layer.effect(Studio, Studio.make).pipe(Layer.provideMerge(Layer.merge(node
     it.effect(
         'carries a tool loop to the API and back whole, its thinking, cache marks, pictures and documents with it',
         Effect.fnUntraced(function* () {
-            const { evaluate, sent } = yield* Studio;
+            const { evaluate, sentRequests } = yield* Studio;
             const prompt = [
                 { role: 'system', content: 'Long rules.', options: { anthropic: { cacheControl: MARK } } },
-                ...asked(
+                ...userMessage(
                     { type: 'text', text: 'Show it.', options: { anthropic: { cacheControl: MARK } } },
                     file('image/png'),
                     { ...file('text/plain', { _tag: 'Uint8Array', base64: btoa('cobalt') }), fileName: 'notes.txt' },
                     { ...file('application/pdf'), options: { anthropic: { documentTitle: 'Colors', documentContext: 'from the archive' } } },
                 ),
             ];
-            const answered = yield* evaluate('LanguageModel.converse', { model: 'sonnet', thinking: true }, prompt, 'auto', 2);
-            const requests = yield* sent;
+            const reply = yield* evaluate('LanguageModel.converse', { model: 'sonnet', thinking: true }, prompt, 'auto', 2);
+            const requests = yield* sentRequests;
             const question = {
                 role: 'user',
                 content: [{ type: 'text', text: 'Show it.', cache_control: MARK }, media('image', 'image/png'), { type: 'document', title: 'notes.txt', source: { type: 'text', media_type: 'text/plain', data: 'cobalt' } }, { ...media('document', 'application/pdf'), title: 'Colors', context: 'from the archive' }],
@@ -76,11 +76,11 @@ layer(Layer.effect(Studio, Studio.make).pipe(Layer.provideMerge(Layer.merge(node
             const shared = { tools: ['swatch'], system: [{ type: 'text', text: 'Long rules.', cache_control: MARK }] };
             const id: unknown = expect.any(String);
 
-            expect(answered).toMatchObject({
+            expect(reply).toMatchObject({
                 value: [
                     { type: 'reasoning', text: THOUGHT.thinking, metadata: { anthropic: { info: { type: 'thinking', signature: THOUGHT.signature } } } },
                     { type: 'tool-call', name: 'swatch' },
-                    { type: 'response-metadata', modelId: named('sonnet') },
+                    { type: 'response-metadata', modelId: idContaining('sonnet') },
                     { type: 'finish', reason: 'tool-calls' },
                     { type: 'tool-result', name: 'swatch', isFailure: false },
                     { type: 'text', text: 'noted' },
@@ -111,33 +111,33 @@ layer(Layer.effect(Studio, Studio.make).pipe(Layer.provideMerge(Layer.merge(node
     it.effect(
         'sends what a file holds where its data is an address or a data URL in words, and a text that mentions an address as it is',
         Effect.fnUntraced(function* () {
-            const { address, evaluate, sent } = yield* Studio;
+            const { address, evaluate, sentRequests } = yield* Studio;
             const text = (data: string) => ({ type: 'document', source: { type: 'text', media_type: 'text/plain', data } });
             const mention = `see ${address} for more`;
-            yield* evaluate('LanguageModel.converse', { model: 'haiku' }, asked(file('text/plain', 'data:text/plain;base64,Z3LDvG4='), file('image/png', `data:image/png;base64,${PNG}`), file('image/png', address), file('text/plain', mention)), 'none');
+            yield* evaluate('LanguageModel.converse', { model: 'haiku' }, userMessage(file('text/plain', 'data:text/plain;base64,Z3LDvG4='), file('image/png', `data:image/png;base64,${PNG}`), file('image/png', address), file('text/plain', mention)), 'none');
 
-            expect(yield* sent).toMatchObject([{ messages: [{ content: [text('grün'), media('image', 'image/png'), media('image', 'image/png'), text(mention)] }] }]);
+            expect(yield* sentRequests).toMatchObject([{ messages: [{ content: [text('grün'), media('image', 'image/png'), media('image', 'image/png'), text(mention)] }] }]);
         }),
     );
 
     it.effect.each([
-        { request: 'no tools', options: {}, prompt: 'Name it.', toolChoice: 'none', tools: [[]], outcome: { value: [{ text: 'noted' }, { modelId: named('haiku') }, { reason: 'stop' }] } },
+        { request: 'no tools', options: {}, prompt: 'Name it.', toolChoice: 'none', tools: [[]], outcome: { value: [{ text: 'noted' }, { modelId: idContaining('haiku') }, { reason: 'stop' }] } },
         { request: 'some of its tools', options: {}, prompt: 'Name it.', toolChoice: { oneOf: ['swatch'] }, tools: [['swatch']], outcome: { value: [{ text: 'noted' }, {}, { reason: 'stop' }] } },
         { request: 'fewer tokens than the answer takes', options: { maxTokens: 7 }, prompt: 'Name it.', toolChoice: 'none', tools: [[]], outcome: { value: [{ text: 'noted' }, {}, { reason: 'length' }] } },
         { request: 'a call of some tool', options: {}, prompt: 'Name it.', toolChoice: 'required', tools: [], outcome: { failure: { _tag: 'InvalidRequestError' } } },
         { request: 'a call of one of some tools', options: {}, prompt: 'Name it.', toolChoice: { oneOf: ['swatch'], mode: 'required' }, tools: [], outcome: { failure: { _tag: 'InvalidRequestError' } } },
-        { request: 'citations', options: {}, prompt: asked({ ...file('application/pdf'), options: { anthropic: { citations: { enabled: true } } } }), toolChoice: 'none', tools: [], outcome: { failure: { _tag: 'InvalidRequestError' } } },
-        { request: 'a title that is no text', options: {}, prompt: asked({ ...file('application/pdf'), options: { anthropic: { documentTitle: 7 } } }), toolChoice: 'none', tools: [], outcome: { failure: { _tag: 'InvalidUserInputError' } } },
-        { request: 'a sound', options: {}, prompt: asked(file('audio/mpeg')), toolChoice: 'none', tools: [], outcome: { failure: { _tag: 'InvalidUserInputError' } } },
+        { request: 'citations', options: {}, prompt: userMessage({ ...file('application/pdf'), options: { anthropic: { citations: { enabled: true } } } }), toolChoice: 'none', tools: [], outcome: { failure: { _tag: 'InvalidRequestError' } } },
+        { request: 'a title that is no text', options: {}, prompt: userMessage({ ...file('application/pdf'), options: { anthropic: { documentTitle: 7 } } }), toolChoice: 'none', tools: [], outcome: { failure: { _tag: 'InvalidUserInputError' } } },
+        { request: 'a sound', options: {}, prompt: userMessage(file('audio/mpeg')), toolChoice: 'none', tools: [], outcome: { failure: { _tag: 'InvalidUserInputError' } } },
     ])(
         'answers a request with $request, or names why no model can',
         Effect.fnUntraced(function* ({ options, prompt, toolChoice, tools, outcome }) {
-            const { evaluate, sent } = yield* Studio;
+            const { evaluate, sentRequests } = yield* Studio;
 
-            const answered = yield* evaluate('LanguageModel.converse', { model: 'haiku', ...options }, prompt, toolChoice);
-            const requests = yield* sent;
+            const reply = yield* evaluate('LanguageModel.converse', { model: 'haiku', ...options }, prompt, toolChoice);
+            const requests = yield* sentRequests;
 
-            expect(answered).toMatchObject(outcome);
+            expect(reply).toMatchObject(outcome);
             expect(requests.map((request) => request.tools)).toStrictEqual(tools);
         }),
     );
@@ -145,20 +145,20 @@ layer(Layer.effect(Studio, Studio.make).pipe(Layer.provideMerge(Layer.merge(node
     it.effect(
         'continues the conversation of the session with all a request can add to it, and refuses what would be lost',
         Effect.fnUntraced(function* () {
-            const { address, evaluate, prompt, sent } = yield* Studio;
-            const question = asked({ type: 'text', text: 'Is it blue?' }, file('image/png', { _tag: 'URL', href: address }));
+            const { address, evaluate, prompt, sentRequests } = yield* Studio;
+            const question = userMessage({ type: 'text', text: 'Is it blue?' }, file('image/png', { _tag: 'URL', href: address }));
             const follow = (options: Schema.Json, toolChoice: string, asking: Schema.Json) => evaluate('LanguageModel.converse', options, asking, toolChoice);
             const early = yield* Effect.all([follow({ from: {} }, 'none', 'Name it.'), evaluate('LanguageModel.text')]);
             yield* prompt('Hello.');
-            yield* sent;
-            const refused = yield* Effect.all([follow({ from: {} }, 'auto', 'Name it.'), follow({}, 'auto', 'Name it.'), follow({}, 'none', question), follow({ model: 'haiku' }, 'none', asked(file('image/png', { _tag: 'URL', href: `${address}/gone` })))]);
-            const unsent = yield* sent;
+            yield* sentRequests;
+            const refusals = yield* Effect.all([follow({ from: {} }, 'auto', 'Name it.'), follow({}, 'auto', 'Name it.'), follow({}, 'none', question), follow({ model: 'haiku' }, 'none', userMessage(file('image/png', { _tag: 'URL', href: `${address}/gone` })))]);
+            const unsent = yield* sentRequests;
             const forked = yield* evaluate('LanguageModel.text');
             const continued = yield* follow({ from: {} }, 'none', [{ role: 'system', content: 'Other rules.' }, ...question]);
-            const requests = yield* sent;
+            const requests = yield* sentRequests;
 
             expect(early).toMatchObject(Array.replicate({ failure: { _tag: 'InvalidUserInputError' } }, 2));
-            expect(refused).toMatchObject(['InvalidRequestError', 'InvalidRequestError', 'InvalidUserInputError', 'InvalidUserInputError'].map((_tag) => ({ failure: { _tag } })));
+            expect(refusals).toMatchObject(['InvalidRequestError', 'InvalidRequestError', 'InvalidUserInputError', 'InvalidUserInputError'].map((_tag) => ({ failure: { _tag } })));
             expect(unsent).toStrictEqual([]);
             expect([forked, continued]).toMatchObject([{ value: { text: 'blue' } }, { value: [{ text: 'noted' }, {}, {}] }]);
             expect(requests.map(({ messages }) => messages.at(-1))).toMatchObject([{ content: 'Choose a color.' }, { content: [{ type: 'text', text: 'Is it blue?' }, media('image', 'image/png')] }]);
@@ -181,11 +181,11 @@ layer(Layer.effect(Studio, Studio.make).pipe(Layer.provideMerge(Layer.merge(node
     it.effect(
         "shows the model a picture its mod's tool answers with, and the result in words where that is no picture",
         Effect.fnUntraced(function* () {
-            const { prompt, sent } = yield* Studio;
+            const { prompt, sentRequests } = yield* Studio;
             const resultOf = (words: string) =>
                 Effect.andThen(
                     prompt(words),
-                    Effect.map(sent, (requests) =>
+                    Effect.map(sentRequests, (requests) =>
                         requests
                             .at(-1)
                             ?.messages.flatMap(({ content }) => Array.ensure(content))

@@ -22,7 +22,7 @@ const session = {
         read: store.get('lease', Schema.Json),
         write: (value: Schema.Json) => store.set('lease', Schema.Json, value),
     })),
-    Rows: Ui.useSync(({ placed }) => ({ read: Effect.flatMap(Stream.runHead(placed), Effect.fromOption) })),
+    Rows: Ui.useSync(({ placedRows }) => ({ read: Effect.flatMap(Stream.runHead(placedRows), Effect.fromOption) })),
     Settings: Effect.succeed({ read: Config.all({ shade: Config.option(Config.String('SHADE')), tone: Config.option(Config.String('TONE')) }).pipe(Effect.map(Record.getSomes)) }),
     Themes: Effect.succeed({
         nested: preview('outer').pipe(Effect.andThen(Effect.scoped(preview('inner'))), Effect.scoped),
@@ -44,7 +44,7 @@ const session = {
                 Option.map((total) => total + amount),
                 Schedule.recurs(tries),
             ),
-        count: (writers: number) => Effect.forEach(Array.range(1, writers), () => store.update('total', Schema.Int, (held) => Option.some(Option.getOrElse(held, () => 0) + 1)), { concurrency: 'unbounded', discard: true }),
+        count: (writers: number) => Effect.forEach(Array.range(1, writers), () => store.update('total', Schema.Int, (total) => Option.some(Option.getOrElse(total, () => 0) + 1)), { concurrency: 'unbounded', discard: true }),
         keep: store.update('total', Schema.Int, () => Option.none()),
         read: store.get('total', Schema.Int),
         set: (value: Schema.Json) => store.set('total', Schema.Json, value),

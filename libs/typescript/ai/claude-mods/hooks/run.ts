@@ -2,8 +2,8 @@ import type { EngineInterface, Next } from 'claude-code';
 import { Effect } from 'effect';
 import { ModError } from '#/errors';
 import type { Dispatch } from '#/host/dispatch';
-import { startRuntime } from '#/host/runtime';
 import type { SessionState } from '#/host/session-state';
+import { startRuntime } from '#/host/start-runtime';
 import type { Mod } from '#/mod';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

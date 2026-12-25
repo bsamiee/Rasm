@@ -1,7 +1,7 @@
-import type { AgentSpawnArgs, Args, ClassifyOptions, CommandSpec, EngineInterface, Frozen, HttpInit, SessionEndReason, ToolSpec, UiLogOptions } from 'claude-code';
+import type { AgentSpawnArgs, Args, ClassifyOptions, CommandSpec, EngineInterface, Frozen, HttpInit, ToolSpec, UiLogOptions } from 'claude-code';
 import { Array, Boolean, Cause, Config, ConfigProvider, Context, Effect, FiberSet, Formatter, flow, HashSet, Option, Predicate, PubSub, Record, Ref, Schema, Struct, SubscriptionRef } from 'effect';
 import { ModError } from '#/errors';
-import type { makeCalls } from '#/host/calls';
+import type { makeCalls } from '#/host/make-calls';
 import { SessionState } from '#/host/session-state';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -13,7 +13,7 @@ const RequestInit = Context.Reference<Omit<HttpInit, 'body' | 'headers' | 'metho
 
 class Engine extends Context.Service<Engine>()('@rasm/claude-mods/session/engine', {
     make: Effect.fnUntraced(function* (calls: ReturnType<typeof makeCalls>, declared: { readonly tools: Specs<ToolSpec>; readonly commands: Specs<CommandSpec>; readonly agents: Specs<Parameters<EngineInterface['agent']['register']>[0]> }) {
-        const { running, completions, endings } = yield* SessionState;
+        const { running, compactions, completions, endings } = yield* SessionState;
         const [background, blockedStops] = yield* Effect.all([FiberSet.make<void, never>(), Ref.make(HashSet.empty<readonly [session: string, agent: string | undefined, reason: string]>())]);
         const [tools, commands] = yield* Effect.all([registerAll(declared.tools, flow(calls.tool.register, Effect.map(Struct.get('tool')))), registerAll(declared.commands, flow(calls.command.register, Effect.map(Struct.get('command'))))], { concurrency: 'unbounded' });
         const agents = yield* registerAll(declared.agents, (spec) => Effect.map(calls.agent.register({ ...spec, ...(spec.tools !== undefined && { tools: spec.tools.map((tool) => tools[tool] ?? tool) }) }), Struct.get('agent')));
@@ -48,11 +48,8 @@ class Engine extends Context.Service<Engine>()('@rasm/claude-mods/session/engine
             },
             session: {
                 ...calls.session,
-                onEnd: <R>(run: (reason: SessionEndReason) => Effect.Effect<unknown, object, R>) =>
-                    Effect.flatMap(Effect.context<R>(), (context) => {
-                        const ending = (reason: SessionEndReason) => run(reason).pipe(Effect.ignore({ log: 'Warn', message: 'work at the end of the session failed' }), Effect.provideContext(context));
-                        return Effect.acquireRelease(Ref.update(endings, HashSet.add(ending)), () => Ref.update(endings, HashSet.remove(ending)));
-                    }),
+                onCompact: addHandler(compactions, 'work after a compaction failed'),
+                onEnd: addHandler(endings, 'work at the end of the session failed'),
                 waitUntil: <A, E, R>(work: Effect.Effect<A, E, R>, { label }: { readonly label: string }) =>
                     Effect.flatMap(FiberSet.runtimePromise(background)<R>(), (run) => {
                         const logged = Effect.catchCause(work, (cause) => Effect.andThen(Effect.logWarning(`${label} failed`, cause), Cause.hasInterruptsOnly(cause) ? Effect.void : log(`${label} failed: ${Cause.prettyErrors(cause).map(Struct.get('message')).join('; ')}`)));
@@ -60,7 +57,7 @@ class Engine extends Context.Service<Engine>()('@rasm/claude-mods/session/engine
                     }),
                 claimStop: ({ session_id, agent_id, stop_hook_active }: Pick<Frozen<Args<'classic.SubagentStop'>>, 'session_id' | 'stop_hook_active'> & { readonly agent_id?: string }, reason: string) => {
                     const claim = [session_id, agent_id, reason] as const;
-                    return Ref.modify(blockedStops, (held) => (stop_hook_active ? [false, held] : [!HashSet.has(held, claim), HashSet.add(held, claim)]));
+                    return Ref.modify(blockedStops, (claims) => (stop_hook_active ? [false, claims] : [!HashSet.has(claims, claim), HashSet.add(claims, claim)]));
                 },
             },
             turn: { ...calls.turn, isRunning: (agentId?: string) => Effect.map(SubscriptionRef.get(running), HashSet.has(agentId)), running: SubscriptionRef.changes(running) },
@@ -91,6 +88,14 @@ class Engine extends Context.Service<Engine>()('@rasm/claude-mods/session/engine
 const decodeLaunched = Schema.decodeUnknownEffect(Launched);
 const flag = Config.Boolean();
 const readFlag = (value: string | undefined) => Effect.option(flag.parse(ConfigProvider.fromUnknown(value)));
+
+const addHandler =
+    <A>(handlers: Ref.Ref<HashSet.HashSet<(fact: A) => Effect.Effect<void>>>, message: string) =>
+    <R>(run: (fact: A) => Effect.Effect<unknown, object, R>) =>
+        Effect.flatMap(Effect.context<R>(), (context) => {
+            const handler = (fact: A) => run(fact).pipe(Effect.ignore({ log: 'Warn', message }), Effect.provideContext(context));
+            return Effect.acquireRelease(Ref.update(handlers, HashSet.add(handler)), () => Ref.update(handlers, HashSet.remove(handler)));
+        });
 
 const registerAll = <Spec extends object>(specs: Record.ReadonlyRecord<string, Spec>, register: (spec: NoInfer<Spec> & { readonly name: string }) => Effect.Effect<string, ModError>) =>
     Effect.forEach(

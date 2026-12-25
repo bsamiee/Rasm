@@ -1,8 +1,8 @@
 import type { EngineInterface, Next, ToolSpec } from 'claude-code';
 import { Cause, Context, Effect, Function, Layer, ManagedRuntime, MutableRef, Option, Record, type Scope, Struct } from 'effect';
 import { Tool } from 'effect/ai';
-import { makeCalls } from '#/host/calls';
 import { Dispatch } from '#/host/dispatch';
+import { makeCalls } from '#/host/make-calls';
 import { hostServices } from '#/host/services';
 import { SessionState } from '#/host/session-state';
 import type { Mod } from '#/mod';
@@ -36,21 +36,21 @@ function startRuntime<A, S>($: EngineInterface, mod: Mod<A, S>) {
             Layer.provideMerge(SessionState.layer),
             Layer.provideMerge(hostServices(calls, MutableRef.get(mod.options))),
         );
-        const own = Effect.gen(function* () {
+        const services = Effect.gen(function* () {
             const modContext = yield* Layer.build(layer);
-            const dispatch = yield* Effect.updateContext(Dispatch.make(mod.declared), (held: Context.Context<Mod<never>['Services'] | Scope.Scope | SessionState>) => Context.merge(held, modContext));
+            const dispatch = yield* Effect.updateContext(Dispatch.make(mod.declared), (hostContext: Context.Context<Mod<never>['Services'] | Scope.Scope | SessionState>) => Context.merge(hostContext, modContext));
             return Context.add(modContext, Dispatch, dispatch);
         });
-        const started = own.pipe(Layer.effectContext, Layer.provideMerge(host), ManagedRuntime.make);
-        MutableRef.set(mod.runtime, Option.some(started));
-        started
+        const managed = services.pipe(Layer.effectContext, Layer.provideMerge(host), ManagedRuntime.make);
+        MutableRef.set(mod.runtime, Option.some(managed));
+        managed
             .context()
             .catch(() => {
-                MutableRef.compareAndSet(mod.runtime, Option.some(started), Option.none());
-                return started.dispose();
+                MutableRef.compareAndSet(mod.runtime, Option.some(managed), Option.none());
+                return managed.dispose();
             })
             .catch(Function.constVoid);
-        return started;
+        return managed;
     });
     return <X, E>({ event, signal }: Partial<Pick<Next, 'signal'>> & Pick<Next, 'event'>, effect: Effect.Effect<X, E, Dispatch | Mod<A, S>['Services'] | SessionState>): Promise<X> =>
         runtime

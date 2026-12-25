@@ -6,7 +6,6 @@ import { runProcess } from '@rasm/process/run';
 import { Array, Deferred, Effect, FileSystem, Layer, Path, PathFilter, Queue, Schema, Stream } from 'effect';
 import { HttpRouter, HttpServer, HttpServerRequest, HttpServerResponse } from 'effect/http';
 import { PluginSession } from '#/plugin-session';
-import { runsAfter } from '#/runs-after';
 import { organizeFiles } from '#/sample-plugin/hooks/organize-files';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -15,7 +14,7 @@ const TRANSFER = 4 * 1024 * 1024;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const { evaluate } = PluginSession;
+const { evaluate, runsAfter } = PluginSession;
 const decodeId = Schema.decodeUnknownEffect(Schema.Struct({ value: Schema.FiniteFromString }));
 const decodeText = Schema.decodeUnknownEffect(Schema.Struct({ value: Schema.String }));
 const files = Effect.all([FileSystem.FileSystem, Path.Path, PluginSession]);
@@ -79,8 +78,8 @@ layer(Layer.merge(PluginSession.layer({ plugin: 'sample-plugin', env: { OLD: 'gr
             const [fs, path, { folder }] = yield* files;
             const tree = path.join(folder, 'tree');
             const outside = path.join(folder, 'outside');
-            yield* Effect.forEach([path.join(tree, 'nested'), outside], (at) => fs.makeDirectory(at, { recursive: true }));
-            yield* Effect.forEach([path.join(tree, 'nested', 'leaf'), path.join(outside, 'kept')], (at) => fs.writeFileString(at, 'blue'));
+            yield* Effect.forEach([path.join(tree, 'nested'), outside], (directory) => fs.makeDirectory(directory, { recursive: true }));
+            yield* Effect.forEach([path.join(tree, 'nested', 'leaf'), path.join(outside, 'kept')], (file) => fs.writeFileString(file, 'blue'));
             yield* fs.symlink(outside, path.join(tree, 'link'));
 
             expect(yield* evaluate('Files.remove', tree, { recursive: true })).toStrictEqual({});
@@ -248,10 +247,10 @@ layer(Layer.merge(PluginSession.layer({ plugin: 'sample-plugin', env: { OLD: 'gr
 
             const kinds = ['bytes', 'stream', 'form'];
             const form: unknown = expect.stringMatching(/^multipart\/form-data \d{3}$/v);
-            const sent = yield* Effect.forEach(kinds, (kind) => Effect.all([evaluate('Http.send', `${address}/size`, kind, kind === 'form' ? 11 : TRANSFER), evaluate('Http.send', `${address}/size`, kind, TRANSFER + 1)]));
+            const replies = yield* Effect.forEach(kinds, (kind) => Effect.all([evaluate('Http.send', `${address}/size`, kind, kind === 'form' ? 11 : TRANSFER), evaluate('Http.send', `${address}/size`, kind, TRANSFER + 1)]));
             const unencodable = yield* evaluate('Http.raw', `${address}/size`);
 
-            expect(sent).toMatchObject([
+            expect(replies).toMatchObject([
                 [{ value: `application/octet-stream ${TRANSFER}` }, { failure: { _tag: 'EncodeError' } }],
                 [{ value: `application/octet-stream ${TRANSFER}` }, { failure: { _tag: 'EncodeError' } }],
                 [{ value: form }, { failure: { _tag: 'EncodeError' } }],
@@ -269,8 +268,8 @@ layer(Layer.merge(PluginSession.layer({ plugin: 'sample-plugin', env: { OLD: 'gr
         Effect.fnUntraced(function* () {
             const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
             const socket = path.join(yield* fs.makeTempDirectoryScoped(), 'server.sock');
-            const served = serve(HttpRouter.add('GET', '/color', HttpServerResponse.text('cobalt')));
-            yield* Layer.build(Layer.provide(served, layerServer(createServer, { path: socket })));
+            const routes = serve(HttpRouter.add('GET', '/color', HttpServerResponse.text('cobalt')));
+            yield* Layer.build(Layer.provide(routes, layerServer(createServer, { path: socket })));
 
             expect(yield* evaluate('Http.get', 'http://localhost/color', { socketPath: socket })).toMatchObject({ value: { status: 200, body: 'cobalt' } });
         }, Effect.provide(nodeServices)),
