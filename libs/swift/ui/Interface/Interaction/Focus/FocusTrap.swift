@@ -138,28 +138,21 @@ private struct FocusTrapModifier: ViewModifier {
 }
 
 private struct FocusTrapRepresentable<Root: View>: NSViewRepresentable {
-    struct HostedContent: View {
-        let root: Root
-        let environment: EnvironmentValues
-
-        var body: some View { root.environment(\.self, environment) }
-    }
-
     let content: Root
     let isActive: Bool
     let restoreStack: FocusRestoreStack?
     let allowsRestoration: @MainActor () -> Bool
 
-    func makeNSView(context: Context) -> Host { Host(rootView: HostedContent(root: content, environment: context.environment)) }
+    func makeNSView(context: Context) -> Host { Host(rootView: HostedContent(content, environment: context.environment)) }
 
     func updateNSView(_ view: Host, context: Context) {
-        view.rootView = HostedContent(root: content, environment: context.environment)
+        view.update(content, environment: context.environment, transaction: context.transaction)
         view.configure(isActive: isActive, restoreStack: restoreStack, allowsRestoration: allowsRestoration)
     }
 
     static func dismantleNSView(_ view: Host, coordinator _: Void) { view.deactivate() }
 
-    final class Host: NSHostingView<HostedContent> {
+    final class Host: NSHostingView<HostedContent<Root>> {
         private struct Activation {
             enum InitialFocus { case pending, attempting, settled }
 
