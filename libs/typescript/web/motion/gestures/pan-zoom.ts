@@ -1,4 +1,5 @@
-import { Duration, Effect, FiberHandle, MutableRef, Number, Option, Record, Schema } from 'effect';
+import { CoordinateSpace } from '@rasm/web-interaction/coordinate-space';
+import { Duration, Effect, FiberHandle, Function, MutableRef, Number, Option, Record, Schema } from 'effect';
 import { Mount } from 'effect/ui';
 import { addPinchListeners, cancelFrame, type FrameData, frame, motionValue, type PanInfo, type PinchInfo, type Process, time } from 'motion-dom';
 import { attach } from '#/attach';
@@ -43,6 +44,7 @@ const inside = (limits: typeof RubberBand.Limits.Type) => Number.clamp({ minimum
 const stream = attach<typeof Args.Type, typeof Event.Type>(
     Effect.fnUntraced(function* ({ node, latest, emit }) {
         const signal = yield* Effect.abortSignal;
+        const space = new CoordinateSpace(node);
         const schedule = yield* FiberHandle.makeRuntime<never>();
         const pending = MutableRef.make(Option.none<typeof Change.Type>());
         const coasting = MutableRef.make(Option.none<Process>());
@@ -51,10 +53,6 @@ const stream = attach<typeof Args.Type, typeof Event.Type>(
         const pinches = () => {
             const { scale = true, rotate = false } = latest();
             return scale || rotate;
-        };
-        const local = (x: number, y: number) => {
-            const { left, top } = node.getBoundingClientRect();
-            return { x: x - left, y: y - top };
         };
         const preview = (change: typeof Change.Type) => {
             MutableRef.set(pending, Option.some(change));
@@ -84,7 +82,7 @@ const stream = attach<typeof Args.Type, typeof Event.Type>(
             MutableRef.set(coasting, Option.some(frame.update(glide, true)));
         };
         const press = (down: PointerEvent) => {
-            const moved = ({ offset, velocity }: PanInfo) => preview(Change.make({ origin: local(down.clientX, down.clientY), delta: offset, velocity }));
+            const moved = ({ offset, velocity }: PanInfo) => preview(Change.make({ origin: Pan.toLocal(space, { x: down.clientX, y: down.clientY }), delta: offset, velocity }));
             settle();
             return {
                 moved,
@@ -98,6 +96,7 @@ const stream = attach<typeof Args.Type, typeof Event.Type>(
         };
         const pan = yield* Pan.listen({
             node,
+            space: Function.constant(space),
             latest,
             press,
             pinches,
@@ -110,7 +109,7 @@ const stream = attach<typeof Args.Type, typeof Event.Type>(
         const pinch = ({ type }: globalThis.Event, { point, offset, scale, rotate }: PinchInfo) => {
             const { wheelSpeed = 1, scale: scales = true, rotate: turns = false } = latest();
             const factor = type === 'wheel' ? scale ** wheelSpeed : scale;
-            preview(Change.make({ origin: local(point.x - offset.x, point.y - offset.y), delta: offset, factor: scales ? factor : 1, angle: turns ? (rotate * Math.PI) / 180 : 0 }));
+            preview(Change.make({ origin: Pan.toLocal(space, { x: point.x - offset.x, y: point.y - offset.y }), delta: Pan.toLocal(space, { ...offset, w: 0 }), factor: scales ? factor : 1, angle: turns ? (rotate * Math.PI) / 180 : 0 }));
         };
         yield* Effect.acquireRelease(
             Effect.sync(() =>
@@ -149,8 +148,8 @@ const stream = attach<typeof Args.Type, typeof Event.Type>(
             const { deltaX, deltaY, deltaMode, clientX, clientY, ctrlKey, metaKey } = event;
             const { scroll = { x: { minimum: 0, maximum: 0 }, y: { minimum: 0, maximum: 0 } }, disabled = false } = latest();
             const unit = deltaMode === WheelEvent.DOM_DELTA_PAGE ? node.clientHeight : 1;
-            const delta = { x: -deltaX * unit, y: -deltaY * unit };
-            const { origin, delta: before } = Option.getOrElse(MutableRef.get(pending), () => Change.make({ origin: local(clientX, clientY) }));
+            const delta = Pan.toLocal(space, { x: -deltaX * unit, y: -deltaY * unit, w: 0 });
+            const { origin, delta: before } = Option.getOrElse(MutableRef.get(pending), () => Change.make({ origin: Pan.toLocal(space, { x: clientX, y: clientY }) }));
             const starts = !disabled && Option.isNone(MutableRef.get(pending)) && (inside(scroll.x)(delta.x) !== 0 || inside(scroll.y)(delta.y) !== 0);
             const taken = !ctrlKey && !metaKey && scrolling.pipe(MutableRef.updateAndGet(Option.orElseSome(() => starts)), Option.contains(true));
             if (taken) {
@@ -182,7 +181,7 @@ const stream = attach<typeof Args.Type, typeof Event.Type>(
             'click',
             (event) => {
                 if (event.detail > 0 && Pan.lands(node, event, latest())) {
-                    emit(Event.cases.Tapped.make({ point: local(event.clientX, event.clientY), count: event.detail }));
+                    emit(Event.cases.Tapped.make({ point: Pan.toLocal(space, { x: event.clientX, y: event.clientY }), count: event.detail }));
                 }
             },
             { signal },

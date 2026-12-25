@@ -1,4 +1,4 @@
-import { Array, Effect, Function, MutableRef, Record, Schema } from 'effect';
+import { Array, Effect, Function, MutableRef, Order, Record, Schema } from 'effect';
 import { Mount, Renderer } from 'effect/ui';
 import { attach } from '#/attach';
 import type { Pan } from '#/gestures/pan';
@@ -33,8 +33,9 @@ const measure = (node: HTMLElement, selector = ':scope > *'): ReadonlyMap<string
     const panels = [...node.querySelectorAll<HTMLElement>('[data-collapse]')].filter(({ parentElement }) => parentElement?.closest('[data-layout-transition]') === node);
     const lifted = new Set(node.querySelectorAll(':scope [popover], :scope [popover] *'));
     const shown = [...new Set([...node.querySelectorAll<HTMLElement>(selector), ...panels])].filter((element) => element.checkVisibility() && !lifted.has(element));
+    const stays = (element: HTMLElement) => element.closest('[data-ending-style]') === null;
     return new Map(
-        shown.map((element) => {
+        Array.sortWith(shown, stays, Order.Boolean).map((element) => {
             const drawn = element.getBoundingClientRect();
             const { width, height } = element.matches(`[${SIZE}='surface']`) ? { width: element.offsetWidth, height: element.offsetHeight } : drawn;
             return [element.dataset['layoutId'] ?? element, { element, left: drawn.left - origin.left, right: drawn.right - origin.right, top: drawn.top - origin.top, width, height, shown: element.matches('[data-collapse][data-layout-pinned]') ? 0 : height }];

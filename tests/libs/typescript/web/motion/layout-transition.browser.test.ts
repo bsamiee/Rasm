@@ -98,6 +98,20 @@ it.effect(
 );
 
 it.effect(
+    'moves the marker from the tile that stays while a tile that leaves still draws one of its own',
+    Effect.fnUntraced(function* () {
+        const { box, list, tile, moves } = yield* open(LayoutTransitionCases.reorder, 'system');
+        const copy = Object.assign(document.createElement('li'), { innerHTML: tile('Plan').innerHTML });
+        copy.toggleAttribute('data-ending-style', true);
+        list.append(copy);
+        yield* press('Detail');
+        yield* moves.seek({ elapsed: 0 });
+
+        assert.deepStrictEqual(box(tile('Detail').querySelector('[role="img"]') ?? list), [0, 56, 100, 4]);
+    }),
+);
+
+it.effect(
     'holds a leaving tile where it stood while the others close the gap',
     Effect.fnUntraced(function* () {
         const { list, box, tile, moves } = yield* open(LayoutTransitionCases.reorder, 'system');

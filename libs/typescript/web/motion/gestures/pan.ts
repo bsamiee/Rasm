@@ -1,3 +1,4 @@
+import type { CoordinateSpace } from '@rasm/web-interaction/coordinate-space';
 import { Effect, Function, MutableRef, Record, Result, Schema } from 'effect';
 import { Renderer } from 'effect/ui';
 import { type PanInfo, PanSession, time } from 'motion-dom';
@@ -18,7 +19,7 @@ const Args = Schema.Struct({
 });
 
 interface Press {
-    readonly started?: () => void;
+    readonly started?: (slack: typeof Point.Type) => void;
     readonly moved: (pan: PanInfo) => void;
     readonly released: (pan: PanInfo) => void;
     readonly cancelled: (hasMoved: boolean) => void;
@@ -39,11 +40,18 @@ const take = (event: globalThis.Event, mine: boolean) => {
     taken?.stopImmediatePropagation();
 };
 
+const toLocal = (space: CoordinateSpace, point: DOMPointInit): typeof Point.Type => {
+    const { x, y } = space.fromClient().transformPoint(point);
+    return { x, y };
+};
+
 const Pan = Object.assign(Args, {
     Point,
     lands,
+    toLocal,
     listen: Effect.fnUntraced(function* ({
         node,
+        space,
         latest,
         press,
         pinches = Function.constFalse,
@@ -51,8 +59,9 @@ const Pan = Object.assign(Args, {
         dropped = Function.constVoid,
     }: {
         readonly node: HTMLElement;
+        readonly space: () => CoordinateSpace;
         readonly latest: () => typeof Args.Type & { readonly pan?: boolean };
-        readonly press: (down: PointerEvent) => Press;
+        readonly press: (down: PointerEvent, box: CoordinateSpace) => Press;
         readonly pinches?: () => boolean;
         readonly holds?: () => boolean;
         readonly dropped?: () => void;
@@ -75,10 +84,11 @@ const Pan = Object.assign(Args, {
             dropped();
         };
         const start = (down: PointerEvent) => {
-            const { axis, threshold } = latest();
-            const { started, moved, released, cancelled } = press(down);
+            const { axis, threshold = 3 } = latest();
+            const box = space();
+            const { started, moved, released, cancelled } = press(down, box);
             const free = MutableRef.make(axis);
-            const along = (point: typeof Point.Type) => Record.map({ x: point.x, y: point.y }, (value, each) => ((MutableRef.get(free) ?? each) === each ? value : 0));
+            const along = (point: typeof Point.Type) => Record.map(toLocal(box, { ...point, w: 0 }), (value, each) => ((MutableRef.get(free) ?? each) === each ? value : 0));
             contextWindow.addEventListener(
                 'pointerup',
                 ({ pageX, pageY }) => {
@@ -89,13 +99,15 @@ const Pan = Object.assign(Args, {
             const session = new PanSession(
                 down,
                 {
-                    onStart: (_, { offset: { x, y } }) => {
+                    onStart: (_, { offset }) => {
+                        const { x, y } = toLocal(box, { ...offset, w: 0 });
+                        const share = Math.min(1, threshold / (Math.hypot(offset.x, offset.y) || 1));
                         const dominant = Math.abs(x) >= Math.abs(y) ? 'x' : 'y';
                         MutableRef.set(free, axis === 'dominant' ? dominant : axis);
                         MutableRef.set(dragged, down.pointerId);
                         node.toggleAttribute('data-dragging', true);
                         Result.try(() => node.setPointerCapture(down.pointerId));
-                        started?.();
+                        started?.(Record.map(along(offset), (value) => value * share));
                     },
                     onMove: (_, pan) => moved({ ...pan, offset: along(pan.offset), velocity: along(pan.velocity) }),
                     onEnd: ({ type }, pan) => {
@@ -106,7 +118,7 @@ const Pan = Object.assign(Args, {
                     },
                     resumeAnimation: cancel,
                 },
-                { element: node, contextWindow, ...(threshold !== undefined && { distanceThreshold: threshold }) },
+                { element: node, contextWindow, distanceThreshold: threshold },
             );
             MutableRef.set(held, { session, cancelled });
         };

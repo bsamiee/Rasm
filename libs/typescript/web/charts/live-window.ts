@@ -90,14 +90,14 @@ class LiveWindow<Row> {
         const correction = arrived ? Math.max(0, -ahead) : 0;
         const lead = arrived ? Math.max(0, ahead) : state.lead - waits;
         const owed = missed === 0 ? correction : Math.min(advancedClock + correction - state.clock, this.#window);
-        const currentLag = state.lag.sample(time, transition);
-        const lag = owed === 0 ? state.lag : MotionValue.make({ from: currentLag.value + owed, to: 0, velocity: currentLag.velocity, startTime: time });
+        const currentLag = state.lag.sample(time);
+        const lag = owed === 0 ? state.lag : MotionValue.make({ from: currentLag.value + owed, to: 0, velocity: currentLag.velocity, startTime: time, transition });
         return restarts ? this.start(time, stopped) : this.#settle({ ...state, time, paused: null, stopped, clock: advancedClock + correction, lead, newest: this.#newest, lag }, time, { transition, hasMotion });
     }
 
-    frame({ time, clock, lag, span, low, high, latest }: typeof State.Type, transition: Transition) {
+    frame({ time, clock, lag, span, low, high, latest }: typeof State.Type) {
         const { x, y } = this.#feed;
-        const read = (value: MotionValue) => value.sample(time ?? 0, transition).value;
+        const read = (value: MotionValue) => value.sample(time ?? 0).value;
         const now = clock - read(lag);
         const since = now - Math.exp(read(span));
         const end = DateTime.toDateUtc(DateTime.makeUnsafe(now));
@@ -127,7 +127,7 @@ class LiveWindow<Row> {
             const { value = MotionValue.rest(to), trend } = state.latest[name] ?? {};
             return { value: toward(value, to), trend: this.#trend(line, trend) };
         });
-        const settled = [...Object.values(axes), ...Object.values(latest).map(({ value }) => value)].every((value) => value.sample(time, transition).settled);
+        const settled = [...Object.values(axes), ...Object.values(latest).map(({ value }) => value)].every((value) => value.sample(time).settled);
         const running = hasMotion ? 'scrolling' : 'stepping';
         return State.make({ ...state, ...axes, latest, pace: settled ? running : 'moving' });
     }
