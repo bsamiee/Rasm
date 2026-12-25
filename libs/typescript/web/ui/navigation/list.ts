@@ -60,9 +60,10 @@ const findCurrentPage = <Msg, R>(links: readonly NavigationList<Msg, R>[], curre
 
 // --- [STATE] ---------------------------------------------------------------------------
 
+const isFollowedInPanel = ({ altKey, ctrlKey, metaKey, shiftKey, target }: MouseEvent): boolean => !(altKey || ctrlKey || metaKey || shiftKey) && target instanceof Element && target.closest('[popover] a[href]') !== null;
+
 const ClosePanels = Mount.makeStream('NavigationListClosePanels', { args: { current: Schema.optional(Schema.String) } }, (node: HTMLElement, _, changes) =>
-    changes.pipe(
-        Stream.drop(1),
+    Stream.merge(changes.pipe(Stream.drop(1)), Stream.fromEventListener<MouseEvent>(node, 'click').pipe(Stream.filter(isFollowedInPanel))).pipe(
         Stream.runForEach(() => Effect.sync(() => node.querySelectorAll<HTMLElement>(':popover-open').forEach((panel) => panel.hidePopover()))),
         Stream.fromEffectDrain,
     ),

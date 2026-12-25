@@ -92,6 +92,16 @@ it.live.each([
 );
 
 it.live(
+    'closes a panel once its link to a section of the same page was followed',
+    Effect.fnUntraced(function* () {
+        yield* openCase(NavigationListCases.bar);
+        yield* press('button', 'Tools');
+        yield* press('link', 'Downloads');
+        yield* Effect.promise(() => expect.element(findLink('Downloads')).not.toBeInTheDocument());
+    }),
+);
+
+it.live(
     'names the last step of a path as the page shown',
     Effect.fnUntraced(function* () {
         const { container } = yield* openCase(NavigationListCases.path);

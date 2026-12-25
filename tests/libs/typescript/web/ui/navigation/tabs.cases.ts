@@ -56,6 +56,7 @@ const NavigationTabsCases = Case.make(Documents, {
     disabled: { props: { names: ['Plan', 'Section', 'Detail'], disabled: 'Section', presentation: 'tray' } },
     longest: { props: { names: ['Plan', 'Section', 'Detail'], height: 'longest' } },
     twelve: { props: { names: ['Site', 'Ground', 'First', 'Second', 'Roof', 'North', 'East', 'South', 'West', 'Stair', 'Window', 'Joint'] } },
+    twelvePersian: { props: { names: ['Site', 'Ground', 'First', 'Second', 'Roof', 'North', 'East', 'South', 'West', 'Stair', 'Window', 'Joint'], dir: 'rtl' } },
     persian: { props: { names: ['نقشه', 'برش', 'جزئیات'], dir: 'rtl', presentation: 'tray' } },
 } as const);
 

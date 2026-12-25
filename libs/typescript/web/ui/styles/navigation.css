@@ -238,6 +238,8 @@
             mask-image: linear-gradient(to right, transparent, currentcolor var(--fade-start), currentcolor calc(100% - var(--fade-end)), transparent);
             animation: tabs-fade linear both;
             animation-timeline: scroll(self inline);
+
+            &:dir(rtl) { mask-image: linear-gradient(to left, transparent, currentcolor var(--fade-start), currentcolor calc(100% - var(--fade-end)), transparent); }
         }
 
         [part~='Tabs-tab'] {

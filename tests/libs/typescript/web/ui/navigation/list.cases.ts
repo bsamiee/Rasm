@@ -53,6 +53,7 @@ const links = [
         links: [
             { label: 'Terrain', href: '/tools/terrain' },
             { label: 'Terrace', href: '/tools/ter' },
+            { label: 'Downloads', href: '#downloads' },
         ],
     },
     { label: 'Prices', href: '/prices', disabled: 'Opens in spring' },

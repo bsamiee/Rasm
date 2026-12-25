@@ -358,7 +358,7 @@
         font-size: var(--text--1);
         line-height: 1.25;
         white-space: nowrap;
-        background: var(--color-accent-tint);
+        background: color-mix(in oklab, var(--color-canvas) 88%, var(--color-accent-fill));
         border-inline-start: 3px solid var(--color-accent-border);
         border-radius: calc(var(--radius-control) / 2);
 

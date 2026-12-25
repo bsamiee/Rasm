@@ -94,3 +94,14 @@ it.live(
         yield* isSelected('برش');
     }),
 );
+
+it.live.each([
+    { state: NavigationTabsCases.twelve, side: 'right' },
+    { state: NavigationTabsCases.twelvePersian, side: 'left' },
+] as const)('fades the tabs out at the $side, where more follow', ({ state, side }) =>
+    Effect.gen(function* () {
+        yield* openCase(state);
+        const { maskImage } = getComputedStyle(page.getByRole('tablist').element());
+        assert.include(maskImage, `to ${side}`);
+    }),
+);
