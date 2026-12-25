@@ -1,7 +1,9 @@
+internal import Algorithms
 internal import CasePathsCore
 internal import CustomDump
 internal import Foundation
 internal import OrderedCollections
+internal import PropertyBased
 internal import SwiftUI
 internal import Testing
 
@@ -10,6 +12,9 @@ internal import Testing
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct SplitTreeTests {
+    private static let window = CGRect(x: 0, y: 0, width: 100, height: 100)
+    private static let column = SplitTree(pane: "A").inserting("B", relativeTo: "A", placement: .trailing, ratio: 0.25).inserting("C", relativeTo: "B", placement: .bottom, ratio: 0.2)
+
     @Test func equalizingManyPanesPreservesEachPanesShare() {
         let count = 12
         let tree = (1..<count).reduce(SplitTree(pane: 0)) { tree, pane in tree.inserting(pane, relativeTo: pane - 1, placement: .trailing) }
@@ -18,45 +23,61 @@ struct SplitTreeTests {
         #expect(frames.values.allSatisfy { abs($0.width - 100) < 1e-6 })
     }
 
-    @Test func splitTreeMutationsEqualizeZoomAndPreserveNormalizedArea() throws {
-        var tree = SplitTree<String>(pane: "A")
-        tree = tree.inserting("B", relativeTo: "A", placement: .trailing, ratio: 0.7)
-        tree = tree.inserting("C", relativeTo: "B", placement: .bottom, ratio: 0.2)
-        #expect(tree.leaves == ["A", "B", "C"])
-        let pathToC = tree.path(to: "C")
-        #expect(pathToC == [.second, .second])
-        #expect(tree.path(to: "Z") == nil)
+    @Test func anyEditsLeaveEachPaneItsOwnPartOfTheWindow() async {
+        await propertyCheck(
+            input: Gen.int(in: 0...399).array(of: 1...20),
+            perform: { codes in
+                let (tree, panes) = codes.enumerated().reduce((SplitTree(pane: 0), [0])) { state, step in
+                    let (tree, panes) = state
+                    let place = step.element / 4 % panes.count
+                    let placement = SplitPlacement.allCases[step.element % 4]
+                    let position = [.trailing, .bottom].contains(placement) ? place + 1 : place
+                    return step.element < 300 || panes.count == 1
+                        ? (
+                            tree.inserting(step.offset + 1, relativeTo: panes[place], placement: placement, ratio: Double(step.element) / 400),
+                            Array(panes[..<position]) + [step.offset + 1] + Array(panes[position...])
+                        ) : (tree.removing(panes[place]), panes.filter { pane in pane != panes[place] })
+                }
+                let window = CGRect(x: 0, y: 0, width: 1000, height: 800)
+                let frames = tree.normalizedFrames(in: window)
+                expectNoDifference(Array(frames.keys), panes)
+                #expect(abs(frames.values.reduce(0) { area, frame in area + frame.width * frame.height } - 800_000) < 1e-3)
+                #expect(frames.values.filter { frame in !window.insetBy(dx: -1e-6, dy: -1e-6).contains(frame) } == [])
+                let shared = frames.values.combinations(ofCount: 2).map { pair in pair[0].intersection(pair[1]) }
+                #expect(shared.filter { overlap in overlap.width * overlap.height > 1e-3 } == [])
+            }, sourceLocation: #Testing::sourceLocation)
+    }
 
-        let equalized = tree.equalized()
-        let frames = equalized.normalizedFrames()
-        expectNoDifference(frames.count, 3)
-        let totalArea = frames.values.reduce(0.0) { sum, rect in sum + Double(rect.width * rect.height) }
-        #expect(abs(totalArea - 1) < 0.001)
-        let frameA = try #require(frames["A"])
-        let frameB = try #require(frames["B"])
-        let frameC = try #require(frames["C"])
-        #expect(abs(frameA.width - 0.5) < 0.01)
-        #expect(abs(frameB.width - 0.5) < 0.01)
-        #expect(abs(frameC.height - 0.5) < 0.01)
-        let horizontal = SplitTree(pane: "A").inserting("B", relativeTo: "A", placement: .trailing).inserting("C", relativeTo: "B", placement: .trailing).equalized()
-        #expect(horizontal.normalizedFrames().values.allSatisfy { frame in abs(frame.width - 1.0 / 3.0) < 0.01 })
+    @Test func panesStackedInAColumnCountAsOneWhenTheirRowIsEvened() {
+        let frames = Self.column.equalized().normalizedFrames(in: Self.window)
+        expectNoDifference(frames, ["A": CGRect(x: 0, y: 0, width: 50, height: 100), "B": CGRect(x: 50, y: 0, width: 50, height: 50), "C": CGRect(x: 50, y: 50, width: 50, height: 50)])
+    }
 
-        let zoomed = equalized.settingZoom("B")
-        #expect(tree.hasSameTopology(as: equalized))
-        #expect(!equalized.hasSameTopology(as: zoomed))
-        #expect(!equalized.hasSameTopology(as: equalized.swapping("A", with: "B")))
-        #expect(!equalized.hasSameTopology(as: equalized.removing("C")))
-        let zoomedFrames = zoomed.normalizedFrames()
-        expectNoDifference(zoomedFrames.count, 1)
-        expectNoDifference(zoomedFrames["B"], SplitTree<String>.unitBounds)
+    @Test func newRatiosKeepTheTopologyOfATreeAndEveryOtherEditChangesIt() {
+        let tree = Self.column
+        let edits = [tree.equalized(), tree.settingZoom("B"), tree.swapping("A", with: "B"), tree.removing("C")]
+        expectNoDifference(edits.map { edit in tree.hasSameTopology(as: edit) }, [true, false, false, false])
+    }
 
-        let encoded = try JSONEncoder().encode(zoomed)
-        let decoded = try JSONDecoder().decode(SplitTree<String>.self, from: encoded)
-        expectNoDifference(decoded, zoomed)
+    @Test func aZoomedPaneFillsTheWindowUntilItIsRemoved() {
+        let zoomed = Self.column.settingZoom("B")
+        expectNoDifference(zoomed.normalizedFrames(in: Self.window), ["B": Self.window])
+        expectNoDifference(zoomed.removing("B").normalizedFrames(in: Self.window), ["A": CGRect(x: 0, y: 0, width: 25, height: 100), "C": CGRect(x: 25, y: 0, width: 75, height: 100)])
+    }
 
-        let afterRemovingZoomed = zoomed.removing("B")
-        expectNoDifference(afterRemovingZoomed.zoomedPane, nil)
-        expectNoDifference(afterRemovingZoomed.leaves, ["A", "C"])
+    @Test func aStoredTreeReadsBackWithItsRatiosZoomAndCollapsedPane() throws {
+        let inner = try #require(Self.column.root.split?.second.split?.id)
+        let tree = Self.column.resizing(splitID: inner, ratio: 0.2, collapsedBranch: .second).settingZoom("A")
+        expectNoDifference(try JSONDecoder().decode(SplitTree<String>.self, from: JSONEncoder().encode(tree)), tree)
+    }
+
+    @Test(arguments: [("A", [.first]), ("C", [.second, .second]), ("Z", nil)] as [(String, [SplitTree<String>.Branch]?)]) func aPathLeadsFromTheWindowToItsPane(
+        pane: String, path: [SplitTree<String>.Branch]?
+    ) { expectNoDifference(Self.column.path(to: pane), path) }
+
+    @Test(arguments: [("A", ["A", "D", "B", "C"]), ("B", ["A", "B", "C"])]) func aSplitItsOwnerForbidsLeavesTheTreeAsItIs(target: String, panes: [String]) {
+        let split = Self.column.inserting("D", relativeTo: target, placement: .trailing) { pane, _ in pane == "A" }
+        expectNoDifference(split.leaves, panes)
     }
 
     @Test func splitTreeSpatialNeighborFindsAdjacentPanesAcrossTSplit() {
@@ -73,18 +94,16 @@ struct SplitTreeTests {
         expectNoDifference(offsetTree.neighbor(of: "origin", direction: .right), "overlapping")
     }
 
-    @Test func reopeningAHiddenTabRestoresItsGroupAndPreservesNavigation() throws {
-        let first = WorkbenchTab("Notes")
-        let second = WorkbenchTab("Preview", kind: .preview)
+    @Test func openingATabOfAHiddenGroupShowsThatGroupAndStepsBackToTheTabBefore() throws {
+        let (notes, preview) = (WorkbenchTab("Notes"), WorkbenchTab("Preview", kind: .preview))
         let tree = SplitTree(pane: 1).inserting(2, relativeTo: 1, placement: .bottom)
-        let layout = try #require(WorkbenchTabLayout(window: WorkbenchLayout(tree), groups: [1: WorkbenchTabGroup(), 2: WorkbenchTabGroup([first, second])]))
-        let hidden = layout.replacingWindow(WorkbenchLayout(tree.removing(2)))
-        let reopened = hidden.opening(second, in: 1)
-        expectNoDifference(reopened.window.activePane, 2)
-        expectNoDifference(reopened.window.tree.leaves, [1, 2])
-        expectNoDifference(reopened.groups[1]?.tabs, [])
-        expectNoDifference(reopened.groups[2]?.selected, second)
-        expectNoDifference(reopened.stepping(.back, in: 2)?.groups[2]?.selected, first)
+        let layout = try #require(WorkbenchTabLayout(window: WorkbenchLayout(tree), groups: [1: WorkbenchTabGroup(), 2: WorkbenchTabGroup([notes, preview])]))
+        let opened = layout.replacingWindow(WorkbenchLayout(tree.removing(2))).opening(preview, in: 1)
+        expectNoDifference(opened.window.tree.leaves, [1, 2])
+        expectNoDifference(opened.groups.mapValues(\.tabs), [1: [], 2: [notes, preview]])
+        expectNoDifference(opened.window.activePane, 2)
+        let back = try #require(opened.stepping(.back, in: 2))
+        expectNoDifference([opened, back].map { layout in layout.groups[2]?.selected }, [preview, notes])
     }
 
     @Test(arguments: [(false, ["Plan", "Draft"]), (true, ["Draft"])]) func closingManyTabsLeavesTheOneThatWasAskedAndEveryPinnedOne(following: Bool, closes: [String]) {
