@@ -43,3 +43,14 @@ public import System
     case readBack(HostQuery, UInt64)
     case reserved(HostQuery, uid_t)
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension HostQuery {
+    func check(size: Int, expected: Int) throws(HostError) {
+        switch size {
+        case expected: ()
+        case let read: throw .size(self, expected: expected, read: read)
+        }
+    }
+}
