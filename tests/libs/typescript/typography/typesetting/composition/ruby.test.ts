@@ -1,5 +1,5 @@
 import { it } from '@effect/vitest';
-import { syntheticFont } from '@rasm/testing/synthetic-font';
+import { sampleFont } from '@rasm/testing/sample-font';
 import { Line } from '@rasm/typography/composition/line';
 import { Paragraph } from '@rasm/typography/composition/paragraph';
 import { Ruby } from '@rasm/typography/composition/ruby';
@@ -14,7 +14,7 @@ import { Digest } from 'effect/crypto';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const RUBY_FONT = syntheticFont({
+const RUBY_FONT = sampleFont({
     glyphs: [
         { name: 'A', unicode: 0x41, advance: 500, right: 500, top: 700 },
         { name: 'B', unicode: 0x42, advance: 500, right: 500, top: 700 },

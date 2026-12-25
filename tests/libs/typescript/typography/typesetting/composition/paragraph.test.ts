@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { assert, it } from '@effect/vitest';
-import { syntheticFont } from '@rasm/testing/synthetic-font';
+import { sampleFont } from '@rasm/testing/sample-font';
 import { Paragraph } from '@rasm/typography/composition/paragraph';
 import { Face } from '@rasm/typography/font/face';
 import { FontStack } from '@rasm/typography/font/stack';
@@ -44,7 +44,7 @@ it.layer(FACE_LAYER, { excludeTestServices: true })('Paragraph composition', (me
         Effect.fnUntraced(function* () {
             const face = yield* Face.open(
                 Face.Source.make({
-                    data: syntheticFont({
+                    data: sampleFont({
                         family: 'BreakProbe',
                         glyphs: [
                             { name: 'A', unicode: 0x41, advance: 500, right: 400, top: 700 },
@@ -161,7 +161,7 @@ it.layer(FACE_LAYER, { excludeTestServices: true })('Paragraph composition', (me
         Effect.fnUntraced(function* (kashida) {
             const arabic = yield* Face.open(
                 Face.Source.make({
-                    data: syntheticFont({
+                    data: sampleFont({
                         family: 'ArabicProbe',
                         glyphs: [
                             { name: 'space', unicode: 0x20, advance: 250, right: 0, top: 0 },

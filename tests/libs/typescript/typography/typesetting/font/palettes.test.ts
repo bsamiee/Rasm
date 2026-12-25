@@ -1,6 +1,6 @@
 import { assert, it } from '@effect/vitest';
 import { Color } from '@rasm/color/color';
-import { syntheticFont } from '@rasm/testing/synthetic-font';
+import { sampleFont } from '@rasm/testing/sample-font';
 import { Face } from '@rasm/typography/font/face';
 import { Effect, Layer, Option } from 'effect';
 import { Digest } from 'effect/crypto';
@@ -14,12 +14,12 @@ const GREEN = Color.of(SRGB, [0, 1, 0]);
 const YELLOW = Color.of(SRGB, [1, 1, 0]);
 const WHITE = Color.of(SRGB, [1, 1, 1]);
 const LABELLED = Face.Source.make({
-    data: syntheticFont(
-        {},
-        { names: { 1: 'Palettes', 2: 'Regular', 6: 'Palettes-Regular', 256: 'Daylight', 257: 'Ink', 258: 'Accent' }, tables: { CPAL: [1, 2, 2, 4, 0, 28, 0, 2, 0, 44, 0, 52, 0, 56, Uint8Array.of(0, 0, 0xff, 0xff, 0xff, 0, 0, 0xff, 0, 0xff, 0, 0xff, 0, 0xff, 0xff, 0xff), 0, 1, 0, 2, 256, 0xff_ff, 257, 258] } },
-    ),
+    data: sampleFont({
+        names: { 1: 'Palettes', 2: 'Regular', 6: 'Palettes-Regular', 256: 'Daylight', 257: 'Ink', 258: 'Accent' },
+        tables: { CPAL: [1, 2, 2, 4, 0, 28, 0, 2, 0, 44, 0, 52, 0, 56, Uint8Array.of(0, 0, 0xff, 0xff, 0xff, 0, 0, 0xff, 0, 0xff, 0, 0xff, 0, 0xff, 0xff, 0xff), 0, 1, 0, 2, 256, 0xff_ff, 257, 258] },
+    }),
 });
-const GRAYS = Face.Source.make({ data: syntheticFont({ palettes: [['#000000'], ['#ffffff']] }) });
+const GRAYS = Face.Source.make({ data: sampleFont({ palettes: [['#000000'], ['#ffffff']] }) });
 const FACE_LAYER = Layer.provideMerge(Face.layer(2), Digest.layerWebCrypto);
 
 // --- [TESTS] ---------------------------------------------------------------------------

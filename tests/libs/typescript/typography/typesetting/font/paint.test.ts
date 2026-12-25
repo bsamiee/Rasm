@@ -1,7 +1,7 @@
 import { gzipSync } from 'node:zlib';
 import { assert, it } from '@effect/vitest';
 import { Color } from '@rasm/color/color';
-import { syntheticFont } from '@rasm/testing/synthetic-font';
+import { sampleFont } from '@rasm/testing/sample-font';
 import { Face } from '@rasm/typography/font/face';
 import { Paint } from '@rasm/typography/font/paint';
 import { Path } from '@rasm/vector/path';
@@ -21,7 +21,7 @@ const GLYPHS = [
     { name: 'D', unicode: 0x44, advance: 625, right: 500, top: 750 },
 ];
 const LAYERED = Face.Source.make({
-    data: syntheticFont({
+    data: sampleFont({
         glyphs: GLYPHS,
         palettes: [
             ['#ff0000', '#0000ff'],
@@ -43,7 +43,7 @@ const A_OUTLINE = Path.fromPolygons([[Point.of(0, 0), Point.of(0.5, 0), Point.of
 const B_OUTLINE = Path.fromPolygons([[Point.of(0.125, 0), Point.of(0.25, 0), Point.of(0.25, 0.5), Point.of(0.125, 0.5), Point.of(0.125, 0)]]);
 const FACE_LAYER = Layer.provideMerge(Face.layer(4), Digest.layerWebCrypto);
 
-const documented = (stored: Uint8Array) => Face.Source.make({ data: syntheticFont({ glyphs: GLYPHS }, { tables: { 'SVG ': [0, 0, 10, 0, 0, 1, 1, 1, 0, 14, 0, stored.byteLength, stored] } }) });
+const documented = (stored: Uint8Array) => Face.Source.make({ data: sampleFont({ glyphs: GLYPHS, tables: { 'SVG ': [0, 0, 10, 0, 0, 1, 1, 1, 0, 14, 0, stored.byteLength, stored] } }) });
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

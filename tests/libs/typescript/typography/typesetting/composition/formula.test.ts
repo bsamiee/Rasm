@@ -1,5 +1,5 @@
 import { assert, it } from '@effect/vitest';
-import { syntheticFont } from '@rasm/testing/synthetic-font';
+import { sampleFont } from '@rasm/testing/sample-font';
 import { Formula } from '@rasm/typography/composition/formula';
 import { Face } from '@rasm/typography/font/face';
 import { MathTable } from '@rasm/typography/font/math';
@@ -41,19 +41,17 @@ const MATH_CONSTANTS: Partial<Record.ReadonlyRecord<keyof typeof MathConstant, n
     RADICAL_RULE_THICKNESS: 125,
     RADICAL_EXTRA_ASCENDER: 125,
 };
-const MATH_FONT = syntheticFont(
-    {
-        glyphs: [
-            { name: 'italicX', unicode: 0x1_d4_65, advance: 500, right: 500, top: 500, bottom: -125 },
-            { name: 'italicB', unicode: 0x1_d4_4f, advance: 500, right: 500, top: 875, bottom: -125 },
-            { name: 'one', unicode: 0x31, advance: 375, right: 375, top: 750, bottom: -125 },
-            { name: 'two', unicode: 0x32, advance: 500, right: 500, top: 625, bottom: -125 },
-            { name: 'plus', unicode: 0x2b, advance: 750, right: 750, top: 625, bottom: 125 },
-            { name: 'radical', unicode: 0x22_1a, advance: 750, right: 750, top: 875, bottom: -125 },
-        ],
-    },
-    { tables: { MATH: [1, 0, 10, 0, 0, ...Record.toEntries(MathConstant).flatMap(([name, index]) => (index <= MathConstant.DISPLAY_OPERATOR_MIN_HEIGHT || index === MathConstant.RADICAL_DEGREE_BOTTOM_RAISE_PERCENT ? [MATH_CONSTANTS[name] ?? 0] : [MATH_CONSTANTS[name] ?? 0, 0]))] } },
-);
+const MATH_FONT = sampleFont({
+    glyphs: [
+        { name: 'italicX', unicode: 0x1_d4_65, advance: 500, right: 500, top: 500, bottom: -125 },
+        { name: 'italicB', unicode: 0x1_d4_4f, advance: 500, right: 500, top: 875, bottom: -125 },
+        { name: 'one', unicode: 0x31, advance: 375, right: 375, top: 750, bottom: -125 },
+        { name: 'two', unicode: 0x32, advance: 500, right: 500, top: 625, bottom: -125 },
+        { name: 'plus', unicode: 0x2b, advance: 750, right: 750, top: 625, bottom: 125 },
+        { name: 'radical', unicode: 0x22_1a, advance: 750, right: 750, top: 875, bottom: -125 },
+    ],
+    tables: { MATH: [1, 0, 10, 0, 0, ...Record.toEntries(MathConstant).flatMap(([name, index]) => (index <= MathConstant.DISPLAY_OPERATOR_MIN_HEIGHT || index === MathConstant.RADICAL_DEGREE_BOTTOM_RAISE_PERCENT ? [MATH_CONSTANTS[name] ?? 0] : [MATH_CONSTANTS[name] ?? 0, 0]))] },
+});
 const FACE_LAYER = Layer.provideMerge(Face.layer(32), Digest.layerWebCrypto);
 const MATH_TABLE = Face.open(Face.Source.make({ data: MATH_FONT })).pipe(Effect.flatMap((face) => Effect.fromOption(MathTable.of(face))));
 const POSITION_ORDER = Order.Struct({ x: Order.Number, y: Order.Number });

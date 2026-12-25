@@ -1,5 +1,5 @@
 import { assert, it } from '@effect/vitest';
-import { syntheticFont } from '@rasm/testing/synthetic-font';
+import { sampleFont } from '@rasm/testing/sample-font';
 import { Face } from '@rasm/typography/font/face';
 import { MathTable } from '@rasm/typography/font/math';
 import { Array, Effect, Layer, Option, Record } from 'effect';
@@ -34,7 +34,7 @@ const STATED = new Map([
 ]);
 
 const table = (constants: ReadonlyMap<number, number>) =>
-    Face.open(Face.Source.make({ data: syntheticFont({ family: 'Stretchy', glyphs: GLYPHS }, { tables: { MATH: [1, 0, 10, 224, 306, ...Array.makeBy(107, (word) => constants.get(word) ?? 0), ...GLYPH_INFO, ...VARIANTS] } }) })).pipe(Effect.flatMap((face) => Effect.fromOption(MathTable.of(face))));
+    Face.open(Face.Source.make({ data: sampleFont({ family: 'Stretchy', glyphs: GLYPHS, tables: { MATH: [1, 0, 10, 224, 306, ...Array.makeBy(107, (word) => constants.get(word) ?? 0), ...GLYPH_INFO, ...VARIANTS] } }) })).pipe(Effect.flatMap((face) => Effect.fromOption(MathTable.of(face))));
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -42,7 +42,7 @@ it.layer(FACE_LAYER, { excludeTestServices: true })('MathTable', (methods) => {
     methods.effect(
         'reads no math table from a face lacking MATH',
         Effect.fnUntraced(function* () {
-            assert.deepStrictEqual(MathTable.of(yield* Face.open(Face.Source.make({ data: syntheticFont() }))), Option.none());
+            assert.deepStrictEqual(MathTable.of(yield* Face.open(Face.Source.make({ data: sampleFont() }))), Option.none());
         }),
     );
 

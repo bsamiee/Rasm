@@ -1,5 +1,5 @@
 import { assert, it } from '@effect/vitest';
-import { syntheticFont } from '@rasm/testing/synthetic-font';
+import { sampleFont } from '@rasm/testing/sample-font';
 import { CharacterSets } from '@rasm/typography/font/character-sets';
 import { Face } from '@rasm/typography/font/face';
 import { Effect, Layer, Schema } from 'effect';
@@ -84,7 +84,7 @@ it.layer(FACE_LAYER, { excludeTestServices: true })('CharacterSets', (methods) =
     ] as const)(
         'partitions $characters into clusters the face covers whole and the rest',
         Effect.fnUntraced(function* ({ characters, covered, missing }) {
-            const { covered: held, missing: lacking } = CharacterSets.make({ sets: { Latin: new Set(characters) } }).coverage(yield* Face.open(Face.Source.make({ data: syntheticFont() })));
+            const { covered: held, missing: lacking } = CharacterSets.make({ sets: { Latin: new Set(characters) } }).coverage(yield* Face.open(Face.Source.make({ data: sampleFont() })));
             assert.deepStrictEqual([held.sets, lacking.sets], [{ Latin: new Set(covered) }, { Latin: new Set(missing) }]);
         }),
     );

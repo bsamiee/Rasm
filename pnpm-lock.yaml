@@ -450,6 +450,9 @@ catalogs:
     '@orama/stopwords':
       specifier: 3.1.18
       version: 3.1.18
+    '@ot-builder/io-bin-sfnt':
+      specifier: 1.8.1
+      version: 1.8.1
     '@oxlint/plugins':
       specifier: 1.99.0
       version: 1.99.0
@@ -7308,6 +7311,9 @@ importers:
 
   tests/support/typescript/testing:
     dependencies:
+      '@ot-builder/io-bin-sfnt':
+        specifier: 'catalog:'
+        version: 1.8.1
       '@peculiar/ssh':
         specifier: 'catalog:'
         version: 3.0.0
@@ -10363,6 +10369,27 @@ packages:
   '@orama/stopwords@3.1.18':
     resolution: {integrity: sha512-W8V7m7RnCme+99OmKl/xs5rf6OUhFpr0aPGVmPrXzTLSg4ZqSbRY2euS2S/lgjjYi/0NhEWqwoq8nDY6Ihx4EA==}
     engines: {node: '>= 20.0.0'}
+
+  '@ot-builder/bin-util@1.8.1':
+    resolution: {integrity: sha512-q0iUo4BtJ/FO6vw9fYXmucO0vKpPy+yecRGGobo8psHBaOGT/34Sdw8e6TerLXWQdrSvqHhi+MUCHumGmfVfJQ==}
+
+  '@ot-builder/common-impl@1.8.1':
+    resolution: {integrity: sha512-qpPaKkEwNDt7L71bjJMA/BlgYszHtIwk90UkSRaRzKLTrQff798dOOp7V8UCQi8VJ3yxyghpZfPbubeg1yL2+Q==}
+
+  '@ot-builder/errors@1.8.1':
+    resolution: {integrity: sha512-OYe9Y35dNnI8Qd2cylo/EFF9QPT8r/soOZqPRuAJVj02SSsjInDB4BmuLy5YbMekJjFWHN4+JqUJFo0Wfqasuw==}
+
+  '@ot-builder/io-bin-sfnt@1.8.1':
+    resolution: {integrity: sha512-+rvAMsIva3DEYzM4C51rpYK09TLLqhtNQ7IKArB5bqt9pa5AqpI2ud24GF7aqVPpuSvfMqS9JAup44dHhSi0yQ==}
+
+  '@ot-builder/ot-sfnt@1.8.1':
+    resolution: {integrity: sha512-TsXw4v17kpa3P4oW53dXXXlRL6Z3kTsSIHYkp7nrgq5NmWtQdDADzXASI/YEveBCtBwb7J87Mcb7yDqYhB66Zw==}
+
+  '@ot-builder/prelude@1.8.1':
+    resolution: {integrity: sha512-fz7tee5OVQ3W19swlppERdzWlNdGpNqkpcuZwS+0QP+7K0MA7OK36YLyGZybLTwoHSsnb47CD1mh074sAFCWKA==}
+
+  '@ot-builder/primitive@1.8.1':
+    resolution: {integrity: sha512-kb/BOpJCwsuk9s/9+jIdAvkL/JSGDEJv20TeT3cZcvs/06oHch9/7KEM+vJvXf/sjn0cbXd/4EIupaZbRBHeyw==}
 
   '@oxc-parser/binding-android-arm-eabi@0.162.0':
     resolution: {integrity: sha512-zQPzW27l3cG4C35bgQRErvfJnpeeO3A0Aj8raXQMH7619SS+Wjlg+m3hB2QQXGPrGP+ea3ZyAI9YLwXcwP3aBA==}
@@ -19641,6 +19668,49 @@ snapshots:
       - web-tree-sitter
 
   '@orama/stopwords@3.1.18': {}
+
+  '@ot-builder/bin-util@1.8.1':
+    dependencies:
+      '@ot-builder/common-impl': 1.8.1
+      '@ot-builder/errors': 1.8.1
+      '@ot-builder/prelude': 1.8.1
+      tslib: 2.9.1
+
+  '@ot-builder/common-impl@1.8.1':
+    dependencies:
+      '@ot-builder/prelude': 1.8.1
+      tslib: 2.9.1
+
+  '@ot-builder/errors@1.8.1':
+    dependencies:
+      tslib: 2.9.1
+
+  '@ot-builder/io-bin-sfnt@1.8.1':
+    dependencies:
+      '@ot-builder/bin-util': 1.8.1
+      '@ot-builder/common-impl': 1.8.1
+      '@ot-builder/errors': 1.8.1
+      '@ot-builder/ot-sfnt': 1.8.1
+      '@ot-builder/prelude': 1.8.1
+      '@ot-builder/primitive': 1.8.1
+      tslib: 2.9.1
+
+  '@ot-builder/ot-sfnt@1.8.1':
+    dependencies:
+      '@ot-builder/prelude': 1.8.1
+      '@ot-builder/primitive': 1.8.1
+      tslib: 2.9.1
+
+  '@ot-builder/prelude@1.8.1':
+    dependencies:
+      tslib: 2.9.1
+
+  '@ot-builder/primitive@1.8.1':
+    dependencies:
+      '@ot-builder/bin-util': 1.8.1
+      '@ot-builder/errors': 1.8.1
+      '@ot-builder/prelude': 1.8.1
+      tslib: 2.9.1
 
   '@oxc-parser/binding-android-arm-eabi@0.162.0':
     optional: true

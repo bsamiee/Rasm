@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { assert, it } from '@effect/vitest';
-import { syntheticFont } from '@rasm/testing/synthetic-font';
+import { sampleFont } from '@rasm/testing/sample-font';
 import { Face } from '@rasm/typography/font/face';
 import { Subset } from '@rasm/typography/font/subset';
 import { Array, Effect, Layer, Option, Order, Struct } from 'effect';
@@ -123,7 +123,7 @@ it.layer(SERVICES, { excludeTestServices: true })('Subset', (methods) => {
     ] as const)(
         'slices the code points $codePoints by Script_Extensions of the letters the face holds into CSS unicode-range lists',
         Effect.fnUntraced(function* ({ codePoints, slices }) {
-            const face = yield* opened(syntheticFont({ family: 'Scripts', glyphs: codePoints.map((unicode) => ({ name: `u${unicode.toString(16)}`, unicode, advance: 600, right: 500, top: 700 })) }));
+            const face = yield* opened(sampleFont({ family: 'Scripts', glyphs: codePoints.map((unicode) => ({ name: `u${unicode.toString(16)}`, unicode, advance: 600, right: 500, top: 700 })) }));
             assert.sameDeepMembers<(typeof slices)[number] | ReturnType<typeof Subset.slices>[number]>(Subset.slices(face), [...slices]);
         }),
     );

@@ -1,5 +1,5 @@
 import { assert, it } from '@effect/vitest';
-import { syntheticFont } from '@rasm/testing/synthetic-font';
+import { sampleFont } from '@rasm/testing/sample-font';
 import { Paragraph } from '@rasm/typography/composition/paragraph';
 import { Verse } from '@rasm/typography/composition/verse';
 import { Face } from '@rasm/typography/font/face';
@@ -12,7 +12,7 @@ import { Digest } from 'effect/crypto';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const FONT = syntheticFont({
+const FONT = sampleFont({
     glyphs: [
         { name: 'A', unicode: 0x41, advance: 500, right: 400, top: 700 },
         { name: 'space', unicode: 0x20, advance: 250, right: 0, top: 0 },

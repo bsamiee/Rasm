@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { assert, it } from '@effect/vitest';
-import { syntheticFont } from '@rasm/testing/synthetic-font';
+import { sampleFont } from '@rasm/testing/sample-font';
 import { Face } from '@rasm/typography/font/face';
 import { Variations } from '@rasm/typography/font/variations';
 import { CharacterStyle } from '@rasm/typography/style/character';
@@ -12,13 +12,10 @@ import { Digest } from 'effect/crypto';
 const INTER = Face.Source.make({ data: readFileSync(new URL(import.meta.resolve('@fontsource-variable/inter/files/inter-latin-wght-normal.woff2'))) });
 const GOOGLE_SANS_FLEX = Face.Source.make({ data: readFileSync(new URL(import.meta.resolve('@fontsource-variable/google-sans-flex/files/google-sans-flex-latin-full-normal.woff2'))) });
 const AXIS_VALUES = Face.Source.make({
-    data: syntheticFont(
-        {},
-        {
-            names: { 1: 'Axis Values', 2: 'Regular', 6: 'AxisValues-Regular', 256: 'Weight', 257: 'Italic', 260: 'Regular', 261: 'Bold', 262: 'Roman', 263: 'Bold Italic', 264: 'Light', 299: 'Normal' },
-            tables: { STAT: [1, 1, 8, 2, 0, 20, 5, 0, 36, 299, 'wght', 256, 0, 'ital', 257, 1, 10, 22, 42, 58, 78, 1, 0, 2, 260, 400, 0, 2, 0, 0, 261, 700, 0, 650, 0, 750, 0, 3, 1, 2, 262, 0, 0, 1, 0, 4, 2, 0, 263, 0, 700, 0, 1, 1, 0, 1, 0, 1, 264, 300, 0] },
-        },
-    ),
+    data: sampleFont({
+        names: { 1: 'Axis Values', 2: 'Regular', 6: 'AxisValues-Regular', 256: 'Weight', 257: 'Italic', 260: 'Regular', 261: 'Bold', 262: 'Roman', 263: 'Bold Italic', 264: 'Light', 299: 'Normal' },
+        tables: { STAT: [1, 1, 8, 2, 0, 20, 5, 0, 36, 299, 'wght', 256, 0, 'ital', 257, 1, 10, 22, 42, 58, 78, 1, 0, 2, 260, 400, 0, 2, 0, 0, 261, 700, 0, 650, 0, 750, 0, 3, 1, 2, 262, 0, 0, 1, 0, 4, 2, 0, 263, 0, 700, 0, 1, 1, 0, 1, 0, 1, 264, 300, 0] },
+    }),
 });
 const FACE_LAYER = Layer.provideMerge(Face.layer(3), Digest.layerWebCrypto);
 

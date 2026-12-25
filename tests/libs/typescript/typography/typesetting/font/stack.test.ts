@@ -1,5 +1,5 @@
 import { assert, it } from '@effect/vitest';
-import { syntheticFont } from '@rasm/testing/synthetic-font';
+import { sampleFont } from '@rasm/testing/sample-font';
 import { Face } from '@rasm/typography/font/face';
 import { FontStack } from '@rasm/typography/font/stack';
 import { CharacterStyle } from '@rasm/typography/style/character';
@@ -9,7 +9,7 @@ import { Digest } from 'effect/crypto';
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const FACE_LAYER = Layer.provideMerge(Face.layer(64), Digest.layerWebCrypto);
-const CAPITALS = syntheticFont({
+const CAPITALS = sampleFont({
     family: 'Capitals',
     glyphs: [
         { name: 'zero', unicode: 0x30, advance: 500, right: 400, top: 700 },
@@ -17,7 +17,7 @@ const CAPITALS = syntheticFont({
         { name: 'B', unicode: 0x42, advance: 600, right: 500, top: 700 },
     ],
 });
-const MINUSCULES = syntheticFont({
+const MINUSCULES = sampleFont({
     family: 'Minuscules',
     glyphs: [
         { name: 'zero', unicode: 0x30, advance: 625, right: 500, top: 700 },
@@ -30,8 +30,8 @@ const PICTOGRAPHS = [
     { name: 'heart', unicode: 0x27_64, advance: 800, right: 700, top: 700 },
     { name: 'grinning', unicode: 0x1_f6_00, advance: 900, right: 800, top: 800 },
 ];
-const OUTLINED = syntheticFont({ family: 'Outlined', glyphs: PICTOGRAPHS });
-const COLORED = syntheticFont({
+const OUTLINED = sampleFont({ family: 'Outlined', glyphs: PICTOGRAPHS });
+const COLORED = sampleFont({
     family: 'Colored',
     glyphs: PICTOGRAPHS,
     palettes: [['#ff0000']],
@@ -43,7 +43,7 @@ const COLORED = syntheticFont({
 
 const opened = (data: Uint8Array) => Face.open(Face.Source.make({ data }));
 const TEXT_STACK = Effect.map(Effect.all([opened(CAPITALS), opened(MINUSCULES)]), ([capitals, minuscules]) => FontStack.of([capitals], [minuscules]));
-const styled = ({ weight = 400, width = 5, italic = 0 }: { readonly weight?: number; readonly width?: number; readonly italic?: number }) => syntheticFont({}, { tables: { 'OS/2': Array.makeBy(39, (word) => ({ 2: weight, 3: width, 31: italic })[word] ?? 0) } });
+const styled = ({ weight = 400, width = 5, italic = 0 }: { readonly weight?: number; readonly width?: number; readonly italic?: number }) => sampleFont({ tables: { 'OS/2': Array.makeBy(39, (word) => ({ 2: weight, 3: width, 31: italic })[word] ?? 0) } });
 const matched = Effect.fnUntraced(function* (faces: Array.NonEmptyReadonlyArray<Parameters<typeof styled>[0]>, request: Parameters<typeof CharacterStyle.make>[0]) {
     const [{ face, synthesis }] = FontStack.of(yield* Effect.forEach(faces, (style) => opened(styled(style)))).match(CharacterStyle.make(request));
     return { face: Struct.pick(face, ['weight', 'width', 'italic']), synthesis };

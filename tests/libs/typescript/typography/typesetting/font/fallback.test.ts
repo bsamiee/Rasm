@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { assert, it } from '@effect/vitest';
-import { syntheticFont } from '@rasm/testing/synthetic-font';
+import { sampleFont } from '@rasm/testing/sample-font';
 import { Face } from '@rasm/typography/font/face';
 import { FontFallback } from '@rasm/typography/font/fallback';
 import { Effect, ErrorReporter, Layer } from 'effect';
@@ -18,10 +18,10 @@ it.layer(FACE_LAYER, { excludeTestServices: true })('FontFallback overrides', (m
         'solves FontFallback size-adjust and vertical metric overrides and rejects unmapped text',
         Effect.fnUntraced(function* () {
             const inter = yield* Face.open(Face.Source.make({ data: INTER_WOFF2 }));
-            const probe = yield* Face.open(Face.Source.make({ data: syntheticFont() }));
+            const probe = yield* Face.open(Face.Source.make({ data: sampleFont() }));
             const local = yield* Face.open(
                 Face.Source.make({
-                    data: syntheticFont({
+                    data: sampleFont({
                         family: 'FallbackProbe',
                         glyphs: [
                             { name: 'A', unicode: 0x41, advance: 300, right: 250, top: 700 },

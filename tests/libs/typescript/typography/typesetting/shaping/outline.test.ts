@@ -1,5 +1,5 @@
 import { assert, it } from '@effect/vitest';
-import { syntheticFont } from '@rasm/testing/synthetic-font';
+import { sampleFont } from '@rasm/testing/sample-font';
 import { Face } from '@rasm/typography/font/face';
 import { Outline } from '@rasm/typography/shaping/outline';
 import { ShapedText } from '@rasm/typography/shaping/shaped-text';
@@ -20,16 +20,14 @@ const SCRIPT_METRICS = new Map([
     [12, 375],
 ]);
 const RECTANGLES = Face.Source.make({
-    data: syntheticFont(
-        {
-            glyphs: [
-                { name: 'A', unicode: 0x41, advance: 625, right: 500, top: 750 },
-                { name: 'B', unicode: 0x42, advance: 375, left: 125, right: 250, top: 500 },
-                { name: 'a', unicode: 0x61, advance: 500, left: 125, right: 375, top: 500 },
-            ],
-        },
-        { tables: { kern: [0, 1, 0, 20, 1, 1, 6, 0, 0, 1, 2, -250], 'OS/2': Array.makeBy(39, (word) => SCRIPT_METRICS.get(word) ?? 0) } },
-    ),
+    data: sampleFont({
+        glyphs: [
+            { name: 'A', unicode: 0x41, advance: 625, right: 500, top: 750 },
+            { name: 'B', unicode: 0x42, advance: 375, left: 125, right: 250, top: 500 },
+            { name: 'a', unicode: 0x61, advance: 500, left: 125, right: 375, top: 500 },
+        ],
+        tables: { kern: [0, 1, 0, 20, 1, 1, 6, 0, 0, 1, 2, -250], 'OS/2': Array.makeBy(39, (word) => SCRIPT_METRICS.get(word) ?? 0) },
+    }),
 });
 const FACE_LAYER = Layer.provideMerge(Face.layer(1), Digest.layerWebCrypto);
 const rectangle = ([left, bottom, right, top]: readonly [number, number, number, number]) => [Point.of(left, bottom), Point.of(right, bottom), Point.of(right, top), Point.of(left, top), Point.of(left, bottom)];

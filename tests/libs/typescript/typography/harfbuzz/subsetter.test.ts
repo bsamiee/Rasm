@@ -1,5 +1,5 @@
 import { assert, it, vi } from '@effect/vitest';
-import { syntheticFont } from '@rasm/testing/synthetic-font';
+import { sampleFont } from '@rasm/testing/sample-font';
 import { Effect, Schema } from 'effect';
 import { Blob } from 'harfbuzzjs';
 import source subsetModule from 'harfbuzzjs/engine/harfbuzz-subset.wasm';
@@ -10,7 +10,7 @@ import { Subsetter } from 'harfbuzzjs/subsetter';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const SOURCE = syntheticFont();
+const SOURCE = sampleFont();
 const instantiate = Effect.promise(() => Subsetter.instantiate(subsetModule));
 const owned = <A extends Disposable>(acquire: () => A | undefined) => Effect.sync(acquire).pipe(Effect.flatMap(Effect.fromNullishOr), Effect.acquireDisposable);
 
@@ -61,7 +61,7 @@ it.effect(
         const subsetter = yield* instantiate;
         const input = yield* owned(() => subsetter.createInput());
         input.set(SubsetSets.UNICODE).add([0x41]);
-        const colored = syntheticFont({
+        const colored = sampleFont({
             glyphs: [
                 { name: 'A', unicode: 0x41, advance: 600, right: 500, top: 700 },
                 { name: 'B', unicode: 0x42, advance: 650, right: 550, top: 700 },

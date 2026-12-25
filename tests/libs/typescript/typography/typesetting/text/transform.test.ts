@@ -1,5 +1,5 @@
 import { assert, it } from '@effect/vitest';
-import { syntheticFont } from '@rasm/testing/synthetic-font';
+import { sampleFont } from '@rasm/testing/sample-font';
 import { Paragraph } from '@rasm/typography/composition/paragraph';
 import { Face } from '@rasm/typography/font/face';
 import { FontStack } from '@rasm/typography/font/stack';
@@ -11,7 +11,7 @@ import { Digest } from 'effect/crypto';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const STACK = Face.open(Face.Source.make({ data: syntheticFont() })).pipe(Effect.map((face) => FontStack.of([face])));
+const STACK = Face.open(Face.Source.make({ data: sampleFont() })).pipe(Effect.map((face) => FontStack.of([face])));
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

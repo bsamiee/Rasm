@@ -1,5 +1,5 @@
 import { assert, it } from '@effect/vitest';
-import { syntheticFont } from '@rasm/testing/synthetic-font';
+import { sampleFont } from '@rasm/testing/sample-font';
 import { Decoration } from '@rasm/typography/composition/decoration';
 import { Paragraph } from '@rasm/typography/composition/paragraph';
 import { Face } from '@rasm/typography/font/face';
@@ -21,10 +21,10 @@ const GLYPHS = [
     { name: 'numbersign', unicode: 0x23, advance: 500, right: 400, top: 700 },
     { name: 'bullet', unicode: 0x20_22, advance: 500, left: 125, bottom: 250, right: 375, top: 500 },
 ];
-const FONT = syntheticFont(
-    { glyphs: GLYPHS },
-    { tables: { hhea: [1, 0, 750, -250, 0, 1000, 0, 0, 1000, 1, new Uint8Array(14), GLYPHS.length + 1], 'OS/2': [0, 0, 400, 5, 0, new Uint8Array(16), 125, 375, new Uint8Array(28), 'NONE', 0x40, 0x20, 0x4e_00, 750, -250, 0, 750, 250], post: [3, 0, 0, 0, -125, 125, new Uint8Array(20)] } },
-);
+const FONT = sampleFont({
+    glyphs: GLYPHS,
+    tables: { hhea: [1, 0, 750, -250, 0, 1000, 0, 0, 1000, 1, new Uint8Array(14), GLYPHS.length + 1], 'OS/2': [0, 0, 400, 5, 0, new Uint8Array(16), 125, 375, new Uint8Array(28), 'NONE', 0x40, 0x20, 0x4e_00, 750, -250, 0, 750, 250], post: [3, 0, 0, 0, -125, 125, new Uint8Array(20)] },
+});
 
 const lineOf = Effect.fnUntraced(function* (runs: Array.NonEmptyReadonlyArray<readonly [text: string, size: number]>) {
     const face = yield* Face.open(Face.Source.make({ data: FONT }));

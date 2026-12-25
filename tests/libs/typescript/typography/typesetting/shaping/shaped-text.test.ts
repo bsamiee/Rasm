@@ -1,6 +1,6 @@
 import { assert, it } from '@effect/vitest';
 import { Digits } from '@rasm/format/digits';
-import { syntheticFont } from '@rasm/testing/synthetic-font';
+import { sampleFont } from '@rasm/testing/sample-font';
 import { Face } from '@rasm/typography/font/face';
 import { ShapedText } from '@rasm/typography/shaping/shaped-text';
 import { CharacterStyle } from '@rasm/typography/style/character';
@@ -22,20 +22,18 @@ const SCRIPT_METRICS = new Map([
     [12, 375],
 ]);
 const RECTANGLES = Face.Source.make({
-    data: syntheticFont(
-        {
-            glyphs: [
-                { name: 'A', unicode: 0x41, advance: 625, right: 500, top: 750 },
-                { name: 'B', unicode: 0x42, advance: 375, left: 125, right: 250, top: 500 },
-                { name: 'a', unicode: 0x61, advance: 500, left: 125, right: 375, top: 500 },
-                { name: 'space', unicode: 0x20, advance: 250, right: 0, top: 0 },
-                { name: 'beh', unicode: 0x06_28, advance: 625, right: 500, top: 500 },
-                { name: 'acutecomb', unicode: 0x03_01, advance: 0, left: 125, bottom: 625, right: 375, top: 750 },
-                { name: 'dotbelowcomb', unicode: 0x03_23, advance: 0, left: 125, bottom: -250, right: 250, top: -125 },
-            ],
-        },
-        { tables: { kern: [0, 1, 0, 20, 1, 1, 6, 0, 0, 1, 2, -250], 'OS/2': Array.makeBy(39, (word) => SCRIPT_METRICS.get(word) ?? 0) } },
-    ),
+    data: sampleFont({
+        glyphs: [
+            { name: 'A', unicode: 0x41, advance: 625, right: 500, top: 750 },
+            { name: 'B', unicode: 0x42, advance: 375, left: 125, right: 250, top: 500 },
+            { name: 'a', unicode: 0x61, advance: 500, left: 125, right: 375, top: 500 },
+            { name: 'space', unicode: 0x20, advance: 250, right: 0, top: 0 },
+            { name: 'beh', unicode: 0x06_28, advance: 625, right: 500, top: 500 },
+            { name: 'acutecomb', unicode: 0x03_01, advance: 0, left: 125, bottom: 625, right: 375, top: 750 },
+            { name: 'dotbelowcomb', unicode: 0x03_23, advance: 0, left: 125, bottom: -250, right: 250, top: -125 },
+        ],
+        tables: { kern: [0, 1, 0, 20, 1, 1, 6, 0, 0, 1, 2, -250], 'OS/2': Array.makeBy(39, (word) => SCRIPT_METRICS.get(word) ?? 0) },
+    }),
 });
 const FACE_LAYER = Layer.provideMerge(Face.layer(4), Digest.layerWebCrypto);
 

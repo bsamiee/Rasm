@@ -1,5 +1,5 @@
 import { assert, it } from '@effect/vitest';
-import { syntheticFont } from '@rasm/testing/synthetic-font';
+import { sampleFont } from '@rasm/testing/sample-font';
 import { Frame } from '@rasm/typography/composition/frame';
 import { Paragraph } from '@rasm/typography/composition/paragraph';
 import { Face } from '@rasm/typography/font/face';
@@ -18,7 +18,7 @@ import { Digest } from 'effect/crypto';
 const FACE_LAYER = Layer.provideMerge(Face.layer(32), Digest.layerWebCrypto);
 const LATIN_FACE = Face.open(
     Face.Source.make({
-        data: syntheticFont({
+        data: sampleFont({
             glyphs: [
                 { name: 'space', unicode: 0x20, advance: 250, right: 0, top: 0 },
                 { name: 'A', unicode: 0x41, advance: 500, right: 500, top: 700 },

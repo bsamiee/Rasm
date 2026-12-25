@@ -1,5 +1,5 @@
 import { assert, it } from '@effect/vitest';
-import { syntheticFont } from '@rasm/testing/synthetic-font';
+import { sampleFont } from '@rasm/testing/sample-font';
 import { Face } from '@rasm/typography/font/face';
 import { OpticalKerning } from '@rasm/typography/kerning/optical';
 import { CharacterStyle } from '@rasm/typography/style/character';
@@ -14,8 +14,8 @@ const LOWERCASE = [
     { name: 'o', unicode: 0x6f, advance: 500, left: 50, right: 450, top: 500 },
     { name: 'x', unicode: 0x78, advance: 500, left: 50, right: 450, top: 500 },
 ];
-const REFERENCED = Face.Source.make({ data: syntheticFont({ glyphs: [...LOWERCASE, { name: 'n', unicode: 0x6e, advance: 500, left: 50, right: 450, top: 500 }, { name: 'H', unicode: 0x48, advance: 750, left: 100, right: 650, top: 750 }, { name: 'O', unicode: 0x4f, advance: 750, left: 100, right: 650, top: 750 }] }) });
-const UNREFERENCED = Face.Source.make({ data: syntheticFont({ glyphs: LOWERCASE }) });
+const REFERENCED = Face.Source.make({ data: sampleFont({ glyphs: [...LOWERCASE, { name: 'n', unicode: 0x6e, advance: 500, left: 50, right: 450, top: 500 }, { name: 'H', unicode: 0x48, advance: 750, left: 100, right: 650, top: 750 }, { name: 'O', unicode: 0x4f, advance: 750, left: 100, right: 650, top: 750 }] }) });
+const UNREFERENCED = Face.Source.make({ data: sampleFont({ glyphs: LOWERCASE }) });
 const PRIOR = { depth: 0.25, scale: 0.5, residual: 0 };
 const FACE_LAYER = Layer.provideMerge(Face.layer(2), Digest.layerWebCrypto);
 

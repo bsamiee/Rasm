@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { assert, it } from '@effect/vitest';
 import { SearchError } from '@rasm/search/errors';
-import { syntheticFont } from '@rasm/testing/synthetic-font';
+import { sampleFont } from '@rasm/testing/sample-font';
 import { TypographyError } from '@rasm/typography/errors';
 import { Face } from '@rasm/typography/font/face';
 import { Array, Effect, ErrorReporter, Layer, Option, Record, Schema } from 'effect';
@@ -24,7 +24,7 @@ it.layer(FACE_LAYER, { excludeTestServices: true })('Face table decoding and ope
     ] as const)(
         'decodes OS/2 fsType flags and typo metrics for $label through Face.open',
         Effect.fnUntraced(function* ({ fsType, expected }) {
-            const face = yield* Face.open(Face.Source.make({ data: syntheticFont({}, { tables: { 'OS/2': Array.makeBy(39, (at) => ({ 4: fsType, 34: 760, 35: -240 })[at] ?? 0) } }) }));
+            const face = yield* Face.open(Face.Source.make({ data: sampleFont({ tables: { 'OS/2': Array.makeBy(39, (at) => ({ 4: fsType, 34: 760, 35: -240 })[at] ?? 0) } }) }));
             assert.deepStrictEqual(Option.getOrUndefined(face.embedding), expected);
             assert.deepStrictEqual(Option.getOrUndefined(face.metrics.extents.typo), { ascender: 0.76, descender: -0.24 });
         }),
@@ -35,19 +35,16 @@ it.layer(FACE_LAYER, { excludeTestServices: true })('Face table decoding and ope
         Effect.fnUntraced(function* () {
             const face = yield* Face.open(
                 Face.Source.make({
-                    data: syntheticFont(
-                        {},
-                        {
-                            names: { 1: 'TablesProbe', 2: 'Regular', 6: 'TablesProbe-Regular', 256: 'Weight', 257: 'Italic', 260: 'Regular', 261: 'Bold', 262: 'Roman', 263: 'Bold Italic', 264: 'Light', 299: 'Fallback' },
-                            tables: {
-                                STAT: [1, 1, 8, 2, 0, 20, 5, 0, 36, 299, 'wght', 256, 0, 'ital', 257, 1, 10, 22, 42, 58, 78, 1, 0, 2, 260, 400, 0, 2, 0, 0, 261, 700, 0, 650, 0, 750, 0, 3, 1, 2, 262, 0, 0, 1, 0, 4, 2, 0, 263, 0, 700, 0, 1, 1, 0, 1, 0, 1, 264, 300, 0],
-                                meta: [0, 1, 0, 0, 0, 40, 0, 2, 'dlng', 0, 40, 0, 6, 'slng', 0, 46, 0, 10, 'en, fa', 'Latn, Arab'],
-                            },
+                    data: sampleFont({
+                        names: { 1: 'TablesProbe', 2: 'Regular', 6: 'TablesProbe-Regular', 256: 'Weight', 257: 'Italic', 260: 'Regular', 261: 'Bold', 262: 'Roman', 263: 'Bold Italic', 264: 'Light', 299: 'Fallback' },
+                        tables: {
+                            STAT: [1, 1, 8, 2, 0, 20, 5, 0, 36, 299, 'wght', 256, 0, 'ital', 257, 1, 10, 22, 42, 58, 78, 1, 0, 2, 260, 400, 0, 2, 0, 0, 261, 700, 0, 650, 0, 750, 0, 3, 1, 2, 262, 0, 0, 1, 0, 4, 2, 0, 263, 0, 700, 0, 1, 1, 0, 1, 0, 1, 264, 300, 0],
+                            meta: [0, 1, 0, 0, 0, 40, 0, 2, 'dlng', 0, 40, 0, 6, 'slng', 0, 46, 0, 10, 'en, fa', 'Latn, Arab'],
                         },
-                    ),
+                    }),
                 }),
             );
-            const japanese = yield* Face.open(Face.Source.make({ data: syntheticFont({}, { tables: { name: [0, 1, 18, 1, 1, 11, 4, 2, 0, Uint8Array.of(0x82, 0xa0)] } }) }));
+            const japanese = yield* Face.open(Face.Source.make({ data: sampleFont({ tables: { name: [0, 1, 18, 1, 1, 11, 4, 2, 0, Uint8Array.of(0x82, 0xa0)] } }) }));
             assert.strictEqual(Option.getOrUndefined(japanese.fullName), 'あ');
             assert.deepStrictEqual(face.languages, { design: ['en', 'fa'], supported: ['Latn', 'Arab'] });
             assert.strictEqual(Option.getOrUndefined(face.stat.fallback), 'Fallback');
@@ -66,7 +63,7 @@ it.layer(FACE_LAYER, { excludeTestServices: true })('Face table decoding and ope
             assert.strictEqual(fifthStat.olderSibling, true);
 
             const interSfnt = yield* Effect.promise(() => woff2Decode(INTER_WOFF2));
-            const longInter = syntheticFont(interSfnt, { names: { 1: 'InterLong', 2: 'Regular', 6: 'InterLong-Regular', 25: 'A'.repeat(120) } });
+            const longInter = sampleFont({ source: interSfnt, names: { 1: 'InterLong', 2: 'Regular', 6: 'InterLong-Regular', 25: 'A'.repeat(120) } });
             const truncated = yield* Face.open(Face.Source.make({ data: longInter }), Face.Instance.make({ variations: { wght: 512.25 } }));
             const spelled = Option.getOrThrow(truncated.postscriptName);
             assert.strictEqual(spelled.length, 127);
