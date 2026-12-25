@@ -16,7 +16,7 @@ internal import Logging
 internal import OrderedCollections
 internal import Processes
 internal import Synchronization
-internal import System
+public import System
 internal import Tagged
 internal import WindowServer
 
@@ -59,10 +59,11 @@ public struct SessionPolicy: Sendable {
     public var geometryDebounce: Duration = .milliseconds(50)
     public var messagingTimeout: Duration = .seconds(1)
     public var recordingTimeout: Duration = .seconds(2)
+    public var foregroundHoldLimit: Duration = .seconds(30)
+    public var foregroundRecovery: (executable: FilePath, arguments: [String])?
     public var crashReportBackoff: [Duration] = InstanceState.defaultReportBackoff
     public var recognition = Recognition.Policy.standard
     public var stateDirectory: URL?
-    public var grantDirectory: URL?
     public var dictionaryLimit = 64
     public var scriptingDiscovery = ScriptingDictionary.Discovery(
         cacheDirectory: Bundle.main.bundleIdentifier.map { identifier in URL.cachesDirectory.appending(component: identifier, directoryHint: .isDirectory) })

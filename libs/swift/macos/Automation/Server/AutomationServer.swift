@@ -273,6 +273,7 @@ public enum AutomationServer: Sendable {
         public static func defaultSessionPolicy() -> SessionPolicy {
             var policy = SessionPolicy()
             policy.accessibility = .allApplications
+            policy.foregroundRecovery = Bundle.main.executableURL.map { executable in (executable.filePath, [recoveryArgument]) }
             return policy
         }
 
@@ -285,7 +286,15 @@ public enum AutomationServer: Sendable {
         }
     }
 
+    private static let recoveryArgument = "--recover-foreground"
+
     @MainActor public static func main(configuration: Configuration = Configuration()) -> Never {
+        switch CommandLine.arguments.contains(recoveryArgument) {
+        case true:
+            do throws(AutomationError) { try SessionRegistry.recoverForeground() } catch { Logger(label: String(reflecting: SessionRegistry.self)).error("foreground recovery failed", error: error) }
+            exit(EXIT_SUCCESS)
+        case false: ()
+        }
         let serving = Result { () throws(Errno) in try FileDescriptor.standardInput.stat() }.map { stat in [FileType.fifo, .socket].contains(stat.type) } == .success(true)
         let service = ClosureService {
             let claim = try ServerClaim.declared(by: Installation(at: Bundle.main.bundleURL))

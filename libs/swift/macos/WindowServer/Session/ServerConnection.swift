@@ -156,15 +156,22 @@ public enum SpaceLayout: Equatable, Sendable {
 
     package static func keyFocusProcess() throws(WindowServerError) -> pid_t? { try keyFocus()?.owner()?.process }
 
-    package static func permittedFrontCount() throws(WindowServerError) -> Int {
-        switch unsafe _LSCopyMetaApplicationInformationItem {
-        case nil: throw WindowServerError.absent
-        case let read?:
-            switch unsafe read(kLSDefaultSessionID, "LSPermittedFrontASNs" as CFString)?.takeRetainedValue() {
-            case nil: 0
-            case let listed as [AnyObject]: listed.count
-            case _?: throw WindowServerError.refused
+    package static func permittedFront() throws(WindowServerError) -> [Self] {
+        switch unsafe (_LSCopyMetaApplicationInformationItem, _LSASNExtractHighAndLowParts) {
+        case (let copy?, let extract?):
+            switch unsafe copy(kLSDefaultSessionID, "LSPermittedFrontASNs" as CFString)?.takeRetainedValue() {
+            case nil: return []
+            case let listed as [AnyObject]:
+                return try listed.map { entry throws(WindowServerError) in
+                    var psn = ProcessSerialNumber()
+                    switch unsafe extract(entry, &psn.highLongOfPSN, &psn.lowLongOfPSN) {
+                    case 0: throw .refused
+                    default: return Self(psn)
+                    }
+                }
+            case _?: throw .refused
             }
+        case (nil, _), (_, nil): throw .absent
         }
     }
 

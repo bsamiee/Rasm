@@ -118,6 +118,11 @@ Input can stop before delivery when it would interfere with another action.
 |  [02]   | `hardwareButtonHeld` | Press while the user holds a pointer button    | Retry after release             |
 |  [03]   | `foregroundRequired` | Access to a background application’s menu bar  | `act` observing `foreground`    |
 
+Steps on a background application keep it there through the permitted front list of LaunchServices, which holds every other application while the step runs:
+- An application the list leaves out cannot come forward by click, Dock or ⌘Tab, so no hold outlasts `SessionPolicy.foregroundHoldLimit` (30 seconds by default)
+- `ExitCommand` keeps a waiting shell in a session of its own, which runs `SessionPolicy.foregroundRecovery` once the server ends without cancelling it, killed or crashed included
+- Each start empties the list an earlier holder left, unless a living one holds its lock
+
 `ActionRunner` reads a `Standing` before and after each step, and `disturbed` in its outcome lists each invariant the step broke:
 
 | [INDEX] | [INVARIANT]   | [BROKEN_WHEN]                                                                        |

@@ -191,7 +191,13 @@ public actor SessionRegistry {
 
     public static func withSessions<Value, Failure: Error>(policy: SessionPolicy = SessionPolicy(), _ body: (SessionRegistry) async throws(Failure) -> Value) async throws(Failure) -> Value {
         let tables = (policy.stateDirectory ?? AppIdentity.current.state).appending(component: "locators", directoryHint: .isDirectory)
-        let grant = ForegroundGrant(stateDirectory: (policy.grantDirectory ?? URL.temporaryDirectory).filePath)
+        let grant = ForegroundGrant(limit: policy.foregroundHoldLimit)
+        var recovery: ExitCommand?
+        let armed = Result { () throws(AutomationError) in
+            do throws(Errno) { recovery = try policy.foregroundRecovery.map { command throws(Errno) in try ExitCommand(command.executable, arguments: command.arguments) } } catch {
+                throw .system(error)
+            }
+        }
         let requested: [Permission] = policy.accessibility == .allApplications ? [.accessibility, .screenCapture] : [.screenCapture]
         let missing = await Permission.request(requested).map(AutomationError.init)
         let stale = Result { () throws(AutomationError) in
@@ -201,7 +207,7 @@ public actor SessionRegistry {
                 }.forEach(FileManager.default.removeItem(at:))
             }
         }
-        let recovered: [AutomationError] = [stale, grant.recover()].compactMap { outcome in
+        let recovered: [AutomationError] = [stale, armed, Result(catching: grant.recover)].compactMap { outcome in
             switch outcome {
             case .success: nil
             case .failure(let failure): failure
@@ -223,6 +229,7 @@ public actor SessionRegistry {
                     ), (name: "geometry debounce", invalid: policy.geometryDebounce < .zero, value: policy.geometryDebounce / .seconds(1)),
                     (name: "AX messaging timeout", invalid: policy.messagingTimeout <= .zero, value: policy.messagingTimeout / .seconds(1)),
                     (name: "dictionary limit", invalid: policy.dictionaryLimit < 1, value: Double(policy.dictionaryLimit)),
+                    (name: "foreground hold limit", invalid: policy.foregroundHoldLimit <= .zero, value: policy.foregroundHoldLimit / .seconds(1)),
                     (name: "recording timeout", invalid: policy.recordingTimeout <= .zero, value: policy.recordingTimeout / .seconds(1))
                 ]
                 switch values.first(where: \.invalid) {
@@ -244,8 +251,16 @@ public actor SessionRegistry {
             stop.continuation.finish()
         }
         await managing
+        do throws(Errno) {
+            switch recovery.take() {
+            case let command?: try command.cancel()
+            case nil: ()
+            }
+        } catch { logger.error("the foreground recovery was not cancelled", error: error) }
         return try outcome.get()
     }
+
+    public static func recoverForeground() throws(AutomationError) { try ForegroundGrant(limit: .zero).recover() }
 
     private nonisolated func run(until stop: AsyncStream<Void>) async {
         await withDiscardingTaskGroup { group in
