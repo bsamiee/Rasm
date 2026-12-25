@@ -1,12 +1,13 @@
 import type { Format } from '@rasm/intl/format';
 import { translate } from '@rasm/intl/translate';
+import { Shortcuts } from '@rasm/web-interaction/keyboard/shortcuts';
 import { Icon } from '@rasm/web-ui/display/icon';
 import { FormField } from '@rasm/web-ui/form/field';
 import { LocaleProvider } from '@rasm/web-ui/localization';
 import { OverlayDialog } from '@rasm/web-ui/overlay/dialog';
 import { Array, Effect, Filter, Function, Match, Number, Option, Predicate, Queue, Record, Redacted, Schema, Stream, String, Struct } from 'effect';
 import { Mount, UiSchema } from 'effect/ui';
-import { Html, HtmlKeyboard, HtmlSubscription } from 'effect/ui/html';
+import { Html, HtmlKeyboard } from 'effect/ui/html';
 import { Button, Dismissal, Input, Toggle, ToggleGroup, Toolbar } from 'effect/ui/kit';
 import { ChevronDown, ChevronUp, Download, Hand, Highlighter, type IconNode, Minus, PenLine, Plus, RotateCw, Search, Type } from 'lucide';
 import { AnnotationEditorType, AnnotationMode, getPdfFilenameFromUrl } from 'pdfjs-dist/legacy/build/pdf.mjs';
@@ -237,7 +238,7 @@ const Reader = Object.assign(
             PasswordSubmitted: ($) => State.matchOrElse($.model.state, { Locked: ({ failure, draft }) => $.evolve({ attempt: $.model.attempt + 1, password: Option.some(draft), state: State.cases.Unlocking.make({ failure }) }) }, () => $.model),
             PasswordDismissed: ($) => (prompting($.model.state) ? $.evolve({ state: State.cases.Opening.make({}) }).emit($.model.state.failure) : $.model),
         },
-        subscriptions: ($) => [Mode.guards.Full($.props.mode) && State.guards.Showing($.model.state) && HtmlSubscription.shortcuts([{ key: 'f', mod: true, whileTyping: true, whileModal: true, message: Message.FindToggled({ open: true }) }])],
+        subscriptions: ($) => [Mode.guards.Full($.props.mode) && State.guards.Showing($.model.state) && Shortcuts({ find: { hotkey: 'Mod+F' } }, () => Message.FindToggled({ open: true }), { whileModal: true })],
         view: (h, model) => {
             const { source, page, mode } = h.props;
             const locale = h.reads.locale ?? undetermined;
