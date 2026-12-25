@@ -21,8 +21,7 @@ struct TokensTests {
         let missingFontFallback = Typography(faces: [.body: .custom(postScriptName: "NonExistentFontXYZ-Regular")])
 
         expectNoDifference(decoded, typography)
-        let resolvedDiffers = resolved != typography.font(for: .body)
-        #expect(resolvedDiffers)
+        #expect(resolved != typography.font(for: .body))
         expectNoDifference(missingFontFallback.font(for: .body), Font.system(.body))
         #expect(throws: DecodingError.self) { try JSONDecoder().decode(Typography.self, from: unknownKeyJSON) }
         #expect(throws: DecodingError.self) { try JSONDecoder().decode(Typography.Face.self, from: unknownFaceJSON) }

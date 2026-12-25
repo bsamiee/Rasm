@@ -373,7 +373,7 @@ private struct ReadingLabels<Label: View, Value: View>: View {
 
     var renderedValue: some View { readingValue(role: layoutAxis == .vertical ? .caption : role) }
 
-    @ViewBuilder var body: some View {
+    @ContentBuilder var body: some View {
         let vertical = VStack(alignment: .leading, spacing: theme.spacing.xxs) {
             renderedLabel
             readingValue(role: .caption)
