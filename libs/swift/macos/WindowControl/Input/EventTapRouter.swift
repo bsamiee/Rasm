@@ -19,6 +19,8 @@ enum TapRouting: Sendable {
     case swallow
 }
 
+enum TapCondition: CaseIterable, Hashable, Sendable { case onConsole }
+
 public struct EventTapPolicy: Codable, Equatable, Sendable {
     public static let `default` = Self()
 
@@ -683,6 +685,7 @@ final class EventTapRouter: Sendable {
         var tap: EventTapClient.Tap?
         var pointer: EventTapClient.Tap?
         var followsPointer = false
+        var unmet: Set<TapCondition> = []
         var timer: Wake?
     }
 
@@ -721,6 +724,7 @@ final class EventTapRouter: Sendable {
     deinit { stop() }
 
     var isRunning: Bool { state.withLock { current in current.tap != nil } }
+    var isAdmitted: Bool { state.withLock { current in current.unmet.isEmpty } }
     var admitsHeldInput: Bool { acceptsHeldKeys() && state.withLock { current in current.tap != nil && current.machine.admitsKeys } }
 
     func capturedKey(_ code: CGKeyCode) -> Bool { state.withLock { current in current.tap != nil && current.machine.admitsKeys && current.machine.capturedKey(code) } }
@@ -728,12 +732,14 @@ final class EventTapRouter: Sendable {
     // --- [LIFECYCLE]
 
     func start(policy: EventTapPolicy? = nil) throws(WindowControlError) {
-        let (policy, buttons, isCurrent, follows) = state.withLock { current in
-            (policy ?? current.machine.policy, current.machine.capturedButtons, current.tap != nil && (policy ?? current.machine.policy) == current.machine.policy, current.followsPointer)
+        let (policy, buttons, isCurrent, isAdmitted, follows) = state.withLock { current in
+            let next = policy ?? current.machine.policy
+            return (next, current.machine.capturedButtons, current.tap != nil && next == current.machine.policy, current.unmet.isEmpty, current.followsPointer)
         }
-        switch isCurrent {
-        case true: ()
-        case false:
+        switch (isCurrent, isAdmitted) {
+        case (true, _): ()
+        case (false, false): replace(with: nil, pointer: nil, policy: policy, id: UUID(), preservingCaptures: false)
+        case (false, true):
             let id = UUID()
             let pointer = try policy.trackPointerMovement ? pointerTap(at: policy.tapLocation) : nil
             let tap = try client.start(policy.tapLocation, policy.eventMask(keeping: buttons), .defaultTap) { [weak self] kind, event in self?.route(.native(kind, event, source: id)) == .swallow }
@@ -750,6 +756,17 @@ final class EventTapRouter: Sendable {
         }
     }
 
+    func setCondition(_ condition: TapCondition, isMet: Bool) {
+        let isAdmitted = state.withLock { current in
+            current.unmet = isMet ? current.unmet.subtracting([condition]) : current.unmet.union([condition])
+            return current.unmet.isEmpty
+        }
+        switch isAdmitted {
+        case true: ()
+        case false: stop()
+        }
+    }
+
     func stop() {
         let (policy, isIdle) = state.withLock { current in (current.machine.policy, current.tap == nil && current.timer == nil) }
         switch isIdle {
@@ -763,7 +780,7 @@ final class EventTapRouter: Sendable {
             current.machine.retire().forEach(broadcast.yield)
             let packets = current.machine.takeReplays() + (current.machine.context.secureInputActive ? [] : current.machine.retireSystemGestures())
             let machine = TapRouterState(policy: policy, id: id, retiring: current.machine, preserveCaptures: preservingCaptures)
-            let former = exchange(&current, with: State(machine: machine, tap: tap, pointer: pointer, followsPointer: current.followsPointer))
+            let former = exchange(&current, with: State(machine: machine, tap: tap, pointer: pointer, followsPointer: current.followsPointer, unmet: current.unmet))
             former.timer?.task.cancel()
             return (former, packets)
         }

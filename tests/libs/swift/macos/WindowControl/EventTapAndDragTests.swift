@@ -207,6 +207,20 @@ private func notice() throws -> CGEvent { try #require(CGEvent(source: CGEventSo
         #expect(double.installed(.defaultTap)?.isEnabled == true)
     }
 
+    @Test(arguments: TapCondition.allCases) func hasNoTapWhileAConditionIsUnmet(condition: TapCondition) throws {
+        let double = TapDouble()
+        let router = double.makeRouter(policy)
+        try router.start()
+        router.setCondition(condition, isMet: false)
+        var next = policy
+        next.triggerModifier = nil
+        try router.start(policy: next)
+        expectNoDifference(double.taps.withLock { taps in taps.map(\.isStopped) }, [true, true])
+        router.setCondition(condition, isMet: true)
+        try router.start()
+        expectNoDifference(double.taps.withLock { taps in taps.map(\.isStopped) }, [true, true, false, false])
+    }
+
     @Test func leavesATapOffUntilItsPauseEnds() throws {
         let double = TapDouble()
         let router = double.makeRouter(policy)

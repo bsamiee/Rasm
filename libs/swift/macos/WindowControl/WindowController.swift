@@ -194,6 +194,10 @@ public actor WindowController: Service {
                 await self.monitorEventTap()
                 return nil
             }
+            group.addTask {
+                await self.followConsole()
+                return nil
+            }
             switch socket.enabled ? stateDirectory : nil {
             case let directory?:
                 group.addTask { [logger] in
@@ -448,7 +452,7 @@ public actor WindowController: Service {
     private func monitorEventTap() async {
         await clock.ticks(every: state.settings.input.eventTap.recoveryDelay) {
             switch tap {
-            case let tap? where !tap.isRunning || eventTapError.map({ error in error[case: \.eventTapCutOff] == nil }) == true:
+            case let tap? where tap.isAdmitted && (!tap.isRunning || eventTapError.map({ error in error[case: \.eventTapCutOff] == nil }) == true):
                 switch Result(catching: { () throws(WindowControlError) in try tap.start(policy: state.settings.input.eventTap) }) {
                 case .success:
                     eventTapError = nil
@@ -459,6 +463,22 @@ public actor WindowController: Service {
             case let tap: tap?.refresh()
             }
         }
+    }
+
+    private func followConsole() async {
+        switch Result(catching: { () throws(DesktopError) in try LoginSession.systemEvents() }) {
+        case .success(let events):
+            await chain([()].async, events).map { _ in (CGSessionCopyCurrentDictionary() as? [String: Any])?[kCGSessionOnConsoleKey] as? Bool != false }.removeDuplicates().forEach { onConsole in
+                admitEventTap(where: .onConsole, isMet: onConsole)
+            }
+        case .failure(let error): logger.warning("Input is filtered for other login sessions too: \(error)")
+        }
+        _ = await Deferred<Void, Never>().outcome()
+    }
+
+    private func admitEventTap(where condition: TapCondition, isMet: Bool) {
+        tap?.setCondition(condition, isMet: isMet)
+        configureEventTap(state.settings.input.eventTap)
     }
 
     private func refreshDragTargets(in session: WindowServerSession) {
