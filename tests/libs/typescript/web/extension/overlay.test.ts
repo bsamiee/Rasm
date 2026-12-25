@@ -274,6 +274,7 @@ it.for([
     { page: 'has a dialog open', html: '<dialog id="top">Terms</dialog>', order: ['top'] },
     { page: 'has two dialogs open, the later one first in the document', html: '<dialog id="top">Terms</dialog><dialog id="first">Settings</dialog>', order: ['first', 'top'] },
     { page: 'has a dialog open inside a shadow root', html: '<div><template shadowrootmode="closed"><dialog id="top">Terms</dialog></template></div>', order: ['top'] },
+    { page: 'draws a component with a shadow root in its corner', html: '<div style="position: fixed; inset: 0"><template shadowrootmode="closed"><p>Slide</p></template></div>', order: [] },
 ])('takes a press over a page that $page', async ({ html, order }, { page }) => {
     await page.evaluate(
         ({ options, html: text, order: ids }) => {

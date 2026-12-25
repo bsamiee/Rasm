@@ -12,10 +12,11 @@ const activeElement = ({ activeElement: active }: DocumentOrShadowRoot): Element
     return shadow === undefined ? active : (activeElement(shadow) ?? active);
 };
 
-const modalDialog = (root: DocumentOrShadowRoot): HTMLDialogElement | undefined =>
+const modalDialog = (root: Document | ShadowRoot): HTMLDialogElement | undefined =>
     root
         .elementsFromPoint(0, 0)
         .values()
+        .filter((element) => element.getRootNode() === root)
         .map((element) => (element instanceof HTMLDialogElement && element.matches(':modal') ? element : UndefinedOr.map(shadowOf(element), modalDialog)))
         .find(Predicate.isNotUndefined);
 
