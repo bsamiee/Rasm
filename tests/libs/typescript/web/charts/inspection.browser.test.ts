@@ -314,6 +314,25 @@ it.effect(
     }),
 );
 
+it.effect(
+    'zooms by keys in the steps the page sets, and pans by what one of them leaves out',
+    Effect.fnUntraced(function* () {
+        const { keys, surface, told } = yield* drawChart(ScatterCases.stepped);
+        const window = () =>
+            told()
+                ?.match(/[\d.]+/gv)
+                ?.map((edge) => Number.round(globalThis.Number(edge), 3));
+        surface.focus();
+        yield* keys('{Escape}+');
+        assert.deepStrictEqual(window(), [25, 75]);
+        yield* keys('{Escape}{Shift>}{ArrowRight}{/Shift}');
+        assert.deepStrictEqual(window(), [50, 100]);
+        yield* keys('{Escape}-');
+
+        assert.deepStrictEqual(window(), [25, 125]);
+    }),
+);
+
 // --- [LEGEND]
 
 it.effect(

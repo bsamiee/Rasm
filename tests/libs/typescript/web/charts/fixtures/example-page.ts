@@ -45,6 +45,7 @@ const examplePage = <Data extends object, D, X extends ChartValue, Y extends Cha
             twin: Schema.optionalKey(Schema.Boolean),
             inspected: Schema.optionalKey(ChartInspection.Target),
             switches: Schema.optionalKey(Schema.Boolean),
+            step: Schema.optionalKey(Schema.Finite),
         }),
         model: Schema.Struct({ supplied: Schema.NullOr(data), inspected: Schema.NullOr(ChartInspection.Target), selection: ChartInspection.Interval, hidden: Schema.Array(Schema.String), told: Schema.String }),
         message: Message,
@@ -59,13 +60,13 @@ const examplePage = <Data extends object, D, X extends ChartValue, Y extends Cha
                 Told: ({ told }) => $.set({ ...$.model, told }),
             }),
         view: (h, { supplied, inspected, selection, hidden, told }) => {
-            const { data: rows, label, description, locale = british, zone = 'utc', theme, markBudget, transition, brush, paused, pending, twin = false, inspected: shared, switches = false } = h.props;
+            const { data: rows, label, description, locale = british, zone = 'utc', theme, markBudget, transition, brush, paused, pending, twin = false, inspected: shared, switches = false, step } = h.props;
             const draw = (key: string) =>
                 Drawn(h, {
                     key,
                     props: {
                         data: supplied ?? rows,
-                        ...(windowed !== undefined && { zoom: { axes: 'x' } }),
+                        ...(windowed !== undefined && { zoom: { axes: 'x', ...(step !== undefined && { step }) } }),
                         label: twin ? `${label} ${key}` : label,
                         ...(description !== undefined && { description }),
                         ...(brush !== undefined && { brush, selection }),

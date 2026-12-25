@@ -23,13 +23,11 @@ const KEYS = ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End'] 
 
 const PANS: Record.ReadonlyRecord<string, { readonly x: number; readonly y: number }> = { ArrowLeft: { x: 1, y: 0 }, ArrowRight: { x: -1, y: 0 }, ArrowUp: { x: 0, y: 1 }, ArrowDown: { x: 0, y: -1 } };
 
-const STRIDE = 0.1;
-
 const STILL: ReturnType<LiveWindow<never>['frame']> = { x: [DateTime.toDateUtc(DateTime.makeUnsafe(0)), DateTime.toDateUtc(DateTime.makeUnsafe(0))], y: [0, 0], rows: [], latest: {}, extensions: new Set() };
 
 const MOVING = 4;
 
-const FACTORS = { '+': 1.25, '=': 1.25, '-': 0.8 } as const;
+const STEPS = { '+': 1, '=': 1, '-': -1 } as const;
 
 const Marks = Renderer.ref<HTMLDivElement>('ChartMarks');
 
@@ -58,7 +56,7 @@ const Options = {
     selection: Schema.optionalKey(ChartInspection.Interval),
     hidden: Schema.optionalKey(Schema.Array(Schema.String)),
     brush: Schema.optionalKey(ChartInspection.Axes),
-    zoom: Schema.optionalKey(Schema.Struct({ axes: ChartInspection.Axes, wheelSpeed: Schema.optionalKey(Schema.Finite) })),
+    zoom: Schema.optionalKey(Schema.Struct({ axes: ChartInspection.Axes, wheelSpeed: Schema.optionalKey(Schema.Finite), step: Schema.optionalKey(Schema.Finite.check(Schema.isGreaterThan(1))) })),
     paused: Schema.optionalKey(Schema.Boolean),
     pending: Schema.optionalKey(Schema.Boolean),
 };
@@ -87,7 +85,7 @@ const messages = {
     ...SceneRaster.messages,
     Paused: { paused: Schema.Boolean },
     PressedKey: { key: Schema.Literals(KEYS), shift: Schema.Boolean },
-    Magnified: { factor: Schema.Finite },
+    Magnified: { steps: Schema.Finite },
     Committed: {},
     Cleared: {},
     Listened: {},
@@ -239,6 +237,7 @@ const chart = <Data extends object, D, X extends ChartValue, Y extends ChartValu
         update: ($, message) => {
             const { scene, inspection, target: inspected, reading } = compiledFor($);
             const { brush, selection = {}, zoom } = $.props;
+            const { step = 1.25 } = zoom ?? {};
             const show = (next: typeof reading, { source = 'pointer', pinned = false }: Partial<Pick<typeof Model.Type, 'source' | 'pinned'>> = {}) => {
                 const points = Option.match(next, { onNone: () => [], onSome: (found) => found.points });
                 const target = Option.match(next, { onNone: () => null, onSome: (found) => ({ value: found.value, ...Record.getSomes({ key: Option.map(Array.head(points), ({ key }) => key) }) }) });
@@ -278,14 +277,16 @@ const chart = <Data extends object, D, X extends ChartValue, Y extends ChartValu
                     }),
                 Pressed: ({ at }) => ($.model.pinned ? show(inspection.probe(at)).evolve({ pointer: at }) : show(inspection.probe(at), { pinned: true }).evolve({ pointer: null })),
                 Zoomed: ({ factor, offset }) => transform(factor, offset),
-                Magnified: ({ factor }) => {
+                Magnified: ({ steps }) => {
+                    const factor = step ** steps;
                     const { x, y } = Option.getOrElse(reading, () => ({ x: scene.chart.x + scene.chart.width / 2, y: scene.chart.y + scene.chart.height / 2 }));
                     return transform(factor, { x: x * (1 - factor), y: y * (1 - factor) });
                 },
                 PressedKey: ({ key, shift }) => {
-                    const stride = PANS[key];
-                    return shift && brush === undefined && zoom !== undefined && stride !== undefined
-                        ? transform(1, { x: stride.x * scene.chart.width * STRIDE, y: stride.y * scene.chart.height * STRIDE })
+                    const pan = PANS[key];
+                    const share = 1 - 1 / step;
+                    return shift && brush === undefined && zoom !== undefined && pan !== undefined
+                        ? transform(1, { x: pan.x * scene.chart.width * share, y: pan.y * scene.chart.height * share })
                         : Option.match(inspection.step(reading, key), {
                               onNone: () => $.model,
                               onSome: (found) => {
@@ -374,13 +375,13 @@ const chart = <Data extends object, D, X extends ChartValue, Y extends ChartValu
                         }),
                         ...asPart('control'),
                     })
-                    .onMount(ChartControl({ axes: brush ?? (zoom === undefined ? axis : 'xy'), zoom: zoom === undefined ? null : { ...Struct.omit(zoom, ['axes']), pan: brush === undefined } }))
+                    .onMount(ChartControl({ axes: brush ?? (zoom === undefined ? axis : 'xy'), zoom: zoom === undefined ? null : { ...Struct.omit(zoom, ['axes', 'step']), pan: brush === undefined } }))
                     .on('focus', ({ focusVisible }) => Message.Focused({ visible: focusVisible }))
                     .on(
                         'keydown',
                         HtmlKeyboard.shortcuts([
                             ...KEYS.flatMap((key) => [true, false].map((shift) => ({ key, shift, repeat: true, message: Message.PressedKey({ key, shift }) }))),
-                            ...(zoom === undefined ? [] : Record.collect(FACTORS, (key, factor) => ({ key, repeat: true, message: Message.Magnified({ factor }) }))),
+                            ...(zoom === undefined ? [] : Record.collect(STEPS, (key, steps) => ({ key, repeat: true, message: Message.Magnified({ steps }) }))),
                             ...['Enter', ' '].map((key) => ({ key, message: Message.Committed() })),
                             ...(Option.isNone(reading) && model.drag === null ? [] : [{ key: 'Escape', message: Message.Cleared() }]),
                         ]),
