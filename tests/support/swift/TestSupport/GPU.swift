@@ -33,7 +33,8 @@ public struct GPU: CaseResource {
     }
 
     public static func provide(_ need: Need, to body: @Sendable (Self) async throws -> Void) async throws {
-        try #require(ProcessInfo.processInfo.environment["GPU_TESTS"] == "1", "A GPU case can take the screen from whoever uses this Mac. Set TEST_RUNNER_GPU_TESTS=1 where nobody does")
+        let consent: String? = ProcessInfo.processInfo.environment["GPU_TESTS"]
+        try #require(consent == "1", "A GPU case can take the screen from whoever uses this Mac. Set TEST_RUNNER_GPU_TESTS=1 where nobody does")
         let gpu = try shared.get()
         try #require(need.isMet(gpu.device), "\(gpu.device.name) lacks \(need.feature)")
         switch held {
