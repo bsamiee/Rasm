@@ -82,10 +82,10 @@ const scaledBetween = (none: number, whole: number, { units = 1, codec = U16 }: 
 
 const inkCodec = <Model>(model: FixedSizeCodec<Model>, colors: Array.NonEmptyReadonlyArray<readonly [model: Model, space: ColorSpace, channels: readonly [Channel, Channel, Channel]]>, [cmyk, ink]: readonly [model: Model, ink: Channel], [gray, light]: readonly [model: Model, light: Channel]) => {
     const models = [...colors.map(([tag]) => tag), cmyk, gray];
-    const withModel = <A>(held: Model, codec: Codec<A>) =>
+    const withModel = <A>(tag: Model, codec: Codec<A>) =>
         transformCodec(
             getTupleCodec([model, codec]),
-            (value: A) => [held, value] as const,
+            (value: A) => [tag, value] as const,
             ([, value]) => value,
         );
     return getUnionCodec(
@@ -177,7 +177,7 @@ const exchangeFile = (): Codec<Palette> => {
         (entryValue) => ('swatches' in entryValue ? 1 : 0),
         (bytes, offset) => (containsBytes(bytes, OPEN, offset) ? 1 : 0),
     );
-    const countBlocks = (held: ReturnType<typeof entry.decode>) => ('swatches' in held ? held.swatches.length + 2 : 1);
+    const countBlocks = (entryValue: ReturnType<typeof entry.decode>) => ('swatches' in entryValue ? entryValue.swatches.length + 2 : 1);
     const entries = combineCodec(
         transformEncoder(getTupleEncoder([U32, getArrayEncoder(entry, { size: 'remainder' })]), (entryValues: Parameters<typeof entry.encode>[0][]) => [Number.sumAll(entryValues.map(countBlocks)), entryValues] as const),
         createDecoder({
@@ -202,7 +202,7 @@ const exchangeFile = (): Codec<Palette> => {
         getHiddenPrefixCodec(entries, [getConstantCodec(SIGNATURE), getConstantCodec(U32.encode(0x00_01_00_00))]),
         ({ swatches, groups }: Palette) => [...swatches, ...groups.map((paletteGroup) => ({ ...paletteGroup, swatches: [...paletteGroup.swatches] }))],
         (entryValues) => {
-            const [groups, swatches] = Array.partition(entryValues, (found) => ('swatches' in found ? Result.succeed(found) : Result.fail(found)));
+            const [groups, swatches] = Array.partition(entryValues, (entryValue) => ('swatches' in entryValue ? Result.succeed(entryValue) : Result.fail(entryValue)));
             return Palette.make({ swatches, groups });
         },
     );
@@ -245,8 +245,8 @@ const colorFile = (hasNames: boolean): Codec<Palette> => {
         createDecoder({
             read: (bytes, offset) => {
                 const [count = 0] = bytes.length < offset + U32.fixedSize ? [] : U16.read(bytes, offset + U16.fixedSize);
-                const found = [offset, offset + U32.fixedSize + count * size].find((position) => containsBytes(bytes, U16.encode(2), position));
-                return found === undefined ? unnamed.read(bytes, offset) : titled.read(bytes, found);
+                const section = [offset, offset + U32.fixedSize + count * size].find((position) => containsBytes(bytes, U16.encode(2), position));
+                return section === undefined ? unnamed.read(bytes, offset) : titled.read(bytes, section);
             },
         }),
     );
@@ -257,14 +257,14 @@ const colorFile = (hasNames: boolean): Codec<Palette> => {
     );
 };
 
-const AdobeSwatches = (file: { readonly format?: 'ase' | undefined } | { readonly format: 'aco'; readonly hasNames?: boolean | undefined } = {}) => {
-    const files = { ase: exchangeFile(), aco: colorFile(file.format !== 'aco' || (file.hasNames ?? true)) };
+const AdobeSwatches = ({ format = 'ase', hasNames = true }: { readonly format?: 'ase' | undefined; readonly hasNames?: never } | { readonly format: 'aco'; readonly hasNames?: boolean | undefined } = {}) => {
+    const files = { ase: exchangeFile(), aco: colorFile(hasNames) };
     return Schema.Uint8Array.pipe(
         Schema.decodeTo(
             Schema.toType(Palette),
             SchemaTransformation.transformEffect({
                 decode: (bytes) => Effect.try({ try: () => files[containsBytes(bytes, SIGNATURE, 0) ? 'ase' : 'aco'].decode(bytes), catch: (cause) => refuse('Adobe Swatch Exchange or Adobe Color file', cause) }),
-                encode: (palette) => Effect.try({ try: () => new Uint8Array(files[file.format ?? 'ase'].encode(palette)), catch: (cause) => refuse('colors and names an Adobe swatch file holds', cause) }),
+                encode: (palette) => Effect.try({ try: () => new Uint8Array(files[format].encode(palette)), catch: (cause) => refuse('colors and names an Adobe swatch file holds', cause) }),
             }),
         ),
     );

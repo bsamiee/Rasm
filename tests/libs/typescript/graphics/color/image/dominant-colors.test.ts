@@ -35,13 +35,13 @@ describe(dominantColors, () => {
         const photograph = Bitmap.make({ width: 60, height: 60, space: spaces.sRGB, data: Uint8Array.from(noisy) })
             .arrange({ samples })
             .to(space);
-        const found = Result.getOrThrow(dominantColors(photograph, { count: 5 }));
+        const dominant = Result.getOrThrow(dominantColors(photograph, { count: 5 }));
         assert.deepStrictEqual(
-            found.map(({ color }) => colors.filter(([red, green, blue]) => color.deltaE(Color.of(spaces.sRGB, [red / 255, green / 255, blue / 255]), 'OK') < Color.jnd / 2)).toSorted(([first], [second]) => Number(first?.[0]) - Number(second?.[0])),
+            dominant.map(({ color }) => colors.filter(([red, green, blue]) => color.deltaE(Color.of(spaces.sRGB, [red / 255, green / 255, blue / 255]), 'OK') < Color.jnd / 2)).toSorted(([first], [second]) => Number(first?.[0]) - Number(second?.[0])),
             colors.map((color) => [color]),
         );
         assert.deepStrictEqual(
-            found.filter(({ share }) => Math.abs(share - 1 / 3) > 1e-9),
+            dominant.filter(({ share }) => Math.abs(share - 1 / 3) > 1e-9),
             [],
         );
     });

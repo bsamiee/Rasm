@@ -95,7 +95,7 @@ const withHue = (color: Color, gamut: typeof Color.Gamut.Type, hue: number) =>
     hue === getHue(color, gamut)
         ? color
         : createHuePlane(color, gamut)
-              .at({ x: hue / hueScale.highest })
+              .colorAt({ x: hue / hueScale.highest })
               .withAlpha(color.alpha);
 
 const formatCode = (color: Color) => (color.inGamut(Color.gamuts.sRGB.space) ? color.toHex() : color.toCss({ precision: 3 }));
@@ -128,7 +128,7 @@ const Editor = Html.component({
             $.evolve({ draftColor: isCommitted ? Option.none() : Option.some(next), hueDragColor: isCommitted ? Option.none() : dragColor, codeDraft: null, isCodeInvalid: false }).emit(Events.Updated({ color: next }), ...(isCommitted ? [Events.Committed({ color: next })] : []));
         const commitCode = (code: string) => Result.match(parseCode(code, $.props, gamut), { onFailure: () => $.evolve({ codeDraft: code, isCodeInvalid: true }), onSuccess: (next) => update(next, true) });
         return Message.match(message, {
-            PlaneMoved: ({ x, y, isCommitted }) => update(ColorPlane.make({ color, gamut }).at({ x, y }).withAlpha(color.alpha), isCommitted),
+            PlaneMoved: ({ x, y, isCommitted }) => update(ColorPlane.make({ color, gamut }).colorAt({ x, y }).withAlpha(color.alpha), isCommitted),
             HueMoved: ({ hue, isCommitted }) => {
                 const dragColor = Option.getOrElse(hueDragColor, () => color);
                 return update(withHue(dragColor, gamut, hue), isCommitted, Option.some(dragColor));
@@ -165,7 +165,7 @@ const Editor = Html.component({
                     key: 'plane',
                     label: text.plane,
                     value: plane.locate(color),
-                    x: { label: text.chroma, scale: unitScale, format: (chroma) => (chroma * plane.reach).toFixed(3) },
+                    x: { label: text.chroma, scale: unitScale, format: (chroma) => (chroma * plane.maxChroma).toFixed(3) },
                     y: { label: text.lightness, scale: unitScale, format: formatPercent },
                     onUpdate: (point) => Message.PlaneMoved({ ...point, isCommitted: false }),
                     onCommit: (point) => Message.PlaneMoved({ ...point, isCommitted: true }),

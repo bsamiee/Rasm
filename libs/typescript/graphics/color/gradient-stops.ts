@@ -1,21 +1,22 @@
-import { Array, Number, Option, Order, Predicate, Schema, Struct } from 'effect';
+import { zdiv } from 'colorjs.io/src/util.js';
+import { Array, Number, Order, Predicate, Schema, Struct } from 'effect';
 import { Color } from '#/color';
 import { Gradient } from '#/gradient';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const Stop = Schema.Struct({ color: Color, position: Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 })) });
+const Stop = Schema.Struct({ color: Color, position: Color.UnitInterval });
 
 const Direction = Schema.Union([Schema.Finite, Schema.Literals(['to right', 'to left', 'to top', 'to bottom'])]);
 
 class GradientStops extends Schema.Class<GradientStops, { readonly brand: unique symbol }>('GradientStops')({ stops: Schema.NonEmptyArray(Stop), interpolation: Schema.optionalKey(Color.Interpolation) }) {
     static readonly Stop = Stop;
 
-    at(position: number): Color {
+    colorAt(position: number): Color {
         const [preceding, following] = Array.span(this.toSorted().stops, (stop) => stop.position <= position);
         const start = preceding.at(-1) ?? following[0] ?? Array.headNonEmpty(this.stops);
         const end = following[0] ?? start;
-        return start === end ? start.color : Color.between(start.color, end.color, this.interpolation)((position - start.position) / (end.position - start.position));
+        return start === end ? start.color : Color.interpolate(start.color, end.color, this.interpolation)((position - start.position) / (end.position - start.position));
     }
 
     toSorted(): GradientStops {
@@ -23,7 +24,7 @@ class GradientStops extends Schema.Class<GradientStops, { readonly brand: unique
     }
 
     toGradient(): Gradient {
-        return new Gradient({ at: (position) => this.at(position), pieces: Number.max(this.stops.length - 1, 1) });
+        return new Gradient({ colorAt: (position) => this.colorAt(position), pieces: Number.max(this.stops.length - 1, 1) });
     }
 
     toCss(direction: typeof Direction.Type = 'to right'): string {
@@ -40,7 +41,7 @@ class GradientStops extends Schema.Class<GradientStops, { readonly brand: unique
     }
 
     insert(position: number): GradientStops {
-        return this.withStops([...this.stops, { color: this.at(position), position }]).toSorted();
+        return this.withStops([...this.stops, { color: this.colorAt(position), position }]).toSorted();
     }
 
     remove(index: number): GradientStops {
@@ -49,12 +50,11 @@ class GradientStops extends Schema.Class<GradientStops, { readonly brand: unique
 
     distribute(): GradientStops {
         const { stops } = this.toSorted();
-        return this.withStops(stops.map(({ color }, index) => ({ color, position: Option.getOrElse(Number.divide(index, stops.length - 1), () => 0) })));
+        return this.withStops(stops.map(({ color }, index) => ({ color, position: zdiv(index, stops.length - 1) })));
     }
 
     widestGapCenter(): number {
-        const positions = [0, ...this.toSorted().stops.map(Struct.get('position')), 1];
-        const gaps = Array.zip(positions, positions.slice(1)).map(([start, end]) => ({ width: end - start, center: (start + end) / 2 }));
+        const gaps = Array.window([0, ...this.toSorted().stops.map(Struct.get('position')), 1], 2).map(([start, end]) => ({ width: end - start, center: (start + end) / 2 }));
         return Array.match(gaps, { onEmpty: () => 0.5, onNonEmpty: (candidates) => Array.max(candidates, Order.mapInput(Number.Order, Struct.get('width'))).center });
     }
 }

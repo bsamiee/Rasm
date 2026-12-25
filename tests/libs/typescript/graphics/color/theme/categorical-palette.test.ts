@@ -11,7 +11,7 @@ const SURFACES = Record.map({ light: 0.95, dark: 0.06 }, (gray) => ({ backdrops:
 
 const DICHROMACIES = Array.map(['L', 'M'] as const, (cone) => Deficiency.cases.Anomaly.make({ cone, severity: 1 }));
 
-const nearest = (colors: readonly Color[], reach: number) => Number.ReducerMin.combineAll(colors.flatMap((color, index) => colors.slice(Number.max(index - reach, 0), index).map((other) => color.deltaE(other, 'OK'))));
+const nearest = (colors: readonly Color[], span: number) => Number.ReducerMin.combineAll(colors.flatMap((color, index) => colors.slice(Number.max(index - span, 0), index).map((other) => color.deltaE(other, 'OK'))));
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -25,9 +25,9 @@ describe(categoricalPalette, () => {
             assert.isAtLeast(Number.ReducerMin.combineAll(colors.map((color) => color.contrast(Array.headNonEmpty(SURFACES[surface].backdrops)))), 3);
             assert.isAtLeast(Number.min(nearest(colors, 1), nearest(colors.slice(0, 3), 2)), 0.15);
             DICHROMACIES.forEach((deficiency) => {
-                const seen = colors.map((color) => Deficiency.simulate(deficiency, color));
-                assert.isAtLeast(Number.min(nearest(seen, 1), nearest(seen.slice(0, 3), 2)), 0.08);
-                assert.isAtLeast(nearest(seen, seen.length), Color.jnd);
+                const simulated = colors.map((color) => Deficiency.simulate(deficiency, color));
+                assert.isAtLeast(Number.min(nearest(simulated, 1), nearest(simulated.slice(0, 3), 2)), 0.08);
+                assert.isAtLeast(nearest(simulated, simulated.length), Color.jnd);
             });
         },
         { arbitrary: { runs: 20, seed: 7 } },

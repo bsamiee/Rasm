@@ -76,7 +76,7 @@ function simulate(deficiency: Deficiency, input: Bitmap): Bitmap;
 function simulate(deficiency: Deficiency, input: Color | Bitmap): Color | Bitmap {
     const { space, map } = operator(deficiency);
     const transform = (plain: PlainColorObject): PlainColorObject => {
-        const [first = 0, second = 0, third = 0] = map(plain.space.to(space, plain.coords).map((coord) => coord ?? 0));
+        const [first = 0, second = 0, third = 0] = map(Color.convert(plain.coords, plain.space, space));
         return { space: plain.space, coords: space.to(plain.space, [first, second, third]), alpha: plain.alpha };
     };
     return isBitmap(input) ? input.map(input.space, transform) : Color.fromPlain(transform(input.toPlain()));
@@ -86,11 +86,11 @@ const removeCone =
     (cone: Cone, severity: number) =>
     (cones: number[]): number[] => {
         const { axis, planes } = PROJECTIONS[cone];
-        const [along = 0] = Array.max(
+        const [projection = 0] = Array.max(
             Array.map(planes, (plane) => multiplyMatrices(cones, plane)),
-            Order.mapInput(Number.Order, ([, side = 0]: number[]) => side),
+            Order.mapInput(Number.Order, ([, separation = 0]: number[]) => separation),
         );
-        return Array.zipWith(cones, axis, (response, unit) => response - severity * along * unit);
+        return Array.zipWith(cones, axis, (response, unit) => response - severity * projection * unit);
     };
 
 const operator = Condition.match({

@@ -24,10 +24,10 @@ describe(Deficiency, () => {
     ] as const)('leaves gray and the $anchors nm stimuli of Brettel 1997 as they are without $cone cones', ({ cone, anchors }) => {
         const dichromacy = Deficiency.cases.Dichromacy.make({ cone });
         const red = Deficiency.simulate(dichromacy, RED);
-        const seen = [GRAY, red, ...anchors.map((wavelength) => Option.getOrThrow(Chromaticity.fromWavelength(wavelength)).toColor())];
+        const stimuli = [GRAY, red, ...anchors.map((wavelength) => Option.getOrThrow(Chromaticity.fromWavelength(wavelength)).toColor())];
         assert.deepStrictEqual(
             deviations(
-                seen.map((color) => Deficiency.simulate(dichromacy, color).deltaE(color, 'OK')),
+                stimuli.map((color) => Deficiency.simulate(dichromacy, color).deltaE(color, 'OK')),
                 [0, 0, 0, 0],
                 1e-4,
             ),

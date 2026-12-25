@@ -79,13 +79,10 @@ class Lut extends Schema.Class<Lut, { readonly brand: unique symbol }>('Lut')({
     apply(input: Bitmap): Bitmap;
     apply(input: Color | Bitmap): Color | Bitmap {
         const sample = (plain: PlainColorObject): PlainColorObject => {
-            const [r = 0, g = 0, b = 0] = apply(
-                this.lattice,
-                plain.space.to(this.input, plain.coords).map((coord) => coord ?? 0),
-            );
+            const [r = 0, g = 0, b = 0] = apply(this.lattice, Color.convert(plain.coords, plain.space, this.input));
             return { space: this.output, coords: [r, g, b], alpha: plain.alpha };
         };
-        return isRaster(input) ? input.map(this.output, sample) : Color.fromPlain(sample(input.toPlain()));
+        return isBitmap(input) ? input.map(this.output, sample) : Color.fromPlain(sample(input.toPlain()));
     }
 
     toCube({ title = this.title ?? `${this.input.id} to ${this.output.id}` }: { readonly title?: string | undefined } = {}): string {
@@ -112,7 +109,7 @@ const digits = (value: number) => value.toFixed(8);
 
 const rangeOf = (space: ColorSpace) => Record.values(space.coords).map(({ range = [-Infinity, Infinity] }) => range);
 
-const isRaster = Schema.is(Bitmap);
+const isBitmap = Schema.is(Bitmap);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

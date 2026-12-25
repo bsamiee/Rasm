@@ -34,12 +34,12 @@ describe(AdobeSwatches, () => {
         { name: 'signed Lab', value: { _tag: 'Color', color: Color.of(spaces.Lab, [62.5, 34.25, -21.5]) }, words: [7, 6250, 3425, 63_386, 0] },
         { name: 'gray by its ink, which GIMP and SwatchBooker both read there,', value: { _tag: 'Gray', gray: 0.9 }, words: [8, 1000, 0, 0, 0] },
     ] as const)('exchanges $name as Photoshop writes it, with its name in the second version of the file', ({ value, words }) => {
-        const unnamed = bigEndian([1, 1, ...words]);
-        const named = bigEndian([1, 1, ...words, 2, 1, ...words, 0, 2, 0x41, 0]);
-        assert.deepStrictEqual(Schema.encodeSync(AdobeSwatches({ format: 'aco' }))(palette({ value })), named);
-        assert.deepStrictEqual(Schema.encodeSync(AdobeSwatches({ format: 'aco', hasNames: false }))(palette({ value })), unnamed);
+        const unnamedFile = bigEndian([1, 1, ...words]);
+        const namedFile = bigEndian([1, 1, ...words, 2, 1, ...words, 0, 2, 0x41, 0]);
+        assert.deepStrictEqual(Schema.encodeSync(AdobeSwatches({ format: 'aco' }))(palette({ value })), namedFile);
+        assert.deepStrictEqual(Schema.encodeSync(AdobeSwatches({ format: 'aco', hasNames: false }))(palette({ value })), unnamedFile);
         assert.deepStrictEqual(
-            [named, named.slice(unnamed.length), unnamed].map((file) => Schema.decodeSync(AdobeSwatches())(file)),
+            [namedFile, namedFile.slice(unnamedFile.length), unnamedFile].map((file) => Schema.decodeSync(AdobeSwatches())(file)),
             [palette({ value }), palette({ value }), Palette.make({ swatches: [{ name: '', value }] })],
         );
     });

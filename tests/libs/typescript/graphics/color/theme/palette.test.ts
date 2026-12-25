@@ -20,8 +20,6 @@ const FORMATS = [
     { codec: Dtcg(), step: 1e-9, toStored: Function.identity<Color>, allows: (name: string) => name !== '' && !/^\$|[.\{\}]/v.test(name) },
 ];
 
-const Share = Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 }));
-
 // --- [TESTS] ---------------------------------------------------------------------------
 
 describe(Palette, () => {
@@ -47,15 +45,19 @@ describe(Palette, () => {
         assert.strictEqual(execFileSync(process.execPath, ['--input-type=module', '--eval', script], { cwd: import.meta.dirname, env: { LC_ALL: 'fa_IR.UTF-8' }, encoding: 'utf-8' }), '-22.5\u00B0,0\u00B0,+22.5\u00B0\n');
     });
 
-    it.prop('comes back from each file format within its step and under its name, or is refused for a name the format forbids', { space: Schema.Literals(SPACES.map(({ id }) => id)), wide: Schema.Tuple([Share, Share, Share]), turns: Schema.Literals([-1, 0, 1]), name: Schema.String }, ({ space, wide, turns, name }) => {
-        const { coords, ...plain } = Color.of(spaces.REC_2020, wide).to(ColorSpace.get(space));
-        const [first, second, third] = coords.map((coord, axis) => (axis === plain.space.hueIndex && coord !== null ? coord + 360 * turns : coord));
-        const color = Color.of(plain.space, [first ?? null, second ?? null, third ?? null]);
-        FORMATS.forEach(({ codec, step, toStored, allows }) => {
-            const back = Result.flatMap(Schema.encodeUnknownResult(codec)(Palette.make({ swatches: [Palette.Swatch.make({ name, value: { _tag: 'Color', color } })] })), Schema.decodeUnknownResult(codec));
-            const [basis, unit] = color.space === spaces.Lab ? ([spaces.Lab, 100] as const) : ([spaces.sRGB, 1] as const);
-            const seen = Result.match(back, { onFailure: () => [], onSuccess: ({ swatches }) => swatches.map((swatch) => [swatch.name, swatch.value._tag === 'Color' ? deviations(swatch.value.color.to(basis).coords, toStored(color).to(basis).coords, step * unit) : swatch.value]) });
-            assert.deepStrictEqual(seen, allows(name) ? [[name, []]] : []);
-        });
-    });
+    it.prop(
+        'comes back from each file format within its step and under its name, or is refused for a name the format forbids',
+        { space: Schema.Literals(SPACES.map(({ id }) => id)), rgb: Schema.Tuple([Color.UnitInterval, Color.UnitInterval, Color.UnitInterval]), turns: Schema.Literals([-1, 0, 1]), name: Schema.String },
+        ({ space, rgb, turns, name }) => {
+            const { coords, ...plain } = Color.of(spaces.REC_2020, rgb).to(ColorSpace.get(space));
+            const [first, second, third] = coords.map((coord, axis) => (axis === plain.space.hueIndex && coord !== null ? coord + 360 * turns : coord));
+            const color = Color.of(plain.space, [first ?? null, second ?? null, third ?? null]);
+            FORMATS.forEach(({ codec, step, toStored, allows }) => {
+                const decoded = Result.flatMap(Schema.encodeUnknownResult(codec)(Palette.make({ swatches: [Palette.Swatch.make({ name, value: { _tag: 'Color', color } })] })), Schema.decodeUnknownResult(codec));
+                const [basis, unit] = color.space === spaces.Lab ? ([spaces.Lab, 100] as const) : ([spaces.sRGB, 1] as const);
+                const roundTrip = Result.match(decoded, { onFailure: () => [], onSuccess: ({ swatches }) => swatches.map((swatch) => [swatch.name, swatch.value._tag === 'Color' ? deviations(swatch.value.color.to(basis).coords, toStored(color).to(basis).coords, step * unit) : swatch.value]) });
+                assert.deepStrictEqual(roundTrip, allows(name) ? [[name, []]] : []);
+            });
+        },
+    );
 });

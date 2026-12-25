@@ -13,7 +13,7 @@ const $value = { colorSpace: 'srgb', components: [0.2, 0.4, 0.8] };
 
 const small = { $type: 'dimension', $value: { value: 4, unit: 'px' } };
 
-const named = (...names: readonly string[]) => names.map((name) => Palette.Swatch.make({ name, value: BLUE }));
+const makeSwatches = (...names: readonly string[]) => names.map((name) => Palette.Swatch.make({ name, value: BLUE }));
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -34,7 +34,7 @@ describe(Dtcg, () => {
     });
 
     it('nests the groups a name states, a root color among them', () => {
-        const palette = Palette.make({ groups: [{ name: 'brand', swatches: named('', 'accent', 'accent.dark.hover', 'accent.light') }] });
+        const palette = Palette.make({ groups: [{ name: 'brand', swatches: makeSwatches('', 'accent', 'accent.dark.hover', 'accent.light') }] });
         const text = Schema.encodeSync(Dtcg())(palette);
         const token = { $type: 'color', $value: { ...$value, hex: '#3366cc' } };
         assert.deepStrictEqual(Schema.decodeSync(Schema.fromJsonString(Schema.Unknown))(text), { brand: { $type: 'color', $root: token, accent: { $root: token, dark: { hover: token }, light: token } } });
@@ -97,14 +97,14 @@ describe(Dtcg, () => {
     });
 
     it.each([
-        { name: 'a reserved name', palette: { swatches: named('$reserved') }, at: '$reserved' },
-        { name: 'one name twice', palette: { swatches: named('A', 'A') }, at: 'A' },
-        { name: 'one name for a color and a group', palette: { swatches: named('A'), groups: [{ name: 'A', swatches: named('B') }] }, at: 'A' },
-        { name: 'no name outside a group', palette: { swatches: named('') }, at: '' },
-        { name: 'a name that would open a group', palette: { swatches: named('A.B') }, at: 'A.B' },
-        { name: 'braces in a name', palette: { groups: [{ name: 'G', swatches: named('ok', '{A}') }] }, at: '{A}' },
-        { name: 'two root colors of a group', palette: { groups: [{ name: 'G', swatches: named('', '') }] }, at: '' },
-    ])('refuses to write $name and names it', ({ palette, at }) => {
-        assert.strictEqual(Schema.encodeResult(Dtcg())(Palette.make(palette)).pipe(Result.flip, Result.getOrThrow).message, `Expected name of its own without braces, a leading $ or, outside a group, a dot\n  at ["${at}"]`);
+        { name: 'a reserved name', palette: { swatches: makeSwatches('$reserved') }, path: '$reserved' },
+        { name: 'one name twice', palette: { swatches: makeSwatches('A', 'A') }, path: 'A' },
+        { name: 'one name for a color and a group', palette: { swatches: makeSwatches('A'), groups: [{ name: 'A', swatches: makeSwatches('B') }] }, path: 'A' },
+        { name: 'no name outside a group', palette: { swatches: makeSwatches('') }, path: '' },
+        { name: 'a name that would open a group', palette: { swatches: makeSwatches('A.B') }, path: 'A.B' },
+        { name: 'braces in a name', palette: { groups: [{ name: 'G', swatches: makeSwatches('ok', '{A}') }] }, path: '{A}' },
+        { name: 'two root colors of a group', palette: { groups: [{ name: 'G', swatches: makeSwatches('', '') }] }, path: '' },
+    ])('refuses to write $name and names it', ({ palette, path }) => {
+        assert.strictEqual(Schema.encodeResult(Dtcg())(Palette.make(palette)).pipe(Result.flip, Result.getOrThrow).message, `Expected name of its own without braces, a leading $ or, outside a group, a dot\n  at ["${path}"]`);
     });
 });

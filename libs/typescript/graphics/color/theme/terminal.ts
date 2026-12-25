@@ -45,20 +45,20 @@ class ColorTerminal extends Schema.Class<ColorTerminal, { readonly brand: unique
     }
 
     quantize(color: Color, { background, requirement = {}, separation }: Omit<NonNullable<Parameters<Color['nearest']>[1]>, 'method'> = {}) {
-        const shown = color.compositeOver(background).toGamut({ space: spaces.sRGB });
+        const opaque = color.compositeOver(background).toGamut({ space: spaces.sRGB });
         const direct = Option.fromUndefinedOr(background).pipe(
-            Option.filter((backdrop) => shown.margin([backdrop], { requirement }) < 1),
-            Option.match({ onNone: () => shown, onSome: (backdrop) => Result.getOrElse(shown.withContrast([backdrop], { requirement }), ({ closest = shown }) => closest).toGamut({ space: spaces.sRGB }) }),
+            Option.filter((backdrop) => opaque.margin([backdrop], { requirement }) < 1),
+            Option.match({ onNone: () => opaque, onSome: (backdrop) => Result.getOrElse(opaque.withContrast([backdrop], { requirement }), ({ closest = opaque }) => closest).toGamut({ space: spaces.sRGB }) }),
         );
         return Depth.match(this.depth, {
             Indexed: ({ bits }) => {
                 const [fallbacks] = Array.splitAtNonEmpty(ColorTerminal.#xterm, 2 ** bits);
                 const prefix = Array.map(fallbacks, (fallback, index) => {
                     const reported = this.reported[index] ?? Option.none();
-                    return { color: Option.getOrElse(reported, () => fallback), index, known: index >= SYSTEM.length || Option.isSome(reported) };
+                    return { color: Option.getOrElse(reported, () => fallback), index, isKnown: index >= SYSTEM.length || Option.isSome(reported) };
                 });
-                const known = prefix.filter((candidate) => candidate.known);
-                const candidates = Array.isReadonlyArrayNonEmpty(known) ? known : prefix;
+                const knownColors = prefix.filter((candidate) => candidate.isKnown);
+                const candidates = Array.isReadonlyArrayNonEmpty(knownColors) ? knownColors : prefix;
                 const nearest = Array.headNonEmpty(
                     direct.nearest(
                         Array.map(candidates, (candidate) => candidate.color),

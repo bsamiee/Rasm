@@ -45,7 +45,7 @@ describe(Ocio, () => {
         const expected = SAMPLES.map((sample) => lut.apply(Color.of(input, sample)).to(input).coords);
         assert.strictEqual(error, '');
         assert.deepStrictEqual(
-            Array.zipWith(samples, expected, (got, want) => deviations(got, want, 1e-3)),
+            Array.zipWith(samples, expected, (sample, expectedSample) => deviations(sample, expectedSample, 1e-3)),
             [[], [], []],
         );
     });

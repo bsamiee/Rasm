@@ -10,18 +10,9 @@ import { GamutBoundary } from '#/icc/gamut-boundary';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const RGB_SPACES = Record.values(spaces).filter(Schema.is(Schema.instanceOf(RGBColorSpace)));
+const RGB_SPACES = Record.values(spaces).filter((space) => space instanceof RGBColorSpace);
 
-const RAMPS = Array.flatMap(
-    Array.makeBy(256, (step) => step / 255),
-    (level) =>
-        [
-            [level, 0, 0],
-            [0, level, 0],
-            [0, 0, level],
-            [level, level, level],
-        ] as const,
-);
+const RAMPS = Color.channelRamps(256);
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -119,7 +110,7 @@ class IccProfile extends Schema.Class<IccProfile, { readonly brand: unique symbo
             const measured = yield* measure(loaded, surface);
             const corners = Array.zip(surface, measured)
                 .filter(([device]) => device.every((level) => level === 0 || level === 1))
-                .map(([, seen]) => Color.fromPlain(seen).components(spaces.OKLCH))
+                .map(([, sample]) => Color.convert(sample.coords, sample.space, spaces.OKLCH))
                 .filter(([, chroma]) => chroma > Color.jnd)
                 .map((coordinates) => coordinates[2]);
             return GamutBoundary.fromSurface(
@@ -165,11 +156,11 @@ const describe = (source: IccProfile['source']) =>
             header,
             fingerprint: Option.liftPredicate(loaded.profileFingerprint, Predicate.isString),
             space: Option.flatMap(measured, (samples) => {
-                const seen = Array.zip(
+                const references = Array.zip(
                     RAMPS,
                     Array.map(samples, (sample) => to(sample, spaces.OKLab)),
                 );
-                return Array.findFirst(RGB_SPACES, (space) => seen.every(([[r, g, b], sample]) => deltaEOK({ space, coords: [r, g, b], alpha: 1 }, sample) <= Color.jnd));
+                return Array.findFirst(RGB_SPACES, (space) => references.every(([[r, g, b], sample]) => deltaEOK({ space, coords: [r, g, b], alpha: 1 }, sample) <= Color.jnd));
             }),
         });
     });

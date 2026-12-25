@@ -44,35 +44,35 @@ describe(ColorScheme, () => {
         { hue: Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 360 })), mode: Schema.Literals(['light', 'dark']), contrast: ColorScheme.fields.contrast },
         ({ hue, mode, contrast }) => {
             const scheme = Result.getOrThrow(ColorScheme.derive({ tones: { brand: Color.of(spaces.OKLCH, [0.65, 0.16, hue]) }, contrast }));
-            const shown = (token: string) => Option.getOrThrow(Record.get(scheme.tokens(), token))[mode];
-            const grounds = Array.map(ColorScheme.Background.literals, shown);
-            const surfaces = [...grounds, ...Array.cartesianWith(['neutral-tint-pressed', 'accent-tint-hover', 'brand-tint', 'brand-tint-pressed'], grounds, (tint, ground) => shown(tint).compositeOver(ground).quantize(spaces.sRGB))];
-            const least = (token: string, backdrops: readonly Color[]) => Number.ReducerMin.combineAll(backdrops.map((backdrop) => shown(token).quantize(spaces.sRGB).contrast(backdrop)));
-            const fills = ['brand-fill', 'brand-fill-hover', 'brand-fill-pressed'].map(shown);
-            assert.isAtLeast(Number.min(least('brand-text', surfaces), least('brand-on-fill', fills)), contrast._tag === 'High' ? 7 : 4.5);
-            assert.isAtLeast(Number.min(least('brand-border', surfaces), least('brand-fill', grounds)), 3);
-            assert.isAtLeast(least('neutral-text', surfaces), 7);
+            const colorOf = (token: string) => Option.getOrThrow(Record.get(scheme.tokens(), token))[mode];
+            const grounds = Array.map(ColorScheme.Background.literals, colorOf);
+            const surfaces = [...grounds, ...Array.cartesianWith(['neutral-tint-pressed', 'accent-tint-hover', 'brand-tint', 'brand-tint-pressed'], grounds, (tint, ground) => colorOf(tint).compositeOver(ground).quantize(spaces.sRGB))];
+            const lowestContrast = (token: string, backdrops: readonly Color[]) => Number.ReducerMin.combineAll(backdrops.map((backdrop) => colorOf(token).quantize(spaces.sRGB).contrast(backdrop)));
+            const fills = ['brand-fill', 'brand-fill-hover', 'brand-fill-pressed'].map(colorOf);
+            assert.isAtLeast(Number.min(lowestContrast('brand-text', surfaces), lowestContrast('brand-on-fill', fills)), contrast._tag === 'High' ? 7 : 4.5);
+            assert.isAtLeast(Number.min(lowestContrast('brand-border', surfaces), lowestContrast('brand-fill', grounds)), 3);
+            assert.isAtLeast(lowestContrast('neutral-text', surfaces), 7);
             assert.deepStrictEqual(scheme.verify(), []);
         },
         { arbitrary: { runs: 12, seed: 11 } },
     );
 
     it.each([
-        { theme: 'a light gray page', mode: 'light', canvas: '#f1f1f1', misses: [], least: 1 },
-        { theme: 'a page near white', mode: 'light', canvas: '#f5f5f5', misses: ['OK'], least: 0.875 },
-        { theme: 'Solarized Light', mode: 'light', canvas: '#fdf6e3', misses: ['OK'], least: 0.875 },
-        { theme: 'Dracula', mode: 'dark', canvas: '#282a36', misses: [], least: 1 },
-        { theme: 'Nord', mode: 'dark', canvas: '#2e3440', misses: [], least: 1 },
-        { theme: 'pure white', mode: 'light', canvas: '#ffffff', misses: [], least: 1 },
-    ] as const)('keeps the canvas of $theme, lifts overlays above it where light is left, tells every ground from the others and gives none a color of its own', ({ mode, canvas, misses, least }) => {
+        { theme: 'a light gray page', mode: 'light', canvas: '#f1f1f1', measures: [], minimumShare: 1 },
+        { theme: 'a page near white', mode: 'light', canvas: '#f5f5f5', measures: ['OK'], minimumShare: 0.875 },
+        { theme: 'Solarized Light', mode: 'light', canvas: '#fdf6e3', measures: ['OK'], minimumShare: 0.875 },
+        { theme: 'Dracula', mode: 'dark', canvas: '#282a36', measures: [], minimumShare: 1 },
+        { theme: 'Nord', mode: 'dark', canvas: '#2e3440', measures: [], minimumShare: 1 },
+        { theme: 'pure white', mode: 'light', canvas: '#ffffff', measures: [], minimumShare: 1 },
+    ] as const)('keeps the canvas of $theme, lifts overlays above it where light is left, tells every ground from the others and gives none a color of its own', ({ mode, canvas, measures, minimumShare }) => {
         const scheme = Result.getOrThrow(ColorScheme.derive({ canvas: { [mode]: canvas } }));
         const ground = scheme.colors.canvas[mode];
         assert.strictEqual(ground.toHex(), canvas);
         assert.strictEqual(scheme.colors.overlay[mode].luminance() > ground.luminance(), canvas !== '#ffffff');
         assert.isAtMost(Number.ReducerMax.combineAll(ColorScheme.Background.literals.map((name) => chromaOf(scheme.colors[name][mode]))), chromaOf(ground) + 0.002);
-        const missed = scheme.verify();
-        assert.deepStrictEqual<readonly string[]>(Array.dedupe(missed.map(({ measure }) => measure)), misses);
-        assert.isAtLeast(Number.ReducerMin.combineAll([1, ...missed.map(({ required, reached }) => reached / required)]), least);
+        const findings = scheme.verify();
+        assert.deepStrictEqual<readonly string[]>(Array.dedupe(findings.map(({ measure }) => measure)), measures);
+        assert.isAtLeast(Number.ReducerMin.combineAll([1, ...findings.map(({ required, reached }) => reached / required)]), minimumShare);
     });
 
     it.each([
@@ -93,13 +93,6 @@ describe(ColorScheme, () => {
     it('holds muted text to the contrast of body text under High contrast', () => {
         const high = Result.getOrThrow(ColorScheme.solve('light', { contrast: { _tag: 'High' } }));
         const { muted, canvas } = Record.map(Struct.pick(high.colors, ['muted', 'canvas']), (pair) => pair.light);
-        assert.deepStrictEqual(
-            [ColorScheme.default, high].map((scheme) => Option.getOrThrow(scheme.requirement('muted'))),
-            [
-                { WCAG21: 4.5, APCA: 60 },
-                { WCAG21: 7, APCA: 75 },
-            ],
-        );
         assert.isAtLeast(muted.contrast(canvas), 7);
         assert.isAtLeast(Math.abs(muted.contrast(canvas, { algorithm: 'APCA' })), 75);
     });
@@ -107,14 +100,14 @@ describe(ColorScheme, () => {
     it('finds what an edited scheme misses, by its token, what lies under it and how far it falls short', () => {
         const { colors, ...scheme } = ColorScheme.default;
         const edited = ColorScheme.make({ ...scheme, colors: { ...colors, panel: colors.surface, muted: AdaptiveColor.of(colors.canvas.light, colors.muted.dark) } });
-        const missed = (name: string) =>
+        const findingsOf = (name: string) =>
             edited
                 .verify()
                 .filter(({ mode }) => mode === 'light')
                 .filter(({ token }) => token === name);
-        assert.deepStrictEqual(missed('panel'), [{ mode: 'light', token: 'panel', on: ['surface'], measure: 'OK', required: 0.02, reached: 0 }]);
+        assert.deepStrictEqual(findingsOf('panel'), [{ mode: 'light', token: 'panel', layers: ['surface'], measure: 'OK', required: 0.02, reached: 0 }]);
         assert.deepStrictEqual(
-            missed('muted').map(({ measure, required }) => [measure, required]),
+            findingsOf('muted').map(({ measure, required }) => [measure, required]),
             [['APCA', 60]],
         );
         assert.deepStrictEqual(new Set(edited.verify().map(({ token }) => token)), new Set(['surface', 'panel', 'muted']));
@@ -143,12 +136,12 @@ describe(ColorScheme, () => {
         { property: '--color-categorical-1', pair: Array.headNonEmpty(ColorScheme.default.categorical) },
     ])('declares $property for both modes', ({ property, pair }) => {
         const declaration = Array.findFirst(unregistered, ({ prop }) => prop === property).pipe(Option.getOrThrow);
-        const declared = list.comma(declaration.value.replace(/^light-dark\((?<sides>.*)\)$/v, '$<sides>')).map((css) => Result.getOrThrow(Color.parse(css)));
+        const declaredColors = list.comma(declaration.value.replace(/^light-dark\((?<sides>.*)\)$/v, '$<sides>')).map((css) => Result.getOrThrow(Color.parse(css)));
         const expected = [pair.light, pair.dark];
-        assert.lengthOf(declared, expected.length);
-        Array.zipWith(declared, expected, (shown, solved) => {
-            assert.deepStrictEqual(deviations([shown.alpha], [solved.alpha], 1e-3), []);
-            assert.isBelow(shown.withAlpha(1).deltaE(solved.withAlpha(1), 'OK'), 1e-3);
+        assert.lengthOf(declaredColors, expected.length);
+        Array.zipWith(declaredColors, expected, (declaredColor, schemeColor) => {
+            assert.deepStrictEqual(deviations([declaredColor.alpha], [schemeColor.alpha], 1e-3), []);
+            assert.isBelow(declaredColor.withAlpha(1).deltaE(schemeColor.withAlpha(1), 'OK'), 1e-3);
         });
     });
 

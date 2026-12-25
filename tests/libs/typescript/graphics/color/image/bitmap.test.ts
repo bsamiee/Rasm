@@ -100,10 +100,10 @@ describe(Bitmap, () => {
     });
 
     it.each([
-        { name: 'no named color space', named: {}, expected: spaces.sRGB },
-        { name: 'Display P3', named: { colorSpace: 'display-p3' }, expected: spaces.P3 },
-    ])('reads ImageData of $name', ({ named, expected }) => {
-        const { space, channels } = Result.getOrThrow(Bitmap.fromImageData({ width: 1, height: 1, data: Uint8ClampedArray.of(10, 20, 30, 255), ...named }));
+        { name: 'no named color space', colorSpaceOptions: {}, expected: spaces.sRGB },
+        { name: 'Display P3', colorSpaceOptions: { colorSpace: 'display-p3' }, expected: spaces.P3 },
+    ])('reads ImageData of $name', ({ colorSpaceOptions, expected }) => {
+        const { space, channels } = Result.getOrThrow(Bitmap.fromImageData({ width: 1, height: 1, data: Uint8ClampedArray.of(10, 20, 30, 255), ...colorSpaceOptions }));
         assert.strictEqual(space, expected);
         assert.deepStrictEqual(channels, RGBA);
     });

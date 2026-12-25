@@ -8,13 +8,15 @@ const DEGREES = new Intl.NumberFormat('en', { style: 'unit', unit: 'degree', uni
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const Unit = Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 }));
-
 const Spread = Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 180, exclusiveMinimum: true, exclusiveMaximum: true }));
 
 const Harmony = Schema.TaggedUnion({ Complementary: {}, Triadic: {}, Analogous: { angle: Spread }, SplitComplementary: { angle: Spread } });
 
-const Swatch = Schema.Struct({ name: Schema.String, value: Schema.TaggedUnion({ Color: { color: Color }, Cmyk: { c: Unit, m: Unit, y: Unit, k: Unit }, Gray: { gray: Unit } }), kind: Schema.Literals(['global', 'spot', 'process']).pipe(Schema.withConstructorDefault(Effect.succeed('process' as const))) });
+const Swatch = Schema.Struct({
+    name: Schema.String,
+    value: Schema.TaggedUnion({ Color: { color: Color }, Cmyk: Struct.Record(['c', 'm', 'y', 'k'], Color.UnitInterval), Gray: { gray: Color.UnitInterval } }),
+    kind: Schema.Literals(['global', 'spot', 'process']).pipe(Schema.withConstructorDefault(Effect.succeed('process' as const))),
+});
 
 const Group = Schema.Struct({ name: Schema.String, swatches: Schema.Array(Swatch) });
 

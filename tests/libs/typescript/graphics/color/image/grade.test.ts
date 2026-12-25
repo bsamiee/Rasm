@@ -13,13 +13,11 @@ const { Neutral, Aces, Reinhard, Filmic, Display } = Grade.ToneCurve.cases;
 
 const Stored = Schema.toCodecJson(Grade);
 
-const Unit = Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 }));
-
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const DECISION = { slope: [1.2, 0.9, 1.1], offset: [0.02, -0.03, 0.05], power: [1.1, 0.95, 1.3], saturation: 1.4 } as const;
 
-const graded = (steps: Grade['steps'], space: Color['space'], coords: readonly [number, number, number]) => Grade.make({ steps }).transform()(Color.of(space, coords)).coords;
+const applySteps = (steps: Grade['steps'], space: Color['space'], coords: readonly [number, number, number]) => Grade.make({ steps }).transform()(Color.of(space, coords)).coords;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -31,7 +29,7 @@ describe(Grade, () => {
         { name: 'the ACES 1.3 gamut compression', step: GamutCompression.make({}), space: spaces.ACEScg, from: [0.9, 0.1, 0.05], to: [0.9, 0.112518, 0.063446] },
         { name: 'the ACES 1.3 gamut compression of a channel below zero', step: GamutCompression.make({}), space: spaces.ACEScg, from: [0.2, 0.7, -0.4], to: [0.2, 0.7, -0.007096] },
     ] as const)('applies $name as OpenColorIO 2.6.0 does', ({ step, space, from, to }) => {
-        assert.deepStrictEqual(deviations(graded([step], space, from), to, 2e-6), []);
+        assert.deepStrictEqual(deviations(applySteps([step], space, from), to, 2e-6), []);
     });
 
     it.each([
@@ -42,18 +40,18 @@ describe(Grade, () => {
         { name: 'the filmic curve of John Hable at its white', curve: Filmic.make({}), from: [5.6, 5.6, 0], to: [1, 1, 0] },
         { name: 'ITU-R BT.2390 from 1000 to 203 cd/m²', curve: Display.make({ black: 0.5 }), from: [0.5, 2, 1000 / 203], to: [0.502416, 0.959117, 1.003021] },
     ] as const)('maps tones as $name', ({ curve, from, to }) => {
-        assert.deepStrictEqual(deviations(graded([ToneMap.make({ curve })], spaces.sRGB_Linear, from), to, 2e-6), []);
+        assert.deepStrictEqual(deviations(applySteps([ToneMap.make({ curve })], spaces.sRGB_Linear, from), to, 2e-6), []);
     });
 
     it.each([Neutral.make({}), Aces.make({}), Reinhard.make({}), Filmic.make({}), Display.make({})])('keeps the ratio of the channels of a bright color under $_tag where asked, in place of paling it', (curve) => {
         const [brightest] = Grade.make({ steps: [ToneMap.make({ curve })] })
             .transform()(Color.of(spaces.sRGB_Linear, [4, 2, 1]))
             .components();
-        assert.deepStrictEqual(deviations(graded([ToneMap.make({ curve, preservesHue: 1 })], spaces.sRGB_Linear, [4, 2, 1]), [brightest, brightest / 2, brightest / 4], 1e-9), []);
+        assert.deepStrictEqual(deviations(applySteps([ToneMap.make({ curve, preservesHue: 1 })], spaces.sRGB_Linear, [4, 2, 1]), [brightest, brightest / 2, brightest / 4], 1e-9), []);
     });
 
     it('leaves black and the light below its shoulder alone at either end of the compression of Khronos Neutral', () => {
-        const mapped = [0, 1].map((compression) => graded([ToneMap.make({ curve: Neutral.make({ compression }) })], spaces.sRGB_Linear, [0, 0, 0]));
+        const mapped = [0, 1].map((compression) => applySteps([ToneMap.make({ curve: Neutral.make({ compression }) })], spaces.sRGB_Linear, [0, 0, 0]));
         assert.deepStrictEqual(deviations(mapped.flat(), [0, 0, 0, 0, 0, 0], 1e-9), []);
     });
 
@@ -65,21 +63,21 @@ describe(Grade, () => {
         assert.closeTo(balanced.luminance(), neutral.luminance(), 1e-6);
     });
 
-    it.prop('draws a curve through its knots, in their order and with no overshoot', { rises: Schema.Array(Unit).check(Schema.isMinLength(3), Schema.isMaxLength(6)), at: Unit }, ({ rises, at }) => {
+    it.prop('draws a curve through its knots, in their order and with no overshoot', { rises: Schema.Array(Color.UnitInterval).check(Schema.isMinLength(3), Schema.isMaxLength(6)), position: Color.UnitInterval }, ({ rises, position }) => {
         const heights = Array.scan(rises, 0, (sum, rise) => sum + rise);
         const knots = heights.map((y, index) => ({ x: index / rises.length, y }));
-        const along = (x: number) => graded([Curves.make({ master: knots })], spaces.sRGB, [x, x, x])[0] ?? Number.NaN;
+        const evaluateCurve = (x: number) => applySteps([Curves.make({ master: knots })], spaces.sRGB, [x, x, x])[0] ?? Number.NaN;
         assert.deepStrictEqual(
             deviations(
-                knots.map(({ x }) => along(x)),
+                knots.map(({ x }) => evaluateCurve(x)),
                 heights,
                 1e-9,
             ),
             [],
         );
-        const below = Math.min(Math.floor(at * rises.length), rises.length - 1);
-        assert.isAtLeast(along(at), (heights[below] ?? 0) - 1e-9);
-        assert.isAtMost(along(at), (heights[below + 1] ?? 0) + 1e-9);
+        const below = Math.min(Math.floor(position * rises.length), rises.length - 1);
+        assert.isAtLeast(evaluateCurve(position), (heights[below] ?? 0) - 1e-9);
+        assert.isAtMost(evaluateCurve(position), (heights[below + 1] ?? 0) + 1e-9);
     });
 
     it('changes the hues a curve names, across the turn from 360 to 0 degrees, and no gray', () => {
@@ -95,7 +93,7 @@ describe(Grade, () => {
         const chroma = (hue: number) => grade(Color.of(spaces.OKLCH, [0.6, 0.1, hue])).components()[1];
         assert.deepStrictEqual(deviations([chroma(10), chroma(100), chroma(320)], [0, 0.1, 0.1], 1e-9), []);
         assert.isBelow(chroma(350), 0.09);
-        assert.deepStrictEqual(deviations(graded([step], spaces.sRGB, [0.5, 0.5, 0.5]), [0.5, 0.5, 0.5], 1e-6), []);
+        assert.deepStrictEqual(deviations(applySteps([step], spaces.sRGB, [0.5, 0.5, 0.5]), [0.5, 0.5, 0.5], 1e-6), []);
     });
 
     it('grades by a joined list as by its parts in turn, and by one read back from JSON', () => {
@@ -130,11 +128,11 @@ describe(Grade, () => {
                 ToneMap.make({ curve: Aces.make({}), amount: 0.5 }),
             ],
         });
-        const joined = Grade.make({ steps: [...first.steps, ...second.steps] });
-        const read = Schema.decodeSync(Schema.fromJsonString(Grade))(Schema.encodeSync(Schema.fromJsonString(Grade))(joined));
+        const combined = Grade.make({ steps: [...first.steps, ...second.steps] });
+        const decoded = Schema.decodeSync(Schema.fromJsonString(Grade))(Schema.encodeSync(Schema.fromJsonString(Grade))(combined));
         const color = Color.of(spaces.sRGB, [0.7, 0.4, 0.3], 0.5);
         const expected = second.transform()(first.transform()(color));
-        [joined, read].forEach((grade) => assert.deepStrictEqual(deviations([...grade.transform()(color).coords, color.alpha], [...expected.coords, expected.alpha], 1e-9), []));
+        [combined, decoded].forEach((grade) => assert.deepStrictEqual(deviations([...grade.transform()(color).coords, color.alpha], [...expected.coords, expected.alpha], 1e-9), []));
     });
 
     it.each([

@@ -60,12 +60,12 @@ class IccTransform implements Disposable {
     ) =>
         Result.flatMap(Result.all(Array.map(profiles, (profile) => profile.load())), ([first, ...rest]) => {
             const chain = [first, ...rest.flatMap((profile, stage) => [jsColorEngine.eIntent[stage === 0 ? intent : proofingIntent], profile])];
-            const checked = UndefinedOr.map(gamut, lutGamut);
+            const gamutOptions = UndefinedOr.map(gamut, lutGamut);
             return IccTransform.#make(
                 (format) =>
                     Result.try({
                         try: () => {
-                            const transform = new jsColorEngine.Transform({ ...options, ...checked, ...format });
+                            const transform = new jsColorEngine.Transform({ ...options, ...gamutOptions, ...format });
                             transform.createMultiStage(chain);
                             return transform;
                         },

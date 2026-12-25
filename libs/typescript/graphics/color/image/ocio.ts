@@ -1,16 +1,17 @@
 import colorSpace from 'color-space';
 import conformance from 'color-space/conformance.json' with { type: 'json' };
 import { colorspace, config } from 'color-space/ocio';
-import { type ColorSpace, RGBColorSpace, spaces, to } from 'colorjs.io/fn';
+import { type ColorSpace, RGBColorSpace, spaces } from 'colorjs.io/fn';
 import { Array, Function, Option, Predicate, Record, Result, Schema } from 'effect';
 import { Fnv1a } from 'effect/encoding';
 import { type Document, type Node, YAMLMap, YAMLSeq, parseDocument } from 'yaml';
+import { Color } from '#/color';
 import { ColorError } from '#/errors';
 import { Lut } from '#/image/lut';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const RAMPS = Array.range(0, 255).flatMap((step) => [[1, 0, 0] as const, [0, 1, 0] as const, [0, 0, 1] as const, [1, 1, 1] as const].map(([r, g, b]) => [(r * step) / 255, (g * step) / 255, (b * step) / 255] as const));
+const RAMPS = Color.channelRamps(256);
 
 const NATIVE = Record.keys(colorSpace).filter((id) => Predicate.isNotNull(colorspace(id)));
 
@@ -25,19 +26,19 @@ const Looks = Schema.Record(Schema.NonEmptyString, Schema.instanceOf(Lut));
 class Ocio extends Schema.Class<Ocio, { readonly brand: unique symbol }>('Ocio')({ yaml: Schema.String, files: Schema.Record(Schema.String, Schema.String) }) {
     static readonly fromLooks = ({ looks, ...reference }: { readonly looks: typeof Looks.Type } & Reference): Result.Result<Ocio, ColorError> =>
         Result.gen(function* () {
-            const named = yield* Result.mapError(decodeLooks(looks), ColorError.from({ _tag: 'Domain' }, 'looks'));
+            const decodedLooks = yield* Result.mapError(decodeLooks(looks), ColorError.from({ _tag: 'Domain' }, 'looks'));
             const { document, colorspaces } = yield* Result.mapError(rebase(reference), ColorError.from({ _tag: 'Codec' }, 'color-space/ocio'));
-            const descriptions = new Map(yield* Result.all(Array.dedupe(Record.values(named).flatMap(({ input, output }) => [input, output])).map((space) => Result.map(describeSpace(document, space), (found) => [space, found] as const))));
+            const descriptions = new Map(yield* Result.all(Array.dedupe(Record.values(decodedLooks).flatMap(({ input, output }) => [input, output])).map((space) => Result.map(describeSpace(document, space), (description) => [space, description] as const))));
             const nameOf = (space: ColorSpace) => descriptions.get(space)?.name ?? space.name;
-            const added = Record.collect(named, (name, lut) => {
+            const lookEntries = Record.collect(decodedLooks, (name, lut) => {
                 const file = toCubeFile(lut, name);
                 const back = nameOf(lut.output) === nameOf(lut.input) ? [] : [createTransform(document, 'ColorSpaceTransform', { src: nameOf(lut.output), dst: nameOf(lut.input) })];
                 return { file, look: createTagged(document, 'Look', { name, process_space: nameOf(lut.input), transform: groupTransforms(document, [...lutTransforms(document, lut, file), ...back]) }) };
             });
             colorspaces.push(...descriptions.values().flatMap(({ entries }) => entries));
             document.set('search_path', '.');
-            document.set('looks', document.createNode(added.map(({ look }) => look)));
-            return Ocio.make({ yaml: document.toString(), files: Record.fromIterableWith([...descriptions.values().flatMap(({ files }) => files), ...added.map(({ file }) => file)], ({ path, text: cube }) => [path, cube]) });
+            document.set('looks', document.createNode(lookEntries.map(({ look }) => look)));
+            return Ocio.make({ yaml: document.toString(), files: Record.fromIterableWith([...descriptions.values().flatMap(({ files }) => files), ...lookEntries.map(({ file }) => file)], ({ path, text: cube }) => [path, cube]) });
         });
 }
 
@@ -48,8 +49,8 @@ class Ocio extends Schema.Class<Ocio, { readonly brand: unique symbol }>('Ocio')
 const rebase = (reference: Reference) =>
     Result.gen(function* () {
         const document = parseDocument(config());
-        const { root, roles, colorspaces, restated } = yield* Result.all({ root: decodeMap(document.value), roles: decodeMap(document.get('roles')), colorspaces: decodeColorspaces(document.get('colorspaces')), restated: decodeColorspaces(parseDocument(NATIVE.map((id) => colorspace(id, reference)).join('')).value) });
-        const builtinDefinitions = Record.fromIterableWith(restated, (entry) => [text(entry, 'name'), entry]);
+        const { root, roles, colorspaces, builtins } = yield* Result.all({ root: decodeMap(document.value), roles: decodeMap(document.get('roles')), colorspaces: decodeColorspaces(document.get('colorspaces')), builtins: decodeColorspaces(parseDocument(NATIVE.map((id) => colorspace(id, reference)).join('')).value) });
+        const builtinDefinitions = Record.fromIterableWith(builtins, (entry) => [text(entry, 'name'), entry]);
         Array.getSomes(colorspaces.map((entry) => Option.map(Record.get(builtinDefinitions, text(entry, 'name')), (definition) => ({ entry, definition })))).forEach(({ entry, definition }) => {
             definition.delete('family');
             entry.delete('to_scene_reference');
@@ -67,7 +68,7 @@ const rebase = (reference: Reference) =>
 const findBuiltin = Function.memoize((space: ColorSpace) => {
     const samples = Float64Array.from(RAMPS.flat());
     const tolerances = colorSpace['lab-d65'].range.map(([low, high]) => conformance.tolerance * (high - low));
-    const labReferences = RAMPS.flatMap(([r, g, b]) => to({ space, coords: [r, g, b], alpha: 1 }, spaces.Lab_D65).coords);
+    const labReferences = RAMPS.flatMap((rgb) => Color.convert(rgb, space, spaces.Lab_D65));
     return Array.findFirst(NATIVE, (id) => colorSpace[id]['lab-d65'](samples).every((expected, index) => Math.abs(expected - (labReferences[index] ?? Number.NaN)) <= (tolerances[index % tolerances.length] ?? 0)));
 });
 
@@ -112,7 +113,7 @@ const createTransform = (document: Document, tag: string, fields: object): Node 
 
 const text = (map: YAMLMap, key: string) => decodeScalar(map.get(key)).value;
 
-const isRgb = Schema.is(Schema.instanceOf(RGBColorSpace));
+const isRgb = (space: ColorSpace) => space instanceof RGBColorSpace;
 
 const decodeLooks = Schema.decodeResult(Looks, { onExcessProperty: 'error' });
 const decodeScalar = Schema.decodeUnknownSync(Schema.Struct({ value: Schema.String }));
