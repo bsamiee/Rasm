@@ -604,9 +604,9 @@ extension AXUIElement {
         }.prefix(Self.maxAncestorDepth + 1).lazy.map(\.link)
     }
 
-    package func ancestry(reading attributes: [NSAccessibility.Attribute]) -> some Sequence<Result<(element: AXUIElement, read: AccessibilityElement.Attributes), WindowServerError>> {
+    package func ancestry(reading attributes: [NSAccessibility.Attribute]) -> some Sequence<Result<(element: AXUIElement, read: Attributes), WindowServerError>> {
         sequence(state: (next: Result<AXUIElement, WindowServerError>?.some(.success(self)), seen: Set<AXUIElement>())) {
-            climb -> Result<(element: AXUIElement, read: AccessibilityElement.Attributes), WindowServerError>? in
+            climb -> Result<(element: AXUIElement, read: Attributes), WindowServerError>? in
             switch climb.next {
             case .success(let element)? where climb.seen.insert(element).inserted:
                 let read = Result { () throws(WindowServerError) in try element.attributes(attributes + [.parent]).answered() }

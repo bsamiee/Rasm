@@ -253,7 +253,7 @@ extension ActionStep {
 
     private static let shape: [NSAccessibility.Attribute] = [.role, .position, .size, .contentSize]
 
-    private static func geometry(_ read: AccessibilityElement.Attributes) -> (frame: CGRect?, span: SIMD2<Double>?)? {
+    private static func geometry(_ read: AXUIElement.Attributes) -> (frame: CGRect?, span: SIMD2<Double>?)? {
         let values = read.values
         let span = values[.contentSize]?.size.flatMap { content in values.frame.map { frame in SIMD2<Double>(content.width - frame.width, content.height - frame.height) } }
         return values.role == .scrollArea ? (values.frame, span) : nil
