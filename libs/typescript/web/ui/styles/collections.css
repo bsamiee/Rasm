@@ -466,7 +466,7 @@
 
     /* --- [FILTERS] */
 
-    [part~='FilterBar'] { display: flex; flex-wrap: wrap; gap: var(--space-2xs); align-items: center; > [part~='inputGroup'] { inline-size: auto; } }
+    [part~='FilterBar'] { display: flex; flex-wrap: wrap; gap: var(--space-2xs); align-items: center; }
 
     [part~='FilterBar'] > [data-paused] > button:first-child { text-decoration-line: line-through; }
 
@@ -477,8 +477,4 @@
     [part~='FilterBar-remove']::before { content: '\2715' / ''; }
 
     [part~='FilterBar-form'] { display: grid; gap: var(--space-s); inline-size: min(20rem, 100vi - 2 * var(--space-m)); padding: var(--space-s); }
-
-    [part~='FilterBar-field'] { display: grid; gap: var(--space-3xs); select { flex: 1; min-inline-size: 0; } }
-
-    [part~='FilterBar-options'] { display: grid; gap: var(--space-3xs); max-block-size: 40dvb; overflow: auto; overscroll-behavior: contain; > label { display: flex; gap: var(--space-2xs); align-items: center; min-block-size: var(--target-minimum); } }
 }

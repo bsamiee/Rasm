@@ -3,7 +3,7 @@ import { FilterBar } from '@rasm/web-ui/collections/filter-bar';
 import { CollectionQuery } from '@rasm/web-ui/collections/query';
 import { QueryKey } from '@rasm/web-ui/collections/query-key';
 import { LocaleProvider } from '@rasm/web-ui/localization';
-import { Schema } from 'effect';
+import { DateTime, Schema } from 'effect';
 import { UiSchema } from 'effect/ui';
 import { Html } from 'effect/ui/html';
 import { Case } from 'effect/ui/testing';
@@ -14,7 +14,7 @@ const Project = Schema.Struct({ name: Schema.String, phase: Schema.Literals(['de
 
 const fields = RecordFields(Project, { phase: { options: { design: 'Design', built: 'Built' } }, area: { title: 'Area' }, isPublic: { title: 'Public' } });
 
-const Props = Schema.Struct({ query: Schema.optionalKey(CollectionQuery), language: Schema.optionalKey(Schema.String), isShared: Schema.optionalKey(Schema.Boolean) });
+const Props = Schema.Struct({ query: Schema.optionalKey(CollectionQuery), language: Schema.optionalKey(Schema.String), isShared: Schema.optionalKey(Schema.Boolean), timeZone: Schema.optionalKey(Schema.TimeZone) });
 
 const formatJson = Schema.encodeUnknownSync(Schema.fromJsonString(Schema.Unknown));
 
@@ -30,8 +30,11 @@ const Region = Html.component({ name: 'FilterRegion', props: Props, model: Schem
     init: ({ props: { query = CollectionQuery.empty } }) => ({ query }),
     update: { Queried: ($, { query }) => $.set({ query }) },
     view: (h, model) => {
+        const { timeZone = DateTime.zoneMakeOffset(0) } = h.props;
         const drawRequest = (query: CollectionQuery) => h.output.attr('aria-label', 'Request').children(formatJson(query.request.where ?? null));
-        return h.props.isShared === true ? Provider(h, { view: ({ query }) => h.div.children(FilterBar(h, { schema: Project, fields, query }), drawRequest(query)) }) : h.div.children(FilterBar(h, { schema: Project, fields, query: model.query, onQuery: (query) => Message.Queried({ query }) }), drawRequest(model.query));
+        return h.props.isShared === true
+            ? Provider(h, { view: ({ query }) => h.div.children(FilterBar(h, { schema: Project, fields, query, timeZone }), drawRequest(query)) })
+            : h.div.children(FilterBar(h, { schema: Project, fields, query: model.query, timeZone, onQuery: (query) => Message.Queried({ query }) }), drawRequest(model.query));
     },
 });
 
@@ -56,7 +59,7 @@ const query = CollectionQuery.empty.with({
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const FilterBarCases = Case.make(Page, { empty: { props: Props.make({}) }, shared: { props: Props.make({ isShared: true }) }, filled: { props: Props.make({ query }) }, persian: { props: Props.make({ query, language: 'fa' }) } });
+const FilterBarCases = Case.make(Page, { empty: { props: Props.make({}) }, shared: { props: Props.make({ isShared: true }) }, filled: { props: Props.make({ query }) }, persian: { props: Props.make({ query, language: 'fa', timeZone: DateTime.zoneMakeNamedUnsafe('Asia/Tehran') }) } });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

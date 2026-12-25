@@ -26,6 +26,8 @@ interface RowAction<Msg> {
 
 interface SchemaInput<Msg> extends InputField<unknown, Msg> {
     readonly definition: Description;
+    readonly precision?: 'day' | 'minute' | 'second' | undefined;
+    readonly timeZone?: DateTime.TimeZone | undefined;
     readonly options?: readonly { readonly value: unknown; readonly label: string }[] | undefined;
     readonly fields?: Record.ReadonlyRecord<string, SchemaInput<Msg>> | undefined;
     readonly tag?: (InputField<unknown, Msg> & { readonly options: readonly { readonly value: string; readonly label: string }[] }) | undefined;
@@ -71,7 +73,7 @@ const drawGroup = <Msg>(h: Localized<Msg>, { value: _value, onUpdate: _onUpdate,
     InputField(h, { ...field, labelElement: 'legend', filled: content.length > 0 }, (control) => decorate(control.group(h.div), 'stack').children(...content));
 
 const SchemaInput = <Msg>(h: Localized<Msg>, field: SchemaInput<Msg>): View.Input<Msg> => {
-    const { definition, options = schemaOptions(definition) ?? [], fields = {}, tag, cases = {}, rows = [], add, value, onUpdate, onCommit, ...frame } = field;
+    const { definition, precision = 'minute', timeZone, options = schemaOptions(definition) ?? [], fields = {}, tag, cases = {}, rows = [], add, value, onUpdate, onCommit, ...frame } = field;
     const parser = createParser(definition);
     const drawText = () => InputText(h, { ...frame, value: parser.format(value), onUpdate: onUpdate && ((text) => onUpdate(parser.parseUnfinished(text))), onCommit: onCommit && ((text) => onCommit(parser.parse(text))) });
     const drawFields = (entries: Record.ReadonlyRecord<string, SchemaInput<Msg>>) => Record.values(entries).map((entry) => SchemaInput(h, entry));
@@ -92,9 +94,9 @@ const SchemaInput = <Msg>(h: Localized<Msg>, field: SchemaInput<Msg>): View.Inpu
         Match.tag('Number', ({ limits }) => InputNumber(h, { ...frame, value: Predicate.isNumber(value) ? value : null, scale: Option.getOrUndefined(createScale(limits)), onUpdate, onCommit })),
         Match.tag('Instant', ({ limits }) => {
             const current = Option.getOrNull(toInstant(value));
-            const zone = current !== null && DateTime.isZoned(current) ? current.zone : DateTime.zoneMakeLocal();
+            const zone = timeZone ?? (current !== null && DateTime.isZoned(current) ? current.zone : DateTime.zoneMakeLocal());
             const convert = (send: typeof onCommit) => send && ((instant: DateTime.Utc) => send(parser.parseInstant(instant, zone)));
-            return InputDate(h, { ...frame, precision: 'minute', timeZone: zone, value: current, minimum: Option.getOrUndefined(toInstant(limits.minimum?.value)), maximum: Option.getOrUndefined(toInstant(limits.maximum?.value)), onUpdate: convert(onUpdate), onCommit: convert(onCommit) });
+            return InputDate(h, { ...frame, timeZone: zone, precision, timeZone, value: current, minimum: Option.getOrUndefined(toInstant(limits.minimum?.value)), maximum: Option.getOrUndefined(toInstant(limits.maximum?.value)), onUpdate: convert(onUpdate), onCommit: convert(onCommit) });
         }),
         Match.tag('Flag', () => InputCheckbox(h, { ...frame, value: Predicate.isBoolean(value) ? value : null, onUpdate, onCommit })),
         Match.tag('File', () => drawFiles([value], false, ([file]) => file)),
