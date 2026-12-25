@@ -1,4 +1,8 @@
+import { Buffer } from 'node:buffer';
+import { hash } from 'node:crypto';
+import { platform } from 'node:process';
 import { queryObjects } from 'node:v8';
+import { openInstructions } from '@rasm/bench/instructions';
 import { nodeProvider } from '@rasm/bench/provider';
 import { Workload } from '@rasm/bench/workload';
 import { Array, identity, Number } from 'effect';
@@ -6,37 +10,55 @@ import { assert, type BenchFnOptions, type BenchRunOptions, describe, expect, it
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const samplesOf = ({ task }: TestContext, name: string, metric: string) => task.meta.benchmarks?.[name]?.metrics[metric]?.samples;
+const samplesOf = ({ task }: TestContext, name: string, metric: string) => task.meta.benchmarks?.[name]?.metrics[metric]?.samples ?? [];
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
+const instructions = openInstructions();
+
 const measuredBy =
-    ({ task }: TestContext, provider = nodeProvider()) =>
+    ({ task }: TestContext, provider = nodeProvider(instructions)) =>
     (name: string, fnOpts: BenchFnOptions, fn: () => unknown) => ({ run: async (options: BenchRunOptions = {}) => Array.getUnsafe(await provider.run({ test: task, registrations: [{ name, fn, fnOpts }], options }), 0) });
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
 describe(Workload, { timeout: 120_000 }, () => {
-    it('charges an empty workload no allocation or retention of its own', async (context) => {
+    it('charges an empty workload no allocation of its own', async (context) => {
         await Workload.measure(measuredBy(context), [[1, undefined]], (workload) => [workload('empty', { work: identity, verify: (output) => assert.isUndefined(output) })]);
 
-        expect([samplesOf(context, 'empty 1', 'live_bytes'), samplesOf(context, 'empty 1', 'alloc_bytes')]).toStrictEqual([[0], [0, 0]]);
+        expect(samplesOf(context, 'empty 1', 'alloc_bytes').map(Math.round)).toStrictEqual([0]);
     });
 
-    it('charges the array kept by each workload and treats setup as a boundary between calls', async (context) => {
-        const kept = new Set<readonly number[]>();
-        const provider = nodeProvider(async ({ read, time }) => {
-            const { calls } = await read(async (run) => {
-                const before = kept.size;
-                await run();
-                return { calls: (kept.size - before) ** 2 };
-            }, 2);
-            return { ...(await time()), metrics: { isolated_calls: { samples: [calls], unit: 'count', polarity: 'lower', budget: 'zero-tolerance' } } };
-        });
-        await Workload.measure(measuredBy(context, provider), [[1, kept]], (workload) => [workload('kept', { beforeEach: () => kept.clear(), work: (held) => held.add([held.size]).size, verify: (size) => assert.strictEqual(size, 1) })]);
+    it('charges a workload the bytes of the array it copies in each call', async (context) => {
+        const doubles = Array.replicate(0.5, 1000);
+        await Workload.measure(measuredBy(context), [[doubles.length, doubles]], (workload) => [workload('copy', { work: (held) => [...held], verify: (copy, held) => assert.deepStrictEqual(copy, held) })]);
 
-        expect(samplesOf(context, 'kept 1', 'isolated_calls')).toStrictEqual([1]);
-        expect(samplesOf(context, 'kept 1', 'live_bytes')?.[0]).toBeGreaterThanOrEqual(16);
+        expect(samplesOf(context, `copy ${doubles.length}`, 'alloc_bytes')).toStrictEqual([expect.closeTo(doubles.length * Float64Array.BYTES_PER_ELEMENT, -3)]);
+    });
+
+    it.runIf(platform === 'linux')('charges twice the work twice the instructions', async (context) => {
+        const inputs = [1, 2].map((mebibytes) => [mebibytes, Buffer.alloc(mebibytes * 2 ** 20)] as const);
+        await Workload.measure(measuredBy(context), inputs, (workload) => [workload('hash', { work: (bytes) => hash('sha256', bytes), verify: (digest) => assert.lengthOf(digest, 64) })]);
+
+        const charged = (mebibytes: number) => {
+            const samples = samplesOf(context, `hash ${mebibytes}`, 'instructions');
+            return Number.sumAll(samples) / samples.length;
+        };
+
+        expect(charged(2) / charged(1)).toBeCloseTo(2, 1);
+    });
+
+    it('runs a hook with the input before each call and charges the call alone', async (context) => {
+        const inputs = Array.makeBy(1_000_000, identity);
+        const kept = new Set<number>();
+        const refill = (held: readonly number[]) => {
+            kept.clear();
+            kept.add(Number.sumAll(held));
+        };
+        await Workload.measure(measuredBy(context), [[1, inputs]], (workload) => [workload('kept', { beforeEach: refill, work: () => kept.size, verify: (size) => assert.strictEqual(size, 1) })]);
+
+        expect(Number.sumAll(samplesOf(context, 'kept 1', 'instructions'))).toBeLessThan(inputs.length);
+        expect(samplesOf(context, 'kept 1', 'alloc_bytes')).toStrictEqual([]);
     });
 
     it('releases its input once measured, so later workloads run on a clean heap', async (context) => {
@@ -45,7 +67,7 @@ describe(Workload, { timeout: 120_000 }, () => {
         }
         await Workload.measure(measuredBy(context), [[1, new Input()]], (workload) => [workload('held', { work: ({ values }) => values.length, verify: (length) => assert.strictEqual(length, 3) })]);
 
-        expect(queryObjects(Input, { format: 'count' })).toBe(0);
+        await expect.poll(() => queryObjects(Input, { format: 'count' })).toBe(0);
     });
 
     it('surfaces the assertion of a failing verify under the name of its workload', async (context) => {

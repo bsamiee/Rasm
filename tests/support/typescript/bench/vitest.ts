@@ -25,7 +25,14 @@ const benchConfig = (folder: string, { benchmark, provider = fileURLToPath(impor
                 {
                     root,
                     cacheDir,
-                    test: { name: `${name} node`, include: [], experimental: { viteModuleRunner: false }, execArgv: ['--expose-gc', '--hash-seed=1', '--random-seed=1'], env: { NODE_DISABLE_COMPILE_CACHE: '1' }, benchmark: { include: ['**/*.bench.ts'], exclude: [...defaultExclude, ...include], provider } },
+                    test: {
+                        name: `${name} node`,
+                        include: [],
+                        experimental: { viteModuleRunner: false },
+                        execArgv: ['--expose-gc', '--experimental-ffi', '--hash-seed=1', '--random-seed=1'],
+                        env: { NODE_DISABLE_COMPILE_CACHE: '1' },
+                        benchmark: { include: ['**/*.bench.ts'], exclude: [...defaultExclude, ...include], provider },
+                    },
                 },
                 ...(globSync(include, { cwd: root, exclude: defaultExclude }).length === 0 ? [] : [browser]),
             ];

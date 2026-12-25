@@ -1,5 +1,6 @@
+import { openInstructions } from '#/instructions';
 import { nodeProvider } from '#/provider';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-export default nodeProvider();
+export default nodeProvider(openInstructions());
