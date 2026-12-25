@@ -236,6 +236,7 @@ Files cross by Git's rules:
 - Sandboxes created from a base hold its record of each `[[ensure]]` key and skip the step, and a step with `key_files` and no record runs
 - Sandboxes keep the disk of their creation, so a need of every sandbox is an `[[ensure]]` step, reaching old ones at their next command
 - Each toolchain with a lockfile gets one step (`pnpm`, `uv`, a folder's own), keyed by that lock and a digest of its setup scripts
+- Setup step `browsers` of step `pnpm` sets nix-ld as loader of Playwright's browsers, so a sandbox and a workspace load the shell's libraries alike
 - Lock moves rerun their own install, and a Forge move reruns `tools` alone
 - Step `outputs` returns each build folder a toolchain states to its base's state once another checkout's command arrives
 - Package stores stay across checkouts, as their entries are keyed by content and serve every checkout alike

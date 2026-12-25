@@ -349,21 +349,28 @@
 
         # --- [WEB]
 
-        browser = {
-          requires = [
-            "base"
-            "fonts"
-          ];
-          variables = {
-            PLAYWRIGHT_BROWSERS_PATH =
-              if isDarwin then "$HOME/Library/Caches/ms-playwright" else "$XDG_CACHE_HOME/ms-playwright";
-            PLAYWRIGHT_TRANSFORM_CACHE_DIR = "$PRJ_ROOT/.cache/.build/playwright/transform";
+        browser =
+          let
+            loader = lib.optional isLinux pkgs.local.playwright-nix-ld;
+          in
+          {
+            requires = [
+              "base"
+              "fonts"
+            ];
+            packages = loader;
+            libraries = loader;
+            variables = {
+              PLAYWRIGHT_BROWSERS_PATH =
+                if isDarwin then "$HOME/Library/Caches/ms-playwright" else "$XDG_CACHE_HOME/ms-playwright";
+              PLAYWRIGHT_TRANSFORM_CACHE_DIR = "$PRJ_ROOT/.cache/.build/playwright/transform";
+            }
+            // lib.mergeAttrsList (map (package: package.variables) loader);
+            setup.browsers = {
+              needs = [ "pnpm" ];
+              run = lib.concatLines ([ "playwright install chromium firefox webkit" ] ++ map lib.getExe loader);
+            };
           };
-          setup.browsers = {
-            needs = [ "pnpm" ];
-            run = "playwright install chromium firefox webkit";
-          };
-        };
 
         ts = {
           requires = [ "base" ];
@@ -510,11 +517,6 @@
             };
           };
           ensure = [
-            {
-              name = "browser-libraries";
-              check = "dpkg -s gstreamer1.0-libav >/dev/null 2>&1";
-              run = "flakenv exec -- playwright install-deps webkit";
-            }
             {
               name = "codegen";
               runs_on = [
