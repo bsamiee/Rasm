@@ -40,8 +40,8 @@ const drawNode = <M>(h: Html.H<M>, node: SceneNode, scope: string, series: Scene
                     .attrs({ ...paint, transform: translateX === 0 && translateY === 0 ? undefined : `translate(${translateX} ${translateY})`, 'clip-path': clip === undefined ? undefined : `url(#${scope}${key})` })
                     .children(clip !== undefined && h.clipPath.id(`${scope}${key}`).children(h.rect.attrs(digits({ x: clip.x, y: clip.y, width: clip.width, height: clip.height }))), ...children.map((child) => drawNode(h, child, scope, series))),
             rule: ({ key, x1, y1, x2, y2 }) => h.line.key(key).attrs({ ...paint, ...digits({ x1, y1, x2, y2 }) }),
-            polyline: ({ points, path: d }) => path(d ?? outline(points)).attr('vector-effect', 'non-scaling-stroke'),
-            area: ({ points, polygons, path: d }) => path(polygons === undefined ? (d ?? outline(points, 'Z')) : polygons.flatMap((rings) => rings.map((ring) => outline(ring, 'Z'))).join('')).attrs({ 'fill-rule': 'evenodd', 'vector-effect': 'non-scaling-stroke' }),
+            polyline: ({ points, path: d }) => path(d ?? outline(points)).attrs({ 'data-path': '', 'vector-effect': 'non-scaling-stroke' }),
+            area: ({ points, polygons, path: d }) => path(polygons === undefined ? (d ?? outline(points, 'Z')) : polygons.flatMap((rings) => rings.map((ring) => outline(ring, 'Z'))).join('')).attrs({ 'data-path': '', 'fill-rule': 'evenodd', 'vector-effect': 'non-scaling-stroke' }),
             dot: ({ key, x, y, radius }) => h.circle.key(key).attrs({ ...paint, ...digits({ cx: x, cy: y, r: radius }) }),
             rect: ({ key, x, y, width, height, radius, cornerRadii }) => (cornerRadii === undefined ? h.rect.key(key).attrs({ ...paint, ...digits({ x, y, width, height, rx: radius }) }) : path(rectCornerRadiiPath(x, y, width, height, cornerRadii))),
             label: ({ key, x, y, text, anchor, baseline, rotate, fontSize, fontWeight }) =>

@@ -1,6 +1,6 @@
 import { translate } from '@rasm/format/translate';
 import { Move } from '@rasm/web-interaction/pointer/move';
-import type { ChartDefinition, ChartFocusState, ChartPoint, ChartValue } from '@tanstack/charts/types';
+import type { ChartDefinition, ChartFocusState, ChartPoint, ChartScene, ChartValue } from '@tanstack/charts/types';
 import { resolveFocusPresentation } from '@tanstack/charts/universal';
 import { Array, Effect, Equal, Function, Number, Option, Predicate, Queue, Record, Schema, SchemaGetter, Stream, Struct } from 'effect';
 import { Command, Renderer, Subscription, UiSchema } from 'effect/ui';
@@ -62,6 +62,7 @@ const State = Schema.Struct({
     layout: Layout,
     changes: Schema.Int,
     fades: Schema.Int,
+    opened: Schema.Int,
     rests: Schema.Boolean,
     pointer: Schema.NullOr(ChartInspection.Position),
     inspected: Schema.NullOr(ChartInspection.Target),
@@ -119,6 +120,19 @@ const frames = (interval: number) =>
         Stream.unwrap,
     );
 
+const openingOf = ({ scales, chart, width, height }: Pick<ChartScene, 'scales' | 'chart' | 'width' | 'height'>, measure: 'x' | 'y') => {
+    const edges = { x: { low: chart.x, high: chart.x + chart.width, whole: width }, y: { low: chart.y, high: chart.y + chart.height, whole: height } };
+    const share = (axis: 'x' | 'y', value: ChartValue | undefined, otherwise: 'low' | 'high') => {
+        const { [otherwise]: end, low, high, whole } = edges[axis];
+        const position = value === undefined ? end : (scales[axis]?.map(value) ?? end);
+        return Number.round((globalThis.Number.isFinite(position) ? Number.clamp(position, { minimum: low, maximum: high }) : end) / whole, 4);
+    };
+    const { domain = [], type = 'none' } = scales[measure] ?? {};
+    const along = measure === 'x' ? 'y' : 'x';
+    const baseline = share(measure, domain.some(Predicate.isNumber) ? 0 : domain[0], measure === 'x' ? 'low' : 'high');
+    return type === 'none' ? { 'data-opens': 'radius' } : { 'data-opens': measure, style: `--from:${baseline};--start:${Math.round(share(along, scales[along]?.domain[0], 'low'))}` };
+};
+
 const make = <Data extends object, D, X extends ChartValue, Y extends ChartValue, Frame>(
     { name, data, definition, recede = false, title, value }: Grammar<Data, D, X, Y, Frame>,
     timeline: {
@@ -166,6 +180,7 @@ const make = <Data extends object, D, X extends ChartValue, Y extends ChartValue
                 layout: props.size ?? { width: 640, height: 320 },
                 changes: 0,
                 fades: 0,
+                opened: 0,
                 rests: true,
                 leaving: Option.none(),
                 pointer: null,
@@ -206,8 +221,9 @@ const make = <Data extends object, D, X extends ChartValue, Y extends ChartValue
                 Measured: (layout) => $.evolve({ layout }),
                 Changed: ({ previous }) => {
                     const change = $.model.changes + 1;
-                    const fades = $.model.rests && Option.isNone($.model.live);
-                    return $.evolve({ changes: change, rests: false, fades: $.model.fades + (fades ? 1 : 0), leaving: fades ? Option.some(previous) : Option.none() }).run(Command.map(Rest.make(), () => Message.Rested({ change })));
+                    const fades = $.model.fades + ($.model.rests && Option.isNone($.model.live) ? 1 : 0);
+                    const wasEmpty = compile($.reads.environment)(previous)($.model.layout)($.model.live).scene.points.length === 0;
+                    return $.evolve({ changes: change, rests: false, fades, opened: wasEmpty ? fades : $.model.opened, leaving: wasEmpty || fades === $.model.fades ? Option.none() : Option.some(previous) }).run(Command.map(Rest.make(), () => Message.Rested({ change })));
                 },
                 Rested: ({ change }) => (change === $.model.changes ? $.run(Command.map(HtmlCommand.WaitForAnimations.make({ ref: Leaving }), () => Message.Left({ change }))) : $.model),
                 Left: ({ change }) => (change === $.model.changes ? $.evolve({ rests: true, leaving: Option.none() }) : $.model),
@@ -338,8 +354,8 @@ const make = <Data extends object, D, X extends ChartValue, Y extends ChartValue
                 return b.attrs({ hidden: Option.isNone(shown) ? '' : undefined, 'aria-hidden': 'true', 'data-chart-tooltip': '', 'data-pinned': model.pinned ? '' : undefined, ...place({ x: x / scene.width, y: y / scene.height }, x > scene.width / 2 ? 'left' : 'right') });
             });
             const leaving = p.part('g', (b) => b.ref(Leaving).attrs({ 'data-chart-marks': '', 'data-ending-style': '' }));
-            const opens = model.fades === 0 && scene.scales[across] !== undefined ? across : undefined;
-            const canvas = raster === null ? undefined : p.part('div', (b) => b.attrs({ 'data-chart-raster': '', 'data-opens': opens, 'aria-hidden': 'true' }).onMount(Raster({ scene: raster, focus, emphasis: model.emphasis, dimmed: theme.dimmed })));
+            const opens = model.fades === model.opened ? openingOf(scene, across) : {};
+            const canvas = raster === null ? undefined : p.part('div', (b) => b.attrs({ 'data-chart-raster': '', 'aria-hidden': 'true', ...opens }).onMount(Raster({ scene: raster, focus, emphasis: model.emphasis, dimmed: theme.dimmed })));
             const pause = p.part('button', (b) => b.attrs({ type: 'button', 'data-chart-pause': '' }).on('click', Message.Paused({ paused: !paused })));
             const disclosure = p.part('details', (b) => b.attr('data-chart-table', '').on('toggle', ({ open }) => Message.Tabled({ open })));
             const latest = Record.collect(heads, (heading, held) => ({ ...held, series: heading, text: text(held.value), color: scene.colors.map(heading), x: (scene.chart.x + scene.chart.width) / scene.width, y: (scene.scales['y']?.map(held.value) ?? 0) / scene.height }));
@@ -365,7 +381,7 @@ const make = <Data extends object, D, X extends ChartValue, Y extends ChartValue
                             ),
                             h.g
                                 .key(`${model.fades}`)
-                                .attrs({ 'data-chart-marks': '', 'data-opens': opens, 'data-entering': Option.isSome(replaced) ? '' : undefined })
+                                .attrs({ 'data-chart-marks': '', 'data-entering': Option.isSome(replaced) ? '' : undefined, ...opens })
                                 .children(Drawing.layer(h, shownMarks, scope, series)),
                         ),
                         ...Option.toArray(reading)

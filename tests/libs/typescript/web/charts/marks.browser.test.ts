@@ -2,7 +2,7 @@ import 'virtual:@rasm/web-ui/theme.css';
 import { assert, it, vi } from '@effect/vitest';
 import { animationsOf } from '@rasm/testing/web/animations-of';
 import { pixelsOf } from '@rasm/testing/web/pixels-of';
-import { Array, Effect, Number } from 'effect';
+import { Array, DateTime, Effect, Number } from 'effect';
 import { TestClock } from 'effect/testing';
 import { drawChart } from '#/fixtures/drawn-chart';
 import { samples } from '#/fixtures/samples';
@@ -10,6 +10,12 @@ import { HistogramCases } from '#/histogram.cases';
 import { LineCases } from '#/line.cases';
 import { ScatterCases } from '#/scatter.cases';
 import { StackedBarCases } from '#/stacked-bar.cases';
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+const rising = { ticks: 4, rows: [0, 4].map((level) => ({ at: DateTime.toDateUtc(DateTime.makeUnsafe({ year: 2026, month: 3, day: 1 + level })), level })) };
+
+const NOWHERE = { x: 0, left: 0, right: 0, top: 0, bottom: 0 };
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -63,6 +69,57 @@ it.effect(
         yield* act(() => vi.waitFor(() => assert.strictEqual(marks().length, 9)));
 
         assert.strictEqual(fading(), 0);
+    }),
+);
+
+it.effect.each([
+    {
+        shape: 'bars from zero, gains up and losses down',
+        opened: drawChart(StackedBarCases.empty).pipe(
+            Effect.tap(({ root }) =>
+                Effect.sync(() =>
+                    root.send({
+                        _tag: 'Supplied',
+                        data: [
+                            { month: 'Jan', channel: 'Desktop', revenue: 4000 },
+                            { month: 'Feb', channel: 'Desktop', revenue: -4000 },
+                        ],
+                    }),
+                ),
+            ),
+        ),
+        spots: ([gain = NOWHERE, loss = NOWHERE]: readonly (typeof NOWHERE)[]) => ({
+            early: [
+                { x: gain.x, y: gain.bottom - 8 },
+                { x: loss.x, y: loss.top + 8 },
+            ],
+            late: [
+                { x: gain.x, y: gain.top + 8 },
+                { x: loss.x, y: loss.bottom - 8 },
+            ],
+        }),
+    },
+    {
+        shape: 'a line from its first day',
+        opened: drawChart(LineCases.empty).pipe(Effect.tap(({ root }) => Effect.sync(() => root.send({ _tag: 'Supplied', data: rising })))),
+        spots: ([line = NOWHERE]: readonly (typeof NOWHERE)[]) => {
+            const along = (share: number) => ({ x: line.left + share * (line.right - line.left), y: line.bottom + share * (line.top - line.bottom) });
+            return { early: [along(0.05)], late: [along(0.95)] };
+        },
+    },
+])(
+    'opens rows that arrive later: $shape',
+    Effect.fnUntraced(function* ({ opened, spots }) {
+        const { act, container, marks, surface } = yield* opened;
+        yield* act(() => vi.waitFor(() => assert.isNotEmpty(marks())));
+        yield* animationsOf(container).seek({ elapsed: '40 millis' });
+        const opening = yield* pixelsOf(surface);
+        yield* animationsOf(container).seek({ progress: 1 });
+        const whole = yield* pixelsOf(surface);
+        const { early, late } = spots(marks());
+        const changed = ({ x, y }: { readonly x: number; readonly y: number }) => Array.zipWith(opening.at(x, y), whole.at(x, y), (one, other) => Math.abs(one - other) > 40).some(Boolean);
+
+        assert.deepStrictEqual([early.map(changed), late.map(changed)], [early.map(() => false), late.map(() => true)]);
     }),
 );
 
