@@ -2,6 +2,7 @@ internal import AppKit
 internal import Color
 internal import CoreText
 internal import CustomDump
+internal import Fixtures
 internal import Foundation
 internal import SwiftUI
 internal import TestSupport
@@ -159,7 +160,7 @@ struct TokensTests {
         #expect(increased[.muted].margin(.body, against: [increased[.canvas]]) > standard[.muted].margin(.body, against: [standard[.canvas]]))
     }
 
-    @MainActor @Test(arguments: [(Edge.Set.all, true), ([.top, .horizontal], false)]) func aSurfaceCastsNoShadowOverTheEdgeAnotherStandsAt(edges: Edge.Set, reachesBelow: Bool) throws {
+    @MainActor @Test(arguments: [(.all, true), ([.top, .horizontal], false)] as [(Edge.Set, Bool)]) func aSurfaceCastsNoShadowOverTheEdgeAnotherStandsAt(edges: Edge.Set, reachesBelow: Bool) throws {
         let piece = Color.clear.frame(width: 80, height: 80).surface(.opaque(), in: Rectangle(), elevation: .overlay).environment(\.surfaceShadowEdges, edges)
         let drawn = try Offscreen(scale: 1).raster(of: piece, size: CGSize(width: 160, height: 160))
         #expect((drawn[80, 130].w > 4) == reachesBelow)
