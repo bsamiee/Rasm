@@ -14,17 +14,29 @@ internal import Synchronization
 // --- [TYPES] ---------------------------------------------------------------------------
 
 @MemberwiseInit(.package) public final class WallpaperPaletteService: Sendable {
+    private struct Request: Hashable {
+        let display: Display.ID?
+        let bounds: CGRect?
+        let generation: UInt64
+    }
+
     private struct Sample {
-        let id = UUID()
         let bounds: CGRect?
         let taken: ContinuousClock.Instant
-        let task: Task<Result<(windowID: CGWindowID?, palette: ImagePalette?), WindowServerError>, Never>
-        var windowID: CGWindowID?
+        let windowID: CGWindowID?
+        let palette: ImagePalette
+    }
+
+    private struct State {
+        var generation: UInt64 = 0
+        var isRequested = false
+        var samples: [Display.ID?: Sample] = [:]
     }
 
     @Init(.package, escaping: true) private let currentInstant: @Sendable () -> ContinuousClock.Instant
     @Init(.package, escaping: true) private let read: @Sendable (Display?) async throws(WindowServerError) -> (windowID: CGWindowID?, palette: ImagePalette?)
-    private let samples = Mutex<[Display.ID?: Sample]>([:])
+    private let readings = SharedTasks<Request, ImagePalette?, WindowServerError>()
+    private let state = Mutex(State())
 
     public convenience init(capture: CaptureService, swatchCount: Int = 5) {
         self.init(
@@ -61,37 +73,35 @@ internal import Synchronization
 
     @concurrent public func palette(on display: Display? = nil, maximumAge: Duration = .seconds(5)) async throws(WindowServerError) -> ImagePalette? {
         let now = currentInstant()
-        let sample = samples.withLock { held in
-            let recent = held[display?.id].flatMap { prior in prior.bounds == display?.bounds && prior.taken.duration(to: now) < maximumAge ? prior : nil }
-            let chosen =
-                recent
-                ?? Sample(
-                    bounds: display?.bounds, taken: now,
-                    task: Task { [read] in await Result { () async throws(WindowServerError) -> (windowID: CGWindowID?, palette: ImagePalette?) in try await read(display) } })
-            held[display?.id] = chosen
-            return chosen
+        let (generation, sample) = state.withLock { held in
+            held.isRequested = true
+            return (held.generation, held.samples[display?.id])
         }
-        let result = await sample.task.value
-        samples.withLock { held in
-            switch (held[display?.id]?.id == sample.id, result) {
-            case (true, .success(let reading)) where reading.palette != nil: held[display?.id]?.windowID = reading.windowID
-            case (true, _): held[display?.id] = nil
-            case (false, _): ()
+        return switch sample {
+        case let sample? where sample.bounds == display?.bounds && sample.taken.duration(to: now) < maximumAge: sample.palette
+        default:
+            try await readings.value(for: Request(display: display?.id, bounds: display?.bounds, generation: generation)) { [self] () async throws(WindowServerError) in
+                let (windowID, palette) = try await read(display)
+                state.withLock { held in
+                    switch (palette, held.generation == generation) {
+                    case (let palette?, true): held.samples[display?.id] = Sample(bounds: display?.bounds, taken: now, windowID: windowID, palette: palette)
+                    default: ()
+                    }
+                }
+                return palette
             }
         }
-        try WindowServerError.checkCancellation()
-        return try result.get().palette
     }
 
-    public func invalidate() { samples.withLock { held in exchange(&held, with: [:]) }.values.forEach { sample in sample.task.cancel() } }
+    public func invalidate() { state.withLock { held in held = State(generation: held.generation + 1) } }
 
     public func invalidate(for change: WindowServerEvent, on connection: ServerConnection) {
         let changed =
             switch change {
             case .activeSpaceChanged: true
             case .windowCreated(let id), .windowShown(let id), .windowTitleChanged(let id), .windowAddedToSpace(_, let id):
-                !samples.withLock(\.isEmpty) && connection.window(id: id, reading: .title)?.wallpaperRank != nil
-            case .windowDestroyed(let id), .windowHidden(let id), .windowRemovedFromSpace(_, let id): samples.withLock { held in held.values.contains { sample in sample.windowID == id } }
+                state.withLock(\.isRequested) && connection.window(id: id, reading: .title)?.wallpaperRank != nil
+            case .windowDestroyed(let id), .windowHidden(let id), .windowRemovedFromSpace(_, let id): state.withLock { held in held.samples.values.contains { sample in sample.windowID == id } }
             default: false
             }
         (changed ? invalidate : nil)?()

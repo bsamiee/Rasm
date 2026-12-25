@@ -24,7 +24,7 @@ extension ScriptingDictionary {
     }
 }
 
-private struct DefinitionSources: Equatable, Sendable {
+private struct DefinitionSources: Hashable, Sendable {
     private enum Source {
         case running(ProcessInstance, within: Duration?, cache: URL?)
         case file(URL)
@@ -99,7 +99,8 @@ private struct DefinitionSources: Equatable, Sendable {
 
 package actor DictionaryCache {
     private let discovery: ScriptingDictionary.Discovery
-    private var entries: BoundedCache<URL, (sources: DefinitionSources, reading: Task<Result<ScriptingDictionary, ApplicationError>, Never>)>
+    private let readings = SharedTasks<DefinitionSources, ScriptingDictionary, ApplicationError>()
+    private var entries: BoundedCache<URL, (sources: DefinitionSources, dictionary: ScriptingDictionary)>
 
     package init(_ discovery: ScriptingDictionary.Discovery, capacity: Int) {
         self.discovery = discovery
@@ -107,26 +108,24 @@ package actor DictionaryCache {
     }
 
     @concurrent package nonisolated func dictionary(of installation: Installation) async throws(ApplicationError) -> ScriptingDictionary {
-        try await dictionary(from: DefinitionSources(of: installation, discovery))
+        let sources = try DefinitionSources(of: installation, discovery)
+        return switch await dictionary(from: sources) {
+        case let known?: known
+        case nil:
+            try await readings.value(for: sources) { [self] () async throws(ApplicationError) in
+                let dictionary = try await sources.read()
+                await keep(dictionary, from: sources)
+                return dictionary
+            }
+        }
     }
 
-    private func dictionary(from sources: DefinitionSources) async throws(ApplicationError) -> ScriptingDictionary {
-        let key = sources.installation.url
-        let reading =
-            switch entries[key] {
-            case let hit? where hit.sources == sources: hit.reading
-            case .some, nil: Task.detached { await Result { () async throws(ApplicationError) in try await sources.read() } }
-            }
-        entries[key] = (sources, reading)
-        let outcome = await reading.value
-        let keep: Bool =
-            switch outcome {
-            case .success: !sources.installation.scriptingDefinitionIsDynamic
-            case .failure: false
-            }
-        entries[key] = keep ? entries[key] : entries[key].flatMap { entry in entry.reading == reading ? nil : entry }
-        try ApplicationError.checkCancellation()
-        return try outcome.get()
+    private func dictionary(from sources: DefinitionSources) -> ScriptingDictionary? {
+        entries.value(forKey: sources.installation.url).flatMap { entry in entry.sources == sources ? entry.dictionary : nil }
+    }
+
+    private func keep(_ dictionary: ScriptingDictionary, from sources: DefinitionSources) {
+        entries[sources.installation.url] = sources.installation.scriptingDefinitionIsDynamic ? nil : (sources, dictionary)
     }
 }
 
