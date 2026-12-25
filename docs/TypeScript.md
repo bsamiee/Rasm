@@ -148,7 +148,7 @@ Each check compiles the files one project owns under each runtime listing them:
 - `isolate: false` stays unset, as a module mock (`vi.mock`) binds only modules loaded after it and stays bound in the files that follow
 - Browser and Worker projects select `*.browser.test.ts` and `*.workers.test.ts`. Nx loads Vitest beside each config
 - Each Adobe contract (`@rasm/testing-adobe/contracts/<application>`) holds cases its suite runs on the double (`onDouble`), and `tests/e2e/atelier` in the application (`inApplication`)
-- Browser suites run in Chromium and Firefox, and a file naming an engine (`<module>.chromium.browser.test.ts`) runs in that one alone
+- Browser suites run in Chromium, Firefox and WebKit, and a file naming an engine (`<module>.chromium.browser.test.ts`) runs in that one alone
 - `openCase(state)` of `@rasm/testing/web/open-case` mounts a named state and drives it by pointer, keys, focus and its outputs
 - `DeviceInput` of `@rasm/testing/web/device-input` sends touch and keys of other layouts through Chromium's protocol, so its cases sit in a file naming that engine
 - `emulateMedia` of `@rasm/testing/web/emulate-media` sets color scheme, reduced motion, contrast or forced colors in every engine until its scope ends

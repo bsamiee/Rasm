@@ -3,7 +3,7 @@ import { dirname, join, resolve } from 'node:path';
 import process from 'node:process';
 import type { Page } from '@playwright/test';
 import { playwright } from '@vitest/browser-playwright';
-import { Array, Duration, Effect, Record, Schema } from 'effect';
+import { Duration, Effect, Record, Schema } from 'effect';
 import { searchForWorkspaceRoot } from 'vite';
 import { defaultExclude, mergeConfig, type Plugin, type TestProjectInlineConfiguration, type ViteUserConfig } from 'vitest/config';
 import type { BrowserCommand } from 'vitest/node';
@@ -12,8 +12,9 @@ import { containerImages } from '#/container-images';
 // --- [VALUES] --------------------------------------------------------------------------
 
 const BASE_TIMEOUT = Duration.toMillis('30 seconds');
+const EXCLUDE = [...defaultExclude, '**/*.spec.ts'];
 const DISCOVERY_EXCLUDE = [...defaultExclude, '**/.*/**', '**/fixtures/**'];
-const ENGINES = ['chromium', 'firefox'] as const;
+const ENGINES = ['chromium', 'firefox', 'webkit'] as const;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -23,9 +24,7 @@ const locate = (root: string, cache: string) => {
     return { root, name, cacheDir: join(cache, 'vite', 'node_modules', name), supported: os.includes(process.platform) || os.every((system) => system.startsWith('!') && system !== `!${process.platform}`) };
 };
 
-const decodeEngines = Schema.decodeUnknownSync(Schema.Array(Schema.Literals([...ENGINES, 'webkit'])));
-const browserInstances = (root: string) =>
-    Array.union(ENGINES, decodeEngines(globSync('**/*.*.browser.test.ts', { cwd: root, exclude: DISCOVERY_EXCLUDE }).map((file) => file.split('.').at(-4)))).map((browser) => ({ browser, include: [...(Array.contains(ENGINES, browser) ? ['**/+([!.]).browser.test.ts'] : []), `**/*.${browser}.browser.test.ts`] }));
+const browserInstances = ENGINES.map((browser) => ({ browser, exclude: [...EXCLUDE, ...ENGINES.filter((other) => other !== browser).map((other) => `**/*.${other}.browser.test.ts`)] }));
 
 const browserOutputs = (artifacts: string, declared: TestProjectInlineConfiguration): TestProjectInlineConfiguration =>
     declared.test?.browser === undefined
@@ -65,7 +64,7 @@ const vitestConfig = (
                   {
                       ...((suites.browser !== undefined || suites.workers !== undefined) && { node: {} }),
                       ...(suites.workers !== undefined && { workers: { plugins: [suites.workers], test: { include: ['**/*.workers.test.ts'] } } }),
-                      ...(suites.browser !== undefined && { browser: mergeConfig(suites.browser, { optimizeDeps: { entries: ['**/*.browser.test.ts'], force: true }, test: { include: ['**/*.browser.test.ts'], browser: { enabled: true, instances: browserInstances(suite.root) } } }) }),
+                      ...(suites.browser !== undefined && { browser: mergeConfig(suites.browser, { optimizeDeps: { entries: ['**/*.browser.test.ts'], force: true }, test: { include: ['**/*.browser.test.ts'], browser: { enabled: true, instances: browserInstances } } }) }),
                   },
                   suites.parts ?? {},
               );
@@ -90,7 +89,7 @@ const vitestConfig = (
         cacheDir: suite.cacheDir,
         test: {
             name: suite.name,
-            exclude: [...defaultExclude, '**/*.spec.ts'],
+            exclude: EXCLUDE,
             allowOnly: false,
             update: 'none',
             testTimeout: benchmarks === undefined ? BASE_TIMEOUT : Duration.toMillis('10 minutes'),
