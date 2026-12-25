@@ -15,17 +15,17 @@ const ENGINE = { _tag: 'Engine', engine: 'vision' } as const satisfies PdfError[
 type Word = { readonly text: string; readonly quad: Quad; readonly confidence: number };
 type Line = { readonly words: Array.NonEmptyReadonlyArray<Word>; readonly confidence: number };
 type Block = typeof Recognition.Block.Encoded;
-type Located = { readonly block: Block; readonly bounds: Box | undefined; readonly words: readonly Word[] };
+type PlacedBlock = { readonly block: Block; readonly bounds: Box | undefined; readonly words: readonly Word[] };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const LEFT_TO_RIGHT = Order.mapInput(Order.Number, ({ bounds }: Located) => bounds?.minX ?? Infinity);
+const LEFT_TO_RIGHT = Order.mapInput(Order.Number, ({ bounds }: PlacedBlock) => bounds?.minX ?? Infinity);
 const TOP_TO_BOTTOM = Order.combine(
-    Order.mapInput(Order.Number, ({ bounds }: Located) => bounds?.minY ?? Infinity),
+    Order.mapInput(Order.Number, ({ bounds }: PlacedBlock) => bounds?.minY ?? Infinity),
     LEFT_TO_RIGHT,
 );
 
-const isBeside = ({ bounds }: Located, { bounds: other }: Located) => bounds !== undefined && other !== undefined && Math.min(bounds.maxY, other.maxY) - Math.max(bounds.minY, other.minY) > Math.max(bounds.height, other.height) / 2;
+const isBeside = ({ bounds }: PlacedBlock, { bounds: other }: PlacedBlock) => bounds !== undefined && other !== undefined && Math.min(bounds.maxY, other.maxY) - Math.max(bounds.minY, other.minY) > Math.max(bounds.height, other.height) / 2;
 
 const decodeRecognition = Schema.decodeEffect(Recognition);
 
@@ -49,7 +49,7 @@ const toLines = (lines: readonly Effect.Success<ReturnType<Vision['Service']['re
 
 const ownersOf = (words: Iterable<Word>): ReadonlyMap<string, readonly Word[]> => Map.groupBy(words, ({ text }) => text.normalize());
 
-const unclaimed = (lines: readonly Line[], owners: ReadonlyMap<string, readonly Word[]>): readonly Line[] =>
+const withoutOwned = (lines: readonly Line[], owners: ReadonlyMap<string, readonly Word[]>): readonly Line[] =>
     lines.flatMap(({ words, confidence }) =>
         Array.groupWith(
             Array.map(words, (word) => ({ word, owned: owners.get(word.text.normalize())?.some((other) => other.quad.bounds.containsPoint(word.quad.center) && word.quad.bounds.containsPoint(other.quad.center)) ?? false })),
@@ -67,16 +67,16 @@ const blockLines = (block: Block): readonly (typeof Recognition.Line.Encoded)[] 
         Match.orElse(({ lines }) => lines),
     );
 
-const project = ({ text, title, paragraphs, lists, tables }: Effect.Success<ReturnType<Vision['Service']['recognizeDocument']>>['documents'][number]): readonly Located[] => {
-    const headings = Array.fromNullishOr(title).map(({ lines: raw, bounds }): Located => {
+const project = ({ text, title, paragraphs, lists, tables }: Effect.Success<ReturnType<Vision['Service']['recognizeDocument']>>['documents'][number]): readonly PlacedBlock[] => {
+    const headings = Array.fromNullishOr(title).map(({ lines: raw, bounds }): PlacedBlock => {
         const lines = toLines(raw);
         return { block: { _tag: 'Heading', level: 1, lines }, bounds: bounds ?? lineBounds(lines), words: wordsIn(lines) };
     });
-    const listed = lists.map(({ bounds, items }): Located => {
+    const listed = lists.map(({ bounds, items }): PlacedBlock => {
         const contents = items.map(({ content }) => project(content));
         return { block: { _tag: 'List', items: contents.map((item) => item.flatMap(({ block }) => blockLines(block))) }, bounds, words: contents.flatMap((item) => item.flatMap(({ words }) => words)) };
     });
-    const tabulated = tables.flatMap(({ bounds, cells }): readonly Located[] => {
+    const tabulated = tables.flatMap(({ bounds, cells }): readonly PlacedBlock[] => {
         const contents = cells.map(({ content, rows: [row, last], columns: [column, end] }) => {
             const blocks = project(content);
             return { blocks, cell: { row, column, rowSpan: last - row + 1, columnSpan: end - column + 1, header: false, bounds: content.bounds, lines: blocks.flatMap(({ block }) => blockLines(block)) } };
@@ -89,11 +89,11 @@ const project = ({ text, title, paragraphs, lists, tables }: Effect.Success<Retu
     const structured = [...headings, ...listed, ...tabulated];
     const owners = ownersOf(structured.flatMap(({ words }) => words));
     const paragraphLines = paragraphs.map(({ lines }) => toLines(lines));
-    const plain = [...paragraphLines, unclaimed(toLines(text.lines), ownersOf(paragraphLines.flatMap(wordsIn)))].flatMap((lines) => {
-        const remainder = unclaimed(lines, owners);
-        return (structured.length === 0 ? [remainder] : remainder.map((line) => [line])).filter(Array.isReadonlyArrayNonEmpty).map((kept): Located => ({ block: { _tag: 'Paragraph', lines: kept }, bounds: lineBounds(kept), words: wordsIn(kept) }));
+    const plain = [...paragraphLines, withoutOwned(toLines(text.lines), ownersOf(paragraphLines.flatMap(wordsIn)))].flatMap((lines) => {
+        const remainder = withoutOwned(lines, owners);
+        return (structured.length === 0 ? [remainder] : remainder.map((line) => [line])).filter(Array.isReadonlyArrayNonEmpty).map((kept): PlacedBlock => ({ block: { _tag: 'Paragraph', lines: kept }, bounds: lineBounds(kept), words: wordsIn(kept) }));
     });
-    return Array.match([...structured, ...plain].toSorted(TOP_TO_BOTTOM), { onEmpty: Array.empty<Located>, onNonEmpty: (blocks) => Array.groupWith(blocks, isBeside).flatMap((row) => row.toSorted(LEFT_TO_RIGHT)) });
+    return Array.match([...structured, ...plain].toSorted(TOP_TO_BOTTOM), { onEmpty: Array.empty<PlacedBlock>, onNonEmpty: (blocks) => Array.groupWith(blocks, isBeside).flatMap((row) => row.toSorted(LEFT_TO_RIGHT)) });
 };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

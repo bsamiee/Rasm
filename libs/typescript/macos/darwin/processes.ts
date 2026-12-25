@@ -61,7 +61,7 @@ class Processes extends Context.Service<Processes>()('@rasm/darwin/processes', {
                 ),
                 Effect.asVoid,
             );
-        const verified =
+        const withVerifiedProcess =
             (process: Instance, method: string) =>
             <A, R>(question: Effect.Effect<A, PlatformError.PlatformError, R>) =>
                 question.pipe(
@@ -83,7 +83,7 @@ class Processes extends Context.Service<Processes>()('@rasm/darwin/processes', {
         const readInfo = Effect.fnUntraced(function* (process: Instance, method: string, flavor: number, size: number) {
             const info = Buffer.alloc(size);
             const called = call(method, functions.proc_pidinfo, process.pid);
-            const written = yield* checkErrno(called, () => functions.proc_pidinfo(process.pid, flavor, 0n, info, size), isUnread).pipe(verified(process, method));
+            const written = yield* checkErrno(called, () => functions.proc_pidinfo(process.pid, flavor, 0n, info, size), isUnread).pipe(withVerifiedProcess(process, method));
             return yield* written === size ? Effect.succeed(info) : Effect.fail(Ffi.invalidError(called, `wrote ${written} of ${size} bytes`));
         });
         const listDescriptors = ({ pid }: Instance, method: string) => Ffi.readRows(proc_fdinfo.size, (area) => checkErrno(call(method, functions.proc_pidinfo, pid), () => functions.proc_pidinfo(pid, PROC_PIDLISTFDS, 0n, area, area?.length ?? 0), isUnread)).pipe(Effect.map(decodeDescriptors));
@@ -133,7 +133,7 @@ class Processes extends Context.Service<Processes>()('@rasm/darwin/processes', {
                 ),
             invocation: Effect.fnUntraced(function* (process: Instance) {
                 const called = call('invocation', functions.sysctl, process.pid);
-                const filled = yield* Ffi.readRows(1, sysctl(called, Int32Array.of(CTL_KERN, KERN_PROCARGS2, process.pid))).pipe(verified(process, 'invocation'));
+                const filled = yield* Ffi.readRows(1, sysctl(called, Int32Array.of(CTL_KERN, KERN_PROCARGS2, process.pid))).pipe(withVerifiedProcess(process, 'invocation'));
                 const count = filled.readInt32LE();
                 const zero = filled.indexOf(0, Int32Array.BYTES_PER_ELEMENT);
                 const strings = filled.toString('utf-8', Int32Array.BYTES_PER_ELEMENT + (Math.trunc((zero - Int32Array.BYTES_PER_ELEMENT) / BigUint64Array.BYTES_PER_ELEMENT) + 1) * BigUint64Array.BYTES_PER_ELEMENT).split('\0');
@@ -151,7 +151,7 @@ class Processes extends Context.Service<Processes>()('@rasm/darwin/processes', {
                 );
             }),
             taskInfo: (process: Instance) => Effect.map(readInfo(process, 'taskInfo', PROC_PIDTASKINFO, proc_taskinfo.size), (info) => ({ ...Ffi.decodeStruct(proc_taskinfo.fields)(info), ...Record.map(Ffi.decodeStruct(proc_taskinfo.units.bytes)(info), ByteSize.bytes) })),
-            descriptors: (process: Instance) => listDescriptors(process, 'descriptors').pipe(verified(process, 'descriptors'), Effect.map(Struct.get('length'))),
+            descriptors: (process: Instance) => listDescriptors(process, 'descriptors').pipe(withVerifiedProcess(process, 'descriptors'), Effect.map(Struct.get('length'))),
             openFiles: (process: Instance) =>
                 listDescriptors(process, 'openFiles').pipe(
                     Effect.flatMap((listed) =>
@@ -160,12 +160,12 @@ class Processes extends Context.Service<Processes>()('@rasm/darwin/processes', {
                             ({ proc_fd }) => readFile(process, proc_fd),
                         ),
                     ),
-                    verified(process, 'openFiles'),
+                    withVerifiedProcess(process, 'openFiles'),
                     Effect.map(Array.getSomes),
                 ),
             resourceUsage: Effect.fnUntraced(function* (process: Instance) {
                 const usage = Buffer.alloc(rusage_info_v6.size);
-                yield* checkErrno(call('resourceUsage', functions.proc_pid_rusage, process.pid), () => functions.proc_pid_rusage(process.pid, RUSAGE_INFO_V6, usage)).pipe(verified(process, 'resourceUsage'));
+                yield* checkErrno(call('resourceUsage', functions.proc_pid_rusage, process.pid), () => functions.proc_pid_rusage(process.pid, RUSAGE_INFO_V6, usage)).pipe(withVerifiedProcess(process, 'resourceUsage'));
                 const { ri_flags, ...counts } = Ffi.decodeStruct(rusage_info_v6.fields)(usage);
                 return {
                     ...counts,
