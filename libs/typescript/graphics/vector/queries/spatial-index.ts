@@ -65,8 +65,8 @@ class SpatialIndex<out Item> {
         return UndefinedOr.match(this.#tree, { onUndefined: () => new ArrayBuffer(0), onDefined: ({ data, byteOffset, _indices }) => ('growable' in data ? data : data.slice(byteOffset, _indices.byteOffset + _indices.byteLength)) });
     }
 
-    #itemsAt(found: readonly number[] = []): readonly Item[] {
-        return found.map((index) => Array.getUnsafe(this.#items, index));
+    #itemsAt(indices: readonly number[] = []): readonly Item[] {
+        return indices.map((index) => Array.getUnsafe(this.#items, index));
     }
     #toIndexFilter(filter: ((item: Item) => boolean) | undefined) {
         return filter && ((index: number) => filter(Array.getUnsafe(this.#items, index)));
@@ -75,7 +75,7 @@ class SpatialIndex<out Item> {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const BY_DISTANCE = Order.mapInput(Number.Order, (measured: { readonly distance: number }) => measured.distance);
+const BY_DISTANCE = Order.Struct({ distance: Number.Order });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

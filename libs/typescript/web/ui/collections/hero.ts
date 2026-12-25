@@ -124,28 +124,28 @@ const draw = <Item, Msg, R>(h: Localized<Msg>, { isPair, ...geometry }: Collecti
                 },
             });
             const drawOverflow = (side: 'previous' | 'next', count: number, targetIndex: number) => {
-                const button = decorate(h.button.attrs({ type: 'button', part: `Hero-${side}` }), 'button', { size: 's' })
+                const button = decorate(h.button.attrs({ type: 'button', class: `part-Hero-${side}` }), 'button', { size: 's' })
                     .attr('data-empty', count === 0 ? '' : undefined)
                     .children(h.span.attr('data-visually-hidden', '').children(messages[`${side}Items`](count)), h.span.attr('aria-hidden', 'true').children(format.number(count)));
                 return Array.match(rows.slice(targetIndex, targetIndex + 1), { onEmpty: () => button, onNonEmpty: ([row]) => collection.rowTrigger(button, row.id) });
             };
-            return h.div.attrs({ part: 'Hero-root', 'data-axis': geometry.axis ?? 'inline' }).children(
+            return h.div.attrs({ class: 'part-Hero-root', 'data-axis': geometry.axis ?? 'inline' }).children(
                 drawOverflow('previous', layout.previousCount, Number.max(0, activeIndex - layout.capacity)),
-                viewport(h.div.attr('part', 'Hero-viewport')).children(
+                viewport(h.div.class('part-Hero-viewport')).children(
                     collection
-                        .root(h.div.attr('part', 'Hero-track'))
+                        .root(h.div.class('part-Hero-track'))
                         .style({ '--hero-size': `${geometry.width}px` })
                         .children(
                             layout.pairs.map(({ index, position, size }) =>
                                 h.span
                                     .key(`pair-${index}`)
-                                    .attrs({ part: 'Hero-pair', 'aria-hidden': 'true' })
+                                    .attrs({ class: 'part-Hero-pair', 'aria-hidden': 'true' })
                                     .style({ '--item-position': `${position}px`, '--pair-size': `${size}px` }),
                             ),
                             layout.items.flatMap(({ index, scale, offset, position }) =>
                                 Array.fromNullishOr(rows[index]).map(({ id }) =>
                                     collection
-                                        .row(h.div.key(id).attr('part', 'Hero-item'), id)
+                                        .row(h.div.key(id).class('part-Hero-item'), id)
                                         .style({ '--item-position': `${position}px`, '--item-scale': `${scale}`, '--offset': `${offset}` })
                                         .children(collection.item(id)),
                                 ),
@@ -158,7 +158,7 @@ const draw = <Item, Msg, R>(h: Localized<Msg>, { isPair, ...geometry }: Collecti
     });
 };
 
-const CollectionHero = Object.assign(<Item, Msg, R = never>(options: CollectionHero<Item>): CollectionLayout<Item, Msg, R> => ({ roles: { root: 'listbox', row: 'option' }, draw: (h, collection) => draw(h, options, collection) }), { computeLayout });
+const CollectionHero = Object.assign(<Item, Msg, R = never>(options: CollectionHero<Item>): CollectionLayout<Item, Msg, R> => ({ roles: { root: 'listbox', row: 'option' }, axis: options.axis ?? 'inline', draw: (h, collection) => draw(h, options, collection) }), { computeLayout });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

@@ -9,13 +9,7 @@ import { vi } from 'vitest';
 // --- [VALUES] --------------------------------------------------------------------------
 
 const FILES = new Set(['/media/film.mov', '/media/titles.mov', '/media/cut.prproj']);
-const QUEUE_EVENTS = {
-    RENDER_QUEUE_STATUS_CHANGED: 'RenderQueueStatusEvent',
-    AUDIO_PREPROGRESS_VALUE_CHANGED: 'RenderQueueAudioPreProgressValueChangedEvent',
-    NEXT_JOB_ENCODING_EVENT: 'RenderNextJobEvent',
-    MEDIA_ITEM_CREATED_EVENT: 'RenderMediaInfoCreatedEvent',
-    ENCODE_COMPLETE_EVENT: 'RenderQueueEncodeCompleteEvent',
-};
+const QUEUE_EVENTS = { RENDER_QUEUE_STATUS_CHANGED: 'RenderQueueEvent', AUDIO_PREPROGRESS_VALUE_CHANGED: 'RenderQueueAudioPreProgressValueChangedEvent', NEXT_JOB_ENCODING_EVENT: 'RenderNextJobEvent', MEDIA_ITEM_CREATED_EVENT: 'RenderMediaInfoCreatedEvent', ENCODE_COMPLETE_EVENT: 'RenderQueueEncodeCompleteEvent' };
 const FOLDER_EVENTS = { WATCH_FOLDER_ENCODER_STATUS_CHANGED: 'WatchFolderStatusEvent' };
 const ITEM_EVENTS = { EVENT_PROGRESS_ITEM_VALUE_CHANGED: 'ProgressItemValueChangedEvent' };
 
@@ -59,22 +53,22 @@ class RenderOptions {
 }
 
 class RenderJob {
-    readonly STATUS_WAITING = 0;
-    readonly STATUS_ENCODING = 1;
-    readonly STATUS_DONE = 2;
-    readonly STATUS_DONE_WARNING = 3;
-    readonly STATUS_FAILED = 4;
-    readonly STATUS_PAUSED = 5;
+    static readonly STATUS_WAITING = 0;
+    static readonly STATUS_ENCODING = 4;
+    static readonly STATUS_DONE = 1;
+    static readonly STATUS_DONE_WARNING = 9;
+    static readonly STATUS_FAILED = 2;
+    static readonly STATUS_PAUSED = 5;
     readonly batchItemID: string;
     readonly groupID: string;
-    readonly given: { readonly source: string | readonly string[]; readonly preset: string; readonly output: string; readonly projectItem?: string; readonly options?: RenderOptions['set'] };
+    readonly request: { readonly source: string | readonly string[]; readonly preset: string; readonly output: string; readonly projectItem?: string; readonly options?: RenderOptions['set'] };
     state = { status: 0, percent: 0, message: '', error: '' };
     readonly #overall: EventTarget;
 
-    constructor(position: number, given: RenderJob['given'], overall: EventTarget) {
+    constructor(position: number, request: RenderJob['request'], overall: EventTarget) {
         this.batchItemID = `j${position}`;
         this.groupID = `g${position}`;
-        this.given = given;
+        this.request = request;
         this.#overall = overall;
     }
 
@@ -117,25 +111,25 @@ class RenderQueueInstance extends FakeEventTarget {
         return this.status;
     }
 
-    enqueue(given: RenderJob['given']) {
-        const missing = Array.findFirst(Array.ensure(given.source), (source) => !FILES.has(source));
+    enqueue(request: RenderJob['request']) {
+        const missing = Array.findFirst(Array.ensure(request.source), (source) => !FILES.has(source));
         return Option.match(missing, {
             onNone: () => {
-                const job = new RenderJob(this.jobs.length + 1, given, this.overall);
+                const job = new RenderJob(this.jobs.length + 1, request, this.overall);
                 this.jobs.push(job);
-                return Promise.resolve({ jobGroupId: job.groupID, jobId: job.batchItemID, message: '', outputPath: given.output, result: 0 });
+                return Promise.resolve({ jobGroupId: job.groupID, jobId: job.batchItemID, message: '', outputPath: request.output, result: 0 });
             },
             onSome: (source) => refuse(`File does not exist: ${source}`),
         });
     }
 
     start() {
-        const waiting = this.jobs.filter(({ state: { status } }) => status === 0);
+        const waiting = this.jobs.filter(({ state: { status } }) => status === RenderJob.STATUS_WAITING);
         waiting.forEach((job) => {
-            job.advance({ status: job.STATUS_ENCODING, percent: 50 });
-            job.advance({ status: job.STATUS_DONE, percent: 100 });
-            this.dispatchEvent(Object.assign(new Event(QUEUE_EVENTS.ENCODE_COMPLETE_EVENT), { jobId: job.batchItemID, isOkToMoveFile: true }));
+            job.advance({ status: RenderJob.STATUS_ENCODING, percent: 50 });
+            job.advance({ status: RenderJob.STATUS_DONE, percent: 100 });
         });
+        this.dispatchEvent(Object.assign(new Event(QUEUE_EVENTS.RENDER_QUEUE_STATUS_CHANGED), { status: 0 }));
         return Promise.resolve(waiting.length > 0);
     }
 }
@@ -145,15 +139,8 @@ class FakeMediaEncoder extends Context.Service<FakeMediaEncoder>()('@rasm/test-m
         const queue = new RenderQueueInstance();
         const { jobs, overall } = queue;
         const progressItems = ['6f1c2b7e', '9d8e7f6a'].map((guid) => ({ referenceId: { toString: () => guid }, getProgressState: () => 0 }));
-        const presets = ['H.264', 'QuickTime'].map((format) => ({
-            getID: () => `${format} guid`,
-            getDisplayName: () => `${format} preset`,
-            getFormatName: () => format,
-            getPresetType: () => 'system',
-            getFolderDisplayPath: () => 'Broadcast',
-            getFilePath: () => `/presets/${format}.epr`,
-            getSummaryJSON: () => '{"width":1920}',
-        }));
+        const formats = ['H.264', 'QuickTime'];
+        const presets = formats.map((format) => ({ getID: () => `${format} guid`, getDisplayName: () => `${format} preset`, getFormatName: () => '', getPresetType: () => 'system', getFolderDisplayPath: () => 'Broadcast', getFilePath: () => `/presets/${format}.epr`, getSummaryJSON: () => '{"width":1920}' }));
         const folder = new FakeEventTarget(Object.values(FOLDER_EVENTS));
         const categories = ['AMEProgressCategoryRender', 'Uploads'].map((id, index) => ({
             id,
@@ -162,10 +149,12 @@ class FakeMediaEncoder extends Context.Service<FakeMediaEncoder>()('@rasm/test-m
             getOverallProgressItem: () => overall,
         }));
         const module = {
+            RenderJob,
             RenderOptions,
             RenderQueue: Object.assign(() => undefined, {
                 ...QUEUE_EVENTS,
                 PROGRESS_CATEGORY_ID: 'AMEProgressCategoryRender',
+                RENDER_QUEUE_STOPPED: 0,
                 RENDER_QUEUE_RUNNING: 2,
                 RESULT_SUCCESS: 0,
                 getInstance: () => queue,
@@ -181,12 +170,7 @@ class FakeMediaEncoder extends Context.Service<FakeMediaEncoder>()('@rasm/test-m
             WatchFolder: Object.assign(() => undefined, { ...FOLDER_EVENTS, getInstance: () => folder }),
             ProgressCategoryContainer: Object.assign(() => undefined, { getContainer: () => ({ getAllProgressCategories: (): unknown => categories, getOrCreateProgressCategory: (id: string) => categories.find((category) => category.id === id) }) }),
             ProgressItem: Object.assign(() => undefined, ITEM_EVENTS),
-            PresetManager: Object.assign(() => undefined, {
-                getFormatNameList: () => [...new Set(presets.map(({ getFormatName }) => getFormatName()))],
-                getPresetsForFormat: (format: string): unknown => presets.filter(({ getFormatName }) => getFormatName() === format),
-                findPresetByID: (id: string) => presets.find(({ getID }) => getID() === id) ?? null,
-                loadPresetFromFile: (path: string) => presets.find(({ getFilePath }) => getFilePath() === path) ?? null,
-            }),
+            PresetManager: Object.assign(() => undefined, { getFormatNameList: () => formats, getPresetsForFormat: (format: string): unknown => presets.filter(({ getID }) => getID() === `${format} guid`), findPresetByID: (id: string) => presets.find(({ getID }) => getID() === id) ?? null }),
         };
         vi.stubGlobal('require', fakeRequire({ mediaencoder: module }));
         return { ...module, queue, folder, overall, jobs, progressItems, presets };

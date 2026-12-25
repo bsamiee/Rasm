@@ -2,7 +2,7 @@ import { readFileSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { workspaceRoot } from '@nx/devkit';
 import plugin from '@rasm/nx-dotnet';
-import { runTests } from '@rasm/nx-dotnet/executors/test/executor';
+import { testExecutor } from '@rasm/nx-dotnet/executors/test/executor';
 import { Record } from 'effect';
 import { describe, expect } from 'vitest';
 import { test } from '#/msbuild-analyzer';
@@ -28,26 +28,26 @@ public sealed class Tests {
 }`,
 };
 
-const it = test.extend('built', { scope: 'file' }, async ({ fileWorkspace }) => {
+const it = test.extend('releaseBuild', { scope: 'file' }, async ({ fileWorkspace }) => {
     await fileWorkspace.write(FIXTURE).run('dotnet', ['msbuild', PROJECT, '-restore', '-p:Configuration=Release']);
     return { workspace: fileWorkspace, graph: await fileWorkspace.graph(plugin) };
 });
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-it('enforces the minimum in each MTP module when forwarding module arguments', async ({ built: { workspace, graph } }) => {
+it('enforces the minimum in each MTP module when forwarding module arguments', async ({ releaseBuild: { workspace, graph } }) => {
     const words = ['--', '--filter-method', '*OnlyInEleven'];
 
-    await expect(workspace.execute(runTests, { graph, ...RELEASE_TEST }, { seed: 1, __unparsed__: words })).rejects.toThrow(/exited 9/v);
+    await expect(workspace.execute(testExecutor, { graph, ...RELEASE_TEST }, { seed: 1, __unparsed__: words })).rejects.toThrow(/exited 9/v);
 });
 
 it.for([
     { syntax: 'framework option', options: ['-f', 'net11.0'] },
     { syntax: 'MSBuild property', options: ['-p:TargetFramework=net11.0'] },
-])('runs only the selected $syntax', async ({ options }, { built: { workspace, graph } }) => {
+])('runs only the selected $syntax', async ({ options }, { releaseBuild: { workspace, graph } }) => {
     const words = [...options, '--', '--filter-method', '*OnlyInEleven'];
 
-    await expect(workspace.execute(runTests, { graph, ...RELEASE_TEST }, { seed: 1, __unparsed__: words })).resolves.toStrictEqual({ success: true });
+    await expect(workspace.execute(testExecutor, { graph, ...RELEASE_TEST }, { seed: 1, __unparsed__: words })).resolves.toStrictEqual({ success: true });
 });
 
 describe('build prerequisites', () => {
@@ -58,7 +58,7 @@ describe('build prerequisites', () => {
         const assets = join(workspace.root, 'tests/application/obj/project.assets.json');
         workspace.commands({ dotnet: `case "$1" in --version) echo 10.0.100; exit ;; restore) mkdir -p '${dirname(assets)}'; echo '{}' > '${assets}' ;; esac\necho "$1" >> '${log}'` }, { folder });
         const verbs = async () => {
-            await workspace.execute(runTests, { graph, ...RELEASE_TEST }, { seed: 1 });
+            await workspace.execute(testExecutor, { graph, ...RELEASE_TEST }, { seed: 1 });
             return readFileSync(log, 'utf-8').trim().split('\n');
         };
         await verbs();

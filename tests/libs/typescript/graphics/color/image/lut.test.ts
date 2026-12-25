@@ -67,9 +67,9 @@ describe(Lut, () => {
     });
 
     it.each([
-        { name: 'iridas_1d.cube', lines: ['LUT_1D_SIZE 5', 'DOMAIN_MIN -2.0 1.0 0.0', 'DOMAIN_MAX 2.0 2.0 1.0', '', '-1.0 -2.0 -3.0', ' 0.0  0.1  0.2', ' 0.4  0.5  0.6', ' 0.8  0.9  1.0', ' 1.0  2.1  3.2'], at: [1, 1.25, 0.875], expected: [0.8, 0.1, 2.1] },
-        { name: 'iridas_3d.cube', lines: ['TITLE "A test 3D-LUT."', 'LUT_3D_SIZE 2', 'DOMAIN_MIN 0.0 1.0 0.0', 'DOMAIN_MAX 2.0 2.0 1.0', '', '0.0 0.0 0.0', '2.0 0.0 0.0', '0.0 2.0 0.0', '2.0 2.0 0.0', '0.0 0.0 2.0', '2.0 0.0 2.0', '0.0 2.0 2.0', '2.0 2.0 2.0'], at: [0.5, 1.25, 1], expected: [0.5, 0.5, 2] },
-    ])('reads $name of the OpenColorIO test files and writes it back alike', ({ lines, at: [red = 0, green = 0, blue = 0], expected }) => {
+        { name: 'iridas_1d.cube', lines: ['LUT_1D_SIZE 5', 'DOMAIN_MIN -2.0 1.0 0.0', 'DOMAIN_MAX 2.0 2.0 1.0', '', '-1.0 -2.0 -3.0', ' 0.0  0.1  0.2', ' 0.4  0.5  0.6', ' 0.8  0.9  1.0', ' 1.0  2.1  3.2'], input: [1, 1.25, 0.875], expected: [0.8, 0.1, 2.1] },
+        { name: 'iridas_3d.cube', lines: ['TITLE "A test 3D-LUT."', 'LUT_3D_SIZE 2', 'DOMAIN_MIN 0.0 1.0 0.0', 'DOMAIN_MAX 2.0 2.0 1.0', '', '0.0 0.0 0.0', '2.0 0.0 0.0', '0.0 2.0 0.0', '2.0 2.0 0.0', '0.0 0.0 2.0', '2.0 0.0 2.0', '0.0 2.0 2.0', '2.0 2.0 2.0'], input: [0.5, 1.25, 1], expected: [0.5, 0.5, 2] },
+    ])('reads $name of the OpenColorIO test files and writes it back alike', ({ lines, input: [red = 0, green = 0, blue = 0], expected }) => {
         const lut = Result.getOrThrow(Lut.fromCube(lines.join('\r\n'), SRGB));
         const again = Result.getOrThrow(Lut.fromCube(lut.toCube(), SRGB));
         const color = Color.of(spaces.sRGB, [red, green, blue]);

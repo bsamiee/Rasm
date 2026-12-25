@@ -30,16 +30,16 @@ const testRule = (
             const patterns = [messages].flat();
             const { results } = await lint(source);
             const warnings = results.flatMap((result) => result.warnings.filter(({ rule }) => rule === ruleName || rule === 'CssSyntaxError'));
-            const marked = warnings
+            const markedCode = warnings
                 .flatMap(({ line, column, endLine = line, endColumn = column }) => [
-                    { at: offset(line, column), text: '«', rank: 1 },
-                    { at: offset(endLine, endColumn), text: '»', rank: line === endLine && column === endColumn ? 2 : 0 },
+                    { position: offset(line, column), text: '«', rank: 1 },
+                    { position: offset(endLine, endColumn), text: '»', rank: line === endLine && column === endColumn ? 2 : 0 },
                 ])
-                .toSorted((left, right) => right.at - left.at || right.rank - left.rank)
-                .reduce((text, { at, text: insert }) => `${text.slice(0, at)}${insert}${text.slice(at)}`, source);
+                .toSorted((left, right) => right.position - left.position || right.rank - left.rank)
+                .reduce((text, { position, text: insert }) => `${text.slice(0, position)}${insert}${text.slice(position)}`, source);
 
             expect(results.flatMap(({ invalidOptionWarnings }) => invalidOptionWarnings)).toStrictEqual([]);
-            expect(marked).toBe(code);
+            expect(markedCode).toBe(code);
             expect(warnings.slice(0, patterns.length).map(({ text }) => text)).toStrictEqual(patterns.map((pattern): unknown => expect.stringMatching(pattern)));
 
             const { code: output } = await lint(source, true);

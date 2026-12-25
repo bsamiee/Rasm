@@ -418,8 +418,7 @@ internal enum ProceduralFunction: String, EffectFunction {
     ) throws(RenderingError) -> any MTLTexture {
         try RenderingError.require([.rg16Float, .rg32Float, .rgba16Float, .rgba32Float].contains(pixelFormat), .pixelFormat(pixelFormat))
         try RenderingError.require(spots.pictures(in: CGSize(width: width, height: height)).isEmpty, .requiredInput)
-        let shape = (width, height, pixelFormat, Data(elements: [spots.record(at: 0)]))
-        let field = try session.resources(of: Self.self, for: shape, in: graph) { allocator throws(RenderingError) in
+        let field = try session.resources(of: Self.self, for: (width, height, pixelFormat, spots), in: graph) { allocator throws(RenderingError) in
             let first = try allocator.texture(width: width, height: height, pixelFormat: pixelFormat, label: Self.label)
             let second = try allocator.texture(width: width, height: height, pixelFormat: pixelFormat, label: Self.label)
             return (exchange: TextureExchange(first, second), seeds: try allocator.seedArguments(MTLSize(width: width, height: height, depth: 1), label: Self.label))

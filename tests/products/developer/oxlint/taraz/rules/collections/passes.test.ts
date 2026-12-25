@@ -93,6 +93,12 @@ testRule('no-rebuilt-record', {
     valid: [{ name: 'allows rebuilding entries when keys change', code: `import { Record } from 'effect'; Record.fromEntries(Record.toEntries(rows).map(([key, value]) => [key.trim(), value]));` }],
     invalid: [
         {
+            name: 'imports Record by name beside a grouped Effect import',
+            code: `import { HttpClient } from 'effect/http';\nHttpClient.get(url);\nconst sizes = Object.fromEntries(Object.entries(rows).map(([key, value]) => [key, value.length]));`,
+            output: `import { Record } from 'effect';\nimport { HttpClient } from 'effect/http';\nHttpClient.get(url);\nconst sizes = Record.map(rows, (value) => value.length);`,
+            errors: [{ messageId: 'rebuilt', line: 3 }],
+        },
+        {
             name: 'fixes Record.fromEntries over unchanged keys without key parameter',
             code: `import { Record } from 'effect';\nconst sizes = Record.fromEntries(Record.toEntries(rows).map(([key, value]) => [key, value.length] as const));`,
             output: `import { Record } from 'effect';\nconst sizes = Record.map(rows, (value) => value.length);`,

@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { execPath } from 'node:process';
-import { runCommands } from '@rasm/nx/executors/run/executor';
+import { runExecutor } from '@rasm/nx/executors/run/executor';
 import { Plugin } from '@rasm/nx/plugin';
 import { Workspace } from '@rasm/testing-nx/workspace';
 import { Formatter, Schema } from 'effect';
@@ -20,7 +20,7 @@ const readSeen = (root: string) => Schema.decodeSync(Seen)(readFileSync(join(roo
 const test = Workspace.it.extend('launchTask', ({ workspace }) => async ({ launch = {}, metadata = {}, options = {}, overrides = {} }: { readonly launch?: object; readonly metadata?: object; readonly options?: object; readonly overrides?: object }) => {
     const target = { executor: '@rasm/nx:run', options: { commands: [RECORDING], ...options }, metadata: { launch: { module: '@rasm/nx/launch', ...launch } } };
     const graph = await workspace.write({ 'nx.json': '{ "pluginsConfig": { "@rasm/nx": { "hostChannels": { "engine": ["containers"] } } } }', 'app/project.json': Formatter.formatJson({ name: 'app', metadata, targets: { test: target } }) }).graph({});
-    await workspace.execute(runCommands, { graph, project: 'app', target: 'test' }, overrides);
+    await workspace.execute(runExecutor, { graph, project: 'app', target: 'test' }, overrides);
     return readSeen(workspace.root);
 });
 
@@ -48,16 +48,10 @@ describe('launched tasks', () => {
     });
 
     test('draw another seed on each run of the explore target a suite with a seed gains', async ({ workspace }) => {
-        const suites = Plugin({
-            name: 'suites',
-            module: import.meta.url,
-            glob: 'app/project.json',
-            options: Schema.Struct({}),
-            nodes: () => () => ({ projects: { app: { targets: [{ verb: 'test', randomSeed, target: { executor: '@rasm/nx:run', options: { commands: [RECORDING] } } }] } } }),
-        });
+        const suites = Plugin({ name: 'suites', module: import.meta.url, glob: 'app/project.json', options: Schema.Struct({}), nodes: () => () => ({ projects: { app: { targets: [{ verb: 'test', randomSeed, target: { executor: '@rasm/nx:run', options: { commands: [RECORDING] } } }] } } }) });
         const graph = await workspace.write({ 'app/project.json': '{ "name": "app" }' }).graph(suites);
         const explore = async () => {
-            await workspace.execute(runCommands, { graph, project: 'app', target: 'explore' });
+            await workspace.execute(runExecutor, { graph, project: 'app', target: 'explore' });
             return readSeen(workspace.root).words;
         };
 
@@ -73,16 +67,16 @@ describe('launched tasks', () => {
     });
 
     test.for([
-        { case: 'no channel', stated: {}, containers: false },
-        { case: 'a channel of its options', stated: { options: { channels: ['containers'] } }, containers: true },
-        { case: 'a channel of its project', stated: { metadata: { channels: ['containers'] } }, containers: true },
-        { case: 'a channel of its host', stated: { metadata: { host: 'engine' } }, containers: true },
-    ])('see a home and temporary folder of their own and the variables of $case', async ({ stated, containers }, { launchTask }) => {
+        { case: 'no channel', input: {}, containers: false },
+        { case: 'a channel of its options', input: { options: { channels: ['containers'] } }, containers: true },
+        { case: 'a channel of its project', input: { metadata: { channels: ['containers'] } }, containers: true },
+        { case: 'a channel of its host', input: { metadata: { host: 'engine' } }, containers: true },
+    ])('see a home and temporary folder of their own and the variables of $case', async ({ input, containers }, { launchTask }) => {
         vi.stubEnv('TESTCONTAINERS_HOST_OVERRIDE', 'engine.example');
         vi.stubEnv('OTEL_SERVICE_NAME', 'owner');
         vi.stubEnv('SUITE_MODE', 'kept');
 
-        const { environment } = await launchTask(stated);
+        const { environment } = await launchTask(input);
 
         expect([environment['SUITE_MODE'], environment['OTEL_SERVICE_NAME'], environment['TESTCONTAINERS_HOST_OVERRIDE'], environment['HOME'] === homedir(), environment['HOME'] === join(environment['TMPDIR'] ?? '', 'home')]).toStrictEqual(['kept', undefined, containers ? 'engine.example' : undefined, false, true]);
     });

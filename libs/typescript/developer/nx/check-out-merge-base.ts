@@ -13,13 +13,13 @@ import { NxRuntime } from '#/runtime';
 
 const Target = Schema.Struct({ ...Struct.Record(['project', 'target'], Schema.String), configuration: Schema.optionalKey(Schema.String) });
 const decodePlan = Schema.decodeEffect(Schema.fromJsonString(Schema.Struct({ tasks: Schema.Struct({ dependencies: Schema.Record(Schema.String, Schema.Array(Schema.Struct({ id: Schema.String }))), tasks: Schema.Record(Schema.String, Schema.Struct({ target: Target })) }) })));
-const under = (base: string, at: string) => at === base || at.startsWith(`${base}${sep}`);
+const isWithin = (base: string, path: string) => path === base || path.startsWith(`${base}${sep}`);
 
 const environmentIn = ({ root, tree }: { readonly root: string; readonly tree: string }) =>
     Record.filterMap(process.env, (value = '') => {
         const mapped = value
             .split(delimiter)
-            .map((path) => (under(root, path) && !under(tree, path) ? join(tree, relative(root, path)) : path))
+            .map((path) => (isWithin(root, path) && !isWithin(tree, path) ? join(tree, relative(root, path)) : path))
             .join(delimiter);
         return mapped === value ? Result.failVoid : Result.succeed(mapped);
     });

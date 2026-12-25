@@ -484,18 +484,9 @@ extension Contrast.Preference {
 
 extension SwiftUI.Color {
     public func resolvedHDR(in environment: EnvironmentValues) -> ResolvedHDR {
-        let resolved = resolveHDR(in: environment)
-        let system: ColorSchemeContrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast ? .increased : .standard
-        var baseline = environment
-        baseline._colorSchemeContrast = system
-        let native = environment.colorSchemeContrast == system || resolved != resolveHDR(in: baseline) ? nil : NSColor(self)
-        let drawn = { (contrast: ColorSchemeContrast) in
-            NSAppearance.resolved(for: environment.colorScheme, contrast: contrast).flatMap { appearance in native?.resolvedPerceptualColor(in: appearance) }
-        }
-        return switch (drawn(environment.colorSchemeContrast), drawn(system)) {
-        case (let chosen?, let standing?) where chosen != standing: PerceptualColor(xyz: chosen.xyz, alpha: chosen.alpha, headroom: resolved.headroom.map(Double.init) ?? chosen.headroom).resolved
-        default: resolved
-        }
+        let native = NSColor(self)
+        let appearance = self == Self(nsColor: native) ? NSAppearance.resolved(for: environment.colorScheme, contrast: environment.colorSchemeContrast) : nil
+        return appearance.flatMap(native.resolvedPerceptualColor)?.resolved ?? resolveHDR(in: environment)
     }
 }
 

@@ -2,7 +2,10 @@
     "$schema": "http://json-schema.org/draft-07/schema#",
     "version": 2,
     "type": "object",
-    "properties": { "dryRun": { "type": "boolean", "description": "Default from NX_DRY_RUN" }, "__unparsed__": { "type": "array", "$default": { "$source": "unparsed" }, "hidden": true, "x-priority": "internal", "items": { "type": "string" } } },
+    "properties": {
+        "dryRun": { "type": "boolean", "description": "Previews upload and release creation without requiring a tag or running gh, default from NX_DRY_RUN" },
+        "__unparsed__": { "type": "array", "$default": { "$source": "unparsed" }, "hidden": true, "x-priority": "internal", "items": { "type": "string" } }
+    },
     "additionalProperties": true,
     "description": "Uploads release files to the GitHub release of the project tag at HEAD, skipping matching digests, failing on differing digests, creating a missing release, and skipping without a tag"
 }

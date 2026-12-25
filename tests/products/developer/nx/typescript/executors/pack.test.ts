@@ -4,8 +4,8 @@ import { join } from 'node:path';
 import { execPath } from 'node:process';
 import { readJsonFile } from '@nx/devkit';
 import plugin from '@rasm/nx-typescript';
-import { build } from '@rasm/nx-typescript/executors/build/executor';
-import { pack } from '@rasm/nx-typescript/executors/pack/executor';
+import { buildExecutor } from '@rasm/nx-typescript/executors/build/executor';
+import { packExecutor } from '@rasm/nx-typescript/executors/pack/executor';
 import { Workspace } from '@rasm/testing-nx/workspace';
 import { Formatter } from 'effect';
 import { expect } from 'vitest';
@@ -43,15 +43,15 @@ it.for([
     const task = { graph, project: 'lib', target: 'pack' };
     const tar = (mode: string, ...entries: readonly string[]) => execFileSync(...workspace.spawned('tar', [mode, join(workspace.root, folder, archive), ...entries], { encoding: 'utf-8' }));
 
-    await expect(workspace.execute(pack, task)).resolves.toMatchObject({ success: true });
+    await expect(workspace.execute(packExecutor, task)).resolves.toMatchObject({ success: true });
 
     expect([readdirSync(join(workspace.root, folder)).toSorted(), tar('-tzf').trimEnd().split('\n').toSorted(), tar('-xOzf', 'package/index.js'), [...workspace.cached(task)]]).toStrictEqual([[...neighbors, archive].toSorted(), ['package/index.js', 'package/package.json'], source, [`${folder}/${archive}`]]);
 });
 
 it('publishes a package Node imports and the compiler checks from its tarball alone, naming its compiled modules', async ({ workspace }) => {
     const graph = await workspace.install(Workspace.typescript).write(PUBLISHED).graph(plugin, { outputPath: '.artifacts/{projectName}' });
-    await workspace.batch(build, { graph, projects: ['lib'], target: 'build' });
-    await workspace.execute(pack, { graph, project: 'lib', target: 'pack' });
+    await workspace.batch(buildExecutor, { graph, projects: ['lib'], target: 'build' });
+    await workspace.execute(packExecutor, { graph, project: 'lib', target: 'pack' });
     const installed = join(workspace.root, 'consumer/node_modules/lib');
     const run = (program: string, ...args: readonly string[]) => execFileSync(...workspace.spawned(program, args, { encoding: 'utf-8' }));
     mkdirSync(installed, { recursive: true });

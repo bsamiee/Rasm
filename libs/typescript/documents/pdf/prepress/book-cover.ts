@@ -1,6 +1,6 @@
 import { Box } from '@rasm/vector/primitives/box';
 import { Length } from '@rasm/vector/primitives/length';
-import { Match, Option, Result, Schema } from 'effect';
+import { Match, Option, Result, Schema, Struct } from 'effect';
 import { get_custom_dimensions, get_service, type GetBindingTypesArgs, type GetCustomDimensionsArgs, type GetDimensionsArgs, type GetInkTypesArgs, type GetPaperTypesArgs, type GetSizesArgs, type Region, type ServicePublic } from 'printing-services';
 import { PdfError } from '#/errors';
 
@@ -55,15 +55,12 @@ class BookCover extends Schema.Class<BookCover, { readonly brand: unique symbol 
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const isOffered = (provider: ServicePublic, { binding_type, pages, paper_type, ink_type, size }: Omit<GetDimensionsArgs, 'numbers'>): boolean => {
-    const paper = paper_type === undefined ? {} : { paper_type };
-    const ink = ink_type === undefined ? {} : { ink_type };
-    return [
-        { chosen: binding_type, offered: provider.get_binding_types({ pages, ...paper, ...ink, ...(typeof size === 'string' && { size }) }) },
-        { chosen: paper_type, offered: provider.get_paper_types({ binding_type, ...ink }) },
-        { chosen: ink_type, offered: provider.get_ink_types({ binding_type, ...paper }) },
-    ].every(({ chosen, offered }) => chosen === undefined || offered.some(({ id }) => id === chosen));
-};
+const isOffered = (provider: ServicePublic, book: Omit<GetDimensionsArgs, 'numbers'>): boolean =>
+    [
+        { choice: book.binding_type, offered: provider.get_binding_types({ ...Struct.pick(book, ['pages', 'paper_type', 'ink_type']), ...(typeof book.size === 'string' && { size: book.size }) }) },
+        { choice: book.paper_type, offered: provider.get_paper_types(Struct.pick(book, ['binding_type', 'ink_type'])) },
+        { choice: book.ink_type, offered: provider.get_ink_types(Struct.pick(book, ['binding_type', 'paper_type'])) },
+    ].every(({ choice, offered }) => choice === undefined || offered.some(({ id }) => id === choice));
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

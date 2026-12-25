@@ -13,7 +13,7 @@ const open = Effect.fnUntraced(function* (state: (typeof SplitTextCases)[keyof t
     yield* attachElement('style', { textContent: MotionScheme.default.toCss() });
     const container = yield* attachElement('main');
     yield* BrowserCase.mount(state, container);
-    return [...container.querySelectorAll<HTMLElement>('[part~="SplitText-unit"]')];
+    return [...container.querySelectorAll<HTMLElement>('.part-SplitText-unit')];
 });
 
 const starts = (units: readonly HTMLElement[]) => units.map((unit) => Number(unit.getAnimations()[0]?.effect?.getComputedTiming().delay));

@@ -55,9 +55,9 @@ struct DiagramTests {
     @Test func aRoundedCornerOfAnEdgeIsAnArcOfItsRadius() {
         var path = Path()
         path.move(to: .zero)
-        path.addLines([.zero, CGPoint(x: 40, y: 0), CGPoint(x: 40, y: 40)], cornerRadius: 10)
-        let middle = CGPoint(x: 30 + 10 * cos(CGFloat.pi / 4), y: 10 - 10 * sin(CGFloat.pi / 4))
-        let stroke = path.strokedPath(StrokeStyle(lineWidth: 0.2))
+        path.addLines([.zero, CGPoint(x: 4_000, y: 0), CGPoint(x: 4_000, y: 4_000)], cornerRadius: 1_000)
+        let middle = CGPoint(x: 3_000 + 1_000 * cos(CGFloat.pi / 4), y: 1_000 - 1_000 * sin(CGFloat.pi / 4))
+        let stroke = path.strokedPath(StrokeStyle(lineWidth: 20))
         #expect(stroke.contains(middle))
     }
 

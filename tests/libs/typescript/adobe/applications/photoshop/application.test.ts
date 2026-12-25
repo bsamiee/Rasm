@@ -3,6 +3,7 @@ import { ObjectModelError } from '@rasm/object-model/errors';
 import { HostObject } from '@rasm/object-model/host-object';
 import { Specifier } from '@rasm/object-model/specifier';
 import { Photoshop } from '@rasm/photoshop/application';
+import { photoshopContract } from '@rasm/testing-adobe/contracts/photoshop';
 import { fakeHostObject } from '@rasm/testing-adobe/fake-host-object';
 import { fakeUxpHost } from '@rasm/testing-adobe/fake-uxp-host';
 import type { File } from 'adobe:uxp';
@@ -63,10 +64,10 @@ FakePhotoshop.suite('Photoshop', (it) => {
         'fails a modal scope Photoshop rejects with error $number as $reason without running its body',
         Effect.fnUntraced(function* ({ number, reason }) {
             const { core } = yield* FakePhotoshop;
-            const ran = yield* Deferred.make<void>();
+            const bodyRun = yield* Deferred.make<void>();
             core.executeAsModal.mockRejectedValue({ number });
-            const failed = yield* Effect.flip(Photoshop.executeAsModal('Reorder layers', () => Deferred.succeed(ran, undefined)));
-            assert.deepStrictEqual([failed.reason._tag, failed.subject, failed.number, yield* Deferred.isDone(ran)], [reason, 'Reorder layers', Option.some(number), false]);
+            const failed = yield* Effect.flip(Photoshop.executeAsModal('Reorder layers', () => Deferred.succeed(bodyRun, undefined)));
+            assert.deepStrictEqual([failed.reason._tag, failed.subject, failed.number, yield* Deferred.isDone(bodyRun)], [reason, 'Reorder layers', Option.some(number), false]);
         }),
     );
 
@@ -92,15 +93,15 @@ FakePhotoshop.suite('Photoshop', (it) => {
         'returns an interrupted caller only after its body has let go of what it held',
         Effect.fnUntraced(function* () {
             const { document } = yield* FakePhotoshop;
-            const [started, releasing, held, returned] = yield* Effect.all([Deferred.make<void>(), Deferred.make<void>(), Deferred.make<void>(), Deferred.make<void>()]);
-            const release = Effect.andThen(Deferred.succeed(releasing, undefined), Deferred.await(held));
+            const [started, releasing, released, returned] = yield* Effect.all([Deferred.make<void>(), Deferred.make<void>(), Deferred.make<void>(), Deferred.make<void>()]);
+            const release = Effect.andThen(Deferred.succeed(releasing, undefined), Deferred.await(released));
             const running = yield* Photoshop.commit('Draw path', Deferred.succeed(started, undefined).pipe(Effect.andThen(Effect.never), Effect.ensuring(release))).pipe(Effect.forkScoped);
             yield* Deferred.await(started);
             const interrupting = yield* Fiber.interrupt(running).pipe(Effect.andThen(Deferred.succeed(returned, undefined)), Effect.forkScoped);
             yield* Deferred.await(releasing);
             yield* Effect.repeat(Effect.yieldNow, { times: 50 });
             assert.isFalse(yield* Deferred.isDone(returned));
-            yield* Deferred.succeed(held, undefined);
+            yield* Deferred.succeed(released, undefined);
             yield* Fiber.join(interrupting);
             Assert.hasInterruptsOnly(yield* Fiber.await(running));
             assert.isEmpty(document.historyStates);
@@ -115,8 +116,8 @@ FakePhotoshop.suite('Photoshop', (it) => {
         'enters a modal scope with the open edit of a person ended by $openEdit',
         Effect.fnUntraced(function* ({ openEdit, ended }) {
             const { core } = yield* FakePhotoshop;
-            const seen = yield* Photoshop.executeAsModal('Crop', () => Effect.sync(() => [...core.endModalToolState.mock.calls]), { ...(openEdit !== undefined && { openEdit }), timeOut: 7 });
-            assert.deepStrictEqual<readonly unknown[]>(seen, ended);
+            const calls = yield* Photoshop.executeAsModal('Crop', () => Effect.sync(() => [...core.endModalToolState.mock.calls]), { ...(openEdit !== undefined && { openEdit }), timeOut: 7 });
+            assert.deepStrictEqual<readonly unknown[]>(calls, ended);
             assert.deepStrictEqual(core.executeAsModal.mock.lastCall?.[1], { commandName: 'Crop', timeOut: 7 });
         }),
     );
@@ -151,9 +152,9 @@ FakePhotoshop.suite('Photoshop', (it) => {
             photoshop.add(82);
             const find = (path: string) => Effect.flatMap(Specifier.parse(path), containment.resolve);
             assert.deepStrictEqual([yield* find('/document[@id=41]/layer[@id=63]'), yield* find('/document[@id=41]/layer[@id=12]/layer[@id=63]')], [target, target]);
-            const refused = yield* Effect.forEach(['/document[@id=82]/layer[@id=63]', '/document[@id=41]/layer[@id=97]/layer[@id=63]', '/document[@id=41]/layer[@id=63]/layer[@id=63]'], (path) => Effect.flip(find(path)));
+            const failures = yield* Effect.forEach(['/document[@id=82]/layer[@id=63]', '/document[@id=41]/layer[@id=97]/layer[@id=63]', '/document[@id=41]/layer[@id=63]/layer[@id=63]'], (path) => Effect.flip(find(path)));
             assert.deepStrictEqual(
-                refused.map(({ _tag }) => _tag),
+                failures.map(({ _tag }) => _tag),
                 ['SearchError', 'SearchError', 'SearchError'],
             );
             assert.deepStrictEqual(containment.reference(target), Option.some({ type: 'Layer', specifier: '/document[@id=41]/layer[@id=63]', name: Option.some('Layer 63'), valid: true }));
@@ -170,8 +171,8 @@ FakePhotoshop.suite('Photoshop', (it) => {
             const single = document.channels.add();
             const references = [first, second, single].flatMap((channel) => Option.toArray(containment.reference(channel)).map(({ specifier }) => specifier));
             assert.deepStrictEqual(references, ['/document[@id=41]/alphaChannel[3]', '/document[@id=41]/alphaChannel[4]', '/document[@id=41]/alphaChannel[@name="Alpha 3"]']);
-            const found = yield* Effect.forEach(references, (path) => Effect.flatMap(Specifier.parse(path), containment.resolve));
-            assert.isTrue(found.every((channel, index) => channel === [first, second, single][index]));
+            const objects = yield* Effect.forEach(references, (path) => Effect.flatMap(Specifier.parse(path), containment.resolve));
+            assert.isTrue(objects.every((channel, index) => channel === [first, second, single][index]));
         }),
     );
 
@@ -281,37 +282,37 @@ FakePhotoshop.suite('Photoshop', (it) => {
     );
 
     it.effect.each([
-        { target: '/document[@id=41]', shown: [97, 12, 27, 63, 71], size: [64, 48] },
-        { target: '/document[@id=41]/layer[@id=63]', shown: [12, 27, 63], size: [76, 113] },
-        { target: '/document[@id=41]/layer[@id=27]', shown: [12, 27, 63, 71], size: [9, 14] },
-        { target: '/document[@id=41]/layer[@id=88]', shown: [12, 88], size: [9, 14] },
+        { target: '/document[@id=41]', visibleLayers: [97, 12, 27, 63, 71], size: [64, 48] },
+        { target: '/document[@id=41]/layer[@id=63]', visibleLayers: [12, 27, 63], size: [76, 113] },
+        { target: '/document[@id=41]/layer[@id=27]', visibleLayers: [12, 27, 63, 71], size: [9, 14] },
+        { target: '/document[@id=41]/layer[@id=88]', visibleLayers: [12, 88], size: [9, 14] },
     ])(
         'draws $target on a copy showing the layers $shown at $size, closes the copy, and leaves the document as it was',
-        Effect.fnUntraced(function* ({ target, shown, size }) {
+        Effect.fnUntraced(function* ({ target, visibleLayers, size }) {
             const photoshop = yield* FakePhotoshop;
-            const { document, held } = photoshop;
+            const { document, openDocuments } = photoshop;
             const { uncle } = nestLayers(photoshop);
             uncle.visible = false;
             const before = document.lineage.map(({ visible }) => visible);
-            const drawn = yield* Deferred.make<readonly unknown[]>();
+            const picture = yield* Deferred.make<readonly unknown[]>();
             photoshop.onSave((copy, options, asCopy) => {
                 const visible = copy.lineage.filter((each) => each.shown).map(({ id }) => id);
-                Deferred.doneUnsafe(drawn, Effect.succeed([visible, [copy.width, copy.height], options, asCopy]));
+                Deferred.doneUnsafe(picture, Effect.succeed([visible, [copy.width, copy.height], options, asCopy]));
             });
             yield* Photoshop.render(yield* Specifier.parse(target), OUTPUT_FILE, { compression: 9 });
-            assert.deepStrictEqual(yield* Deferred.await(drawn), [shown, size, { compression: 9 }, true]);
+            assert.deepStrictEqual(yield* Deferred.await(picture), [visibleLayers, size, { compression: 9 }, true]);
             assert.deepStrictEqual(
                 document.lineage.map(({ visible }) => visible),
                 before,
             );
-            assert.deepStrictEqual([...held.keys()], [41]);
+            assert.deepStrictEqual([...openDocuments.keys()], [41]);
         }),
     );
 
     it.effect(
         'closes the copy unsaved when the user cancels in the middle, or when Photoshop refuses to close it with the scope',
         Effect.fnUntraced(function* () {
-            const { cancel, held, hostControl, onSave } = yield* FakePhotoshop;
+            const { cancel, openDocuments, hostControl, onSave } = yield* FakePhotoshop;
             const saved = yield* Deferred.make<void>();
             onSave(() => {
                 Deferred.doneUnsafe(saved, Effect.void);
@@ -319,10 +320,10 @@ FakePhotoshop.suite('Photoshop', (it) => {
             });
             const document = yield* Specifier.parse('/document[@id=41]');
             hostControl.registerAutoCloseDocument.mockRejectedValueOnce(new Error('no modal ownership'));
-            const refused = yield* Effect.flip(Photoshop.render(document, OUTPUT_FILE));
-            assert.deepStrictEqual([refused.reason._tag, [...held.keys()], yield* Deferred.isDone(saved)], ['Refused', [41], false]);
+            const renderFailure = yield* Effect.flip(Photoshop.render(document, OUTPUT_FILE));
+            assert.deepStrictEqual([renderFailure.reason._tag, [...openDocuments.keys()], yield* Deferred.isDone(saved)], ['Refused', [41], false]);
             const cancelled = yield* Effect.flip(Photoshop.render(document, OUTPUT_FILE));
-            assert.deepStrictEqual([cancelled.reason._tag, [...held.keys()], yield* Deferred.isDone(saved)], ['Cancelled', [41], true]);
+            assert.deepStrictEqual([cancelled.reason._tag, [...openDocuments.keys()], yield* Deferred.isDone(saved)], ['Cancelled', [41], true]);
         }),
     );
 });
@@ -359,24 +360,35 @@ layer(Layer.merge(FakePhotoshop.host, fakeUxpHost), { buildPerTest: true })('Pho
                 const { notifications, modalOperations } = yield* Photoshop;
                 const observed = yield* Queue.unbounded<readonly string[]>();
                 yield* notifications.pipe(
-                    Stream.runForEach(() => Effect.flatMap(modalOperations, (held) => Queue.offer(observed, held.toSorted()))),
+                    Stream.runForEach(() => Effect.flatMap(modalOperations, (operations) => Queue.offer(observed, operations.toSorted()))),
                     Effect.forkScoped({ startImmediately: true }),
                 );
                 yield* ready;
                 yield* Effect.forEach(
                     [
-                        { event: 'modalStateChanged', descriptor: { level: 1, title: 'Transform' }, held: ['Transform'] },
-                        { event: 'toolModalStateChanged', descriptor: { level: 2, kind: { _enum: 'tool', _value: 'Paint' }, title: 'Ignored' }, held: ['Paint', 'Transform'] },
-                        { event: 'modalStateChanged', descriptor: { level: 'invalid', title: 'Malformed' }, held: ['Paint', 'Transform'] },
-                        { event: 'modalStateChanged', descriptor: { level: 0, title: 'Transform' }, held: ['Paint'] },
-                        { event: 'toolModalStateChanged', descriptor: { level: 0 }, held: [] },
+                        { event: 'modalStateChanged', descriptor: { level: 1, title: 'Transform' }, operations: ['Transform'] },
+                        { event: 'toolModalStateChanged', descriptor: { level: 2, kind: { _enum: 'tool', _value: 'Paint' }, title: 'Ignored' }, operations: ['Paint', 'Transform'] },
+                        { event: 'modalStateChanged', descriptor: { level: 'invalid', title: 'Malformed' }, operations: ['Paint', 'Transform'] },
+                        { event: 'modalStateChanged', descriptor: { level: 0, title: 'Transform' }, operations: ['Paint'] },
+                        { event: 'toolModalStateChanged', descriptor: { level: 0 }, operations: [] },
                     ],
-                    Effect.fnUntraced(function* ({ event, descriptor, held }) {
+                    Effect.fnUntraced(function* ({ event, descriptor, operations }) {
                         emit(event, descriptor);
-                        assert.deepStrictEqual(yield* Queue.take(observed), held);
+                        assert.deepStrictEqual(yield* Queue.take(observed), operations);
                     }),
                 );
             }).pipe(Effect.provideServiceEffect(Photoshop, Photoshop.make), Effect.scoped);
         }),
     );
+});
+
+// --- [CONTRACT]
+
+photoshopContract.onFake(FakePhotoshop.layer, {
+    execute: Photoshop.execute,
+    state: FakePhotoshop.useSync(({ add, app }) => {
+        const document = add(52);
+        const group = new app.Layer(12, document);
+        return { background: document.backgroundLayer?.id ?? 0, document: document.id, group: group.id, layer: new app.Layer(27, document, group).id };
+    }),
 });

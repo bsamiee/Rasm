@@ -45,11 +45,11 @@ it.live(
         yield* emulateMedia({ forcedColors: 'active' });
         const { container } = yield* openCase(BlockCases.source);
         yield* Effect.promise(() => expect.poll(() => container.querySelector('[data-mark=deleted]'), { timeout: 15_000 }).not.toBeNull());
-        const copyButton = Array.fromNullishOr(container.querySelector("[part~='CodeBlock-copy']"));
+        const copyButton = Array.fromNullishOr(container.querySelector('.part-CodeBlock-copy'));
         const { container: diff } = yield* openCase(DiffCases.joined);
         yield* Effect.promise(() => expect.poll(() => diff.querySelector('[data-change=insert]'), { timeout: 15_000 }).not.toBeNull());
         const readEdges = (selector: string) => [...diff.querySelectorAll(selector)].map((row) => getComputedStyle(row).borderInlineStartColor);
-        const unchangedColors = readEdges("[part~='CodeDiff-row']:not([data-change=insert], [data-change=delete])");
+        const unchangedColors = readEdges('.part-CodeDiff-row:not([data-change=insert], [data-change=delete])');
 
         assert.deepStrictEqual(
             copyButton.map((button) => getComputedStyle(button, '::before').backgroundColor),
@@ -66,7 +66,7 @@ it.live(
     Effect.fnUntraced(function* () {
         const { container } = yield* openCase(BlockCases.unnamed);
         container.dir = 'rtl';
-        const [block, copyButton] = ["[part~='CodeBlock']", "[part~='CodeBlock-copy']"].flatMap((selector) => Array.fromNullishOr(container.querySelector(selector)?.getBoundingClientRect()));
+        const [block, copyButton] = ['.part-CodeBlock', '.part-CodeBlock-copy'].flatMap((selector) => Array.fromNullishOr(container.querySelector(selector)?.getBoundingClientRect()));
 
         assert.isAbove(copyButton?.left ?? 0, ((block?.left ?? 0) + (block?.right ?? 0)) / 2);
     }),

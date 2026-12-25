@@ -24,8 +24,8 @@ it.effect.each([
 ])(
     'finds the one candidate of $name by $rule',
     Effect.fnUntraced(function* ({ candidates, name, id }) {
-        const found = yield* lookup(candidates, { subject: 'drink', name, names: ({ names }) => names });
-        assert.strictEqual(found.id, id);
+        const candidate = yield* lookup(candidates, { subject: 'drink', name, names: ({ names }) => names });
+        assert.strictEqual(candidate.id, id);
     }),
 );
 
@@ -38,14 +38,14 @@ it.effect(
 );
 
 it.effect.each([
-    { candidates: drinks, name: 'cafe', reason: 'Ambiguous' as const, named: ['Café', 'Café'] },
-    { candidates: drinks, name: 'juice', reason: 'Missing' as const, named: ['Café', 'Tea'] },
-    { candidates: drinks, name: undefined, reason: 'Ambiguous' as const, named: ['Café', 'Tea', 'Café'] },
-    { candidates: [], name: undefined, reason: 'Missing' as const, named: [] },
+    { candidates: drinks, name: 'cafe', reason: 'Ambiguous' as const, names: ['Café', 'Café'] },
+    { candidates: drinks, name: 'juice', reason: 'Missing' as const, names: ['Café', 'Tea'] },
+    { candidates: drinks, name: undefined, reason: 'Ambiguous' as const, names: ['Café', 'Tea', 'Café'] },
+    { candidates: [], name: undefined, reason: 'Missing' as const, names: [] },
 ])(
-    'refuses $name as $reason, naming $named',
-    Effect.fnUntraced(function* ({ candidates, name, reason, named }) {
+    'refuses $name as $reason, naming $names',
+    Effect.fnUntraced(function* ({ candidates, name, reason, names: candidateNames }) {
         const failure = yield* Effect.flip(lookup(candidates, { subject: 'drink', name, names: ({ names }) => names }));
-        assert.deepInclude(failure, { reason: { _tag: reason }, candidates: named });
+        assert.deepInclude(failure, { reason: { _tag: reason }, candidates: candidateNames });
     }),
 );

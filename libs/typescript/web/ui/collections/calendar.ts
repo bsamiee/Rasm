@@ -1,4 +1,5 @@
 import { Format } from '@rasm/intl/format';
+import { Locale } from '@rasm/intl/locale';
 import { translate } from '@rasm/intl/translate';
 import { Move } from '@rasm/web-interaction/pointer/move';
 import { Array, DateTime, Duration, Effect, Equal, Match, Number, Order, Predicate, Record, Schedule, Schema, Stream, Tuple, UndefinedOr } from 'effect';
@@ -163,7 +164,7 @@ const arrangeTimes = (events: readonly CalendarEvent[], date: Temporal.PlainDate
 const Clock = Mount.makeStream('CalendarClock', {}, () => Stream.fromSchedule(Schedule.spaced('1 minute')).pipe(Stream.mapEffect(() => Effect.map(DateTime.now, (now) => Message.Ticked({ now })))));
 
 const Measure = Mount.makeStream('CalendarMeasure', {}, (node: HTMLElement) => {
-    const measureHeight = (part: string) => node.querySelector(`[part~='${part}']`)?.getBoundingClientRect().height ?? 0;
+    const measureHeight = (part: string) => node.querySelector(`.part-${part}`)?.getBoundingClientRect().height ?? 0;
     return HtmlMount.size(node).pipe(
         Stream.map(({ height }) => {
             const laneHeight = measureHeight('CollectionCalendar-lane');
@@ -228,7 +229,7 @@ const draw = <Item, Msg, R>(h: Localized<Msg>, { span, timeZone, view: controlle
     const locale = h.reads.locale ?? messages.locale;
     const format = Format.of(locale);
     const { calendar } = new Intl.DateTimeFormat(locale).resolvedOptions();
-    const { firstDay } = locale.getWeekInfo();
+    const firstDay = Locale.firstDayOf(locale);
     const slotMinutes = Number.max(1, Duration.toMinutes(slotDuration));
     const events = collection.rows.flatMap(({ id, item }) =>
         Array.fromNullishOr(span(item)).map((interval): CalendarEvent => {
@@ -253,21 +254,21 @@ const draw = <Item, Msg, R>(h: Localized<Msg>, { span, timeZone, view: controlle
             const today = currentTime.toPlainDate();
             const weeks = listWeeks(date, period, firstDay);
             const days = weeks.flat();
-            const drawViewButton = (part: string, nextPeriod: typeof Period.Type, nextDate: Temporal.PlainDate) => viewButton(decorate(h.button.attr('part', part), 'button', { variant: 'ghost', size: 's' }), { period: nextPeriod, date: toUtc(nextDate.toZonedDateTime(timeZone)) });
+            const drawViewButton = (part: string, nextPeriod: typeof Period.Type, nextDate: Temporal.PlainDate) => viewButton(decorate(h.button.class(`part-${part}`), 'button', { variant: 'ghost', size: 's' }), { period: nextPeriod, date: toUtc(nextDate.toZonedDateTime(timeZone)) });
             const renderLabel = (label: string, text: string) => [h.span.attr('data-visually-hidden', '').children(label), h.span.attr('aria-hidden', 'true').children(text)];
             const formatDate = (value: Temporal.PlainDate) => format.date(value, dateFormat);
             const drawDateButton = (value: Temporal.PlainDate) =>
                 drawViewButton('CollectionCalendar-date', 'day', value)
                     .attr('aria-current', value.equals(today) ? 'date' : undefined)
                     .children(renderLabel(formatDate(value), format.date(value, { day: 'numeric' })));
-            const getAttributes = ({ end }: CalendarEvent) => ({ part: 'CollectionCalendar-event', 'data-past': Temporal.ZonedDateTime.compare(end, currentTime) < 0 ? '' : undefined });
+            const getAttributes = ({ end }: CalendarEvent) => ({ class: 'part-CollectionCalendar-event', 'data-past': Temporal.ZonedDateTime.compare(end, currentTime) < 0 ? '' : undefined });
             const drawDays = (visibleEvents: readonly CalendarEvent[], week: Array.NonEmptyReadonlyArray<Temporal.PlainDate>, weekIndex: number, availableLanes: number) => {
                 const segments = arrangeDays(visibleEvents, week);
                 const visibleLanes = segments.some(({ lane }) => lane >= availableLanes) ? availableLanes - 1 : availableLanes;
                 return week.map((value, index) => {
                     const hiddenCount = segments.filter(({ start, end, lane }) => lane >= visibleLanes && start <= index && index < end).length;
                     return collection
-                        .list(h.ol.attr('part', 'CollectionCalendar-list'), formatIsoDate(value))
+                        .list(h.ol.class('part-CollectionCalendar-list'), formatIsoDate(value))
                         .attrs({ role: undefined, 'aria-label': formatDate(value) })
                         .children(
                             segments
@@ -281,14 +282,14 @@ const draw = <Item, Msg, R>(h: Localized<Msg>, { span, timeZone, view: controlle
                                     return (isRepeated ? element.attr('aria-hidden', 'true') : collection.row(element, event.id)).children(
                                         isRepeated ? undefined : collection.controls(event.id),
                                         collection.item(event.id),
-                                        isMultiDay(event) ? undefined : h.span.key('time').attr('part', 'CollectionCalendar-time').children(format.date(event.start.toPlainTime(), timeFormat)),
+                                        isMultiDay(event) ? undefined : h.span.key('time').class('part-CollectionCalendar-time').children(format.date(event.start.toPlainTime(), timeFormat)),
                                     );
                                 }),
                             hiddenCount === 0
                                 ? undefined
                                 : h.li
                                       .key('more')
-                                      .attr('part', 'CollectionCalendar-more')
+                                      .class('part-CollectionCalendar-more')
                                       .style({ '--lane': `${visibleLanes}` })
                                       .children(drawViewButton('CollectionCalendar-count', 'day', value).children(renderLabel(messages.moreEvents({ count: hiddenCount, date: formatDate(value) }), `+${format.number(hiddenCount)}`))),
                         );
@@ -299,7 +300,7 @@ const draw = <Item, Msg, R>(h: Localized<Msg>, { span, timeZone, view: controlle
                     Array.zipWith(week, drawDays(events, week, weekIndex, laneCount), (value, list) =>
                         h.div
                             .key(formatIsoDate(value))
-                            .attrs({ part: 'CollectionCalendar-day', 'data-outside-month': value.month === date.month ? undefined : '' })
+                            .attrs({ class: 'part-CollectionCalendar-day', 'data-outside-month': value.month === date.month ? undefined : '' })
                             .children(drawDateButton(value), list),
                     ),
                 );
@@ -309,7 +310,7 @@ const draw = <Item, Msg, R>(h: Localized<Msg>, { span, timeZone, view: controlle
                     const start = value.toZonedDateTime(timeZone).with({ hour: Math.floor(minute / 60), minute: minute % 60 });
                     const element = h.div
                         .key(`${index}`)
-                        .attrs({ part: 'CollectionCalendar-slot', 'aria-hidden': 'true', 'data-hour': minute % 60 === 0 ? '' : undefined })
+                        .attrs({ class: 'part-CollectionCalendar-slot', 'aria-hidden': 'true', 'data-hour': minute % 60 === 0 ? '' : undefined })
                         .style({ '--start': toFraction(minute), '--end': toFraction(minute + slotMinutes) });
                     const zone = collection.list(element, start.toString({ smallestUnit: 'minute', calendarName: 'never' }));
                     return onCreate === undefined ? zone : slot(zone, { start: toUtc(start), end: toUtc(start.add({ minutes: slotMinutes })) });
@@ -324,22 +325,22 @@ const draw = <Item, Msg, R>(h: Localized<Msg>, { span, timeZone, view: controlle
                         .style({ '--start': toFraction(start), '--end': toFraction(Number.max(start + slotMinutes, end + change)), '--lane': `${lane}`, '--lane-count': `${eventLanes}` });
                     const time = h.span
                         .key('time')
-                        .attrs({ part: 'CollectionCalendar-time', 'data-visually-hidden': end + change - start < twoLineMinutes ? '' : undefined })
+                        .attrs({ class: 'part-CollectionCalendar-time', 'data-visually-hidden': end + change - start < twoLineMinutes ? '' : undefined })
                         .children(format.dateRange(event.start.toPlainTime(), endTime, timeFormat));
-                    const handle = h.button.key('end').attrs({ part: 'CollectionCalendar-resize-handle', 'aria-label': messages.endTime, 'aria-valuetext': format.date(endTime, timeFormat) });
+                    const handle = h.button.key('end').attrs({ class: 'part-CollectionCalendar-resize-handle', 'aria-label': messages.endTime, 'aria-valuetext': format.date(endTime, timeFormat) });
                     return continuesBefore
                         ? element.attr('aria-hidden', 'true').children(collection.item(event.id), time)
                         : collection.row(element, event.id).children(collection.controls(event.id), collection.item(event.id), time, onSpan === undefined ? undefined : resizeHandle(handle, { id: event.id, start: toUtc(event.start), end: toUtc(event.end) }));
                 });
             const drawWeek = () => [
-                h.span.key('all-day').attr('part', 'CollectionCalendar-weekday').children(messages.allDay),
+                h.span.key('all-day').class('part-CollectionCalendar-weekday').children(messages.allDay),
                 Array.zipWith(days, drawDays(events.filter(isMultiDay), weeks[0] ?? Array.of(date), 0, Infinity), (value, list) =>
                     h.div
                         .key(`all-day-${formatIsoDate(value)}`)
-                        .attr('part', 'CollectionCalendar-day')
+                        .class('part-CollectionCalendar-day')
                         .children(list.attr('aria-label', format.list([messages.allDay, formatDate(value)], { type: 'unit' }))),
                 ),
-                grid(h.div.key('hours').attrs({ part: 'CollectionCalendar-hours', 'aria-hidden': 'true' })).children(
+                grid(h.div.key('hours').attrs({ class: 'part-CollectionCalendar-hours', 'aria-hidden': 'true' })).children(
                     Array.makeBy(lastHour - firstHour, (index) =>
                         h.span
                             .key(`${index}`)
@@ -350,17 +351,17 @@ const draw = <Item, Msg, R>(h: Localized<Msg>, { span, timeZone, view: controlle
                 days.map((value) =>
                     h.div
                         .key(formatIsoDate(value))
-                        .attr('part', 'CollectionCalendar-column')
+                        .class('part-CollectionCalendar-column')
                         .children(
                             drawSlots(value),
                             h.ol
                                 .key('events')
-                                .attrs({ part: 'CollectionCalendar-list', 'aria-label': formatDate(value) })
+                                .attrs({ class: 'part-CollectionCalendar-list', 'aria-label': formatDate(value) })
                                 .children(drawTimes(value)),
                             value.equals(today) && Number.between(minuteOfDay(currentTime), { minimum: firstHour * 60, maximum: lastHour * 60 })
                                 ? h.div
                                       .key('now')
-                                      .attr('part', 'CollectionCalendar-now')
+                                      .class('part-CollectionCalendar-now')
                                       .style({ '--start': toFraction(minuteOfDay(currentTime)) })
                                 : undefined,
                         ),
@@ -369,20 +370,22 @@ const draw = <Item, Msg, R>(h: Localized<Msg>, { span, timeZone, view: controlle
             const weekdays = (weeks[0] ?? []).map((value) =>
                 h.div
                     .key(`weekday-${value.dayOfWeek}`)
-                    .attr('part', 'CollectionCalendar-weekday')
+                    .class('part-CollectionCalendar-weekday')
                     .children(h.span.attr('aria-hidden', 'true').children(format.date(value, { weekday: 'short' })), period === 'month' ? undefined : drawDateButton(value)),
             );
             const table = h.div
                 .key(period)
-                .attrs({ part: 'CollectionCalendar-grid', 'data-period': period })
+                .attrs({ class: 'part-CollectionCalendar-grid', 'data-period': period })
                 .style({ '--day-count': `${days.length / weeks.length}`, '--hour-count': `${lastHour - firstHour}` });
             const openingTime = date.toZonedDateTime({ timeZone, plainTime: new Temporal.PlainTime(hours.start) });
-            return collection.root(h.div.attr('part', 'CollectionCalendar-root')).children(
-                toolbar(h.div.key('toolbar').attr('part', 'CollectionCalendar-toolbar')).children(
+            return collection.root(h.div.class('part-CollectionCalendar-root')).children(
+                toolbar(h.div.key('toolbar').class('part-CollectionCalendar-toolbar')).children(
                     drawViewButton('CollectionCalendar-previous', period, date.subtract(periodDurations[period])).attr('aria-label', messages.previous),
                     drawViewButton('CollectionCalendar-today', period, today).children(messages.today),
                     drawViewButton('CollectionCalendar-next', period, date.add(periodDurations[period])).attr('aria-label', messages.next),
-                    h.div.attrs({ part: 'CollectionCalendar-title', 'aria-live': 'polite' }).children(period === 'week' ? UndefinedOr.match(days.at(-1), { onUndefined: () => undefined, onDefined: (lastDay) => format.dateRange(days[0] ?? date, lastDay, titleFormats.week) }) : format.date(date, titleFormats[period])),
+                    h.div
+                        .attrs({ class: 'part-CollectionCalendar-title', 'aria-live': 'polite' })
+                        .children(period === 'week' ? UndefinedOr.match(days.at(-1), { onUndefined: () => undefined, onDefined: (lastDay) => format.dateRange(days[0] ?? date, lastDay, titleFormats.week) }) : format.date(date, titleFormats[period])),
                     decorate(h.div.attrs({ role: 'group', 'aria-label': messages.period }), 'group').children(
                         Period.literals.map((option) =>
                             drawViewButton('CollectionCalendar-period', option, date)
@@ -391,9 +394,9 @@ const draw = <Item, Msg, R>(h: Localized<Msg>, { span, timeZone, view: controlle
                                 .children(messages[option]),
                         ),
                     ),
-                    onCreate === undefined ? undefined : slot(decorate(h.button.attrs({ type: 'button', part: 'CollectionCalendar-create' }), 'button', { size: 's' }), { start: toUtc(openingTime), end: toUtc(openingTime.add({ minutes: slotMinutes })) }).children(messages.newEvent),
+                    onCreate === undefined ? undefined : slot(decorate(h.button.attrs({ type: 'button', class: 'part-CollectionCalendar-create' }), 'button', { size: 's' }), { start: toUtc(openingTime), end: toUtc(openingTime.add({ minutes: slotMinutes })) }).children(messages.newEvent),
                 ),
-                period === 'month' ? grid(table).children(h.span.attrs({ part: 'CollectionCalendar-lane', 'aria-hidden': 'true' }), weekdays, drawMonth()) : table.children(h.span.attr('aria-hidden', 'true'), weekdays, ...drawWeek()),
+                period === 'month' ? grid(table).children(h.span.attrs({ class: 'part-CollectionCalendar-lane', 'aria-hidden': 'true' }), weekdays, drawMonth()) : table.children(h.span.attr('aria-hidden', 'true'), weekdays, ...drawWeek()),
             );
         },
     });

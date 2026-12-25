@@ -294,6 +294,7 @@ const DragDropCases = {
         links: { props: { draws: 'links', lists: { sheets: ['A1', 'A2', 'A3'] } } },
         long: { props: { draws: 'plain', lists: { Draft: ['Plan'], Review: Array.makeBy(5000, (at) => `R${at + 1}`) } } },
         thirty: { props: { lists: { Draft: ['Plan'], Review: Array.makeBy(30, (at) => `R${at + 1}`) } } },
+        intake: { props: { lists: { Draft: ['Plan'], Review: Array.makeBy(30, (at) => `R${at + 1}`) }, zones: { Review: { accept: ['card', '.pdf'] } } } },
         selection: { props: { draws: 'plain', lists: { Draft: ['Plan'], Review: Array.makeBy(5000, (at) => `R${at + 1}`) }, selected: HashSet.fromIterable(Array.makeBy(5000, (at) => `R${at + 1}`)) } },
         grid: { props: { draws: 'grid', lists: { tiles: Array.makeBy(8, (at) => `T${at + 1}`) } } },
         gridMirrored: { props: { draws: 'grid', listDir: 'rtl', lists: { tiles: Array.makeBy(8, (at) => `T${at + 1}`) } } },

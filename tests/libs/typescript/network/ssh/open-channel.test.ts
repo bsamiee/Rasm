@@ -16,7 +16,7 @@ const serveMaster = Effect.fnUntraced(function* (handlers: Parameters<typeof fak
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const sent = new TextEncoder().encode('0123456789abcdefGHIJKLMNOPQRSTUV');
+const input = new TextEncoder().encode('0123456789abcdefGHIJKLMNOPQRSTUV');
 const command = ChildProcess.make('any');
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -48,8 +48,8 @@ it.layer(layer, { excludeTestServices: true, concurrent: true })('SshConnection 
         'refuses a command whose channel request the master fails',
         Effect.fnUntraced(function* () {
             const connection = yield* serveMaster({ request: (_, send) => send('failure') });
-            const refused = yield* Effect.flip(connection.session(command));
-            assert.strictEqual(refused._tag === 'SshError' && refused.reason._tag, 'Refused');
+            const error = yield* Effect.flip(connection.session(command));
+            assert.strictEqual(error._tag === 'SshError' && error.reason._tag, 'Refused');
         }),
     );
 
@@ -67,9 +67,9 @@ it.layer(layer, { excludeTestServices: true, concurrent: true })('SshConnection 
                 },
             });
             yield* connection.session(ChildProcess.make('any', [], { env: { 'GRANTED.NAME': 'kept off', REFUSED: 'shown', SECRET: Redacted.make('hidden') } }));
-            const [granted, refused, secret, exec] = yield* Queue.takeN(requests, 4);
+            const [grantedRequest, refusedRequest, secretRequest, exec] = yield* Queue.takeN(requests, 4);
             assert.deepStrictEqual(
-                [granted, refused, secret],
+                [grantedRequest, refusedRequest, secretRequest],
                 [
                     ['env', 'GRANTED.NAME', 'kept off'],
                     ['env', 'REFUSED', 'shown'],
@@ -96,8 +96,8 @@ it.layer(layer, { excludeTestServices: true, concurrent: true })('SshConnection 
                 },
                 { refusedEnv },
             );
-            const refused = yield* Effect.flip(connection.session(ChildProcess.make('any', [], { env })));
-            assert.deepStrictEqual([refused._tag === 'SshError' && refused.reason, yield* Queue.takeAll(requests)], [{ _tag: 'Refused', detail: 'env SECRET' }, ['env']]);
+            const error = yield* Effect.flip(connection.session(ChildProcess.make('any', [], { env })));
+            assert.deepStrictEqual([error._tag === 'SshError' && error.reason, yield* Queue.takeAll(requests)], [{ _tag: 'Refused', detail: 'env SECRET' }, ['env']]);
         }),
     );
 
@@ -154,12 +154,12 @@ it.layer(layer, { excludeTestServices: true, concurrent: true })('SshConnection 
                     Queue.offerUnsafe(received, message.readMpInt());
                 },
             });
-            yield* connection.session(ChildProcess.make('any', [], { stdin: Stream.make(sent) }));
+            yield* connection.session(ChildProcess.make('any', [], { stdin: Stream.make(input) }));
             const before = yield* Queue.takeN(received, 2);
             const early = yield* Queue.size(received);
             (yield* Deferred.await(adjusting))();
             const after = yield* Queue.takeN(received, 2);
-            assert.deepStrictEqual([early, [...before, ...after].map(({ length }) => length), Bytes.concat([...before, ...after])], [0, [8, 8, 8, 8], sent]);
+            assert.deepStrictEqual([early, [...before, ...after].map(({ length }) => length), Bytes.concat([...before, ...after])], [0, [8, 8, 8, 8], input]);
         }),
     );
 

@@ -30,10 +30,10 @@ const schema = new Schema({
         ListItem: { content: 'block+', defining: true, attrs: { checked: { default: null } }, parseDOM: [{ tag: 'li' }], toDOM: (node) => ['li', { 'data-checked': readAttribute(node, 'checked') }, 0] },
         CodeBlock: { group: 'block', content: 'text*', marks: '', code: true, defining: true, attrs: { language: { default: null }, meta: { default: null } }, parseDOM: [{ tag: 'pre', preserveWhitespace: 'full' }], toDOM: () => ['pre', { dir: 'ltr' }, ['code', 0]] },
         ThematicBreak: { group: 'block', parseDOM: [{ tag: 'hr' }], toDOM: () => ['hr'] },
-        UnsupportedBlock: { group: 'block', atom: true, attrs: { block: {}, label: {} }, toDOM: (node) => ['div', { part: 'InputRichText-unsupported' }, readAttribute(node, 'label')] },
+        UnsupportedBlock: { group: 'block', atom: true, attrs: { block: {}, label: {} }, toDOM: (node) => ['div', { class: 'part-InputRichText-unsupported' }, readAttribute(node, 'label')] },
         text: { group: 'inline' },
         HardBreak: { group: 'inline', inline: true, selectable: false, parseDOM: [{ tag: 'br' }], toDOM: () => ['br'] },
-        UnsupportedInline: { group: 'inline', inline: true, atom: true, attrs: { inline: {}, label: {} }, toDOM: (node) => ['span', { part: 'InputRichText-unsupported' }, readAttribute(node, 'label')] },
+        UnsupportedInline: { group: 'inline', inline: true, atom: true, attrs: { inline: {}, label: {} }, toDOM: (node) => ['span', { class: 'part-InputRichText-unsupported' }, readAttribute(node, 'label')] },
     },
     marks: {
         Link: { attrs: { url: {}, title: { default: null } }, inclusive: false, parseDOM: [{ tag: 'a[href]', getAttrs: readLink }], toDOM: (mark) => ['a', { href: readAttribute(mark, 'url'), title: readAttribute(mark, 'title') }, 0] },

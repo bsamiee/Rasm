@@ -76,6 +76,10 @@ class ProtocolBinding<out Value = unknown, in Content extends CloudEvent | reado
         return Option.match(Option.fromNullOr(STRUCTURED.exec(essenceOf(contentTypeOf(message)))), { onNone: () => (Iterable.some(this.#attributes(message.headers), ([name]) => name === 'specversion') ? 'Binary' : 'Unknown'), onSome: ({ groups }) => (groups?.['batched'] === undefined ? 'Structured' : 'Batched') });
     }
 
+    accepts(message: Message): boolean {
+        return this.contentMode(message) === 'Binary' || Record.has(this.#decoders, essenceOf(contentTypeOf(message)));
+    }
+
     encode(content: Content, format?: EventFormat): Result.Result<{ readonly headers: Record.ReadonlyRecord<string, Value | string>; readonly contentType: Option.Option<string>; readonly body: Option.Option<Uint8Array>; readonly key: Option.Option<string> }, CloudEventError> {
         const events: CloudEvent | readonly CloudEvent[] = content;
         const key = Predicate.isIterable(events) ? Option.none() : this.key(events);

@@ -37,9 +37,9 @@ class Template<M extends string> extends Data.Class<{ readonly message: M; reado
         const reach = next === undefined ? target.length : target.findIndex((node) => Template.#isSame(next, node));
         const stop = hole === undefined ? first + 1 : reach;
         const edge = target[stop] === undefined ? end : Value.span(target[stop]).start;
-        const bound = hole === undefined ? Template.#literal(head, target[first], lexer, bindings) : Template.#fill(hole, target.slice(0, stop), edge, lexer, bindings);
+        const headBindings = hole === undefined ? Template.#literal(head, target[first], lexer, bindings) : Template.#fill(hole, target.slice(0, stop), edge, lexer, bindings);
         const rest = first === -1 ? Option.some(bindings) : Option.none();
-        return head === undefined ? rest : Option.flatMap(bound, (grown) => Template.#bind(tail, target.slice(stop), end, lexer, grown));
+        return head === undefined ? rest : Option.flatMap(headBindings, (nextBindings) => Template.#bind(tail, target.slice(stop), end, lexer, nextBindings));
     }
 
     static #literal(head: ComponentValue | undefined, node: ComponentValue | undefined, lexer: Lexer, bindings: Bindings): Option.Option<Bindings> {
@@ -63,14 +63,14 @@ class Template<M extends string> extends Data.Class<{ readonly message: M; reado
         const { start: from, end: to } = Value.span(node);
         return Template.#bind(this.find, [node], to, lexer, new Map()).pipe(
             Option.map((bindings) => {
-                const kept = this.holes.flatMap((hole) => Array.fromNullishOr(bindings.get(hole)));
-                const gaps = Array.zipWith([from, ...kept.map(({ end }) => end)], [...kept.map(({ start }) => start), to], (start, end) => ({ start, end, text: source.slice(start, end) }));
+                const fragments = this.holes.flatMap((hole) => Array.fromNullishOr(bindings.get(hole)));
+                const gaps = Array.zipWith([from, ...fragments.map(({ end }) => end)], [...fragments.map(({ start }) => start), to], (start, end) => ({ start, end, text: source.slice(start, end) }));
                 const edits = Array.zipWith(gaps, this.literals, ({ start, end, text }, literal) => {
                     const blank = end === to ? 0 : text.slice(literal.length).search(/\S|$/v);
                     const shared = text.startsWith(literal) ? literal.length + blank : 0;
                     return { start: start + shared, end, text: literal.slice(shared) };
                 }).filter(({ start, end, text }) => source.slice(start, end).trim() !== text);
-                return { message: this.message, bindings, text: String.raw({ raw: this.literals }, ...kept.map(({ nodes }) => Value.canonical(nodes))), edits: gaps.some(({ text }) => text.includes('/*')) ? [] : edits };
+                return { message: this.message, bindings, text: String.raw({ raw: this.literals }, ...fragments.map(({ nodes }) => Value.canonical(nodes))), edits: gaps.some(({ text }) => text.includes('/*')) ? [] : edits };
             }),
         );
     }

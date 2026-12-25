@@ -3,9 +3,9 @@
 /* --- [COMPONENTS] ------------------------------------------------------------------- */
 
 @layer components {
-    [part~='Transcript'] { position: relative; display: grid; min-block-size: 0; }
+    .part-Transcript { position: relative; display: grid; min-block-size: 0; }
 
-    [part~='Transcript-viewport'] {
+    .part-Transcript-viewport {
         padding-inline: var(--space-s);
         container-type: size;
         overflow-block: auto;
@@ -15,9 +15,9 @@
         @media (scripting: enabled) { &[data-initializing] { visibility: hidden; } }
     }
 
-    [part~='Transcript-list'] { inline-size: 100%; max-inline-size: calc(var(--measure) * 1ch); padding-inline: 0; margin-inline: auto; list-style: ''; }
+    .part-Transcript-list { inline-size: 100%; max-inline-size: calc(var(--measure) * 1ch); padding-inline: 0; margin-inline: auto; list-style: ''; }
 
-    [part~='Transcript-turn'] {
+    .part-Transcript-turn {
         --previous-turn-peek: 2.5lh;
 
         display: flex;
@@ -28,7 +28,7 @@
         &[data-fill] { min-block-size: calc(100cqb - var(--previous-turn-peek)); }
     }
 
-    [part~='Transcript-message'] {
+    .part-Transcript-message {
         display: flex;
         flex-direction: column;
         gap: var(--space-xs);
@@ -37,24 +37,24 @@
         &[data-role='user'] { align-items: end; }
     }
 
-    [part~='Transcript-bubble'] { max-inline-size: 80%; padding-block: var(--space-2xs); padding-inline: var(--space-s); white-space: pre-wrap; background: var(--color-neutral-tint); border: var(--border-width) solid transparent; border-radius: var(--radius-surface); unicode-bidi: plaintext; }
+    .part-Transcript-bubble { max-inline-size: 80%; padding-block: var(--space-2xs); padding-inline: var(--space-s); white-space: pre-wrap; background: var(--color-neutral-tint); border: var(--border-width) solid transparent; border-radius: var(--radius-surface); unicode-bidi: plaintext; }
 
-    [part~='Transcript-message'] :is(p, h1, h2, h3, h4, h5, h6, li, th, td) { unicode-bidi: plaintext; }
+    .part-Transcript-message :is(p, h1, h2, h3, h4, h5, h6, li, th, td) { unicode-bidi: plaintext; }
 
-    :is([part~='Transcript-header'], [part~='Transcript-footer'], [part~='Transcript-approvalActions']) { display: flex; flex-wrap: wrap; gap: var(--space-2xs); align-items: center; }
+    :is(.part-Transcript-header, .part-Transcript-footer, .part-Transcript-approvalActions) { display: flex; flex-wrap: wrap; gap: var(--space-2xs); align-items: center; }
 
-    :is([part~='Transcript-header'], [part~='Transcript-footer'], [part~='Transcript-reasoning'], [part~='Transcript-sources']) { color: var(--color-muted); }
+    :is(.part-Transcript-header, .part-Transcript-footer, .part-Transcript-reasoning, .part-Transcript-sources) { color: var(--color-muted); }
 
-    [part~='Transcript-footer']:empty { display: none; }
+    .part-Transcript-footer:empty { display: none; }
 
-    [part~='Transcript-image'] { max-inline-size: 100%; max-block-size: 40cqb; object-fit: contain; border-radius: var(--radius-control); }
+    .part-Transcript-image { max-inline-size: 100%; max-block-size: 40cqb; object-fit: contain; border-radius: var(--radius-control); }
 
-    :is([part~='Transcript-reasoning'], [part~='Transcript-toolCall'], [part~='Transcript-sources'])[part~='disclosure'] > summary { justify-content: start; }
+    :is(.part-Transcript-reasoning, .part-Transcript-toolCall, .part-Transcript-sources).part-disclosure > summary { justify-content: start; }
 
-    [part~='Transcript-reasoning'][data-active] > summary > span { color: color-mix(in oklab, var(--color-neutral-text) calc(100% * abs(2 * var(--phase) - 1)), var(--color-muted)); }
+    .part-Transcript-reasoning[data-active] > summary > span { color: color-mix(in oklab, var(--color-neutral-text) calc(100% * abs(2 * var(--phase) - 1)), var(--color-muted)); }
 
-    [part~='Transcript-toolCall'] {
-        &:not([part~='disclosure'])::before, &[part~='disclosure'] > summary::before { display: inline-block; flex: none; inline-size: 0.5em; aspect-ratio: 1; margin-inline-end: var(--space-2xs); content: ''; background: var(--status-color, var(--color-muted)); border-radius: var(--radius-pill); }
+    .part-Transcript-toolCall {
+        &:not(.part-disclosure)::before, &.part-disclosure > summary::before { display: inline-block; flex: none; inline-size: 0.5em; aspect-ratio: 1; margin-inline-end: var(--space-2xs); content: ''; background: var(--status-color, var(--color-muted)); border-radius: var(--radius-pill); }
 
         &[data-status='done'] { --status-color: var(--color-success-fill); }
 
@@ -63,7 +63,7 @@
         &[data-status='running'] { --status-color: var(--color-accent-fill); }
     }
 
-    [part~='Transcript-sourceInitials'] {
+    .part-Transcript-sourceInitials {
         display: inline-flex;
 
         > span { display: grid; place-items: center; inline-size: 1.5em; aspect-ratio: 1; background: var(--color-neutral-tint); border: var(--border-width) solid var(--color-canvas); border-radius: var(--radius-pill); }
@@ -71,13 +71,13 @@
         > span + span { margin-inline-start: -0.5em; }
     }
 
-    [part~='Transcript-scrollButton'] { position: absolute; inset-block-end: var(--space-s); inset-inline: 0; justify-self: center; }
+    .part-Transcript-scrollButton { position: absolute; inset-block-end: var(--space-s); inset-inline: 0; justify-self: center; }
 
-    [part~='Composer'] { position: relative; display: grid; gap: var(--space-2xs); inline-size: 100%; max-inline-size: calc(var(--measure) * 1ch); margin-inline: auto; }
+    .part-Composer { position: relative; display: grid; gap: var(--space-2xs); inline-size: 100%; max-inline-size: calc(var(--measure) * 1ch); margin-inline: auto; }
 
-    [part~='Composer'] > [part~='inputGroup'] { flex-direction: column; align-items: stretch; padding: var(--space-2xs); }
+    .part-Composer > .part-inputGroup { flex-direction: column; align-items: stretch; padding: var(--space-2xs); }
 
-    [part~='Composer-field'] {
+    .part-Composer-field {
         min-block-size: 1lh;
         max-block-size: 10lh;
         padding-block: var(--space-3xs);
@@ -92,7 +92,7 @@
 
         &[data-suggestion]::after { color: var(--color-muted); pointer-events: none; content: attr(data-suggestion) / ''; }
 
-        > [part~='token'] {
+        > .part-token {
             padding-inline: 0.25em;
             color: var(--color-accent-text);
             background: var(--color-accent-tint);
@@ -103,17 +103,17 @@
         }
     }
 
-    [part~='Composer']:has([part~='Composer-field']:focus-visible) > [part~='inputGroup'] { outline: var(--focus-ring) solid var(--focus-color, var(--tone-border)); outline-offset: calc(-1 * var(--border-width)); }
+    .part-Composer:has(.part-Composer-field:focus-visible) > .part-inputGroup { outline: var(--focus-ring) solid var(--focus-color, var(--tone-border)); outline-offset: calc(-1 * var(--border-width)); }
 
-    [part~='Composer-toolbar'] { display: flex; gap: var(--space-2xs); align-items: center; }
+    .part-Composer-toolbar { display: flex; gap: var(--space-2xs); align-items: center; }
 
-    [part~='Composer-spacer'] { flex: 1; }
+    .part-Composer-spacer { flex: 1; }
 
-    [part~='Composer-files'] { display: flex; flex-wrap: wrap; gap: var(--space-3xs); padding-inline: 0; list-style: ''; }
+    .part-Composer-files { display: flex; flex-wrap: wrap; gap: var(--space-3xs); padding-inline: 0; list-style: ''; }
 
-    [part~='Composer-queue'] { padding-inline: var(--space-s); color: var(--color-muted); list-style: ''; }
+    .part-Composer-queue { padding-inline: var(--space-s); color: var(--color-muted); list-style: ''; }
 
-    [part~='Composer-attachButton'] {
+    .part-Composer-attachButton {
         position: relative;
 
         > input { position: absolute; inset: 0; opacity: 0; }
@@ -121,9 +121,9 @@
         &:has(> input:focus-visible) { outline: var(--focus-ring) solid var(--focus-color, var(--tone-border)); }
     }
 
-    [part~='Composer-list'] { position: absolute; inset-block-end: calc(100% + var(--space-2xs)); inset-inline: 0; z-index: var(--z-index-raised); max-block-size: 40svb; padding: var(--space-3xs); overflow-block: auto; overscroll-behavior: contain; list-style: ''; }
+    .part-Composer-list { position: absolute; inset-block-end: calc(100% + var(--space-2xs)); inset-inline: 0; z-index: var(--z-index-raised); max-block-size: 40svb; padding: var(--space-3xs); overflow-block: auto; overscroll-behavior: contain; list-style: ''; }
 
-    [part~='Composer-level'] {
+    .part-Composer-level {
         inline-size: 4em;
         block-size: 0.5em;
         background: var(--color-accent-fill);

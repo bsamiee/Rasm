@@ -37,8 +37,8 @@ it.effect.each(Record.toEntries(DRAWINGS))(
     Effect.fnUntraced(function* ([name, svg]) {
         const icons = yield* Effect.fromResult(Result.all(Record.map(DRAWINGS, (source) => IconFamily.parse(source))));
         const sheet = yield* SpriteSheet.create(icons, { prefix: 'icon-' });
-        const [alone, placed] = yield* Effect.all([pixelsOf(svg), pixelsOf(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">${sheet.svg}<use href="${sheet.symbols[name]?.href}" width="24" height="24"/></svg>`)]);
-        assert.isTrue(alone.some((pixel) => pixel !== 0));
-        assert.strictEqual(alone.filter((pixel, index) => pixel !== placed[index]).length, 0);
+        const [original, reference] = yield* Effect.all([pixelsOf(svg), pixelsOf(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">${sheet.svg}<use href="${sheet.symbols[name]?.href}" width="24" height="24"/></svg>`)]);
+        assert.isTrue(original.some((pixel) => pixel !== 0));
+        assert.strictEqual(original.filter((pixel, index) => pixel !== reference[index]).length, 0);
     }),
 );

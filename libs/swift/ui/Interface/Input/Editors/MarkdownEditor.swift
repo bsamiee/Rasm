@@ -40,13 +40,7 @@ public struct MarkdownEditingConfiguration: Sendable {
         open: (@MainActor @Sendable (Link) -> Bool)? = nil
     ) {
         let extends = allowsExtendedAttributes ?? (Scope.self != AttributeScopes.FoundationAttributes.self)
-        parse = { source in
-            let options = AttributedString.MarkdownParsingOptions(allowsExtendedAttributes: extends, failurePolicy: .returnPartiallyParsedIfPossible, appliesSourcePositionAttributes: true)
-            return switch Result(catching: { try AttributedString(markdown: source, including: directives, options: options, baseURL: baseURL) }) {
-            case .success(let parsed): parsed
-            case .failure: AttributedString(source)
-            }
-        }
+        parse = { source in AttributedString.markdown(source, including: directives, allowsExtendedAttributes: extends, baseURL: baseURL) }
         directiveRole = role
         self.highlight = highlight
         self.assistance = assistance
@@ -224,6 +218,46 @@ extension PresentationIntent.Kind {
 }
 
 extension AttributedString {
+    private nonisolated(unsafe) static let linkLabel = /\[((?:\\.|[^\[\]\\]|\[(?:\\.|[^\[\]\\])*\])*)\]/
+
+    static func markdown<Scope: AttributeScope>(
+        _ source: String, including scope: Scope.Type = AttributeScopes.FoundationAttributes.self, allowsExtendedAttributes: Bool = false, baseURL: URL?
+    ) -> Self {
+        func parsed(_ source: String, as syntax: MarkdownParsingOptions.InterpretedSyntax) -> Self {
+            let options = MarkdownParsingOptions(
+                allowsExtendedAttributes: allowsExtendedAttributes, interpretedSyntax: syntax, failurePolicy: .returnPartiallyParsedIfPossible, appliesSourcePositionAttributes: true)
+            return switch Result(catching: { try Self(markdown: source, including: scope, options: options, baseURL: baseURL) }) {
+            case .success(let text): text
+            case .failure: Self(source)
+            }
+        }
+        let text = parsed(source, as: .full)
+        let labels = text.runs.contains { run in run.link != nil } ? unsafe source.matches(of: linkLabel).map { match in (range: match.range, written: match.output.1) } : []
+        let pieces = text.runs.map { run -> (plain: AttributedSubstring, formatted: Self?) in
+            let plain = text[run.range]
+            let start: String.Index? = run.link == nil ? nil : run.markdownSourcePosition.flatMap { position in Range(position, in: source) }?.lowerBound
+            let label = start.flatMap { start in labels.first { label in label.range.contains(start) }?.written }
+            let formatted = label.flatMap { label in label.elementsEqual(plain.characters) ? nil : label }.map { label in (start: label.startIndex, text: parsed(String(label), as: .inlineOnly)) }
+            return (plain, formatted.flatMap { label in label.text.characters.elementsEqual(plain.characters) ? label.text.formatting(run, at: label.start, in: source) : nil })
+        }
+        return pieces.contains { piece in piece.formatted != nil } ? pieces.reduce(into: Self()) { whole, piece in whole.append(piece.formatted ?? Self(piece.plain)) } : text
+    }
+
+    private func formatting(_ link: Runs.Run, at start: String.Index, in source: String) -> Self {
+        let before = source[..<start].utf8
+        let (lines, columns) = (before.count { byte in byte == 10 }, before.reversed().prefix { byte in byte != 10 }.count)
+        return runs.reduce(into: Self()) { text, run in
+            var attributes = link.attributes.merging(run.attributes, mergePolicy: .keepCurrent)
+            attributes.inlinePresentationIntent = (link.inlinePresentationIntent ?? []).union(run.inlinePresentationIntent ?? [])
+            attributes.markdownSourcePosition = run.markdownSourcePosition.map { position in
+                MarkdownSourcePosition(
+                    startLine: lines + position.startLine, startColumn: position.startColumn + (position.startLine == 1 ? columns : 0), endLine: lines + position.endLine,
+                    endColumn: position.endColumn + (position.endLine == 1 ? columns : 0))
+            }
+            text.append(self[run.range].settingAttributes(attributes))
+        }
+    }
+
     func sourceRuns(in source: String) -> [(run: Runs.Run, range: NSRange)] {
         let lines = source.utf8.split(separator: 10, omittingEmptySubsequences: false)
         let positioned = runs.compactMap { run in run.markdownSourcePosition.map { position in (run: run, position: position) } }

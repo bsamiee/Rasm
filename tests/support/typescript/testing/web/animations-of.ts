@@ -7,6 +7,7 @@ const animationsWithin = (root: Element): readonly Animation[] => [...root.getAn
 
 const animationsOf = (root: Element) => {
     const running = Effect.sync(() => animationsWithin(root).filter(({ timeline }) => timeline === root.ownerDocument.timeline));
+    const ending = Effect.map(running, (animations) => animations.filter(({ effect, playbackRate }) => playbackRate !== 0 && Number.isFinite(effect?.getComputedTiming().endTime)));
     return {
         seek: (at: { readonly progress: number } | { readonly elapsed: Duration.Input }) =>
             running.pipe(
@@ -20,8 +21,9 @@ const animationsOf = (root: Element) => {
                     }),
                 ),
             ),
-        finish: running.pipe(
-            Effect.map((animations) => animations.filter(({ effect, playbackRate }) => playbackRate !== 0 && Number.isFinite(effect?.getComputedTiming().endTime)).forEach((animation) => animation.finish())),
+        settle: nextFrame.pipe(Effect.andThen(ending), Effect.repeat({ until: (animations) => !animations.some(({ playState }) => playState === 'running') }), Effect.asVoid),
+        finish: ending.pipe(
+            Effect.map((animations) => animations.forEach((animation) => animation.finish())),
             Effect.andThen(nextFrame),
         ),
     };

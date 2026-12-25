@@ -1,7 +1,7 @@
 import { assert, it } from '@effect/vitest';
 import { Color } from '@rasm/color/color';
 import { sampleFont } from '@rasm/testing/sample-font';
-import { Fonts } from '@rasm/typesetting/fonts';
+import { FontLoader } from '@rasm/typesetting/font/loader';
 import { Effect, Option } from 'effect';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
@@ -20,11 +20,11 @@ const GRAYS = sampleFont({ palettes: [['#000000'], ['#ffffff']] });
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-it.layer(Fonts.layer, { excludeTestServices: true })('Palettes', (methods) => {
+it.layer(FontLoader.layer, { excludeTestServices: true })('Palettes', (methods) => {
     methods.effect(
         'decodes CPAL version 1 palette labels, entry labels, and light and dark background flags, a 0xFFFF label naming nothing',
         Effect.fnUntraced(function* () {
-            const { palettes, entries } = (yield* Fonts.use((fonts) => fonts.open(LABELLED))).palettes;
+            const { palettes, entries } = (yield* FontLoader.use((loader) => loader.open(LABELLED))).palettes;
             assert.deepStrictEqual(
                 { palettes, entries },
                 {
@@ -49,7 +49,7 @@ it.layer(Fonts.layer, { excludeTestServices: true })('Palettes', (methods) => {
     ])(
         'selects the CPAL colors font-palette $selection names, palette 0 past the last palette and overrides past the last entry ignored',
         Effect.fnUntraced(function* ({ selection, colors }) {
-            assert.deepStrictEqual((yield* Fonts.use((fonts) => fonts.open(LABELLED))).palettes.select(selection), colors);
+            assert.deepStrictEqual((yield* FontLoader.use((loader) => loader.open(LABELLED))).palettes.select(selection), colors);
         }),
     );
 
@@ -74,7 +74,7 @@ it.layer(Fonts.layer, { excludeTestServices: true })('Palettes', (methods) => {
     ])(
         'mixes black into white by $mix in OKLab as palette-mix() does, a weight sum under 1 scaling alpha',
         Effect.fnUntraced(function* ({ mix, gray, alpha }, context) {
-            const mixed = (yield* Fonts.use((fonts) => fonts.open(GRAYS))).palettes.select({ mix });
+            const mixed = (yield* FontLoader.use((loader) => loader.open(GRAYS))).palettes.select({ mix });
             const nearGray: unknown = context.expect.closeTo(gray, 6);
 
             context.expect(mixed.map((color) => ({ coords: color.to(SRGB).coords, alpha: color.alpha }))).toStrictEqual([{ coords: [nearGray, nearGray, nearGray], alpha }]);

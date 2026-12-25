@@ -21,7 +21,7 @@ const BlenderVersionActions = versionActions({
     writeVersion: ({ text, manifest: { document } }, version) => patch(text, { ...document, version }),
     readRegistry: Effect.fnUntraced(function* ({ tree, options, read }, { file }) {
         const { manifest } = yield* read();
-        const supportedPlatforms = (Predicate.isString(file) ? (yield* BlenderManifest.fromArchive(resolve(tree.root, file))).supported() : options.platforms) ?? [];
+        const supportedPlatforms = (Predicate.isString(file) ? (yield* BlenderManifest.fromArchive(resolve(tree.root, file))).supportedPlatforms : options.platforms) ?? [];
         const { data } = yield* HttpClient.get(new URL('api/v1/extensions/', options.storeUrl)).pipe(Effect.flatMap(HttpClientResponse.filterStatusOk), Effect.flatMap(HttpClientResponse.schemaBodyJson(Listing)));
         const entries = data.filter((entry) => entry.id === manifest.id);
         return {

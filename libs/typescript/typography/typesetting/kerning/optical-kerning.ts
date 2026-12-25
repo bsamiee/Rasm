@@ -45,17 +45,17 @@ type Calibrations = Cache.Cache<Subject & { readonly rule: Rule; readonly settin
 type Facing = { readonly preceding: Unit; readonly following: Unit; readonly point: Span; readonly direction: TextDirection; readonly rule: Rule; readonly owner: Item };
 
 class Session extends Data.Class<{ readonly bidi: BidiLevels; readonly segmentation: Segmentation; readonly runs: readonly Run[]; readonly calibrations: Calibrations }> {
-    readonly #chunks = Span.locate(Array.fromIterable(this.bidi.text.matchAll(CHUNKS)).map((found) => ({ span: Span.between(found.index, found.index + found[0].length) })));
+    readonly #chunks = Span.locate(Array.fromIterable(this.bidi.text.matchAll(CHUNKS)).map((chunk) => ({ span: Span.between(chunk.index, chunk.index + chunk[0].length) })));
     readonly #profiles = new Map<Unit, Map<number, Map<number, KerningProfile>>>();
     readonly #kernings = new Map<Item, Map<Item, ReturnType<FontInstance['kerning']>>>();
     readonly #units = this.runs
         .filter(isOptical)
         .flatMap((run) => ScriptRun.of(this.bidi.text, run.span).flatMap((script) => this.bidi.runs(script.span).flatMap(({ span, level, direction }) => this.place({ run, level, script: new ScriptRun({ ...script, span }), shaped: run.font.shape(this.bidi.text, { span, script: script.code, direction }) }))));
     readonly #order = this.bidi.visual(Span.of(this.bidi.text));
-    readonly #position = new Map(this.#order.map((logical, at) => [logical, at] as const));
+    readonly #position = new Map(this.#order.map((logical, index) => [logical, index] as const));
     readonly #extents = Array.sortWith(
         this.#units.map((unit) => {
-            const positions = Array.map(Array.range(unit.span.start, unit.span.end - 1), (at) => this.#position.get(at) ?? 0);
+            const positions = Array.map(Array.range(unit.span.start, unit.span.end - 1), (offset) => this.#position.get(offset) ?? 0);
             return { unit, low: Number.ReducerMin.combineAll(positions), high: Number.ReducerMax.combineAll(positions) };
         }),
         Struct.get('low'),
@@ -68,15 +68,15 @@ class Session extends Data.Class<{ readonly bidi: BidiLevels; readonly segmentat
 
     place(item: Item): readonly Unit[] {
         const { text } = this.bidi;
-        const within = item.script.span;
+        const scriptSpan = item.script.span;
         const starts = new Set(item.shaped.clusters().map(({ span }) => span.start));
-        const rule = LETTER.test(within.slice(text)) ? RULES[item.script.spacing] : undefined;
-        const pieces = this.#chunks.within(within).flatMap(({ span: word }) => {
+        const rule = LETTER.test(scriptSpan.slice(text)) ? RULES[item.script.spacing] : undefined;
+        const pieces = this.#chunks.overlapping(scriptSpan).flatMap(({ span: word }) => {
             const numbers = this.segmentation.wordsIn(word).flatMap(({ kind, span }) => (kind === 'number' ? [span] : []));
             const letters = (rule?.units(text, word) ?? []).filter(({ start }) => !numbers.some((number) => number.contains(start)));
             return Array.sortWith([...numbers, ...letters], Struct.get('start'), Order.Number)
-                .filter((span) => span.overlaps(within))
-                .map((span) => ({ span: span.clip(within), word, cut: span.start < within.start }));
+                .filter((span) => span.overlaps(scriptSpan))
+                .map((span) => ({ span: span.clip(scriptSpan), word, cut: span.start < scriptSpan.start }));
         });
         const [, grouped] = Array.mapAccum(pieces, { group: 0, end: -1 }, (open, piece) => {
             const group = open.end === piece.span.start && !starts.has(piece.span.start) ? open.group : open.group + 1;
@@ -85,7 +85,7 @@ class Session extends Data.Class<{ readonly bidi: BidiLevels; readonly segmentat
                 { ...piece, group },
             ] as const;
         });
-        return Array.match(grouped, { onEmpty: Array.empty, onNonEmpty: Array.groupWith((left, right) => left.group === right.group) }).map((joined) => ({ ...Struct.pick(Array.headNonEmpty(joined), ['word', 'cut']), span: Span.hull(Array.map(joined, Struct.get('span'))), font: item.run.font, item }));
+        return Array.match(grouped, { onEmpty: Array.empty, onNonEmpty: Array.groupWith((left, right) => left.group === right.group) }).map((group) => ({ ...Struct.pick(Array.headNonEmpty(group), ['word', 'cut']), span: Span.hull(Array.map(group, Struct.get('span'))), font: item.run.font, item }));
     }
     facing(point: Span): Option.Option<Facing> {
         const direction = this.bidi.directionAt(point.start - 1);
@@ -97,7 +97,7 @@ class Session extends Data.Class<{ readonly bidi: BidiLevels; readonly segmentat
             const between = Array.sort(this.#order.slice(before.high + 1, after.low), Order.Number)
                 .map((logical) => this.bidi.text.charAt(logical))
                 .join('');
-            return preceding.span.start < point.start && following.span.start >= point.start ? Option.map(choose(preceding, following, between), (chosen) => ({ ...chosen, preceding, following, point, direction })) : Option.none();
+            return preceding.span.start < point.start && following.span.start >= point.start ? Option.map(choose(preceding, following, between), (choice) => ({ ...choice, preceding, following, point, direction })) : Option.none();
         };
         return left === undefined || right === undefined ? Option.none() : facing(left, right);
     }
@@ -106,7 +106,7 @@ class Session extends Data.Class<{ readonly bidi: BidiLevels; readonly segmentat
         const faced = candidates.flatMap(([, following]) => Option.toArray(this.facing(following.span)));
         return Effect.map(
             Effect.forEach(faced, (facing) => this.kern(facing, run.font.character.size)),
-            (kerned) => ({ span: run.span, rows: kerned.flatMap(({ row }) => Option.toArray(row)), across: candidates.length - faced.length + kerned.filter(Struct.get('across')).length, calibrated: kerned.flatMap(({ calibrated }) => Option.toArray(calibrated)) }),
+            (kerned) => ({ span: run.span, rows: kerned.flatMap(({ row }) => Option.toArray(row)), unplacedCount: candidates.length - faced.length + kerned.filter(Struct.get('isUnplaced')).length, calibrated: kerned.flatMap(({ calibrated }) => Option.toArray(calibrated)) }),
         );
     }
     calibration({ rule, owner: { run, script } }: Facing) {
@@ -115,11 +115,11 @@ class Session extends Data.Class<{ readonly bidi: BidiLevels; readonly segmentat
         const { size, leading, kerning } = CharacterStyle.of();
         const sized = character.opticalSizing === 'auto' && face.axes.some(({ tag }) => tag === StyleTag.OPTICAL_SIZE);
         const subject = { rule, settings, face, synthesis, character: CharacterStyle.make({ ...character, tracking: 0, leading, kerning, ...(!sized && { size }) }), script: script.code };
-        return Effect.all({ held: Cache.has(this.calibrations, subject), calibrated: Cache.get(this.calibrations, subject) });
+        return Effect.all({ isCached: Cache.has(this.calibrations, subject), calibrated: Cache.get(this.calibrations, subject) });
     }
     kern(facing: Facing, size: number) {
         const { preceding, following, point, direction, owner } = facing;
-        return Effect.map(this.calibration(facing), ({ calibrated, held }) => {
+        return Effect.map(this.calibration(facing), ({ calibrated, isCached }) => {
             const { unitsPerEm } = following.font.face;
             const bandsPerEm = Math.max(preceding.font.face.unitsPerEm, unitsPerEm);
             const scale = preceding.font.character.size / following.font.character.size;
@@ -128,17 +128,17 @@ class Session extends Data.Class<{ readonly bidi: BidiLevels; readonly segmentat
             const adjacent = preceding.item.level === following.item.level && this.bidi.levels.slice(preceding.span.end, following.span.start).every((level) => level === following.item.level);
             const metricsKerning = adjacent && preceding.font.face === following.font.face && scale === 1 ? this.metricsKerning(preceding, following) : 0;
             const applied = preceding.item === following.item ? metricsKerning : 0;
-            const fitted = calibrated.kern({ text: this.bidi.text, preceding, following, left, right, side: TextDirection.toPhysical(direction, 'end'), metricsKerning, scale }).pipe(
+            const adjustment = calibrated.kern({ text: this.bidi.text, preceding, following, left, right, side: TextDirection.toPhysical(direction, 'end'), metricsKerning, scale }).pipe(
                 Option.orElseSome(() => ({ kerning: metricsKerning, rise: 0 })),
                 Option.map(({ kerning, rise }) => ({ kerning: Math.max(kerning, -own.advance), rise })),
                 Option.filter(({ kerning, rise }) => Math.abs(kerning - applied) >= 1 / unitsPerEm || rise !== 0),
             );
-            const across = Option.exists(fitted, ({ rise }) => rise !== 0 && following.span.start !== point.start);
+            const isUnplaced = Option.exists(adjustment, ({ rise }) => rise !== 0 && following.span.start !== point.start);
             const em = following.font.character.size / size;
             return {
-                row: across ? Option.none() : Option.map(fitted, ({ kerning, rise }) => ({ index: point.start, length: point.length, kerning: kerning * em, metricsKerning: metricsKerning * em, baselineShift: rise })),
-                across,
-                calibrated: held ? Option.none() : Option.map(calibrated.fit, (fit) => ({ face: owner.run.font.face, script: owner.script.code, ...fit })),
+                row: isUnplaced ? Option.none() : Option.map(adjustment, ({ kerning, rise }) => ({ index: point.start, length: point.length, kerning: kerning * em, metricsKerning: metricsKerning * em, baselineShift: rise })),
+                isUnplaced,
+                calibrated: isCached ? Option.none() : Option.map(calibrated.fit, (fit) => ({ face: owner.run.font.face, script: owner.script.code, ...fit })),
             };
         });
     }

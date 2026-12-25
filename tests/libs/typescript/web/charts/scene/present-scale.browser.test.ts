@@ -39,7 +39,7 @@ const axesOf = (container: HTMLElement) => {
         const lines = label instanceof SVGTextElement ? [label] : [...label.querySelectorAll('text')];
         return { text: lines.map(({ textContent }) => textContent).join(' '), boxes: lines.map(cornersOf) };
     });
-    const picture = container.querySelector('[part~=Chart-plot]')?.getBoundingClientRect() ?? new DOMRect();
+    const picture = container.querySelector('.part-Chart-plot')?.getBoundingClientRect() ?? new DOMRect();
     const grid = [...container.querySelectorAll<SVGGraphicsElement>('.ts-chart__grid line, .ts-chart__axes line')].map((line) => line.getBoundingClientRect());
     const plot = { across: spread(grid.flatMap(({ left, right }) => [left, right])), along: spread(grid.flatMap(({ top, bottom }) => [top, bottom])) };
     return { labels, picture, room: { width: (plot.across.high - plot.across.low) / picture.width, height: (plot.along.high - plot.along.low) / picture.height } };
@@ -213,7 +213,7 @@ it.effect(
     Effect.fnUntraced(function* () {
         const { act, container, ticks } = yield* drawChart(BarCases.english);
         const shape = () => {
-            const { width, height } = container.querySelector('[part~=Chart-plot]')?.getBoundingClientRect() ?? new DOMRect();
+            const { width, height } = container.querySelector('.part-Chart-plot')?.getBoundingClientRect() ?? new DOMRect();
             return width / height;
         };
         const before = { shape: shape(), ticks: ticks('y') };

@@ -48,8 +48,8 @@ class ProtobufSchemaFormat<Desc extends DescMessage> extends SchemaFormat<Messag
     readonly #descriptor: Desc;
     readonly #registry: MutableRegistry;
 
-    constructor(descriptor: Desc, { validator, registry: known, ...registration }: Registration & { readonly validator?: Validator | ValidatorOptions; readonly registry?: Registry } = {}) {
-        const registry = createMutableRegistry(...new Set(filesOf(descriptor.file)), ...Array.fromNullishOr(known));
+    constructor(descriptor: Desc, { validator, registry: extraRegistry, ...registration }: Registration & { readonly validator?: Validator | ValidatorOptions; readonly registry?: Registry } = {}) {
+        const registry = createMutableRegistry(...new Set(filesOf(descriptor.file)), ...Array.fromNullishOr(extraRegistry));
         const messageSchema = Schema.declare((value): value is MessageShape<Desc> => isMessage(value, descriptor), { identifier: descriptor.typeName });
         super({
             message: UndefinedOr.match(validator, {

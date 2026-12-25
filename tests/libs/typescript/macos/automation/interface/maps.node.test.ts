@@ -31,14 +31,14 @@ layer(nodeServicesLayer, { buildPerTest: true })('InterfaceMaps', (suite) => {
         'reads back on a second start every container the first start wrote',
         Effect.fnUntraced(function* () {
             const opened = yield* storageLayer;
-            const written = yield* InterfaceMaps.open(BUNDLE, 'en').pipe(
+            const storedMap = yield* InterfaceMaps.open(BUNDLE, 'en').pipe(
                 Effect.tap(({ modify }) => Effect.forEach(newDocument, (read) => modify(observing(read)))),
                 Effect.flatMap(Struct.get('get')),
                 Effect.scoped,
                 Effect.provide(opened),
             );
-            assert.deepStrictEqual(Record.keys(written.containers).toSorted(), [DIALOG, LAYOUT].toSorted());
-            assert.deepStrictEqual(yield* InterfaceMaps.read(BUNDLE, 'en').pipe(Effect.provide(Layer.fresh(opened))), written);
+            assert.deepStrictEqual(Record.keys(storedMap.containers).toSorted(), [DIALOG, LAYOUT].toSorted());
+            assert.deepStrictEqual(yield* InterfaceMaps.read(BUNDLE, 'en').pipe(Effect.provide(Layer.fresh(opened))), storedMap);
         }),
     );
 
@@ -84,7 +84,7 @@ layer(nodeServicesLayer, { buildPerTest: true })('InterfaceMaps', (suite) => {
             const missed = observation({ conditions: absent, at: 1, opened: 0 });
             const neighbor = observation({ container: LAYOUT });
 
-            const written = yield* Effect.gen(function* () {
+            const storedMap = yield* Effect.gen(function* () {
                 const sql = yield* SqlClient.SqlClient;
                 const map = yield* InterfaceMaps.open(BUNDLE, 'en');
                 yield* Effect.forEach([read, missed, neighbor], (each) => map.modify(observing(each)));
@@ -93,7 +93,7 @@ layer(nodeServicesLayer, { buildPerTest: true })('InterfaceMaps', (suite) => {
             }).pipe(Effect.scoped, Effect.provide(opened));
 
             const stale = yield* InterfaceMaps.read(BUNDLE, 'en').pipe(Effect.provide(Layer.fresh(opened)));
-            assert.deepStrictEqual(stale, new InterfaceMap({ application: written.application, containers: Record.remove(written.containers, DOCUMENT) }));
+            assert.deepStrictEqual(stale, new InterfaceMap({ application: storedMap.application, containers: Record.remove(storedMap.containers, DOCUMENT) }));
 
             const rewritten = yield* InterfaceMaps.open(BUNDLE, 'en').pipe(
                 Effect.flatMap(({ modify }) => modify(observing(read))),

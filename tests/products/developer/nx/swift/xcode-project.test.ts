@@ -1,7 +1,7 @@
 import { XcodeProject } from '@rasm/nx-swift/xcode-project';
 import { NxRuntime } from '@rasm/nx/runtime';
-import { describe, expect } from 'vitest';
 import { test } from '@rasm/testing-nx/xcode-workspace';
+import { describe, expect } from 'vitest';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -39,11 +39,11 @@ describe(XcodeProject.read, () => {
             containers: [viewer, apps],
         } = await NxRuntime(XcodeProject.read(workspace.root, ['Viewer.xcodeproj/project.xcproj', 'Apps.xcworkspace/contents.xcworkspacedata']));
 
-        expect({ failures, inputs: viewer?.inputs, projects: viewer?.projects, products: viewer?.products, buildFiles: viewer?.buildFiles, archive: viewer?.schemes[0]?.archive, plans: viewer?.schemes[0]?.plans, members: apps?.projects }).toStrictEqual({
+        expect({ failures, inputs: viewer?.inputs, referencedContainers: viewer?.referencedContainers, packageProducts: viewer?.packageProducts, buildFiles: viewer?.buildFiles, archive: viewer?.schemes[0]?.archive, plans: viewer?.schemes[0]?.plans, members: apps?.referencedContainers }).toStrictEqual({
             failures: [],
             inputs: ['Configs/Base.xcconfig', 'Configs/Shared.xcconfig', 'Debug.entitlements', 'Info.plist', 'Performance.xctestplan', 'Signing/Release.entitlements', 'Viewer.xctestplan'],
-            projects: ['Core', 'Unlinked'],
-            products: { Core: ['CoreKit'], Unlinked: [] },
+            referencedContainers: ['Core', 'Unlinked'],
+            packageProducts: { Core: ['CoreKit'], Unlinked: [] },
             buildFiles: ['Sources'],
             archive: { configuration: 'Release', feed: 'https://updates.example.com/Viewer/appcast.xml' },
             plans: [

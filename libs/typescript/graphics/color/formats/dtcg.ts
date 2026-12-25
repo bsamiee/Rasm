@@ -11,7 +11,7 @@ const { kind: Kind, value: Ink } = Palette.Swatch.fields;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Definition = { readonly content: unknown; readonly type: string | undefined; readonly followed: readonly string[] };
+type Definition = { readonly content: unknown; readonly type: string | undefined; readonly references: readonly string[] };
 
 type Resolution<A> = Result.Result<A, SchemaIssue.Issue>;
 
@@ -23,7 +23,7 @@ const Space = Schema.String.pipe(
     Schema.decodeTo(Schema.instanceOf(ColorSpace), { decode: SchemaGetter.transformEffect((id) => Effect.fromOption(Record.get(SPACES, id)).pipe(Effect.mapError(() => new SchemaIssue.InvalidValue({ expected: Record.keys(SPACES).join(', ') })))), encode: SchemaGetter.transform((space) => space.cssId) }),
 );
 
-const Value = Schema.Struct({ colorSpace: Space, components: Schema.Tuple([Component, Component, Component]), alpha: Schema.optionalKey(Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 }))), hex: Schema.optionalKey(Schema.Unknown) }).pipe(
+const Value = Schema.Struct({ colorSpace: Space, components: Schema.Tuple([Component, Component, Component]), alpha: Schema.optionalKey(Color.UnitInterval), hex: Schema.optionalKey(Schema.Unknown) }).pipe(
     Schema.decodeTo(
         Schema.toType(Color),
         SchemaTransformation.transform({
@@ -47,27 +47,27 @@ const refuse = (expected: string) => new SchemaIssue.InvalidValue({ expected });
 
 const has = (value: unknown, key: string): value is Readonly<Record<string, unknown>> => Predicate.isObjectOrArray(value) && Object.hasOwn(value, key);
 
-const openRoot = (document: unknown, followed: readonly string[] = []): Resolution<Node> => Result.map(open(document, { content: document, type: undefined, followed }, false), (definitions) => ({ document, definitions, inValue: false }));
+const openRoot = (document: unknown, references: readonly string[] = []): Resolution<Node> => Result.map(open(document, { content: document, type: undefined, references }, false), (definitions) => ({ document, definitions, inValue: false }));
 
 const step = ({ document, definitions, inValue: isInside }: Node, key: string): Resolution<Node> => {
     const inValue = isInside || key === '$value';
     const isGroup = ({ content }: Definition) => !inValue && Predicate.isReadonlyObject(content) && !has(content, '$value');
-    const candidates = definitions.flatMap(({ content, type, followed }) => (has(content, key) ? [{ content: content[key], type, followed }] : []));
+    const candidates = definitions.flatMap(({ content, type, references }) => (has(content, key) ? [{ content: content[key], type, references }] : []));
     return Array.match(candidates.slice(0, 1).some(isGroup) ? Array.takeWhile(candidates, isGroup) : candidates.slice(0, 1), {
         onEmpty: () => Result.fail(refuse(`${key}, which a reference names`)),
-        onNonEmpty: (merged) => Result.map(Result.all(Array.map(merged, (definition) => open(document, definition, inValue))), (opened) => ({ document, definitions: Array.flatten(opened), inValue })),
+        onNonEmpty: (merged) => Result.map(Result.all(Array.map(merged, (definition) => open(document, definition, inValue))), (nodes) => ({ document, definitions: Array.flatten(nodes), inValue })),
     });
 };
 
-const open = (document: unknown, { content, type: inherited, followed }: Definition, inValue: boolean): Resolution<Node['definitions']> => {
+const open = (document: unknown, { content, type: inherited, references }: Definition, inValue: boolean): Resolution<Node['definitions']> => {
     const { $extends, $ref = $extends, ...ownMembers } = Predicate.isReadonlyObject(content) ? content : { $ref: inValue ? Option.map(decodeAlias(content), ([, path]) => `{${path}.$value}`).pipe(Option.getOrUndefined) : undefined };
     const type = Predicate.isString(ownMembers['$type']) ? ownMembers['$type'] : undefined;
     return $ref === undefined
-        ? Result.succeed([{ content, type: type ?? inherited, followed }])
+        ? Result.succeed([{ content, type: type ?? inherited, references }])
         : Result.gen(function* () {
               const reference = yield* Result.liftPredicate($ref, Predicate.isString, () => refuse('reference in braces or as a JSON pointer'));
               yield* Result.liftPredicate(
-                  followed,
+                  references,
                   (earlier) => !earlier.includes(reference),
                   () => refuse('reference that does not lead back to itself'),
               );
@@ -75,10 +75,10 @@ const open = (document: unknown, { content, type: inherited, followed }: Definit
                   onNone: () => Result.fromNullishOr(JsonPointer.parseUriFragment(reference) ?? JsonPointer.parseUriFragment(encodeURI(reference.toWellFormed())), () => refuse('reference in braces or as a JSON pointer')),
                   onSome: ([, dotted]) => Result.succeed(dotted.split('.')),
               });
-              const target = yield* Array.reduce(path, openRoot(document, [...followed, reference]), (node, key) => Result.flatMap(node, (found) => step(found, key)));
+              const target = yield* Array.reduce(path, openRoot(document, [...references, reference]), (node, key) => Result.flatMap(node, (parent) => step(parent, key)));
               const isToken = target.inValue && !inValue;
               const local = isToken ? { ...ownMembers, $value: { $ref: reference } } : ownMembers;
-              return Record.isEmptyRecord(local) ? target.definitions : [{ content: local, type: type ?? target.definitions[0].type ?? inherited, followed }, ...(isToken ? [] : target.definitions)];
+              return Record.isEmptyRecord(local) ? target.definitions : [{ content: local, type: type ?? target.definitions[0].type ?? inherited, references }, ...(isToken ? [] : target.definitions)];
           });
 };
 

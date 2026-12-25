@@ -16,7 +16,7 @@ class CompiledScript extends Data.Class<{ readonly label: string; readonly progr
         const settle = Reply.match({
             Value: ({ value }): Effect.Effect<Option.Option<S['Type']>, ObjectModelError | Schema.SchemaError, S['DecodingServices']> => Option.fromUndefinedOr(value.result).pipe(Option.map(decodeResult), Effect.transposeOption),
             IllegalArgument: ({ message }) => ObjectModelError.invalid(message)(),
-            Thrown: (thrown) => this.locate(ObjectModelError.thrown(`${this.label}: ${thrown.message}`, Option.fromUndefinedOr(thrown.line))(thrown)),
+            Thrown: (failure) => this.locate(ObjectModelError.thrown(`${this.label}: ${failure.message}`, Option.fromUndefinedOr(failure.line))(failure)),
         });
         return (reply: unknown) => decodeReply(reply).pipe(Effect.mapError(ObjectModelError.refused(`reply to ${this.label}`)), Effect.flatMap(settle));
     }

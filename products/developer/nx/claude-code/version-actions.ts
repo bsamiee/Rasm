@@ -18,7 +18,7 @@ const ClaudeCodeVersionActions = versionActions({ options: Schema.Struct({ marke
         function* ({ manifest: { name }, options: { marketplace }, readText, assetUrl }, version) {
             const text = yield* readText(marketplace);
             const { plugins } = yield* NxWorkspace.decode(ClaudeCodeManifest.Marketplace, marketplace)(text);
-            const { index, archive } = yield* Effect.fromOption(Array.findFirst(plugins, (row, at) => (row.name === name ? Option.map(decodeArchive(row.source), ({ url }) => ({ index: at, archive: decodeURIComponent(posix.basename(url.pathname)) })) : Option.none())));
+            const { index, archive } = yield* Effect.fromOption(Array.findFirst(plugins, (row, position) => (row.name === name ? Option.map(decodeArchive(row.source), ({ url }) => ({ index: position, archive: decodeURIComponent(posix.basename(url.pathname)) })) : Option.none())));
             const url = yield* assetUrl(version, archive);
             return [
                 {

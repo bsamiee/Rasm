@@ -15,6 +15,10 @@
     ],
     "imports": {
         "#/conformance/page-validation": "./conformance/page-validation/dist/index.js",
+        "#ppu-paddle-ocr": {
+            "node": "ppu-paddle-ocr",
+            "default": "ppu-paddle-ocr/web"
+        },
         "#/*": "./*.ts"
     },
     "exports": {
@@ -27,7 +31,7 @@
         "./content/optional-content": "./content/optional-content.ts",
         "./content/page-inventory": "./content/page-inventory.ts",
         "./content/raster": "./content/raster.ts",
-        "./content/reading-order": "./content/reading-order.ts",
+        "./content/sort-by-reading-order": "./content/sort-by-reading-order.ts",
         "./content/text-layout": "./content/text-layout.ts",
         "./conversion/office": "./conversion/office.ts",
         "./conversion/typeset.node": "./conversion/typeset.node.ts",
@@ -45,10 +49,7 @@
         "./interchange/metadata": "./interchange/metadata.ts",
         "./interchange/role": "./interchange/role.ts",
         "./interchange/structure-element": "./interchange/structure-element.ts",
-        "./ocr/paddle": {
-            "node": "./ocr/paddle.node.ts",
-            "default": "./ocr/paddle.ts"
-        },
+        "./ocr/paddle": "./ocr/paddle.ts",
         "./ocr/recognition": "./ocr/recognition.ts",
         "./ocr/recognizer": "./ocr/recognizer.ts",
         "./open-file.node": "./open-file.node.ts",

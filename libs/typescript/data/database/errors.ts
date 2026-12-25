@@ -21,7 +21,7 @@ class DatabaseError extends ReasonError.tagged<DatabaseError>()(
 
     static readonly refuse = (reason: DatabaseError['reason']['_tag'], subject: string, entries: readonly (Omit<typeof Finding.Type, 'columns'> & { readonly columns: readonly string[] })[]): Effect.Effect<void, DatabaseError> =>
         Array.match(
-            entries.flatMap(({ columns, ...finding }) => Array.match(Array.dedupe(columns), { onEmpty: Array.empty, onNonEmpty: (named) => [{ ...finding, columns: named }] })),
+            entries.flatMap(({ columns, ...finding }) => Array.match(Array.dedupe(columns), { onEmpty: Array.empty, onNonEmpty: (columnNames) => [{ ...finding, columns: columnNames }] })),
             { onEmpty: () => Effect.void, onNonEmpty: (findings) => DatabaseError.of({ _tag: reason, findings }, subject) },
         );
 

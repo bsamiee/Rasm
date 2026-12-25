@@ -50,14 +50,14 @@ class EgressPolicy extends Schema.Class<EgressPolicy, { readonly brand: unique s
 
     readonly #hosts = this.hosts && Array.filterMap(this.hosts, HostPattern.parse);
 
-    readonly #travelling: readonly string[] = this.crossOriginHeaders.map(String.toLowerCase);
+    readonly #crossOriginHeaders: readonly string[] = this.crossOriginHeaders.map(String.toLowerCase);
 
     checkAddress(address: NetAddress.IpAddress, subject: string = NetAddress.formatIp(address)): Result.Result<NetAddress.IpAddress, HttpError> {
         const canonicalAddress = NetAddress.toCanonical(address);
-        const holder = (networks: EgressPolicy['blockedNetworks']) => Array.findFirst(networks, (network) => IpNetwork.contains(network, canonicalAddress) || IpNetwork.contains(network, address));
-        return holder(this.blockedNetworks).pipe(
+        const findNetwork = (networks: EgressPolicy['blockedNetworks']) => Array.findFirst(networks, (network) => IpNetwork.contains(network, canonicalAddress) || IpNetwork.contains(network, address));
+        return findNetwork(this.blockedNetworks).pipe(
             Option.map(IpNetwork.format),
-            Option.orElse(() => Option.liftPredicate(rangeOf(canonicalAddress), (range) => range !== 'unicast' && !this.allowPrivate && Option.isNone(holder(this.allowedNetworks)))),
+            Option.orElse(() => Option.liftPredicate(rangeOf(canonicalAddress), (range) => range !== 'unicast' && !this.allowPrivate && Option.isNone(findNetwork(this.allowedNetworks)))),
             Option.match({ onNone: () => Result.succeed(address), onSome: (range) => Result.fail(HttpError.of({ _tag: 'DisallowedAddress', address: NetAddress.formatIp(canonicalAddress), range }, subject)) }),
         );
     }
@@ -95,25 +95,25 @@ class EgressPolicy extends Schema.Class<EgressPolicy, { readonly brand: unique s
                     Effect.transposeOption,
                 );
                 const init = yield* Effect.serviceOption(FetchHttpClient.RequestInit);
-                const answer = yield* response.pipe(
+                const received = yield* response.pipe(
                     Effect.provideService(FetchHttpClient.RequestInit, { ...Option.getOrUndefined(init), redirect: 'manual' }),
                     Effect.mapError((error) => (HttpClientError.isHttpClientError(error) && error.reason._tag === 'TransportError' && isHttpError(error.reason.cause) ? toInvalidUrlError(error.reason.cause) : error)),
                 );
                 return yield* target.pipe(
-                    Option.filter((url) => String.isNonEmpty(answer.url) && answer.url !== Url.setHash(url, '').href),
-                    Option.match({ onNone: () => Effect.succeed(answer), onSome: (url) => HttpError.of({ _tag: 'DisallowedRedirect', location: answer.url }, url.host).pipe(toInvalidUrlError, Effect.fail) }),
+                    Option.filter((url) => String.isNonEmpty(received.url) && received.url !== Url.setHash(url, '').href),
+                    Option.match({ onNone: () => Effect.succeed(received), onSome: (url) => HttpError.of({ _tag: 'DisallowedRedirect', location: received.url }, url.host).pipe(toInvalidUrlError, Effect.fail) }),
                 );
             }),
         );
         return HttpClient.makeWith(
-            Effect.fnUntraced({ self: this }, function* (sending: Effect.Effect<HttpClientRequest.HttpClientRequest, E | HttpClientError.HttpClientError, R>) {
-                const [first, hasLeft] = yield* Effect.all([sending, Ref.make(false)]);
-                const strip = Effect.fnUntraced({ self: this }, function* (request: HttpClientRequest.HttpClientRequest) {
-                    const abroad = yield* Ref.updateAndGet(hasLeft, (left) => left || originOf(request) !== originOf(first));
-                    return abroad ? HttpClientRequest.updateHeaders(request, (headers) => Headers.fromInput(Struct.pick(headers, this.#travelling))) : request;
+            Effect.fnUntraced({ self: this }, function* (prepared: Effect.Effect<HttpClientRequest.HttpClientRequest, E | HttpClientError.HttpClientError, R>) {
+                const [firstRequest, hasLeftOrigin] = yield* Effect.all([prepared, Ref.make(false)]);
+                const stripHeaders = Effect.fnUntraced({ self: this }, function* (request: HttpClientRequest.HttpClientRequest) {
+                    const isCrossOrigin = yield* Ref.updateAndGet(hasLeftOrigin, (hasLeft) => hasLeft || originOf(request) !== originOf(firstRequest));
+                    return isCrossOrigin ? HttpClientRequest.updateHeaders(request, (headers) => Headers.fromInput(Struct.pick(headers, this.#crossOriginHeaders))) : request;
                 });
-                const stripped = HttpClient.makeWith((next: Effect.Effect<HttpClientRequest.HttpClientRequest, E | HttpClientError.HttpClientError, R>) => hop.postprocess(Effect.flatMap(next, strip)), Effect.succeed);
-                return yield* HttpClient.followRedirects(stripped, this.redirects).execute(first);
+                const strippingClient = HttpClient.makeWith((next: Effect.Effect<HttpClientRequest.HttpClientRequest, E | HttpClientError.HttpClientError, R>) => hop.postprocess(Effect.flatMap(next, stripHeaders)), Effect.succeed);
+                return yield* HttpClient.followRedirects(strippingClient, this.redirects).execute(firstRequest);
             }),
             hop.preprocess,
         );

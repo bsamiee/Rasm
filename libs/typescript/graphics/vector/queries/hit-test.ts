@@ -9,15 +9,15 @@ import { SpatialIndex } from '#/queries/spatial-index';
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Hit<Item> = { readonly item: Item; readonly point: Point; readonly distance: number };
-type Drawn<Item> = { readonly order: number; readonly box: Box; readonly measure: (target: Point) => Hit<Item> };
+type IndexedMark<Item> = { readonly order: number; readonly box: Box; readonly measure: (target: Point) => Hit<Item> };
 
 const Mark = Schema.TaggedUnion({ Fill: { path: Path, fillRule: Path.FillRule.pipe(Schema.withConstructorDefault(Effect.succeed('nonzero' as const))) }, Stroke: { path: Path, width: Box.Extent }, Disk: { center: Point, radius: Box.Extent } });
 
 class HitTest<out Item> {
-    readonly #drawn: SpatialIndex<Drawn<Item>>;
+    readonly #marks: SpatialIndex<IndexedMark<Item>>;
 
-    private constructor(drawn: readonly Drawn<Item>[]) {
-        this.#drawn = SpatialIndex.of(drawn, Struct.get('box'));
+    private constructor(marks: readonly IndexedMark<Item>[]) {
+        this.#marks = SpatialIndex.of(marks, Struct.get('box'));
     }
 
     static readonly Mark = Mark;
@@ -25,18 +25,18 @@ class HitTest<out Item> {
     static readonly of = <A>(items: readonly A[], mark: (item: A) => typeof Mark.Type): HitTest<A> => new HitTest(items.flatMap((item, order) => Option.toArray(measureMark(mark(item))).map(({ box, reach }) => ({ order, box, measure: (target) => ({ item, ...reach(target) }) }))));
 
     at(target: Point, tolerance = 0): readonly Hit<Item>[] {
-        return Array.sortWith(this.#drawn.nearest(target, { maxDistance: tolerance }), ({ order }) => -order, Number.Order)
+        return Array.sortWith(this.#marks.nearest(target, { maxDistance: tolerance }), ({ order }) => -order, Number.Order)
             .map(({ measure }) => measure(target))
             .filter(({ distance }) => distance <= tolerance);
     }
     nearest(target: Point, maxDistance?: number): Option.Option<Hit<Item>> {
-        return Option.orElse(Array.head(this.at(target)), () => this.#drawn.closest(target, ({ measure }) => measure(target), maxDistance));
+        return Option.orElse(Array.head(this.at(target)), () => this.#marks.closest(target, ({ measure }) => measure(target), maxDistance));
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const outside = (path: Path, target: Point, halfWidth = 0) => {
+const reachOutline = (path: Path, target: Point, halfWidth = 0) => {
     const { point, distance } = Option.getOrThrow(PathMeasure.of(path).closest(target));
     return { point, distance: Math.max(0, distance - halfWidth) };
 };
@@ -45,9 +45,9 @@ const measureMark = Mark.match({
     Fill: ({ path, fillRule }) => {
         const outline = path.close();
         const region = { paths: outline.toHandles(), fillRule };
-        return Option.map(outline.bounds(), (box) => ({ box, reach: (target: Point) => (contains(region, Point.toTuple(target)) ? { point: target, distance: 0 } : outside(outline, target)) }));
+        return Option.map(outline.bounds(), (box) => ({ box, reach: (target: Point) => (contains(region, Point.toTuple(target)) ? { point: target, distance: 0 } : reachOutline(outline, target)) }));
     },
-    Stroke: ({ path, width }) => Option.map(path.bounds(), (box) => ({ box: box.pad(width / 2), reach: (target: Point) => outside(path, target, width / 2) })),
+    Stroke: ({ path, width }) => Option.map(path.bounds(), (box) => ({ box: box.pad(width / 2), reach: (target: Point) => reachOutline(path, target, width / 2) })),
     Disk: ({ center, radius }) => Option.some({ box: Box.around(center, 2 * radius), reach: (target: Point) => ({ point: center, distance: Math.max(0, Point.distance(center, target) - radius) }) }),
 });
 

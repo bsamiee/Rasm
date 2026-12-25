@@ -34,16 +34,16 @@ const Destination = Object.assign(Cases, {
             Option.map((uri): typeof Cases.Type => Cases.cases.External.make({ uri })),
             Option.orElse(() => {
                 const { type, page, x, y, width, height, zoom } = pdf.resolveLinkDestination(address);
-                const placed = Record.filter({ left: x, top: y, zoom: zoom / PERCENT }, Number.Number.isFinite);
-                return page < 0 ? Option.none() : Option.map(decodeView({ _tag: type, ...placed, bounds: { x, y, width, height } }), (view) => Cases.cases.Internal.make({ page, view }));
+                const anchor = Record.filter({ left: x, top: y, zoom: zoom / PERCENT }, Number.Number.isFinite);
+                return page < 0 ? Option.none() : Option.map(decodeView({ _tag: type, ...anchor, bounds: { x, y, width, height } }), (view) => Cases.cases.Internal.make({ page, view }));
             }),
         ),
-    reach: (document: PdfDocument, destinations: readonly (typeof Cases.Type)[]): Effect.Effect<void, PdfError> => Effect.forEach(destinations.filter(Cases.guards.Internal), ({ page }) => Effect.scoped(document.page(page)), { discard: true }),
-    settle: (holder: PDFObject, destination: typeof Cases.Type | undefined): void =>
+    requirePages: (document: PdfDocument, destinations: readonly (typeof Cases.Type)[]): Effect.Effect<void, PdfError> => Effect.forEach(destinations.filter(Cases.guards.Internal), ({ page }) => Effect.scoped(document.page(page)), { discard: true }),
+    writeFitB: (holder: PDFObject, destination: typeof Cases.Type | undefined): void =>
         [holder.get('Dest'), holder.get('A', 'D')]
-            .filter((held) => held.isArray() && destination !== undefined && Cases.guards.Internal(destination) && View.guards.FitB(destination.view))
-            .forEach((held) => {
-                held.put(1, 'FitB');
+            .filter((entry) => entry.isArray() && destination !== undefined && Cases.guards.Internal(destination) && View.guards.FitB(destination.view))
+            .forEach((entry) => {
+                entry.put(1, 'FitB');
             }),
 });
 

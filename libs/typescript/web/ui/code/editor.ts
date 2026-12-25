@@ -43,15 +43,15 @@ const Editor = Html.component({ name: 'CodeEditor', props: EditorProps, model: S
         const codeAttributes = content === 'code' ? { dir: 'ltr', spellcheck: 'false', translate: 'no' } : { dir: 'auto' };
         const field = h.textarea
             .key('field')
-            .attrs({ part: 'CodeEditor-field', name, placeholder, rows: `${rows?.minimum ?? 3}`, ...codeAttributes, disabled: disabled ? '' : undefined, 'aria-label': label, 'aria-description': description, 'aria-invalid': invalid ? 'true' : undefined })
+            .attrs({ class: 'part-CodeEditor-field', name, placeholder, rows: `${rows?.minimum ?? 3}`, ...codeAttributes, disabled: disabled ? '' : undefined, 'aria-label': label, 'aria-description': description, 'aria-invalid': invalid ? 'true' : undefined })
             .value(value)
             .on('input', ({ value: input }) => Message.Reported({ event: EditorProps.Event.Updated({ value: withLineBreaks(value, input) }) }));
         const hiddenInput = name === undefined ? undefined : h.input.key('hiddenInput').attrs({ type: 'hidden', name, value });
         return h.div
-            .attrs({ part: 'CodeEditor', 'data-content': content, 'data-invalid': invalid ? '' : undefined, 'data-disabled': disabled ? '' : undefined })
+            .attrs({ class: 'part-CodeEditor', 'data-content': content, 'data-invalid': invalid ? '' : undefined, 'data-disabled': disabled ? '' : undefined })
             .style({ ...(rows !== undefined && { '--rows': `${rows.minimum}` }), ...(rows?.maximum !== undefined && { '--rows-maximum': `${rows.maximum}` }) })
             .onMount(Pane({ ...h.props, revision, ...(locale !== undefined && { locale }) }))
-            .children([isMounted ? hiddenInput : field, h.div.key('host').attrs({ part: 'CodeEditor-host' })]);
+            .children([isMounted ? hiddenInput : field, h.div.key('host').attrs({ class: 'part-CodeEditor-host' })]);
     },
 });
 

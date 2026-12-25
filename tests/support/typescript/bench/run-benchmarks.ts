@@ -2,11 +2,16 @@ import { basename, join, resolve } from 'node:path';
 import { versions } from 'node:process';
 import { Comparison } from '@rasm/benchmark/comparison';
 import type { Suite } from '@rasm/benchmark/suite';
+import { Thresholds } from '@rasm/benchmark/thresholds';
 import { checkOutMergeBase } from '@rasm/nx/check-out-merge-base';
 import { runProcess } from '@rasm/process/run';
-import { Array, Cause, Config, Effect, flow, Option, Record, Schema, Struct } from 'effect';
+import { Array, Cause, Config, Effect, flow, Option, Record, Schema, SchemaAST, Struct, UndefinedOr } from 'effect';
 import { Command, Flag } from 'effect/cli';
 import { searchForWorkspaceRoot } from 'vite';
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+const MinPairs = Schema.toType(Thresholds.fields.minPairs);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -29,7 +34,7 @@ const runBenchmarks = <const Name extends string, const Modes extends readonly s
         {
             suite: Flag.Literals('suite', ['all', ...names]).pipe(Flag.withDefault('all'), Flag.withDescription('Suite to measure')),
             mode: Flag.Literals('mode', ['compare', ...modes]).pipe(Flag.withDefault('compare'), Flag.withDescription('Measure for comparison, or run each suite once under a profile')),
-            minPairs: Flag.Int('min-pairs').pipe(Flag.withSchema(Schema.Int.check(Schema.isGreaterThan(0))), Flag.optional, Flag.withDescription('Least pairs of rounds a comparison judges times and sampled counts by, raised to the count its significance level needs')),
+            minPairs: Flag.Int('min-pairs').pipe(Flag.withSchema(MinPairs), Flag.optional, Flag.withDescription(UndefinedOr.getOrThrow(SchemaAST.resolveDescription(MinPairs.ast)))),
             base: Flag.String('base').pipe(Flag.withSchema(Schema.NonEmptyString), Flag.optional, Flag.withDescription('Checkout every suite is compared with in alternating rounds, without which each runs once and gets no verdict')),
         },
         Effect.fnUntraced(function* ({ suite, mode, minPairs, base }) {

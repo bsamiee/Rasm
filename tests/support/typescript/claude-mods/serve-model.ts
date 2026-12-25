@@ -34,7 +34,7 @@ const toMessage = (model: string, turn: number, { thinking = [], text = [], tool
             ],
         })),
         ...(Array.isReadonlyArrayEmpty(text) ? [] : [{ block: { type: 'text', text: text.join('') }, opening: { text: '' }, deltas: text.map((words) => ({ type: 'text_delta', text: words })) }]),
-        ...toolUses.map(({ name, input }, at) => ({ block: { type: 'tool_use', id: `toolu_${turn}_${at}`, name, input }, opening: { input: {} }, deltas: [{ type: 'input_json_delta', partial_json: encodeJson(input) }] })),
+        ...toolUses.map(({ name, input }, index) => ({ block: { type: 'tool_use', id: `toolu_${turn}_${index}`, name, input }, opening: { input: {} }, deltas: [{ type: 'input_json_delta', partial_json: encodeJson(input) }] })),
     ];
     const ending = { stop_reason: Array.isReadonlyArrayEmpty(toolUses) ? 'end_turn' : 'tool_use', stop_sequence: null };
     const message = { id: `msg_${turn}`, type: 'message', role: 'assistant', model, usage };
@@ -65,8 +65,8 @@ const serveModel = Effect.fnUntraced(function* (answer: (request: Request) => Ef
         const { whole, events } = toMessage(model, turns.next().value ?? 0, yield* answer(request));
         return stream ? HttpServerResponse.stream(Stream.fromIterable(events).pipe(Stream.encodeText), { contentType: 'text/event-stream' }) : HttpServerResponse.jsonUnsafe(whole);
     });
-    const served = yield* Layer.build(Layer.provideMerge(HttpRouter.serve(HttpRouter.add('POST', '/v1/messages', reply), { disableListenLog: true, disableLogger: true }), Layer.fresh(layerTest)));
-    const url = yield* HttpServer.addressFormattedWith((formatted) => Effect.succeed(formatted)).pipe(Effect.provideContext(served));
+    const context = yield* Layer.build(Layer.provideMerge(HttpRouter.serve(HttpRouter.add('POST', '/v1/messages', reply), { disableListenLog: true, disableLogger: true }), Layer.fresh(layerTest)));
+    const url = yield* HttpServer.addressFormattedWith((formatted) => Effect.succeed(formatted)).pipe(Effect.provideContext(context));
     return { url, requests };
 });
 

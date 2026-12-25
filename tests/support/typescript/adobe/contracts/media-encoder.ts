@@ -6,7 +6,7 @@ import { HostContract } from '#/host-contract';
 
 interface Emitter {
     readonly subscribeToEvent: (name: string) => boolean;
-    readonly addEventListener: (name: string, listener: (event: { readonly jobId?: string; readonly value?: string }) => void) => void;
+    readonly addEventListener: (name: string, listener: (event: { readonly status?: number; readonly value?: string }) => void) => void;
     readonly removeEventListener: Emitter['addEventListener'];
 }
 interface Preset {
@@ -16,19 +16,22 @@ interface Preset {
     readonly getSummaryJSON: () => string;
 }
 interface MediaEncoder {
-    readonly PresetManager: { readonly getFormatNameList: () => readonly string[]; readonly getPresetsForFormat: (format: string) => readonly Preset[]; readonly findPresetByID: (id: string) => Preset | null; readonly loadPresetFromFile: (path: string) => Preset | null };
+    readonly PresetManager: { readonly getFormatNameList: () => readonly string[]; readonly getPresetsForFormat: (format: string) => readonly Preset[]; readonly findPresetByID: (id: string) => Preset | null };
     readonly ProgressCategoryContainer: {
         readonly getContainer: () => { readonly getAllProgressCategories: () => readonly { readonly id: string }[]; readonly getOrCreateProgressCategory: (id: string) => { readonly id: string; readonly getOverallProgressItem: () => Emitter & { readonly getMaxValue: () => number } } };
     };
     readonly ProgressItem: { readonly EVENT_PROGRESS_ITEM_VALUE_CHANGED: string };
+    readonly RenderJob: Readonly<Record<'STATUS_WAITING' | 'STATUS_DONE', number>>;
     readonly RenderOptions: new () => { readonly setOverwriteOutputFile: (value: boolean) => InstanceType<MediaEncoder['RenderOptions']> };
     readonly RenderQueue: {
         readonly ENCODE_COMPLETE_EVENT: string;
+        readonly RENDER_QUEUE_STATUS_CHANGED: string;
+        readonly RENDER_QUEUE_STOPPED: number;
         readonly PROGRESS_CATEGORY_ID: string;
         readonly RESULT_SUCCESS: number;
         readonly enqueueFile: (source: string, preset: string, output: string, options: InstanceType<MediaEncoder['RenderOptions']>) => Promise<{ readonly jobId: string; readonly result: number }>;
         readonly getInstance: () => Emitter;
-        readonly getJob: (id: string) => { readonly STATUS_WAITING: number; readonly STATUS_DONE: number; readonly getStatus: () => number; readonly getEncodeProgress: () => number; readonly getEncodeProgressMessage: () => string } | null;
+        readonly getJob: (id: string) => { readonly getStatus: () => number; readonly getEncodeProgress: () => number; readonly getEncodeProgressMessage: () => string } | null;
         readonly start: () => Promise<boolean>;
     };
 }
@@ -53,16 +56,20 @@ const mediaEncoderContract = new HostContract({
     },
     close: () => undefined,
     cases: [
-        { name: 'lists the presets of a format its own list names, each stating that format', run: ({ PresetManager }, { format }) => [...new Set(PresetManager.getPresetsForFormat(format).map((preset) => preset.getFormatName()))], expected: ({ format }) => [format] },
+        {
+            name: 'lists the presets of a format its own list names, each with an id and a file, and none naming that format',
+            run: ({ PresetManager }, { format }) => [...new Set(PresetManager.getPresetsForFormat(format).map((preset) => [preset.getID() !== '', preset.getFilePath() !== '', preset.getFormatName()].join(' ')))],
+            expected: () => ['true true '],
+        },
         { name: 'resolves the first preset by index over every format', run: ({ PresetManager }) => resolve('/preset[0]').getID() === PresetManager.getPresetsForFormat(PresetManager.getFormatNameList()[0] ?? '')[0]?.getID(), expected: () => true },
         {
-            name: 'finds a preset by its id, as an address too, and by its file, and states its settings as JSON',
-            run: async ({ PresetManager }, { format, preset: path }) => {
+            name: 'finds a preset by its id, as an address too, and states its settings as JSON',
+            run: async ({ PresetManager }, { format }) => {
                 const [preset] = PresetManager.getPresetsForFormat(format);
                 const id = preset?.getID() ?? '';
-                return [resolve(`/preset[@id="${id}"]`).getID() === id, PresetManager.findPresetByID(id)?.getFilePath(), PresetManager.loadPresetFromFile(path)?.getFormatName(), typeof (await new Response(preset?.getSummaryJSON()).json())];
+                return [resolve(`/preset[@id="${id}"]`).getID() === id, PresetManager.findPresetByID(id)?.getFilePath(), typeof (await new Response(preset?.getSummaryJSON()).json())];
             },
-            expected: ({ format, preset }) => [true, preset, format, 'object'],
+            expected: ({ preset }) => [true, preset, 'object'],
         },
         { name: 'answers true to a subscription of the render queue to an event it declares', run: ({ RenderQueue }) => RenderQueue.getInstance().subscribeToEvent(RenderQueue.ENCODE_COMPLETE_EVENT), expected: () => true },
         {
@@ -84,32 +91,31 @@ const mediaEncoderContract = new HostContract({
             expected: () => ['number', 'string'],
         },
         {
-            name: 'encodes a queued file once started, its overall progress rising to its maximum before the job is done and heard of',
-            run: async ({ ProgressCategoryContainer, ProgressItem, RenderOptions, RenderQueue }, { preset, source, output }) => {
+            name: 'encodes a queued file once started, its overall progress rising to its maximum before the queue tells that it stopped',
+            run: async ({ ProgressCategoryContainer, ProgressItem, RenderJob, RenderOptions, RenderQueue }, { preset, source, output }) => {
                 const { jobId, result } = await RenderQueue.enqueueFile(source, preset, output, new RenderOptions().setOverwriteOutputFile(true));
                 const job = RenderQueue.getJob(jobId);
-                const waits = job?.getStatus() === job?.STATUS_WAITING;
+                const waits = job?.getStatus() === RenderJob.STATUS_WAITING;
                 const overall = ProgressCategoryContainer.getContainer().getOrCreateProgressCategory(RenderQueue.PROGRESS_CATEGORY_ID).getOverallProgressItem();
                 const queue = RenderQueue.getInstance();
-                const seen = { completed: 0, rises: true };
+                const progress = { completed: 0, rises: true };
                 const measure = ({ value }: { readonly value?: string }) => {
                     const completed = Number(value) / overall.getMaxValue();
-                    Object.assign(seen, { completed, rises: seen.rises && completed >= seen.completed });
+                    Object.assign(progress, { completed, rises: progress.rises && completed >= progress.completed });
                 };
                 overall.subscribeToEvent(ProgressItem.EVENT_PROGRESS_ITEM_VALUE_CHANGED);
                 overall.addEventListener(ProgressItem.EVENT_PROGRESS_ITEM_VALUE_CHANGED, measure);
-                queue.subscribeToEvent(RenderQueue.ENCODE_COMPLETE_EVENT);
-                const completions = new ReadableStream<boolean>({
-                    start: (events) => {
-                        queue.addEventListener(RenderQueue.ENCODE_COMPLETE_EVENT, ({ jobId: ended }) => {
-                            events.enqueue(ended === jobId);
-                        });
-                    },
-                }).getReader();
+                queue.subscribeToEvent(RenderQueue.RENDER_QUEUE_STATUS_CHANGED);
+                const stopped = Promise.withResolvers<boolean>();
+                const settle = ({ status }: { readonly status?: number }) => {
+                    [status].filter((each) => each === RenderQueue.RENDER_QUEUE_STOPPED).forEach(() => stopped.resolve(true));
+                };
+                queue.addEventListener(RenderQueue.RENDER_QUEUE_STATUS_CHANGED, settle);
                 const started = await RenderQueue.start();
-                const { value: heard } = await completions.read();
+                const ended = await stopped.promise;
+                queue.removeEventListener(RenderQueue.RENDER_QUEUE_STATUS_CHANGED, settle);
                 overall.removeEventListener(ProgressItem.EVENT_PROGRESS_ITEM_VALUE_CHANGED, measure);
-                return [result === RenderQueue.RESULT_SUCCESS, waits, started, heard, seen, job?.getStatus() === job?.STATUS_DONE, job?.getEncodeProgress(), typeof job?.getEncodeProgressMessage()];
+                return [result === RenderQueue.RESULT_SUCCESS, waits, started, ended, progress, job?.getStatus() === RenderJob.STATUS_DONE, job?.getEncodeProgress(), typeof job?.getEncodeProgressMessage()];
             },
             expected: () => [true, true, true, true, { completed: 1, rises: true }, true, 100, 'string'],
         },

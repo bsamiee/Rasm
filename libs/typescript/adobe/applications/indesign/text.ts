@@ -30,13 +30,13 @@ class InDesignText extends Data.Class<{ readonly text: indesign.Text | indesign.
     static readonly Increments = Schema.Struct({ kerning: Schema.Finite, baselineShift: Schema.Finite });
     static readonly GrammarIssue = GrammarIssue;
 
-    static readonly of = (found: unknown) =>
-        Option.liftPredicate(InDesign.hasMember('texts')(found) && !InDesign.is.Text(found) ? found.texts.item(0) : found, Predicate.or(Predicate.or(InDesign.is.Text, InDesign.is.TextDefault), InDesign.is.ParagraphStyle)).pipe(
+    static readonly of = (object: unknown) =>
+        Option.liftPredicate(InDesign.hasMember('texts')(object) && !InDesign.is.Text(object) ? object.texts.item(0) : object, Predicate.or(Predicate.or(InDesign.is.Text, InDesign.is.TextDefault), InDesign.is.ParagraphStyle)).pipe(
             Option.map((text) => new InDesignText({ text })),
-            Effect.fromOption(() => SearchError.from({ _tag: 'Missing' }, 'text', { query: InDesign.is.Object(found) ? found.toSpecifier() : undefined })()),
+            Effect.fromOption(() => SearchError.from({ _tag: 'Missing' }, 'text', { query: InDesign.is.Object(object) ? object.toSpecifier() : undefined })()),
         );
     static readonly selected = InDesign.selection.pipe(
-        Effect.flatMap((selected) => lookup(selected, { subject: 'selection', names: (item) => [item.toSpecifier()] })),
+        Effect.flatMap((objects) => lookup(objects, { subject: 'selection', names: (item) => [item.toSpecifier()] })),
         Effect.flatMap(InDesignText.of),
     );
 
@@ -120,16 +120,16 @@ class InDesignText extends Data.Class<{ readonly text: indesign.Text | indesign.
         const corrected = Effect.forEach(
             lastFirst,
             ({ startIndex, foundText, suggestion = 0 }) => {
-                const refused = ObjectModelError.refused(`grammar correction of ${foundText} at ${startIndex}`);
+                const refusal = ObjectModelError.refused(`grammar correction of ${foundText} at ${startIndex}`);
                 return this.#checkGrammar().pipe(
                     Effect.filterOrFail(
                         ({ issues }) => issues.some((issue) => issue.startIndex === startIndex && issue.foundText === foundText),
                         ({ issues }) => SearchError.from({ _tag: 'Missing' }, 'grammar issue', { query: foundText, candidates: Array.map(issues, Struct.get('foundText')) })(),
                     ),
-                    Effect.flatMap(({ range }) => Effect.try({ try: () => range.applyGrammarFix(startIndex, suggestion), catch: refused })),
+                    Effect.flatMap(({ range }) => Effect.try({ try: () => range.applyGrammarFix(startIndex, suggestion), catch: refusal })),
                     Effect.filterOrFail(
                         (applied) => applied === 1,
-                        () => refused(),
+                        () => refusal(),
                     ),
                 );
             },
@@ -140,12 +140,12 @@ class InDesignText extends Data.Class<{ readonly text: indesign.Text | indesign.
 
     #checkGrammar() {
         const { text } = this;
-        const refused = ObjectModelError.refused(`grammar of ${text.toSpecifier()}`);
+        const refusal = ObjectModelError.refused(`grammar of ${text.toSpecifier()}`);
         return Effect.gen(function* () {
             const range = yield* Effect.fromOption(Option.liftPredicate(text, InDesign.is.Text), () => SearchError.from({ _tag: 'Missing' }, 'text range', { query: text.toSpecifier() })());
-            const checked = yield* Predicate.hasProperty(range, 'checkGrammar') ? Effect.try({ try: () => range.checkGrammar(), catch: refused }) : ObjectModelError.unavailable('grammar check, which InDesign has from version 22')();
-            const listed = yield* Effect.mapError(decodeGrammarIssues(checked), refused);
-            return { range, issues: listed.filter(({ startIndex }) => startIndex >= range.index && startIndex < range.index + range.length) };
+            const checked = yield* Predicate.hasProperty(range, 'checkGrammar') ? Effect.try({ try: () => range.checkGrammar(), catch: refusal }) : ObjectModelError.unavailable('grammar check, which InDesign has from version 22')();
+            const issues = yield* Effect.mapError(decodeGrammarIssues(checked), refusal);
+            return { range, issues: issues.filter(({ startIndex }) => startIndex >= range.index && startIndex < range.index + range.length) };
         });
     }
     #readSettings() {

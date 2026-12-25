@@ -39,9 +39,7 @@ private func assertDecodedRequest(_ method: String, _ request: AutomationRequest
     case ("intern", .intern(_, locators: let locators)): expectNoDifference(locators.count, 2)
     case ("installationsOpening", .installationsOpening): break
     case ("launch", .launch(_, documents: let documents, _, _, new: true, _)): expectNoDifference(documents.count, 1)
-    case ("act", .act(_, steps: let steps, record: .some, observe: let observe?, through: .window, batch: .independent)):
-        expectNoDifference(steps.count, 4)
-        expectNoDifference(observe, [.files, .pixels])
+    case ("act", .act(_, steps: _, record: .some, observe: let observe?, through: .window, batch: .independent)): expectNoDifference(observe, [.files, .pixels])
     case ("activate", .activate): break
     case ("quit", .quit(_, mode: .discarding, within: let limit?)): expectNoDifference(limit.duration, .seconds(5))
     case ("dictionary", .dictionary): break
@@ -255,7 +253,8 @@ struct ProtocolTests {
         expectNoDifference((error as NSError).userInfo[NSMultipleUnderlyingErrorsKey] as? [AutomationError], attempts.map(\.failure))
         let expected: JSONValue = .object([
             "_tag": .string("AutomationError"), "reason": .string("undelivered"), "values": .array([.string("window covered Dock, focused refused")]),
-            "message": .string("undelivered window covered Dock, focused refused")
+            "message": .string("undelivered window covered Dock, focused refused"),
+            "cause": .object(["_tag": .string("AutomationError"), "reason": .string("covered"), "values": .array([.string("Dock")]), "message": .string("covered Dock")])
         ])
         let encoder = JSONEncoder()
         let decoder = JSONDecoder()

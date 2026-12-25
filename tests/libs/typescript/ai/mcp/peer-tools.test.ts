@@ -20,7 +20,7 @@ const Notice = Schema.fromJsonString(Schema.Struct({ notices: Schema.Array(Schem
 const connectPeer = Effect.fnUntraced(function* ({
     silent = [],
     route,
-}: { readonly silent?: readonly Stream.Stream<readonly Upstream<string>[]>[]; readonly route?: (offers: Array.NonEmptyReadonlyArray<Upstream<string>>, given: Readonly<Record<string, unknown>>) => Effect.Effect<Upstream<string>, McpSchema.InvalidParams> } = {}) {
+}: { readonly silent?: readonly Stream.Stream<readonly Upstream<string>[]>[]; readonly route?: (offers: Array.NonEmptyReadonlyArray<Upstream<string>>, args: Readonly<Record<string, unknown>>) => Effect.Effect<Upstream<string>, McpSchema.InvalidParams> } = {}) {
     const [calls, events] = yield* Effect.all([Ref.make(Array.empty<string>()), Queue.unbounded<typeof Upstream.Event.Type>()]);
     const requests = new Set(PeerTools.requests.keys());
     const connect = Effect.fnUntraced(function* (answer: string, identity: string = 'Host') {
@@ -63,8 +63,8 @@ describe('linked plugin', () => {
         'answers a key the strict plugin tool does not take with the refusal the plugin words, as an error result',
         Effect.fnUntraced(function* () {
             const { client, handle, calls } = yield* connectPeer();
-            const refused = yield* client.callTool({ name: 'unique', arguments: { handle, extra: 'kept' } });
-            assert.deepStrictEqual([refused.isError, SampleServer.lines(refused), yield* Ref.get(calls)], [true, ['Expected no excess property', '  at ["extra"]'], []]);
+            const refusal = yield* client.callTool({ name: 'unique', arguments: { handle, extra: 'kept' } });
+            assert.deepStrictEqual([refusal.isError, SampleServer.lines(refusal), yield* Ref.get(calls)], [true, ['Expected no excess property', '  at ["extra"]'], []]);
         }, Effect.scoped),
     );
 
@@ -126,14 +126,14 @@ describe('linked plugin', () => {
             Effect.fnUntraced(function* (settle: Effect.Effect<void>) {
                 const options = yield* Ref.make<readonly string[]>([]);
                 const { client, handle, peers, connect, calls } = yield* connectPeer({
-                    route: (offers, given) =>
+                    route: (offers, args) =>
                         Ref.set(
                             options,
                             offers.map(({ peer }) => peer),
                         ).pipe(
                             Effect.andThen(
                                 Effect.fromOption(
-                                    Array.findFirst(offers, ({ peer }) => peer === given['destination']),
+                                    Array.findFirst(offers, ({ peer }) => peer === args['destination']),
                                     () => McpSchema.InvalidParams.make({ message: `unique: no peer named so, serving in ${offers.map(({ peer }) => peer).join(', ')}` }),
                                 ),
                             ),
@@ -142,8 +142,8 @@ describe('linked plugin', () => {
                 const own = yield* SubscriptionRef.get(peers);
                 yield* SubscriptionRef.set(peers, [...own, yield* connect('other', 'Second')]);
                 yield* settle;
-                const refused = yield* client.callTool({ name: 'unique', arguments: { handle, destination: 'Ghost' } });
-                assert.deepStrictEqual([refused.isError, SampleServer.lines(refused), yield* Ref.get(calls)], [true, ['unique: no peer named so, serving in Host, Second'], []]);
+                const refusal = yield* client.callTool({ name: 'unique', arguments: { handle, destination: 'Ghost' } });
+                assert.deepStrictEqual([refusal.isError, SampleServer.lines(refusal), yield* Ref.get(calls)], [true, ['unique: no peer named so, serving in Host, Second'], []]);
                 const selected = yield* client.callTool({ name: 'unique', arguments: { handle, destination: 'Second' } });
                 assert.deepStrictEqual([selected.isError, SampleServer.lines(selected), yield* Ref.get(calls), (yield* Ref.get(options)).toSorted()], [false, ['other', 'first block', 'second block'], ['other'], ['Host', 'Second']]);
             }),

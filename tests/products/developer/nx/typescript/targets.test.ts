@@ -4,7 +4,7 @@ import { pathToFileURL } from 'node:url';
 import { type ProjectGraph, workspaceRoot } from '@nx/devkit';
 import { getExecutorInformation } from '@nx/devkit/internal';
 import plugin from '@rasm/nx-typescript';
-import { build } from '@rasm/nx-typescript/executors/build/executor';
+import { buildExecutor } from '@rasm/nx-typescript/executors/build/executor';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { matchError } from '@rasm/testing-nx/match-error';
 import { Workspace } from '@rasm/testing-nx/workspace';
@@ -222,5 +222,5 @@ it('runs each checker of a project alone under its own target, with the explicit
     const linted = await Promise.all(['clean', 'lint-bad', 'type-bad'].map((project) => workspace.execute(lint(workspace), { graph, project, target: 'check--oxlint' })));
 
     expect(linted).toMatchObject([{ success: true }, { success: false }, { success: true }]);
-    await expect(workspace.batch(build, { graph, projects: ['type-bad'], target: 'check--typescript' })).resolves.toMatchObject({ 'type-bad:check--typescript': { success: false } });
+    await expect(workspace.batch(buildExecutor, { graph, projects: ['type-bad'], target: 'check--typescript' })).resolves.toMatchObject({ 'type-bad:check--typescript': { success: false } });
 });

@@ -135,7 +135,7 @@ const Outcome = Html.component({
             const element = h.span.key(`${timestamp ?? text}`).attr('data-presence', 'added');
             return (timestamp === undefined ? element : element.onMount(ReadingTimer({ characters: text.length }).pipe(Mount.map(() => OutcomeMessage.Expired({ timestamp }))))).children(text);
         };
-        return h.span.attrs({ part: 'outcome', 'data-outcome': state?.name, 'aria-hidden': state?.name === 'failure' ? undefined : 'true' }).children(...(state?.text === undefined ? [] : [' ', drawText(state.text, state.timestamp)]));
+        return h.span.attrs({ class: 'part-outcome', 'data-outcome': state?.name, 'aria-hidden': state?.name === 'failure' ? undefined : 'true' }).children(...(state?.text === undefined ? [] : [' ', drawText(state.text, state.timestamp)]));
     },
 });
 
@@ -213,7 +213,7 @@ const Response = Html.component({
     view: (h, { releasedAt }) => {
         const { hold, disabled = false, interactive = true } = h.props;
         const { result } = h.reads;
-        const element = h.span.attr('part', 'response');
+        const element = h.span.class('part-response');
         return (interactive ? element.onMount(Presses({ disabled, waiting: result.waiting, ...(hold !== undefined && { hold }) })) : element).children(Outcome(h, { props: { result, releasedAt } }));
     },
 });

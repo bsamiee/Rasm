@@ -20,8 +20,8 @@ const expectPosition = (x: number, y: number) =>
     Effect.promise(() =>
         expect
             .poll(() => {
-                const frame = document.querySelector("[part~='Panel-frame']")?.getBoundingClientRect();
-                const viewport = document.querySelector("[part~='Panel-viewport']")?.getBoundingClientRect();
+                const frame = document.querySelector('.part-Panel-frame')?.getBoundingClientRect();
+                const viewport = document.querySelector('.part-Panel-viewport')?.getBoundingClientRect();
                 return frame === undefined || viewport === undefined ? undefined : [Math.round(frame.left - viewport.left), Math.round(frame.top - viewport.top)].map((distance) => distance + 0);
             })
             .toStrictEqual([x, y]),
@@ -57,7 +57,7 @@ it.live(
         yield* expectPosition(0, 0);
         const locate = coordsIn(page.getByRole('heading', { name: 'Layers' }));
         yield* pointer({ keys: '[MouseLeft>]', ...locate(4, 4) }, locate(8, 4));
-        yield* Effect.promise(() => expect.poll(() => document.querySelector("[part~='Panel-frame'][data-dragging]")).not.toBeNull());
+        yield* Effect.promise(() => expect.poll(() => document.querySelector('.part-Panel-frame[data-dragging]')).not.toBeNull());
         yield* pointer(locate(127, 84));
         yield* Effect.sleep('120 millis');
         yield* pointer({ keys: '[/MouseLeft]', ...locate(127, 84) });
@@ -65,7 +65,7 @@ it.live(
         yield* Effect.sync(() => button('Move with the arrow keys').element().focus());
         yield* keyboard('{Shift>}{ArrowLeft}{ArrowUp}{/Shift}');
         yield* expectPosition(0, 0);
-        const line = document.querySelector("[part~='Panel-header']")?.getBoundingClientRect().height ?? 0;
+        const line = document.querySelector('.part-Panel-header')?.getBoundingClientRect().height ?? 0;
         yield* keyboard('{ArrowDown}');
         yield* expectPosition(0, Math.round(line));
         yield* press('Close');
@@ -111,7 +111,7 @@ it.live(
         yield* expectStatus('Count', '2');
         const findInner = (text: string) => [...(inner?.querySelectorAll('button') ?? [])].find(({ textContent }) => textContent === text);
         findInner('Clear layers')?.dispatchEvent(new PointerEvent('pointerover', { pointerType: 'mouse', bubbles: true, composed: true }));
-        yield* Effect.promise(() => expect.poll(() => [...(inner?.querySelectorAll('[part~="Tooltip-popup"]') ?? [])].some((tooltip) => tooltip.checkVisibility() && tooltip.textContent === 'Asks before it clears')).toBe(true));
+        yield* Effect.promise(() => expect.poll(() => [...(inner?.querySelectorAll('.part-Tooltip-popup') ?? [])].some((tooltip) => tooltip.checkVisibility() && tooltip.textContent === 'Asks before it clears')).toBe(true));
         findInner('Clear layers')?.click();
         yield* Effect.promise(() => expect.poll(() => findInner('Clear')).toBeDefined());
         findInner('Clear')?.click();

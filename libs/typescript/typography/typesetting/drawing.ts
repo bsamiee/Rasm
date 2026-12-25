@@ -22,13 +22,13 @@ class Drawing extends Data.Class<{ readonly items: readonly Item[] }> {
 
     place(origin: Point, y: 'up' | 'down' = 'up') {
         const sign = { up: 1, down: -1 }[y];
-        const moved = (point: Point) => Point.of(origin.x + point.x, origin.y + sign * point.y);
+        const movePoint = (point: Point) => Point.of(origin.x + point.x, origin.y + sign * point.y);
         return new Drawing({
             items: this.items.map(
                 Item.$match({
-                    Glyphs: (item) => Item.Glyphs({ ...item, glyphs: item.glyphs.map((glyph) => ({ ...glyph, ...moved(Point.of(glyph.x, glyph.y)), scale: Point.of(glyph.scale.x, sign * glyph.scale.y) })) }),
+                    Glyphs: (item) => Item.Glyphs({ ...item, glyphs: item.glyphs.map((glyph) => ({ ...glyph, ...movePoint(Point.of(glyph.x, glyph.y)), scale: Point.of(glyph.scale.x, sign * glyph.scale.y) })) }),
                     Rule: ({ box }) => Item.Rule({ box: Box.fromBounds({ minX: origin.x + box.minX, maxX: origin.x + box.maxX, minY: origin.y + sign * box.minY, maxY: origin.y + sign * box.maxY }) }),
-                    Shape: ({ path }) => Item.Shape({ path: path.map(moved) }),
+                    Shape: ({ path }) => Item.Shape({ path: path.map(movePoint) }),
                 }),
             ),
         });

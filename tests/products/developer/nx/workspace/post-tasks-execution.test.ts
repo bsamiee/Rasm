@@ -103,8 +103,8 @@ describe('postTasksExecution', () => {
             ],
             { argv: ['node', 'nx', 'run-many', '-t', 'build,test'] },
         );
-        const sent = (path: string) => collector.get(path) ?? [];
-        const exports = Schema.decodeUnknownSync(Schema.NonEmptyArray(Metrics))(sent('/v1/metrics')).map(({ resourceMetrics: [held] }) => held);
+        const payloads = (path: string) => collector.get(path) ?? [];
+        const exports = Schema.decodeUnknownSync(Schema.NonEmptyArray(Metrics))(payloads('/v1/metrics')).map(({ resourceMetrics: [payload] }) => payload);
         const metrics = Array.groupBy(
             exports.flatMap(({ scopeMetrics }) => scopeMetrics[0].metrics),
             Struct.get('name'),
@@ -112,7 +112,7 @@ describe('postTasksExecution', () => {
         const values = (name: string, ...keys: readonly string[]) => {
             const deltas = (metrics[name] ?? []).flatMap(({ unit, sum, histogram }) => Array.fromNullishOr(sum ?? histogram).map((points) => ({ unit, ...points })));
             const points = Array.groupBy(deltas.flatMap(Struct.get('dataPoints')), ({ attributes }) => keys.map((key) => label(read(attributes)[key])).join(' '));
-            return { unit: deltas[0]?.unit, temporality: deltas[0]?.aggregationTemporality, points: Record.map(points, (held) => Number.sumAll(held.map((point) => point.asDouble ?? point.sum ?? 0))) };
+            return { unit: deltas[0]?.unit, temporality: deltas[0]?.aggregationTemporality, points: Record.map(points, (dataPoints) => Number.sumAll(dataPoints.map((point) => point.asDouble ?? point.sum ?? 0))) };
         };
 
         expect(printed.mock.calls).toStrictEqual([]);
@@ -121,10 +121,10 @@ describe('postTasksExecution', () => {
         expect(values('nx.task.duration', 'nx.task.target')).toStrictEqual({ unit: 's', temporality: 1, points: { build: 5, serve: 1.5, test: 2, check: 0 } });
         expect(values('nx.run.duration', 'nx.run.outcome')).toStrictEqual({ unit: 's', temporality: 1, points: { failure: 60 } });
 
-        const spans = sent('/v1/traces').flatMap((body) => Schema.decodeUnknownSync(Traces)(body).resourceSpans[0].scopeSpans.flatMap(Struct.get('spans')));
+        const spans = payloads('/v1/traces').flatMap((body) => Schema.decodeUnknownSync(Traces)(body).resourceSpans[0].scopeSpans.flatMap(Struct.get('spans')));
         const root = spans.find(({ name }) => name === 'nx build test');
         const children = spans.filter(({ spanId }) => spanId !== root?.spanId);
-        const records = sent('/v1/logs').flatMap((body) => Schema.decodeUnknownSync(Logs)(body).resourceLogs[0].scopeLogs.flatMap(Struct.get('logRecords')));
+        const records = payloads('/v1/logs').flatMap((body) => Schema.decodeUnknownSync(Logs)(body).resourceLogs[0].scopeLogs.flatMap(Struct.get('logRecords')));
 
         expect(read(root?.attributes ?? [])).toMatchObject({ 'nx.run.outcome': 'failure', 'process.working_directory': workspace.root });
         expect(children.map(({ name, parentSpanId }) => [name, parentSpanId])).toStrictEqual(['build', 'build', 'build', 'build', 'serve', 'test', 'check', 'build', 'build'].map((name) => [name, root?.spanId]));

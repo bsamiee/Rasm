@@ -19,9 +19,9 @@ it.layer(layer, { excludeTestServices: true })('UxpHost', (suite) => {
         'decodes the host module require resolves by name through the given schema, and refuses a name it resolves none for',
         Effect.fnUntraced(function* () {
             vi.stubGlobal('require', fakeRequire({ indesign: { app: { version: '21.2' } } }));
-            const [loaded, refused] = yield* Effect.all([UxpHost.require('indesign', Schema.Struct({ app: Schema.Struct({ version: Schema.String }) })), Effect.flip(UxpHost.require('photoshop', Schema.String))]);
-            assert.instanceOf(refused, ObjectModelError);
-            assert.deepStrictEqual([loaded, refused.reason], [{ app: { version: '21.2' } }, { _tag: 'Refused' }]);
+            const [module, refusal] = yield* Effect.all([UxpHost.require('indesign', Schema.Struct({ app: Schema.Struct({ version: Schema.String }) })), Effect.flip(UxpHost.require('photoshop', Schema.String))]);
+            assert.instanceOf(refusal, ObjectModelError);
+            assert.deepStrictEqual([module, refusal.reason], [{ app: { version: '21.2' } }, { _tag: 'Refused' }]);
         }),
     );
 
@@ -31,11 +31,11 @@ it.layer(layer, { excludeTestServices: true })('UxpHost', (suite) => {
             yield* fakeUxpRuntime();
             const { address } = yield* HttpRouter.serve(HttpRouter.add('GET', '/tones', HttpServerResponse.json({ tones: 3 })), { disableLogger: true, disableListenLog: true }).pipe(Layer.provideMerge(layerTest), Layer.build, Effect.map(Context.get(HttpServer.HttpServer)));
             assertTrue(NetAddress.isInetAddress(address), 'the web service listens on a loopback address');
-            const answered = yield* HttpClient.get(`http://127.0.0.1:${address.port}/tones`).pipe(
+            const body = yield* HttpClient.get(`http://127.0.0.1:${address.port}/tones`).pipe(
                 Effect.flatMap(({ json }) => json),
                 Effect.provide(UxpHost.layer),
             );
-            assert.deepStrictEqual(answered, { tones: 3 });
+            assert.deepStrictEqual(body, { tones: 3 });
         }),
     );
 
@@ -44,9 +44,9 @@ it.layer(layer, { excludeTestServices: true })('UxpHost', (suite) => {
         Effect.fnUntraced(function* () {
             yield* fakeUxpRuntime();
             vi.spyOn(process.hrtime, 'bigint').mockReturnValue(Function.cast<number, bigint>(5));
-            const [wall, first, second] = yield* Effect.all([Clock.currentTimeNanos, Clock.monotonicTimeNanos, Effect.delay(Clock.monotonicTimeNanos, '2 millis')]).pipe(Effect.provide(UxpHost.layer));
+            const [wall, start, end] = yield* Effect.all([Clock.currentTimeNanos, Clock.monotonicTimeNanos, Effect.delay(Clock.monotonicTimeNanos, '2 millis')]).pipe(Effect.provide(UxpHost.layer));
             assert.isBelow(Math.abs(Number(wall / 1_000_000n) - (yield* Clock.currentTimeMillis)), 5000);
-            assert.isTrue(second - first >= 1_000_000n);
+            assert.isTrue(end - start >= 1_000_000n);
         }),
     );
 });

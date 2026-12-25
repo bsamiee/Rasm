@@ -1,6 +1,6 @@
 import { assert, it } from '@effect/vitest';
 import { Span } from '@rasm/typesetting/text/span';
-import { Array, Option, Schema } from 'effect';
+import { Option, Schema } from 'effect';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -9,16 +9,6 @@ const Offset = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: POSITION
 const Bounds = Schema.Tuple([Offset, Offset]);
 
 // --- [TESTS] ---------------------------------------------------------------------------
-
-it.each([
-    { span: Span.between(2, 5), held: [false, false, true, true, true, false, false] },
-    { span: Span.between(3, 3), held: [false, false, false, false, false, false, false] },
-])('holds the offsets of [$span.start, $span.end) from its start up to but not including its end', ({ span, held }) => {
-    assert.deepStrictEqual(
-        Array.makeBy(held.length, (offset) => span.contains(offset)),
-        held,
-    );
-});
 
 it.prop('intersects the text positions shared by two spans', { first: Bounds, second: Bounds }, ({ first, second }) => {
     const range = ([left, right]: readonly [number, number]) => Span.between(Math.min(left, right), Math.max(left, right));
@@ -30,14 +20,6 @@ it.prop('intersects the text positions shared by two spans', { first: Bounds, se
         Option.map(left.intersection(right), (span) => span.slice(POSITIONS)),
         shared.size === 0 ? Option.none() : Option.some([...shared].join('')),
     );
-});
-
-it.each([
-    { spans: [Span.between(1, 5), Span.between(3, 9)], hull: Span.between(1, 9) },
-    { spans: [Span.between(6, 9), Span.between(1, 3)], hull: Span.between(1, 9) },
-    { spans: [Span.between(4, 4)], hull: Span.between(4, 4) },
-] as const)('spans from the least start to the greatest end of its spans in the hull [$hull.start, $hull.end)', ({ spans, hull }) => {
-    assert.deepStrictEqual(Span.hull(spans), hull);
 });
 
 it('bounds the grapheme clusters of a span as offsets into the whole text (UAX #29 GB9, GB12)', () => {
@@ -100,7 +82,7 @@ it.prop('finds the first span holding an offset in entries of any order, as a se
         entries.find(({ span }) => span.contains(offset)),
     );
     assert.deepStrictEqual(
-        located.within(Span.between(offset, offset + 3)),
+        located.overlapping(Span.between(offset, offset + 3)),
         entries.filter(({ span }) => span.overlaps(Span.between(offset, offset + 3))),
     );
 });

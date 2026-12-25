@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { basename, join, posix } from 'node:path';
 import { Comparison } from '@rasm/benchmark/comparison';
 import python from '@rasm/nx-python';
-import { bench } from '@rasm/nx-python/executors/bench/executor';
+import { benchExecutor } from '@rasm/nx-python/executors/bench/executor';
 import { Record, Schema } from 'effect';
 import { expect } from 'vitest';
 import { test } from '#/uv-workspace';
@@ -40,7 +40,7 @@ test.concurrent.for([
     workspace.nested(task).commands({ uv: `printf '%s\t%s|%s|%s|%s|%s\n' "$PWD" "$VECLIB_MAXIMUM_THREADS" "$OMP_NUM_THREADS" "$OPENBLAS_NUM_THREADS" "$PYTHONHASHSEED" "$CUSTOM" >> '${transcript}'\nPATH="\${PATH#*:}" exec uv "$@"` });
     workspace.committed();
 
-    await expect(workspace.execute(bench, task, { alpha: 0.5, minPairs: 1, tailRatio: 0, ...overrides })).resolves.toMatchObject({ success: true });
+    await expect(workspace.execute(benchExecutor, task, { alpha: 0.5, minPairs: 1, tailRatio: 0, ...overrides })).resolves.toMatchObject({ success: true });
 
     const { base, head } = Schema.decodeSync(Comparison.Json)(readFileSync(join(workspace.root, '.artifacts/pytest-benchmark/library/library.bench.json'), 'utf-8'));
 

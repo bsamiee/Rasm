@@ -37,14 +37,7 @@ const menuValue = 'menu';
 const isCollapsed = Schema.is(Layout.pick(['collapsed']));
 
 const ToolbarState = decorate(
-    Html.component({
-        name: 'Toolbar',
-        props: Schema.Struct({ toolbar: ToolbarProps, menuValues: Schema.Array(Schema.String), collapsible: Schema.Boolean }),
-        model: Schema.Struct({ layout: Layout }),
-        message: Overflow.Message,
-        reads: { locale: { provider: LocaleProvider, optional: true } },
-        restore: false,
-    }).make({
+    Html.component({ name: 'Toolbar', props: Schema.Struct({ toolbar: ToolbarProps, menuValues: Schema.Array(Schema.String), collapsible: Schema.Boolean }), model: Schema.Struct({ layout: Layout }), message: Overflow.Message, reads: { locale: { provider: LocaleProvider, optional: true } }, restore: false }).make({
         init: () => ({ layout: 'full' }),
         update: { Arranged: ($, { layout }) => $.set({ layout: isCollapsed(layout) ? layout : 'full' }), Fitted: ($) => $.model },
         parts: (p, { layout }) => {
@@ -113,14 +106,7 @@ const ActionToolbar = <Msg, R = never>(h: Html.H<Msg>, { key, label, axis = 'inl
                     key: menuValue,
                     label: toolbar.words.actions,
                     actions: menuTools.flatMap(({ menuActions }) => menuActions),
-                    trigger: ActionButton(h, {
-                        variant: 'ghost',
-                        ...styles,
-                        shape: 'square',
-                        label: toolbar.words.actions,
-                        leading: h.span.attrs({ part: 'menuEllipsis', 'aria-hidden': 'true' }),
-                        element: toolbar.button({ element: h.button.key(menuValue).attr('data-collapse-menu', ''), value: menuValue }),
-                    }),
+                    trigger: ActionButton(h, { variant: 'ghost', ...styles, shape: 'square', label: toolbar.words.actions, leading: h.span.attrs({ class: 'part-menuEllipsis', 'aria-hidden': 'true' }), element: toolbar.button({ element: h.button.key(menuValue).attr('data-collapse-menu', ''), value: menuValue }) }),
                 });
             return toolbar
                 .root(h.div.attrs({ 'aria-label': label, 'data-grows': grows === undefined ? undefined : '', style: grows === undefined ? undefined : `--grows: ${grows}` }))

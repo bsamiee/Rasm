@@ -288,8 +288,8 @@ layer(server, { excludeTestServices: true, concurrent: true })('ClickHouse', (sh
                 const { container } = yield* Server;
                 const lines = yield* Queue.unbounded<unknown>();
                 const logging = Layer.merge(Logger.layer([Logger.make(({ logLevel, fiber }) => Queue.offerUnsafe(lines, [logLevel, fiber.getRef(References.CurrentLogAnnotations)['module']]))]), Layer.succeed(References.MinimumLogLevel, 'Debug'));
-                const refused = yield* SqlClient.SqlClient.use((sql) => sql`SELECT missing`).pipe(Effect.flip, Effect.provide(Layer.provide(Clickhouse.layer(container.getClientOptions()), logging)));
-                assert.deepStrictEqual<unknown>({ refused: clickhouse.fault(refused), lines: yield* Queue.clear(lines) }, { refused: '47', lines: [['Debug', 'Connection']] });
+                const failure = yield* SqlClient.SqlClient.use((sql) => sql`SELECT missing`).pipe(Effect.flip, Effect.provide(Layer.provide(Clickhouse.layer(container.getClientOptions()), logging)));
+                assert.deepStrictEqual<unknown>({ failure: clickhouse.fault(failure), lines: yield* Queue.clear(lines) }, { failure: '47', lines: [['Debug', 'Connection']] });
             }),
         );
 
@@ -348,7 +348,7 @@ layer(server, { excludeTestServices: true, concurrent: true })('ClickHouse', (sh
                 const failed = yield* Effect.flip(Database.make({ tables: [peopleLabelRetyped] }).reconcile());
                 const left = yield* sql`SELECT * FROM people`;
                 yield* Database.make({ tables: [people] }).reconcile();
-                assert.deepStrictEqual({ failed: clickhouse.fault(failed), left, settled: yield* Effect.all({ tables: clickhouse.tables, stored: sql`SELECT * FROM people` }) }, { failed: '6', left: [row], settled: { tables: ['people'], stored: [row] } });
+                assert.deepStrictEqual({ failed: clickhouse.fault(failed), left, recovered: yield* Effect.all({ tables: clickhouse.tables, stored: sql`SELECT * FROM people` }) }, { failed: '6', left: [row], recovered: { tables: ['people'], stored: [row] } });
             }),
         );
 

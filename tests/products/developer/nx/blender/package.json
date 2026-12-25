@@ -4,7 +4,8 @@
     "description": "@rasm/nx-blender tests for Blender extension projects, targets, task inputs, executors, and release version actions",
     "type": "module",
     "imports": {
-        "#/*": "./*.ts"
+        "#/*": "./*.ts",
+        "#/global-setup": "@rasm/testing-nx/package-stores"
     },
     "devDependencies": {
         "@effect/platform-node": "catalog:",

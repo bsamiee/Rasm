@@ -7,7 +7,7 @@ const PRIVATE = 0xe0_00;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-interface Held {
+interface Value {
     readonly type: string;
     readonly value: string;
     readonly readonly?: boolean;
@@ -23,8 +23,8 @@ interface Settings {
     readonly running: boolean;
     readonly stopped: boolean;
     readonly frames: readonly { readonly file: string; readonly line: number; readonly type?: 'compiled'; readonly name?: string; readonly source?: string }[];
-    readonly properties: Record.ReadonlyRecord<string, Record.ReadonlyRecord<string, Held>>;
-    readonly evaluations: Record.ReadonlyRecord<string, Held | Thrown>;
+    readonly properties: Record.ReadonlyRecord<string, Record.ReadonlyRecord<string, Value>>;
+    readonly evaluations: Record.ReadonlyRecord<string, Value | Thrown>;
     readonly refusedLines: readonly number[];
     readonly syntaxError?: { readonly errorText: string; readonly line: number; readonly col1: number; readonly col2: number };
 }
@@ -34,7 +34,7 @@ class FakeExtendScriptDebugger {
     readonly specifier = 'indesign-20.064';
     readonly commands: Xml.Element[] = [];
     readonly launched = Promise.withResolvers<{ readonly source: string; readonly debug: number; readonly file: string }>();
-    readonly finished = Promise.withResolvers<Held | Thrown>();
+    readonly finished = Promise.withResolvers<Value | Thrown>();
     readonly closed = Promise.withResolvers<void>();
     readonly settings: Settings;
     frames: Settings['frames'];
@@ -57,7 +57,7 @@ class FakeExtendScriptDebugger {
             this.frame = 0;
             return Option.none<Xml.Element>();
         };
-        const answer = (outcome: Held | Thrown | undefined) => (outcome === undefined ? refuse('Cannot resolve reference') : Option.some(element('evalresult', { engine }, outcomeOf(outcome))));
+        const answer = (outcome: Value | Thrown | undefined) => (outcome === undefined ? refuse('Cannot resolve reference') : Option.some(element('evalresult', { engine }, outcomeOf(outcome))));
         const launch = async (command: Xml.Element, source: string, file: string) => {
             Xml.children(command, 'breakpoints').forEach(place);
             this.launched.resolve({ source, debug: Number(command.attributes['debug']), file });
@@ -77,9 +77,11 @@ class FakeExtendScriptDebugger {
                 return Option.fromUndefinedOr(this.frames[this.frame]).pipe(Option.map(frameOf));
             },
             'get-properties': ({ attributes: { object = '' } }) => {
-                const held = this.settings.properties[object] ?? this.settings.properties[`${this.frame}:${object}`];
+                const properties = this.settings.properties[object] ?? this.settings.properties[`${this.frame}:${object}`];
                 const receiver = object === '' || object === '$.global' ? [element('value', { type: 'Object', name: 'this', readonly: 'true' }, `[receiver of frame ${this.frame}]`)] : [];
-                return held === undefined ? refuse('Cannot resolve reference') : Option.some(element('properties', { object, engine }, ...receiver, ...Record.collect(held, (name, { type, value, readonly = false }) => element('property', { type, name, state: '', ...(readonly && { readonly: 'true' }) }, value))));
+                return properties === undefined
+                    ? refuse('Cannot resolve reference')
+                    : Option.some(element('properties', { object, engine }, ...receiver, ...Record.collect(properties, (name, { type, value, readonly = false }) => element('property', { type, name, state: '', ...(readonly && { readonly: 'true' }) }, value))));
             },
             eval: (command) => {
                 const source = Option.match(Xml.child(command, 'source'), { onNone: () => '', onSome: Xml.text });
@@ -126,9 +128,9 @@ class FakeExtendScriptDebugger {
             handler.handleDebugProtocolMessage(1, { sender, body });
         });
     }
-    stop({ engine = 'main', ...thrown }: Partial<Thrown> & { readonly engine?: string } = {}) {
+    stop({ engine = 'main', ...failure }: Partial<Thrown> & { readonly engine?: string } = {}) {
         this.frame = 0;
-        this.emit(print(this.#break({ engine }, this.frames, ...(thrown.error === undefined ? [] : [outcomeOf({ ...thrown, error: thrown.error })]))));
+        this.emit(print(this.#break({ engine }, this.frames, ...(failure.error === undefined ? [] : [outcomeOf({ ...failure, error: failure.error })]))));
     }
     sent(...names: readonly string[]) {
         return this.commands.filter(({ name }) => names.includes(name)).map(({ name, attributes }) => ({ name, attributes: { ...attributes } }));
@@ -152,7 +154,7 @@ const element = (name: string, attributes: Record.ReadonlyRecord<string, string 
     children: children.map((child) => (typeof child === 'string' ? shiftCharacters(child, /\p{Cc}/gv, PRIVATE) : child)),
 });
 const print = (root: Xml.Element) => shiftCharacters(Stream.fromIterable(Xml.toEvents(root)).pipe(Stream.pipeThroughChannel(Xml.encodeString()), Stream.mkString, Effect.runSync), /[\u{E000}-\u{E09F}]/gv, -PRIVATE);
-const outcomeOf = (outcome: Held | Thrown) => ('error' in outcome ? element('error', { id: outcome.id ?? 1, file: outcome.file ?? '', line: outcome.line ?? 0 }, outcome.error) : element('value', { type: outcome.type }, outcome.value));
+const outcomeOf = (outcome: Value | Thrown) => ('error' in outcome ? element('error', { id: outcome.id ?? 1, file: outcome.file ?? '', line: outcome.line ?? 0 }, outcome.error) : element('value', { type: outcome.type }, outcome.value));
 const frameOf = ({ file, line, type, name, source = '' }: Settings['frames'][number]) => element('frame', { file: encodeURI(file), line, type: type ?? 'script', ...(name !== undefined && { name }), engine: 'main' }, ...(type === undefined ? [element('source', {}, source)] : []));
 
 // --- [EXPORTS] -------------------------------------------------------------------------

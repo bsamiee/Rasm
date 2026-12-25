@@ -52,7 +52,7 @@ class Homography extends Schema.Class<Homography, { readonly brand: unique symbo
                     curves,
                     Array.every((curve) => isClearOfHorizon(curve.map((control) => [lift(this, { ...Point.fromTuple(control), w: 1 }).w, 0]))),
                 ).pipe(
-                    Option.flatMap((within) => Option.all({ start: this.apply(start), pieces: Option.all(within.slice(0, segments.length).map((curve) => split(this, curve, tolerance))) })),
+                    Option.flatMap((visible) => Option.all({ start: this.apply(start), pieces: Option.all(visible.slice(0, segments.length).map((curve) => split(this, curve, tolerance))) })),
                     Option.map((image) => ({ start: image.start, segments: Path.fromBeziers([image.pieces.flat()]).contours.flatMap(Struct.get('segments')), closed })),
                 ),
             ),
@@ -121,9 +121,9 @@ const square = (quad: Quad): Option.Option<Homography> =>
             const d2 = Point.subtract(p3, p2);
             const g = Point.cross(sum, d2) / Point.cross(d1, d2);
             const h = Point.cross(d1, sum) / Point.cross(d1, d2);
-            const across = Point.add(Point.subtract(p1, p0), Point.scale(p1, g));
-            const down = Point.add(Point.subtract(p3, p0), Point.scale(p3, h));
-            return decodeHomography({ a: across.x, b: across.y, c: down.x, d: down.y, e: p0.x, f: p0.y, g, h, i: 1 });
+            const horizontal = Point.add(Point.subtract(p1, p0), Point.scale(p1, g));
+            const vertical = Point.add(Point.subtract(p3, p0), Point.scale(p3, h));
+            return decodeHomography({ a: horizontal.x, b: horizontal.y, c: vertical.x, d: vertical.y, e: p0.x, f: p0.y, g, h, i: 1 });
         }),
     );
 

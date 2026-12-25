@@ -102,9 +102,10 @@ private func resigned(_ tool: FilePath, as identifier: String) async throws -> F
         expectNoDifference(entitlements.strings("team"), nil)
     }
 
-    @Test func refusesEntitlementsThatNestWithoutEnd() {
-        let nested = (0..<4096).reduce([String: Any]()) { inner, _ in ["inner": inner] }
-        #expect(throws: ApplicationError.invalidData) { try CodeSignature.Entitlements(nested) }
+    @Test func refusesEntitlementsThatNestPastTheirLimit() throws {
+        let nested = { (levels: Int) in (0..<levels).reduce([String: Any]()) { inner, _ in ["inner": inner] } }
+        expectNoDifference(Array(try CodeSignature.Entitlements(nested(128)).values.keys), ["inner"])
+        #expect(throws: ApplicationError.invalidData) { try CodeSignature.Entitlements(nested(129)) }
     }
 }
 

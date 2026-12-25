@@ -3,7 +3,7 @@ import { MathConstant } from '@rasm/harfbuzz/types';
 import { sampleFont } from '@rasm/testing/sample-font';
 import { formula } from '@rasm/typesetting/composition/formula';
 import { Drawing } from '@rasm/typesetting/drawing';
-import { Fonts } from '@rasm/typesetting/fonts';
+import { FontLoader } from '@rasm/typesetting/font/loader';
 import { Box } from '@rasm/vector/primitives/box';
 import { Array, Effect, Order, Record } from 'effect';
 
@@ -50,12 +50,12 @@ const MATH_FONT = sampleFont({
     ],
     tables: { MATH: [1, 0, 10, 0, 0, ...Record.toEntries(MathConstant).flatMap(([name, index]) => (index <= MathConstant.DISPLAY_OPERATOR_MIN_HEIGHT || index === MathConstant.RADICAL_DEGREE_BOTTOM_RAISE_PERCENT ? [MATH_CONSTANTS[name] ?? 0] : [MATH_CONSTANTS[name] ?? 0, 0]))] },
 });
-const MATH_FACE = Fonts.use((fonts) => fonts.open(MATH_FONT));
+const MATH_FACE = FontLoader.use((loader) => loader.open(MATH_FONT));
 const POSITION_ORDER = Order.Struct({ x: Order.Number, y: Order.Number });
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-it.layer(Fonts.layer, { excludeTestServices: true })('formula', (methods) => {
+it.layer(FontLoader.layer, { excludeTestServices: true })('formula', (methods) => {
     methods.effect.each([
         {
             layout: 'a display fraction',
@@ -232,14 +232,14 @@ it.layer(Fonts.layer, { excludeTestServices: true })('formula', (methods) => {
     );
 
     methods.effect.each([
-        { refused: 'an unknown element', mathml: '<mrow><mi>x</mi><mfraction><mn>1</mn><mn>2</mn></mfraction></mrow>', named: '<mfraction> of 2 children' },
-        { refused: 'a fraction of one part', mathml: '<mfrac><mn>1</mn></mfrac>', named: '<mfrac> of 1 children' },
-        { refused: 'a length without a unit', mathml: '<mspace width="wide"/>', named: 'width="wide" of <mspace>' },
+        { invalid: 'an unknown element', mathml: '<mrow><mi>x</mi><mfraction><mn>1</mn><mn>2</mn></mfraction></mrow>', subject: '<mfraction> of 2 children' },
+        { invalid: 'a fraction of one part', mathml: '<mfrac><mn>1</mn></mfrac>', subject: '<mfrac> of 1 children' },
+        { invalid: 'a length without a unit', mathml: '<mspace width="wide"/>', subject: 'width="wide" of <mspace>' },
     ])(
-        'refuses $refused by name in place of drawing something else',
-        Effect.fnUntraced(function* ({ mathml, named }) {
+        'refuses $invalid by name in place of drawing something else',
+        Effect.fnUntraced(function* ({ mathml, subject }) {
             const failure = yield* Effect.flip(formula(mathml, yield* MATH_FACE));
-            assert.deepStrictEqual([failure.reason._tag, failure.subject], ['Unsupported', named]);
+            assert.deepStrictEqual([failure.reason._tag, failure.subject], ['Unsupported', subject]);
         }),
     );
 });

@@ -514,12 +514,16 @@ const CodePane = (
             const documentTexts = yield* Queue.sliding<Text>(1);
             const emit = (event: Event) => Queue.offerUnsafe(events, event);
             const { value, documentId, paneId = '', language: initialLanguage } = initial;
-            const document = documentId === undefined ? new CodeDocument(value, history) : documents.getOrInsertComputed(documentId, () => new CodeDocument(value, history));
+            const document = Option.fromUndefinedOr(documentId).pipe(
+                Option.flatMap((id) => Option.fromUndefinedOr(documents.get(id))),
+                Option.getOrElse(() => new CodeDocument(value, history)),
+            );
+            Option.map(Option.fromUndefinedOr(documentId), (id) => documents.set(id, document));
             const field = node.querySelector<HTMLTextAreaElement>('textarea:focus');
             const settings = new Compartment();
             const languageSupport = new Compartment();
             const nonceExtensions = Array.fromNullishOr(node.ownerDocument.querySelector<HTMLElement>("meta[property='csp-nonce']")).map(({ nonce }) => EditorView.cspNonce.of(nonce));
-            const view = yield* document.attach(paneId, node.querySelector<HTMLElement>("[part~='CodeEditor-host']") ?? node, (text) => emit(EditorProps.Event.Updated({ value: text })), [
+            const view = yield* document.attach(paneId, node.querySelector<HTMLElement>('.part-CodeEditor-host') ?? node, (text) => emit(EditorProps.Event.Updated({ value: text })), [
                 keymap.of([{ key: 'Mod-Enter', run: () => emit(EditorProps.Event.Submitted()) }]),
                 nonceExtensions,
                 extensions({ language: initialLanguage, paneId }),

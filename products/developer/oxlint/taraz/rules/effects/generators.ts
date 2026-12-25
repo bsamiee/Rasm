@@ -61,10 +61,10 @@ const generators = defineRules(import.meta.url, {
         messages: { untraced: '`{{step}}` returns a value outside `Effect`, so the span is dropped. Apply this step after the traced `Effect.fn` call.' },
         uses: { Effect: ['fn'] },
         member: (member, program) => {
-            const named = Node.call(member);
-            const step = Node.call(named)?.arguments.at(-1);
-            const operation = program.made(step)?.callee;
-            const isNamed = typeof program.value(named?.arguments[0])?.value === 'string';
+            const call = Node.call(member);
+            const step = Node.call(call)?.arguments.at(-1);
+            const operation = program.construction(step)?.callee;
+            const isNamed = typeof program.value(call?.arguments[0])?.value === 'string';
             return step !== undefined && isNamed && program.is(operation, { Layer: /./v, Stream: /./v }) && !program.is(operation, RETURNS_EFFECT) && { node: step, messageId: 'untraced', data: { step: program.text(step) } };
         },
     },

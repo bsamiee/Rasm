@@ -7,7 +7,7 @@ import { samplePdf } from '#/sample-pdf';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const words = (passages: (typeof Comparison.Change.cases.Inserted.Type)['after']) => passages.map(({ page, words: held }) => [page, ...held.map(({ text }) => text)]);
+const words = (passages: (typeof Comparison.Change.cases.Inserted.Type)['after']) => passages.map(({ page, words: passageWords }) => [page, ...passageWords.map(({ text }) => text)]);
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -60,7 +60,7 @@ describe('document comparison', () => {
     it.effect(
         'bounds each separate pixel difference in points from the top left corner, outside the areas ignored',
         Effect.fnUntraced(function* () {
-            const [blank, marked] = yield* Effect.all([
+            const [blank, rectangles] = yield* Effect.all([
                 samplePdf({ width: 200, height: 200 }),
                 samplePdf({
                     width: 200,
@@ -71,8 +71,8 @@ describe('document comparison', () => {
                     },
                 }),
             ]);
-            const compared = yield* Stream.runCollect(Stream.fromIterable([blank, marked]).pipe(Stream.flatMap((after) => new Comparison({ before: blank, after }).pixels({ resolution: 144, antialiasing: true }))));
-            const partly = yield* Stream.runCollect(new Comparison({ before: blank, after: marked }).pixels({ resolution: 144, antialiasing: true, ignored: [Box.make({ x: 10, y: 30, width: 50, height: 40 }), Box.make({ x: 150, y: 140, width: 400, height: 30 })] }));
+            const compared = yield* Stream.runCollect(Stream.fromIterable([blank, rectangles]).pipe(Stream.flatMap((after) => new Comparison({ before: blank, after }).pixels({ resolution: 144, antialiasing: true }))));
+            const partly = yield* Stream.runCollect(new Comparison({ before: blank, after: rectangles }).pixels({ resolution: 144, antialiasing: true, ignored: [Box.make({ x: 10, y: 30, width: 50, height: 40 }), Box.make({ x: 150, y: 140, width: 400, height: 30 })] }));
             assert.deepStrictEqual(partly.filter(Comparison.PageDifference.guards.Compared).map(Struct.pick(['mismatchedPixels', 'regions'])), [{ mismatchedPixels: 4 * 20 * 30, regions: [Box.make({ x: 130, y: 140, width: 20, height: 30 })] }]);
             assert.deepStrictEqual(compared.filter(Comparison.PageDifference.guards.Compared).map(Struct.pick(['mismatchedPixels', 'regions'])), [
                 { mismatchedPixels: 0, regions: [] },

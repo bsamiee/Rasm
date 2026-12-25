@@ -1,16 +1,16 @@
 {
     "executors": {
-        "bench": { "implementation": "./dist/executors/bench/executor#bench", "schema": "./executors/bench/schema.json", "description": "Runs a benchmark harness against a checkout of the merge base, or alone under one of its profiles" },
+        "bench": { "implementation": "./dist/executors/bench/executor#benchExecutor", "schema": "./executors/bench/schema.json", "description": "Runs a benchmark harness against a checkout of the merge base, or alone under one of its profiles" },
         "build": {
-            "implementation": "./dist/executors/build/executor#build",
-            "batchImplementation": "./dist/executors/build/executor#build",
+            "implementation": "./dist/executors/build/executor#buildExecutor",
+            "batchImplementation": "./dist/executors/build/executor#buildExecutor",
             "preferBatch": true,
             "schema": "./executors/build/schema.json",
             "description": "Checks the files of each batched project under every runtime whose config lists them, sharing a compiler process per solution and compiler and reading dependencies through their declarations"
         },
-        "pack": { "implementation": "./dist/executors/pack/executor#pack", "schema": "./executors/pack/schema.json", "description": "Packs a workspace package into a tarball using the workspace package manager" },
+        "pack": { "implementation": "./dist/executors/pack/executor#packExecutor", "schema": "./executors/pack/schema.json", "description": "Packs a workspace package into a tarball using the workspace package manager" },
         "upgrade": {
-            "implementation": "./dist/executors/upgrade/executor#upgrade",
+            "implementation": "./dist/executors/upgrade/executor#upgradeExecutor",
             "schema": "./executors/upgrade/schema.json",
             "description": "Moves exact versions in catalogs and package manifests, npm: aliases included, to the highest undeprecated dist-tag head or supported version published since with every exactly pinned dependency published, stable before prerelease, carrying each move into caret floors of other catalogs, versioned override parents, patched dependency keys and their patch files, those of packages a moved one pins included, and exact pins of tracked npm lockfile projects outside the workspace, reads supported versions from the release its package moves to in a folder of its own, moves supported-limited names and the aligned groups holding them against those, then runs the lock commands and refreshes the outside npm lockfiles"
         }

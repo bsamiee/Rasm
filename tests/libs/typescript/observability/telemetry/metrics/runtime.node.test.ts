@@ -11,7 +11,7 @@ import { Array, ByteSize, Cause, Effect, Layer, Logger, Metric, PlatformError, Q
 
 const isMajorCollection = Schema.is(Schema.Struct({ detail: Schema.Struct({ kind: Schema.Literal(constants.NODE_PERFORMANCE_GC_MAJOR) }) }));
 
-const collected = Effect.map(Metric.snapshot, (entries) =>
+const readMetrics = Effect.map(Metric.snapshot, (entries) =>
     entries.flatMap((entry) => {
         const { unit: _, ...attributes } = entry.attributes ?? {};
         return entry.type === 'Counter' || entry.type === 'Gauge' ? [{ id: entry.id, attributes, value: entry.type === 'Counter' ? entry.state.count : entry.state.value }] : [];
@@ -20,13 +20,13 @@ const collected = Effect.map(Metric.snapshot, (entries) =>
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const transfer = { bytes: ByteSize.bytes(1200), packets: 10, errors: 1, dropped: 2 };
+const transfer = { bytes: ByteSize.bytes(1200), packets: 10, errors: 1, drops: 2 };
 const statistics: SystemStatistics['Service'] = {
     interfaces: Effect.succeed([{ name: 'en0', traffic: { receive: transfer, transmit: { ...transfer, bytes: ByteSize.bytes(3400) } } }]),
     memory: Effect.succeed({ available: ByteSize.bytes(4096), paging: { faults: 101, majorFaults: 7, swapins: 44, swapouts: 55 } }),
     process: Effect.succeed({ threads: 17, virtual: ByteSize.bytes(8192), descriptors: 19, disk: { read: ByteSize.bytes(500), write: ByteSize.bytes(900) } }),
 };
-const only = { fibers: false, process: false, heap: false, resources: false, eventLoop: false, garbageCollection: false } as const;
+const allDisabled = { fibers: false, process: false, heap: false, resources: false, eventLoop: false, garbageCollection: false } as const;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -37,7 +37,7 @@ layer(
     it.effect(
         'names system statistics by the semantic conventions, minor faults apart from major ones',
         Effect.fnUntraced(function* () {
-            const rows = yield* collected.pipe(Effect.provide(runtimeMetrics({ ...only, process: true, system: true })), Effect.provideService(SystemStatistics, statistics));
+            const rows = yield* readMetrics.pipe(Effect.provide(runtimeMetrics({ ...allDisabled, process: true, system: true })), Effect.provideService(SystemStatistics, statistics));
             const received = { 'network.interface.name': 'en0', 'network.io.direction': 'receive' };
             assert.includeDeepMembers(rows, [
                 { id: 'process.thread.count', attributes: {}, value: 17 },
@@ -57,13 +57,13 @@ layer(
     );
 
     it.effect.each([
-        { chosen: { resources: true }, expected: ['v8js.resource.active'] },
-        { chosen: { heap: true }, expected: ['v8js.memory.heap.space.available_size', 'v8js.memory.heap.space.physical_size', 'v8js.memory.heap.space.size', 'v8js.memory.heap.used'] },
-        { chosen: {}, expected: [] },
+        { enabledMetrics: { resources: true }, expected: ['v8js.resource.active'] },
+        { enabledMetrics: { heap: true }, expected: ['v8js.memory.heap.space.available_size', 'v8js.memory.heap.space.physical_size', 'v8js.memory.heap.space.size', 'v8js.memory.heap.used'] },
+        { enabledMetrics: {}, expected: [] },
     ])(
-        'reads $expected alone where a program chooses $chosen',
-        Effect.fnUntraced(function* ({ chosen, expected }) {
-            const rows = yield* collected.pipe(Effect.provide(Layer.provide(runtimeMetrics({ ...only, ...chosen }), SystemStatistics.layer)));
+        'reads $expected alone where a program chooses $enabledMetrics',
+        Effect.fnUntraced(function* ({ enabledMetrics, expected }) {
+            const rows = yield* readMetrics.pipe(Effect.provide(Layer.provide(runtimeMetrics({ ...allDisabled, ...enabledMetrics }), SystemStatistics.layer)));
             assert.deepStrictEqual(Array.dedupe(rows.map(({ id }) => id)).toSorted(), expected);
         }),
     );
@@ -71,24 +71,24 @@ layer(
     it.effect(
         'keeps the figures Node itself holds when a system statistic fails, and names the failure',
         Effect.fnUntraced(function* () {
-            const failed = Effect.fail(PlatformError.systemError({ _tag: 'PermissionDenied', module: 'SystemStatistics', method: 'process' }));
-            const logged = yield* Queue.unbounded<string>();
-            const logger = Logger.layer([Logger.make(({ cause }) => Queue.offerUnsafe(logged, Cause.pretty(cause)))]);
-            const rows = yield* collected.pipe(Effect.provide(Layer.provideMerge(runtimeMetrics({ ...only, process: true }), logger)), Effect.provideService(SystemStatistics, { ...statistics, process: failed }));
+            const failure = Effect.fail(PlatformError.systemError({ _tag: 'PermissionDenied', module: 'SystemStatistics', method: 'process' }));
+            const loggedCauses = yield* Queue.unbounded<string>();
+            const logger = Logger.layer([Logger.make(({ cause }) => Queue.offerUnsafe(loggedCauses, Cause.pretty(cause)))]);
+            const rows = yield* readMetrics.pipe(Effect.provide(Layer.provideMerge(runtimeMetrics({ ...allDisabled, process: true }), logger)), Effect.provideService(SystemStatistics, { ...statistics, process: failure }));
             assert.deepStrictEqual(
                 Array.dedupe(rows.filter(({ value }) => value > 0).map(({ id }) => id))
                     .filter((id) => /cpu|descriptor|memory|thread|uptime/v.test(id))
                     .toSorted(),
                 ['process.cpu.time', 'process.memory.usage', 'process.uptime'],
             );
-            assert.include(yield* Queue.take(logged), 'PermissionDenied: SystemStatistics.process');
+            assert.include(yield* Queue.take(loggedCauses), 'PermissionDenied: SystemStatistics.process');
         }),
     );
 
     it.effect(
         'reads V8 heap spaces and the event loop, whose delays start empty',
         Effect.fnUntraced(function* () {
-            const rows = yield* collected.pipe(Effect.provide(Layer.provide(runtimeMetrics({ garbageCollection: false }), SystemStatistics.layer)));
+            const rows = yield* readMetrics.pipe(Effect.provide(Layer.provide(runtimeMetrics({ garbageCollection: false }), SystemStatistics.layer)));
             assert.strictEqual(rows.filter(({ id }) => id === 'v8js.memory.heap.used').length, getHeapSpaceStatistics().length);
             const values = Record.fromIterableWith(rows, ({ id, value }) => [id, value]);
             assert.include(values, { 'nodejs.eventloop.delay.min': 0, 'nodejs.eventloop.delay.p99': 0 });
@@ -108,19 +108,19 @@ layer(
                         server.close(() => resume(Effect.void));
                     }),
             );
-            yield* runtimeMetrics({ ...only, resources: true }).pipe(Layer.provide(SystemStatistics.layer), Layer.build);
-            const servers = Effect.map(collected, (rows) => rows.filter(({ attributes }) => attributes['v8js.resource.type'] === 'TCPServerWrap').reduce((sum, { value }) => sum + Number(value), 0));
-            const before = yield* servers;
-            const during = yield* Effect.all([listen, listen, listen]).pipe(Effect.andThen(servers), Effect.andThen(servers), Effect.scoped);
-            assert.strictEqual(during - before, 3);
-            assert.strictEqual(yield* Effect.andThen(Effect.yieldNow, servers).pipe(Effect.repeat({ until: (count) => count === before })), before);
+            yield* runtimeMetrics({ ...allDisabled, resources: true }).pipe(Layer.provide(SystemStatistics.layer), Layer.build);
+            const servers = Effect.map(readMetrics, (rows) => rows.filter(({ attributes }) => attributes['v8js.resource.type'] === 'TCPServerWrap').reduce((sum, { value }) => sum + Number(value), 0));
+            const initialCount = yield* servers;
+            const openCount = yield* Effect.all([listen, listen, listen]).pipe(Effect.andThen(servers), Effect.andThen(servers), Effect.scoped);
+            assert.strictEqual(openCount - initialCount, 3);
+            assert.strictEqual(yield* Effect.andThen(Effect.yieldNow, servers).pipe(Effect.repeat({ until: (count) => count === initialCount })), initialCount);
         }),
     );
 
     it.effect(
         'times each collection in seconds by its type',
         Effect.fnUntraced(function* () {
-            yield* runtimeMetrics({ ...only, garbageCollection: undefined }).pipe(Layer.provide(SystemStatistics.layer), Layer.build);
+            yield* runtimeMetrics({ ...allDisabled, garbageCollection: undefined }).pipe(Layer.provide(SystemStatistics.layer), Layer.build);
             yield* Effect.callback<void>((resume) => {
                 const observer = new PerformanceObserver((batch) =>
                     batch

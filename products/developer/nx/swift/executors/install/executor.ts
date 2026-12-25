@@ -14,12 +14,12 @@ const APPLICATIONS = PathFilter.select(['**/*.app', PathFilter.exclude('**/*.app
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-const install = executor(
+const installExecutor = executor(
     Schema.Struct({
-        runs: executor.defaulted(
+        commands: executor.withDefault(
             Schema.Array(
                 Schema.Struct({
-                    run: Schema.NonEmptyArray(Schema.String).annotate({ description: 'xcodebuild install invocation without its OBJROOT, SYMROOT, DSTROOT, and DWARF_DSYM_FOLDER_PATH' }),
+                    command: Schema.NonEmptyArray(Schema.String).annotate({ description: 'xcodebuild install invocation without its OBJROOT, SYMROOT, DSTROOT, and DWARF_DSYM_FOLDER_PATH' }),
                     folder: Schema.optionalKey(Schema.String).annotate({ description: 'Folder the invocation builds in, keeping its intermediates between runs and writing its products afresh, relative to the workspace root' }),
                 }),
             ),
@@ -27,12 +27,12 @@ const install = executor(
             'xcodebuild invocations whose applications are installed at their paths below DSTROOT',
         ),
         symbols: Schema.optionalKey(Schema.String).annotate({ description: 'Folder the dSYM of each installed application is copied into, replacing the one there' }),
-        products: executor.defaulted(
+        products: executor.withDefault(
             Schema.Array(
                 Schema.Struct({
-                    run: Schema.NonEmptyArray(Schema.String).annotate({ description: 'swift build invocation writing the product' }),
+                    command: Schema.NonEmptyArray(Schema.String).annotate({ description: 'swift build invocation writing the product' }),
                     sign: Schema.NonEmptyArray(Schema.String).annotate({ description: 'codesign invocation without its --sign <identity> and file' }),
-                    product: Schema.String.annotate({ description: 'Executable product to install' }),
+                    name: Schema.String.annotate({ description: 'Executable product to install' }),
                     executable: Schema.String.annotate({ description: 'Built executable path relative to the workspace root' }),
                 }),
             ),
@@ -41,39 +41,39 @@ const install = executor(
         ),
         dryRun: executor.dryRun,
     }).annotate({ description: 'Installs signed SwiftPM executables and Xcode applications with their matching debug symbols, refreshes bundled LaunchAgents, and reports applications awaiting relaunch' }),
-    function* ({ runs, symbols, products, dryRun, __unparsed__: words }, { root }) {
-        yield* dryRun ? Cause.done([...runs.map(({ run }) => `would run: ${CommandLine.display([...run, ...words])}`), ...products.map(({ run, product }) => `would build and install ${product}: ${CommandLine.display([...run, ...words])}`)].join('\n')) : Effect.void;
+    function* ({ commands, symbols, products, dryRun, __unparsed__: words }, { root }) {
+        yield* dryRun ? Cause.done([...commands.map(({ command }) => `would run: ${CommandLine.display([...command, ...words])}`), ...products.map(({ command, name }) => `would build and install ${name}: ${CommandLine.display([...command, ...words])}`)].join('\n')) : Effect.void;
         const delivery = yield* Effect.promise(() => import('@rasm/nx/delivery/install'));
         const shell = { cwd: root, stdin: 'inherit', stdout: 'inherit', stderr: 'inherit' } as const;
-        const commands = yield* Effect.forEach(
+        const builtProducts = yield* Effect.forEach(
             products,
-            Effect.fnUntraced(function* ({ run, product, executable, sign }) {
-                yield* runDeveloperTool([...run, ...words], shell);
-                return { source: resolve(root, executable), destination: join(homedir(), '.local', 'bin', product), sign };
+            Effect.fnUntraced(function* ({ command, name, executable, sign }) {
+                yield* runDeveloperTool([...command, ...words], shell);
+                return { source: resolve(root, executable), destination: join(homedir(), '.local', 'bin', name), sign };
             }),
         );
-        const executables = commands.map(({ source, destination }) => [source, destination] as const);
-        const signers = new Map(commands.map(({ sign, destination }) => [destination, sign]));
+        const executables = builtProducts.map(({ source, destination }) => [source, destination] as const);
+        const signers = new Map(builtProducts.map(({ sign, destination }) => [destination, sign]));
         const signProduct = (staged: string, destination: string) => UndefinedOr.match(signers.get(destination), { onUndefined: () => Effect.void, onDefined: (sign) => runProcess([...sign, '--sign', 'Apple Development', staged], { cwd: root }).pipe(Effect.asVoid) });
-        yield* Array.match(runs, {
+        yield* Array.match(commands, {
             onEmpty: () => (Array.isReadonlyArrayNonEmpty(executables) ? delivery.install(executables, signProduct) : Effect.void),
             onNonEmpty: Effect.fnUntraced(function* () {
-                const native = yield* Effect.cached(Effect.promise(() => import('@rasm/darwin/launchd')).pipe(Effect.flatMap(({ Launchd }) => Effect.map(Layer.build(Launchd.layer), Context.get(Launchd)))));
+                const loadLaunchd = yield* Effect.cached(Effect.promise(() => import('@rasm/darwin/launchd')).pipe(Effect.flatMap(({ Launchd }) => Effect.map(Layer.build(Launchd.layer), Context.get(Launchd)))));
                 const fs = yield* FileSystem.FileSystem;
-                const folders = Array.dedupe(runs.flatMap(({ folder }) => Array.fromNullishOr(folder)).map((at) => resolve(root, at))).toSorted();
-                yield* Effect.forEach(folders, (at) => NxRuntime.lock(`${at}.lock`), { discard: true });
+                const folders = Array.dedupe(commands.flatMap(({ folder }) => Array.fromNullishOr(folder)).map((path) => resolve(root, path))).toSorted();
+                yield* Effect.forEach(folders, (folder) => NxRuntime.lock(`${folder}.lock`), { discard: true });
                 const builds = yield* Effect.forEach(
-                    runs,
-                    Effect.fnUntraced(function* ({ run, folder: configured }, index) {
-                        const folder = yield* UndefinedOr.match(configured, { onUndefined: () => fs.makeTempDirectoryScoped(), onDefined: (at) => Effect.succeed(resolve(root, at)) });
+                    commands,
+                    Effect.fnUntraced(function* ({ command, folder: buildFolder }, index) {
+                        const folder = yield* UndefinedOr.match(buildFolder, { onUndefined: () => fs.makeTempDirectoryScoped(), onDefined: (path) => Effect.succeed(resolve(root, path)) });
                         const output = join(folder, `Distribution-${index}`);
                         const clear = fs.remove(output, { recursive: true, force: true });
                         yield* Effect.acquireRelease(clear, () => Effect.orDie(clear));
                         const distribution = join(output, 'Products');
                         const debugSymbols = join(output, 'dSYMs');
-                        yield* runDeveloperTool([...run, `OBJROOT=${join(folder, 'Intermediates.noindex')}`, `SYMROOT=${join(folder, 'Build')}`, `DSTROOT=${distribution}`, `DWARF_DSYM_FOLDER_PATH=${debugSymbols}`, ...words], shell);
+                        yield* runDeveloperTool([...command, `OBJROOT=${join(folder, 'Intermediates.noindex')}`, `SYMROOT=${join(folder, 'Build')}`, `DSTROOT=${distribution}`, `DWARF_DSYM_FOLDER_PATH=${debugSymbols}`, ...words], shell);
                         return yield* fs.glob(APPLICATIONS, { root: distribution }).pipe(
-                            Effect.filterOrFail(Array.isReadonlyArrayNonEmpty, () => new Cause.NoSuchElementError(`No installable application from ${CommandLine.display(run)}`)),
+                            Effect.filterOrFail(Array.isReadonlyArrayNonEmpty, () => new Cause.NoSuchElementError(`No installable application from ${CommandLine.display(command)}`)),
                             Effect.map(Array.map((application) => ({ source: join(distribution, application), destination: join('/', application), debug: join(debugSymbols, `${basename(application)}.dSYM`) }))),
                         );
                     }),
@@ -81,7 +81,7 @@ const install = executor(
                 const bundles = yield* Effect.forEach(
                     builds.flat(),
                     Effect.fnUntraced(function* ({ source, destination, debug }) {
-                        const jobs = (yield* fs.exists(join(source, 'Contents', 'Library', 'LaunchAgents'))) ? yield* Effect.flatMap(native, (launchd) => launchd.jobs(source)) : [];
+                        const jobs = (yield* fs.exists(join(source, 'Contents', 'Library', 'LaunchAgents'))) ? yield* Effect.flatMap(loadLaunchd, (launchd) => launchd.jobs(source)) : [];
                         const launchAgents = yield* Effect.forEach(
                             jobs.filter(({ plist }) => plist.startsWith(join(source, 'Contents', 'Library', 'LaunchAgents'))),
                             Effect.fnUntraced(function* ({ plist, label, bundleProgram }) {
@@ -95,19 +95,19 @@ const install = executor(
                     }),
                 );
                 yield* delivery.install([...bundles.flatMap(({ pairs }) => pairs), ...executables], signProduct);
-                const replaced = yield* DateTime.now;
+                const installTime = yield* DateTime.now;
                 yield* Effect.forEach(
                     bundles.filter(({ launchAgents }) => launchAgents.length > 0),
                     Effect.fnUntraced(function* ({ destination, launchAgents }) {
-                        const launchd = yield* native;
+                        const launchd = yield* loadLaunchd;
                         yield* runProcess(['open', '-n', '-g', '-j', '-W', destination], { cwd: root });
                         yield* Effect.forEach(
                             launchAgents,
                             Effect.fnUntraced(function* ({ label, program }) {
                                 const current = yield* launchd.start(label);
-                                const { pid, executable, started } = DateTime.isLessThan(current.started, replaced) ? yield* launchd.start(label, { restart: true }) : current;
-                                const installed = yield* fs.realPath(program);
-                                yield* DateTime.isLessThan(started, replaced) || !Option.contains(executable, installed) ? Effect.fail(new Cause.UnknownError(executable, `${label} did not start the installed ${installed} (pid ${pid})`)) : Console.log(`${label}: pid ${pid} runs ${installed}`);
+                                const { pid, executable, started } = DateTime.isLessThan(current.started, installTime) ? yield* launchd.start(label, { restart: true }) : current;
+                                const installedPath = yield* fs.realPath(program);
+                                yield* DateTime.isLessThan(started, installTime) || !Option.contains(executable, installedPath) ? Effect.fail(new Cause.UnknownError(executable, `${label} did not start the installed ${installedPath} (pid ${pid})`)) : Console.log(`${label}: pid ${pid} runs ${installedPath}`);
                             }),
                             { discard: true },
                         );
@@ -126,10 +126,10 @@ const install = executor(
                 yield* Array.isReadonlyArrayNonEmpty(stale) ? Console.log(`stale until relaunch: ${stale.map((destination) => basename(destination, '.app')).join(', ')}`) : Effect.void;
             }),
         });
-        yield* Effect.forEach(commands, ({ destination }) => Console.log(`installed: ${destination}`), { discard: true });
+        yield* Effect.forEach(builtProducts, ({ destination }) => Console.log(`installed: ${destination}`), { discard: true });
     },
 );
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { install };
+export { installExecutor };

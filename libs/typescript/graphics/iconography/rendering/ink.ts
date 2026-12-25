@@ -10,11 +10,11 @@ import { IconTheme } from '#/rendering/theme';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const Unit = Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 }));
-
 const Paint = Schema.TaggedUnion({ Current: {}, Part: { name: IconTheme.PartName }, Fixed: { color: Color }, Server: { kind: Schema.Literals(['linearGradient', 'radialGradient', 'pattern', 'image']) } });
 
-const Layer = Schema.TaggedUnion({ Fill: { region: Region, paint: Paint, opacity: Unit }, Stroke: { path: Path, stroke: Stroke, paint: Paint, opacity: Unit }, Text: { region: Region, paint: Paint, opacity: Unit } });
+const Surface = { region: Region, paint: Paint, opacity: Color.UnitInterval };
+
+const Layer = Schema.TaggedUnion({ Fill: Surface, Stroke: { path: Path, stroke: Stroke, paint: Paint, opacity: Color.UnitInterval }, Text: Surface });
 
 class Ink extends Schema.Class<Ink, { readonly brand: unique symbol }>('Ink')({ canvas: Box.NonEmpty, layers: Schema.Array(Layer), tolerance: Box.Extent.pipe(Schema.withConstructorDefault(Effect.succeed(0))) }) {
     static readonly Paint = Paint;
@@ -55,7 +55,7 @@ const outlineOf = Function.memoize((ink: Ink): Region => Region.unionAll(ink.lay
 
 const mapStrokeLayers = (ink: Ink, f: (layer: typeof Layer.cases.Stroke.Type) => typeof Layer.Type): Ink => Ink.make({ ...ink, layers: ink.layers.map((layer) => (Layer.guards.Stroke(layer) ? f(layer) : layer)) });
 
-const paintAttributes = (property: 'fill' | 'stroke', paint: typeof Paint.Type): Record<string, string> => ({ [property]: paint._tag === 'Fixed' ? IconTheme.toRgba(paint.color) : 'currentColor', ...(paint._tag === 'Part' && { class: paint.name }) });
+const paintAttributes = (property: 'fill' | 'stroke', paint: typeof Paint.Type): Record<string, string> => Paint.matchOrElse(paint, { Part: ({ name }) => ({ [property]: 'currentColor', class: name }), Fixed: ({ color }) => ({ [property]: IconTheme.toRgba(color) }) }, () => ({ [property]: 'currentColor' }));
 
 const element = (layer: typeof Layer.Type, precision: number | undefined): Xml.Element =>
     Match.value(layer).pipe(

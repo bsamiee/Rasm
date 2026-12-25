@@ -14,12 +14,12 @@ const NX_JSON = { pluginsConfig: { '@nx/js': { projectsAffectedByDependencyUpdat
 const ALL = { externals: [], changedExternalTypes: ['npm'], projects: [] };
 
 const direct = (name: string, version: string) => `      ${name}:\n        specifier: '*'\n        version: ${version}\n`;
-const lockFile = ({ app = [direct('tool', '1.0.0'), direct('ui', '1.0.0(peer@1.0.0)')], helper = '1.0.0', extra = '1.0.0', dropped = [] }: { readonly app?: readonly string[]; readonly helper?: string; readonly extra?: string; readonly dropped?: readonly string[] } = {}) =>
+const lockFile = ({ app = [direct('tool', '1.0.0'), direct('ui', '1.0.0(peer@1.0.0)')], helper = '1.0.0', extra = '1.0.0', removedPackages = [] }: { readonly app?: readonly string[]; readonly helper?: string; readonly extra?: string; readonly removedPackages?: readonly string[] } = {}) =>
     [
         "lockfileVersion: '9.0'\n",
         `importers:\n\n  .:\n    dependencies:\n${direct('tool', '1.0.0')}${direct('extra', extra)}\n  libs/app:\n    dependencies:\n${app.join('')}\n  libs/web:\n    dependencies:\n${['1.0.0', '2.0.0'].map((version) => direct(`tool-${version[0]}`, `tool@${version}`)).join('')}${direct('consumer', '1.0.0')}${direct('ui', '1.0.0(peer@2.0.0)')}`,
-        `packages:\n\n${['consumer@1.0.0', `extra@${extra}`, 'helper@1.0.0', 'helper@2.0.0', 'peer@1.0.0', 'peer@2.0.0', 'tool@1.0.0', 'tool@2.0.0', 'ui@1.0.0', ...dropped.map((name) => `${name}@1.0.0`)].map((key) => `  ${key}:\n    resolution: {integrity: sha512-${key}}\n`).join('\n')}`,
-        `snapshots:\n\n  consumer@1.0.0:\n    dependencies:\n      helper: ${helper}\n${dropped.map((name) => `      ${name}: 1.0.0\n`).join('')}\n${[`extra@${extra}`, 'helper@1.0.0', 'helper@2.0.0', 'peer@1.0.0', 'peer@2.0.0', 'tool@1.0.0', 'tool@2.0.0', ...dropped.map((name) => `${name}@1.0.0`)].map((key) => `  ${key}: {}\n`).join('\n')}\n${['1.0.0', '2.0.0'].map((version) => `  ui@1.0.0(peer@${version}):\n    dependencies:\n      peer: ${version}\n`).join('\n')}`,
+        `packages:\n\n${['consumer@1.0.0', `extra@${extra}`, 'helper@1.0.0', 'helper@2.0.0', 'peer@1.0.0', 'peer@2.0.0', 'tool@1.0.0', 'tool@2.0.0', 'ui@1.0.0', ...removedPackages.map((name) => `${name}@1.0.0`)].map((key) => `  ${key}:\n    resolution: {integrity: sha512-${key}}\n`).join('\n')}`,
+        `snapshots:\n\n  consumer@1.0.0:\n    dependencies:\n      helper: ${helper}\n${removedPackages.map((name) => `      ${name}: 1.0.0\n`).join('')}\n${[`extra@${extra}`, 'helper@1.0.0', 'helper@2.0.0', 'peer@1.0.0', 'peer@2.0.0', 'tool@1.0.0', 'tool@2.0.0', ...removedPackages.map((name) => `${name}@1.0.0`)].map((key) => `  ${key}: {}\n`).join('\n')}\n${['1.0.0', '2.0.0'].map((version) => `  ui@1.0.0(peer@${version}):\n    dependencies:\n      peer: ${version}\n`).join('\n')}`,
     ].join('\n');
 
 const select = (workspace: Workspace, head: string, read = (_: string, revision: string | void) => (revision === 'base' ? lockFile() : head)) => {
@@ -47,7 +47,7 @@ describe('lock file selection', () => {
 
     it('names the readers of a package that leaves the lock file, and every npm reader once a revision is unreadable', ({ workspace }) => {
         const head = lockFile();
-        const removed = select(workspace, head, (_, revision) => (revision === 'base' ? lockFile({ dropped: ['gone'] }) : head));
+        const removed = select(workspace, head, (_, revision) => (revision === 'base' ? lockFile({ removedPackages: ['gone'] }) : head));
         const unreadable = select(workspace, head, () => {
             throw new Error('unknown revision');
         });

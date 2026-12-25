@@ -12,7 +12,6 @@
         "#/*": "./*.ts"
     },
     "exports": {
-        "./codec": "./codec.ts",
         "./errors": "./errors.ts",
         "./format": "./format.ts",
         "./formats/avro": "./formats/avro.ts",

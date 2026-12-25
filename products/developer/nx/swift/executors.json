@@ -1,19 +1,23 @@
 {
     "executors": {
         "bench": {
-            "implementation": "./dist/executors/bench/executor#bench",
+            "implementation": "./dist/executors/bench/executor#benchExecutor",
             "schema": "./executors/bench/schema.json",
             "description": "Measures Swift Release benchmarks in interleaved merge-base and head rounds of instruction, allocation, and timing phases and compares the two sides with @rasm/benchmark statistics"
         },
-        "install": { "implementation": "./dist/executors/install/executor#install", "schema": "./executors/install/schema.json", "description": "Installs signed SwiftPM executables and Xcode applications with their matching debug symbols, refreshes bundled LaunchAgents, and reports applications awaiting relaunch" },
+        "install": {
+            "implementation": "./dist/executors/install/executor#installExecutor",
+            "schema": "./executors/install/schema.json",
+            "description": "Installs signed SwiftPM executables and Xcode applications with their matching debug symbols, refreshes bundled LaunchAgents, and reports applications awaiting relaunch"
+        },
         "pack": {
-            "implementation": "./dist/executors/pack/executor#pack",
+            "implementation": "./dist/executors/pack/executor#packExecutor",
             "schema": "./executors/pack/schema.json",
             "description": "Packages Xcode apps and SwiftPM executables using ditto (.zip by default, Developer ID .dmg under release) and notarizes release archives with ASC_API_KEY_P8, ASC_API_KEY_ID, and ASC_API_ISSUER_ID"
         },
-        "run": { "implementation": "./dist/executors/run/executor#run", "schema": "./executors/run/schema.json", "description": "Runs prerequisites in order without NX_ variables and with git status.branch off, collecting all failures across independent tests and checks" },
+        "run": { "implementation": "./dist/executors/run/executor#runExecutor", "schema": "./executors/run/schema.json", "description": "Runs prerequisites in order without NX_ variables and with git status.branch off, collecting all failures across independent tests and checks" },
         "upgrade": {
-            "implementation": "./dist/executors/upgrade/executor#upgrade",
+            "implementation": "./dist/executors/upgrade/executor#upgradeExecutor",
             "schema": "./executors/upgrade/schema.json",
             "description": "Moves each remote requirement of Package.swift with a range up to the next major or minor to the highest semver tag of its repository inside the ranges every other package of the resolved graph states for it, holding and reporting a requirement whose newer tags a dependent excludes, updates Package.resolved via swift package update, and resolves Xcode container package dependencies"
         }

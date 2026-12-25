@@ -22,7 +22,7 @@ type Reader = { readonly text: (word: Word, scope: Scope) => readonly [Scope, Op
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const wrap = (value: Value): Integer => (Result.isResult(value) ? value : Result.succeed(BigInt.asIntN(64, BigInt(value))));
-const lift = (operands: readonly Integer[], apply: (...known: readonly bigint[]) => Value): Integer => Result.flatMap(Result.all(operands), (known) => wrap(apply(...known)));
+const lift = (operands: readonly Integer[], apply: (...values: readonly bigint[]) => Value): Integer => Result.flatMap(Result.all(operands), (values) => wrap(apply(...values)));
 const exceed = ({ isZsh }: Dialect) => (isZsh ? unknown : certainFailure);
 const verdict = Option.match({ onNone: () => unknown, onSome: (holds: boolean) => wrap(holds) });
 
@@ -82,10 +82,10 @@ const equalities: Record.ReadonlyRecord<string, boolean> = { '=': true, '==': tr
 
 // --- [READING]
 
-const notations: readonly { readonly form: RegExp; readonly decode: (written: string, dialect: Dialect, groups: Partial<NonNullable<RegExpExecArray['groups']>>) => Value }[] = [
+const notations: readonly { readonly form: RegExp; readonly decode: (digits: string, dialect: Dialect, groups: Partial<NonNullable<RegExpExecArray['groups']>>) => Value }[] = [
     { form: /^(?:0x[\da-f]+|0|[1-9]\d*)?$/iv, decode: BigInt },
-    { form: /^0b[01]+$/iv, decode: (written, { isZsh }) => (isZsh ? BigInt(written) : unknown) },
-    { form: /^0\d+$/v, decode: (written, { options }) => Option.getOrElse(Option.liftThrowable(BigInt)(`${options.octalzeroes ? '0o' : ''}${written}`), () => certainFailure) },
+    { form: /^0b[01]+$/iv, decode: (digits, { isZsh }) => (isZsh ? BigInt(digits) : unknown) },
+    { form: /^0\d+$/v, decode: (digits, { options }) => Option.getOrElse(Option.liftThrowable(BigInt)(`${options.octalzeroes ? '0o' : ''}${digits}`), () => certainFailure) },
     {
         form: /^(?<radix>\d+)#(?<places>[\w@]+)$/v,
         decode: (_, dialect, { radix = '', places = '' }) => {
@@ -100,27 +100,27 @@ const read = (text: string, scope: Scope, visited = HashSet.empty<string>()): In
     const magnitude = text.replace(/^[+\-]/v, '');
     const number = Array.findFirst(notations, ({ form, decode }) => Option.map(Option.fromNullOr(form.exec(magnitude)), ({ groups = {} }) => decode(magnitude, dialect, groups)));
     const { items, list } = scope.get(text);
-    const named = Option.match(items, { onNone: () => unknown, onSome: ([value = '']) => (HashSet.has(visited, text) || (list && dialect.isZsh) ? certainFailure : read(value.trim(), scope, HashSet.add(visited, text))) });
-    return Scope.identifier.test(text) ? named : lift([wrap(Option.getOrElse(number, () => unknown))], (value = 0n) => (text.startsWith('-') ? -value : value));
+    const variable = Option.match(items, { onNone: () => unknown, onSome: ([value = '']) => (HashSet.has(visited, text) || (list && dialect.isZsh) ? certainFailure : read(value.trim(), scope, HashSet.add(visited, text))) });
+    return Scope.identifier.test(text) ? variable : lift([wrap(Option.getOrElse(number, () => unknown))], (value = 0n) => (text.startsWith('-') ? -value : value));
 };
 
 // --- [ARITHMETIC]
 
 const store = (target: ArithmExpr | null, scope: Scope, value: Integer): Scope => {
     const [part, ...others] = target?.type === 'Word' ? target.parts : [];
-    const named = part?.type === 'ParamExp' ? part.param : part;
-    const name = named?.type === 'Lit' ? named.value : '';
-    const known = Option.map(Result.getSuccess(value), (integer) => `${integer}`);
-    const written = part?.type === 'ParamExp' ? scope.get(name).toUnknown({ list: true }) : Parameter.from(known, [Origin.Arithmetic()]);
-    return others.length === 0 && Scope.identifier.test(name) ? scope.set(name, written) : scope;
+    const nameNode = part?.type === 'ParamExp' ? part.param : part;
+    const name = nameNode?.type === 'Lit' ? nameNode.value : '';
+    const text = Option.map(Result.getSuccess(value), (integer) => `${integer}`);
+    const parameter = part?.type === 'ParamExp' ? scope.get(name).toUnknown({ list: true }) : Parameter.from(text, [Origin.Arithmetic()]);
+    return others.length === 0 && Scope.identifier.test(name) ? scope.set(name, parameter) : scope;
 };
 const combine = (operator: BinAritOperator, [scope, left]: Step, evaluate: (scope: Scope) => Step): Step => {
     const { apply = () => unknown, settles } = binary.get(operator) ?? {};
     const [after, right] = evaluate(scope);
     const both: Step = [after, lift([left, right], (x = 0n, y = 0n) => apply(x, y, scope.dialect))];
-    const settled = (settle: Predicate.Predicate<bigint>) =>
+    const shortCircuit = (settle: Predicate.Predicate<bigint>) =>
         Result.match(left, { onFailure: ({ certain }): Step => (certain ? [scope, left] : [scope.join(after), Result.isSuccess(right) && settle(right.success) ? wrap(right.success !== 0n) : unknown]), onSuccess: (value): Step => (settle(value) ? [scope, wrap(value !== 0n)] : both) });
-    return settles === undefined ? both : settled(settles);
+    return settles === undefined ? both : shortCircuit(settles);
 };
 const compute = (expression: ArithmExpr | null, scope: Scope, reader: Reader): Step =>
     expression === null
@@ -137,14 +137,14 @@ const compute = (expression: ArithmExpr | null, scope: Scope, reader: Reader): S
                   Word: (word) => {
                       const [next, text] = reader.text(word, scope);
                       const isQuoted = word.parts.some((part) => part.type === 'SglQuoted' || (part.type === 'DblQuoted' && !scope.dialect.supports('quotedArithmetic')));
-                      const written = text.pipe(Option.map(String.trim), Option.filter(String.isNonEmpty));
-                      return [next, isQuoted ? certainFailure : Option.match(written, { onNone: () => unknown, onSome: (raw) => read(raw, next) })];
+                      const source = text.pipe(Option.map(String.trim), Option.filter(String.isNonEmpty));
+                      return [next, isQuoted ? certainFailure : Option.match(source, { onNone: () => unknown, onSome: (raw) => read(raw, next) })];
                   },
                   ParenArithm: ({ x }) => compute(x, scope, reader),
                   UnaryArithm: ({ op, post, x }) => {
                       const [next, value] = compute(x, scope, reader);
                       const { apply, stores } = unary[op];
-                      const result = lift([value], (known = 0n) => apply(known));
+                      const result = lift([value], (operand = 0n) => apply(operand));
                       return [stores ? store(x, next, result) : next, post ? value : result];
                   },
                   BinaryArithm: ({ op, x, y }) => {
@@ -160,7 +160,7 @@ const compute = (expression: ArithmExpr | null, scope: Scope, reader: Reader): S
 
 const match = ({ op, x, y }: Extract<TestExpr, { readonly type: 'BinaryTest' }>, scope: Scope, reader: Reader): Step => {
     const [next, text] = x?.type === 'Word' ? reader.text(x, scope) : [scope, Option.none()];
-    const matched = Option.flatMap(text, (written) => (y?.type === 'Word' ? reader.matches(y, written, next) : Option.none()));
+    const matched = Option.flatMap(text, (subject) => (y?.type === 'Word' ? reader.matches(y, subject, next) : Option.none()));
     return [next, verdict(op === BinTestOperator.TsNoMatch ? Option.map(matched, Boolean.not) : matched)];
 };
 const testWords = (words: readonly string[], scope: Scope): Option.Option<boolean> => {
@@ -187,7 +187,7 @@ const calculate = (node: ArithmExpr | Exclude<TestExpr, { readonly type: 'ParenT
         Match.when({ type: 'UnaryTest', x: { type: 'Word' } }, ({ op, x }) => {
             const [next, text] = reader.text(x, scope);
             const condition = Array.findFirst(conditions, ({ test }) => test === op);
-            return [next, verdict(Option.flatMap(Option.all([condition, text]), ([{ holds }, written]) => holds(written, next)))];
+            return [next, verdict(Option.flatMap(Option.all([condition, text]), ([{ holds }, operand]) => holds(operand, next)))];
         }),
         Match.when({ type: 'BinaryTest', op: Match.is(BinTestOperator.TsMatch, BinTestOperator.TsMatchShort, BinTestOperator.TsNoMatch) }, (test) => match(test, scope, reader)),
         Match.when({ type: 'BinaryTest', x: { type: 'Word' }, y: { type: 'Word' } }, ({ op, x, y }) =>

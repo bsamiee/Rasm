@@ -1,4 +1,4 @@
-import { Array, Equal, Function, HashMap, HashSet, Number, Option, Order, Record, Result, Schema, Struct } from 'effect';
+import { Array, Equal, Function, HashMap, HashSet, MutableHashMap, Number, Option, Order, Record, Result, Schema, Struct } from 'effect';
 import { Boxes } from '#/boxes';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -233,18 +233,22 @@ const createRules = ({ lists, types = {}, zones = {}, selected = HashSet.empty()
                 isFilling && size > capacity && (arriving > 0 || ids.length === 0) ? Option.some(Refusal.cases.Full.make({ capacity })) : Option.none(),
             ]);
         };
-        const listRefusals = new Map<string, ReturnType<typeof refuseContainer>>();
+        const listRefusals = MutableHashMap.empty<string, ReturnType<typeof refuseContainer>>();
+        const refuseList = (place: typeof Place.cases.Between.Type) =>
+            MutableHashMap.get(listRefusals, place.list).pipe(
+                Option.getOrElse(() => {
+                    const refusedList = refuseContainer(place);
+                    MutableHashMap.set(listRefusals, place.list, refusedList);
+                    return refusedList;
+                }),
+            );
         const isShifted = ({ list, before }: typeof Place.cases.Between.Type): boolean => {
             const insertion = (before === null ? undefined : positions.get(before)?.index) ?? lists[list]?.length ?? 0;
             const leaving = operation === 'move' ? (indicesByList[list] ?? []) : [];
             return pins[list]?.some(({ index, isLast }) => ((isLast ? insertion > index : insertion <= index) ? Number.max(1, ids.length) : 0) !== leaving.filter((left) => (isLast ? left.index > index : left.index < index)).length) === true;
         };
         return (place: typeof Place.Type): Option.Option<typeof Refusal.Type> =>
-            Option.firstSomeOf([
-                refused.length === 0 ? Option.none() : HashMap.get(reasons, withoutPosition(place)),
-                Place.guards.Between(place) ? listRefusals.getOrInsertComputed(place.list, () => refuseContainer(place)) : refuseContainer(place),
-                Place.guards.Between(place) && isShifted(place) ? Option.some(Refusal.cases.Pinned.make({})) : Option.none(),
-            ]);
+            Option.firstSomeOf([refused.length === 0 ? Option.none() : HashMap.get(reasons, withoutPosition(place)), Place.guards.Between(place) ? refuseList(place) : refuseContainer(place), Place.guards.Between(place) && isShifted(place) ? Option.some(Refusal.cases.Pinned.make({})) : Option.none()]);
     });
 
     const refusal = (payload: typeof Payload.Type, place: typeof Place.Type, operation?: typeof Operation.Type): Option.Option<typeof Refusal.Type> => getRefuse(payload, operation)(place);

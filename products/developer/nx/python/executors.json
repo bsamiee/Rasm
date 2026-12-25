@@ -1,13 +1,13 @@
 {
     "executors": {
-        "bench": { "implementation": "./dist/executors/bench/executor#bench", "schema": "./executors/bench/schema.json", "description": "Runs pytest-benchmark suites of the workspace and of its merge base in interleaved rounds under deterministic thread pinning and judges every metric statistically" },
+        "bench": { "implementation": "./dist/executors/bench/executor#benchExecutor", "schema": "./executors/bench/schema.json", "description": "Runs pytest-benchmark suites of the workspace and of its merge base in interleaved rounds under deterministic thread pinning and judges every metric statistically" },
         "check": {
-            "implementation": "./dist/executors/run/executor#run",
-            "batchImplementation": "./dist/executors/run/executor#run",
+            "implementation": "./dist/executors/run/executor#runExecutor",
+            "batchImplementation": "./dist/executors/run/executor#runExecutor",
             "schema": "./executors/run/schema.json",
             "preferBatch": true,
             "description": "Runs a program in an environment uv installs from the lock, checking the projects of a batch in one process and giving each its own findings"
         },
-        "run": { "implementation": "./dist/executors/run/executor#run", "schema": "./executors/run/schema.json", "description": "Runs a program in an environment uv installs from the lock, checking the projects of a batch in one process and giving each its own findings" }
+        "run": { "implementation": "./dist/executors/run/executor#runExecutor", "schema": "./executors/run/schema.json", "description": "Runs a program in an environment uv installs from the lock, checking the projects of a batch in one process and giving each its own findings" }
     }
 }

@@ -9,9 +9,9 @@ import { ChatThread } from 'effect/chat';
 const thread = ChatThread.make('test', 'one');
 
 const start = Effect.fnUntraced(function* (work: (turn: { readonly stopSignal: Effect.Effect<void> }) => Effect.Effect<void>, after: Effect.Effect<void>) {
-    const entered = yield* Deferred.make<void>();
-    const running = yield* ThreadRunner.use(({ run }) => run(thread, (turn) => Deferred.succeed(entered, undefined).pipe(Effect.andThen(work(turn)), Effect.andThen(after)))).pipe(Effect.forkChild);
-    yield* Deferred.await(entered);
+    const turnStart = yield* Deferred.make<void>();
+    const running = yield* ThreadRunner.use(({ run }) => run(thread, (turn) => Deferred.succeed(turnStart, undefined).pipe(Effect.andThen(work(turn)), Effect.andThen(after)))).pipe(Effect.forkChild);
+    yield* Deferred.await(turnStart);
     return running;
 });
 

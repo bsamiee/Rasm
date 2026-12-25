@@ -4,7 +4,7 @@ import { type CssNode, findAll, generate, lexer, type ParseOptions, parse } from
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Declaration = { readonly property: string; readonly value: CssNode; readonly painted: readonly CssNode[]; readonly fixed: readonly CssNode[] };
+type Declaration = { readonly property: string; readonly value: CssNode; readonly colors: readonly CssNode[]; readonly fixed: readonly CssNode[] };
 
 class CssPaints extends Data.Class<{ readonly css: CssNode; readonly declarations: readonly Declaration[] }> {
     static readonly ofStyles = (text: string, context: ParseOptions['context']): CssPaints => {
@@ -35,9 +35,9 @@ class CssPaints extends Data.Class<{ readonly css: CssNode; readonly declaration
 
 const declaration = (property: string, value: CssNode): Declaration => {
     const isNamed = (node: CssNode, color: string) => node.type === 'Identifier' && node.name.toLowerCase() === color;
-    const colors = value.type === 'Value' ? lexer.findValueFragments(property, value, 'Type', 'color').flatMap(({ nodes }) => nodes.toArray()) : [];
-    const painted = colors.filter((node) => !isNamed(node, 'transparent'));
-    return { property, value, painted, fixed: painted.filter((node) => !isNamed(node, 'currentcolor')) };
+    const nodes = value.type === 'Value' ? lexer.findValueFragments(property, value, 'Type', 'color').flatMap((fragment) => fragment.nodes.toArray()) : [];
+    const colors = nodes.filter((node) => !isNamed(node, 'transparent'));
+    return { property, value, colors, fixed: colors.filter((node) => !isNamed(node, 'currentcolor')) };
 };
 
 // --- [EXPORTS] -------------------------------------------------------------------------

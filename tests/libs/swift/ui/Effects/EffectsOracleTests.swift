@@ -87,14 +87,20 @@ struct EffectsOracleTests {
 
     // --- [BLURS]
 
-    @Test(
-        arguments: [
-            BlurEffect.Gaussian(), BlurEffect.Backdrop(), OpticsEffect.VelocityMotionBlur(), LightingEffect.LayerStyles(stroke: .init(width: 4)), FinishingEffect.Deband(), MediaEffect.BlockGlitch()
-        ] as [any DrawnEffect]) func anEffectKeepsItsLengthsOnBattery(_ effect: any DrawnEffect)
-    {
-        let size = CGSize(width: 100, height: 100)
-        let records = [1, 0.5].map { share in effect.draw(in: size, context: .idle, budget: EffectBudget(sampleScale: share)).record }
-        expectNoDifference(records[0], records[1])
+    @Test func anEffectKeepsItsLengthsOnBattery() {
+        func expectKept<Record: BitwiseCopyable>(_ effect: some DrawnEffect, _: Record.Type, _ location: SourceLocation = #Testing::sourceLocation) {
+            let records = [1, 0.5].map { share in
+                let drawn = effect.draw(in: CGSize(width: 100, height: 100), context: .idle, budget: EffectBudget(sampleScale: share))
+                return String(customDumping: unsafe drawn.record.withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: Record.self) })
+            }
+            #expect(records[0] == records[1], sourceLocation: location)
+        }
+        expectKept(BlurEffect.Gaussian(), GaussianBlurRecord.self)
+        expectKept(BlurEffect.Backdrop(), BackdropBlurRecord.self)
+        expectKept(OpticsEffect.VelocityMotionBlur(), MotionBlurRecord.self)
+        expectKept(LightingEffect.LayerStyles(stroke: .init(width: 4)), LayerStylesRecord.self)
+        expectKept(FinishingEffect.Deband(), DebandRecord.self)
+        expectKept(MediaEffect.BlockGlitch(), BlockGlitchRecord.self)
     }
 
     @Test(arguments: [(8, nil), (20, nil), (12, 4), (3, 9)] as [(CGFloat, CGFloat?)]) func aGaussianIsAsWideInAViewAsInATexture(_ radius: CGFloat, _ sigma: CGFloat?) {

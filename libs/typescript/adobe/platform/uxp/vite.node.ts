@@ -1,4 +1,4 @@
-import { builtinModules, isBuiltin } from 'node:module';
+import { builtinModules } from 'node:module';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { TextDecoder, TextDecoderStream, TextEncoder, TextEncoderStream } from '@exodus/bytes/encoding-lite.js';
@@ -20,13 +20,7 @@ const ENCODING_EXPORTS = ['TextDecoder', 'TextDecoderStream', 'TextEncoder', 'Te
 })[];
 const ENCODINGS = { lite: import.meta.resolve('@exodus/bytes/encoding-lite.js'), full: import.meta.resolve('@exodus/bytes/encoding.js') };
 const HOST_MODULE = /^adobe:/v;
-const NODE_BUILTIN = new RegExp(
-    `^(?:node:|(?:${builtinModules
-        .filter((name) => !name.startsWith('node:'))
-        .map(RegExp.escape)
-        .join('|')})(?:/|$))`,
-    'u',
-);
+const NODE_BUILTIN = new RegExp(`^(?:node:.+|${builtinModules.map(RegExp.escape).join('|')})$`, 'u');
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -67,7 +61,7 @@ const uxpVite = ({
                     order: 'pre',
                     filter: { id: NODE_BUILTIN },
                     handler(id, importer) {
-                        return isBuiltin(id) ? this.error(`${importer ?? id} imports ${id}, a Node builtin the UXP host lacks`) : undefined;
+                        return this.error(`${importer ?? id} imports ${id}, a Node builtin the UXP host lacks`);
                     },
                 },
                 generateBundle(_, bundle) {

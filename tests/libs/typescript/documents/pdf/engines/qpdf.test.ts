@@ -26,10 +26,16 @@ describe('structural check', () => {
             const linearized = yield* (yield* samplePdf({})).save({ linearize: true });
             const document = yield* PdfDocument.open(linearized);
             yield* Effect.flatMap(document.page(0), (page) => page.rotate(90));
-            const checks = yield* Effect.forEach([plain, linearized, yield* document.bytes], (input) => Qpdf.check(input));
+            const locked = yield* document.save({ linearize: true, protection: { ownerPassword: 'owner', userPassword: 'user' } });
+            const checks = yield* Effect.forEach([[plain], [linearized], [yield* document.bytes], [locked, 'user']] as const, ([input, password]) => Qpdf.check(input, password));
             assert.deepStrictEqual(
-                checks.map((check) => check.linearized),
-                [false, true, false],
+                checks.map(({ status, linearized: isLinearized }) => [status, isLinearized]),
+                [
+                    ['Clean', false],
+                    ['Clean', true],
+                    ['Clean', false],
+                    ['Clean', true],
+                ],
             );
         }),
     );

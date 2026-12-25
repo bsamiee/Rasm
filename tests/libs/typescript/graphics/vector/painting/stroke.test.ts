@@ -95,13 +95,13 @@ describe(Stroke, () => {
         { dot: 'nothing under butt caps', cap: 'butt', turn: 0, area: 0 },
     ] as const)('draws a dash of no length as $dot', ({ cap, turn, area }) => {
         const line = Path.fromPolygons([[Point.zero, Point.polar(turn, 28)]], { closed: false });
-        const dotted = Stroke.make({ width: 2, cap, pattern: Stroke.Dash.cases.Dashed.make({ array: [0, 5], offset: 0 }) });
+        const dottedPen = Stroke.make({ width: 2, cap, pattern: Stroke.Dash.cases.Dashed.make({ array: [0, 5], offset: 0 }) });
         const areas = [1, 1 / 1000].flatMap((size) => {
-            const pen = dotted.scale(size);
-            const drawn = line.transform(Transform.scale(size));
-            return [pen.outline(drawn), Stroke.make({ width: pen.width, cap }).outline(pen.dash(drawn))].map((region) => region.area() / size ** 2);
+            const pen = dottedPen.scale(size);
+            const scaledLine = line.transform(Transform.scale(size));
+            return [pen.outline(scaledLine), Stroke.make({ width: pen.width, cap }).outline(pen.dash(scaledLine))].map((region) => region.area() / size ** 2);
         });
-        assert.isAtMost(Number.ReducerMax.combineAll(areas.map((found) => Math.abs(found - area))), 1e-2);
+        assert.isAtMost(Number.ReducerMax.combineAll(areas.map((measuredArea) => Math.abs(measuredArea - area))), 1e-2);
     });
 
     it('scales its width and dashes with what it is drawn on', () => {
@@ -128,9 +128,9 @@ describe(Stroke, () => {
         { side: 'inside its bend, toward y', distance: 2, run: [Point.of(0, 2), Point.of(8, 2), Point.of(8, 10)] },
         { side: 'outside its bend, to a miter', distance: -2, run: [Point.of(0, -2), Point.of(12, -2), Point.of(12, 10)] },
     ])('runs beside an open line $side', ({ distance, run }) => {
-        const drawn = Stroke.make({}).parallel(BEND, distance).toPolygons();
+        const polygons = Stroke.make({}).parallel(BEND, distance).toPolygons();
         assert.deepStrictEqual(
-            drawn.map((points) => points.map(({ x, y }) => Point.of(Number.round(x, 9), Number.round(y, 9)))),
+            polygons.map((points) => points.map(({ x, y }) => Point.of(Number.round(x, 9), Number.round(y, 9)))),
             [run],
         );
     });

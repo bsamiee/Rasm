@@ -23,7 +23,7 @@ it.live(
         yield* point(middle('Mar'), 60);
         const caption = yield* Effect.fromNullishOr(container.querySelector('figcaption'));
         const legend = yield* Effect.fromNullishOr(container.querySelector('ul'));
-        const { backgroundColor, paddingInlineStart, borderTopLeftRadius } = getComputedStyle(yield* Effect.fromNullishOr(container.querySelector('[part~=Chart-tooltip]')));
+        const { backgroundColor, paddingInlineStart, borderTopLeftRadius } = getComputedStyle(yield* Effect.fromNullishOr(container.querySelector('.part-Chart-tooltip')));
 
         assert.isAbove(legend.getBoundingClientRect().top - caption.getBoundingClientRect().bottom, 2);
         assert.notInclude([paddingInlineStart, borderTopLeftRadius], '0px');
@@ -38,7 +38,7 @@ it.live(
         const { container } = yield* drawChart(StackedBarCases.sales);
         const label = yield* Effect.fromNullishOr(container.querySelector<SVGTextElement>('svg text'));
         const fills = (series: string) => [...container.querySelectorAll(`[data-series=${series}]`)].map((mark) => getComputedStyle(mark).fill);
-        const entries = yield* Effect.forEach(container.querySelectorAll('[part~=Chart-legendItem]'), (entry) => Effect.map(Effect.fromNullishOr(entry.querySelector('[part~=Chart-key] > *')), (key) => ({ series: entry.textContent, color: getComputedStyle(key).fill })));
+        const entries = yield* Effect.forEach(container.querySelectorAll('.part-Chart-legendItem'), (entry) => Effect.map(Effect.fromNullishOr(entry.querySelector('.part-Chart-key > *')), (key) => ({ series: entry.textContent, color: getComputedStyle(key).fill })));
         container.style.color = 'CanvasText';
 
         assert.strictEqual(getComputedStyle(label).fill, getComputedStyle(container).color);
@@ -65,8 +65,8 @@ it.live(
     'keeps the newest value and its arrow on one line, inside the plot',
     Effect.fnUntraced(function* () {
         const { container } = yield* drawChart(LiveLineCases.paused);
-        const badge = yield* Effect.fromNullishOr(container.querySelector('[part~=Chart-latest]'));
-        const plot = yield* Effect.fromNullishOr(container.querySelector('[part~=Chart-plot]'));
+        const badge = yield* Effect.fromNullishOr(container.querySelector('.part-Chart-latest'));
+        const plot = yield* Effect.fromNullishOr(container.querySelector('.part-Chart-plot'));
         const { height, right } = badge.getBoundingClientRect();
 
         assert.isBelow(height, 2 * Number.parseFloat(getComputedStyle(badge).lineHeight));

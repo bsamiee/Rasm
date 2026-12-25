@@ -33,34 +33,34 @@ const context = Effect.map(environment(), ({ TRACEPARENT: traceparent, BAGGAGE: 
 
 suite(Layer.provideMerge(ProcessInheritance.layer(), layer), { excludeTestServices: true })('ProcessInheritance', (it) => {
     it.effect.each([
-        { name: 'a short unsampled trace ID padded to 32 digits', given: Context.make(Tracer.ParentSpan, Tracer.externalSpan({ traceId: '1234567890abcdef', spanId: 'fedcba9876543210', sampled: false })), expected: { traceparent: '00-00000000000000001234567890abcdef-fedcba9876543210-00', baggage: undefined } },
-        { name: 'baggage without a parent span', given: BAGGAGE, expected: { traceparent: undefined, baggage: 'tenant=acme' } },
-        { name: 'baggage alone for a span that opts out', given: Context.add(BAGGAGE, Tracer.ParentSpan, Tracer.externalSpan({ ...EXTERNAL, annotations: Context.make(Tracer.DisablePropagation, true) })), expected: { traceparent: undefined, baggage: 'tenant=acme' } },
-        { name: 'nothing while tracing is off', given: Context.add(TRACED, References.TracerEnabled, false), expected: { traceparent: undefined, baggage: undefined } },
-        { name: 'nothing while its fiber disables propagation', given: Context.add(TRACED, Tracer.DisablePropagation, true), expected: { traceparent: undefined, baggage: undefined } },
+        { name: 'a short unsampled trace ID padded to 32 digits', services: Context.make(Tracer.ParentSpan, Tracer.externalSpan({ traceId: '1234567890abcdef', spanId: 'fedcba9876543210', sampled: false })), expected: { traceparent: '00-00000000000000001234567890abcdef-fedcba9876543210-00', baggage: undefined } },
+        { name: 'baggage without a parent span', services: BAGGAGE, expected: { traceparent: undefined, baggage: 'tenant=acme' } },
+        { name: 'baggage alone for a span that opts out', services: Context.add(BAGGAGE, Tracer.ParentSpan, Tracer.externalSpan({ ...EXTERNAL, annotations: Context.make(Tracer.DisablePropagation, true) })), expected: { traceparent: undefined, baggage: 'tenant=acme' } },
+        { name: 'nothing while tracing is off', services: Context.add(TRACED, References.TracerEnabled, false), expected: { traceparent: undefined, baggage: undefined } },
+        { name: 'nothing while its fiber disables propagation', services: Context.add(TRACED, Tracer.DisablePropagation, true), expected: { traceparent: undefined, baggage: undefined } },
     ])(
         'hands a child $name',
-        Effect.fnUntraced(function* ({ given, expected }) {
-            assert.deepStrictEqual(yield* Effect.provide(context, given), expected);
+        Effect.fnUntraced(function* ({ services, expected }) {
+            assert.deepStrictEqual(yield* Effect.provide(context, services), expected);
         }),
     );
 
     it.effect.each([
-        { name: 'a tracer that exports', given: Context.make(Tracer.Tracer, Tracer.make({ span: (options) => Tracer.nativeTracer.span(options) })) },
-        { name: 'an external ancestor', given: Context.make(Tracer.ParentSpan, EXTERNAL) },
+        { name: 'a tracer that exports', services: Context.make(Tracer.Tracer, Tracer.make({ span: (options) => Tracer.nativeTracer.span(options) })) },
+        { name: 'an external ancestor', services: Context.make(Tracer.ParentSpan, EXTERNAL) },
     ])(
         'hands a child the active span under $name',
-        Effect.fnUntraced(function* ({ given }) {
-            const { span, held } = yield* Effect.all({ span: Effect.currentSpan, held: context }).pipe(Effect.withSpan('inner'), Effect.withSpan('outer'), Effect.provide(given));
-            assert.strictEqual(held.traceparent, `00-${span.traceId}-${span.spanId}-01`);
+        Effect.fnUntraced(function* ({ services }) {
+            const { span, variables } = yield* Effect.all({ span: Effect.currentSpan, variables: context }).pipe(Effect.withSpan('inner'), Effect.withSpan('outer'), Effect.provide(services));
+            assert.strictEqual(variables.traceparent, `00-${span.traceId}-${span.spanId}-01`);
         }),
     );
 
     it.effect(
         'hands a child the nearest span that takes part, where the active one opts out',
         Effect.fnUntraced(function* () {
-            const held = yield* context.pipe(Effect.withSpan('private', { annotations: Context.make(Tracer.DisablePropagation, true) }), Effect.provideService(Tracer.ParentSpan, EXTERNAL));
-            assert.strictEqual(held.traceparent, TRACEPARENT);
+            const variables = yield* context.pipe(Effect.withSpan('private', { annotations: Context.make(Tracer.DisablePropagation, true) }), Effect.provideService(Tracer.ParentSpan, EXTERNAL));
+            assert.strictEqual(variables.traceparent, TRACEPARENT);
         }),
     );
 
@@ -78,8 +78,8 @@ suite(Layer.provideMerge(ProcessInheritance.layer(), layer), { excludeTestServic
     ])(
         '$name',
         Effect.fnUntraced(function* ({ options, expected }) {
-            const held = yield* environment(options).pipe(Effect.provide(TRACED));
-            assert.deepStrictEqual(options.extendEnv === true ? Record.filter(held, (_, name) => Object.hasOwn(expected, name)) : held, expected);
+            const variables = yield* environment(options).pipe(Effect.provide(TRACED));
+            assert.deepStrictEqual(options.extendEnv === true ? Record.filter(variables, (_, name) => Object.hasOwn(expected, name)) : variables, expected);
         }),
     );
 

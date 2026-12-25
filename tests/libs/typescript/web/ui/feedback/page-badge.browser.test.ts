@@ -1,4 +1,4 @@
-import { assert, it } from '@effect/vitest';
+import { assert, expect, it } from '@effect/vitest';
 import { attachElement } from '@rasm/testing/web/attach-element';
 import { PageBadge } from '@rasm/web-ui/feedback/page-badge';
 import { Effect, Schema } from 'effect';
@@ -25,17 +25,22 @@ it.effect(
         yield* Effect.addFinalizer(() => Effect.sync(() => Reflect.deleteProperty(navigator, 'setAppBadge')));
         const container = yield* attachElement('main');
         const root = yield* BrowserHost.mountEffect(Site, { badge: 7 }, container);
-        const waitForText = (text: string | undefined) => Effect.promise(() => vi.waitUntil(() => parseIcon().querySelector('svg > mask > text')?.textContent === text && parseIcon().querySelector('parsererror') === null));
-        yield* waitForText('7');
+        const showsBadge = (text: string | undefined, count: number | undefined) =>
+            Effect.promise(() =>
+                expect
+                    .poll(() => {
+                        const icon = parseIcon();
+                        return { text: icon.querySelector('svg > mask > text')?.textContent, error: icon.querySelector('parsererror'), counts: setAppBadge.mock.lastCall };
+                    })
+                    .toStrictEqual({ text, error: null, counts: [count] }),
+            );
+        yield* showsBadge('7', 7);
         root.setProps({ badge: 140 });
-        yield* waitForText('99+');
+        yield* showsBadge('99+', 140);
         root.setProps({ badge: 'attention' });
-        yield* waitForText('');
+        yield* showsBadge('', undefined);
         root.setProps({ badge: 'none' });
-        yield* waitForText(undefined);
-
+        yield* showsBadge(undefined, 0);
         assert.isNotNull(parseIcon().querySelector('circle'));
-        yield* Effect.promise(() => vi.waitUntil(() => setAppBadge.mock.lastCall?.[0] === 0));
-        assert.includeDeepMembers(setAppBadge.mock.calls, [[140], [undefined], [0]]);
     }),
 );

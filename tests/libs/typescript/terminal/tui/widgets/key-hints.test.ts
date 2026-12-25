@@ -37,10 +37,10 @@ describe('KeyHints', () => {
             const { frame, press } = yield* TestApp.rendered(Bar, {}, { width: 60, height: 6 });
             const idle = yield* frame;
             yield* press('ctrl+k');
-            const drawn = yield* frame;
-            assert.include(drawn, 'ctrl+k');
+            const currentFrame = yield* frame;
+            assert.include(currentFrame, 'ctrl+k');
             assert.deepStrictEqual(
-                CHORDS.filter(({ title }) => !drawn.includes(title)),
+                CHORDS.filter(({ title }) => !currentFrame.includes(title)),
                 [],
             );
             yield* press('escape');

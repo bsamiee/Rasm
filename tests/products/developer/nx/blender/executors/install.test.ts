@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import process from 'node:process';
 import blender from '@rasm/nx-blender';
-import { install } from '@rasm/nx-blender/executors/install/executor';
+import { installExecutor } from '@rasm/nx-blender/executors/install/executor';
 import { Workspace } from '@rasm/testing-nx/workspace';
 import { Formatter } from 'effect';
 import { describe, expect, vi } from 'vitest';
@@ -26,7 +26,7 @@ const test = Workspace.it.extend('installer', ({ workspace }) => {
             readFileSync(join(workspace.root, `${binary}.arguments`), 'utf-8')
                 .trim()
                 .split('\n'),
-        run: async (overrides?: object) => workspace.execute(install, { graph: await workspace.graph(blender), project: 'marker_tools', target: 'install' }, overrides),
+        run: async (overrides?: object) => workspace.execute(installExecutor, { graph: await workspace.graph(blender), project: 'marker_tools', target: 'install' }, overrides),
     };
 });
 

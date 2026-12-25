@@ -17,7 +17,7 @@ const Lines = Mount.makeStream('SplitTextLines', {}, (node: HTMLElement) =>
     HtmlMount.size(blockOf(node)).pipe(
         Stream.tap(() =>
             Effect.sync(() => {
-                const units = Array.fromIterable(node.querySelectorAll<HTMLElement>('[part~="SplitText-unit"]')).map((unit) => ({ unit, top: unit.parentElement?.getBoundingClientRect().top }));
+                const units = Array.fromIterable(node.querySelectorAll<HTMLElement>('.part-SplitText-unit')).map((unit) => ({ unit, top: unit.parentElement?.getBoundingClientRect().top }));
                 const lines = Array.dedupe(units.map(({ top }) => top));
                 units.forEach(({ unit, top }) => {
                     unit.style.setProperty('--stagger-index', `${lines.indexOf(top)}`);
@@ -47,18 +47,18 @@ const SplitText = Object.assign(
                     ? run
                     : h.span
                           .key(`${start}`)
-                          .attrs({ part: 'word SplitText-word', 'data-stagger': stagger })
+                          .attrs({ class: 'part-word part-SplitText-word', 'data-stagger': stagger })
                           .children(
                               units.map((content, offset) =>
                                   h.span
                                       .key(`${offset}`)
-                                      .attrs({ part: 'unit SplitText-unit', 'data-presence': reveal === 'load' ? 'added' : undefined, 'data-reveal': reveal === 'progress' ? reveal : undefined })
+                                      .attrs({ class: 'part-unit part-SplitText-unit', 'data-presence': reveal === 'load' ? 'added' : undefined, 'data-reveal': reveal === 'progress' ? reveal : undefined })
                                       .style({ '--stagger-index': `${start + offset}`, '--stagger-count': `${count}` })
                                       .children(content),
                               ),
                           ),
             );
-            const root = h.span.attr('part', 'root SplitText-root').children(h.span.attr('data-visually-hidden', '').children(text), h.span.attr('aria-hidden', 'true').children(runViews));
+            const root = h.span.class('part-root', 'part-SplitText-root').children(h.span.attr('data-visually-hidden', '').children(text), h.span.attr('aria-hidden', 'true').children(runViews));
             return unit === 'line' ? root.onMount(Lines()) : root;
         },
     }),

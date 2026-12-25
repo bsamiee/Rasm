@@ -26,15 +26,15 @@ class DetachedProcesses extends Context.Service<DetachedProcesses>()('@rasm/clau
         const forget = (child: Child) => engine.store.delete(keyOf(child));
         const readStored = Effect.fnUntraced(function* (prefix: string) {
             const keys = yield* engine.store.keys();
-            const held = yield* Effect.forEach(keys.filter(String.startsWith(prefix)), (key) => Effect.option(store.get(key, Stored)), { concurrency: 'unbounded' });
-            return Array.getSomes(held.map(Option.flatten));
+            const children = yield* Effect.forEach(keys.filter(String.startsWith(prefix)), (key) => Effect.option(store.get(key, Stored)), { concurrency: 'unbounded' });
+            return Array.getSomes(children.map(Option.flatten));
         });
         const list = Effect.flatMap(engine.session.id(), (session) => readStored(keyOf({ session, key: '' })));
         const stop = (child: Child, options?: Pick<ChildProcess.KillOptions, 'forceKillAfter'>) => provide(Effect.andThen(child.stop(options), forget(child)));
         const stopAll = Effect.forEach((child: Child) => stop(child), { concurrency: 'unbounded', discard: true });
-        const stopOrphans = Effect.fnUntraced(function* (held: Array.NonEmptyReadonlyArray<Child>) {
+        const stopOrphans = Effect.fnUntraced(function* (children: Array.NonEmptyReadonlyArray<Child>) {
             const running = yield* table.processes;
-            yield* stopAll(held.filter(({ owner }) => !running.some(({ pid, instance }) => pid === owner.pid && instance === (owner.instance ?? instance))));
+            yield* stopAll(children.filter(({ owner }) => !running.some(({ pid, instance }) => pid === owner.pid && instance === (owner.instance ?? instance))));
         });
         const reconcile = Effect.flatMap(readStored('detached/'), Array.match({ onEmpty: () => Effect.void, onNonEmpty: stopOrphans }));
         yield* engine.session.onEnd(() =>
@@ -53,8 +53,8 @@ class DetachedProcesses extends Context.Service<DetachedProcesses>()('@rasm/clau
                     Array.findFirst(running, (process) => process.pid === ownerPid),
                     () => ModError.of({ _tag: 'Unconfigured', missing: ['CLAUDE_PID'] }, `process ${ownerPid}`),
                 );
-                const started = yield* provide(DetachedProcess.start(command, path.join(data, 'detached', id)));
-                const child = Child.make({ ...started, key, name, session, owner: { pid, instance }, loadId });
+                const detached = yield* provide(DetachedProcess.start(command, path.join(data, 'detached', id)));
+                const child = Child.make({ ...detached, key, name, session, owner: { pid, instance }, loadId });
                 yield* Effect.tapError(store.set(keyOf(child), Stored, child), () => provide(child.stop()));
                 return child;
             }),
@@ -64,7 +64,7 @@ class DetachedProcesses extends Context.Service<DetachedProcesses>()('@rasm/clau
                     store.update(
                         keyOf(child),
                         Stored,
-                        Option.map((held) => Child.make({ ...held, loadId })),
+                        Option.map((stored) => Child.make({ ...stored, loadId })),
                     ),
                     Effect.fromOption,
                 ),

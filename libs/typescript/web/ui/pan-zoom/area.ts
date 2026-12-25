@@ -254,20 +254,6 @@ const overscanBounds = ({ transform, viewport, renderedBounds }: State, overscan
 
 // --- [GESTURES]
 
-const listen = <Type extends keyof HTMLElementEventMap>(node: HTMLElement, type: Type, read: (event: HTMLElementEventMap[Type]) => Option.Option<typeof Message.Type>) =>
-    Stream.callback<typeof Message.Type>(
-        Effect.fnUntraced(function* (queue) {
-            const signal = yield* Effect.abortSignal;
-            node.addEventListener(
-                type,
-                (event) => {
-                    Option.map(read(event), (message) => Queue.offerUnsafe(queue, message));
-                },
-                { signal },
-            );
-        }),
-    );
-
 const canPan = (delta: number, { minimum = -Infinity, maximum = Infinity }: typeof PanRange.Type) => delta === 0 || (delta > 0 ? maximum > 0 : minimum < 0);
 
 const canPanToward = ({ x, y }: Point, range: { readonly x: typeof PanRange.Type; readonly y: typeof PanRange.Type }) => canPan(x, range.x) && canPan(y, range.y);
@@ -307,26 +293,52 @@ const Viewport = Mount.makeStream('PanZoomArea', { args: { gesture: PanZoom.Args
             const scale = Math.hypot(toPlane.a, toPlane.b);
             return Message.Focused({ center: Point.of(center.x, center.y), size: { width: width * scale, height: height * scale } });
         });
-    return Stream.mergeAll(
-        [
-            listen(node, 'wheel', (event) => {
-                zoomByWheel(event);
-                return Option.none();
-            }),
-            listen(node, 'pointerdown', () => Option.some(Message.PressedPointer())),
-            listen(node, 'keydown', readArrow),
-            listen(node, 'dblclick', readDoubleClick),
-            listen(node, 'focusin', readFocus),
-            Stream.map(HtmlMount.size(node), (size) => Message.Resized({ size })),
-            changes.pipe(
-                Stream.tap((next) => Effect.sync(() => MutableRef.set(latest, next))),
-                Stream.map(Struct.get('gesture')),
-                Stream.changesWith(Schema.toEquivalence(PanZoom.Args)),
-                (gestures) => PanZoom.stream(node, initial.gesture, gestures),
-                Stream.map((event) => Message.Gestured({ event })),
-            ),
-        ],
-        { concurrency: 'unbounded' },
+    return Stream.callback<typeof Message.Type>(
+        Effect.fnUntraced(function* (queue) {
+            const signal = yield* Effect.abortSignal;
+            const send = (message: typeof Message.Type) => {
+                Queue.offerUnsafe(queue, message);
+            };
+            const sendEach = (messageStream: Stream.Stream<typeof Message.Type>) =>
+                Effect.forkScoped(
+                    Stream.runForEach(messageStream, (message) => Effect.sync(() => send(message))),
+                    { startImmediately: true },
+                );
+            node.addEventListener('wheel', zoomByWheel, { signal });
+            node.addEventListener('pointerdown', () => send(Message.PressedPointer()), { signal });
+            node.addEventListener(
+                'keydown',
+                (event) => {
+                    Option.map(readArrow(event), send);
+                },
+                { signal },
+            );
+            node.addEventListener(
+                'dblclick',
+                (event) => {
+                    Option.map(readDoubleClick(event), send);
+                },
+                { signal },
+            );
+            node.addEventListener(
+                'focusin',
+                (event) => {
+                    Option.map(readFocus(event), send);
+                },
+                { signal },
+            );
+            send(Message.Resized({ size: { width: node.clientWidth, height: node.clientHeight } }));
+            yield* sendEach(Stream.map(HtmlMount.size(node), (size) => Message.Resized({ size })));
+            yield* sendEach(
+                changes.pipe(
+                    Stream.tap((next) => Effect.sync(() => MutableRef.set(latest, next))),
+                    Stream.map(Struct.get('gesture')),
+                    Stream.changesWith(Schema.toEquivalence(PanZoom.Args)),
+                    (gestures) => PanZoom.stream(node, initial.gesture, gestures),
+                    Stream.map((event) => Message.Gestured({ event })),
+                ),
+            );
+        }),
     );
 });
 

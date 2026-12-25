@@ -11,13 +11,13 @@ import { CarouselCases } from '#/collections/carousel.cases';
 
 const open = Effect.fnUntraced(function* (state: (typeof CarouselCases)[keyof typeof CarouselCases]) {
     const { container, expectStatus } = yield* openCase(state);
-    const viewport = yield* Effect.fromNullishOr(container.querySelector<HTMLElement>("[part~='slides']"));
+    const viewport = yield* Effect.fromNullishOr(container.querySelector<HTMLElement>('.part-slides'));
     const edge = viewport.matches(':dir(rtl)') ? 'right' : 'left';
     const showsSlides = (...names: readonly string[]) =>
         Effect.promise(() =>
             expect
                 .poll(() => {
-                    const visibleSlides = [...viewport.querySelectorAll("[part~='slide']:not([inert])")];
+                    const visibleSlides = [...viewport.querySelectorAll('.part-slide:not([inert])')];
                     return { names: visibleSlides.map((slide) => slide.textContent), isAligned: Math.abs((visibleSlides[0]?.getBoundingClientRect()[edge] ?? Infinity) - viewport.getBoundingClientRect()[edge]) < 1 };
                 })
                 .toStrictEqual({ names, isAligned: true }),
@@ -59,6 +59,16 @@ it.live(
         yield* showsSlides('Detail');
         yield* press('Next slide');
         yield* showsSlides('Plan');
+    }),
+);
+
+it.live(
+    'turns by an arrow key pressed the moment it opens',
+    Effect.fnUntraced(function* () {
+        const { viewport, showsSlides } = yield* open(CarouselCases.pages);
+        viewport.focus();
+        yield* Effect.promise(() => userEvent.keyboard('{ArrowRight}'));
+        yield* showsSlides('Two', 'Three');
     }),
 );
 

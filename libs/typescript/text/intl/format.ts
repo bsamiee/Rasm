@@ -37,9 +37,9 @@ class Format extends Data.Class<{
 }> {
     static readonly of = Function.memoize((locale: Intl.Locale) => new Format({ locales: locale }));
     readonly #numbers = memoize((options?: Intl.NumberFormatOptions) => {
-        const stated = { ...this.numberFormat, ...options };
-        const limits = stated.style === 'currency' || DIGIT_LIMITS.some((limit) => stated[limit] !== undefined) ? {} : ({ maximumFractionDigits: 2, maximumSignificantDigits: 3, roundingPriority: 'morePrecision' } as const);
-        return new Intl.NumberFormat(this.locales, { signDisplay: 'negative', ...limits, ...stated });
+        const requested = { ...this.numberFormat, ...options };
+        const limits = requested.style === 'currency' || DIGIT_LIMITS.some((limit) => requested[limit] !== undefined) ? {} : ({ maximumFractionDigits: 2, maximumSignificantDigits: 3, roundingPriority: 'morePrecision' } as const);
+        return new Intl.NumberFormat(this.locales, { signDisplay: 'negative', ...limits, ...requested });
     });
     readonly #padded = memoize((minimumIntegerDigits: number | undefined) => new Intl.NumberFormat(this.locales, { useGrouping: false, minimumIntegerDigits }));
     readonly #plurals = memoize((type: Intl.PluralRuleType) => new Intl.PluralRules(this.locales, { ...this.#numbers(undefined).resolvedOptions(), type }));
@@ -55,11 +55,11 @@ class Format extends Data.Class<{
         return this.#numbers(options).format(toNumeric(amount));
     }
 
-    parts(amount: Amount, options?: Intl.NumberFormatOptions) {
+    numberParts(amount: Amount, options?: Intl.NumberFormatOptions) {
         return this.#numbers(options).formatToParts(toNumeric(amount));
     }
 
-    range(low: Amount, high: Amount, options?: Intl.NumberFormatOptions) {
+    numberRange(low: Amount, high: Amount, options?: Intl.NumberFormatOptions) {
         return this.#numbers(options).formatRange(toNumeric(low), toNumeric(high));
     }
 
@@ -72,15 +72,15 @@ class Format extends Data.Class<{
     }
 
     paddedNumber(value: number | bigint, total: number | bigint = value) {
-        const widest =
+        const integerDigits =
             this.#padded(undefined)
                 .formatToParts(total)
                 .find(({ type }) => type === 'integer')?.value ?? '0';
-        return this.#padded(Iterable.size(widest)).format(value);
+        return this.#padded(Iterable.size(integerDigits)).format(value);
     }
 
     bytes(size: ByteSize.ByteSize, options?: Intl.NumberFormatOptions) {
-        const exponent = this.parts(size, { ...options, style: 'decimal', notation: 'engineering', numberingSystem: 'latn' }).find(({ type }) => type === 'exponentInteger')?.value;
+        const exponent = this.numberParts(size, { ...options, style: 'decimal', notation: 'engineering', numberingSystem: 'latn' }).find(({ type }) => type === 'exponentInteger')?.value;
         const reachedUnits = Array.take(BYTE_UNITS, Number(exponent) / 3 + 1);
         return this.number(BigDecimal.make(size, (reachedUnits.length - 1) * 3), { style: 'unit', unit: reachedUnits.at(-1), unitDisplay: 'narrow', ...options });
     }
@@ -111,24 +111,24 @@ class Format extends Data.Class<{
         return Number.isFinite(millis) ? this.#offsets(options).format(count, unit) : this.number(millis);
     }
 
-    date(at: Instant, options?: Intl.DateTimeFormatOptions) {
-        return this.#datesAt(at, options).format(toFormattable(at));
+    date(instant: Instant, options?: Intl.DateTimeFormatOptions) {
+        return this.#datesIn(instant, options).format(toFormattable(instant));
     }
 
     dateRange(start: Instant, end: Instant, options?: Intl.DateTimeFormatOptions) {
-        return this.#datesAt(start, options).formatRange(toFormattable(start), toFormattable(end));
+        return this.#datesIn(start, options).formatRange(toFormattable(start), toFormattable(end));
     }
 
-    dateParts(at: Instant, options?: Intl.DateTimeFormatOptions) {
-        return this.#datesAt(at, options).formatToParts(toFormattable(at));
+    dateParts(instant: Instant, options?: Intl.DateTimeFormatOptions) {
+        return this.#datesIn(instant, options).formatToParts(toFormattable(instant));
     }
 
     dateOptions(options?: Intl.DateTimeFormatOptions) {
         return this.#dates(options).resolvedOptions();
     }
 
-    #datesAt(at: Instant, options?: Intl.DateTimeFormatOptions) {
-        return this.#dates(DateTime.isDateTime(at) && DateTime.isZoned(at) ? { timeZone: DateTime.zoneToString(at.zone), ...this.dateTimeFormat, ...options } : options);
+    #datesIn(instant: Instant, options?: Intl.DateTimeFormatOptions) {
+        return this.#dates(DateTime.isDateTime(instant) && DateTime.isZoned(instant) ? { timeZone: DateTime.zoneToString(instant.zone), ...this.dateTimeFormat, ...options } : options);
     }
 
     // --- [WORDS]

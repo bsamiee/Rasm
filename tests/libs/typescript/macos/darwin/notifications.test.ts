@@ -185,15 +185,15 @@ layer(Layer.mergeAll(DarwinNotifications.layer, Ffi.layer))('DarwinNotifications
             const [{ functions, symbols }, notifications] = yield* Effect.all([Ffi, DarwinNotifications]);
             const { _dispatch_source_type_memorypressure } = symbols;
             const created = vi.spyOn(functions, 'dispatch_source_create').mockReturnValue(SOURCE);
-            const settled = (['dispatch_set_context', 'dispatch_set_finalizer_f', 'dispatch_source_set_event_handler_f', 'dispatch_activate', 'dispatch_source_cancel', 'dispatch_release'] as const).map((name) => vi.spyOn(functions, name).mockReturnValue(undefined));
+            const dispatchSpies = (['dispatch_set_context', 'dispatch_set_finalizer_f', 'dispatch_source_set_event_handler_f', 'dispatch_activate', 'dispatch_source_cancel', 'dispatch_release'] as const).map((name) => vi.spyOn(functions, name).mockReturnValue(undefined));
             yield* Effect.scoped(notifications.relay(FIRST.name, { _tag: 'MemoryPressure', levels: ['DISPATCH_MEMORYPRESSURE_WARN', 'DISPATCH_MEMORYPRESSURE_CRITICAL'] }));
             assert.deepStrictEqual(
-                created.mock.calls.map((given) => given.slice(0, 3)),
+                created.mock.calls.map((callArguments) => callArguments.slice(0, 3)),
                 [[_dispatch_source_type_memorypressure(), 0n, 0x06n]],
             );
             assert.deepStrictEqual(
-                settled.map(({ mock }) => mock.calls.map(([held]) => held)),
-                settled.map(() => [SOURCE]),
+                dispatchSpies.map(({ mock }) => mock.calls.map(([source]) => source)),
+                dispatchSpies.map(() => [SOURCE]),
             );
         }),
     );

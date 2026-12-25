@@ -1,6 +1,7 @@
 import 'virtual:@rasm/web-ui/theme.css';
 import '@rasm/web-ui/styles/ui.css';
 import { assert, expect, it, vi } from '@effect/vitest';
+import { animationsOf } from '@rasm/testing/web/animations-of';
 import { openCase } from '@rasm/testing/web/open-case';
 import { scanAccessibility } from '@rasm/testing/web/scan-accessibility';
 import { Effect } from 'effect';
@@ -173,7 +174,7 @@ it.live(
         yield* press('Hide Files');
         yield* measures('Files', 0);
         assert.isAbove(yield* countTravels, 0);
-        yield* Effect.forEach(document.getAnimations(), ({ finished }) => Effect.promise(() => finished), { concurrency: 'unbounded', discard: true });
+        yield* animationsOf(document.documentElement).settle;
         const tab = coordsIn(page.getByRole('tab', { name: 'plan' }));
         const { width } = page.getByRole('tabpanel', { name: 'detail' }).element().getBoundingClientRect();
         yield* pointer({ ...tab(10, 10), keys: '[MouseLeft>]' }, tab(width - 60, 100), tab(width - 40, 100), { keys: '[/MouseLeft]' });

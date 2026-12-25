@@ -210,14 +210,18 @@ const InputText = <Msg, R = never>(h: Localized<Msg>, field: InputText<Msg, R>) 
                 const suggestion = isReadOnly ? '' : (completion?.text ?? '');
                 return draft
                     .controls(h.span.key('controls'))
-                    .attr('part', 'controls')
+                    .class('part-controls')
                     .children(
                         completion === undefined
                             ? element
                             : h.span
                                   .key('completion')
-                                  .attr('part', 'completion')
-                                  .children(element, suggestion === '' ? undefined : draft.suggestion(h.span.key('suggestion')).attrs({ part: 'suggestion', 'aria-hidden': 'true' }).children(suggestion), h.output.attr('data-visually-hidden', '').children(suggestion === '' ? undefined : labels.suggestion(suggestion))),
+                                  .class('part-completion')
+                                  .children(
+                                      element,
+                                      suggestion === '' ? undefined : draft.suggestion(h.span.key('suggestion')).attrs({ class: 'part-suggestion', 'aria-hidden': 'true' }).children(suggestion),
+                                      h.output.attr('data-visually-hidden', '').children(suggestion === '' ? undefined : labels.suggestion(suggestion)),
+                                  ),
                         toolButton(draft.clear(h.button.key('clear')), X, type === 'search' ? labels.clearSearch : labels.clear, onClear !== undefined && draft.text !== '' && !isReadOnly),
                         canReveal ? toolButton(draft.reveal(h.button.key('reveal').attr('aria-pressed', `${draft.revealed}`)), draft.revealed ? EyeOff : Eye, labels.show) : undefined,
                         canCopy ? toolButton(draft.copy(h.button.key('copy')), draft.copied ? Check : Copy, draft.copied ? labels.copied : labels.copy) : undefined,

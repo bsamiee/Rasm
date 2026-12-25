@@ -1,4 +1,4 @@
-import { Peers } from '@rasm/rpc/transport/peers';
+import { PeerRegistry } from '@rasm/rpc/transport/peer-registry';
 import { Array, Cause, Context, Duration, Effect, Exit, Layer, Option, Schema, type Scope, Stream } from 'effect';
 import { Rpc, RpcGroup } from 'effect/rpc';
 import type { Socket } from 'effect/socket';
@@ -39,7 +39,7 @@ class UxpLink extends Context.Service<UxpLink, { readonly url: URL; readonly pee
             const group = RpcGroup.make()
                 .merge(...allProtocols.map((protocol) => protocol.group))
                 .middleware(UxpPeer.Exclusive);
-            return Peers.dial(UxpPeer.Events.merge(group), { url: new URL(UxpPeer.path, endpoint), identity: Effect.flatMap(peer, (identity) => Effect.orDie(encodePeer(identity))), server: { concurrency: 1 } }).pipe(
+            return PeerRegistry.dial(UxpPeer.Events.merge(group), { url: new URL(UxpPeer.path, endpoint), identity: Effect.flatMap(peer, (identity) => Effect.orDie(encodePeer(identity))), server: { concurrency: 1 } }).pipe(
                 Effect.ignoreCause({ log: 'Error', message: 'link to the server ended' }),
                 Effect.forkScoped,
                 Layer.effectDiscard,

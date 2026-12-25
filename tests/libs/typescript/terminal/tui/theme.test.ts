@@ -181,7 +181,7 @@ describe(TuiTheme, () => {
             setRendererCapabilities(renderer, caps);
             using palette = vi.spyOn(renderer, 'getPalette').mockResolvedValue(terminalColors('#000000', paletteSize));
             const { theme } = yield* attachTheme(renderer, { mode: 'light' }).pipe(Effect.provideService(TerminalCapabilities.TerminalCapabilities, { canColor, canAnimate: true, canPrompt: true }));
-            assert.deepStrictEqual({ asked: palette.mock.calls, mode: theme().mode, intent: theme().color('neutral-text').intent }, { asked: [[{ size: paletteSize }]], mode: 'light', intent });
+            assert.deepStrictEqual({ paletteRequests: palette.mock.calls, mode: theme().mode, intent: theme().color('neutral-text').intent }, { paletteRequests: [[{ size: paletteSize }]], mode: 'light', intent });
         }),
     );
 
@@ -191,14 +191,14 @@ describe(TuiTheme, () => {
             const renderer = yield* opened;
             vi.spyOn(renderer, 'getPalette').mockResolvedValueOnce(terminalColors('#000000', 16)).mockResolvedValueOnce(terminalColors('#ffffff', 16)).mockRejectedValueOnce(new Error('suspended')).mockResolvedValue(terminalColors('#000000', 16));
             const { themes } = yield* attachTheme(renderer);
-            const seen = yield* themes.pipe(
+            const modes = yield* themes.pipe(
                 Stream.map(({ mode }) => mode),
                 Stream.take(3),
                 Stream.runCollect,
                 Effect.forkChild({ startImmediately: true }),
             );
             yield* Effect.sync(() => renderer.emit(CliRenderEvents.PALETTE)).pipe(Effect.replicateEffect(3, { discard: true }));
-            assert.deepStrictEqual(yield* Fiber.join(seen), ['dark', 'light', 'dark']);
+            assert.deepStrictEqual(yield* Fiber.join(modes), ['dark', 'light', 'dark']);
             assert.include(Formatter.format(yield* TestConsole.logLines), 'terminal palette');
         }, Effect.provide(TestConsole.layer)),
     );
@@ -244,9 +244,9 @@ describe(TuiTheme, () => {
         'refuses a theme it cannot solve and keeps the one in use',
         Effect.fnUntraced(function* () {
             const { theme, setTheme } = yield* attachTheme(yield* opened, { mode: 'dark' });
-            const held = theme();
+            const previousTheme = theme();
             assert.strictEqual((yield* Effect.flip(setTheme({ tones: { accent: 'not-a-color' } })))._tag, 'ColorError');
-            assert.strictEqual(theme(), held);
+            assert.strictEqual(theme(), previousTheme);
             yield* setTheme({ mode: 'light' });
             assert.strictEqual(theme().mode, 'light');
         }),

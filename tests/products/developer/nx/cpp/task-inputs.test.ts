@@ -2,7 +2,7 @@ import { arch } from 'node:os';
 import cpp from '@rasm/nx-cpp';
 import { Formatter, Record } from 'effect';
 import { describe, expect, vi } from 'vitest';
-import { test } from '#/tree';
+import { test } from '#/cmake-workspace';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -76,7 +76,7 @@ describe('build', () => {
                 'triplets/other.cmake': triplet('static'),
             },
             {
-                stated: {
+                overrides: {
                     configurePresets: [
                         {
                             name: 'default',

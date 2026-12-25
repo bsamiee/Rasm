@@ -1,6 +1,7 @@
 import { spaces } from 'colorjs.io/fn';
 import { Number, Result } from 'effect';
 import { EigenvalueDecomposition, Matrix, inverse } from 'ml-matrix';
+import { Color } from '#/color';
 import { ColorError } from '#/errors';
 import { Bitmap } from '#/image/bitmap';
 import { Grade } from '#/image/grade';
@@ -31,7 +32,7 @@ const sampleVisible = (bitmap: Bitmap): Result.Result<Bitmap, ColorError> => {
 
 const distribution = (bitmap: Bitmap) =>
     Result.map(sampleVisible(bitmap), (picture) => {
-        const samples = picture.toPlain().map(({ space, coords, alpha }) => ({ weight: alpha ?? 0, lab: space.to(spaces.OKLab, coords).map((coord) => coord ?? 0) }));
+        const samples = picture.toPlain().map(({ space, coords, alpha }) => ({ weight: alpha ?? 0, lab: Color.convert(coords, space, spaces.OKLab) }));
         const total = Number.sumAll(samples.map(({ weight }) => weight));
         const mean = [0, 1, 2].map((axis) => Number.sumAll(samples.map(({ weight, lab }) => weight * (lab[axis] ?? 0))) / total);
         const deviations = new Matrix(samples.map(({ weight, lab }) => lab.map((coord, axis) => (coord - (mean[axis] ?? 0)) * Math.sqrt(weight / total))));

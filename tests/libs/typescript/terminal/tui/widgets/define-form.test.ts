@@ -147,9 +147,9 @@ describe('Form', () => {
             const visits = yield* Effect.forEach(FIELDS, (label, index) =>
                 Effect.gen(function* () {
                     yield* Effect.when(type(`v${index}`), Effect.succeed(index > 0));
-                    const drawn = yield* rows;
+                    const currentRows = yield* rows;
                     yield* press('tab');
-                    return { label: drawn.some((row) => row.includes(label)), value: index === 0 ? drawn.some((row) => row.includes('✓  Region 7')) : drawn.some((row) => row.includes(`v${index}`)), submit: drawn.some((row) => row.includes('Create')) };
+                    return { label: currentRows.some((row) => row.includes(label)), value: index === 0 ? currentRows.some((row) => row.includes('✓  Region 7')) : currentRows.some((row) => row.includes(`v${index}`)), submit: currentRows.some((row) => row.includes('Create')) };
                 }),
             );
             assert.deepStrictEqual(
@@ -165,9 +165,9 @@ describe('Form', () => {
             const { type, press, frame, find, act, setup, copied, emitted } = yield* TestApp.rendered(EditorForm, { ...SUBMIT, initial: { quantity: '1' } }, { theme: {} });
             yield* press('tab');
             yield* type('hunter2');
-            const drawn = yield* frame;
-            assert.include(drawn, '•••••••');
-            assert.notInclude(drawn, 'hunter2');
+            const currentFrame = yield* frame;
+            assert.include(currentFrame, '•••••••');
+            assert.notInclude(currentFrame, 'hunter2');
             const [mask] = yield* find('•••••••');
             assertTrue(mask !== undefined);
             yield* act(() => setup.mockMouse.drag(mask.x, mask.y, mask.x + 6, mask.y));

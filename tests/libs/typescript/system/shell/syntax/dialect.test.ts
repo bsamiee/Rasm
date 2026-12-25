@@ -51,8 +51,8 @@ layer(InstalledDialects.layer, { excludeTestServices: true })('installed dialect
         Effect.fnUntraced(function* ({ shell, startup, probed, expected, source, args }) {
             const [installedShell, { start }] = yield* Effect.all([InstalledShell, InstalledDialects]);
             const { dialect, environment } = yield* start(shell, { startup });
-            const ran = yield* installedShell.runShell(shell, source, environment);
-            assert.deepStrictEqual([probed(dialect), ran.exit, ran.records.map(Struct.get('args'))], [expected, 0, [args]]);
+            const run = yield* installedShell.runShell(shell, source, environment);
+            assert.deepStrictEqual([probed(dialect), run.exit, run.records.map(Struct.get('args'))], [expected, 0, [args]]);
         }),
     );
 
@@ -62,8 +62,8 @@ layer(InstalledDialects.layer, { excludeTestServices: true })('installed dialect
             const [installedShell, { start }] = yield* Effect.all([InstalledShell, InstalledDialects]);
             const source = yield* installedShell.write('sourced', `alias s='rec "s t"'`);
             const { dialect } = yield* start('dash', { sourced: source });
-            const ran = yield* installedShell.run([dialect.binary, '-c', '. "$1"\ns', dialect.binary, source]);
-            assert.deepStrictEqual([dialect.aliases.get('s'), ran.exit, ran.records.map(Struct.get('args'))], [{ text: 'rec "s t"', global: false }, 0, [['s t']]]);
+            const run = yield* installedShell.run([dialect.binary, '-c', '. "$1"\ns', dialect.binary, source]);
+            assert.deepStrictEqual([dialect.aliases.get('s'), run.exit, run.records.map(Struct.get('args'))], [{ text: 'rec "s t"', global: false }, 0, [['s t']]]);
         }),
     );
 
@@ -75,13 +75,13 @@ layer(InstalledDialects.layer, { excludeTestServices: true })('installed dialect
         'foresees the calls of $program from its environment, without starting it',
         Effect.fnUntraced(function* ({ speaks, program }) {
             const [shell, installedShell] = yield* Effect.all([Shell, InstalledShell]);
-            const given = { APP: '/srv/app', HOME: '/' };
-            const dialect = Dialect.of(speaks, { binary: yield* installedShell.locate(program), environment: { ...installedShell.environment, ...given } });
+            const variables = { APP: '/srv/app', HOME: '/' };
+            const dialect = Dialect.of(speaks, { binary: yield* installedShell.locate(program), environment: { ...installedShell.environment, ...variables } });
             const script = yield* shell.parse('rec "$APP/cache" ~ "<$MISSING>"; cd dir && rec "$PWD"; cd ~; set -- a "b c"; for x; do rec "$x"; done; for x in; do rec none; done; for x in 1 2; do rec same; done; exit 0; rec never', { dialect, cwd: installedShell.workspace });
-            const [calls, ran] = yield* Effect.all([script.invocations, installedShell.run(script.argv(), given, installedShell.workspace)]);
+            const [calls, run] = yield* Effect.all([script.invocations, installedShell.run(script.argv(), variables, installedShell.workspace)]);
             assert.deepStrictEqual(
                 calls.flatMap(({ program: { _tag }, args }) => (_tag === 'External' ? [args] : [])),
-                Array.dedupe(ran.records.map(({ args }) => Option.some(args))),
+                Array.dedupe(run.records.map(({ args }) => Option.some(args))),
             );
         }),
     );

@@ -4,11 +4,11 @@ import { join, posix } from 'node:path';
 import { execPath } from 'node:process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import pulumi from '@rasm/nx-pulumi';
-import { stack } from '@rasm/nx-pulumi/executors/stack/executor';
+import { stackExecutor } from '@rasm/nx-pulumi/executors/stack/executor';
 import type { Workspace } from '@rasm/testing-nx/workspace';
 import { Formatter, Record, Schema } from 'effect';
 import { expect } from 'vitest';
-import { test } from '#/import-closure';
+import { test } from '#/pulumi-workspace';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -37,10 +37,10 @@ const stacks = (root: string, manifest: { readonly name: string; readonly main: 
 // --- [TESTS] ---------------------------------------------------------------------------
 
 test.for([
-    { package: 'a Pulumi.json beside a main module', stated: { main: './stacks.mjs' }, program: true },
-    { package: 'a Pulumi.json with no main module', stated: {}, program: false },
-])('runs a package holding $package as a Pulumi program: $program', async ({ stated, program }, { workspace }) => {
-    const graph = await workspace.write({ ...WORKSPACES, 'packages/program/package.json': Formatter.formatJson({ name: 'program', ...stated }), 'packages/program/Pulumi.json': PULUMI }).graph(pulumi);
+    { package: 'a Pulumi.json beside a main module', fields: { main: './stacks.mjs' }, program: true },
+    { package: 'a Pulumi.json with no main module', fields: {}, program: false },
+])('runs a package holding $package as a Pulumi program: $program', async ({ fields, program }, { workspace }) => {
+    const graph = await workspace.write({ ...WORKSPACES, 'packages/program/package.json': Formatter.formatJson({ name: 'program', ...fields }), 'packages/program/Pulumi.json': PULUMI }).graph(pulumi);
 
     expect('deploy' in (graph.nodes['program']?.data.targets ?? {})).toBe(program);
 });
@@ -83,11 +83,11 @@ test.for([
     const site = Formatter.formatJson({ name: 'site', nx: { targets: { build: { command: 'true', outputs: ['{projectRoot}/dist'] } } } });
     const graph = await workspace.write({ ...WORKSPACES, ...stacks('packages/infra', { ...INFRA, main: 'my stacks.mjs', ...HOSTING }, program), ...SITE, 'packages/site/package.json': site }).graph(pulumi);
 
-    await workspace.execute(stack, { graph, project, target: 'deploy' });
+    await workspace.execute(stackExecutor, { graph, project, target: 'deploy' });
     const applied = readFileSync(checkpoint, 'utf-8');
-    await workspace.execute(stack, { graph, project, target: 'dry-run' });
+    await workspace.execute(stackExecutor, { graph, project, target: 'dry-run' });
     const previewed = readFileSync(checkpoint, 'utf-8');
-    await workspace.execute(stack, { graph, project, target: 'deploy' }, { operation: 'destroy' });
+    await workspace.execute(stackExecutor, { graph, project, target: 'deploy' }, { operation: 'destroy' });
 
     expect(decodeCheckpoint(applied).checkpoint.latest.resources.map(({ outputs }) => outputs)).toStrictEqual([{ run: received(workspace.root) }]);
     expect([previewed, existsSync(checkpoint)]).toStrictEqual([applied, false]);
@@ -125,9 +125,9 @@ test('runs the hosted package after the codegen of its program and its own build
 });
 
 test.for([
-    { held: 'a folder holding glob characters and an Nx name apart from its package name', files: { ...stacks('packages/[infra]', { ...INFRA, nx: { name: 'stacks', ...HOSTING.nx } }), ...stacks('packages/i', { ...INFRA, name: 'other' }) }, program: 'stacks' },
-    { held: 'a project.json naming it apart from its package', files: { 'tools/cloud/project.json': '{ "name": "cloud-infra" }', ...stacks('tools/cloud', { ...INFRA, name: '@scope/infra', ...HOSTING }) }, program: 'cloud-infra' },
-])('installs a hosted package after the program held in $held, found once the program joins a cached graph', async ({ files, program }, { workspace }) => {
+    { location: 'a folder holding glob characters and an Nx name apart from its package name', files: { ...stacks('packages/[infra]', { ...INFRA, nx: { name: 'stacks', ...HOSTING.nx } }), ...stacks('packages/i', { ...INFRA, name: 'other' }) }, program: 'stacks' },
+    { location: 'a project.json naming it apart from its package', files: { 'tools/cloud/project.json': '{ "name": "cloud-infra" }', ...stacks('tools/cloud', { ...INFRA, name: '@scope/infra', ...HOSTING }) }, program: 'cloud-infra' },
+])('installs a hosted package after the program held in $location, found once the program joins a cached graph', async ({ files, program }, { workspace }) => {
     const cached = await workspace.write({ ...WORKSPACES, ...SITE, 'packages/site/package.json': Formatter.formatJson({ name: 'site', nx: { targets: { build: { command: 'true' } } } }) }).graph(pulumi);
 
     const graph = await workspace.write(files).graph(pulumi, undefined, cached);

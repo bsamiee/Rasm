@@ -79,7 +79,7 @@ const NavigationTabs = <Msg, R = never>(h: Html.H<Msg>, { key, label, tabs, curr
                     ),
                 h.div
                     .key('panels')
-                    .attr('part', 'panels')
+                    .class('part-panels')
                     .children(
                         tabs.map((tab) => {
                             const panel = parts.panel({ element: h.div.key(tab.id), value: tab.id });

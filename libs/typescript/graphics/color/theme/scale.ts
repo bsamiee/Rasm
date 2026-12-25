@@ -50,17 +50,17 @@ class ColorScale extends Schema.Class<ColorScale, { readonly brand: unique symbo
             backdropLightnesses(backdrops),
             Order.mapInput(Number.Order, (lightness: number) => Math.abs(extreme - lightness)),
         );
-        const reached = Array.map(targets, (requirement) =>
+        const solutions = Array.map(targets, (requirement) =>
             Result.fromOption(
                 Color.solve(tone, (color) => color.meetsMinimum(backdrops, { requirement, view }), { start, end: extreme }),
                 () => {
                     const closest = tone(extreme);
-                    const { measure, required, reached: best } = Option.getOrThrow(closest.weakest(backdrops, { requirement, view }));
-                    return ColorError.of({ _tag: 'Unsolved', measure, required, reached: best }, 'scale', undefined, { closest });
+                    const { measure, required, reached } = Option.getOrThrow(closest.weakest(backdrops, { requirement, view }));
+                    return ColorError.of({ _tag: 'Unsolved', measure, required, reached }, 'scale', undefined, { closest });
                 },
             ),
         );
-        return Result.map(Result.all(reached), (stops) =>
+        return Result.map(Result.all(solutions), (stops) =>
             ColorScale.make({
                 backdrops,
                 stops: pipe(
@@ -73,7 +73,7 @@ class ColorScale extends Schema.Class<ColorScale, { readonly brand: unique symbo
         );
     };
 
-    at(requirement: typeof Color.ContrastRequirement.Type): Option.Option<Color> {
+    findStop(requirement: typeof Color.ContrastRequirement.Type): Option.Option<Color> {
         return Array.findFirst(this.stops, (color) => color.meetsMinimum(this.backdrops, { requirement, view: this.viewing?.view() }));
     }
 }

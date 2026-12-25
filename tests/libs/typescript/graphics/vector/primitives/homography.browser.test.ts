@@ -13,10 +13,10 @@ describe(Homography, () => {
         'lays the corners of an element onto the screen in a photograph',
         Effect.fnUntraced(function* () {
             const element = Quad.fromBox(Box.make({ x: 0, y: 0, width: 200, height: 100 }));
-            const photographed = Quad.make({ upperLeft: Point.of(60, 40), upperRight: Point.of(290, 85), lowerLeft: Point.of(35, 210), lowerRight: Point.of(330, 260) });
+            const photograph = Quad.make({ upperLeft: Point.of(60, 40), upperRight: Point.of(290, 85), lowerLeft: Point.of(35, 210), lowerRight: Point.of(330, 260) });
             const screen = yield* attachElement('div');
-            Object.assign(screen.style, { position: 'fixed', inset: '0 auto auto 0', inlineSize: '200px', blockSize: '100px', transformOrigin: '0 0', transform: Option.getOrThrow(Homography.between(element, photographed)).toCss() });
-            const landed = element.corners.map(({ x, y }) => {
+            Object.assign(screen.style, { position: 'fixed', inset: '0 auto auto 0', inlineSize: '200px', blockSize: '100px', transformOrigin: '0 0', transform: Option.getOrThrow(Homography.between(element, photograph)).toCss() });
+            const markers = element.corners.map(({ x, y }) => {
                 const marker = document.createElement('i');
                 Object.assign(marker.style, { position: 'absolute', left: `${x}px`, top: `${y}px` });
                 screen.append(marker);
@@ -24,7 +24,7 @@ describe(Homography, () => {
                 return Point.of(left, top);
             });
             assert.deepStrictEqual(
-                Array.zip(landed, photographed.corners).filter(([corner, target]) => Point.distance(corner, target) > 1 / 64),
+                Array.zip(markers, photograph.corners).filter(([corner, target]) => Point.distance(corner, target) > 1 / 64),
                 [],
             );
         }),

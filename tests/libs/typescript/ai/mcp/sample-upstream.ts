@@ -17,7 +17,7 @@ const tools = Layer.unwrap(
         });
     }),
 );
-const template = Layer.effectDiscard(McpServer.registerResource`sample://notes/${McpSchema.param('id', Schema.String)}`({ name: 'note', content: (_, id) => Effect.succeed(`note ${id}`) }));
+const template = McpServer.resource`sample://notes/${McpSchema.param('id', Schema.String)}`({ name: 'note', content: (_, id) => Effect.succeed(`note ${id}`) });
 const server = Layer.merge(tools, template).pipe(
     Layer.provideMerge(Array.match(protocols, { onEmpty: () => Layer.empty, onNonEmpty: (spoken) => McpServer.layerStdio({ name: 'sample-upstream', version: '1.0.0', protocols: spoken }) })),
     Layer.provide([McpServer.McpServer.layer, layer, Layer.succeed(Logger.LogToStderr, true)]),

@@ -14,6 +14,7 @@
         "@napi-rs/canvas": "catalog:",
         "@rasm/intl": "workspace:*",
         "@rasm/testing": "workspace:*",
+        "@rasm/web-effects": "workspace:*",
         "@rasm/web-media": "workspace:*",
         "@rasm/web-motion": "workspace:*",
         "@rasm/web-ui": "workspace:*",
@@ -26,8 +27,8 @@
         "fast-png": "catalog:",
         "html-validate": "catalog:",
         "mediabunny": "catalog:",
-        "three": "catalog:",
         "pdfjs-dist": "catalog:",
+        "three": "catalog:",
         "vite": "catalog:",
         "vitest": "catalog:"
     }

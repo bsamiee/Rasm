@@ -53,8 +53,8 @@ it.effect.each([
     'server refuses deadline "$header" at once with $reason',
     Effect.fnUntraced(function* ({ header, reason }) {
         const client = yield* connect(Deadline.layer());
-        const refused = yield* Effect.flip(client.wait(undefined, { headers: { [HEADER]: header } }));
-        assert.deepStrictEqual(refused.reason, reason === 'DeadlineExceeded' ? { _tag: reason, duration: Duration.zero } : { _tag: reason, detail: 'invalid rpc-timeout-ms header' });
+        const error = yield* Effect.flip(client.wait(undefined, { headers: { [HEADER]: header } }));
+        assert.deepStrictEqual(error.reason, reason === 'DeadlineExceeded' ? { _tag: reason, duration: Duration.zero } : { _tag: reason, detail: 'invalid rpc-timeout-ms header' });
     }),
 );
 

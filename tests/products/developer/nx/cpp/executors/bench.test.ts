@@ -1,11 +1,11 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { runBench } from '@rasm/nx-cpp/executors/bench/executor';
-import { runCmake } from '@rasm/nx-cpp/executors/cmake/executor';
+import { benchExecutor } from '@rasm/nx-cpp/executors/bench/executor';
+import { cmakeExecutor } from '@rasm/nx-cpp/executors/cmake/executor';
 import { matchError } from '@rasm/testing-nx/match-error';
 import { Formatter, Schema } from 'effect';
 import { describe, expect } from 'vitest';
-import { test } from '#/tree';
+import { test } from '#/cmake-workspace';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -46,14 +46,14 @@ int main(int count, char** words) {
     const task = { graph, project: 'kernels', target: 'bench', configuration: 'release' };
     const log = join(fileWorkspace.root, 'restored.txt');
     fileWorkspace.committed();
-    await fileWorkspace.execute(runCmake, { ...task, target: 'build' });
-    const { outputPath } = await fileWorkspace.targetOptions(runBench.options, task);
+    await fileWorkspace.execute(cmakeExecutor, { ...task, target: 'build' });
+    const { outputPath } = await fileWorkspace.targetOptions(benchExecutor.options, task);
     return {
         run: (files: Readonly<Record<string, string>> = {}) =>
             fileWorkspace
                 .write({ 'restored.txt': '', ...report(false, {}), ...report(true, {}), ...files })
                 .nested(task, `printf '%s\\n' "$*" >> '${log}'\ncase "$*" in *run-many*) cmake --preset release && exec cmake --build build/release ;; esac`)
-                .execute(runBench, task),
+                .execute(benchExecutor, task),
         restored: () =>
             readFileSync(log, 'utf-8')
                 .split('\n')

@@ -50,7 +50,7 @@ it.live(
         const { expectStatus } = yield* openCase(MenuCases.english);
         yield* press('Drawing');
         yield* Effect.promise(() => row('Export').click());
-        yield* Effect.promise(() => expect.poll(() => document.querySelector("[part~='Menu-popup'] [data-outcome='success']")?.textContent).toBe(' Exported'));
+        yield* Effect.promise(() => expect.poll(() => document.querySelector(".part-Menu-popup [data-outcome='success']")?.textContent).toBe(' Exported'));
         yield* Effect.promise(() => row('Delete').click());
         yield* expectMenuClosed();
         yield* expectStatus('Done', 'asked');

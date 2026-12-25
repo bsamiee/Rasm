@@ -64,7 +64,7 @@ const readHint = (element: Element): (typeof Hint)['Type'] | null => {
 const findDescribedElement = (event: Event): Element | undefined => {
     const path = event.composedPath().filter(isElement);
     const element = path.find((candidate) => candidate.matches(controlSelector)) ?? path.find(isTruncated);
-    return element?.closest("[part~='Tooltip-trigger'], [aria-expanded='true'], [data-popup-open]") === null ? element : undefined;
+    return element?.closest(".part-Tooltip-trigger, [aria-expanded='true'], [data-popup-open]") === null ? element : undefined;
 };
 
 const TrackHint = Mount.makeStream('TooltipTrackHint', { args: { delay: Schema.Finite } }, (node: HTMLElement, args, changes) => {

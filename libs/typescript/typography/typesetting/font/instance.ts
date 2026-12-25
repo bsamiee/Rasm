@@ -89,8 +89,8 @@ class FontInstance extends Data.Class<{ readonly face: FontFace; readonly charac
         const { feature, direction } = SIDES[side];
         const lookups = this.face.layout.lookups('GPOS', feature);
         const distances = this.face.tables.opticalBounds[side];
-        const stated = lookups.length > 0 ? Option.some(this.fromPosition(Number.sumAll(lookups.map((lookup) => this.font.getLookupOpticalBound(lookup, direction, glyph))))) : Option.none();
-        return Option.orElse(stated, () => (distances.size > 0 ? Option.some(this.face.em(distances.get(glyph) ?? 0)) : Option.none()));
+        const layoutBound = lookups.length > 0 ? Option.some(this.fromPosition(Number.sumAll(lookups.map((lookup) => this.font.getLookupOpticalBound(lookup, direction, glyph))))) : Option.none();
+        return Option.orElse(layoutBound, () => (distances.size > 0 ? Option.some(this.face.em(distances.get(glyph) ?? 0)) : Option.none()));
     }
     ligatureCarets(glyph: number): readonly number[] {
         return Array.match(this.font.getLigatureCarets(Direction.LTR, glyph), { onEmpty: () => (this.face.tables.ligatureCarets.get(glyph) ?? []).map((units) => this.face.em(units)), onNonEmpty: Array.map((units) => this.fromPosition(units)) });

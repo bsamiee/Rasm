@@ -62,50 +62,50 @@ const UTF8 = new TextDecoder();
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const along = <A>(count: number, start: number, stride: number, decode: (at: number) => A): readonly A[] => globalThis.Array.from({ length: count }, (_, index) => decode(start + index * stride));
+const decodeEach = <A>(count: number, start: number, stride: number, decode: (offset: number) => A): readonly A[] => globalThis.Array.from({ length: count }, (_, index) => decode(start + index * stride));
 const point = (value: number, linked = Option.none<number>()) => ({ min: value, nominal: value, max: value, linked });
-const AXIS_LOCATIONS = new Map<number, (bytes: Uint8Array, at: number, index: number) => readonly (readonly [axis: number, location: ReturnType<typeof point>])[]>([
-    [1, (bytes, at, axis) => [[axis, point(fixed.decode(bytes, at))]]],
+const AXIS_LOCATIONS = new Map<number, (bytes: Uint8Array, offset: number, index: number) => readonly (readonly [axis: number, location: ReturnType<typeof point>])[]>([
+    [1, (bytes, offset, axis) => [[axis, point(fixed.decode(bytes, offset))]]],
     [
         2,
-        (bytes, at, axis) => {
-            const [nominal, min, max] = getTupleDecoder([fixed, fixed, fixed]).decode(bytes, at);
+        (bytes, offset, axis) => {
+            const [nominal, min, max] = getTupleDecoder([fixed, fixed, fixed]).decode(bytes, offset);
             return [[axis, { ...point(nominal), min, max }]];
         },
     ],
-    [3, (bytes, at, axis) => [[axis, point(fixed.decode(bytes, at), Option.some(fixed.decode(bytes, at + fixed.fixedSize)))]]],
+    [3, (bytes, offset, axis) => [[axis, point(fixed.decode(bytes, offset), Option.some(fixed.decode(bytes, offset + fixed.fixedSize)))]]],
     [
         4,
-        (bytes, at, size) =>
+        (bytes, offset, size) =>
             getArrayDecoder(getTupleDecoder([uint16, fixed]), { size })
-                .decode(bytes, at)
+                .decode(bytes, offset)
                 .map(([axis, value]) => [axis, point(value)]),
     ],
 ]);
-const LOOKUPS = new Map<number, (bytes: Uint8Array, at: number, glyphs: number) => readonly (readonly [glyph: number, value: number])[]>([
-    [0, (bytes, at, glyphs) => run(bytes, { start: at, first: 0, count: glyphs, stride: word.size })],
-    [2, (bytes, at) => segments(bytes, at, SEGMENT).flatMap(({ first, last, value }) => along(last - first + 1, first, 1, (glyph) => [glyph, value] as const))],
-    [4, (bytes, at) => segments(bytes, at, SEGMENT).flatMap(({ first, last, value }) => run(bytes, { start: at - word.size + value, first, count: last - first + 1, stride: word.size }))],
-    [6, (bytes, at) => segments(bytes, at, getTupleDecoder([uint16, uint16])).map(([glyph, value]) => [glyph, value] as const)],
+const LOOKUPS = new Map<number, (bytes: Uint8Array, offset: number, glyphs: number) => readonly (readonly [glyph: number, value: number])[]>([
+    [0, (bytes, offset, glyphs) => run(bytes, { start: offset, first: 0, count: glyphs, stride: word.size })],
+    [2, (bytes, offset) => segments(bytes, offset, SEGMENT).flatMap(({ first, last, value }) => decodeEach(last - first + 1, first, 1, (glyph) => [glyph, value] as const))],
+    [4, (bytes, offset) => segments(bytes, offset, SEGMENT).flatMap(({ first, last, value }) => run(bytes, { start: offset - word.size + value, first, count: last - first + 1, stride: word.size }))],
+    [6, (bytes, offset) => segments(bytes, offset, getTupleDecoder([uint16, uint16])).map(([glyph, value]) => [glyph, value] as const)],
     [
         8,
-        (bytes, at) => {
-            const [first, count] = getTupleDecoder([uint16, uint16]).decode(bytes, at);
-            return run(bytes, { start: at + 2 * word.size, first, count, stride: word.size });
+        (bytes, offset) => {
+            const [first, count] = getTupleDecoder([uint16, uint16]).decode(bytes, offset);
+            return run(bytes, { start: offset + 2 * word.size, first, count, stride: word.size });
         },
     ],
     [
         10,
-        (bytes, at) => {
-            const [stride, first, count] = getTupleDecoder([uint16, uint16, uint16]).decode(bytes, at);
-            return run(bytes, { start: at + 3 * word.size, first, count, stride });
+        (bytes, offset) => {
+            const [stride, first, count] = getTupleDecoder([uint16, uint16, uint16]).decode(bytes, offset);
+            return run(bytes, { start: offset + 3 * word.size, first, count, stride });
         },
     ],
 ]);
-const run = (bytes: Uint8Array, { start, first, count, stride }: { readonly start: number; readonly first: number; readonly count: number; readonly stride: number }) => along(count, start, stride, (at) => uint16.decode(bytes, at)).map((value, index) => [first + index, value] as const);
-const segments = <A>(bytes: Uint8Array, at: number, unit: Decoder<A>): readonly A[] => {
-    const [stride, count] = getTupleDecoder([uint16, uint16]).decode(bytes, at);
-    return along(count, at + 5 * word.size, stride, (position) => unit.decode(bytes, position));
+const run = (bytes: Uint8Array, { start, first, count, stride }: { readonly start: number; readonly first: number; readonly count: number; readonly stride: number }) => decodeEach(count, start, stride, (offset) => uint16.decode(bytes, offset)).map((value, index) => [first + index, value] as const);
+const segments = <A>(bytes: Uint8Array, offset: number, unit: Decoder<A>): readonly A[] => {
+    const [stride, count] = getTupleDecoder([uint16, uint16]).decode(bytes, offset);
+    return decodeEach(count, offset + 5 * word.size, stride, (position) => unit.decode(bytes, position));
 };
 const distances = (bytes: Uint8Array, glyphs: number) => {
     const [version, format, lookup] = getTupleDecoder([fixed, uint16, uint16]).decode(bytes);
@@ -122,62 +122,58 @@ const table =
 const FontTables = {
     members: (data: Uint8Array, subject: string) => {
         const blob = new Blob(data);
-        const members = along(Face.count(blob), 0, 1, (index) => new Face(blob, index));
+        const members = decodeEach(Face.count(blob), 0, 1, (index) => new Face(blob, index));
         return Effect.fromOption(Option.liftPredicate(members, Array.isReadonlyArrayNonEmpty), () => TypesettingError.of({ _tag: 'Unreadable' }, subject));
     },
     names: (handle: Face, subject: string) =>
         table(handle, subject)('name', (bytes) => {
             const [, count, storage] = getTupleDecoder([uint16, uint16, uint16]).decode(bytes);
-            return along(count, 3 * word.size, NAME.fixedSize, (at) => NAME.decode(bytes, at))
+            return decodeEach(count, 3 * word.size, NAME.fixedSize, (offset) => NAME.decode(bytes, offset))
                 .filter(({ start, length }) => storage + start + length <= bytes.byteLength)
                 .map(({ start, length, ...record }) => ({ ...record, data: bytes.subarray(storage + start, storage + start + length) }));
         }),
     read: (handle: Face, subject: string) => {
-        const stated = table(handle, subject);
+        const readTable = table(handle, subject);
         const required = Effect.fromOption(() => TypesettingError.of({ _tag: 'Unreadable' }, `required table of ${subject}`));
         return Effect.all({
-            embedding: stated('OS/2', (bytes) => {
+            embedding: readTable('OS/2', (bytes) => {
                 const fsType = uint16.decode(bytes, 8);
                 const permission = Option.match(
                     Record.findFirst(USAGE, (bit) => (fsType & bit) !== 0),
-                    { onNone: () => 'installable' as const, onSome: ([held]) => held },
+                    { onNone: () => 'installable' as const, onSome: ([usage]) => usage },
                 );
                 return { permission, subsetting: (fsType & 0x01_00) === 0, outlines: (fsType & 0x02_00) === 0 };
             }),
             typo: Effect.map(
-                stated('OS/2', (bytes) => (bytes.byteLength < 72 ? Option.none() : Option.some({ ascender: int16.decode(bytes, 68), descender: int16.decode(bytes, 70) }))),
+                readTable('OS/2', (bytes) => (bytes.byteLength < 72 ? Option.none() : Option.some({ ascender: int16.decode(bytes, 68), descender: int16.decode(bytes, 70) }))),
                 Option.flatten,
             ),
-            classified: Effect.map(
-                stated('GDEF', (bytes) => bytes.byteLength >= 6 && uint16.decode(bytes, 4) !== 0),
-                Option.exists(Boolean),
-            ),
             monospace: Effect.flatMap(
-                stated('post', (bytes) => getU32Decoder(BIG).decode(bytes, 12) !== 0),
+                readTable('post', (bytes) => getU32Decoder(BIG).decode(bytes, 12) !== 0),
                 required,
             ),
             bounds: Effect.flatMap(
-                stated('head', (bytes) => BOUNDS.decode(bytes, 36)),
+                readTable('head', (bytes) => BOUNDS.decode(bytes, 36)),
                 required,
             ),
-            styles: stated('STAT', (bytes) => {
+            styles: readTable('STAT', (bytes) => {
                 const { minor, axisSize, axisCount, axes, valueCount, values } = STAT.decode(bytes);
-                const design = along(axisCount, axes, axisSize, (at) => AXIS.decode(bytes, at));
+                const design = decodeEach(axisCount, axes, axisSize, (offset) => AXIS.decode(bytes, offset));
                 return {
                     fallbackId: minor < 1 ? Option.none() : Option.some(uint16.decode(bytes, STAT.fixedSize)),
-                    values: along(valueCount, values, word.size, (at) => values + uint16.decode(bytes, at)).flatMap((at) => {
-                        const { format, index, flags, nameId } = AXIS_VALUE.decode(bytes, at);
-                        const located = (AXIS_LOCATIONS.get(format)?.(bytes, at + AXIS_VALUE.fixedSize, index) ?? []).map(([axis, location]) => ({ ...Array.getUnsafe(design, axis), location }));
+                    values: decodeEach(valueCount, values, word.size, (offset) => values + uint16.decode(bytes, offset)).flatMap((offset) => {
+                        const { format, index, flags, nameId } = AXIS_VALUE.decode(bytes, offset);
+                        const located = (AXIS_LOCATIONS.get(format)?.(bytes, offset + AXIS_VALUE.fixedSize, index) ?? []).map(([axis, location]) => ({ ...Array.getUnsafe(design, axis), location }));
                         return Array.isReadonlyArrayNonEmpty(located) ? [{ axes: Record.fromIterableWith(located, ({ tag, location }) => [tag, location]), nameId, ordering: Number.ReducerMin.combineAll(located.map(Struct.get('ordering'))), elidable: (flags & 0x02) !== 0, olderSibling: (flags & 0x01) !== 0 }] : [];
                     }),
                 };
             }),
             opticalBounds: Effect.map(
-                stated('opbd', (bytes, glyphs) => distances(bytes, glyphs).map(([glyph, at]) => ({ glyph, ...EDGES.decode(bytes, at) }))),
+                readTable('opbd', (bytes, glyphs) => distances(bytes, glyphs).map(([glyph, offset]) => ({ glyph, ...EDGES.decode(bytes, offset) }))),
                 Option.match({ onNone: () => ({ left: new Map<number, number>(), right: new Map<number, number>() }), onSome: (rows) => ({ left: new Map(rows.map(({ glyph, left }) => [glyph, left])), right: new Map(rows.map(({ glyph, right }) => [glyph, 0 - right])) }) }),
             ),
             ligatureCarets: Effect.map(
-                stated('lcar', (bytes, glyphs) => new Map(distances(bytes, glyphs).map(([glyph, at]) => [glyph, getArrayDecoder(int16, { size: uint16 }).decode(bytes, at)] as const))),
+                readTable('lcar', (bytes, glyphs) => new Map(distances(bytes, glyphs).map(([glyph, offset]) => [glyph, getArrayDecoder(int16, { size: uint16 }).decode(bytes, offset)] as const))),
                 Option.getOrElse(() => new Map<number, readonly number[]>()),
             ),
         });

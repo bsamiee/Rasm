@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import process from 'node:process';
 import plugin from '@rasm/nx-rhino';
-import { installYak } from '@rasm/nx-rhino/executors/install/executor';
+import { installExecutor } from '@rasm/nx-rhino/executors/install/executor';
 import { matchError } from '@rasm/testing-nx/match-error';
 import { Workspace } from '@rasm/testing-nx/workspace';
 import { describe, expect, vi } from 'vitest';
@@ -36,7 +36,7 @@ const it = Workspace.it.extend('installing', async ({ workspace }) => {
         .write({ 'apps/Arches/Arches.csproj': rhinoPlugIn({ Version: '0.1.0' }), [`${PACKAGES}/arch-tools/0.1.0/old.rhp`]: 'obsolete', 'out/package/.partial.yak': 'hidden', 'out/package/arch-tools-0.1.0-rh9_0-any.yak': 'archive' })
         .graph(plugin, { outputPath: 'out/package', source: 'out/publish' })
         .finally(() => hostPlatform.mockRestore());
-    return () => workspace.execute(installYak, { graph, project: 'Arches', target: 'install' });
+    return () => workspace.execute(installExecutor, { graph, project: 'Arches', target: 'install' });
 });
 
 // --- [TESTS] ---------------------------------------------------------------------------

@@ -15,11 +15,11 @@ const encode = Schema.encodeSync(Drawing);
 
 describe(omitDefault, () => {
     it.each([
-        { name: 'fills each default but the optional one', given: {}, decoded: { enabled: true, labels: [], count: 3 }, encoded: {} },
-        { name: 'writes no field holding its default', given: { enabled: true, labels: [], count: 3, tags: [] }, decoded: { enabled: true, labels: [], count: 3, tags: [] }, encoded: {} },
-        { name: 'writes each field holding another value', given: { enabled: false, labels: ['circle'], count: 0, tags: ['ink'] }, decoded: { enabled: false, labels: ['circle'], count: 0, tags: ['ink'] }, encoded: { enabled: false, labels: ['circle'], count: 0, tags: ['ink'] } },
-    ])('$name', ({ given, decoded, encoded }) => {
-        assert.deepStrictEqual<unknown>(decode(given), decoded);
+        { name: 'fills each default but the optional one', input: {}, decoded: { enabled: true, labels: [], count: 3 }, encoded: {} },
+        { name: 'writes no field holding its default', input: { enabled: true, labels: [], count: 3, tags: [] }, decoded: { enabled: true, labels: [], count: 3, tags: [] }, encoded: {} },
+        { name: 'writes each field holding another value', input: { enabled: false, labels: ['circle'], count: 0, tags: ['ink'] }, decoded: { enabled: false, labels: ['circle'], count: 0, tags: ['ink'] }, encoded: { enabled: false, labels: ['circle'], count: 0, tags: ['ink'] } },
+    ])('$name', ({ input, decoded, encoded }) => {
+        assert.deepStrictEqual<unknown>(decode(input), decoded);
         assert.deepStrictEqual<unknown>(encode(decoded), encoded);
     });
 

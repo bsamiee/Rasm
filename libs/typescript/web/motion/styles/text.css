@@ -37,11 +37,11 @@
         > * > * { position: absolute; inset-inline: -1em; text-align: center; }
     }
 
-    :where([part~='SplitText-root']) {
+    :where(.part-SplitText-root) {
         position: relative;
 
         > [data-visually-hidden] { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; white-space: pre; user-select: none; clip-path: inset(50%); }
     }
 
-    :is([part~='SplitText-word'], [part~='SplitText-unit']) { display: inline-block; white-space: pre; }
+    :is(.part-SplitText-word, .part-SplitText-unit) { display: inline-block; white-space: pre; }
 }

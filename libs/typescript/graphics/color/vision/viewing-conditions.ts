@@ -1,7 +1,8 @@
+import { degToRad, radToDeg } from '@texel/color';
 import { type ColorSpace, type Methods, type RGBColorSpace, spaces } from 'colorjs.io/fn';
 import { constrain } from 'colorjs.io/src/angles.js';
 import { type Cam16Environment, type Cam16Input, type Cam16Object, M as MATRICES, adapt, environment, fromCam16, hueQuadrature, invHueQuadrature, toCam16, unadapt } from 'colorjs.io/src/spaces/cam16.js';
-import { multiplyMatrices, spow } from 'colorjs.io/src/util.js';
+import { multiplyMatrices, spow, zdiv } from 'colorjs.io/src/util.js';
 import { Array, Effect, Function, Match, Number, Option, Schema, Struct } from 'effect';
 import { Color } from '#/color';
 
@@ -29,13 +30,13 @@ const MODELS = {
             const J = 100 * spow(achromatic(response) / white, env.c * env.z);
             const M = colorfulnessScale(angle, env) * Math.hypot(redGreen, yellowBlue);
             const Q = (J * white) / (50 * env.c);
-            const h = constrain((angle * 180) / Math.PI);
-            return { J, C: (35 * M) / white, h, s: Option.getOrElse(Number.divide(100 * M, Q), () => 0), Q, M, H: hueQuadrature(h) };
+            const h = constrain(radToDeg(angle));
+            return { J, C: (35 * M) / white, h, s: zdiv(100 * M, Q), Q, M, H: hueQuadrature(h) };
         },
         inverse: ({ J, Q, C, M, s, h, H }, env) => {
             const white = achromatic(coneResponse(env.refWhite, env));
             const brightness = Q ?? (J * white) / (50 * env.c);
-            const angle = ((h ?? invHueQuadrature(H)) * Math.PI) / 180;
+            const angle = degToRad(h ?? invHueQuadrature(H));
             const radius = (M ?? (C === undefined ? (s * brightness) / 100 : (C * white) / 35)) / colorfulnessScale(angle, env);
             const response = multiplyMatrices(m1, [white * spow((brightness * env.c) / (2 * white), 1 / (env.c * env.z)), radius * Math.cos(angle), radius * Math.sin(angle)]).map((channel) => channel / 1403);
             return triple(multiplyMatrices(cat16Inv, Array.zipWith(unadapt(triple(response), env.fl), env.dRgbInv, Number.multiply)).map((channel) => channel / 100));
@@ -45,14 +46,12 @@ const MODELS = {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const Share = Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 }));
-
 class ViewingConditions extends Schema.Class<ViewingConditions, { readonly brand: unique symbol }>('ViewingConditions')({
     white: Color,
     adaptingLuminance: Schema.Finite.check(Schema.isGreaterThan(0)),
-    background: Share,
+    background: Color.UnitInterval,
     surround: Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0)),
-    glare: Share,
+    glare: Color.UnitInterval,
     discounted: Schema.Boolean.pipe(Schema.withConstructorDefault(Effect.succeed(false))),
 }) {
     static readonly Model = Schema.Literals(Struct.keys(MODELS));
@@ -93,7 +92,7 @@ class ViewingConditions extends Schema.Class<ViewingConditions, { readonly brand
 
     ucs(color: Color): readonly [number, number, number] {
         const { J, M, h } = this.correlates(color);
-        const angle = (h * Math.PI) / 180;
+        const angle = degToRad(h);
         const radius = Math.log1p(0.0228 * M) / 0.0228;
         return [(1.7 * J) / (1 + 0.007 * J), radius * Math.cos(angle), radius * Math.sin(angle)];
     }
@@ -120,22 +119,22 @@ class ViewingConditions extends Schema.Class<ViewingConditions, { readonly brand
         return this.addGlare(from).deltaE(this.addGlare(to), method);
     }
 
-    toward(from: Color, to: Color, step: number): Color {
+    moveToward(from: Color, to: Color, step: number): Color {
         const start = this.addGlare(from);
         const end = this.addGlare(to);
-        return this.removeGlare(start.mix(end, { ratio: Option.match(Number.divide(step, start.deltaE(end, 'OK')), { onNone: () => 0, onSome: Color.clampUnit }) }));
+        return this.removeGlare(start.mix(end, { ratio: Color.clampUnit(zdiv(step, start.deltaE(end, 'OK'))) }));
     }
 
-    tint(ink: Color, minimum: number, grounds: readonly Color[], display?: RGBColorSpace): Color {
-        const { veiled } = optics(this);
+    tint(ink: Color, minimum: number, backgrounds: readonly Color[], display?: RGBColorSpace): Color {
+        const { addVeil } = optics(this);
         const space = display ?? spaces.sRGB;
-        const shown = display === undefined ? Function.identity<number> : (channel: number) => Math.round(channel * 255) / 255;
+        const quantize = display === undefined ? Function.identity<number> : (channel: number) => Math.round(channel * 255) / 255;
         const top = ink.components(space);
-        const shifts = grounds.map((ground) => {
-            const base = ground.components(space);
-            const seen = (alpha: number) => spaces.XYZ_D65.to(spaces.OKLab, veiled(space.to(spaces.XYZ_D65, triple(Array.zipWith(base, top, (from, into) => shown(from + (into - from) * alpha))))));
-            const start = seen(0);
-            return (alpha: number) => Math.hypot(...Array.zipWith(start, seen(alpha), (from, into) => (from ?? 0) - (into ?? 0)));
+        const shifts = backgrounds.map((background) => {
+            const base = background.components(space);
+            const toVeiledLab = (alpha: number) => spaces.XYZ_D65.to(spaces.OKLab, addVeil(space.to(spaces.XYZ_D65, triple(Array.zipWith(base, top, (from, into) => quantize(from + (into - from) * alpha))))));
+            const start = toVeiledLab(0);
+            return (alpha: number) => Math.hypot(...Array.zipWith(start, toVeiledLab(alpha), (from, into) => (from ?? 0) - (into ?? 0)));
         });
         return ink.withAlpha(
             Option.getOrElse(
@@ -150,12 +149,12 @@ class ViewingConditions extends Schema.Class<ViewingConditions, { readonly brand
 
 const optics = Function.memoize(({ white, glare }: ViewingConditions) => {
     const light = white.components(spaces.XYZ_D65);
-    const veil = (share: number) => (xyz: readonly (number | null)[]) => triple(Array.zipWith(xyz, light, (own, veiling) => (own ?? 0) * (1 - share) + veiling * share));
-    const over = (veiled: ReturnType<typeof veil>) => (color: Color) => Color.fromPlain({ space: spaces.XYZ_D65, coords: veiled(color.components(spaces.XYZ_D65)), alpha: color.alpha });
-    const veiled = veil(glare / (1 + glare));
-    const add = over(veiled);
+    const veil = (share: number) => (xyz: readonly (number | null)[]) => triple(Array.zipWith(xyz, light, (component, glareComponent) => (component ?? 0) * (1 - share) + glareComponent * share));
+    const applyVeil = (addVeil: ReturnType<typeof veil>) => (color: Color) => Color.fromPlain({ space: spaces.XYZ_D65, coords: addVeil(color.components(spaces.XYZ_D65)), alpha: color.alpha });
+    const addVeil = veil(glare / (1 + glare));
+    const add = applyVeil(addVeil);
     const { srgb } = ViewingConditions;
-    return { veiled, add, remove: over(veil(-glare)), view: glare === srgb.glare && white.equals(srgb.white) ? Function.identity<Color> : Function.memoize((color: Color) => srgb.removeGlare(add(color))) };
+    return { addVeil, add, remove: applyVeil(veil(-glare)), view: glare === srgb.glare && white.equals(srgb.white) ? Function.identity<Color> : Function.memoize((color: Color) => srgb.removeGlare(add(color))) };
 });
 
 const viewingEnvironment = Function.memoize((conditions: ViewingConditions): Cam16Environment => {

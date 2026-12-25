@@ -3,7 +3,7 @@
 @property --scene-colors { inherits: false; initial-value: transparent; syntax: '<color>+'; }
 
 @layer components {
-    [part~='SceneViewport-root'] {
+    .part-SceneViewport-root {
         display: grid;
         overflow: clip;
         isolation: isolate;
@@ -20,13 +20,13 @@
             &:focus-visible { outline-offset: -2px; }
         }
 
-        > [part~='SceneViewport-poster'] {
+        > .part-SceneViewport-poster {
             transition: opacity var(--motion-effects-slow, 0s), visibility var(--motion-effects-slow, 0s) allow-discrete;
 
             img { inline-size: 100%; block-size: 100%; object-fit: contain; }
         }
 
-        > [part~='SceneViewport-toolbar'] {
+        > .part-SceneViewport-toolbar {
             z-index: 1;
             display: flex;
             gap: var(--space-3xs);
@@ -41,7 +41,7 @@
         &[data-status='loaded'] {
             > canvas { opacity: 1; }
 
-            > [part~='SceneViewport-poster'] { visibility: hidden; opacity: 0; }
+            > .part-SceneViewport-poster { visibility: hidden; opacity: 0; }
         }
     }
 }

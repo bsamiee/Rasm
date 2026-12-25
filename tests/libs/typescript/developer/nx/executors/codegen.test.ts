@@ -1,6 +1,6 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { codegen } from '@rasm/nx/executors/codegen/executor';
+import { codegenExecutor } from '@rasm/nx/executors/codegen/executor';
 import { Workspace } from '@rasm/testing-nx/workspace';
 import { Array, Formatter, Number, Option, Record } from 'effect';
 import { expect, vi } from 'vitest';
@@ -30,7 +30,7 @@ const test = Workspace.it.extend('runCodegen', ({ workspace }) => async (modules
         .install(import.meta.resolve('effect/package.json'))
         .write({ 'package.json': '{ "type": "module" }', ...files, ...sources, ...Record.mapKeys(manifests, (name) => `libs/${name}/project.json`) })
         .graph({});
-    return workspace.batch(codegen, { graph, projects: Option.getOrThrow(Option.liftPredicate(Record.keys(modules), Array.isArrayNonEmpty)), target: 'codegen' });
+    return workspace.batch(codegenExecutor, { graph, projects: Option.getOrThrow(Option.liftPredicate(Record.keys(modules), Array.isArrayNonEmpty)), target: 'codegen' });
 });
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -44,13 +44,13 @@ export default { 'note.txt': { make: () => Effect.succeed('note') }, 'mask.bin':
 
     const results = await runCodegen({ lib: { module, outputs: ['note.txt', 'mask.bin', 'languages', 'staged'] } }, { 'libs/lib/names.txt': 'fa de\n', 'libs/lib/languages/tables/retired.txt': 'retired' });
 
-    const at = (path: string) => join(workspace.root, 'libs/lib', path);
+    const pathOf = (path: string) => join(workspace.root, 'libs/lib', path);
 
     expect(results).toStrictEqual({ 'lib:codegen': { success: true, terminalOutput: '' } });
-    expect(readFileSync(at('note.txt'), 'utf-8')).toBe('note');
-    expect([...readFileSync(at('mask.bin'))]).toStrictEqual([0, 255, 10]);
-    expect(readdirSync(at('languages/tables')).toSorted()).toStrictEqual(['de.txt', 'fa.txt']);
-    expect(readFileSync(at('staged/tool.txt'), 'utf-8')).toBe('tool');
+    expect(readFileSync(pathOf('note.txt'), 'utf-8')).toBe('note');
+    expect([...readFileSync(pathOf('mask.bin'))]).toStrictEqual([0, 255, 10]);
+    expect(readdirSync(pathOf('languages/tables')).toSorted()).toStrictEqual(['de.txt', 'fa.txt']);
+    expect(readFileSync(pathOf('staged/tool.txt'), 'utf-8')).toBe('tool');
 });
 
 test.for([
@@ -85,7 +85,7 @@ test('builds the flake packages of a batch in one evaluation', async ({ workspac
     );
 
     expect(Record.map(results, ({ success }) => success)).toStrictEqual({ 'ada:codegen': true, 'bo:codegen': true });
-    expect(['ada/dist', 'bo/dist', 'bo/copy'].map((at) => readFileSync(join(workspace.root, 'libs', at, 'a.txt'), 'utf-8'))).toStrictEqual(['tables', 'glyphs', 'copied']);
+    expect(['ada/dist', 'bo/dist', 'bo/copy'].map((folder) => readFileSync(join(workspace.root, 'libs', folder, 'a.txt'), 'utf-8'))).toStrictEqual(['tables', 'glyphs', 'copied']);
     expect(readFileSync(join(workspace.root, 'nix.log'), 'utf-8').trim().split('\n')).toHaveLength(1);
 });
 
@@ -119,13 +119,13 @@ test.for(['libs/lib/node_modules', 'node_modules'])('runs tools on a private cop
 });
 
 test.for([
-    { made: { project: 'maker', target: 'codegen' }, written: ['made.txt'] },
-    { made: { project: 'maker', target: 'codegen', output: 'made.txt' }, written: ['made.txt', 'notes.txt'] },
-])('reads $made of $written in the same batch once it is published', async ({ made, written }, { workspace, runCodegen }) => {
+    { source: { project: 'maker', target: 'codegen' }, outputFiles: ['made.txt'] },
+    { source: { project: 'maker', target: 'codegen', output: 'made.txt' }, outputFiles: ['made.txt', 'notes.txt'] },
+])('reads $source of $outputFiles in the same batch once it is published', async ({ source, outputFiles }, { workspace, runCodegen }) => {
     await runCodegen(
         {
-            reader: { module: `import { Effect, FileSystem } from 'effect';\nexport default { 'copy.txt': { sources: { made: ${Formatter.formatJson(made)} }, make: ({ made }) => FileSystem.FileSystem.use((fs) => fs.readFileString(made)) } };\n`, outputs: ['copy.txt'], after: 'maker' },
-            maker: { module: `import { Effect } from 'effect';\nexport default { 'made.txt': { make: () => Effect.delay(Effect.succeed('new'), '100 millis') }, ...(${written.length > 1} && { 'notes.txt': { make: () => Effect.succeed('notes') } }) };\n`, outputs: written },
+            reader: { module: `import { Effect, FileSystem } from 'effect';\nexport default { 'copy.txt': { sources: { made: ${Formatter.formatJson(source)} }, make: ({ made }) => FileSystem.FileSystem.use((fs) => fs.readFileString(made)) } };\n`, outputs: ['copy.txt'], after: 'maker' },
+            maker: { module: `import { Effect } from 'effect';\nexport default { 'made.txt': { make: () => Effect.delay(Effect.succeed('new'), '100 millis') }, ...(${outputFiles.length > 1} && { 'notes.txt': { make: () => Effect.succeed('notes') } }) };\n`, outputs: outputFiles },
         },
         { 'libs/maker/made.txt': 'old' },
     );
@@ -141,7 +141,7 @@ test('makes no more outputs at once than the run has slots, over every task of a
     vi.stubEnv('NX_PARALLEL', '2');
 
     const results = await runCodegen({ one: { module, outputs }, two: { module, outputs } }, { 'libs/one/tree/kept': '', 'libs/two/tree/kept': '' });
-    const running = Array.scan(readFileSync(log, 'utf-8').trim().split('\n'), 0, (held, mark) => held + (mark === '+' ? 1 : -1));
+    const running = Array.scan(readFileSync(log, 'utf-8').trim().split('\n'), 0, (count, mark) => count + (mark === '+' ? 1 : -1));
 
     expect(Record.map(results, ({ success }) => success)).toStrictEqual({ 'one:codegen': true, 'two:codegen': true });
     expect(Array.max(running, Number.Order)).toBeLessThanOrEqual(2);
@@ -157,8 +157,5 @@ test('gives a task behind a failed one no result of its own, and runs the task b
     });
     const reported: unknown = expect.stringContaining('no layout of first');
 
-    expect({ results, written: ['first', 'behind', 'beside'].filter((name) => existsSync(join(workspace.root, 'libs', name, 'made.txt'))) }).toStrictEqual({
-        results: { 'first:codegen': { success: false, terminalOutput: reported }, 'beside:codegen': { success: true, terminalOutput: '' } },
-        written: ['beside'],
-    });
+    expect({ results, written: ['first', 'behind', 'beside'].filter((name) => existsSync(join(workspace.root, 'libs', name, 'made.txt'))) }).toStrictEqual({ results: { 'first:codegen': { success: false, terminalOutput: reported }, 'beside:codegen': { success: true, terminalOutput: '' } }, written: ['beside'] });
 });

@@ -76,8 +76,8 @@ layer(rustfs, { excludeTestServices: true })('uploadObject to S3', (suite) => {
     suite.effect(
         'resumes an upload, keeping the parts whose size still fits the file and sending the rest again',
         Effect.fnUntraced(function* () {
-            const resume = yield* interruptUpload({ key: 'resumed', file: FILE.slice(0, 5 * MIB + 123), abortOnError: false });
-            const progress = yield* Stream.runCollect(upload({ key: 'resumed', file: FILE, resume, concurrency: 1 }));
+            const uploadId = yield* interruptUpload({ key: 'resumed', file: FILE.slice(0, 5 * MIB + 123), abortOnError: false });
+            const progress = yield* Stream.runCollect(upload({ key: 'resumed', file: FILE, uploadId, concurrency: 1 }));
             assert.deepStrictEqual(
                 progress.map(({ uploaded }) => ByteSize.toNumberUnsafe(uploaded)),
                 [5 * MIB, 10 * MIB, 11 * MIB],
@@ -94,7 +94,7 @@ layer(rustfs, { excludeTestServices: true })('uploadObject to S3', (suite) => {
     ])(
         '$name',
         Effect.fnUntraced(function* ({ name, options, resumed, status }) {
-            const opened = resumed ? { resume: yield* interruptUpload({ key: name, file: FILE, abortOnError: false }) } : {};
+            const opened = resumed ? { uploadId: yield* interruptUpload({ key: name, file: FILE, abortOnError: false }) } : {};
             const uploadId = yield* interruptUpload({ key: name, file: FILE, ...options, ...opened });
             const { url } = yield* ObjectStorage.use((storage) => storage.sign(PresignedUrl.Request.cases.ListParts.make({ key: name, uploadId })));
             assert.strictEqual((yield* HttpClient.get(url)).status, status);
@@ -108,7 +108,7 @@ layer(rustfs, { excludeTestServices: true })('uploadObject to S3', (suite) => {
             const client = HttpClient.transform(yield* HttpClient.HttpClient, (response, request) =>
                 busy.pipe(
                     Ref.getAndSet(false),
-                    Effect.flatMap((refused) => (refused ? Effect.succeed(HttpClientResponse.fromWeb(request, new Response(null, { status: 503 }))) : response)),
+                    Effect.flatMap((isBusy) => (isBusy ? Effect.succeed(HttpClientResponse.fromWeb(request, new Response(null, { status: 503 }))) : response)),
                 ),
             );
             yield* Stream.runDrain(upload({ key: 'retried', file: new Blob(['held']), retry: Schedule.recurs(1) })).pipe(Effect.provideService(HttpClient.HttpClient, client));
@@ -155,7 +155,7 @@ it.effect(
             Effect.succeed(HttpClientResponse.fromWeb(request, new Response({ GET: pages[globalThis.Number(url.searchParams.get('part-number-marker'))], POST: '<CompleteMultipartUploadResult><Key>k</Key></CompleteMultipartUploadResult>' }[request.method === 'GET' ? 'GET' : 'POST'], { headers: { etag: '"c"' } }))),
         );
         const progress = yield* Stream.runCollect(
-            uploadObject({ key: 'k', file: FILE, resume: 'held', sign: (request) => Effect.succeed(PresignedUrl.make({ method: PresignedUrl.methods[request._tag], url: `https://s3.example.test/k?part-number-marker=${request._tag === 'ListParts' ? (request.partNumberMarker ?? 0) : 0}`, headers: {} })) }),
+            uploadObject({ key: 'k', file: FILE, uploadId: 'held', sign: (request) => Effect.succeed(PresignedUrl.make({ method: PresignedUrl.methods[request._tag], url: `https://s3.example.test/k?part-number-marker=${request._tag === 'ListParts' ? (request.partNumberMarker ?? 0) : 0}`, headers: {} })) }),
         ).pipe(Effect.provideService(HttpClient.HttpClient, client));
         assert.deepStrictEqual(
             progress.map(({ uploaded }) => ByteSize.toNumberUnsafe(uploaded)),

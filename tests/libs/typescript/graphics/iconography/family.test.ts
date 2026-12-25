@@ -27,9 +27,8 @@ it('refuses drawings out of order', () => {
     assert.deepStrictEqual([Option.isSome(IconFamily.makeOption({ masters: [small, large] })), Option.isSome(IconFamily.makeOption({ masters: [large, small] }))], [true, false]);
 });
 
-it.prop('writes the name load finds a drawing by, and reads its stem and size back', { name: IconFamily.FileName }, ({ name }) => {
-    const written = Option.match(name.size, { onNone: () => `${name.stem}.svg`, onSome: (size) => `${name.stem}-${size}.svg` });
-    assert.deepStrictEqual([Schema.encodeSync(IconFamily.FileName)(name), Schema.decodeUnknownSync(IconFamily.FileName)(written)], [written, name]);
+it.prop('reads back the stem and size of each file name it writes', { name: IconFamily.FileName }, ({ name }) => {
+    assert.deepStrictEqual(Schema.decodeSync(IconFamily.FileName)(Schema.encodeSync(IconFamily.FileName)(name)), name);
 });
 
 it.layer(layer)('IconFamily', (suite) => {

@@ -47,7 +47,7 @@ const InputSlider = <Msg, R = never>(h: Localized<Msg>, options: InputSlider<Msg
         (marks === 'steps' ? scale.ticks(globalThis.Number.POSITIVE_INFINITY).map((tick) => ({ value: tick, label: undefined })) : (marks ?? [])).map((mark) =>
             h.span
                 .key(`mark-${mark.value}`)
-                .attrs({ part: 'InputSlider-mark', 'aria-hidden': 'true' })
+                .attrs({ class: 'part-InputSlider-mark', 'aria-hidden': 'true' })
                 .style({ '--mark': `${getFraction(mark.value)}` })
                 .children(mark.label),
         );
@@ -55,7 +55,7 @@ const InputSlider = <Msg, R = never>(h: Localized<Msg>, options: InputSlider<Msg
         Array.makeBy(Math.ceil(scale.highest), (index) =>
             h.span
                 .key(`star-${index}`)
-                .attrs({ part: 'InputSlider-star', 'aria-hidden': 'true' })
+                .attrs({ class: 'part-InputSlider-star', 'aria-hidden': 'true' })
                 .style({ '--star-fill': `${Number.clamp(stars - index, { minimum: 0, maximum: 1 })}` }),
         );
     const toTicks = (number: number | undefined) => UndefinedOr.map(number, (defined) => `${defined / scale.increment}`);
@@ -80,11 +80,11 @@ const InputSlider = <Msg, R = never>(h: Localized<Msg>, options: InputSlider<Msg
                     return thumbs === undefined ? field.control(element) : field.member(element);
                 });
                 const drawTrack = () => [
-                    h.span.key('track').attr('part', 'InputSlider-track').children(h.span.attr('part', 'InputSlider-range')),
+                    h.span.key('track').class('part-InputSlider-track').children(h.span.class('part-InputSlider-range')),
                     ...drawMarks(),
-                    ...numbers.map((_, index) => handle(h.span.key(`thumb-${index}`).attr('part', 'InputSlider-thumb'), axis === 'inline' ? index : undefined, axis === 'block' ? index : undefined)),
+                    ...numbers.map((_, index) => handle(h.span.key(`thumb-${index}`).class('part-InputSlider-thumb'), axis === 'inline' ? index : undefined, axis === 'block' ? index : undefined)),
                 ];
-                const control = root(h.div.key('control').attr('part', 'InputSlider-control'))
+                const control = root(h.div.key('control').class('part-InputSlider-control'))
                     .attrs({ 'data-presentation': presentation, 'data-empty': value === null ? '' : undefined, 'data-bounded': scale.minimum !== undefined && scale.maximum !== undefined ? '' : undefined })
                     .style({
                         '--range-start': `${Math.min(start, end)}`,
@@ -95,7 +95,7 @@ const InputSlider = <Msg, R = never>(h: Localized<Msg>, options: InputSlider<Msg
                         '--ruler-spacing': `${TICK_SPACING}px`,
                         '--ruler-major': `${('majorTickEvery' in options ? options.majorTickEvery : undefined) ?? 5}`,
                     })
-                    .children(...{ track: drawTrack, ruler: () => ['ticks', 'needle'].map((part) => h.span.key(part).attrs({ part: `InputSlider-${part}`, 'aria-hidden': 'true' })), stars: () => drawStars(value === null ? 0 : (numbers[0] ?? 0)) }[presentation](), ...inputs);
+                    .children(...{ track: drawTrack, ruler: () => ['ticks', 'needle'].map((part) => h.span.key(part).attrs({ class: `part-InputSlider-${part}`, 'aria-hidden': 'true' })), stars: () => drawStars(value === null ? 0 : (numbers[0] ?? 0)) }[presentation](), ...inputs);
                 return thumbs === undefined ? control : field.group(h.div.key('group')).children(control);
             },
         }),

@@ -29,10 +29,10 @@ const ASSETS = emitFiles({ files: { include: ['assets/message.txt', Glob.escape(
 // --- [TESTS] ---------------------------------------------------------------------------
 
 test.for([
-    { stated: 'nothing', build: {}, packed: ['assets/icon[2].bin', 'assets/message.txt', 'greeting.mjs', 'greeting.mjs.map'] },
-    { stated: 'no source map', build: { sourcemap: false }, packed: ['assets/icon[2].bin', 'assets/message.txt', 'greeting.mjs'] },
-    { stated: 'a chunk per lazy import', build: { rolldownOptions: { output: { codeSplitting: true, chunkFileNames: '[name].js' } } }, packed: ['assets/icon[2].bin', 'assets/message.txt', 'greet.js', 'greet.js.map', 'greeting.mjs', 'greeting.mjs.map'] },
-])('archives the files its entry reads beside it, and no other, where the project states $stated', async ({ build, packed }, { project: { bundle } }) => {
+    { option: 'nothing', build: {}, packed: ['assets/icon[2].bin', 'assets/message.txt', 'greeting.mjs', 'greeting.mjs.map'] },
+    { option: 'no source map', build: { sourcemap: false }, packed: ['assets/icon[2].bin', 'assets/message.txt', 'greeting.mjs'] },
+    { option: 'a chunk per lazy import', build: { rolldownOptions: { output: { codeSplitting: true, chunkFileNames: '[name].js' } } }, packed: ['assets/icon[2].bin', 'assets/message.txt', 'greet.js', 'greet.js.map', 'greeting.mjs', 'greeting.mjs.map'] },
+])('archives the files its entry reads beside it, and no other, where the project states $option', async ({ build, packed }, { project: { bundle } }) => {
     const output = await bundle(FILES, { plugins: [singleExecutable(PROGRAM), ASSETS], build });
     const archive = output.find(({ fileName }) => fileName === 'greeting.zip');
     assert(archive?.type === 'asset');
@@ -74,7 +74,7 @@ test('builds an executable from the Node a variable names, finished by the given
     const executable = join(root, 'dist', 'greeting.exe');
     const elsewhere = join(top, 'greeting.exe');
     const { mode } = await stat(executable);
-    const written = await readdir(join(root, 'dist'));
+    const outputFiles = await readdir(join(root, 'dist'));
     const log = await readFile(join(root, 'node.exe.log'), 'utf-8');
     await copyFile(executable, elsewhere);
     await rm(root, { recursive: true });
@@ -83,8 +83,8 @@ test('builds an executable from the Node a variable names, finished by the given
     const compiled = await readdir(join(top, 'node-compile-cache'), { recursive: true, withFileTypes: true });
 
     expect(log).toBe('started\n');
-    expect(written).toStrictEqual(['greeting.exe']);
+    expect(outputFiles).toStrictEqual(['greeting.exe']);
     expect(mode & 0o777).toBe(0o700);
     expect(printed).toBe('a packaged message 0080ff\n');
-    expect(compiled.filter((held) => held.isFile())).toHaveLength(2);
+    expect(compiled.filter((entry) => entry.isFile())).toHaveLength(2);
 });

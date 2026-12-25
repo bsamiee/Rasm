@@ -251,7 +251,7 @@ public static class Viewports {
             + PageChanged.In(doc).Choose(static args => Optional(args.PageView).Map(static page => page.MainViewport.Id));
 
     public static HostEvent<RhinoView> Framed(RhinoDoc doc)
-        => Modified.In(doc).Choose(static args => Optional(args.View))
+        => Modified.In(doc).Choose(static args => Optional(args.View)).PerTurn().Choose(static views => views)
             .Distinct(static view => view.RuntimeSerialNumber, static view => view.ScreenRectangle);
 
     // --- [RESOLUTION]

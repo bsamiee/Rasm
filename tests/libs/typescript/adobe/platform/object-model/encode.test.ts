@@ -15,16 +15,16 @@ const Plain = Arbitrary.schema(Schema.Json).pipe(Arbitrary.map(structuredClone))
 
 describe(encode, () => {
     it.prop('writes the same JSON as the native serializer', { tree: Plain }, ({ tree }) => {
-        const encoded = encode(tree);
-        assert.isTrue(Schema.is(Schema.Json)(encoded));
-        assert.strictEqual(Schema.encodeSync(Json)(encoded), Schema.encodeSync(Json)(tree));
+        const output = encode(tree);
+        assert.isTrue(Schema.is(Schema.Json)(output));
+        assert.strictEqual(Schema.encodeSync(Json)(output), Schema.encodeSync(Json)(tree));
     });
 
     it('keeps an own __proto__ key as data', () => {
         const text = '{"__proto__":{"tint":40},"name":"Swatch"}';
-        const encoded = encode(Schema.decodeSync(Json)(text));
-        assert.strictEqual(Schema.encodeSync(Json)(encoded), text);
-        assert.strictEqual(Object.getPrototypeOf(encoded), Object.prototype);
+        const output = encode(Schema.decodeSync(Json)(text));
+        assert.strictEqual(Schema.encodeSync(Json)(output), text);
+        assert.strictEqual(Object.getPrototypeOf(output), Object.prototype);
     });
 
     it('writes a record holding a constructor key as a record', () => {
@@ -98,17 +98,17 @@ describe(encode, () => {
 
     it('reads each field and list item of a host value once', () => {
         const fields = ['title', 'swatches', '0', 'tint', '1', 'ink'];
-        const read = vi.fn<(field: string) => void>();
-        const watched = <T extends object>(target: T): T =>
-            new Proxy(target, {
-                get: (held, field, receiver) => {
-                    read(String(field));
-                    return Reflect.get(held, field, receiver);
+        const onRead = vi.fn<(field: string) => void>();
+        const recordReads = <T extends object>(value: T): T =>
+            new Proxy(value, {
+                get: (target, field, receiver) => {
+                    onRead(String(field));
+                    return Reflect.get(target, field, receiver);
                 },
             });
-        encode(watched({ title: 'Cover', swatches: watched([watched({ tint: 40 }), watched({ ink: 'Teal' })]) }));
+        encode(recordReads({ title: 'Cover', swatches: recordReads([recordReads({ tint: 40 }), recordReads({ ink: 'Teal' })]) }));
         assert.sameMembers(
-            read.mock.calls.flat().filter((field) => fields.includes(field)),
+            onRead.mock.calls.flat().filter((field) => fields.includes(field)),
             fields,
         );
     });

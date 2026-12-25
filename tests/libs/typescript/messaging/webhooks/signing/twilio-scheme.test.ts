@@ -19,7 +19,7 @@ const invalidUtf8 = Uint8Array.from([0x7b, 0x22, 0x61, 0x22, 0x3a, 0x22, 0xff, 0
 const twilioDocs = 'https://www.twilio.com/docs/usage/security';
 const twilioJsonUrl = new URL('https://hooks.example.com/twilio/events?bodySHA256=a751a3b4031e2f8c35bd42267bb583f88a44cbcc7ffbf1083c78514fb94fdb78');
 const twilioUrl = new URL('/twilio/sms', twilioJsonUrl);
-const unnamed = { nonce: '' };
+const emptyNonce = { nonce: '' };
 const twilioSecret = 'twilio-fixture-secret';
 
 const form = (target: string | URL, body: string, contentType = HttpBody.urlParams(UrlParams.empty).contentType) => HttpClientRequest.post(target).pipe(HttpClientRequest.bodyText(body, contentType));
@@ -44,21 +44,21 @@ it.effect.each([
     Effect.fnUntraced(function* ({ secret, url, body, canonical, signature }) {
         const key = Redacted.make(secret);
         const [{ sign }, { verify }] = yield* Effect.all([TwilioScheme.loadSigner([key]), TwilioScheme.loadVerifier([Redacted.make('rotated-secret'), key])]);
-        const signed = yield* sign(form(url, body, 'application/x-www-form-urlencoded; charset=utf-8'), unnamed);
+        const signedRequest = yield* sign(form(url, body, 'application/x-www-form-urlencoded; charset=utf-8'), emptyNonce);
         const reference = HttpClientRequest.setHeader(form(url, canonical), 'x-twilio-signature', signature);
-        assertSome(Headers.get(signed.headers, 'x-twilio-signature'), signature);
+        assertSome(Headers.get(signedRequest.headers, 'x-twilio-signature'), signature);
         yield* verify(HttpServerRequest.fromClientRequest(reference));
     }, Effect.provide(layer)),
 );
 
 it.effect.each([
-    { signed: 'no port', url: 'https://mycompany.com:1234/myapp.php?foo=1&bar=2', signature: 'RSOYDt4T1cUTdK1PDd93/VVr8B8=' },
-    { signed: 'port 443', url: 'https://mycompany.com/myapp.php?foo=1&bar=2', signature: 'kvajT1Ptam85bY51eRf/AJRuM3w=' },
-    { signed: 'port 80', url: 'http://mycompany.com/myapp.php?foo=1&bar=2', signature: '0ZXoZLH/DfblKGATFgpif+LLRf4=' },
-    { signed: 'port 1234', url: 'http://mycompany.com:1234/myapp.php?foo=1&bar=2', signature: 'Zmvh+3yNM1Phv2jhDCwEM3q5ebU=' },
-    { signed: 'an unescaped quote', url: "https://mycompany.com/myapp.php?foo=1&bar=2&Body=It's+amazing", signature: 'TfZzewPq8wqrGlMfyAud8+/IvJ0=' },
+    { signedVariant: 'no port', url: 'https://mycompany.com:1234/myapp.php?foo=1&bar=2', signature: 'RSOYDt4T1cUTdK1PDd93/VVr8B8=' },
+    { signedVariant: 'port 443', url: 'https://mycompany.com/myapp.php?foo=1&bar=2', signature: 'kvajT1Ptam85bY51eRf/AJRuM3w=' },
+    { signedVariant: 'port 80', url: 'http://mycompany.com/myapp.php?foo=1&bar=2', signature: '0ZXoZLH/DfblKGATFgpif+LLRf4=' },
+    { signedVariant: 'port 1234', url: 'http://mycompany.com:1234/myapp.php?foo=1&bar=2', signature: 'Zmvh+3yNM1Phv2jhDCwEM3q5ebU=' },
+    { signedVariant: 'an unescaped quote', url: "https://mycompany.com/myapp.php?foo=1&bar=2&Body=It's+amazing", signature: 'TfZzewPq8wqrGlMfyAud8+/IvJ0=' },
 ])(
-    `Twilio accepts a request for $url signed over $signed (https://github.com/twilio/twilio-node/blob/main/spec/validation.spec.js), and refuses it for another host or query`,
+    `Twilio accepts a request for $url signed over $signedVariant (https://github.com/twilio/twilio-node/blob/main/spec/validation.spec.js), and refuses it for another host or query`,
     Effect.fnUntraced(function* ({ url, signature }) {
         const { verify } = yield* TwilioScheme.loadVerifier([Redacted.make('12345')]);
         const answers = yield* Effect.forEach([url, url.replace('mycompany.com', 'mycompany.org'), url.replace('foo=1', 'foo=2')], (target) =>
@@ -69,21 +69,21 @@ it.effect.each([
 );
 
 it.effect.each([
-    { signed: "/in?escaped=%27&plain='", sent: "/in?escaped=%27&plain='", status: 204 },
-    { signed: "/in?Body=It's+amazing", sent: '/in?Body=It%27s+amazing', status: 204 },
-    { signed: "/in?name=James%20O'hara", sent: '/in?name=James+O%27hara', status: 204 },
-    { signed: "/in?name=James+O'hara", sent: "/in?name=James+O'hare", status: 401 },
+    { signedTarget: "/in?escaped=%27&plain='", requestTarget: "/in?escaped=%27&plain='", status: 204 },
+    { signedTarget: "/in?Body=It's+amazing", requestTarget: '/in?Body=It%27s+amazing', status: 204 },
+    { signedTarget: "/in?name=James%20O'hara", requestTarget: '/in?name=James+O%27hara', status: 204 },
+    { signedTarget: "/in?name=James+O'hara", requestTarget: "/in?name=James+O'hare", status: 401 },
 ])(
-    'answers $status to a request for $sent that Twilio signed as $signed (https://github.com/twilio/twilio-node/blob/main/src/webhooks/webhooks.ts)',
-    Effect.fnUntraced(function* ({ signed, sent, status }) {
+    'answers $status to a request for $requestTarget that Twilio signed as $signedTarget (https://github.com/twilio/twilio-node/blob/main/src/webhooks/webhooks.ts)',
+    Effect.fnUntraced(function* ({ signedTarget, requestTarget, status }) {
         const { hostname, port, origin } = yield* serve(Twilio.layerReceiver({ path: '/in', secrets: [Redacted.make(twilioSecret)], handle: () => Effect.void }));
-        const headers = { 'content-type': Twilio.contentType, 'x-twilio-signature': createHmac('sha1', twilioSecret).update(`${origin}${signed}`).digest('base64') };
-        const answered = yield* Effect.callback<number | undefined>((resume) => {
-            new ClientRequest({ hostname, port, path: sent, method: 'POST', headers }, (response) => {
+        const headers = { 'content-type': Twilio.contentType, 'x-twilio-signature': createHmac('sha1', twilioSecret).update(`${origin}${signedTarget}`).digest('base64') };
+        const responseStatus = yield* Effect.callback<number | undefined>((resume) => {
+            new ClientRequest({ hostname, port, path: requestTarget, method: 'POST', headers }, (response) => {
                 resume(Effect.sync(() => response.resume().statusCode));
             }).end();
         });
-        assert.strictEqual(answered, status);
+        assert.strictEqual(responseStatus, status);
     }, Effect.provide(layer)),
 );
 
@@ -126,7 +126,7 @@ it.effect(
         const [{ sign }, { verify }] = yield* Effect.all([TwilioScheme.loadSigner([key]), TwilioScheme.loadVerifier([key])]);
         const request = HttpClientRequest.get(twilioUrl, { urlParams: { foo: '1' } });
         const signature = 'j6HjpnDXSY8aXEnYAqcCca8lMK4=';
-        assertSome(Headers.get((yield* sign(HttpClientRequest.setHash(request, 'local-fragment'), unnamed)).headers, 'x-twilio-signature'), signature);
+        assertSome(Headers.get((yield* sign(HttpClientRequest.setHash(request, 'local-fragment'), emptyNonce)).headers, 'x-twilio-signature'), signature);
         yield* request.pipe(HttpClientRequest.setHeader('x-twilio-signature', signature), HttpServerRequest.fromClientRequest, verify);
     }, Effect.provide(layer)),
 );
@@ -140,11 +140,11 @@ it.effect.each([
         const [{ sign }, { verify }] = yield* Effect.all([TwilioScheme.loadSigner([{ algorithm, key: Redacted.make(twilioSecret) }]), TwilioScheme.loadVerifier([Redacted.make(twilioSecret)])]);
         const request = jsonPost(twilioJsonUrl, providerBody);
         const reference = HttpClientRequest.setHeaders(request, { 'x-twilio-signature': signature, 'x-twilio-webhooks-signature-settings': settings });
-        assert.deepStrictEqual((yield* sign(request, unnamed)).headers, reference.headers);
+        assert.deepStrictEqual((yield* sign(request, emptyNonce)).headers, reference.headers);
         yield* verify(HttpServerRequest.fromClientRequest(reference));
-        const changed = yield* reference.pipe(HttpClientRequest.bodyUint8Array(encoder.encode('{"other":1}'), 'application/json'), HttpServerRequest.fromClientRequest, verify, Effect.flip);
-        assertInstanceOf(changed, HttpError);
-        assert.deepStrictEqual([changed.reason._tag, changed.subject], ['Mismatch', 'bodySHA256']);
+        const changeFailure = yield* reference.pipe(HttpClientRequest.bodyUint8Array(encoder.encode('{"other":1}'), 'application/json'), HttpServerRequest.fromClientRequest, verify, Effect.flip);
+        assertInstanceOf(changeFailure, HttpError);
+        assert.deepStrictEqual([changeFailure.reason._tag, changeFailure.subject], ['Mismatch', 'bodySHA256']);
         const unsigned = yield* Effect.flip(verify(HttpServerRequest.fromClientRequest(request)));
         assertInstanceOf(unsigned, HttpError);
         assert.deepStrictEqual([unsigned.reason._tag, unsigned.subject], ['Unsigned', 'x-twilio-signature']);
@@ -166,6 +166,6 @@ it.effect.each([
     'Twilio refuses to sign with $name',
     Effect.fnUntraced(function* ({ request }) {
         const { sign } = yield* TwilioScheme.loadSigner([Redacted.make(twilioSecret)]);
-        assert.strictEqual((yield* Effect.flip(sign(request, unnamed)))._tag, 'IllegalArgumentError');
+        assert.strictEqual((yield* Effect.flip(sign(request, emptyNonce)))._tag, 'IllegalArgumentError');
     }, Effect.provide(layer)),
 );

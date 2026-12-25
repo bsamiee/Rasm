@@ -43,10 +43,10 @@ const BINDINGS = Struct.keys(BOUND).reduce<readonly Readonly<Record<string, 0 | 
     [{}],
 );
 const MODERN = [
-    { named: 'reserved words as member names', code: 'const preferences = {default: {delete: (a,b) => a-b}}; const style = {class: 12, new: 5}; return preferences.default.delete(style.class, style.new);', expected: 7 },
-    { named: 'reserved member name after comment holding dot', code: 'const preset = {default: "high"}; return preset./* from a.b */default;', expected: 'high' },
-    { named: 'reserved words as property keys', code: 'var row = { default: 1, new: 2, in: 3 }; return row.default + 10 * row.new + 100 * row.in;', expected: 321 },
-    { named: 'reserved words ending a grouped operand', code: 'var override = false, preset = {default: "print"}; return override || preset && preset.default;', expected: 'print' },
+    { subject: 'reserved words as member names', code: 'const preferences = {default: {delete: (a,b) => a-b}}; const style = {class: 12, new: 5}; return preferences.default.delete(style.class, style.new);', expected: 7 },
+    { subject: 'reserved member name after comment holding dot', code: 'const preset = {default: "high"}; return preset./* from a.b */default;', expected: 'high' },
+    { subject: 'reserved words as property keys', code: 'var row = { default: 1, new: 2, in: 3 }; return row.default + 10 * row.new + 100 * row.in;', expected: 321 },
+    { subject: 'reserved words ending a grouped operand', code: 'var override = false, preset = {default: "print"}; return override || preset && preset.default;', expected: 'print' },
 ] as const;
 const ES3 = { targets: { ie: '6' }, lineOffset: 0, program: (body: string) => `var body = ${body};`, wrap: (lowered: string) => `${lowered}\nbody();` };
 const COMPILED = new ScriptCompiler(ES3);
@@ -55,7 +55,7 @@ const COMPILED = new ScriptCompiler(ES3);
 
 describe(ScriptCompiler, () => {
     it.effect.each(MODERN)(
-        'compiles $named to an executable strict ES3 script',
+        'compiles $subject to an executable strict ES3 script',
         Effect.fnUntraced(function* ({ code, expected }) {
             const { source } = yield* COMPILED.compile(code);
             assert.strictEqual(runInNewContext(`(function () { ${code} })()`), expected);
@@ -96,10 +96,10 @@ describe(ScriptCompiler, () => {
         'answers alert with undefined, confirm with false, and prompt with null inside a body, reaching no host dialog',
         Effect.fnUntraced(function* () {
             const { source } = yield* COMPILED.compile("return [alert('saved') === undefined, confirm('replace?'), prompt('name', 'untitled')].join();");
-            const shown = (): never => {
+            const openDialog = (): never => {
                 throw new Error('host dialog');
             };
-            assert.strictEqual(runEcmaScript(source.text, 3, { alert: shown, confirm: shown, prompt: shown }), 'true,false,');
+            assert.strictEqual(runEcmaScript(source.text, 3, { alert: openDialog, confirm: openDialog, prompt: openDialog }), 'true,false,');
         }),
     );
 
@@ -119,16 +119,16 @@ describe(ScriptCompiler, () => {
     it.effect(
         'reports a syntax error at its line of the body',
         Effect.fnUntraced(function* () {
-            const failed = yield* Effect.flip(COMPILED.compile('var good = 1;\nvar other = good;\nvar broken = ;'));
-            assert.deepStrictEqual(failed.reason, { _tag: 'Thrown', line: Option.some(3) });
-            assert.include(failed.subject, 'Expression expected');
+            const failure = yield* Effect.flip(COMPILED.compile('var good = 1;\nvar other = good;\nvar broken = ;'));
+            assert.deepStrictEqual(failure.reason, { _tag: 'Thrown', line: Option.some(3) });
+            assert.include(failure.subject, 'Expression expected');
         }),
     );
 
     it.effect(
         'maps a line of the source sent to its line of the body past the lines written before it, and any other line to none',
         Effect.fnUntraced(function* () {
-            const { label, source } = yield* new ScriptCompiler({ ...ES3, lineOffset: 2, wrap: (lowered, named) => `// ${named}\n//\n${lowered}\n// end` }).compile("\n  const first: number = 1; const second = first + 1;\nthrow new Error('marked ' + second);");
+            const { label, source } = yield* new ScriptCompiler({ ...ES3, lineOffset: 2, wrap: (lowered, heading) => `// ${heading}\n//\n${lowered}\n// end` }).compile("\n  const first: number = 1; const second = first + 1;\nthrow new Error('marked ' + second);");
             const lines = source.text.split('\n');
             const line = lines.findIndex((text) => text.includes('marked')) + 1;
             assert.deepStrictEqual([label, lines[0]], ['Run const first: number = 1; const second = first + 1;', `// ${label}`]);

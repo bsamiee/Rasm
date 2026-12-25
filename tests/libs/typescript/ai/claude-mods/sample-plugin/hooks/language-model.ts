@@ -1,4 +1,4 @@
-import { EngineLanguageModel } from '@rasm/claude-mods/session/language-model';
+import { EngineLanguageModel } from '@rasm/claude-mods/session/engine-language-model';
 import { Array, type Duration, Effect, Schema, Stream, Struct } from 'effect';
 import { Chat, LanguageModel, type Prompt } from 'effect/ai';
 import { swatches } from '#/sample-plugin/hooks/swatches';

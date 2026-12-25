@@ -16,8 +16,8 @@ const request = <A>(run: () => Promise<A>) => Effect.tryPromise({ try: run, catc
 const describe = ({ key, size, httpMetadata, httpEtag, uploaded, checksums, customMetadata }: R2Object) => ({ ...httpMetadata, key, size, etag: httpEtag, digest: UndefinedOr.map(checksums.sha256, (sha256) => new Uint8Array(sha256).toBase64()), lastModified: uploaded, metadata: customMetadata });
 const requireObject =
     (reason: 'NotFound' | 'PreconditionFailed') =>
-    <A>(found: A | null) =>
-        Effect.fromOption(Option.fromNullOr(found), () => ({ _tag: reason }));
+    <A>(value: A | null) =>
+        Effect.fromOption(Option.fromNullOr(value), () => ({ _tag: reason }));
 const onlyIf = (conditions: Record.ReadonlyRecord<string, string | undefined>) => new Headers(Record.filter(conditions, Predicate.isNotUndefined));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -30,16 +30,17 @@ const R2 = ObjectStorage.driver(({ bucket, signature }: { readonly bucket: R2Buc
             request(() => bucket.get(key, { onlyIf: onlyIf({ 'if-match': ifMatch }), ...(range !== undefined && { range: { offset: range.start, ...(range.end !== undefined && { length: range.end - range.start + 1 }) } }) })).pipe(
                 Effect.flatMap(requireObject('NotFound')),
                 Effect.filterOrFail(
-                    (found) => 'body' in found,
+                    (object) => 'body' in object,
                     () => ({ _tag: 'PreconditionFailed' as const }),
                 ),
                 Effect.map((object) => ({ info: describe(object), range: UndefinedOr.map(range, ({ start, end = object.size - 1 }) => ({ start, end: Math.min(end, object.size - 1) })), stream: Stream.fromReadableStream<Uint8Array, ReturnType<typeof classify>>({ evaluate: () => object.body, onError: classify }) })),
             ),
         list: {
+            limit: MAX_KEYS,
             entries: (scope, pageSize) =>
                 Stream.paginate(undefined, (cursor: string | undefined) =>
                     Effect.map(
-                        request(() => bucket.list({ ...scope, include: ['httpMetadata', 'customMetadata'], limit: Math.min(pageSize, MAX_KEYS), ...(cursor !== undefined && { cursor }) })),
+                        request(() => bucket.list({ ...scope, include: ['httpMetadata', 'customMetadata'], limit: pageSize, ...(cursor !== undefined && { cursor }) })),
                         (page) => [[...page.objects.map(describe), ...page.delimitedPrefixes], page.truncated ? Option.some(page.cursor) : Option.none()] as const,
                     ),
                 ),
@@ -62,7 +63,7 @@ const R2 = ObjectStorage.driver(({ bucket, signature }: { readonly bucket: R2Buc
                               );
                               const reader = yield* Effect.acquireRelease(
                                   Effect.sync(() => Stream.toReadableStreamWith(stream, context).pipeThrough(new IdentityTransformStream()).getReader({ mode: 'byob' })),
-                                  (held) => Effect.ignore(request(() => held.cancel())),
+                                  (acquired) => Effect.ignore(request(() => acquired.cancel())),
                               );
                               const parts = yield* Stream.paginate(1, (partNumber) =>
                                   Effect.map(

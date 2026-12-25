@@ -18,9 +18,9 @@ layer(Libsql.layer({ url: 'file::memory:' }), { buildPerTest: true, excludeTestS
         Effect.fnUntraced(function* () {
             const sql = yield* SqlClient.SqlClient;
             yield* Database.make({ tables: [items] }).reconcile();
-            const refused = yield* Effect.flip(Database.atomic([sql`INSERT INTO items ${sql.insert({ id: 'a', label: 'First' })}`, sql`INSERT INTO items ${sql.insert({ id: 'a', label: 'Repeated' })}`]));
-            assertInstanceOf(refused.reason.cause, Error);
-            assert.include(refused.reason.cause.message, 'UNIQUE constraint failed');
+            const failure = yield* Effect.flip(Database.atomic([sql`INSERT INTO items ${sql.insert({ id: 'a', label: 'First' })}`, sql`INSERT INTO items ${sql.insert({ id: 'a', label: 'Repeated' })}`]));
+            assertInstanceOf(failure.reason.cause, Error);
+            assert.include(failure.reason.cause.message, 'UNIQUE constraint failed');
             assert.deepStrictEqual(yield* items.select(), []);
         }),
     );

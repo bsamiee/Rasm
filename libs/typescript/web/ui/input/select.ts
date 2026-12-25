@@ -30,7 +30,7 @@ const InputSelect = <Value, Msg, R = never>(h: Localized<Msg>, input: OptionInpu
         onEmit: (event) => selection.respond(event, onHighlight),
         view: (select) =>
             InputField(h, { ...frame, labelElement: (element) => select.label(element), filled: selectedRows.length > 0 }, (field) =>
-                field.focusWithin(h.div.attr('part', 'choice')).children(
+                field.focusWithin(h.div.class('part-choice')).children(
                     decorate(select.trigger(field.member(h.button.on('keydown', selection.clearOnKey, { preventDefault: true }))), 'inputGroup', { size, tone, variant, density, scheme }).children(
                         leading === undefined ? select.value(h.span) : select.value(h.span).children(leading, selectedRows[0]?.label),
                         select.icon(h.span),

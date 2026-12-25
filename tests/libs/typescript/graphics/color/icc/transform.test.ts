@@ -95,9 +95,9 @@ describe(IccTransform, () => {
             const converted = yield* Effect.fromResult(transform.apply(input, output));
             assert.deepStrictEqual(converted.channels, channels);
             assert.strictEqual(converted.space, spaces.sRGB);
-            const shown = Color.fromPlain(yield* Effect.fromOption(Array.head(converted.toPlain())));
-            assert.strictEqual(shown.alpha, expected.alpha);
-            assert.isBelow(shown.deltaE(expected, 'OK'), Color.jnd);
+            const result = Color.fromPlain(yield* Effect.fromOption(Array.head(converted.toPlain())));
+            assert.strictEqual(result.alpha, expected.alpha);
+            assert.isBelow(result.deltaE(expected, 'OK'), Color.jnd);
         }),
     );
 
@@ -149,7 +149,7 @@ describe(IccTransform, () => {
                 Result.all(
                     LITTLECMS_PROOFS.map(({ rgb }) =>
                         separation.applyChannels(rgb.map((channel) => channel / 255)).pipe(
-                            Result.flatMap((inks) => Result.map(proofing.applyChannels(inks), (shown) => [...inks, ...shown])),
+                            Result.flatMap((inks) => Result.map(proofing.applyChannels(inks), (proofed) => [...inks, ...proofed])),
                             Result.map((channels) => channels.map((channel) => channel * 255)),
                         ),
                     ),
@@ -163,8 +163,8 @@ describe(IccTransform, () => {
                 ),
                 [],
             );
-            const covered = yield* Effect.fromResult(separation.toDevice(pixel(COVERED, Uint8Array.of(128, 0, 0, 128))));
-            assert.deepStrictEqual(deviations(covered.data, [0, 235, 255, 0, 128], 3), []);
+            const deviceBuffer = yield* Effect.fromResult(separation.toDevice(pixel(COVERED, Uint8Array.of(128, 0, 0, 128))));
+            assert.deepStrictEqual(deviations(deviceBuffer.data, [0, 235, 255, 0, 128], 3), []);
         }),
     );
 
@@ -181,8 +181,8 @@ describe(IccTransform, () => {
         'paints a color outside the output gamut in the marker color and leaves one inside',
         Effect.fnUntraced(function* () {
             using transform = yield* toSrgb({ gamut: IccTransform.GamutCheck.cases.Replace.make({ limit: 2, color: Color.of(spaces.sRGB, [0, 1, 1]) }) });
-            const marked = yield* Effect.fromResult(transform.apply(Bitmap.make({ width: 2, height: 1, space: spaces.P3, channels: RGB, data: Uint8Array.of(255, 0, 0, 128, 128, 128) })));
-            const [outside, inside] = marked.toPlain().map(Color.fromPlain);
+            const checkedBitmap = yield* Effect.fromResult(transform.apply(Bitmap.make({ width: 2, height: 1, space: spaces.P3, channels: RGB, data: Uint8Array.of(255, 0, 0, 128, 128, 128) })));
+            const [outside, inside] = checkedBitmap.toPlain().map(Color.fromPlain);
             assert.isDefined(outside);
             assert.isDefined(inside);
             assert.isBelow(outside.deltaE(Color.of(spaces.sRGB, [0, 1, 1]), 'OK'), Color.jnd);

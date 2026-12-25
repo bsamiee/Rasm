@@ -8,12 +8,12 @@ import { NxWorkspace } from '#/workspace';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const pack = executor(
+const packExecutor = executor(
     Schema.Struct({
         source: Schema.String.annotate({ description: 'Source file or folder relative to the workspace root, dependency outputs where omitted' }).pipe(Schema.optionalKey),
         outputPath: Schema.String.annotate({ description: 'Output archive file path or output directory relative to the workspace root' }),
         name: Schema.String.annotate({ description: 'Archive file or base name when outputPath is a directory; defaults to the project name with .zip' }).pipe(Schema.optionalKey),
-        exclude: executor.defaulted(Schema.Array(Schema.String), ['**/*.map'], 'Globs of archive entries left out'),
+        exclude: executor.withDefault(Schema.Array(Schema.String), ['**/*.map'], 'Globs of archive entries left out'),
     }).annotate({ description: 'Writes a deterministic ZIP archive of a source path or dependency outputs, preserving Unix modes and replacing earlier archives' }),
     function* ({ source, outputPath, name, exclude }, { project, root, sources }) {
         const fs = yield* FileSystem.FileSystem;
@@ -22,13 +22,13 @@ const pack = executor(
         const directory = dirname(destination);
         const shared = Effect.map(sources, (files) => {
             const ancestry = files.map(NxWorkspace.ancestors);
-            return { files, base: Array.findFirst(ancestry[0] ?? [], (folder) => ancestry.every((held) => held.includes(folder))).pipe(Option.getOrElse(() => '.')) };
+            return { files, base: Array.findFirst(ancestry[0] ?? [], (folder) => ancestry.every((folders) => folders.includes(folder))).pipe(Option.getOrElse(() => '.')) };
         });
-        const stated = Effect.fnUntraced(function* (at: string) {
-            const { type } = yield* fs.stat(resolve(root, at));
-            return type === 'File' ? { files: [at], base: dirname(at) } : { files: (yield* install.files(resolve(root, at))).map((file) => posix.join(at, file)), base: at };
+        const readSource = Effect.fnUntraced(function* (path: string) {
+            const { type } = yield* fs.stat(resolve(root, path));
+            return type === 'File' ? { files: [path], base: dirname(path) } : { files: (yield* install.files(resolve(root, path))).map((file) => posix.join(path, file)), base: path };
         });
-        const { files, base } = yield* source === undefined ? shared : stated(NxWorkspace.normalizeRoot(source));
+        const { files, base } = yield* source === undefined ? shared : readSource(NxWorkspace.normalizeRoot(source));
         const omitted = [`**/*${extname(destination)}`, ...exclude].map((glob) => Glob.make(glob, { dot: true }));
         const entries = files.map((file) => [normalizePath(posix.relative(base, file)), resolve(root, file)] as const);
         yield* fs.makeDirectory(directory, { recursive: true });
@@ -45,4 +45,4 @@ const pack = executor(
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { pack };
+export { packExecutor };

@@ -21,12 +21,12 @@ const FocalPoint = Html.component({ name: 'FocalPoint', props: Schema.Struct({ a
     init: () => ({ from: Option.none() }),
     update: {
         Dragged: ($, { event }) => {
-            const place = ({ fraction }: Pick<typeof Move.Event.cases.Moved.Type, 'fraction'>) => Events.Moved({ x: Number.round(fraction.inline * Placement.focalPointRange.maximum, 0), y: Number.round(fraction.block * Placement.focalPointRange.maximum, 0) });
+            const createMoved = ({ fraction }: Pick<typeof Move.Event.cases.Moved.Type, 'fraction'>) => Events.Moved({ x: Number.round(fraction.inline * Placement.focalPointRange.maximum, 0), y: Number.round(fraction.block * Placement.focalPointRange.maximum, 0) });
             return Move.Event.matchOrElse(
                 event,
                 {
-                    Started: (started) => $.evolve({ from: Option.some(Struct.pick($.props, ['x', 'y'])) }).emit(place(started)),
-                    Moved: (moved) => $.emit(place(moved)),
+                    Started: (start) => $.evolve({ from: Option.some(Struct.pick($.props, ['x', 'y'])) }).emit(createMoved(start)),
+                    Moved: (move) => $.emit(createMoved(move)),
                     Ended: () => $.evolve({ from: Option.none() }),
                     Cancelled: () => $.evolve({ from: Option.none() }).emit(...Option.toArray(Option.map($.model.from, Events.Moved))),
                 },

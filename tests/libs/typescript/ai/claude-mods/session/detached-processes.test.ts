@@ -3,7 +3,6 @@ import { runProcess } from '@rasm/process/run';
 import { ProcessTable } from '@rasm/process/table';
 import { Array, Effect, Fiber, FileSystem, Number, Option, Path, Record, Schedule, Schema, Struct } from 'effect';
 import { PluginSession } from '#/plugin-session';
-import { runsAfter } from '#/runs-after';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -12,6 +11,7 @@ const STUBBORN = 'trap "" TERM; echo ready; while :; do sleep 0.05; done';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const { runsAfter } = PluginSession;
 const decodeStarted = Schema.decodeUnknownEffect(Schema.Struct({ value: Schema.StructWithRest(Schema.Struct({ session: Schema.String, key: Schema.String, pid: Schema.Int, folder: Schema.String, stdout: Schema.String, stderr: Schema.String }), [Schema.Record(Schema.String, Schema.Json)]) }));
 const decodeStored = Schema.decodeUnknownEffect(Schema.Struct({ value: Schema.Record(Schema.String, Schema.Json) }));
 const kill = (...targets: readonly string[]) => runProcess(['kill', '-s', 'KILL', '--', ...targets]);
@@ -25,7 +25,7 @@ const start = Effect.fnUntraced(function* ({ evaluate }: PluginSession['Service'
     const { value } = yield* evaluate('Programs.start', key, script).pipe(Effect.flatMap(decodeStarted));
     return value;
 });
-const rewrite = Effect.fnUntraced(function* ({ evaluate }: PluginSession['Service'], { key, session }: { readonly key: string; readonly session: string }, change: (stored: Record.ReadonlyRecord<string, Schema.Json>) => Record.ReadonlyRecord<string, Schema.Json>) {
+const rewrite = Effect.fnUntraced(function* ({ evaluate }: PluginSession['Service'], { key, session }: { readonly key: string; readonly session: string }, change: (record: Record.ReadonlyRecord<string, Schema.Json>) => Record.ReadonlyRecord<string, Schema.Json>) {
     const entry = `detached/${session}/${key}`;
     const { value } = yield* evaluate('Engine.store.get', entry).pipe(Effect.flatMap(decodeStored));
     yield* evaluate('Engine.store.set', entry, change(value));
@@ -39,7 +39,7 @@ layer(PluginSession.layer({ plugin: 'shell-plugin' }), { excludeTestServices: tr
         Effect.fnUntraced(function* () {
             const [fs, session] = yield* Effect.all([FileSystem.FileSystem, PluginSession]);
             const child = yield* start(session, 'worker', 'echo blue; echo red >&2; exit 7');
-            yield* rewrite(session, child, (stored) => ({ ...stored, copy: 'earlier' }));
+            yield* rewrite(session, child, (record) => ({ ...record, copy: 'earlier' }));
 
             expect(child).toMatchObject({ key: 'worker', owner: { pid: session.pid } });
             expect(yield* session.evaluate('DetachedProcesses.find', 'worker')).toStrictEqual({ value: { _id: 'Option', _tag: 'Some', value: { ...Struct.omit(child, ['stdout', 'stderr']), loadId: 'earlier' } } });
@@ -54,10 +54,10 @@ layer(PluginSession.layer({ plugin: 'shell-plugin' }), { excludeTestServices: tr
         Effect.fnUntraced(function* () {
             const session = yield* PluginSession;
             const killed = yield* start(session, 'killed', 'sleep 30');
-            const lost = yield* start(session, 'lost', 'sleep 30');
+            const orphaned = yield* start(session, 'lost', 'sleep 30');
             yield* kill(`-${killed.pid}`);
-            const { parentPid } = yield* findProcess(lost.pid);
-            yield* kill(`${parentPid}`, `-${lost.pid}`);
+            const { parentPid } = yield* findProcess(orphaned.pid);
+            yield* kill(`${parentPid}`, `-${orphaned.pid}`);
 
             expect([yield* session.evaluate('Programs.wait', 'killed'), yield* session.evaluate('Programs.wait', 'lost')]).toStrictEqual([{ value: { _tag: 'Exited', code: 137, end: when } }, { value: { _tag: 'Lost' } }]);
         }),
@@ -67,12 +67,12 @@ layer(PluginSession.layer({ plugin: 'shell-plugin' }), { excludeTestServices: tr
         'fails a wait that is cut short, as its program runs on',
         Effect.fnUntraced(function* () {
             const session = yield* PluginSession;
-            const watched = yield* start(session, 'watched', 'sleep 30');
+            const program = yield* start(session, 'watched', 'sleep 30');
             const waiting = yield* Effect.forkChild(session.evaluate('Programs.wait', 'watched'));
-            yield* runProcess(['bash', '-c', 'until pkill -x cat -P "$(pgrep -d, -f -- "$1")"; do sleep 0.05; done', 'bash', watched.folder], { timeout: '10 seconds' });
+            yield* runProcess(['bash', '-c', 'until pkill -x cat -P "$(pgrep -d, -f -- "$1")"; do sleep 0.05; done', 'bash', program.folder], { timeout: '10 seconds' });
 
             expect(yield* Fiber.join(waiting)).toStrictEqual({ failure: { _tag: 'Exited', code: 143 } });
-            expect(yield* runsAfter(watched.pid, 0)).toBe(true);
+            expect(yield* runsAfter(program.pid, 0)).toBe(true);
 
             yield* session.evaluate('Programs.stop', 'watched', 1);
         }),
@@ -84,8 +84,8 @@ layer(PluginSession.layer({ plugin: 'shell-plugin' }), { excludeTestServices: tr
             const session = yield* PluginSession;
             const dated = yield* start(session, 'dated', 'sleep 30');
             const reused = yield* start(session, 'reused', 'sleep 30');
-            yield* rewrite(session, dated, (stored) => ({ ...stored, owner: { pid: session.pid, start: 0 } }));
-            yield* rewrite(session, reused, (stored) => ({ ...stored, owner: { pid: session.pid, instance: 'other:1' } }));
+            yield* rewrite(session, dated, (record) => ({ ...record, owner: { pid: session.pid, start: 0 } }));
+            yield* rewrite(session, reused, (record) => ({ ...record, owner: { pid: session.pid, instance: 'other:1' } }));
             yield* session.evaluate('DetachedProcesses.reconcile');
 
             expect([yield* runsAfter(dated.pid, 0), yield* runsAfter(reused.pid, 0)]).toStrictEqual([true, false]);
@@ -123,7 +123,7 @@ layer(PluginSession.layer({ plugin: 'shell-plugin' }), { excludeTestServices: tr
             const former = yield* start(session, 'former', 'true');
             const stranger = yield* start(session, 'stranger', 'sleep 30');
             yield* session.evaluate('Programs.wait', 'former');
-            yield* rewrite(session, former, (stored) => ({ ...stored, pid: stranger.pid }));
+            yield* rewrite(session, former, (record) => ({ ...record, pid: stranger.pid }));
             yield* session.evaluate('Programs.stop', 'former', 1);
             const runs = yield* runsAfter(stranger.pid, 0);
             yield* session.evaluate('Programs.stop', 'stranger', 1);
@@ -155,7 +155,7 @@ layer(PluginSession.layer({ plugin: 'shell-plugin' }), { excludeTestServices: tr
             const first = yield* PluginSession.make({ plugin: 'shell-plugin' });
             const orphan = yield* start(first, 'orphan', 'sleep 30');
             const second = yield* PluginSession.make({ plugin: 'shell-plugin', home: first.folder });
-            const listed = yield* second.evaluate('DetachedProcesses.list');
+            const secondList = yield* second.evaluate('DetachedProcesses.list');
             const stopped = yield* start(second, 'stopped', 'sleep 30');
             const running = Effect.forEach([orphan, stopped], ({ pid }) => runsAfter(pid, 0));
             yield* second.evaluate('DetachedProcesses.reconcile');
@@ -166,7 +166,7 @@ layer(PluginSession.layer({ plugin: 'shell-plugin' }), { excludeTestServices: tr
             const after = yield* running;
             yield* second.evaluate('DetachedProcesses.stopSession');
 
-            expect([listed, before, after]).toStrictEqual([{ value: [] }, [true, true], [false, true]]);
+            expect([secondList, before, after]).toStrictEqual([{ value: [] }, [true, true], [false, true]]);
             expect([yield* running, yield* second.evaluate('DetachedProcesses.list')]).toStrictEqual([[false, false], { value: [] }]);
 
             const stubborn = yield* start(second, 'stubborn', STUBBORN);

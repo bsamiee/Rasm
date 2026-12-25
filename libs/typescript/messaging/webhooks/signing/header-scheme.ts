@@ -87,30 +87,30 @@ class HeaderScheme<in K, out R> extends Data.Class<Layout & { readonly loadKey: 
 
     static readonly bearer = HeaderScheme.token('authorization', { label: 'Bearer', queryParam: 'access_token' });
 
-    static readonly firstOf = <Key, Services>(...choices: Array.NonEmptyReadonlyArray<{ readonly scheme: HeaderScheme<Key, Services>; readonly holds?: ((secret: Key) => boolean) | undefined }>): SignatureScheme<Key, Services> => {
-        const loadEach = <A>(secrets: Array.NonEmptyReadonlyArray<Key>, load: (scheme: HeaderScheme<Key, Services>, own: Array.NonEmptyReadonlyArray<Key>) => Effect.Effect<A, CryptoError.CryptoError, Services>) =>
-            Effect.forEach(choices, ({ scheme, holds = Function.constTrue }) => Array.match(secrets.filter(holds), { onEmpty: () => Effect.succeed([]), onNonEmpty: (own) => Effect.map(load(scheme, own), (loaded) => [{ scheme, loaded }]) })).pipe(
+    static readonly firstOf = <Key, Services>(...choices: Array.NonEmptyReadonlyArray<{ readonly scheme: HeaderScheme<Key, Services>; readonly accepts?: ((secret: Key) => boolean) | undefined }>): SignatureScheme<Key, Services> => {
+        const loadEach = <A>(secrets: Array.NonEmptyReadonlyArray<Key>, load: (scheme: HeaderScheme<Key, Services>, accepted: Array.NonEmptyReadonlyArray<Key>) => Effect.Effect<A, CryptoError.CryptoError, Services>) =>
+            Effect.forEach(choices, ({ scheme, accepts = Function.constTrue }) => Array.match(secrets.filter(accepts), { onEmpty: () => Effect.succeed([]), onNonEmpty: (accepted) => Effect.map(load(scheme, accepted), (operations) => [{ ...operations, signatureHeader: scheme.signatureHeader }]) })).pipe(
                 Effect.map(Array.flatten),
                 Effect.filterOrFail(Array.isArrayNonEmpty, () => SigningKey.invalidKeyError('no scheme takes any of the secrets')),
             );
         return {
             loadSigner: (secrets) =>
                 Effect.map(
-                    loadEach(secrets, (scheme, own) => scheme.loadSigner(own)),
+                    loadEach(secrets, (scheme, accepted) => scheme.loadSigner(accepted)),
                     (signers) => ({
                         sign: (request, options) =>
                             Effect.reduce(
                                 signers,
                                 () => request,
-                                (signed, { loaded }) => loaded.sign(signed, options),
+                                (signed, { sign }) => sign(signed, options),
                             ),
-                        verifyChallenge: signers.map(({ loaded }) => loaded.verifyChallenge).find(Predicate.isNotUndefined),
+                        verifyChallenge: signers.map(({ verifyChallenge }) => verifyChallenge).find(Predicate.isNotUndefined),
                     }),
                 ),
             loadVerifier: (secrets) =>
                 Effect.map(
-                    loadEach(secrets, (scheme, own) => scheme.loadVerifier(own)),
-                    (verifiers) => ({ verify: (request, options) => (verifiers.find(({ scheme }) => request.headers[scheme.signatureHeader] !== undefined) ?? verifiers[0]).loaded.verify(request, options), answerChallenge: verifiers.map(({ loaded }) => loaded.answerChallenge).find(Predicate.isNotUndefined) }),
+                    loadEach(secrets, (scheme, accepted) => scheme.loadVerifier(accepted)),
+                    (verifiers) => ({ verify: (request, options) => (verifiers.find(({ signatureHeader }) => request.headers[signatureHeader] !== undefined) ?? verifiers[0]).verify(request, options), answerChallenge: verifiers.map(({ answerChallenge }) => answerChallenge).find(Predicate.isNotUndefined) }),
                 ),
         };
     };

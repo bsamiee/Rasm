@@ -47,16 +47,16 @@ const Command = Schema.Struct({
 
 const Hints = Schema.Struct({ active: Schema.Array(Schema.Struct({ keys: Schema.Array(Schema.String), title: Schema.String, continues: Schema.Boolean })), pending: Schema.Array(Schema.String) });
 
-const Drawn = Schema.declare((value): value is () => boolean => Predicate.isFunction(value));
+const DrawnPredicate = Schema.declare((value): value is () => boolean => Predicate.isFunction(value));
 
-const Title = Schema.Struct({ text: Schema.String, rank: Schema.Int, drawn: Drawn });
+const Title = Schema.Struct({ text: Schema.String, rank: Schema.Int, isDrawn: DrawnPredicate });
 
 type Shortcut = { readonly on: keyof typeof ACTIONS | { readonly key: string } } & Partial<{ readonly title: string | undefined; readonly enabled: boolean | undefined }>;
 
 type Registration = Partial<{
     readonly scope: number | undefined;
     readonly priority: (typeof PRIORITIES)[number] | undefined;
-    readonly drawn: (() => boolean) | undefined;
+    readonly isDrawn: (() => boolean) | undefined;
     readonly shortcuts: readonly (Shortcut & { readonly run: () => boolean })[] | undefined;
     readonly commands: readonly (Omit<typeof Command.Type, 'keys' | 'reachable'> & { readonly shortcuts: readonly (string | { readonly action: keyof typeof ACTIONS })[]; readonly run: () => boolean })[] | undefined;
 }>;
@@ -80,28 +80,28 @@ const make = Effect.fnUntraced(function* <T extends object, E extends KeymapEven
 }) {
     const registry = yield* AtomRegistry.AtomRegistry;
     const lookup = createBindingLookup<T, E>({ ...ACTIONS, ...bindings });
-    const named: typeof TITLES = { ...TITLES, ...titles };
+    const actionTitles: typeof TITLES = { ...TITLES, ...titles };
     const format = (sequence: readonly KeySequencePart[]) => formatKeySequence(sequence, { ...keyNames, tokenDisplay: (_, { stroke, display }) => formatKeySequence([{ stroke, display }], keyNames) });
-    const seen = new Map<string, number>();
+    const strokeOrder = new Map<string, number>();
     const keysOf = (on: Shortcut['on']) => (Predicate.isString(on) ? lookup.get(on) : [on]);
     const reachable = (scope: unknown): boolean => Predicate.isNumber(scope) && scope >= registry.get(minimumScope);
     const readHints = () => {
-        const { activeKeys, bindings: bound, pendingSequence } = getGraphSnapshot(keymap, { includeTargets: false });
+        const { activeKeys, bindings: activeBindings, pendingSequence } = getGraphSnapshot(keymap, { includeTargets: false });
         const depth = pendingSequence.length;
-        const titled = Array.groupBy(
-            bound.flatMap(({ reachable: runs, sequence, attrs }) =>
+        const titlesByStroke = Array.groupBy(
+            activeBindings.flatMap(({ reachable: runs, sequence, attrs }) =>
                 Option.toArray(decodeTitle(attrs?.['title'])).flatMap((title) =>
-                    runs && title.drawn() && pendingSequence.every(({ match }, at) => sequence[at]?.match === match) ? Array.fromNullishOr(sequence[depth]).map(({ stroke }) => ({ ...title, stroke: keymap.formatKey(stroke), continues: sequence.length > depth + 1 })) : [],
+                    runs && title.isDrawn() && pendingSequence.every(({ match }, index) => sequence[index]?.match === match) ? Array.fromNullishOr(sequence[depth]).map(({ stroke }) => ({ ...title, stroke: keymap.formatKey(stroke), continues: sequence.length > depth + 1 })) : [],
                 ),
             ),
             ({ stroke, continues }) => `${stroke} ${continues}`,
         );
         const hints = activeKeys.flatMap((key) =>
-            Option.toArray(Record.get(titled, `${keymap.formatKey(key.stroke)} ${key.continues}`)).map((group) => ({
+            Option.toArray(Record.get(titlesByStroke, `${keymap.formatKey(key.stroke)} ${key.continues}`)).map((group) => ({
                 key: formatKeySequence([key], keyNames),
                 title: Array.dedupe(group.map(({ text }) => text)).join('/'),
                 rank: Number.ReducerMin.combineAll(group.map(({ rank }) => rank)),
-                order: seen.getOrInsertComputed(keymap.formatKey(key.stroke), () => seen.size),
+                order: strokeOrder.getOrInsertComputed(keymap.formatKey(key.stroke), () => strokeOrder.size),
                 continues: key.continues,
             })),
         );
@@ -116,9 +116,9 @@ const make = Effect.fnUntraced(function* <T extends object, E extends KeymapEven
     const readCommands = () =>
         pipe(
             keymap.getCommandEntries({ visibility: 'registered' }),
-            Array.flatMap(({ command, bindings: bound }) => Option.toArray(decodeCommand({ ...command, id: command.name, reachable: reachable(command['scope']) && Schema.is(Drawn)(command['drawn']) && command['drawn'](), keys: Array.dedupe(bound.map(({ sequence }) => format(sequence))) }))),
+            Array.flatMap(({ command, bindings: commandBindings }) => Option.toArray(decodeCommand({ ...command, id: command.name, reachable: reachable(command['scope']) && isDrawnPredicate(command['isDrawn']) && command['isDrawn'](), keys: Array.dedupe(commandBindings.map(({ sequence }) => format(sequence))) }))),
             Array.sortWith((command) => !command.reachable, Order.Boolean),
-            Array.dedupeWith((earlier, later) => earlier.id === later.id),
+            Array.dedupeWith((left, right) => left.id === right.id),
         );
     const publish = () => {
         registry.set(keymapState, { hints: readHints, commands: readCommands });
@@ -168,15 +168,15 @@ const make = Effect.fnUntraced(function* <T extends object, E extends KeymapEven
     );
     publish();
     return {
-        register: ({ scope = 0, priority = 'default', drawn = Function.constTrue, shortcuts = [], commands: declared = [] }: Registration) =>
+        register: ({ scope = 0, priority = 'default', isDrawn = Function.constTrue, shortcuts = [], commands: commandRows = [] }: Registration) =>
             keymap.registerLayer({
                 scope,
                 priority: (globalThis.Number.isFinite(scope) ? scope : 0) * PRIORITIES.length + PRIORITIES.indexOf(priority),
-                commands: declared.map(({ id, shortcuts: _, run, ...command }) => ({
+                commands: commandRows.map(({ id, shortcuts: _, run, ...command }) => ({
                     ...command,
                     name: id,
                     scope,
-                    drawn,
+                    isDrawn,
                     run: () => {
                         registry.update(recent, (ids) => (command.recorded && command.enabled ? Array.dedupe([id, ...ids]) : ids));
                         return !command.enabled || run();
@@ -186,12 +186,12 @@ const make = Effect.fnUntraced(function* <T extends object, E extends KeymapEven
                     ...shortcuts
                         .filter(({ enabled }) => enabled !== false)
                         .flatMap(({ on, title, run }) => {
-                            const text = title ?? (Predicate.isString(on) ? named[on] : undefined);
+                            const text = title ?? (Predicate.isString(on) ? actionTitles[on] : undefined);
                             const rank = title === undefined && Predicate.isString(on) ? 1 + ORDER.indexOf(on) : 0;
-                            return keysOf(on).map((binding) => ({ ...binding, title: { text, rank, drawn }, cmd: run }));
+                            return keysOf(on).map((binding) => ({ ...binding, title: { text, rank, isDrawn }, cmd: run }));
                         }),
-                    ...declared.flatMap(({ id, title, enabled, shortcuts: keys }) =>
-                        (Predicate.hasProperty(bindings, id) ? lookup.get(id) : keys.flatMap((on) => (Predicate.isString(on) ? [{ key: on }] : lookup.get(on.action)))).map((binding) => ({ ...binding, title: { text: enabled ? title : undefined, rank: 0, drawn }, cmd: id })),
+                    ...commandRows.flatMap(({ id, title, enabled, shortcuts: keys }) =>
+                        (Predicate.hasProperty(bindings, id) ? lookup.get(id) : keys.flatMap((on) => (Predicate.isString(on) ? [{ key: on }] : lookup.get(on.action)))).map((binding) => ({ ...binding, title: { text: enabled ? title : undefined, rank: 0, isDrawn }, cmd: id })),
                     ),
                 ],
             }),
@@ -217,6 +217,8 @@ const decodeCommand = Schema.decodeUnknownOption(Command);
 
 const decodeTitle = Schema.decodeUnknownOption(Title);
 
+const isDrawnPredicate = Schema.is(DrawnPredicate);
+
 const Keyboard = {
     make,
     Command,
@@ -236,11 +238,11 @@ const Keyboard = {
         Subscription.direct(name, Formatter.format(Record.map(bound, Struct.omit(['message']))), bound, (context, { drawn, emit, enter }) =>
             Context.get(context, service).register({
                 scope: Context.get(context, Scope),
-                drawn,
+                isDrawn: drawn,
                 ...registration((key) => () => {
-                    const shown = drawn();
-                    enter((latest) => Array.fromNullishOr(latest[key]).forEach(({ message }) => (shown ? emit(message) : undefined)));
-                    return shown;
+                    const isShown = drawn();
+                    enter((latest) => Array.fromNullishOr(latest[key]).forEach(({ message }) => (isShown ? emit(message) : undefined)));
+                    return isShown;
                 }),
             }),
         ),

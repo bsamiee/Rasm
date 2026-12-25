@@ -19,6 +19,8 @@ private struct Calculation {
         var result: Double { total + term }
     }
 
+    static let longestNumber = 400
+
     private var groups = [Group()]
     private var expectsValue = true
 
@@ -60,7 +62,15 @@ extension NumericFormatStyle {
         let (style, plain) = (self.locale(locale), FloatingPointFormatStyle<Double>(locale: locale))
         let one = style.format(1).firstMatch(of: plain)?.output ?? 1
         let result = Calculation.result(of: text) { rest in
-            rest.prefixMatch(of: style).map { ($0.output * one, $0.range.upperBound) } ?? rest.prefixMatch(of: plain).map { ($0.output, $0.range.upperBound) }
+            let bytes = rest.utf8.prefix(Calculation.longestNumber)
+            let nested = bytes.dropFirst().firstIndex(of: UInt8(ascii: "(")) ?? bytes.endIndex
+            let start = String(decoding: bytes[..<nested], as: UTF8.self)
+            let read: (Double, String.Index)? =
+                switch start.contains(where: \.isNumber) {
+                case true: start.prefixMatch(of: style).map { ($0.output * one, $0.range.upperBound) } ?? start.prefixMatch(of: plain).map { ($0.output, $0.range.upperBound) }
+                case false: nil
+                }
+            return read.map { value, end in (value: value, end: rest.utf8.index(rest.startIndex, offsetBy: start.utf8.distance(from: start.startIndex, to: end))) }
         }
         return result.map { $0 / one }.flatMap { $0.isFinite ? $0 : nil }
     }

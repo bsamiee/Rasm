@@ -488,16 +488,11 @@
               "GITHUB_SHA"
               "GOOGLE_CREDENTIALS"
             ];
-            shards = {
-              "nx affected" = [ "--shard=<index>/<count>" ];
-              "nx run-many" = [ "--shard=<index>/<count>" ];
-            };
             env = {
               BLENDER_BIN = withSystem "x86_64-linux" (
                 { pkgs, ... }: builtins.unsafeDiscardStringContext (lib.getExe pkgs.local.blender-daily-linux)
               );
               CALLER_PLATFORM = pkgs.stdenv.hostPlatform.node.platform;
-              CARGO_INCREMENTAL = "1";
               NODE_COMPILE_CACHE = "$HOME/.cache/node-compile-cache";
               __VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS = ".on.boat.dev";
             };
@@ -505,7 +500,6 @@
           setup = [
             {
               name = "machine-id";
-              runs_on = "sandbox";
               check = ''cmp -s "$HOME/.local/state/machine-id" /etc/machine-id'';
               run = ''
                 set -eu
@@ -518,12 +512,15 @@
           ensure = [
             {
               name = "browser-libraries";
-              runs_on = "sandbox";
               check = "dpkg -s gstreamer1.0-libav >/dev/null 2>&1";
               run = "flakenv exec -- playwright install-deps webkit";
             }
             {
               name = "codegen";
+              runs_on = [
+                "sandbox"
+                "host"
+              ];
               key_files = [
                 "infra/Pulumi.json"
                 "**/codegen.ts"
@@ -533,6 +530,10 @@
             }
             {
               name = "assets";
+              runs_on = [
+                "sandbox"
+                "host"
+              ];
               check = "test -e ../Rasm-Assets/fonts/perso-arabic/corpus.toml";
               run = ''
                 set -eu
@@ -543,7 +544,6 @@
             }
             {
               name = "rhino";
-              runs_on = "sandbox";
               timeout_seconds = 900;
               check = "dpkg -s rhino3d rhino-compute aspnetcore-runtime-10.0 >/dev/null 2>&1";
               run = ''

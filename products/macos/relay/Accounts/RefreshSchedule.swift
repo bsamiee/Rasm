@@ -32,11 +32,13 @@ nonisolated struct RefreshSchedule: Sendable {
 
     mutating func endRead(at now: Date) { readAt = now }
 
+    func usageSpacing(at now: Date) -> Duration { menu.isVisible ? .seconds(60) : spacing(at: now) }
+
     func next(resets: [Date], signInEnds: [Date], now: Date) -> (wait: Duration, reads: Bool)? {
         func wait(for dates: [Date]) -> Duration? { dates.filter { date in date > now }.min().map { date in .seconds(date.timeIntervalSince(now) + 1) } }
         let spacing = spacing(at: now)
         let rest = readAt.map { read in min(spacing, max(.zero, spacing - .seconds(now.timeIntervalSince(read)))) } ?? spacing
-        let read = isOverdue ? .zero : canRefresh ? [rest, wait(for: resets)].compactMap(\.self).min() : nil
+        let read = canRefresh ? [isOverdue ? .zero : rest, wait(for: resets)].compactMap(\.self).min() : nil
         return [read.map { wait in (wait, true) }, wait(for: signInEnds).map { wait in (wait, false) }].compactMap(\.self).min { lhs, rhs in lhs.wait < rhs.wait }
     }
 

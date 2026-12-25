@@ -22,7 +22,7 @@ const StoredEntry = Schema.Struct({ conditions: Schema.Array(Condition), ...Sche
     Schema.decodeTo(Schema.toType(InterfaceMap.Entry), {
         decode: SchemaGetter.transformEffect((stored, options) => {
             const { conditions, container, controls } = stored;
-            const resolve = (indexes: readonly number[]) => Option.all(indexes.map((at) => Array.get(conditions, at)));
+            const resolve = (indexes: readonly number[]) => Option.all(indexes.map((index) => Array.get(conditions, index)));
             return Option.all({
                 readings: Option.all(container.readings.map((reading) => Option.map(resolve(reading.conditions), (resolved) => ({ ...reading, conditions: resolved })))),
                 controls: Option.all(Record.map(controls, (control) => Option.match(control.presence, { onNone: () => Option.some({ ...control, presence: Option.none() }), onSome: (presence) => Option.map(Option.all(Record.map(presence, resolve)), (resolved) => ({ ...control, presence: Option.some(resolved) })) }))),
@@ -33,7 +33,7 @@ const StoredEntry = Schema.Struct({ conditions: Schema.Array(Condition), ...Sche
         }),
         encode: SchemaGetter.transform(({ container, controls }) => {
             const conditions = Array.dedupe([...container.readings.flatMap(Struct.get('conditions')), ...Record.values(controls).flatMap(({ presence }) => Option.toArray(presence).flatMap(({ present, absent }) => [...present, ...absent]))]);
-            const positions = HashMap.fromIterable(conditions.map((condition, at) => [condition, at] as const));
+            const positions = HashMap.fromIterable(conditions.map((condition, index) => [condition, index] as const));
             const toIndexes = Array.map((condition: typeof Condition.Type) => HashMap.getUnsafe(positions, condition));
             return { conditions, container: { ...container, readings: container.readings.map(Struct.evolve({ conditions: toIndexes })) }, controls: Record.map(controls, (control) => ({ ...control, presence: Option.map(control.presence, Struct.evolve({ present: toIndexes, absent: toIndexes })) })) };
         }),
@@ -73,16 +73,16 @@ const make = Effect.fnUntraced(function* (policy?: Parameters<InterfaceMap['obse
         const watched = { instance, identifier, language };
         return RcMap.get(mapsByInstance, watched).pipe(Effect.tapError(Function.constant(RcMap.invalidate(mapsByInstance, watched))), Effect.flatMap(run), Effect.scoped);
     };
-    const observe = Effect.fnUntraced(function* (watched: Watched, seen: InterfaceSnapshot, user: typeof InterfaceSnapshot.User.Type) {
-        const changes = yield* use(watched, ({ modify }) => modify((map) => map.observe(seen, user, policy)));
+    const observe = Effect.fnUntraced(function* (watched: Watched, snapshot: InterfaceSnapshot, user: typeof InterfaceSnapshot.User.Type) {
+        const changes = yield* use(watched, ({ modify }) => modify((map) => map.observe(snapshot, user, policy)));
         const counts = Record.map(
             Array.groupBy(changes, ({ _tag }): string => _tag),
             Array.length,
         );
-        yield* Array.isReadonlyArrayEmpty(changes) ? Effect.void : Effect.logDebug('interface map changed').pipe(Effect.annotateLogs({ container: seen.container, kind: seen.kind, new: changes.some(({ at }) => at === seen.container), ...counts }));
+        yield* Array.isReadonlyArrayEmpty(changes) ? Effect.void : Effect.logDebug('interface map changed').pipe(Effect.annotateLogs({ container: snapshot.container, kind: snapshot.kind, new: changes.some(({ locator }) => locator === snapshot.container), ...counts }));
     });
     yield* client.observations.pipe(
-        Stream.filterMap(({ instance, identifier, language, ...seen }) => (identifier === undefined ? Result.failVoid : Result.succeed({ ...seen, watched: { instance, identifier, language } }))),
+        Stream.filterMap(({ instance, identifier, language, ...event }) => (identifier === undefined ? Result.failVoid : Result.succeed({ ...event, watched: { instance, identifier, language } }))),
         Stream.runForEach(({ watched, observation, user }) => observe(watched, observation, user).pipe(Effect.ignore({ log: 'Warn', message: 'interface map observation failed' }), Effect.annotateLogs(watched))),
         Effect.tapCause((cause) => Effect.logError('interface map observations ended', cause)),
         Effect.forkScoped,

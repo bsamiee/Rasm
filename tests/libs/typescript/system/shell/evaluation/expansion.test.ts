@@ -117,14 +117,14 @@ const fieldOf = Effect.fnUntraced(function* (word: string, startup?: string) {
 // --- [TESTS] ---------------------------------------------------------------------------
 
 layer(InstalledDialects.layer, { excludeTestServices: true })('expansion', (it) => {
-    it.effect.each<{ readonly shell: string; readonly word: string; readonly shape: unknown; readonly exact: boolean; readonly lacking?: { readonly feature: Parameters<Script['dialect']['supports']>[0]; readonly shape: unknown; readonly exact?: boolean } } & Parameters<typeof expandBesideRun>[2]>([
+    it.effect.each<{ readonly shell: string; readonly word: string; readonly shape: unknown; readonly exact: boolean; readonly unsupported?: { readonly feature: Parameters<Script['dialect']['supports']>[0]; readonly shape: unknown; readonly exact?: boolean } } & Parameters<typeof expandBesideRun>[2]>([
         { shell: 'bash', word: String.raw`a"b c"'d'\ e`, shape: 1, exact: true },
         { shell: 'bash', word: String.raw`"a\$b\\c\d\"e"`, shape: 1, exact: true },
         { shell: 'bash', word: String.raw`$'\u00410'`, shape: 1, exact: true },
         { shell: '/bin/bash', word: String.raw`$'\u00410'`, shape: 1, exact: true },
         ...Record.values(InstalledShell.charsets).flatMap((environment) => [
             { shell: 'bash', word: String.raw`$'\x4g\101\cA\e\q\U0001F600'`, environment, shape: 1, exact: true },
-            { shell: 'zsh', word: String.raw`$'\x4g\101\C-a\e\q\U0001F600'`, environment, shape: 1, lacking: { feature: 'nonAsciiUnicode' as const, shape: { failed: 'Bytes' } }, exact: true },
+            { shell: 'zsh', word: String.raw`$'\x4g\101\C-a\e\q\U0001F600'`, environment, shape: 1, unsupported: { feature: 'nonAsciiUnicode' as const, shape: { failed: 'Bytes' } }, exact: true },
         ]),
         { shell: 'bash', word: String.raw`$'a\0b'c`, shape: 1, exact: true },
         { shell: 'bash', word: String.raw`$'\xff'`, shape: [anyUnknown], exact: true },
@@ -153,9 +153,9 @@ layer(InstalledDialects.layer, { excludeTestServices: true })('expansion', (it) 
         { shell: 'bash', word: `\${x/b/B}.\${x//b/B}.\${x/#a/A}.\${x/%b/B}.\${x/b*/Z}.\${x//[bc]/Z}.\${x/b/<&>}`, environment: { x: 'abcb' }, shape: 1, exact: true },
         { shell: '/bin/bash', word: `\${x/b/<&>}`, environment: { x: 'abcb' }, shape: 1, exact: true },
         { shell: 'bash', word: `\${x^^}\${x,}\${x^}`, environment: { x: 'aBc' }, shape: 1, exact: true },
-        { shell: '/bin/bash', word: `\${x^^}`, environment: { x: 'aBc' }, shape: 1, lacking: { feature: 'caseModification', shape: { failed: 'Unsupported' } }, exact: true },
+        { shell: '/bin/bash', word: `\${x^^}`, environment: { x: 'aBc' }, shape: 1, unsupported: { feature: 'caseModification', shape: { failed: 'Unsupported' } }, exact: true },
         { shell: 'bash', word: `\${x:1:-1}\${x: -2}`, environment: { x: 'abcd' }, shape: 1, exact: true },
-        { shell: '/bin/bash', word: `\${x:1:-1}`, environment: { x: 'abcd' }, shape: 1, lacking: { feature: 'negativeLength', shape: { failed: 'Arithmetic' } }, exact: true },
+        { shell: '/bin/bash', word: `\${x:1:-1}`, environment: { x: 'abcd' }, shape: 1, unsupported: { feature: 'negativeLength', shape: { failed: 'Arithmetic' } }, exact: true },
         { shell: 'bash', word: `"\${x:5:-1}"`, environment: { x: 'abc' }, shape: 1, exact: true },
         { shell: 'zsh', word: `"\${x:5:-1}"`, environment: { x: 'abc' }, shape: [anyUnknown], exact: true },
         { shell: 'bash', word: `\${x/#/p}.\${x/%/s}`, environment: { x: 'abc' }, shape: 1, exact: true },
@@ -176,13 +176,13 @@ layer(InstalledDialects.layer, { excludeTestServices: true })('expansion', (it) 
         { shell: 'bash', word: '"$*"', operands: ['a b', '', 'c'], shape: 1, exact: true },
         { shell: 'bash', word: '"x$@y"', operands: ['1', '2'], shape: 2, exact: true },
         { shell: 'bash', word: '"$@"', shape: 0, exact: true },
-        { shell: '/bin/bash', word: `"\${*}"\${y##*/}`, environment: { y: ' ' }, shape: 1, lacking: { feature: 'leadingNulls', shape: 0 }, exact: true },
-        { shell: '/bin/sh', word: `""\${y}""`, environment: { y: ' ' }, shape: 2, lacking: { feature: 'leadingNulls', shape: 1 }, exact: true },
+        { shell: '/bin/bash', word: `"\${*}"\${y##*/}`, environment: { y: ' ' }, shape: 1, unsupported: { feature: 'leadingNulls', shape: 0 }, exact: true },
+        { shell: '/bin/sh', word: `""\${y}""`, environment: { y: ' ' }, shape: 2, unsupported: { feature: 'leadingNulls', shape: 1 }, exact: true },
         { shell: 'bash', word: `""\${y}""`, environment: { y: ' ' }, shape: 2, exact: true },
-        { shell: '/bin/sh', word: `a\${y}"\${x}"`, environment: { x: '', y: ' ' }, shape: 2, lacking: { feature: 'expandedNulls', shape: 1 }, exact: true },
-        { shell: 'dash', word: `"$@"\${y}`, environment: { y: '' }, operands: ['a', ''], shape: 2, lacking: { feature: 'listNulls', shape: 1 }, exact: true },
-        { shell: 'dash', word: `"$@"\${y}`, environment: { y: '  ' }, operands: ['a'], shape: 1, lacking: { feature: 'listSpaces', shape: 2 }, exact: true },
-        { shell: 'bash', word: '$@', startup: 'IFS=:', operands: ['a', ':b'], shape: 3, lacking: { feature: 'ifsJoin', shape: 2 }, exact: true },
+        { shell: '/bin/sh', word: `a\${y}"\${x}"`, environment: { x: '', y: ' ' }, shape: 2, unsupported: { feature: 'expandedNulls', shape: 1 }, exact: true },
+        { shell: 'dash', word: `"$@"\${y}`, environment: { y: '' }, operands: ['a', ''], shape: 2, unsupported: { feature: 'listNulls', shape: 1 }, exact: true },
+        { shell: 'dash', word: `"$@"\${y}`, environment: { y: '  ' }, operands: ['a'], shape: 1, unsupported: { feature: 'listSpaces', shape: 2 }, exact: true },
+        { shell: 'bash', word: '$@', startup: 'IFS=:', operands: ['a', ':b'], shape: 3, unsupported: { feature: 'ifsJoin', shape: 2 }, exact: true },
         { shell: 'bash', word: `\${@:-x}`, shape: 1, exact: true },
         { shell: 'bash', word: `"\${@:-x}"`, operands: [''], shape: 1, exact: true },
         { shell: 'bash', word: `"\${@:-x}"`, operands: ['', ''], shape: 2, exact: true },
@@ -213,7 +213,7 @@ layer(InstalledDialects.layer, { excludeTestServices: true })('expansion', (it) 
         { shell: 'bash', word: '{01..03}', shape: 3, exact: true },
         { shell: '/bin/bash', word: '{01..03}', shape: 3, exact: true },
         { shell: 'bash', word: '{a..e..2}', shape: 3, exact: true },
-        { shell: '/bin/bash', word: '{1..5..2}', shape: 3, lacking: { feature: 'sequenceIncrement', shape: 1 }, exact: true },
+        { shell: '/bin/bash', word: '{1..5..2}', shape: 3, unsupported: { feature: 'sequenceIncrement', shape: 1 }, exact: true },
         { shell: 'zsh', word: '{a..e..2}', shape: 1, exact: true },
         { shell: 'zsh', word: '{1..3..0}', shape: [anyUnknown], exact: false },
         { shell: 'bash', word: '{1..3..-1}', shape: 3, exact: true },
@@ -231,14 +231,14 @@ layer(InstalledDialects.layer, { excludeTestServices: true })('expansion', (it) 
         { shell: 'bash', word: `"$(printf 'a b')"`, shape: [anyUnknown], exact: true },
         { shell: 'bash', word: `$(printf 'a b')`, shape: [anyUnknown], exact: false },
         { shell: 'bash', word: '<(:)', shape: [anyUnknown], exact: true },
-        { shell: '/bin/bash', word: 'x"$(printf %s "{a,b}")"', shape: [{ prefix: 'x', suffix: '' }], lacking: { feature: 'commandQuotes', shape: [anyUnknown], exact: false }, exact: true },
+        { shell: '/bin/bash', word: 'x"$(printf %s "{a,b}")"', shape: [{ prefix: 'x', suffix: '' }], unsupported: { feature: 'commandQuotes', shape: [anyUnknown], exact: false }, exact: true },
         { shell: '/bin/bash', word: `"$(printf %s '{a,b}' {c,d})"`, shape: [anyUnknown], exact: true },
-        { shell: 'bash', word: `"\${u:-"{a,b}"}"`, shape: 1, lacking: { feature: 'parameterQuotes', shape: 2 }, exact: true },
-        { shell: 'zsh', word: `"\${u:-"{a,b}"}"`, shape: 1, lacking: { feature: 'parameterQuotes', shape: 2 }, exact: true },
-        { shell: '/bin/bash', word: `x"\${u:+"{a,b}"y"{c,d}"}"`, environment: { u: 'v' }, shape: 1, lacking: { feature: 'parameterQuotes', shape: 4 }, exact: true },
-        { shell: 'bash', word: `"\${u#"{a,v}"}"\${u/v/"{c,d}"}`, environment: { u: 'va' }, shape: 1, lacking: { feature: 'parameterQuotes', shape: 2 }, exact: true },
-        { shell: 'bash', word: `"\${u:-\${w:-"{a,b}"}}"`, environment: { u: 'v' }, shape: 1, lacking: { feature: 'parameterQuotes', shape: 2 }, exact: true },
-        { shell: 'bash', word: `"\${u:+"'{a,b}'"}"`, environment: { u: 'v' }, shape: 1, lacking: { feature: 'parameterQuotes', shape: [anyUnknown], exact: false }, exact: true },
+        { shell: 'bash', word: `"\${u:-"{a,b}"}"`, shape: 1, unsupported: { feature: 'parameterQuotes', shape: 2 }, exact: true },
+        { shell: 'zsh', word: `"\${u:-"{a,b}"}"`, shape: 1, unsupported: { feature: 'parameterQuotes', shape: 2 }, exact: true },
+        { shell: '/bin/bash', word: `x"\${u:+"{a,b}"y"{c,d}"}"`, environment: { u: 'v' }, shape: 1, unsupported: { feature: 'parameterQuotes', shape: 4 }, exact: true },
+        { shell: 'bash', word: `"\${u#"{a,v}"}"\${u/v/"{c,d}"}`, environment: { u: 'va' }, shape: 1, unsupported: { feature: 'parameterQuotes', shape: 2 }, exact: true },
+        { shell: 'bash', word: `"\${u:-\${w:-"{a,b}"}}"`, environment: { u: 'v' }, shape: 1, unsupported: { feature: 'parameterQuotes', shape: 2 }, exact: true },
+        { shell: 'bash', word: `"\${u:+"'{a,b}'"}"`, environment: { u: 'v' }, shape: 1, unsupported: { feature: 'parameterQuotes', shape: [anyUnknown], exact: false }, exact: true },
         { shell: 'zsh', word: '=nosuch', shape: [anyUnknown], exact: true },
         { shell: 'zsh', word: '=rec', startup: 'setopt noequals', shape: 1, exact: true },
         { shell: 'zsh', word: `\${u:-=rec}`, shape: [anyUnknown], exact: true },
@@ -268,10 +268,10 @@ layer(InstalledDialects.layer, { excludeTestServices: true })('expansion', (it) 
         { shell: 'bash', word: '@(a|b).txt', startup: 'shopt -s extglob', shape: [anyUnknown, { prefix: '', suffix: '.txt' }], exact: false },
     ])(
         '$shell expands $word matching the real shell with exact=$exact',
-        Effect.fnUntraced(function* ({ shell, word, shape, exact, lacking, ...given }) {
+        Effect.fnUntraced(function* ({ shell, word, shape, exact, unsupported, ...options }) {
             const { workspace } = yield* InstalledShell;
-            const { expansion, dialect, exit, records, fits } = yield* expandBesideRun(shell, ['rec ', word, ''], { ...given, cwd: workspace });
-            const expected = lacking === undefined || dialect.supports(lacking.feature) ? { shape, exact } : { exact, ...lacking };
+            const { expansion, dialect, exit, records, fits } = yield* expandBesideRun(shell, ['rec ', word, ''], { ...options, cwd: workspace });
+            const expected = unsupported === undefined || dialect.supports(unsupported.feature) ? { shape, exact } : { exact, ...unsupported };
             assert.deepStrictEqual([shapeOf(expansion), expansion.exact, fits], [expected.shape, expected.exact, true], Formatter.format({ expansion, features: dialect.features, exit, records }));
         }),
     );
@@ -296,7 +296,7 @@ layer(InstalledDialects.layer, { excludeTestServices: true })('expansion', (it) 
         { shell: '/bin/sh', role: 'Redirect', word: '$y', environment: { y: 'a b' }, shape: 1 },
     ])(
         '$shell expands $word in $role position matching the real shell',
-        Effect.fnUntraced(function* ({ shell, role, word, shape, ...given }) {
+        Effect.fnUntraced(function* ({ shell, role, word, shape, ...options }) {
             const { before, after, ending } = {
                 Assignment: { before: 'x=', after: '; rec "$x"', ending: '' },
                 Heredoc: { before: 'rec <<EOF\n', after: '\nEOF\n', ending: '' },
@@ -305,9 +305,9 @@ layer(InstalledDialects.layer, { excludeTestServices: true })('expansion', (it) 
                 Pattern: { before: 'case "$subject" in ', after: ') rec true;; *) rec false;; esac', ending: '' },
                 Redirect: { before: 'rec >', after: ' && rec [!r]*', ending: '' },
             }[role];
-            const { expansion, records } = yield* expandBesideRun(shell, [before, word, after], given);
+            const { expansion, records } = yield* expandBesideRun(shell, [before, word, after], options);
             assert.deepStrictEqual(
-                [shapeOf(expansion), expansion.fields.map((field) => (role === 'Pattern' ? `${Option.getOrThrow(field.matches(given.environment?.['subject'] ?? ''))}` : `${Option.getOrThrow(field.text)}${ending}`))],
+                [shapeOf(expansion), expansion.fields.map((field) => (role === 'Pattern' ? `${Option.getOrThrow(field.matches(options.environment?.['subject'] ?? ''))}` : `${Option.getOrThrow(field.text)}${ending}`))],
                 [shape, Option.match(Array.last(records), { onNone: () => [], onSome: ({ args, input }) => (Array.isReadonlyArrayEmpty(args) ? [input] : args) })],
             );
         }),
@@ -316,8 +316,8 @@ layer(InstalledDialects.layer, { excludeTestServices: true })('expansion', (it) 
     it.effect(
         'hides redacted expressions from field text and formatting while the real shell receives them',
         Effect.fnUntraced(function* () {
-            const [shell, installedShell, { named }] = yield* Effect.all([Shell, InstalledShell, InstalledDialects]);
-            const script = yield* shell.script(named.bash)`rec ${Redacted.make('hunter2')} "a${Redacted.make('b c')}"`;
+            const [shell, installedShell, { standard }] = yield* Effect.all([Shell, InstalledShell, InstalledDialects]);
+            const script = yield* shell.script(standard.bash)`rec ${Redacted.make('hunter2')} "a${Redacted.make('b c')}"`;
             const expansions = script.tree
                 .nodes('Word')
                 .slice(1)
@@ -361,8 +361,8 @@ layer(InstalledDialects.layer, { excludeTestServices: true })('expansion', (it) 
         Effect.fnUntraced(function* ({ directory, leading, target, trailing }) {
             const base = `/${directory.join('/')}`;
             const path = `${leading}${target.join('/')}${trailing}`;
-            const written = path.replaceAll(/[ \[\]]/gv, String.raw`\$&`);
-            const [cwd, plain, glob] = yield* Effect.all([fieldOf(`'${base}'`), fieldOf(written), fieldOf(`${written}/*.png`)]);
+            const escapedPath = path.replaceAll(/[ \[\]]/gv, String.raw`\$&`);
+            const [cwd, plain, glob] = yield* Effect.all([fieldOf(`'${base}'`), fieldOf(escapedPath), fieldOf(`${escapedPath}/*.png`)]);
             const resolved = posix.resolve(base, path);
             const pages = glob.resolve(cwd);
             assert.deepStrictEqual([plain.resolve(cwd).text, pages.prefix, pages.matches(posix.join(resolved, 'x.png')), pages.matches(posix.join(resolved, 'deeper', 'x.png'))], [Option.some(resolved), posix.join(resolved, '/'), Option.some(true), Option.some(false)]);
@@ -397,8 +397,8 @@ layer(InstalledDialects.layer, { excludeTestServices: true })('expansion', (it) 
     ])(
         'drops $count characters of $word, never past unknown text',
         Effect.fnUntraced(function* ({ word, count, prefix, suffix, text }) {
-            const dropped = (yield* fieldOf(word)).drop(count);
-            assert.deepStrictEqual([dropped.prefix, dropped.suffix, dropped.text], [prefix, suffix, text]);
+            const rest = (yield* fieldOf(word)).drop(count);
+            assert.deepStrictEqual([rest.prefix, rest.suffix, rest.text], [prefix, suffix, text]);
         }),
     );
 

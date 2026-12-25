@@ -3,9 +3,9 @@ import { Chat, type ChatAdapter, ChatError, ChatInteraction } from 'effect/chat'
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const Deferred = ChatInteraction.Defer.mapFields(Struct.evolve({ command: (command) => command.mapFields(Struct.evolve({ text: (text) => Schema.RedactedFromValue(text), raw: (raw) => Schema.RedactedFromValue(raw) })) }));
+const RedactedDefer = ChatInteraction.Defer.mapFields(Struct.evolve({ command: (command) => command.mapFields(Struct.evolve({ text: (text) => Schema.RedactedFromValue(text), raw: (raw) => Schema.RedactedFromValue(raw) })) }));
 
-class FollowUp extends Schema.Class<FollowUp, { readonly brand: unique symbol }>('FollowUp')({ deferred: Deferred, expiresAt: Schema.DateTimeUtc }) {
+class FollowUp extends Schema.Class<FollowUp, { readonly brand: unique symbol }>('FollowUp')({ deferred: RedactedDefer, expiresAt: Schema.DateTimeUtc }) {
     static readonly create = Effect.fn('FollowUp.create')(function* (deferred: ChatInteraction.Defer) {
         const { platform } = deferred.command.thread;
         const { limits } = yield* Chat.Chat.use((chat) => chat.descriptor(platform));
@@ -13,7 +13,7 @@ class FollowUp extends Schema.Class<FollowUp, { readonly brand: unique symbol }>
         return FollowUp.make({ deferred: redact(deferred), expiresAt: DateTime.addDuration(yield* DateTime.now, age) });
     });
 
-    readonly #sent = Ref.makeUnsafe(false);
+    readonly #isSent = Ref.makeUnsafe(false);
 
     timeRemaining() {
         return Effect.map(DateTime.now, (now) => Duration.max(DateTime.distance(now, this.expiresAt), Duration.zero));
@@ -21,8 +21,8 @@ class FollowUp extends Schema.Class<FollowUp, { readonly brand: unique symbol }>
 
     send(content: Parameters<ChatAdapter.Ops['followUp']>[1]) {
         return Chat.Chat.use((chat) => chat.followUp(reveal(this.deferred), content)).pipe(
-            Effect.tapError(({ retry }) => (retry === 'uncertain' ? Effect.void : Ref.set(this.#sent, false))),
-            Effect.when(Effect.map(Ref.getAndSet(this.#sent, true), Boolean.not)),
+            Effect.tapError(({ retry }) => Ref.set(this.#isSent, retry === 'uncertain')),
+            Effect.when(Effect.map(Ref.getAndSet(this.#isSent, true), Boolean.not)),
             Effect.map(Option.isSome),
         );
     }
@@ -30,8 +30,8 @@ class FollowUp extends Schema.Class<FollowUp, { readonly brand: unique symbol }>
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const redact = Schema.decodeSync(Deferred);
-const reveal = Schema.encodeSync(Deferred);
+const redact = Schema.decodeSync(RedactedDefer);
+const reveal = Schema.encodeSync(RedactedDefer);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

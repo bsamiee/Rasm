@@ -48,10 +48,10 @@ class IconFamily extends Schema.Class<IconFamily, { readonly brand: unique symbo
         const files = yield* IconFamily.findFiles(directory);
         const missing = Array.difference(names ?? [], Record.keys(files));
         yield* Array.isArrayNonEmpty(missing) ? IconographyError.of({ _tag: 'Missing', names: missing }, directory) : Effect.void;
-        const requested = new Set(names ?? Record.keys(files));
+        const selection = new Set(names ?? Record.keys(files));
         return yield* Effect.all(
             Record.map(
-                Record.filter(files, (_, name) => requested.has(name)),
+                Record.filter(files, (_, name) => selection.has(name)),
                 (drawings) => IconFamily.fromFiles(...drawings),
             ),
             { concurrency: 'unbounded' },
@@ -63,9 +63,9 @@ class IconFamily extends Schema.Class<IconFamily, { readonly brand: unique symbo
             Array.takeWhile(this.masters, ({ size }) => size.width <= targetWidth),
             {
                 onEmpty: () => Array.headNonEmpty(this.masters),
-                onNonEmpty: (fitting) =>
+                onNonEmpty: (candidates) =>
                     Array.max(
-                        fitting,
+                        candidates,
                         Order.mapInput(Order.Tuple([Order.Number, Order.Number]), ({ size: { width } }) => [Math.floor(targetWidth / width) * width, width] as const),
                     ),
             },

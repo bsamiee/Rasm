@@ -7,8 +7,6 @@ import { deviations } from '#/deviations';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const WHITE = Color.of(spaces.sRGB, [1, 1, 1]);
-const BLACK = Color.of(spaces.sRGB, [0, 0, 0]);
 const SAMPLE = Color.of(spaces.XYZ_D65, [0.5706, 0.4306, 0.3196]);
 
 const AVERAGE = ViewingConditions.make({ white: Color.of(spaces.XYZ_D65, [0.9505, 1, 1.0888]), adaptingLuminance: 31.83, background: 0.2, surround: 0.2, glare: 0 });
@@ -40,11 +38,11 @@ describe(ViewingConditions, () => {
                 { model: 'Hellwig2022', J: 65.42828, C: 31.33003, h: 17.48659, s: 47.20048, Q: 64.07694, M: 30.24462 },
             ] as const,
             ['JCh', 'QMH', 'Jsh'] as const,
-            (correlates, given) => ({ ...correlates, given }),
+            (correlates, inputKeys) => ({ ...correlates, inputKeys }),
         ),
-    )('recovers a color from the $model $given values of colour-science', ({ model, given, J, C, h, s, Q, M }) => {
+    )('recovers a color from the $model $inputKeys values of colour-science', ({ model, inputKeys, J, C, h, s, Q, M }) => {
         const inputs = { JCh: { J, C, h }, QMH: { Q, M, H: 397.23482 }, Jsh: { J, s, h } };
-        assert.deepStrictEqual(deviations(AVERAGE.toColor(inputs[given], model).coords, SAMPLE.coords, 1e-6), []);
+        assert.deepStrictEqual(deviations(AVERAGE.toColor(inputs[inputKeys], model).coords, SAMPLE.coords, 1e-6), []);
     });
 
     it('measures the CAM16-UCS difference colour-science does', () => {
@@ -53,13 +51,13 @@ describe(ViewingConditions, () => {
 
     it('lifts black by its glare and takes it away again', () => {
         const glared = ViewingConditions.make({ ...ViewingConditions.srgb, glare: 0.05 });
-        assert.closeTo(glared.addGlare(BLACK).luminance(), 0.05 / 1.05, 1e-9);
-        assert.closeTo(glared.addGlare(WHITE).luminance(), 1, 1e-9);
+        assert.closeTo(glared.addGlare(Color.black).luminance(), 0.05 / 1.05, 1e-9);
+        assert.closeTo(glared.addGlare(Color.white).luminance(), 1, 1e-9);
         assert.deepStrictEqual(deviations(glared.removeGlare(glared.addGlare(SAMPLE)).coords, SAMPLE.coords, 1e-9), []);
     });
 
     it('lightens a translucent color by its glare and leaves its opacity', () => {
-        const glared = ViewingConditions.make({ ...ViewingConditions.srgb, glare: 0.05 }).addGlare(BLACK.withAlpha(0.5));
+        const glared = ViewingConditions.make({ ...ViewingConditions.srgb, glare: 0.05 }).addGlare(Color.black.withAlpha(0.5));
         assert.strictEqual(glared.alpha, 0.5);
         assert.closeTo(glared.luminance(), 0.05 / 1.05, 1e-9);
     });
@@ -71,11 +69,11 @@ describe(ViewingConditions, () => {
 
     it('moves a color toward another by a visible distance', () => {
         const { srgb } = ViewingConditions;
-        assert.closeTo(srgb.distance(BLACK, srgb.toward(BLACK, WHITE, 0.2)), 0.2, 1e-6);
+        assert.closeTo(srgb.distance(Color.black, srgb.moveToward(Color.black, Color.white, 0.2)), 0.2, 1e-6);
     });
 
     it('tints a ground with the least ink that shows', () => {
         const { srgb } = ViewingConditions;
-        assert.closeTo(srgb.distance(BLACK, srgb.tint(WHITE, 0.1, [BLACK]).compositeOver(BLACK)), 0.1, 1e-4);
+        assert.closeTo(srgb.distance(Color.black, srgb.tint(Color.white, 0.1, [Color.black]).compositeOver(Color.black)), 0.1, 1e-4);
     });
 });

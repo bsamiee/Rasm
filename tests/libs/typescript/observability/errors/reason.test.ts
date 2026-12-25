@@ -25,7 +25,7 @@ class StoreError extends ReasonError.tagged<StoreError>()('StoreError', { NotFou
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const reported = Effect.fnUntraced(function* (error: ReasonError) {
+const report = Effect.fnUntraced(function* (error: ReasonError) {
     const reports = yield* Queue.unbounded<{ readonly severity: string; readonly attributes: Readonly<Record<string, unknown>> }>();
     const reporter = ErrorReporter.make(({ severity, attributes }) => {
         Queue.offerUnsafe(reports, { severity, attributes });
@@ -93,7 +93,7 @@ it.effect.each([
 ])(
     'reports what the message words, each field a primitive or a list of them, as $attributes',
     Effect.fnUntraced(function* ({ detail, hint, attributes }) {
-        const reports = yield* reported(UploadError.of({ _tag: 'Rejected', detail, hint }, 'photo'));
+        const reports = yield* report(UploadError.of({ _tag: 'Rejected', detail, hint }, 'photo'));
         assert.deepStrictEqual(reports, [{ severity: 'Warn', attributes: { ...attributes, subject: 'photo', reason: 'Rejected' } }]);
     }),
 );
@@ -101,7 +101,7 @@ it.effect.each([
 it.effect(
     'reports a reason of no stated severity as an error, its subject and reason over fields of the same name',
     Effect.fnUntraced(function* () {
-        const reports = yield* reported(UploadError.of({ _tag: 'Refused', subject: 'field subject', reason: 'field reason' }, 'photo'));
+        const reports = yield* report(UploadError.of({ _tag: 'Refused', subject: 'field subject', reason: 'field reason' }, 'photo'));
         assert.deepStrictEqual(reports, [{ severity: 'Error', attributes: { subject: 'photo', reason: 'Refused' } }]);
     }),
 );
@@ -109,6 +109,6 @@ it.effect(
 it.effect(
     'keeps errors of Info severity from reporters',
     Effect.fnUntraced(function* () {
-        assert.deepStrictEqual(yield* reported(UploadError.of({ _tag: 'Cancelled' }, 'photo')), []);
+        assert.deepStrictEqual(yield* report(UploadError.of({ _tag: 'Cancelled' }, 'photo')), []);
     }),
 );

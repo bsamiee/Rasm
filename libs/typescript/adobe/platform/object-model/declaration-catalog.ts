@@ -13,8 +13,8 @@ class DeclarationCatalog {
 
     static of(declarations: Iterable<Exclude<typeof Declaration.Type, { readonly _tag: 'Index' }>>) {
         const [enumerations, classes] = Array.partition(declarations, Filter.tagged('Enumeration'));
-        const named = { classes: Record.fromIterableWith(classes, (each) => [each.name, () => each]), enumerations: Record.fromIterableWith(enumerations, (each) => [each.name, () => each]) };
-        return new DeclarationCatalog(() => named);
+        const declarationsByName = { classes: Record.fromIterableWith(classes, (each) => [each.name, () => each]), enumerations: Record.fromIterableWith(enumerations, (each) => [each.name, () => each]) };
+        return new DeclarationCatalog(() => declarationsByName);
     }
 
     readonly declaration = (name: string) => {

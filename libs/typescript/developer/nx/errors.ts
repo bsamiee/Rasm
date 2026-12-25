@@ -17,7 +17,7 @@ class NxError extends ReasonError.tagged<NxError>()(
     { severity: { Missing: 'Warn', Unavailable: 'Warn' } },
 ) {
     static readonly single = (candidates: readonly string[], expected: string, subject: string): Effect.Effect<string, NxError> =>
-        Array.match(candidates, { onEmpty: () => Effect.fail(NxError.of({ _tag: 'Missing', expected }, subject)), onNonEmpty: (found) => (Predicate.isTupleOf(found, 1) ? Effect.succeed(found[0]) : Effect.fail(NxError.of({ _tag: 'Ambiguous', candidates: found }, subject))) });
+        Array.match(candidates, { onEmpty: () => Effect.fail(NxError.of({ _tag: 'Missing', expected }, subject)), onNonEmpty: (matches) => (Predicate.isTupleOf(matches, 1) ? Effect.succeed(matches[0]) : Effect.fail(NxError.of({ _tag: 'Ambiguous', candidates: matches }, subject))) });
 
     static readonly undecodable =
         (subject: string) =>

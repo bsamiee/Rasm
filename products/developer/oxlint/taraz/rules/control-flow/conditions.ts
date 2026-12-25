@@ -16,8 +16,8 @@ type Group = ESTree.LogicalExpression & { readonly operator: '&&' | '||' };
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const operands = (node: ESTree.Node): readonly ESTree.Node[] => {
-    const held = Node.unwrap(node);
-    return held.type === 'LogicalExpression' && held.operator === '??' ? [held.left, held.right].flatMap(operands) : [held];
+    const operand = Node.unwrap(node);
+    return operand.type === 'LogicalExpression' && operand.operator === '??' ? [operand.left, operand.right].flatMap(operands) : [operand];
 };
 
 const isAbsent = (program: Program, node: ESTree.Node): boolean => program.isGlobal(node, 'undefined') || (node.type === 'Literal' && node.raw === 'null');
@@ -125,7 +125,7 @@ const conditions = defineRules(import.meta.url, {
         rewrite: ({ $effect, $input, $test }, program, node, { messageId, to }) => {
             const { parent } = program.result(node);
             const isRun = $effect?.type === 'Identifier' && parent?.type === 'YieldExpression' && parent.delegate && parent.parent.type === 'ExpressionStatement';
-            const callee = program.made(node)?.callee;
+            const callee = program.construction(node)?.callee;
             const definition = $test?.type === 'Identifier' ? program.definition($test) : undefined;
             const isBound = definition !== undefined && definition.type !== 'ImportBinding' && definition.node.range[0] < node.range[0] && program.isFixed($test);
             const isSettled = isBound || $test === undefined || ($test.type === 'Literal' && typeof $test.value === 'boolean');

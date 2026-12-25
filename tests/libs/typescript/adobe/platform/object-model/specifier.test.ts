@@ -15,10 +15,10 @@ describe(Specifier, () => {
     it.effect('reads back every path it writes', () => new TestSchema.Asserts(Specifier.FromString).verifyRoundTripEffect());
 
     it.prop('equals and hashes as another specifier of its path, and equals no other', { one: Steps, other: Steps }, ({ one, other }) => {
-        const built = buildSpecifier(one);
+        const specifier = buildSpecifier(one);
         const compared = buildSpecifier(other);
-        const read = Schema.decodeSync(Specifier.FromString)(built.path);
-        assert.deepStrictEqual([Equal.equals(built, read), Hash.hash(built) === Hash.hash(read), Equal.equals(built, compared)], [true, true, built.path === compared.path]);
+        const decodedSpecifier = Schema.decodeSync(Specifier.FromString)(specifier.path);
+        assert.deepStrictEqual([Equal.equals(specifier, decodedSpecifier), Hash.hash(specifier) === Hash.hash(decodedSpecifier), Equal.equals(specifier, compared)], [true, true, specifier.path === compared.path]);
     });
 
     it('reads a range whose quoted name holds the range word', () => {
@@ -72,9 +72,9 @@ describe(Specifier, () => {
     });
 
     it.each([
-        { built: Specifier.root.child('document', { id: 41 }).child('layer', { name: 'Ink "B"' }), path: String.raw`/document[@id=41]/layer[@name="Ink \"B\""]` },
-        { built: Specifier.root.child('document', -1).child('@color'), path: '/document[-1]/@color' },
-    ])('builds $path step by step', ({ built, path }) => {
-        assert.deepStrictEqual([built.path, built], [path, Schema.decodeSync(Specifier.FromString)(path)]);
+        { specifier: Specifier.root.child('document', { id: 41 }).child('layer', { name: 'Ink "B"' }), path: String.raw`/document[@id=41]/layer[@name="Ink \"B\""]` },
+        { specifier: Specifier.root.child('document', -1).child('@color'), path: '/document[-1]/@color' },
+    ])('builds $path step by step', ({ specifier, path }) => {
+        assert.deepStrictEqual([specifier.path, specifier], [path, Schema.decodeSync(Specifier.FromString)(path)]);
     });
 });

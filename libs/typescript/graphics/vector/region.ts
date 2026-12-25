@@ -30,7 +30,7 @@ class Region extends Schema.Class<Region, { readonly brand: unique symbol }>('Re
         return resolveCrossings(this);
     }
     components(): readonly Region[] {
-        return parted(this);
+        return componentsOf(this);
     }
 
     // --- [MEASUREMENTS]
@@ -57,12 +57,12 @@ class Region extends Schema.Class<Region, { readonly brand: unique symbol }>('Re
             Option.liftPredicate((total) => total !== 0),
             Option.map((total) => {
                 const centroid = getShapeCentroid(curves);
-                const centered = translateShape(
+                const centeredCurves = translateShape(
                     centroid.map((coordinate) => -coordinate),
                     curves,
                 );
-                const [ixx = 0, iyy = 0] = get2ndMomentOfInertia(centered).map((moment) => Math.sign(total) * moment);
-                const ixy = Math.sign(total) * getProdMomentOfInertia(centered);
+                const [ixx = 0, iyy = 0] = get2ndMomentOfInertia(centeredCurves).map((moment) => Math.sign(total) * moment);
+                const ixy = Math.sign(total) * getProdMomentOfInertia(centeredCurves);
                 const mean = (ixx + iyy) / 2;
                 const radius = Math.hypot((ixx - iyy) / 2, ixy);
                 const axis = Point.polar(Math.atan2(2 * ixy, iyy - ixx) / 2, 1);
@@ -80,7 +80,7 @@ class Region extends Schema.Class<Region, { readonly brand: unique symbol }>('Re
         return Region.of(Path.fromHandles(COMBINE[operation](values(this), Array.ensure(others).map(values)).paths));
     }
     split(other: Region): readonly Region[] {
-        return [COMBINE.difference, COMBINE.intersection].flatMap((cut) => nested(Path.fromHandles(cut(values(this), [values(other)]).paths)));
+        return [COMBINE.difference, COMBINE.intersection].flatMap((operation) => nestContours(Path.fromHandles(operation(values(this), [values(other)]).paths)));
     }
     offset(delta: number, join?: typeof Path.Join.Type): Region {
         return Region.of(Path.fromHandles(offset(values(this.resolve()), delta, join && Path.Join.options(join)).paths));
@@ -94,20 +94,20 @@ class Region extends Schema.Class<Region, { readonly brand: unique symbol }>('Re
 
 const values = Function.memoize((region: Region): RegionValues => ({ paths: region.path.toHandles(), fillRule: region.fillRule }));
 
-const parted = Function.memoize((region: Region): readonly Region[] => nested(Path.fromHandles(unite([values(region)]).paths)));
+const componentsOf = Function.memoize((region: Region): readonly Region[] => nestContours(Path.fromHandles(unite([values(region)]).paths)));
 
-const resolveCrossings = Function.memoizeIdempotent((region: Region) => Region.make({ path: Path.concat(...parted(region).map(Struct.get('path'))), fillRule: region.fillRule }));
+const resolveCrossings = Function.memoizeIdempotent((region: Region) => Region.make({ path: Path.concat(...componentsOf(region).map(Struct.get('path'))), fillRule: region.fillRule }));
 
-const nested = (path: Path): readonly Region[] => {
+const nestContours = (path: Path): readonly Region[] => {
     const loops = path.contours.map((contour) => {
         const loop = Path.make({ contours: [contour] });
         const [[edge = []] = []] = loop.toBeziers();
-        return { loop, area: loop.signedArea(), box: Option.getOrThrow(loop.bounds()), within: { paths: loop.toHandles(), fillRule: 'nonzero' as const }, sample: evalDeCasteljau(edge, 0.5) };
+        return { loop, area: loop.signedArea(), box: Option.getOrThrow(loop.bounds()), region: { paths: loop.toHandles(), fillRule: 'nonzero' as const }, sample: evalDeCasteljau(edge, 0.5) };
     });
-    const around = new Map(loops.map((inner) => [inner, loops.filter((outer) => outer !== inner && outer.box.containsBox(inner.box) && contains(outer.within, inner.sample))]));
-    const depth = (loop: (typeof loops)[number]) => around.get(loop)?.length ?? 0;
-    const wound = ({ loop, area }: (typeof loops)[number], sign: number) => (Math.sign(area) === sign ? loop : loop.reverse());
-    return loops.filter((loop) => depth(loop) % 2 === 0).map((shell) => Region.of(Path.concat(wound(shell, 1), ...loops.filter((hole) => depth(hole) === depth(shell) + 1 && around.get(hole)?.includes(shell)).map((hole) => wound(hole, -1)))));
+    const containers = new Map(loops.map((inner) => [inner, loops.filter((outer) => outer !== inner && outer.box.containsBox(inner.box) && contains(outer.region, inner.sample))]));
+    const depth = (loop: (typeof loops)[number]) => containers.get(loop)?.length ?? 0;
+    const withWinding = ({ loop, area }: (typeof loops)[number], sign: number) => (Math.sign(area) === sign ? loop : loop.reverse());
+    return loops.filter((loop) => depth(loop) % 2 === 0).map((shell) => Region.of(Path.concat(withWinding(shell, 1), ...loops.filter((hole) => depth(hole) === depth(shell) + 1 && containers.get(hole)?.includes(shell)).map((hole) => withWinding(hole, -1)))));
 };
 
 // --- [EXPORTS] -------------------------------------------------------------------------

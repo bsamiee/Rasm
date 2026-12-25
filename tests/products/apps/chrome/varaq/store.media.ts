@@ -5,6 +5,7 @@ import type { ChromeExtension } from '@rasm/testing/playwright/chrome-extension'
 import { storeMedia } from '@rasm/testing/playwright/store-media';
 import varaq from '@rasm/varaq/package.json' with { type: 'json' };
 import { Array, Effect } from 'effect';
+import { SwitcherPage } from '#/switcher-page';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -81,74 +82,55 @@ const stage = { url: address(SITES[0]), body: markup(SITES[0]) };
 
 // --- [PANEL]
 
-const showPanel = (drive: (panel: Frame, page: Page) => Effect.Effect<unknown>) => (page: Page, extension: ChromeExtension) =>
-    Effect.gen(function* () {
-        const context = page.context();
-        const others = SITES.slice(1).toReversed();
-        const open = context.pages().filter((one) => one !== page);
-        const added = yield* Effect.forEach(others.slice(open.length), () => Effect.promise(() => context.newPage()));
-        yield* Effect.forEach(SITES, (site) => Effect.promise(() => context.route(address(site), (route) => route.fulfill({ contentType: 'text/html', body: markup(site) }))), { discard: true });
-        yield* Effect.forEach(
-            Array.zip([...open, ...added, page], [...others, SITES[0]]),
-            ([tab, site]) =>
-                Effect.gen(function* () {
-                    const url = address(site);
-                    yield* Effect.promise(() => tab.goto(url));
-                    yield* Effect.promise(() => tab.evaluate("document.fonts.load('1em Inter Variable')"));
-                    yield* Effect.promise(() => tab.bringToFront());
-                    yield* Effect.promise(() =>
-                        expect
-                            .poll(async () => {
-                                const worker = await extension.startWorker();
-                                return worker.evaluate((targetUrl) => {
-                                    const opened = Promise.withResolvers<IDBDatabase>();
-                                    const openDb = indexedDB.open('keyval-store');
-                                    openDb.addEventListener('upgradeneeded', () => openDb.transaction?.abort(), { once: true });
-                                    openDb.addEventListener('error', () => opened.reject(openDb.error), { once: true });
-                                    openDb.addEventListener('success', () => opened.resolve(openDb.result), { once: true });
-                                    return opened.promise
-                                        .then((db) => Promise.try(() => db.transaction('keyval', 'readonly').objectStore('keyval').getKey(targetUrl)).finally(() => db.close()))
-                                        .then((req) => {
-                                            const lookup = Promise.withResolvers<boolean>();
-                                            req.addEventListener('error', () => lookup.resolve(false), { once: true });
-                                            req.addEventListener('success', () => lookup.resolve(req.result === targetUrl), { once: true });
-                                            return lookup.promise;
-                                        })
-                                        .catch(() => false);
-                                }, url);
-                            })
-                            .toBe(true),
-                    );
-                }),
-            { discard: true },
-        );
-        const [panel] = yield* Effect.all([Effect.promise(() => page.waitForEvent('framenavigated', (frame) => frame.url().startsWith(`chrome-extension://${extension.id}/`))), Effect.promise(() => extension.dispatchCommand('cycle-forward', page))], { concurrency: 'unbounded' });
-        yield* Effect.promise(() => expect(panel.locator('.query-input')).toBeFocused());
-        yield* Effect.promise(() => expect(panel.locator('.tab-position')).toContainText(`/${SITES.length}`));
-        yield* drive(panel, page);
-        yield* Effect.all([Effect.promise(() => expect.poll(() => panel.evaluate('document.getAnimations().length')).toBe(0)), Effect.promise(() => expect.poll(() => extension.evaluate(page, "browser.dom.openOrClosedShadowRoot(document.querySelector('varaq-switcher')).getAnimations().length")).toBe(0))]);
-        yield* Effect.promise(() => expect(panel.locator('.card[aria-selected="true"] canvas[data-status="loaded"]')).toBeVisible());
-        yield* Effect.promise(() => expect(panel.locator('.card:not(:has(canvas[data-status="loaded"]))')).toHaveCount(0));
-    }).pipe(Effect.runPromise);
+const showPanel = (drive?: (panel: Frame, page: Page) => Promise<unknown>) => async (page: Page, extension: ChromeExtension) => {
+    const switcher = new SwitcherPage(page, extension);
+    const context = page.context();
+    const others = SITES.slice(1).toReversed();
+    const open = context.pages().filter((one) => one !== page);
+    const added = await Promise.all(others.slice(open.length).map(() => context.newPage()));
+    await Promise.all(SITES.map((site) => context.route(address(site), (route) => route.fulfill({ contentType: 'text/html', body: markup(site) }))));
+    await Effect.forEach(
+        Array.zip([...open, ...added, page], [...others, SITES[0]]),
+        ([tab, site]) =>
+            Effect.promise(async () => {
+                const url = address(site);
+                await tab.goto(url);
+                await tab.evaluate("document.fonts.load('1em Inter Variable')");
+                await tab.bringToFront();
+                await expect.poll(() => switcher.previewedUrls()).toContain(url);
+            }),
+        { discard: true },
+    ).pipe(Effect.runPromise);
+    const panel = await switcher.pressShortcut();
+    await expect(panel.locator('.tab-position')).toContainText(`/${SITES.length}`);
+    await drive?.(panel, page);
+    await expect.poll(() => panel.evaluate('document.getAnimations().length')).toBe(0);
+    await switcher.waitForReveal();
+    await expect(panel.locator('.card[aria-selected="true"] canvas[data-status="loaded"]')).toBeVisible();
+    await expect(panel.locator('.card:not(:has(canvas[data-status="loaded"]))')).toHaveCount(0);
+};
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
 storeMedia({ folder: outDir, mark: join(root, 'icons/mark.svg'), color: varaq.config.brand, font: FONT }, [
-    { ...stage, name: 'switch', after: showPanel(() => Effect.void) },
+    { ...stage, name: 'switch', after: showPanel() },
     {
         ...stage,
         name: 'cycle-dark',
         colorScheme: 'dark',
-        after: showPanel((panel, page) =>
-            Effect.promise(() => page.keyboard.down('Alt')).pipe(
-                Effect.andThen(
-                    Effect.repeat(
-                        Effect.promise(() => panel.locator('.query-input').press('ArrowRight')),
-                        { times: 2 },
-                    ),
-                ),
-            ),
-        ),
+        after: showPanel(async (panel, page) => {
+            await page.keyboard.down('Alt');
+            await panel.locator('.query-input').press('ArrowRight');
+            await panel.locator('.query-input').press('ArrowRight');
+            await panel.locator('.query-input').press('ArrowRight');
+        }),
     },
-    { ...stage, name: 'filter', after: showPanel((panel, page) => Effect.promise(() => page.keyboard.type('re')).pipe(Effect.andThen(Effect.promise(() => expect(panel.locator('.tab-position')).not.toContainText(`/${SITES.length}`))))) },
+    {
+        ...stage,
+        name: 'filter',
+        after: showPanel(async (panel, page) => {
+            await page.keyboard.type('re');
+            await expect(panel.locator('.tab-position')).not.toContainText(`/${SITES.length}`);
+        }),
+    },
 ]);

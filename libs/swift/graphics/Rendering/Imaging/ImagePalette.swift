@@ -121,11 +121,15 @@ private struct ImagePaletteExtractor: Sendable {
         kmeans.perceptual = true
         switch count > 1 ? kmeans.outputImage : nil {
         case let output? where output.extent.size == CGSize(width: count, height: 1):
-            let colors = output.settingAlphaOne(in: output.extent)
-            let weights = output.transformed(by: CGAffineTransform(translationX: output.extent.width, y: 0))
-            let sampled = try await pixels(in: colors.composited(over: weights))
-            let swatches = zip(sampled.prefix(count), sampled.dropFirst(count)).compactMap { color, cluster in swatch(SIMD3(color.x, color.y, color.z), weight: cluster.w) }
-            return try await swatches.isEmpty ? average(in: image) : swatches
+            let centers = try await swatches(in: output.settingAlphaOne(in: output.extent))
+            let places = centers.map(\.color.oklab)
+            let members = try await swatches(in: image).compactMap { pixel in
+                let place = pixel.color.oklab
+                return places.indices.min { left, right in simd_distance_squared(places[left], place) < simd_distance_squared(places[right], place) }
+            }
+            let counts = Dictionary(members.map { member in (member, 1) }, uniquingKeysWith: +)
+            let clusters = counts.compactMap { member, count in swatch(centers[member].linearRGB, weight: Float(count) / Float(members.count)) }
+            return try await clusters.isEmpty ? average(in: image) : clusters
         default: return try await average(in: image)
         }
     }
@@ -140,6 +144,10 @@ private struct ImagePaletteExtractor: Sendable {
             return mean.flatMap { $0.w > 0 ? swatch(SIMD3($0.x, $0.y, $0.z), weight: 1) : nil }.map { [$0] } ?? []
         default: return []
         }
+    }
+
+    private func swatches(in image: CIImage) async throws(RenderingError) -> [ImagePalette.Swatch] {
+        try await pixels(in: image).compactMap { pixel in swatch(SIMD3(pixel.x, pixel.y, pixel.z), weight: 1) }
     }
 
     private func swatch(_ color: SIMD3<Float>, weight: Float) -> ImagePalette.Swatch? {

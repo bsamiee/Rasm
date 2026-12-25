@@ -4,7 +4,8 @@
     "description": "@rasm/nx-playwright tests for Playwright projects, their test, pack, and clean targets, webServer waits, and task inputs",
     "type": "module",
     "imports": {
-        "#/*": "./*.ts"
+        "#/*": "./*.ts",
+        "#/global-setup": "@rasm/testing-nx/package-stores"
     },
     "devDependencies": {
         "@nx/devkit": "catalog:",

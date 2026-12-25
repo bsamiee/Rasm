@@ -24,15 +24,15 @@ const Series = Schema.Struct({
     polarity: Schema.Literals(['lower', 'higher']),
     budget: Schema.Literals(['latency', 'zero-tolerance', 'ceiling', 'instructions', 'residency']),
 });
-const stated = Struct.map(Struct.omit(Series.fields, ['rounds', 'unit']), Schema.optionalKey);
-const Reading = Schema.Union([Schema.Struct({ ...Series.fields, ...stated }), Schema.Struct({ samples: Values, unit: Series.fields.unit, ...stated })]);
+const optionalTraits = Struct.map(Struct.omit(Series.fields, ['rounds', 'unit']), Schema.optionalKey);
+const Reading = Schema.Union([Schema.Struct({ ...Series.fields, ...optionalTraits }), Schema.Struct({ samples: Values, unit: Series.fields.unit, ...optionalTraits })]);
 
 const inferPolarity = (metric: string): typeof Series.fields.polarity.Type => {
     const tokens = String.noCase(metric).split(' ');
     return !tokens.some((token) => FAULT_TOKENS.has(token)) && (tokens.some((token) => HIGHER_TOKENS.has(token)) || Array.window(tokens, 2).some(([left, right]) => HIGHER_TOKENS.has(`${left}${right}`) || (left === 'per' && (right === 'second' || right === 'sec')))) ? 'higher' : 'lower';
 };
 
-const complete = (reading: typeof Reading.Type, metric: string): typeof Series.Type => {
+const completeSeries = (reading: typeof Reading.Type, metric: string): typeof Series.Type => {
     const { unit, polarity = inferPolarity(metric), budget = 'latency', sampling = 'sampled' } = reading;
     const rounds = 'rounds' in reading ? reading.rounds : Array.of(reading.samples);
     const scale = unit === undefined ? undefined : TIME_UNIT_NS[unit];
@@ -51,7 +51,7 @@ const complete = (reading: typeof Reading.Type, metric: string): typeof Series.T
 
 const Case = Schema.Struct({
     name: Schema.NonEmptyString,
-    metrics: Schema.Record(Schema.String, Reading).pipe(Schema.decodeTo(Schema.Record(Schema.String, Series), { decode: SchemaGetter.transform(Record.map(complete)), encode: SchemaGetter.passthrough({ strict: false }) })),
+    metrics: Schema.Record(Schema.String, Reading).pipe(Schema.decodeTo(Schema.Record(Schema.String, Series), { decode: SchemaGetter.transform(Record.map(completeSeries)), encode: SchemaGetter.passthrough({ strict: false }) })),
     ...Struct.Record(['digest', 'error'] as const, Schema.optionalKey(Schema.String)),
     notes: Schema.String.pipe(Schema.Array, Schema.optionalKey),
 });

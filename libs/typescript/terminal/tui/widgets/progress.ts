@@ -1,6 +1,6 @@
 import { OpenTui } from '@effect/ui-opentui';
-import { type BoxRenderable, CliRenderer, measureEditText, type ProgramStatus } from '@opentui/core';
-import { Array, Cause, Duration, Effect, Exit, Number, Option, Schema, Stream, Struct, UndefinedOr } from 'effect';
+import { type BoxRenderable, CliRenderer, type ProgramStatus } from '@opentui/core';
+import { Array, Cause, Duration, Effect, Exit, Number, Option, Predicate, Schema, Stream, Struct, UndefinedOr } from 'effect';
 import { TerminalCapabilities } from 'effect/cli';
 import { Component, Mount, Subscription, UiSchema } from 'effect/ui';
 import { TuiScreen } from '#/screen';
@@ -14,7 +14,7 @@ const BLOCK = { full: 0x25_88, eighths: 8, shade: 0x25_91 } as const;
 
 const Sample = Schema.TaggedUnion({ Determinate: { value: Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0)), max: Schema.Finite.check(Schema.isGreaterThan(0)), valueText: Schema.optional(Schema.String) }, Indeterminate: { valueText: Schema.optional(Schema.String) } });
 
-const Metrics = Schema.Struct({ cells: Schema.Int, frame: Schema.Option(Schema.Duration), widthMethod: Schema.Literals(['wcwidth', 'unicode', 'unicode-wide']) });
+const Metrics = Schema.Struct({ cells: Schema.Int, frame: Schema.Option(Schema.Duration) });
 
 const State = Schema.Struct({ sample: Schema.Option(Sample), exit: Schema.Option(Schema.Exit(Schema.Void, Schema.Unknown, Schema.Defect())), tick: Schema.Int, run: Schema.Int, metrics: Schema.Option(Metrics) });
 
@@ -31,7 +31,7 @@ const fractionOf = ({ sample, exit }: Pick<typeof State.Type, 'sample' | 'exit'>
     return Option.match(exit, { onNone: () => reached, onSome: Exit.match({ onSuccess: () => Option.some(1), onFailure: () => Option.orElseSome(reached, () => 0) }) });
 };
 
-const Report = Mount.make('@rasm/tui/Progress/Report', { args: { status: Schema.declare((value): value is ProgramStatus => Schema.is(Schema.Struct({ state: Schema.String }))(value)) } }, (node: BoxRenderable, { status: { id } }, changes) =>
+const Report = Mount.make('@rasm/tui/Progress/Report', { args: { status: Schema.declare((value): value is ProgramStatus => Predicate.hasProperty(value, 'state')) } }, (node: BoxRenderable, { status: { id } }, changes) =>
     Effect.gen(function* () {
         const renderer = yield* Effect.fromOption(terminal(node.ctx));
         yield* Effect.addFinalizer(() => Effect.sync(() => renderer.setProgramStatus({ state: 'clear', ...(id !== undefined && { id }) })));
@@ -64,19 +64,15 @@ const TuiProgress = OpenTui.component({
                 Stream.catchCause((cause) => Stream.succeed(Message.Ended({ exit: Exit.failCause(cause) }))),
             ),
         ),
-        ...model.metrics
-            .pipe(
-                Option.flatMap(({ frame }) => frame),
-                Option.filter(() => Option.isNone(fractionOf(model))),
-                Option.toArray,
-            )
-            .map((frame) => Subscription.make('@rasm/tui/Progress/Pulse', Duration.toMillis(frame), (millis) => Stream.unwrap(TerminalCapabilities.TerminalCapabilities.useSync(({ canAnimate }) => (canAnimate ? Stream.tick(Duration.millis(millis)) : Stream.never))).pipe(Stream.as(Message.Ticked())))),
+        ...Option.toArray(Option.isNone(fractionOf(model)) ? Option.flatMap(model.metrics, Struct.get('frame')) : Option.none<Duration.Duration>()).map((frame) =>
+            Subscription.make('@rasm/tui/Progress/Pulse', Duration.toMillis(frame), (millis) => Stream.unwrap(TerminalCapabilities.TerminalCapabilities.useSync(({ canAnimate }) => (canAnimate ? Stream.tick(Duration.millis(millis)) : Stream.never))).pipe(Stream.as(Message.Ticked()))),
+        ),
     ],
     view: (h, model) => {
         const theme = TuiTheme.from(h.reads);
         const { label, programStatus } = h.props;
         const percent = (share: number) => theme.format.number(share, { style: 'percent', maximumFractionDigits: 0 });
-        const { cells, widthMethod } = Option.getOrElse(model.metrics, () => ({ cells: 0, widthMethod: 'unicode' as const }));
+        const cells = Option.match(model.metrics, { onNone: () => 0, onSome: Struct.get('cells') });
         const fraction = fractionOf(model);
         const statusText = model.sample.pipe(
             Option.flatMapNullishOr(({ valueText }) => valueText),
@@ -103,7 +99,7 @@ const TuiProgress = OpenTui.component({
         const track = bg.equals(ground) ? { glyph: String.fromCodePoint(BLOCK.shade), style: { fg: shade, bg } } : { glyph: ' ', style: { bg } };
         const pulse = Math.min(theme.space('group').x, cells);
         const travel = cells - pulse;
-        const { before, eighths } = Option.match(fraction, { onNone: () => ({ before: travel - Math.abs(travel - (model.tick % Math.max(1, 2 * travel))), eighths: BLOCK.eighths * pulse }), onSome: (share) => ({ before: 0, eighths: Math.round(share * BLOCK.eighths * cells) }) });
+        const { barOffset, eighths } = Option.match(fraction, { onNone: () => ({ barOffset: travel - Math.abs(travel - (model.tick % Math.max(1, 2 * travel))), eighths: BLOCK.eighths * pulse }), onSome: (share) => ({ barOffset: 0, eighths: Math.round(share * BLOCK.eighths * cells) }) });
         const remainder = eighths % BLOCK.eighths;
         const fill = String.fromCodePoint(BLOCK.full).repeat((eighths - remainder) / BLOCK.eighths) + (remainder === 0 ? '' : String.fromCodePoint(BLOCK.full + BLOCK.eighths - remainder));
         const drawTrack = (width: number) => h.span.style(track.style).children(track.glyph.repeat(width));
@@ -111,9 +107,9 @@ const TuiProgress = OpenTui.component({
             label !== undefined && h.text.style({ ...theme.text('secondary'), flexShrink: 0 }).children(label),
             h.box
                 .style({ flexGrow: 1, flexBasis: 0 })
-                .onMount(TuiScreen.measure().pipe(Mount.map(({ width, ctx }) => Message.Measured({ metrics: { cells: width, widthMethod: ctx.widthMethod, frame: Option.map(terminal(ctx), ({ targetFps }) => Duration.seconds(1 / targetFps)) } }))))
-                .children(h.text.style({ wrapMode: 'none' }).children(drawTrack(before), h.span.style({ fg, bg }).children(fill), drawTrack(cells - before - fill.length))),
-            Option.toArray(text).map((shown) => h.text.style({ ...theme.text(textRole), minWidth: measureEditText(percent(1), { widthMethod }), flexShrink: 0, textAlign: 'right' }).children(shown)),
+                .onMount(TuiScreen.measure().pipe(Mount.map(({ width, ctx }) => Message.Measured({ metrics: { cells: width, frame: Option.map(terminal(ctx), ({ targetFps }) => Duration.seconds(1 / targetFps)) } }))))
+                .children(h.text.style({ wrapMode: 'none' }).children(drawTrack(barOffset), h.span.style({ fg, bg }).children(fill), drawTrack(cells - barOffset - fill.length))),
+            Option.toArray(text).map((content) => h.text.style({ ...theme.text(textRole), minWidth: theme.cells(percent(1)), flexShrink: 0, textAlign: 'right' }).children(content)),
         );
         return UndefinedOr.match(programStatus, { onUndefined: () => root, onDefined: (record) => root.onMount(Report({ status: { ...record, ...status, ...(label !== undefined && { title: label }), ...text.pipe(Option.bindTo('message'), Option.getOrUndefined) } })) });
     },

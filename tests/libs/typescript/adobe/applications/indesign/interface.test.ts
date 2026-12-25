@@ -16,15 +16,15 @@ const AREA = [
 const bind = (id: string, keys: string, context: string = 'DefaultContext') => `<shortcut><action-id value="${id}"></action-id><context>${context}</context><string>${keys}</string></shortcut>`;
 const installMenu = Effect.fnUntraced(function* (actions: readonly { readonly id: number; readonly name: string; readonly enabled: boolean; readonly checked: boolean }[], keyboardShortcutSet: string, sets: Parameters<typeof temporaryFolder>[0]) {
     const [{ app }, path, root] = yield* Effect.all([FakeInDesign, Path.Path, temporaryFolder(sets)]);
-    const held = Array.map(actions, (action, index) => FakeInDesign.domObject('MenuAction', `/menuAction[${index}]`, Object.assign(action, { invoke: () => undefined })));
+    const actionObjects = Array.map(actions, (action, index) => FakeInDesign.domObject('MenuAction', `/menuAction[${index}]`, Object.assign(action, { invoke: () => undefined })));
     Object.assign(app, {
         constructorName: 'Application',
         panels: { constructorName: 'Panels' },
-        menuActions: { constructorName: 'MenuActions', everyItem: () => ({ area: Array.map(held, () => 'Type'), id: Array.map(held, ({ id }) => id) }), itemByID: (id: number) => held.find((action) => action.id === id) },
+        menuActions: { constructorName: 'MenuActions', everyItem: () => ({ area: Array.map(actionObjects, () => 'Type'), id: Array.map(actionObjects, ({ id }) => id) }), itemByID: (id: number) => actionObjects.find((action) => action.id === id) },
         generalPreferences: { keyboardShortcutSet },
         doScript: () => [path.join(root, 'settings'), path.join(root, 'presets'), 'en_US'],
     });
-    return held;
+    return actionObjects;
 });
 
 // --- [TESTS] ---------------------------------------------------------------------------

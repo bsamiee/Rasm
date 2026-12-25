@@ -82,13 +82,13 @@ const postgres = {
 };
 const finite = { id: 'a', ratio: 1, amount: '1', at: '2026-01-01T00:00:00.000Z' };
 const unbounded = [
-    { field: 'ratio', refused: 'NaN' },
-    { field: 'ratio', refused: 'Infinity' },
-    { field: 'ratio', refused: '-Infinity' },
-    { field: 'amount', refused: 'NaN' },
-    { field: 'amount', refused: 'Infinity' },
-    { field: 'at', refused: 'infinity' },
-    { field: 'at', refused: '-infinity' },
+    { field: 'ratio', invalidValue: 'NaN' },
+    { field: 'ratio', invalidValue: 'Infinity' },
+    { field: 'ratio', invalidValue: '-Infinity' },
+    { field: 'amount', invalidValue: 'NaN' },
+    { field: 'amount', invalidValue: 'Infinity' },
+    { field: 'at', invalidValue: 'infinity' },
+    { field: 'at', invalidValue: '-infinity' },
 ] as const;
 
 const released = [
@@ -112,7 +112,7 @@ layer(Pglite.layer({}), { excludeTestServices: true })('PGlite', (shared) =>
                 const sql = yield* SqlClient.SqlClient;
                 yield* Database.make({ tables: [measured] }).reconcile();
                 yield* sql`INSERT INTO measured ${sql.insert(finite)}`;
-                const faults = yield* Effect.forEach(unbounded, ({ field, refused }) => sql`INSERT INTO measured ${sql.insert({ ...finite, id: 'b', [field]: refused })}`.pipe(Effect.flip, Effect.map(postgres.fault)));
+                const faults = yield* Effect.forEach(unbounded, ({ field, invalidValue }) => sql`INSERT INTO measured ${sql.insert({ ...finite, id: 'b', [field]: invalidValue })}`.pipe(Effect.flip, Effect.map(postgres.fault)));
                 assert.deepStrictEqual({ faults, stored: yield* sql`SELECT id FROM measured` }, { faults: unbounded.map(() => postgres.check), stored: [{ id: 'a' }] });
             }),
         );
@@ -120,11 +120,11 @@ layer(Pglite.layer({}), { excludeTestServices: true })('PGlite', (shared) =>
         it.effect(
             'keeps one handle per Unicode full case folding',
             Effect.fnUntraced(function* () {
-                const kept = Array.make({ id: 'a', handle: 'Maße' }, { id: 'b', handle: 'masse2' });
+                const rows = Array.make({ id: 'a', handle: 'Maße' }, { id: 'b', handle: 'masse2' });
                 yield* Database.make({ tables: [handles] }).reconcile();
-                yield* handles.insert(kept);
-                const folded = yield* Effect.flip(handles.insert([{ id: 'c', handle: 'MASSE' }]));
-                assert.deepStrictEqual({ fault: postgres.fault(folded), stored: yield* handles.select() }, { fault: postgres.unique, stored: kept });
+                yield* handles.insert(rows);
+                const duplicate = yield* Effect.flip(handles.insert([{ id: 'c', handle: 'MASSE' }]));
+                assert.deepStrictEqual({ fault: postgres.fault(duplicate), stored: yield* handles.select() }, { fault: postgres.unique, stored: rows });
             }),
         );
 
@@ -165,14 +165,14 @@ layer(Pglite.layer({}), { excludeTestServices: true })('PGlite', (shared) =>
             Effect.fnUntraced(function* () {
                 const sql = yield* SqlClient.SqlClient;
                 const retyped = Database.make({ tables: [scoresRetyped] });
-                const seen = Effect.all({ types: Effect.map(columns('scores'), Array.map(Struct.get('type'))), stored: scores.select() });
+                const snapshot = Effect.all({ types: Effect.map(columns('scores'), Array.map(Struct.get('type'))), stored: scores.select() });
                 yield* Database.make({ tables: [scores] }).reconcile();
                 yield* scores.insert([{ id: 'a', score: 1.5 }]);
                 const lossy = yield* Effect.flip(retyped.reconcile());
-                const kept = yield* seen;
+                const unchanged = yield* snapshot;
                 yield* sql`UPDATE scores SET score = 2`;
                 yield* retyped.reconcile();
-                assert.deepStrictEqual({ fault: postgres.fault(lossy), kept, applied: yield* seen }, { fault: postgres.check, kept: { types: ['text', 'double precision'], stored: [{ id: 'a', score: 1.5 }] }, applied: { types: ['text', 'bigint'], stored: [{ id: 'a', score: 2 }] } });
+                assert.deepStrictEqual({ fault: postgres.fault(lossy), unchanged, applied: yield* snapshot }, { fault: postgres.check, unchanged: { types: ['text', 'double precision'], stored: [{ id: 'a', score: 1.5 }] }, applied: { types: ['text', 'bigint'], stored: [{ id: 'a', score: 2 }] } });
             }),
         );
 
@@ -219,8 +219,8 @@ layer(Pglite.layer({}), { excludeTestServices: true })('PGlite', (shared) =>
                 const drifted = yield* dictionaries;
                 yield* database.reconcile();
                 assert.deepStrictEqual(
-                    { copied, extensions: yield* extensions, drifted, repaired: yield* dictionaries, found: (yield* articles.search({ text: 'creme', limit: articles.key.length })).map(({ row }) => row.title) },
-                    { copied: ['unaccent', 'simple'], extensions: [{ name: 'unaccent' }], drifted: ['simple'], repaired: ['unaccent', 'simple'], found: ['Crème'] },
+                    { copied, extensions: yield* extensions, drifted, repaired: yield* dictionaries, titles: (yield* articles.search({ text: 'creme', limit: articles.key.length })).map(({ row }) => row.title) },
+                    { copied: ['unaccent', 'simple'], extensions: [{ name: 'unaccent' }], drifted: ['simple'], repaired: ['unaccent', 'simple'], titles: ['Crème'] },
                 );
             }),
         );
@@ -272,9 +272,9 @@ layer(Pglite.layer({}), { excludeTestServices: true })('PGlite', (shared) =>
                 const security = sql`SELECT relrowsecurity AS enabled, relforcerowsecurity AS forced, (SELECT count(*)::int FROM pg_policy p WHERE p.polrelid = c.oid) AS policies FROM pg_class c WHERE c.oid = 'accounts'::regclass`;
                 yield* Database.make({ tables: [scoped] }).reconcile();
                 const left = yield* Database.make({ tables: [unscoped] }).reconcile();
-                const kept = yield* security;
+                const retained = yield* security;
                 const retired = yield* Database.make({ tables: [unguarded] }).reconcile();
-                assert.deepStrictEqual({ left: left.policies, kept, retired: retired.policies, lifted: yield* security }, { left: [{ table: 'accounts', name: 'accounts_tenant' }], kept: [{ enabled: 1, forced: 1, policies: 1 }], retired: [], lifted: [{ enabled: 0, forced: 0, policies: 0 }] });
+                assert.deepStrictEqual({ left: left.policies, retained, retired: retired.policies, lifted: yield* security }, { left: [{ table: 'accounts', name: 'accounts_tenant' }], retained: [{ enabled: 1, forced: 1, policies: 1 }], retired: [], lifted: [{ enabled: 0, forced: 0, policies: 0 }] });
             }),
         );
 

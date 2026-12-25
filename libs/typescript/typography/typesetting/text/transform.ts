@@ -31,23 +31,23 @@ type Unit = { readonly text: string; readonly span: Span; readonly locale: Local
 
 const decomposed = (point: number) => String.fromCodePoint(point).normalize('NFKD');
 const decomposes = (point: number) => decomposed(point) !== String.fromCodePoint(point);
-const edit = (given: readonly Piece[]) => {
-    const pieces = given.filter(({ source }) => source.length > 0);
-    const [end, offsets] = Array.mapAccum(pieces, 0, (at, { source, text }) => [at + text.length, Array.makeBy(source.length, (unit) => at + Number.clamp(unit, { minimum: 0, maximum: Math.max(0, text.length - 1) }))] as const);
+const edit = (edits: readonly Piece[]) => {
+    const pieces = edits.filter(({ source }) => source.length > 0);
+    const [end, offsets] = Array.mapAccum(pieces, 0, (offset, { source, text }) => [offset + text.length, Array.makeBy(source.length, (unit) => offset + Number.clamp(unit, { minimum: 0, maximum: Math.max(0, text.length - 1) }))] as const);
     const positions = offsets.flat();
-    return { text: pieces.map(Struct.get('text')).join(''), offset: (at: number) => positions[at] ?? end };
+    return { text: pieces.map(Struct.get('text')).join(''), offset: (index: number) => positions[index] ?? end };
 };
 const tile = (text: string, span: Span, pieces: readonly Piece[]): readonly Piece[] => {
-    const kept = (start: number, end: number): Piece => ({ source: Span.between(start, end), text: text.slice(start, end) });
-    const [end, placed] = Array.mapAccum(pieces, span.start, (cursor, piece) => [piece.source.end, [kept(cursor, piece.source.start), piece]] as const);
-    return [...placed.flat(), kept(end, span.end)];
+    const copy = (start: number, end: number): Piece => ({ source: Span.between(start, end), text: text.slice(start, end) });
+    const [end, tiles] = Array.mapAccum(pieces, span.start, (cursor, piece) => [piece.source.end, [copy(cursor, piece.source.start), piece]] as const);
+    return [...tiles.flat(), copy(end, span.end)];
 };
 const aligned = ({ text, span, locale }: Unit, map: (part: string, locale: Locale) => string): readonly Piece[] =>
     Array.match(Span.graphemes(text, span), { onEmpty: Array.empty, onNonEmpty: Array.groupWith((next, head) => CONTEXT.test(next.slice(text)) && CONTEXT.test(head.slice(text))) }).flatMap((group) => {
         const source = Span.hull(group);
         const whole = map(source.slice(text), locale);
         const lengths = group.length === 1 ? [whole.length] : group.map((grapheme) => map(grapheme.slice(text), locale).length);
-        return Number.sumAll(lengths) === whole.length ? Array.mapAccum(Array.zip(group, lengths), 0, (at, [grapheme, length]) => [at + length, { source: grapheme, text: whole.slice(at, at + length) }] as const)[1] : [{ source, text: whole }];
+        return Number.sumAll(lengths) === whole.length ? Array.mapAccum(Array.zip(group, lengths), 0, (offset, [grapheme, length]) => [offset + length, { source: grapheme, text: whole.slice(offset, offset + length) }] as const)[1] : [{ source, text: whole }];
     });
 const widths = Function.memoize((data: CodePointMapData8): ReadonlyMap<string, string> => {
     const variants = [EastAsianWidth.Fullwidth, EastAsianWidth.Halfwidth].flatMap((width) =>
@@ -55,9 +55,9 @@ const widths = Function.memoize((data: CodePointMapData8): ReadonlyMap<string, s
             .filter(decomposes)
             .map((point) => ({ point, width })),
     );
-    const held = new Set(variants.map(Struct.get('point')));
+    const widthPoints = new Set(variants.map(Struct.get('point')));
     const compatibility = Map.groupBy(
-        Array.fromIterable(CodePointSetData.createChangesWhenNfkcCasefolded().iterRanges()).filter((point) => decomposes(point) && !held.has(point)),
+        Array.fromIterable(CodePointSetData.createChangesWhenNfkcCasefolded().iterRanges()).filter((point) => decomposes(point) && !widthPoints.has(point)),
         decomposed,
     );
     return new Map(
@@ -99,11 +99,11 @@ const CASES = {
 const POINTS = { fullWidth: () => widths(EAST_ASIAN_WIDTHS), fullSizeKana: () => KANA } as const satisfies Record<Exclude<keyof CharacterStyle['transform'], 'case'>, () => ReadonlyMap<string, string>>;
 const COLLAPSES = {
     collapse: (run, before, after) => {
-        const spaced = [before, after].some((character = '') => {
+        const hasSpacedNeighbor = [before, after].some((character = '') => {
             const point = character.codePointAt(0) ?? 0;
             return !JOINED.has(EastAsianWidth.forChar(point)) || Script.forChar(point) === Script.Hangul;
         });
-        return before === undefined || after === undefined || (run.includes('\n') && (!spaced || [before, after].includes('\u{200B}'))) ? '' : ' ';
+        return before === undefined || after === undefined || (run.includes('\n') && (!hasSpacedNeighbor || [before, after].includes('\u{200B}'))) ? '' : ' ';
     },
     'preserve-breaks': (run, before, after) => (run.includes('\n') || before === undefined || after === undefined ? run.replaceAll(/[^\n]/gv, '') : ' '),
     discard: () => '',
@@ -138,7 +138,7 @@ const TextTransform = {
                 text,
                 Span.of(text),
                 units.flatMap(({ span, style: { transform, language = Option.none(), numberingSystem = Option.none() } }) => {
-                    const cased = CASES[transform.case]({ text, span, locale: Option.match(language, { onNone: () => Locale.unknown(), onSome: Locale.fromString }), capitals });
+                    const casePieces = CASES[transform.case]({ text, span, locale: Option.match(language, { onNone: () => Locale.unknown(), onSome: Locale.fromString }), capitals });
                     const maps = [
                         ...Struct.keys(POINTS)
                             .filter((key) => transform[key])
@@ -150,8 +150,8 @@ const TextTransform = {
                     ];
                     const remapped = (part: string) => [...part].map((character) => maps.reduce((current, map) => map(current), character)).join('');
                     return maps.length === 0
-                        ? cased
-                        : cased.flatMap((piece) => {
+                        ? casePieces
+                        : casePieces.flatMap((piece) => {
                               const mapped = remapped(piece.text);
                               return mapped.length === piece.text.length || piece.text.length !== piece.source.length
                                   ? [{ source: piece.source, text: mapped }]

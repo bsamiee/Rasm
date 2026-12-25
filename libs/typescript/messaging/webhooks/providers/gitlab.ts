@@ -7,7 +7,7 @@ import { HeaderScheme } from '#/signing/header-scheme';
 const isSigningToken = (secret: Redacted.Redacted<string>) => Redacted.value(secret).startsWith('whsec_');
 
 const GitLab = Endpoint.make({
-    scheme: HeaderScheme.firstOf({ scheme: HeaderScheme.standard, holds: isSigningToken }, { scheme: HeaderScheme.token('x-gitlab-token', { id: { header: 'x-gitlab-event-uuid' } }), holds: (secret) => !isSigningToken(secret) }),
+    scheme: HeaderScheme.firstOf({ scheme: HeaderScheme.standard, accepts: isSigningToken }, { scheme: HeaderScheme.token('x-gitlab-token', { id: { header: 'x-gitlab-event-uuid' } }), accepts: (secret) => !isSigningToken(secret) }),
     payload: Schema.JsonObject,
     maxBodySize: '25 MiB',
     eventType: (_, headers) => headers['x-gitlab-event'],

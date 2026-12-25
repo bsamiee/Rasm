@@ -1,5 +1,7 @@
 using System.Collections.Concurrent;
 using System.Drawing;
+using System.Runtime.InteropServices;
+using System.Runtime.Versioning;
 using Darkroom.Looks;
 using Darkroom.Output;
 using Darkroom.Queue.Frames;
@@ -197,6 +199,7 @@ public sealed class NightTests(Fixtures fixtures) {
     }
 
     [Fact]
+    [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.OSX))]
     public async Task AStoppedSunStudyReopensAtTheFirstMissingMinuteWithoutReplacingItsFirstPrint() {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
         DirectoryInfo folder = await fixtures.TakeAsync(Fixtures.Folder);
@@ -206,7 +209,7 @@ public sealed class NightTests(Fixtures fixtures) {
         (RenderQueue queue, Guid sphere) = await RhinoHost.RunAsync((
             from scene in IO.lift(() => {
                 using AnimationProperties animation = doc.AnimationProperties;
-                animation.CaptureType = AnimationProperties.CaptureTypes.Turntable;
+                animation.CaptureType = AnimationProperties.CaptureTypes.DaySunStudy;
                 RhinoView active = Assert.IsType<RhinoView>(doc.Views.ActiveView, exactMatch: false);
                 animation.ViewportName = active.ActiveViewport.Name;
                 animation.FrameCount = 36;

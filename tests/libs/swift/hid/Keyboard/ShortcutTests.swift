@@ -43,7 +43,7 @@ struct ShortcutTests {
 
     @Test func listsTheShortcutsTheSystemHasEnabled() throws {
         let entry = { (enabled: Bool, code: Int?, modifiers: Int?) -> [String: Any] in
-            let fields: [String: Any?] = [kHISymbolicHotKeyEnabled: enabled, kHISymbolicHotKeyCode: code, kHISymbolicHotKeyModifiers: modifiers]
+            let fields: [String: Any?] = [kHISymbolicHotKeyEnabled: enabled, kHISymbolicHotKeyCode: code.map(NSNumber.init(value:)), kHISymbolicHotKeyModifiers: modifiers]
             return fields.compactMapValues { field in field }
         }
         let readable = [entry(true, kVK_Tab, cmdKey), entry(false, nil, nil)]

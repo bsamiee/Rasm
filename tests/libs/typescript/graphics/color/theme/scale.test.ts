@@ -8,7 +8,6 @@ import { deviations } from '#/deviations';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const WHITE = Color.of(spaces.sRGB, [1, 1, 1]);
 const TARGETS = [{ WCAG21: 3 }, { WCAG21: 4.5 }, { WCAG21: 7 }] as const;
 const SEED = Color.of(spaces.OKLCH, [0.6, 0.16, 250]);
 
@@ -16,10 +15,10 @@ const SEED = Color.of(spaces.OKLCH, [0.6, 0.16, 250]);
 
 describe(ColorScale, () => {
     it('stops where its seed first meets each contrast, turning hue with lightness', () => {
-        const { stops } = ColorScale.solve(SEED, { backdrops: [WHITE], targets: TARGETS, shift: 10 }).pipe(Result.getOrThrow);
+        const { stops } = ColorScale.solve(SEED, { backdrops: [Color.white], targets: TARGETS, shift: 10 }).pipe(Result.getOrThrow);
         assert.deepStrictEqual(
             deviations(
-                stops.map((stop) => stop.contrast(WHITE)),
+                stops.map((stop) => stop.contrast(Color.white)),
                 TARGETS.map(({ WCAG21 }) => WCAG21),
                 1e-2,
             ),
@@ -41,28 +40,28 @@ describe(ColorScale, () => {
 
     it('finds no stop for a contrast past its last', () => {
         assert.deepStrictEqual(
-            ColorScale.solve(SEED, { backdrops: [WHITE], targets: TARGETS })
+            ColorScale.solve(SEED, { backdrops: [Color.white], targets: TARGETS })
                 .pipe(Result.getOrThrow)
-                .at({ WCAG21: 8 }),
+                .findStop({ WCAG21: 8 }),
             Option.none(),
         );
     });
 
     it('finds each of its stops again by the contrast it was solved for, through the glare of its viewer', () => {
-        const scale = ColorScale.solve(SEED, { backdrops: [WHITE], targets: TARGETS, viewing: ViewingConditions.make({ ...ViewingConditions.srgb, glare: 0.1 }) }).pipe(Result.getOrThrow);
+        const scale = ColorScale.solve(SEED, { backdrops: [Color.white], targets: TARGETS, viewing: ViewingConditions.make({ ...ViewingConditions.srgb, glare: 0.1 }) }).pipe(Result.getOrThrow);
         assert.deepStrictEqual(
-            TARGETS.map((level) => scale.at(level)),
+            TARGETS.map((requirement) => scale.findStop(requirement)),
             scale.stops.map(Option.some),
         );
     });
 
     it('refuses a contrast no tone reaches, with the tone that comes closest', () => {
-        const { reason, closest } = ColorScale.solve(SEED, { backdrops: [WHITE], targets: [{ WCAG21: 22 }] }).pipe(Result.flip, Result.getOrThrow);
+        const { reason, closest } = ColorScale.solve(SEED, { backdrops: [Color.white], targets: [{ WCAG21: 22 }] }).pipe(Result.flip, Result.getOrThrow);
         assert.deepStrictEqual([reason._tag, closest?.toHex()], ['Unsolved', '#000000']);
     });
 
     it('keeps a gray seed gray', () => {
-        const { stops } = ColorScale.solve(Color.of(spaces.OKLCH, [0.5, 0, null]), { backdrops: [WHITE], targets: TARGETS }).pipe(Result.getOrThrow);
+        const { stops } = ColorScale.solve(Color.of(spaces.OKLCH, [0.5, 0, null]), { backdrops: [Color.white], targets: TARGETS }).pipe(Result.getOrThrow);
         assert.deepStrictEqual(
             stops.map(({ coords: [, chroma] }) => chroma),
             [0, 0, 0],

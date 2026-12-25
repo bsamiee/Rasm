@@ -15,11 +15,11 @@ import { samplePdf } from '#/sample-pdf';
 
 const OPTIONS = { resolution: 144, languages: [new Intl.Locale('en')] };
 
-const row = (at: number) => Box.make({ x: 120, y: 116 + 48 * at, width: 600, height: 40 });
+const row = (index: number) => Box.make({ x: 120, y: 116 + 48 * index, width: 600, height: 40 });
 
-const line = (text: string, at: number) => [Recognition.Line.make({ confidence: 1, words: [Recognition.Word.make({ text, confidence: 1, quad: Quad.fromBox(row(at)) })] })] as const;
+const line = (text: string, index: number) => [Recognition.Line.make({ confidence: 1, words: [Recognition.Word.make({ text, confidence: 1, quad: Quad.fromBox(row(index)) })] })] as const;
 
-const cell = (text: string, at: number, header: boolean) => Recognition.Cell.make({ row: at - 3, column: 0, rowSpan: 1, columnSpan: 2, header, bounds: row(at), lines: line(text, at) });
+const cell = (text: string, index: number, header: boolean) => Recognition.Cell.make({ row: index - 3, column: 0, rowSpan: 1, columnSpan: 2, header, bounds: row(index), lines: line(text, index) });
 
 const { Block } = Recognition;
 
@@ -35,15 +35,15 @@ const recognizing = (blocks: Recognition['blocks']) => Effect.provideService(Rec
 
 const picture = (width: number, height: number, bottom: number) => `q ${width} 0 0 ${height} 72 ${bottom} cm BI /W 1 /H 1 /CS /G /BPC 8 /F /AHx ID 80> EI Q`;
 
-const marked = (mcid: number) => StructureElement.Content.make({ page: 0, mcid, stream: Option.none() });
+const markedContent = (mcid: number) => StructureElement.Content.make({ page: 0, mcid, stream: Option.none() });
 
 const element = StructureElement.of;
 
 const TREE = element('Document', [
-    element('H1', [marked(0)]),
-    element('H2', [marked(1)]),
-    element('L', [element('LI', [element('LBody', [marked(2)])])]),
-    element('Table', [element('TR', [element('TH', [marked(3)], { attributes: [{ owner: 'Table', values: { Scope: StructureElement.Name.make({ name: 'Column' }), ColSpan: 2 } }] })]), element('TR', [element('TD', [marked(4)], { attributes: [{ owner: 'Table', values: { ColSpan: 2 } }] })])]),
+    element('H1', [markedContent(0)]),
+    element('H2', [markedContent(1)]),
+    element('L', [element('LI', [element('LBody', [markedContent(2)])])]),
+    element('Table', [element('TR', [element('TH', [markedContent(3)], { attributes: [{ owner: 'Table', values: { Scope: StructureElement.Name.make({ name: 'Column' }), ColSpan: 2 } }] })]), element('TR', [element('TD', [markedContent(4)], { attributes: [{ owner: 'Table', values: { ColSpan: 2 } }] })])]),
 ]);
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -81,7 +81,7 @@ describe('autotagging', () => {
                 pdf.findPage(0).put('Contents', pdf.addStream([picture(468, 760, 16), picture(200, 100, 492), picture(200, 100, 292), text('Title', 720), text('Closing', 200)].join('\n'), {}));
             });
             const answer = yield* recognizing([Block.cases.Heading.make({ level: 1, lines: line('Title', 0) }), Block.cases.Figure.make({ lines: line('Plan', 7) })])(autotag(document, OPTIONS));
-            assertSome(yield* StructureElement.read(document), [element('Document', [element('H1', [marked(2)]), element('Figure', [marked(0)], { alt: Option.some('Plan') }), element('Figure', [marked(1)]), element('P', [marked(3)])])]);
+            assertSome(yield* StructureElement.read(document), [element('Document', [element('H1', [markedContent(2)]), element('Figure', [markedContent(0)], { alt: Option.some('Plan') }), element('Figure', [markedContent(1)]), element('P', [markedContent(3)])])]);
             assert.deepStrictEqual(answer, { pages: [0], undescribed: [0] });
         }),
     );

@@ -8,7 +8,7 @@ import { runRule } from '#/run-rule';
 
 const { it } = Workspace;
 
-const installed = (packages: Record.ReadonlyRecord<string, string>) => Record.mapEntries(packages, (version, key) => [`npm:${key}`, { type: 'npm' as const, name: `npm:${key}` as const, data: { packageName: key.replace(/@[^\/@]+$/v, ''), version } }]);
+const npmNodes = (packages: Record.ReadonlyRecord<string, string>) => Record.mapEntries(packages, (version, key) => [`npm:${key}`, { type: 'npm' as const, name: `npm:${key}` as const, data: { packageName: key.replace(/@[^\/@]+$/v, ''), version } }]);
 const unapprovedTag = (sourceProject: string, tag: string) => ({ sourceProject, message: `carries unapproved tag ${tag}, state it as project metadata instead` });
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -20,11 +20,18 @@ describe('workspace', () => {
         await expect(runRule(workspace, workspaceRule, undefined, { files: { 'nx.json': { release: null } }, projects: { lib: { tags: ['unregistered'] } } })).resolves.toStrictEqual([{ file: 'nx.json', message: invalid }, unapprovedTag('lib', 'unregistered')]);
     });
 
+    it('refuses a project by its schema and prints the value', async ({ workspace }) => {
+        const invalid: unknown = expect.stringMatching(/^project\/targets\/build\/cache .*, found "often"$/v);
+        const target: Record<string, unknown> = { executor: 'nx:run-commands', options: { command: 'true' }, cache: 'often' };
+
+        await expect(runRule(workspace, workspaceRule, undefined, { projects: { lib: { targets: { build: target } } } })).resolves.toStrictEqual([{ sourceProject: 'lib', message: invalid }]);
+    });
+
     it('accepts tags nx.json releases by or Nx infers, valid metadata, one Nx version, and release projects nx.json selects', async ({ workspace }) => {
         await expect(
             runRule(workspace, workspaceRule, undefined, {
                 files: { 'nx.json': { parallel: 4, release: { groups: { libraries: { projects: ['tag:release'] }, tools: { projects: 'cli' } } } }, 'libs/lib/package.json': { name: '@test/lib' } },
-                externalNodes: installed({ nx: '24.2.0', '@nx/devkit': '24.2.0', '@nx/conformance': '24.2.0', '@nx/key': '5.0.0', 'nx-cloud': '19.1.0', effect: '4.2.0' }),
+                externalNodes: npmNodes({ nx: '24.2.0', '@nx/devkit': '24.2.0', '@nx/conformance': '24.2.0', '@nx/key': '5.0.0', 'nx-cloud': '19.1.0', effect: '4.2.0' }),
                 projects: { lib: { tags: ['release', 'npm:public'], metadata: { technologies: ['typescript'] } }, cli: { tags: ['npm:private'], release: { version: {} } }, app: { metadata: { platforms: ['darwin'], host: 'rhino' }, release: {} } },
             }),
         ).resolves.toStrictEqual([]);
@@ -50,7 +57,7 @@ describe('workspace', () => {
     it('reports an invalid nx.json, split Nx versions, and release projects nx.json does not select', async ({ workspace }) => {
         const violations = await runRule(workspace, workspaceRule, undefined, {
             files: { 'nx.json': { parallel: 'many', release: { projects: ['tag:release'] } } },
-            externalNodes: installed({ nx: '24.2.0', '@nx/devkit': '24.2.0', '@nx/devkit@24.0.6': '24.0.6', 'create-nx-workspace': '23.0.0', '@nx/key': '5.0.0' }),
+            externalNodes: npmNodes({ nx: '24.2.0', '@nx/devkit': '24.2.0', '@nx/devkit@24.0.6': '24.0.6', 'create-nx-workspace': '23.0.0', '@nx/key': '5.0.0' }),
             projects: { lib: { tags: ['release'] }, app: { release: { version: {} } } },
         });
 

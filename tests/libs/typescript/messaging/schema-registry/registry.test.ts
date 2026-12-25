@@ -29,10 +29,10 @@ const secret = Redacted.make('secret');
 const encryption = { encryption: [FieldEncryptionExecutor], kms: [LocalKmsDriver], config: { secret } };
 
 const changes = {
-    Add: (fields: readonly Column[], _at: number, key: number) => [...fields, { key, name: `f${key}`, earlier: [], wide: false }],
-    Drop: (fields: readonly Column[], at: number) => (fields.length > 1 ? Array.remove(fields, at) : fields),
-    Rename: (fields: readonly Column[], at: number) => fields.map((field, index) => (index === at ? { ...field, name: `${field.name}x`, earlier: [...field.earlier, field.name] } : field)),
-    Widen: (fields: readonly Column[], at: number) => fields.map((field, index) => (index === at ? { ...field, wide: true } : field)),
+    Add: (fields: readonly Column[], _position: number, key: number) => [...fields, { key, name: `f${key}`, earlier: [], wide: false }],
+    Drop: (fields: readonly Column[], position: number) => (fields.length > 1 ? Array.remove(fields, position) : fields),
+    Rename: (fields: readonly Column[], position: number) => fields.map((field, index) => (index === position ? { ...field, name: `${field.name}x`, earlier: [...field.earlier, field.name] } : field)),
+    Widen: (fields: readonly Column[], position: number) => fields.map((field, index) => (index === position ? { ...field, wide: true } : field)),
 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -81,36 +81,36 @@ const overHttp = Registries.pipe(
 const exchange = Effect.fnUntraced(function* <A>(format: SchemaFormat<A>, topic: string, value: A, options?: Parameters<SchemaRegistry['Service']['codec']>[1]) {
     const registry = yield* SchemaRegistry;
     const codec = yield* registry.codec(format, { autoRegisterSchemas: true, subjectNameStrategyType: SubjectNameStrategyType.TOPIC, ...options });
-    const sent = yield* codec.encode(topic, value, { trace: 'held' });
-    assert.deepStrictEqual(yield* codec.decode(topic, sent.payload, sent.headers), value);
-    return sent;
+    const encoded = yield* codec.encode(topic, value, { trace: 'held' });
+    assert.deepStrictEqual(yield* codec.decode(topic, encoded.payload, encoded.headers), value);
+    return encoded;
 });
 
 const lineage = <A>(name: string, formatOf: (columns: readonly Column[]) => SchemaFormat<A>, messageOf: (columns: readonly Column[], values: Readonly<Record<string, number>>) => A) => ({
     name,
-    stated: (columns: readonly Column[]): Pick<SchemaFormat<unknown>, 'info'> => formatOf(columns),
+    formatFor: (columns: readonly Column[]): Pick<SchemaFormat<unknown>, 'info'> => formatOf(columns),
     write: Effect.fnUntraced(function* (columns: readonly Column[], topic: string, values: Readonly<Record<string, number>>) {
         const { encode } = yield* SchemaRegistry.use(({ codec }) => codec(formatOf(columns), { subjectNameStrategyType: SubjectNameStrategyType.TOPIC }));
         return (yield* encode(topic, messageOf(columns, values))).payload;
     }),
     read: Effect.fnUntraced(function* (columns: readonly Column[], topic: string, payload: Uint8Array) {
         const { decode } = yield* SchemaRegistry.use(({ codec }) => codec(formatOf(columns), { subjectNameStrategyType: SubjectNameStrategyType.TOPIC }));
-        const read: unknown = yield* decode(topic, payload);
-        return columns.map(({ name: field }) => [field, Predicate.isObject(read) ? read[field] : undefined]);
+        const decodedRow: unknown = yield* decode(topic, payload);
+        return columns.map(({ name: field }) => [field, Predicate.isObject(decodedRow) ? decodedRow[field] : undefined]);
     }),
 });
 
 const encodeBody = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 const respond = Effect.fnUntraced(function* (answer: (path: string, requestCount: number, body: string) => { readonly status?: number; readonly body: unknown } | undefined) {
     const requests = yield* Ref.make(Array.empty<{ readonly path: string; readonly authorization: string | undefined; readonly headers: IncomingHttpHeaders; readonly body: string }>());
-    const abandoned = yield* Deferred.make<string>();
+    const abandonedPath = yield* Deferred.make<string>();
     const run = yield* FiberSet.makeRuntime<never>();
     const handle = Effect.fnUntraced(function* (request: IncomingMessage, response: ServerResponse) {
         const { url = '', headers } = request;
         const body = yield* Effect.promise(() => text(request));
         const earlier = yield* Ref.getAndUpdate(requests, Array.append({ path: url, authorization: headers.authorization, headers, body }));
-        const answered = answer(url, earlier.filter(({ path }) => path === url).length, body);
-        yield* answered === undefined ? Effect.promise((signal) => once(response, 'close', { signal })).pipe(Effect.andThen(Deferred.succeed(abandoned, url))) : Effect.sync(() => response.writeHead(answered.status ?? 200, { 'content-type': 'application/json' }).end(encodeBody(answered.body)));
+        const reply = answer(url, earlier.filter(({ path }) => path === url).length, body);
+        yield* reply === undefined ? Effect.promise((signal) => once(response, 'close', { signal })).pipe(Effect.andThen(Deferred.succeed(abandonedPath, url))) : Effect.sync(() => response.writeHead(reply.status ?? 200, { 'content-type': 'application/json' }).end(encodeBody(reply.body)));
     });
     const server = yield* Effect.acquireDisposable(
         Effect.sync(() =>
@@ -121,7 +121,7 @@ const respond = Effect.fnUntraced(function* (answer: (path: string, requestCount
     );
     yield* Effect.promise((signal) => once(server.listen(0, '127.0.0.1'), 'listening', { signal }));
     const { port } = yield* Schema.decodeUnknownEffect(Schema.Struct({ port: Schema.Port }))(server.address());
-    return { requests: Ref.get(requests), abandoned: Deferred.await(abandoned), url: new URL(`http://127.0.0.1:${port}`) };
+    return { requests: Ref.get(requests), abandonedPath: Deferred.await(abandonedPath), url: new URL(`http://127.0.0.1:${port}`) };
 });
 const connect = (options: Parameters<typeof SchemaRegistry.layer>[0]) => Config.succeed(options).pipe(SchemaRegistry.layerConfig, Layer.provide(FetchHttpClient.layer), Layer.build, Effect.map(Context.get(SchemaRegistry)));
 
@@ -170,7 +170,7 @@ const avro = new AvroSchemaFormat(Stock, {
     },
 });
 const json = new JsonSchemaFormat(Order, { metadata });
-const row = <A>(name: string, format: SchemaFormat<A>, { value, ...stated }: { readonly record: string; readonly value: A; readonly body: string }) => ({ name, format, ...stated, send: (topic: string, options?: Parameters<SchemaRegistry['Service']['codec']>[1]) => exchange(format, topic, value, options) });
+const row = <A>(name: string, format: SchemaFormat<A>, { value, ...rowFields }: { readonly record: string; readonly value: A; readonly body: string }) => ({ name, format, ...rowFields, send: (topic: string, options?: Parameters<SchemaRegistry['Service']['codec']>[1]) => exchange(format, topic, value, options) });
 const records = [
     row('Avro', avro, { record: 'audit.Stock', value: stock, body: '1206772d390a736f757468' }),
     row('JSON', json, { record: 'Order', value: { sku: 'p-9', quantity: 15 }, body: new TextEncoder().encode('{"sku":"p-9","quantity":"15"}').toHex() }),
@@ -192,9 +192,9 @@ const exchanges = (methods: Vitest.MethodsNonLive<SchemaRegistry>) => {
 
     methods.effect.each(records)(
         'names the subject of a record strategy after the record $name states',
-        Effect.fnUntraced(function* ({ name, record: stated, send }) {
+        Effect.fnUntraced(function* ({ name, record: recordName, send }) {
             yield* send(`named-${name}`, { subjectNameStrategyType: SubjectNameStrategyType.TOPIC_RECORD });
-            assert.deepStrictEqual(yield* SchemaRegistry.use(({ call }) => call(`named-${name}-${stated}`, (client, subject) => client.getAllVersions(subject))), [1]);
+            assert.deepStrictEqual(yield* SchemaRegistry.use(({ call }) => call(`named-${name}-${recordName}`, (client, subject) => client.getAllVersions(subject))), [1]);
         }),
     );
 
@@ -274,7 +274,7 @@ layer(Registries.layer)('Registries', (server) => {
             }),
         );
 
-        lineages.forEach(({ name, stated, write, read }) => {
+        lineages.forEach(({ name, formatFor, write, read }) => {
             methods.effect.prop(
                 `reads each ${name} message in the columns of every later schema the registry calls compatible`,
                 { steps: Arbitrary.array(Arbitrary.schema(Step), { maxLength: 8 }) },
@@ -284,7 +284,7 @@ layer(Registries.layer)('Registries', (server) => {
                     const subject = `${topic}-value`;
                     const first: readonly Column[] = [{ key: 0, name: 'f0', earlier: [], wide: false }];
                     yield* call(subject, (client) => client.updateConfig(subject, { compatibility: Compatibility.BACKWARD_TRANSITIVE }));
-                    yield* register(subject, stated(first));
+                    yield* register(subject, formatFor(first));
                     const { versions, log } = yield* Effect.reduce(
                         [...steps, Step.cases.Write.make({ writer: 0, seed: 7 })],
                         (): { readonly versions: Array.NonEmptyReadonlyArray<readonly Column[]>; readonly log: readonly { readonly version: number; readonly values: ReadonlyMap<number, number>; readonly payload: Uint8Array }[] } => ({ versions: [first], log: [] }),
@@ -293,7 +293,7 @@ layer(Registries.layer)('Registries', (server) => {
                                 Evolve: Effect.fnUntraced(function* ({ field, change }) {
                                     const latest = Array.lastNonEmpty(state.versions);
                                     const next = changes[change](latest, field % latest.length, state.versions.length);
-                                    return (yield* isCompatible(subject, stated(next))) ? yield* Effect.as(register(subject, stated(next)), { ...state, versions: Array.append(state.versions, next) }) : state;
+                                    return (yield* isCompatible(subject, formatFor(next))) ? yield* Effect.as(register(subject, formatFor(next)), { ...state, versions: Array.append(state.versions, next) }) : state;
                                 }),
                                 Write: Effect.fnUntraced(function* ({ writer, seed }) {
                                     const version = writer % state.versions.length;
@@ -325,14 +325,14 @@ layer(Registries.layer)('Registries', (server) => {
             Effect.fnUntraced(function* () {
                 const { register, codec, call } = yield* SchemaRegistry;
                 const references = [{ name: 'shop.Money', subject: 'money-value', version: 1 }];
-                const priced = <S extends Schema.Top>(message: S, ...added: readonly { readonly name: string; readonly type: string; readonly default: string }[]) =>
+                const pricedFormat = <S extends Schema.Top>(message: S, ...added: readonly { readonly name: string; readonly type: string; readonly default: string }[]) =>
                     new AvroSchemaFormat(message, { references, definition: { type: 'record', name: 'Priced', namespace: 'shop', fields: [{ name: 'sku', type: 'string' }, { name: 'price', type: 'shop.Money' }, ...added] } });
                 yield* register('money-value', new AvroSchemaFormat(Schema.Unknown, { definition: { type: 'record', name: 'Money', namespace: 'shop', fields: [{ name: 'cents', type: 'long' }] } }));
                 const value = { sku: 'w-9', price: { cents: 250 } };
-                const { payload } = yield* exchange(priced(Priced), 'priced', value);
+                const { payload } = yield* exchange(pricedFormat(Priced), 'priced', value);
                 assert.deepStrictEqual((yield* call('priced-value', (client, subject) => client.getLatestSchemaMetadata(subject))).references, references);
-                const later = yield* codec(priced(Schema.Struct({ ...Priced.fields, note: Schema.String }), { name: 'note', type: 'string', default: 'none' }));
-                assert.deepStrictEqual(yield* later.decode('priced', payload), { ...value, note: 'none' });
+                const laterCodec = yield* codec(pricedFormat(Schema.Struct({ ...Priced.fields, note: Schema.String }), { name: 'note', type: 'string', default: 'none' }));
+                assert.deepStrictEqual(yield* laterCodec.decode('priced', payload), { ...value, note: 'none' });
             }),
         );
 
@@ -386,14 +386,14 @@ layer(Registries.layer)('Registries', (server) => {
     );
 
     server.effect.each([
-        { name: 'registered', at: 'confluent' as const, options: { autoRegisterSchemas: true }, schema: sealed },
-        { name: 'known', at: 'confluent' as const, options: {}, schema: sealed },
-        { name: 'latest', at: 'confluent' as const, options: { useLatestVersion: true }, schema: sealed },
-        { name: 'foreign', at: 'redpanda' as const, options: { useLatestVersion: true }, schema: cleartext },
+        { name: 'registered', registryName: 'confluent' as const, options: { autoRegisterSchemas: true }, schema: sealed },
+        { name: 'known', registryName: 'confluent' as const, options: {}, schema: sealed },
+        { name: 'latest', registryName: 'confluent' as const, options: { useLatestVersion: true }, schema: sealed },
+        { name: 'foreign', registryName: 'redpanda' as const, options: { useLatestVersion: true }, schema: cleartext },
     ])(
-        'refuses to write under a $name schema $at holds without the rules of its format, and reads what was sent in clear',
-        Effect.fnUntraced(function* ({ name, at, options, schema }) {
-            const { [at]: url } = yield* Registries;
+        'refuses to write under a $name schema $registryName holds without the rules of its format, and reads what was sent in clear',
+        Effect.fnUntraced(function* ({ name, registryName, options, schema }) {
+            const { [registryName]: url } = yield* Registries;
             const { register, codec } = yield* SchemaRegistry.make({ urls: [url], rules: encryption, retrySchedule: Schedule.recurs(0) }).pipe(Effect.provide(FetchHttpClient.layer));
             yield* register(`${name}-value`, schema);
             const { encode, decode } = yield* codec(sealed, { ...options, subjectNameStrategyType: SubjectNameStrategyType.TOPIC });
@@ -409,24 +409,24 @@ layer(Registries.layer)('Registries', (server) => {
 const cluster = { logicalCluster: 'lsrc-1', identityPoolIds: ['pool-1', 'pool-2'] };
 
 it.live.each([
-    { credentials: () => ({ _tag: 'Basic' as const, username: 'reader', password: secret }), signed: 'Basic cmVhZGVyOnNlY3JldA==', granted: undefined },
-    { credentials: () => ({ _tag: 'Token' as const, token: secret }), signed: 'Bearer secret', granted: undefined },
-    { credentials: (issuer: URL) => ({ _tag: 'OAuth' as const, issuer, clientId: 'app', clientSecret: secret, scope: 'schemas' }), signed: 'Bearer granted', granted: { path: '/token', authorization: 'Basic YXBwOnNlY3JldA==', body: 'grant_type=client_credentials&scope=schemas' } },
-    { credentials: (issuer: URL) => ({ _tag: 'AzureManagedIdentity' as const, issuer, parameters: { resource: 'api://registry' } }), signed: 'Bearer granted', granted: { path: '/token?resource=api%3A%2F%2Fregistry', authorization: undefined, body: '' } },
+    { credentials: () => ({ _tag: 'Basic' as const, username: 'reader', password: secret }), authorizationHeader: 'Basic cmVhZGVyOnNlY3JldA==', grantRequest: undefined },
+    { credentials: () => ({ _tag: 'Token' as const, token: secret }), authorizationHeader: 'Bearer secret', grantRequest: undefined },
+    { credentials: (issuer: URL) => ({ _tag: 'OAuth' as const, issuer, clientId: 'app', clientSecret: secret, scope: 'schemas' }), authorizationHeader: 'Bearer granted', grantRequest: { path: '/token', authorization: 'Basic YXBwOnNlY3JldA==', body: 'grant_type=client_credentials&scope=schemas' } },
+    { credentials: (issuer: URL) => ({ _tag: 'AzureManagedIdentity' as const, issuer, parameters: { resource: 'api://registry' } }), authorizationHeader: 'Bearer granted', grantRequest: { path: '/token?resource=api%3A%2F%2Fregistry', authorization: undefined, body: '' } },
 ])(
-    'signs each request with the credentials behind $signed, asking an issuer for its token once',
-    Effect.fnUntraced(function* ({ credentials, signed, granted }) {
+    'signs each request with the credentials behind $authorizationHeader, asking an issuer for its token once',
+    Effect.fnUntraced(function* ({ credentials, authorizationHeader, grantRequest }) {
         const { requests, url } = yield* respond((path) => ({ body: path.startsWith('/token') ? { access_token: 'granted', expires_in: '3600' } : { id: 431 } }));
         const { register } = yield* connect({ urls: [url], cluster, credentials: credentials(new URL('/token', url)) });
         yield* Effect.all([register('river/ledger', initial, { normalize: true }), register('lake', initial)], { concurrency: 'unbounded' });
-        const seen = (yield* requests).map(({ path, authorization, body, headers }) => ({ path, authorization, body, sent: [headers['target-sr-cluster'], headers['confluent-identity-pool-id']] }));
+        const requestLog = (yield* requests).map(({ path, authorization, body, headers }) => ({ path, authorization, body, identityHeaders: [headers['target-sr-cluster'], headers['confluent-identity-pool-id']] }));
         assert.deepStrictEqual(
-            seen.filter(({ path }) => path.startsWith('/token')),
-            Array.fromNullishOr(granted).map((grant) => ({ ...grant, sent: [undefined, undefined] })),
+            requestLog.filter(({ path }) => path.startsWith('/token')),
+            Array.fromNullishOr(grantRequest).map((grant) => ({ ...grant, identityHeaders: [undefined, undefined] })),
         );
         assert.sameDeepMembers(
-            seen.filter(({ path }) => path.startsWith('/subjects')).map(({ body: _, ...rest }) => rest),
-            ['/subjects/river%2Fledger/versions?normalize=true', '/subjects/lake/versions?normalize=false'].map((path) => ({ path, authorization: signed, sent: ['lsrc-1', 'pool-1,pool-2'] })),
+            requestLog.filter(({ path }) => path.startsWith('/subjects')).map(({ body: _, ...rest }) => rest),
+            ['/subjects/river%2Fledger/versions?normalize=true', '/subjects/lake/versions?normalize=false'].map((path) => ({ path, authorization: authorizationHeader, identityHeaders: ['lsrc-1', 'pool-1,pool-2'] })),
         );
     }),
 );
@@ -502,10 +502,10 @@ it.live(
 it.live(
     'ends the request of a call that is interrupted',
     Effect.fnUntraced(function* () {
-        const { abandoned, url } = yield* respond(() => undefined);
+        const { abandonedPath, url } = yield* respond(() => undefined);
         const { register } = yield* connect({ urls: [url] });
         assertNone(yield* register('ledger', initial).pipe(Effect.timeoutOption('100 millis')));
-        assert.strictEqual(yield* abandoned, '/subjects/ledger/versions?normalize=false');
+        assert.strictEqual(yield* abandonedPath, '/subjects/ledger/versions?normalize=false');
     }),
 );
 

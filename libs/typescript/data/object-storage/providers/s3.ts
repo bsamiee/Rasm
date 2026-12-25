@@ -104,8 +104,9 @@ const S3 = ObjectStorage.driver(
                     },
                 ),
             list: {
+                limit: MAX_KEYS,
                 entries: ({ prefix, delimiter }, pageSize) =>
-                    Effect.map(Effect.abortSignal, (abortSignal) => Stream.fromAsyncIterable(paginateListObjectsV2({ client, stopOnSameToken: true, pageSize: Math.min(pageSize, MAX_KEYS) }, { Bucket: bucket, Prefix: prefix, Delimiter: delimiter }, { abortSignal }), classify)).pipe(
+                    Effect.map(Effect.abortSignal, (abortSignal) => Stream.fromAsyncIterable(paginateListObjectsV2({ client, stopOnSameToken: true, pageSize }, { Bucket: bucket, Prefix: prefix, Delimiter: delimiter }, { abortSignal }), classify)).pipe(
                         Stream.unwrap,
                         Stream.map(({ Contents = [], CommonPrefixes = [] }) => [...Contents.flatMap(({ Key, ...properties }) => (Key === undefined ? [] : [toObjectInfo(Key, properties)])), ...CommonPrefixes.map(Struct.get('Prefix')).filter(Predicate.isNotUndefined)]),
                         Stream.flattenIterable,
@@ -147,7 +148,7 @@ const S3 = ObjectStorage.driver(
                         ? request((options) => client.send(new DeleteObjectCommand({ Bucket: bucket, Key: Array.headNonEmpty(keys) }), options))
                         : Effect.flatMap(
                               request((options) => client.send(new DeleteObjectsCommand({ Bucket: bucket, Delete: { Objects: keys.map((Key) => ({ Key })), Quiet: true } }), options)),
-                              ({ Errors = [] }) => Effect.forEach(Errors, (refused) => Effect.fail({ ...classify(refused), key: refused.Key }), { discard: true }),
+                              ({ Errors = [] }) => Effect.forEach(Errors, (failure) => Effect.fail({ ...classify(failure), key: failure.Key }), { discard: true }),
                           ),
             },
             abortUpload: (Key, UploadId) => request((options) => client.send(new AbortMultipartUploadCommand({ Bucket: bucket, Key, UploadId }), options)),

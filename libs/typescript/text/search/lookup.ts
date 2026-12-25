@@ -10,16 +10,16 @@ const lookup = <A>(
 ): Effect.Effect<A, SearchError> => {
     const all = Array.fromIterable(candidates).map((candidate) => ({ candidate, candidateNames: names(candidate) }));
     const tests = name === undefined ? [Function.constTrue] : [(candidateName: string) => candidateName === name, (candidateName: string) => matcher.equivalence(candidateName, name)];
-    const found = Array.findFirst(tests, (test) =>
+    const matches = Array.findFirst(tests, (test) =>
         Option.liftPredicate(
             all.filter(({ candidateNames }) => candidateNames.some(test)),
             Array.isReadonlyArrayNonEmpty,
         ),
     ).pipe(Option.getOrElse(Array.empty<(typeof all)[number]>));
     const firstNames = (rows: typeof all) => rows.map(({ candidateNames }) => Array.headNonEmpty(candidateNames));
-    return Predicate.isTupleOf(found, 1)
-        ? Effect.succeed(found[0].candidate)
-        : Effect.failSync(() => (found.length === 0 ? SearchError.of({ _tag: 'Missing' }, subject, undefined, { query: name, candidates: Array.dedupe(firstNames(all)) }) : SearchError.of({ _tag: 'Ambiguous' }, subject, undefined, { query: name, candidates: firstNames(found) })));
+    return Predicate.isTupleOf(matches, 1)
+        ? Effect.succeed(matches[0].candidate)
+        : Effect.failSync(() => (matches.length === 0 ? SearchError.of({ _tag: 'Missing' }, subject, undefined, { query: name, candidates: Array.dedupe(firstNames(all)) }) : SearchError.of({ _tag: 'Ambiguous' }, subject, undefined, { query: name, candidates: firstNames(matches) })));
 };
 
 // --- [EXPORTS] -------------------------------------------------------------------------

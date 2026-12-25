@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import plugin from '@rasm/nx-rhino';
-import { packYak } from '@rasm/nx-rhino/executors/pack/executor';
+import { packExecutor } from '@rasm/nx-rhino/executors/pack/executor';
 import { matchError } from '@rasm/testing-nx/match-error';
 import { Workspace } from '@rasm/testing-nx/workspace';
 import { Formatter } from 'effect';
@@ -15,7 +15,7 @@ const arches = manifest('Arches', '0.1.0');
 
 const it = Workspace.it.extend('pack', ({ workspace }) => {
     const graph = { nodes: { Arches: { name: 'Arches', type: 'app', data: { root: '.' } } }, dependencies: {} } as const;
-    return (platform = 'any') => packYak({ source: 'out/publish', outputPath: 'out/package', platform }, workspace.context({ graph, project: 'Arches', target: 'pack' }));
+    return (platform = 'any') => packExecutor({ source: 'out/publish', outputPath: 'out/package', platform }, workspace.context({ graph, project: 'Arches', target: 'pack' }));
 });
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -48,7 +48,7 @@ describe('pack executor', () => {
             .write({ 'rhino/Marker.csproj': rhinoPlugIn(), 'rhino/project.json': Formatter.formatJson({ name: 'Marker', targets: { build: { executor: 'nx:noop', outputs: ['{workspaceRoot}/out/publish'] } } }), 'out/publish/manifest.yml': manifest('Marker', '1.2.3'), 'out/publish/Marker.rhp': 'plug-in' })
             .graph(plugin, { outputPath: 'out/package' });
 
-        await workspace.execute(packYak, { graph, project: 'Marker', target: 'pack' });
+        await workspace.execute(packExecutor, { graph, project: 'Marker', target: 'pack' });
 
         expect(readFileSync(join(workspace.root, 'out/package/marker-1.2.3-any-any.yak'), 'utf-8')).toBe('./Marker.rhp\n./manifest.yml\n');
     });

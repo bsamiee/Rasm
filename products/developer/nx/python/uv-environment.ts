@@ -1,0 +1,49 @@
+import { posix, resolve } from 'node:path';
+import process from 'node:process';
+import { hashArray } from '@nx/devkit';
+import { NxWorkspace } from '@rasm/nx/workspace';
+import { runProcess } from '@rasm/process/run';
+import { type Array, Effect, type Record, Schema, UndefinedOr } from 'effect';
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+const INTERPRETER = ['UV_PYTHON', 'UV_PYTHON_ARCH', 'UV_PYTHON_PREFERENCE'] as const;
+const COMPILER = ['CC', 'CXX', 'SDKROOT', 'MACOSX_DEPLOYMENT_TARGET', 'CMAKE_PREFIX_PATH', 'CPATH', 'HDF5_DIR', 'PKG_CONFIG_PATH', 'CFLAGS', 'CPPFLAGS', 'CXXFLAGS', 'LDFLAGS'] as const;
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+class UvEnvironment extends Schema.Opaque<UvEnvironment>()(
+    Schema.Struct({
+        project: Schema.NonEmptyString.annotate({ description: 'Folder of the uv workspace, relative to the Nx workspace root' }),
+        selection: Schema.Array(Schema.String).annotate({ description: 'uv run options naming the packages and groups to install' }),
+        environment: Schema.optionalKey(Schema.NonEmptyString).annotate({ description: 'Folder keeping this selection installed for each toolchain, relative to the Nx workspace root. Without it each run installs its own' }),
+        compiled: Schema.Array(NxWorkspace.Platform)
+            .annotate({ description: 'Platforms where installing this selection builds a source distribution and reads compiler variables', default: [] })
+            .pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
+        locked: Schema.Boolean.annotate({ description: 'Fails the run where uv.lock no longer matches the manifests', default: false }).pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))),
+    }),
+) {
+    static readonly compilerVariables: readonly string[] = COMPILER;
+    static readonly path = ({ environment, compiled }: Pick<UvEnvironment, 'environment' | 'compiled'>, env?: Record.ReadonlyRecord<string, string>): string | undefined =>
+        UndefinedOr.map(environment, (folder) => posix.join(folder, hashArray((compiled.some((system) => system === process.platform) ? [...INTERPRETER, ...COMPILER] : INTERPRETER).map((name) => env?.[name] ?? process.env[name] ?? ''))));
+    static readonly sync = (selected: UvEnvironment, { root, env, stdio = 'pipe' }: { readonly root: string; readonly env?: Record.ReadonlyRecord<string, string>; readonly stdio?: 'inherit' | 'pipe' }) =>
+        UndefinedOr.match(UvEnvironment.path(selected, env), {
+            onUndefined: () => Effect.void,
+            onDefined: (folder) =>
+                Effect.asVoid(
+                    runProcess(['uv', 'sync', selected.locked ? '--locked' : '--frozen', '--no-active', '--project', '.', ...selected.selection], { cwd: resolve(root, selected.project), env: { ...env, UV_PROJECT_ENVIRONMENT: posix.relative(selected.project, folder) }, extendEnv: true, stdout: stdio, stderr: stdio }),
+                ),
+        });
+    static readonly runCommand = (selected: UvEnvironment, cwd: string, env?: Record.ReadonlyRecord<string, string>): { readonly command: Array.NonEmptyReadonlyArray<string>; readonly env: Record.ReadonlyRecord<string, string> } => {
+        const { project, selection, locked } = selected;
+        const projectArgs = ['--no-active', '--project', posix.relative(cwd, project) || '.'];
+        return UndefinedOr.match(UvEnvironment.path(selected, env), {
+            onUndefined: () => ({ command: ['uv', 'run', '--isolated', locked ? '--locked' : '--frozen', ...projectArgs, ...selection], env: {} }),
+            onDefined: (folder) => ({ command: ['uv', 'run', '--no-sync', ...projectArgs], env: { UV_PROJECT_ENVIRONMENT: posix.relative(project, folder) } }),
+        });
+    };
+}
+
+// --- [EXPORTS] -------------------------------------------------------------------------
+
+export { UvEnvironment };

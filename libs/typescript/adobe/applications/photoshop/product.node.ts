@@ -47,16 +47,15 @@ const PhotoshopProduct = {
         const [files, { settings, tools }] = yield* Effect.all([FileSystem.FileSystem, AdobeInstallation]);
         const [shortcutFiles, toolbars] = yield* Effect.all([settings(application, 'Keyboard Shortcuts.psp'), settings(application, 'Toolbar Customization.psp')]);
         const elements = yield* Effect.forEach(shortcutFiles, (file) => files.stream(file).pipe(Stream.pipeThroughChannel(Xml.decode()), Stream.pipeThroughChannel(Xml.elements(['photoshop-keyboard-shortcuts', 'tool'])), Stream.runCollect));
-        const keyed = yield* decodeShortcuts(Array.filter(Array.flatten(elements), ({ attributes }) => Record.has(attributes, 'key')));
+        const keyedTools = yield* decodeShortcuts(Array.filter(Array.flatten(elements), ({ attributes }) => Record.has(attributes, 'key')));
         const groups = yield* Effect.forEach(toolbars, (file) => Effect.flatMap(files.readFile(file), decodeToolbar));
-        const { tools: shipped } = yield* tools(application);
-        const pages = Record.fromIterableWith(HashMap.values(shipped), ({ label = '', help }) => [label, UndefinedOr.map(help, (page) => ({ help: page }))]);
+        const pages = Record.fromIterableWith(HashMap.values((yield* tools(application)).tools), ({ label = '', help }) => [label, UndefinedOr.map(help, (page) => ({ help: page }))]);
         return {
-            ...(yield* tools(application, { stated: Array.map(keyed, ({ attributes: { name, key }, children }) => [key, { label: name, ...pages[name], ...Record.getSomes({ shortcut: Option.flatMap(Array.head(children), decodeShortcut) }) }] as const) })),
+            ...(yield* tools(application, { overrides: Array.map(keyedTools, ({ attributes: { name, key }, children }) => [key, { label: name, ...pages[name], ...Record.getSomes({ shortcut: Option.flatMap(Array.head(children), decodeShortcut) }) }] as const) })),
             toolbar: Array.flatMap(groups, ({ descriptor }) => Array.map(descriptor.tlst, Array.map(Struct.get('toolKey')))),
         };
     }),
-    script: { compiler: new ExtendScript({ around: ({ app, DialogModes }: { readonly app: object; readonly DialogModes: { readonly NO: unknown } }, body, runtime: typeof ScriptRuntime) => runtime.preserve(app, { displayDialogs: DialogModes.NO }, body) }) },
+    script: { compiler: new ExtendScript({ runBody: ({ app, DialogModes }: { readonly app: object; readonly DialogModes: { readonly NO: unknown } }, body, runtime: typeof ScriptRuntime) => runtime.preserve(app, { displayDialogs: DialogModes.NO }, body) }) },
 } as const satisfies AdobeProduct;
 
 // --- [EXPORTS] -------------------------------------------------------------------------

@@ -88,17 +88,17 @@ const LogRecord = {
     setting: <A>(name: string, config: (name: string) => Config.Config<A>) =>
         config(name).pipe(
             Config.option,
-            Config.map((value) => ({ stated: Option.getOrUndefined(value), refused: [] })),
+            Config.map((value) => ({ value: Option.getOrUndefined(value), invalidSettings: [] })),
             Config.orElse((error) =>
                 Config.String(name).pipe(
                     Config.option,
-                    Config.map((value) => ({ stated: undefined, refused: [{ setting: `log.${name}`, value, error }] })),
+                    Config.map((value) => ({ value: undefined, invalidSettings: [{ setting: `log.${name}`, value, error }] })),
                 ),
             ),
             Config.nested('log'),
         ),
-    warnRefused: (refused: readonly { readonly setting: string; readonly value: Option.Option<string>; readonly error: Config.ConfigError }[] = []) =>
-        Effect.forEach(refused, ({ setting, value, error }) => Effect.logWarning('setting value unrecognized, default kept', Cause.fail(error)).pipe(Effect.annotateLogs({ setting, ...Record.getSomes({ value }) })), { discard: true }),
+    warnInvalidSettings: (invalidSettings: readonly { readonly setting: string; readonly value: Option.Option<string>; readonly error: Config.ConfigError }[] = []) =>
+        Effect.forEach(invalidSettings, ({ setting, value, error }) => Effect.logWarning('setting value unrecognized, default kept', Cause.fail(error)).pipe(Effect.annotateLogs({ setting, ...Record.getSomes({ value }) })), { discard: true }),
     layer: <A, E, R>(
         exporters: Layer.Layer<A, E, R>,
         {

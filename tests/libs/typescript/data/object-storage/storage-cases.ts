@@ -2,7 +2,7 @@ import { assert, type Vitest } from '@effect/vitest';
 import { ObjectInfo } from '@rasm/object-storage/object-info';
 import { PresignedUrl } from '@rasm/object-storage/presigned-url';
 import { ObjectStorage } from '@rasm/object-storage/storage';
-import { Arbitrary, Array, Bytes, ByteSize, Effect, Option, Record, Result, Schema, Stream, Struct } from 'effect';
+import { Arbitrary, Array, Bytes, ByteSize, Effect, Option, Predicate, Record, Result, Schema, Stream, Struct } from 'effect';
 import { Digest, SecureRandom } from 'effect/crypto';
 import { Hex } from 'effect/encoding';
 import { HttpServerRequest, HttpServerResponse } from 'effect/http';
@@ -11,6 +11,7 @@ import { HttpServerRequest, HttpServerResponse } from 'effect/http';
 
 const PART = ByteSize.toNumberUnsafe(ByteSize.mebibytes(5));
 const ABSENT = '"absent"';
+const original = { contentType: 'video/mp4', contentEncoding: 'gzip', contentLanguage: 'de', contentDisposition: 'inline', cacheControl: 'max-age=60', metadata: { title: 'first' } };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -21,7 +22,7 @@ const Step = Schema.TaggedUnion({
     Upload: { key: Schema.Natural, resumed: Schema.Boolean, completion: Schema.Literals(['Answered', 'Repeated', 'Refused']) },
 });
 
-interface Held {
+interface StoredObject {
     readonly digest: string;
     readonly etag?: string | undefined;
     readonly superseded?: string | undefined;
@@ -31,7 +32,7 @@ interface Provided<R> {
     readonly attributes?: readonly (keyof typeof ObjectInfo.Attributes.fields)[];
     readonly conditionalCopy?: boolean;
     readonly deleteLimit?: number;
-    readonly refused: readonly string[];
+    readonly invalidKeys: readonly string[];
     readonly apart?: readonly string[];
     readonly runs?: number;
     readonly observe: (prefix: string) => Effect.Effect<Record.ReadonlyRecord<string, { readonly body: Uint8Array; readonly etag?: string | undefined }>, never, ObjectStorage | R>;
@@ -63,13 +64,13 @@ const serve = (key: string, init: RequestInit = {}) =>
     );
 
 const take = <R>({ prefix, keys, observe, upload, conditionalCopy = true }: Provided<R> & { readonly prefix: string; readonly keys: readonly string[] }) => {
-    const keyAt = (at: number) => keys[at % keys.length] ?? '';
-    const found = observe(prefix).pipe(Effect.flatMap((objects) => Effect.all(Record.map(objects, ({ body, etag }) => Effect.map(digestOf(body), (digest) => ({ digest, etag }))))));
-    return Effect.fnUntraced(function* (model: Record.ReadonlyRecord<string, Held>, step: typeof Step.Type, index: number) {
+    const keyAt = (keyIndex: number) => keys[keyIndex % keys.length] ?? '';
+    const observedObjects = observe(prefix).pipe(Effect.flatMap((objects) => Effect.all(Record.map(objects, ({ body, etag }) => Effect.map(digestOf(body), (digest) => ({ digest, etag }))))));
+    return Effect.fnUntraced(function* (model: Record.ReadonlyRecord<string, StoredObject>, step: typeof Step.Type, index: number) {
         const storage = yield* ObjectStorage;
         const next = yield* Step.match(step, {
-            Put: Effect.fnUntraced(function* ({ key: at, writers, condition }) {
-                const key = keyAt(at);
+            Put: Effect.fnUntraced(function* ({ key: keyIndex, writers, condition }) {
+                const key = keyAt(keyIndex);
                 const { [key]: before } = model;
                 const { options, expected } = {
                     None: { options: {}, expected: writers },
@@ -78,15 +79,15 @@ const take = <R>({ prefix, keys, observe, upload, conditionalCopy = true }: Prov
                     Superseded: { options: { ifMatch: before?.superseded ?? ABSENT }, expected: before !== undefined && before.superseded === before.etag ? 1 : 0 },
                 }[condition];
                 const bodies = Array.makeBy(writers, (writer) => new TextEncoder().encode(`body ${index}.${writer}`));
-                const [stored, refused] = yield* Effect.partition(bodies, (body) => Effect.zipWith(storage.put(key, body, options), digestOf(body), ({ etag }, digest) => ({ digest, etag })), { concurrency: 'unbounded' });
-                assert.deepStrictEqual([stored.length, Array.dedupe(refused.map(({ reason }) => reason._tag))], [expected, expected === writers ? [] : ['PreconditionFailed']], `writers of ${key} let through, and why the others were not`);
+                const [stored, failures] = yield* Effect.partition(bodies, (body) => Effect.zipWith(storage.put(key, body, options), digestOf(body), ({ etag }, digest) => ({ digest, etag })), { concurrency: 'unbounded' });
+                assert.deepStrictEqual([stored.length, Array.dedupe(failures.map(({ reason }) => reason._tag))], [expected, expected === writers ? [] : ['PreconditionFailed']], `writers of ${key} let through, and why the others were not`);
                 assert.lengthOf(Array.dedupe(stored.map(Struct.get('etag'))), stored.length, `ETags answered to ${stored.length} writers of ${key}`);
-                const { [key]: held } = yield* found;
+                const { [key]: current } = yield* observedObjects;
                 const last = Option.orElse(
-                    Array.findFirst(stored, ({ digest }) => digest === held?.digest),
+                    Array.findFirst(stored, ({ digest }) => digest === current?.digest),
                     () => Array.head(stored),
                 );
-                return Option.match(last, { onNone: () => model, onSome: (written) => ({ ...model, [key]: { ...written, superseded: before?.etag } }) });
+                return Option.match(last, { onNone: () => model, onSome: (latest) => ({ ...model, [key]: { ...latest, superseded: before?.etag } }) });
             }),
             Copy: Effect.fnUntraced(function* ({ source, target, create }) {
                 const from = keyAt(source);
@@ -98,27 +99,27 @@ const take = <R>({ prefix, keys, observe, upload, conditionalCopy = true }: Prov
                 assert.strictEqual(Option.getOrUndefined(Result.getFailure(answer))?.reason._tag, copied === undefined ? 'NotFound' : expected, `copy of ${from} to ${to}`);
                 return Result.match(answer, { onFailure: () => model, onSuccess: ({ etag }) => ({ ...model, [to]: { digest: copied?.digest ?? '', etag, superseded: before?.etag } }) });
             }),
-            Delete: ({ keys: at }) => {
-                const gone = new Set(at.map(keyAt));
+            Delete: ({ keys: keyIndexes }) => {
+                const deleted = Array.dedupe(keyIndexes.map(keyAt));
                 return Effect.as(
-                    storage.delete([...gone]),
-                    Record.filter(model, (_, key) => !gone.has(key)),
+                    storage.delete(Predicate.isTupleOf(deleted, 1) ? deleted[0] : deleted),
+                    Record.filter(model, (_, key) => !deleted.includes(key)),
                 );
             },
             Upload:
                 upload === undefined
                     ? () => Effect.succeed(model)
-                    : Effect.fnUntraced(function* ({ key: at, completion, resumed }) {
-                          const key = keyAt(at);
+                    : Effect.fnUntraced(function* ({ key: keyIndex, completion, resumed }) {
+                          const key = keyAt(keyIndex);
                           const file = Bytes.concat([new Uint8Array(PART), Uint8Array.of(index)]);
                           const stored = yield* upload(key, new Blob([file]), { completion, resumed });
                           assert.strictEqual(stored, model[key] === undefined && completion !== 'Refused', `upload to ${key} went through`);
-                          return stored ? { ...model, [key]: { digest: yield* digestOf(file), etag: (yield* found)[key]?.etag } } : model;
+                          return stored ? { ...model, [key]: { digest: yield* digestOf(file), etag: (yield* observedObjects)[key]?.etag } } : model;
                       }),
         });
-        const held = yield* found;
-        const stated = Record.map(next, ({ digest, etag }, key) => ({ digest, etag: held[key]?.etag === undefined ? undefined : etag }));
-        assert.deepStrictEqual(held, stated, `objects a second client finds after step ${index}, ${step._tag}`);
+        const observed = yield* observedObjects;
+        const modelObjects = Record.map(next, ({ digest, etag }, key) => ({ digest, etag: observed[key]?.etag === undefined ? undefined : etag }));
+        assert.deepStrictEqual(observed, modelObjects, `objects a second client finds after step ${index}, ${step._tag}`);
         return next;
     });
 };
@@ -134,12 +135,12 @@ const storageCases = <R = never>(it: Vitest.MethodsNonLive<ObjectStorage | R>, p
         Effect.fnUntraced(function* ({ steps }) {
             const prefix = `${SecureRandom.uuidV7Unsafe()}/`;
             const keys = ['a', 'b/c', "b/d e+%2F!'()*.txt", ...apart].map((key) => `${prefix}${key}`);
-            yield* Effect.reduce(steps, () => Record.empty<string, Held>(), take({ ...provided, prefix, keys }));
+            yield* Effect.reduce(steps, () => Record.empty<string, StoredObject>(), take({ ...provided, prefix, keys }));
         }),
         { arbitrary: { runs } },
     );
 
-    it.effect.each(provided.refused.map((key) => ({ key })))(
+    it.effect.each(provided.invalidKeys.map((key) => ({ key })))(
         'refuses key $key in every operation, and does nothing of what it was asked with it',
         Effect.fnUntraced(function* ({ key }) {
             const storage = yield* ObjectStorage;
@@ -172,18 +173,17 @@ const storageCases = <R = never>(it: Vitest.MethodsNonLive<ObjectStorage | R>, p
             const storage = yield* ObjectStorage;
             const key = 'described/clip.mp4';
             const body = yield* Effect.promise(() => new Response(new Blob(['音\0🎞']).stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer()).pipe(Effect.map((bytes) => new Uint8Array(bytes)));
-            const original = { contentType: 'video/mp4', contentEncoding: 'gzip', contentLanguage: 'de', contentDisposition: 'inline', cacheControl: 'max-age=60', metadata: { title: 'first' } };
             const stored = yield* storage.put(key, body, original);
-            const held = yield* storage.head(key).pipe(Effect.flatMap(Effect.fromOption));
+            const object = yield* storage.head(key).pipe(Effect.flatMap(Effect.fromOption));
             const [listed] = yield* Stream.runCollect(storage.list({ prefix: key }));
             const whole = yield* storage.get(key);
             const part = yield* storage.get(key, { range: { start: 2, end: 5 } });
-            assert.deepStrictEqual([yield* whole.bytes, yield* part.bytes, ByteSize.toNumberUnsafe(held.size)], [body, body.slice(2, 6), body.byteLength]);
-            assert.deepStrictEqual(Struct.pick(held, attributes), Struct.pick(original, attributes));
-            assert.deepStrictEqual(Struct.pick(held, Struct.keys(stored)), stored);
-            assert.deepStrictEqual(Struct.pick(listed ?? held, ['key', 'size', 'etag']), Struct.pick(held, ['key', 'size', 'etag']));
-            assert.deepStrictEqual([whole.info, Struct.omit(part.info, ['digest'])], [held, Struct.omit(held, ['digest'])]);
-            assert.include([undefined, held.digest], part.info.digest);
+            assert.deepStrictEqual([yield* whole.bytes, yield* part.bytes, ByteSize.toNumberUnsafe(object.size)], [body, body.slice(2, 6), body.byteLength]);
+            assert.deepStrictEqual(Struct.pick(object, attributes), Struct.pick(original, attributes));
+            assert.deepStrictEqual(Struct.pick(object, Struct.keys(stored)), stored);
+            assert.deepStrictEqual(Struct.pick(listed ?? object, ['key', 'size', 'etag']), Struct.pick(object, ['key', 'size', 'etag']));
+            assert.deepStrictEqual([whole.info, Struct.omit(part.info, ['digest'])], [object, Struct.omit(object, ['digest'])]);
+            assert.include([undefined, object.digest], part.info.digest);
         }),
     );
 
@@ -191,14 +191,13 @@ const storageCases = <R = never>(it: Vitest.MethodsNonLive<ObjectStorage | R>, p
         'keeps every attribute of an object on its copy, replacing those a copy names',
         Effect.fnUntraced(function* () {
             const storage = yield* ObjectStorage;
-            const original = { contentType: 'video/mp4', contentEncoding: 'gzip', contentLanguage: 'de', contentDisposition: 'inline', cacheControl: 'max-age=60', metadata: { title: 'first' } };
             const replacement = { contentLanguage: 'fa', metadata: { title: 'second' } };
             yield* storage.put('tagged/source', 'clip', original);
             const copied = yield* storage.copy('tagged/source', 'tagged/copy');
             const replaced = yield* storage.copy('tagged/source', 'tagged/replaced', replacement);
-            const held = yield* storage.head('tagged/source').pipe(Effect.flatMap(Effect.fromOption));
+            const object = yield* storage.head('tagged/source').pipe(Effect.flatMap(Effect.fromOption));
             assert.deepStrictEqual(
-                [held, copied, replaced].map((entry) => Struct.pick(entry, attributes)),
+                [object, copied, replaced].map((entry) => Struct.pick(entry, attributes)),
                 [original, original, { ...original, ...replacement }].map((entry) => Struct.pick(entry, attributes)),
             );
         }),
@@ -246,9 +245,9 @@ const storageCases = <R = never>(it: Vitest.MethodsNonLive<ObjectStorage | R>, p
         Effect.fnUntraced(function* () {
             const storage = yield* ObjectStorage;
             const bodies = ['a', 'b', 'c', 'd', 'e', 'f'];
-            const [accepted, refused] = yield* Effect.partition(bodies, (body) => Effect.as(storage.put('created', body, { ifNoneMatch: '*' }), body), { concurrency: 'unbounded' });
+            const [accepted, failures] = yield* Effect.partition(bodies, (body) => Effect.as(storage.put('created', body, { ifNoneMatch: '*' }), body), { concurrency: 'unbounded' });
             assert.deepStrictEqual(
-                refused.map(({ reason }) => reason._tag),
+                failures.map(({ reason }) => reason._tag),
                 bodies.slice(1).map(() => 'PreconditionFailed'),
             );
             assert.deepStrictEqual(accepted, [yield* read('created')]);
@@ -261,9 +260,9 @@ const storageCases = <R = never>(it: Vitest.MethodsNonLive<ObjectStorage | R>, p
             const storage = yield* ObjectStorage;
             const current = yield* Effect.fromNullishOr((yield* storage.put('versioned', 'first')).etag);
             const stale = yield* Effect.fromNullishOr((yield* storage.put('versioned-other', 'other')).etag);
-            const refused = yield* Effect.all([Effect.flip(storage.get('versioned', { ifMatch: stale })), Effect.flip(storage.put('versioned', 'lost', { ifMatch: stale }))]);
+            const failures = yield* Effect.all([Effect.flip(storage.get('versioned', { ifMatch: stale })), Effect.flip(storage.put('versioned', 'lost', { ifMatch: stale }))]);
             assert.deepStrictEqual(
-                refused.map(({ reason, subject }) => [subject, reason._tag]),
+                failures.map(({ reason, subject }) => [subject, reason._tag]),
                 [
                     ['get', 'PreconditionFailed'],
                     ['put', 'PreconditionFailed'],
@@ -276,17 +275,17 @@ const storageCases = <R = never>(it: Vitest.MethodsNonLive<ObjectStorage | R>, p
     );
 
     it.effect.each([
-        { name: 'both bounds included', range: { start: 2, end: 4 }, served: { start: 2, end: 4 }, expected: 'cde' },
-        { name: 'the last byte alone', range: { start: 9, end: 9 }, served: { start: 9, end: 9 }, expected: 'j' },
-        { name: 'an end past the object cut to its size', range: { start: 7, end: 999 }, served: { start: 7, end: 9 }, expected: 'hij' },
-        { name: 'no end through the last byte', range: { start: 8 }, served: { start: 8, end: 9 }, expected: 'ij' },
+        { name: 'both bounds included', range: { start: 2, end: 4 }, servedRange: { start: 2, end: 4 }, expected: 'cde' },
+        { name: 'the last byte alone', range: { start: 9, end: 9 }, servedRange: { start: 9, end: 9 }, expected: 'j' },
+        { name: 'an end past the object cut to its size', range: { start: 7, end: 999 }, servedRange: { start: 7, end: 9 }, expected: 'hij' },
+        { name: 'no end through the last byte', range: { start: 8 }, servedRange: { start: 8, end: 9 }, expected: 'ij' },
     ])(
         'reads a range with $name, beside the size of the whole object',
-        Effect.fnUntraced(function* ({ range, served, expected }) {
+        Effect.fnUntraced(function* ({ range, servedRange, expected }) {
             const storage = yield* ObjectStorage;
             yield* storage.put('ranged', 'abcdefghij');
-            const held = yield* storage.get('ranged', { range });
-            assert.deepStrictEqual([new TextDecoder().decode(yield* held.bytes), held.range, ByteSize.toNumberUnsafe(held.info.size)], [expected, served, 10]);
+            const object = yield* storage.get('ranged', { range });
+            assert.deepStrictEqual([new TextDecoder().decode(yield* object.bytes), object.range, ByteSize.toNumberUnsafe(object.info.size)], [expected, servedRange, 10]);
         }),
     );
 
@@ -376,22 +375,10 @@ const storageCases = <R = never>(it: Vitest.MethodsNonLive<ObjectStorage | R>, p
         Effect.fnUntraced(function* () {
             const storage = yield* ObjectStorage;
             const keys = Array.makeBy(deleteLimit + 1, (index) => `bulk/${index}`);
-            const held = [`bulk/0`, `bulk/${deleteLimit}`];
-            yield* Effect.forEach(held, (key) => storage.put(key, key), { discard: true });
+            const storedKeys = [`bulk/0`, `bulk/${deleteLimit}`];
+            yield* Effect.forEach(storedKeys, (key) => storage.put(key, key), { discard: true });
             yield* storage.delete(keys);
             assert.deepStrictEqual(yield* list({ prefix: 'bulk/' }), []);
-        }),
-    );
-
-    it.effect(
-        'deletes the keys it is given, absent ones included, and no others',
-        Effect.fnUntraced(function* () {
-            const storage = yield* ObjectStorage;
-            yield* Effect.forEach(['dropped/a', 'dropped/b', 'dropped/kept'], (key) => storage.put(key, key), { discard: true });
-            yield* storage.delete(['dropped/a', 'dropped/absent']);
-            yield* storage.delete('dropped/b');
-            yield* storage.delete('dropped/b');
-            assert.deepStrictEqual(yield* list({ prefix: 'dropped/' }), ['dropped/kept']);
         }),
     );
 

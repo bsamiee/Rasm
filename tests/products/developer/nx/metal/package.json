@@ -6,9 +6,6 @@
         "darwin"
     ],
     "type": "module",
-    "imports": {
-        "#/*": "./*.ts"
-    },
     "devDependencies": {
         "@nx/devkit": "catalog:",
         "@rasm/nx": "workspace:*",

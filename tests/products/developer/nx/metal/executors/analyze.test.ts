@@ -1,5 +1,5 @@
 import metal from '@rasm/nx-metal';
-import { analyze } from '@rasm/nx-metal/executors/analyze/executor';
+import { analyzeExecutor } from '@rasm/nx-metal/executors/analyze/executor';
 import { matchError } from '@rasm/testing-nx/match-error';
 import { Workspace } from '@rasm/testing-nx/workspace';
 import { Formatter } from 'effect';
@@ -36,7 +36,7 @@ const it = Workspace.it.extend('analyzing', ({ workspace, scratch }) => {
         const graph = await workspace
             .write({ 'package.json': Formatter.formatJson({ name: 'shaders' }), '.config/metal.cfg': '-ffp-contract=off\n', 'shaders/kernel.metal': '#include <metal_stdlib>\n[[kernel]] void fill(device float* output [[buffer(0)]], uint index [[thread_position_in_grid]]) { output[index] = 1.0F; }\n', ...files })
             .graph(metal, { checks: ['shaders/**/*.metal'] });
-        const { success, result } = await workspace.execute(analyze, { graph, project: 'shaders', target: 'check--metal' }, { __unparsed__: paths });
+        const { success, result } = await workspace.execute(analyzeExecutor, { graph, project: 'shaders', target: 'check--metal' }, { __unparsed__: paths });
         return { success, printed: result.terminalOutput };
     };
 });

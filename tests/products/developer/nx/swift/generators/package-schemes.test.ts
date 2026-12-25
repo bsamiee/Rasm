@@ -1,10 +1,10 @@
 import { readJson } from '@nx/devkit';
 import { flushChanges, FsTree } from '@nx/devkit/internal';
 import { writePackageSchemes } from '@rasm/nx-swift/generators/package-schemes/generator';
+import { test } from '@rasm/testing-nx/xcode-workspace';
 import { Effect, Formatter, Predicate, Record, Stream, Struct } from 'effect';
 import { Xml } from 'effect/encoding';
 import { describe, expect } from 'vitest';
-import { test } from '@rasm/testing-nx/xcode-workspace';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -32,9 +32,9 @@ const TEST_ONLY = { ...Record.map(BUILDABLE, () => 'NO'), buildForTesting: 'YES'
 const actionEntry = (target: string, container = 'container:', flags: Readonly<Record<string, string>> = FLAGS) =>
     `            <BuildActionEntry ${FLAG_KEYS.map((key) => `${key}="${flags[key] ?? 'YES'}"`).join(' ')}>\n                <BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="${target}" BuildableName="${target}" BlueprintName="${target}" ReferencedContainer="${container}"/>\n            </BuildActionEntry>\n`;
 const PLANNED = `    <TestAction buildConfiguration="Debug">\n        <TestPlans>\n            <TestPlanReference reference="container:${DEFAULT}" default="YES"/>\n            <TestPlanReference reference="container:${BENCHMARKS}"/>\n        </TestPlans>\n    </TestAction>\n`;
-const built = (actions: readonly string[], tests = PLANNED) =>
+const schemeText = (actions: readonly string[], tests = PLANNED) =>
     `<?xml version="1.0" encoding="UTF-8"?>\n<Scheme LastUpgradeVersion="2720" version="1.7">\n    <BuildAction parallelizeBuildables="YES" buildImplicitDependencies="YES">\n        <BuildActionEntries>\n${actions.join('')}        </BuildActionEntries>\n    </BuildAction>\n${tests}</Scheme>\n`;
-const tested = (targets: readonly object[]) => `${Formatter.formatJson({ configurations: [{ id: '8A3D0F1B-5EE1-4F75-A629-83045EAA2BD4', name: 'Test Scheme Action', options: {} }], defaultOptions: { codeCoverage: false }, testTargets: targets, version: 1 }, { space: 2 })}\n`;
+const testPlanText = (targets: readonly object[]) => `${Formatter.formatJson({ configurations: [{ id: '8A3D0F1B-5EE1-4F75-A629-83045EAA2BD4', name: 'Test Scheme Action', options: {} }], defaultOptions: { codeCoverage: false }, testTargets: targets, version: 1 }, { space: 2 })}\n`;
 const testTarget = (name: string) => ({ target: { containerPath: 'container:', identifier: name, name } });
 
 const flagsByTarget = (list: Awaited<ReturnType<typeof entries>>) => Record.fromIterableWith(list, ({ attributes, references }) => [references[0]?.['BlueprintIdentifier'] ?? '', Struct.pick(attributes, FLAG_KEYS)]);
@@ -48,10 +48,10 @@ const it = test.extend('tree', ({ workspace, swiftpm }) => {
         }),
         'Fixture.xcworkspace/contents.xcworkspacedata': '<?xml version="1.0" encoding="UTF-8"?>\n<Workspace version="1.0"><FileRef location="group:"/><FileRef location="group:Viewer.xcodeproj"/></Workspace>\n',
         'Viewer.xcodeproj/project.xcproj': '{ "packages": [ { "kind": "local", "path": "." } ] }\n',
-        [SCHEME]: built([actionEntry('Core', 'container:', { ...FLAGS, buildForTesting: 'YES' }), actionEntry('Gone')]),
-        [MIXED]: built([actionEntry('Viewer', 'container:Viewer.xcodeproj'), actionEntry('Core')], ''),
-        [DEFAULT]: tested([{ parallelizable: false, ...testTarget('CoreTests') }, testTarget('GoneTests')]),
-        [BENCHMARKS]: tested([testTarget('CoreBenchmarks')]),
+        [SCHEME]: schemeText([actionEntry('Core', 'container:', { ...FLAGS, buildForTesting: 'YES' }), actionEntry('Gone')]),
+        [MIXED]: schemeText([actionEntry('Viewer', 'container:Viewer.xcodeproj'), actionEntry('Core')], ''),
+        [DEFAULT]: testPlanText([{ parallelizable: false, ...testTarget('CoreTests') }, testTarget('GoneTests')]),
+        [BENCHMARKS]: testPlanText([testTarget('CoreBenchmarks')]),
     });
     return new FsTree(workspace.root, false);
 });
@@ -83,7 +83,7 @@ describe('package-schemes sync generator', () => {
 
     it('names each file it rewrites in the details Nx prints, reading no test plan of a scheme building a target outside any package', async ({ workspace, tree }) => {
         const tests = `    <TestAction buildConfiguration="Debug">\n        <TestPlans>\n            <TestPlanReference reference="container:Viewer.xctestplan" default="YES"/>\n        </TestPlans>\n    </TestAction>\n`;
-        workspace.write({ [MIXED]: built([actionEntry('Viewer', 'container:Viewer.xcodeproj'), actionEntry('Core')], tests), 'Viewer.xctestplan': 'not a test plan' });
+        workspace.write({ [MIXED]: schemeText([actionEntry('Viewer', 'container:Viewer.xcodeproj'), actionEntry('Core')], tests), 'Viewer.xctestplan': 'not a test plan' });
 
         const { outOfSyncDetails } = await writePackageSchemes(tree);
 
@@ -91,7 +91,7 @@ describe('package-schemes sync generator', () => {
     });
 
     it('leaves a scheme and its default plan listing what SwiftPM declares byte for byte as written', async ({ workspace, tree }) => {
-        workspace.write({ [SCHEME]: built(['Core', 'Middle', 'Tool'].map((name) => actionEntry(name))), [DEFAULT]: tested([testTarget('CoreTests'), testTarget('MiddleTests')]) });
+        workspace.write({ [SCHEME]: schemeText(['Core', 'Middle', 'Tool'].map((name) => actionEntry(name))), [DEFAULT]: testPlanText([testTarget('CoreTests'), testTarget('MiddleTests')]) });
 
         await writePackageSchemes(tree);
 
@@ -124,7 +124,7 @@ describe('package-schemes sync generator', () => {
         .testTarget(name: "CoreTests", dependencies: ["Core", "TestSupport", "SupportMid", "Shared"]),
     ]
 )\n`;
-        workspace.write({ ...swiftpm({ 'Package.swift': packageWithHelpers }), [SCHEME]: built([actionEntry('Core'), actionEntry('SupportLeaf'), actionEntry('Shared', 'container:', TEST_ONLY)]), [DEFAULT]: tested([testTarget('CoreTests')]) });
+        workspace.write({ ...swiftpm({ 'Package.swift': packageWithHelpers }), [SCHEME]: schemeText([actionEntry('Core'), actionEntry('SupportLeaf'), actionEntry('Shared', 'container:', TEST_ONLY)]), [DEFAULT]: testPlanText([testTarget('CoreTests')]) });
 
         const { outOfSyncDetails } = await writePackageSchemes(tree);
         const byName = flagsByTarget(await entries(read(tree, SCHEME)));
@@ -135,8 +135,8 @@ describe('package-schemes sync generator', () => {
     it('builds a non-test-only target for every action but testing when every existing scheme entry is test-only', async ({ workspace, swiftpm, tree }) => {
         workspace.write({
             ...swiftpm({ 'Package.swift': `let package = Package(\n    name: "Fixture",\n    targets: [\n        .target(name: "Core"),\n        .target(name: "Helper"),\n        .testTarget(name: "CoreTests", dependencies: ["Helper"]),\n    ]\n)\n` }),
-            [SCHEME]: built([actionEntry('Helper', 'container:', TEST_ONLY)]),
-            [DEFAULT]: tested([testTarget('CoreTests')]),
+            [SCHEME]: schemeText([actionEntry('Helper', 'container:', TEST_ONLY)]),
+            [DEFAULT]: testPlanText([testTarget('CoreTests')]),
         });
 
         await writePackageSchemes(tree);

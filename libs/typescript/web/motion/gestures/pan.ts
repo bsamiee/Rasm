@@ -1,7 +1,7 @@
 import type { CoordinateSpace } from '@rasm/web-interaction/coordinate-space';
 import { Array, Effect, Function, MutableRef, Record, Result, Schema } from 'effect';
 import { Renderer } from 'effect/ui';
-import { type PanInfo, PanSession, time } from 'motion-dom';
+import { distance2D, type PanInfo, PanSession } from 'motion-dom';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -69,7 +69,7 @@ const Pan = Object.assign(Args, {
         const signal = yield* Effect.abortSignal;
         const page = node.ownerDocument;
         const contextWindow = page.defaultView ?? globalThis.window;
-        const activePress = MutableRef.make<{ readonly session: PanSession; readonly onCancel: Press['onCancel'] } | undefined>(undefined);
+        const activePress = MutableRef.make<{ readonly session: PanSession; readonly pointerId: number; readonly onCancel: Press['onCancel']; readonly recordMove: (move: PointerEvent) => void; readonly restampHistory: (up: PointerEvent) => void } | undefined>(undefined);
         const draggedPointerId = MutableRef.make<number | undefined>(undefined);
         const end = () => {
             const hasMoved = node.matches('[data-dragging]');
@@ -89,21 +89,16 @@ const Pan = Object.assign(Args, {
             const { onStart, onMove, onRelease, onCancel } = press(down, box);
             const lockedAxis = MutableRef.make(axis);
             const projectToAxis = (point: typeof Point.Type) => Record.map(toLocal(box, { ...point, w: 0 }), (value, key) => ((MutableRef.get(lockedAxis) ?? key) === key ? value : 0));
-            const lastMove = MutableRef.make<PanSession['history'][number] | undefined>(undefined);
-            const recordMove = ({ pageX, pageY, pointerId, timeStamp }: PointerEvent) => {
-                MutableRef.update(lastMove, (previous) => (pointerId === down.pointerId ? { x: pageX, y: pageY, timestamp: timeStamp } : previous));
+            const moves = MutableRef.make<Readonly<PanSession['history']>>([]);
+            const releasedLength = MutableRef.make(Infinity);
+            const recordMove = ({ clientX, clientY, timeStamp }: PointerEvent) => {
+                MutableRef.update(moves, Array.append({ x: clientX, y: clientY, timestamp: timeStamp }));
             };
-            contextWindow.addEventListener('pointermove', recordMove, { signal, capture: true });
-            contextWindow.addEventListener(
-                'pointerup',
-                ({ pageX, pageY }) => {
-                    const drawnUntil = session.history.at(-1)?.timestamp ?? 0;
-                    const undrawnMoves = Array.fromNullishOr(MutableRef.get(lastMove)).filter(({ timestamp }) => timestamp > drawnUntil);
-                    contextWindow.removeEventListener('pointermove', recordMove, { capture: true });
-                    session.history.push(...undrawnMoves, { x: pageX, y: pageY, timestamp: time.now() });
-                },
-                { signal, capture: true, once: true },
-            );
+            const restampHistory = ({ pageX, pageY, clientX, clientY, timeStamp }: PointerEvent) => {
+                const pagePoints = MutableRef.get(moves).map(({ x, y, timestamp }) => ({ x: x + pageX - clientX, y: y + pageY - clientY, timestamp }));
+                session.history = session.history.slice(0, 1).flatMap((origin) => [{ ...origin, timestamp: down.timeStamp }, ...Array.dropWhile(pagePoints, (point) => distance2D(point, origin) < threshold), { x: pageX, y: pageY, timestamp: timeStamp }]);
+                MutableRef.set(releasedLength, session.history.length);
+            };
             const session = new PanSession(
                 down,
                 {
@@ -117,7 +112,10 @@ const Pan = Object.assign(Args, {
                         Result.try(() => node.setPointerCapture(down.pointerId));
                         onStart?.(Record.map(projectToAxis(offset), (value) => value * share));
                     },
-                    onMove: (_, pan) => onMove({ ...pan, offset: projectToAxis(pan.offset), velocity: projectToAxis(pan.velocity) }),
+                    onMove: (_, pan) => {
+                        session.history.splice(MutableRef.get(releasedLength));
+                        onMove({ ...pan, offset: projectToAxis(pan.offset), velocity: projectToAxis(pan.velocity) });
+                    },
                     onEnd: ({ type }, pan) => {
                         const lastPan = { ...pan, offset: projectToAxis(pan.offset), velocity: projectToAxis(pan.velocity) };
                         const cancelPress = end();
@@ -128,7 +126,7 @@ const Pan = Object.assign(Args, {
                 },
                 { element: node, contextWindow, distanceThreshold: threshold },
             );
-            MutableRef.set(activePress, { session, onCancel });
+            MutableRef.set(activePress, { session, pointerId: down.pointerId, onCancel, recordMove, restampHistory });
         };
         const touchActions = new Map<HTMLElement, { readonly originalAction: string; readonly appliedAction: string }>();
         const guard = () => {
@@ -148,6 +146,12 @@ const Pan = Object.assign(Args, {
         };
         const refuse = (event: globalThis.Event) => consume(event, MutableRef.get(activePress) !== undefined);
         const captureOptions = { signal, capture: true };
+        const pressOf = ({ pointerId }: PointerEvent) => {
+            const current = MutableRef.get(activePress);
+            return current?.pointerId === pointerId ? current : undefined;
+        };
+        contextWindow.addEventListener('pointermove', (move) => pressOf(move)?.recordMove(move), captureOptions);
+        contextWindow.addEventListener('pointerup', (up) => pressOf(up)?.restampHistory(up), captureOptions);
         page.addEventListener('dragstart', refuse, captureOptions);
         page.addEventListener('selectstart', refuse, captureOptions);
         page.addEventListener(

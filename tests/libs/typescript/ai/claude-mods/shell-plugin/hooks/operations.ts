@@ -17,7 +17,7 @@ const shellOver = Effect.fnUntraced(function* (spawn: (command: ChildProcess.Com
     const bash = yield* Effect.provideService(
         Bash.make,
         ChildProcessSpawner.ChildProcessSpawner,
-        ChildProcessSpawner.make((asked) => spawn(asked, spawner)),
+        ChildProcessSpawner.make((childCommand) => spawn(childCommand, spawner)),
     );
     return yield* bash.shell();
 });
@@ -34,16 +34,16 @@ const operations = {
             const { command, parse } = yield* shell;
             const script = yield* parse(source);
             const start = source.indexOf(secret);
-            const hidden = yield* command(new Script({ ...script, redacted: [{ start, end: start + secret.length, shown: Redacted.make(secret) }] }));
-            return { shown: (yield* command(script)).args, hidden: hidden.args.map((word) => (Redacted.isRedacted(word) ? { secret: Redacted.value(word) } : word)) };
+            const redacted = yield* command(new Script({ ...script, redacted: [{ start, end: start + secret.length, secret: Redacted.make(secret) }] }));
+            return { plain: (yield* command(script)).args, redacted: redacted.args.map((word) => (Redacted.isRedacted(word) ? { secret: Redacted.value(word) } : word)) };
         }),
         runIn: Effect.fnUntraced(function* (...variables: readonly string[]) {
-            const { exec, parse } = yield* shellOver((asked, spawner) => spawner.spawn(ChildProcess.isStandardCommand(asked) && asked.args.at(-1) === '-0' ? ChildProcess.make('env', ['-i', ...variables, 'env', '-0']) : asked));
+            const { exec, parse } = yield* shellOver((childCommand, spawner) => spawner.spawn(ChildProcess.isStandardCommand(childCommand) && childCommand.args.at(-1) === '-0' ? ChildProcess.make('env', ['-i', ...variables, 'env', '-0']) : childCommand));
             return yield* parse('true').pipe(Effect.flatMap(exec), Effect.asVoid);
         }),
         spawnsOfSecond: Effect.fnUntraced(function* (source: string) {
             const spawned = yield* Ref.make(0);
-            const { exec, parse } = yield* shellOver((asked, spawner) => Effect.andThen(Ref.update(spawned, Number.increment), spawner.spawn(asked)));
+            const { exec, parse } = yield* shellOver((childCommand, spawner) => Effect.andThen(Ref.update(spawned, Number.increment), spawner.spawn(childCommand)));
             const run = parse(source).pipe(
                 Effect.flatMap(exec),
                 Effect.flatMap(({ exitCode }) => exitCode),
@@ -54,8 +54,8 @@ const operations = {
         }),
         runUnnamed: Effect.fnUntraced(function* (source: string) {
             const last = yield* Ref.make(0);
-            const { exec, parse } = yield* shellOver((asked, spawner) =>
-                spawner.spawn(asked).pipe(
+            const { exec, parse } = yield* shellOver((childCommand, spawner) =>
+                spawner.spawn(childCommand).pipe(
                     Effect.tap(({ pid }) => Ref.set(last, pid)),
                     Effect.map((child) => ChildProcessSpawner.makeHandle({ ...child, pid: ChildProcessSpawner.ProcessId(0) })),
                 ),
@@ -65,7 +65,7 @@ const operations = {
         }),
     }),
     Programs: DetachedProcesses.useSync(({ claim, find, loadId, start, stop, wait }) => {
-        const held = (key: string) => Effect.flatMap(find(key), Effect.fromOption);
+        const findChild = (key: string) => Effect.flatMap(find(key), Effect.fromOption);
         return {
             start: (key: string, script: string) => Effect.map(start(program(key, script)), (child): object => ({ ...child, stdout: child.stdout, stderr: child.stderr })),
             startFor: Effect.fnUntraced(function* (owner: number, script: string) {
@@ -75,12 +75,12 @@ const operations = {
                 return yield* detached.start(program('worker', script)).pipe(Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromUnknown({ CLAUDE_PLUGIN_DATA: data, CLAUDE_PID: `${owner}` })), Effect.asVoid);
             }),
             claim: (key: string) =>
-                held(key).pipe(
+                findChild(key).pipe(
                     Effect.flatMap(claim),
                     Effect.map((child) => child.loadId === loadId),
                 ),
-            stop: (key: string, seconds: number) => Effect.flatMap(held(key), (child) => stop(child, { forceKillAfter: `${seconds} seconds` })),
-            wait: (key: string) => Effect.flatMap(held(key), wait),
+            stop: (key: string, seconds: number) => Effect.flatMap(findChild(key), (child) => stop(child, { forceKillAfter: `${seconds} seconds` })),
+            wait: (key: string) => Effect.flatMap(findChild(key), wait),
         };
     }),
     Calls: ToolCalls.useSync(({ track, records }) => ({

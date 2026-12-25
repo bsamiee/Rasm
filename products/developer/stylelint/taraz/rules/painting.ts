@@ -1,9 +1,9 @@
 import { type ColorData, colorDataFitsDisplayP3_Gamut, colorDataFitsRGB_Gamut, serializeRGB } from '@csstools/css-color-parser';
 import { type ComponentValue, isFunctionNode, isSimpleBlockNode } from '@csstools/css-parser-algorithms';
-import { isTokenNumber, isTokenPercentage } from '@csstools/css-tokenizer';
-import { isMediaCondition, isMediaConditionListWithAnd, isMediaConditionListWithOr, isMediaFeature, isMediaInParens, isMediaQueryWithoutType, isMediaQueryWithType, type MediaQuery } from '@csstools/media-query-list-parser';
+import { isTokenIdent, isTokenNumber, isTokenPercentage } from '@csstools/css-tokenizer';
+import { isMediaCondition, isMediaConditionListWithAnd, isMediaConditionListWithOr, isMediaFeature, isMediaInParens, isMediaQueryWithoutType, isMediaQueryWithType, type MediaQuery, MediaQueryModifier, modifierFromToken } from '@csstools/media-query-list-parser';
 import type { DSNode, Lexer } from 'css-tree';
-import { Function, Match, Number } from 'effect';
+import { Array, Function, Match, Number } from 'effect';
 import type { Declaration } from 'postcss';
 import { Nodes } from '#/ast/nodes';
 import { Selector } from '#/ast/selector';
@@ -41,38 +41,42 @@ const GAMUTS = [
     { name: 'rec2020', fits: Function.constTrue },
 ];
 
-const narrowest = (queries: readonly MediaQuery[], named: ReadonlyMap<string, readonly MediaQuery[]>, open: readonly string[] = []): number => {
-    const reach: (part: unknown) => number = Match.type<unknown>().pipe(
+const findNarrowestGamut = (queries: readonly MediaQuery[], customMedia: ReadonlyMap<string, readonly MediaQuery[]>, visited: readonly string[] = []): number => {
+    const readGamut: (part: unknown) => number = Match.type<unknown>().pipe(
         Match.withReturnType<number>(),
         Match.when(isMediaFeature, (feature) => {
             const name = feature.getName();
             const words = name.toLowerCase() === 'color-gamut' ? feature.tokens().map(([, text]) => text.toLowerCase()) : [];
-            const custom = open.includes(name) ? undefined : named.get(name);
+            const custom = visited.includes(name) ? undefined : customMedia.get(name);
             return custom === undefined
                 ? Number.max(
                       0,
                       GAMUTS.findIndex((gamut) => words.includes(gamut.name)),
                   )
-                : narrowest(custom, named, [...open, name]);
+                : findNarrowestGamut(custom, customMedia, [...visited, name]);
         }),
-        Match.when(isMediaConditionListWithAnd, ({ leading, list }) => Number.ReducerMax.combineAll([leading, ...list.map(({ media }) => media)].map(reach))),
-        Match.when(isMediaConditionListWithOr, ({ leading, list }) => Number.ReducerMin.combineAll([leading, ...list.map(({ media }) => media)].map(reach))),
-        Match.when(isMediaQueryWithType, (query) => (query.getModifier().toLowerCase() === 'not' ? 0 : reach(query.media))),
-        Match.whenOr(isMediaCondition, isMediaInParens, isMediaQueryWithoutType, ({ media }) => reach(media)),
+        Match.when(isMediaConditionListWithAnd, ({ leading, list }) => Number.ReducerMax.combineAll([leading, ...list.map(({ media }) => media)].map(readGamut))),
+        Match.when(isMediaConditionListWithOr, ({ leading, list }) => Number.ReducerMin.combineAll([leading, ...list.map(({ media }) => media)].map(readGamut))),
+        Match.when(isMediaQueryWithType, (query) => (query.modifier.some((token) => isTokenIdent(token) && modifierFromToken(token) === MediaQueryModifier.Not) ? 0 : readGamut(query.media))),
+        Match.whenOr(isMediaCondition, isMediaInParens, isMediaQueryWithoutType, ({ media }) => readGamut(media)),
         Match.orElse(() => 0),
     );
-    return queries.length === 0 ? 0 : Number.ReducerMin.combineAll(queries.map(reach));
+    return queries.length === 0 ? 0 : Number.ReducerMin.combineAll(queries.map(readGamut));
 };
 
 // --- [PREFER_LIGHT_DARK]
 
-const isAdaptiveSyntax = (node: DSNode | null | undefined): boolean => (node?.type === 'Type' && ADAPTIVE.includes(node.name)) || (node?.type === 'Multiplier' && isAdaptiveSyntax(node.term)) || (node?.type === 'Group' && node.terms.length === 1 && node.terms.every(isAdaptiveSyntax));
+const isAdaptiveSyntax: (node: DSNode) => boolean = Match.type<DSNode>().pipe(
+    Match.withReturnType<boolean>(),
+    Match.discriminators('type')({ Type: ({ name }) => ADAPTIVE.includes(name), Multiplier: ({ term }) => isAdaptiveSyntax(term), Group: ({ terms }) => terms.length === 1 && terms.every((term) => isAdaptiveSyntax(term)) }),
+    Match.orElse(Function.constFalse),
+);
 
 const fitLightDark = (lexer: Lexer, values: readonly Value['nodes'][]): boolean => ADAPTIVE.some((type) => values.every((nodes) => Value.matches(lexer, type, nodes)));
 
 const isAdaptive = (lexer: Lexer, decl: Declaration, values: readonly Value['nodes'][]): boolean => {
-    const written = values.filter((nodes) => nodes.length === 0 || !Value.significant(nodes).every(Value.isCall('var')));
-    return fitLightDark(lexer, values) || (isAdaptiveSyntax(lexer.getProperty(decl.prop)?.syntax) && fitLightDark(lexer, written));
+    const literalValues = values.filter((nodes) => nodes.length === 0 || !Value.significant(nodes).every(Value.isCall('var')));
+    return fitLightDark(lexer, values) || (Array.fromNullishOr(lexer.getProperty(decl.prop)?.syntax).some((syntax) => isAdaptiveSyntax(syntax)) && fitLightDark(lexer, literalValues));
 };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -81,7 +85,7 @@ const painting = [
     defineRule('no-nested-backdrop-filter', {
         messages: { rejected: (property: string) => `This backdrop-filter reads the group its ancestor's "${property}" isolates, not the page. Move one of the two to ::before or ::after` },
         options: {},
-        check: ({ sheet, found }) =>
+        check: ({ sheet, report }) =>
             sheet
                 .declared('backdrop-filter')
                 .filter(isActive)
@@ -92,35 +96,35 @@ const painting = [
                         .flatMap(Nodes.declarations)
                         .filter((outer) => [outer, ...sheet.frames(outer)].some(isBackdropRoot))
                         .slice(0, 1)
-                        .map(({ prop }) => found('rejected', decl, prop)),
+                        .map(({ prop }) => report('rejected', decl, prop)),
                 ),
     }),
 
     defineRule('no-out-of-gamut-colors', {
         messages: { rejected: (color: string) => `"${color}" lies outside the colors of an sRGB screen, which shows another one. Lower its chroma, or set it under "@media (color-gamut: p3)" beside an sRGB value` },
         options: {},
-        check: ({ sheet, sheets, found }) => {
-            const named = new Map(sheets.flatMap(Stylesheet.customMedia).map(({ name, queries }) => [name, queries]));
-            const outside = (nodes: readonly ComponentValue[], gamut: number): readonly ComponentValue[] =>
+        check: ({ sheet, sheets, report }) => {
+            const customMedia = new Map(sheets.flatMap(Stylesheet.customMedia).map(({ name, queries }) => [name, queries]));
+            const findOutOfGamut = (nodes: readonly ComponentValue[], gamut: number): readonly ComponentValue[] =>
                 nodes.flatMap((node) => {
                     const color = Value.color(node);
                     const branches = Value.isCall('if')(node) ? Value.branches(node) : [];
                     const inner = isSimpleBlockNode(node) || (isFunctionNode(node) && !Value.isCall('if', 'url')(node)) ? node.value : [];
                     const nested = branches.flatMap(({ condition, value }) => {
                         const [test, ...others] = Value.significant(condition);
-                        return outside(value, others.length === 0 && Value.isCall('media')(test) ? Number.max(gamut, narrowest(Value.media(test), named)) : gamut);
+                        return findOutOfGamut(value, others.length === 0 && Value.isCall('media')(test) ? Number.max(gamut, findNarrowestGamut(Value.media(test), customMedia)) : gamut);
                     });
                     const isShown = color === false || GAMUTS[gamut]?.fits(color) === true;
-                    return isShown ? [...nested, ...(color === false ? outside(inner, gamut) : [])] : [node];
+                    return isShown ? [...nested, ...(color === false ? findOutOfGamut(inner, gamut) : [])] : [node];
                 });
             return sheet.declarations
                 .filter(({ value }) => value.includes('('))
                 .map((decl) => ({ decl, value: Value.of(decl) }))
-                .filter(({ value }) => outside(value.nodes, 0).length > 0)
+                .filter(({ value }) => findOutOfGamut(value.nodes, 0).length > 0)
                 .flatMap(({ decl, value }) => {
                     const guards = Nodes.guards(decl).filter(Nodes.isAt('media'));
-                    const gamut = Number.max(0, Number.ReducerMax.combineAll(guards.map((guard) => narrowest(Value.media(Value.of(guard).nodes), named))));
-                    return outside(value.nodes, gamut).map((node) => found('rejected', value.on(node), Value.text([node])));
+                    const gamut = Number.max(0, Number.ReducerMax.combineAll(guards.map((guard) => findNarrowestGamut(Value.media(Value.of(guard).nodes), customMedia))));
+                    return findOutOfGamut(value.nodes, gamut).map((node) => report('rejected', value.on(node), Value.text([node])));
                 });
         },
     }),
@@ -128,28 +132,28 @@ const painting = [
     defineRule('prefer-light-dark', {
         messages: { scheme: '"prefers-color-scheme" reads the OS setting. Use "light-dark(<light>, <dark>)" where appearance follows the element’s "color-scheme"', pair: (stem: string) => `Combine "${stem}-light" and "${stem}-dark" through "${stem}: light-dark(<light>, <dark>)"` },
         options: {},
-        check: ({ sheet, lexer, found }) => {
-            const supported = new Set(sheet.calls('light-dark').map(({ value }) => value.node));
+        check: ({ sheet, lexer, report }) => {
+            const guardingRules = new Set(sheet.calls('light-dark').map(({ value }) => value.node));
             const schemes = sheet.mediaFeatures
-                .filter(({ value: { node }, feature }) => (node.type === 'decl' || Nodes.isAt('media')(node)) && feature.getName().toLowerCase() === 'prefers-color-scheme' && !Nodes.guards(node).some((ancestor) => Nodes.isAt('supports')(ancestor) && supported.has(ancestor)))
+                .filter(({ value: { node }, feature }) => (Nodes.isDeclaration(node) || Nodes.isAt('media')(node)) && feature.getName().toLowerCase() === 'prefers-color-scheme' && !Nodes.guards(node).some((ancestor) => Nodes.isAt('supports')(ancestor) && guardingRules.has(ancestor)))
                 .filter(({ value: { node, parts } }) => {
                     const branches = Value.isCall('if')(parts[0]) ? Value.alternatives(parts[0]) : [];
-                    return node.type === 'decl' ? branches.length > 1 && isAdaptive(lexer, node, branches) : Nodes.descendants(node).some((decl) => decl.type === 'decl' && isAdaptive(lexer, decl, [Value.of(decl).nodes]));
+                    return Nodes.isDeclaration(node) ? branches.length > 1 && isAdaptive(lexer, node, branches) : Nodes.nestedDeclarations(node).some((decl) => isAdaptive(lexer, decl, [Value.of(decl).nodes]));
                 });
             const pairs = sheet.declarations.flatMap((light) => {
                 const stem = /^(?<stem>--.+)-light$/v.exec(Nodes.property(light))?.groups?.['stem'];
-                const kin = stem === undefined || light.parent === undefined ? [] : Nodes.declarations(light.parent).filter((decl) => [stem, `${stem}-light`, `${stem}-dark`].includes(Nodes.property(decl)));
-                const isPair = kin.length === 2 && kin.some((decl) => Nodes.property(decl) === `${stem}-dark`);
+                const variants = stem === undefined || light.parent === undefined ? [] : Nodes.declarations(light.parent).filter((decl) => [stem, `${stem}-light`, `${stem}-dark`].includes(Nodes.property(decl)));
+                const isPair = variants.length === 2 && variants.some((decl) => Nodes.property(decl) === `${stem}-dark`);
                 return stem !== undefined &&
                     isPair &&
                     fitLightDark(
                         lexer,
-                        kin.map((decl) => Value.of(decl).nodes),
+                        variants.map((decl) => Value.of(decl).nodes),
                     )
-                    ? [found('pair', light, stem)]
+                    ? [report('pair', light, stem)]
                     : [];
             });
-            return [...schemes.map(({ value, feature }) => found('scheme', value.on(feature))), ...pairs];
+            return [...schemes.map(({ value, feature }) => report('scheme', value.on(feature))), ...pairs];
         },
     }),
 ];

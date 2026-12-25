@@ -8,6 +8,7 @@ interface Document {
     readonly path: string;
     readonly addField: (name: string, type: string, page: number, rect: readonly number[]) => unknown;
     readonly getField: (name: string) => { readonly name: string; readonly type: string };
+    readonly getPageBox: (box: string, page: number) => readonly number[];
     readonly closeDoc: (discard?: boolean) => void;
 }
 declare const getField: Document['getField'];
@@ -35,7 +36,7 @@ const acrobatContract = new HostContract({
     cases: [
         { name: 'answers an alert as its cancelled dialog does, with no dialog shown', run: ({ alert }) => alert('Save changes?', 0, 2), expected: () => 3 },
         { name: 'reads a field of an open document by its name', run: ({ activeDocs }, { title }) => activeDocs.filter(({ info }) => info.Title === title).map((document) => [document.getField('Lot').name, document.getField('Lot').type]), expected: () => [['Lot', 'text']] },
-        { name: 'answers one object for a document read twice', run: (app, { title }) => app.activeDocs.filter(({ info }) => info.Title === title).map((document) => app.activeDocs.filter((held) => held === document).length), expected: () => [1] },
+        { name: 'answers one object for a document read twice', run: (app, { title }) => app.activeDocs.filter(({ info }) => info.Title === title).map((document) => app.activeDocs.filter((other) => other === document).length), expected: () => [1] },
         { name: 'reaches a member of the front document by its bare name', run: () => typeof getField, expected: () => 'function' },
         {
             name: 'keeps a field a script adds to the information of a document',
@@ -56,8 +57,8 @@ const acrobatContract = new HostContract({
                     .filter(({ info }) => info.Title === title)
                     .map((document) => {
                         try {
-                            document.addField('Site', 'no such type', 0, [72, 700, 280, 676]);
-                            return 'added';
+                            document.getPageBox('Crop', 99);
+                            return 'read';
                         } catch (error) {
                             return typeof error === 'object' && error !== null && 'line' in error ? typeof error.line : 'no line';
                         }

@@ -3,8 +3,8 @@ import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import plugin from '@rasm/nx-typescript';
-import { build } from '@rasm/nx-typescript/executors/build/executor';
-import { runCommands } from '@rasm/nx/executors/run/executor';
+import { buildExecutor } from '@rasm/nx-typescript/executors/build/executor';
+import { runExecutor } from '@rasm/nx/executors/run/executor';
 import { matchError } from '@rasm/testing-nx/match-error';
 import { Workspace } from '@rasm/testing-nx/workspace';
 import { Formatter, Record } from 'effect';
@@ -61,7 +61,7 @@ const it = Workspace.it.extend('checked', { scope: 'file' }, async ({ fileWorksp
     layered(fileWorkspace).write({ 'nx.json': Formatter.formatJson({ namedInputs: { manifest: [{ json: '{projectRoot}/package.json', fields: MANIFEST_FIELDS }] } }) });
     const hashed = async () => {
         const graph = await fileWorkspace.graph(plugin);
-        await fileWorkspace.batch(build, { graph, projects: ['base'], target: 'check--typescript' });
+        await fileWorkspace.batch(buildExecutor, { graph, projects: ['base'], target: 'check--typescript' });
         return fileWorkspace.hashed({ graph, project: 'lib', target: 'check--typescript' });
     };
     return { workspace: fileWorkspace, hashed, before: await hashed() };
@@ -72,7 +72,7 @@ const it = Workspace.it.extend('checked', { scope: 'file' }, async ({ fileWorksp
 it('hashes the sources and configs a project compiles under, the declarations its dependencies write at any depth, and no source of another project', async ({ workspace }) => {
     layered(workspace);
     const graph = await workspace.graph(plugin);
-    await workspace.batch(build, { graph, projects: ['base', 'up'], target: 'check--typescript' });
+    await workspace.batch(buildExecutor, { graph, projects: ['base', 'up'], target: 'check--typescript' });
 
     const { files, depOutputs } = await workspace.planned({ graph, project: 'lib', target: 'check--typescript' });
 
@@ -216,5 +216,5 @@ it('lets Knip load a configuration through a CommonJS package that holds the sou
         })
         .graph(plugin, {});
 
-    await expect(workspace.execute(runCommands, { graph, project: 'root', target: 'check--knip' })).resolves.toMatchObject({ success: true });
+    await expect(workspace.execute(runExecutor, { graph, project: 'root', target: 'check--knip' })).resolves.toMatchObject({ success: true });
 });

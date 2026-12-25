@@ -9,7 +9,13 @@ const uxpDeclarations = ({ module, type = `typeof import('${module}')`, linked =
             ...source,
             lib: base.compilerOptions.lib.filter((name) => name !== 'dom'),
             types: ['@adobe/cc-ext-uxp-types/uxp', ...types],
-            preamble: [`declare function require(id: '${module}'): ${type};`, "declare function require(id: 'uxp'): typeof import('uxp');", ...(linked ? ['declare function resolve(specifier: string): unknown;'] : [])].join('\n'),
+            preamble: [
+                `declare function require(id: '${module}'): ${type};`,
+                "declare function require(id: 'uxp'): typeof import('uxp');",
+                "declare module 'uxp' { namespace storage { const localFileSystem: FileSystemProvider; } }",
+                'declare const performance: { readonly timeOrigin: number; now(): number };',
+                ...(linked ? ['declare function resolve(specifier: string): any;'] : []),
+            ].join('\n'),
         }),
     );
 

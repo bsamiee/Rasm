@@ -61,23 +61,25 @@ const splitFields = (tokens: readonly Token[], parts: readonly WordPart[], { sep
         ).map((characters) => characters.map(RegExp.escape).join(''));
         const runs = token.text.matchAll(new RegExp(`(?<space>[${white}]+)|(?<delimiter>[${delimiters}])|[^${white}${delimiters}]+`, 'gu'));
         return runs.reduce((splitting, { 0: text, groups: { space: run, delimiter } = {} }) => {
-            const spaced = isDelimiter ? Iterable.reduce(Iterable.replicate(undefined, text.length), splitting, delimit) : space(splitting);
-            const parted = delimiter === undefined ? spaced : delimit(splitting);
-            return run === undefined && delimiter === undefined ? append(splitting, { ...token, text }) : parted;
+            const afterSpace = isDelimiter ? Iterable.reduce(Iterable.replicate(undefined, text.length), splitting, delimit) : space(splitting);
+            const afterDelimiter = delimiter === undefined ? afterSpace : delimit(splitting);
+            return run === undefined && delimiter === undefined ? append(splitting, { ...token, text }) : afterDelimiter;
         }, from);
     };
     const write = (splitting: Splitting, token: Extract<Token, { readonly _tag: 'Text' }>, literal: boolean, isDelimiter: boolean): Splitting => {
         const trailing = literal ? 'nulls' : 'expandedNulls';
         const holdsNull = token.quoted && !token.split && dialect.supports(splitting.edge === 'Field' || splitting.edge === 'Start' ? 'leadingNulls' : trailing);
         const empty: Splitting = holdsNull ? { ...splitting, current: { ...splitting.current, certain: true }, edge: 'Field' } : splitting;
-        const written = token.split ? Option.match(separators, { onNone: () => append(splitting, Token.Unknown({ origins: HashSet.make(Origin.Variable({ name: 'IFS', origins: HashSet.empty() })), certain: false, isMultiple: true })), onSome: (by) => scan(splitting, token, by, isDelimiter) }) : append(splitting, token);
-        return token.text === '' ? empty : written;
+        const nonEmpty = token.split
+            ? Option.match(separators, { onNone: () => append(splitting, Token.Unknown({ origins: HashSet.make(Origin.Variable({ name: 'IFS', origins: HashSet.empty() })), certain: false, isMultiple: true })), onSome: (by) => scan(splitting, token, by, isDelimiter) })
+            : append(splitting, token);
+        return token.text === '' ? empty : nonEmpty;
     };
     const list = (from: Splitting, items: readonly string[], spread: boolean): Splitting => {
         const keepsNulls = !spread || dialect.supports('listNulls');
         return items.reduce((splitting, text, index) => {
-            const parted = keepsNulls ? end(splitting, false) : push(splitting);
-            const next = index === 0 ? splitting : parted;
+            const afterBoundary = keepsNulls ? end(splitting, false) : push(splitting);
+            const next = index === 0 ? splitting : afterBoundary;
             return keepsNulls || text !== '' ? append(next, Token.Text({ text, quoted: true, split: false, glob: false, secret: false })) : next;
         }, from);
     };
@@ -91,8 +93,8 @@ const splitFields = (tokens: readonly Token[], parts: readonly WordPart[], { sep
             Unknown: (segment) => append(reading.splitting, segment),
             Text: (text) => write(reading.splitting, text, isLiteral, isDelimiter),
             Break: ({ split }) => {
-                const joined = split && !isDelimiter && dialect.supports('ifsJoin') ? glue : Option.none();
-                return Option.match(joined, { onNone: () => (isDelimiter ? delimit : space)(reading.splitting), onSome: (text) => write(reading.splitting, Token.Text({ text, quoted: false, split: true, glob: false, secret: false }), isLiteral, isDelimiter) });
+                const separator = split && !isDelimiter && dialect.supports('ifsJoin') ? glue : Option.none();
+                return Option.match(separator, { onNone: () => (isDelimiter ? delimit : space)(reading.splitting), onSome: (text) => write(reading.splitting, Token.Text({ text, quoted: false, split: true, glob: false, secret: false }), isLiteral, isDelimiter) });
             },
             Items: ({ items, spread }) => list(reading.splitting, items, spread),
         });

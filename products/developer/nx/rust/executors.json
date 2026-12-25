@@ -1,14 +1,14 @@
 {
     "executors": {
-        "bench": { "implementation": "./dist/executors/bench/executor#bench", "schema": "./executors/bench/schema.json", "description": "Runs Criterion, counter, and Callgrind benchmarks in each of the merge-base and head trees and compares the two sides with @rasm/benchmark statistics" },
+        "bench": { "implementation": "./dist/executors/bench/executor#benchExecutor", "schema": "./executors/bench/schema.json", "description": "Runs Criterion, counter, and Callgrind benchmarks in each of the merge-base and head trees and compares the two sides with @rasm/benchmark statistics" },
         "cargo": {
-            "implementation": "./dist/executors/cargo/executor#runCargo",
-            "batchImplementation": "./dist/executors/cargo/executor#runCargo",
+            "implementation": "./dist/executors/cargo/executor#cargoExecutor",
+            "batchImplementation": "./dist/executors/cargo/executor#cargoExecutor",
             "preferBatch": true,
             "schema": "./executors/cargo/schema.json",
             "description": "Runs Cargo commands, batching tasks with matching invocations into one process and attributing compiler and nextest events per crate"
         },
-        "install": { "implementation": "./dist/executors/install/executor#installPrograms", "schema": "./executors/install/schema.json", "description": "Copies the programs the build of a crate wrote into bin of the Cargo install root, replacing each whole" },
-        "resolve": { "implementation": "./dist/executors/resolve/executor#resolveUnits", "schema": "./executors/resolve/schema.json", "description": "Digests the packages, revisions, features, and platforms Cargo compiles into each crate" }
+        "install": { "implementation": "./dist/executors/install/executor#installExecutor", "schema": "./executors/install/schema.json", "description": "Copies the programs the build of a crate wrote into bin of the Cargo install root, replacing each whole" },
+        "resolve": { "implementation": "./dist/executors/resolve/executor#resolveExecutor", "schema": "./executors/resolve/schema.json", "description": "Digests the packages, revisions, features, and platforms Cargo compiles into each crate" }
     }
 }

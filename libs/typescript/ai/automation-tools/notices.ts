@@ -18,10 +18,10 @@ interface Application {
 const { change: Change } = InstanceEvent.fields;
 const Notice = Schema.JsonObject.pipe(Schema.decodeTo(Schema.toCodecJson(Schema.Struct({ application: Schema.String, ...Struct.pick(InstanceEvent.fields, ['instance', 'change']), unresponsiveSince: Schema.OptionFromOptionalKey(Schema.DateTimeUtcFromString) }))));
 
-class NoticeFacts extends Data.Class<{ readonly applications: HashMap.HashMap<Instance['instance'], Application>; readonly targets: readonly TargetState[] }> {
+class NoticeState extends Data.Class<{ readonly applications: HashMap.HashMap<Instance['instance'], Application>; readonly targets: readonly TargetState[] }> {
     observe({ instance, at, change }: InstanceEvent) {
         const { applications } = this;
-        const updateApplication = (update: (each: Application) => Application) => HashMap.modifyAt(applications, instance, (found) => Option.some(update(Option.getOrElse(found, () => ({ name: Option.none(), url: Option.none(), unresponsive: Option.none() })))));
+        const updateApplication = (update: (each: Application) => Application) => HashMap.modifyAt(applications, instance, (entry) => Option.some(update(Option.getOrElse(entry, () => ({ name: Option.none(), url: Option.none(), unresponsive: Option.none() })))));
         const next = Change.matchOrElse(
             change,
             {
@@ -31,7 +31,7 @@ class NoticeFacts extends Data.Class<{ readonly applications: HashMap.HashMap<In
             },
             () => applications,
         );
-        return new NoticeFacts({ ...this, applications: next });
+        return new NoticeState({ ...this, applications: next });
     }
 }
 
@@ -49,9 +49,9 @@ const notices = Layer.effectDiscard(
             Stream.map((event): InstanceEvent | readonly TargetState[] => event),
             Stream.merge(Stream.changes(server.states(TargetState.Current))),
             Stream.mapAccum(
-                () => new NoticeFacts({ applications: HashMap.empty(), targets: [] }),
+                () => new NoticeState({ applications: HashMap.empty(), targets: [] }),
                 (before, received) => {
-                    const after = 'sequence' in received ? before.observe(received) : new NoticeFacts({ ...before, targets: received });
+                    const after = 'sequence' in received ? before.observe(received) : new NoticeState({ ...before, targets: received });
                     return [after, 'sequence' in received ? [{ event: received, before, after }] : []] as const;
                 },
             ),
@@ -99,17 +99,17 @@ const notices = Layer.effectDiscard(
                     },
                     prompting: ({ container }) => notify({ key: `${instance}/${container}` }),
                     consenting: () => notify(),
-                    hidden: () => (isTarget && !targets.some(({ leases }) => leases.some((each) => each._tag === 'launching' && each.instance === instance)) ? notify() : Option.none()),
+                    hidden: () => (isTarget && !targets.some((each) => each.hasLease('launching', instance)) ? notify() : Option.none()),
                     status: ({ status }) => (wasUnresponsive === (status._tag === 'unresponsive') ? Option.none() : notify({ key: instance })),
                     announced: () => (isTarget ? notify() : Option.none()),
                     reported: whenUnresponsive,
                     sampled: whenUnresponsive,
                     exited: ({ termination }) => {
                         const isPending = termination.reportPending === true;
-                        const isQuitting = target.isQuitting(instance);
+                        const isQuitting = target.hasLease('quitting', instance);
                         const isExpected = isQuitting && termination._tag === 'status' && termination.status === 0 && !isPending && termination.report === undefined;
                         const next = isPending ? state : Context.add(state, TargetState.Current, target.removeInstances([instance]));
-                        return isExpected ? Option.some({ state: next }) : notify({ state: next, key: instance, otherAgent: !isQuitting && targets.some((each) => each.isQuitting(instance)) });
+                        return isExpected ? Option.some({ state: next }) : notify({ state: next, key: instance, otherAgent: !isQuitting && targets.some((each) => each.hasLease('quitting', instance)) });
                     },
                 },
                 () => Option.none(),

@@ -8,7 +8,7 @@ import { CommandLine } from 'effect/process';
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-const install = executor(Schema.Struct({}).annotate({ description: 'Loads the unpacked Chrome extension build into the running Chrome through chrome-devtools' }), function* (_options, { host, project, root, sources, targetName = 'install' }) {
+const installExecutor = executor(Schema.Struct({}).annotate({ description: 'Loads the unpacked Chrome extension build into the running Chrome through chrome-devtools' }), function* (_options, { host, project, root, sources, targetName = 'install' }) {
     const manifests = (yield* sources).filter((file) => posix.basename(file) === ExtensionManifest.file);
     const folders = yield* Effect.filterMapEffect(manifests, (file) => NxWorkspace.decodeFile(ExtensionManifest.Json, file, { root }).pipe(Effect.as(join(root, dirname(file))), Effect.result)).pipe(
         Effect.filterOrFail(Array.isReadonlyArrayNonEmpty, () => new Cause.NoSuchElementError(`${project.name}:${targetName} finds no ${ExtensionManifest.file} it takes`)),
@@ -34,4 +34,4 @@ const install = executor(Schema.Struct({}).annotate({ description: 'Loads the un
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { install };
+export { installExecutor };

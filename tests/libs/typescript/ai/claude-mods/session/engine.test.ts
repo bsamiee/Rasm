@@ -13,7 +13,7 @@ class Desk extends Context.Service<Desk>()('@rasm/test-claude-mods/session/engin
         const file = path.join(home, 'color');
         yield* fs.writeFileString(file, 'cobalt');
         const answers = { 'name red': Deferred.await(isSecondDone).pipe(Effect.as({ text: ['red'] })), 'name blue': Deferred.succeed(isSecondDone, undefined).pipe(Effect.as({ text: ['blue'] })), 'Choose a color.': Effect.succeed({ text: ['blue ', 'and ', 'green'] }) };
-        const { url } = yield* serveModel(({ unanswered }) => Object.entries(answers).find(([asked]) => unanswered.includes(asked))?.[1] ?? Effect.succeed({ text: ['noted'] }));
+        const { url } = yield* serveModel(({ unanswered }) => Object.entries(answers).find(([request]) => unanswered.includes(request))?.[1] ?? Effect.succeed({ text: ['noted'] }));
         return { file, session: yield* PluginSession.make({ plugin: 'sample-plugin', home, env: { ANTHROPIC_BASE_URL: url } }) };
     }),
 }) {}
@@ -47,9 +47,9 @@ layer(Layer.effect(Desk, Desk.make).pipe(Layer.provideMerge(nodeServices)), { ex
         'answers a command by its name and its alias, and says why where it fails',
         Effect.fnUntraced(function* () {
             const { session } = yield* Desk;
-            const read = '{"operation":"Label.read","args":[]}';
+            const call = '{"operation":"Label.read","args":[]}';
 
-            expect(yield* Effect.forEach([`/evaluate ${read}`, `/compute ${read}`, '/evaluate {"operation":1}', '/evaluate {"operation":"Label.erase","args":[]}'], session.prompt)).toStrictEqual([
+            expect(yield* Effect.forEach([`/evaluate ${call}`, `/compute ${call}`, '/evaluate {"operation":1}', '/evaluate {"operation":"Label.erase","args":[]}'], session.prompt)).toStrictEqual([
                 expect.stringContaining('"blank"'),
                 expect.stringContaining('"blank"'),
                 expect.stringMatching(/\/evaluate failed: [\s\S]*operation/v),

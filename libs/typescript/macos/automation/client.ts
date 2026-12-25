@@ -124,7 +124,7 @@ const make = (executable: string, options: Pick<ChildProcess.CommandOptions, 'fo
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 class AutomationClient extends Context.Service<AutomationClient>()('@rasm/macos-automation/client/AutomationClient', { make }) {
-    static readonly layer = (...given: Parameters<typeof make>) => Layer.effect(AutomationClient, make(...given));
+    static readonly layer = (...args: Parameters<typeof make>) => Layer.effect(AutomationClient, make(...args));
     static readonly layerHandlers = Layer.effect(
         AutomationClient,
         connectClient('handlers', () => RpcTest.makeClient(AutomationRpcs, { spanPrefix: 'AutomationClient' })),

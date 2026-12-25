@@ -1,5 +1,6 @@
 import { assert, describe, it } from '@effect/vitest';
 import { readAfterEffectsDeclarations } from '@rasm/aftereffects/declarations.node';
+import { AfterEffectsProduct } from '@rasm/aftereffects/product.node';
 import { Declaration } from '@rasm/object-model/declaration';
 import { Effect, Option, Struct } from 'effect';
 
@@ -66,3 +67,10 @@ describe('readAfterEffectsDeclarations', () => {
         }),
     );
 });
+
+it.effect('ships a class of each page that documents a member, and none of the overview', () =>
+    Effect.map(AfterEffectsProduct.declarations(), ({ index }) => {
+        assert.includeMembers([...index.classes], ['Application', 'CompItem', 'ImportOptions', 'Property', 'RenderQueue']);
+        assert.isEmpty(index.classes.filter((name) => name.includes(' ')));
+    }),
+);

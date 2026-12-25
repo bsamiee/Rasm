@@ -19,6 +19,6 @@
         position: absolute;
         inset: 0;
 
-        > [part~='PdfReader-root'] { position: absolute; inset: 0; }
+        > .part-PdfReader-root { position: absolute; inset: 0; }
     }
 }

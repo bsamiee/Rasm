@@ -357,8 +357,8 @@ const signatureCases = (crypto: Layer.Layer<Mac.Mac | Signature.Signature | Dige
         ])(
             'refuses to load $condition',
             Effect.fnUntraced(function* ({ loading }) {
-                const refused = yield* Effect.flip(loading);
-                assert.strictEqual(refused.reason._tag, 'InvalidKey');
+                const error = yield* Effect.flip(loading);
+                assert.strictEqual(error.reason._tag, 'InvalidKey');
             }),
         );
     });

@@ -42,16 +42,16 @@ const schema = SqlClient.SqlClient.use((sql) => sql`SELECT type, name, sql FROM 
 
 const parent = { id: 'p', label: 'Parent' };
 const second = { id: 'q', label: 'Second' };
-const written = Array.make(parent, second);
+const rows = Array.make(parent, second);
 const interrupted = SqlError.SqlError.make({ reason: SqlError.UnknownError.make({ cause: new Error('interrupted DDL') }) });
-const seeded = Effect.andThen(Database.make({ tables: [people] }).reconcile(), people.insert(written));
+const seeded = Effect.andThen(Database.make({ tables: [people] }).reconcile(), people.insert(rows));
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
 layer(D1.layer({ db: DB }).pipe(Layer.provide(Layer.effectDiscard(Effect.promise(reset)))), { buildPerTest: true, excludeTestServices: true })('D1', (it) => {
     relationalCases.register(it, { fault, unique: 'UNIQUE', reference: 'FOREIGN KEY', isolated: 1 });
 
-    it.effect.prop('keeps each value under its column and settles in one reconcile through any releases', reconciliationCases.releases.drawn, reconciliationCases.releases.run(Function.identity), { arbitrary: { runs: 12, concurrency: 1 } });
+    it.effect.prop('keeps each value under its column and settles in one reconcile through any releases', reconciliationCases.releases.arbitraries, reconciliationCases.releases.run(Function.identity), { arbitrary: { runs: 12, concurrency: 1 } });
 
     it.effect(
         'renames a table and its column keeping rows',
@@ -76,8 +76,8 @@ layer(D1.layer({ db: DB }).pipe(Layer.provide(Layer.effectDiscard(Effect.promise
         Effect.fnUntraced(function* () {
             yield* seeded;
             const before = yield* schema;
-            const refused = yield* Effect.flip(Database.make({ tables: [ranked] }).reconcile());
-            assert.deepStrictEqual({ refused: fault(refused), schema: yield* schema, stored: yield* people.select() }, { refused: 'CHECK', schema: before, stored: written });
+            const failure = yield* Effect.flip(Database.make({ tables: [ranked] }).reconcile());
+            assert.deepStrictEqual({ failure: fault(failure), schema: yield* schema, stored: yield* people.select() }, { failure: 'CHECK', schema: before, stored: rows });
         }),
     );
 
@@ -86,8 +86,8 @@ layer(D1.layer({ db: DB }).pipe(Layer.provide(Layer.effectDiscard(Effect.promise
         Effect.fnUntraced(function* () {
             const sql = yield* SqlClient.SqlClient;
             yield* Database.make({ tables: [people] }).reconcile();
-            const refused = yield* Effect.flip(Database.atomic([sql`INSERT INTO people ${sql.insert(parent)}`, sql`INSERT INTO people ${sql.insert(second)}`, sql`INSERT INTO people ${sql.insert({ ...second, label: 'Repeated' })}`]));
-            assert.deepStrictEqual({ refused: fault(refused), stored: yield* people.select() }, { refused: 'UNIQUE', stored: [] });
+            const failure = yield* Effect.flip(Database.atomic([sql`INSERT INTO people ${sql.insert(parent)}`, sql`INSERT INTO people ${sql.insert(second)}`, sql`INSERT INTO people ${sql.insert({ ...second, label: 'Repeated' })}`]));
+            assert.deepStrictEqual({ failure: fault(failure), stored: yield* people.select() }, { failure: 'UNIQUE', stored: [] });
         }),
     );
 

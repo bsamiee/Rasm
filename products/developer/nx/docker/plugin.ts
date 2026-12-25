@@ -18,16 +18,16 @@ const plugin = Plugin({
         return (file) => {
             const root = NxWorkspace.normalizeRoot(posix.dirname(file));
             const manifest = posix.join(root, 'package.json');
-            const beside = dockerfiles[root] ?? [];
+            const folderDockerfiles = dockerfiles[root] ?? [];
             const pinned = Option.exists(context.readJson(manifest, Images), ({ nx }) => !Equal.equals(nx.metadata.docker.images, {}));
             const isClient = file === manifest && NxWorkspace.dependencyNames(context.readProjectSettings(root), ['dependencies', 'devDependencies', 'optionalDependencies']).some((name) => context.options.clients.some((client) => posix.matchesGlob(name, client)));
             const upgrade = context.upgrade({
-                options: { commands: [{ executor: context.executor('upgrade'), options: { ...(pinned && { manifest }), dockerfiles: beside } }] },
-                inputs: [...(pinned ? [{ json: '{projectRoot}/package.json', fields: ['nx.metadata.docker.images'] }] : []), ...beside.map((at) => NxWorkspace.fileset(at))],
+                options: { commands: [{ executor: context.executor('upgrade'), options: { ...(pinned && { manifest }), dockerfiles: folderDockerfiles } }] },
+                inputs: [...(pinned ? [{ json: '{projectRoot}/package.json', fields: ['nx.metadata.docker.images'] }] : []), ...folderDockerfiles.map((dockerfile) => NxWorkspace.fileset(dockerfile))],
                 description: 'Moves image pins in nx.metadata.docker.images and Dockerfile FROM instructions to the newest tag regctl lists in their form, moving a pinned registry digest with its tag',
                 help: 'regctl tag ls --help',
             });
-            const project = { ...(isClient && { metadata: { channels: ['containers'] as const } }), ...(file === (pinned ? manifest : beside[0]) && { targets: [upgrade] }) };
+            const project = { ...(isClient && { metadata: { channels: ['containers'] as const } }), ...(file === (pinned ? manifest : folderDockerfiles[0]) && { targets: [upgrade] }) };
             return context.isProject(root) && Struct.keys(project).length > 0 ? { projects: { [root]: project } } : {};
         };
     },

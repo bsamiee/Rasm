@@ -88,10 +88,10 @@ const openSession = Effect.fnUntraced(function* (settings: ConstructorParameters
                 return message;
             }),
         attach: (linesStartAt1 = true) => Effect.andThen(request('initialize', { linesStartAt1 }), open('attach')),
-        stopped: (thrown?: Parameters<typeof host.stop>[0]) =>
+        stopped: (failure?: Parameters<typeof host.stop>[0]) =>
             Effect.andThen(
                 Effect.sync(() => {
-                    host.stop(thrown);
+                    host.stop(failure);
                 }),
                 event('stopped'),
             ),
@@ -175,18 +175,18 @@ it.layer(layer, { excludeTestServices: true })('ExtendScriptDebugAdapter', (suit
     );
 
     suite.effect.each([
-        { width: 4, logged: ['width=4 ]]>'] },
-        { width: 0, logged: [] },
+        { width: 4, logs: ['width=4 ]]>'] },
+        { width: 0, logs: [] },
     ])(
-        'compiles a conditional log point to an ExtendScript condition that logs at width $width as $logged and never stops',
-        Effect.fnUntraced(function* ({ width, logged }) {
+        'compiles a conditional log point to an ExtendScript condition that logs at width $width as $logs and never stops',
+        Effect.fnUntraced(function* ({ width, logs }) {
             const session = yield* openSession();
             yield* session.attach();
             yield* session.setBreakpoints([{ line: 2, condition: 'width > 0', logMessage: 'width={width} ]]>' }]);
             const condition = yield* Effect.fromOption(Option.map(Array.head(session.host.breakpoints), Xml.text));
             const writeln = vi.fn<(line: string) => void>();
             assert.isFalse(runEcmaScript(condition, 3, { width, $: { writeln } }));
-            assert.deepStrictEqual(writeln.mock.calls.flat(), logged);
+            assert.deepStrictEqual(writeln.mock.calls.flat(), logs);
         }),
     );
 
@@ -233,7 +233,7 @@ it.layer(layer, { excludeTestServices: true })('ExtendScriptDebugAdapter', (suit
             const session = yield* openSession({ frames: [{ file: 'art.jsx', line: 3, name: 'draw' }], properties: { '': { width: { type: 'number', value: '4' } } } });
             yield* session.attach();
             const { breakpoints } = yield* session.setBreakpoints([{ line: 2 }, { line: 3 }], 'art.jsx');
-            const before = session.host.commands.length;
+            const commandCount = session.host.commands.length;
             assert.deepStrictEqual(yield* session.stopped(), { reason: 'breakpoint', threadId: 1, hitBreakpointIds: breakpoints.slice(1).map(Struct.get('id')) });
             yield* session.request('stackTrace');
             const [local] = yield* session.scopes();
@@ -243,7 +243,7 @@ it.layer(layer, { excludeTestServices: true })('ExtendScriptDebugAdapter', (suit
                 { name: 'width', value: '4' },
             ]);
             assert.deepStrictEqual(
-                session.host.commands.slice(before).map(({ name }) => name),
+                session.host.commands.slice(commandCount).map(({ name }) => name),
                 ['get-properties'],
             );
         }),
@@ -318,8 +318,8 @@ it.layer(layer, { excludeTestServices: true })('ExtendScriptDebugAdapter', (suit
     ])(
         'completes $text at column $column to $targets while a stop is held',
         Effect.fnUntraced(function* ({ text, column, targets, start, length }) {
-            const held = { type: 'Object', value: '' };
-            const session = yield* openSession({ frames: [{ file: 'art.jsx', line: 3, name: 'draw' }], properties: { '': { width: held, height: held }, '$.global': { width: held, 'wid th': held }, app: { documents: held, doScript: held, name: held } } });
+            const object = { type: 'Object', value: '' };
+            const session = yield* openSession({ frames: [{ file: 'art.jsx', line: 3, name: 'draw' }], properties: { '': { width: object, height: object }, '$.global': { width: object, 'wid th': object }, app: { documents: object, doScript: object, name: object } } });
             yield* session.attach();
             yield* session.stopped();
             assert.deepStrictEqual(yield* session.request('completions', { text, column, frameId: 0 }), { targets: targets.map((label) => ({ label, start, length })) });
@@ -339,13 +339,13 @@ it.layer(layer, { excludeTestServices: true })('ExtendScriptDebugAdapter', (suit
             yield* session.attach();
             yield* session.stopped();
             const [[inner], [outer]] = yield* Effect.all([session.scopes(0), session.scopes(1)]);
-            const listed = yield* Effect.forEach([outer, outer, inner], (scope) =>
+            const variables = yield* Effect.forEach([outer, outer, inner], (scope) =>
                 Effect.map(
                     session.variables(scope),
                     Array.map(({ name, value }) => `${name}=${value}`),
                 ),
             );
-            assert.deepStrictEqual(listed, [['depth=1'], ['depth=1'], ['this=[receiver of frame 0]', 'depth=2']]);
+            assert.deepStrictEqual(variables, [['depth=1'], ['depth=1'], ['this=[receiver of frame 0]', 'depth=2']]);
             assert.deepStrictEqual(
                 session.host.sent('set-frame').map(({ attributes }) => attributes['frame']),
                 ['1', '0'],
@@ -458,15 +458,15 @@ it.layer(layer, { excludeTestServices: true })('ExtendScriptDebugAdapter', (suit
                 }),
             );
             assert.isTrue(success);
-            const launched = yield* Effect.promise(() => session.host.launched.promise);
-            assert.deepStrictEqual([decodeURI(launched.file), launched.debug], [program, stopOnEntry ? 2 : 1]);
+            const launch = yield* Effect.promise(() => session.host.launched.promise);
+            assert.deepStrictEqual([decodeURI(launch.file), launch.debug], [program, stopOnEntry ? 2 : 1]);
             assert.deepStrictEqual(
                 session.host.breakpoints.map(({ attributes }) => attributes['line']),
                 [`${hostLine}`],
             );
-            assert.strictEqual(launched.source.split('\n').findIndex((line) => line.includes('marked')) + 1, hostLine);
+            assert.strictEqual(launch.source.split('\n').findIndex((line) => line.includes('marked')) + 1, hostLine);
             assert.throws(() => {
-                runEcmaScript(launched.source, 3);
+                runEcmaScript(launch.source, 3);
             }, /^marked$/v);
             assert.deepInclude(yield* session.stopped(), { reason: stopOnEntry ? 'entry' : 'breakpoint', threadId: 1 });
             session.host.finished.resolve({ error: 'marked', file: encodeURI(program), line: hostLine });

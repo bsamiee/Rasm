@@ -37,7 +37,7 @@ const Gallery = Html.component({
         const { items, label, rowHeight, viewer } = h.props;
         const { position } = LocaleProvider.text(h.reads.locale);
         return h.div
-            .attrs({ role: 'group', 'aria-label': label, part: 'root Gallery-root' })
+            .attrs({ role: 'group', 'aria-label': label, class: 'part-root part-Gallery-root' })
             .style({ '--gallery-row-height': rowHeight })
             .onMount(RovingFocus({ current: `${current}` }).pipe(Mount.map(() => Component.noop)))
             .children(
@@ -46,11 +46,11 @@ const Gallery = Html.component({
                     const currentViewer = index === current ? viewer : undefined;
                     const element = h.button
                         .ref(Opener.at(index))
-                        .attrs({ 'aria-label': Alt.match(still.alt, { Decorative: () => position({ position: index + 1, count: items.length }), Described: ({ text }) => text }), 'data-final-focus': currentViewer?.popupId, part: 'opener Gallery-opener', [RovingFocus.widget]: '' });
+                        .attrs({ 'aria-label': Alt.match(still.alt, { Decorative: () => position({ position: index + 1, count: items.length }), Described: ({ text }) => text }), 'data-final-focus': currentViewer?.popupId, class: 'part-opener part-Gallery-opener', [RovingFocus.widget]: '' });
                     const onPress = Message.Pressed({ index });
                     return h.div
                         .key(`${index}`)
-                        .attrs({ part: 'tile Gallery-tile', [RovingFocus.item]: `${index}` })
+                        .attrs({ class: 'part-tile part-Gallery-tile', [RovingFocus.item]: `${index}` })
                         .style({ '--media-aspect-ratio': `${ratio}`, ...(currentViewer?.open === false && TransitionPattern.style('container-transform', `media-${currentViewer.popupId}`)) })
                         .children(
                             Picture(h, { key: `picture-${index}`, props: { ...still, alt: Alt.cases.Decorative.make({}), sizes: `calc(${ratio} * ${rowHeight})`, priority: 'deferred' } }),

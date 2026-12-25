@@ -15,8 +15,8 @@ class Memory<const Name extends string> {
     }
 
     static readonly tag = (text: string): number => {
-        const [held = ''] = text.slice(0, 4).split('\0', 1);
-        return held === '' ? 0 : new DataView(Uint8Array.from(held.padEnd(4), (character) => character.charCodeAt(0)).buffer).getUint32(0);
+        const [characters = ''] = text.slice(0, 4).split('\0', 1);
+        return characters === '' ? 0 : new DataView(Uint8Array.from(characters.padEnd(4), (character) => character.charCodeAt(0)).buffer).getUint32(0);
     };
 
     get buffer(): ArrayBuffer {
@@ -36,7 +36,7 @@ class Memory<const Name extends string> {
         return result;
     }
 
-    outputs<A>(call: typeof Call.Type, args: readonly number[], count: number, read: (held: ArrayBuffer) => A): A | undefined {
+    outputs<A>(call: typeof Call.Type, args: readonly number[], count: number, read: (buffer: ArrayBuffer) => A): A | undefined {
         return this.words(count, (pointer) => (call(...args, ...Array.makeBy(count, (index) => pointer + index * 4)) === 0 ? undefined : read(this.buffer.slice(pointer, pointer + count * 4))));
     }
 
@@ -54,9 +54,9 @@ class Memory<const Name extends string> {
 
     blob(blob: number): Uint8Array | undefined {
         const length = this.calls.hb_blob_get_length(blob);
-        const held = length === 0 ? undefined : new Uint8Array(this.buffer, this.calls.hb_blob_get_data(blob, 0), length).slice();
+        const bytes = length === 0 ? undefined : new Uint8Array(this.buffer, this.calls.hb_blob_get_data(blob, 0), length).slice();
         this.calls.hb_blob_destroy(blob);
-        return held;
+        return bytes;
     }
 
     set(set: number): Uint32Array {

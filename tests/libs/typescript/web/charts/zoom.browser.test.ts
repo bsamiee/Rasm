@@ -102,7 +102,7 @@ it.live(
     Effect.fnUntraced(function* () {
         const { act, container, keys, surface, reported, tooltips } = yield* drawChart(ScatterCases.symbols);
         const centers = () =>
-            [...container.querySelectorAll('[part~=Chart-marks] [data-series]')].map((mark) => {
+            [...container.querySelectorAll('.part-Chart-marks [data-series]')].map((mark) => {
                 const { left, top, width, height } = mark.getBoundingClientRect();
                 return { x: left + width / 2, y: top + height / 2 };
             });
@@ -174,7 +174,7 @@ it.live(
     'offers the way in and out by its own buttons, each off where nothing is left to do',
     Effect.fnUntraced(function* () {
         const { act, container, ticks } = yield* drawChart(StackedBarCases.zoomed);
-        const button = (name: string) => Effect.fromNullishOr(container.querySelector<HTMLButtonElement>(`[part~=Chart-magnifiers] [aria-label="${name}"]`));
+        const button = (name: string) => Effect.fromNullishOr(container.querySelector<HTMLButtonElement>(`.part-Chart-magnifiers [aria-label="${name}"]`));
         const pressed = (target: HTMLButtonElement) => Effect.forEach(Array.range(1, 24), () => act(() => Promise.resolve(target.disabled || target.dispatchEvent(new MouseEvent('click', { bubbles: true })))), { discard: true });
         const [closer, farther] = yield* Effect.all([button('Zoom in'), button('Zoom out')]);
         assert.deepStrictEqual([closer.disabled, farther.disabled], [false, true]);

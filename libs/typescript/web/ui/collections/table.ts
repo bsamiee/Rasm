@@ -163,11 +163,11 @@ const CollectionTable = <Item, Name extends string = string, Msg = never, R = ne
                 .attrs({ scope: 'col', role: 'columnheader', 'aria-label': label, 'aria-sort': sort === undefined ? undefined : direction, ...columnAttributes(column) })
                 .style(columnStyle(column))
                 .children(
-                    collection.queryTrigger(h.button.key('sort').attrs({ type: 'button', part: 'CollectionTable-sort' }), query.toggleSort(id, { descending: descendingFirst.has(fields[id]?.control._tag ?? '') })).children(label),
-                    h.button.key('menu').attrs({ type: 'button', part: 'CollectionTable-menuButton', 'aria-label': messages.options({ label }), popovertarget: menuId }),
+                    collection.queryTrigger(h.button.key('sort').attrs({ type: 'button', class: 'part-CollectionTable-sort' }), query.toggleSort(id, { descending: descendingFirst.has(fields[id]?.control._tag ?? '') })).children(label),
+                    h.button.key('menu').attrs({ type: 'button', class: 'part-CollectionTable-menuButton', 'aria-label': messages.options({ label }), popovertarget: menuId }),
                     h.div
                         .key('options')
-                        .attrs({ id: menuId, popover: 'auto', part: 'popup CollectionTable-menu', role: 'group', 'aria-label': messages.options({ label }) })
+                        .attrs({ id: menuId, popover: 'auto', class: 'part-popup part-CollectionTable-menu', role: 'group', 'aria-label': messages.options({ label }) })
                         .children(
                             menuItem(messages.ascending, query.with({ sort: [{ field: id, descending: false }] })),
                             menuItem(messages.descending, query.with({ sort: [{ field: id, descending: true }] })),
@@ -185,7 +185,7 @@ const CollectionTable = <Item, Name extends string = string, Msg = never, R = ne
                             h.div.key('resize'),
                             Mount.map(ColumnResize({}), (size) => query.withColumn(ids, id, { width: size })),
                         )
-                        .attrs({ part: 'CollectionTable-resize', role: 'separator', tabindex: '0', 'aria-orientation': 'vertical', 'aria-label': messages.width({ label }), 'aria-valuemin': `${widthLimits.minimum}`, 'aria-valuemax': `${widthLimits.maximum}`, 'aria-valuenow': `${width ?? pinnedWidth}` }),
+                        .attrs({ class: 'part-CollectionTable-resize', role: 'separator', tabindex: '0', 'aria-orientation': 'vertical', 'aria-label': messages.width({ label }), 'aria-valuemin': `${widthLimits.minimum}`, 'aria-valuemax': `${widthLimits.maximum}`, 'aria-valuenow': `${width ?? pinnedWidth}` }),
                 );
         };
         const row = ({ id, item, depth }: CollectionRow<Item>) =>
@@ -198,28 +198,30 @@ const CollectionTable = <Item, Name extends string = string, Msg = never, R = ne
                         .key(column.id)
                         .attrs({ role: column.id === title ? 'rowheader' : 'gridcell', ...columnAttributes(column) })
                         .style(columnStyle(column))
-                        .children(index === 0 ? h.div.attr('part', 'CollectionTable-lead').children(collection.controls(id), h.div.attr('part', 'Collection-item').children(content)) : content);
+                        .children(index === 0 ? h.div.class('part-CollectionTable-lead').children(collection.controls(id), h.div.class('part-Collection-item').children(content)) : content);
                 }),
             );
-        const group = (list: CollectionList<Item>) =>
-            collection.list(h.tbody.key(list.id), list.id).children(
-                list.title === null
-                    ? undefined
-                    : h.tr
-                          .key('heading')
-                          .attrs({ part: 'CollectionTable-heading', role: 'row' })
-                          .children(h.td.attrs({ role: 'gridcell', colspan: `${visible.length}` }).children(h.div.attr('part', 'CollectionTable-lead').children(collection.expandButton(h.button, list.id), h.span(list.title), h.span.attr('part', 'Collection-count').children(`${list.count}`)))),
-                list.rows.map(row),
-            );
+        const group = (list: CollectionList<Item>) => [
+            list.title === null
+                ? undefined
+                : collection
+                      .list(h.tbody.key(`heading:${list.id}`), list.id)
+                      .children(
+                          h.tr
+                              .attrs({ class: 'part-CollectionTable-heading', role: 'row' })
+                              .children(h.td.attrs({ role: 'gridcell', colspan: `${visible.length}` }).children(h.div.class('part-CollectionTable-lead').children(collection.expandButton(h.button, list.id), h.span(list.title), h.span.class('part-Collection-count').children(`${list.count}`)))),
+                      ),
+            ...collection.chunks(list.rows).map((chunk) => collection.chunk(collection.list(h.tbody.key(chunk.id), list.id), chunk).children(chunk.rows.map(row))),
+        ];
         const columnsId = h.id('columns', collection.label);
         const hasTotals = Record.keys(totalReaders).length > 0;
-        return h.div.attr('part', 'CollectionTable-container').children(
+        return h.div.class('part-CollectionTable-container').children(
             h.div
                 .key('columns')
-                .attr('part', 'CollectionTable-tools')
+                .class('part-CollectionTable-tools')
                 .children(
                     decorate(h.button, 'button', { size: 's', variant: 'ghost' }).attrs({ type: 'button', popovertarget: columnsId }).children(messages.columns),
-                    h.div.attrs({ id: columnsId, popover: 'auto', part: 'popup CollectionTable-menu', role: 'group', 'aria-label': messages.columns }).children(
+                    h.div.attrs({ id: columnsId, popover: 'auto', class: 'part-popup part-CollectionTable-menu', role: 'group', 'aria-label': messages.columns }).children(
                         columns.map(({ id, isVisible }) =>
                             collection
                                 .queryTrigger(
@@ -238,7 +240,7 @@ const CollectionTable = <Item, Name extends string = string, Msg = never, R = ne
                 .children(
                     collection.root(decorate(h.table, 'table').style({ '--columns': columnTracks.map(({ track }) => track).join(' '), '--columns-size': `calc(${columnTracks.map(({ minimum }) => minimum).join(' + ')})` })).children(
                         h.thead.attr('role', 'rowgroup').children(h.tr.attr('role', 'row').children(visible.map(header))),
-                        lists.filter(({ count }) => count > 0).map(group),
+                        lists.filter(({ count }) => count > 0).flatMap(group),
                         hasTotals
                             ? h.tfoot.attr('role', 'rowgroup').children(
                                   h.tr.attr('role', 'row').children(

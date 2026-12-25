@@ -29,18 +29,18 @@ class Png extends Schema.Class<Png, { readonly brand: unique symbol }>('Png')({ 
     };
 
     static readonly decode = (bytes: Uint8Array, subject: string = 'png'): Result.Result<Png, IconographyError> => {
-        const malformed = IconographyError.from({ _tag: 'Malformed', format: 'png' }, subject);
-        const chunks = Result.try({ try: () => Chunks.decode(bytes).map(([typed, checksum]) => ({ typed: new Uint8Array(typed), checksum })), catch: malformed }).pipe(
+        const malformedError = IconographyError.from({ _tag: 'Malformed', format: 'png' }, subject);
+        const chunks = Result.try({ try: () => Chunks.decode(bytes).map(([data, checksum]) => ({ data: new Uint8Array(data), checksum })), catch: malformedError }).pipe(
             Result.filterOrFail(
-                (entries) => entries.every(({ typed, checksum }) => Crc32.compute(typed) === checksum) && /IDAT .*IEND$/v.test(entries.map(({ typed }) => String.fromCharCode(...typed.subarray(0, Dword.fixedSize))).join(' ')),
-                () => malformed(),
+                (entries) => entries.every(({ data, checksum }) => Crc32.compute(data) === checksum) && /IDAT .*IEND$/v.test(entries.map(({ data }) => String.fromCharCode(...data.subarray(0, Dword.fixedSize))).join(' ')),
+                () => malformedError(),
             ),
         );
         const image = () => {
             const [width, height, depth, colorType] = Header.decode(bytes);
             return Png.make({ bytes, width, height, bitCount: depth * (CHANNELS[colorType] ?? Number.NaN), colorCount: colorType === INDEXED ? 2 ** depth : 0 });
         };
-        return Result.flatMap(chunks, () => Result.try({ try: image, catch: malformed }));
+        return Result.flatMap(chunks, () => Result.try({ try: image, catch: malformedError }));
     };
 }
 

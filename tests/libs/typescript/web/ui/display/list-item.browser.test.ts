@@ -11,7 +11,7 @@ import { ListItemCases } from '#/display/list-item.cases';
 
 const getRow = (name: string) => page.getByRole('listitem').filter({ hasText: name }).element();
 
-const getPartBox = (row: Element, name: string) => row.querySelector(`[part~='${name}']`)?.getBoundingClientRect() ?? new DOMRect();
+const getPartBox = (row: Element, name: string) => row.querySelector(`.part-${name}`)?.getBoundingClientRect() ?? new DOMRect();
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

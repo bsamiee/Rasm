@@ -7,7 +7,7 @@ import { collector } from '#/collector';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const deployed = (env: Readonly<Record<string, string>>) => Layer.provide([layerNodeHttp, ConfigProvider.layer(ConfigProvider.fromEnv({ env }))]);
+const withEnvironment = (env: Readonly<Record<string, string>>) => Layer.provide([layerNodeHttp, ConfigProvider.layer(ConfigProvider.fromEnv({ env }))]);
 
 const sender = { loggers: [], resource: { serviceName: 'sender' } } as const;
 
@@ -15,7 +15,7 @@ const work = Effect.logWarning('disk full').pipe(Effect.andThen(Metric.update(Me
 
 const flush = OtlpExporter.Flusher.use((flusher) => flusher.flush);
 
-const separately = Effect.provideServiceEffect(
+const withOwnMetrics = Effect.provideServiceEffect(
     Metric.MetricRegistry,
     Effect.sync(() => new Map()),
 );
@@ -31,13 +31,13 @@ it.effect.each([
     'sends 100 records of $signals in one request each as $type when $when',
     Effect.fnUntraced(function* ({ env, signals, type }) {
         const { address, requests } = yield* collector;
-        yield* Effect.replicateEffect(work, 100).pipe(Effect.provide(Telemetry.layer(sender).pipe(deployed({ OTEL_EXPORTER_OTLP_ENDPOINT: address, ...env }))));
-        const sent = (yield* Queue.clear(requests)).map(({ path, headers }) => ({ path, type: headers['content-type'] }));
+        yield* Effect.replicateEffect(work, 100).pipe(Effect.provide(Telemetry.layer(sender).pipe(withEnvironment({ OTEL_EXPORTER_OTLP_ENDPOINT: address, ...env }))));
+        const sentRequests = (yield* Queue.clear(requests)).map(({ path, headers }) => ({ path, type: headers['content-type'] }));
         assert.deepStrictEqual(
-            Array.sortWith(sent, Struct.get('path'), Order.String),
+            Array.sortWith(sentRequests, Struct.get('path'), Order.String),
             signals.map((signal) => ({ path: `/v1/${signal}`, type })),
         );
-    }, separately),
+    }, withOwnMetrics),
 );
 
 it.effect.each([
@@ -47,23 +47,26 @@ it.effect.each([
     'exports as the program states where its deployment states $deployment',
     Effect.fnUntraced(function* ({ env, encoding, tenant, spans }) {
         const { address, requests } = yield* collector;
-        yield* Effect.replicateEffect(work, 100).pipe(Effect.provide(Telemetry.layer({ ...sender, baseUrl: address, headers: { 'X-Tenant': 'north, west' }, compression: 'gzip', tracerSampler: { ratio: 0 } }).pipe(deployed(env))));
-        const sent = yield* Queue.clear(requests);
-        assert.sameMembers(sent.map(Struct.get('path')), ['/v1/logs', '/v1/metrics', ...spans]);
-        assert.strictEqual(sent.find(({ path }) => path === '/v1/logs')?.headers['content-encoding'], encoding);
-        assert.deepStrictEqual(Array.dedupe(sent.map(({ headers }) => headers['x-tenant'])), [tenant]);
-    }, separately),
+        yield* Effect.replicateEffect(work, 100).pipe(Effect.provide(Telemetry.layer({ ...sender, baseUrl: address, headers: { 'X-Tenant': 'north, west' }, compression: 'gzip', tracerSampler: { ratio: 0 } }).pipe(withEnvironment(env))));
+        const sentRequests = yield* Queue.clear(requests);
+        assert.sameMembers(sentRequests.map(Struct.get('path')), ['/v1/logs', '/v1/metrics', ...spans]);
+        assert.strictEqual(sentRequests.find(({ path }) => path === '/v1/logs')?.headers['content-encoding'], encoding);
+        assert.deepStrictEqual(Array.dedupe(sentRequests.map(({ headers }) => headers['x-tenant'])), [tenant]);
+    }, withOwnMetrics),
 );
 
 it.effect(
     'sends counts that add up over the instances of one service',
     Effect.fnUntraced(function* () {
         const { address, received } = yield* collector;
-        const instance = Effect.forEach([2, 3], (jobs) => Effect.andThen(Metric.update(Metric.counter('jobs.completed'), jobs), flush)).pipe(Effect.provide(Telemetry.layer(sender).pipe(deployed({ OTEL_EXPORTER_OTLP_ENDPOINT: address, OTEL_EXPORTER_OTLP_PROTOCOL: 'http/json' })), { local: true }), separately);
+        const instance = Effect.forEach([2, 3], (jobs) => Effect.andThen(Metric.update(Metric.counter('jobs.completed'), jobs), flush)).pipe(
+            Effect.provide(Telemetry.layer(sender).pipe(withEnvironment({ OTEL_EXPORTER_OTLP_ENDPOINT: address, OTEL_EXPORTER_OTLP_PROTOCOL: 'http/json' })), { local: true }),
+            withOwnMetrics,
+        );
         yield* Effect.all([instance, instance], { concurrency: 'unbounded' });
         const { metrics } = yield* received;
-        const counted = metrics.filter(({ name }) => name === 'jobs.completed').flatMap(({ sum }) => sum?.dataPoints ?? []);
-        assert.strictEqual(Math.sumPrecise(counted.map(Struct.get('asDouble'))), 2 * (2 + 3));
+        const dataPoints = metrics.filter(({ name }) => name === 'jobs.completed').flatMap(({ sum }) => sum?.dataPoints ?? []);
+        assert.strictEqual(Math.sumPrecise(dataPoints.map(Struct.get('asDouble'))), 2 * (2 + 3));
     }),
 );
 
@@ -71,12 +74,12 @@ it.effect(
     'counts the logs and spans a full queue refuses, and tells the program of each',
     Effect.fnUntraced(function* () {
         const { address } = yield* collector;
-        const told = yield* Queue.unbounded<number>();
+        const dropCounts = yield* Queue.unbounded<number>();
         const onDrop = (count: number) => {
-            Queue.offerUnsafe(told, count);
+            Queue.offerUnsafe(dropCounts, count);
         };
         yield* Effect.all([Effect.replicateEffect(Effect.logWarning('disk full'), 5), Effect.replicateEffect(Effect.withSpan(Effect.void, 'job'), 7)]).pipe(
-            Effect.provide(Telemetry.layer({ ...sender, onDrop }).pipe(deployed({ OTEL_EXPORTER_OTLP_ENDPOINT: address, OTEL_BLRP_MAX_QUEUE_SIZE: '2', OTEL_BSP_MAX_QUEUE_SIZE: '3' }))),
+            Effect.provide(Telemetry.layer({ ...sender, onDrop }).pipe(withEnvironment({ OTEL_EXPORTER_OTLP_ENDPOINT: address, OTEL_BLRP_MAX_QUEUE_SIZE: '2', OTEL_BSP_MAX_QUEUE_SIZE: '3' }))),
         );
         assert.deepStrictEqual(
             (yield* Metric.snapshot).filter(({ attributes }) => attributes?.['error.type'] === 'queue_full').map(({ id, state }) => [id, state]),
@@ -85,8 +88,8 @@ it.effect(
                 ['otel.sdk.processor.span.processed', { count: 7 - 3, incremental: true }],
             ],
         );
-        assert.strictEqual(Math.sumPrecise(yield* Queue.clear(told)), 5 - 2 + 7 - 3);
-    }, separately),
+        assert.strictEqual(Math.sumPrecise(yield* Queue.clear(dropCounts)), 5 - 2 + 7 - 3);
+    }, withOwnMetrics),
 );
 
 it.effect.each([

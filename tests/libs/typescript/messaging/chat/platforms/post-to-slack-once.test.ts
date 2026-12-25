@@ -52,8 +52,8 @@ const openSlack = (failures: Readonly<Record<string, readonly ('lost' | 'refused
         const name = request.url.replace('https://slack.com/api/', '');
         const [failure, ...rest] = MutableRef.get(failuresByMethod)[name] ?? [];
         MutableRef.update(failuresByMethod, (previousFailures) => ({ ...previousFailures, [name]: rest }));
-        const answered = failure === 'refused' ? { ok: false, error: 'cant_do' } : { ok: true, ...methods[name]?.((field) => form.get(field) ?? 'null') };
-        return failure === 'lost' ? new Response(null, { status: 500 }) : Response.json(answered);
+        const slackAnswer = failure === 'refused' ? { ok: false, error: 'cant_do' } : { ok: true, ...methods[name]?.((field) => form.get(field) ?? 'null') };
+        return failure === 'lost' ? new Response(null, { status: 500 }) : Response.json(slackAnswer);
     });
     const http = HttpClient.make((request) => Effect.map(answer(request), (response) => HttpClientResponse.fromWeb(request, response)));
     return {
@@ -100,8 +100,8 @@ it.effect.each<{ readonly label: string; readonly failures: Parameters<typeof op
     Effect.fnUntraced(function* ({ failures, content, options = { metadata }, outcome, messages, uploads = [], warned, discarded }) {
         const { slack, state } = openSlack(failures);
         const reports = yield* Ref.make(Array.empty<object>());
-        const posted = yield* postToSlackOnce(thread, { markdown: 'done', ...content }, { ...options, onDiscard: (report) => Ref.update(reports, Array.append(report)) }).pipe(Effect.provide([slack, Logger.layer([Logger.consoleLogFmt])]), Effect.result);
-        assert.deepStrictEqual(Result.match(posted, { onSuccess: ({ recovered }): unknown => recovered, onFailure: ({ retry }) => retry }), outcome);
+        const postResult = yield* postToSlackOnce(thread, { markdown: 'done', ...content }, { ...options, onDiscard: (report) => Ref.update(reports, Array.append(report)) }).pipe(Effect.provide([slack, Logger.layer([Logger.consoleLogFmt])]), Effect.result);
+        assert.deepStrictEqual(Result.match(postResult, { onSuccess: ({ recovered }): unknown => recovered, onFailure: ({ retry }) => retry }), outcome);
         assert.deepStrictEqual(yield* state, { messages: messages.map((message) => [...message]), uploads: [...uploads] });
         assert.deepStrictEqual(yield* Ref.get(reports), discarded === undefined ? [] : [{ thread, messageId: '1700000000.000100', ...discarded }]);
         assert.deepStrictEqual(

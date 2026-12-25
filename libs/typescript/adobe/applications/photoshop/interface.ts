@@ -43,8 +43,8 @@ const PhotoshopInterface = InterfaceSource.toolbar({
             const samples = Array.prepend(path, pointer);
             const tool = yield* PhotoshopTool.active;
             const { member, approximated } = yield* tool.draw({ points: Array.map(samples, ([x, y, pressure = 1]) => [x, y, pressure] as const), modifiers: modifiers.filter(isStrokeModifier) });
-            const dropped = { tilt: samples.some((sample) => sample[3] !== undefined), timing: [hold, every, jitter].some(Predicate.isNotUndefined), modifiers: !modifiers.every(isStrokeModifier) };
-            return { member, approximated: Array.dedupe([...approximated, ...Struct.keys(dropped).filter((name) => dropped[name])]) };
+            const unsupported = { tilt: samples.some((sample) => sample[3] !== undefined), timing: [hold, every, jitter].some(Predicate.isNotUndefined), modifiers: !modifiers.every(isStrokeModifier) };
+            return { member, approximated: Array.dedupe([...approximated, ...Struct.keys(unsupported).filter((name) => unsupported[name])]) };
         }),
     },
 });

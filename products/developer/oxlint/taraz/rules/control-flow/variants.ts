@@ -32,7 +32,7 @@ const variants = defineRules(import.meta.url, {
             const ternary = Node.owner(negation?.operator === '!' ? negation : call, 'ConditionalExpression', 'test');
             const variable = program.variable(subject);
             const isPresent = (name === 'isSome' || name === 'isSuccess') === (negation === undefined);
-            const folded = (ternary === undefined ? [] : [ternary.consequent, ternary.alternate]).map((arm, position) => {
+            const arms = (ternary === undefined ? [] : [ternary.consequent, ternary.alternate]).map((arm, position) => {
                 const { field, handler } = variant?.[(position === 0) === isPresent ? 'present' : 'absent'] ?? { field: undefined, handler: '' };
                 const reads = program.reads(variable).filter((read) => Node.contains(arm, read));
                 const accesses = reads.flatMap((read) => {
@@ -42,22 +42,22 @@ const variants = defineRules(import.meta.url, {
                 const isFree = accesses.length === 0 || field === undefined || (!program.binds(arm, field) && !program.references(arm).some(({ identifier }) => identifier.name === field));
                 return { arm, accesses, field, isFree, isWhole: accesses.length === reads.length, handler: `${handler}: (${accesses[0]?.text ?? ''}) => $${handler}`, piece: [`$${handler}`, Edits.apply(program, arm, accesses)] as const };
             });
-            const [present, absent] = isPresent ? folded : folded.toReversed();
-            const read = folded.find(({ accesses }) => accesses.length > 0);
+            const [present, absent] = isPresent ? arms : arms.toReversed();
+            const read = arms.find(({ accesses }) => accesses.length > 0);
             const isUndefined = program.isGlobal(absent?.arm, 'undefined');
             const isDirect = module !== 'Exit' && present?.accesses.some(({ member }) => member === present.arm) === true && (isUndefined || (absent?.arm.type === 'Literal' && absent.arm.value === null));
             const method = isUndefined ? 'getOrUndefined' : 'getOrNull';
-            const match = folded.every(({ isFree }) => isFree) ? `${module}.match($subject, { ${absent?.handler ?? ''}, ${present?.handler ?? ''} })` : undefined;
+            const match = arms.every(({ isFree }) => isFree) ? `${module}.match($subject, { ${absent?.handler ?? ''}, ${present?.handler ?? ''} })` : undefined;
             return (
                 ternary !== undefined &&
                 subject !== undefined &&
                 read !== undefined &&
                 !program.isSuspended(ternary) &&
                 program.isFixed(variable) &&
-                folded.every(({ isWhole }) => isWhole) && {
+                arms.every(({ isWhole }) => isWhole) && {
                     node: ternary,
                     messageId: isDirect ? 'direct' : 'unwrapped',
-                    captures: { $subject: subject, ...Object.fromEntries(folded.map(({ piece }) => piece)) },
+                    captures: { $subject: subject, ...Object.fromEntries(arms.map(({ piece }) => piece)) },
                     data: { guard: program.text(guard), field: read.field, module, method },
                     to: isDirect ? `${module}.${method}($subject)` : match,
                 }

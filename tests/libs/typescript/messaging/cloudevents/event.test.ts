@@ -99,11 +99,7 @@ it.each([
     { label: 'raw bytes with default media type', fields: { data: Option.some(Uint8Array.of(1, 2)) }, expected: Option.some({ bytes: Uint8Array.of(1, 2), contentType: 'application/octet-stream' }) },
     { label: 'raw bytes with declared media type', fields: { datacontenttype: 'image/png', data: Option.some(Uint8Array.of(137, 80)) }, expected: Option.some({ bytes: Uint8Array.of(137, 80), contentType: 'image/png' }) },
     { label: 'JSON value with default media type', fields: { data: Option.some({ count: 3 }) }, expected: Option.some({ bytes: encoder.encode('{"count":3}'), contentType: 'application/json' }) },
-    {
-        label: 'text declared in another charset',
-        fields: { datacontenttype: 'text/plain; name="a;charset=b"; charset="ISO-8859-1"; format=flowed', data: Option.some('é') },
-        expected: Option.some({ bytes: Uint8Array.of(0xc3, 0xa9), contentType: 'text/plain;name="a;charset=b";charset=utf-8;format=flowed' }),
-    },
+    { label: 'text declared in another charset', fields: { datacontenttype: 'text/plain; name="a;charset=b"; charset="ISO-8859-1"; format=flowed', data: Option.some('é') }, expected: Option.some({ bytes: Uint8Array.of(0xc3, 0xa9), contentType: 'text/plain;name="a;charset=b";charset=utf-8;format=flowed' }) },
     { label: 'text declared in UTF-8 by another label', fields: { datacontenttype: 'Text/Plain; Charset=utf8', data: Option.some('é') }, expected: Option.some({ bytes: Uint8Array.of(0xc3, 0xa9), contentType: 'Text/Plain; Charset=utf8' }) },
 ])('encodes event body for $label', ({ fields, expected }) => {
     const body = Result.getOrThrow(CloudEvent.make({ ...required, ...fields }).body());
@@ -200,8 +196,8 @@ it.effect(
 it.effect(
     'forwards the current span with the received trace state and baggage',
     Effect.fnUntraced(function* () {
-        const [span, forwarded] = yield* traced.withSpan('forward', Effect.all([Effect.currentSpan, CloudEvent.make(required).injectTraceContext()]));
-        assert.deepStrictEqual(forwarded.extensions, { traceparent: `00-${parent.traceId}-${span.spanId}-01`, tracestate: 'vendor=value', baggage: 'tenant=acme,tier=gold' });
+        const [span, outgoingEvent] = yield* traced.withSpan('forward', Effect.all([Effect.currentSpan, CloudEvent.make(required).injectTraceContext()]));
+        assert.deepStrictEqual(outgoingEvent.extensions, { traceparent: `00-${parent.traceId}-${span.spanId}-01`, tracestate: 'vendor=value', baggage: 'tenant=acme,tier=gold' });
     }),
 );
 
@@ -210,17 +206,14 @@ it.effect.prop(
     { nestings: Arbitrary.array(Arbitrary.schema(Nesting), { maxLength: 5 }) },
     Effect.fnUntraced(function* ({ nestings }) {
         const states = ['vendor=zero', 'vendor=one', undefined];
-        const received = states.map((tracestate, trace) => CloudEvent.make({ ...required, extensions: { traceparent: `00-${`${trace + 1}`.repeat(32)}-${parent.spanId}-01`, ...(tracestate !== undefined && { tracestate }) } }));
+        const tracedEvents = states.map((tracestate, trace) => CloudEvent.make({ ...required, extensions: { traceparent: `00-${`${trace + 1}`.repeat(32)}-${parent.spanId}-01`, ...(tracestate !== undefined && { tracestate }) } }));
         const forwarding = Effect.all([Effect.option(Effect.currentSpan), traced.injectTraceContext()]);
         const [span, { extensions }] = yield* nestings.reduceRight<typeof forwarding>(
-            (inner, nesting) => Nesting.match(nesting, { Child: () => Effect.withSpan(inner, 'child'), Root: () => Effect.withSpan(inner, 'root', { root: true }), Received: ({ trace, root }) => received[trace]?.withSpan('received', inner, { root }) ?? inner }),
+            (inner, nesting) => Nesting.match(nesting, { Child: () => Effect.withSpan(inner, 'child'), Root: () => Effect.withSpan(inner, 'root', { root: true }), Received: ({ trace, root }) => tracedEvents[trace]?.withSpan('received', inner, { root }) ?? inner }),
             forwarding,
         );
-        const state = nestings.reduce<string | undefined>((held, nesting) => Nesting.match(nesting, { Child: () => held, Root: () => undefined, Received: ({ trace, root }) => (root ? undefined : states[trace]) }), undefined);
-        assert.deepStrictEqual(
-            Struct.omit(extensions, ['baggage']),
-            Option.match(span, { onNone: () => Struct.omit(traced.extensions, ['baggage']), onSome: ({ traceId, spanId }) => ({ traceparent: `00-${traceId}-${spanId}-01`, ...(state !== undefined && { tracestate: state }) }) }),
-        );
+        const state = nestings.reduce<string | undefined>((previousState, nesting) => Nesting.match(nesting, { Child: () => previousState, Root: () => undefined, Received: ({ trace, root }) => (root ? undefined : states[trace]) }), undefined);
+        assert.deepStrictEqual(Struct.omit(extensions, ['baggage']), Option.match(span, { onNone: () => Struct.omit(traced.extensions, ['baggage']), onSome: ({ traceId, spanId }) => ({ traceparent: `00-${traceId}-${spanId}-01`, ...(state !== undefined && { tracestate: state }) }) }));
     }),
 );
 

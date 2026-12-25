@@ -280,7 +280,7 @@ Each row names who waits, and the production change that turns it red in `wall_n
 |  [37]   | `FontStack.runs+FontInstance.shape`         | Each paragraph                               | Shaping repeated per run                                        |
 |  [38]   | `Paragraph.of`, `paragraph.compose`         | Each edit, resize and export of a text       | Breaks tried beyond the active set                              |
 |  [39]   | `Paragraph.of optical kerning`              | Display type                                 | Outlines measured per pair                                      |
-|  [40]   | `Fonts.open`, `Fonts.subset`                | First use of a face, site builds             | Second WOFF2 decode                                             |
+|  [40]   | `FontLoader.open`, `FontLoader.subset`      | First use of a face, site builds             | Second WOFF2 decode                                             |
 |  [41]   | `HtmlRenderer.render`                       | Visitor of a portfolio                       | Page rendered or serialized twice                               |
 |  [42]   | `ingestFile`                                | Person uploading a photograph                | Second decode of the whole picture                              |
 |  [43]   | `listbox.mount`, `listbox.setProps`         | Opening and reordering a list                | Nodes replaced in place of moved                                |

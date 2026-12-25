@@ -68,14 +68,19 @@ internal import Observation
 
     func usedFraction(at now: Date) -> Double { usageIsStale ? 0 : usage?.displayedWindows(at: now).lazy.filter { window in !window.hasReset(at: now) }.map(\.fraction).max() ?? 0 }
 
-    func needsUsage(at now: Date) -> Bool { running == nil && restAfterReading.map { rest in !rest.contains(now) } ?? true }
+    var pendingReset: Date? { usage?.nextReset(after: usageReadAt) }
 
-    private var restAfterReading: Range<Date>? {
-        [usage?.observedAt, usageReadAt].compactMap(\.self).max().map { read in
-            let spacing = isActive || failure?.cause.isTransient == true ? RefreshSchedule.spacing.active : RefreshSchedule.spacing.inactive
-            let spaced = read.addingTimeInterval(spacing / .seconds(1))
-            return read..<(usage?.nextReset.flatMap { reset in reset > read ? min(reset, spaced) : nil } ?? spaced)
-        }
+    func needsUsage(at now: Date, spacing: Duration = RefreshSchedule.spacing.inactive) -> Bool {
+        let active = RefreshSchedule.spacing.active
+        let interval: Duration =
+            switch failure {
+            case nil: isActive ? min(active, spacing) : spacing
+            case let failure?: isActive || failure.cause.isTransient ? active : max(active, spacing)
+            }
+        return running == nil && (usageReadAt ?? usage?.observedAt).map { read in
+            let spaced = read.addingTimeInterval(interval / .seconds(1))
+            return !(read..<min(spaced, pendingReset ?? spaced)).contains(now)
+        } ?? true
     }
 
     // --- [ENCODING]

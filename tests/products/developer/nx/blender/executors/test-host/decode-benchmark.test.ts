@@ -1,5 +1,5 @@
-import { layer as nodeServices } from '@effect/platform-node/NodeServices';
-import { assert, layer } from '@effect/vitest';
+import { layer } from '@effect/platform-node/NodeServices';
+import { assert, it } from '@effect/vitest';
 import { decodeBlenderBenchmark } from '@rasm/nx-blender/executors/test-host/decode-benchmark';
 import { matchError } from '@rasm/testing-nx/match-error';
 import { Effect, FileSystem, Formatter, Path, Record } from 'effect';
@@ -13,14 +13,14 @@ const decoded = Effect.fnUntraced(function* ({ verdict = VERDICT, render = {} }:
     const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
     const folder = yield* fs.makeTempDirectoryScoped();
     const reports = { 'benchmark.json': { benchmarks: [{ name: 'test_mesh', stats: { data: [0.01, 0.011, 0.012] } }] }, 'session-exit.json': verdict, 'metrics.json': { render } };
-    yield* Effect.forEach(Record.toEntries(reports), ([name, held]) => fs.writeFileString(path.join(folder, name), Formatter.formatJson(held)), { discard: true });
+    yield* Effect.forEach(Record.toEntries(reports), ([name, report]) => fs.writeFileString(path.join(folder, name), Formatter.formatJson(report)), { discard: true });
     return yield* decodeBlenderBenchmark(folder, 'metal');
 });
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-layer(nodeServices)('Blender benchmark session', (it) => {
-    it.effect(
+it.layer(layer)('Blender benchmark session', (methods) => {
+    methods.effect(
         'joins the render samples of a case to its wall time, and the counters Blender measured to the session',
         Effect.fnUntraced(function* () {
             const { benchmarks, host } = yield* decoded({ verdict: { ...VERDICT, instructions: 500_000, pcore_ratio: 0.92, undo_memory_bytes: null }, render: { test_mesh: [RENDER, { ...RENDER, render_ns: 1_300_000_000, render_peak_bytes: null }] } });
@@ -33,7 +33,7 @@ layer(nodeServices)('Blender benchmark session', (it) => {
         }),
     );
 
-    it.effect.each([
+    methods.effect.each([
         { case: 'a rendered case the report lacks', input: { render: { test_unreported: [RENDER] } }, refusal: /lacks cases Cycles rendered.*test_unreported/v },
         { case: 'a case rendered without samples', input: { render: { test_mesh: [] } }, refusal: /metrics\.json: undecodable/v },
         { case: 'a render metric it does not know', input: { render: { test_mesh: [{ ...RENDER, render_watts: 12 }] } }, refusal: /metrics\.json: undecodable/v },

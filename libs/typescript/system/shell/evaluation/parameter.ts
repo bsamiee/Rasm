@@ -142,9 +142,9 @@ class Parameter extends Data.Class<{ readonly items: Option.Option<readonly stri
                     ),
                 { length: Option.contains(anchor, '#') ? 1 : text.length + 1 },
             );
-            return Option.flatMap(Option.all(longest), (found) => {
-                const matches = Array.getSomes(found).filter(([start, end]) => end > start || Option.exists(anchor, (mark) => mark !== '/'));
-                const [cursor, parts] = Array.mapAccum(Option.contains(anchor, '/') ? matches : Array.take(matches, 1), 0, (from, [start, end]) => (start < from ? [from, Option.some('')] : [end, Option.map(put(text.slice(start, end)), (written) => `${text.slice(from, start)}${written}`)]));
+            return Option.flatMap(Option.all(longest), (spans) => {
+                const matches = Array.getSomes(spans).filter(([start, end]) => end > start || Option.exists(anchor, (mark) => mark !== '/'));
+                const [cursor, parts] = Array.mapAccum(Option.contains(anchor, '/') ? matches : Array.take(matches, 1), 0, (from, [start, end]) => (start < from ? [from, Option.some('')] : [end, Option.map(put(text.slice(start, end)), (replacement) => `${text.slice(from, start)}${replacement}`)]));
                 return Option.map(Option.all(parts), (replacements) => `${replacements.join('')}${text.slice(cursor)}`);
             });
         });
@@ -158,22 +158,22 @@ class Parameter extends Data.Class<{ readonly items: Option.Option<readonly stri
         return Option.match(Record.get(modifiers, letter), { onNone: () => this.toUnknown(), onSome: (modifier) => this.map((text) => modifier(text, pwd)) });
     }
 
-    flag(written: string, quoted: boolean): Option.Option<Parameter> {
-        const letters = written
+    flag(flags: string, quoted: boolean): Option.Option<Parameter> {
+        const letters = flags
             .matchAll(/(?<letter>[@LUf])|(?<letter>[js])(?:\((?<value>[^\)]*)\)|\[(?<value>[^\]]*)\]|\{(?<value>[^\}]*)\}|<(?<value>[^>]*)>|(?<edge>[^\(<\[\{])(?<value>.*?)\k<edge>)|.+/gsv)
             .map(({ groups: { letter, value = '' } = {} }: RegExpExecArray) => Option.map(Option.fromUndefinedOr(letter), (flag) => [flag, value] as const));
         return Option.map(Option.all(letters), (entries) => {
             const { U, L, f, j, s, '@': splitFlag } = Record.fromEntries(entries.toReversed());
-            const joined = this.list && j !== undefined ? this.set(Option.map(this.items, Array.join(j))) : this;
+            const parameter = this.list && j !== undefined ? this.set(Option.map(this.items, Array.join(j))) : this;
             const separator = f === undefined ? s : '\n';
             const cut = (by: string) => (items: readonly string[]) => {
                 const parts = items.flatMap((item) => item.split(by));
                 return quoted && splitFlag === undefined ? parts.filter((item, index) => item !== '' || index === 0 || index === parts.length - 1) : parts;
             };
-            const split = separator === undefined ? joined : joined.#with({ items: separator === '' ? Option.none() : Option.map(joined.items, cut(separator)) });
-            const spread = separator !== undefined || (splitFlag !== undefined && joined.list) ? split.all(true) : split;
-            const cased = U === undefined ? undefined : String.toUpperCase;
-            const change = cased ?? (L === undefined ? undefined : String.toLowerCase);
+            const split = separator === undefined ? parameter : parameter.#with({ items: separator === '' ? Option.none() : Option.map(parameter.items, cut(separator)) });
+            const spread = separator !== undefined || (splitFlag !== undefined && parameter.list) ? split.all(true) : split;
+            const toUpper = U === undefined ? undefined : String.toUpperCase;
+            const change = toUpper ?? (L === undefined ? undefined : String.toLowerCase);
             return change === undefined ? spread : spread.recase(change);
         });
     }

@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import plugin from '@rasm/nx-typescript';
-import { build } from '@rasm/nx-typescript/executors/build/executor';
+import { buildExecutor } from '@rasm/nx-typescript/executors/build/executor';
 import { Workspace } from '@rasm/testing-nx/workspace';
 import { Array, Record, String } from 'effect';
 import { expect } from 'vitest';
@@ -41,11 +41,11 @@ it('replaces the outDir of a project with the JavaScript and declarations of its
     const graph = await workspace.graph(plugin);
     const before = workspace.files('node_modules', '.cache');
 
-    const { 'lib:build': built } = await workspace.batch(build, { graph, projects: ['lib'], target: 'build' });
+    const { 'lib:build': result } = await workspace.batch(buildExecutor, { graph, projects: ['lib'], target: 'build' });
 
     const after = workspace.files('node_modules', '.cache');
 
-    expect(built).toMatchObject({ success: true, terminalOutput: '' });
+    expect(result).toMatchObject({ success: true, terminalOutput: '' });
     expect([...before.difference(after)]).toStrictEqual(['libs/lib/dist/retired.js']);
     expect([...after.difference(before)].toSorted()).toStrictEqual(['libs/lib/dist/concept/nested.d.ts', 'libs/lib/dist/concept/nested.js', 'libs/lib/dist/index.d.ts', 'libs/lib/dist/index.js', 'libs/lib/dist/view.page.d.ts', 'libs/lib/dist/view.page.js']);
     expect([...after.difference(before).difference(workspace.cached({ graph, project: 'lib', target: 'build' }))]).toStrictEqual([]);
@@ -59,14 +59,14 @@ it.for([
     { file: 'both.shared.ts', text: "export const count: number = 'text';\n", listed: 'by two runtimes, failing under each', reported: ['TS2322'] },
     { file: 'index.ts', text: "export { title } from './view.page.js';\n", listed: 'by a runtime that references none holding the file it imports', reported: ['TS6307'] },
 ])('reports $reported once for $file listed $listed', async ({ file, text, reported }, { workspace }) => {
-    const at = join('libs/lib', file);
+    const path = join('libs/lib', file);
     const graph = await runtimes(workspace)
-        .write({ 'libs/lib/view.page.ts': 'export const title: string = document.title;\n', [at]: text })
+        .write({ 'libs/lib/view.page.ts': 'export const title: string = document.title;\n', [path]: text })
         .graph(plugin);
 
-    const { 'lib:build': checked } = await workspace.batch(build, { graph, projects: ['lib'], target: 'build' });
+    const { 'lib:build': checked } = await workspace.batch(buildExecutor, { graph, projects: ['lib'], target: 'build' });
 
-    expect({ success: checked?.success, reported: codes(checked ?? { terminalOutput: '' }) }).toStrictEqual({ success: reported.length === 0, reported: reported.map((code) => [at, code]) });
+    expect({ success: checked?.success, reported: codes(checked ?? { terminalOutput: '' }) }).toStrictEqual({ success: reported.length === 0, reported: reported.map((code) => [path, code]) });
 });
 
 it('gives each project of a batch its own result, and publishes only those without a diagnostic', async ({ workspace }) => {
@@ -81,7 +81,7 @@ it('gives each project of a batch its own result, and publishes only those witho
         .install(pathToFileURL(join(workspace.root, 'libs/lib/package.json')).href)
         .graph(plugin);
 
-    const results = await workspace.batch(build, { graph, projects: ['lib', 'next'], target: 'build' });
+    const results = await workspace.batch(buildExecutor, { graph, projects: ['lib', 'next'], target: 'build' });
 
     expect([codes(results['lib:build'] ?? { terminalOutput: '' }), results['next:build']]).toMatchObject([[['libs/lib/index.ts', 'TS2322']], { success: true, terminalOutput: '' }]);
     expect([readFileSync(join(workspace.root, 'libs/lib/dist/index.js'), 'utf-8'), existsSync(join(workspace.root, 'libs/next/dist/index.js'))]).toStrictEqual(['export const value = 1;\n', true]);
@@ -99,7 +99,7 @@ it('checks a dependent against the declarations its dependency wrote, not the so
         .install(pathToFileURL(join(workspace.root, 'libs/lib/package.json')).href)
         .graph(plugin);
 
-    await expect(workspace.batch(build, { graph, projects: ['next'], target: 'build' })).resolves.toMatchObject({ 'next:build': { success: true, terminalOutput: '' } });
+    await expect(workspace.batch(buildExecutor, { graph, projects: ['next'], target: 'build' })).resolves.toMatchObject({ 'next:build': { success: true, terminalOutput: '' } });
 });
 
 it('gives a project the ambient declarations of the packages it depends on, and of no other package', async ({ workspace }) => {
@@ -115,7 +115,7 @@ it('gives a project the ambient declarations of the packages it depends on, and 
         })
         .graph(plugin);
 
-    const results = await workspace.batch(build, { graph, projects: ['lib', 'next'], target: 'check--typescript' });
+    const results = await workspace.batch(buildExecutor, { graph, projects: ['lib', 'next'], target: 'check--typescript' });
 
     expect([codes(results['lib:check--typescript'] ?? { terminalOutput: '' }), results['next:check--typescript']?.success]).toStrictEqual([[['libs/lib/index.ts', 'TS2307']], true]);
 });
@@ -123,7 +123,7 @@ it('gives a project the ambient declarations of the packages it depends on, and 
 it('checks with the root project the listed files outside every TypeScript package', async ({ workspace }) => {
     const graph = await runtimes(workspace).write({ 'tool.ts': "export const tool: number = 'text';\n", 'libs/lib/index.ts': "export const value: number = 'text';\n", 'libs/loose/script.ts': "export const loose: number = 'text';\n" }).graph(plugin);
 
-    const { 'root:check--typescript': checked } = await workspace.batch(build, { graph, projects: ['root'], target: 'check--typescript' });
+    const { 'root:check--typescript': checked } = await workspace.batch(buildExecutor, { graph, projects: ['root'], target: 'check--typescript' });
 
     expect(codes(checked ?? { terminalOutput: '' })).toStrictEqual([
         ['libs/loose/script.ts', 'TS2322'],
@@ -135,7 +135,7 @@ it('writes the declarations of a private package alone, outside its folder', asy
     const graph = await runtimes(workspace).write({ 'libs/lib/package.json': '{ "name": "lib", "type": "module" }', 'libs/lib/concept/index.ts': 'export const value = 1;\n' }).graph(plugin);
     const before = workspace.files('node_modules', '.cache/nx');
 
-    await expect(workspace.batch(build, { graph, projects: ['lib'], target: 'check--typescript' })).resolves.toMatchObject({ 'lib:check--typescript': { success: true } });
+    await expect(workspace.batch(buildExecutor, { graph, projects: ['lib'], target: 'check--typescript' })).resolves.toMatchObject({ 'lib:check--typescript': { success: true } });
 
     expect([...workspace.files('node_modules', '.cache/nx').difference(before)]).toStrictEqual(['.cache/tsc/lib/dist/concept/index.d.ts']);
 });
@@ -151,7 +151,7 @@ it('holds back the dependents of a package with a diagnostic, and reports every 
         })
         .graph(plugin);
 
-    const results = await workspace.batch(build, { graph, projects: ['lib', 'next', 'apart'], target: 'build' });
+    const results = await workspace.batch(buildExecutor, { graph, projects: ['lib', 'next', 'apart'], target: 'build' });
 
     expect(Record.map(results, ({ success }) => success)).toStrictEqual({ 'lib:build': false, 'apart:build': true });
 });

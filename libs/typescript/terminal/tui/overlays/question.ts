@@ -54,13 +54,13 @@ const TuiQuestion = {
                     props: { ...props, answers, initial, submit: submit?.label },
                     resolve: (event): Option.Option<Answers[number] | Submitted | Dismissed> =>
                         Match.valueTags(event, { Answered: ({ index }) => Option.map(Array.get(answers ?? [], index), ({ value }) => value), Submitted: ({ values }) => Option.map(Option.fromUndefinedOr(submit), ({ value }) => value(values)), Cancelled: () => dismissal }),
-                    close: (reason) => Effect.succeed(Option.filter(dismissal, () => reason === 'escape-key' || !disablePointerDismissal)),
+                    close: (reason) => Effect.succeed(reason === 'escape-key' || !disablePointerDismissal ? dismissal : Option.none()),
                 }),
             );
         };
         const reachable = form !== undefined || Option.isSome(dismissal) || answers?.some(({ disabled }) => disabled !== true) === true;
-        const asked = form === undefined ? open({ fields: {} }) : open(form);
-        return reachable ? asked : Effect.die(TuiError.of({ _tag: 'Unanswerable' }, title ?? props.description ?? 'question'));
+        const answer = form === undefined ? open({ fields: {} }) : open(form);
+        return reachable ? answer : Effect.die(TuiError.of({ _tag: 'Unanswerable' }, title ?? props.description ?? 'question'));
     },
     issue: <const Answers extends readonly unknown[] = readonly [], const F extends Fields = Record<never, never>, Submitted = never, Dismissed = never>(question: Question<Answers, F, Submitted, Dismissed> & Answerable<Answers[number] | Submitted | Dismissed>) =>
         Command.make('@rasm/tui/Question', {}, () => TuiQuestion.ask(question)).make(),

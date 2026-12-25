@@ -91,9 +91,9 @@ test('serves a prebundled package without a warning of an import that package le
     const { client } = server.environments;
     await client.transformRequest('/entry.js');
     const entry = await client.moduleGraph.getModuleByUrl('/entry.js');
-    const served = await Promise.all(Array.from(entry?.importedModules ?? [], ({ url }) => client.transformRequest(url)));
+    const transformed = await Promise.all(Array.from(entry?.importedModules ?? [], ({ url }) => client.transformRequest(url)));
 
-    expect(served.map((library) => library?.code)).toStrictEqual([expect.stringMatching(/\bimport\(/v)]);
+    expect(transformed.map((library) => library?.code)).toStrictEqual([expect.stringMatching(/\bimport\(/v)]);
     expect(warned.mock.calls).toStrictEqual([]);
 });
 

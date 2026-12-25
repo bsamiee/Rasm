@@ -97,7 +97,7 @@ const InputNumber = <Msg, R = never>(h: Localized<Msg>, { key, value, onUpdate, 
                 },
                 (control) => {
                     const buttonStyle = { size: 'xs', variant: 'ghost' } as const;
-                    return number.root(h.span.key('controls').attr('part', 'controls')).children(
+                    return number.root(h.span.key('controls').class('part-controls')).children(
                         number.input(control.control(h.input)).attrs({ placeholder, dir: 'ltr' }),
                         onClear === undefined || number.value === null || isReadOnly
                             ? undefined

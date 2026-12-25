@@ -14,37 +14,37 @@ const OPTIONS: Partial<Record<string, Partial<Record<string, number>>>> = { even
 
 const signalOf = (program: Program, options: Node): ReturnType<Program['property']> => {
     const signal = program.property(options, 'signal');
-    const known = program.value(signal);
-    return known !== undefined && known.value === undefined ? null : signal;
+    const constant = program.value(signal);
+    return constant !== undefined && constant.value === undefined ? null : signal;
 };
 
-const requested = (program: Program, input: Node): ReturnType<typeof signalOf> =>
-    Node.acyclic<ReturnType<typeof signalOf>>(undefined, (given, again) => {
-        const origin = program.origin(given);
+const requestSignal = (program: Program, input: Node): ReturnType<typeof signalOf> =>
+    Node.acyclic<ReturnType<typeof signalOf>>(undefined, (expression, again) => {
+        const origin = program.origin(expression);
         const type = program.annotation(origin);
         const request = origin?.type === 'NewExpression' && program.isGlobal(program.origin(origin.callee), 'Request') ? origin : undefined;
         const isUrl = origin?.type === 'TemplateLiteral' || typeof program.value(origin)?.value === 'string' || type?.type === 'TSStringKeyword' || (type?.type === 'TSTypeReference' && program.isUrl(type.typeName)) || program.urlInput(origin) !== undefined;
         const own = request && signalOf(program, request.arguments[1]);
-        const inherited = own === null ? again(request?.arguments[0]) : own;
-        return isUrl ? null : inherited;
+        const inheritedSignal = own === null ? again(request?.arguments[0]) : own;
+        return isUrl ? null : inheritedSignal;
     })(input);
 
-const supplied = (program: Program, node: Node): ESTree.Node | undefined => {
+const resolveElement = (program: Program, node: Node): ESTree.Node | undefined => {
     const origin = program.origin(node);
     const elements = origin?.type === 'MemberExpression' && origin.computed ? Node.as(origin.object, 'ArrayExpression')?.elements : undefined;
     const index = origin?.type === 'MemberExpression' ? program.value(origin.property)?.value : undefined;
     const element = elements !== undefined && typeof index === 'number' && !elements.some((item) => item?.type === 'SpreadElement') ? elements[index] : undefined;
-    return origin?.type === 'SequenceExpression' ? supplied(program, origin.expressions.at(-1)) : (element ?? origin);
+    return origin?.type === 'SequenceExpression' ? resolveElement(program, origin.expressions.at(-1)) : (element ?? origin);
 };
 
-const watched = (program: Program, node: ESTree.CallExpression) => {
+const cancellableCall = (program: Program, node: ESTree.CallExpression) => {
     const callee = program.origin(node.callee);
     const { source = '', name = '' } = program.builtin(callee) ?? {};
     const isFetch = program.isGlobal(callee, 'fetch');
-    const at = isFetch ? 1 : OPTIONS[source]?.[name];
-    const options = at === undefined ? undefined : node.arguments[at];
-    const own = at === undefined ? undefined : signalOf(program, options);
-    return at === undefined || node.arguments.some((argument) => argument.type === 'SpreadElement') ? undefined : { name: isFetch ? 'fetch' : name, options, isLast: node.arguments.length === at, signal: isFetch && own === null ? requested(program, node.arguments[0]) : own };
+    const index = isFetch ? 1 : OPTIONS[source]?.[name];
+    const options = index === undefined ? undefined : node.arguments[index];
+    const own = index === undefined ? undefined : signalOf(program, options);
+    return index === undefined || node.arguments.some((argument) => argument.type === 'SpreadElement') ? undefined : { name: isFetch ? 'fetch' : name, options, isLast: node.arguments.length === index, signal: isFetch && own === null ? requestSignal(program, node.arguments[0]) : own };
 };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -56,8 +56,7 @@ const promises = defineRules(import.meta.url, {
         messages: { steps: 'An async function runs its steps outside Effect. Return an Effect built with `Effect.gen`, and bridge each promise through `Effect.tryPromise`', elements: 'An async generator yields its elements outside Effect. Return a `Stream`, such as `Stream.paginate` or `Stream.fromAsyncIterable`' },
         check: {
             ':matches(ArrowFunctionExpression, FunctionDeclaration, FunctionExpression)[async=true]': (node: ESTree.ArrowFunctionExpression | ESTree.Function, program) => {
-                const isResult = (held: ESTree.Node): boolean => held.type === 'ReturnStatement' && held.argument !== null;
-                const hasResult = node.generator && node.body !== null && program.has(node.body, isResult, Node.isOwn);
+                const hasResult = node.generator && node.body !== null && program.has(node.body, Node.returnsValue, Node.isOwn);
                 return !hasResult && { node, messageId: node.generator ? 'elements' : 'steps' };
             },
         },
@@ -70,14 +69,14 @@ const promises = defineRules(import.meta.url, {
         member: (member, program) => {
             const register = Node.call(member)?.arguments[0];
             const isEffect = program.is(member, { Effect: ['callback'] });
-            const settling = (Node.isCallable(register) ? program.reads(register.params[0]) : [])
+            const settlers = (Node.isCallable(register) ? program.reads(register.params[0]) : [])
                 .flatMap((read) => program.uses(read))
                 .flatMap((read) => {
-                    const published = Node.argument(read, 0);
-                    const isSettled = isEffect ? Node.call(read) !== undefined : program.is(published?.callee, PUBLISHES);
+                    const publishCall = Node.argument(read, 0);
+                    const isSettled = isEffect ? Node.call(read) !== undefined : program.is(publishCall?.callee, PUBLISHES);
                     return [isEffect ? Node.owner(read, 'CallExpression', 'arguments') : undefined, isSettled ? Node.as(Node.closest(read, Node.isCallable)?.parent, 'CallExpression') : undefined];
                 });
-            return [...new Set(settling)].map((node) => node !== undefined && SETTLERS.has(Node.key(node.callee) ?? '') && { node, messageId: 'settled' });
+            return [...new Set(settlers)].map((node) => node !== undefined && SETTLERS.has(Node.key(node.callee) ?? '') && { node, messageId: 'settled' });
         },
     },
     'require-abort-signal': {
@@ -95,32 +94,34 @@ const promises = defineRules(import.meta.url, {
             const evaluator = program.callable(slot) ?? program.callable(program.property(slot, 'try'));
             const isCancellable = bridge !== undefined && program.canCancel(bridge);
             const parameter = evaluator?.params.find((param) => param.type !== 'Identifier' || param.name !== 'this');
-            const given = parameter?.type === 'RestElement' ? parameter.argument : parameter;
-            const isSupplied = parameter?.type !== 'AssignmentPattern' && parameter?.type !== 'RestElement';
-            const reads = program.reads(given?.type === 'AssignmentPattern' ? given.left : given);
-            const label = given?.type === 'Identifier' ? given.name : 'signal';
+            const binding = parameter?.type === 'RestElement' ? parameter.argument : parameter;
+            const isSupplied = !Node.is('AssignmentPattern', 'RestElement')(parameter);
+            const reads = program.reads(binding?.type === 'AssignmentPattern' ? binding.left : binding);
+            const label = binding?.type === 'Identifier' ? binding.name : 'signal';
             const field = label === 'signal' ? label : `signal: ${label}`;
             return (evaluator?.body === null || evaluator === undefined ? [] : program.all(evaluator.body, Node.is('CallExpression'), Node.isOwn)).map((node) => {
-                const operation = node.type === 'CallExpression' ? watched(program, node) : undefined;
+                const operation = node.type === 'CallExpression' ? cancellableCall(program, node) : undefined;
                 const { name = '', options, signal } = operation ?? {};
-                const observed = supplied(program, signal);
-                const isForwarded = observed !== undefined && reads.some((read) => Node.contains(observed, read));
-                const isMissing = signal === null || program.value(observed)?.value === null;
-                const isUncancelled = isMissing || (signal !== undefined && (!isForwarded || program.isGlobal(Node.receiver(observed, 'timeout'), 'AbortSignal')));
+                const signalSource = resolveElement(program, signal);
+                const isForwarded = signalSource !== undefined && reads.some((read) => Node.contains(signalSource, read));
+                const isMissing = signal === null || program.value(signalSource)?.value === null;
+                const isUncancelled = isMissing || (signal !== undefined && (!isForwarded || program.isGlobal(Node.receiver(signalSource, 'timeout'), 'AbortSignal')));
                 const isDefaulted = isForwarded && !isSupplied;
 
                 const last = Node.as(node, 'CallExpression')?.arguments.at(-1);
                 const properties = Node.as(options, 'ObjectExpression')?.properties;
                 const final = properties?.some((property) => Node.key(property) === 'signal') === true ? undefined : properties?.at(-1);
-                const canDeclare = parameter === undefined ? bridge !== undefined && evaluator !== undefined && Node.contains(bridge, evaluator) && !program.binds(node, 'signal') : given === parameter;
+                const canDeclare = parameter === undefined ? bridge !== undefined && evaluator !== undefined && Node.contains(bridge, evaluator) && !program.binds(node, 'signal') : binding === parameter;
                 const canPass = signal === null && canDeclare && (final !== undefined || (options === undefined && last !== undefined && operation?.isLast === true));
                 const close = parameter === undefined && evaluator !== undefined ? program.source.getFirstToken(evaluator, { filter: ({ value }) => value === ')' }) : null;
-                const passed = [
+                const insertions = [
                     [close?.range[0], label],
                     [(final ?? last)?.range[1], final === undefined ? `, { ${field} }` : `, ${field}`],
                 ] as const;
-                const missed = isCancellable ? 'timeout' : 'dropped';
-                return operation !== undefined && (isMissing || (isCancellable && isUncancelled) || isDefaulted) && { node, messageId: isDefaulted ? 'defaulted' : missed, data: { name }, to: canPass ? passed.flatMap(([at, text]) => (at === undefined ? [] : [{ range: [at, at], text }])) : undefined };
+                const missingId = isCancellable ? 'timeout' : 'dropped';
+                return (
+                    operation !== undefined && (isMissing || (isCancellable && isUncancelled) || isDefaulted) && { node, messageId: isDefaulted ? 'defaulted' : missingId, data: { name }, to: canPass ? insertions.flatMap(([offset, text]) => (offset === undefined ? [] : [{ range: [offset, offset], text }])) : undefined }
+                );
             });
         },
     },

@@ -86,15 +86,15 @@ describe('TuiHost', () => {
         'draws text no style names in the color of a $mode theme, and in that of the next one',
         Effect.fnUntraced(function* ({ background, foreground }) {
             const { setup, provide, frame } = yield* TestApp.rendered(Page, {}, { theme: { depth: 24, colors: { defaultBackground: background, defaultForeground: foreground } } });
-            const drawn = Effect.map(frame, () => setup.captureSpans().lines.flatMap(({ spans }) => spans.filter(({ text }) => text.includes('Quarterly')).map(({ fg }) => fg.toInts())));
+            const textColors = Effect.map(frame, () => setup.captureSpans().lines.flatMap(({ spans }) => spans.filter(({ text }) => text.includes('Quarterly')).map(({ fg }) => fg.toInts())));
             const expected = (options: Parameters<typeof TuiTheme.of>[0]) => [
                 Result.getOrThrow(TuiTheme.of({ depth: 24, ...options }))
                     .color('neutral-text')
                     .toInts(),
             ];
-            assert.deepStrictEqual(yield* drawn, expected({ colors: { defaultBackground: background, defaultForeground: foreground } }));
+            assert.deepStrictEqual(yield* textColors, expected({ colors: { defaultBackground: background, defaultForeground: foreground } }));
             yield* provide(TuiHost.use(({ setTheme }) => setTheme(Result.getOrThrow(TuiTheme.of({ depth: 24, colors: { defaultBackground: foreground, defaultForeground: background } })))));
-            assert.deepStrictEqual(yield* drawn, expected({ colors: { defaultBackground: foreground, defaultForeground: background } }));
+            assert.deepStrictEqual(yield* textColors, expected({ colors: { defaultBackground: foreground, defaultForeground: background } }));
         }),
     );
 
@@ -104,8 +104,8 @@ describe('TuiHost', () => {
             const { renderer, flush } = yield* session;
             const events = [CliRenderEvents.RENDER_ERROR, CliRenderEvents.HANDLER_ERROR, CliRenderEvents.FRAME_DROPPED, CliRenderEvents.FOCUSED_EDITOR, CliRenderEvents.CAPABILITIES];
             const listeners = () => events.map((event) => renderer.listenerCount(event));
-            const before = listeners();
-            const attached = yield* Renderer.mount(Page, {}, renderer.root).pipe(
+            const initialCounts = listeners();
+            const attachedCounts = yield* Renderer.mount(Page, {}, renderer.root).pipe(
                 Effect.andThen(Effect.promise(() => flush())),
                 Effect.andThen(
                     Effect.sync(() => {
@@ -118,11 +118,11 @@ describe('TuiHost', () => {
                 Effect.scoped,
                 Effect.provide(TuiHost.layerRenderer(renderer, { theme: Result.getOrThrow(TuiTheme.of()) })),
             );
-            assert.deepStrictEqual(attached, before.map(Number.increment));
-            assert.deepStrictEqual(listeners(), before);
-            const logged = Formatter.format([yield* TestConsole.logLines, yield* TestConsole.errorLines]);
-            assert.include(logged, 'handler broke');
-            assert.include(logged, 'frame dropped');
+            assert.deepStrictEqual(attachedCounts, initialCounts.map(Number.increment));
+            assert.deepStrictEqual(listeners(), initialCounts);
+            const logOutput = Formatter.format([yield* TestConsole.logLines, yield* TestConsole.errorLines]);
+            assert.include(logOutput, 'handler broke');
+            assert.include(logOutput, 'frame dropped');
         }, Effect.provide(TestConsole.layer)),
     );
 });

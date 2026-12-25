@@ -9,9 +9,9 @@ import { ColorCases } from '#/input/color.cases';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const part = (name: string) => page.elementLocator(document.querySelector<HTMLElement>(`[part~="${name}"]`) ?? document.body);
+const part = (name: string) => page.elementLocator(document.querySelector<HTMLElement>(`.part-${name}`) ?? document.body);
 
-const hue = () => page.elementLocator(document.querySelector<HTMLElement>('[part~="InputColor-hue"] [part~="InputSlider-control"]') ?? document.body);
+const hue = () => page.elementLocator(document.querySelector<HTMLElement>('.part-InputColor-hue .part-InputSlider-control') ?? document.body);
 
 const code = page.getByRole('textbox', { name: 'Color code' });
 
@@ -26,7 +26,7 @@ const openReady = (state: Parameters<typeof openCase>[0]) =>
             Effect.promise(() =>
                 expect
                     .poll(() => {
-                        const element = document.querySelector('[part~="InputXyPad-control"]');
+                        const element = document.querySelector('.part-InputXyPad-control');
                         return element instanceof HTMLElement ? element.style.touchAction : '';
                     })
                     .not.toBe(''),

@@ -9,12 +9,13 @@ import { ChildProcess } from 'effect/process';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const Step = Schema.TaggedUnion({ Start: {}, Read: {}, End: { at: Schema.Natural }, Signal: { at: Schema.Natural }, Reuse: {} });
+const Step = Schema.TaggedUnion({ Start: {}, Read: {}, End: { position: Schema.Natural }, Signal: { position: Schema.Natural }, Reuse: {} });
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const RESOLUTION = Duration.seconds(2);
 const TICK = Duration.millis(10);
+const SPIN = 'count=0; while [ $count -lt 40000 ]; do count=$((count + 1)); done; echo; read -r line';
 
 const ownCpuTime = () => {
     const { user, system } = process.cpuUsage();
@@ -30,21 +31,15 @@ const startReady = Effect.fnUntraced(function* (command: ChildProcess.Command) {
 const endedProcess = Effect.fnUntraced(function* () {
     const { pid, exitStatus } = yield* start('exit 0');
     yield* exitStatus;
-    return { pid, instance: 'ended', parent: process.pid, started: yield* DateTime.now, command: 'sh' };
+    return { pid, instance: 'ended' };
 });
-const list = ProcessTable.use(Struct.get('processes'));
-const read = Effect.map(list, (processes) => new ProcessTree({ processes }));
-const treeOf = Effect.fnUntraced(function* (pid: number) {
-    const processes = yield* list;
-    const tree = yield* Effect.fromOption(new ProcessTree({ processes }).subtree(pid));
-    return processes.filter((listed) => Option.isSome(tree.get(listed.pid)));
-});
-const processOf = (pid: number) => Effect.flatMap(list, (processes) => Effect.fromOption(Array.findFirst(processes, (listed) => listed.pid === pid)));
-const withEnded = (pid: number) => Effect.map(Effect.all([treeOf(pid), endedProcess()]), ([processes, gone]) => [...processes, gone]);
+const treeOf = (pid: number) => Effect.flatMap(ProcessTree.read, (tree) => Effect.fromOption(Option.map(tree.subtree(pid), Struct.get('processes'))));
+const processOf = (pid: number) => Effect.flatMap(ProcessTree.read, (tree) => Effect.fromOption(tree.get(pid)));
+const withEnded = (pid: number) => Effect.map(Effect.all([treeOf(pid), endedProcess()]), ([processes, ended]) => [...processes, ended]);
 
 const former = <P extends { readonly instance: string }>(process: P) => ({ ...process, instance: `${process.instance}0` });
-const pick = <A>(items: readonly A[], at: number) => {
-    const index = at % items.length;
+const pick = <A>(items: readonly A[], position: number) => {
+    const index = position % items.length;
     return items.slice(index, index + 1);
 };
 
@@ -55,15 +50,15 @@ const processTableCases = <E>(table: Layer.Layer<ProcessTable, E, Layer.Success<
         it.effect(
             'lists a child with its parent, start and whole command line, and nothing of one that ended',
             Effect.fnUntraced(function* () {
-                const gone = yield* endedProcess();
+                const ended = yield* endedProcess();
                 const words = ['two words', 'x'.repeat(4096)];
                 const before = yield* DateTime.now;
                 const child = yield* startReady(start('echo; read -r line', ...words));
                 const after = yield* DateTime.now;
-                const tree = yield* read;
+                const tree = yield* ProcessTree.read;
                 assert.deepStrictEqual(Option.map(tree.get(child.pid), Struct.pick(['parentPid', 'commandLine'])), Option.some({ parentPid: process.pid, commandLine: ['/bin/sh', '-c', 'echo; read -r line', 'sh', ...words].join(' ') }));
                 assert.isTrue(Option.exists(tree.get(child.pid), ({ started }) => DateTime.between(started, { minimum: DateTime.subtractDuration(before, RESOLUTION), maximum: DateTime.addDuration(after, RESOLUTION) })));
-                assert.deepStrictEqual(tree.get(gone.pid), Option.none());
+                assert.deepStrictEqual(tree.get(ended.pid), Option.none());
             }),
         );
 
@@ -91,10 +86,10 @@ fi`,
         it.effect(
             'adds the CPU time of a tree younger than a second, counting an ended process as nothing',
             Effect.fnUntraced(function* () {
-                const child = yield* startReady(start('count=0; while [ $count -lt 40000 ]; do count=$((count + 1)); done; echo; read -r line'));
+                const child = yield* startReady(start(SPIN));
                 const { cpuTime } = yield* ProcessTable;
-                const spent = yield* Effect.flatMap(withEnded(child.pid), cpuTime);
-                assert.isTrue(Duration.between(spent, { minimum: TICK, maximum: Duration.seconds(5) }));
+                const usage = yield* Effect.flatMap(withEnded(child.pid), cpuTime);
+                assert.isTrue(Duration.between(usage, { minimum: TICK, maximum: Duration.seconds(5) }));
                 const self = yield* processOf(process.pid);
                 const before = ownCpuTime();
                 const own = yield* cpuTime([self]);
@@ -122,9 +117,9 @@ fi`,
                     { pid: Number(child.pid), path: newer },
                     { pid: Number(child.pid), path: older },
                 ];
-                const [all, named] = yield* Effect.all([filesOpenForWrite(tree), filesOpenForWrite(tree, [older, `${folder}/link`, readOnly, idle, removed, `${folder}/missing`])]);
+                const [all, files] = yield* Effect.all([filesOpenForWrite(tree), filesOpenForWrite(tree, [older, `${folder}/link`, readOnly, idle, removed, `${folder}/missing`])]);
                 assert.deepStrictEqual(all.filter(({ path }) => path.startsWith(folder)).map(Struct.pick(['pid', 'path'])), listed);
-                assert.deepStrictEqual(named, [{ pid: child.pid, path: older, modified: DateTime.makeUnsafe(1000) }]);
+                assert.deepStrictEqual(files, [{ pid: child.pid, path: older, modified: DateTime.makeUnsafe(1000) }]);
             }),
         );
 
@@ -135,7 +130,7 @@ fi`,
                 const tree = yield* withEnded(child.pid);
                 yield* ProcessTable.use(({ signal }) => signal(tree, 'SIGTERM'));
                 assert.deepStrictEqual(yield* child.exitStatus, { _tag: 'Signaled', signal: 'SIGTERM' });
-                const left = yield* read;
+                const left = yield* ProcessTree.read;
                 assert.deepStrictEqual(
                     tree.filter(({ pid }) => Option.isSome(left.get(pid))),
                     [],
@@ -148,11 +143,11 @@ fi`,
             Effect.fnUntraced(function* () {
                 const fs = yield* FileSystem.FileSystem;
                 const file = yield* fs.makeTempFileScoped();
-                const child = yield* startReady(start('exec 3>>"$1"; count=0; while [ $count -lt 40000 ]; do count=$((count + 1)); done; echo; read -r line', file));
-                const taken = former(yield* processOf(child.pid));
+                const child = yield* startReady(start(`exec 3>>"$1"; ${SPIN}`, file));
+                const stale = former(yield* processOf(child.pid));
                 const { cpuTime, filesOpenForWrite, signal } = yield* ProcessTable;
-                yield* signal([taken], 'SIGKILL');
-                assert.deepStrictEqual([yield* cpuTime([taken]), yield* filesOpenForWrite([taken]), yield* child.isRunning], [Duration.zero, [], true]);
+                yield* signal([stale], 'SIGKILL');
+                assert.deepStrictEqual([yield* cpuTime([stale]), yield* filesOpenForWrite([stale]), yield* child.isRunning], [Duration.zero, [], true]);
             }),
         );
 
@@ -172,31 +167,31 @@ fi`,
                 });
                 yield* Effect.reduce(
                     [Step.cases.Start.make({}), Step.cases.Start.make({}), Step.cases.Read.make({}), ...steps, Step.cases.Read.make({})],
-                    () => ({ alive: Array.empty<Effect.Success<ReturnType<typeof open>>>(), known: Array.empty<Effect.Success<typeof listed>[number]>() }),
-                    Effect.fnUntraced(function* ({ alive, known }, step, index) {
+                    () => ({ alive: Array.empty<Effect.Success<ReturnType<typeof open>>>(), listing: Array.empty<Effect.Success<typeof listed>[number]>() }),
+                    Effect.fnUntraced(function* ({ alive, listing }, step, index) {
                         const next = yield* Step.match(step, {
-                            Start: () => Effect.map(open(`${folder}/${index}`), (child) => ({ alive: [...alive, child], known })),
-                            Read: () => Effect.map(listed, (found) => ({ alive, known: found })),
-                            End: Effect.fnUntraced(function* ({ at }) {
-                                const gone = pick(alive, at);
-                                yield* Effect.forEach(gone, ({ end }) => end);
-                                return { alive: Array.difference(alive, gone), known };
+                            Start: () => Effect.map(open(`${folder}/${index}`), (child) => ({ alive: [...alive, child], listing })),
+                            Read: () => Effect.map(listed, (entries) => ({ alive, listing: entries })),
+                            End: Effect.fnUntraced(function* ({ position }) {
+                                const stopped = pick(alive, position);
+                                yield* Effect.forEach(stopped, ({ end }) => end);
+                                return { alive: Array.difference(alive, stopped), listing };
                             }),
-                            Signal: Effect.fnUntraced(function* ({ at }) {
-                                const asked = pick(known, at);
-                                const gone = alive.filter(({ pid }) => asked.some((one) => one.pid === pid));
+                            Signal: Effect.fnUntraced(function* ({ position }) {
+                                const targets = pick(listing, position);
+                                const stopped = alive.filter(({ pid }) => targets.some((one) => one.pid === pid));
                                 yield* Effect.andThen(
-                                    signal(asked, 'SIGTERM'),
-                                    Effect.forEach(gone, ({ ended }) => ended),
+                                    signal(targets, 'SIGTERM'),
+                                    Effect.forEach(stopped, ({ ended }) => ended),
                                 );
-                                return { alive: Array.difference(alive, gone), known };
+                                return { alive: Array.difference(alive, stopped), listing };
                             }),
-                            Reuse: () => Effect.as(signal(known.map(former), 'SIGKILL'), { alive, known }),
+                            Reuse: () => Effect.as(signal(listing.map(former), 'SIGKILL'), { alive, listing }),
                         });
-                        const pids = next.known.map(Struct.get('pid'));
-                        const [found, reused] = yield* Effect.all([filesOpenForWrite(next.known), filesOpenForWrite(next.known.map(former))]);
+                        const pids = next.listing.map(Struct.get('pid'));
+                        const [openFiles, reused] = yield* Effect.all([filesOpenForWrite(next.listing), filesOpenForWrite(next.listing.map(former))]);
                         assert.deepStrictEqual(reused, []);
-                        assert.sameDeepMembers(found.map(Struct.pick(['pid', 'path'])), next.alive.filter(({ pid }) => pids.includes(pid)).map(Struct.pick(['pid', 'path'])));
+                        assert.sameDeepMembers(openFiles.map(Struct.pick(['pid', 'path'])), next.alive.filter(({ pid }) => pids.includes(pid)).map(Struct.pick(['pid', 'path'])));
                         assert.includeMembers(pids, step._tag === 'Read' ? next.alive.map(Struct.get('pid')) : []);
                         assert.isTrue(step._tag !== 'Read' || pids.length === next.alive.length);
                         return next;

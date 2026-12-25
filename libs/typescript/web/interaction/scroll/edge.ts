@@ -1,4 +1,4 @@
-import { Array, Effect, FiberHandle, MutableRef, Number, Option, Queue, Schema, Stream, UndefinedOr } from 'effect';
+import { Array, Effect, FiberHandle, Function, MutableRef, Number, Option, Queue, Schema, Stream, UndefinedOr } from 'effect';
 import { HtmlSubscription } from 'effect/ui/html';
 import { ancestors } from '#/ancestors';
 import { scrollContainers } from '#/scroll/containers';
@@ -29,6 +29,7 @@ interface DragState<A> {
 interface Pull {
     readonly element: Element;
     readonly owed: number;
+    readonly reached: number;
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -58,12 +59,17 @@ const pull = <A>(axis: keyof typeof axes, hand: DragState<A>, last: Option.Optio
         const { element } = container;
         const { start, offset } = axes[axis];
         const distance = pace(axis, container, hand, edge) * share;
-        const owed = Option.match(last, { onNone: () => Math.sign(distance), onSome: (moving) => (moving.element === element ? moving.owed : Math.sign(distance)) });
-        const whole = Math.trunc(owed + distance);
+        const direction = Math.sign(distance);
         const before = element[offset];
+        const { owed, reached } = Option.getOrElse(
+            Option.filter(last, (moving) => moving.element === element),
+            () => ({ owed: direction, reached: before }),
+        );
+        const due = direction * Number.max(direction * (owed + distance) - Number.max(direction * (before - reached), 0), 0);
+        const whole = Math.trunc(due);
         UndefinedOr.map(whole === 0 ? undefined : element, unsnap);
         element.scrollBy({ [start]: whole, behavior: 'instant' });
-        return distance === 0 || (whole !== 0 && element[offset] === before) ? Option.none() : Option.some({ element, owed: owed + distance - whole });
+        return distance === 0 || (whole !== 0 && element[offset] === before) ? Option.none() : Option.some({ element, owed: due - whole, reached: element[offset] });
     });
 
 const EdgeScroll = {
@@ -77,9 +83,14 @@ const EdgeScroll = {
                 const pulls = MutableRef.make(still);
                 const pulling = Effect.callback<never>((_, signal) => {
                     const clock = MutableRef.make(now());
-                    const unsnapped = new Map<Element, Animation>();
+                    const unsnapped = MutableRef.make<readonly Animation[]>([]);
+                    const animateUnsnapped = Function.memoize((element: Element): Animation => {
+                        const animation = element.animate({ scrollSnapType: 'none' }, { fill: 'forwards' });
+                        MutableRef.update(unsnapped, Array.append(animation));
+                        return animation;
+                    });
                     const unsnap = (element: Element): void => {
-                        unsnapped.getOrInsertComputed(element, () => element.animate({ scrollSnapType: 'none' }, { fill: 'forwards' }));
+                        animateUnsnapped(element);
                     };
                     const turn = (time: number): void => {
                         const { edge = 0.2, speed = 2 } = options();
@@ -93,7 +104,7 @@ const EdgeScroll = {
                     const stop = listen(turn);
                     return Effect.sync(() => {
                         stop();
-                        unsnapped.forEach((animation) => animation.cancel());
+                        MutableRef.get(unsnapped).forEach((animation) => animation.cancel());
                         MutableRef.set(pulls, still);
                     });
                 });

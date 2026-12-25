@@ -96,9 +96,9 @@ const startSignal = <Provider>(signal: 'logs' | 'traces', shutdownTimeout: Durat
 const claimGlobal = (api: { readonly disable: () => void }, register: () => boolean, current: () => unknown) =>
     Effect.acquireRelease(
         Effect.sync(() => (register() ? Option.some(current()) : Option.none())),
-        (claimed) =>
+        (registration) =>
             Effect.sync(() => {
-                claimed.pipe(
+                registration.pipe(
                     Option.filter((registeredGlobal) => registeredGlobal === current()),
                     Option.map(() => api.disable()),
                 );
@@ -140,7 +140,7 @@ const exportMetrics = Effect.fnUntraced(function* ({ signals, urls, mergeHeaders
         const drain = yield* Deferred.make<Effect.Effect<void>>();
         yield* flusher.register(Effect.flatten(Deferred.await(drain)));
         yield* options.pipe(
-            Effect.flatMap((stated) => OtlpMetrics.make({ ...settings, ...stated, temporality, url, headers: mergeHeaders(headers) })),
+            Effect.flatMap((exporter) => OtlpMetrics.make({ ...settings, ...exporter, temporality, url, headers: mergeHeaders(headers) })),
             Effect.provideService(OtlpExporter.Flusher, { ...flusher, register: (run) => Effect.asVoid(Deferred.succeed(drain, run)) }),
             Effect.provide(exportClient(isAllowed, timeout)),
             Effect.forkScoped({ startImmediately: true }),
@@ -213,9 +213,9 @@ const startPage = Effect.fnUntraced(function* (page: Document, options: BrowserO
             Effect.forEach(
                 instrumentations === false ? [] : Record.toEntries(INSTRUMENTATIONS).filter(([key, { signal, enabled }]) => isActive[signal] && (instrumentations[key] ?? enabled) !== false),
                 ([key, { signal, load }]) => {
-                    const stated = instrumentations === false ? undefined : instrumentations[key];
+                    const config = instrumentations === false ? undefined : instrumentations[key];
                     const shared = { sanitizeUrl, exportUrls: Array.getSomes(Record.values(urls)) };
-                    return attempt(`browser ${key} instrumentation`, () => loadInstrumentation(load, Predicate.isObject(stated) ? stated : {}, shared).then((instance) => ({ signal, instance })));
+                    return attempt(`browser ${key} instrumentation`, () => loadInstrumentation(load, Predicate.isObject(config) ? config : {}, shared).then((instance) => ({ signal, instance })));
                 },
                 { concurrency: 'unbounded' },
             ).pipe(Effect.map(Array.getSomes)),
@@ -283,8 +283,8 @@ const startPage = Effect.fnUntraced(function* (page: Document, options: BrowserO
         setGlobals ? Option.toArray(tracing) : [],
         Effect.fnUntraced(function* ({ tracerProvider, propagator, contextManager }) {
             const current = () => trace.getTracerProvider();
-            const others = [claimGlobal(propagation, () => propagation.setGlobalPropagator(propagator), current), claimGlobal(context, () => context.setGlobalContextManager(contextManager.enable()), current)];
-            yield* (yield* claimGlobal(trace, () => trace.setGlobalTracerProvider(tracerProvider), current)) ? Effect.all(others) : Effect.void;
+            const dependentClaims = [claimGlobal(propagation, () => propagation.setGlobalPropagator(propagator), current), claimGlobal(context, () => context.setGlobalContextManager(contextManager.enable()), current)];
+            yield* (yield* claimGlobal(trace, () => trace.setGlobalTracerProvider(tracerProvider), current)) ? Effect.all(dependentClaims) : Effect.void;
         }),
     );
     const providers = { logs: Option.toArray(loggerProvider), traces: tracing.pipe(Option.map(Struct.get('tracerProvider')), Option.toArray) };
@@ -334,11 +334,7 @@ const startPage = Effect.fnUntraced(function* (page: Document, options: BrowserO
         ...providers.traces.map((provider) => Layer.provide(OtelTracer.layer, Layer.succeed(OtelTracer.OtelTracerProvider, provider))),
         ...providers.logs.map((provider) => {
             const startedLogger = OtelLogger.make.pipe(
-                Effect.map((logger) =>
-                    Logger.make((entry: Logger.Options<unknown>) => {
-                        Array.liftPredicate(() => startLatch.isOpen())(entry).forEach(logger.log);
-                    }),
-                ),
+                Effect.map((logger) => Logger.make((entry: Logger.Options<unknown>) => (startLatch.isOpen() ? logger.log(entry) : undefined))),
                 Effect.provideService(OtelLogger.OtelLoggerProvider, provider),
             );
             return Logger.layer([startedLogger], { mergeWithExisting: true });

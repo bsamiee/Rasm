@@ -34,7 +34,9 @@ class UxpApplication extends Context.Service<
     static readonly capture = Effect.fn('UxpApplication.capture')(function* <E, R>(write: (file: File) => Effect.Effect<void, E, R>) {
         const [{ uxp }, files, { basename }] = yield* Effect.all([UxpHost, FileSystem.FileSystem, Path.Path]);
         const path = yield* files.makeTempFileScoped({ suffix: '.png' });
-        const file = yield* Effect.tryPromise({ try: () => uxp.storage.localFileSystem.getTemporaryFolder().then((folder) => folder.createFile(basename(path), { overwrite: true })), catch: ObjectModelError.refused(path) });
+        const refusal = ObjectModelError.refused(path);
+        const folder = yield* Effect.tryPromise({ try: () => uxp.storage.localFileSystem.getTemporaryFolder(), catch: refusal });
+        const file = yield* Effect.tryPromise({ try: () => folder.createFile(basename(path), { overwrite: true }), catch: refusal });
         yield* write(file);
         const image = yield* files.readFile(path);
         const header = new DataView(image.buffer, image.byteOffset, image.byteLength);

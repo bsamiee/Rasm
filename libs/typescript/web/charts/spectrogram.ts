@@ -228,18 +228,18 @@ const Spectrogram = Html.component({
                     'aria-valuemax': '100',
                     'aria-valuenow': `${Math.round(100 * (cursor?.timeShare ?? 1))}`,
                     'aria-valuetext': reading ?? words.missing,
-                    part: 'canvas Spectrogram-canvas',
+                    class: 'part-canvas part-Spectrogram-canvas',
                     style: `--chart-ramp:${[theme.background, ...theme.sequential].join(' ')}`,
                 })
                 .onMount(Draw({ look, cursor, paused, hasMotion }))
                 .on('keydown', shortcuts, { preventDefault: true }),
         );
-        const pause = p.part('button', (b) => b.attrs({ type: 'button', part: 'pause Chart-pause' }).on('click', Message.Toggled()));
+        const pause = p.part('button', (b) => b.attrs({ type: 'button', class: 'part-pause part-Chart-pause' }).on('click', Message.Toggled()));
         return {
             reading,
             canvas,
             pause,
-            figure: <M>(h: Html.H<M>) => h.figure.attrs({ part: 'root Chart-root Spectrogram-root', lang: locale.toString() }).children(h.figcaption(label), canvas(h.canvas), h.p.attr('aria-hidden', 'true').children(reading ?? ''), pause(h.button).children(paused ? words.resume : words.pause)),
+            figure: <M>(h: Html.H<M>) => h.figure.attrs({ class: 'part-root part-Chart-root part-Spectrogram-root', lang: locale.toString() }).children(h.figcaption(label), canvas(h.canvas), h.p.attr('aria-hidden', 'true').children(reading ?? ''), pause(h.button).children(paused ? words.resume : words.pause)),
         };
     },
 });

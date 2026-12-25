@@ -36,7 +36,7 @@ const LibraryPanel = <Msg>(
     },
 ) => {
     const { assets, portfolio, published, selectedId, filesRef, detailRef, onSelect, onAddToEntry, onUseHero, onDelete } = options;
-    const selected = selectedId === null ? Option.none() : Record.get(assets, selectedId);
+    const selectedAsset = selectedId === null ? Option.none() : Record.get(assets, selectedId);
     const items = Record.values(assets);
     return h.section
         .class('library')
@@ -78,7 +78,7 @@ const LibraryPanel = <Msg>(
                                 );
                         }),
                     ),
-                Option.match(selected, {
+                Option.match(selectedAsset, {
                     onNone: () => h.p.class('hint').children('Select file to preview or place'),
                     onSome: (asset) => {
                         const usedIn = Record.keys(Record.filter({ draft: portfolio, 'published work': published }, (document) => Portfolio.assetIds(document).has(asset.id)));

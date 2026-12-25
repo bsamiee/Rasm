@@ -17,10 +17,10 @@ const Images = Schema.fromJsonString(Schema.Struct({ nx: Schema.Struct({ metadat
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-const upgradeImages = executor(
+const upgradeExecutor = executor(
     Schema.Struct({
         manifest: Schema.String.annotate({ description: 'package.json stating nx.metadata.docker.images, relative to the workspace root' }).pipe(Schema.optionalKey),
-        dockerfiles: executor.defaulted(Schema.Array(Schema.String), [], 'Dockerfiles whose FROM instructions pin images, relative to the workspace root'),
+        dockerfiles: executor.withDefault(Schema.Array(Schema.String), [], 'Dockerfiles whose FROM instructions pin images, relative to the workspace root'),
         dryRun: executor.dryRun,
     }).annotate({ description: 'Moves image pins in nx.metadata.docker.images and Dockerfile FROM instructions to the newest tag regctl lists in their form, moving a pinned registry digest with its tag' }),
     function* ({ manifest, dockerfiles, dryRun }, { root, parallel }) {
@@ -29,7 +29,8 @@ const upgradeImages = executor(
         const sources = [
             ...Array.fromNullishOr(manifest).map((file) => ({
                 file,
-                pinsOf: (text: string) => Effect.map(NxWorkspace.decode(Images, file)(text), ({ nx }) => Record.collect(nx.metadata.docker.images, (at, value) => ({ at, value, move: (held: string, to: string) => NxWorkspace.editJson(held, [[['nx', 'metadata', 'docker', 'images', at], to]]) }))),
+                pinsOf: (text: string) =>
+                    Effect.map(NxWorkspace.decode(Images, file)(text), ({ nx }) => Record.collect(nx.metadata.docker.images, (location, value) => ({ location, value, move: (document: string, to: string) => NxWorkspace.editJson(document, [[['nx', 'metadata', 'docker', 'images', location], to]]) }))),
             })),
             ...dockerfiles.map((file) => ({
                 file,
@@ -44,7 +45,7 @@ const upgradeImages = executor(
                                     Option.filter((image) => literal.processWord(image) === image),
                                     Option.map((value) => ({ value, start: text.indexOf(value, starts[startLine - 1]) })),
                                     Option.filter(({ start }) => start >= 0 && start < (starts[endLine] ?? text.length)),
-                                    Option.map(({ value, start }) => ({ at: `${startLine}`, value, move: (held: string, to: string) => `${held.slice(0, start)}${to}${held.slice(start + value.length)}` })),
+                                    Option.map(({ value, start }) => ({ location: `${startLine}`, value, move: (document: string, to: string) => `${document.slice(0, start)}${to}${document.slice(start + value.length)}` })),
                                 ),
                             ),
                         );
@@ -66,14 +67,14 @@ const upgradeImages = executor(
             moves.size > 0 ? sources : [],
             Effect.fnUntraced(function* ({ file, read }) {
                 const { text, pins } = yield* read;
-                const moved = pins.flatMap((pin) => Array.fromNullishOr(moves.get(pin.value)).map((to) => ({ ...pin, to })));
-                yield* dryRun || moved.length === 0
+                const movedPins = pins.flatMap((pin) => Array.fromNullishOr(moves.get(pin.value)).map((to) => ({ ...pin, to })));
+                yield* dryRun || movedPins.length === 0
                     ? Effect.void
                     : fs.writeFileString(
                           join(root, file),
-                          Array.reduceRight(moved, text, (held, { move, to }) => move(held, to)),
+                          Array.reduceRight(movedPins, text, (document, { move, to }) => move(document, to)),
                       );
-                yield* Effect.forEach(moved, ({ at, value, to }) => Console.log(`${file}:${at} ${value} -> ${to}`), { discard: true });
+                yield* Effect.forEach(movedPins, ({ location, value, to }) => Console.log(`${file}:${location} ${value} -> ${to}`), { discard: true });
             }),
             { discard: true },
         );
@@ -83,4 +84,4 @@ const upgradeImages = executor(
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { upgradeImages };
+export { upgradeExecutor };

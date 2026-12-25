@@ -15,7 +15,6 @@ interface RenderQueueItem {
     readonly render: boolean;
     readonly status: number;
     readonly templates: readonly string[];
-    readonly onStatus: (listener: () => void) => void;
     readonly outputModule: (index: number) => { file: string; readonly templates: readonly string[] };
     readonly remove: () => void;
 }
@@ -40,7 +39,7 @@ const afterEffectsContract = new HostContract({
                 readonly toolType: number;
             };
         };
-        readonly RQItemStatus: Readonly<Record<'DONE' | 'ERR_STOPPED' | 'QUEUED' | 'UNQUEUED' | 'USER_STOPPED', number>>;
+        readonly RQItemStatus: Readonly<Record<'DONE' | 'ERR_STOPPED' | 'NEEDS_OUTPUT' | 'QUEUED' | 'UNQUEUED', number>>;
         readonly ToolType: Readonly<Record<string, number>>;
     }) => {
         const composition = app.project.items.addComp('Contract', 64, 48, 1, 1, 24);
@@ -74,16 +73,19 @@ const afterEffectsContract = new HostContract({
             expected: () => [32, 24, true],
         },
         {
-            name: 'renders the ticked item of its queue to a file, tells its end by status, and takes changes again once the queue stopped',
-            run: async ({ app, RQItemStatus: { DONE, ERR_STOPPED, QUEUED, UNQUEUED, USER_STOPPED } }, { composition: id }) => {
+            name: 'queues an item once it has an output file, renders the ticked one, and tells its end by status and takes changes again once the queue stopped',
+            run: async ({ app, RQItemStatus: { DONE, ERR_STOPPED, NEEDS_OUTPUT, QUEUED, UNQUEUED } }, { composition: id }) => {
                 const { renderQueue } = app.project;
-                const folder = await require('uxp').storage.localFileSystem.getTemporaryFolder();
+                const { localFileSystem } = require('uxp').storage;
+                const folder = await localFileSystem.getTemporaryFolder();
                 const waitUntil = async (holds: () => boolean): Promise<void> => {
-                    await folder.getEntries();
+                    await localFileSystem.getTemporaryFolder();
                     await (holds() ? undefined : waitUntil(holds));
                 };
                 const composition = app.project.itemByID(id);
                 const waiting = renderQueue.items.add(composition);
+                const added = waiting.status;
+                waiting.outputModule(1).file = `${folder.nativePath}/waiting.mov`;
                 const ticked = Array.from({ length: renderQueue.numItems }, (_, index) => renderQueue.item(index + 1)).filter(({ render }) => render);
                 const tick = (render: boolean) => {
                     ticked.forEach((item) => {
@@ -95,23 +97,19 @@ const afterEffectsContract = new HostContract({
                 const item = renderQueue.items.add(composition);
                 const output = item.outputModule(1);
                 output.file = `${folder.nativePath}/contract.mov`;
-                const reported = { status: item.status };
-                item.onStatus(() => {
-                    Object.assign(reported, { status: item.status });
-                });
                 renderQueue.renderAsync(false);
-                await waitUntil(() => [DONE, ERR_STOPPED, USER_STOPPED].includes(reported.status));
-                await waitUntil(() => !renderQueue.rendering);
+                await waitUntil(() => [DONE, ERR_STOPPED].includes(item.status) && !renderQueue.rendering);
                 const film = await folder.getEntry(output.file.split('/').at(-1) ?? '');
                 await film.delete();
                 const templates = [item.templates, output.templates].map((names) => names.length > 0 && names.every((name) => typeof name === 'string'));
+                const ended = item.status;
                 item.remove();
                 tick(true);
-                const states = [unticked === UNQUEUED, reported.status === DONE, film.isFile, waiting.status === QUEUED];
+                const states = [added === NEEDS_OUTPUT, unticked === UNQUEUED, ended === DONE, film.isFile, waiting.status === QUEUED];
                 waiting.remove();
                 return [...states, ...templates];
             },
-            expected: () => [true, true, true, true, true, true],
+            expected: () => [true, true, true, true, true, true, true],
         },
     ],
 });

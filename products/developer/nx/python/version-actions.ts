@@ -9,7 +9,7 @@ import { runProcess } from '@rasm/process/run';
 import { clean, eq, explain, satisfies } from '@renovatebot/pep440';
 import { Array, Effect, Equal, Function, Option, Predicate, Record, Result, Schema, SemVer, Stream, Struct, UndefinedOr } from 'effect';
 import { Toml } from 'effect/encoding';
-import { UvWorkspace } from '#/workspace';
+import { UvWorkspace } from '#/uv-workspace';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -49,6 +49,18 @@ const parseRequirement = (row: string) => {
     const [specifier = ''] = rest.split(';', 1);
     return { head, name: UvWorkspace.normalize(parsed?.groups?.['name'] ?? ''), specifier, marker: rest.slice(specifier.length), bounded: /^\s*[^\s@]/v.test(specifier), pinned: UvWorkspace.isExactPin(specifier) };
 };
+const raiseLowerBounds = (specifier: string, version: string) => {
+    const { release, is_prerelease: prerelease } = explain(version) ?? { release: [], is_prerelease: false };
+    return specifier
+        .split(',')
+        .map((clause) => {
+            const { operator = '', prefix, version: bound = version } = UvWorkspace.clauses(clause)[0] ?? {};
+            const { length } = explain(bound)?.release ?? release;
+            const truncated = prefix !== undefined || (!EXACT_OPERATORS.has(operator) && !prerelease && length < release.length);
+            return LOWER_BOUNDS.has(operator) ? clause.replace(bound, truncated ? release.slice(0, length).join('.') : version) : clause;
+        })
+        .join(',');
+};
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
@@ -85,15 +97,12 @@ const PythonVersionActions = versionActions({
             Effect.option,
         );
         const rows = requirements.filter((row) => Option.exists(dependency, ({ manifest }) => manifest.name === row.name));
-        const bounded = rows.find(Struct.get('bounded'));
-        const currentVersion = yield* Option.match(
-            Option.filter(dependency, () => bounded !== undefined),
-            { onNone: () => Effect.succeed(null), onSome: ({ manifest }) => toSemver(manifest.version) },
-        );
-        return Option.as(Array.head(rows), { currentVersion, dependencyCollection: bounded?.collection ?? null });
+        const boundedRow = rows.find(Struct.get('bounded'));
+        const currentVersion = yield* boundedRow === undefined ? Effect.succeed(null) : Effect.flatMap(Effect.fromOption(dependency), ({ manifest }) => toSemver(manifest.version));
+        return Option.as(Array.head(rows), { currentVersion, dependencyCollection: boundedRow?.collection ?? null });
     }),
     writeVersion: ({ text, manifest: { document } }, newVersion) => Effect.map(toPep440(newVersion), (version) => patch(text, { ...document, project: { ...document.project, version } })),
-    updateDependencies: Effect.fnUntraced(function* ({ file, text, manifest: { document }, preserved, read }, { graph, versions }) {
+    updateDependencies: Effect.fnUntraced(function* ({ file, text, manifest: { document }, preserved, read, outsideRange }, { graph, versions }) {
         const released = new Map(
             yield* Effect.forEach(
                 Record.toEntries(versions),
@@ -113,32 +122,23 @@ const PythonVersionActions = versionActions({
                     return Option.match(bounded ? Option.fromUndefinedOr(released.get(name)) : Option.none(), {
                         onNone: () => Result.succeed(row),
                         onSome: (version) => {
-                            const { release, is_prerelease: prerelease } = explain(version) ?? { release: [], is_prerelease: false };
-                            const raised = specifier
-                                .split(',')
-                                .map((clause) => {
-                                    const { operator = '', prefix, version: bound = version } = UvWorkspace.clauses(clause)[0] ?? {};
-                                    const { length } = explain(bound)?.release ?? release;
-                                    const truncated = prefix !== undefined || (!EXACT_OPERATORS.has(operator) && !prerelease && length < release.length);
-                                    return LOWER_BOUNDS.has(operator) ? clause.replace(bound, truncated ? release.slice(0, length).join('.') : version) : clause;
-                                })
-                                .join(',');
-                            const [next, kept, detail] =
+                            const raisedSpecifier = raiseLowerBounds(specifier, version);
+                            const [next, range, refusal] =
                                 !pinned && preserved.has(collection)
-                                    ? [row, specifier, `"preserveMatchingDependencyRanges" is enabled for "${collection}" and the new version "${version}" is outside the current range "${requirement}" in manifest "${file}". Update the range before releasing.`]
-                                    : [`${head}${raised}${marker}`, raised, `${requirement}: excludes the released ${version} once each lower bound moves to it`];
-                            return satisfies(version, kept) ? Result.succeed(next) : Result.fail(NxError.of({ _tag: 'Refused', detail }, file));
+                                    ? [row, specifier, outsideRange({ collection, current: requirement, version }, file)]
+                                    : [`${head}${raisedSpecifier}${marker}`, raisedSpecifier, NxError.of({ _tag: 'Refused', detail: `${requirement}: excludes the released ${version} once each lower bound moves to it` }, file)];
+                            return satisfies(version, range) ? Result.succeed(next) : Result.fail(refusal);
                         },
                     });
                 }),
             );
         const { dependencies, 'optional-dependencies': optional } = document.project;
         const { 'dependency-groups': groups } = document;
-        const raised = yield* Effect.fromResult(
+        const raisedTables = yield* Effect.fromResult(
             Result.all({ dependencies: raiseBounds(dependencies ?? [], 'dependencies'), optional: Result.all(Record.map(optional ?? {}, (rows) => raiseBounds(rows, 'optionalDependencies'))), groups: Result.all(Record.map(groups ?? {}, (rows) => raiseBounds(rows, 'devDependencies'))) }),
         );
-        const project = { ...document.project, ...(dependencies !== undefined && { dependencies: raised.dependencies }), ...(optional !== undefined && { 'optional-dependencies': raised.optional }) };
-        return [{ file, text: patch(text, { ...document, project, ...(groups !== undefined && { 'dependency-groups': raised.groups }) }) }];
+        const project = { ...document.project, ...(dependencies !== undefined && { dependencies: raisedTables.dependencies }), ...(optional !== undefined && { 'optional-dependencies': raisedTables.optional }) };
+        return [{ file, text: patch(text, { ...document, project, ...(groups !== undefined && { 'dependency-groups': raisedTables.groups }) }) }];
     }),
 });
 

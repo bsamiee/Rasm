@@ -49,7 +49,7 @@ final class EditorTextView: NSTextView {
     private(set) var actionName: LocalizedStringResource?
     private(set) var isHandlingInput = false
 
-    override var undoManager: UndoManager? { documentUndoManager ?? super.undoManager }
+    override var undoManager: UndoManager? { isHandlingInput ? nil : documentUndoManager ?? super.undoManager }
 
     var showsRewrite: Bool {
         switch writingToolsCoordinator?.state {

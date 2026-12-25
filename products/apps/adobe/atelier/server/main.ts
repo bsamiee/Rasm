@@ -59,9 +59,9 @@ main()(
                         description: `code is a TypeScript function body returning its result. It runs in the target's linked plugin, or else via the script command as InDesign UXP, Acrobat JavaScript, or ExtendScript; failures report the body line. Only linked plugins support await and resolve(specifier). UXP scripts load their host module with require('<host>'). UXP scripts of ${Declarations.typeCheckedHosts.join(', ')} are type-checked before running, linking any broken declarations. Acrobat scripts access host objects through proxies that dismiss or refuse dialogs, while dynamic code strings (Function, indirect eval, setTimeOut, action scripts) still display dialogs`,
                         run: yield* makeScriptRunner(plugins),
                     },
-                    render: Effect.fnUntraced(function* (held, id) {
+                    render: Effect.fnUntraced(function* (application, id) {
                         const target = yield* decodeSpecifier(id);
-                        const { client } = yield* plugins.require(held, UxpPeer.Render);
+                        const { client } = yield* plugins.require(application, UxpPeer.Render);
                         return { image: (yield* client.render({ target })).image, title: target.leaf };
                     }),
                     logFolders: (application) => Effect.map(logs(application), Option.toArray),
@@ -79,7 +79,7 @@ main()(
                     Layer.provide(TypeScriptDeclarations.layerBundled(import.meta.dirname)),
                     Layer.provideMerge(
                         Applications.Registry.pipe(
-                            Effect.map((registry) => AdobeInstallation.layer({ registry })),
+                            Effect.map((registry) => AdobeInstallation.layer({ registry: Option.getOrUndefined(registry) })),
                             Layer.unwrap,
                         ),
                     ),

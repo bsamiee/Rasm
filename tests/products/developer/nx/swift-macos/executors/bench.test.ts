@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Comparison } from '@rasm/benchmark/comparison';
 import swiftPlugin from '@rasm/nx-swift';
-import { bench } from '@rasm/nx-swift/executors/bench/executor';
+import { benchExecutor } from '@rasm/nx-swift/executors/bench/executor';
 import { matchError } from '@rasm/testing-nx/match-error';
 import { Option, Record, Schema } from 'effect';
 import { describe, expect, vi } from 'vitest';
@@ -26,7 +26,7 @@ while [ $# -gt 0 ]; do case "$1" in --path) out="$2"; shift 2 ;; *) shift ;; esa
 mkdir -p "$out"
 run="$out/Current_run.CoreBenchmarks.Basic_n=16"
 case "$BENCHMARK_MODE" in
-timed) [ -n "\${BENCH_REFUSAL:-}" ] && { printf 'refused: %s\\n' "$BENCH_REFUSAL" >&2; exit 3; }
+timed) [ -n "\${BENCH_REFUSAL:-}" ] && printf 'refused: %s\\n' "$BENCH_REFUSAL"
     [ -n "\${BENCH_FAILED:-}" ] && printf 'The following benchmarks failed: \\n\\nCoreBenchmarks/%s\\nWriting to %s\\n' "$BENCH_FAILED" "$out"
     [ -n "\${BENCH_EXPORT_FAILURE:-}" ] && printf 'Failed to write to file %s [no space left on device]\\n' "$run.wallClock.histogram.samples.tsv"
     { printf 'Time (wall clock) (ns)\\n'; seq 1000 1019; } > "$run.wallClock.histogram.samples.tsv"
@@ -47,9 +47,9 @@ case "\${BENCH_BASE_ONLY:-}$out" in 1*/base-*) for file in "$run".*; do cp "$fil
     return {
         graph,
         sha: () => installed.committed()('rev-parse', 'HEAD').toString().trim(),
-        measured: (overrides: Readonly<Record<string, unknown>> = {}, project = suite.project) => installed.execute(bench, { ...suite, project }, overrides),
+        measured: (overrides: Readonly<Record<string, unknown>> = {}, project = suite.project) => installed.execute(benchExecutor, { ...suite, project }, overrides),
         report: async () => {
-            const { outputPath } = await installed.targetOptions(bench.options, suite);
+            const { outputPath } = await installed.targetOptions(benchExecutor.options, suite);
             return decodeReport(readFileSync(join(installed.root, Option.fromUndefinedOr(outputPath).pipe(Option.getOrThrow), `${suite.project}.bench.json`), 'utf-8'));
         },
     };
@@ -57,7 +57,7 @@ case "\${BENCH_BASE_ONLY:-}$out" in 1*/base-*) for file in "$run".*; do cp "$fil
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-describe(bench, () => {
+describe(benchExecutor, () => {
     test('measures instruction, allocation, and timing phases in every round of the merge base and the workspace, reporting the base commit', async ({ suite: { sha, measured, report } }) => {
         const commit = sha();
         const { success } = await measured();
@@ -99,7 +99,7 @@ describe(bench, () => {
         { case: 'a hexadecimal allocation count', overrides: {}, variables: { BENCH_ALLOC_COUNT: '0x190' }, refusal: /mallocCountTotal.*undecodable/v },
         { case: 'an allocation count with a scale', overrides: {}, variables: { BENCH_MALLOC_HEADER: 'Malloc (total) (K)' }, refusal: /undecodable/v },
         { case: 'a target the merge base measures and the workspace dropped', overrides: {}, variables: { BENCH_BASE_ONLY: '1' }, refusal: /dropped from the head.*PreviousBenchmarks/v },
-        { case: 'a run its host refuses, naming the reason', overrides: {}, variables: { BENCH_REFUSAL: 'host busy: thermal state 2, low power false' }, refusal: /refused by its host.*host busy/v },
+        { case: 'a run its host refuses, naming the reason', overrides: {}, variables: { BENCH_REFUSAL: 'Low Power Mode is on' }, refusal: /refused by its host.*Low Power Mode is on/v },
         { case: 'a benchmark the run reports failed', overrides: {}, variables: { BENCH_FAILED: 'Flaky (n: 4)' }, refusal: /Flaky_\(n:_4\).*failed in base-0-timed run/v },
         { case: 'an executable mode naming no executable', overrides: { mode: 'executable' }, variables: {}, refusal: /executable option/v },
     ])('refuses $case', async ({ overrides, variables, refusal }, { installed, suite: { measured } }) => {

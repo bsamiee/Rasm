@@ -6,7 +6,7 @@ import { Effect, FileSystem } from 'effect';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const written = FileSystem.FileSystem.use((fs) =>
+const configFile = FileSystem.FileSystem.use((fs) =>
     fs.makeTempFileScoped({ prefix: 'mcp config ', suffix: '.json' }).pipe(
         Effect.tap((file) => fs.writeFileString(file, '{"mcpServers":{"notes":{"url":"http://localhost:8123/mcp?set=ink%20blue","headers":{"x-sample":"local"}},"draft":{"command":"echo","args":["draft notes"]},"socket":{"type":"ws","port":8124}}}')),
         Effect.map(pathToFileURL),
@@ -19,7 +19,7 @@ it.layer(layer, { excludeTestServices: true })('server configuration', (methods)
     methods.effect(
         'reads an HTTP server and a stdio server from a path its URL percent-encodes',
         Effect.fnUntraced(function* () {
-            const file = yield* written;
+            const file = yield* configFile;
             assert.include(file.href, '%20');
             const config = yield* McpConfig.read(file);
             const [url, notes, draft] = yield* Effect.all([config.url('notes'), config.server('notes'), config.server('draft')]);
@@ -42,7 +42,7 @@ it.layer(layer, { excludeTestServices: true })('server configuration', (methods)
     ])(
         'refuses $asked, naming the file, the entry and those that fit',
         Effect.fnUntraced(function* ({ name, refusal, subject, candidates }) {
-            const config = yield* Effect.flatMap(written, McpConfig.read);
+            const config = yield* Effect.flatMap(configFile, McpConfig.read);
             assert.deepInclude(yield* refusal(config, name), { _tag: 'SearchError', reason: { _tag: 'Missing' }, subject: `${subject} in ${config.file}`, query: name, candidates });
         }),
     );

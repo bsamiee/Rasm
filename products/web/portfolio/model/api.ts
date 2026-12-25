@@ -22,7 +22,7 @@ const Refusal = Schema.TaggedUnion({
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const write = { headers: { 'if-match': Revision }, success: HttpApiSchema.WithHeaders(HttpApiSchema.NoContent, draftEtag), error: [Refusal.cases.PreconditionFailed.pipe(HttpApiSchema.status('PreconditionFailed')), Refusal.cases.PlacementConflict.pipe(HttpApiSchema.status('Conflict'))] };
-const refused = Refusal.cases.UploadRefused.pipe(HttpApiSchema.status('BadRequest'));
+const uploadRefused = Refusal.cases.UploadRefused.pipe(HttpApiSchema.status('BadRequest'));
 const asset = { id: Asset.Id };
 const upload = { ...asset, attempt: Schema.String };
 const Api = Object.assign(
@@ -39,8 +39,8 @@ const Api = Object.assign(
             .add(
                 HttpApiEndpoint.get('incomplete', '/recovery', { success: Schema.Array(IncompleteUpload) }),
                 HttpApiEndpoint.post('begin', '/', { payload: Schema.revealCodec(Asset), success: Attempt, error: [HttpApiError.ConflictNoContent] }),
-                HttpApiEndpoint.post('sign', '/:id/uploads/:attempt/signatures', { params: upload, payload: PresignedUrl.Upload, success: PresignedUrl, error: [refused] }),
-                HttpApiEndpoint.post('complete', '/:id/uploads/:attempt', { params: upload, error: [refused, HttpApiError.ConflictNoContent] }),
+                HttpApiEndpoint.post('sign', '/:id/uploads/:attempt/signatures', { params: upload, payload: PresignedUrl.Upload, success: PresignedUrl, error: [uploadRefused] }),
+                HttpApiEndpoint.post('complete', '/:id/uploads/:attempt', { params: upload, error: [uploadRefused, HttpApiError.ConflictNoContent] }),
                 HttpApiEndpoint.post('discard', '/:id/discard', { params: asset, error: [HttpApiError.NotFoundNoContent] }),
                 HttpApiEndpoint.delete('delete', '/:id', { params: asset, error: [HttpApiError.NotFoundNoContent, HttpApiError.ConflictNoContent] }),
             )

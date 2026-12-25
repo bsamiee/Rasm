@@ -107,20 +107,20 @@ const DRAFTS: readonly { readonly draft: string; readonly answer: (text: string,
 ];
 
 it('paints a draft over the text it holds, in a bounded number of tries', async ($, on) => {
-    const asked = new Recorder<unknown>();
+    const paints = new Recorder<unknown>();
     const done = new Recorder<string>();
     on('prompt.read', () => ({ value: { text: 'red', cursor: 3 } }));
     on('prompt.paint', (_, e) => {
-        asked.add(e);
-        return { value: DRAFTS[done.entries.length]?.answer(e.text ?? '', asked.entries.length) ?? { text: '', cursor: 0, isPainted: false } };
+        paints.add(e);
+        return { value: DRAFTS[done.entries.length]?.answer(e.text ?? '', paints.entries.length) ?? { text: '', cursor: 0, isPainted: false } };
     });
     const outcomes = await Array.fromAsync(DRAFTS, async ({ draft }) => {
         const outcome = await operate($, 'Views.embolden');
         done.add(draft);
-        return { draft, asked: asked.take(), ...outcome };
+        return { draft, paints: paints.take(), ...outcome };
     });
 
-    expect(outcomes).toMatchObject(DRAFTS.map(({ draft, tries, painted }) => ({ draft, asked: tries.map((text) => ({ text, decorations: [{ start: 0, end: text.length, bold: true }] })), value: painted })));
+    expect(outcomes).toMatchObject(DRAFTS.map(({ draft, tries, painted }) => ({ draft, paints: tries.map((text) => ({ text, decorations: [{ start: 0, end: text.length, bold: true }] })), value: painted })));
 });
 
 // --- [BAND] ----------------------------------------------------------------------------
@@ -163,46 +163,46 @@ it('draws a band of buttons that run their row, and leaves the place to a survey
     const { settle } = mock.clock(on);
     await operate($, 'Views.band', { red: 'Red', blue: 'Blue' });
     await settle();
-    const [shown, surveyed] = await Promise.all([$.ui.mount(band('terminal', false)), $.ui.mount(band('desktop', true))]);
-    const buttons = await shown.findAll({ type: 'Button' });
+    const [bandPane, surveyPane] = await Promise.all([$.ui.mount(band('terminal', false)), $.ui.mount(band('desktop', true))]);
+    const buttons = await bandPane.findAll({ type: 'Button' });
 
     expect(buttons.map(({ key, text }) => [key, text])).toStrictEqual([
         ['red', 'Red'],
         ['blue', 'Blue'],
     ]);
-    expect(await surveyed.findAll({ type: 'Button' })).toStrictEqual([]);
+    expect(await surveyPane.findAll({ type: 'Button' })).toStrictEqual([]);
 
-    await shown.press({ key: 'blue' });
+    await bandPane.press({ key: 'blue' });
 
     expect(await operate($, 'Label.read')).toStrictEqual({ value: 'pressed Blue' });
 
     await operate($, 'Views.band', {});
 
-    expect(await shown.findAll({ type: 'Button' })).toStrictEqual([]);
+    expect(await bandPane.findAll({ type: 'Button' })).toStrictEqual([]);
 });
 
 // --- [PANES] ---------------------------------------------------------------------------
 
 const mountInspector = async ($: Engine, surface: RenderSurface, settle: () => Promise<void>): Promise<Mounted<RenderSurface, 'Pane'>> => {
-    const drawn = await $.ui.mount(pane(surface, 'inspector'));
-    const button = await drawn.find({ key: 'mark' });
-    await (button === undefined ? drawn.unmount().then(settle) : undefined);
-    return button === undefined ? mountInspector($, surface, settle) : drawn;
+    const mounted = await $.ui.mount(pane(surface, 'inspector'));
+    const button = await mounted.find({ key: 'mark' });
+    await (button === undefined ? mounted.unmount().then(settle) : undefined);
+    return button === undefined ? mountInspector($, surface, settle) : mounted;
 };
 
 it("draws a pane from the mod's state on every surface, redrawn as a handler changes it", async ($, on) => {
     const { settle } = mock.clock(on);
     const outcomes = await Array.fromAsync(['terminal', 'desktop', 'vscode', 'mobile'] as const, async (surface) => {
         await operate($, 'Label.write', 'blank');
-        const drawn = await mountInspector($, surface, settle);
-        const label = () => drawn.find({ type: 'Text' });
+        const mounted = await mountInspector($, surface, settle);
+        const label = () => mounted.find({ type: 'Text' });
         const first = await label();
-        await drawn.press({ key: 'mark' });
+        await mounted.press({ key: 'mark' });
         const pressed = await label();
-        await drawn.input({ key: 'name', text: 'cobalt' });
+        await mounted.input({ key: 'name', text: 'cobalt' });
         const submitted = await label();
-        const rasters = await drawn.findAll({ type: 'Raster' });
-        await drawn.unmount();
+        const rasters = await mounted.findAll({ type: 'Raster' });
+        await mounted.unmount();
         return { surface, labels: [first?.text, pressed?.text, submitted?.text], rasters: rasters.length };
     });
     const labels = ['blank', 'marked', 'cobalt'];
@@ -223,9 +223,9 @@ it('draws the engine in place of a row that fails, and logs a failed row or hand
     });
     const { settle } = mock.clock(on);
     await operate($, 'Label.read');
-    const shown = await mountInspector($, 'terminal', settle);
+    const inspector = await mountInspector($, 'terminal', settle);
     const broken = await $.ui.mount(pane('terminal', 'broken'));
-    await shown.press({ key: 'break' });
+    await inspector.press({ key: 'break' });
 
     expect(await broken.findAll({ type: 'Text' })).toStrictEqual([]);
     expect(lines.entries.filter((line) => /handler failed|render failed/v.test(line))).toStrictEqual([expect.stringMatching(/component render failed.*component=Pane.*request=broken/sv), expect.stringMatching(/element handler failed.*element=break.*component=Pane.*requestId=inspector.*surface=terminal/sv)]);
@@ -271,11 +271,7 @@ it('scrolls a pane it opens only once the pane is drawn, and opens none the mod 
 // --- [PLACED_ROWS] ---------------------------------------------------------------------
 
 const Id = Schema.Literals(['chart', 'table']);
-const Step = Schema.TaggedUnion({
-    Place: { id: Id },
-    Draw: { id: Id, surface: Schema.Literals(['terminal', 'desktop']), onScreen: Schema.NullOr(Schema.Struct({ first: Schema.Int, last: Schema.Int, of: Schema.Int })) },
-    Clear: {},
-});
+const Step = Schema.TaggedUnion({ Place: { id: Id }, Draw: { id: Id, surface: Schema.Literals(['terminal', 'desktop']), onScreen: Schema.NullOr(Schema.Struct({ first: Schema.Int, last: Schema.Int, of: Schema.Int })) }, Clear: {} });
 const steps = Arbitrary.schema(Schema.Array(Step).check(Schema.isMaxLength(12)));
 const Sent = Schema.fromJsonString(Schema.Json);
 const encodeSent = Schema.encodeSync(Sent);
@@ -299,8 +295,8 @@ it('tells of each row a mod placed where it is drawn since, over any order of pl
             },
             Draw: async ({ id, surface, onScreen }): Promise<Rows> => {
                 const row = rows[id] ?? { requestId: 'elsewhere', onScreen: {}, fullscreen: false };
-                const drawn = await $.ui.mount({ plugin: 'sample', surface, component: 'Placed', requestId: row.requestId, props: { id, plugin: 'sample', onScreen } });
-                await drawn.unmount();
+                const mounted = await $.ui.mount({ plugin: 'sample', surface, component: 'Placed', requestId: row.requestId, props: { id, plugin: 'sample', onScreen } });
+                await mounted.unmount();
                 return { ...rows, [id]: { ...row, onScreen: { ...row.onScreen, [surface]: onScreen === null ? NONE : some(onScreen) } } };
             },
             Clear: async (): Promise<Rows> => {
@@ -308,14 +304,14 @@ it('tells of each row a mod placed where it is drawn since, over any order of pl
                 return {};
             },
         });
-    const tellsRows = async (taken: readonly (typeof Step.Type)[]) => {
+    const tellsRows = async (sequence: readonly (typeof Step.Type)[]) => {
         await clear();
-        const rows = await taken.reduce((held, step) => held.then((before) => perform(before)(step)), Promise.resolve<Rows>({}));
+        const rows = await sequence.reduce((previous, step) => previous.then((before) => perform(before)(step)), Promise.resolve<Rows>({}));
         return Equal.equals(await operate($, 'Rows.read'), decodeSent(encodeSent({ value: rows })));
     };
-    const checked = await Arbitrary.checkEffect(steps, (taken) => Effect.promise(() => tellsRows(taken)), { runs: 25 }).pipe(Effect.runPromise);
+    const result = await Arbitrary.checkEffect(steps, (sequence) => Effect.promise(() => tellsRows(sequence)), { runs: 25 }).pipe(Effect.runPromise);
 
-    expect(Arbitrary.formatCheckFailure(checked)).toBeUndefined();
+    expect(Arbitrary.formatCheckFailure(result)).toBeUndefined();
 });
 
 // --- [RASTERS] -------------------------------------------------------------------------

@@ -37,13 +37,12 @@ const SLOTS = new Map<string, Readonly<Record<string, number>>>([
     ['TaggedTemplateExpression', { tag: 8 }],
     ['UnaryExpression', { argument: 6 }],
 ]);
-const CONTINUATIONS = /^[\(+\-\/<\[`]/v;
 const BLOCK_STARTS = /^(?:\{|(?:async )?function|class|let ?\[)/v;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Captures = Readonly<Record<string, ESTree.Node>>;
-type Matcher = (program: Program, value: unknown, found: Captures) => Captures | undefined;
+type Matcher = (program: Program, value: unknown, captures: Captures) => Captures | undefined;
 type Syntax = { readonly type: string; readonly start: number; readonly end: number; readonly operator?: string };
 type Fragment = { readonly type: ESTree.Node['type']; readonly range: Fix['range']; readonly text: string };
 
@@ -60,9 +59,11 @@ class Template {
         this.#syntax = parseExpressionAt(text, 0, { ecmaVersion: 'latest', sourceType: 'module' });
     }
 
-    get root(): string {
+    sites(program: Program): readonly ESTree.Node[] {
+        const member = memberOf(this.#syntax);
         const owner = read(read(this.#syntax, 'callee'), 'object');
-        return memberOf(this.#syntax)?.join('.') ?? `globalThis.${isSyntax(owner) ? globalOf(owner) : ''}`;
+        const host = isSyntax(owner) ? globalOf(owner) : undefined;
+        return member === undefined ? program.globals(new Set([host ?? ''])).flatMap(({ node }) => Node.access(node).call ?? []) : program.calls(...member);
     }
 
     match(program: Program, node: ESTree.Node): Captures | undefined {
@@ -72,13 +73,13 @@ class Template {
 
     write(program: Program, node: ESTree.Node, captures: Readonly<Record<string, ESTree.Node | Fragment>>, wrap = (text: string): string => text): readonly Fix[] | undefined {
         const { steps, position, pipe: chain } = stages(program, node);
-        const given = this.#text;
+        const source = this.#text;
         const call = this.#syntax.type === 'CallExpression' ? this.#syntax : undefined;
         const [subject, input] = call?.arguments ?? [];
-        const value = subject === undefined ? undefined : captures[given.slice(subject.start, subject.end)];
+        const value = subject === undefined ? undefined : captures[source.slice(subject.start, subject.end)];
         const start = value === undefined || 'text' in value ? 0 : steps.indexOf(value) + 1;
         const step = start > 0 && start <= position && steps.length - (position - start) > 2 ? steps[start] : undefined;
-        const template = call === undefined || step === undefined ? given : `${given.slice(0, call.callee.end)}${input === undefined ? '' : `(${given.slice(input.start)}`}`;
+        const template = call === undefined || step === undefined ? source : `${source.slice(0, call.callee.end)}${input === undefined ? '' : `(${source.slice(input.start)}`}`;
         const syntax = step === undefined ? this.#syntax : Template.of(template).#syntax;
         const pipe = step === undefined ? chain : null;
         const first = pipe === null ? undefined : steps[0];
@@ -86,10 +87,10 @@ class Template {
         const isMethod = pipe?.type === 'CallExpression' && !pipe.arguments.some((argument) => argument === first);
         const site = pipe !== null && (next === undefined || isMethod) ? pipe : node;
         const range: [number, number] = next === undefined || first === undefined ? [(step ?? site).range[0], site.range[1]] : [first.range[0], isMethod ? next.range[0] : node.range[1]];
-        const kept = Object.entries(captures).flatMap(([label, piece]) => (template.includes(label) ? [fragment(program, piece)] : []));
-        const plan = importing(program, node, { replaced: { range }, kept, modules: new Set(modulesOf(syntax)) });
-        const captured = captures[template];
-        const root = captured === undefined ? syntax : { ...captured, type: fragment(program, captured).type, start: 0, end: 0 };
+        const fragments = Object.entries(captures).flatMap(([label, piece]) => (template.includes(label) ? [fragment(program, piece)] : []));
+        const plan = planImports(program, node, { replacement: { range }, fragments, modules: new Set(modulesOf(syntax)) });
+        const rootCapture = captures[template];
+        const root = rootCapture === undefined ? syntax : { ...rootCapture, type: fragment(program, rootCapture).type, start: 0, end: 0 };
         const text = render(template, syntax, (part, owner, slot) => {
             const capture = captures[template.slice(part.start, part.end)];
             const piece = capture && fragment(program, capture);
@@ -99,15 +100,15 @@ class Template {
             const native = global === undefined || program.binds(node, global) ? undefined : { start: part.start, end: part.end, text: global };
             return own ?? native ?? (module === undefined ? undefined : { start: part.start, end: part.start + module.length, text: plan?.names.get(module) ?? module });
         });
-        const placed = next === undefined ? place(text, root, site) : text;
-        const continued = next !== undefined && isMethod ? `${enclose(text, root, { type: 'MemberExpression', start: 0, end: 0 }, 'object')}.pipe(` : placed;
-        const opened = Node.closest(site, Node.is('ExpressionStatement'))?.range[0];
-        const continues = opened === site.range[0] && ![undefined, ';', '{', '}'].includes(program.source.getTokenBefore(site)?.value) && CONTINUATIONS.test(continued);
-        const isAmbiguous = continues || (opened === range[0] && BLOCK_STARTS.test(continued));
-        const written: readonly string[] = template.match(/\$\w+/gv) ?? [];
-        const repeats = Object.entries(captures).some(([label, { type }]) => written.indexOf(label) !== written.lastIndexOf(label) && !['Identifier', 'Literal'].includes(type));
-        const losesType = program.all(site, isTyped, (child) => !kept.some((piece) => Node.contains(piece, child))).some((type) => Node.contains({ range }, type));
-        return plan === undefined || isAmbiguous || losesType || repeats ? undefined : [...plan.edits, { range, text: wrap(continued) }];
+        const replacement = next === undefined ? place(text, root, site) : text;
+        const output = next !== undefined && isMethod ? `${enclose(text, root, { type: 'MemberExpression', start: 0, end: 0 }, 'object')}.pipe(` : replacement;
+        const statementStart = Node.closest(site, Node.is('ExpressionStatement'))?.range[0];
+        const continues = statementStart === site.range[0] && program.continues(site, output);
+        const isAmbiguous = continues || (statementStart === range[0] && BLOCK_STARTS.test(output));
+        const labels: readonly string[] = template.match(/\$\w+/gv) ?? [];
+        const repeats = Object.entries(captures).some(([label, { type }]) => labels.indexOf(label) !== labels.lastIndexOf(label) && !['Identifier', 'Literal'].includes(type));
+        const losesType = program.all(site, isTyped, (child) => !fragments.some((piece) => Node.contains(piece, child))).some((type) => Node.contains({ range }, type));
+        return plan === undefined || isAmbiguous || losesType || repeats ? undefined : [...plan.edits, { range, text: wrap(output) }];
     }
 
     static rewrite(program: Program, node: ESTree.Node | undefined, rows: Readonly<Record<string, string>>): readonly Fix[] | undefined {
@@ -153,22 +154,22 @@ const globalOf = (pattern: Syntax): string | undefined => nameOf(pattern) ?? (na
 
 const refine =
     (holds: (program: Program, node: ESTree.Node) => boolean): Matcher =>
-    (program, value, found) =>
-        Node.isNode(value) && holds(program, value) ? found : undefined;
+    (program, value, captures) =>
+        Node.isNode(value) && holds(program, value) ? captures : undefined;
 const sequence =
     (matches: readonly Matcher[]): Matcher =>
-    (program, values, found) =>
-        Array.isArray(values) && values.length === matches.length ? matches.reduce<Captures | undefined>((captures, match, index) => (captures === undefined ? undefined : match(program, values[index], captures)), found) : undefined;
+    (program, values, captures) =>
+        Array.isArray(values) && values.length === matches.length ? matches.reduce<Captures | undefined>((current, match, index) => (current === undefined ? undefined : match(program, values[index], current)), captures) : undefined;
 
 const FORMS: readonly ((pattern: Syntax) => Matcher | undefined)[] = [
     (pattern) => {
         const label = nameOf(pattern);
         return label?.startsWith('$') === true
-            ? (program, value, found) => {
+            ? (program, value, captures) => {
                   const node = Node.isNode(value) && value.type !== 'SpreadElement' ? value : undefined;
-                  const bound = found[label];
-                  const repeated = node !== undefined && bound !== undefined && program.same(bound, node) ? found : undefined;
-                  return node === undefined || bound !== undefined ? repeated : { ...found, [label]: node };
+                  const previous = captures[label];
+                  const sameCaptures = node !== undefined && previous !== undefined && program.isSame(previous, node) ? captures : undefined;
+                  return node === undefined || previous !== undefined ? sameCaptures : { ...captures, [label]: node };
               }
             : undefined;
     },
@@ -180,23 +181,23 @@ const FORMS: readonly ((pattern: Syntax) => Matcher | undefined)[] = [
         const [module, operation] = memberOf(pattern) ?? [];
         const inputs = pattern.type === 'CallExpression' ? compile(read(pattern, 'arguments')) : undefined;
         const isNamed = (program: Program, node: Node) => program.member(node)?.module === module && program.member(node)?.name === operation;
-        const called: Matcher = (program, value, found) => {
+        const matchCall: Matcher = (program, value, captures) => {
             const stage = Node.isNode(value) ? (program.steps(value).at(-1) ?? value) : undefined;
             const callee = Node.head(stage);
-            const step = callee !== undefined && isNamed(program, callee) ? program.applied(callee) : undefined;
+            const step = callee !== undefined && isNamed(program, callee) ? program.application(callee) : undefined;
             const isWhole = step?.node === stage && (stage?.type !== 'CallExpression' || !stage.optional);
-            return step !== undefined && isWhole ? inputs?.(program, step.subject === undefined ? [] : [step.subject, ...step.rest], found) : undefined;
+            return step !== undefined && isWhole ? inputs?.(program, step.subject === undefined ? [] : [step.subject, ...step.rest], captures) : undefined;
         };
-        const named = inputs === undefined ? refine(isNamed) : called;
-        return module === undefined || operation === undefined ? undefined : named;
+        const matchMember = inputs === undefined ? refine(isNamed) : matchCall;
+        return module === undefined || operation === undefined ? undefined : matchMember;
     },
     (pattern) => {
         const params = pattern.type === 'ArrowFunctionExpression' ? read(pattern, 'params') : undefined;
         const body = compile(read(pattern, 'body'));
         return Array.isArray(params) && params.length === 0
-            ? (program, value, found) => {
+            ? (program, value, captures) => {
                   const callable = Node.isNode(value) && Node.isCallable(value) && !value.async && !value.generator && value.params.every(({ type }) => type === 'Identifier') && program.isUnread(value) ? value : undefined;
-                  return callable === undefined ? undefined : body(program, Node.returned(callable), found);
+                  return callable === undefined ? undefined : body(program, Node.returnValue(callable), captures);
               }
             : undefined;
     },
@@ -205,23 +206,23 @@ const FORMS: readonly ((pattern: Syntax) => Matcher | undefined)[] = [
         const values = sequence((fields ?? []).map(({ match }) => match));
         return fields === undefined
             ? undefined
-            : (program, value, found) => {
-                  const given = Node.isNode(value) && value.type === 'ObjectExpression' && value.properties.length === fields.length ? fields.map(({ key }) => Node.property(value, key)) : undefined;
-                  return values(program, given, found);
+            : (program, value, captures) => {
+                  const nodes = Node.isNode(value) && value.type === 'ObjectExpression' && value.properties.length === fields.length ? fields.map(({ key }) => Node.property(value, key)) : undefined;
+                  return values(program, nodes, captures);
               };
     },
     (pattern) => {
         const keys = Object.keys(pattern).filter((key) => !DERIVED.has(key));
         const label = read(pattern, 'computed') === false ? nameOf(read(pattern, 'property')) : undefined;
-        const fields = sequence(keys.map((key) => (key === 'property' && label !== undefined ? (_, value, found) => (nameOf(value) === label ? found : undefined) : compile(read(pattern, key)))));
-        return (program, value, found) => {
+        const fields = sequence(keys.map((key) => (key === 'property' && label !== undefined ? (_, value, captures) => (nameOf(value) === label ? captures : undefined) : compile(read(pattern, key)))));
+        return (program, value, captures) => {
             const node = Node.isNode(value) && value.type === 'TSAsExpression' && Node.isConst(value.typeAnnotation) ? value.expression : value;
             const isShaped = Node.isNode(node) && node.type === pattern.type && (program.source.visitorKeys[node.type] ?? []).every((key) => key in pattern || [read(node, key) ?? []].flat().length === 0);
             return isShaped
                 ? fields(
                       program,
                       keys.map((key) => read(node, key)),
-                      found,
+                      captures,
                   )
                 : undefined;
         };
@@ -235,7 +236,7 @@ const compile = (pattern: unknown): Matcher => {
               .map((form) => form(pattern))
               .find((matcher) => matcher !== undefined)
         : undefined;
-    return list ?? node ?? ((_, value, found) => (Object.is(pattern ?? null, value ?? null) ? found : undefined));
+    return list ?? node ?? ((_, value, captures) => (Object.is(pattern ?? null, value ?? null) ? captures : undefined));
 };
 
 // --- [WRITING]
@@ -247,16 +248,16 @@ const render = (text: string, syntax: Syntax, replace: (node: Syntax, parent: Sy
         const piece = replace(node, parent, slot);
         return piece === undefined ? childrenOf(node).flatMap(([key, child]) => pieces(child, node, key)) : [piece];
     };
-    return pieces(syntax, null).reduceRight((rendered, { start, end, text: written }) => rendered.slice(0, start) + written + rendered.slice(end), text);
+    return pieces(syntax, null).reduceRight((rendered, { start, end, text: replacement }) => rendered.slice(0, start) + replacement + rendered.slice(end), text);
 };
 
 const isTyped = Node.is('TSTypeAnnotation', 'TSTypeParameterInstantiation');
 
 const enclose = (text: string, child: Syntax, parent: Syntax | null, slot: string | undefined): string => {
     const isChained = parent?.type === 'LogicalExpression' && child.operator === parent.operator;
-    const needed = parent === null ? 0 : (SLOTS.get(parent.type)?.[slot ?? ''] ?? 1);
+    const minimum = parent === null ? 0 : (SLOTS.get(parent.type)?.[slot ?? ''] ?? 1);
     const opens = text.startsWith('{') && parent?.type === 'ArrowFunctionExpression' && slot === 'body';
-    return (!isChained && (RANKS.get(child.type) ?? 8) < needed) || opens ? `(${text})` : text;
+    return (!isChained && (RANKS.get(child.type) ?? 8) < minimum) || opens ? `(${text})` : text;
 };
 
 const place = (text: string, syntax: Syntax, site: ESTree.Node): string => {
@@ -276,33 +277,33 @@ const fragment = (program: Program, piece: ESTree.Node | Fragment): Fragment => 
     return pipe === null ? whole : { type: pipe.type, range: [pipe.range[0], piece.range[1]], text: `${program.source.text.slice(pipe.range[0], piece.range[1])})` };
 };
 
-const importing = (program: Program, site: ESTree.Node, { replaced, kept, modules }: { readonly replaced: Ranged; readonly kept: readonly Ranged[]; readonly modules: ReadonlySet<string> }) => {
+const planImports = (program: Program, site: ESTree.Node, { replacement, fragments, modules }: { readonly replacement: Ranged; readonly fragments: readonly Ranged[]; readonly modules: ReadonlySet<string> }) => {
     const rows = program.imports.filter(({ typeOnly }) => !typeOnly);
-    const seen = rows.filter(({ variable }) => program.lookup(site, variable.name) === variable);
-    const bound = new Map(seen.flatMap(({ module, name, variable }) => (module === '' || name === undefined ? [[name ?? module, variable.name] as const] : [])));
-    const root = bound.get('');
-    const names = new Map([...modules].map((module) => [module, bound.get(module) ?? (root === undefined ? module : `${root}.${module}`)] as const));
-    const missing = root === undefined ? [...modules].filter((module) => !bound.has(module)) : [];
+    const visible = rows.filter(({ variable }) => program.lookup(site, variable.name) === variable);
+    const localNames = new Map(visible.flatMap(({ module, name, variable }) => (module === '' || name === undefined ? [[name ?? module, variable.name] as const] : [])));
+    const root = localNames.get('');
+    const names = new Map([...modules].map((module) => [module, localNames.get(module) ?? (root === undefined ? module : `${root}.${module}`)] as const));
+    const missing = root === undefined ? [...modules].filter((module) => !localNames.has(module)) : [];
     const isFree = missing.every((module) => !program.binds(site, module) && program.globals(new Set([module])).every(({ node }) => node.type !== 'Identifier'));
-    const unused = new Set(rows.filter(({ variable: { name, references } }) => references.length > 0 && !names.values().toArray().includes(name) && references.every(({ identifier }) => Node.contains(replaced, identifier) && !kept.some((piece) => Node.contains(piece, identifier)))).map(({ specifier }) => specifier));
-    const listed = (declaration: ESTree.ImportDeclaration) => declaration.specifiers.filter((specifier) => specifier.type === 'ImportSpecifier');
+    const unusedSpecifiers = new Set(
+        rows.filter(({ variable: { name, references } }) => references.length > 0 && !names.values().toArray().includes(name) && references.every(({ identifier }) => Node.contains(replacement, identifier) && !fragments.some((piece) => Node.contains(piece, identifier)))).map(({ specifier }) => specifier),
+    );
+    const importSpecifiers = (declaration: ESTree.ImportDeclaration) => declaration.specifiers.filter((specifier) => specifier.type === 'ImportSpecifier');
     const declarations = [...new Set(rows.map(({ declaration }) => declaration))];
-    const roots = declarations.filter((declaration) => declaration.source.value === 'effect' && listed(declaration).length > 0);
+    const roots = declarations.filter((declaration) => declaration.source.value === 'effect' && importSpecifiers(declaration).length > 0);
+    const importText = rows.some(({ module }) => module !== '') ? missing.map((module) => `import * as ${module} from 'effect/${module}';\n`).join('') : `import { ${missing.toSorted().join(', ')} } from 'effect';\n`;
     const target = missing.length === 0 ? undefined : (roots[0] ?? declarations[0]);
     const edits = declarations.flatMap((declaration): readonly Fix[] => {
-        const specifiers = listed(declaration);
+        const specifiers = importSpecifiers(declaration);
         const [first] = specifiers;
         const last = specifiers.at(-1);
         const [start, end] = declaration.range;
         const isList = target === declaration && roots.includes(declaration);
-        const texts = [...specifiers.filter((specifier) => !unused.has(specifier)).map((specifier) => program.text(specifier)), ...(isList ? missing : [])];
-        const separate = target === declaration && !isList ? missing.map((module) => `import * as ${module} from 'effect/${module}';\n`).join('') : '';
-        const isEmpty = texts.length === 0 && declaration.specifiers.every((specifier) => unused.has(specifier));
+        const texts = [...specifiers.filter((specifier) => !unusedSpecifiers.has(specifier)).map((specifier) => program.text(specifier)), ...(isList ? missing : [])];
+        const separate = target === declaration && !isList ? importText : '';
+        const isEmpty = texts.length === 0 && declaration.specifiers.every((specifier) => unusedSpecifiers.has(specifier));
         const isListed = !isEmpty && first !== undefined && last !== undefined && (isList || texts.length < specifiers.length);
-        return [
-            ...(isListed ? [{ range: [first.range[0], last.range[1]], text: texts.toSorted((left, right) => Number(left > right) - Number(left < right)).join(', ') } satisfies Fix] : []),
-            ...(isEmpty || separate !== '' ? [{ range: [start, isEmpty ? end + Number(program.source.text[end] === '\n') : start], text: separate } satisfies Fix] : []),
-        ];
+        return [...(isListed ? [{ range: [first.range[0], last.range[1]], text: texts.toSorted().join(', ') } satisfies Fix] : []), ...(isEmpty || separate !== '' ? [{ range: [start, isEmpty ? end + Number(program.source.text[end] === '\n') : start], text: separate } satisfies Fix] : [])];
     });
     return isFree && (missing.length === 0 || target !== undefined) ? { edits, names } : undefined;
 };

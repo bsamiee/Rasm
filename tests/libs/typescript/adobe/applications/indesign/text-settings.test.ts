@@ -210,11 +210,11 @@ FakeInDesign.suite('InDesignText settings', (it) => {
             const { app } = yield* FakeInDesign;
             const doScript = vi.spyOn(app, 'doScript');
             const texts = [sampleText({ spaceBefore: 1 }), sampleText({ spaceBefore: 2 })];
-            const written = yield* InDesign.commit(
+            const fieldPaths = yield* InDesign.commit(
                 'Space paragraphs',
                 Effect.forEach(texts, (text) => text.write({ paragraph: { space: { before: 9 } } })),
             );
-            assert.deepStrictEqual(written, [
+            assert.deepStrictEqual(fieldPaths, [
                 ['spaceBefore', 'spaceAfter'],
                 ['spaceBefore', 'spaceAfter'],
             ]);

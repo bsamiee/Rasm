@@ -1,5 +1,6 @@
 import { Array, Data, Function, Match, Number, Option, Struct } from 'effect';
 import { BinTestOperator, type CmdSubst, createSourceIndex, type File, type Node, type ProcSubst, type Redirect, RedirOperator, type Stmt, UnTestOperator, walk, type Word, type WordPart } from 'sh-syntax';
+import { Scope } from '#/evaluation/scope';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -24,6 +25,14 @@ class Tree extends Data.Class<{ readonly syntax: File; readonly sourceIndex: (of
 
     static isAsynchronous({ background, disown }: Stmt): boolean {
         return background || disown;
+    }
+
+    static literal({ parts: [part, ...others] }: Word): Option.Option<string> {
+        return part?.type === 'Lit' && others.length === 0 ? Option.some(part.value) : Option.none();
+    }
+
+    static unquoted({ parts }: Word): readonly WordPart[] {
+        return parts.flatMap((part) => (part.type === 'DblQuoted' ? part.parts : [part]));
     }
 
     // --- [STRUCTURE]
@@ -55,11 +64,11 @@ class Tree extends Data.Class<{ readonly syntax: File; readonly sourceIndex: (of
         const nodes = this.reach(node);
         const names = nodes.flatMap((link) => {
             const isArithmetic = link.node.type === 'Word' && (arithmetic.has(link.parent?.type) || subscripts.has(link.prop));
-            const written = isArithmetic ? link.node.parts.flatMap((part) => (part.type === 'DblQuoted' ? part.parts : [part])).flatMap((part) => (part.type === 'Lit' || part.type === 'SglQuoted' ? (part.value.match(/[A-Z_a-z]\w*/gv) ?? []) : [])) : [];
-            const appended = link.node.type === 'Assign' && link.node.append ? Array.fromNullishOr(link.node.name?.value) : written;
+            const arithmeticNames = isArithmetic ? Tree.unquoted(link.node).flatMap((part) => (part.type === 'Lit' || part.type === 'SglQuoted' ? (part.value.match(/[A-Z_a-z]\w*/gv) ?? []) : [])) : [];
+            const appended = link.node.type === 'Assign' && link.node.append ? Array.fromNullishOr(link.node.name?.value) : arithmeticNames;
             return link.node.type === 'ParamExp' ? Array.fromNullishOr(link.node.param?.value) : appended;
         });
-        return { names, substitutions: nodes.flatMap((link) => (link.node.type === 'CmdSubst' || link.node.type === 'ProcSubst' ? [link.node] : [])) };
+        return { names, substitutions: nodes.flatMap((link) => (isSubstitution(link.node) ? [link.node] : [])) };
     });
 
     siblings(stmt: Stmt): Option.Option<readonly Stmt[]> {
@@ -85,8 +94,8 @@ class Tree extends Data.Class<{ readonly syntax: File; readonly sourceIndex: (of
     // --- [POSITIONS]
 
     readonly #ends = Function.memoize((node: Node): number => {
-        const inner = this.#childrenOf(node).map((link) => ({ end: link.node.end, shown: link.node.type === 'Comment' || (node.type === 'Redirect' && link.node === node.hdoc) ? Number.ReducerMax.initialValue : this.#ends(link.node) }));
-        const own = inner.some(({ end, shown }) => end === node.end && shown !== end) ? Number.ReducerMax.combineAll(inner.map(Struct.get('shown'))) : node.end;
+        const inner = this.#childrenOf(node).map((link) => ({ end: link.node.end, visibleEnd: link.node.type === 'Comment' || (node.type === 'Redirect' && link.node === node.hdoc) ? Number.ReducerMax.initialValue : this.#ends(link.node) }));
+        const own = inner.some(({ end, visibleEnd }) => end === node.end && visibleEnd !== end) ? Number.ReducerMax.combineAll(inner.map(Struct.get('visibleEnd'))) : node.end;
         return node.type === 'Stmt' && node.semicolon.line > 0 ? Math.max(own, node.semicolon.offset + 1) : own;
     });
 
@@ -113,8 +122,9 @@ class Tree extends Data.Class<{ readonly syntax: File; readonly sourceIndex: (of
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const isSubstitution = (node: Node): node is CmdSubst | ProcSubst => node.type === 'CmdSubst' || node.type === 'ProcSubst';
 const isDeclaring = ([name]: readonly Word[]) => name?.parts[0]?.type === 'Lit' && declaring.has(name.parts[0].value);
-const isAssigning = (node: Node) => node.type === 'Word' && node.parts[0]?.type === 'Lit' && /^[A-Z_a-z]\w*=/v.test(node.parts[0].value);
+const isAssigning = (node: Node) => node.type === 'Word' && node.parts[0]?.type === 'Lit' && Scope.assignment.test(node.parts[0].value);
 const roleIn = Match.type<Pick<Link, 'node' | 'parent' | 'prop'> | undefined>().pipe(
     Match.withReturnType<'Argument' | 'Assignment' | 'Declared' | 'Evaluated' | 'Operand' | 'Pattern' | 'Redirect' | 'Regex'>(),
     Match.when({ parent: { type: 'Assign' }, prop: 'value' }, ({ parent }) => (parent.naked ? 'Declared' : 'Assignment')),
@@ -133,7 +143,7 @@ const roleIn = Match.type<Pick<Link, 'node' | 'parent' | 'prop'> | undefined>().
     Match.when(undefined, () => 'Argument'),
     Match.orElse(() => 'Evaluated'),
 );
-const reach = (link: Link): readonly Link[] => (link.node.type === 'CmdSubst' || link.node.type === 'ProcSubst' ? [link] : [link, ...link.children.flatMap(reach)]);
+const reach = (link: Link): readonly Link[] => (isSubstitution(link.node) ? [link] : [link, ...link.children.flatMap(reach)]);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

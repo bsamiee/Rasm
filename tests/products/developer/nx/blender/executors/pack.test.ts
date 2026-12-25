@@ -6,7 +6,7 @@ import { layer } from '@effect/platform-node/NodeFileSystem';
 import { layerTest } from '@effect/platform-node/NodeHttpServer';
 import { assert, describe, expect, makeMethods } from '@effect/vitest';
 import blender from '@rasm/nx-blender';
-import { pack } from '@rasm/nx-blender/executors/pack/executor';
+import { packExecutor } from '@rasm/nx-blender/executors/pack/executor';
 import { matchError } from '@rasm/testing-nx/match-error';
 import { Workspace } from '@rasm/testing-nx/workspace';
 import { Context, Effect, FileSystem, Formatter, Layer, Record, Stream } from 'effect';
@@ -80,7 +80,7 @@ const indexed = Effect.fnUntraced(function* (workspace: Workspace, files: Record
             .filter(({ file }) => file !== BUNDLED)
             .map(({ sha256 }) => `${sha256}.whl`)
             .toSorted(),
-        run: (overrides?: object) => workspace.execute(pack, { ...task, configuration: 'release' }, { hostDistributions: ['numpy-core'], ...overrides }),
+        run: (overrides?: object) => workspace.execute(packExecutor, { ...task, configuration: 'release' }, { hostDistributions: ['numpy-core'], ...overrides }),
     };
 });
 
@@ -92,7 +92,7 @@ describe('archive', () => {
         await Effect.runPromise(lock(workspace, 'apps[1]'));
         const task = { graph: await workspace.graph(blender, { outputPath: 'packed/{projectName}' }), project: 'marker-tools', target: 'pack' };
 
-        await workspace.execute(pack, task);
+        await workspace.execute(packExecutor, task);
 
         const archive = 'packed/marker-tools/marker_tools-1.2.3.zip';
 
@@ -109,7 +109,7 @@ describe('archive', () => {
         workspace.install(PLUGIN).write({ '.gitignore': 'node_modules\n*.zip\n', ...extension('apps/marker'), 'apps/marker/marker_tools-1.2.2.zip': 'earlier', 'apps/marker/other_tools-1.2.2.zip': 'unrelated' });
         const graph = await workspace.graph(blender);
 
-        await workspace.execute(pack, { graph, project: 'marker_tools', target: 'pack' });
+        await workspace.execute(packExecutor, { graph, project: 'marker_tools', target: 'pack' });
 
         expect(workspace.files('node_modules', '.gitignore', '.cache')).toStrictEqual(new Set(['__init__.py', 'blender_manifest.toml', 'marker_tools-1.2.3.zip', 'other_tools-1.2.2.zip'].map((name) => join('apps/marker', name))));
     });
@@ -119,7 +119,7 @@ describe('archive', () => {
         await Effect.runPromise(lock(workspace, 'apps/marker'));
         const graph = await workspace.graph(blender, { outputPath: 'packed' });
 
-        await expect(workspace.execute(pack, { graph, project: 'marker-tools', target: 'pack' })).rejects.toThrow(/single Python minor/v);
+        await expect(workspace.execute(packExecutor, { graph, project: 'marker-tools', target: 'pack' })).rejects.toThrow(/single Python minor/v);
     });
 });
 
@@ -143,9 +143,9 @@ describe('registry wheels', () => {
             );
             assert.deepStrictEqual(yield* stored, locked);
 
-            const stated = Record.map(packed, (files) => files.flatMap(([path, bytes]) => (path === 'blender_manifest.toml' ? [new TextDecoder().decode(bytes)] : [])).join(''));
-            assert.include(stated.linux, 'platforms = ["linux-x64"]');
-            assert.include(stated.macos, 'platforms = ["macos-arm64"]');
+            const manifests = Record.map(packed, (files) => files.flatMap(([path, bytes]) => (path === 'blender_manifest.toml' ? [new TextDecoder().decode(bytes)] : [])).join(''));
+            assert.include(manifests.linux, 'platforms = ["linux-x64"]');
+            assert.include(manifests.macos, 'platforms = ["macos-arm64"]');
         }),
     );
 
@@ -181,7 +181,7 @@ describe('registry wheels', () => {
 describe('workspace libraries', () => {
     it('are vendored from the wheels the builds of its whole closure wrote, and refused when one build wrote none', async ({ workspace }) => {
         const library = (name: string, dependencies: readonly string[] = []) => `${pyproject(`${name}-lib`, dependencies)}import-names = ["demo.${name}"]\nimport-namespaces = ["demo"]\n\n[build-system]\nrequires = ["uv_build"]\nbuild-backend = "uv_build"\n`;
-        const built = (name: string) => ({ [`libs/${name}/project.json`]: Formatter.formatJson({ name: `${name}-lib`, targets: { build: { executor: 'nx:noop', outputs: [`{workspaceRoot}/built/${name}`] } } }), [`libs/${name}/demo/${name}/__init__.py`]: 'ORIGIN = "source"\n' });
+        const libraryFiles = (name: string) => ({ [`libs/${name}/project.json`]: Formatter.formatJson({ name: `${name}-lib`, targets: { build: { executor: 'nx:noop', outputs: [`{workspaceRoot}/built/${name}`] } } }), [`libs/${name}/demo/${name}/__init__.py`]: 'ORIGIN = "source"\n' });
         workspace
             .install(PLUGIN)
             .write({
@@ -189,8 +189,8 @@ describe('workspace libraries', () => {
                 'environment/pyproject.toml': '[tool.uv.workspace]\nmembers = ["../apps/*", "../libs/*"]\n\n[tool.uv.sources]\ndirect-lib = { workspace = true }\ntransitive-lib = { workspace = true }\n',
                 ...extension('apps/marker', pyproject('marker-tools', ['direct-lib'])),
                 'apps/marker/panel.py': 'from demo.direct import ORIGIN\nimport demo.transitive as reached\n',
-                ...built('direct'),
-                ...built('transitive'),
+                ...libraryFiles('direct'),
+                ...libraryFiles('transitive'),
                 'libs/direct/pyproject.toml': library('direct', ['transitive-lib']),
                 'libs/transitive/pyproject.toml': library('transitive'),
             });
@@ -205,10 +205,10 @@ describe('workspace libraries', () => {
         const graph = await workspace.graph(blender, { outputPath: 'packed' });
         const task = { graph, project: 'marker-tools', target: 'pack' };
 
-        await expect(workspace.execute(pack, task)).rejects.toThrow(/no build wrote a wheel of transitive-lib/v);
+        await expect(workspace.execute(packExecutor, task)).rejects.toThrow(/no build wrote a wheel of transitive-lib/v);
 
         await wheel('transitive');
-        await workspace.execute(pack, task);
+        await workspace.execute(packExecutor, task);
 
         const packed = Record.fromEntries(await Effect.runPromise(entries(join(workspace.root, 'packed/marker_tools-1.2.3.zip'))));
 

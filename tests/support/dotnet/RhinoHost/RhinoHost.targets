@@ -12,6 +12,7 @@
         <TestingPlatformCommandLineArguments>$(TestingPlatformCommandLineArguments) --xunit-diagnostics on --long-running 60 --show-slowest-tests 10</TestingPlatformCommandLineArguments>
         <TestingPlatformCommandLineArguments Condition="'$(RhinoMode)' == 'Headless'">$(TestingPlatformCommandLineArguments) --filter-not-trait RhinoMode=Interface</TestingPlatformCommandLineArguments>
         <TestingPlatformCommandLineArguments Condition="$([MSBuild]::IsOSPlatform(`Linux`))">$(TestingPlatformCommandLineArguments) --filter-not-trait UnsupportedOSPlatformAttribute=Linux</TestingPlatformCommandLineArguments>
+        <TestingPlatformCommandLineArguments Condition="$([MSBuild]::IsOSPlatform(`OSX`))">$(TestingPlatformCommandLineArguments) --filter-not-trait UnsupportedOSPlatformAttribute=OSX</TestingPlatformCommandLineArguments>
     </PropertyGroup>
 
     <PropertyGroup Label="Test Selection" Condition="'$(RhinoRuntimeAssetsOnly)' != 'true' and '$(IsTestApplication)' == 'true' and '$(_IsHostTargetFramework)' != 'true'">

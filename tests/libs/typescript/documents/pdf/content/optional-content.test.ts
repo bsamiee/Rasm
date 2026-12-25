@@ -65,13 +65,13 @@ describe('optional content', () => {
                     .put('OCProperties', { OCGs: [draft, final], D: { OFF: [final] }, Configs: [{ OFF: [draft] }] });
             });
             const opened = yield* PdfDocument.open(yield* document.save());
-            const shown = yield* Effect.forEach([1, 0], (configuration) =>
+            const visibilities = yield* Effect.forEach([1, 0], (configuration) =>
                 OptionalContent.select(opened, configuration).pipe(
                     Effect.andThen(OptionalContent.read(opened)),
                     Effect.map(({ groups }) => groups.map(({ visible }) => visible)),
                 ),
             );
-            assert.deepStrictEqual(shown, [
+            assert.deepStrictEqual(visibilities, [
                 [false, true],
                 [true, false],
             ]);

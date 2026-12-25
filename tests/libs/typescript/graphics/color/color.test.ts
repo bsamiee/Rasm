@@ -16,7 +16,7 @@ const oklch = (color: Color) => {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const Component = Schema.NullOr(Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 })));
+const Component = Schema.NullOr(Color.UnitInterval);
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -63,15 +63,15 @@ describe(Color, () => {
 
     it('measures contrast of a translucent color as it shows over its background', () => {
         const veil = Color.black.withAlpha(0.5);
-        const shown = veil.compositeOver(Color.white);
-        assert.strictEqual(shown.alpha, 1);
-        assert.deepStrictEqual(deviations(shown.coords, [0.5, 0.5, 0.5], 1e-9), []);
+        const opaque = veil.compositeOver(Color.white);
+        assert.strictEqual(opaque.alpha, 1);
+        assert.deepStrictEqual(deviations(opaque.coords, [0.5, 0.5, 0.5], 1e-9), []);
         assert.closeTo(veil.contrast(Color.white), 3.97665, 1e-5);
     });
 
     it.prop('paints a component or an alpha a color leaves out as zero', { coords: Schema.Tuple([Component, Component, Component]), alpha: Component }, ({ coords: [red, green, blue], alpha }) => {
-        const shown = (color: Color) => [...color.compositeOver(Color.white).components(), color.contrast(Color.white)];
-        assert.deepStrictEqual(shown(Color.of(spaces.sRGB, [red, green, blue], alpha)), shown(Color.of(spaces.sRGB, [red ?? 0, green ?? 0, blue ?? 0], alpha ?? 0)));
+        const readPaint = (color: Color) => [...color.compositeOver(Color.white).components(), color.contrast(Color.white)];
+        assert.deepStrictEqual(readPaint(Color.of(spaces.sRGB, [red, green, blue], alpha)), readPaint(Color.of(spaces.sRGB, [red ?? 0, green ?? 0, blue ?? 0], alpha ?? 0)));
     });
 
     it.each([

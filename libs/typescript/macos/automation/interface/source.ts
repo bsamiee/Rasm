@@ -33,7 +33,7 @@ class InterfaceSource<E = never, R = never, EP = never, RP = never> extends Data
         readonly selectTool: (id: string) => Effect.Effect<unknown, E1, R1>;
         readonly changes?: Stream.Stream<unknown, EC, RC>;
         readonly options?: {
-            readonly describe: (at: LocatorPath) => Effect.Effect<readonly (typeof InterfaceDescription.Control.Type)[], E1, R1>;
+            readonly describe: (tool: LocatorPath) => Effect.Effect<readonly (typeof InterfaceDescription.Control.Type)[], E1, R1>;
             readonly operate: (tool: string, path: Array.NonEmptyReadonlyArray<string>, to: (typeof InterfaceDescription.Operation.cases.press.Type)['to']) => Effect.Effect<unknown, E1, R1>;
         };
         readonly pointer?: Effect.Effect<Omit<typeof InterfaceDescription.Pointer.Type, 'tool' | 'shortcut' | 'help'>, E1, R1>;
@@ -60,8 +60,8 @@ class InterfaceSource<E = never, R = never, EP = never, RP = never> extends Data
         const selectAndConfirm = (id: string) =>
             Effect.andThen(selectTool(id), activeTool).pipe(
                 Effect.filterOrFail(
-                    (taken) => taken.id === id,
-                    (taken) => SearchError.from({ _tag: 'Missing' }, 'active tool', { query: id, candidates: [taken.id, taken.label] })(),
+                    (tool) => tool.id === id,
+                    (tool) => SearchError.from({ _tag: 'Missing' }, 'active tool', { query: id, candidates: [tool.id, tool.label] })(),
                 ),
             );
         const readPointer = state.pipe(Effect.map(Struct.get('pointer')), Effect.result);
@@ -131,7 +131,7 @@ class InterfaceSource<E = never, R = never, EP = never, RP = never> extends Data
             const rooted = yield* Effect.forEach(sources, (source) => Effect.map(source.roots, (roots) => [source, roots] as const), { concurrency: 'unbounded' });
             return yield* Array.findFirst(rooted, ([, roots]) => Array.contains(roots, root)).pipe(
                 Option.map(Tuple.get(0)),
-                Effect.fromOption(() => SearchError.from({ _tag: 'Missing' }, 'interface source root', { query: Formatter.format(root), candidates: rooted.flatMap(([, roots]) => roots.map((known) => Formatter.format(known))) })()),
+                Effect.fromOption(() => SearchError.from({ _tag: 'Missing' }, 'interface source root', { query: Formatter.format(root), candidates: rooted.flatMap(([, roots]) => roots.map((path) => Formatter.format(path))) })()),
             );
         });
         const describeAll = Effect.gen(function* () {

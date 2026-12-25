@@ -28,9 +28,9 @@ it.each([
     { target: 'the metadata address of a cloud', url: 'https://169.254.169.254/latest/meta-data', reason: { _tag: 'DisallowedAddress', address: '169.254.169.254', range: 'linkLocal' } },
     { target: 'loopback IPv4 written as one integer', url: 'https://2130706433/hook', reason: { _tag: 'DisallowedAddress', address: '127.0.0.1', range: 'loopback' } },
 ] as const)('publicOnly refuses $target', ({ url, reason }) => {
-    const refused = EgressPolicy.publicOnly.check(new URL(url)).pipe(Result.flip, Result.getOrThrow);
-    assert.deepStrictEqual(refused.reason, reason);
-    assert.include(Schema.decodeResult(EgressPolicy.publicOnly.schema())(url).pipe(Result.flip, Result.getOrThrow).message, refused.message);
+    const error = EgressPolicy.publicOnly.check(new URL(url)).pipe(Result.flip, Result.getOrThrow);
+    assert.deepStrictEqual(error.reason, reason);
+    assert.include(Schema.decodeResult(EgressPolicy.publicOnly.schema())(url).pipe(Result.flip, Result.getOrThrow).message, error.message);
 });
 
 it.each(['https://hooks.example.com/in', 'https://hooks.example.com./in', 'https://notlocalhost/in', 'https://93.184.216.34/in', 'https://[2606:2800:220:1:248:1893:25c8:1946]/in'])('publicOnly admits %s', (url) => {
@@ -90,9 +90,9 @@ it.effect(
     'client refuses a redirect to a blocked address before connecting to it',
     Effect.fnUntraced(function* () {
         const http = HttpClient.make((request, { hostname }) => (hostname === 'hooks.example.com' ? Effect.succeed(HttpClientResponse.fromWeb(request, Response.redirect('https://127.0.0.1/secret'))) : Effect.die(hostname)));
-        const refused = yield* Effect.flip(EgressPolicy.make({ redirects: 1 }).client(http).get('https://hooks.example.com/in'));
-        assertInstanceOf(refused.reason.cause, HttpError);
-        assert.deepStrictEqual(refused.reason.cause.reason, { _tag: 'DisallowedAddress', address: '127.0.0.1', range: 'loopback' });
+        const error = yield* Effect.flip(EgressPolicy.make({ redirects: 1 }).client(http).get('https://hooks.example.com/in'));
+        assertInstanceOf(error.reason.cause, HttpError);
+        assert.deepStrictEqual(error.reason.cause.reason, { _tag: 'DisallowedAddress', address: '127.0.0.1', range: 'loopback' });
     }),
 );
 
@@ -100,9 +100,9 @@ it.effect(
     'client refuses a response that arrived from another URL',
     Effect.fnUntraced(function* () {
         const http = HttpClient.make((request) => Effect.succeed(HttpClientResponse.fromWeb(request, Object.defineProperty(new Response(), 'url', { value: 'https://evil.example/in' }))));
-        const refused = yield* Effect.flip(EgressPolicy.publicOnly.client(http).get('https://hooks.example.com/in'));
-        assertInstanceOf(refused.reason.cause, HttpError);
-        assert.deepStrictEqual(refused.reason.cause.reason, { _tag: 'DisallowedRedirect', location: 'https://evil.example/in' });
+        const error = yield* Effect.flip(EgressPolicy.publicOnly.client(http).get('https://hooks.example.com/in'));
+        assertInstanceOf(error.reason.cause, HttpError);
+        assert.deepStrictEqual(error.reason.cause.reason, { _tag: 'DisallowedRedirect', location: 'https://evil.example/in' });
     }),
 );
 

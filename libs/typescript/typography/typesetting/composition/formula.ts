@@ -14,7 +14,6 @@ import { TextDirection } from '#/text/direction';
 
 const OVERLAYS = new Set(['\u{338}', '\u{20D2}']);
 const FORMS = ['prefix', 'infix', 'postfix'] as const;
-const PROPERTIES = ['stretchy', 'symmetric', 'largeop', 'movablelimits'] as const;
 const LENGTH = /^(?<amount>[+\-]?(?:\d+(?:\.\d*)?|\.\d+))(?<unit>em|ex|px|%)?$/v;
 const TRUTHS = new Map([
     ['true', true],
@@ -113,8 +112,8 @@ const centered = (box: MathBox, middle: number): MathBox => {
     return Struct.evolve(box, { ascent: Number.subtract(by), descent: Number.sum(by), drawing: (drawing) => drawing.place(Point.of(0, -by)) });
 };
 const assemble = (scope: Scope, parts: readonly { readonly box: MathBox; readonly x: number; readonly y: number }[], fields: Parameters<typeof blank>[0]) => {
-    const placed = parts.map((part) => ({ ...part, x: TextDirection.toVisual(scope.direction, part.x, fields.width - part.x - part.box.width)[0] }));
-    return blank({ ascent: largest(placed.map(({ box, y }) => y + box.ascent)), descent: largest(placed.map(({ box, y }) => box.descent - y)), drawing: Drawing.concat(...placed.map(({ box, x, y }) => box.drawing.place(Point.of(x, y)))), missing: placed.flatMap(({ box }) => box.missing), ...fields });
+    const positions = parts.map((part) => ({ ...part, x: TextDirection.toVisual(scope.direction, part.x, fields.width - part.x - part.box.width)[0] }));
+    return blank({ ascent: largest(positions.map(({ box, y }) => y + box.ascent)), descent: largest(positions.map(({ box, y }) => box.descent - y)), drawing: Drawing.concat(...positions.map(({ box, x, y }) => box.drawing.place(Point.of(x, y)))), missing: positions.flatMap(({ box }) => box.missing), ...fields });
 };
 const token = (scope: Scope, text: string, transform = scope.style.transform) => {
     const font = scope.table.font.restyle(CharacterStyle.make({ ...scope.style, transform, size: scope.size, direction: Option.none() }));
@@ -163,22 +162,22 @@ const attach = (scope: Scope, base: MathBox, scripts: Record<'prescripts' | 'pos
         const high = Option.map(sup, (box) => ({ box, shift: Math.max(read(scope, STYLES[scope.mathShift].superscript), read(scope, 'SUPERSCRIPT_BOTTOM_MIN') + box.descent, base.ascent - read(scope, 'SUPERSCRIPT_BASELINE_DROP_MAX')) }));
         return Option.match(Option.all([low, high]), {
             onNone: () => ({ sub: Option.map(low, Struct.get('shift')), sup: Option.map(high, Struct.get('shift')) }),
-            onSome: ([held, raised]) => {
-                const lacking = Math.max(0, read(scope, 'SUB_SUPERSCRIPT_GAP_MIN') - (held.shift - held.box.ascent + raised.shift - raised.box.descent));
-                const raise = Number.clamp(read(scope, 'SUPERSCRIPT_BOTTOM_MAX_WITH_SUBSCRIPT') - (raised.shift - raised.box.descent), { minimum: 0, maximum: lacking });
-                return { sub: Option.some(held.shift + lacking - raise), sup: Option.some(raised.shift + raise) };
+            onSome: ([subscript, superscript]) => {
+                const shortfall = Math.max(0, read(scope, 'SUB_SUPERSCRIPT_GAP_MIN') - (subscript.shift - subscript.box.ascent + superscript.shift - superscript.box.descent));
+                const raise = Number.clamp(read(scope, 'SUPERSCRIPT_BOTTOM_MAX_WITH_SUBSCRIPT') - (superscript.shift - superscript.box.descent), { minimum: 0, maximum: shortfall });
+                return { sub: Option.some(subscript.shift + shortfall - raise), sup: Option.some(superscript.shift + raise) };
             },
         });
     });
     const y = { sub: -largest(Array.getSomes(shifts.map(Struct.get('sub')))), sup: largest(Array.getSomes(shifts.map(Struct.get('sup')))) };
-    const place = (pair: Scripts<MathBox>, at: (box: MathBox, key: keyof Scripts<MathBox>) => number) => Array.getSomes(Record.collect(pair, (key, script) => Option.map(script, (box) => ({ box, x: at(box, key), y: y[key] }))));
+    const place = (pair: Scripts<MathBox>, xOf: (box: MathBox, key: keyof Scripts<MathBox>) => number) => Array.getSomes(Record.collect(pair, (key, script) => Option.map(script, (box) => ({ box, x: xOf(box, key), y: y[key] }))));
     const [start, before] = Array.mapAccum(scripts.prescripts, 0, (offset, pair) => {
         const end = offset + space + largest(Array.getSomes(Record.values(pair)).map(Struct.get('width')));
         return [end, place(pair, (box) => end - box.width)] as const;
     });
     const [width, after] = Array.mapAccum(scripts.postscripts, start + base.width, (offset, pair) => {
-        const placed = place(pair, (_, key) => offset + italic[key]);
-        return [largest([offset, ...placed.map(({ box, x }) => x + box.width)]) + space, placed] as const;
+        const parts = place(pair, (_, key) => offset + italic[key]);
+        return [largest([offset, ...parts.map(({ box, x }) => x + box.width)]) + space, parts] as const;
     });
     return assemble(scope, [...before.flat(), { box: base, x: start, y: 0 }, ...after.flat()], { width, operator: base.operator });
 };
@@ -206,12 +205,12 @@ const limits = (scope: Scope, { attributes }: Xml.Element, base: Xml.Element | u
     const large = Option.exists(body.operator, Struct.get('largeop'));
     const limit = large ? 'largeop' : 'stretchy';
     const bounded = large || stretchable(body, 'horizontal');
-    const placed = Array.prepend(
+    const parts = Array.prepend(
         Array.getSomes(
             Record.collect(loose, (key, script) =>
-                Option.map(script, ({ again, box: settled }) => {
+                Option.map(script, ({ again, box: initialBox }) => {
                     const side = SIDES[key];
-                    const box = stretchable(settled, 'horizontal') ? again(target) : settled;
+                    const box = stretchable(initialBox, 'horizontal') ? again(target) : initialBox;
                     const { shift, extra } = bounded ? { shift: Math.max(read(scope, side[limit].shift), read(scope, side[limit].gap) + box[side.inner]), extra: 0 } : { shift: box[side.inner] + (accents[key] ? side.accent(scope, body) : read(scope, side.bar.gap)), extra: read(scope, side.bar.extra) };
                     return { box: { ...box, [side.edge]: box[side.edge] + extra }, left: side.left(box, large ? body.italic : 0), y: side.sign * (body[side.edge] + shift) };
                 }),
@@ -219,13 +218,13 @@ const limits = (scope: Scope, { attributes }: Xml.Element, base: Xml.Element | u
         ),
         { box: body, left: -body.width / 2, y: 0 },
     );
-    const start = Number.ReducerMin.combineAll(placed.map(Struct.get('left')));
+    const start = Number.ReducerMin.combineAll(parts.map(Struct.get('left')));
     return Option.exists(first.operator, Struct.get('movablelimits')) && scope.mathStyle === 'compact'
         ? attach(scope, first, { prescripts: [], postscripts: [{ sub: Option.map(loose.under, Struct.get('box')), sup: Option.map(loose.over, Struct.get('box')) }] })
         : assemble(
               scope,
-              placed.map(({ box, left, y }) => ({ box, x: left - start, y })),
-              { width: largest(placed.map(({ box, left }) => left + box.width)) - start, operator: body.operator },
+              parts.map(({ box, left, y }) => ({ box, x: left - start, y })),
+              { width: largest(parts.map(({ box, left }) => left + box.width)) - start, operator: body.operator },
           );
 };
 const radical = (scope: Scope, base: readonly Xml.Element[], index?: Xml.Element): MathBox => {
@@ -284,7 +283,7 @@ const operate = (scope: Scope, symbol: Symbol, operator: Operator, plain: MathBo
     };
     const unstretched = !operator.stretchy && operator.largeop && scope.mathStyle === 'normal' ? displayed() : plain;
     return Match.value(constraint).pipe(
-        Match.when({ axis: 'horizontal' }, (held) => stretched(scope, symbol, held)),
+        Match.when({ axis: 'horizontal' }, (stretch) => stretched(scope, symbol, stretch)),
         Match.when({ axis: 'vertical' }, sized),
         Match.orElse(() => unstretched),
     );
@@ -292,17 +291,17 @@ const operate = (scope: Scope, symbol: Symbol, operator: Operator, plain: MathBo
 const table = (scope: Scope, rows: readonly (readonly Xml.Element[])[]): MathBox => {
     const inner = deeper(scope, 0);
     const padding = { inline: 0.4 * scope.size, block: 0.5 * scope.table.font.face.aspect('ex-height') * scope.size };
-    const [, grid] = Array.mapAccum(rows, Array.empty<{ readonly column: number; readonly columns: number; readonly until: number }>(), (held, cells, line) => {
-        const spanning = held.filter(({ until }) => until > line).toSorted(Order.mapInput(Order.Number, Struct.get('column')));
-        const [, placed] = Array.mapAccum(cells, 0, (cursor, cell) => {
-            const column = spanning.reduce((at, taken) => (taken.column <= at && at < taken.column + taken.columns ? taken.column + taken.columns : at), cursor);
+    const [, grid] = Array.mapAccum(rows, Array.empty<{ readonly column: number; readonly columns: number; readonly until: number }>(), (openCells, cells, line) => {
+        const spanning = openCells.filter(({ until }) => until > line).toSorted(Order.mapInput(Order.Number, Struct.get('column')));
+        const [, rowCells] = Array.mapAccum(cells, 0, (cursor, cell) => {
+            const column = spanning.reduce((index, spanningCell) => (spanningCell.column <= index && index < spanningCell.column + spanningCell.columns ? spanningCell.column + spanningCell.columns : index), cursor);
             const columns = Number.clamp(spanOf(cell, 'columnspan'), { minimum: 1, maximum: 1000 });
             const content = row(inner, elementsOf(cell));
             const count = spanOf(cell, 'rowspan');
             const lines = Number.clamp(count === 0 ? rows.length : count, { minimum: 1, maximum: rows.length - line });
             return [column + columns, { content, column, columns, line, lines, until: line + lines, width: content.width + 2 * padding.inline, ascent: content.ascent + padding.block, descent: content.descent + padding.block }] as const;
         });
-        return [spanning.concat(placed), placed] as const;
+        return [spanning.concat(rowCells), rowCells] as const;
     });
     const cells = grid.flat();
     const starts = Map.groupBy(cells, Struct.get('column'));
@@ -310,28 +309,28 @@ const table = (scope: Scope, rows: readonly (readonly Xml.Element[])[]): MathBox
         .filter(({ columns }) => columns > 1)
         .toSorted(Order.Struct({ columns: Order.Number, column: Order.Number }))
         .reduce(
-            (held, cell) => {
+            (columnWidths, cell) => {
                 const shared = (index: number) => starts.has(index) && index >= cell.column && index < cell.column + cell.columns;
-                const spanned = held.filter((_, index) => shared(index));
+                const spanned = columnWidths.filter((_, index) => shared(index));
                 const total = Number.sumAll(spanned);
-                return held.map((width, index) => (shared(index) ? width + Math.max(0, cell.width - total) * (total > 0 ? width / total : 1 / spanned.length) : width));
+                return columnWidths.map((width, index) => (shared(index) ? width + Math.max(0, cell.width - total) * (total > 0 ? width / total : 1 / spanned.length) : width));
             },
             globalThis.Array.from({ length: largest(cells.map(({ column, columns }) => column + columns)) }, (_, index) => largest((starts.get(index) ?? []).flatMap(({ columns, width }) => (columns === 1 ? [width] : [])))),
         );
-    const enclosed = (nested: (typeof cells)[number], around: (typeof cells)[number]) => nested.line >= around.line && nested.until <= around.until;
-    const tracks = grid.map((placed) => ({ baseline: largest(placed.map(Struct.get('ascent'))), descent: largest(placed.flatMap(({ lines, descent }) => (lines === 1 ? [descent] : []))), spanning: placed.some(({ lines }) => lines > 1) }));
+    const enclosed = (nested: (typeof cells)[number], outer: (typeof cells)[number]) => nested.line >= outer.line && nested.until <= outer.until;
+    const tracks = grid.map((rowCells) => ({ baseline: largest(rowCells.map(Struct.get('ascent'))), descent: largest(rowCells.flatMap(({ lines, descent }) => (lines === 1 ? [descent] : []))), spanning: rowCells.some(({ lines }) => lines > 1) }));
     const heights = cells
         .filter(({ lines }) => lines > 1)
         .toSorted(Order.combineAll([Order.make((self, that) => Order.Boolean(enclosed(that, self), enclosed(self, that))), Order.mapInput(Order.Number, Struct.get('line')), Order.mapInput(Order.flip(Order.Number), ({ ascent, descent }) => ascent + descent)]))
         .reduce(
-            (held, cell) => {
+            (rowHeights, cell) => {
                 const indices = Array.range(cell.line, cell.until - 1);
                 const weights = new Map(
                     Array.findFirst(
                         [
                             indices.flatMap((index) => (index !== cell.line && Array.getUnsafe(tracks, index).spanning ? [[index, 1] as const] : [])),
                             indices.flatMap((index) => {
-                                const height = Array.getUnsafe(held, index);
+                                const height = Array.getUnsafe(rowHeights, index);
                                 return height > 0 ? [[index, height] as const] : [];
                             }),
                         ],
@@ -339,8 +338,8 @@ const table = (scope: Scope, rows: readonly (readonly Xml.Element[])[]): MathBox
                     ).pipe(Option.getOrElse(() => [[Array.lastNonEmpty(indices), 1] as const])),
                 );
                 const total = Number.sumAll(weights.values());
-                const excess = Math.max(0, cell.ascent + cell.descent - Number.sumAll(held.slice(cell.line, cell.until)));
-                return held.map((height, index) => height + (excess * (weights.get(index) ?? 0)) / total);
+                const excess = Math.max(0, cell.ascent + cell.descent - Number.sumAll(rowHeights.slice(cell.line, cell.until)));
+                return rowHeights.map((height, index) => height + (excess * (weights.get(index) ?? 0)) / total);
             },
             tracks.map(({ baseline, descent }) => baseline + descent),
         );
@@ -364,19 +363,19 @@ const LAYOUTS: Record.ReadonlyRecord<string, (scope: Scope, element: Xml.Element
     mtext: (scope, element) => token(scope, contentOf(element)),
     ms: (scope, element) => token(scope, contentOf(element)),
     mspace: (scope, { attributes: { width, height, depth } }) => {
-        const [across = 0, above = 0, below = 0] = [width, height, depth].map((value) => measured(scope, value));
-        return blank({ width: Math.max(0, across), ascent: Math.max(0, above), descent: Math.max(0, above + below) - Math.max(0, above) });
+        const [spaceWidth = 0, above = 0, below = 0] = [width, height, depth].map((value) => measured(scope, value));
+        return blank({ width: Math.max(0, spaceWidth), ascent: Math.max(0, above), descent: Math.max(0, above + below) - Math.max(0, above) });
     },
     mo: (scope, element) => {
         const { attributes } = element;
         const text = contentOf(element);
         const characters = [...text];
         const content = characters.length === 2 && OVERLAYS.has(characters[1] ?? '') ? (characters[0] ?? '') : text;
-        const stated = FORMS.filter((form) => form === attributes['form']);
+        const forms = FORMS.filter((form) => form === attributes['form']);
         const entries = OperatorDictionary.entries[content];
-        const entry = (stated.length > 0 ? stated : ([scope.form, 'infix', 'postfix', 'prefix'] as const)).flatMap((form) => Array.fromNullishOr(entries?.[form]))[0] ?? OperatorDictionary.fallback;
+        const entry = (forms.length > 0 ? forms : ([scope.form, 'infix', 'postfix', 'prefix'] as const)).flatMap((form) => Array.fromNullishOr(entries?.[form]))[0] ?? OperatorDictionary.fallback;
         const operator: Operator = {
-            ...Record.map(Struct.pick(entry, PROPERTIES), (held, property) => TRUTHS.get(attributes[property] ?? '') ?? held),
+            ...Record.map(Struct.omit(entry, ['lspace', 'rspace']), (value, property) => TRUTHS.get(attributes[property] ?? '') ?? value),
             lspace: measured(scope, attributes['lspace']) ?? entry.lspace * scope.size,
             rspace: measured(scope, attributes['rspace']) ?? entry.rspace * scope.size,
             axis: characters.length === 1 && OperatorDictionary.inline.has(text.codePointAt(0) ?? 0) ? 'horizontal' : 'vertical',
@@ -405,7 +404,7 @@ const LAYOUTS: Record.ReadonlyRecord<string, (scope: Scope, element: Xml.Element
         const rule = Math.max(0, measured(scope, linethickness, thickness) ?? thickness);
         const axisHeight = read(scope, 'AXIS_HEIGHT');
         const names = STYLES[scope.mathStyle];
-        const lacking = Math.max(0, read(scope, names.stackGap) - (read(scope, names.bottom) - bottom.ascent + read(scope, names.top) - top.descent));
+        const shortfall = Math.max(0, read(scope, names.stackGap) - (read(scope, names.bottom) - bottom.ascent + read(scope, names.top) - top.descent));
         const { up, down, bars } =
             rule > 0
                 ? {
@@ -413,7 +412,7 @@ const LAYOUTS: Record.ReadonlyRecord<string, (scope: Scope, element: Xml.Element
                       down: Math.max(read(scope, names.denominator), rule / 2 + read(scope, names.denominatorGap) + bottom.ascent - axisHeight),
                       bars: [{ box: bar(width, rule), x: 0, y: axisHeight - rule / 2 }],
                   }
-                : { up: read(scope, names.top) + lacking / 2, down: read(scope, names.bottom) + lacking / 2, bars: [] };
+                : { up: read(scope, names.top) + shortfall / 2, down: read(scope, names.bottom) + shortfall / 2, bars: [] };
         return assemble(scope, [{ box: top, x: (width - top.width) / 2, y: up }, { box: bottom, x: (width - bottom.width) / 2, y: -down }, { box: blank({ width: 0 }), x: 0, y: 0 }, ...bars], { width, operator: top.operator });
     },
     msqrt: (scope, _, children) => radical(scope, children),
@@ -422,9 +421,9 @@ const LAYOUTS: Record.ReadonlyRecord<string, (scope: Scope, element: Xml.Element
     msup: (scope, _, [base, sup]) => scripted(scope, base, { prescripts: [], postscripts: [{ sub: Option.none(), sup: Option.fromUndefinedOr(sup) }] }),
     msubsup: (scope, _, [base, sub, sup]) => scripted(scope, base, { prescripts: [], postscripts: [{ sub: Option.fromUndefinedOr(sub), sup: Option.fromUndefinedOr(sup) }] }),
     mmultiscripts: (scope, _, [base, ...scripts]) => {
-        const divided = scripts.findIndex((script) => nameOf(script) === 'mprescripts');
-        const pairs = (held: readonly Xml.Element[]) => Array.chunksOf(held, 2).map(([sub, sup]): Scripts<Xml.Element> => ({ sub: Option.some(sub), sup: Option.fromUndefinedOr(sup) }));
-        const split = divided === -1 ? scripts.length : divided;
+        const separator = scripts.findIndex((script) => nameOf(script) === 'mprescripts');
+        const pairs = (elements: readonly Xml.Element[]) => Array.chunksOf(elements, 2).map(([sub, sup]): Scripts<Xml.Element> => ({ sub: Option.some(sub), sup: Option.fromUndefinedOr(sup) }));
+        const split = separator === -1 ? scripts.length : separator;
         return scripted(scope, base, { postscripts: pairs(scripts.slice(0, split)), prescripts: pairs(scripts.slice(split + 1)) });
     },
     munder: (scope, element, [base, under]) => limits(scope, element, base, { under, over: undefined }),
@@ -441,17 +440,17 @@ const styled = (scope: Scope, { displaystyle, scriptlevel }: Xml.Element['attrib
 const layout = (element: Xml.Element | undefined, scope: Scope): MathBox => {
     const children = element === undefined ? [] : elementsOf(element);
     const name = element === undefined ? '' : nameOf(element);
-    const held = styled(scope, element?.attributes ?? {});
+    const elementScope = styled(scope, element?.attributes ?? {});
     const algorithm = children.length === (ARITIES.get(name) ?? children.length) ? LAYOUTS[name] : undefined;
-    return element === undefined || algorithm === undefined ? row(held, children) : algorithm(held, element, children);
+    return element === undefined || algorithm === undefined ? row(elementScope, children) : algorithm(elementScope, element, children);
 };
 
 const unknownIn = (element: Xml.Element): readonly string[] => {
     const name = nameOf(element);
     const children = elementsOf(element);
-    const stated = Struct.keys(element.attributes).filter((attribute) => LENGTHS.has(attribute) && !LENGTH.test(element.attributes[attribute]?.trim() ?? ''));
-    const known = (LAYOUTS[name] !== undefined || GROUPS.has(name) || PARTS.has(name)) && children.length === (ARITIES.get(name) ?? children.length);
-    return [...(known ? [] : [`<${name}> of ${children.length} children`]), ...stated.map((attribute) => `${attribute}="${element.attributes[attribute]}" of <${name}>`), ...(name === 'semantics' ? children.slice(0, 1) : children).flatMap(unknownIn)];
+    const invalidLengths = Struct.keys(element.attributes).filter((attribute) => LENGTHS.has(attribute) && !LENGTH.test(element.attributes[attribute]?.trim() ?? ''));
+    const isSupported = (LAYOUTS[name] !== undefined || GROUPS.has(name) || PARTS.has(name)) && children.length === (ARITIES.get(name) ?? children.length);
+    return [...(isSupported ? [] : [`<${name}> of ${children.length} children`]), ...invalidLengths.map((attribute) => `${attribute}="${element.attributes[attribute]}" of <${name}>`), ...(name === 'semantics' ? children.slice(0, 1) : children).flatMap(unknownIn)];
 };
 const formula = Effect.fn('formula')(function* (mathml: string | Xml.Element, face: FontFace, { character, display }: { readonly character?: Parameters<typeof CharacterStyle.of>[0]; readonly display?: 'block' | 'inline' } = {}) {
     const element = Predicate.isString(mathml) ? yield* Effect.mapError(Effect.fromResult(Xml.parse(mathml)), TypesettingError.from({ _tag: 'Unreadable' }, 'MathML')) : mathml;

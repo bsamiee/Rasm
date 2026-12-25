@@ -23,7 +23,7 @@ class Keychain extends Context.Service<Keychain>()('@rasm/darwin/keychain', {
         const module: string = Keychain.key;
         const call = Ffi.describeCall(module);
         const encode = (attributes: Attributes) => Effect.flatMap(Ffi.scopedStack, (stack) => Effect.fromResult(createValue(Record.mapEntries(attributes, toSecurity), stack)));
-        const readItems = (found: bigint): readonly Item[] => Option.toArray(readPropertyList(found)).flatMap(Array.ensure).filter(Ffi.isDictionary).map(fromSecurity);
+        const readItems = (result: bigint): readonly Item[] => Option.toArray(readPropertyList(result)).flatMap(Array.ensure).filter(Ffi.isDictionary).map(fromSecurity);
         return {
             find: (query: Attributes) =>
                 encode({ ...query, kSecReturnAttributes: true }).pipe(
@@ -62,15 +62,15 @@ class Keychain extends Context.Service<Keychain>()('@rasm/darwin/keychain', {
         Layer.effect(
             KeyValueStore.KeyValueStore,
             Keychain.useSync((keychain) => {
-                const held = { ...attributes, kSecClass: 'kSecClassGenericPassword', kSecAttrService: service };
+                const item = { ...attributes, kSecClass: 'kSecClassGenericPassword', kSecAttrService: service };
                 const failed = (method: string, key?: string) => Effect.mapError((cause: PlatformError.PlatformError) => new KeyValueStore.KeyValueStoreError({ message: `${method} ${service}: ${cause.message}`, method, cause, ...(key !== undefined && { key }) }));
                 const remove = (query: Attributes) => keychain.delete(query).pipe(Effect.catchReason('PlatformError', 'NotFound', () => Effect.void));
                 const read = (key: string) =>
-                    keychain.find({ ...held, kSecAttrAccount: key, kSecReturnData: true }).pipe(
+                    keychain.find({ ...item, kSecAttrAccount: key, kSecReturnData: true }).pipe(
                         Effect.map((items) => items.map(Struct.get('kSecValueData')).find(Predicate.isUint8Array)),
                         failed('get', key),
                     );
-                const keys = keychain.find({ ...held, kSecMatchLimit: 'kSecMatchLimitAll' }).pipe(
+                const keys = keychain.find({ ...item, kSecMatchLimit: 'kSecMatchLimitAll' }).pipe(
                     Effect.map((items) => items.map(Struct.get('kSecAttrAccount')).filter(Predicate.isString)),
                     failed('keys'),
                 );
@@ -83,13 +83,13 @@ class Keychain extends Context.Service<Keychain>()('@rasm/darwin/keychain', {
                     getUint8Array: read,
                     set: (key, value) => {
                         const kSecValueData = Predicate.isString(value) ? Buffer.from(value) : value;
-                        return keychain.update({ ...held, kSecAttrAccount: key }, { kSecValueData }).pipe(
-                            Effect.catchReason('PlatformError', 'NotFound', () => Effect.asVoid(keychain.add({ ...held, kSecAttrAccount: key, kSecValueData }))),
+                        return keychain.update({ ...item, kSecAttrAccount: key }, { kSecValueData }).pipe(
+                            Effect.catchReason('PlatformError', 'NotFound', () => Effect.asVoid(keychain.add({ ...item, kSecAttrAccount: key, kSecValueData }))),
                             failed('set', key),
                         );
                     },
-                    remove: (key) => remove({ ...held, kSecAttrAccount: key }).pipe(failed('remove', key)),
-                    clear: remove({ ...held, kSecMatchLimit: 'kSecMatchLimitAll' }).pipe(failed('clear')),
+                    remove: (key) => remove({ ...item, kSecAttrAccount: key }).pipe(failed('remove', key)),
+                    clear: remove({ ...item, kSecMatchLimit: 'kSecMatchLimitAll' }).pipe(failed('clear')),
                     size: Effect.map(keys, Array.length),
                     keys,
                 });
@@ -99,7 +99,7 @@ class Keychain extends Context.Service<Keychain>()('@rasm/darwin/keychain', {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const toSecurity = (held: PropertyList, name: string): [string, PropertyList] => Option.match(Record.get(SECURITY, name), { onNone: () => [name, held], onSome: ({ key, values }) => [key, Predicate.isString(held) ? Option.getOrElse(Record.get(values, held), () => held) : held] });
+const toSecurity = (attribute: PropertyList, name: string): [string, PropertyList] => Option.match(Record.get(SECURITY, name), { onNone: () => [name, attribute], onSome: ({ key, values }) => [key, Predicate.isString(attribute) ? Option.getOrElse(Record.get(values, attribute), () => attribute) : attribute] });
 const namesWithout = (skipped: keyof typeof ATTRIBUTES): ReadonlyMap<string, { readonly name: string; readonly values: ReadonlyMap<string, string> }> =>
     new Map(
         Record.toEntries(SECURITY)
@@ -110,14 +110,14 @@ const NAMES_OF_KEYS = namesWithout('kSecAttrType');
 const NAMES = namesWithout('kSecAttrKeyType');
 const fromSecurity = (item: Record.ReadonlyRecord<string, PropertyList>): Item => {
     const names = kSecAttrKeyClass.key in item ? NAMES_OF_KEYS : NAMES;
-    return Record.mapEntries(item, (held, raw) =>
+    return Record.mapEntries(item, (attribute, raw) =>
         UndefinedOr.match(names.get(raw), {
-            onUndefined: () => [raw, held],
+            onUndefined: () => [raw, attribute],
             onDefined: ({ name, values }) => [
                 name,
                 Option.getOrElse(
-                    Option.flatMapNullishOr(Option.liftPredicate(held, Predicate.or(Predicate.isString, Predicate.isNumber)), (scalar) => values.get(`${scalar}`)),
-                    () => held,
+                    Option.flatMapNullishOr(Option.liftPredicate(attribute, Predicate.or(Predicate.isString, Predicate.isNumber)), (scalar) => values.get(`${scalar}`)),
+                    () => attribute,
                 ),
             ],
         }),

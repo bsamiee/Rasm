@@ -39,8 +39,8 @@ const Pickers = Html.component(page).make({
 });
 
 const makePartFinder = (container: HTMLElement) => (part: string) => {
-    const element = container.querySelector<HTMLElement>(`[part~='${part}']`);
-    return { tag: element?.localName, part: element?.getAttribute('part'), dataset: { ...element?.dataset } };
+    const element = container.querySelector<HTMLElement>(`.part-${part}`);
+    return { tag: element?.localName, classes: element?.className, dataset: { ...element?.dataset } };
 };
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -52,9 +52,9 @@ it.effect(
         yield* BrowserHost.mountEffect(Deletion, {}, container, { head: false });
         const findPart = makePartFinder(container);
 
-        assert.strictEqual(findPart('Dialog-trigger').part, 'button trigger Dialog-trigger');
+        assert.strictEqual(findPart('Dialog-trigger').classes, 'part-button part-trigger part-Dialog-trigger');
         assert.include(findPart('Dialog-trigger').dataset, { tone: 'danger' });
-        assert.strictEqual(findPart('Dialog-popup').part, 'card popup Dialog-popup');
+        assert.strictEqual(findPart('Dialog-popup').classes, 'part-card part-popup part-Dialog-popup');
         assert.include(findPart('Dialog-popup').dataset, { size: 's', presence: '' });
         assert.notProperty(findPart('Dialog-title').dataset, 'presence');
     }),

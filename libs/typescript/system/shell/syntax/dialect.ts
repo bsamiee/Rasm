@@ -193,18 +193,18 @@ class Dialect extends Data.Class<{
             });
             const rows = Record.map(
                 Array.groupBy(Array.zip(records, parsedRows), ([[kind]]) => kind),
-                Array.flatMap(([, found]) => found),
+                Array.flatMap(([, kindRows]) => kindRows),
             );
             const { option = [], builtin = [], alias = [], global = [], suffix = [], variable = [], exported = [], readonly = [], value = [] } = rows;
             const traits = Map.groupBy(
                 [
-                    ...variable.map(([name, written]) => ({ name, attributes: shell === 'zsh' ? written.split('-') : Array.getSomes([...written].map((letter) => Record.get(attributes, letter))) })),
+                    ...variable.map(([name, traitText]) => ({ name, attributes: shell === 'zsh' ? traitText.split('-') : Array.getSomes([...traitText].map((letter) => Record.get(attributes, letter))) })),
                     ...[...exported.map(([name]) => name), ...Record.keys(environment)].map((name) => ({ name, attributes: ['export'] })),
                     ...readonly.map(([name]) => ({ name, attributes: ['readonly'] })),
                 ],
                 ({ name }) => name,
             );
-            const values = new Map(value.flatMap(([name, written]) => (written.startsWith('1') ? [[name, Option.liftPredicate(written.slice(1), (text) => name === 'IFS' || environment[name] === text)] as const] : [])));
+            const values = new Map(value.flatMap(([name, reply]) => (reply.startsWith('1') ? [[name, Option.liftPredicate(reply.slice(1), (text) => name === 'IFS' || environment[name] === text)] as const] : [])));
             return new Dialect({
                 ...baseDialect,
                 settings: new Map([...(shell === 'sh' ? baseDialect.settings : []), ...option.map(([name, state]) => [name, state === 'on'] as const)]),
@@ -235,16 +235,16 @@ class Dialect extends Data.Class<{
 
     // --- [OPTIONS]
 
-    readonly options: Record.ReadonlyRecord<keyof typeof options, boolean> = Record.map(options, (named) => {
-        const names: true | readonly string[] = named[this.isZsh ? 'zsh' : 'sh'];
+    readonly options: Record.ReadonlyRecord<keyof typeof options, boolean> = Record.map(options, (optionNames) => {
+        const names: true | readonly string[] = optionNames[this.isZsh ? 'zsh' : 'sh'];
         return names === true || names.some((name) => this.settings.get(name) ?? this.settings.get(name.startsWith('no') ? name.slice(2) : `no${name}`) === false);
     });
 
     configure(changes: readonly (readonly [name: string, on: boolean])[]): Dialect {
-        const changed = changes.map(([given, on]) => {
-            const spelled = Option.getOrElse(Record.get(letters[this.isZsh ? 'zsh' : 'sh'], given), () => (this.isZsh ? given.toLowerCase().replaceAll('_', '') : given));
-            const isNegated = this.isZsh && spelled.startsWith('no') && !this.settings.has(spelled);
-            return [isNegated ? spelled.slice(2) : spelled, on !== isNegated] as const;
+        const changed = changes.map(([option, on]) => {
+            const optionName = Option.getOrElse(Record.get(letters[this.isZsh ? 'zsh' : 'sh'], option), () => (this.isZsh ? option.toLowerCase().replaceAll('_', '') : option));
+            const isNegated = this.isZsh && optionName.startsWith('no') && !this.settings.has(optionName);
+            return [isNegated ? optionName.slice(2) : optionName, on !== isNegated] as const;
         });
         return new Dialect({ ...this, settings: new Map([...this.settings, ...changed]) });
     }
@@ -258,8 +258,8 @@ class Dialect extends Data.Class<{
     expandAlias(name: string, isCommand: boolean): Option.Option<string> {
         const direct = Option.filter(Option.fromUndefinedOr(this.aliases.get(name)), ({ global }) => global || isCommand);
         const program = isCommand && name.includes('.') ? Option.fromUndefinedOr(this.suffixAliases.get(name.slice(name.lastIndexOf('.') + 1))) : Option.none();
-        const found = Option.orElse(Option.map(direct, Struct.get('text')), () => Option.map(program, (opened) => `${opened} ${name}`));
-        return this.options.aliases ? found : Option.none();
+        const expansion = Option.orElse(Option.map(direct, Struct.get('text')), () => Option.map(program, (opened) => `${opened} ${name}`));
+        return this.options.aliases ? expansion : Option.none();
     }
 }
 
@@ -329,18 +329,19 @@ esac`,
 const declaredNames = ({ args }: CallExpr | DeclClause, read: (word: Word) => Option.Option<string>): readonly Row[] => args.flatMap((arg) => (arg.type === 'Assign' ? Array.fromNullishOr(arg.name?.value) : Option.toArray(read(arg)).flatMap((text) => /^[A-Z_a-z]\w*(?==)/v.exec(text) ?? []))).map((name) => [name, '']);
 const listings: Record.ReadonlyRecord<string, (call: CallExpr | DeclClause, read: (word: Word) => Option.Option<string>) => readonly Row[]> = {
     variable: (call, read) => {
-        const flags = call.type === 'DeclClause' ? call.args.flatMap(({ name, value }) => (name === null && value !== null ? Option.toArray(read(value)) : [])) : [];
-        return (call.type === 'DeclClause' ? call.args : call.assigns).flatMap(({ name, naked, array }): readonly Row[] => (name === null || naked ? [] : [[name.value, `${flags.join('')}${array === null ? '' : 'a'}`]]));
+        const assigns = call.type === 'DeclClause' ? call.args : call.assigns;
+        const flags = assigns.flatMap(({ name, value }) => (name === null && value !== null ? Option.toArray(read(value)) : []));
+        return assigns.flatMap(({ name, naked, array }): readonly Row[] => (name === null || naked ? [] : [[name.value, `${flags.join('')}${array === null ? '' : 'a'}`]]));
     },
     exported: declaredNames,
     readonly: declaredNames,
     alias: ({ args, assigns }, read) => {
         const assigned = assigns.flatMap(({ name, value }) => (name === null || value === null ? [] : Option.toArray(Option.map(read(value), (text): Row => [name.value, text]))));
-        const spelled = args
+        const pairs = args
             .slice(-1)
             .flatMap((word) => (word.type === 'Word' ? Option.toArray(read(word)) : []))
             .map((pair): Row => [pair.slice(0, Math.max(pair.indexOf('='), 0)), pair.slice(pair.indexOf('=') + 1)]);
-        return [...assigned, ...spelled].slice(0, 1).filter(([name]) => Scope.identifier.test(name));
+        return [...assigned, ...pairs].slice(0, 1).filter(([name]) => Scope.identifier.test(name));
     },
 };
 

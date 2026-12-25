@@ -1,9 +1,9 @@
 import { Box } from '@rasm/vector/primitives/box';
 import { Transform } from '@rasm/vector/primitives/transform';
-import { Array, Effect, flow, Number, Option, Order, Result, Schema, type Scope, Struct } from 'effect';
+import { Array, Effect, Number, Option, Order, Result, Schema, type Scope, Struct } from 'effect';
 import { PdfDocument } from '#/document';
-import { PdfObject } from '#/engines/object';
 import { PdfError } from '#/errors';
+import { PdfObject } from '#/object';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -42,26 +42,32 @@ class Imposition extends Schema.Class<Imposition, { readonly brand: unique symbo
     static readonly fit = (trim: typeof Box.Size.Type, sheet: typeof Box.Size.Type, { rotate = true, ...spacing }: typeof Spacing.Type & { readonly rotate?: boolean }): Result.Result<typeof Layout.Type, PdfError> =>
         decodeSpacing(spacing).pipe(
             Result.flatMap(({ bleed, gutter, margin }) => {
-                const across = (along: number, extent: number) => Math.floor((extent - 2 * margin + gutter) / (along + 2 * bleed + gutter));
-                const layouts = Array.map([false, ...(rotate ? [true] : [])], (rotated) => {
+                const countFitting = (side: number, extent: number) => Math.floor((extent - 2 * margin + gutter) / (side + 2 * bleed + gutter));
+                const layouts = Array.map(rotate ? ([false, true] as const) : ([false] as const), (rotated) => {
                     const { width, height } = rotated ? { width: trim.height, height: trim.width } : trim;
-                    const columns = across(width, sheet.width);
-                    const rows = across(height, sheet.height);
+                    const columns = countFitting(width, sheet.width);
+                    const rows = countFitting(height, sheet.height);
                     return { columns, rows, rotated, waste: 1 - (columns * rows * trim.width * trim.height) / (sheet.width * sheet.height) };
                 });
                 return decodeLayout(
-                    Array.isArrayNonEmpty(layouts)
-                        ? Array.max(
-                              layouts,
-                              Order.mapInput(Order.Number, ({ columns, rows }) => columns * rows),
-                          )
-                        : layouts[0],
+                    Array.max(
+                        layouts,
+                        Order.mapInput(Order.Number, ({ columns, rows }) => columns * rows),
+                    ),
                 );
             }),
             Result.mapError(PdfError.from({ _tag: 'Invalid' }, 'sheet layout')),
         );
 
-    static readonly plan = flow((...input: Parameters<typeof planned>) => planned(...input), Result.mapError(PdfError.from({ _tag: 'Invalid' }, 'signature plan')));
+    static readonly plan = (pages: number, layout: typeof Layout.Type, folding: typeof Folding.Type): Result.Result<typeof Plan.Type, PdfError> =>
+        Result.all([decodeCount(pages), FOLDINGS[folding](layout)]).pipe(
+            Result.map(([count, slots]) => {
+                const signatures = Math.ceil(count / slots.length);
+                const ordered = Array.sort(slots, Order.Struct({ side: Order.mapInput(Order.Number, (side: typeof Side.Type) => Side.literals.indexOf(side)), row: Order.Number, column: Order.Number }));
+                return { signatures, pagesPerSignature: slots.length, blanks: signatures * slots.length - count, order: Array.makeBy(signatures, (signature) => ordered.map(({ offset, ...slot }) => ({ ...slot, page: Option.liftPredicate(signature * slots.length + offset, (page) => page < count) }))) };
+            }),
+            Result.mapError(PdfError.from({ _tag: 'Invalid' }, 'signature plan')),
+        );
 
     impose(document: PdfDocument): Effect.Effect<PdfDocument, PdfError, Scope.Scope> {
         return Effect.gen({ self: this }, function* () {
@@ -77,8 +83,8 @@ class Imposition extends Schema.Class<Imposition, { readonly brand: unique symbo
             const placePage = (page: number, turns: number, target: Box, clip: Box) =>
                 Array.fromNullishOr(trims[page]).map((trim) => {
                     const turn = quarter(turns);
-                    const turned = trim.transform(turn);
-                    return { page, clip, matrix: Transform.make({ ...turn, e: target.x + (target.width - turned.width) / 2 - turned.x, f: target.y + (target.height - turned.height) / 2 - turned.y }) };
+                    const bounds = trim.transform(turn);
+                    return { page, clip, matrix: Transform.make({ ...turn, e: target.x + (target.width - bounds.width) / 2 - bounds.x, f: target.y + (target.height - bounds.height) / 2 - bounds.y }) };
                 });
             const grid = (layout: typeof Layout.Type, slot: typeof Box.Size.Type) => {
                 const pitch = { width: slot.width + 2 * spacing.bleed + spacing.gutter, height: slot.height + 2 * spacing.bleed + spacing.gutter };
@@ -105,13 +111,13 @@ class Imposition extends Schema.Class<Imposition, { readonly brand: unique symbo
                     );
                 }),
                 Booklet: Effect.fnUntraced(function* ({ creep }) {
-                    const count = 4 * Math.ceil((yield* invalid(decodePageCount(trims.length))) / 4);
+                    const count = 4 * Math.ceil((yield* invalid(Effect.fromResult(decodeCount(trims.length)))) / 4);
                     const slot = span(0, trims);
                     yield* invalid(decodeFitting({ sheet, spacing })({ width: 2 * (slot.width + spacing.bleed), height: slot.height + 2 * spacing.bleed }));
                     const half = (side: -1 | 0) => {
-                        const held = Box.make({ x: sheet.width / 2 + side * slot.width, y: (sheet.height - slot.height) / 2, ...slot });
-                        const outer = held.pad(spacing.bleed);
-                        return { held, toward: side === 0 ? -1 : 1, clip: Box.fromBounds({ minX: side === 0 ? held.minX : outer.minX, minY: outer.minY, maxX: side === 0 ? outer.maxX : held.maxX, maxY: outer.maxY }) };
+                        const pageBox = Box.make({ x: sheet.width / 2 + side * slot.width, y: (sheet.height - slot.height) / 2, ...slot });
+                        const outer = pageBox.pad(spacing.bleed);
+                        return { pageBox, direction: side === 0 ? -1 : 1, clip: Box.fromBounds({ minX: side === 0 ? pageBox.minX : outer.minX, minY: outer.minY, maxX: side === 0 ? outer.maxX : pageBox.maxX, maxY: outer.maxY }) };
                     };
                     const halves = { left: half(-1), right: half(0) };
                     return Array.makeBy(count / 4, (leaf) =>
@@ -120,8 +126,8 @@ class Imposition extends Schema.Class<Imposition, { readonly brand: unique symbo
                             { left: 2 * leaf + 1, right: count - 2 - 2 * leaf },
                         ].map((pair) =>
                             Struct.keys(halves).flatMap((side) => {
-                                const { held, toward, clip } = halves[side];
-                                return placePage(pair[side], 0, Box.make({ ...held, x: held.x + toward * leaf * creep }), clip);
+                                const { pageBox, direction, clip } = halves[side];
+                                return placePage(pair[side], 0, Box.make({ ...pageBox, x: pageBox.x + direction * leaf * creep }), clip);
                             }),
                         ),
                     ).flat();
@@ -161,7 +167,6 @@ const decodeSignature = Schema.decodeResult(Signature);
 const decodeCount = Schema.decodeResult(Count);
 const decodeSpacing = Schema.decodeResult(Spacing);
 const decodeLayout = Schema.decodeUnknownResult(Layout);
-const decodePageCount = Schema.decodeEffect(Count);
 
 const quarter = (turns: number): Transform => Transform.rotate((-turns * Math.PI) / 2);
 
@@ -178,13 +183,13 @@ const FOLDINGS = {
                 const stack = Array.makeBy(vertical + horizontal, (index): keyof typeof AXES => ((index < crossings && index % 2 === 0) || (index >= crossings && vertical > horizontal) ? 'Vertical' : 'Horizontal'))
                     .toReversed()
                     .reduce(
-                        (folded: Stack, axis): Stack => {
+                        (previous: Stack, axis): Stack => {
                             const { position, extent, flip } = AXES[axis];
-                            const half = folded.extent[extent] / 2;
+                            const half = previous.extent[extent] / 2;
                             return {
-                                extent: { ...folded.extent, [extent]: half },
-                                layers: folded.layers * 2,
-                                panels: folded.panels.map((panel) => (panel[position] < half ? { ...panel, [position]: half - 1 - panel[position], z: 2 * folded.layers - 1 - panel.z, [flip]: !panel[flip] } : { ...panel, [position]: panel[position] - half })),
+                                extent: { ...previous.extent, [extent]: half },
+                                layers: previous.layers * 2,
+                                panels: previous.panels.map((panel) => (panel[position] < half ? { ...panel, [position]: half - 1 - panel[position], z: 2 * previous.layers - 1 - panel.z, [flip]: !panel[flip] } : { ...panel, [position]: panel[position] - half })),
                             };
                         },
                         { extent: { width: columns, height: rows }, layers: 1, panels: Array.makeBy(columns * rows, (index) => ({ column: index % columns, row: Math.floor(index / columns), x: index % columns, y: Math.floor(index / columns), z: 0, mirrored: false, inverted: false })) },
@@ -192,25 +197,16 @@ const FOLDINGS = {
                 return stack.panels.flatMap(({ column, row, z, mirrored, inverted }): readonly Slot[] => {
                     const leaf = 2 * (stack.layers - 1 - z);
                     const recto = mirrored === inverted ? 0 : 1;
-                    const at = layout.rotated ? { column: row, row: columns - 1 - column } : { column, row };
+                    const cell = layout.rotated ? { column: row, row: columns - 1 - column } : { column, row };
                     const turns = (layout.rotated ? 1 : 0) + (inverted ? 2 : 0);
                     return [
-                        { offset: leaf + recto, side: 'Front', ...at, turns },
-                        { offset: leaf + 1 - recto, side: 'Back', column: layout.columns - 1 - at.column, row: at.row, turns: (4 - turns) % 4 },
+                        { offset: leaf + recto, side: 'Front', ...cell, turns },
+                        { offset: leaf + 1 - recto, side: 'Back', column: layout.columns - 1 - cell.column, row: cell.row, turns: (4 - turns) % 4 },
                     ];
                 });
             }),
         ),
 } as const satisfies Record<typeof Folding.Type, (layout: typeof Layout.Type) => Result.Result<readonly Slot[], Schema.SchemaError>>;
-
-const planned = (pages: number, layout: typeof Layout.Type, folding: typeof Folding.Type): Result.Result<typeof Plan.Type, Schema.SchemaError> =>
-    Result.all([decodeCount(pages), FOLDINGS[folding](layout)]).pipe(
-        Result.map(([count, slots]) => {
-            const signatures = Math.ceil(count / slots.length);
-            const ordered = Array.sort(slots, Order.Struct({ side: Order.mapInput(Order.Number, (side: typeof Side.Type) => Side.literals.indexOf(side)), row: Order.Number, column: Order.Number }));
-            return { signatures, pagesPerSignature: slots.length, blanks: signatures * slots.length - count, order: Array.makeBy(signatures, (signature) => ordered.map(({ offset, ...slot }) => ({ ...slot, page: Option.liftPredicate(signature * slots.length + offset, (page) => page < count) }))) };
-        }),
-    );
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

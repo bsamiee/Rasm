@@ -11,16 +11,18 @@ const serveRemoteCache = Effect.fnUntraced(function* (answering: (answer: Effect
     const server = yield* make(() => listener, { host: '127.0.0.1', port: 0, disablePreemptiveShutdown: true });
     yield* Effect.addFinalizer(() => Effect.sync(() => listener.closeAllConnections()));
     const routes = HttpRouter.addAll([
-        HttpRouter.route('DELETE', '/v1/cache', SubscriptionRef.update(state, (held) => ({ ...held, objects: HashMap.empty() })).pipe(Effect.as(HttpServerResponse.empty({ status: 204 })))),
+        HttpRouter.route('DELETE', '/v1/cache', SubscriptionRef.update(state, (cache) => ({ ...cache, objects: HashMap.empty() })).pipe(Effect.as(HttpServerResponse.empty({ status: 204 })))),
         HttpRouter.route('PUT', '/v1/cache/:hash', (request) =>
             request.arrayBuffer.pipe(
                 Effect.orDie,
-                Effect.flatMap((body) => answering(SubscriptionRef.update(state, (held) => ({ ...held, objects: HashMap.set(held.objects, request.url, new Uint8Array(body)), stored: [...held.stored, body.byteLength] })).pipe(Effect.as(HttpServerResponse.empty({ status: 200 }))), request)),
+                Effect.flatMap((body) => answering(SubscriptionRef.update(state, (cache) => ({ ...cache, objects: HashMap.set(cache.objects, request.url, new Uint8Array(body)), stored: [...cache.stored, body.byteLength] })).pipe(Effect.as(HttpServerResponse.empty({ status: 200 }))), request)),
             ),
         ),
         HttpRouter.route('GET', '/v1/cache/:hash', (request) =>
             answering(
-                SubscriptionRef.modify(state, (held) => held.objects.pipe(HashMap.get(request.url), Option.match({ onNone: () => [HttpServerResponse.empty({ status: 404 }), held] as const, onSome: (bytes) => [HttpServerResponse.uint8Array(bytes), { ...held, served: [...held.served, bytes.byteLength] }] as const }))),
+                SubscriptionRef.modify(state, (cache) =>
+                    cache.objects.pipe(HashMap.get(request.url), Option.match({ onNone: () => [HttpServerResponse.empty({ status: 404 }), cache] as const, onSome: (bytes) => [HttpServerResponse.uint8Array(bytes), { ...cache, served: [...cache.served, bytes.byteLength] }] as const })),
+                ),
                 request,
             ),
         ),

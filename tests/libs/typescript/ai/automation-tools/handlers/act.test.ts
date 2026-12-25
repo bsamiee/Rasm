@@ -110,30 +110,30 @@ it.effect('records a run whose file is named, whether or not it is asked to reco
 
 it.effect('sends a reference number no read printed as it stands', () =>
     Effect.gen(function* () {
-        const sent = yield* Ref.make<readonly unknown[]>([]);
-        const { call } = yield* open({ read: () => Effect.succeed({ sequence: 1, elements: [container(1, 'main', { title: 'Notes', children: [] })] }), client: { act: ({ steps }) => Ref.update(sent, Array.append(steps)).pipe(Effect.as(proved(steps, { proof: 'value' }))) } });
+        const requests = yield* Ref.make<readonly unknown[]>([]);
+        const { call } = yield* open({ read: () => Effect.succeed({ sequence: 1, elements: [container(1, 'main', { title: 'Notes', children: [] })] }), client: { act: ({ steps }) => Ref.update(requests, Array.append(steps)).pipe(Effect.as(proved(steps, { proof: 'value' }))) } });
         yield* call('applications', opening);
         yield* call('act', { steps: [{ at: 59, to: 'Hello' }] });
-        assert.deepStrictEqual(yield* Ref.get(sent), [[{ _tag: 'press', at: 59, to: 'Hello' }]]);
+        assert.deepStrictEqual(yield* Ref.get(requests), [[{ _tag: 'press', at: 59, to: 'Hello' }]]);
     }),
 );
 
 it.effect('starts a plain press at the route remembered for its control, and learns one from a plain press alone', () =>
     Effect.gen(function* () {
-        const sent = yield* Ref.make<readonly (readonly (typeof Action.Step.Type)[])[]>([]);
+        const requests = yield* Ref.make<readonly (readonly (typeof Action.Step.Type)[])[]>([]);
         const map = new InterfaceMap({ application: InterfaceMap.empty.application, containers: { main: entry('Canvas', { save: { ...storedControl('Save'), route: { passed: 'window', failed: [] } }, export: storedControl('Export') }) } });
         const main = container(1, 'main', { title: 'Canvas', children: [control(2, 'save', { text: 'Save' }), control(3, 'export', { text: 'Export' })] });
         const { call, run } = yield* open({
             map,
             read: (scope) => Effect.succeed({ sequence: 1, elements: scope._tag === 'application' ? [main] : [] }),
-            client: { act: ({ steps }) => Ref.update(sent, Array.append(steps)).pipe(Effect.as(proved(steps, { proof: 'accepted', route: { _tag: 'window', number: window.number } }))) },
+            client: { act: ({ steps }) => Ref.update(requests, Array.append(steps)).pipe(Effect.as(proved(steps, { proof: 'accepted', route: { _tag: 'window', number: window.number } }))) },
         });
         const learned = run(InterfaceMaps.use(({ use }) => use(instance, Struct.get('get')))).pipe(Effect.map(({ value }) => value.route({ container: 'main', control: 'export' })));
         yield* call('applications', opening);
         yield* call('act', { steps: [{ at: 2 }] });
         yield* call('act', { steps: [{ at: 2, action: 'AXShowMenu' }] });
         yield* call('act', { steps: [{ at: 3, action: 'AXShowMenu' }] });
-        assert.deepStrictEqual(yield* Ref.get(sent), [[{ _tag: 'press', at: 2, from: 'window' }], [{ _tag: 'press', at: 2, action: 'AXShowMenu' }], [{ _tag: 'press', at: 3, action: 'AXShowMenu' }]]);
+        assert.deepStrictEqual(yield* Ref.get(requests), [[{ _tag: 'press', at: 2, from: 'window' }], [{ _tag: 'press', at: 2, action: 'AXShowMenu' }], [{ _tag: 'press', at: 3, action: 'AXShowMenu' }]]);
         assert.deepStrictEqual(yield* learned, Option.none());
         yield* call('act', { steps: [{ at: 3 }] });
         assert.deepStrictEqual(yield* learned, Option.some('window'));

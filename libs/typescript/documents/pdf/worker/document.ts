@@ -10,6 +10,7 @@ import { PdfDocument } from '#/document';
 import { PdfError } from '#/errors';
 import { Recognition } from '#/ocr/recognition';
 import { Recognizer } from '#/ocr/recognizer';
+import type { Page } from '#/page';
 import { terminateWorkers } from '#/worker/terminate-workers';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -21,11 +22,6 @@ type Opener<Source> = (source: Source, options?: { readonly password?: string })
 const Id = { id: Schema.String.check(Schema.isUUID(7)) };
 
 const Bytes = Schema.instanceOf<abstract new () => Uint8Array>(Uint8Array).pipe(Transferable.schema(({ buffer }) => (buffer instanceof ArrayBuffer ? [buffer] : [])));
-
-const Model = Schema.Union([Schema.String, Schema.instanceOf(ArrayBuffer).pipe(Transferable.schema(Array.empty))]);
-
-const RecognizerSettings = Schema.TaggedUnion({ Paddle: { model: Schema.StructWithRest(Schema.Struct(Struct.Record(['detection', 'recognition', 'charactersDictionary', 'layout'], Model)), [Schema.Record(Schema.String, Model)]) }, Vision: { options: Recognizer.VisionOptions } });
-const Initial = Schema.Option(RecognizerSettings);
 
 const OpenRequest = Schema.Struct({ source: Schema.Union([Schema.instanceOf<abstract new () => Uint8Array>(Uint8Array).pipe(Transferable.schema(Array.empty)), Schema.instanceOf(Blob).pipe(Transferable.schema(Array.empty)), Schema.String]), password: Schema.optional(Schema.String) });
 
@@ -55,8 +51,8 @@ const Rpcs = RpcGroup.make(
     Rpc.make('Save', { payload: { ...Id, options: Schema.optional(PdfDocument.SaveOptions) }, success: Bytes, error: PdfError }),
 );
 
-const make = Effect.fnUntraced(function* (poolOptions: Omit<Parameters<typeof Pool.make>[0], 'acquire'> | Omit<Parameters<typeof Pool.makeWithTTL>[0], 'acquire'>, recognizer?: typeof RecognizerSettings.Type) {
-    const initial = yield* RpcWorker.makeInitialMessage(Initial, Effect.succeed(Option.fromUndefinedOr(recognizer)));
+const make = Effect.fnUntraced(function* <Options>(poolOptions: Omit<Parameters<typeof Pool.make>[0], 'acquire'> | Omit<Parameters<typeof Pool.makeWithTTL>[0], 'acquire'>, recognizer?: { readonly schema: Schema.Codec<Options, unknown>; readonly options: NoInfer<Options> }) {
+    const initial = yield* recognizer === undefined ? RpcWorker.makeInitialMessage(Schema.Option(Schema.Unknown), Effect.succeedNone) : RpcWorker.makeInitialMessage(Schema.Option(recognizer.schema), Effect.succeedSome(recognizer.options));
     const acquire = RpcClient.make(Rpcs).pipe(Effect.provideServiceEffect(RpcClient.Protocol, RpcClient.makeProtocolWorker({ size: 1, concurrency: Number.Number.POSITIVE_INFINITY })), Effect.provideService(RpcWorker.InitialMessage, Effect.succeed(initial)), terminateWorkers);
     const pool = yield* 'timeToLive' in poolOptions ? Pool.makeWithTTL({ ...poolOptions, acquire }) : Pool.make({ ...poolOptions, acquire });
     const scope = yield* Effect.scope;
@@ -76,7 +72,7 @@ const make = Effect.fnUntraced(function* (poolOptions: Omit<Parameters<typeof Po
                     save: (options?: typeof PdfDocument.SaveOptions.Type) => client.Save({ id, options }),
                 } as const;
             },
-            (handle) => Effect.flatMap(Effect.acquireRelease(Scope.fork(scope), Scope.close), (held) => Scope.provide(handle, held).pipe(Effect.onExitIf(Exit.isFailure, (exit) => Scope.close(held, exit)))),
+            (handle) => Effect.flatMap(Effect.acquireRelease(Scope.fork(scope), Scope.close), (handleScope) => Scope.provide(handle, handleScope).pipe(Effect.onExitIf(Exit.isFailure, (exit) => Scope.close(handleScope, exit)))),
         ),
     } as const;
 });
@@ -84,23 +80,22 @@ const make = Effect.fnUntraced(function* (poolOptions: Omit<Parameters<typeof Po
 class DocumentWorker extends Context.Service<DocumentWorker>()('@rasm/pdf/worker/document/DocumentWorker', { make }) {
     static readonly spawn = () => new Worker(new URL('./runner.worker.js', import.meta.url), { type: 'module' });
 
-    static readonly serve = (runtime: {
+    static readonly serve = <Options>(runtime: {
         readonly runner: Layer.Layer<WorkerRunner.WorkerRunnerPlatform>;
         readonly openBlob?: Opener<Blob>;
         readonly openPath?: Opener<string>;
-        readonly paddleLayer: (settings: typeof RecognizerSettings.cases.Paddle.Type) => Layer.Layer<Recognizer, PdfError>;
-        readonly visionLayer?: (options: typeof Recognizer.VisionOptions.Type) => Layer.Layer<Recognizer, PdfError>;
+        readonly recognizer: { readonly Options: Schema.Codec<Options, unknown>; readonly layer: (options: NoInfer<Options>) => Layer.Layer<Recognizer, PdfError> };
     }) =>
         RpcServer.layer(Rpcs, { disableFatalDefects: true }).pipe(
             Layer.provide(
                 Rpcs.toLayer(
                     Effect.gen(function* () {
-                        const recognizer = yield* Initial.pipe(RpcWorker.initialMessage, Effect.orDie);
                         const recognizerRef = yield* RcRef.make({
-                            acquire: Effect.fromOption(recognizer, () => PdfError.of({ _tag: 'Missing' }, 'recognizer')).pipe(
-                                Effect.flatMap((chosen) =>
-                                    Match.valueTags(chosen, { Paddle: (settings) => Layer.build(runtime.paddleLayer(settings)), Vision: ({ options }) => (runtime.visionLayer === undefined ? Effect.fail(PdfError.of({ _tag: 'Unsupported', engine: 'vision' }, 'recognizer')) : Layer.build(runtime.visionLayer(options))) }),
-                                ),
+                            acquire: Schema.Option(runtime.recognizer.Options).pipe(
+                                RpcWorker.initialMessage,
+                                Effect.mapError(PdfError.from({ _tag: 'Invalid' }, 'recognizer options')),
+                                Effect.flatMap((options) => Effect.fromOption(options, () => PdfError.of({ _tag: 'Missing' }, 'recognizer'))),
+                                Effect.flatMap((options) => Layer.build(runtime.recognizer.layer(options))),
                                 Effect.map(Context.get(Recognizer)),
                             ),
                             idleTimeToLive: Duration.infinity,
@@ -121,9 +116,14 @@ class DocumentWorker extends Context.Service<DocumentWorker>()('@rasm/pdf/worker
                         const getDocument = (id: string) =>
                             documents.pipe(
                                 RcMap.getOption(new DocumentKey({ id, opening: Option.none() })),
-                                Effect.flatMap((found) => Effect.fromOption(found, () => PdfError.of({ _tag: 'Missing' }, `document ${id}`))),
+                                Effect.flatMap((document) => Effect.fromOption(document, () => PdfError.of({ _tag: 'Missing' }, `document ${id}`))),
                             );
-                        const loaded = (id: string, page: number) => Effect.flatMap(getDocument(id), ({ pages }) => RcMap.get(pages, page));
+                        const withPage = <A>({ id, page }: { readonly id: string; readonly page: number }, run: (source: Page) => Effect.Effect<A, PdfError>) =>
+                            getDocument(id).pipe(
+                                Effect.flatMap(({ pages }) => RcMap.get(pages, page)),
+                                Effect.flatMap(run),
+                                Effect.scoped,
+                            );
                         return {
                             Open: Effect.fnUntraced(function* (opening) {
                                 const id = yield* SecureRandom.SecureRandom.use((random) => random.uuidV7());
@@ -132,10 +132,10 @@ class DocumentWorker extends Context.Service<DocumentWorker>()('@rasm/pdf/worker
                                 return { id, pages: document.indices.length };
                             }, Effect.scoped),
                             Close: ({ id }) => RcMap.invalidate(documents, new DocumentKey({ id, opening: Option.none() })),
-                            Render: ({ id, page, options }) => Effect.scoped(Effect.flatMap(loaded(id, page), (source) => Raster.render(source, options))),
-                            Encode: ({ id, page, options, format }) => Effect.scoped(Effect.flatMap(loaded(id, page), (source) => Raster.encode(source, options, format))),
-                            Extract: ({ id, page, options }) => Effect.scoped(Effect.flatMap(loaded(id, page), (source) => TextLayout.of(source, options))),
-                            Inspect: ({ id, page }) => Effect.scoped(Effect.flatMap(loaded(id, page), PageInventory.of)),
+                            Render: ({ options, ...location }) => withPage(location, (page) => Raster.render(page, options)),
+                            Encode: ({ options, format, ...location }) => withPage(location, (page) => Raster.encode(page, options, format)),
+                            Extract: ({ options, ...location }) => withPage(location, (page) => TextLayout.of(page, options)),
+                            Inspect: (location) => withPage(location, PageInventory.of),
                             Search: ({ id, query, options }) => Stream.unwrap(Effect.map(getDocument(id), ({ document }) => TextLayout.search(document, query, options))),
                             MakeSearchable: ({ id, options }) =>
                                 Stream.unwrap(

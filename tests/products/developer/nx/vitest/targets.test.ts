@@ -4,7 +4,7 @@ import { createServer } from 'node:http';
 import { join } from 'node:path';
 import process from 'node:process';
 import plugin from '@rasm/nx-vitest';
-import { run } from '@rasm/nx-vitest/executors/run/executor';
+import { runExecutor } from '@rasm/nx-vitest/executors/run/executor';
 import { matchError } from '@rasm/testing-nx/match-error';
 import { Formatter, Record, Schema, Struct } from 'effect';
 import { applyDaemonEnvFromClient } from 'nx/src/daemon/client/daemon-environment';
@@ -20,18 +20,18 @@ const browserProject = (configuration: string) => `import { playwright } from '@
 // --- [TESTS] ---------------------------------------------------------------------------
 
 test.for([
-    { config: 'a Vite config stating test', files: { 'libs/a/vite.config.ts': 'export default { test: {} };\n' }, tested: { a: 'libs/a/vite.config.ts' } },
-    { config: 'a Vitest config beside a Vite config it takes priority over', files: { 'libs/a/vite.config.ts': "import 'absent-vite-plugin';\n\nexport default { test: {} };\n", 'libs/a/vitest.config.ts': 'export default {};\n' }, tested: { a: 'libs/a/vitest.config.ts' } },
-    { config: 'a Vite config stating no test', files: { 'libs/a/vite.config.ts': 'export default {};\n' }, tested: {} },
-    { config: 'a Vitest config in a package the workspaces leave out', files: { 'outside/b/package.json': '{ "name": "b", "type": "module" }', 'outside/b/vitest.config.ts': 'export default {};\n' }, tested: {} },
-])('tests the projects of $config through the config Vitest reads', async ({ files, tested }, { workspace }) => {
+    { config: 'a Vite config stating test', files: { 'libs/a/vite.config.ts': 'export default { test: {} };\n' }, configs: { a: 'libs/a/vite.config.ts' } },
+    { config: 'a Vitest config beside a Vite config it takes priority over', files: { 'libs/a/vite.config.ts': "import 'absent-vite-plugin';\n\nexport default { test: {} };\n", 'libs/a/vitest.config.ts': 'export default {};\n' }, configs: { a: 'libs/a/vitest.config.ts' } },
+    { config: 'a Vite config stating no test', files: { 'libs/a/vite.config.ts': 'export default {};\n' }, configs: {} },
+    { config: 'a Vitest config in a package the workspaces leave out', files: { 'outside/b/package.json': '{ "name": "b", "type": "module" }', 'outside/b/vitest.config.ts': 'export default {};\n' }, configs: {} },
+])('tests the projects of $config through the config Vitest reads', async ({ files, configs }, { workspace }) => {
     const graph = await workspace.write({ ...ROOT, ...A, ...files }).graph(plugin);
     const tests = Record.map(
         Record.filter(graph.nodes, ({ data }) => 'test' in (data.targets ?? {})),
         ({ data }) => Schema.decodeUnknownSync(Schema.Struct({ config: Schema.String }))(data.targets?.['test']?.options).config,
     );
 
-    expect(tests).toStrictEqual(tested);
+    expect(tests).toStrictEqual(configs);
 });
 
 test('refuses a root config whose inline project roots in a folder no project holds', async ({ workspace }) => {
@@ -78,18 +78,18 @@ test('resolves the config again when another Nx client changes NODE_ENV while it
 });
 
 test.for([
-    { node: 'keeping a stated NODE_ENV', stated: 'production', seen: ['true', 'true', 'production'] },
-    { node: 'setting NODE_ENV to test where none is stated', stated: undefined, seen: ['true', 'true', 'test'] },
-])('loads the config under the TEST, VITEST, and NODE_ENV values vitest sets, $node', async ({ stated, seen }, { workspace }) => {
+    { node: 'keeping a stated NODE_ENV', nodeEnv: 'production', variables: ['true', 'true', 'production'] },
+    { node: 'setting NODE_ENV to test where none is stated', nodeEnv: undefined, variables: ['true', 'true', 'test'] },
+])('loads the config under the TEST, VITEST, and NODE_ENV values vitest sets, $node', async ({ nodeEnv, variables }, { workspace }) => {
     vi.stubEnv('TEST', undefined);
     vi.stubEnv('VITEST', 'outer');
-    vi.stubEnv('NODE_ENV', stated);
+    vi.stubEnv('NODE_ENV', nodeEnv);
     const recorded = join(workspace.root, 'libs/a/seen.json');
     workspace.write({ ...ROOT, ...A, 'libs/a/vitest.config.ts': `import { writeFileSync } from 'node:fs';\n\nwriteFileSync(${Formatter.formatJson(recorded)}, JSON.stringify([process.env.TEST, process.env.VITEST, process.env.NODE_ENV]));\n\nexport default {};\n` });
 
     await workspace.graph(plugin);
 
-    expect(Schema.decodeSync(Schema.String.pipe(Schema.Array, Schema.fromJsonString))(readFileSync(recorded, 'utf-8'))).toStrictEqual(seen);
+    expect(Schema.decodeSync(Schema.String.pipe(Schema.Array, Schema.fromJsonString))(readFileSync(recorded, 'utf-8'))).toStrictEqual(variables);
 });
 
 test('caches for each suite the screenshot folder of its own project alone, and for no suite the report the whole run writes', async ({ workspace }) => {
@@ -138,7 +138,7 @@ test('infers separate targets and runs only tests under the test target of a ben
         .graph(plugin);
     const targets = graph.nodes['a']?.data.targets;
     const expected = { config: 'libs/a/vitest.config.ts', projects: [''] };
-    const result = await workspace.execute(run, { graph, project: 'a', target: 'test' });
+    const result = await workspace.execute(runExecutor, { graph, project: 'a', target: 'test' });
 
     expect([targets?.['test']?.options, targets?.['bench']?.options]).toStrictEqual([expected, expected]);
     expect(targets?.['test']?.inputs).toContain('!{projectRoot}/**/*.measure.ts');

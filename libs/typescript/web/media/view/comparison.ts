@@ -58,13 +58,13 @@ const Comparison = Html.component({
             onEmit: { Moved: ({ value }) => (Predicate.isNumber(value) ? Message.Moved({ share: value }) : undefined), Committed: () => undefined },
             view: (slider) =>
                 slider
-                    .root(h.div.attrs({ part: 'root Comparison-root', 'data-mode': form, 'data-moving': model.drag === 'moving' ? '' : undefined, 'aria-label': label }))
+                    .root(h.div.attrs({ class: 'part-root part-Comparison-root', 'data-mode': form, 'data-moving': model.drag === 'moving' ? '' : undefined, 'aria-label': label }))
                     .style({ '--media-aspect-ratio': `${width / height}` })
                     .children(
                         ...Struct.keys(fullShares).map((name) => {
                             const { still, label: caption } = sides[name];
                             const isWhole = share === fullShares[name];
-                            return slider.indicator(h.figure.key(name).attrs({ part: 'side Comparison-side', 'data-side': name, 'data-whole': isWhole ? '' : undefined })).children(
+                            return slider.indicator(h.figure.key(name).attrs({ class: 'part-side part-Comparison-side', 'data-side': name, 'data-whole': isWhole ? '' : undefined })).children(
                                 Picture(h, { key: name, props: { ...still, sizes, priority }, onEmit: ({ _tag }) => Message.Reported({ name, failed: _tag === 'FailedLoad' }) }),
                                 h.figcaption.children(
                                     hasSlider
@@ -78,7 +78,7 @@ const Comparison = Html.component({
                         }),
                         hasSlider &&
                             slider
-                                .control(h.div.attr('part', 'control Comparison-control'))
+                                .control(h.div.class('part-control', 'part-Comparison-control'))
                                 .on('pointerdown', ({ pointerType, x, y }) => Message.Pressed({ touch: pointerType === 'touch' ? Option.some({ x, y }) : Option.none() }))
                                 .on('pointermove', ({ x, y }) => (model.drag === 'pressed' && !Option.exists(model.touch, (from) => Math.abs(x - from.x) <= Math.abs(y - from.y)) ? Message.Settled({ drag: 'moving' }) : undefined))
                                 .on('pointerup', Message.Settled({ drag: 'none' }))
@@ -86,7 +86,7 @@ const Comparison = Html.component({
                                 .children(
                                     slider
                                         .thumb({
-                                            element: h.div.attr('part', 'divider Comparison-divider'),
+                                            element: h.div.class('part-divider', 'part-Comparison-divider'),
                                             input: h.input.attrs({
                                                 'aria-label': text.divider,
                                                 'aria-valuetext': text.proportions([
@@ -95,9 +95,9 @@ const Comparison = Html.component({
                                                 ]),
                                             }),
                                         })
-                                        .children(h.span.attrs({ part: 'grip Comparison-grip', 'data-surface': 'elevated' }).children(Icon(h, MoveHorizontal))),
+                                        .children(h.span.attrs({ class: 'part-grip part-Comparison-grip', 'data-surface': 'elevated' }).children(Icon(h, MoveHorizontal))),
                                 ),
-                        form === 'blink' && h.button.attrs({ type: 'button', 'aria-label': sides.after.label, 'aria-pressed': `${share === fullShares.after}`, part: 'control Comparison-control' }).on('click', Message.Moved({ share: fullShares.before - share })),
+                        form === 'blink' && h.button.attrs({ type: 'button', 'aria-label': sides.after.label, 'aria-pressed': `${share === fullShares.after}`, class: 'part-control part-Comparison-control' }).on('click', Message.Moved({ share: fullShares.before - share })),
                     ),
         });
     },

@@ -6,7 +6,7 @@ import { ThemeEditor } from '@rasm/web-ui/appearance/theme-editor';
 import { Effect, Option, Schema } from 'effect';
 import { BrowserHost, Html } from 'effect/ui/html';
 import { vi } from 'vitest';
-import { page, userEvent } from 'vitest/browser';
+import { type Locator, page, userEvent } from 'vitest/browser';
 import 'virtual:@rasm/web-ui/theme.css';
 import '@rasm/web-ui/styles/ui.css';
 
@@ -22,75 +22,112 @@ const Settings = Html.component({ name: 'Settings', model: Schema.Option(ThemeDo
     view: (h, saved) =>
         h.main(
             ThemeEditor(h, { props: { value: ink, documents: [paper, ink] }, slots: { preview: h.p.attr('id', 'sample').style({ borderRadius: 'var(--radius-popup)' }).children('Sample') }, onEmit: { Submitted: (event) => event } }),
-            h.output(Option.match(saved, { onNone: () => '', onSome: (document) => document.toText() })),
+            h.output.attr('aria-label', 'Saved').children(Option.match(saved, { onNone: () => '', onSome: (document) => document.toText() })),
         ),
 });
+
+const press = (locator: Locator) => Effect.promise(() => locator.click());
+
+const button = (name: string) => page.getByRole('button', { name, exact: true });
+
+const option = (name: string) => page.getByRole('option', { name, exact: true });
+
+const openSettings = Effect.fnUntraced(function* () {
+    const container = yield* attachElement('div');
+    yield* BrowserHost.mountEffect(Settings, {}, container, { head: false });
+    return container;
+});
+
+const readSaved = Effect.gen(function* () {
+    yield* press(button('Save theme'));
+    const saved = page.getByLabelText('Saved', { exact: true });
+    yield* Effect.promise(() => vi.waitUntil(() => saved.element().textContent !== ''));
+    return yield* Effect.fromResult(ThemeDocument.parse(saved.element().textContent));
+});
+
+const stubLocalFonts = (query: NonNullable<typeof globalThis.queryLocalFonts>) =>
+    Effect.acquireRelease(
+        Effect.sync(() => vi.stubGlobal('queryLocalFonts', query)),
+        () => Effect.sync(() => vi.unstubAllGlobals()),
+    );
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
 it.live(
     'draws a theme as it is edited, takes a step back, and hands over the theme with what its reader stated alone',
     Effect.fnUntraced(function* () {
-        const container = yield* attachElement('div');
-        yield* BrowserHost.mountEffect(Settings, {}, container, { head: false });
-        const corner = () => getComputedStyle(page.getByText('Sample').element()).borderRadius;
+        const container = yield* openSettings();
+        const expectCorner = (corner: string) => Effect.promise(() => expect.poll(() => getComputedStyle(page.getByText('Sample').element()).borderRadius).toBe(corner));
         assert.deepStrictEqual(yield* Effect.promise(() => scanAccessibility(container)), []);
 
-        yield* Effect.promise(() => userEvent.selectOptions(page.getByLabelText('Based on'), 'Paper'));
-        yield* Effect.promise(() => expect.poll(corner).toBe('4px'));
-        yield* Effect.promise(() => page.getByLabelText('Menus', { exact: true }).fill('1'));
-        yield* Effect.promise(() => expect.poll(corner).toBe('16px'));
-        yield* Effect.promise(() => page.getByRole('button', { name: 'Undo' }).click());
-        yield* Effect.promise(() => expect.poll(corner).toBe('4px'));
-        yield* Effect.promise(() => page.getByLabelText('Name', { exact: true }).fill('Night ink'));
-        yield* Effect.promise(() => page.getByRole('button', { name: 'Save theme' }).click());
+        yield* press(page.getByRole('combobox', { name: 'Based on' }));
+        yield* press(option('Paper'));
+        yield* expectCorner('4px');
+        yield* Effect.promise(() => page.getByRole('slider', { name: 'Menus' }).fill('1'));
+        yield* expectCorner('16px');
+        yield* press(button('Undo'));
+        yield* expectCorner('4px');
+        yield* Effect.promise(() => page.getByRole('textbox', { name: 'Name', exact: true }).fill('Night ink'));
 
-        yield* Effect.promise(() => expect.element(page.getByRole('status')).not.toBeEmptyDOMElement());
-        assert.deepStrictEqual(ThemeDocument.parse(page.getByRole('status').element().textContent), ThemeDocument.parse(ThemeDocument.make({ id: 'ink', name: 'Night ink', parent: 'paper', rules: {} }).toText()));
+        assert.deepStrictEqual(yield* readSaved, ThemeDocument.make({ id: 'ink', name: 'Night ink', parent: 'paper', rules: {} }));
     }),
 );
 
 it.live(
-    'says which font a device lacks, and falls back to the site once its field is emptied',
+    'opens a color whole in its popover, and holds one beyond sRGB',
     Effect.fnUntraced(function* () {
-        const container = yield* attachElement('div');
-        yield* BrowserHost.mountEffect(Settings, {}, container, { head: false });
-        const field = page.getByLabelText('Text', { exact: true });
-        const typeFamilies = (families: string) =>
-            Effect.promise(async () => {
-                await field.fill(families);
-                await userEvent.keyboard('{Tab}');
-            });
+        yield* openSettings();
+        yield* press(button('Accent'));
+        const code = page.getByRole('textbox', { name: 'Color code' });
+        const popover = page.getByRole('dialog', { name: 'Accent' });
+        yield* Effect.promise(() => expect.element(popover).toBeVisible());
+        assert.isAtMost(popover.element().scrollWidth, popover.element().clientWidth);
+        yield* Effect.promise(() => code.fill('color(display-p3 1 0 0)'));
+        yield* Effect.promise(() => userEvent.keyboard('{Enter}'));
+        yield* Effect.promise(() => expect.element(code).toHaveValue('color(display-p3 1 0 0)'));
+        yield* Effect.promise(() => userEvent.keyboard('{Escape}'));
+        yield* Effect.promise(() => expect.element(button('Reset Accent')).toBeVisible());
 
-        yield* typeFamilies('No Such Family, monospace');
-        yield* Effect.promise(() => expect.element(page.getByText(/^Not found on this device: No Such Family/v)).toBeVisible());
-        yield* Effect.promise(() => expect.element(field).toHaveAccessibleDescription(/No Such Family/v));
+        assert.deepStrictEqual((yield* readSaved).rules, { color: { tones: { accent: 'color(display-p3 1 0 0)' } } });
+    }),
+);
 
-        yield* typeFamilies('');
-        yield* Effect.promise(() => expect.element(field).toHaveValue('system-ui, sans-serif'));
-        yield* Effect.promise(() => expect.element(page.getByText(/^Not found on this device/v)).not.toBeInTheDocument());
+it.live(
+    'says which font a device lacks, and falls back to the site once a list of fonts is emptied',
+    Effect.fnUntraced(function* () {
+        const container = yield* openSettings();
+        const note = page.getByText(/^Not found on this device: No Such Family/v);
+        yield* press(page.getByRole('combobox', { name: 'Text' }));
+        yield* Effect.promise(() => userEvent.keyboard('No Such Family'));
+        yield* press(option('Create “No Such Family”'));
+        yield* Effect.promise(() => expect.element(note).toBeVisible());
+
+        const text = page.getByRole('group', { name: 'Fonts' });
+        yield* Effect.forEach(['No Such Family', 'system-ui', 'sans-serif'], (family) => press(text.getByRole('button', { name: `Remove ${family}` }).first()));
+        yield* Effect.promise(() => expect.element(button('Reset Text')).not.toBeInTheDocument());
+        yield* Effect.promise(() => expect.element(note).not.toBeInTheDocument());
         assert.isNull(container.querySelector('[role=alert]'));
     }),
 );
 
 it.live(
-    'offers the fonts a browser lists, and says when it refuses',
+    'offers the fonts a browser lists',
     Effect.fnUntraced(function* () {
-        const query = vi.fn<NonNullable<typeof globalThis.queryLocalFonts>>().mockResolvedValue([{ family: 'Inter' }, { family: 'Inter' }, { family: 'Vazirmatn' }]);
-        vi.stubGlobal('queryLocalFonts', query);
-        yield* Effect.addFinalizer(() => Effect.sync(() => vi.unstubAllGlobals()));
-        const list = page.getByRole('button', { name: 'List installed fonts' });
+        yield* stubLocalFonts(() => Promise.resolve([{ family: 'Inter' }, { family: 'Inter' }, { family: 'Vazirmatn' }]));
+        yield* openSettings();
+        yield* press(button('List installed fonts'));
+        yield* Effect.promise(() => expect.element(button('List installed fonts')).not.toBeInTheDocument());
+        yield* press(page.getByRole('combobox', { name: 'Text' }));
+        yield* Effect.promise(() => expect.poll(() => ['Inter', 'Vazirmatn'].map((name) => option(name).elements().length)).toEqual([1, 1]));
+    }),
+);
 
-        const container = yield* attachElement('div');
-        yield* BrowserHost.mountEffect(Settings, {}, container, { head: false });
-        yield* Effect.promise(() => list.click());
-        yield* Effect.promise(() => expect.poll(() => [...container.querySelectorAll('datalist option')].map((option) => option.getAttribute('value'))).toEqual(['Inter', 'Vazirmatn']));
-        yield* Effect.promise(() => expect.element(list).not.toBeInTheDocument());
-
-        query.mockRejectedValueOnce(new DOMException('Refused', 'NotAllowedError'));
-        const refused = yield* attachElement('div');
-        yield* BrowserHost.mountEffect(Settings, {}, refused, { head: false, key: 'refused' });
-        yield* Effect.promise(() => list.click());
+it.live(
+    'says when a browser keeps its fonts to itself',
+    Effect.fnUntraced(function* () {
+        yield* stubLocalFonts(() => Promise.reject(new DOMException('Refused', 'NotAllowedError')));
+        yield* openSettings();
+        yield* press(button('List installed fonts'));
         yield* Effect.promise(() => expect.element(page.getByText(/^The browser did not share the installed fonts/v)).toBeVisible());
     }),
 );

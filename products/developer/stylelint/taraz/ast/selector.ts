@@ -8,6 +8,7 @@ import { Nodes } from '#/ast/nodes';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
+const DIRECTIONS = new Set(['ltr', 'rtl']);
 const parser = selectorParser();
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -122,7 +123,7 @@ class Selector extends NodeText<Rule> {
                     .trim()
                     .toLowerCase(),
             ) ?? [];
-        return (direction === 'ltr' || direction === 'rtl') && others.every((other) => other === direction);
+        return direction !== undefined && DIRECTIONS.has(direction) && others.every((other) => other === direction);
     }
 
     descendsFrom(ancestor: Selector): boolean {

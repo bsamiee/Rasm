@@ -3,12 +3,12 @@ import { cpSync, existsSync, readdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import process from 'node:process';
 import cpp from '@rasm/nx-cpp';
-import { runCmake } from '@rasm/nx-cpp/executors/cmake/executor';
-import { runInstall } from '@rasm/nx-cpp/executors/install/executor';
+import { cmakeExecutor } from '@rasm/nx-cpp/executors/cmake/executor';
+import { installExecutor } from '@rasm/nx-cpp/executors/install/executor';
 import { Array, Formatter, Record } from 'effect';
 import { createTaskGraph } from 'nx/src/tasks-runner/create-task-graph';
 import { describe, expect, vi } from 'vitest';
-import { test } from '#/tree';
+import { test } from '#/cmake-workspace';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -33,7 +33,7 @@ describe('build', () => {
         const before = workspace.files('.cache');
         const task = { graph, project: 'tool', target: 'build', configuration };
 
-        const { success } = await workspace.execute(runCmake, task);
+        const { success } = await workspace.execute(cmakeExecutor, task);
 
         const [executable = '', ...others] = workspace.cached(task);
 
@@ -46,8 +46,8 @@ describe('build', () => {
         const graph = await graphed({ 'CMakeLists.txt': `${ROOT}if(EXTRAS)\n    add_subdirectory(extras)\nendif()\n`, 'extras/CMakeLists.txt': 'project(extras LANGUAGES CXX)\nadd_executable(extras main.cpp)\n', 'extras/main.cpp': MAIN }, { presets: { plain: {}, extended: { EXTRAS: true } } });
         const task = { graph, project: 'extras', target: 'build' };
 
-        const plain = await workspace.execute(runCmake, task);
-        const extended = await workspace.execute(runCmake, { ...task, configuration: 'extended' });
+        const plain = await workspace.execute(cmakeExecutor, task);
+        const extended = await workspace.execute(cmakeExecutor, { ...task, configuration: 'extended' });
 
         expect(plain.result).toMatchObject({ success: false, status: 'skipped', terminalOutput: 'extras: unsupported (expected a preset providing extras, actual plain)' });
         expect([extended.success, existsSync(join(workspace.root, 'build/extended/extras/extras'))]).toStrictEqual([true, true]);
@@ -57,9 +57,9 @@ describe('build', () => {
 describe('install', () => {
     test('installs the executable of a project under the prefix its configure preset states, and infers no install for a project without install rules', async ({ workspace, graphed }) => {
         const graph = await graphed(TREE, { presets: { default: { CMAKE_INSTALL_PREFIX: '${sourceDir}/stage' } } });
-        await workspace.execute(runCmake, { graph, project: 'tool', target: 'build' });
+        await workspace.execute(cmakeExecutor, { graph, project: 'tool', target: 'build' });
 
-        const { success } = await workspace.execute(runInstall, { graph, project: 'tool', target: 'install' });
+        const { success } = await workspace.execute(installExecutor, { graph, project: 'tool', target: 'install' });
 
         expect([success, spawnSync(join(workspace.root, 'stage/bin/tool')).status]).toStrictEqual([true, 0]);
         expect(graph.nodes['core']?.data.targets).not.toHaveProperty('install');
@@ -69,8 +69,12 @@ describe('install', () => {
         { machine: 'this machine', handed: false },
         { machine: 'the caller of a sandbox of its system', handed: true },
     ])('removes on $machine a file an earlier install wrote and no project installs any more, and keeps those of others', async ({ handed }, { workspace, graphed }) => {
-        const shipped = (name: string, ...files: readonly string[]) => ({ [`${name}/CMakeLists.txt`]: `project(${name} VERSION 0.1.0 LANGUAGES CXX)\nadd_executable(${name} main.cpp)\ninstall(TARGETS ${name})\ninstall(FILES ${files.join(' ')} DESTINATION share)\n`, [`${name}/main.cpp`]: MAIN, ...Record.fromIterableWith(files, (file) => [`${name}/${file}`, name]) });
-        const placed = async (files: Readonly<Record<string, string>>, ...projects: readonly string[]) => {
+        const shipped = (name: string, ...files: readonly string[]) => ({
+            [`${name}/CMakeLists.txt`]: `project(${name} VERSION 0.1.0 LANGUAGES CXX)\nadd_executable(${name} main.cpp)\ninstall(TARGETS ${name})\ninstall(FILES ${files.join(' ')} DESTINATION share)\n`,
+            [`${name}/main.cpp`]: MAIN,
+            ...Record.fromIterableWith(files, (file) => [`${name}/${file}`, name]),
+        });
+        const installProjects = async (files: Readonly<Record<string, string>>, ...projects: readonly string[]) => {
             const graph = await graphed({ 'CMakeLists.txt': `${ROOT}add_subdirectory(one)\nadd_subdirectory(two)\n`, '.gitignore': '.cache\nbuild\n', ...files }, { presets: { default: { CMAKE_INSTALL_PREFIX: '${sourceDir}/stage' } } });
             const commands = join(workspace.root, '.cache/hand-back');
             workspace.write({ '.cache/hand-back': '' });
@@ -78,7 +82,7 @@ describe('install', () => {
             vi.stubEnv('BOATPARTY_HAND_BACK', handed ? commands : undefined);
             await projects.reduce(async (earlier, project) => {
                 await earlier;
-                await workspace.execute(runInstall, { graph, project, target: 'install' });
+                await workspace.execute(installExecutor, { graph, project, target: 'install' });
             }, Promise.resolve());
             rmSync(join(workspace.root, 'kept'), { recursive: true, force: true });
             cpSync(join(workspace.root, '.cache/cmake'), join(workspace.root, 'kept/.cache/cmake'), { recursive: true });
@@ -86,10 +90,10 @@ describe('install', () => {
             return readdirSync(join(workspace.root, 'stage/share')).toSorted();
         };
         workspace.commands({ boatparty: 'mkdir -p "$(dirname "$3")" && cp -R "kept/$2" "$3"' }).committed();
-        const first = await placed({ ...shipped('one', 'kept.txt', 'moved.txt', 'retired.txt'), ...shipped('two', 'own.txt') }, 'one', 'two');
+        const first = await installProjects({ ...shipped('one', 'kept.txt', 'moved.txt', 'retired.txt'), ...shipped('two', 'own.txt') }, 'one', 'two');
         workspace.write({ 'stage/share/foreign.txt': 'by hand' });
 
-        const second = await placed({ ...shipped('one', 'kept.txt'), ...shipped('two', 'moved.txt', 'own.txt') }, 'two', 'one');
+        const second = await installProjects({ ...shipped('one', 'kept.txt'), ...shipped('two', 'moved.txt', 'own.txt') }, 'two', 'one');
 
         expect({ first, second }).toStrictEqual({ first: ['kept.txt', 'moved.txt', 'own.txt', 'retired.txt'], second: ['foreign.txt', 'kept.txt', 'moved.txt', 'own.txt'] });
     });
@@ -113,7 +117,7 @@ describe('test', () => {
             'untested/CMakeLists.txt': 'project(untested LANGUAGES CXX)\nadd_executable(untested main.cpp)\n',
             'untested/main.cpp': MAIN,
         });
-        const run = (project: string, target: string) => workspace.execute(runCmake, { graph, project, target });
+        const run = (project: string, target: string) => workspace.execute(cmakeExecutor, { graph, project, target });
 
         await run('passing', 'build');
         await run('failing', 'build');
@@ -181,10 +185,10 @@ describe('pack', () => {
     };
 
     test.for([
-        { case: 'names its configure preset', stated: { packagePresets: [archive] }, options: {} },
+        { case: 'names its configure preset', overrides: { packagePresets: [archive] }, options: {} },
         {
             case: 'inherits its configure preset from a hidden one',
-            stated: {
+            overrides: {
                 packagePresets: [
                     { name: 'base', hidden: true, configurePreset: 'default' },
                     { name: 'archive', inherits: 'base', generators: ['TGZ'] },
@@ -192,13 +196,13 @@ describe('pack', () => {
             },
             options: {},
         },
-        { case: 'belongs to a configure preset no workflow runs', stated: { packagePresets: [archive], workflowPresets: [] }, options: {} },
-        { case: 'packs under an output path', stated: { packagePresets: [archive] }, options: { outputPath: 'dist/{projectName}' }, output: 'dist/tool/cpack' },
-    ])('archives and releases a versioned project whose package preset $case', async ({ stated, options, output = 'build/default/tool/packages' }, { workspace, graphed }) => {
-        const graph = await graphed(packaged, { stated, options });
+        { case: 'belongs to a configure preset no workflow runs', overrides: { packagePresets: [archive], workflowPresets: [] }, options: {} },
+        { case: 'packs under an output path', overrides: { packagePresets: [archive] }, options: { outputPath: 'dist/{projectName}' }, output: 'dist/tool/cpack' },
+    ])('archives and releases a versioned project whose package preset $case', async ({ overrides, options, output = 'build/default/tool/packages' }, { workspace, graphed }) => {
+        const graph = await graphed(packaged, { overrides, options });
         const task = { graph, project: 'tool', target: 'pack' };
 
-        const { success } = await workspace.execute(runCmake, task);
+        const { success } = await workspace.execute(cmakeExecutor, task);
         const archiveFile = readdirSync(join(workspace.root, output)).find((file) => file.endsWith('.tar.gz'));
 
         expect(success).toBe(true);
@@ -209,7 +213,7 @@ describe('pack', () => {
     });
 
     test('keeps packing a project whose project() call drops its VERSION, and stops releasing it', async ({ workspace, graphed }) => {
-        await graphed(packaged, { stated: { packagePresets: [archive] } });
+        await graphed(packaged, { overrides: { packagePresets: [archive] } });
 
         const { nodes } = await workspace.write({ 'tool/CMakeLists.txt': packaged['tool/CMakeLists.txt'].replace(' VERSION 0.1.0', '') }).graph(cpp);
 
@@ -226,7 +230,7 @@ describe('configure', () => {
         const graph = await workspace.graph(cpp);
         vi.unstubAllEnvs();
 
-        await workspace.execute(runCmake, { graph, project: 'kit', target: 'configure', configuration: 'second' });
+        await workspace.execute(cmakeExecutor, { graph, project: 'kit', target: 'configure', configuration: 'second' });
 
         expect(Record.keys(graph.nodes['kit']?.data.targets?.['configure']?.configurations ?? {})).toStrictEqual(['first', 'second']);
         expect(readdirSync(join(workspace.root, 'build'))).toStrictEqual(['second']);

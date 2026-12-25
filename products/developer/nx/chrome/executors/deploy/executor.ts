@@ -21,38 +21,37 @@ const resolveUrls = Effect.fnUntraced(function* (cwd: string) {
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-const deploy = executor(
+const deployExecutor = executor(
     Schema.Struct({ dryRun: executor.dryRun, outputsOf: Schema.String.annotate({ description: 'Target whose dependency outputs on disk the run reads in place of its own, so a preview runs no build' }).pipe(Schema.optionalKey) }).annotate({
         description: 'Brings the Chrome Web Store item of a packed extension to what store.json, PRIVACY.md, and store images state',
     }),
     function* ({ dryRun, outputsOf }, { files, outputs, project, root, targetName = 'deploy' }) {
         const fs = yield* FileSystem.FileSystem;
-        const written = (yield* outputsOf === undefined ? files : outputs(outputsOf)).map((file) => join(root, file));
+        const outputFiles = (yield* outputsOf === undefined ? files : outputs(outputsOf)).map((file) => join(root, file));
         const projectDir = join(root, project.data.root);
         const storeFile = join(projectDir, WebStoreItem.file);
-        const { archive, manifest } = yield* Effect.findFirstFilter(written.filter(ZipArchive.isFinished), (file) =>
-            ZipArchive.read(file, ExtensionManifest.file).pipe(
-                Effect.flatMap((bytes) => NxWorkspace.decode(ExtensionManifest.Json, `${file}/${ExtensionManifest.file}`)(new TextDecoder().decode(bytes))),
-                Effect.map((held) => ({ archive: file, manifest: held })),
+        const { archive, manifest } = yield* Effect.findFirstFilter(outputFiles.filter(ZipArchive.isFinished), (file) =>
+            ZipArchive.decode(ExtensionManifest.Json, file, ExtensionManifest.file).pipe(
+                Effect.map((extension) => ({ archive: file, manifest: extension })),
                 Effect.result,
             ),
         ).pipe(Effect.flatMap(Effect.fromOption(() => new Cause.NoSuchElementError(`${project.name}:${targetName} finds no ${ExtensionManifest.file} it takes in what its builds wrote`))));
-        const declared = yield* fs.readFileString(storeFile);
-        const stated = yield* NxWorkspace.decode(WebStoreItem.Json, storeFile, WebStoreItem.decodeOptions)(declared);
+        const text = yield* fs.readFileString(storeFile);
+        const item = yield* NxWorkspace.decode(WebStoreItem.Json, storeFile, WebStoreItem.decodeOptions)(text);
         const iconPath = yield* Effect.fromOption(Record.get(manifest.icons, '128'), () => new Cause.NoSuchElementError(`${archive} names no 128 icon, the store icon`));
         const [urls, stage] = yield* Effect.all([resolveUrls(projectDir), fs.makeTempDirectoryScoped()], { concurrency: 'unbounded' });
         const icon = join(stage, 'store-icon.png');
         yield* Effect.all([Effect.flatMap(HttpClient.get(urls.privacy), HttpClientResponse.filterStatusOk), Effect.flatMap(ZipArchive.read(archive, iconPath), (bytes) => fs.writeFile(icon, bytes))], { concurrency: 'unbounded' });
         const dashboard = yield* WebStoreDashboard.open;
-        yield* stated.itemId === undefined && dryRun ? Cause.done(`would create an item from ${archive} at ${dashboard.page.url}, write its ID to ${storeFile}, then set its listing and submit it for review`) : Effect.void;
+        yield* item.itemId === undefined && dryRun ? Cause.done(`would create an item from ${archive} at ${dashboard.page.url}, write its ID to ${storeFile}, then set its listing and submit it for review`) : Effect.void;
         const itemId =
-            stated.itemId ??
+            item.itemId ??
             (yield* dashboard.create(archive).pipe(
-                Effect.tap((created) => fs.writeFileString(storeFile, NxWorkspace.editJson(declared, [[['itemId'], created]], { getInsertionIndex: () => 0 }))),
+                Effect.tap((created) => fs.writeFileString(storeFile, NxWorkspace.editJson(text, [[['itemId'], created]], { getInsertionIndex: () => 0 }))),
                 Effect.tap((created) => Console.log(`created item ${created} from ${archive}, its ID written to ${storeFile}`)),
             ));
-        const { status, changes } = yield* dashboard.compare(itemId, { ...urls, item: stated, images: [...written, icon] }).pipe(Effect.catchReason('ExtensionError', 'Refused', ({ detail = '' }, error) => NxError.from({ _tag: 'Refused', detail }, storeFile)(error)));
-        yield* !Option.contains(status, 'Draft') && stated.itemId !== undefined && Array.isReadonlyArrayEmpty(changes) ? Cause.done(`${itemId} lists what ${storeFile} and the store images state, so nothing is submitted`) : Effect.void;
+        const { status, changes } = yield* dashboard.compare(itemId, { ...urls, item, images: [...outputFiles, icon] }).pipe(Effect.catchReason('ExtensionError', 'Refused', ({ detail = '' }, error) => NxError.from({ _tag: 'Refused', detail }, storeFile)(error)));
+        yield* !Option.contains(status, 'Draft') && item.itemId !== undefined && Array.isReadonlyArrayEmpty(changes) ? Cause.done(`${itemId} lists what ${storeFile} and the store images state, so nothing is submitted`) : Effect.void;
         yield* dryRun ? Cause.done([...changes.map(({ description }) => `would ${description}`), `would submit ${itemId} for review`].join('\n')) : Effect.void;
         yield* Stream.runForEach(dashboard.save(itemId, changes), (description) => Console.log(description));
         yield* Console.log(`submitted ${itemId} for review, ${Option.getOrElse(yield* dashboard.submit(), () => 'which states no status')}`);
@@ -61,4 +60,4 @@ const deploy = executor(
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { deploy };
+export { deployExecutor };

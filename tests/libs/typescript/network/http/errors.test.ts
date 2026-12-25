@@ -32,11 +32,11 @@ it.effect.each([
         const reporter = ErrorReporter.make(({ error }) => {
             MutableRef.update(reported, Array.append(error));
         });
-        const refused = HttpError.of(reason, 'https://app.example');
+        const httpError = HttpError.of(reason, 'https://app.example');
         const services = yield* Effect.context<never>().pipe(Effect.provide(ErrorReporter.layer([reporter])));
-        const handle = refused.pipe(Effect.fail, HttpEffect.toWebHandlerWith(services));
+        const handle = httpError.pipe(Effect.fail, HttpEffect.toWebHandlerWith(services));
         const response = yield* Effect.promise(() => handle(new Request('https://app.example/')));
         assert.deepStrictEqual([response.status, yield* Effect.promise(() => response.json())], [answer.status, answer]);
-        assert.deepStrictEqual(MutableRef.get(reported), reports ? [refused] : []);
+        assert.deepStrictEqual(MutableRef.get(reported), reports ? [httpError] : []);
     }),
 );

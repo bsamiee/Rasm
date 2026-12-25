@@ -34,12 +34,12 @@ describe('extension projects', () => {
     });
 
     it.for([
-        { case: 'holds sources alone', root: 'apps/marker', beside: undefined, delivered: DELIVERY },
-        { case: 'sits under the tests root', root: 'tests/marker', beside: undefined, delivered: [] },
-        { case: 'holds pytest files beside its manifest', root: 'apps/marker', beside: ['test_panel.py', PANEL_TEST], delivered: [] },
-        { case: 'holds benchmarks beside its manifest', root: 'apps/marker', beside: ['bench_render.py', RENDER_BENCHMARK], delivered: [] },
-    ] as const)('delivers $delivered of an extension that $case', async ({ root, beside, delivered }, { workspace }) => {
-        const graph = await workspace.write({ [join(root, 'blender_manifest.toml')]: manifest(), ...(beside !== undefined && { [join(root, beside[0])]: beside[1] }) }).graph(blender);
+        { case: 'holds sources alone', root: 'apps/marker', siblingFile: undefined, delivered: DELIVERY },
+        { case: 'sits under the tests root', root: 'tests/marker', siblingFile: undefined, delivered: [] },
+        { case: 'holds pytest files beside its manifest', root: 'apps/marker', siblingFile: ['test_panel.py', PANEL_TEST], delivered: [] },
+        { case: 'holds benchmarks beside its manifest', root: 'apps/marker', siblingFile: ['bench_render.py', RENDER_BENCHMARK], delivered: [] },
+    ] as const)('delivers $delivered of an extension that $case', async ({ root, siblingFile, delivered }, { workspace }) => {
+        const graph = await workspace.write({ [join(root, 'blender_manifest.toml')]: manifest(), ...(siblingFile !== undefined && { [join(root, siblingFile[0])]: siblingFile[1] }) }).graph(blender);
         const targets = graph.nodes['marker_tools']?.data.targets ?? {};
 
         expect(targets).toHaveProperty('pack');

@@ -171,12 +171,12 @@ struct SearchIndexTests {
 
     @Test func findsByMeaningBehindEveryMatchOfLetters() async throws {
         let meaning = try #require(
-            await SearchMeaning(SearchIndex(["Export Invoice", "Increase Font Size", "Bigger Text Files", "Close Window"], locale: Locale(identifier: "en")) { SearchableCandidate(title: $0) }))
+            await SearchMeaning(SearchIndex(["Export Invoice", "Larger Text", "Bigger Text Files", "Close Window"], locale: Locale(identifier: "en")) { SearchableCandidate(title: $0) }))
         let (near, spelled) = await (meaning.ranked("bigger text", limit: 2), meaning.ranked("bigger text", within: -1))
-        expectNoDifference(near, ["Bigger Text Files", "Increase Font Size"])
+        expectNoDifference(near, ["Bigger Text Files", "Larger Text"])
         expectNoDifference(spelled, ["Bigger Text Files"])
         let (others, all) = await (meaning.ranked("bigger text", limit: 1) { !$0.hasPrefix("Bigger") }, meaning.ranked("", limit: 1))
-        expectNoDifference(others, ["Increase Font Size"])
+        expectNoDifference(others, ["Larger Text"])
         expectNoDifference(all, ["Export Invoice"])
     }
 

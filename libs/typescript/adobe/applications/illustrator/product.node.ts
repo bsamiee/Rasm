@@ -1,10 +1,9 @@
 import { AdobeInstallation } from '@rasm/adobe-installation/installation';
 import type { AdobeProduct } from '@rasm/adobe-installation/product';
-import { ExtendScriptDeclarations } from '@rasm/extendscript/declarations';
+import { extendScriptDeclarations } from '@rasm/extendscript/declarations';
 import { ExtendScript } from '@rasm/extendscript/script';
 import type { ScriptRuntime } from '@rasm/extendscript/script-runtime.es5';
 import { Shortcut } from '@rasm/macos-automation/interface/shortcut';
-import { TypeScriptDeclarations } from '@rasm/object-model/typescript-declarations.node';
 import { SearchError } from '@rasm/search/errors';
 import { UxpManifest } from '@rasm/uxp/manifest';
 import { Array, Effect, FileSystem, Match, Number, Option, Path, Record, Schema, SchemaGetter, Struct } from 'effect';
@@ -26,7 +25,7 @@ const ShortcutEntry = Schema.Struct({ Modifiers: CodeUnit, Key: CodeUnit }).pipe
         decode: SchemaGetter.transform(({ Modifiers: bits, Key: code }) => {
             const modifiers = Struct.keys(MODIFIERS).filter((name) => (bits & MODIFIERS[name]) !== 0);
             const key = Number.sumAll(Array.map(modifiers, (name) => MODIFIERS[name])) === bits ? nameKey(code) : Option.none();
-            return Record.getSomes({ shortcut: Option.map(key, (held) => ({ key: held, modifiers })) });
+            return Record.getSomes({ shortcut: Option.map(key, (name) => ({ key: name, modifiers })) });
         }),
         encode: SchemaGetter.forbiddenEncoding,
     }),
@@ -50,27 +49,26 @@ const decodeShortcuts = Schema.decodeEffect(Dictionary.pipe(Schema.decodeTo(Sche
 
 const IllustratorProduct = {
     code: UxpManifest.hosts.AI.product,
-    declarations: Effect.fnUntraced(function* () {
-        const [{ dictionary }, { load }] = yield* Effect.all([AdobeInstallation, TypeScriptDeclarations]);
-        return yield* ExtendScriptDeclarations.read(yield* dictionary('Illustrator'), yield* load(ExtendScriptDeclarations.core));
-    }),
+    declarations: () => AdobeInstallation.use(({ dictionary }) => Effect.flatMap(dictionary('Illustrator'), (omv) => extendScriptDeclarations(omv))),
     tools: Effect.fnUntraced(function* (application: Pick<typeof AdobeInstallation.Application.Type, 'url' | 'urlSchemes' | 'version' | 'build' | 'channel'>) {
-        const [path, files, { tools }, chosen] = yield* Effect.all([Path.Path, FileSystem.FileSystem, AdobeInstallation, readIllustratorPreferences(application, ShortcutChoice)]);
+        const [path, files, { tools }, choices] = yield* Effect.all([Path.Path, FileSystem.FileSystem, AdobeInstallation, readIllustratorPreferences(application, ShortcutChoice)]);
         const presets = path.join(path.dirname(yield* path.fromFileUrl(application.url)), 'Presets.localized');
-        const selected = chosen.map(({ folder, preferences: { plugin } }) => path.join(plugin.KBSCShortcutFile.IsPreset ? path.join(presets, path.basename(folder), 'Keyboard Shortcuts') : folder, `${plugin.KBSCShortcutFile.FileName}.kys`));
-        const sets = yield* Effect.filter(selected, (file) => files.exists(file));
-        const decoded = yield* Effect.forEach(sets, (file) => Effect.flatMap(files.readFileString(file), decodeShortcuts));
-        return yield* tools(application, { stated: Array.flatMap(decoded, ({ Tools }) => Record.toEntries(Tools)) });
+        const setFiles = choices.map(({ folder, preferences: { plugin } }) => path.join(plugin.KBSCShortcutFile.IsPreset ? path.join(presets, path.basename(folder), 'Keyboard Shortcuts') : folder, `${plugin.KBSCShortcutFile.FileName}.kys`));
+        const sets = yield* Effect.filter(setFiles, (file) => files.exists(file));
+        const shortcutSets = yield* Effect.forEach(sets, (file) => Effect.flatMap(files.readFileString(file), decodeShortcuts));
+        return yield* tools(application, { overrides: Array.flatMap(shortcutSets, ({ Tools }) => Record.toEntries(Tools)) });
     }),
-    script: { compiler: new ExtendScript({ around: ({ app, UserInteractionLevel }: { readonly app: object; readonly UserInteractionLevel: { readonly DONTDISPLAYALERTS: unknown } }, body, runtime: typeof ScriptRuntime) => runtime.preserve(app, { userInteractionLevel: UserInteractionLevel.DONTDISPLAYALERTS }, body) }) },
+    script: {
+        compiler: new ExtendScript({ runBody: ({ app, UserInteractionLevel }: { readonly app: object; readonly UserInteractionLevel: { readonly DONTDISPLAYALERTS: unknown } }, body, runtime: typeof ScriptRuntime) => runtime.preserve(app, { userInteractionLevel: UserInteractionLevel.DONTDISPLAYALERTS }, body) }),
+    },
     server: {
         hosts: Array.map(Array.range(18_412, 18_422), (port) => Host.hostPortUnsafe(NetAddress.ipv4Loopback, port)),
         path: 'v1/mcp',
         headers: (application: Pick<typeof AdobeInstallation.Application.Type, 'url' | 'name' | 'channel' | 'version'>) =>
             readIllustratorPreferences(application, ServerToken).pipe(
-                Effect.flatMap((stated) =>
+                Effect.flatMap((folders) =>
                     Effect.fromOption(
-                        Array.findFirst(stated, ({ preferences: { plugin } }) => Option.fromUndefinedOr(plugin.AIMCPServer?.AuthToken)),
+                        Array.findFirst(folders, ({ preferences: { plugin } }) => Option.fromUndefinedOr(plugin.AIMCPServer?.AuthToken)),
                         SearchError.from({ _tag: 'Missing' }, `MCP server token in the preferences of ${application.name}`),
                     ),
                 ),

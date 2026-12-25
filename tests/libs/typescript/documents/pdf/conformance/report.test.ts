@@ -2,7 +2,7 @@ import { layer as nodeServices } from '@effect/platform-node/NodeServices';
 import { assert, describe, it, layer } from '@effect/vitest';
 import { PDF, PdfArray, PdfName, type PDFPage, PdfStream, rgb } from '@libpdf/core';
 import { ConformanceEngine } from '@rasm/pdf/conformance/engine';
-import { nativeConformanceEngine } from '@rasm/pdf/conformance/engine.node';
+import { NodeConformanceEngine } from '@rasm/pdf/conformance/engine.node';
 import { ConformanceReport } from '@rasm/pdf/conformance/report';
 import { PdfDocument } from '@rasm/pdf/document';
 import { Array, Effect, Layer, Option, Order, Struct } from 'effect';
@@ -21,7 +21,7 @@ const archive = Effect.map(
 
 describe.each([
     { engine: 'WebAssembly', provided: Layer.empty },
-    { engine: 'native', provided: Layer.provide(nativeConformanceEngine, nodeServices) },
+    { engine: 'native', provided: Layer.provide(NodeConformanceEngine, nodeServices) },
 ])('conformance on the $engine engine', ({ provided }) => {
     layer(provided)((suite) => {
         suite.effect(
@@ -159,9 +159,9 @@ describe('validation', () => {
             const judged = yield* Effect.forEach([open, locked], (document) =>
                 Effect.forEach(['2b', 'ua1', 'x4'] as const, (standard) => Effect.map(ConformanceReport.validate(document, standard), ({ findings }) => findings.filter(({ source }) => source !== 'kura').map(Struct.pick(['source', 'code', 'detail', 'pages'])))),
             );
-            const [expected = [], found = []] = judged;
+            const [expected = [], lockedFindings = []] = judged;
             const { compliant, findings } = yield* ConformanceReport.validate(yield* Effect.flatMap(archive, lock), '2b');
-            assert.deepStrictEqual(found, expected);
+            assert.deepStrictEqual(lockedFindings, expected);
             assert.deepStrictEqual([expected.every(Array.isReadonlyArrayNonEmpty), compliant, new Set(findings.map(Struct.get('source')))], [true, false, new Set(['kura'])]);
         }),
     );
@@ -183,7 +183,7 @@ describe('engine faults', () => {
                 const { reason } = yield* Effect.flip(ConformanceReport.convert(yield* samplePdf({}), '2b', { inkLimit: 99 }));
                 assert.deepStrictEqual(reason, { _tag: 'Failed', engine: 'kura', code: 64 });
             },
-            Effect.provide(Layer.provide(nativeConformanceEngine, nodeServices)),
+            Effect.provide(Layer.provide(NodeConformanceEngine, nodeServices)),
         ),
     );
 

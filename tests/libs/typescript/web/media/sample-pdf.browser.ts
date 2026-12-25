@@ -1,39 +1,27 @@
-import { PDF } from '@libpdf/core';
-import { Array } from 'effect';
+import { PDF, PdfArray, PdfDict, PdfName, PdfNumber, PdfString } from '@libpdf/core';
+import { Array, UndefinedOr } from 'effect';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const hex = (text: string) =>
-    Array.fromIterable(text)
-        .map((letter) => (letter.codePointAt(0) ?? 0).toString(16).padStart(4, '0'))
-        .join('');
-
-const stream = (content: string) => `<</Length ${content.length}>>stream\n${content}\nendstream`;
-
-const write = ({ pages, prefix = '', letters = {} }: { readonly pages: readonly string[]; readonly prefix?: string; readonly letters?: Readonly<Record<string, string>> }) => {
-    const mapped = Object.entries(letters).map(([code, letter]) => `<${(code.codePointAt(0) ?? 0).toString(16)}> <${hex(letter)}>`);
-    const objects = [
-        `<</Type/Catalog/Pages 2 0 R/PageLabels<</Nums[0<</S/D/P(${prefix})>>]>>>>`,
-        `<</Type/Pages/Count ${pages.length}/Kids[${pages.map((_, index) => `${5 + 2 * index} 0 R`).join(' ')}]>>`,
-        `<</Type/Font/Subtype/Type1/BaseFont/Helvetica/Encoding/WinAnsiEncoding${mapped.length === 0 ? '' : '/ToUnicode 4 0 R'}>>`,
-        stream(`/CIDInit /ProcSet findresource begin 12 dict begin begincmap /CMapName /Sample def /CMapType 2 def 1 begincodespacerange <00> <ff> endcodespacerange ${mapped.length} beginbfchar ${mapped.join(' ')} endbfchar endcmap end end`),
-        ...pages.flatMap((text, index) => [`<</Type/Page/Parent 2 0 R/MediaBox[0 0 300 200]/Resources<</Font<</F 3 0 R>>>>/Contents ${6 + 2 * index} 0 R>>`, stream(`BT /F 18 Tf 24 150 Td (${text}) Tj ET`)]),
-    ].map((body, index) => `${index + 1} 0 obj\n${body}\nendobj\n`);
-    const start = '%PDF-1.7\n';
-    const offsets = Array.scan(objects, start.length, (at, object) => at + object.length);
-    const size = objects.length + 1;
-    const table = offsets.slice(0, -1).map((at) => `${`${at}`.padStart(10, '0')} 00000 n \n`);
-    return new TextEncoder().encode(`${start}${objects.join('')}xref\n0 ${size}\n0000000000 65535 f \n${table.join('')}trailer\n<</Size ${size}/Root 1 0 R>>\nstartxref\n${offsets.at(-1)}\n%%EOF`);
-};
-
-const samplePdf = (content: Parameters<typeof write>[0]) => URL.createObjectURL(new Blob([write(content)], { type: 'application/pdf' }));
-
-const lockedPdf = async (password: string, content: Parameters<typeof write>[0]) => {
-    const document = await PDF.load(write(content));
-    document.setProtection({ userPassword: password, ownerPassword: password });
+const samplePdf = async ({ pages, prefix = '', numbered = true, letters = {}, password }: { readonly pages: readonly string[]; readonly prefix?: string; readonly numbered?: boolean; readonly letters?: Readonly<Record<string, string>>; readonly password?: string }) => {
+    const document = PDF.create();
+    document.getCatalog().set('PageLabels', PdfDict.of({ Nums: PdfArray.of(PdfNumber.of(0), PdfDict.of({ P: PdfString.fromString(prefix), ...(numbered && { S: PdfName.of('D') }) })) }));
+    const hex = (code: number, digits: number) => `<${code.toString(16).padStart(digits, '0')}>`;
+    const mappings = Array.range(0x20, 0x7e).map((code) => `${hex(code, 2)} ${hex((letters[String.fromCodePoint(code)] ?? '').codePointAt(0) ?? code, 4)}`);
+    const unicodeMap = document.createStream({}, new TextEncoder().encode(`begincmap 1 begincodespacerange <00> <ff> endcodespacerange ${mappings.length} beginbfchar ${mappings.join(' ')} endbfchar endcmap`));
+    const resolve = (ref: Parameters<PDF['getObject']>[0]) => document.getObject(ref);
+    pages.forEach((text) => {
+        const page = document.addPage({ width: 300, height: 200 });
+        page.drawText(text, { x: 24, y: 150, size: 18 });
+        const fonts = page.getResources().getDict('Font', resolve);
+        Array.fromIterable(fonts?.keys() ?? []).forEach((name) => {
+            fonts?.getDict(name.value, resolve)?.set('ToUnicode', unicodeMap);
+        });
+    });
+    UndefinedOr.map(password, (ownerPassword) => document.setProtection({ userPassword: ownerPassword, ownerPassword }));
     return URL.createObjectURL(new Blob([new Uint8Array(await document.save())], { type: 'application/pdf' }));
 };
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { lockedPdf, samplePdf };
+export { samplePdf };

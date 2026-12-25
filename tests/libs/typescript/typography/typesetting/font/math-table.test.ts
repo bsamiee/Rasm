@@ -1,7 +1,7 @@
 import { assert, it } from '@effect/vitest';
 import { MathConstant } from '@rasm/harfbuzz/types';
 import { sampleFont } from '@rasm/testing/sample-font';
-import { Fonts } from '@rasm/typesetting/fonts';
+import { FontLoader } from '@rasm/typesetting/font/loader';
 import { Array, Effect, Option, Record } from 'effect';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
@@ -31,25 +31,25 @@ const STATED = new Map([
 ]);
 
 const table = (constants: ReadonlyMap<number, number>) =>
-    Fonts.use((fonts) => fonts.open(sampleFont({ family: 'Stretchy', glyphs: GLYPHS, tables: { MATH: [1, 0, 10, 224, 306, ...Array.makeBy(107, (word) => constants.get(word) ?? 0), ...GLYPH_INFO, ...VARIANTS] } }))).pipe(Effect.flatMap((face) => Effect.fromOption(face.at().math())));
+    FontLoader.use((loader) => loader.open(sampleFont({ family: 'Stretchy', glyphs: GLYPHS, tables: { MATH: [1, 0, 10, 224, 306, ...Array.makeBy(107, (word) => constants.get(word) ?? 0), ...GLYPH_INFO, ...VARIANTS] } }))).pipe(Effect.flatMap((face) => Effect.fromOption(face.at().math())));
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-it.layer(Fonts.layer, { excludeTestServices: true })('MathTable', (methods) => {
+it.layer(FontLoader.layer, { excludeTestServices: true })('MathTable', (methods) => {
     methods.effect(
         'reads no math table from a face lacking MATH',
         Effect.fnUntraced(function* () {
-            assert.deepStrictEqual((yield* Fonts.use((fonts) => fonts.open(sampleFont()))).at().math(), Option.none());
+            assert.deepStrictEqual((yield* FontLoader.use((loader) => loader.open(sampleFont()))).at().math(), Option.none());
         }),
     );
 
     methods.effect.each([
-        { stated: STATED, constants: { SCRIPT_PERCENT_SCALE_DOWN: 0.8, SCRIPT_SCRIPT_PERCENT_SCALE_DOWN: 0.6, DELIMITED_SUB_FORMULA_MIN_HEIGHT: 1.3, DISPLAY_OPERATOR_MIN_HEIGHT: 1.5, AXIS_HEIGHT: 0.25, FRACTION_RULE_THICKNESS: 0.04, RADICAL_KERN_AFTER_DEGREE: -0.28, RADICAL_DEGREE_BOTTOM_RAISE_PERCENT: 0.6 } },
-        { stated: new Map(), constants: { SCRIPT_PERCENT_SCALE_DOWN: 0.71, SCRIPT_SCRIPT_PERCENT_SCALE_DOWN: 0.5041 } },
+        { words: STATED, constants: { SCRIPT_PERCENT_SCALE_DOWN: 0.8, SCRIPT_SCRIPT_PERCENT_SCALE_DOWN: 0.6, DELIMITED_SUB_FORMULA_MIN_HEIGHT: 1.3, DISPLAY_OPERATOR_MIN_HEIGHT: 1.5, AXIS_HEIGHT: 0.25, FRACTION_RULE_THICKNESS: 0.04, RADICAL_KERN_AFTER_DEGREE: -0.28, RADICAL_DEGREE_BOTTOM_RAISE_PERCENT: 0.6 } },
+        { words: new Map(), constants: { SCRIPT_PERCENT_SCALE_DOWN: 0.71, SCRIPT_SCRIPT_PERCENT_SCALE_DOWN: 0.5041 } },
     ] as const)(
         'reads MATH constants as em fractions and percents as ratios, null script percents falling back to MathML Core $constants.SCRIPT_PERCENT_SCALE_DOWN',
-        Effect.fnUntraced(function* ({ stated, constants }) {
-            assert.deepStrictEqual((yield* table(stated)).constants, { ...Record.map(MathConstant, () => 0), ...constants });
+        Effect.fnUntraced(function* ({ words, constants }) {
+            assert.deepStrictEqual((yield* table(words)).constants, { ...Record.map(MathConstant, () => 0), ...constants });
         }),
     );
 

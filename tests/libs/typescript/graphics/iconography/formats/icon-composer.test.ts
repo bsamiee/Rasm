@@ -52,13 +52,13 @@ layer(Layer.provide(Resvg.layer(), layerPosix), { excludeTestServices: true })('
     );
 
     it.each([
-        { read: 'srgb:0.25,0.5,0.75,0.8', written: 'srgb:0.25,0.5,0.75,0.8' },
-        { read: 'display-p3:1,0,0,1', written: 'display-p3:1,0,0,1' },
-        { read: 'extended-srgb:1.5,-0.2,0,1', written: 'extended-srgb:1.5,-0.2,0,1' },
-        { read: 'gray:0.5,0.75', written: 'srgb:0.5,0.5,0.5,0.75' },
-        { read: 'extended-gray:1.2,1', written: 'extended-srgb:1.2,1.2,1.2,1' },
-    ] as const)('reads the color $read and writes $written, the narrowest space that holds it', ({ read, written }) => {
-        assert.strictEqual(Schema.encodeSync(IconComposer.Color)(Schema.decodeSync(IconComposer.Color)(read)), written);
+        { input: 'srgb:0.25,0.5,0.75,0.8', output: 'srgb:0.25,0.5,0.75,0.8' },
+        { input: 'display-p3:1,0,0,1', output: 'display-p3:1,0,0,1' },
+        { input: 'extended-srgb:1.5,-0.2,0,1', output: 'extended-srgb:1.5,-0.2,0,1' },
+        { input: 'gray:0.5,0.75', output: 'srgb:0.5,0.5,0.5,0.75' },
+        { input: 'extended-gray:1.2,1', output: 'extended-srgb:1.2,1.2,1.2,1' },
+    ] as const)('reads the color $input and writes $output, the narrowest space that holds it', ({ input, output }) => {
+        assert.strictEqual(Schema.encodeSync(IconComposer.Color)(Schema.decodeSync(IconComposer.Color)(input)), output);
     });
 
     it('writes each missing component of a color as zero', () => {

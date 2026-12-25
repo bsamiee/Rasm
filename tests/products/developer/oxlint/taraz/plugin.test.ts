@@ -31,16 +31,16 @@ const paths = await Array.fromAsync(glob('rules/**/*.test.ts', { cwd: import.met
 await Promise.all(paths.map((path) => import(join(import.meta.dirname, path))));
 
 const samples = suites.flatMap(([rule, cases, { everywhere = false } = {}]) => {
-    const written = Sample.read(rule, cases);
-    return [...written, ...(everywhere ? [] : written.flatMap(Sample.foreign))];
+    const ruleSamples = Sample.read(rule, cases);
+    return [...ruleSamples, ...(everywhere ? [] : ruleSamples.flatMap(Sample.foreign))];
 });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const lint = async (given: readonly Sample[], flags: readonly string[]) => {
+const lint = async (batch: readonly Sample[], flags: readonly string[]) => {
     await using folder = await mkdtempDisposable(join(tmpdir(), 'oxlint-samples-'));
-    const files = given.map((sample, position) => ({ sample, file: join(sample.rule, `${position}-${basename(sample.test.filename ?? 'sample.ts')}`) }));
-    const rules = [...new Set(given.map(({ rule }) => rule))];
+    const files = batch.map((sample, position) => ({ sample, file: join(sample.rule, `${position}-${basename(sample.test.filename ?? 'sample.ts')}`) }));
+    const rules = [...new Set(batch.map(({ rule }) => rule))];
     const configured = files.flatMap(({ file, sample: { rule, test } }) => (test.options === undefined ? [] : [{ files: [file], rules: { [`taraz/${rule}`]: ['warn', ...test.options] } }]));
     const overrides = [...rules.map((rule) => ({ files: [`${rule}/**`], rules: { [`taraz/${rule}`]: 'warn' } })), ...configured];
     await Promise.all(rules.map((rule) => mkdir(join(folder.path, rule))));
@@ -49,23 +49,23 @@ const lint = async (given: readonly Sample[], flags: readonly string[]) => {
     execFile(process.execPath, [OXLINT, '--config=config.json', '--disable-nested-config', '--threads=1', '--format=json', ...flags, '.'], { cwd: folder.path, maxBuffer: Infinity }, (_error, stdout) => {
         resolve(stdout);
     });
-    const found = Map.groupBy(Schema.decodeSync(Report)(await promise).diagnostics, ({ filename }) => filename);
-    return await Promise.all(files.map(async ({ file, sample }) => ({ sample, codes: (found.get(file) ?? []).map(({ code }) => code), text: await readFile(join(folder.path, file), 'utf-8') })));
+    const byFile = Map.groupBy(Schema.decodeSync(Report)(await promise).diagnostics, ({ filename }) => filename);
+    return await Promise.all(files.map(async ({ file, sample }) => ({ sample, codes: (byFile.get(file) ?? []).map(({ code }) => code), text: await readFile(join(folder.path, file), 'utf-8') })));
 };
 
-const reported = (given: Sample, codes: readonly unknown[]) => [`${given.rule} ${given.test.name}`, codes] as const;
+const describeResult = (sample: Sample, codes: readonly unknown[]) => [`${sample.rule} ${sample.test.name}`, codes] as const;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
 it('reports the same samples in Oxlint', { timeout: 60_000 }, async () => {
-    const found = await lint(samples, []);
+    const results = await lint(samples, []);
 
-    expect(Object.fromEntries(found.map(({ sample, codes }) => reported(sample, codes)))).toStrictEqual(Object.fromEntries(samples.map((sample) => reported(sample, Array.from({ length: sample.reports }).fill(`taraz(${sample.rule})`)))));
+    expect(Object.fromEntries(results.map(({ sample, codes }) => describeResult(sample, codes)))).toStrictEqual(Object.fromEntries(samples.map((sample) => describeResult(sample, Array.from({ length: sample.reports }).fill(`taraz(${sample.rule})`)))));
 });
 
 it('keeps each comment of the code it fixes', { timeout: 60_000 }, async () => {
-    const commented = samples.filter(({ reports }) => reports > 0).map(({ test, ...sample }) => ({ ...sample, test: { ...test, code: test.code.replaceAll(TOKENS, (token, position: number) => `${token}/*${position}*/`) } }));
-    const fixed = await lint(commented, ['--fix-suggestions']);
+    const commentedSamples = samples.filter(({ reports }) => reports > 0).map(({ test, ...sample }) => ({ ...sample, test: { ...test, code: test.code.replaceAll(TOKENS, (token, position: number) => `${token}/*${position}*/`) } }));
+    const results = await lint(commentedSamples, ['--fix-suggestions']);
 
-    expect(fixed.flatMap(({ sample: { rule, test }, text }) => [...new Set(test.code.match(COMMENTS)).difference(new Set(text.match(COMMENTS)))].map((comment) => `${rule} ${test.name}: ${comment}`))).toStrictEqual([]);
+    expect(results.flatMap(({ sample: { rule, test }, text }) => [...new Set(test.code.match(COMMENTS)).difference(new Set(text.match(COMMENTS)))].map((comment) => `${rule} ${test.name}: ${comment}`))).toStrictEqual([]);
 });

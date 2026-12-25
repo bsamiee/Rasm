@@ -6,10 +6,11 @@ import { openCase } from '@rasm/testing/web/open-case';
 import { scanAccessibility } from '@rasm/testing/web/scan-accessibility';
 import { LocaleProvider } from '@rasm/web-ui/localization';
 import { AppShell } from '@rasm/web-ui/navigation/app-shell';
-import { Effect, Layer, Schema } from 'effect';
+import { Effect, Layer, MutableRef, Schema } from 'effect';
 import { AtomRegistry } from 'effect/reactivity';
 import { Route, Router, UiSchema } from 'effect/ui';
 import { BrowserHost, Html } from 'effect/ui/html';
+import { vi } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 import { AppShellCases } from '#/navigation/app-shell.cases';
 
@@ -29,6 +30,25 @@ const Album = Html.component({ name: 'Album', model: Schema.Struct({ page: Page,
 });
 
 const openShell = (state: keyof typeof AppShellCases, width = 900, height = 700) => openCase(AppShellCases[state], { width, height, tag: 'div' });
+
+const openShellThen = Effect.fnUntraced(function* <A>(state: keyof typeof AppShellCases, act: () => A) {
+    const { promise, resolve } = Promise.withResolvers<A>();
+    const observer = yield* Effect.acquireRelease(
+        Effect.sync(
+            () =>
+                new MutationObserver(() => {
+                    (document.querySelector('[data-app-shell]') === null ? [] : [act]).forEach((first) => {
+                        observer.disconnect();
+                        resolve(first());
+                    });
+                }),
+        ),
+        (watching) => Effect.sync(() => watching.disconnect()),
+    );
+    observer.observe(document.body, { childList: true, subtree: true });
+    yield* openShell(state, 400, 500);
+    return yield* Effect.promise(() => promise);
+});
 
 const sheets = page.getByRole('navigation', { name: 'Sheets', includeHidden: true });
 
@@ -155,18 +175,29 @@ it.live(
 );
 
 it.live(
-    'stops a linked heading below the bar that stays, by the whole height of that bar',
+    'stops a linked heading below the bar that stays, by the whole height of that bar, and follows a bar that grows with no loop of measures',
     Effect.fnUntraced(function* () {
+        const signal = yield* Effect.abortSignal;
+        const reportLoop = vi.fn<(event: ErrorEvent) => void>();
+        globalThis.addEventListener('error', reportLoop, { signal });
         yield* openShell('pinned');
         const roof = page.getByRole('link', { name: 'Roof' });
         const bar = roof.element().closest('[data-pinned]');
-        assert(bar !== null);
+        assert(bar instanceof HTMLElement);
         yield* click(roof);
         const heading = page.getByRole('heading', { name: 'Roof' });
         yield* Effect.promise(() => expect.element(heading).toHaveFocus());
         yield* Effect.promise(() => expect.poll(() => heading.element().getBoundingClientRect().top - bar.getBoundingClientRect().bottom).toBeGreaterThanOrEqual(-1));
 
-        expect(Number.parseFloat(document.documentElement.style.scrollPaddingBlockStart)).toBeCloseTo(bar.getBoundingClientRect().height, 0);
+        const measuresBar = () => expect.poll(() => Number.parseFloat(document.documentElement.style.scrollPaddingBlockStart) - bar.getBoundingClientRect().height).toBeCloseTo(0, 0);
+        yield* Effect.promise(measuresBar);
+
+        yield* Effect.promise(() => page.viewport(900, 2400));
+        bar.style.paddingBlock = '40px';
+        yield* Effect.promise(measuresBar);
+        yield* Effect.promise(() => expect.poll(() => Math.round(sheets.element().getBoundingClientRect().height)).toBe(Math.round(2400 - bar.getBoundingClientRect().height)));
+
+        expect(reportLoop).not.toHaveBeenCalled();
     }),
 );
 
@@ -210,6 +241,57 @@ it.live(
 
         yield* Effect.sync(() => scrollBy({ top: 200, behavior: 'instant' }));
         yield* Effect.promise(() => expect.poll(() => sheets.element().matches('[data-away]')).toBe(true));
+    }),
+);
+
+it.live(
+    'lets its bar leave by a scroll in the task the page first stands in',
+    Effect.fnUntraced(function* () {
+        const above = yield* attachElement('div');
+        above.style.blockSize = '2000px';
+        scrollTo({ top: 600, behavior: 'instant' });
+        const isAway = yield* openShellThen('bar', () => {
+            scrollBy({ top: 200, behavior: 'instant' });
+            document.dispatchEvent(new Event('scroll'));
+            return sheets.element().matches('[data-away]');
+        });
+
+        expect(isAway).toBe(true);
+    }),
+);
+
+it.live(
+    'follows a link of its own pages pressed in the task the page first stands in',
+    Effect.fnUntraced(function* () {
+        const isTaken = yield* openShellThen('bar', () => {
+            const taken = MutableRef.make(false);
+            document.addEventListener(
+                'click',
+                (event) => {
+                    MutableRef.set(taken, event.defaultPrevented);
+                    event.preventDefault();
+                },
+                { once: true },
+            );
+            page.getByRole('link', { name: 'Sections', exact: true })
+                .element()
+                .dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+            return MutableRef.get(taken);
+        });
+
+        expect(isTaken).toBe(true);
+
+        yield* Effect.promise(() => expect.element(page.getByRole('heading', { name: 'Sections' })).toBeVisible());
+    }),
+);
+
+it.live(
+    'keeps room for the bar that stays from the task the page first stands in',
+    Effect.fnUntraced(function* () {
+        const { padding, height } = yield* openShellThen('pinned', () => ({ padding: Number.parseFloat(document.documentElement.style.scrollPaddingBlockStart), height: document.querySelector('[data-pinned]')?.getBoundingClientRect().height ?? 0 }));
+
+        expect(height).toBeGreaterThan(0);
+        expect(padding).toBeCloseTo(height, 0);
     }),
 );
 

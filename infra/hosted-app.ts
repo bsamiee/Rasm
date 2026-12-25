@@ -16,12 +16,12 @@ class HostedApp extends Data.Class<{ readonly root: string; readonly app: App }>
             Effect.map((config) => new HostedApp({ root: dirname(file), app: config.default })),
         );
 
-    static readonly webhooks = Effect.fnUntraced(function* (files: readonly string[]) {
+    static readonly readWebhooks = Effect.fnUntraced(function* (files: readonly string[]) {
         const apps = yield* Effect.forEach(files, HostedApp.load, { concurrency: 'unbounded' });
         return yield* Effect.all(Record.fromEntries(apps.flatMap(({ app }) => Record.collect(app.webhookUrls, (variable, url) => [variable, Effect.fromOption(url, () => new Cause.NoSuchElementError(`${app.name} declares no domain for ${variable}`))] as const))));
     });
 
-    cloudflareStack(environment: keyof typeof App.environments, infrastructure: string) {
+    createCloudflareStack(environment: keyof typeof App.environments, infrastructure: string) {
         const { app, root } = this;
         return {
             name: `${app.resourceName(environment)}.cloudflare`,
@@ -33,7 +33,7 @@ class HostedApp extends Data.Class<{ readonly root: string; readonly app: App }>
         };
     }
 
-    containerStack(engine: DockerHost['engine'], outputs: readonly string[]) {
+    createContainerStack(engine: DockerHost['engine'], outputs: readonly string[]) {
         const { app } = this;
         const environment = 'preview';
         const name = app.resourceName(environment);

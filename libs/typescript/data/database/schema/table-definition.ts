@@ -27,9 +27,9 @@ class TableDefinition extends Data.Class<{
 }> {
     static readonly ReferentialAction = ReferentialAction;
 
-    readonly #named = new Map(this.columns.map((column) => [column.name, column]));
+    readonly #columnsByName = new Map(this.columns.map((column) => [column.name, column]));
     column(name: string) {
-        return Option.fromUndefinedOr(this.#named.get(name));
+        return Option.fromUndefinedOr(this.#columnsByName.get(name));
     }
 }
 

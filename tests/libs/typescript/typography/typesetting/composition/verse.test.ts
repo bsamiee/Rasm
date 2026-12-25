@@ -1,7 +1,7 @@
 import { assert, it } from '@effect/vitest';
 import { sampleFont } from '@rasm/testing/sample-font';
 import { Verse } from '@rasm/typesetting/composition/verse';
-import { Fonts } from '@rasm/typesetting/fonts';
+import { FontLoader } from '@rasm/typesetting/font/loader';
 import { Paragraph } from '@rasm/typesetting/paragraph';
 import { type Array, Effect, Option } from 'effect';
 
@@ -17,14 +17,14 @@ const FONT = sampleFont({
 const LAYOUTS = [{ gap: 4 }, { indent: 4 }] as const;
 
 const verseOf = Effect.fnUntraced(function* (texts: Array.NonEmptyReadonlyArray<string>, measure: number, layouts: (typeof Verse.Options)['Encoded']['layouts'] = LAYOUTS) {
-    const face = yield* Fonts.use((fonts) => fonts.open(FONT));
+    const face = yield* FontLoader.use((loader) => loader.open(FONT));
     const hemistichs = yield* Effect.forEach(texts, (text) => Paragraph.of(text, { families: [[face]], character: { size: 8 }, paragraph: { spacing: { word: { max: 2 } } } }));
     return Verse.of(hemistichs, { measure, layouts });
 });
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-it.layer(Fonts.layer, { excludeTestServices: true })('Verse', (methods) => {
+it.layer(FontLoader.layer, { excludeTestServices: true })('Verse', (methods) => {
     methods.effect.each([
         {
             measure: 40,

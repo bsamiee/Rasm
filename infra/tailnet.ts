@@ -5,8 +5,6 @@ import { Acl, DeviceKey, DnsConfiguration, getDevices, getUsers, Service, Tailne
 import { Cause, Effect, Record, Struct } from 'effect';
 import type { Inventory } from '#/inventory';
 
-// --- [VALUES] --------------------------------------------------------------------------
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const configureTailnet = Effect.fnUntraced(function* ({ serverTags, tailscaleServices, repository, webhooks }: Pick<Inventory, 'serverTags' | 'tailscaleServices'> & { readonly repository: string; readonly webhooks: Record.ReadonlyRecord<string, URL> }) {

@@ -22,6 +22,7 @@ internal import Testing
             setpgid(0, 0)
             let command = try ExitCommand("/bin/sh", arguments: ["-c", #"echo ran > "$0""#, path])
             kill(0, SIGKILL)
+            pause()
             try command.cancel()
         }
         let chunks = reading.descriptor.chunks()

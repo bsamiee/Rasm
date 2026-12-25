@@ -54,10 +54,10 @@ const drawPerson = <Msg>(h: Localized<Msg>, { name, src, seed = name, presence, 
     const accessibility = decorative ? ({ 'aria-hidden': 'true' } as const) : ({ role: 'img', 'aria-label': name } as const);
     return decorate(h[tag], 'avatar', { ...styleOptions, shape }).children(
         h.span
-            .attrs({ part: 'portrait', ...accessibility })
+            .attrs({ class: 'part-portrait', ...accessibility })
             .style({ '--avatar-hue': `${(Hash.string(seed) >>> 0) % 360}` })
-            .children(h.span.attrs({ part: 'initials', 'aria-hidden': 'true' }).children(getInitials(name, h.reads.locale)), src === undefined ? undefined : h.span.attr('part', 'picture').style({ backgroundImage: `url("${src.replaceAll(/[\n\f\r"\\]/gv, (character) => encodeURIComponent(character))}")` })),
-        presence === undefined ? undefined : h.span.attrs({ part: 'presence', 'data-state': presence, role: 'img', 'aria-label': text[presence] }),
+            .children(h.span.attrs({ class: 'part-initials', 'aria-hidden': 'true' }).children(getInitials(name, h.reads.locale)), src === undefined ? undefined : h.span.class('part-picture').style({ backgroundImage: `url("${src.replaceAll(/[\n\f\r"\\]/gv, (character) => encodeURIComponent(character))}")` })),
+        presence === undefined ? undefined : h.span.attrs({ class: 'part-presence', 'data-state': presence, role: 'img', 'aria-label': text[presence] }),
     );
 };
 
@@ -68,7 +68,9 @@ const drawPeople = <Msg>(h: Localized<Msg>, { label, people, total = people.leng
         .attrs({ role: 'list', 'aria-label': label })
         .children(
             people.map((person, index) => drawPerson(h, person, 'li', false).key(`${index}`)),
-            hiddenCount > 0 ? decorate(h.li.key('remaining'), 'avatar').children(h.span.attrs({ part: 'portrait', role: 'img', 'aria-label': text.formatRemaining(hiddenCount) }).children(h.span.attrs({ part: 'initials', 'aria-hidden': 'true' }).children(text.remainingCount(hiddenCount)))) : undefined,
+            hiddenCount > 0
+                ? decorate(h.li.key('remaining').class('part-remaining'), 'avatar').children(h.span.attrs({ class: 'part-portrait', role: 'img', 'aria-label': text.formatRemaining(hiddenCount) }).children(h.span.attrs({ class: 'part-initials', 'aria-hidden': 'true' }).children(text.remainingCount(hiddenCount))))
+                : undefined,
         );
 };
 

@@ -5,12 +5,17 @@ import { defineRules } from '#/define-rules';
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const isAssertion = Node.is('TSAsExpression', 'TSTypeAssertion');
-const chained = (node: ESTree.TSAsExpression | ESTree.TSTypeAssertion) => !Node.isConst(node.typeAnnotation) && isAssertion(node.expression) && !isAssertion(node.parent) && { node, messageId: 'chain' as const };
+const checkAssertion = (node: ESTree.TSAsExpression | ESTree.TSTypeAssertion) => !Node.isConst(node.typeAnnotation) && isAssertion(node.expression) && !isAssertion(node.parent) && { node, messageId: 'chain' as const };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const annotations = defineRules(import.meta.url, {
-    'no-chained-assertion': { type: 'problem', description: 'Report a sequence of type assertions on a single value', messages: { chain: 'An intermediate assertion hides the original type. Check the value at its boundary or correct the receiving type' }, check: { TSAsExpression: chained, TSTypeAssertion: chained } },
+    'no-chained-assertion': {
+        type: 'problem',
+        description: 'Report a sequence of type assertions on a single value',
+        messages: { chain: 'An intermediate assertion hides the original type. Check the value at its boundary or correct the receiving type' },
+        check: { TSAsExpression: checkAssertion, TSTypeAssertion: checkAssertion },
+    },
     'no-erased-literal': {
         type: 'problem',
         description: 'Preserve the inferred fields of a local literal',

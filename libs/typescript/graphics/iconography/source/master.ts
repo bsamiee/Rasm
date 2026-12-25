@@ -47,12 +47,12 @@ class Master extends Schema.Class<Master, { readonly brand: unique symbol }>('Ma
     static readonly parse = (input: string | Uint8Array, { sourcePath = Option.none(), opticalSize = Option.none() }: Partial<Pick<Master, 'sourcePath' | 'opticalSize'>> = {}): Result.Result<Master, IconographyError> =>
         Result.gen(function* () {
             const subject = Option.getOrElse(sourcePath, () => 'svg');
-            const malformed = IconographyError.from({ _tag: 'Malformed', format: 'svg' }, subject);
+            const malformedError = IconographyError.from({ _tag: 'Malformed', format: 'svg' }, subject);
             const root = yield* Xml.parse(input, { namespaces: 'strict' }).pipe(
-                Result.mapError(malformed),
+                Result.mapError(malformedError),
                 Result.filterOrFail(
                     ({ namespace, localName }) => namespace === NAMESPACE && localName === 'svg',
-                    () => malformed(),
+                    () => malformedError(),
                 ),
             );
             const attribute = <A>(name: string, decode: (raw: string) => Result.Result<A, Schema.SchemaError>) => Result.transposeMapOption(Record.get(root.attributes, name), (value) => Result.mapError(decode(value), IconographyError.from({ _tag: 'Attribute', name, value }, subject)));
@@ -73,7 +73,7 @@ class Master extends Schema.Class<Master, { readonly brand: unique symbol }>('Ma
     }
     get colors(): { readonly current: boolean; readonly fixed: readonly string[] } {
         const declarations = describeElements(this).flatMap(({ element, paints }) => (element.localName === 'style' ? CssPaints.ofStyles(Xml.text(element), 'stylesheet').declarations : paints));
-        return { current: declarations.some(({ painted, fixed }) => painted.length > fixed.length), fixed: Array.dedupe(declarations.flatMap(({ fixed }) => fixed.map((node) => generate(node)))) };
+        return { current: declarations.some(({ colors, fixed }) => colors.length > fixed.length), fixed: Array.dedupe(declarations.flatMap(({ fixed }) => fixed.map((node) => generate(node)))) };
     }
 
     get findings(): readonly (typeof Finding.Type)[] {
@@ -106,9 +106,8 @@ class Master extends Schema.Class<Master, { readonly brand: unique symbol }>('Ma
         return Option.flatMap(Transform.viewport(this.viewBox, size, Option.getOrUndefined(this.preserveAspectRatio)), (viewport) => viewport.inverse());
     }
 
-    canvas(dpi = Length.of(1, 'in').to('px')): { readonly viewBox: Box; readonly size: Box['size'] } {
-        const scaled = Option.map((length: typeof Length.Css.Type) => (length._tag === 'Length' && length.unit !== 'px' ? Length.of(length.to('in') * dpi, 'px') : length));
-        const size = Option.getOrElse(Length.natural({ width: scaled(this.width), height: scaled(this.height), viewBox: Option.some(this.viewBox) }), () => this.viewBox.size);
+    canvas(dpi?: number): { readonly viewBox: Box; readonly size: Box['size'] } {
+        const size = Option.getOrElse(Length.natural({ width: this.width, height: this.height, viewBox: Option.some(this.viewBox) }, dpi), () => this.viewBox.size);
         return { size, viewBox: Option.match(this.design(size), { onNone: () => this.viewBox, onSome: (matrix) => Box.make({ x: 0, y: 0, ...size }).transform(matrix) }) };
     }
 
@@ -117,9 +116,9 @@ class Master extends Schema.Class<Master, { readonly brand: unique symbol }>('Ma
     }
 
     normalize(): Result.Result<Master, IconographyError> {
-        const repainted = Record.map((value: string, name) => Option.match(CssPaints.ofAttribute(name, value), { onNone: () => value, onSome: (paints) => paints.toCurrentColor(isPaintAttribute) }));
+        const normalizePaints = Record.map((value: string, name) => Option.match(CssPaints.ofAttribute(name, value), { onNone: () => value, onSome: (paints) => paints.toCurrentColor(isPaintAttribute) }));
         const viewBox = this.viewBox.toViewBox();
-        return this.#rewrite({ plugins: [mapAttributes('normalizePaints', (attributes, isRoot) => ({ ...(isRoot && { viewBox }), ...(String.hasNonWhitespace(attributes['class'] ?? '') ? attributes : repainted(attributes)) }))] });
+        return this.#rewrite({ plugins: [mapAttributes('normalizePaints', (attributes, isRoot) => ({ ...(isRoot && { viewBox }), ...(String.hasNonWhitespace(attributes['class'] ?? '') ? attributes : normalizePaints(attributes)) }))] });
     }
 
     #rewrite({ plugins = [], ...config }: Config): Result.Result<Master, IconographyError> {

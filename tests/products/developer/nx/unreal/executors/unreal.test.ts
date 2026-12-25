@@ -5,7 +5,7 @@ import { basename, dirname, join } from 'node:path';
 import { platform } from 'node:process';
 import { ZipFile } from 'node:zlib';
 import plugin from '@rasm/nx-unreal';
-import { unreal } from '@rasm/nx-unreal/executors/unreal/executor';
+import { unrealExecutor } from '@rasm/nx-unreal/executors/unreal/executor';
 import { matchError } from '@rasm/testing-nx/match-error';
 import { Workspace } from '@rasm/testing-nx/workspace';
 import { Formatter, Record, Schema } from 'effect';
@@ -44,7 +44,7 @@ const it = Workspace.it
             })
             .write(files)
             .graph(plugin, { outputPath: output('{projectName}') });
-        return workspace.execute(unreal, { graph, project, target });
+        return workspace.execute(unrealExecutor, { graph, project, target });
     })
     .extend('editing', ({ workspace }) => (state?: string, exitCode = 0) => {
         const report = state === undefined ? '' : `printf %s '${Formatter.formatJson({ tests: [{ fullTestPath: 'Marker.Lights', state }] })}' > "$reports/index.json"\n`;
@@ -151,14 +151,14 @@ describe('install', () => {
         vi.stubEnv('CALLER_PLATFORM', platform);
         vi.stubEnv('BOATPARTY_HAND_BACK', commands);
         await running('install', { 'Game/Plugins/Marker/Removed.txt': 'earlier', [join(packaged, 'Binaries/Mac/Marker.dylib')]: 'library' });
-        const kept = existsSync(join(workspace.root, 'Game/Plugins/Marker/Removed.txt'));
+        const isUntouched = existsSync(join(workspace.root, 'Game/Plugins/Marker/Removed.txt'));
 
         workspace.commands({ boatparty: 'test -d kept/"$2" && mkdir -p "$(dirname "$3")" && mv kept/"$2" "$3"' }).write({ [join('kept', packaged, 'Binaries/Mac/Marker.dylib')]: 'fetched' });
         workspace.committed();
         execFileSync(...workspace.spawned('sh', [commands]));
 
-        expect({ kept, placed: Record.map({ library: 'Binaries/Mac/Marker.dylib', ignored: '.gitignore' }, (file) => readFileSync(join(workspace.root, 'Game/Plugins/Marker', file), 'utf-8')), removed: existsSync(join(workspace.root, 'Game/Plugins/Marker/Removed.txt')) }).toStrictEqual({
-            kept: true,
+        expect({ isUntouched, placed: Record.map({ library: 'Binaries/Mac/Marker.dylib', ignored: '.gitignore' }, (file) => readFileSync(join(workspace.root, 'Game/Plugins/Marker', file), 'utf-8')), removed: existsSync(join(workspace.root, 'Game/Plugins/Marker/Removed.txt')) }).toStrictEqual({
+            isUntouched: true,
             placed: { library: 'fetched', ignored: '*\n' },
             removed: false,
         });

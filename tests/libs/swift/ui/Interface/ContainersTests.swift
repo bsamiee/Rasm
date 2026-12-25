@@ -77,7 +77,7 @@ struct ContainersTests {
         #expect(limited.label.maxX <= 228 && limited.label.height > 24)
         expectNoDifference(limited.control.minX, 240)
         let stacked = try frames(ofRow: label, control: 60, contentLimit: nil)
-        expectNoDifference(stacked.control.minX, 0)
+        expectNoDifference(stacked.control.minX, stacked.label.minX)
         #expect(stacked.control.minY >= stacked.label.maxY)
     }
 

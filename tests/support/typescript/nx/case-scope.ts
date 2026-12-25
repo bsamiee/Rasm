@@ -51,7 +51,7 @@ const ambient = state(
         () => undefined,
     ),
 );
-const copied = (environment: NodeJS.ProcessEnv): NodeJS.ProcessEnv => new Proxy({ ...environment }, { set: (held, name, value) => Reflect.set(held, name, String(value)) });
+const copied = (environment: NodeJS.ProcessEnv): NodeJS.ProcessEnv => new Proxy({ ...environment }, { set: (target, name, value) => Reflect.set(target, name, String(value)) });
 
 const file: Scope = { root: CHECKOUT, environment: ambient, stubbed: new Map(), started: 0 };
 const current = () => cases.getStore() ?? file;
@@ -80,8 +80,8 @@ const CaseScope = {
     },
     printed: ({ output }: Scope) =>
         Option.fromUndefinedOr(output).pipe(
-            Option.filter((at) => existsSync(at)),
-            Option.map((at) => readFileSync(at, 'utf-8')),
+            Option.filter((path) => existsSync(path)),
+            Option.map((path) => readFileSync(path, 'utf-8')),
         ),
 };
 

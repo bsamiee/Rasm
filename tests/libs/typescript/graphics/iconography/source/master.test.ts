@@ -74,10 +74,10 @@ describe(Master, () => {
 
     it('normalizes paints to the text color, parts and transparent paints kept, and removes what executes', () => {
         const raw = masterOf(svgOf('<script>alert(1)</script><a xlink:href="javascript:void(0)" onclick="boom()"><rect fill="#ff0000" style="stroke:#00ff00"/></a><rect class="accent" fill="#339af0"/><rect fill="transparent" stroke="none"/>', 'width="24" height="24"'));
-        const normalized = Result.getOrThrow(raw.normalize());
-        assert.deepStrictEqual({ findings: normalized.findings, viewBox: normalized.root.attributes['viewBox'] }, { findings: [], viewBox: '0 0 24 24' });
+        const result = Result.getOrThrow(raw.normalize());
+        assert.deepStrictEqual({ findings: result.findings, viewBox: result.root.attributes['viewBox'] }, { findings: [], viewBox: '0 0 24 24' });
         assert.deepStrictEqual(
-            normalized
+            result
                 .elements()
                 .filter(({ localName }) => localName === 'rect')
                 .map(({ attributes }) => attributes),
@@ -93,9 +93,9 @@ describe(Master, () => {
         { request: 'rounds coordinates and keeps the title', plugins: [], title: Option.some('Star') },
         { request: 'rounds coordinates and runs the plugins of its caller', plugins: ['removeTitle' as const], title: Option.none() },
     ])('optimizes a drawing: $request', ({ plugins, title }) => {
-        const optimized = Result.getOrThrow(masterOf(svgOf('<title>Star</title><path d="M1.234567 2.345678L23 20"/>')).optimize({ floatPrecision: 1, plugins }));
-        const paths = optimized.elements().filter(({ localName }) => localName === 'path');
-        assert.deepStrictEqual(optimized.title, title);
+        const drawing = Result.getOrThrow(masterOf(svgOf('<title>Star</title><path d="M1.234567 2.345678L23 20"/>')).optimize({ floatPrecision: 1, plugins }));
+        const paths = drawing.elements().filter(({ localName }) => localName === 'path');
+        assert.deepStrictEqual(drawing.title, title);
         assert.deepStrictEqual(
             paths.map(({ attributes }) => Schema.decodeUnknownSync(Path.Svg)(attributes['d']).toPolygons()),
             [

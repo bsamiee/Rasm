@@ -24,12 +24,12 @@ describe(PathMeasure, () => {
             const path = Path.concat(...runs.map(({ corners, closed }) => Path.fromPolygons([corners], { closed })));
             const measure = PathMeasure.of(path);
             const backwards = PathMeasure.of(path.reverse());
-            const at = (held: PathMeasure, distance: number) => Option.getOrThrow(held.at(distance)).point;
-            assert.deepStrictEqual([at(measure, -5), at(measure, measure.length + 5)], [at(measure, 0), at(measure, measure.length)]);
+            const pointAt = (run: PathMeasure, distance: number) => Option.getOrThrow(run.at(distance)).point;
+            assert.deepStrictEqual([pointAt(measure, -5), pointAt(measure, measure.length + 5)], [pointAt(measure, 0), pointAt(measure, measure.length)]);
             const gaps = Array.scan(measure.contours.map(Struct.get('length')), 0, Number.sum);
             const place = share * measure.length;
             const clear = gaps.every((gap) => Math.abs(gap - place) > 1e-6);
-            assert.isAtMost(clear ? Point.distance(at(backwards, measure.length - place), at(measure, place)) : 0, 1e-6);
+            assert.isAtMost(clear ? Point.distance(pointAt(backwards, measure.length - place), pointAt(measure, place)) : 0, 1e-6);
         },
         { arbitrary: { seed: 42 } },
     );
@@ -97,13 +97,13 @@ describe(PathMeasure, () => {
     });
 
     it('points along a curve whose first handle lies on its start, and turns at the corner before it', () => {
-        const drawn = PathMeasure.of(Path.fromCommands([Path.Command.Move({ to: Point.of(-5, 0) }), Path.Command.Line({ to: Point.zero }), Path.Command.Cubic({ control1: Point.zero, control2: Point.of(0, 5), to: Point.of(5, 5) })]));
+        const measure = PathMeasure.of(Path.fromCommands([Path.Command.Move({ to: Point.of(-5, 0) }), Path.Command.Line({ to: Point.zero }), Path.Command.Cubic({ control1: Point.zero, control2: Point.of(0, 5), to: Point.of(5, 5) })]));
         assert.deepStrictEqual(
-            drawn.contours.map(({ corners }) => corners),
+            measure.contours.map(({ corners }) => corners),
             [[5]],
         );
         assert.deepStrictEqual(
-            Option.flatMap(PathMeasure.of(drawn.slice([5, drawn.length])).at(0), ({ tangent }) => tangent),
+            Option.flatMap(PathMeasure.of(measure.slice([5, measure.length])).at(0), ({ tangent }) => tangent),
             Option.some(Point.of(0, 1)),
         );
     });

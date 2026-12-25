@@ -51,7 +51,8 @@ extension PerceptualColor {
         func cosine(_ degrees: Double) -> Double { cos(degrees * .pi / 180) }
 
         let (first, second) = (polar(reference), polar(sample))
-        let turn = (second.hue - first.hue).remainder(dividingBy: 360)
+        let apart = second.hue - first.hue
+        let turn = abs(apart) > 180 + 1e-9 ? apart.remainder(dividingBy: 360) : apart
         let hue = first.chroma * second.chroma == 0 ? first.hue + second.hue : normalizedAngle(first.hue + turn / 2)
         let chroma = (first.chroma + second.chroma) / 2
         let offset = pow((reference.x + sample.x) / 2 - 50, 2)

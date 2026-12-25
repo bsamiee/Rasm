@@ -33,12 +33,12 @@ describe(Region, () => {
         { operation: 'union', area: 2 * DISK - LENS },
         { operation: 'xor', area: 2 * (DISK - LENS) },
     ] as const)('keeps the curves and area of the $operation of two disks', ({ operation, area }) => {
-        const combined = Region.of(Path.fromShape({ _tag: 'Circle', cx: 0, cy: 0, r: 10 })).combine(Region.of(Path.fromShape({ _tag: 'Circle', cx: 10, cy: 0, r: 10 })), operation);
+        const result = Region.of(Path.fromShape({ _tag: 'Circle', cx: 0, cy: 0, r: 10 })).combine(Region.of(Path.fromShape({ _tag: 'Circle', cx: 10, cy: 0, r: 10 })), operation);
         assert.include(
-            combined.path.contours.flatMap(({ segments }) => segments.map(({ _tag }) => _tag)),
+            result.path.contours.flatMap(({ segments }) => segments.map(({ _tag }) => _tag)),
             'Cubic',
         );
-        assert.closeTo(combined.area(), area, 1e-3);
+        assert.closeTo(result.area(), area, 1e-3);
     });
 
     it.prop(
@@ -89,9 +89,9 @@ describe(Region, () => {
 
     it.prop(
         'measures and parts a fill of any curves as it does their flattened outline',
-        { drawn: Schema.Array(Curve).check(Schema.isBetweenLength(1, 3)), start: Place },
-        ({ drawn, start }) => {
-            const region = Region.of(Path.make({ contours: [{ start, segments: drawn, closed: true }] }));
+        { curves: Schema.Array(Curve).check(Schema.isBetweenLength(1, 3)), start: Place },
+        ({ curves, start }) => {
+            const region = Region.of(Path.make({ contours: [{ start, segments: curves, closed: true }] }));
             const area = region.area();
             assert.closeTo(area, Region.of(region.path.flatten(1e-3)).area(), 1e-3 * PathMeasure.of(region.path).length + 1e-6);
             assert.closeTo(Number.sumAll(region.components().map((part) => part.area())), area, 1e-6);
@@ -100,9 +100,9 @@ describe(Region, () => {
     );
 
     it('keeps a hole with the component around it and an island inside it apart', () => {
-        const nested = Region.of(Path.concat(rectangle(0, 0, 40, 40), rectangle(10, 10, 20, 20).reverse(), rectangle(16, 16, 8, 8)));
+        const islands = Region.of(Path.concat(rectangle(0, 0, 40, 40), rectangle(10, 10, 20, 20).reverse(), rectangle(16, 16, 8, 8)));
         assert.sameDeepMembers(
-            nested.components().map((region) => ({ area: region.area(), filled: [Point.of(5, 5), Point.of(12, 12), Point.of(20, 20)].map((point) => region.contains(point)) })),
+            islands.components().map((region) => ({ area: region.area(), filled: [Point.of(5, 5), Point.of(12, 12), Point.of(20, 20)].map((point) => region.contains(point)) })),
             [
                 { area: 1200, filled: [true, false, false] },
                 { area: 64, filled: [false, false, true] },
@@ -111,18 +111,18 @@ describe(Region, () => {
     });
 
     it.each([0, 1, 2, 3])('keeps a hole open around an island that touches side %i of it at one point', (side) => {
-        const turned = Transform.rotate((side * Math.PI) / 2, Point.of(20, 20));
-        const island = Path.fromPolygons([[Point.of(20, 10), Point.of(22, 16), Point.of(18, 16)]]).transform(turned);
+        const rotation = Transform.rotate((side * Math.PI) / 2, Point.of(20, 20));
+        const island = Path.fromPolygons([[Point.of(20, 10), Point.of(22, 16), Point.of(18, 16)]]).transform(rotation);
         const pieces = Region.of(Path.concat(rectangle(0, 0, 40, 40), rectangle(10, 10, 20, 20).reverse(), island)).components();
         assert.closeTo(Number.sumAll(pieces.map((piece) => piece.area())), 40 ** 2 - 20 ** 2 + (4 * 6) / 2, 1e-6);
-        assert.isFalse(pieces.some((piece) => piece.contains(turned.apply(Point.of(20, 25)))));
+        assert.isFalse(pieces.some((piece) => piece.contains(rotation.apply(Point.of(20, 25)))));
     });
 
     it.each([
-        { x: 2, covered: true, place: 'inside' },
-        { x: 15, covered: false, place: 'across the edge' },
-    ])('answers $covered for covering a rectangle $place', ({ x, covered }) => {
-        assert.strictEqual(Region.of(rectangle(0, 0, 20, 10)).covers(Region.of(rectangle(x, 2, 10, 6))), covered);
+        { x: 2, expected: true, place: 'inside' },
+        { x: 15, expected: false, place: 'across the edge' },
+    ])('answers $expected for covering a rectangle $place', ({ x, expected }) => {
+        assert.strictEqual(Region.of(rectangle(0, 0, 20, 10)).covers(Region.of(rectangle(x, 2, 10, 6))), expected);
     });
 
     it('splits a rectangle along the edge of its cutter', () => {
@@ -137,15 +137,15 @@ describe(Region, () => {
     });
 
     it('clips a line to its run inside the fill', () => {
-        const clipped = PathMeasure.of(Region.of(rectangle(0, 0, 20, 10)).clip(Path.fromShape({ _tag: 'Line', x1: -10, y1: 5, x2: 30, y2: 5 })));
-        assert.closeTo(clipped.length, 20, 1e-6);
-        assert.closeTo(Point.distance(Option.getOrThrow(clipped.at(0)).point, Point.of(0, 5)), 0, 1e-9);
-        assert.closeTo(Point.distance(Option.getOrThrow(clipped.at(20)).point, Point.of(20, 5)), 0, 1e-9);
+        const measure = PathMeasure.of(Region.of(rectangle(0, 0, 20, 10)).clip(Path.fromShape({ _tag: 'Line', x1: -10, y1: 5, x2: 30, y2: 5 })));
+        assert.closeTo(measure.length, 20, 1e-6);
+        assert.closeTo(Point.distance(Option.getOrThrow(measure.at(0)).point, Point.of(0, 5)), 0, 1e-9);
+        assert.closeTo(Point.distance(Option.getOrThrow(measure.at(20)).point, Point.of(20, 5)), 0, 1e-9);
     });
 
     it('keeps the runs of a line outside the fill, its hole included', () => {
-        const framed = Region.of(Path.concat(rectangle(5, 0, 30, 10), rectangle(15, 2, 10, 6)), 'evenodd');
-        const outside = framed.clip(Path.fromShape({ _tag: 'Line', x1: -5, y1: 5, x2: 44, y2: 5 }), 'outside');
+        const frame = Region.of(Path.concat(rectangle(5, 0, 30, 10), rectangle(15, 2, 10, 6)), 'evenodd');
+        const outside = frame.clip(Path.fromShape({ _tag: 'Line', x1: -5, y1: 5, x2: 44, y2: 5 }), 'outside');
         assert.deepStrictEqual(
             outside.toPolygons().map((run) => run.map(({ x }) => Number.round(x, 6))),
             [
@@ -193,10 +193,10 @@ describe(Region, () => {
     });
 
     it('rounds the corners of an offset to the precision of binary32', () => {
-        const rounded = Region.of(rectangle(0, 0, 20, 20)).offset(10, Path.Join.cases.Round.make({}));
-        const outline = PathMeasure.of(rounded.path);
+        const offsetRegion = Region.of(rectangle(0, 0, 20, 20)).offset(10, Path.Join.cases.Round.make({}));
+        const outline = PathMeasure.of(offsetRegion.path);
         const arc = Array.makeBy(33, (step) => Point.add(Point.of(20, 20), Point.polar((step * Math.PI) / 64, 10)));
-        assert.closeTo(rounded.area(), 20 ** 2 + 4 * 20 * 10 + DISK, 1e-4);
+        assert.closeTo(offsetRegion.area(), 20 ** 2 + 4 * 20 * 10 + DISK, 1e-4);
         assert.deepStrictEqual(
             arc.filter((point) => Option.getOrThrow(outline.closest(point)).distance > 10 * 2 ** -24),
             [],

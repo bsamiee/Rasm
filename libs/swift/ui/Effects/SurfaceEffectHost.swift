@@ -100,7 +100,10 @@ struct EffectPlay {
     }
 
     func live(_ events: some Sequence<EffectEvent>, at time: TimeInterval, in size: CGSize) -> [EffectEvent] {
-        events.filter { event in effect([event]).animationWindows(in: size, context: .idle, budget: .full)?.contains { window in time < window.upperBound } ?? true }.suffix(limit)
+        events.filter { event in
+            let chain = effect([event])
+            return !chain.drivers.contains(.clock) || chain.animationWindows(in: size, context: .idle, budget: .full)?.contains { window in time < window.upperBound } ?? true
+        }.suffix(limit)
     }
 }
 

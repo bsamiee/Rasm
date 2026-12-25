@@ -19,13 +19,13 @@ const input = { descriptors: ['0'], modes: ['read'] } as const;
 const output = { descriptors: ['1'], modes: ['write'] } as const;
 const appendedOutput = { descriptors: ['1'], modes: ['write', 'append'] } as const;
 const stdoutAndStderr = ['1', '2'] as const;
-const redirections: Record<RedirOperator, Pick<Redirection, 'descriptors' | 'modes'> & { readonly feeds?: (written: string) => string }> = {
+const redirections: Record<RedirOperator, Pick<Redirection, 'descriptors' | 'modes'> & { readonly feeds?: (text: string) => string }> = {
     [RedirOperator.RdrIn]: input,
     [RedirOperator.RdrInOut]: { ...input, modes: ['read', 'write'] },
     [RedirOperator.DplIn]: { ...input, modes: ['duplicate'] },
     [RedirOperator.Hdoc]: { ...input, modes: ['here-document'], feeds: Function.identity },
     [RedirOperator.DashHdoc]: { ...input, modes: ['here-document'], feeds: String.replaceAll(/^\t+/gmv, '') },
-    [RedirOperator.WordHdoc]: { ...input, modes: ['here-document'], feeds: (written) => `${written}\n` },
+    [RedirOperator.WordHdoc]: { ...input, modes: ['here-document'], feeds: (text) => `${text}\n` },
     [RedirOperator.DplOut]: { ...output, modes: ['duplicate'] },
     [RedirOperator.RdrOut]: output,
     [RedirOperator.ClbOut]: output,
@@ -115,9 +115,9 @@ class AnalysisContext extends Data.Class<{
 
     open(source: Option.Option<string>, dialect: Option.Option<Dialect>): Effect.Effect<Option.Option<AnalysisContext>> {
         const parsed = Option.match(Option.all([source, dialect]), { onNone: () => Effect.succeedNone, onSome: ([text, spoken]) => Effect.option(this.services.parse(text, spoken)) });
-        return Effect.map(parsed, (found) =>
+        return Effect.map(parsed, (parsedScript) =>
             Option.map(
-                Option.filter(found, (script) => !this.openScripts.has(script)),
+                Option.filter(parsedScript, (script) => !this.openScripts.has(script)),
                 (script) => this.with({ script, openScripts: new Set([...this.openScripts, script]) }),
             ),
         );
@@ -185,7 +185,7 @@ class AnalysisContext extends Data.Class<{
         const [after, expansions] = this.expand([...Array.fromNullishOr(value), ...elements.flatMap((element) => Array.fromNullishOr(element.value))], scope);
         const items = expansions.flatMap((expansion) => (expansion.exact ? expansion.fields.map((field) => Parameter.from(field.text, field.origins)) : [expansion.parameter.toUnknown()]));
         const collected = array === null ? (expansions[0]?.parameter ?? Parameter.of('')) : Parameter.collect(items);
-        const written = elements.some((element) => element.index !== null) ? collected.toUnknown() : collected;
+        const parameter = elements.some((element) => element.index !== null) ? collected.toUnknown() : collected;
         const place = index === null ? Option.some(0n) : Option.map(this.calculate(index, scope).text, BigInt);
         const [word = CommandWord.of('')] = array === null && value !== null ? expansions.flatMap((expansion) => CommandWord.fromExpansion(expansion, value)) : [];
         return {
@@ -193,13 +193,13 @@ class AnalysisContext extends Data.Class<{
             name: name?.value ?? '',
             naked,
             isFailed: expansions.some(({ failed }) => Option.isSome(failed)),
-            word: array === null ? word : CommandWord.inexact(Field.unknown(...written.origins)),
+            word: array === null ? word : CommandWord.inexact(Field.unknown(...parameter.origins)),
             apply: (current: Parameter): Parameter => {
                 const isKeyed = array !== null && current.list && Option.isNone(current.items);
-                const newValue = isKeyed ? written.toUnknown() : written;
+                const newValue = isKeyed ? parameter.toUnknown() : parameter;
                 const whole = append ? current.append(newValue) : newValue;
-                const placed = index !== null || (array === null && current.list && !scope.dialect.isZsh) ? current.put(place, written, append, scope.dialect) : whole;
-                return naked ? current : placed;
+                const nextValue = index !== null || (array === null && current.list && !scope.dialect.isZsh) ? current.put(place, parameter, append, scope.dialect) : whole;
+                return naked ? current : nextValue;
             },
         };
     }
@@ -217,8 +217,8 @@ class AnalysisContext extends Data.Class<{
         });
     }
 
-    feed(given: readonly Redirection[]): AnalysisContext {
-        const source = Array.findLast(given, ({ descriptors, modes }) => descriptors.includes('0') && modes.some((mode) => mode !== 'write' && mode !== 'append'));
+    feed(redirects: readonly Redirection[]): AnalysisContext {
+        const source = Array.findLast(redirects, ({ descriptors, modes }) => descriptors.includes('0') && modes.some((mode) => mode !== 'write' && mode !== 'append'));
         const { Text, Closed, File } = Invocation.Stdin;
         return Option.match(source, {
             onNone: () => this,
@@ -238,14 +238,14 @@ class AnalysisContext extends Data.Class<{
         return Effect.flatMap(Ref.get(this.files), (files) => Option.match(HashMap.get(files, file), { onNone: () => Effect.orElseSucceed(this.services.read(file), () => missing), onSome: Effect.succeed }));
     }
 
-    store(file: string, written: Option.Option<string>, append: boolean): Effect.Effect<void> {
+    store(file: string, contents: Option.Option<string>, append: boolean): Effect.Effect<void> {
         const prior = append ? this.load(file, Option.some('')) : Effect.succeedSome('');
         return Effect.flatMap(prior, (current) =>
             Ref.update(
                 this.files,
                 HashMap.set(
                     file,
-                    Option.zipWith(current, written, (before, text) => `${before}${text}`),
+                    Option.zipWith(current, contents, (before, text) => `${before}${text}`),
                 ),
             ),
         );
@@ -255,10 +255,10 @@ class AnalysisContext extends Data.Class<{
         return Option.match(Option.isNone(this.remote) ? path.text : Option.none(), { onNone: () => Effect.succeedNone, onSome: (file) => this.load(file) });
     }
 
-    record({ redirections: given, stdin, arguments: args }: Invocation, printed: Option.Option<string> = Option.none()): Effect.Effect<void> {
+    record({ redirections: redirects, stdin, arguments: args }: Invocation, printed: Option.Option<string> = Option.none()): Effect.Effect<void> {
         const isCopy = args.flags.length === 0 && Option.exists(args.input, ({ roles }) => roles.includes('copy'));
         const copied = isCopy && stdin._tag === 'Text' ? stdin.text : Option.none<string>();
-        const redirected = given.flatMap(({ descriptors, modes, target }) => (modes.includes('write') ? Option.toArray(target).map((path) => ({ path, text: descriptors.includes('1') ? Option.orElse(printed, () => copied) : Option.none(), append: modes.includes('append') })) : []));
+        const redirected = redirects.flatMap(({ descriptors, modes, target }) => (modes.includes('write') ? Option.toArray(target).map((path) => ({ path, text: descriptors.includes('1') ? Option.orElse(printed, () => copied) : Option.none(), append: modes.includes('append') })) : []));
         const files = Option.isNone(this.remote) ? [...args.writes.map((path) => ({ path, text: copied, append: false })), ...redirected] : [];
         return Effect.forEach(files, ({ path, text, append }) => Option.match(path.text, { onNone: () => Effect.void, onSome: (file) => this.store(file, text, append) }), { discard: true });
     }
@@ -266,8 +266,8 @@ class AnalysisContext extends Data.Class<{
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const distinct = (found: Chunk.Chunk<Invocation>): readonly Invocation[] => {
-    const invocations = Chunk.toReadonlyArray(found);
+const distinct = (chunk: Chunk.Chunk<Invocation>): readonly Invocation[] => {
+    const invocations = Chunk.toReadonlyArray(chunk);
     const distinctInvocations = new Set(
         Map.groupBy(invocations, ({ stmt }) => stmt)
             .values()

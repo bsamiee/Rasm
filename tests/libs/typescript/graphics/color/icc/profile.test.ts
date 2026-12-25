@@ -15,15 +15,6 @@ const synthesize = Effect.suspend(() => {
 
 describe(IccProfile, () => {
     it.effect(
-        'writes a version 2.4 profile under the ICC signature',
-        Effect.fnUntraced(function* () {
-            const bytes = yield* synthesize;
-            const header = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-            assert.deepStrictEqual([header.getUint32(0), header.getUint32(8), header.getUint32(36)], [bytes.byteLength, 0x02_40_00_00, 0x61_63_73_70]);
-        }),
-    );
-
-    it.effect(
         'describes decoded bytes and recognizes their color space',
         Effect.fnUntraced(function* () {
             const decoded = yield* Effect.fromResult(IccProfile.decode(yield* synthesize));

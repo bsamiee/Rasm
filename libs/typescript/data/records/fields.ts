@@ -76,8 +76,8 @@ const readAnnotation = (key: 'title' | 'description', ast: SchemaAST.AST): strin
 
 const formatTitle = String.noCase({
     transform: (word, index) => {
-        const cased = word === word.toUpperCase() ? word : word.toLowerCase();
-        return index === 0 ? String.capitalize(cased) : cased;
+        const text = word === word.toUpperCase() ? word : word.toLowerCase();
+        return index === 0 ? String.capitalize(text) : text;
     },
 });
 
@@ -92,7 +92,7 @@ const readOptions = (node: SchemaAST.AST): Option.Option<Options> =>
 
 // --- [LIMITS]
 
-const listFilters = (checks: readonly SchemaAST.Check<unknown>[] = []): readonly SchemaAST.Filter<unknown>[] => checks.flatMap((check) => (check._tag === 'Filter' ? [check] : listFilters(check.checks)));
+const listFilters = (checks: readonly SchemaAST.Check<unknown>[] = []): readonly SchemaAST.Filter<unknown>[] => checks.flatMap((check) => Match.valueTags(check, { Filter: (filter) => [filter], FilterGroup: (group) => listFilters(group.checks) }));
 
 const readMultipleOf = Schema.decodeUnknownOption(SchemaRepresentation.isMultipleOfReviver.payloadSchema);
 

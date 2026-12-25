@@ -1,6 +1,6 @@
 import { spaces } from 'colorjs.io/fn';
 import { interpolate } from 'colorjs.io/src/util.js';
-import { Array, Function, Match, Number, Option, Record, Result, Schema } from 'effect';
+import { Array, Function, Number, Option, Record, Result, Schema } from 'effect';
 import { fcnnlsVector } from 'ml-fcnnls';
 import { levenbergMarquardt } from 'ml-levenberg-marquardt';
 import spectral from 'spectral.js';
@@ -54,7 +54,7 @@ class Pigment extends Schema.Class<Pigment, { readonly brand: unique symbol }>('
         );
     };
 
-    static readonly between = (from: Color, into: Color, viewing?: Parameters<Spectrum['color']>[0]): ((share: number) => Color) => {
+    static readonly interpolate = (from: Color, into: Color, viewing?: Parameters<Spectrum['color']>[0]): ((share: number) => Color) => {
         const start = Pigment.fromColor(from);
         const end = Pigment.fromColor(into);
         return (share) =>
@@ -72,10 +72,7 @@ class Pigment extends Schema.Class<Pigment, { readonly brand: unique symbol }>('
         Result.gen(function* () {
             const wavelengths = grid(Array.headNonEmpty(palette).absorption);
             const bands = Array.map(palette, (pigment) => Record.map(Pigment.fields, (_schema, side) => pigment[side].resample(wavelengths).values));
-            const { measured, objective } = Match.value(target).pipe(
-                Match.when(isSpectrum, (spectrum) => ({ measured: spectrum, objective: spectrum.color(viewing) })),
-                Match.orElse((color) => ({ measured: Spectrum.fromColor(color), objective: color })),
-            );
+            const { measured, objective } = isSpectrum(target) ? { measured: target, objective: target.color(viewing) } : { measured: Spectrum.fromColor(target), objective: target };
             const ratios = Array.map(measured.resample(wavelengths).values, ratio);
             const mixtureOf = (concentrations: readonly number[]) => Pigment.Mixture.makeOption(Array.map(palette, (pigment, index) => [pigment, Array.getUnsafe(concentrations, index)] as const));
             const shares = (concentrations: readonly number[]) => {

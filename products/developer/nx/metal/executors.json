@@ -1,7 +1,7 @@
 {
     "executors": {
         "analyze": {
-            "implementation": "./dist/executors/analyze/executor#analyze",
+            "implementation": "./dist/executors/analyze/executor#analyzeExecutor",
             "batchImplementation": "./dist/executors/analyze/executor#analyze",
             "preferBatch": true,
             "schema": "./executors/analyze/schema.json",

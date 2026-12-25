@@ -2,19 +2,20 @@ import { basename, join } from 'node:path';
 import { layer as nodeServices } from '@effect/platform-node/NodeServices';
 import { assert, describe, it, layer } from '@effect/vitest';
 import { Comparison } from '@rasm/benchmark/comparison';
-import type { Suite } from '@rasm/benchmark/suite';
+import { Suite } from '@rasm/benchmark/suite';
 import { Thresholds } from '@rasm/benchmark/thresholds';
 import { Array, Effect, FileSystem, Number, Option, Record, Ref, Schema, Struct, UndefinedOr } from 'effect';
 import { TestConsole } from 'effect/testing';
-import { suiteOf } from '#/suite-of';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const rounded = Number.round(12);
 const decodeReport = Schema.decodeEffect(Comparison.Json);
+const decodeSuite = Schema.decodeSync(Suite);
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
+const suiteOf = (benchmarks: (typeof Suite.Encoded)['benchmarks'], host: Partial<Suite['host']> = {}): Suite => decodeSuite({ ecosystem: 'cpp', suite: 'unit', host: { platform: 'linux', arch: 'x64', ...host }, benchmarks });
 const microThresholds = new Thresholds({ noiseFloorNs: 50, allocTolerance: 0 });
 const hostThresholds = new Thresholds({ minDeltaRatio: 0.08, noiseFloorNs: 1_000_000, tailRatio: 0.15, allocTolerance: 0.01, allocToleranceBytes: 64 });
 const exactCount = { samples: [1000], budget: 'instructions', sampling: 'exact' } as const;
@@ -25,15 +26,15 @@ const session = Effect.fnUntraced(function* (previous?: string) {
     const fs = yield* FileSystem.FileSystem;
     const report = join(yield* fs.makeTempDirectoryScoped(), 'reports', 'suite.json');
     yield* previous === undefined ? Effect.void : Effect.andThen(fs.makeDirectory(join(report, '..')), fs.writeFileString(report, previous));
-    const taken = yield* Ref.make<readonly string[]>([]);
+    const order = yield* Ref.make<readonly string[]>([]);
     return {
         report,
-        taken: Ref.get(taken),
+        order: Ref.get(order),
         compare: (sides: Readonly<Record<'base' | 'head', number>>, answer: (duration: number, round: string) => (typeof Suite.Measurement)['Encoded'], thresholds: typeof Thresholds.Encoded = {}) => {
             const measure =
                 (duration: number) =>
                 ({ folder }: { readonly folder: string }) =>
-                    Effect.as(Ref.update(taken, Array.append(basename(folder))), answer(duration, basename(folder)));
+                    Effect.as(Ref.update(order, Array.append(basename(folder))), answer(duration, basename(folder)));
             return Comparison.measure({ ecosystem: 'cpp', suite: 'unit', base: { commit: 'abc1234', measure: measure(sides.base) }, head: measure(sides.head), report, thresholds });
         },
     };
@@ -45,10 +46,10 @@ layer(nodeServices)('measured comparison', (test) => {
     test.effect(
         'alternates the build a pair runs first, keeps each round on its side, and prints the row it judged',
         Effect.fnUntraced(function* () {
-            const { compare, taken } = yield* session();
+            const { compare, order } = yield* session();
             const { base, head } = yield* compare({ base: 1000, head: 1020 }, (duration, round) => measured(duration + globalThis.Number(round.split('-')[1])));
 
-            assert.deepStrictEqual(yield* taken, ['base-0', 'head-0', 'head-1', 'base-1', 'base-2', 'head-2', 'head-3', 'base-3', 'base-4', 'head-4', 'head-5', 'base-5']);
+            assert.deepStrictEqual(yield* order, ['base-0', 'head-0', 'head-1', 'base-1', 'base-2', 'head-2', 'head-3', 'base-3', 'base-4', 'head-4', 'head-5', 'base-5']);
             assert.deepStrictEqual([base?.host.commit, ...[base, head].map((side) => side?.benchmarks[0]?.metrics['wall_ns']?.rounds)], ['abc1234', [[1000], [1001], [1002], [1003], [1004], [1005]], [[1020], [1021], [1022], [1023], [1024], [1025]]]);
             assert.match(globalThis.String((yield* TestConsole.logLines).at(-1)), /^hot \[wall_ns, median\]: 1002\.50 -> 1022\.50 ns \(2\.00%, 1\.99% to 2\.00%\), p=3\.13e-2, q=3\.13e-2 \[unchanged\]$/v);
         }),
@@ -61,11 +62,11 @@ layer(nodeServices)('measured comparison', (test) => {
     ] as const)(
         'ends the run after the first pair holding a failure of $rounds, names its build, and keeps the report before it',
         Effect.fnUntraced(function* ({ rounds, sides, last }) {
-            const { compare, report, taken } = yield* session('previous report\n');
-            const failure = yield* Effect.flip(compare({ base: 1000, head: 1000 }, (duration, at) => (Array.contains(rounds, at) ? { benchmarks: [{ name: 'hot', metrics: {}, error: 'device lost' }] } : measured(duration))));
+            const { compare, report, order } = yield* session('previous report\n');
+            const failure = yield* Effect.flip(compare({ base: 1000, head: 1000 }, (duration, round) => (Array.contains(rounds, round) ? { benchmarks: [{ name: 'hot', metrics: {}, error: 'device lost' }] } : measured(duration))));
 
             assert.deepInclude(failure, { subject: 'unit', reason: { _tag: 'Incomplete', findings: Array.map(sides, (side) => `${side} hot: device lost`) } });
-            assert.strictEqual((yield* taken).at(-1), last);
+            assert.strictEqual((yield* order).at(-1), last);
             assert.strictEqual(yield* FileSystem.FileSystem.use((fs) => fs.readFileString(report)), 'previous report\n');
         }),
     );
@@ -76,15 +77,15 @@ layer(nodeServices)('measured comparison', (test) => {
             const { compare, report } = yield* session('previous report\n');
             const { rows } = yield* compare({ base: 1000, head: 1000 }, measured, { minPairs: 8 });
             const { reason } = yield* Effect.flip(compare({ base: 1000, head: 1200 }, measured, { minPairs: 8, noiseFloorNs: 1 }));
-            const written = yield* FileSystem.FileSystem.use((fs) => Effect.flatMap(fs.readFileString(report), decodeReport));
+            const writtenReport = yield* FileSystem.FileSystem.use((fs) => Effect.flatMap(fs.readFileString(report), decodeReport));
 
             assert.deepStrictEqual(rows.map(Struct.get('status')), ['unchanged']);
             assert.deepStrictEqual(reason, { _tag: 'Regressed', findings: ['hot [wall_ns, median]: 1000.00 -> 1200.00 ns (20.00%, 20.00% to 20.00%), p=7.81e-3, q=7.81e-3 [regressed]'] });
             assert.deepStrictEqual(
-                [written.base, written.head].map((side) => side?.benchmarks[0]?.metrics['wall_ns']?.rounds),
+                [writtenReport.base, writtenReport.head].map((side) => side?.benchmarks[0]?.metrics['wall_ns']?.rounds),
                 [Array.replicate([1000] as const, 8), Array.replicate([1200] as const, 8)],
             );
-            assert.deepStrictEqual(written.rows.map(Struct.pick(['benchmark', 'metric', 'rounds', 'status'])), [{ benchmark: 'hot', metric: 'wall_ns', rounds: 8, status: 'regressed' }]);
+            assert.deepStrictEqual(writtenReport.rows.map(Struct.pick(['benchmark', 'metric', 'rounds', 'status'])), [{ benchmark: 'hot', metric: 'wall_ns', rounds: 8, status: 'regressed' }]);
         }),
     );
 
@@ -212,12 +213,12 @@ describe('judged comparison', () => {
     });
 
     it('ignores a shift under the noise floor, and reads the direction of a metric from its name', () => {
-        const held = (metric: string, value: number) => suiteOf([{ name: 'hot', metrics: { [metric]: { rounds: Array.replicate([value] as const, 6) } } }]);
+        const suiteWith = (metric: string, value: number) => suiteOf([{ name: 'hot', metrics: { [metric]: { rounds: Array.replicate([value] as const, 6) } } }]);
         const timed = (value: number) => timing(Array.replicate([value] as const, 6));
-        const moved = (metric: string, from: number, to: number) => Comparison.between(held(metric, from), held(metric, to), microThresholds).rows.map(Struct.get('status'));
+        const statuses = (metric: string, from: number, to: number) => Comparison.between(suiteWith(metric, from), suiteWith(metric, to), microThresholds).rows.map(Struct.get('status'));
         const slowed = (to: number) => Comparison.between(timed(100), timed(to), microThresholds).rows.map(Struct.get('status'));
 
-        assert.deepStrictEqual({ under: slowed(140), over: slowed(160), slower: moved('fps', 60, 30), faster: moved('fps', 30, 60) }, { under: ['unchanged'], over: ['regressed'], slower: ['regressed'], faster: ['improved'] });
+        assert.deepStrictEqual({ under: slowed(140), over: slowed(160), slower: statuses('fps', 60, 30), faster: statuses('fps', 30, 60) }, { under: ['unchanged'], over: ['regressed'], slower: ['regressed'], faster: ['improved'] });
     });
 
     it('gives a sampled count the ratio interval of its rank test', () => {
@@ -234,8 +235,8 @@ describe('judged comparison', () => {
         const spread = [0.97, 1.01, 1.02, 1.04, 1.06, 1.08];
         const compared = (rounds: number) => Comparison.between(timing(Array.replicate([1000] as const, rounds)), timing(Array.makeBy(rounds, (index) => [1000 * Array.getUnsafe(spread, index % spread.length)] as const)), new Thresholds({ noiseFloorNs: 0 })).rows;
         const short = Array.getUnsafe(compared(6), 0);
-        const needed = Option.fromUndefinedOr(short.roundsNeeded).pipe(Option.getOrThrow);
-        const enough = Array.getUnsafe(compared(needed), 0);
+        const roundsNeeded = Option.fromUndefinedOr(short.roundsNeeded).pipe(Option.getOrThrow);
+        const enough = Array.getUnsafe(compared(roundsNeeded), 0);
 
         assert.deepStrictEqual([short.status, enough.status, enough.roundsNeeded], ['undecided', 'unchanged', undefined]);
         assert.isBelow(Option.fromUndefinedOr(enough.upper).pipe(Option.getOrThrow), 0.05);
@@ -300,11 +301,11 @@ describe('judged comparison', () => {
                 { name: 'hot', metrics: { instructions: exactCount, passes: { samples: [3], sampling: 'exact' } } },
                 { name: 'extra', metrics: { instructions: exactCount } },
             ]);
-            const grown = yield* Comparison.between(counted, extended).accept;
+            const extendedComparison = yield* Comparison.between(counted, extended).accept;
             const shrunk = Comparison.between(extended, counted);
 
-            assert.deepStrictEqual(Struct.pick(grown, ['added', 'dropped']), { added: ['hot [passes]', 'extra'], dropped: [] });
-            assert.deepStrictEqual(grown.unmatched, ['added, measured by the head alone, judged once the base holds them: hot [passes], extra']);
+            assert.deepStrictEqual(Struct.pick(extendedComparison, ['added', 'dropped']), { added: ['hot [passes]', 'extra'], dropped: [] });
+            assert.deepStrictEqual(extendedComparison.unmatched, ['added, measured by the head alone, judged once the base holds them: hot [passes], extra']);
             assert.deepStrictEqual(shrunk.unmatched, ['dropped, measured by the base alone, which fails the run until the base lacks them too: hot [passes], extra']);
             assert.deepStrictEqual((yield* Effect.flip(shrunk.accept)).reason, { _tag: 'Incomplete', findings: ['dropped from the head: hot [passes]', 'dropped from the head: extra'] });
         }),

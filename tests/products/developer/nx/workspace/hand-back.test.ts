@@ -134,4 +134,14 @@ describe('a run that leaves targets to another system', () => {
 
         expect(stdout.trimEnd().split('\n').at(-1)).toBe(last);
     });
+
+    it('sends each target of a project in one call, and runs every call before it ends with the status of a failed one', { concurrent: true }, async ({ workspace }) => {
+        workspace.install(...packages).write(files);
+        await workspace.run(execPath, [NX, 'run-many', '-t', 'check', '-p', 'far,pair.both'], { env: { NX_ISOLATE_PLUGINS: 'false', CALLER_PLATFORM: process.platform, REMOTE_PLATFORMS: ELSEWHERE, BOATPARTY_HAND_BACK: 'hand-back' } });
+
+        workspace.commands({ 'run-on': `shift 2; echo "$*"; case "$*" in *far*) exit 3 ;; esac` });
+        const { stdout } = await workspace.run('sh', ['-c', 'sh hand-back; echo "status $?"'], { env: { PATH: process.env['PATH'] } });
+
+        expect(stdout.trimEnd().split('\n')).toStrictEqual(['run-many -t check -p far', 'run-many -t check--native,check--shaders -p pair.both', 'status 3']);
+    });
 });

@@ -4,7 +4,7 @@ import type { Instances } from '@rasm/macos-automation/application/instances';
 import { AutomationClient } from '@rasm/macos-automation/client';
 import { Upstream } from '@rasm/mcp/upstream';
 import { SearchError } from '@rasm/search/errors';
-import { Array, Effect, Equivalence, Filter, Function, Option, Record, Result, Stream, Tuple } from 'effect';
+import { Array, Effect, Equivalence, Filter, Function, Option, Record, Result, Stream } from 'effect';
 import { Host } from 'effect/net';
 import { products } from '#/products';
 
@@ -15,6 +15,13 @@ const SERVERS = Record.fromIterableWith(
     ({ code, host, server }) => [code, { prefix: `${host}_`, ...server }],
 );
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+interface RunningServer {
+    readonly application: typeof ApplicationCatalog.Application.Type;
+    readonly server: (typeof SERVERS)[string];
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const ApplicationMcpServers = {
@@ -23,14 +30,10 @@ const ApplicationMcpServers = {
         Effect.gen(function* () {
             const [{ changes }, client, { returnEarly }] = yield* Effect.all([ApplicationCatalog, AutomationClient, Target]);
             return changes.pipe(
-                Stream.map(Array.filterMap(Filter.fromPredicateOption((application: typeof ApplicationCatalog.Application.Type) => Option.map(Record.get(SERVERS, application.product), (server) => Tuple.make(application, server))))),
-                Stream.changesWith(
-                    Array.makeEquivalence(
-                        Equivalence.mapInput(Equivalence.Struct({ url: Equivalence.mapInput(Equivalence.String, (url: URL) => url.href), version: Option.makeEquivalence(Equivalence.String) }), ([application]: readonly [typeof ApplicationCatalog.Application.Type, (typeof SERVERS)[string]]) => application),
-                    ),
-                ),
+                Stream.map(Array.filterMap(Filter.fromPredicateOption((application: typeof ApplicationCatalog.Application.Type) => Option.map(Record.get(SERVERS, application.product), (server) => ({ application, server }))))),
+                Stream.changesWith(Array.makeEquivalence(Equivalence.mapInput(Equivalence.Struct({ url: Equivalence.mapInput(Equivalence.String, (url: URL) => url.href), version: Option.makeEquivalence(Equivalence.String) }), ({ application }: RunningServer) => application))),
                 Stream.map(
-                    Array.map(([application, server]: readonly [typeof ApplicationCatalog.Application.Type, (typeof SERVERS)[string]]) => {
+                    Array.map(({ application, server }: RunningServer) => {
                         const openPorts = (instances: Instances) => Result.transposeMapOption(Array.head(instances.ofApplication(application).sameBundle), ({ listeningPorts }) => listeningPorts);
                         const findHost = (listening: Option.Option<readonly number[]>) => Option.flatMap(listening, (ports) => Array.findFirst(server.hosts, ({ port }) => ports.includes(port)));
                         return Upstream.http({

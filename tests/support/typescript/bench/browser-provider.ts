@@ -4,9 +4,13 @@ import type { BenchmarkProvider } from 'vitest';
 import { cdp } from 'vitest/browser';
 import { sample } from '#/sample';
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const DURATIONS = { layout_ns: 'LayoutDuration', style_ns: 'RecalcStyleDuration', script_ns: 'ScriptDuration' } as const;
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const decodeSeconds = Schema.decodeUnknownSync(Schema.Struct({ layout_ns: Schema.Finite, style_ns: Schema.Finite, script_ns: Schema.Finite }).pipe(Schema.encodeKeys({ layout_ns: 'LayoutDuration', style_ns: 'RecalcStyleDuration', script_ns: 'ScriptDuration' })));
+const decodeSeconds = Schema.decodeUnknownSync(Schema.Struct(Record.map(DURATIONS, () => Schema.Finite)).pipe(Schema.encodeKeys(DURATIONS)));
 
 const provider: BenchmarkProvider = {
     run: async (group) => {
@@ -19,7 +23,7 @@ const provider: BenchmarkProvider = {
             counters: () => session.send('Performance.getMetrics').then(({ metrics }) => decodeSeconds(Record.fromIterableWith(metrics, ({ name, value }) => [name, value]))),
             probe: async ({ measure }) => {
                 const { result, costs } = await measure();
-                return { result, metrics: Record.fromIterableWith(['layout_ns', 'style_ns', 'script_ns'] as const, (name) => [name, { samples: Array.map(costs, (spent) => spent[name] * 1e9), unit: 'ns' } as const]) };
+                return { result, metrics: Record.map(DURATIONS, (_, name) => ({ samples: Array.map(costs, (reading) => reading[name] * 1e9), unit: 'ns' })) };
             },
         });
         await session.send('Performance.disable');

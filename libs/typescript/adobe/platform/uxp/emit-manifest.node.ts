@@ -26,9 +26,9 @@ const decodeTheme = Schema.decodeEffect(IconTheme);
 const emitManifest = Effect.fnUntraced(
     function* (context: Pick<Rolldown.PluginContext, 'addWatchFile' | 'emitFile'>, { root, main, mark, link }: { readonly root: string; readonly main: string; readonly mark: string; readonly link: Effect.Effect<URL, Error, FileSystem.FileSystem | Path.Path> | undefined }) {
         const source = yield* FileSystem.FileSystem.use((fs) => fs.readFileString(join(root, UxpManifest.file)));
-        const { host, icons: stated, entrypoints } = yield* decodeManifest(source);
+        const { host, icons: declaredIcons, entrypoints } = yield* decodeManifest(source);
         const icons: readonly { readonly jsonPath: JSONPath; readonly species: keyof typeof UxpManifest.iconSizes; readonly stem: string; readonly drawing: string }[] = [
-            ...(stated === undefined ? [{ jsonPath: ['icons'], species: 'pluginList' as const, stem: 'plugin', drawing: resolve(root, mark) }] : []),
+            ...(declaredIcons === undefined ? [{ jsonPath: ['icons'], species: 'pluginList' as const, stem: 'plugin', drawing: resolve(root, mark) }] : []),
             ...Array.filterMap(entrypoints, (entrypoint, index) => (entrypoint.type === 'panel' && entrypoint.icons === undefined ? Result.succeed({ jsonPath: ['entrypoints', index, 'icons'], species: 'toolbar' as const, stem: entrypoint.id, drawing: join(root, 'icons', `${entrypoint.id}.svg`) }) : Result.failVoid)),
         ];
         icons.forEach(({ drawing }) => {

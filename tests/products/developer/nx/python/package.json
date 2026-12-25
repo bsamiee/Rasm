@@ -4,7 +4,8 @@
     "description": "@rasm/nx-python tests for uv workspace projects, inferred targets and their inputs, benchmarks, and release version actions",
     "type": "module",
     "imports": {
-        "#/*": "./*.ts"
+        "#/*": "./*.ts",
+        "#/global-setup": "@rasm/testing-nx/package-stores"
     },
     "devDependencies": {
         "@decimalturn/toml-patch": "catalog:",

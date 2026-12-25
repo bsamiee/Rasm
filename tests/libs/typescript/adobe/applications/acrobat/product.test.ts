@@ -1,8 +1,9 @@
 import { runInNewContext } from 'node:vm';
 import { assert, describe, it } from '@effect/vitest';
 import { AcrobatProduct } from '@rasm/acrobat/product.node';
+import { acrobatContract } from '@rasm/testing-adobe/contracts/acrobat';
 import { runEcmaScript } from '@rasm/testing-adobe/run-ecmascript';
-import { Array, Effect, Option, Schema } from 'effect';
+import { Array, Effect, Layer, Option, Schema } from 'effect';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -15,11 +16,23 @@ const HOST = {
     visit: (callback: () => unknown) => callback(),
 };
 
+const TITLE = 'Lot schedule';
+const DOCUMENT = {
+    dirty: true,
+    info: { Title: TITLE },
+    path: '/lots.pdf',
+    getPageBox: () => {
+        throw new TypeError('Invalid argument type.');
+    },
+    getField: (name: string) => ({ name, type: 'text' }),
+    closeDoc: () => undefined,
+};
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const complete = Effect.fnUntraced(function* (body: string) {
+const complete = Effect.fnUntraced(function* (body: string, host: object = HOST) {
     const script = yield* AcrobatProduct.script.compiler.compile(body);
-    return yield* script.decode(Schema.Json)(runEcmaScript(script.source.text, 5, HOST));
+    return yield* script.decode(Schema.Json)(runEcmaScript(script.source.text, 5, host));
 });
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -54,3 +67,7 @@ describe('AcrobatProduct', () => {
         }),
     );
 });
+
+// --- [CONTRACT]
+
+acrobatContract.onFake(Layer.empty, { execute: (code) => complete(`return (${code}).call(this);`, { ...DOCUMENT, app: { alert: () => 'shown', activeDocs: [DOCUMENT] } }), state: Effect.succeed({ title: TITLE }) });

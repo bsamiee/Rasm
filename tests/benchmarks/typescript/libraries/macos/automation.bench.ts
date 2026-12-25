@@ -11,15 +11,15 @@ import { assert, describe, it } from 'vitest';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const verify = ([changes, { application, containers }]: ReturnType<InterfaceMap['observe']>, { build, controls }: ReturnType<typeof scan>, seen: number) => {
+const verify = ([changes, { application, containers }]: ReturnType<InterfaceMap['observe']>, { build, controls }: ReturnType<typeof scan>, readCount: number) => {
     const entry = Option.getOrThrow(Record.get(containers, CONTAINER));
     assert.deepStrictEqual(
-        changes.map((change) => (change._tag === 'Relabeled' ? [change.at, Option.getOrThrow(change.from), Option.getOrThrow(change.to)] : [change._tag, change.at])),
-        seen === 1 ? [CONTAINER, ...controls.map(Struct.get('locator'))].map((locator) => ['Appeared', locator]) : controls.flatMap(({ locator, before, label }) => (before === label ? [] : [[locator, `${before} of <private>`, `${label} of <private>`]])),
+        changes.map((change) => (change._tag === 'Relabeled' ? [change.locator, Option.getOrThrow(change.from), Option.getOrThrow(change.to)] : [change._tag, change.locator])),
+        readCount === 1 ? [CONTAINER, ...controls.map(Struct.get('locator'))].map((locator) => ['Appeared', locator]) : controls.flatMap(({ locator, before, label }) => (before === label ? [] : [[locator, `${before} of <private>`, `${label} of <private>`]])),
     );
     assert.deepStrictEqual(
         Record.map(entry.controls, ({ label, retired, stats }) => ({ label: Option.getOrThrow(label).text, retired: Option.isSome(retired), seen: stats.seen, first: DateTime.formatIso(stats.first), firstBuild: Option.getOrThrow(stats.firstBuild), lastBuild: Option.getOrThrow(stats.lastBuild) })),
-        Record.fromIterableWith(controls, ({ locator, label }) => [locator, { label: `${label} of <private>`, retired: false, seen, first: FIRST.at, firstBuild: FIRST.build, lastBuild: build }]),
+        Record.fromIterableWith(controls, ({ locator, label }) => [locator, { label: `${label} of <private>`, retired: false, seen: readCount, first: FIRST.at, firstBuild: FIRST.build, lastBuild: build }]),
     );
     assert.deepStrictEqual([application.builds[0], Option.getOrThrow(entry.container.title)], [build, '<private> @ 100%']);
 };
@@ -80,12 +80,12 @@ describe('@rasm/macos-automation/interface/map', () => {
             bench,
             [100, 1000].map((count) => {
                 const first = scan(count, FIRST);
-                return [count, { first, later: scan(count, LATER), updated: scan(count, UPDATED), known: InterfaceMap.empty.observe(first.observation, USER)[1] }] as const;
+                return [count, { first, later: scan(count, LATER), updated: scan(count, UPDATED), initialMap: InterfaceMap.empty.observe(first.observation, USER)[1] }] as const;
             }),
             (workload) => [
                 workload('interfaceMap.observe first scan controls', { work: ({ first }) => InterfaceMap.empty.observe(first.observation, USER), verify: (output, { first }) => verify(output, first, 1) }),
-                workload('interfaceMap.observe later scan controls', { work: ({ known, later }) => known.observe(later.observation, USER), verify: (output, { later }) => verify(output, later, 2) }),
-                workload('interfaceMap.observe scan after application update controls', { work: ({ known, updated }) => known.observe(updated.observation, USER), verify: (output, { updated }) => verify(output, updated, 2) }),
+                workload('interfaceMap.observe later scan controls', { work: ({ initialMap, later }) => initialMap.observe(later.observation, USER), verify: (output, { later }) => verify(output, later, 2) }),
+                workload('interfaceMap.observe scan after application update controls', { work: ({ initialMap, updated }) => initialMap.observe(updated.observation, USER), verify: (output, { updated }) => verify(output, updated, 2) }),
             ],
         ));
 });

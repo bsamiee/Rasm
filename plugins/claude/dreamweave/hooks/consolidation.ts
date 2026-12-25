@@ -18,7 +18,7 @@ class Consolidation extends Context.Service<Consolidation>()('@rasm/dreamweave/h
         const plainResult = (text: string, isNotable = false) => ({ line: [`dream: ${text}`], isNotable });
         const rewrite = Effect.fnUntraced(function* (folder: string, files: Effect.Success<ReturnType<typeof folders.topics>>) {
             const repo = Option.map(Option.fromNullishOr(yield* engine.session.repo()), Struct.get('root'));
-            const [{ report }, unread] = yield* Effect.all([index.check(folder, repo), recall.unread(folder)], { concurrency: 'unbounded' });
+            const [{ report }, unreadStems] = yield* Effect.all([index.check(folder, repo), recall.unread(folder)], { concurrency: 'unbounded' });
             const prompt = [
                 `Memory directory: ${folder}`,
                 ...Option.toArray(repo).map((root) => `Workspace root: ${root}`),
@@ -26,7 +26,7 @@ class Consolidation extends Context.Service<Consolidation>()('@rasm/dreamweave/h
                 'Deterministic diagnostics:',
                 `Corpus: ${files.length} topic files (${ByteSize.format(ByteSize.bytes(Number.sumAll(files.map(Struct.get('size')))))})`,
                 ...Option.toArray(report),
-                ...(Array.isReadonlyArrayEmpty(unread) ? [] : [`Unrecalled stems (0 recalls): ${unread.join(', ')}`]),
+                ...(Array.isReadonlyArrayEmpty(unreadStems) ? [] : [`Unrecalled stems (0 recalls): ${unreadStems.join(', ')}`]),
                 'Consolidate in place and reply with ONE concise summary line naming changed and deleted stems.',
             ].join('\n');
             const { answer, faults, summary } = yield* index.runAgent(folder, 'dream', { description: 'Consolidating project memories', prompt });
@@ -61,14 +61,14 @@ class Consolidation extends Context.Service<Consolidation>()('@rasm/dreamweave/h
                 ),
             countSession: (folder: string) =>
                 Effect.flatMap(engine.session.id(), (session) =>
-                    store.update(`dream:${folder}`, Dreams, (held) => {
-                        const { lastDreamMs, sessionIds } = Option.getOrElse(held, () => ({ lastDreamMs: 0, sessionIds: Array.empty<string>() }));
+                    store.update(`dream:${folder}`, Dreams, (dreams) => {
+                        const { lastDreamMs, sessionIds } = Option.getOrElse(dreams, () => ({ lastDreamMs: 0, sessionIds: Array.empty<string>() }));
                         return sessionIds.includes(session) ? Option.none() : Option.some({ lastDreamMs, sessionIds: Array.takeRight([...sessionIds, session], settings.sessions) });
                     }),
                 ).pipe(Effect.when(index.hasChanged), Effect.ignore({ log: 'Warn', message: 'dream session not counted' })),
             isDue: (folder: string) =>
                 Effect.all([engine.session.surfaces(), store.get(`dream:${folder}`, Dreams), Clock.currentTimeMillis]).pipe(
-                    Effect.map(([surfaces, held, now]) => settings.isEnabled && Array.isReadonlyArrayNonEmpty(surfaces) && Option.exists(held, ({ lastDreamMs, sessionIds }) => sessionIds.length >= settings.sessions && now - lastDreamMs >= Duration.toMillis(Duration.hours(settings.hours)))),
+                    Effect.map(([surfaces, dreams, now]) => settings.isEnabled && Array.isReadonlyArrayNonEmpty(surfaces) && Option.exists(dreams, ({ lastDreamMs, sessionIds }) => sessionIds.length >= settings.sessions && now - lastDreamMs >= Duration.toMillis(Duration.hours(settings.hours)))),
                     Effect.tapError((error) => Effect.logWarning('dream eligibility unread', Cause.fail(error))),
                     Effect.orElseSucceed(() => false),
                 ),

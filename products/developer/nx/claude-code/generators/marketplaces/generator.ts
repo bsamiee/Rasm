@@ -20,9 +20,9 @@ const writeMarketplace = (tree: Tree, raw: typeof Options.Encoded = {}) =>
         Effect.gen(function* () {
             const { marketplace, pluginsDir } = yield* decodeOptions(raw);
             const read = (file: string) => Effect.fromNullishOr(tree.read(file, 'utf-8'));
-            const held = yield* Effect.flatMap(read(marketplace), NxWorkspace.decode(ClaudeCodeManifest.Marketplace, marketplace));
+            const current = yield* Effect.flatMap(read(marketplace), NxWorkspace.decode(ClaudeCodeManifest.Marketplace, marketplace));
             const manifests = yield* Effect.tryPromise({ try: () => globAsync(tree, [posix.join(escapeGlob(pluginsDir), '**', '{.claude-plugin,.codex-plugin}', 'plugin.json')]), catch: NxError.from({ _tag: 'Unavailable' }, pluginsDir) });
-            const archived = new Map(held.plugins.filter(({ source }) => !Predicate.isString(source)).map((plugin) => [plugin.name, plugin] as const));
+            const archived = new Map(current.plugins.filter(({ source }) => !Predicate.isString(source)).map((plugin) => [plugin.name, plugin] as const));
             const discovered = yield* Effect.forEach(Record.toEntries(Array.groupBy(manifests.toSorted(Order.String), ClaudeCodeManifest.root)), ([folder, [file]]) =>
                 read(file).pipe(
                     Effect.flatMap(NxWorkspace.decode(ClaudeCodeManifest.Json, file)),
@@ -30,8 +30,8 @@ const writeMarketplace = (tree: Tree, raw: typeof Options.Encoded = {}) =>
                 ),
             );
             yield* Effect.validate(Record.values(Array.groupBy(discovered, ({ row }) => row.name)), (entries) => (Predicate.isTupleOf(entries, 1) ? Effect.void : Effect.fail(NxError.of({ _tag: 'Ambiguous', candidates: Array.map(entries, Struct.get('folder')) }, entries[0].row.name))));
-            const document = { ...held, plugins: discovered.map(Struct.get('row')).toSorted(Order.mapInput(Order.String, Struct.get('name'))) };
-            const changed = !Equal.equals(held, document);
+            const document = { ...current, plugins: discovered.map(Struct.get('row')).toSorted(Order.mapInput(Order.String, Struct.get('name'))) };
+            const changed = !Equal.equals(current, document);
             yield* changed
                 ? Effect.tryPromise({
                       try: () => {

@@ -1,9 +1,9 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { pack } from '@rasm/nx-swift/executors/pack/executor';
-import { expect, vi } from 'vitest';
+import { packExecutor } from '@rasm/nx-swift/executors/pack/executor';
 import { test } from '@rasm/testing-nx/xcode-workspace';
+import { expect, vi } from 'vitest';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -26,7 +26,7 @@ const it = test
 // --- [TESTS] ---------------------------------------------------------------------------
 
 it('zips the application an archive states with the bundle at the root of the zip', async ({ archived }) => {
-    const { success } = await pack({ exports: [{ archive: 'Viewer.xcarchive', outputDir: 'out' }] }, archived.context({ graph: VIEWER, project: 'Viewer', target: 'pack' }));
+    const { success } = await packExecutor({ archives: [{ path: 'Viewer.xcarchive', outputPath: 'out' }] }, archived.context({ graph: VIEWER, project: 'Viewer', target: 'pack' }));
     execFileSync(...archived.spawned('ditto', ['-x', '-k', join(archived.root, 'out', 'Viewer.zip'), join(archived.root, 'unpacked')]));
 
     expect({ success, files: readdirSync(join(archived.root, 'unpacked'), { recursive: true, encoding: 'utf-8' }).toSorted() }).toStrictEqual({ success: true, files: ['Viewer.app', 'Viewer.app/Contents', 'Viewer.app/Contents/Info.plist', 'Viewer.app/Contents/MacOS', 'Viewer.app/Contents/MacOS/Viewer'] });
@@ -57,7 +57,7 @@ printf 'dmg\n' > "$last"
 `,
     });
 
-    const { success } = await pack({ release: true, exportOptions: '.config/xcode/ExportOptions.plist', exports: [{ archive: 'Viewer.xcarchive', outputDir: 'out' }] }, archived.context({ graph: VIEWER, project: 'Viewer', target: 'pack', configuration: 'release' }));
+    const { success } = await packExecutor({ release: true, exportOptions: '.config/xcode/ExportOptions.plist', archives: [{ path: 'Viewer.xcarchive', outputPath: 'out' }] }, archived.context({ graph: VIEWER, project: 'Viewer', target: 'pack', configuration: 'release' }));
 
     expect({ success, image: existsSync(join(archived.root, 'out', 'Viewer.dmg')), exportOptions: readFileSync(join(archived.root, 'export-options.txt'), 'utf-8').trim(), logged: readFileSync(join(archived.root, 'notary.txt'), 'utf-8').trim().split('\n') }).toStrictEqual({
         success: true,

@@ -49,9 +49,9 @@ layer(KernelStatistics.layer, { excludeTestServices: true })('KernelStatistics o
             yield* exchanged;
             const files = yield* Effect.forEach(Array.range(1, 5), () => Effect.acquireDisposable(Effect.promise(() => open('/dev/null'))));
             const after = yield* read;
-            const grown = (direction: 'receive' | 'transmit') => after.loopback.traffic[direction].bytes - before.loopback.traffic[direction].bytes;
-            assert.isAtLeast(Number(grown('receive')), SENT);
-            assert.isAtLeast(Number(grown('transmit')), SENT);
+            const byteGrowth = (direction: 'receive' | 'transmit') => after.loopback.traffic[direction].bytes - before.loopback.traffic[direction].bytes;
+            assert.isAtLeast(Number(byteGrowth('receive')), SENT);
+            assert.isAtLeast(Number(byteGrowth('transmit')), SENT);
             assert.strictEqual(Number(after.own.descriptors) - Number(before.own.descriptors), files.length);
             const { used } = yield* memory;
             assert.isTrue(Number(used) > process.memoryUsage().rss && Number(used) < totalmem());
@@ -121,15 +121,15 @@ layer(Layer.mergeAll(KernelStatistics.layer, Ffi.layer))('KernelStatistics of a 
                 return row;
             };
             const table = Buffer.concat([described('utun0', 0x01), described('en1', 0x40), Buffer.alloc(size), described('en0', 0x41)]);
-            const asked = vi.spyOn(functions, 'sysctl').mockImplementation((mib, _size, area, length) => {
+            const sysctlSpy = vi.spyOn(functions, 'sysctl').mockImplementation((mib, _size, area, length) => {
                 assert.deepStrictEqual(mib, Int32Array.of(4, 18, 0, 3, 0, 1));
                 assertInstanceOf(length, BigUint64Array);
                 length.set([BigInt(table.length)]);
                 table.copy(area instanceof Buffer ? area : Buffer.alloc(0));
                 return 0;
             });
-            assert.deepStrictEqual(yield* SystemStatistics.use(({ interfaces }) => interfaces), [{ name: 'en0', traffic: { receive: { bytes: ByteSize.bytes(1200n), packets: 10, errors: 1, dropped: 2 }, transmit: { bytes: ByteSize.bytes(3400n), packets: 20, errors: 3, dropped: 4 } } }]);
-            assert.strictEqual(asked.mock.calls.length, 2);
+            assert.deepStrictEqual(yield* SystemStatistics.use(({ interfaces }) => interfaces), [{ name: 'en0', traffic: { receive: { bytes: ByteSize.bytes(1200n), packets: 10, errors: 1, drops: 2 }, transmit: { bytes: ByteSize.bytes(3400n), packets: 20, errors: 3, drops: 4 } } }]);
+            assert.strictEqual(sysctlSpy.mock.calls.length, 2);
         }),
     );
 
@@ -138,7 +138,7 @@ layer(Layer.mergeAll(KernelStatistics.layer, Ffi.layer))('KernelStatistics of a 
         Effect.fnUntraced(function* () {
             const { functions } = yield* Ffi;
             const verified = vi.spyOn(functions, 'sysctl');
-            const asked = vi.spyOn(functions, 'proc_pidinfo').mockImplementation((_pid, flavor, _argument, info) => {
+            const readInfo = vi.spyOn(functions, 'proc_pidinfo').mockImplementation((_pid, flavor, _argument, info) => {
                 const task = info ?? Buffer.alloc(proc_taskinfo.size);
                 assertInstanceOf(task, Buffer);
                 task.writeInt32LE(7, proc_taskinfo.fields.pti_threadnum.offset);
@@ -153,7 +153,7 @@ layer(Layer.mergeAll(KernelStatistics.layer, Ffi.layer))('KernelStatistics of a 
             });
             assert.deepStrictEqual(yield* SystemStatistics.use((statistics) => statistics.process), { threads: 7, virtual: ByteSize.bytes(8192n), descriptors: 19, disk: { read: ByteSize.bytes(500n), write: ByteSize.bytes(900n) } });
             assert.deepStrictEqual(
-                asked.mock.calls.map(([, flavor, , info]) => [flavor, info === null]),
+                readInfo.mock.calls.map(([, flavor, , info]) => [flavor, info === null]),
                 [
                     [sdk.constants.PROC_PIDTASKINFO, false],
                     [sdk.constants.PROC_PIDLISTFDS, true],

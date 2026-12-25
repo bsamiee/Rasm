@@ -28,18 +28,18 @@ describe(Box, () => {
     });
 
     it.each([
-        { horizontal: 1, vertical: 2, padded: Box.make({ x: 1, y: 3, width: 10, height: 19 }) },
-        { horizontal: -10, vertical: -2, padded: Box.make({ x: 6, y: 7, width: 0, height: 11 }) },
-    ])('pads by $horizontal and $vertical about its center, down to zero', ({ horizontal, vertical, padded }) => {
-        assert.deepStrictEqual(box.pad(horizontal, vertical), padded);
+        { horizontal: 1, vertical: 2, expected: Box.make({ x: 1, y: 3, width: 10, height: 19 }) },
+        { horizontal: -10, vertical: -2, expected: Box.make({ x: 6, y: 7, width: 0, height: 11 }) },
+    ])('pads by $horizontal and $vertical about its center, down to zero', ({ horizontal, vertical, expected }) => {
+        assert.deepStrictEqual(box.pad(horizontal, vertical), expected);
     });
 
     it.each([
-        { place: 'over a corner', other: Box.make({ x: 5, y: 10, width: 10, height: 20 }), shared: Option.some(Box.make({ x: 5, y: 10, width: 5, height: 10 })) },
-        { place: 'against an edge', other: Box.make({ x: 10, y: 6, width: 5, height: 4 }), shared: Option.some(Box.make({ x: 10, y: 6, width: 0, height: 4 })) },
-        { place: 'apart', other: Box.make({ x: 11, y: 5, width: 5, height: 5 }), shared: Option.none() },
-    ])('shares with a box $place what both hold', ({ other, shared }) => {
-        assert.deepStrictEqual(box.intersect(other), shared);
+        { place: 'over a corner', other: Box.make({ x: 5, y: 10, width: 10, height: 20 }), overlap: Option.some(Box.make({ x: 5, y: 10, width: 5, height: 10 })) },
+        { place: 'against an edge', other: Box.make({ x: 10, y: 6, width: 5, height: 4 }), overlap: Option.some(Box.make({ x: 10, y: 6, width: 0, height: 4 })) },
+        { place: 'apart', other: Box.make({ x: 11, y: 5, width: 5, height: 5 }), overlap: Option.none() },
+    ])('shares with a box $place what both hold', ({ other, overlap }) => {
+        assert.deepStrictEqual(box.intersect(other), overlap);
     });
 
     it('reads a viewBox of signs, exponents, and commas, and writes it with spaces', () => {

@@ -33,7 +33,7 @@ const ChartProvider = Object.assign(
         shares: {
             value: ({ model, reads, props: { locale = reads.language ?? ENGLISH, format = Format.of(locale), theme = DEFAULT_THEME, markBudget = 1000, transition = MotionScheme.default.transitions['spatial-slow'] } }) => {
                 const hasMotion = reads.motion === undefined ? !model.reduced : reads.motion === 'system';
-                return { locale, format, theme, markBudget, transition: hasMotion ? transition : Transition.instant, hasMotion, direction: locale.getTextInfo().direction ?? ('ltr' as const) };
+                return { locale, format, theme, markBudget, transition: hasMotion ? transition : Transition.instant, hasMotion, direction: Locale.directionOf(locale) };
             },
             schema: Environment,
         },

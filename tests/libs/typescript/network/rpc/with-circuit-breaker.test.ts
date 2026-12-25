@@ -6,7 +6,7 @@ import { assertTrue } from '@effect/vitest/utils';
 import { RpcError } from '@rasm/rpc/errors';
 import { RpcMetrics } from '@rasm/rpc/middleware/metrics';
 import { Duplex } from '@rasm/rpc/transport/duplex';
-import { Peers } from '@rasm/rpc/transport/peers';
+import { PeerRegistry } from '@rasm/rpc/transport/peer-registry';
 import { withCircuitBreaker } from '@rasm/rpc/with-circuit-breaker';
 import { Array, Context, Deferred, Duration, Effect, Function, Layer, Metric, Queue, Schedule, Schema, Stream } from 'effect';
 import { HttpRouter, HttpServer } from 'effect/http';
@@ -28,13 +28,13 @@ const connect = Effect.fnUntraced(function* <Rpcs extends Rpc.Any>(group: RpcGro
 }, Effect.provide(RpcSerialization.layerNdjson));
 
 const peerClient = Effect.gen(function* () {
-    const listening = yield* Deferred.make<Peers<RpcGroup.Rpcs<typeof Catalog>>>();
-    const routes = Peers.make(Catalog, { path: '/peers' }).pipe(
+    const listening = yield* Deferred.make<PeerRegistry<RpcGroup.Rpcs<typeof Catalog>>>();
+    const routes = PeerRegistry.make(Catalog, { path: '/peers' }).pipe(
         Effect.flatMap((peers) => Deferred.succeed(listening, peers)),
         Layer.effectDiscard,
     );
     const { address } = Context.get(yield* HttpRouter.serve(routes, { disableLogger: true, disableListenLog: true }).pipe(Layer.provideMerge(layerTest), Layer.build), HttpServer.HttpServer);
-    yield* Peers.dial(Catalog, { url: new URL('/peers', NetAddress.formatUrlUnsafe(address, 'ws')) }).pipe(Effect.provide(Socket.layerWebSocketConstructorGlobal), Effect.forkScoped);
+    yield* PeerRegistry.dial(Catalog, { url: new URL('/peers', NetAddress.formatUrlUnsafe(address, 'ws')) }).pipe(Effect.provide(Socket.layerWebSocketConstructorGlobal), Effect.forkScoped);
     const { client } = yield* Effect.flatMap(Deferred.await(listening), (peers) => peers.waitFor(Function.constTrue));
     return client;
 }).pipe(Effect.provide(RpcSerialization.layerJson));
@@ -158,12 +158,12 @@ layer(CircuitBreaker.layer({ tripPolicy: CircuitBreaker.consecutive(1), openDura
                 const first = yield* calls;
                 const second = yield* calls;
                 yield* TestClock.adjust('5 seconds');
-                const refused = { _tag: 'Unavailable', retryAfter: Duration.seconds(5) };
+                const refusal = { _tag: 'Unavailable', retryAfter: Duration.seconds(5) };
                 assert.deepStrictEqual<unknown>(
                     [first, second, yield* calls],
                     [
                         [{ _tag: 'Unavailable' }, { _tag: 'Unavailable' }],
-                        [refused, refused],
+                        [refusal, refusal],
                         ['2,5', [2, 5]],
                     ],
                 );

@@ -1,3 +1,5 @@
+import type { Message } from '#/message';
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 declare global {
@@ -11,7 +13,7 @@ const observeModifierRelease = (key: string): void => {
     const controller = new AbortController();
     const { signal } = controller;
     globalThis.modifierRelease = controller;
-    const onMessage = (message: unknown): void => (typeof message === 'object' && message !== null && 'closed' in message && message.closed === key ? controller.abort() : undefined);
+    const onMessage = ({ closed }: Partial<typeof Message.ToFrames.Type>): void => (closed === key ? controller.abort() : undefined);
     const onInput = (event: KeyboardEvent | PointerEvent): void => {
         (event instanceof KeyboardEvent && event.key === 'Alt' ? event : undefined)?.preventDefault();
         const isAtRest = event instanceof PointerEvent && event.movementX === 0 && event.movementY === 0;
@@ -19,7 +21,7 @@ const observeModifierRelease = (key: string): void => {
     };
     const release = (): void => {
         controller.abort();
-        browser.runtime.sendMessage({ released: key }).catch(() => undefined);
+        browser.runtime.sendMessage<typeof Message.FromFrames.Type>({ released: key }).catch(() => undefined);
     };
     globalThis.addEventListener('keyup', onInput, { capture: true, signal });
     globalThis.addEventListener('pointermove', onInput, { capture: true, signal });

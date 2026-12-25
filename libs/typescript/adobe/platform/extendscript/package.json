@@ -1,7 +1,7 @@
 {
     "name": "@rasm/extendscript",
     "private": true,
-    "description": "Script compilers lowering TypeScript bodies for ExtendScript and UXP and decoding their replies, host runtime, OMV declarations, debug adapter, and script bundling",
+    "description": "Script compiler lowering TypeScript bodies for the engine of a host and decoding their replies, host runtime, OMV declarations, debug adapter, and script bundling",
     "type": "module",
     "sideEffects": false,
     "imports": {
@@ -20,13 +20,11 @@
         "./script-runtime.es5": "./script-runtime.es5.ts",
         "./script": "./script.ts",
         "./script-compiler": "./script-compiler.ts",
-        "./uxp-script": "./uxp-script.ts",
         "./package.json": "./package.json"
     },
     "dependencies": {
         "@rasm/object-model": "workspace:*",
         "@rasm/search": "workspace:*",
-        "@rasm/uxp": "workspace:*",
         "@rasm/vite": "workspace:*",
         "@swc/wasm": "catalog:",
         "acorn": "catalog:",
@@ -46,6 +44,7 @@
     },
     "peerDependencies": {
         "@effect/platform-node": "catalog:peers",
+        "@typescript/native": "catalog:peers",
         "@vscode/debugadapter": "catalog:peers",
         "@vscode/debugprotocol": "catalog:peers",
         "acorn-loose": "catalog:peers",
@@ -55,6 +54,9 @@
     },
     "peerDependenciesMeta": {
         "@effect/platform-node": {
+            "optional": true
+        },
+        "@typescript/native": {
             "optional": true
         },
         "@vscode/debugadapter": {

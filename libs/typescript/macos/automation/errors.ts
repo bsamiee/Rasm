@@ -28,18 +28,19 @@ const SEVERITY = {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+const Reason = Schema.TaggedUnion({ ...Record.map(SEVERITY, () => ({})), reported: { code: Schema.String } });
 const failureFields = { message: Schema.String, recoverySuggestion: Schema.optionalKey(Schema.String), cause: Schema.optionalKey(Schema.suspend((): Schema.Codec<AutomationError | SearchError, unknown> => AutomationError.Thrown)) };
 
 class AutomationError extends Schema.TaggedError<AutomationError, { readonly brand: unique symbol }>()('AutomationError', {
     domain: Schema.String.pipe(Schema.withConstructorDefault(Effect.succeed('AutomationError'))),
-    reason: Schema.TaggedUnion({ ...Record.map(SEVERITY, () => ({})), reported: { code: Schema.String } }),
+    reason: Reason,
     values: Schema.Array(Schema.String).pipe(Schema.withConstructorDefault(Effect.succeed([]))),
     message: Schema.String,
     recoverySuggestion: Schema.optionalKey(Schema.String),
     cause: Schema.optionalKey(Schema.Defect()),
 }) {
     static readonly of = (reason: AutomationError['reason'], subject: string, { values = [], ...rest }: Partial<Pick<AutomationError, 'values' | 'recoverySuggestion' | 'cause'>> = {}): AutomationError =>
-        AutomationError.make({ reason, values, message: [subject, String.noCase(reason._tag === 'reported' ? reason.code : reason._tag), values.join(', ')].filter(String.isNonEmpty).join(' '), ...rest });
+        AutomationError.make({ reason, values, message: [subject, String.noCase(codeOf(reason)), values.join(', ')].filter(String.isNonEmpty).join(' '), ...rest });
 
     static readonly classify = (thrown: unknown, ...above: readonly unknown[]): AutomationError | SearchError =>
         isThrown(thrown)
@@ -73,7 +74,7 @@ class AutomationError extends Schema.TaggedError<AutomationError, { readonly bra
                 encode: (error) => {
                     const { domain, reason, values, message, recoverySuggestion, cause } = error;
                     return {
-                        ...(reason._tag === 'foreign' ? { name: domain } : { _tag: domain, reason: reason._tag === 'reported' ? reason.code : reason._tag, values }),
+                        ...Reason.matchOrElse(reason, { foreign: () => ({ name: domain }) }, (automationReason) => ({ _tag: domain, reason: codeOf(automationReason), values })),
                         message,
                         ...(recoverySuggestion !== undefined && { recoverySuggestion }),
                         ...(cause !== undefined && { cause: AutomationError.classify(cause, error) }),
@@ -98,8 +99,6 @@ class AutomationError extends Schema.TaggedError<AutomationError, { readonly bra
 
     // --- [REPORTING]
 
-    // --- [REPORTING]
-
     override get name(): string {
         return this.domain;
     }
@@ -119,6 +118,7 @@ class AutomationError extends Schema.TaggedError<AutomationError, { readonly bra
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const codeOf = Reason.matchOrElse({ reported: ({ code }) => code }, ({ _tag }): string => _tag);
 const isNamed = Schema.is(Schema.Literals(Struct.keys(Struct.omit(SEVERITY, ['foreign', 'reported']))));
 const isThrown = Schema.is(Schema.Union([AutomationError, SearchError]));
 const textOf = (value: unknown) => (Predicate.isString(value) ? value : Formatter.format(value));

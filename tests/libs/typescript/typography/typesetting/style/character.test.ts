@@ -33,9 +33,9 @@ it.effect(
     'refuses math-auto merged over an inherited full-width transform and takes it once full-width is cleared, as CSS Text 4 text-transform allows math-auto alone',
     Effect.fnUntraced(function* () {
         const fullWidth = CharacterStyle.make({ transform: { fullWidth: true } });
-        const refused = yield* Effect.flip(fullWidth.merge({ transform: { case: 'math-auto' } }));
+        const error = yield* Effect.flip(fullWidth.merge({ transform: { case: 'math-auto' } }));
         const cleared = yield* fullWidth.merge({ transform: { case: 'math-auto', fullWidth: false } });
-        assert.deepStrictEqual(standardSchemaFailure(refused.issue).issues, [{ path: ['transform'], message: 'Expected math-auto apart from full-width and full-size-kana' }]);
+        assert.deepStrictEqual(standardSchemaFailure(error.issue).issues, [{ path: ['transform'], message: 'Expected math-auto apart from full-width and full-size-kana' }]);
         assert.deepStrictEqual(cleared.transform, { case: 'math-auto', fullWidth: false, fullSizeKana: false });
     }),
 );
@@ -54,11 +54,11 @@ it.each([
 });
 
 it.each([
-    { style: { ligatures: { common: 'common-ligatures', discretionary: 'discretionary-ligatures' } }, spaced: true, resolved: { liga: 0, clig: 0, dlig: 0, hlig: 0, calt: 0 } },
-    { style: { ligatures: { common: 'common-ligatures' }, features: { liga: 1 } }, spaced: true, resolved: { liga: 1, clig: 0, dlig: 0, hlig: 0, calt: 0 } },
-    { style: { caps: 'small-caps', features: { smcp: 0, onum: 1 } }, spaced: false, resolved: { smcp: 0, onum: 1 } },
-] as const)('ranks letter spacing over font-variant and font-feature-settings over both, as CSS Fonts 4 feature precedence orders them, for $style with spacing $spaced', ({ style, spaced, resolved }) => {
-    assert.deepStrictEqual(CharacterStyle.make(style).resolveFeatures(spaced), resolved);
+    { style: { ligatures: { common: 'common-ligatures', discretionary: 'discretionary-ligatures' } }, isLetterSpaced: true, resolved: { liga: 0, clig: 0, dlig: 0, hlig: 0, calt: 0 } },
+    { style: { ligatures: { common: 'common-ligatures' }, features: { liga: 1 } }, isLetterSpaced: true, resolved: { liga: 1, clig: 0, dlig: 0, hlig: 0, calt: 0 } },
+    { style: { caps: 'small-caps', features: { smcp: 0, onum: 1 } }, isLetterSpaced: false, resolved: { smcp: 0, onum: 1 } },
+] as const)('ranks letter spacing over font-variant and font-feature-settings over both, as CSS Fonts 4 feature precedence orders them, for $style with spacing $isLetterSpaced', ({ style, isLetterSpaced, resolved }) => {
+    assert.deepStrictEqual(CharacterStyle.make(style).resolveFeatures(isLetterSpaced), resolved);
 });
 
 it.each([

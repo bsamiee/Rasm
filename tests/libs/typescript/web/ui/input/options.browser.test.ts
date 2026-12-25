@@ -56,7 +56,7 @@ it.live(
     Effect.fnUntraced(function* () {
         const { container, expectStatus } = yield* openCase(OptionsCases.select);
         yield* Effect.promise(() => expect.element(material).toBeInvalid());
-        const arrow = container.querySelector("[part~='Select-icon']");
+        const arrow = container.querySelector('.part-Select-icon');
         assert.isNotNull(arrow);
         assert.strictEqual(getComputedStyle(arrow).backgroundColor, 'rgba(0, 0, 0, 0)');
         yield* press(material);
@@ -82,7 +82,7 @@ it.live.each(['clearedSelect', 'clearedCombobox', 'clearedChoice'] as const)('ta
         yield* expectStatus('Value', 'brushed');
         yield* press(page.getByRole('button', { name: 'Clear Material' }));
         yield* expectStatus('Value', 'none');
-        yield* Effect.promise(() => expect.poll(() => document.activeElement?.matches('[part~="Field-member"], [part~="Field-control"]')).toBe(true));
+        yield* Effect.promise(() => expect.poll(() => document.activeElement?.matches('.part-Field-member, .part-Field-control')).toBe(true));
     }),
 );
 

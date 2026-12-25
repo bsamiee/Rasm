@@ -29,7 +29,7 @@ const openGateway = Effect.fnUntraced(function* (codes: Array.NonEmptyReadonlyAr
     return { connections: Ref.get(connections), local };
 });
 
-const refused = Layer.succeed(
+const unauthorizedClient = Layer.succeed(
     HttpClient.HttpClient,
     HttpClient.make((request) => Effect.succeed(HttpClientResponse.fromWeb(request, new Response(null, { status: 401 })))),
 );
@@ -41,7 +41,7 @@ it.live(
     Effect.fnUntraced(function* () {
         const { connections, local } = yield* openGateway([4000, 4004]);
         const isReleased = yield* Ref.make(false);
-        const bot = Layer.effectDiscard(Effect.addFinalizer(() => Ref.set(isReleased, true))).pipe(Layer.provideMerge(DiscordLive), Layer.provide([DiscordConfig.layer({ token: Redacted.make('revoked') }), refused]));
+        const bot = Layer.effectDiscard(Effect.addFinalizer(() => Ref.set(isReleased, true))).pipe(Layer.provideMerge(DiscordLive), Layer.provide([DiscordConfig.layer({ token: Redacted.make('revoked') }), unauthorizedClient]));
         const { platform, op, reason } = yield* launchDiscord(bot).pipe(Effect.provide(local), Effect.flip);
         assert.deepStrictEqual([platform, op, reason._tag, 'detail' in reason && reason.detail], ['discord', 'gateway', 'Unauthenticated', 'gateway_4004']);
         assert.deepStrictEqual([yield* connections, yield* Ref.get(isReleased)], [2, true]);

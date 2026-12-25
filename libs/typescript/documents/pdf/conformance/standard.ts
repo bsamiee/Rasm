@@ -65,16 +65,16 @@ type Facts<F extends Families> = {
 const { levels, attributes } = pipe(
     FAMILIES,
     Struct.lambda<<F extends Families>(families: F) => { readonly levels: readonly (keyof Facts<F>)[]; readonly attributes: Facts<F> }>((families) => {
-        const spelled = Record.toEntries(families).flatMap(([family, { levelPrefix, parts }]) =>
+        const entries = Record.toEntries(families).flatMap(([family, { levelPrefix, parts }]) =>
             Record.toEntries(parts).flatMap(([part, conformances]) => conformances.map((conformance) => [`${levelPrefix}${part}${conformance}`, { family, part: Number(part), conformance: Option.liftPredicate(conformance, String.isNonEmpty) }] as const)),
         );
-        return { levels: spelled.map(([level]) => level), attributes: Record.fromEntries(spelled) };
+        return { levels: entries.map(([level]) => level), attributes: Record.fromEntries(entries) };
     }),
 );
 
 const Literals = Schema.Literals<[Levels, (typeof levels)[number]] extends [(typeof levels)[number], Levels] ? typeof levels : never>(levels);
 
-const Timestamp = Schema.String.pipe(Schema.decodeTo(Schema.DateTimeUtc, { decode: SchemaGetter.dateTimeUtcFromInput(), encode: SchemaGetter.transform((at) => DateTime.formatIso(at).replace(/\.\d+Z$/v, 'Z')) }));
+const Timestamp = Schema.String.pipe(Schema.decodeTo(Schema.DateTimeUtc, { decode: SchemaGetter.dateTimeUtcFromInput(), encode: SchemaGetter.transform((instant) => DateTime.formatIso(instant).replace(/\.\d+Z$/v, 'Z')) }));
 
 const designation = (standard: typeof Literals.Type) => {
     const { family, part, conformance } = attributes[standard];
@@ -94,13 +94,13 @@ const Standard = Object.assign(Literals, {
             const { namespace, properties } = identification(standard);
             return namespace === claim.namespace && Record.every(properties, (value, key) => Equal.equals(value, Record.get(claim.properties, key)));
         }),
-    claim: (standard: typeof Literals.Type, at: DateTime.Utc) => {
-        const { properties, ...named } = identification(standard);
-        const stamped = FAMILIES[attributes[standard].family].modificationKey.pipe(
+    claim: (standard: typeof Literals.Type, time: DateTime.Utc) => {
+        const { properties, ...binding } = identification(standard);
+        const modificationProperty = FAMILIES[attributes[standard].family].modificationKey.pipe(
             Option.toArray,
-            Record.fromIterableWith((key) => [key, encodeTimestamp(at)]),
+            Record.fromIterableWith((key) => [key, encodeTimestamp(time)]),
         );
-        return { ...named, properties: { ...Record.getSomes(properties), ...stamped } };
+        return { ...binding, properties: { ...Record.getSomes(properties), ...modificationProperty } };
     },
     extensionSchemas: (standards: readonly (typeof Literals.Type)[]) => {
         const claimed = standards.map((standard) => attributes[standard]);

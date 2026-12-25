@@ -1,4 +1,6 @@
+import { transform } from '@texel/color';
 import { ColorSpace, type PlainColorObject, RGBColorSpace, spaces } from 'colorjs.io/fn';
+import { transpose } from 'd3-array';
 import { Array, Effect, Equal, Function, Option, Record, Result, Schema } from 'effect';
 import { Color } from '#/color';
 import { ColorError } from '#/errors';
@@ -72,7 +74,7 @@ class Bitmap extends Schema.Class<Bitmap, { readonly brand: unique symbol }>('Bi
         return { width, height, data: isExtended ? new Float16Array(data) : new Uint8ClampedArray(data), colorSpace };
     }
 
-    map(space: ColorSpace, transform: (plain: PlainColorObject) => PlainColorObject): Bitmap {
+    map(space: ColorSpace, change: (plain: PlainColorObject) => PlainColorObject): Bitmap {
         const { width, height, channels } = this;
         const { TypedArray, scale } = SAMPLES[this.data[Symbol.toStringTag]];
         const slots = channels.order.map((channel) => Rgba.literals.indexOf(channel));
@@ -81,7 +83,7 @@ class Bitmap extends Schema.Class<Bitmap, { readonly brand: unique symbol }>('Bi
         const store = storeAt(scale);
         const alphaFactor = alphaFactorBetween(STRAIGHT, channels);
         new Uint8Array(width * height).forEach((_, pixel) => {
-            const { coords, alpha } = transform(read(pixel));
+            const { coords, alpha } = change(read(pixel));
             const opacity = alpha ?? 0;
             const factor = alphaFactor(opacity);
             slots.forEach((slot, offset) => {
@@ -173,13 +175,11 @@ const converter = (from: ColorSpace, into: ColorSpace) =>
             (coords: Coords): Coords =>
                 from.to(into, coords),
         onSome: ({ source, target }) => {
-            const [[rr = 0, rg = 0, rb = 0] = [], [gr = 0, gg = 0, gb = 0] = [], [br = 0, bg = 0, bb = 0] = []] = PRIMARIES.map(([red, green, blue]) => source.linear.to(target.linear, [red, green, blue]).map((coord) => coord ?? 0));
+            const matrix = transpose(PRIMARIES.map((primary) => Color.convert(primary, source.linear, target.linear)));
             return ([first, second, third]: Coords): Coords => {
                 const [red, green, blue] = source.decode([first ?? 0, second ?? 0, third ?? 0]);
-                const r = red ?? 0;
-                const g = green ?? 0;
-                const b = blue ?? 0;
-                return target.encode([rr * r + gr * g + br * b, rg * r + gg * g + bg * b, rb * r + gb * g + bb * b]);
+                const [r = 0, g = 0, b = 0] = transform([red ?? 0, green ?? 0, blue ?? 0], matrix);
+                return target.encode([r, g, b]);
             };
         },
     });

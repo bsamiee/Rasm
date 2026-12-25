@@ -40,12 +40,17 @@ class SignatureV4 extends Data.Class<{
             const lifetime = signedAt.pipe(DateTime.distance(expiresAt), Duration.toSeconds, Math.floor);
             const attributeHeaders = ObjectInfo.headers(attributes, { attribute: '', metadata: 'x-amz-meta-' });
             const createOnlyHeader = { ...(!overwrite && { 'if-none-match': '*' }) };
-            const { query, headers = {} }: { readonly query?: Record.ReadonlyRecord<string, UrlParams.Coercible>; readonly headers?: Record.ReadonlyRecord<string, string> } = PresignedUrl.Request.match(target, {
+            const contentLength = { ...(size !== undefined && { 'content-length': `${size}` }) };
+            const {
+                query,
+                headers = {},
+                implied = {},
+            }: Partial<Record.ReadonlyRecord<'headers' | 'implied', Record.ReadonlyRecord<string, string>>> & { readonly query?: Record.ReadonlyRecord<string, UrlParams.Coercible> } = PresignedUrl.Request.match(target, {
                 GetObject: () => ({ query: ObjectInfo.headers({ ...attributes, metadata: {} }, { attribute: 'response-', metadata: '' }) }),
                 DeleteObject: () => ({}),
-                PutObject: () => ({ headers: { ...attributeHeaders, ...createOnlyHeader } }),
+                PutObject: () => ({ headers: { ...attributeHeaders, ...createOnlyHeader }, implied: contentLength }),
                 CreateMultipartUpload: () => ({ query: { uploads: '' }, headers: attributeHeaders }),
-                UploadPart: ({ uploadId, partNumber }) => ({ query: { uploadId, partNumber } }),
+                UploadPart: ({ uploadId, partNumber }) => ({ query: { uploadId, partNumber }, implied: contentLength }),
                 ListParts: ({ uploadId, partNumberMarker }) => ({ query: { uploadId, 'part-number-marker': partNumberMarker } }),
                 CompleteMultipartUpload: ({ uploadId }) => ({ query: { uploadId }, headers: createOnlyHeader }),
                 AbortMultipartUpload: ({ uploadId }) => ({ query: { uploadId } }),
@@ -53,7 +58,7 @@ class SignatureV4 extends Data.Class<{
             const signer = new AwsV4Signer({
                 method: PresignedUrl.methods[target._tag],
                 url: pipe(bucket, Url.setPathname(joinPath(bucket, segments.join('/'))), Url.setUrlParams({ ...query, 'X-Amz-Expires': lifetime })).href,
-                headers: { ...headers, ...(target._tag === 'PutObject' && size !== undefined && { 'content-length': `${size}` }) },
+                headers: { ...headers, ...implied },
                 accessKeyId: Redacted.value(accessKeyId),
                 secretAccessKey: Redacted.value(secretAccessKey),
                 ...(sessionToken !== undefined && { sessionToken: Redacted.value(sessionToken) }),

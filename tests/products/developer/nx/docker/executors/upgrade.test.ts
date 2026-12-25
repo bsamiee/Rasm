@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { layerTest } from '@effect/platform-node/NodeHttpServer';
 import { assert, makeMethods, vi } from '@effect/vitest';
 import docker from '@rasm/nx-docker';
-import { upgradeImages } from '@rasm/nx-docker/executors/upgrade/executor';
+import { upgradeExecutor } from '@rasm/nx-docker/executors/upgrade/executor';
 import { Workspace } from '@rasm/testing-nx/workspace';
 import { Array, Context, Effect, Formatter, Layer, Number, Option, Record, Schema } from 'effect';
 import { HttpRouter, HttpServer, HttpServerResponse } from 'effect/http';
@@ -59,8 +59,8 @@ const it = makeMethods(
             const {
                 commands: [step],
             } = await workspace.targetOptions(Schema.Struct({ commands: Schema.Tuple([Schema.Struct({ options: Schema.Record(Schema.String, Schema.Unknown) })]) }), task);
-            const [{ status, ...ended }] = await Promise.allSettled([upgradeImages({ ...step.options, ...options }, workspace.context(task))]);
-            return { status, reason: 'reason' in ended ? globalThis.String(ended.reason) : '', written: Record.map(files, (_, file) => readFileSync(join(workspace.root, file), 'utf-8')) };
+            const [{ status, ...ended }] = await Promise.allSettled([upgradeExecutor({ ...step.options, ...options }, workspace.context(task))]);
+            return { status, reason: 'reason' in ended ? globalThis.String(ended.reason) : '', contents: Record.map(files, (_, file) => readFileSync(join(workspace.root, file), 'utf-8')) };
         }),
 );
 
@@ -70,11 +70,11 @@ it.live('moves each image pin to the newest tag its registry lists in the form o
     Effect.gen(function* () {
         const host = yield* registry();
         const images = { numbered: `${host}/postgres:17.2`, suffixed: `${host}/database:19.0-alpine3.24@${PINNED}`, prefixed: `${host}/gateway:v2.3.1`, newest: `${host}/debian:13.8-slim@${PINNED}`, untagged: `${host}/alpine` };
-        const moved = { numbered: `${host}/postgres:17.10`, suffixed: `${host}/database:19.1-alpine3.25@sha256:${'2'.repeat(64)}`, prefixed: `${host}/gateway:v2.4.0`, newest: `${host}/debian:13.8-slim@sha256:${'3'.repeat(64)}`, untagged: `${host}/alpine` };
+        const expectedImages = { numbered: `${host}/postgres:17.10`, suffixed: `${host}/database:19.1-alpine3.25@sha256:${'2'.repeat(64)}`, prefixed: `${host}/gateway:v2.4.0`, newest: `${host}/debian:13.8-slim@sha256:${'3'.repeat(64)}`, untagged: `${host}/alpine` };
 
-        const { written } = yield* Effect.promise(() => upgraded({ 'stack/package.json': manifest(images) }));
+        const { contents } = yield* Effect.promise(() => upgraded({ 'stack/package.json': manifest(images) }));
 
-        assert.deepStrictEqual(written, { 'stack/package.json': manifest(moved) });
+        assert.deepStrictEqual(contents, { 'stack/package.json': manifest(expectedImages) });
     }),
 );
 
@@ -84,9 +84,9 @@ it.live('moves the images of FROM instructions, leaving build stages, scratch, a
         const dockerfile = (tag: string, digest: string) =>
             `# syntax=docker/dockerfile:1\nARG VERSION=3.24\nFROM --platform=linux/amd64 ${host}/alpine:${tag} AS builder\nENV ESCAPED=foo\\\\\nFROM ${host}/alpine:${tag}@${digest} AS tools\nRUN echo ${host}/alpine:3.24\nFROM builder AS runner\nFROM scratch\nFROM ${host}/alpine:\${VERSION}\n`;
 
-        const { written } = yield* Effect.promise(() => upgraded({ 'stack/Dockerfile': dockerfile('3.24', PINNED) }));
+        const { contents } = yield* Effect.promise(() => upgraded({ 'stack/Dockerfile': dockerfile('3.24', PINNED) }));
 
-        assert.deepStrictEqual(written, { 'stack/Dockerfile': dockerfile('3.25', `sha256:${'4'.repeat(64)}`) });
+        assert.deepStrictEqual(contents, { 'stack/Dockerfile': dockerfile('3.25', `sha256:${'4'.repeat(64)}`) });
     }),
 );
 
@@ -95,9 +95,9 @@ it.live('prints each move under a dry run and writes nothing', ({ log, registry,
         const host = yield* registry();
         const files = { 'stack/package.json': manifest({ service: `${host}/postgres:17.2` }), 'stack/Dockerfile': `FROM ${host}/alpine:3.24\n` };
 
-        const { written } = yield* Effect.promise(() => upgraded(files, { dryRun: true }));
+        const { contents } = yield* Effect.promise(() => upgraded(files, { dryRun: true }));
 
-        assert.deepStrictEqual(written, files);
+        assert.deepStrictEqual(contents, files);
         assert.deepStrictEqual(log.mock.calls, [[`stack/package.json:service ${host}/postgres:17.2 -> ${host}/postgres:17.10`], [`stack/Dockerfile:1 ${host}/alpine:3.24 -> ${host}/alpine:3.25`]]);
     }),
 );
@@ -108,9 +108,9 @@ it.live('keeps what another upgrade writes to the package.json while the registr
             workspace.write({ 'stack/package.json': readFileSync(join(workspace.root, 'stack/package.json'), 'utf-8').replace('1.0.0', '1.1.0') });
         });
 
-        const { written } = yield* Effect.promise(() => upgraded({ 'stack/package.json': manifest({ service: `${host}/postgres:17.2` }) }));
+        const { contents } = yield* Effect.promise(() => upgraded({ 'stack/package.json': manifest({ service: `${host}/postgres:17.2` }) }));
 
-        assert.deepStrictEqual(written, { 'stack/package.json': manifest({ service: `${host}/postgres:17.10` }, '1.1.0') });
+        assert.deepStrictEqual(contents, { 'stack/package.json': manifest({ service: `${host}/postgres:17.10` }, '1.1.0') });
     }),
 );
 
@@ -118,11 +118,11 @@ it.live('fails naming the repository the registry lacks, after moving every othe
     Effect.gen(function* () {
         const host = yield* registry();
 
-        const { status, reason, written } = yield* Effect.promise(() => upgraded({ 'stack/package.json': manifest({ service: `${host}/postgres:17.2`, removed: `${host}/removed:1.0` }) }));
+        const { status, reason, contents } = yield* Effect.promise(() => upgraded({ 'stack/package.json': manifest({ service: `${host}/postgres:17.2`, removed: `${host}/removed:1.0` }) }));
 
         assert.strictEqual(status, 'rejected');
         assert.include(reason, `${host}/removed`);
-        assert.deepStrictEqual(written, { 'stack/package.json': manifest({ service: `${host}/postgres:17.10`, removed: `${host}/removed:1.0` }) });
+        assert.deepStrictEqual(contents, { 'stack/package.json': manifest({ service: `${host}/postgres:17.10`, removed: `${host}/removed:1.0` }) });
     }),
 );
 
@@ -132,10 +132,10 @@ it.live('starts no more registry lookups at once than the run has slots', ({ upg
         vi.stubEnv('NX_PARALLEL', '2');
         workspace.commands({ regctl: 'echo + >> lookups.txt\nsleep 0.1\necho 1.1\necho - >> lookups.txt' });
 
-        const { written } = yield* Effect.promise(() => upgraded({ 'stack/package.json': pinned('1.0') }));
-        const running = Array.scan(readFileSync(join(workspace.root, 'lookups.txt'), 'utf-8').trim().split('\n'), 0, (held, mark) => held + (mark === '+' ? 1 : -1));
+        const { contents } = yield* Effect.promise(() => upgraded({ 'stack/package.json': pinned('1.0') }));
+        const running = Array.scan(readFileSync(join(workspace.root, 'lookups.txt'), 'utf-8').trim().split('\n'), 0, (count, mark) => count + (mark === '+' ? 1 : -1));
 
-        assert.deepStrictEqual(written, { 'stack/package.json': pinned('1.1') });
+        assert.deepStrictEqual(contents, { 'stack/package.json': pinned('1.1') });
         assert.isAtMost(Array.max(running, Number.Order), 2);
     }),
 );
@@ -144,10 +144,10 @@ it.live('refuses images a package.json states in another form in its upgrade, na
     Effect.gen(function* () {
         const files = { 'stack/package.json': '{ "name": "stack", "nx": { "metadata": { "docker": { "images": { "service": 17 } } } } }' };
 
-        const { status, reason, written } = yield* Effect.promise(() => upgraded(files));
+        const { status, reason, contents } = yield* Effect.promise(() => upgraded(files));
 
         assert.strictEqual(status, 'rejected');
         assert.include(reason, 'stack/package.json: undecodable');
-        assert.deepStrictEqual(written, files);
+        assert.deepStrictEqual(contents, files);
     }),
 );

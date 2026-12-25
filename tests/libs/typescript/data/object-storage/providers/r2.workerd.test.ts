@@ -25,20 +25,20 @@ declare global {
 
 const observe = Effect.fnUntraced(function* (prefix: string) {
     const { objects } = yield* Effect.promise(() => BUCKET.list({ prefix }));
-    const held = yield* Effect.forEach(objects, ({ key, httpEtag }) =>
+    const entries = yield* Effect.forEach(objects, ({ key, httpEtag }) =>
         Effect.promise(async () => {
             const object = await BUCKET.get(key);
             const body = await object?.arrayBuffer();
             return [key, { body: new Uint8Array(body ?? new ArrayBuffer()), etag: httpEtag }] as const;
         }),
     );
-    return Record.fromEntries(held);
+    return Record.fromEntries(entries);
 });
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
 layer(R2.layer({ bucket: BUCKET }), { excludeTestServices: true })('R2', (it) => {
-    storageCases(it, { deleteLimit: 1000, refused: [''], apart: ['x/../a', 'x/./a'], observe });
+    storageCases(it, { deleteLimit: 1000, invalidKeys: [''], apart: ['x/../a', 'x/./a'], observe });
 
     it.effect.each([0, 5 * 1024 * 1024])(
         'stores a stream of unstated size ending on a multipart part boundary, at %i bytes',

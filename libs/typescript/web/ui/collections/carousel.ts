@@ -58,23 +58,27 @@ const findNearestId = (node: HTMLElement): Option.Option<string> =>
             ),
     });
 
-const Track = Mount.makeStream('CarouselTrack', { args: { current: Schema.String, ids: Schema.Array(Schema.String) } }, (node: HTMLElement, _, changes) => {
+const Track = Mount.makeStream('CarouselTrack', { args: { current: Schema.String, ids: Schema.Array(Schema.String) } }, (node: HTMLElement, initial, changes) => {
     const requestedId = MutableRef.make(Option.none<string>());
     const scrollToSlide = (id: string, behavior: ScrollBehavior): boolean => {
         const offset = Option.match(Option.fromNullOr(node.querySelector(`[${slideId}="${CSS.escape(id)}"]`)), { onNone: () => 0, onSome: (slide) => measureOffset(node, slide) });
         node.scrollTo({ left: node.scrollLeft + offset, behavior });
         return offset !== 0;
     };
+    scrollToSlide(initial.current, 'instant');
     return Stream.mergeAll(
         [
             changes.pipe(
+                Stream.prepend([initial]),
+                Stream.changes,
                 Stream.zipWithPrevious,
-                Stream.tap(([previous, { current, ids }]) =>
-                    Effect.sync(() => {
-                        const hasSameSlides = Option.exists(previous, (args) => Equal.equals(args.ids, ids));
-                        MutableRef.set(requestedId, scrollToSlide(current, hasSameSlides ? 'auto' : 'instant') ? Option.some(current) : Option.none());
-                    }),
+                Stream.filterMap(([previous, args]) =>
+                    Result.fromOption(
+                        Option.map(previous, ({ ids }) => ({ ...args, hasSameSlides: Equal.equals(ids, args.ids) })),
+                        Function.constVoid,
+                    ),
                 ),
+                Stream.tap(({ current, hasSameSlides }) => Effect.sync(() => MutableRef.set(requestedId, scrollToSlide(current, hasSameSlides ? 'auto' : 'instant') ? Option.some(current) : Option.none()))),
                 Stream.drain,
             ),
             ...(['pointerdown', 'wheel', 'keydown'] as const).map((type) =>
@@ -150,30 +154,30 @@ const Carousel = <Msg, R = never>(h: Html.H<Msg>, { key, label, slides, current,
         view: (carousel) =>
             carousel
                 .root(h.section)
-                .attrs({ part: 'carousel', 'aria-label': label })
+                .attrs({ class: 'part-carousel', 'aria-label': label })
                 .children(
                     carousel.pages.length === 1
                         ? leading
                         : h.div
                               .key('controls')
-                              .attr('part', 'carousel-controls')
+                              .class('part-carousel-controls')
                               .children(
                                   leading,
                                   carousel.previous(decorate(h.button.key('previous'), 'button', { variant: 'ghost', shape: 'square' })).children(Icon(h, ArrowLeft, { directional: true })),
                                   dots
                                       ? h.div
                                             .key('dots')
-                                            .attr('part', 'dots')
-                                            .children(carousel.pages.map((page) => carousel.dot(h.button.key(`${page}`), page).attr('part', 'dot')))
+                                            .class('part-dots')
+                                            .children(carousel.pages.map((page) => carousel.dot(h.button.key(`${page}`), page).class('part-dot')))
                                       : undefined,
                                   carousel.next(decorate(h.button.key('next'), 'button', { variant: 'ghost', shape: 'square' })).children(Icon(h, ArrowRight, { directional: true })),
                                   carousel.status(h.span.key('status').attr('data-visually-hidden', '')),
                               ),
                     carousel
                         .slides(h.div.key('slides'))
-                        .attr('part', 'slides')
+                        .class('part-slides')
                         .style({ '--slides-per-view': `${slidesPerView}` })
-                        .children(slides.map((slide) => carousel.slide(h.div.key(slide.id), slide.id, slide.label).attr('part', 'slide').children(slide.children))),
+                        .children(slides.map((slide) => carousel.slide(h.div.key(slide.id), slide.id, slide.label).class('part-slide').children(slide.children))),
                 ),
     });
 

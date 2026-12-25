@@ -2,7 +2,7 @@ import { globSync, watch } from 'node:fs';
 import process from 'node:process';
 import { layer } from '@effect/platform-node/NodeServices';
 import { assert, it } from '@effect/vitest';
-import { LogFile } from '@rasm/telemetry/logs/log-file';
+import { LogFile } from '@rasm/telemetry/logs/file';
 import { NodeTelemetry } from '@rasm/telemetry/telemetry.node';
 import { Array, ByteSize, ConfigProvider, DateTime, Deferred, Duration, Effect, FileSystem, Formatter, Layer, Schema, Stream, Struct } from 'effect';
 import { Ndjson } from 'effect/encoding';
@@ -137,8 +137,8 @@ it.effect(
         const { fs, file, seed } = yield* temporaryLog;
         yield* Effect.all([seed('expired', `${file}.2`), seed('recent', `${file}.1`)]);
         const now = DateTime.makeUnsafe('2025-01-01T00:01:00.000Z');
-        const written = (age: Duration.Input) => now.pipe(DateTime.subtractDuration(age), DateTime.toDate);
-        yield* Effect.all([fs.utimes(`${file}.2`, written('30 seconds'), written('30 seconds')), fs.utimes(`${file}.1`, written('29 seconds'), written('29 seconds'))]);
+        const modifiedAt = (age: Duration.Input) => now.pipe(DateTime.subtractDuration(age), DateTime.toDate);
+        yield* Effect.all([fs.utimes(`${file}.2`, modifiedAt('30 seconds'), modifiedAt('30 seconds')), fs.utimes(`${file}.1`, modifiedAt('29 seconds'), modifiedAt('29 seconds'))]);
         yield* now.pipe(DateTime.toEpochMillis, TestClock.setTime);
         yield* Effect.logInfo('new').pipe(Effect.provide(logger(file, {}, { age: Duration.seconds(30) })));
         assert.deepStrictEqual(yield* Effect.all([fs.exists(`${file}.2`), fs.exists(`${file}.1`)]), [false, true]);
@@ -150,11 +150,11 @@ it.effect(
     Effect.fnUntraced(function* () {
         const { fs, file, bodies, seed } = yield* temporaryLog;
         yield* seed('original');
-        const written = yield* Deferred.make<void>();
+        const firstWrite = yield* Deferred.make<void>();
         yield* Effect.acquireRelease(
             Effect.sync(() =>
                 watch(file, () => {
-                    Deferred.doneUnsafe(written, Effect.void);
+                    Deferred.doneUnsafe(firstWrite, Effect.void);
                 }),
             ),
             (watcher) => Effect.sync(() => watcher.close()),
@@ -162,7 +162,7 @@ it.effect(
         yield* Effect.gen(function* () {
             yield* Effect.logInfo('first');
             yield* TestClock.adjust('1 second');
-            yield* Deferred.await(written);
+            yield* Deferred.await(firstWrite);
             yield* fs.rename(file, `${file}.moved`);
             yield* seed('replacement');
             yield* Effect.logInfo('second');
@@ -209,9 +209,9 @@ it.live(
         const codes = yield* Effect.forEach(names, (name) => ChildProcess.make(process.execPath, ['--input-type=module', '--eval', writer, file, name], { cwd: import.meta.dirname }).pipe(Effect.flatMap(({ exitCode }) => exitCode)), { concurrency: 'unbounded' });
         assert.deepStrictEqual(codes, [0, 0, 0, 0]);
         const files = globSync(LogFile.glob, { cwd: directory });
-        const kept = yield* Effect.forEach(files, (name) => bodies(`${directory}/${name}`));
+        const fileBodies = yield* Effect.forEach(files, (name) => bodies(`${directory}/${name}`));
         assert.isAbove(files.length, names.length);
-        assert.deepStrictEqual(kept.flat().toSorted(), names.flatMap((name) => Array.makeBy(500, (index) => `${name}${index}`)).toSorted());
+        assert.deepStrictEqual(fileBodies.flat().toSorted(), names.flatMap((name) => Array.makeBy(500, (index) => `${name}${index}`)).toSorted());
     }, Effect.provide(layer)),
 );
 

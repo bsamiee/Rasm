@@ -152,9 +152,9 @@ const clampInside = (value: number, start: number, end: number): number => Numbe
 
 // --- [PAGE]
 
-const pages = new WeakMap<Document, Page>();
+const openPage = Function.memoize((_document: Document): Page => ({ hosts: new Map(), drag: MutableRef.make<RunningDrag | undefined>(undefined) }));
 
-const getPage = ({ ownerDocument }: Element): Page => pages.getOrInsertComputed(ownerDocument, () => ({ hosts: new Map(), drag: MutableRef.make<RunningDrag | undefined>(undefined) }));
+const getPage = ({ ownerDocument }: Element): Page => openPage(ownerDocument);
 
 const listHosts = (source: Host): readonly Host[] => [...getPage(source.node).hosts.values()].filter((host) => host === source || host.args().disabled !== true).toSorted((one, other) => ((one.node.compareDocumentPosition(other.node) & Node.DOCUMENT_POSITION_PRECEDING) === 0 ? -1 : 1));
 
@@ -205,6 +205,8 @@ const findRoot = (node: Element): Document | ShadowRoot => {
     return root instanceof ShadowRoot ? root : node.ownerDocument;
 };
 
+const findScrolled = (hit: Element): Element => ancestors(hit).find((element) => element.hasAttribute(zone)) ?? hit;
+
 const readItemId = (element: Element | null | undefined) => element?.closest(`[${item}]`)?.getAttribute(item) ?? undefined;
 
 const findElement = (host: Host, attribute: string, id: string): HTMLElement | undefined => query(host, attribute, { id })[0];
@@ -219,7 +221,7 @@ const findHandle = (host: Host, id: string): HTMLElement | undefined => {
 const findPlaceElement = (host: Host, place: Place): HTMLElement | undefined => {
     const area = findArea(host, getContainer(place));
     const before = DragPlacement.Place.guards.Between(place) ? Option.fromNullishOr(place.before) : Option.none();
-    const last = DragPlacement.Place.guards.Between(place) && area !== undefined ? query(host, item, { root: area }).at(-1) : undefined;
+    const last = DragPlacement.Place.guards.Between(place) && area !== undefined ? host.rowsOf(area).at(-1) : undefined;
     return Option.match(before, { onNone: () => last, onSome: (id) => findElement(host, item, id) }) ?? area;
 };
 
@@ -488,11 +490,7 @@ const trackPointer = Effect.fnUntraced(function* (host: Host, changes: Stream.St
         );
     });
     const getMoveOptions = ({ hold = Duration.millis(250), disabled }: typeof Args.Type) => ({ handle: `[${item}]:not([draggable="true"])`, grip: `[${handle}]`, ignore: controls, hold, disabled });
-    const getScrollPoint = (move: typeof Move.Event.Type) => {
-        const isMoving = Move.Event.guards.Started(move) || Move.Event.guards.Moved(move);
-        const hit = isMoving ? findRoot(node).elementFromPoint(move.x, move.y) : null;
-        return isMoving ? { x: move.x, y: move.y, over: (hit === null ? undefined : ancestors(hit).find((element) => element.hasAttribute(zone))) ?? hit ?? node } : undefined;
-    };
+    const getScrollPoint = (move: typeof Move.Event.Type) => (Move.Event.guards.Started(move) || Move.Event.guards.Moved(move) ? { x: move.x, y: move.y, over: findScrolled(findRoot(node).elementFromPoint(move.x, move.y) ?? node) } : undefined);
     yield* EdgeScroll.stream(node, Move.stream(node, getMoveOptions(args()), Stream.map(changes, getMoveOptions)), getScrollPoint, () => (Option.isSome(getDrag()) ? (args().scroll ?? {}) : { edge: 0 })).pipe(
         Stream.runForEach((move) =>
             Effect.sync(() => {
@@ -764,16 +762,59 @@ const trackKeyboard = (host: Host, changes: Stream.Stream<typeof Args.Type>): St
 
 // --- [NATIVE]
 
+const getNativeDrag = (node: Element): RunningDrag | undefined => {
+    const running = MutableRef.get(getPage(node).drag);
+    return running?.isNative === true ? running : undefined;
+};
+
+const createExternalPayload = (types: readonly string[] = []) => DragPlacement.Payload.make({ ids: [], activeId: null, types, from: null });
+
+const readNativeDrag = (host: Host, transfer: DataTransfer): Pick<RunningDrag, 'source' | 'payload'> =>
+    getNativeDrag(host.node) ?? { source: host, payload: createExternalPayload(Array.dedupe(Record.values(host.args().zones ?? {}).flatMap(({ accept = [] }) => accept)).filter((token) => Option.isSome(ExternalDrop.offers(transfer, { accept: [token] })))) };
+
+const scrollNativeDrag = (host: Host): Stream.Stream<unknown> => {
+    const { node } = host;
+    const { hosts } = getPage(node);
+    const takes = (transfer: DataTransfer) => (element: Element) => {
+        const other = hosts.get(element);
+        return other !== undefined && other.args().disabled !== true && readNativeDrag(other, transfer).payload.types.length > 0;
+    };
+    const getScrollPoint = (event: DragEvent) => {
+        const { clientX, clientY, dataTransfer } = event;
+        const hit = event.composedPath().find((target) => target instanceof Element);
+        return hit !== undefined && dataTransfer !== null && ancestors(hit).find(takes(dataTransfer)) === node ? { x: clientX, y: clientY, over: findScrolled(hit) } : undefined;
+    };
+    const stop = () => ({ state: [], emit: [undefined] });
+    const points = track<null, readonly EventTarget[], ReturnType<typeof getScrollPoint>>(
+        {
+            initial: [],
+            listeners: [
+                [
+                    node.ownerDocument,
+                    {
+                        dragenter: (entered, event) => ({ state: ExternalDrop.enterTarget(entered, event), emit: [getScrollPoint(event)] }),
+                        dragover: (state, event) => ({ state, emit: [getScrollPoint(event)] }),
+                        dragleave: (entered, event) => {
+                            const state = ExternalDrop.leaveTarget(entered, event);
+                            return { state, emit: state.length > 0 ? [] : [undefined] };
+                        },
+                        drop: stop,
+                        dragend: stop,
+                    },
+                    { capture: true },
+                ],
+            ],
+        },
+        null,
+    );
+    return EdgeScroll.stream(node, points, Function.identity, () => (getNativeDrag(node)?.source ?? host).args().scroll ?? {});
+};
+
 const trackNativeDrag = (host: Host, changes: Stream.Stream<typeof Args.Type>): Stream.Stream<typeof Event.Type> => {
     const { node } = host;
-    const { drag } = getPage(node);
-    const getNative = () => {
-        const running = MutableRef.get(drag);
-        return running?.isNative === true ? running : undefined;
-    };
-    const createExternalPayload = (types: readonly string[] = []) => DragPlacement.Payload.make({ ids: [], activeId: null, types, from: null });
+    const getNative = () => getNativeDrag(node);
     const find = (event: DragEvent, transfer: DataTransfer, now: typeof Args.Type) => {
-        const { source, payload } = getNative() ?? { source: host, payload: createExternalPayload(Array.dedupe(Record.values(now.zones ?? {}).flatMap(({ accept = [] }) => accept)).filter((token) => Option.isSome(ExternalDrop.offers(transfer, { accept: [token] })))) };
+        const { source, payload } = readNativeDrag(host, transfer);
         const point = { x: event.clientX, y: event.clientY };
         const operation = chooseOperation(source, payload, readModifiers(event));
         const start = { payload, start: point, box: { left: point.x, top: point.y, right: point.x, bottom: point.y }, size: { width: 0, height: 0 } };
@@ -846,8 +887,6 @@ const stream = (node: HTMLElement, args: typeof Args.Type, changes: Stream.Strea
         Effect.fnUntraced(function* (events) {
             const latest = MutableRef.make(args);
             const { hosts } = getPage(node);
-            const spaces = new WeakMap<HTMLElement, CoordinateSpace>();
-            const elements = new Map<HTMLElement, readonly HTMLElement[]>();
             const host: Host = {
                 node,
                 args: () => MutableRef.get(latest),
@@ -857,11 +896,13 @@ const stream = (node: HTMLElement, args: typeof Args.Type, changes: Stream.Strea
                         return event;
                     });
                 },
-                spaceOf: (element) => spaces.getOrInsertComputed(element, () => new CoordinateSpace(element)),
-                rowsOf: (area) => elements.getOrInsertComputed(area, () => query(host, item, { root: area }).filter((element) => element.parentElement?.closest(`[${zone}]`) === area)),
+                spaceOf: Function.memoize((element: HTMLElement) => new CoordinateSpace(element)),
+                rowsOf: (area) => MutableRef.get(rowsByArea)(area),
                 zones: () => MutableRef.get(zones) ?? MutableRef.setAndGet(zones, query(host, zone)) ?? [],
             };
             const zones = MutableRef.make<readonly HTMLElement[] | undefined>(undefined);
+            const memoizeRows = () => Function.memoize((area: HTMLElement) => query(host, item).filter((element) => element.parentElement?.closest(`[${zone}]`)?.getAttribute(zone) === area.getAttribute(zone)));
+            const rowsByArea = MutableRef.make(memoizeRows());
             yield* Effect.acquireRelease(
                 Effect.sync(() => hosts.set(node, host)),
                 () =>
@@ -874,7 +915,7 @@ const stream = (node: HTMLElement, args: typeof Args.Type, changes: Stream.Strea
             );
             yield* Renderer.onFlush({
                 after: () => {
-                    elements.clear();
+                    MutableRef.set(rowsByArea, memoizeRows());
                     MutableRef.set(zones, undefined);
                 },
             });
@@ -883,6 +924,7 @@ const stream = (node: HTMLElement, args: typeof Args.Type, changes: Stream.Strea
                 Effect.forkScoped({ startImmediately: true }),
             );
             yield* trackPointer(host, changes);
+            yield* scrollNativeDrag(host).pipe(Stream.runDrain, Effect.forkScoped({ startImmediately: true }));
             yield* Stream.merge(trackKeyboard(host, changes), trackNativeDrag(host, changes)).pipe(
                 Stream.runForEach((event) => Effect.sync(() => host.emit(event))),
                 Effect.forkScoped({ startImmediately: true }),

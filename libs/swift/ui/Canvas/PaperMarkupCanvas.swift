@@ -414,7 +414,15 @@ extension PaperMarkup {
 extension PKDrawing {
     public init?(paperMarkup: PaperMarkup) {
         let elements = paperMarkup.subelements
-        let strokes = elements.strokes
+        let strokes = zip(elements.ids, elements.strokes).compactMap { element, stroke -> PKStroke? in
+            switch element {
+            case .stroke(let id):
+                PKStroke(
+                    ink: stroke.ink, path: stroke.path, transform: stroke.transform, mask: stroke.mask, randomSeed: stroke.randomSeed, id: id, renderGroupID: stroke.renderGroupID,
+                    renderState: stroke.renderState)
+            default: nil
+            }
+        }
         switch paperMarkup.backgroundColor {
         case nil where strokes.count == elements.count: self.init(strokes: strokes)
         default: return nil

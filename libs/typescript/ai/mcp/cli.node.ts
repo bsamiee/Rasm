@@ -30,6 +30,9 @@ const callProtocol = Option.getOrThrow(Array.findFirst(Server.protocols, (adapte
 type StdioTransport = Pick<Parameters<typeof McpServer.runStdio>[0], 'protocols' | 'extensions' | 'cacheHints' | 'onStdinEnd' | 'maxBufferSize'>;
 
 class Cli extends Context.Service<Cli, { readonly identifier: string; readonly cache: (owner: string, kind: string) => string; readonly logs: string; readonly state: string }>()('@rasm/mcp/cli.node/Cli') {
+    static readonly setting = <const Name extends string, A, I>(name: Name, { base, schema, fallback }: { readonly base: (flag: Name) => Flag.Flag<I>; readonly schema: Schema.Codec<A, I>; readonly fallback: A }, description: string) =>
+        option(name, (flag, path) => base(flag).pipe(Flag.withSchema(schema), Flag.withFallbackConfig(Config.schema(schema, path)), Flag.withDefault(fallback)), description);
+
     static readonly serve = <A, E, R, E2 = never, R2 = never, R3 = never, const Flags extends Parameters<typeof Command.withGlobalFlags>[1] = readonly []>({
         identifier,
         registrations,
@@ -82,12 +85,12 @@ class Cli extends Context.Service<Cli, { readonly identifier: string; readonly c
             'call',
             { ...CallArguments, address: serverFlag },
             Effect.fnUntraced(
-                function* (args: { readonly tool: string; readonly given: Record.ReadonlyRecord<string, Schema.Json>; readonly handle: Option.Option<string>; readonly address: Option.Option<Host.HostPort> }) {
-                    const { tool: target, given, handle } = args;
+                function* (args: { readonly tool: string; readonly parameters: Record.ReadonlyRecord<string, Schema.Json>; readonly handle: Option.Option<string>; readonly address: Option.Option<Host.HostPort> }) {
+                    const { tool: target, parameters, handle } = args;
                     const hostPort = yield* Effect.fromOption(args.address, () => CliError.UserError.make({ cause: 'no server address', userMessage: 'No server address, set --listen' }));
                     const [client, { cache }, files] = yield* Effect.all([connectClient(name, served.version)(hostPort), folders, FileSystem.FileSystem]);
                     const tool = yield* lookup(yield* client.listTools(), { subject: 'tool', name: target, names: (each) => [each.name] });
-                    const result = yield* client.callTool({ tool, arguments: { ...given, ...Record.getSomes({ handle }) } });
+                    const result = yield* client.callTool({ tool, arguments: { ...parameters, ...Record.getSomes({ handle }) } });
                     const results = cache(name, 'results');
                     const save = (data: Uint8Array, mimeType: string | undefined) =>
                         files.makeDirectory(results, { recursive: true }).pipe(
@@ -168,7 +171,7 @@ class Cli extends Context.Service<Cli, { readonly identifier: string; readonly c
                                       onSome: (tools) =>
                                           Array.match(tools, {
                                               onEmpty: () => event.helpDoc,
-                                              onNonEmpty: (shown) => ({ ...event.helpDoc, subcommands: [{ group: 'TOOLS', commands: Array.map(shown, (tool) => ({ name: tool.name, alias: undefined, shortDescription: undefined, description: Array.headNonEmpty(String.split(tool.description ?? '', '\n')) })) }] }),
+                                              onNonEmpty: (entries) => ({ ...event.helpDoc, subcommands: [{ group: 'TOOLS', commands: Array.map(entries, (tool) => ({ name: tool.name, alias: undefined, shortDescription: undefined, description: Array.headNonEmpty(String.split(tool.description ?? '', '\n')) })) }] }),
                                           }),
                                   });
                               }).pipe(
@@ -187,8 +190,6 @@ class Cli extends Context.Service<Cli, { readonly identifier: string; readonly c
 
 const isTextResource = Schema.is(McpSchema.TextResourceContents);
 const option = <const Name extends string, A>(name: Name, build: (flag: Name, path: readonly string[]) => Flag.Flag<A>, description: string) => GlobalFlag.Setting(name)({ flag: build(name, String.split(name, '-')).pipe(Flag.withDescription(description)) });
-const schemaOption = <const Name extends string, A, I>(name: Name, { base, schema, fallback }: { readonly base: (flag: Name) => Flag.Flag<I>; readonly schema: Schema.Codec<A, I>; readonly fallback: A }, description: string) =>
-    option(name, (flag, path) => base(flag).pipe(Flag.withSchema(schema), Flag.withFallbackConfig(Config.schema(schema, path)), Flag.withDefault(fallback)), description);
 const directoryOption = <const Name extends string>(name: Name, description: string) => option(name, (flag, path) => Flag.Directory(flag).pipe(Flag.withFallbackConfig(Config.schema(Schema.String, path)), Flag.optional), description);
 
 const connectClient = (name: string, version: string) => (hostPort: Host.HostPort) => McpClient.make({ name, version }).pipe(Effect.provideServiceEffect(McpClient.Transport, McpClient.http({ url: `http://${Host.formatHostPort(hostPort)}/`, protocol: callProtocol })));
@@ -216,12 +217,12 @@ const serveStdio = Effect.fnUntraced(function* <A, E, R, E2, R2>(application: La
 });
 
 const serveHttp = Effect.fnUntraced(function* <A, E, R, E2, R2>(
-    served: Layer.Layer<A, E, R>,
+    application: Layer.Layer<A, E, R>,
     { address, descriptors = [], gracefulShutdownTimeout, ending = Effect.never }: { readonly address: Host.HostPort; readonly descriptors?: readonly number[] | undefined; readonly gracefulShutdownTimeout?: Duration.Input | undefined; readonly ending?: Effect.Effect<void, E2, R2> | undefined },
 ) {
     const [httpServices, ended] = yield* Effect.all([httpPlatformLayer.pipe(Layer.merge(Etag.layerWeak), Layer.build), Deferred.make<void, E2>()]);
     const building = Layer.effectDiscard(ending.pipe(Deferred.into(ended), Effect.forkScoped)).pipe(
-        Layer.provideMerge(served),
+        Layer.provideMerge(application),
         Layer.catchCause((cause) => Server.layerUnavailable(cause, { path: '/' })),
         HttpRouter.toHttpEffect,
         Effect.provideContext(httpServices),
@@ -266,13 +267,13 @@ const Settings = {
             ),
         'Comma-separated Host headers accepted beyond loopback and the bound address',
     ),
-    retention: schemaOption('retention', { base: Flag.String, schema: Schema.DurationFromString, fallback: Server.defaults.retention }, 'How long an idle handle stays'),
-    notices: schemaOption('notices', { base: Flag.Int, schema: Schema.Int.check(Schema.isGreaterThan(0)), fallback: Server.defaults.notices }, 'Notices a handle keeps before the oldest drop'),
-    answerWithin: schemaOption('answer-within', { base: Flag.String, schema: Schema.DurationFromString, fallback: Server.defaults.answerWithin }, 'How long a call runs before it returns early, its result leading a later one'),
+    retention: Cli.setting('retention', { base: Flag.String, schema: Schema.DurationFromString, fallback: Server.defaults.retention }, 'How long an idle handle stays'),
+    notices: Cli.setting('notices', { base: Flag.Int, schema: Schema.Int.check(Schema.isGreaterThan(0)), fallback: Server.defaults.notices }, 'Notices a handle keeps before the oldest drop'),
+    answerWithin: Cli.setting('answer-within', { base: Flag.String, schema: Schema.DurationFromString, fallback: Server.defaults.answerWithin }, 'How long a call runs before it returns early, its result leading a later one'),
 };
 const CallArguments = {
     tool: Argument.String('tool').pipe(Argument.withDescription('Name listed under TOOLS')),
-    given: Argument.String('json').pipe(Argument.withSchema(Schema.fromJsonString(Schema.JsonObject)), Argument.withDefault({}), Argument.withDescription('Tool parameters as one JSON object')),
+    parameters: Argument.String('json').pipe(Argument.withSchema(Schema.fromJsonString(Schema.JsonObject)), Argument.withDefault({}), Argument.withDescription('Tool parameters as one JSON object')),
     handle: Flag.optional(Flag.String('handle').pipe(Flag.withDescription('Handle from an earlier result'))),
 };
 

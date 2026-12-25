@@ -359,9 +359,9 @@ const SceneViewport = Object.assign(
             const button = (label: string, icon: typeof Plus, message: typeof Message.Type) => h.button.attrs({ type: 'button', 'aria-label': label }).on('click', message).children(Icon(h, icon));
             return status === 'error'
                 ? LoadState.failure(h, { kind: 'model', name: alt, href: Source.match(source, { Model: ({ src }) => src, Scene: () => undefined }), extent: poster?.image, locale: h.reads.locale })
-                : h.div.attrs({ part: 'root SceneViewport-root', 'data-status': status, dir: 'ltr' }).children(
+                : h.div.attrs({ class: 'part-root part-SceneViewport-root', 'data-status': status, dir: 'ltr' }).children(
                       h.output.attrs({ 'data-visually-hidden': '' }).children(commanded ? text.viewDescription({ side: ((eighths(aim.azimuth) % 8) + 8) % 8, height: eighths(Math.PI / 2 - aim.polar) + 2, scale: aim.scale }) : ''),
-                      poster === undefined ? undefined : h.div.attrs({ part: 'poster SceneViewport-poster', 'aria-hidden': 'true' }).children(Picture(h, { key: 'poster', props: { ...poster, sizes: '100vw', priority: 'deferred' } })),
+                      poster === undefined ? undefined : h.div.attrs({ class: 'part-poster part-SceneViewport-poster', 'aria-hidden': 'true' }).children(Picture(h, { key: 'poster', props: { ...poster, sizes: '100vw', priority: 'deferred' } })),
                       h.canvas
                           .key(`${attempt}`)
                           .attrs({ role: 'img', 'aria-label': alt, tabindex: isLoaded ? '0' : undefined })
@@ -374,7 +374,7 @@ const SceneViewport = Object.assign(
                           .on('keydown', HtmlKeyboard.shortcuts(keys.map((row) => ({ ...row, repeat: true }))), { preventDefault: true })
                           .onMount(Drawing({ source, styles, view, backend, aim, commanded, transition })),
                       h.div
-                          .attrs({ role: 'group', part: 'toolbar SceneViewport-toolbar', 'aria-label': text.view, hidden: isLoaded ? undefined : '' })
+                          .attrs({ role: 'group', class: 'part-toolbar part-SceneViewport-toolbar', 'aria-label': text.view, hidden: isLoaded ? undefined : '' })
                           .children(button(text.left, RotateCcw, createTurn({ azimuth: turn })), button(text.right, RotateCw, createTurn({ azimuth: -turn })), button(text.zoomOut, Minus, zoomOut), button(text.first, Maximize, Message.Returned()), button(text.zoomIn, Plus, zoomIn)),
                   );
         },

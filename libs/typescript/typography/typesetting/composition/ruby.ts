@@ -44,9 +44,9 @@ class Ruby extends Data.Class<{ readonly bases: Array.NonEmptyReadonlyArray<Para
             })[1],
         });
 
-    inline(context: BidiLevels, at: number) {
+    inline(context: BidiLevels, baseOffset: number) {
         const { bases, levels, align } = this;
-        const direction = context.directionAt(at);
+        const direction = context.directionAt(baseOffset);
         const count = levels.reduce((widest, { annotations }) => Math.max(widest, annotations.length), bases.length);
         const order = Array.makeBy(count, Function.identity);
         const visual = TextDirection.reorder(direction, order);
@@ -64,8 +64,8 @@ class Ruby extends Data.Class<{ readonly bases: Array.NonEmptyReadonlyArray<Para
                     const line = single(paragraph);
                     const upright = Line.Run.$match({
                         Shaped: ({ shaped }) => {
-                            const turned = shaped.reshape({ vertical: true });
-                            return { length: turned.advance(), drawing: turned.drawing };
+                            const uprightShape = shaped.reshape({ vertical: true });
+                            return { length: uprightShape.advance(), drawing: uprightShape.drawing };
                         },
                         Inline: ({ box: { ascent, descent, drawing = Drawing.empty } }) => ({ length: ascent + descent, drawing }),
                     });
@@ -82,16 +82,16 @@ class Ruby extends Data.Class<{ readonly bases: Array.NonEmptyReadonlyArray<Para
         const merged = interlinear.filter((level) => level.merged);
         const separate = interlinear.filter((level) => !level.merged);
         const widths = merged.reduce(
-            (held, { pieces }) => {
-                const deficit = Math.sumPrecise(pieces.map((line) => line.advance())) - spanned(held);
-                return deficit > 0 ? Array.map(held, (column) => column + deficit / count) : held;
+            (columnWidths, { pieces }) => {
+                const deficit = Math.sumPrecise(pieces.map((line) => line.advance())) - spanned(columnWidths);
+                return deficit > 0 ? Array.map(columnWidths, (column) => column + deficit / count) : columnWidths;
             },
             Array.makeBy(count, (column) => separate.reduce((width, { pieces }) => Math.max(width, advance(Array.get(pieces, column))), advance(Array.getUnsafe(based, column)))),
         );
         const lefts = Array.makeBy(count, (column) => Math.sumPrecise(visual.slice(0, visual.indexOf(column)).map((prior) => Array.getUnsafe(widths, prior) + Array.getUnsafe(interCharacterWidths, prior))));
-        const settled = Array.map(based, (held, column) => Option.map(held, (base) => distribute([base], { width: Array.getUnsafe(widths, column), align, cap: Infinity })));
-        const bodies = Array.map(based, (held) => held.pipe(Option.toArray, content));
-        const beside = Array.map(interCharacter, ({ column, align: own, height, width, ...upright }, index) => {
+        const baseBoxes = Array.map(based, (line, column) => Option.map(line, (base) => distribute([base], { width: Array.getUnsafe(widths, column), align, cap: Infinity })));
+        const bodies = Array.map(based, (line) => line.pipe(Option.toArray, content));
+        const interCharacterBoxes = Array.map(interCharacter, ({ column, align: own, height, width, ...upright }, index) => {
             const body = Array.getUnsafe(bodies, column);
             const offset = Math.sumPrecise(
                 interCharacter
@@ -104,28 +104,28 @@ class Ruby extends Data.Class<{ readonly bases: Array.NonEmptyReadonlyArray<Para
         const edges = bodies.reduce(({ over, under }, { ascent, descent }) => ({ over: Math.max(over, ascent), under: Math.max(under, descent) }), { over: -Infinity, under: -Infinity });
         const [reach, stacked] = Array.mapAccum(
             interlinear,
-            beside.reduce(({ over, under }, { y, height }) => ({ over: Math.max(over, y), under: Math.max(under, height - y) }), edges),
-            (held, level) => {
+            interCharacterBoxes.reduce(({ over, under }, { y, height }) => ({ over: Math.max(over, y), under: Math.max(under, height - y) }), edges),
+            (extents, level) => {
                 const metrics = content(level.pieces);
                 const { sign, near, far } = SIDES[level.position];
                 const boxes = level.merged
                     ? [{ x: 0, box: distribute(level.pieces, { width: spanned(widths), align: level.align, cap: 2 * level.size }) }]
                     : level.pieces.map((piece, column) => ({ x: Array.getUnsafe(lefts, column), box: distribute([piece], { width: Array.getUnsafe(widths, column), align: level.align, cap: 2 * level.size }) }));
-                return [{ ...held, [level.position]: held[level.position] + metrics[near] + metrics[far] }, boxes.flatMap(({ x, box }) => box.placed.map((piece) => ({ ...piece, x: x + piece.x, y: sign * (held[level.position] + metrics[near]) })))] as const;
+                return [{ ...extents, [level.position]: extents[level.position] + metrics[near] + metrics[far] }, boxes.flatMap(({ x, box }) => box.pieces.map((piece) => ({ ...piece, x: x + piece.x, y: sign * (extents[level.position] + metrics[near]) })))] as const;
             },
         );
-        const inset = (column: number, side: 'left' | 'right') => Option.match(Array.getUnsafe(settled, column), { onNone: () => Array.getUnsafe(widths, column), onSome: (box) => box[side] });
+        const inset = (column: number, side: 'left' | 'right') => Option.match(Array.getUnsafe(baseBoxes, column), { onNone: () => Array.getUnsafe(widths, column), onSome: (box) => box[side] });
         const [start, end] = TextDirection.toVisual(direction, inset(Array.headNonEmpty(visual), 'left'), Array.getUnsafe(interCharacterWidths, Array.lastNonEmpty(visual)) > 0 ? 0 : inset(Array.lastNonEmpty(visual), 'right'));
         const half = interlinear.reduce((size, level) => Math.max(size, level.size), 0) / 2;
         const hung = (offset: number, hang: number, allowed: boolean) => (allowed && Option.exists(Option.fromUndefinedOr(context.text.codePointAt(offset)), (point) => !UNHUNG.test(String.fromCodePoint(point))) ? Math.min(hang, half) : 0);
-        const overhang = { start: hung(at - 1, start, ALIGNS[align].hangs.start), end: hung(at + 1, end, ALIGNS[align].hangs.end) };
+        const overhang = { start: hung(baseOffset - 1, start, ALIGNS[align].hangs.start), end: hung(baseOffset + 1, end, ALIGNS[align].hangs.end) };
         const [left, right] = TextDirection.toVisual(direction, overhang.start, overhang.end);
-        const level = settled.flatMap((held, column) => Option.toArray(held).flatMap(({ placed }) => placed.map((piece) => ({ ...piece, x: Array.getUnsafe(lefts, column) + piece.x, y: 0 }))));
+        const level = baseBoxes.flatMap((box, column) => Option.toArray(box).flatMap(({ pieces }) => pieces.map((piece) => ({ ...piece, x: Array.getUnsafe(lefts, column) + piece.x, y: 0 }))));
         return {
             width: Math.sumPrecise([...widths, ...interCharacterWidths]) - left - right,
             ...Line.tallest.combineAll([{ ascent: reach.over, descent: reach.under }, ...Array.getSomes(based)]),
             overhang,
-            drawing: Drawing.concat(...[...level, ...stacked.flat()].map(({ line, x, y }) => line.drawing.place(Point.of(x - left, y))), ...beside.flatMap(({ stack, x, y }) => stack.map(({ drawing, depth }) => drawing.place(Point.of(x - left, y - depth))))),
+            drawing: Drawing.concat(...[...level, ...stacked.flat()].map(({ line, x, y }) => line.drawing.place(Point.of(x - left, y))), ...interCharacterBoxes.flatMap(({ stack, x, y }) => stack.map(({ drawing, depth }) => drawing.place(Point.of(x - left, y - depth))))),
         };
     }
 }
@@ -134,7 +134,7 @@ class Ruby extends Data.Class<{ readonly bases: Array.NonEmptyReadonlyArray<Para
 
 const single = (paragraph: Paragraph) => Array.headNonEmpty(paragraph.compose());
 const sized = (line: Line) => line.runs.find(Line.Run.$is('Shaped'))?.shaped.size ?? 0;
-const advance = (held: Option.Option<Line>) => Option.match(held, { onNone: () => 0, onSome: (line) => line.advance() });
+const advance = (base: Option.Option<Line>) => Option.match(base, { onNone: () => 0, onSome: (line) => line.advance() });
 const content = (lines: readonly Line[]) =>
     Line.tallest.combineAll([
         { ascent: 0, descent: 0 },
@@ -164,7 +164,7 @@ const distribute = (lines: Array.NonEmptyReadonlyArray<Line>, { width, align, ca
     const widened = Array.zipWith(lines, inner, (line, boundaries) => new Line({ ...line, runs: Array.map(line.runs, (run) => (Line.Run.$is('Shaped')(run) ? { ...run, shaped: run.shaped.space(boundaries.map((boundary) => [boundary, gap] as const)) } : run)) }));
     const [, starts] = Array.mapAccum(widened, lead, (offset, line, index) => [offset + line.advance() + (joints[index] === true ? gap : 0), offset] as const);
     const [left, right] = TextDirection.toVisual(direction, lead, extra - lead - gap * gaps);
-    return { left, right, placed: Array.zipWith(widened, starts, (line, start) => ({ line, x: TextDirection.toVisual(direction, start, width - start - line.advance())[0] })) };
+    return { left, right, pieces: Array.zipWith(widened, starts, (line, start) => ({ line, x: TextDirection.toVisual(direction, start, width - start - line.advance())[0] })) };
 };
 
 // --- [EXPORTS] -------------------------------------------------------------------------

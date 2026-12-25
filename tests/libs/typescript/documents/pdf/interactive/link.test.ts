@@ -15,7 +15,7 @@ const operands = Schema.decodeUnknownSync(Schema.Array(Schema.Unknown));
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const at = (page: number, view: typeof Destination.View.Type) => Destination.cases.Internal.make({ page, view });
+const toPage = (page: number, view: typeof Destination.View.Type) => Destination.cases.Internal.make({ page, view });
 
 const whole = Destination.View.cases.Fit.make({});
 
@@ -37,8 +37,8 @@ describe('links', () => {
         'writes $destination in links and outlines',
         Effect.fnUntraced(function* ({ view, destination }) {
             const document = yield* samplePdf({}, { height: 792 });
-            yield* Effect.flatMap(document.page(0), (page) => Link.add(page, { bounds: area, destination: at(1, view) }));
-            yield* OutlineItem.write(document, [OutlineItem.make({ title: 'Place', destination: at(1, view), open: false, children: [] })]);
+            yield* Effect.flatMap(document.page(0), (page) => Link.add(page, { bounds: area, destination: toPage(1, view) }));
+            yield* OutlineItem.write(document, [OutlineItem.make({ title: 'Place', destination: toPage(1, view), open: false, children: [] })]);
             const bytes = yield* document.save();
             const read = yield* readWithQpdf(bytes);
             const path = ['pages', 0, 'object', '/Annots', 0, '/A', '/D'] as const;
@@ -47,7 +47,7 @@ describe('links', () => {
             const [link] = yield* Effect.flatMap(PdfDocument.open(bytes), (saved) => saved.page(0)).pipe(Effect.flatMap(Link.list));
             assertDefined(link);
             assert.deepStrictEqual(link.bounds, area);
-            assertSome(link.destination, at(1, view));
+            assertSome(link.destination, toPage(1, view));
         }),
     );
 
@@ -57,8 +57,8 @@ describe('links', () => {
             const page = yield* Effect.flatMap(samplePdf({}), (document) => document.page(0));
             const addresses = ['https://example.org/old', 'https://example.org/kept'].map((address) => Destination.cases.External.make({ uri: new URL(address) }));
             yield* Effect.forEach(addresses, (destination) => Link.add(page, { bounds: area, destination }));
-            const removed = yield* Link.remove(page, ({ destination }) => Option.exists(destination, (held) => Destination.guards.External(held) && held.uri.pathname === '/old'));
-            const { reason } = yield* Effect.flip(Link.add(page, { bounds: area, destination: at(1, whole) }));
+            const removed = yield* Link.remove(page, ({ destination }) => Option.exists(destination, (target) => Destination.guards.External(target) && target.uri.pathname === '/old'));
+            const { reason } = yield* Effect.flip(Link.add(page, { bounds: area, destination: toPage(1, whole) }));
             const read = yield* readWithQpdf(page.document);
             assert.deepStrictEqual([removed, reason, [0, 1].map((index) => read('pages', 0, 'object', '/Annots', index, '/A', '/URI'))], [1, { _tag: 'Missing' }, ['u:https://example.org/kept', undefined]]);
         }),

@@ -22,8 +22,8 @@ describe('syntax tree', () => {
         { source: '[[ blue == b* ]]', word: 'b*', role: 'Pattern' },
     ])('classifies $word in $source as $role', ({ source, word, role }) => {
         const tree = index(source);
-        const found = Option.getOrThrow(Array.findFirst(tree.nodes('Word'), (node) => source.slice(tree.start(node), tree.end(node)) === word));
-        assert.strictEqual(tree.role(found), role);
+        const target = Option.getOrThrow(Array.findFirst(tree.nodes('Word'), (node) => source.slice(tree.start(node), tree.end(node)) === word));
+        assert.strictEqual(tree.role(target), role);
     });
 
     it.each([

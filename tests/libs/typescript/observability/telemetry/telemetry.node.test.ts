@@ -2,7 +2,7 @@ import process from 'node:process';
 import { layerNodeHttp } from '@effect/platform-node/NodeHttpClient';
 import { layer } from '@effect/platform-node/NodeServices';
 import { assert, it } from '@effect/vitest';
-import { LogFile } from '@rasm/telemetry/logs/log-file';
+import { LogFile } from '@rasm/telemetry/logs/file';
 import { runtimeMetrics } from '@rasm/telemetry/metrics/runtime.node';
 import { NodeTelemetry } from '@rasm/telemetry/telemetry.node';
 import { Array, ConfigProvider, Effect, Fiber, FileSystem, Formatter, Latch, Layer, Logger, Metric, Queue, References, Schema, Stream, Struct, Tracer } from 'effect';
@@ -14,9 +14,9 @@ import { collector } from '#/collector';
 
 const ingest = { resource: { serviceName: 'ingest' } } as const;
 
-const deployed = (env: Readonly<Record<string, string>>) => Layer.provide([layerNodeHttp, ConfigProvider.layer(ConfigProvider.fromEnv({ env }))]);
+const withEnvironment = (env: Readonly<Record<string, string>>) => Layer.provide([layerNodeHttp, ConfigProvider.layer(ConfigProvider.fromEnv({ env }))]);
 
-const separately = Effect.provideServiceEffect(
+const withOwnMetrics = Effect.provideServiceEffect(
     Metric.MetricRegistry,
     Effect.sync(() => new Map()),
 );
@@ -33,7 +33,7 @@ it.effect(
     'continues the trace and baggage of the environment',
     Effect.fnUntraced(function* () {
         const environment = { TRACEPARENT: '00-0123456789abcdef0123456789abcdef-abcdef0123456789-00', BAGGAGE: 'tenant=acme%20corp;ttl=30' };
-        const [parent, baggage] = yield* Effect.all([Effect.serviceOption(Tracer.ParentSpan).pipe(Effect.flatMap(Effect.fromOption)), HttpTraceContext.CurrentBaggage]).pipe(Effect.provide(NodeTelemetry.layerNoDeps({ ...ingest, loggers: [] }).pipe(deployed(environment))));
+        const [parent, baggage] = yield* Effect.all([Effect.serviceOption(Tracer.ParentSpan).pipe(Effect.flatMap(Effect.fromOption)), HttpTraceContext.CurrentBaggage]).pipe(Effect.provide(NodeTelemetry.layerNoDeps({ ...ingest, loggers: [] }).pipe(withEnvironment(environment))));
         assert.deepStrictEqual(Struct.pick(parent, ['traceId', 'spanId', 'sampled']), { traceId: '0123456789abcdef0123456789abcdef', spanId: 'abcdef0123456789', sampled: false });
         assert.deepStrictEqual(baggage.get('tenant'), { value: 'acme corp', properties: 'ttl=30' });
     }),
@@ -43,7 +43,7 @@ it.effect(
     'sends a log, its span and the figures of its process, all naming one instance',
     Effect.fnUntraced(function* () {
         const { address, received } = yield* collector;
-        yield* Effect.logInfo('stored').pipe(Effect.withSpan('store'), Effect.provide(NodeTelemetry.layerNoDeps({ ...ingest, loggers: [] }).pipe(deployed({ OTEL_EXPORTER_OTLP_ENDPOINT: address, OTEL_EXPORTER_OTLP_PROTOCOL: 'http/json' }))));
+        yield* Effect.logInfo('stored').pipe(Effect.withSpan('store'), Effect.provide(NodeTelemetry.layerNoDeps({ ...ingest, loggers: [] }).pipe(withEnvironment({ OTEL_EXPORTER_OTLP_ENDPOINT: address, OTEL_EXPORTER_OTLP_PROTOCOL: 'http/json' }))));
         const { logs, spans, metrics, resources } = yield* received;
         assert.deepStrictEqual(
             { logs: logs.map(({ body }) => body.stringValue), spans: spans.map(Struct.get('name')), figures: metrics.map(Struct.get('name')).filter((name) => name.startsWith('v8js.')) },
@@ -53,7 +53,7 @@ it.effect(
         assert.lengthOf(instances, 3);
         assert.deepStrictEqual(Array.dedupe(instances), [instances[0]]);
         assert.isDefined(instances[0]);
-    }, separately),
+    }, withOwnMetrics),
 );
 
 it.effect(
@@ -62,7 +62,7 @@ it.effect(
         const { address, requests } = yield* collector;
         const messages = yield* Queue.unbounded<unknown>();
         const exporters = Logger.layer([Logger.make(({ message }) => Queue.offerUnsafe(messages, message))], { mergeWithExisting: true });
-        yield* Effect.logInfo('stored').pipe(Effect.provide(NodeTelemetry.layerNoDeps({ ...ingest, loggers: [], exporters }).pipe(deployed({ OTEL_EXPORTER_OTLP_ENDPOINT: address }))));
+        yield* Effect.logInfo('stored').pipe(Effect.provide(NodeTelemetry.layerNoDeps({ ...ingest, loggers: [], exporters }).pipe(withEnvironment({ OTEL_EXPORTER_OTLP_ENDPOINT: address }))));
         assert.deepStrictEqual(yield* Queue.clear(messages), [['stored']]);
         assert.deepStrictEqual(yield* Queue.clear(requests), []);
     }),
@@ -78,9 +78,9 @@ it.effect.each([
 ])(
     'collects $expected without an export where a program $program',
     Effect.fnUntraced(function* ({ metrics, expected }) {
-        const snapshot = yield* Metric.snapshot.pipe(Effect.provide(NodeTelemetry.layerNoDeps({ ...ingest, loggers: [], metrics }).pipe(deployed({}))));
+        const snapshot = yield* Metric.snapshot.pipe(Effect.provide(NodeTelemetry.layerNoDeps({ ...ingest, loggers: [], metrics }).pipe(withEnvironment({}))));
         assert.deepStrictEqual(Array.dedupe(snapshot.map(Struct.get('id'))).toSorted(), expected);
-    }, separately),
+    }, withOwnMetrics),
 );
 
 it.effect.each([
@@ -106,7 +106,7 @@ it.live.each([
     {
         ending: 'throw',
         status: 1,
-        written: [
+        expectedLines: [
             ['INFO', 'started'],
             ['FATAL', 'lost'],
         ],
@@ -115,16 +115,16 @@ it.live.each([
     {
         ending: 'reject',
         status: 1,
-        written: [
+        expectedLines: [
             ['INFO', 'started'],
             ['FATAL', 'lost'],
         ],
         reports: ['ingest.report.json'],
     },
-    { ending: 'exit', status: 3, written: [['INFO', 'started']], reports: [] },
+    { ending: 'exit', status: 3, expectedLines: [['INFO', 'started']], reports: [] },
 ])(
     'keeps the last records of a process that ends by $ending, its crash reaching the collector',
-    Effect.fnUntraced(function* ({ ending, status, written, reports }) {
+    Effect.fnUntraced(function* ({ ending, status, expectedLines, reports }) {
         const { address, received } = yield* collector;
         const fs = yield* FileSystem.FileSystem;
         const folder = yield* fs.makeTempDirectoryScoped();
@@ -143,38 +143,38 @@ it.live.each([
             );
         `;
         const child = yield* ChildProcess.make(process.execPath, ['--input-type=module', '--eval', program, `${folder}/ingest.log`, ending], { cwd: import.meta.dirname, env, extendEnv: true });
-        const [printed, exitCode] = yield* Effect.all([child.stderr.pipe(Stream.decodeText(), Stream.mkString), child.exitCode], { concurrency: 'unbounded' });
-        assert.deepStrictEqual([exitCode, yield* bodies(`${folder}/ingest.log`)], [status, written]);
+        const [errorOutput, exitCode] = yield* Effect.all([child.stderr.pipe(Stream.decodeText(), Stream.mkString), child.exitCode], { concurrency: 'unbounded' });
+        assert.deepStrictEqual([exitCode, yield* bodies(`${folder}/ingest.log`)], [status, expectedLines]);
         assert.sameMembers(yield* fs.readDirectory(folder), ['ingest.log', ...reports]);
         assert.deepStrictEqual(
             (yield* received).logs.map(({ severityText, body, attributes }) => [severityText.toUpperCase(), body.stringValue ?? attributes.find(({ key }) => key === 'exception.message')?.value['stringValue']]),
-            reports.flatMap(() => written),
+            reports.flatMap(() => expectedLines),
         );
-        assert.strictEqual(printed.includes('RangeError: lost'), status === 1);
+        assert.strictEqual(errorOutput.includes('RangeError: lost'), status === 1);
     }, Effect.provide(layer)),
 );
 
 it.live(
     'names the fiber that stands still by its own span and what it waits for, and a defect nobody joined',
     Effect.fnUntraced(function* () {
-        const logged = yield* Queue.unbounded<{ readonly message: string; readonly span: string | undefined; readonly waits: unknown }>();
+        const logEntries = yield* Queue.unbounded<{ readonly message: string; readonly span: string | undefined; readonly waits: unknown }>();
         const logger = Logger.make(({ message, fiber, cause }) => {
             const parent = fiber.cache.span;
-            return Queue.offerUnsafe(logged, { message: Formatter.format(message), span: parent?._tag === 'Span' ? parent.name : undefined, waits: fiber.getRef(References.CurrentLogAnnotations)['fiber.waits_on'] ?? cause.reasons.map(Struct.get('_tag')) });
+            return Queue.offerUnsafe(logEntries, { message: Formatter.format(message), span: parent?._tag === 'Span' ? parent.name : undefined, waits: fiber.getRef(References.CurrentLogAnnotations)['fiber.waits_on'] ?? cause.reasons.map(Struct.get('_tag')) });
         });
-        const held = yield* Latch.make();
-        const stalled = yield* Effect.gen(function* () {
+        const latch = yield* Latch.make();
+        const stalledFiber = yield* Effect.gen(function* () {
             yield* Effect.forkDetach(Effect.die(new Error('unseen')));
-            const importing = yield* Effect.forkChild(Effect.withSpan(held.await, 'import'));
-            const first = yield* Stream.fromQueue(logged).pipe(
+            const importing = yield* Effect.forkChild(Effect.withSpan(latch.await, 'import'));
+            const first = yield* Stream.fromQueue(logEntries).pipe(
                 Stream.filter(({ span }) => span === 'import'),
                 Stream.runHead,
             );
-            yield* held.open;
+            yield* latch.open;
             yield* Fiber.await(importing);
             return first;
         }).pipe(Effect.provide(NodeTelemetry.layer({ ...ingest, loggers: [logger], quietFor: '20 millis', exporters: Layer.empty, metrics: Layer.empty })));
-        assert.deepStrictEqual(yield* Effect.fromOption(stalled), { message: '["fiber stands still"]', span: 'import', waits: 'Latch' });
-        assert.deepInclude(yield* Queue.clear(logged), { message: '["defect of a fiber nobody joined"]', span: undefined, waits: ['Die'] });
+        assert.deepStrictEqual(yield* Effect.fromOption(stalledFiber), { message: '["fiber stands still"]', span: 'import', waits: 'Latch' });
+        assert.deepInclude(yield* Queue.clear(logEntries), { message: '["defect of a fiber nobody joined"]', span: undefined, waits: ['Die'] });
     }),
 );

@@ -7,6 +7,7 @@ import type { Lexer } from 'css-tree';
 import { Array, Function, Predicate, Result } from 'effect';
 import type { AtRule, Declaration } from 'postcss';
 import { NodeText } from '#/ast/node-text';
+import { Nodes } from '#/ast/nodes';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -15,7 +16,7 @@ type Name = { readonly name: string; readonly span: ReturnType<typeof Value.span
 class Value extends NodeText<AtRule | Declaration> {
     static readonly wide = ['inherit', 'initial', 'revert', 'revert-layer', 'revert-rule', 'unset'] as const;
     static readonly of = NodeText.cached(
-        (node: AtRule | Declaration) => (node.type === 'decl' ? NodeText.verbatim(node.value, node.raws.value) : NodeText.verbatim(node.params, node.raws.params)),
+        (node: AtRule | Declaration) => (Nodes.isDeclaration(node) ? NodeText.verbatim(node.value, node.raws.value) : NodeText.verbatim(node.params, node.raws.params)),
         (fields): Value => new Value(fields),
     );
 
@@ -26,12 +27,12 @@ class Value extends NodeText<AtRule | Declaration> {
     }
 
     protected write(text: string): void {
-        this.node.assign(this.node.type === 'decl' ? { value: text } : { params: text });
+        this.node.assign(Nodes.isDeclaration(this.node) ? { value: text } : { params: text });
     }
 
     get offset(): number {
         const { node } = this;
-        return node.type === 'decl' ? `${node.prop}${node.raws.between ?? ':'}`.length : `@${node.name}${node.raws.afterName ?? ''}`.length;
+        return Nodes.isDeclaration(node) ? `${node.prop}${node.raws.between ?? ':'}`.length : `@${node.name}${node.raws.afterName ?? ''}`.length;
     }
 
     static span(part: Parameters<typeof sourceIndices>[0]) {
@@ -131,6 +132,10 @@ class Value extends NodeText<AtRule | Declaration> {
 
     static isCustomCall(node: ComponentValue | undefined): node is FunctionNode {
         return isFunctionNode(node) && node.getName().startsWith('--');
+    }
+
+    static isSubstitution(node: ComponentValue | undefined): node is FunctionNode {
+        return Value.isCall('attr', 'env', 'if', 'var')(node) || Value.isCustomCall(node);
     }
 
     static isMath(node: ComponentValue | undefined): node is FunctionNode {

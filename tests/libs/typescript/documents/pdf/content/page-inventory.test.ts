@@ -22,9 +22,11 @@ const JPEG = new Pixmap(ColorSpace.DeviceRGB, [0, 0, 1, 1], false).asJPEG(80).sl
 
 describe('page inspection', () => {
     it.effect(
-        'finds nothing painted on a blank page',
+        'finds nothing painted on a blank page that names no resources',
         Effect.fnUntraced(function* () {
-            const inventory = yield* Effect.flatMap(drawPage(''), PageInventory.of);
+            const page = yield* drawPage('');
+            yield* page.use((loaded) => loaded.getObject().delete('Resources'));
+            const inventory = yield* PageInventory.of(page);
             assertNone(inventory.paintedBounds);
             assertNone(inventory.thinnest);
             assert.isFalse(inventory.hasTransparency);
@@ -49,12 +51,12 @@ describe('page inspection', () => {
     it.effect(
         'scales stroke widths and painted bounds by the transform around them',
         Effect.fnUntraced(function* () {
-            const [stroked, filled] = yield* Effect.all([drawPage('2 0 0 2 10 20 cm 3 w 10 10 m 18 15 l S').pipe(Effect.flatMap(PageInventory.of)), drawPage('2 0 0 2 10 20 cm 0 0 30 40 re f').pipe(Effect.flatMap(PageInventory.of))]);
+            const [strokedPage, filledPage] = yield* Effect.all([drawPage('2 0 0 2 10 20 cm 3 w 10 10 m 18 15 l S').pipe(Effect.flatMap(PageInventory.of)), drawPage('2 0 0 2 10 20 cm 0 0 30 40 re f').pipe(Effect.flatMap(PageInventory.of))]);
             assert.deepStrictEqual(
-                stroked.strokes.map(({ width }) => width),
+                strokedPage.strokes.map(({ width }) => width),
                 [6],
             );
-            assertSome(filled.paintedBounds, Box.make({ x: 10, y: 200, width: 60, height: 80 }));
+            assertSome(filledPage.paintedBounds, Box.make({ x: 10, y: 200, width: 60, height: 80 }));
         }),
     );
 

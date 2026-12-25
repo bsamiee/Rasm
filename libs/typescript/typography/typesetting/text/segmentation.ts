@@ -32,7 +32,7 @@ class Segmentation extends Data.Class<{ readonly text: string; readonly words: r
             return [WordSegmenter.createDictionaryWithContentLocale(locale), ...Option.toArray(dictionaries).map((provider) => WordSegmenter.createDictionaryWithContentLocaleAndProvider(provider, locale))].flatMap((segmenter) => Array.fromIterable(segmenter.segment(text)));
         });
         return Array.window(Array.dedupeAdjacent(ends.toSorted(Order.Number)), 2).flatMap(([start, end]) => {
-            const kind = Struct.keys(KINDS).find((held) => KINDS[held].test(text.slice(start, end)));
+            const kind = Struct.keys(KINDS).find((name) => KINDS[name].test(text.slice(start, end)));
             return kind === undefined ? [] : [{ span: Span.between(start, end), kind }];
         });
     };
@@ -52,51 +52,51 @@ class Segmentation extends Data.Class<{ readonly text: string; readonly words: r
             const soft = divides && text[offset - 1] === SOFT_HYPHEN;
             const between = soft ? Break.Hyphenation({ offset, explicit: true }) : Break.Opportunity({ offset });
             const forced = offset === text.length || MANDATORY.has(LineBreak.forChar(text.charCodeAt(offset - 1)));
-            const chosen = forced ? Break.Mandatory({ offset }) : between;
-            return chosen._tag === 'Hyphenation' && hyphens === 'none' ? [] : [chosen];
+            const candidate = forced ? Break.Mandatory({ offset }) : between;
+            return candidate._tag === 'Hyphenation' && hyphens === 'none' ? [] : [candidate];
         });
         const loading = hyphens === 'auto' && divides ? tagged.flatMap(({ span, language: own }) => own.pipe(Option.flatMap(patternsOf), Option.toArray).map((load) => ({ span, load }))) : [];
         const hyphenators = yield* Effect.forEach(loading, ({ span, load }) => Effect.map(Effect.promise(load), ({ default: patterns }) => ({ span, hyphenate: HYPHENATOR(patterns) })), { concurrency: 'unbounded' });
         const located = Span.locate(words);
-        const divisible = (hyphenators.length === 0 ? [] : ScriptRun.of(text)).filter(({ spacing }) => spacing === 'other').flatMap(({ span }) => located.within(span).flatMap((word) => (word.kind === 'letter' && !word.span.slice(text).includes(SOFT_HYPHEN) ? [word.span.clip(span)] : [])));
+        const divisible = (hyphenators.length === 0 ? [] : ScriptRun.of(text)).filter(({ spacing }) => spacing === 'other').flatMap(({ span }) => located.overlapping(span).flatMap((word) => (word.kind === 'letter' && !word.span.slice(text).includes(SOFT_HYPHEN) ? [word.span.clip(span)] : [])));
         const points = hyphenators.flatMap(({ span, hyphenate }) =>
             divisible
                 .filter((word) => span.contains(word.start))
                 .flatMap((word) => {
-                    const [composed, ends] = Array.mapAccum(Span.graphemes(text, word), '', (held, grapheme) => {
-                        const next = `${held}${grapheme.slice(text).normalize('NFC')}`;
+                    const [composed, ends] = Array.mapAccum(Span.graphemes(text, word), '', (prefix, grapheme) => {
+                        const next = `${prefix}${grapheme.slice(text).normalize('NFC')}`;
                         return [next, [next.length, grapheme.end] as const] as const;
                     });
                     const source = new Map(ends);
-                    const [, starts] = Array.mapAccum(hyphenate(composed), 0, (at, fragment) => [at + fragment.length, at] as const);
-                    return starts.flatMap((at) => Array.fromNullishOr(source.get(at))).map((offset) => Break.Hyphenation({ offset, explicit: false }));
+                    const [, starts] = Array.mapAccum(hyphenate(composed), 0, (start, fragment) => [start + fragment.length, start] as const);
+                    return starts.flatMap((start) => Array.fromNullishOr(source.get(start))).map((offset) => Break.Hyphenation({ offset, explicit: false }));
                 }),
         );
         const whole = new Segmentation({ text, words, breaks: Array.sortWith([...opportunities, ...points], Struct.get('offset'), Order.Number) });
         const counted = (span: Span) => Array.fromIterable(span.slice(text)).filter((character) => !UNCOUNTED.test(character)).length;
         const allowed = (offset: number) => {
-            const word = whole.around(Span.between(offset, offset));
+            const word = whole.expandToWords(Span.between(offset, offset));
             const sides = { word, before: Span.between(word.start, offset), after: Span.between(offset, word.end) };
             return Record.every(hyphenateLimitChars, (limit, side) => !Option.exists(limit, (least) => counted(sides[side]) < least));
         };
         return new Segmentation({ ...whole, breaks: whole.breaks.filter((point) => point._tag !== 'Hyphenation' || allowed(point.offset)) });
     });
 
-    within(span: Span) {
+    slice(span: Span) {
         return new Segmentation({ text: this.text, words: this.wordsIn(span), breaks: this.breaks.filter(({ offset }) => span.start < offset && offset <= span.end) });
     }
-    scripts(within?: Span) {
-        return ScriptRun.of(this.text, within);
+    scripts(span?: Span) {
+        return ScriptRun.of(this.text, span);
     }
     overlapping(span: Span): readonly Word[] {
-        return LOCATED(this.words).within(span);
+        return LOCATED(this.words).overlapping(span);
     }
     wordsIn(span: Span): readonly Word[] {
         return this.overlapping(span).map((word) => ({ ...word, span: word.span.clip(span) }));
     }
-    around(span: Span): Span {
+    expandToWords(span: Span): Span {
         const located = LOCATED(this.words);
-        return Span.hull([span, ...[...Option.toArray(located.at(span.start)), ...located.within(span)].map(Struct.get('span'))]);
+        return Span.hull([span, ...[...Option.toArray(located.at(span.start)), ...located.overlapping(span)].map(Struct.get('span'))]);
     }
 }
 

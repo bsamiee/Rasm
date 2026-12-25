@@ -96,7 +96,7 @@ const listEntries = <Msg, R>({ actions, message, href, ...self }: ActionMenu<Msg
 
 const drawSubmenu = <Msg, R>(h: Html.H<Msg>, parts: Parts, menu: ActionMenu<Msg, R>) => {
     const value = getId(menu);
-    const trailing = h.span.attrs({ part: 'submenuIndicator', 'aria-hidden': 'true' });
+    const trailing = h.span.attrs({ class: 'part-submenuIndicator', 'aria-hidden': 'true' });
     return drawMenu(h, menu, {}, value, (submenu) => ListItem(h, { ...menu, trailing }, decorate(parts.item({ element: submenu.submenuTrigger(h.div), value }), 'item', { tone: menu.tone })));
 };
 
@@ -104,7 +104,7 @@ const drawAction = <Msg, R>(h: Html.H<Msg>, parts: Parts, entry: Exclude<Entry<M
     const { checked, shortcut, href, effect, result, tone, leading, trailing } = entry;
     const value = getId(entry);
     const target = { element: h.div, value };
-    const indicator = checked === undefined ? undefined : h.span.attrs({ part: 'menuIndicator', 'data-control': getChoice(entry) === undefined ? 'check' : 'radio', 'data-checked': checked ? '' : undefined, 'aria-hidden': 'true' });
+    const indicator = checked === undefined ? undefined : h.span.attrs({ class: 'part-menuIndicator', 'data-control': getChoice(entry) === undefined ? 'check' : 'radio', 'data-checked': checked ? '' : undefined, 'aria-hidden': 'true' });
     const shortcutLabel = shortcut === undefined ? undefined : DisplayShortcut(h, { keys: shortcut }).attr('aria-hidden', 'true');
     const item = { ...entry, leading: leading ?? indicator, trailing: trailing ?? shortcutLabel ?? (leading === undefined ? undefined : indicator) };
     const attributes = { 'aria-keyshortcuts': shortcut === undefined ? undefined : formatForAria(shortcut), 'aria-busy': result?.waiting === true ? 'true' : undefined } as const;
@@ -142,7 +142,7 @@ const drawMenu = <Msg, R>(h: Html.H<Msg>, menu: ActionMenu<Msg, R>, { key = getI
                 slots.map((entry, index) =>
                     h.div
                         .key(`slot-${index}`)
-                        .attr('part', 'radialSlot')
+                        .class('part-radialSlot')
                         .style({ '--slot-index': `${index}`, '--slot-count': `${slots.length}` })
                         .children(entry === null ? undefined : drawEntry(h, parts, entry)),
                 );
@@ -151,14 +151,14 @@ const drawMenu = <Msg, R>(h: Html.H<Msg>, menu: ActionMenu<Msg, R>, { key = getI
                     index === 0 ? undefined : parts.separator(decorate(h.div, 'separator')).key(`separator-${index}`),
                     h.div
                         .key(`section-${index}`)
-                        .attr('part', 'Menu-section')
+                        .class('part-Menu-section')
                         .children(drawSection(h, parts, section)),
                 ]);
             const rows = radius === undefined ? drawList() : drawRing();
-            const header = [heading === undefined ? undefined : h.div.attr('part', 'menuHeading').children(heading), filter === undefined ? undefined : parts.input(h.input.attrs({ 'aria-label': filter, placeholder: filter, form: '' }))];
+            const header = [heading === undefined ? undefined : h.div.class('part-menuHeading').children(heading), filter === undefined ? undefined : parts.input(h.input.attrs({ 'aria-label': filter, placeholder: filter, form: '' }))];
             const hasNoHeader = heading === undefined && filter === undefined;
             const attributes = { 'aria-label': menu.label, 'data-size': size, 'data-density': density, 'data-scheme': scheme, 'data-radial': radius === undefined ? undefined : '', style: radius === undefined ? undefined : `--radius: ${radius}px` };
-            return h.span.attr('part', 'Menu-root').children(drawTrigger(parts), parts.mounted ? parts.positioner(h.div).children(parts.popup(h.div.attrs(attributes)).children(hasNoHeader ? rows : [...header, parts.list(h.div).children(rows), parts.empty(h.div)?.children(parts.labels.noResults)])) : undefined);
+            return h.span.class('part-Menu-root').children(drawTrigger(parts), parts.mounted ? parts.positioner(h.div).children(parts.popup(h.div.attrs(attributes)).children(hasNoHeader ? rows : [...header, parts.list(h.div).children(rows), parts.empty(h.div)?.children(parts.labels.noResults)])) : undefined);
         },
     });
 };
@@ -168,7 +168,7 @@ const drawMenubar = <Msg, R>(h: Html.H<Msg>, { key, label, menus, ...styles }: M
         key: key ?? label,
         view: (bar) =>
             bar
-                .root(h.div.attrs({ part: 'Menubar-root', 'aria-label': label }))
+                .root(h.div.attrs({ class: 'part-Menubar-root', 'aria-label': label }))
                 .children(menus.map((menu) => drawMenu(h, menu, styles, undefined, (parts) => ActionButton(h, { ...styles, variant: 'ghost', label: menu.label, leading: menu.leading, disabled: menu.disabled, element: parts.trigger({ element: h.button }) })))),
     });
 
@@ -180,7 +180,7 @@ const drawTriggered = <Msg, R>(h: Html.H<Msg>, options: ActionMenu<Msg, R> & Tri
     const button = options.trigger ?? ActionButton(h, { label, leading, disabled: disabled ?? isEmpty, density, variant, size, tone });
     const hasTrigger = openOn === 'press' && (options.trigger !== undefined || contextMenuArea === undefined);
     const contextArea = openOn === 'press' ? contextMenuArea : (contextMenuArea ?? button);
-    return drawMenu(h, options, options, undefined, (parts) => [hasTrigger ? parts.trigger({ element: button }) : undefined, contextArea === undefined ? undefined : parts.contextTrigger(h.div.attr('part', 'Menu-area')).children(contextArea)]);
+    return drawMenu(h, options, options, undefined, (parts) => [hasTrigger ? parts.trigger({ element: button }) : undefined, contextArea === undefined ? undefined : parts.contextTrigger(h.div.class('part-Menu-area')).children(contextArea)]);
 };
 
 const ActionMenu = <Msg, R = never>(h: Html.H<Msg>, options: (ActionMenu<Msg, R> & TriggerOptions<Msg, R> & { readonly menus?: undefined }) | (MenubarOptions<Msg, R> & { readonly actions?: undefined })): View.Child<Msg, R | AtomRegistry.AtomRegistry> =>

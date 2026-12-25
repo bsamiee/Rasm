@@ -39,12 +39,12 @@ it.for([
     { edited: 'environment/uv.lock', added: LOCKED_PACKAGE, apart: { pack: true, check: false } },
     { edited: 'other/uv.lock', added: LOCKED_PACKAGE, apart: { pack: false, check: false } },
 ])('runs again after an edit to $edited: $apart', async ({ edited, added, apart }, { extension: { workspace, hashes, before } }) => {
-    const at = join(workspace.root, edited);
-    const held = readFileSync(at);
+    const file = join(workspace.root, edited);
+    const original = readFileSync(file);
 
-    appendFileSync(at, added);
+    appendFileSync(file, added);
     const after = await hashes();
-    workspace.write({ [edited]: held });
+    workspace.write({ [edited]: original });
 
     expect({ pack: after.pack !== before.pack, check: after.check !== before.check }).toStrictEqual(apart);
 });

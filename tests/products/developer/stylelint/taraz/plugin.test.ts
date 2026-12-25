@@ -39,7 +39,7 @@ const callCounts = async () => {
     };
 };
 
-const grown = (small: ReadonlyMap<string, number>, large: ReadonlyMap<string, number>, factor: number) => [...large].filter(([name, calls]) => calls > factor * Math.max(small.get(name) ?? 0, 1));
+const findGrowth = (small: ReadonlyMap<string, number>, large: ReadonlyMap<string, number>, factor: number) => [...large].filter(([name, calls]) => calls > factor * Math.max(small.get(name) ?? 0, 1));
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -85,7 +85,7 @@ describe('stylelint plugin configuration', () => {
         const small = await profile.count(15);
         const large = await profile.count(150);
 
-        expect(grown(small, large, 20)).toStrictEqual([]);
+        expect(findGrowth(small, large, 20)).toStrictEqual([]);
         expect([...large.keys()].filter((name) => name.startsWith(SOURCE)).length).toBeGreaterThan(100);
     });
 });

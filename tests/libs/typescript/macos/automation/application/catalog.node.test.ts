@@ -31,7 +31,7 @@ const openCatalog = Effect.fnUntraced(function* <E extends Error = never>(
         identify,
     }: { readonly additional?: readonly Installation[]; readonly instances?: readonly Instance[]; readonly identify?: (offer: (listed: typeof Installation.Listing.Type) => Effect.Effect<unknown>) => NonNullable<Parameters<typeof ApplicationCatalog.make<E>>[0]>['identify'] } = {},
 ) {
-    const [pushes, searched, logs] = yield* Effect.all([Queue.unbounded<typeof AutomationRpcs.Event.Type>(), Ref.make(0), Queue.unbounded<Logger.Options<unknown>>()]);
+    const [pushes, searchCount, logs] = yield* Effect.all([Queue.unbounded<typeof AutomationRpcs.Event.Type>(), Ref.make(0), Queue.unbounded<Logger.Options<unknown>>()]);
     const offer = ({ installations, unreadable }: typeof Installation.Listing.Type) => Queue.offer(pushes, AutomationRpcs.Event.cases.installations.make({ installations, unreadable }));
     yield* offer(initial);
     yield* Queue.offer(pushes, AutomationRpcs.Event.cases.instances.make({ read: Result.succeed(instances) }));
@@ -39,26 +39,26 @@ const openCatalog = Effect.fnUntraced(function* <E extends Error = never>(
         ...Struct.Record(['installationsOpening', 'dictionary', 'pasteboard', 'watch', 'release', 'activate', 'quit', 'interface', 'query', 'actions', 'intern', 'act', 'execute', 'capture', 'screen', 'scale', 'diagnostics'], () => Effect.die(new Error('unexpected host call'))),
         launch: () => Stream.die(new Error('unexpected launch')),
         subscribe: () => Stream.fromQueue(pushes).pipe(Stream.mapEffect((event) => Effect.orDie(encodeEvent(event)))),
-        installations: ({ name }) => Effect.as(Ref.update(searched, Number.increment), listing(additional.filter((row) => row.name === name || row.identifier === name))),
+        installations: ({ name }) => Effect.as(Ref.update(searchCount, Number.increment), listing(additional.filter((row) => row.name === name || row.identifier === name))),
         installation: ({ url }) =>
             Effect.fromOption(
                 Array.findFirst(additional, (row) => row.url.href === url.href),
                 () => AutomationError.of({ _tag: 'absent' }, url.href),
             ),
     });
-    const built = yield* ApplicationCatalog.layer({ identify: identify?.(offer) }).pipe(
+    const context = yield* ApplicationCatalog.layer({ identify: identify?.(offer) }).pipe(
         Layer.provideMerge(AutomationClient.layerHandlers.pipe(Layer.provide(handlers))),
         Layer.build,
         Effect.provideService(References.MinimumLogLevel, 'Warn'),
         Effect.provideService(Logger.CurrentLoggers, new Set([Logger.make((log) => Queue.offerUnsafe(logs, log))])),
     );
-    const client = Context.get(built, AutomationClient);
+    const client = Context.get(context, AutomationClient);
     const list = Effect.fnUntraced(function* (rows: readonly Instance[]) {
         const applied = yield* client.instances.changes.pipe(Stream.drop(1), Stream.runHead, Effect.forkChild({ startImmediately: true }));
         yield* Queue.offer(pushes, AutomationRpcs.Event.cases.instances.make({ read: Result.succeed(rows) }));
         yield* Fiber.join(applied);
     });
-    return { service: Context.get(built, ApplicationCatalog), offer, list, logs, searches: Ref.get(searched) };
+    return { service: Context.get(context, ApplicationCatalog), offer, list, logs, searches: Ref.get(searchCount) };
 });
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -222,9 +222,9 @@ describe(ApplicationCatalog, () => {
 
     it.effect.each(['/Applications/Canvas.app', 'file:///Applications/Canvas.app'])(
         'finds a listed bundle from %s, written without its closing slash',
-        Effect.fnUntraced(function* (given) {
+        Effect.fnUntraced(function* (address) {
             const { service } = yield* openCatalog(listing([editor]));
-            assert.strictEqual((yield* service.find(given)).url.href, editor.url.href);
+            assert.strictEqual((yield* service.find(address)).url.href, editor.url.href);
         }),
     );
 

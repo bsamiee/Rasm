@@ -36,7 +36,7 @@ const rewrite = (value: Schema.Json, outDir: string): Schema.Json =>
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-const pack = executor(
+const packExecutor = executor(
     Schema.Struct({
         outputPath: Schema.NonEmptyString.annotate({ description: 'Workspace-relative tarball the finished archive replaces at once' }),
         outDir: Schema.optionalKey(Schema.NonEmptyString).annotate({ description: 'Package-relative directory of compiled modules' }),
@@ -55,7 +55,7 @@ const pack = executor(
                 fs.glob('[Ll][Ii][Cc][Ee][Nn][CScs][Ee]*', { root }),
                 NxWorkspace.decodeFile(Metadata, NxWorkspace.MANIFESTS[0], { root }),
                 Effect.tryPromise({
-                    try: () => cp(source, cwd, { recursive: true, verbatimSymlinks: true, filter: (at) => at === source || (basename(at) !== 'node_modules' && basename(at) !== '.git' && (lstatSync(at).isDirectory() || !PathFilter.excludes(selection, normalizePath(relative(source, at))))) }),
+                    try: () => cp(source, cwd, { recursive: true, verbatimSymlinks: true, filter: (path) => path === source || (basename(path) !== 'node_modules' && basename(path) !== '.git' && (lstatSync(path).isDirectory() || !PathFilter.excludes(selection, normalizePath(relative(source, path))))) }),
                     catch: (cause) => new Cause.UnknownError(cause, `Failed to stage ${project.name}`),
                 }),
             ],
@@ -63,7 +63,7 @@ const pack = executor(
         );
         yield* Effect.all(
             [
-                fs.symlink(workspace, join(cwd, NxWorkspace.MANIFESTS[1])).pipe(Effect.when(Effect.all([fs.exists(workspace), fs.exists(join(cwd, NxWorkspace.MANIFESTS[1]))]).pipe(Effect.map(([hasWorkspace, staged]) => hasWorkspace && !staged)))),
+                fs.symlink(workspace, join(cwd, NxWorkspace.MANIFESTS[1])).pipe(Effect.when(Effect.all([fs.exists(workspace), fs.exists(join(cwd, NxWorkspace.MANIFESTS[1]))]).pipe(Effect.map(([hasWorkspace, hasStagedWorkspace]) => hasWorkspace && !hasStagedWorkspace)))),
                 fs.symlink(modules, join(cwd, 'node_modules')).pipe(Effect.when(fs.exists(modules))),
                 Effect.forEach(licenses, (file) => fs.copyFile(join(root, file), join(cwd, file)).pipe(Effect.when(Effect.map(fs.exists(join(cwd, file)), Boolean.not))), { concurrency: 'unbounded', discard: true }),
             ],
@@ -75,19 +75,19 @@ const pack = executor(
             ...(license !== undefined && { license }),
             ...(repository !== undefined && { repository: Predicate.isString(repository) ? repository : { ...repository, directory } }),
             ...Record.map(own, (value, key) => {
-                const mapped = outDir !== undefined && MODULES_AT.has(key) ? rewrite(value, outDir) : value;
-                return key === 'sideEffects' && Array.isArray(mapped) ? Array.dedupe(mapped) : mapped;
+                const mappedValue = outDir !== undefined && MODULES_AT.has(key) ? rewrite(value, outDir) : value;
+                return key === 'sideEffects' && Array.isArray(mappedValue) ? Array.dedupe(mappedValue) : mappedValue;
             }),
         });
         const staging = yield* fs.makeTempDirectoryScoped();
         const manager = detectPackageManager(root);
         const command = { npm: ['pack', '--pack-destination', staging], pnpm: ['pack', '--pack-destination', staging], bun: ['pm', 'pack', '--destination', staging], yarn: ['pack', '--out', join(staging, 'package.tgz')] }[manager];
         yield* runProcess([manager, ...command, ...__unparsed__], { cwd, stdout: 'inherit', stderr: 'inherit' });
-        const packed = yield* Effect.flatMap(fs.readDirectory(staging), ([name]) => Effect.fromNullishOr(name)).pipe(Effect.mapError((cause) => new Cause.UnknownError(cause, `${manager} ${command[0]} wrote no tarball of ${project.name}`)));
-        yield* install([[join(staging, packed), resolve(root, outputPath)]]);
+        const tarball = yield* Effect.flatMap(fs.readDirectory(staging), ([name]) => Effect.fromNullishOr(name)).pipe(Effect.mapError((cause) => new Cause.UnknownError(cause, `${manager} ${command[0]} wrote no tarball of ${project.name}`)));
+        yield* install([[join(staging, tarball), resolve(root, outputPath)]]);
     },
 );
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { pack };
+export { packExecutor };

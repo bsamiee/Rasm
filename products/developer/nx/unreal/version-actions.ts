@@ -14,12 +14,12 @@ const UnrealVersionActions = versionActions({ options: Schema.Struct({ manifest:
     readVersion: ({ manifest }) => manifest.VersionName,
     writeVersion: Effect.fnUntraced(function* ({ text, file, manifest }, version) {
         const next = manifest.Version + 1;
-        const written = NxWorkspace.editJson(text, [
+        const content = NxWorkspace.editJson(text, [
             [['VersionName'], version],
             [['Version'], next],
         ]);
-        const { Version } = yield* NxWorkspace.decode(Released, file)(written);
-        return Version === next ? written : yield* NxError.of({ _tag: 'Mismatch', field: 'Version', expected: `${next}`, actual: `${Version}` }, file);
+        const { Version } = yield* NxWorkspace.decode(Released, file)(content);
+        return Version === next ? content : yield* NxError.of({ _tag: 'Mismatch', field: 'Version', expected: `${next}`, actual: `${Version}` }, file);
     }),
 });
 

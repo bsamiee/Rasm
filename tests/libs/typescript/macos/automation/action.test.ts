@@ -1,12 +1,12 @@
 import { assert, describe, it } from '@effect/vitest';
 import { Action } from '@rasm/macos-automation/action';
-import { Duration, Result, Schema } from 'effect';
-import { refusedPaths } from '#/refused-paths';
+import { Array, Duration, Result, Schema } from 'effect';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const decodeStep = Schema.decodeSync(Action.Step);
 const readStep = Schema.decodeUnknownResult(Action.Step);
+const { validate } = Schema.toStandardSchemaV1(Action.Step, { parseOptions: { errors: 'first' } })['~standard'];
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -69,7 +69,8 @@ describe('Action.Step', () => {
         },
         { raw: { _tag: 'hold', modifiers: [], hold: 1 }, paths: [['modifiers', 0]] },
         { raw: { _tag: 'hold', modifiers: ['shift'], hold: 120_001 }, paths: [['hold']] },
-    ])('refuses $raw at $paths', ({ raw, paths }) => {
-        assert.deepStrictEqual(refusedPaths(readStep(raw)), paths);
+    ])('refuses $raw at $paths', async ({ raw, paths }) => {
+        const { issues = [] } = await validate(raw);
+        assert.deepStrictEqual<unknown>(Array.dedupe(issues.map(({ path }) => path)), paths);
     });
 });

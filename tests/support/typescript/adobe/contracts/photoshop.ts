@@ -30,7 +30,7 @@ const photoshopContract = new HostContract({
             },
             expected: ({ group }) => [group, null],
         },
-        { name: 'names the class of a document and a layer in typename', run: ({ app: { documents } }, { document }) => documents.filter(({ id }) => id === document).flatMap((held) => [held.typename, held.layers[0]?.typename]), expected: () => ['Document', 'Layer'] },
+        { name: 'names the class of a document and a layer in typename', run: ({ app: { documents } }, { document }) => documents.filter(({ id }) => id === document).flatMap((documentObject) => [documentObject.typename, documentObject.layers[0]?.typename]), expected: () => ['Document', 'Layer'] },
         {
             name: 'answers a read of no element with an error descriptor in the reply, not a rejection',
             run: async ({ action: actions }) => {
@@ -66,7 +66,7 @@ const photoshopContract = new HostContract({
                 const data = await imageData.getData({ chunky: true });
                 const jpeg = await images.encodeImageData({ imageData });
                 await Promise.resolve(imageData.dispose());
-                return [[width, height, components, pixelFormat], data.length, jpeg instanceof Uint8Array, Array.from<number | string>(jpeg.slice(0, 2))];
+                return [[width, height, components, pixelFormat], data.length, jpeg instanceof Uint8Array, [jpeg[0] ?? 0, jpeg[1] ?? 0]];
             },
             expected: () => [[32, 24, 3, 'RGB'], 2304, true, [0xff, 0xd8]],
         },

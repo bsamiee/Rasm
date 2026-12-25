@@ -1,7 +1,7 @@
 {
     "executors": {
         "upgrade": {
-            "implementation": "./dist/executors/upgrade/executor#upgradeImages",
+            "implementation": "./dist/executors/upgrade/executor#upgradeExecutor",
             "schema": "./executors/upgrade/schema.json",
             "description": "Moves image pins in nx.metadata.docker.images and Dockerfile FROM instructions to the newest tag regctl lists in their form, moving a pinned registry digest with its tag"
         }

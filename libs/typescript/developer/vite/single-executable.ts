@@ -31,22 +31,22 @@ const singleExecutable = ({
     readonly finish?: readonly Array.NonEmptyReadonlyArray<string>[] | undefined;
 }): Plugin => {
     const binary = (Predicate.isObject(node) ? process.env[node.env] : node) ?? execPath;
-    const named = Predicate.isObject(node) ? `"\${${node.env}:-false}"` : Result.getOrThrow(CommandLine.join([node ?? 'false']));
-    const identity = `${named} -p process.version+process.platform+process.arch || echo ${version}${platform}${arch}`;
+    const nodeCommand = Predicate.isObject(node) ? `"\${${node.env}:-false}"` : Result.getOrThrow(CommandLine.join([node ?? 'false']));
+    const identity = `${nodeCommand} -p process.version+process.platform+process.arch || echo ${version}${platform}${arch}`;
     const files = { bundle: `${name}.mjs`, main: `${name}.main.mjs`, archive: `${name}.zip`, config: 'sea.json', executable: `${name}${extname(binary)}` };
     return {
         ...nxTask({ inputs: [{ runtime: identity }, ...(Predicate.isObject(node) ? [node] : [])] }),
         name: '@rasm/vite/single-executable',
         apply: 'build',
-        config(stated) {
+        config(userConfig) {
             Object.assign(
-                stated,
+                userConfig,
                 mergeConfig(
                     {
                         define: { __dirname: 'import.meta.dirname', __filename: 'import.meta.filename', 'import.meta.main': 'true' },
-                        build: { target: 'esnext', sourcemap: true, rolldownOptions: { experimental: { resolveNewUrlToAsset: true }, output: { codeSplitting: false, ...(stated.build?.minify === undefined && { minify: { mangle: false } }) } } },
+                        build: { target: 'esnext', sourcemap: true, rolldownOptions: { experimental: { resolveNewUrlToAsset: true }, output: { codeSplitting: false, ...(userConfig.build?.minify === undefined && { minify: { mangle: false } }) } } },
                     },
-                    stated,
+                    userConfig,
                 ),
             );
             return { build: { ssr: entry, emitAssets: true, rolldownOptions: { output: { entryFileNames: files.bundle } } }, environments: { ssr: { resolve: { noExternal: true } } } };

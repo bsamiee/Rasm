@@ -1,31 +1,38 @@
-import { Array, Effect, Record, String } from 'effect';
+import { Array, Effect, Formatter, Record, Schema, String } from 'effect';
 import { PdfError } from '#/errors';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const FILES = { input: 'input.pdf', output: 'output.pdf' } as const;
 const FAILED = { _tag: 'Failed', engine: 'qpdf' } as const satisfies PdfError['reason'];
-const LINEARIZED = /<<(?=[^<>]*\/Linearized\s)[^<>]*\/L\s+(?<length>\d+)/v;
-const STATUS = { Clean: 0, Warnings: 3, Errors: 2 } as const;
+const INPUT = 'input.pdf';
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+const Status = Schema.Literals([0, 3, 2]).transform(['Clean', 'Warnings', 'Errors']);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const run = Effect.fn('Qpdf.run')(function* (input: Uint8Array, options: readonly string[]) {
+const decodeStatus = Schema.decodeUnknownEffect(Status);
+
+const execute = Effect.fnUntraced(function* (options: readonly string[], files: Readonly<Record<string, Uint8Array>>) {
     const engine = yield* Effect.tryPromise({ try: () => import('@mssio/qpdf-wasm').then(({ createQpdf }) => createQpdf({ inline: true })), catch: PdfError.from({ _tag: 'Unavailable' }, '@mssio/qpdf-wasm') });
-    return yield* Effect.tryPromise({ try: () => engine.run([FILES.input, ...options], { files: { [FILES.input]: input } }), catch: PdfError.from(FAILED, 'document') });
+    return yield* Effect.tryPromise({ try: () => engine.run([...options], { files }), catch: PdfError.from(FAILED, 'document') });
 });
+
+const run = Effect.fn('Qpdf.run')((input: Uint8Array, options: readonly string[]) => execute([INPUT, ...options], { [INPUT]: input }));
 
 const Qpdf = {
     run,
-    rewrite: (input: Uint8Array, options: readonly string[]): Effect.Effect<Uint8Array, PdfError> =>
-        run(input, [...options, FILES.output]).pipe(Effect.flatMap(({ exitCode, stderr, files }) => Effect.fromOption(Record.get(files, FILES.output), () => PdfError.of({ ...FAILED, code: exitCode }, 'document rewrite', stderr)))),
-    check: Effect.fn('Qpdf.check')(function* (input: Uint8Array) {
-        const { exitCode, stdout, stderr } = yield* run(input, ['--check']);
-        const [status] = yield* Effect.fromOption(
-            Record.findFirst(STATUS, (code) => code === exitCode),
-            () => PdfError.of({ ...FAILED, code: exitCode }, 'document check', stderr),
-        );
-        return { status, linearized: Number(LINEARIZED.exec(new TextDecoder('latin1').decode(input.subarray(0, 1024)))?.groups?.['length']) === input.length, messages: [stdout, stderr].flatMap((text) => Array.fromIterable(String.linesIterator(text))) };
+    rewrite: Effect.fn('Qpdf.rewrite')(function* (input: Uint8Array, job: Record.ReadonlyRecord<string, unknown>) {
+        const outputFile = 'output.pdf';
+        const { exitCode, stderr, files } = yield* execute(['--job-json-file=job.json'], { [INPUT]: input, 'job.json': new TextEncoder().encode(Formatter.formatJson({ ...job, inputFile: INPUT, outputFile })) });
+        return yield* Effect.fromOption(Record.get(files, outputFile), () => PdfError.of({ ...FAILED, code: exitCode }, 'document rewrite', stderr));
+    }),
+    check: Effect.fn('Qpdf.check')(function* (input: Uint8Array, password = '') {
+        const { exitCode, stdout, stderr } = yield* run(input, [`--password=${password}`, '--check']);
+        const status = yield* Effect.mapError(decodeStatus(exitCode), () => PdfError.of({ ...FAILED, code: exitCode }, 'document check', stderr));
+        const messages = [stdout, stderr].flatMap((text) => Array.fromIterable(String.linesIterator(text)));
+        return { status, linearized: messages.includes('File is linearized'), messages };
     }),
 } as const;
 

@@ -1,0 +1,70 @@
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { DependencyType, type ProjectGraph } from '@nx/devkit';
+import pulumi from '@rasm/nx-pulumi';
+import { Workspace } from '@rasm/testing-nx/workspace';
+import { Formatter, Record } from 'effect';
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+const BUILT = { targets: { build: { command: 'true' } } };
+const MANIFESTS: Record.ReadonlyRecord<string, { readonly main?: string; readonly exports?: object; readonly dependencies?: Record.ReadonlyRecord<string, string>; readonly metadata?: object }> = {
+    shared: {},
+    source: { exports: { '.': './index.ts', './*': './*.ts' } },
+    sourced: { main: './stacks.mjs', dependencies: { '@pulumi/pulumi': '*', source: 'workspace:*' } },
+    layered: { main: './stacks.mjs', dependencies: { '@pulumi/pulumi': '*', wrapper: 'workspace:*' } },
+    wrapper: { exports: { '.': './index.ts' }, dependencies: { shared: 'workspace:*' } },
+    typed: { exports: { '.': { types: './dist/index.d.ts', default: './index.ts' } } },
+    conditioned: { main: './stacks.mjs', dependencies: { '@pulumi/pulumi': '*', typed: 'workspace:*' } },
+    infra: { main: './stacks.mjs', dependencies: { '@pulumi/pulumi': '*', '@pulumi/cloudflare': '*', shared: 'workspace:*' }, metadata: { pulumi: { appConfig: 'hosting.config.ts' } } },
+    site: {},
+    chained: { main: './stacks.mjs', dependencies: { '@pulumi/pulumi': '*', infra: 'workspace:*' } },
+    compiled: { main: 'dist/stacks.js', dependencies: { '@pulumi/pulumi': '*' } },
+    app: { dependencies: { react: '*' } },
+};
+const STACKS = {
+    'package.json': '{ "name": "root", "workspaces": ["packages/*"] }',
+    'node_modules/@pulumi/cloudflare/package.json': '{ "name": "@pulumi/cloudflare", "main": "index.js" }',
+    'node_modules/@pulumi/cloudflare/index.js': 'export {};\n',
+    'packages/site/hosting.config.ts': "import { mode } from '../shared/hosting.ts';\nexport default { mode };\n",
+    'packages/shared/hosting.ts': "export const mode = 'edge';\n",
+    'packages/infra/stacks.mjs': "import '@pulumi/cloudflare';\nimport 'shared';\nexport {};\n",
+    'packages/sourced/stacks.mjs': "import 'source';\nexport {};\n",
+    'packages/layered/stacks.mjs': "import 'wrapper';\nexport {};\n",
+    'packages/source/index.ts': 'export {};\n',
+    'packages/source/util.ts': 'export {};\n',
+    'packages/wrapper/index.ts': "import 'shared';\nexport {};\n",
+    'packages/typed/index.ts': 'export {};\n',
+    'packages/conditioned/stacks.mjs': "import 'typed';\nexport {};\n",
+    'packages/chained/stacks.mjs': 'export {};\n',
+    ...Record.mapEntries(MANIFESTS, ({ metadata, ...manifest }, name) => [`packages/${name}/package.json`, Formatter.formatJson({ name, ...manifest, nx: { ...BUILT, metadata, implicitDependencies: Record.keys(Record.filter(manifest.dependencies ?? {}, (version) => version === 'workspace:*')) } })]),
+    ...Record.mapEntries(
+        Record.filter(MANIFESTS, ({ main }) => main !== undefined),
+        (_, name) => [`packages/${name}/Pulumi.json`, Formatter.formatJson({ name, runtime: 'nodejs' })],
+    ),
+};
+
+const test = Workspace.it
+    .extend('stacks', { scope: 'file' }, async ({ fileWorkspace }) => ({
+        workspace: fileWorkspace,
+        graph: await fileWorkspace
+            .write(STACKS)
+            .install(...['shared', 'source', 'wrapper', 'typed'].map((name) => pathToFileURL(join(fileWorkspace.root, `packages/${name}/package.json`)).href))
+            .graph(pulumi),
+    }))
+    .extend('released', () => (graph: ProjectGraph, versions: Record.ReadonlyRecord<string, string>): ProjectGraph => ({
+        ...Workspace.released(graph, versions),
+        dependencies: {
+            ...graph.dependencies,
+            ...Record.map(graph.nodes, (_, source) => [
+                ...(graph.dependencies[source] ?? []),
+                ...Record.keys(MANIFESTS[source]?.dependencies ?? {})
+                    .filter((packageName) => packageName in versions)
+                    .map((packageName) => ({ source, target: `npm:${packageName}`, type: DependencyType.static })),
+            ]),
+        },
+    }));
+
+// --- [EXPORTS] -------------------------------------------------------------------------
+
+export { test };

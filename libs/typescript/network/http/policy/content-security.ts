@@ -46,7 +46,7 @@ class ContentSecurityPolicy extends Schema.Opaque<ContentSecurityPolicy>()(
 
     static readonly merge = (base: ContentSecurityPolicy, overrides: ContentSecurityPolicy): ContentSecurityPolicy => ({
         ...base,
-        ...Record.fromIterableWith(Struct.keys(overrides), (directive) => [directive, Predicate.isObjectKeyword(base[directive]) && Predicate.isObjectKeyword(overrides[directive]) ? unite(base[directive], overrides[directive]) : overrides[directive]]),
+        ...Record.fromIterableWith(Struct.keys(overrides), (directive) => [directive, Predicate.isObjectKeyword(base[directive]) && Predicate.isObjectKeyword(overrides[directive]) ? mergeSources(base[directive], overrides[directive]) : overrides[directive]]),
     });
 
     static readonly format = (policy: ContentSecurityPolicy, nonces: { readonly [K in keyof typeof NONCE_TARGETS]?: typeof ContentSecurityPolicy.Nonce.Type | undefined } = {}): string => {
@@ -59,7 +59,7 @@ class ContentSecurityPolicy extends Schema.Opaque<ContentSecurityPolicy>()(
                         candidates.filter((directive) => policy[directive] !== undefined),
                         { onEmpty: () => candidates.slice(-1), onNonEmpty: Function.identity },
                     );
-                    return Array.fromNullishOr(nonces[kind]).flatMap((nonce) => targetDirectives.map((directive) => [directive, unite(policy[directive] ?? inherited.map((source) => policy[source]).find(Predicate.isNotUndefined) ?? [], [`'nonce-${nonce}'`])] as const));
+                    return Array.fromNullishOr(nonces[kind]).flatMap((nonce) => targetDirectives.map((directive) => [directive, mergeSources(policy[directive] ?? inherited.map((source) => policy[source]).find(Predicate.isNotUndefined) ?? [], [`'nonce-${nonce}'`])] as const));
                 }),
             ),
         };
@@ -69,7 +69,7 @@ class ContentSecurityPolicy extends Schema.Opaque<ContentSecurityPolicy>()(
                     Match.when(true, () => directive),
                     Match.whenOr(false, undefined, () => []),
                     Match.when(Match.string, (group) => `${directive} ${group}`),
-                    Match.orElse((sources) => Array.match(unite(sources, []), { onEmpty: () => emptyDirectives[directive] ?? `${directive} 'none'`, onNonEmpty: (nonEmptySources) => [directive, ...nonEmptySources].join(' ') })),
+                    Match.orElse((sources) => Array.match(mergeSources(sources, []), { onEmpty: () => emptyDirectives[directive] ?? `${directive} 'none'`, onNonEmpty: (nonEmptySources) => [directive, ...nonEmptySources].join(' ') })),
                 ),
             )
             .join('; ');
@@ -80,7 +80,7 @@ class ContentSecurityPolicy extends Schema.Opaque<ContentSecurityPolicy>()(
 
 const isNone = (source: string) => String.toLowerCase(source) === "'none'";
 
-const unite = (base: readonly string[], extra: readonly string[]): readonly string[] => (Array.isReadonlyArrayNonEmpty(extra) && extra.every(isNone) ? [] : Array.union(base, extra).filter(Predicate.not(isNone)));
+const mergeSources = (base: readonly string[], extra: readonly string[]): readonly string[] => (Array.isReadonlyArrayNonEmpty(extra) && extra.every(isNone) ? [] : Array.dedupe([...base, ...extra]).filter(Predicate.not(isNone)));
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

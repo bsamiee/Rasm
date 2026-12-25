@@ -31,7 +31,7 @@ const drawChart = Effect.fnUntraced(function* <Data extends object>(state: Case.
     container.style.inlineSize = inlineSize === undefined ? '' : `${inlineSize}px`;
     const root = yield* Effect.provideService(BrowserCase.mount(state, container), Scheduler.Scheduler, new Scheduler.MixedScheduler('sync'));
     const surface = yield* Effect.fromNullishOr(container.querySelector<HTMLElement>('[role=slider]'));
-    const picture = yield* Effect.fromNullishOr(container.querySelector<SVGSVGElement>('[part~=Chart-plot] > svg'));
+    const picture = yield* Effect.fromNullishOr(container.querySelector<SVGSVGElement>('.part-Chart-plot > svg'));
     yield* Effect.promise(() => expect.poll(() => Math.abs(picture.viewBox.baseVal.width - surface.getBoundingClientRect().width), { timeout: 20_000 }).toBeLessThan(1));
     yield* animationsOf(container).finish;
     const labels = () => [...container.querySelectorAll('svg text')].map((node) => ({ text: words(node), x: globalThis.Number(node.getAttribute('x')), y: globalThis.Number(node.getAttribute('y')) }));
@@ -64,7 +64,7 @@ const drawChart = Effect.fnUntraced(function* <Data extends object>(state: Case.
             Effect.callback<void>((resume) => {
                 const observer = new MutationObserver(() => {
                     container
-                        .querySelector('[part~=Chart-marks]')
+                        .querySelector('.part-Chart-marks')
                         ?.getAnimations({ subtree: true })
                         .forEach((move) => {
                             move.pause();
@@ -76,7 +76,7 @@ const drawChart = Effect.fnUntraced(function* <Data extends object>(state: Case.
                 root.send({ _tag: 'Supplied', data });
             }).pipe(Effect.andThen(settled)),
         reported: () => container.querySelector('output')?.textContent,
-        tooltips: () => [...container.querySelectorAll<HTMLElement>('[part~=Chart-tooltip]')].map((tooltip) => (tooltip.checkVisibility() ? [...tooltip.querySelectorAll('strong, dl > div, p')].map(rowOf).join(' | ') : null)),
+        tooltips: () => [...container.querySelectorAll<HTMLElement>('.part-Chart-tooltip')].map((tooltip) => (tooltip.checkVisibility() ? [...tooltip.querySelectorAll('strong, dl > div, p')].map(rowOf).join(' | ') : null)),
         point: (x: number, y: number) =>
             Effect.andThen(
                 act(() => userEvent.hover(surface, at(x - 3, y))),

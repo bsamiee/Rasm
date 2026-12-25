@@ -1,17 +1,18 @@
+import { posix } from 'node:path';
 import { assert, describe, expect, it } from '@effect/vitest';
-import type { Tree } from '@nx/devkit';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import SwiftVersionActions from '@rasm/nx-swift/version-actions';
 import { Workspace } from '@rasm/testing-nx/workspace';
-import { Effect, Record, Schema, Struct } from 'effect';
+import { Array, Effect, Record, Schema, Struct } from 'effect';
 import { vi } from 'vitest';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const FEED = 'https://updates.example.com/Viewer/appcast.xml';
+const PROJECT_MANIFEST = 'Viewer.xcodeproj/project.xcproj';
 const MANIFESTS = {
     'Info.plist': {
-        stated: '<string>1.0.0</string>',
+        field: '<string>1.0.0</string>',
         text: `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -24,8 +25,8 @@ const MANIFESTS = {
 </plist>
 `,
     },
-    'Viewer.xcodeproj/project.xcproj': {
-        stated: '"MARKETING_VERSION": "1.0.0"',
+    [PROJECT_MANIFEST]: {
+        field: '"MARKETING_VERSION": "1.0.0"',
         text: `{
   "default-configuration": "Release",
   "configurations": [
@@ -60,73 +61,66 @@ const MANIFESTS = {
     },
 };
 
-const createVersionActions = (tree: Tree, versionActionsOptions: Readonly<Record<string, unknown>>) =>
-    Workspace.versionActions(SwiftVersionActions, { tree, graph: { nodes: { 'my-lib': { name: 'my-lib', type: 'app', data: { root: 'packages/my-lib', release: { version: { versionActionsOptions } } } } }, dependencies: {} }, project: 'my-lib' });
+const opened = async (options: { readonly manifest: string; readonly feed?: string }, text?: string) => {
+    const tree = createTreeWithEmptyWorkspace();
+    const file = posix.join('packages/my-lib', options.manifest);
+    Array.fromNullishOr(text).forEach((content) => {
+        tree.write(file, content);
+    });
+    return { tree, file, actions: await Workspace.versionActions(SwiftVersionActions, { tree, graph: { nodes: { 'my-lib': { name: 'my-lib', type: 'app', data: { root: 'packages/my-lib', release: { version: { versionActionsOptions: options } } } } }, dependencies: {} }, project: 'my-lib' }) };
+};
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
 describe(SwiftVersionActions, () => {
-    const initialized = Record.mapEntries(MANIFESTS, ({ text }, manifest) => {
-        const propTree = createTreeWithEmptyWorkspace();
-        propTree.write(`packages/my-lib/${manifest}`, text);
-        return [manifest, { propTree, actionsPromise: createVersionActions(propTree, { manifest }) }];
-    });
+    const initialized = Record.map(MANIFESTS, ({ text }, manifest) => opened({ manifest }, text));
 
     it.effect.prop(
         'writes any major.minor.patch version into each manifest, keeping rest of its text, and reads that version back',
         { manifest: Schema.Literals(Struct.keys(MANIFESTS)), parts: Schema.Tuple([Schema.Natural, Schema.Natural, Schema.Natural]) },
         Effect.fnUntraced(function* ({ manifest, parts }) {
             const version = parts.join('.');
-            const { stated, text } = MANIFESTS[manifest];
-            const { propTree, actionsPromise } = initialized[manifest];
-            propTree.write(`packages/my-lib/${manifest}`, text);
-            const actions = yield* Effect.promise(() => actionsPromise);
+            const { field, text } = MANIFESTS[manifest];
+            const { tree, file, actions } = yield* Effect.promise(() => initialized[manifest]);
+            tree.write(file, text);
 
-            yield* Effect.promise(() => actions.updateProjectVersion(propTree, version));
+            yield* Effect.promise(() => actions.updateProjectVersion(tree, version));
 
-            assert.deepStrictEqual([propTree.read(`packages/my-lib/${manifest}`, 'utf-8'), yield* Effect.promise(() => actions.readCurrentVersionFromSourceManifest(propTree))], [text.replace(stated, stated.replace('1.0.0', version)), { currentVersion: version, manifestPath: `packages/my-lib/${manifest}` }]);
+            assert.deepStrictEqual([tree.read(file, 'utf-8'), yield* Effect.promise(() => actions.readCurrentVersionFromSourceManifest(tree))], [text.replace(field, field.replace('1.0.0', version)), { currentVersion: version, manifestPath: file }]);
         }),
         { arbitrary: { runs: 40, seed: 42_010 } },
     );
 
     it('replaces a version string whole where it holds a comment, past CRLF line breaks and a nested dictionary naming the same key', async () => {
         const nested = '\t<key>Helper</key>\n\t<dict><key>CFBundleShortVersionString</key><string>9.9.9</string></dict>\n';
-        const written = (version: string) => MANIFESTS['Info.plist'].text.replace('\t<key>CFBundleName</key>\n', `${nested}\t<key>CFBundleName</key>\n`).replace(MANIFESTS['Info.plist'].stated, `<string>${version}</string>`).replaceAll('\n', '\r\n');
-        const tree = createTreeWithEmptyWorkspace();
-        tree.write('packages/my-lib/Info.plist', written('1.0.0<!-- the last release -->'));
-        const actions = await createVersionActions(tree, { manifest: 'Info.plist' });
+        const render = (version: string) => MANIFESTS['Info.plist'].text.replace('\t<key>CFBundleName</key>\n', `${nested}\t<key>CFBundleName</key>\n`).replace(MANIFESTS['Info.plist'].field, `<string>${version}</string>`).replaceAll('\n', '\r\n');
+        const { tree, file, actions } = await opened({ manifest: 'Info.plist' }, render('1.0.0<!-- the last release -->'));
 
         await actions.updateProjectVersion(tree, '1.1.0');
 
-        expect(tree.read('packages/my-lib/Info.plist', 'utf-8')).toBe(written('1.1.0'));
+        expect(tree.read(file, 'utf-8')).toBe(render('1.1.0'));
     });
 
     it.each([
         { name: 'Info.plist', manifest: 'Info.plist', input: MANIFESTS['Info.plist'].text.replace('</dict>\n', '') },
-        { name: 'project.xcproj', manifest: 'Viewer.xcodeproj/project.xcproj', input: MANIFESTS['Viewer.xcodeproj/project.xcproj'].text.slice(0, -3) },
+        { name: 'project.xcproj', manifest: PROJECT_MANIFEST, input: MANIFESTS[PROJECT_MANIFEST].text.slice(0, -3) },
     ])('rejects a malformed $name without changing it', async ({ manifest, input }) => {
-        const tree = createTreeWithEmptyWorkspace();
-        tree.write(`packages/my-lib/${manifest}`, input);
-        const actions = await createVersionActions(tree, { manifest });
+        const { tree, file, actions } = await opened({ manifest }, input);
 
-        await expect(actions.updateProjectVersion(tree, '1.1.0')).rejects.toThrow(`packages/my-lib/${manifest}: undecodable (`);
-        expect(tree.read(`packages/my-lib/${manifest}`, 'utf-8')).toBe(input);
+        await expect(actions.updateProjectVersion(tree, '1.1.0')).rejects.toThrow(`${file}: undecodable (`);
+        expect(tree.read(file, 'utf-8')).toBe(input);
     });
 
     it('rejects a version update shadowed by a duplicate key', async () => {
-        const tree = createTreeWithEmptyWorkspace();
-        const manifest = MANIFESTS['Viewer.xcodeproj/project.xcproj'].text.replace('"MARKETING_VERSION": "1.0.0",', '"MARKETING_VERSION": "1.0.0",\n    "MARKETING_VERSION": "5.5.5",');
-        tree.write('packages/my-lib/Viewer.xcodeproj/project.xcproj', manifest);
-        const actions = await createVersionActions(tree, { manifest: 'Viewer.xcodeproj/project.xcproj' });
+        const text = MANIFESTS[PROJECT_MANIFEST].text.replace('"MARKETING_VERSION": "1.0.0",', '"MARKETING_VERSION": "1.0.0",\n    "MARKETING_VERSION": "5.5.5",');
+        const { tree, file, actions } = await opened({ manifest: PROJECT_MANIFEST }, text);
 
         await expect(actions.updateProjectVersion(tree, '1.1.0')).rejects.toThrow(/mismatch .*expected 1\.1\.0, actual 5\.5\.5/v);
-        expect(tree.read('packages/my-lib/Viewer.xcodeproj/project.xcproj', 'utf-8')).toBe(manifest);
+        expect(tree.read(file, 'utf-8')).toBe(text);
     });
 
     it('refuses to read the version of a project.xcproj stating no MARKETING_VERSION', async () => {
-        const tree = createTreeWithEmptyWorkspace();
-        tree.write('packages/my-lib/Viewer.xcodeproj/project.xcproj', MANIFESTS['Viewer.xcodeproj/project.xcproj'].text.replace('    "MARKETING_VERSION": "1.0.0",\n', ''));
-        const actions = await createVersionActions(tree, { manifest: 'Viewer.xcodeproj/project.xcproj' });
+        const { tree, actions } = await opened({ manifest: PROJECT_MANIFEST }, MANIFESTS[PROJECT_MANIFEST].text.replace('    "MARKETING_VERSION": "1.0.0",\n', ''));
 
         await expect(actions.readCurrentVersionFromSourceManifest(tree)).rejects.toThrow(/^packages\/my-lib\/Viewer\.xcodeproj\/project\.xcproj: undecodable .*no MARKETING_VERSION/sv);
     });
@@ -148,26 +142,21 @@ describe(SwiftVersionActions, () => {
         { case: 'no version from a feed answering 404, and names the feed', response: new Response(null, { status: 404 }), version: { currentVersion: null, logText: `Sparkle appcast at ${FEED}` } },
     ])('reads $case', async ({ response, version }) => {
         vi.spyOn(globalThis, 'fetch').mockResolvedValue(response);
-        const tree = createTreeWithEmptyWorkspace();
-        tree.write('packages/my-lib/Viewer.xcodeproj/project.xcproj', MANIFESTS['Viewer.xcodeproj/project.xcproj'].text);
-        const actions = await createVersionActions(tree, { manifest: 'Viewer.xcodeproj/project.xcproj', feed: FEED });
+        const { tree, actions } = await opened({ manifest: PROJECT_MANIFEST, feed: FEED }, MANIFESTS[PROJECT_MANIFEST].text);
 
         await expect(actions.readCurrentVersionFromRegistry(tree, {})).resolves.toStrictEqual(version);
     });
 
     it('reads no registry version and requests nothing where no feed is configured', async () => {
         const fetched = vi.spyOn(globalThis, 'fetch');
-        const tree = createTreeWithEmptyWorkspace();
-        tree.write('packages/my-lib/Viewer.xcodeproj/project.xcproj', MANIFESTS['Viewer.xcodeproj/project.xcproj'].text);
-        const actions = await createVersionActions(tree, { manifest: 'Viewer.xcodeproj/project.xcproj' });
+        const { tree, actions } = await opened({ manifest: PROJECT_MANIFEST }, MANIFESTS[PROJECT_MANIFEST].text);
 
         await expect(actions.readCurrentVersionFromRegistry(tree, {})).resolves.toBeNull();
         expect(fetched).not.toHaveBeenCalled();
     });
 
     it('names the missing manifest file when reading or updating an absent manifest', async () => {
-        const tree = createTreeWithEmptyWorkspace();
-        const actions = await createVersionActions(tree, { manifest: 'Info.plist' });
+        const { tree, actions } = await opened({ manifest: 'Info.plist' });
 
         await expect(actions.readCurrentVersionFromSourceManifest(tree)).rejects.toThrow('packages/my-lib/Info.plist does not exist');
     });

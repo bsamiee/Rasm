@@ -162,6 +162,9 @@ Boot on macOS:
 - Full AppKit launch expects an application bundle and opens the test runner's arguments as documents
 - Function `_exit` ends the process after reports are written, as Rhino's foreground threads can outlive disposal and abort a normal exit
 - `RhinoDoc.Dispose()` closes headless documents alone, so a viewed test clears `Modified` and closes its `NSDocument`
+- AppKit completes no document open in the test host, as no application runs there, so `RhinoDoc.Open` of a file never returns
+- New floating views lay out on the next main loop turn, and opening a second one leaves the first with no screen rectangle
+- Frames drawn right after objects are added can hold the far plane for them, and no host event marks the frame that holds their depth
 
 Boot on Windows:
 - `Resolver.Initialize` takes the parent folder of `CoreDllPath`

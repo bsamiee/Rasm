@@ -1,4 +1,4 @@
-import { Effect, Option, Record, Schema, SchemaIssue, SchemaTransformation, Struct } from 'effect';
+import { Effect, Match, Option, Record, Schema, SchemaIssue, SchemaTransformation, Struct } from 'effect';
 import type { Box } from '#/primitives/box';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -27,23 +27,36 @@ class Length extends Schema.TaggedClass<Length, { readonly brand: unique symbol 
                             return Effect.succeed(percentage === undefined ? { _tag: 'Length' as const, value, unit: Unit.literals.find((literal) => literal.toLowerCase() === name.toLowerCase()) ?? 'px' } : { _tag: 'Percentage' as const, value });
                         },
                     }),
-                encode: (length) => Effect.succeed(length._tag === 'Percentage' ? `${length.value}%` : `${length.value}${length.unit}`),
+                encode: (length) => Effect.succeed(Match.valueTags(length, { Length: ({ value, unit }) => `${value}${unit}`, Percentage: ({ value }) => `${value}%` })),
             }),
         ),
     );
 
     static readonly of = (value: number, unit: typeof Unit.Type): Length => Length.make({ value, unit });
-    static readonly natural = ({ width, height, viewBox }: { readonly width: Option.Option<typeof Length.Css.Type>; readonly height: Option.Option<typeof Length.Css.Type>; readonly viewBox: Option.Option<Box> }): Option.Option<typeof Box.Size.Type> => {
-        const given = Record.map({ width, height }, (side) => Option.flatMap(side, (length) => (length._tag === 'Length' && length.value >= 0 ? Option.some(length.to('px')) : Option.none())));
+    static readonly natural = ({ width, height, viewBox }: { readonly width: Option.Option<typeof Length.Css.Type>; readonly height: Option.Option<typeof Length.Css.Type>; readonly viewBox: Option.Option<Box> }, dpi?: number): Option.Option<typeof Box.Size.Type> => {
+        const lengths = Record.map({ width, height }, (side) =>
+            side.pipe(
+                Option.filter(isLength),
+                Option.map((length) => length.toPixels(dpi)),
+                Option.filter((pixels) => pixels >= 0),
+            ),
+        );
         const frame = Option.filter(viewBox, (box) => !box.isEmpty);
-        const side = (along: keyof typeof given, across: keyof typeof given) => Option.orElse(given[along], () => Option.map(frame, (box) => Option.match(given[across], { onNone: () => box[along], onSome: (other) => (other * box[along]) / box[across] })));
+        const side = (dimension: keyof typeof lengths, crossDimension: keyof typeof lengths) => Option.orElse(lengths[dimension], () => Option.map(frame, (box) => Option.match(lengths[crossDimension], { onNone: () => box[dimension], onSome: (other) => (other * box[dimension]) / box[crossDimension] })));
         return Option.all({ width: side('width', 'height'), height: side('height', 'width') });
     };
 
     to(unit: typeof Unit.Type): number {
         return (this.value / PER_INCH[this.unit]) * PER_INCH[unit];
     }
+    toPixels(dpi: number = PER_INCH.px): number {
+        return this.unit === 'px' ? this.value : this.to('in') * dpi;
+    }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const isLength = Schema.is(Length);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

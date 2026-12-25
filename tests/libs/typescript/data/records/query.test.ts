@@ -19,7 +19,7 @@ const Row = Schema.Struct({ id: Schema.Int, total: Schema.OptionFromNullOr(Schem
 const RowQuery = RecordQuery(Row);
 const StoredQuery = RecordQuery(Stored);
 const Field = Schema.Literals(['total', 'name', 'note', 'at', 'on']);
-const Condition = Schema.Struct({ field: Field, listed: Schema.NonEmptyArray(Schema.Natural).check(Schema.isMaxLength(2)), parts: Schema.Array(Schema.Struct({ part: Schema.Literals(['not', 'gt', 'gte', 'lt', 'lte']), at: Schema.Natural })).check(Schema.isMaxLength(2)) });
+const Condition = Schema.Struct({ field: Field, listed: Schema.NonEmptyArray(Schema.Natural).check(Schema.isMaxLength(2)), parts: Schema.Array(Schema.Struct({ part: Schema.Literals(['not', 'gt', 'gte', 'lt', 'lte']), position: Schema.Natural })).check(Schema.isMaxLength(2)) });
 const Drawn = Schema.Struct({
     rows: Schema.NonEmptyArray(Stored).check(Schema.isMaxLength(8)),
     where: Schema.Array(Schema.NonEmptyArray(Condition).check(Schema.isMaxLength(2))).check(Schema.isMaxLength(2)),
@@ -34,8 +34,8 @@ const queryOf = ({ rows, where, order, limit, offset }: typeof Drawn.Type) => {
     const conditions = where.map((fields) =>
         Record.fromEntries(
             fields.map(({ field, listed, parts }) => {
-                const valueAt = (at: number) => rows[at % rows.length]?.[field] ?? null;
-                const rule = Record.fromEntries(parts.map(({ part, at }) => [part, valueAt(at)] as const).filter(([part, operand]) => part === 'not' || operand !== null));
+                const valueAt = (position: number) => rows[position % rows.length]?.[field] ?? null;
+                const rule = Record.fromEntries(parts.map(({ part, position }) => [part, valueAt(position)] as const).filter(([part, operand]) => part === 'not' || operand !== null));
                 return [field, Record.isEmptyRecord(rule) ? listed.map(valueAt) : rule];
             }),
         ),
@@ -60,24 +60,24 @@ const select = Effect.fnUntraced(function* (rows: (typeof Drawn.Type)['rows'], {
     const terms = order.map((term) => (Predicate.isString(term) ? sql`${compared(term)} ASC NULLS LAST` : sql`${compared(term.descending)} DESC NULLS LAST`));
     yield* sql`DELETE FROM stored`;
     yield* sql`INSERT INTO stored ${sql.insert(Array.map(rows, (row) => ({ ...row })))}`;
-    const found = yield* sql`SELECT id FROM stored WHERE ${sql.or(conditions)} ORDER BY ${sql.csv([...terms, sql`id`])} LIMIT ${limit} OFFSET ${offset}`;
-    return (yield* Schema.decodeUnknownEffect(Schema.Array(Schema.Struct({ id: Schema.Int })))(found)).map(Struct.get('id'));
+    const result = yield* sql`SELECT id FROM stored WHERE ${sql.or(conditions)} ORDER BY ${sql.csv([...terms, sql`id`])} LIMIT ${limit} OFFSET ${offset}`;
+    return (yield* Schema.decodeUnknownEffect(Schema.Array(Schema.Struct({ id: Schema.Int })))(result)).map(Struct.get('id'));
 });
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
 const agreesWith = (engine: string, text: string, client: Layer.Layer<SqlClient.SqlClient, SqlError.SqlError>) => {
     const table = Layer.effectDiscard(SqlClient.SqlClient.use((sql) => sql`CREATE TABLE stored (id INTEGER, total INTEGER, name ${sql.literal(text)}, note ${sql.literal(text)}, at BIGINT, ${sql('on')} INTEGER)`));
-    layer(Layer.provideMerge(table, client), { excludeTestServices: true, timeout: '2 minutes' })(engine, (served) => {
-        served.effect.prop(
+    layer(Layer.provideMerge(table, client), { excludeTestServices: true, timeout: '2 minutes' })(engine, (suite) => {
+        suite.effect.prop(
             'finds the rows a loaded list finds, in the same order',
-            { drawn: Drawn },
-            Effect.fnUntraced(function* ({ drawn }) {
-                const rows = Array.map(drawn.rows, (row, id) => ({ ...row, id }));
-                const query = yield* queryOf({ ...drawn, rows });
+            { input: Drawn },
+            Effect.fnUntraced(function* ({ input }) {
+                const rows = Array.map(input.rows, (row, id) => ({ ...row, id }));
+                const query = yield* queryOf({ ...input, rows });
                 const { where, order, offset = 0, limit = rows.length } = yield* Schema.decodeEffect(RowQuery)(query);
-                const found = (yield* Schema.decodeEffect(Schema.Array(Row))(rows)).filter(RowQuery.matches(where)).toSorted(Order.combine(RowQuery.order(order), Order.mapInput(Order.Number, Struct.get('id'))));
-                assert.deepStrictEqual(found.slice(offset, offset + limit).map(Struct.get('id')), yield* select(rows, query));
+                const matches = (yield* Schema.decodeEffect(Schema.Array(Row))(rows)).filter(RowQuery.matches(where)).toSorted(Order.combine(RowQuery.order(order), Order.mapInput(Order.Number, Struct.get('id'))));
+                assert.deepStrictEqual(matches.slice(offset, offset + limit).map(Struct.get('id')), yield* select(rows, query));
             }),
             { arbitrary: { runs: 400 } },
         );

@@ -32,13 +32,13 @@ const test = Workspace.it.extend(
 
 describe('source version', () => {
     test.for([
-        { case: 'the first manifest', files: { 'pkg/first.json': '{ "version": "1.0.0" }', 'pkg/second.json': '{ "version": "2.0.0" }' }, stated: {}, source: { currentVersion: '1.0.0', manifestPath: 'pkg/first.json' } },
-        { case: 'the next manifest where the first is absent', files: { 'pkg/second.json': '{ "version": "2.0.0" }' }, stated: {}, source: { currentVersion: '2.0.0', manifestPath: 'pkg/second.json' } },
-        { case: 'the manifest its options name', files: { 'pkg/first.json': '{ "version": "1.0.0" }', 'pkg/third.json': '{ "version": "3.0.0" }' }, stated: { versionActionsOptions: { file: 'third.json' } }, source: { currentVersion: '3.0.0', manifestPath: 'pkg/third.json' } },
-        { case: 'the file its reader names', files: { 'pkg/first.json': '{ "version": "1.0.0" }' }, stated: { Actions: manifestActions({ readVersion: () => ({ currentVersion: '4.0.0', manifestPath: 'shared.json' }) }) }, source: { currentVersion: '4.0.0', manifestPath: 'shared.json' } },
-        { case: 'no manifest where it states no version reader', files: { 'pkg/first.json': '{ "version": "1.0.0" }' }, stated: { Actions: manifestActions({ writeVersion }) }, source: null },
-    ])('comes from $case', async ({ files, stated, source }, { opened }) => {
-        const { tree, actions } = await opened(files, stated);
+        { case: 'the first manifest', files: { 'pkg/first.json': '{ "version": "1.0.0" }', 'pkg/second.json': '{ "version": "2.0.0" }' }, input: {}, source: { currentVersion: '1.0.0', manifestPath: 'pkg/first.json' } },
+        { case: 'the next manifest where the first is absent', files: { 'pkg/second.json': '{ "version": "2.0.0" }' }, input: {}, source: { currentVersion: '2.0.0', manifestPath: 'pkg/second.json' } },
+        { case: 'the manifest its options name', files: { 'pkg/first.json': '{ "version": "1.0.0" }', 'pkg/third.json': '{ "version": "3.0.0" }' }, input: { versionActionsOptions: { file: 'third.json' } }, source: { currentVersion: '3.0.0', manifestPath: 'pkg/third.json' } },
+        { case: 'the file its reader names', files: { 'pkg/first.json': '{ "version": "1.0.0" }' }, input: { Actions: manifestActions({ readVersion: () => ({ currentVersion: '4.0.0', manifestPath: 'shared.json' }) }) }, source: { currentVersion: '4.0.0', manifestPath: 'shared.json' } },
+        { case: 'no manifest where it states no version reader', files: { 'pkg/first.json': '{ "version": "1.0.0" }' }, input: { Actions: manifestActions({ writeVersion }) }, source: null },
+    ])('comes from $case', async ({ files, input, source }, { opened }) => {
+        const { tree, actions } = await opened(files, input);
 
         await expect(actions.readCurrentVersionFromSourceManifest(tree)).resolves.toStrictEqual(source);
     });
@@ -70,10 +70,10 @@ describe('new version', () => {
     test('is written once, keeping the rest of the manifest', async ({ opened }) => {
         const { tree, actions } = await opened({ 'pkg/first.json': '{\n\t"name": "pkg",\n\t"version": "1.0.0",\n\t"protocol": "1.0.0"\n}\n', 'pkg/second.json': '{ "version": "9.0.0" }' });
 
-        const written = await actions.updateProjectVersion(tree, '1.2.0');
+        const updates = await actions.updateProjectVersion(tree, '1.2.0');
         const repeated = await actions.updateProjectVersion(tree, '1.2.0');
 
-        expect([written.length, repeated, tree.listChanges().map(({ path }) => path), tree.read('pkg/first.json', 'utf-8'), tree.read('pkg/second.json', 'utf-8')]).toStrictEqual([1, [], ['pkg/first.json'], '{\n\t"name": "pkg",\n\t"version": "1.2.0",\n\t"protocol": "1.0.0"\n}\n', '{ "version": "9.0.0" }']);
+        expect([updates.length, repeated, tree.listChanges().map(({ path }) => path), tree.read('pkg/first.json', 'utf-8'), tree.read('pkg/second.json', 'utf-8')]).toStrictEqual([1, [], ['pkg/first.json'], '{\n\t"name": "pkg",\n\t"version": "1.2.0",\n\t"protocol": "1.0.0"\n}\n', '{ "version": "9.0.0" }']);
     });
 
     test('reaches every other file its actions name', async ({ opened }) => {
@@ -102,12 +102,12 @@ describe('new version', () => {
     });
 
     test.for([
-        { version: '1.2.3', refused: false },
-        { version: '1.2.3-beta.1', refused: true },
-        { version: '1.2.3+build.5', refused: true },
-        { version: '1.2', refused: true },
-        { version: 'v1.2.3', refused: true },
-    ])('$version is refused by a manifest of stable versions: $refused', async ({ version, refused }, { opened }) => {
+        { version: '1.2.3', isRefused: false },
+        { version: '1.2.3-beta.1', isRefused: true },
+        { version: '1.2.3+build.5', isRefused: true },
+        { version: '1.2', isRefused: true },
+        { version: 'v1.2.3', isRefused: true },
+    ])('$version is refused by a manifest of stable versions: $isRefused', async ({ version, isRefused }, { opened }) => {
         const Actions = versionActions({ options: Options, manifests, manifest: Manifest, stable: true })({ writeVersion });
         const { tree, actions } = await opened({ 'pkg/first.json': '{ "version": "1.0.0" }' }, { Actions });
         const failure = await actions
@@ -115,7 +115,7 @@ describe('new version', () => {
             .then(() => undefined)
             .catch((error: unknown) => error);
 
-        expect([failure, tree.listChanges().length]).toStrictEqual(refused ? [expect.objectContaining({ reason: { _tag: 'Mismatch', field: 'version', expected: 'major.minor.patch', actual: version } }), 0] : [undefined, 1]);
+        expect([failure, tree.listChanges().length]).toStrictEqual(isRefused ? [expect.objectContaining({ reason: { _tag: 'Mismatch', field: 'version', expected: 'major.minor.patch', actual: version } }), 0] : [undefined, 1]);
     });
 
     test.for([
@@ -161,7 +161,7 @@ describe('dependencies', () => {
         { setting: true, preserved: ['dependencies', 'devDependencies', 'peerDependencies', 'optionalDependencies'] },
         { setting: undefined, preserved: ['dependencies', 'devDependencies', 'peerDependencies', 'optionalDependencies'] },
     ])('keep ranges of $preserved where preserveMatchingDependencyRanges is $setting', async ({ setting, preserved }, { opened }) => {
-        const Actions = manifestActions({ updateDependencies: ({ file, preserved: kept }) => Effect.succeed([{ file, text: [...kept].join(' ') }]) });
+        const Actions = manifestActions({ updateDependencies: ({ file, preserved: sections }) => Effect.succeed([{ file, text: [...sections].join(' ') }]) });
         const { tree, graph, actions } = await opened({ 'pkg/first.json': '{ "version": "1.0.0" }' }, { Actions, ...(setting !== undefined && { preserveMatchingDependencyRanges: setting }) });
         await actions.updateProjectDependencies(tree, graph, { stated: '2.0.0' });
 

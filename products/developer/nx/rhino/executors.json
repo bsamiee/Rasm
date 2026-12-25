@@ -1,7 +1,7 @@
 {
     "executors": {
-        "pack": { "implementation": "./dist/executors/pack/executor#packYak", "schema": "./executors/pack/schema.json", "description": "Builds a Rhino Yak archive from the project's publish directory for its supported platforms" },
-        "install": { "implementation": "./dist/executors/install/executor#installYak", "schema": "./executors/install/schema.json", "description": "Installs the built Rhino Yak archive on macOS or Windows through the Rhino Package Manager" },
-        "dev": { "implementation": "./dist/executors/dev/executor#devRhino", "schema": "./executors/dev/schema.json", "description": "Prepares the published Rhino plug-in directory for RHINO_PACKAGE_DIRS development loading" }
+        "pack": { "implementation": "./dist/executors/pack/executor#packExecutor", "schema": "./executors/pack/schema.json", "description": "Builds a Rhino Yak archive from the project's publish directory for its supported platforms" },
+        "install": { "implementation": "./dist/executors/install/executor#installExecutor", "schema": "./executors/install/schema.json", "description": "Installs the built Rhino Yak archive on macOS or Windows through the Rhino Package Manager" },
+        "dev": { "implementation": "./dist/executors/dev/executor#devExecutor", "schema": "./executors/dev/schema.json", "description": "Prepares the published Rhino plug-in directory for RHINO_PACKAGE_DIRS development loading" }
     }
 }

@@ -11,11 +11,11 @@ const guid = '01234567-89ab-4cde-8f01-23456789abcd';
 // --- [TESTS] ---------------------------------------------------------------------------
 
 it('frames nested Protobuf indexes between the network-order ID and the payload', () => {
-    const framed = Buffer.from('000102030404028001deadbeef', 'hex');
+    const frame = Buffer.from('000102030404028001deadbeef', 'hex');
     const identity = { id: 16_909_060, messageIndexes: [1, 64] };
     const protobuf = { schemaType: 'PROTOBUF' };
-    assert.deepStrictEqual(Result.getOrThrow(new ConfluentWireFormat().encode('ledger', payload, identity, protobuf)), { payload: framed, headers: {} });
-    assert.deepInclude(Result.getOrThrow(new ConfluentWireFormat().decode('ledger', framed, protobuf)), { ...identity, payload });
+    assert.deepStrictEqual(Result.getOrThrow(new ConfluentWireFormat().encode('ledger', payload, identity, protobuf)), { payload: frame, headers: {} });
+    assert.deepInclude(Result.getOrThrow(new ConfluentWireFormat().decode('ledger', frame, protobuf)), { ...identity, payload });
 });
 
 it('carries a key GUID in the key header, reading the last of repeated ones', () => {

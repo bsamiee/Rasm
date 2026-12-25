@@ -28,11 +28,11 @@ it.live(
         const items = Array.makeBy(10_000, (index) => ({ id: `${index}`, label: `Sheet ${index}` }));
         const root = yield* OpenTuiPlay.make(TuiList, { items, filter: {}, framed: false });
         root.root.send({ _tag: 'Resized', height: ROWS });
-        const heldAfter = Effect.fnUntraced(function* (ask: (digit: number) => string) {
+        const heapSizeAfter = Effect.fnUntraced(function* (queryFor: (digit: number) => string) {
             yield* Effect.forEach(
                 Array.range(1, 9),
                 (digit) => {
-                    root.root.send({ _tag: 'Queried', query: ask(digit) });
+                    root.root.send({ _tag: 'Queried', query: queryFor(digit) });
                     return root.expect(Locator.text(`Sheet ${digit}`, { exact: false })).toHaveCount(ROWS);
                 },
                 { discard: true },
@@ -40,7 +40,7 @@ it.live(
             collect();
             return getHeapStatistics().used_heap_size;
         });
-        const held = yield* heldAfter((digit) => `${digit}`);
-        assert.isBelow((yield* heldAfter((digit) => `sheet ${digit}`)) - held, items.length * 100);
+        const initialSize = yield* heapSizeAfter((digit) => `${digit}`);
+        assert.isBelow((yield* heapSizeAfter((digit) => `sheet ${digit}`)) - initialSize, items.length * 100);
     }, Effect.provide(host)),
 );

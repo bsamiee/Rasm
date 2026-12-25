@@ -1,6 +1,8 @@
 import { type Methods, defaults, spaces } from 'colorjs.io/fn';
 import { constrain } from 'colorjs.io/src/angles.js';
+import { zdiv } from 'colorjs.io/src/util.js';
 import { fixupHueDecreasing, fixupHueIncreasing, fixupHueLonger, fixupHueShorter, interpolatorSplineBasis, interpolatorSplineBasisClosed, interpolatorSplineMonotone, interpolatorSplineMonotone2, interpolatorSplineMonotoneClosed, interpolatorSplineNatural, interpolatorSplineNaturalClosed } from 'culori/fn';
+import { bisector } from 'd3-array';
 import { Array, Data, Function, Number, Option, Predicate, Record, Schema, Struct } from 'effect';
 import { Color } from '#/color';
 
@@ -23,25 +25,27 @@ const SPLINES = {
     monotoneClosed: interpolatorSplineMonotoneClosed,
 };
 
+const STRETCH_ENDS = bisector(({ start, length }: { readonly start: number; readonly length: number }) => start + length);
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Stops = Array.NonEmptyReadonlyArray<Color>;
 
 type Spacing = { readonly gamut?: typeof Color.Gamut.Type | undefined; readonly method?: Methods | undefined };
 
-class Gradient extends Data.Class<{ readonly at: (position: number) => Color; readonly pieces: number }> {
-    static readonly piecewise = (stops: Stops, between: (from: Color, into: Color) => (ratio: number) => Color): Gradient => {
-        const parts = Array.window(stops, 2).map(([from, into]) => between(from, into));
+class Gradient extends Data.Class<{ readonly colorAt: (position: number) => Color; readonly pieces: number }> {
+    static readonly piecewise = (stops: Stops, interpolate: (from: Color, into: Color) => (ratio: number) => Color): Gradient => {
+        const parts = Array.window(stops, 2).map(([from, into]) => interpolate(from, into));
         return new Gradient({
             pieces: Number.max(parts.length, 1),
-            at: (position) => {
-                const along = Color.clampUnit(position) * parts.length;
-                return Option.match(Array.get(parts, Math.floor(along)), { onNone: () => parts.at(-1)?.(1) ?? Array.headNonEmpty(stops), onSome: (part) => part(along % 1) });
+            colorAt: (position) => {
+                const offset = Color.clampUnit(position) * parts.length;
+                return Option.match(Array.get(parts, Math.floor(offset)), { onNone: () => parts.at(-1)?.(1) ?? Array.headNonEmpty(stops), onSome: (part) => part(offset % 1) });
             },
         });
     };
 
-    static readonly linear = (stops: Stops, interpolation?: typeof Color.Interpolation.Type): Gradient => Gradient.piecewise(stops, (from, into) => Color.between(from, into, interpolation));
+    static readonly linear = (stops: Stops, interpolation?: typeof Color.Interpolation.Type): Gradient => Gradient.piecewise(stops, (from, into) => Color.interpolate(from, into, interpolation));
 
     static readonly Interpolation = Schema.Struct({ ...Color.Interpolation.fields, curve: Schema.optionalKey(Schema.Literals(['linear', ...Struct.keys(SPLINES)])) });
 
@@ -50,8 +54,8 @@ class Gradient extends Data.Class<{ readonly at: (position: number) => Color; re
         return curve === 'linear' ? straight : Gradient.#splined(straight, SPLINES[curve], interpolation);
     };
 
-    static readonly #splined = ({ at, pieces }: Gradient, spline: (typeof SPLINES)[keyof typeof SPLINES], { space = spaces.OKLab, hue = 'shorter', premultiplied = true }: typeof Color.Interpolation.Type): Gradient => {
-        const stopColors = Array.makeBy(pieces + 1, (index) => at(index / pieces));
+    static readonly #splined = ({ colorAt, pieces }: Gradient, spline: (typeof SPLINES)[keyof typeof SPLINES], { space = spaces.OKLab, hue = 'shorter', premultiplied = true }: typeof Color.Interpolation.Type): Gradient => {
+        const stopColors = Array.makeBy(pieces + 1, (index) => colorAt(index / pieces));
         const alphas = stopColors.map(({ alpha }) => alpha ?? 1);
         const opacity = spline(alphas);
         const axes = Record.values(space.coords).map((_coord, axis) => {
@@ -62,7 +66,7 @@ class Gradient extends Data.Class<{ readonly at: (position: number) => Color; re
         });
         return new Gradient({
             pieces,
-            at: (position) => {
+            colorAt: (position) => {
                 const t = Color.clampUnit(position);
                 const alpha = Color.clampUnit(opacity(t));
                 const [first = null, second = null, third = null] = axes.map((axis) => axis(t, premultiplied && alpha > 0 ? alpha : 1));
@@ -72,7 +76,7 @@ class Gradient extends Data.Class<{ readonly at: (position: number) => Color; re
     };
 
     withProgression(progression: (position: number) => number): Gradient {
-        return new Gradient({ pieces: this.pieces, at: (position) => this.at(progression(Color.clampUnit(position))) });
+        return new Gradient({ pieces: this.pieces, colorAt: (position) => this.colorAt(progression(Color.clampUnit(position))) });
     }
 
     samples(count: number, spacing?: Spacing): Array.NonEmptyArray<Color> {
@@ -80,7 +84,7 @@ class Gradient extends Data.Class<{ readonly at: (position: number) => Color; re
     }
 
     steps(distance: number, spacing?: Spacing): Array.NonEmptyArray<Color> {
-        return this.#sampleEvenly((length) => Math.ceil(Option.getOrElse(Number.divide(length, distance > 0 ? distance : length / 1024), () => 0)) + 1, spacing);
+        return this.#sampleEvenly((length) => Math.ceil(zdiv(length, distance > 0 ? distance : length / 1024)) + 1, spacing);
     }
 
     #sampleEvenly(count: (length: number) => number, { gamut = 'sRGB', method = 'OK' }: Spacing = {}): Array.NonEmptyArray<Color> {
@@ -89,7 +93,7 @@ class Gradient extends Data.Class<{ readonly at: (position: number) => Color; re
                 Array.map(Array.make(Color.black, Color.white), (backdrop) => from.compositeOver(backdrop).deltaE(into.compositeOver(backdrop), method)),
                 Number.Order,
             );
-        const knot = (position: number) => ({ position, color: this.at(position) });
+        const knot = (position: number) => ({ position, color: this.colorAt(position) });
         const stretch = (from: ReturnType<typeof knot>, into: ReturnType<typeof knot>) => ({ from, into, length: differenceOver(from.color, into.color) });
         const coarse = Array.window(
             Array.map(Array.range(0, 4 * this.pieces), (step) => knot(step / (4 * this.pieces))),
@@ -108,17 +112,9 @@ class Gradient extends Data.Class<{ readonly at: (position: number) => Color; re
         const total = count(length);
         return Array.makeBy(total, (index) => {
             const target = length * Option.getOrElse(Number.divide(index, total - 1), () => 0.5);
-            const {
-                from,
-                into,
-                start,
-                length: reach,
-            } = Option.getOrElse(
-                Array.findFirst(stretches, (segment) => segment.start + segment.length >= target),
-                () => Array.getUnsafe(stretches, stretches.length - 1),
-            );
-            const share = Option.getOrElse(Number.divide(target - start, reach), () => 0);
-            return this.at((1 - share) * from.position + share * into.position).toGamut({ space: Color.gamuts[gamut].space });
+            const { from, into, start, length: stretchLength } = Array.getUnsafe(stretches, Number.min(STRETCH_ENDS.left(stretches, target), stretches.length - 1));
+            const share = zdiv(target - start, stretchLength);
+            return this.colorAt((1 - share) * from.position + share * into.position).toGamut({ space: Color.gamuts[gamut].space });
         });
     }
 }

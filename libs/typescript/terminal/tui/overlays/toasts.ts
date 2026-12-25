@@ -55,7 +55,7 @@ const ToastView = OpenTui.component({ name: 'Toast', props: Schema.Struct({ toas
 const Stack = OpenTui.component({ name: 'Toasts', props: Schema.Struct({ limit: Schema.Int }), model: Schema.Null, message: Schema.Never, reads: { ...TuiTheme.reads, toasts: shared } }).make({
     init: () => null,
     update: ($) => $.model,
-    view: (h) => h.box.style(TuiTheme.from(h.reads).stack('column', 'item')).children(Array.takeRight(h.reads.toasts, h.props.limit).map((toast, index, drawn) => ToastView(h, { key: toast.id, props: { toast, newest: index === drawn.length - 1 } }))),
+    view: (h) => h.box.style(TuiTheme.from(h.reads).stack('column', 'item')).children(Array.takeRight(h.reads.toasts, h.props.limit).map((toast, index, visibleToasts) => ToastView(h, { key: toast.id, props: { toast, newest: index === visibleToasts.length - 1 } }))),
 });
 
 const make = Effect.fnUntraced(function* ({ limit = 3, placement = TuiOverlay.Placement.cases.Aligned.make({ horizontal: 'end', vertical: 'end' }) }: { readonly limit?: number | undefined; readonly placement?: (typeof TuiOverlay.Placement)['Type'] | undefined } = {}) {
@@ -66,8 +66,8 @@ const make = Effect.fnUntraced(function* ({ limit = 3, placement = TuiOverlay.Pl
     const close = (id: (typeof Toast.Type)['id']) => Effect.sync(() => registry.set(queue, Change.Closed({ id })));
     yield* overlay.open({ kind: 'toast', placement, content: Stack, props: { limit }, resolve: Option.none }).pipe(Effect.forkScoped({ startImmediately: true }));
     return {
-        add: Effect.fn('TuiToasts.add')(function* ({ id: given, duration, ...toast }: Added) {
-            const id = given ?? `toast-${yield* Ref.updateAndGet(counter, Number.increment)}`;
+        add: Effect.fn('TuiToasts.add')(function* ({ id: givenId, duration, ...toast }: Added) {
+            const id = givenId ?? `toast-${yield* Ref.updateAndGet(counter, Number.increment)}`;
             registry.set(queue, Change.Added({ toast: { ...toast, id } }));
             yield* UndefinedOr.match(duration, { onUndefined: () => FiberMap.remove(expiries, id), onDefined: (span) => close(id).pipe(Effect.delay(span), FiberMap.run(expiries, id)) });
             return id;
@@ -80,9 +80,9 @@ class TuiToasts extends Context.Service<TuiToasts>()('@rasm/tui/overlays/toasts/
     static readonly layer = (options?: Parameters<typeof make>[0]) => Layer.effect(TuiToasts, make(options));
 
     static readonly track =
-        <A, E>({ id: given, loading, success, failure }: { readonly id?: string | undefined; readonly loading: Omit<Added, 'id'>; readonly success: (value: A) => Omit<Added, 'id'>; readonly failure: (cause: Cause.Cause<E>) => Omit<Added, 'id'> }) =>
+        <A, E>({ id: givenId, loading, success, failure }: { readonly id?: string | undefined; readonly loading: Omit<Added, 'id'>; readonly success: (value: A) => Omit<Added, 'id'>; readonly failure: (cause: Cause.Cause<E>) => Omit<Added, 'id'> }) =>
         <R>(self: Effect.Effect<A, E, R>): Effect.Effect<A, E, R | TuiToasts> =>
-            TuiToasts.use((toasts) => Effect.flatMap(toasts.add({ ...loading, id: given }), (id) => Effect.onExit(self, Exit.match({ onSuccess: (value) => toasts.add({ ...success(value), id }), onFailure: (cause) => (Cause.hasInterruptsOnly(cause) ? toasts.close(id) : toasts.add({ ...failure(cause), id })) }))));
+            TuiToasts.use((toasts) => Effect.flatMap(toasts.add({ ...loading, id: givenId }), (id) => Effect.onExit(self, Exit.match({ onSuccess: (value) => toasts.add({ ...success(value), id }), onFailure: (cause) => (Cause.hasInterruptsOnly(cause) ? toasts.close(id) : toasts.add({ ...failure(cause), id })) }))));
 }
 
 // --- [EXPORTS] -------------------------------------------------------------------------

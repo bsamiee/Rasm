@@ -48,8 +48,8 @@ class InterfaceDescription extends Schema.Opaque<InterfaceDescription>()(
         ),
         Schema.makeFilter(
             ({ containers }) => {
-                const positions = HashMap.fromIterable(containers.map(({ locator }, at) => [locator, at] as const));
-                return !containers.some(({ parent }, at) => parent !== undefined && Option.exists(positions.pipe(HashMap.get(parent)), (owner) => owner >= at));
+                const positions = HashMap.fromIterable(containers.map(({ locator }, index) => [locator, index] as const));
+                return !containers.some(({ parent }, index) => parent !== undefined && Option.exists(positions.pipe(HashMap.get(parent)), (owner) => owner >= index));
             },
             { expected: 'each container after its parent' },
         ),
@@ -73,10 +73,10 @@ class InterfaceDescription extends Schema.Opaque<InterfaceDescription>()(
                     const declared = tools.pipe(HashMap.get(id), Option.getOrUndefined);
                     return { ...declared, ...read, label: [read.label, declared?.label].find((label) => label !== undefined && label !== id) ?? id };
                 };
-                const text = value?._tag === 'text' ? value.value : undefined;
+                const text = Option.getOrUndefined(InterfaceElement.textOf(value));
                 const current = Option.getOrUndefined(Array.findFirst(optionsById, ([, option]) => option.label === text));
-                const declared = Array.map(Array.dedupe([...optionsById.keys(), ...toolbar.flat()]), (id) => ({ ...withDeclared(id, optionsById.get(id)), locator: InterfaceDescription.Toolbar.tool(id) }));
-                const choice = { ...UndefinedOr.map(current, ([id, option]) => ({ value: { _tag: 'text' as const, value: withDeclared(id, option).label } })), ...Array.match(declared, { onEmpty: () => ({}), onNonEmpty: (known) => ({ options: known }) }) };
+                const allTools = Array.map(Array.dedupe([...optionsById.keys(), ...toolbar.flat()]), (id) => ({ ...withDeclared(id, optionsById.get(id)), locator: InterfaceDescription.Toolbar.tool(id) }));
+                const choice = { ...UndefinedOr.map(current, ([id, option]) => ({ value: { _tag: 'text' as const, value: withDeclared(id, option).label } })), ...(Array.isReadonlyArrayNonEmpty(allTools) && { options: allTools }) };
                 const pointer: typeof Pointer.Type = described.pointer ?? {};
                 return InterfaceDescription.make({
                     ...choices.modifyAll(Array.map((control) => ({ ...control, ...choice })))(described),
@@ -91,26 +91,26 @@ class InterfaceDescription extends Schema.Opaque<InterfaceDescription>()(
         const missing = Array.filter(encoded, ([, locator]) => !HashMap.has(refs, locator));
         yield* Array.isReadonlyArrayEmpty(missing) ? Effect.void : new Cause.NoSuchElementError(`no reference for ${Array.map(missing, ([, locator]) => locator).join(', ')}`);
         const interned = HashMap.fromIterable(Array.map(encoded, ([path, locator]) => [path, { locator, ref: HashMap.getUnsafe(refs, locator) }] as const));
-        const at = (path: typeof LocatorPath.Type) => HashMap.getUnsafe(interned, path);
+        const lookUp = (path: typeof LocatorPath.Type) => HashMap.getUnsafe(interned, path);
 
         // --- [CONTAINERS]
 
         const native = InterfaceTree.flatten(tree.elements);
         const matches = Record.intersection(soleOfKind(containers.filter(({ parent }) => parent === undefined)), soleOfKind(native), ([described], [original]) => [original.ref, described] as const);
         const replacements = new Map<Ref | undefined, typeof Container.Type>(Record.values(matches));
-        const currentRef = (ref: Ref | undefined) => UndefinedOr.match(replacements.get(ref), { onUndefined: () => ref, onDefined: ({ locator }) => at(locator).ref });
+        const currentRef = (ref: Ref | undefined) => UndefinedOr.match(replacements.get(ref), { onUndefined: () => ref, onDefined: ({ locator }) => lookUp(locator).ref });
         const toContainer = ({ locator, parent, controls, ...container }: typeof Container.Type, original?: (typeof native)[number]) => ({
-            ...InterfaceElement.cases.container.make({ ...at(locator), ...container }),
+            ...InterfaceElement.cases.container.make({ ...lookUp(locator), ...container }),
             ...UndefinedOr.map(original, Struct.pick(['window', 'frame', 'layer', 'focused', 'modal', 'prompting'])),
-            parent: currentRef(original?.parent) ?? UndefinedOr.map(parent, (path) => at(path).ref),
+            parent: currentRef(original?.parent) ?? UndefinedOr.map(parent, (path) => lookUp(path).ref),
             children: controls.map(({ locator: control, opens, options = [], ...facts }) =>
-                InterfaceElement.cases.control.make({ ...facts, ...at(control), ...UndefinedOr.map(opens, (opened) => ({ opens: at(opened).ref })), children: options.map(({ locator: option, ...listed }) => InterfaceElement.cases.option.make({ ...listed, ref: at(option).ref })) }),
+                InterfaceElement.cases.control.make({ ...facts, ...lookUp(control), ...UndefinedOr.map(opens, (opened) => ({ opens: lookUp(opened).ref })), children: options.map(({ locator: option, ...listed }) => InterfaceElement.cases.option.make({ ...listed, ref: lookUp(option).ref })) }),
             ),
         });
         const nativeContainers = native.map((original) => UndefinedOr.match(replacements.get(original.ref), { onUndefined: () => ({ ...original, parent: currentRef(original.parent) }), onDefined: (described) => toContainer(described, original) }));
         const added = Array.difference(containers, [...replacements.values()]).map((described) => toContainer(described));
         const model: InterfaceTree = { ...tree, elements: InterfaceTree.nest([...nativeContainers, ...added]), ...UndefinedOr.map(pointerReducer.combine(tree.pointer, pointer), (merged) => ({ pointer: merged })) };
-        return { model, sourcePaths: HashMap.fromIterable(Array.map(encoded, ([path]) => [at(path).ref, path] as const)) };
+        return { model, sourcePaths: HashMap.fromIterable(Array.map(encoded, ([path]) => [lookUp(path).ref, path] as const)) };
     });
 }
 
@@ -121,7 +121,7 @@ const encodePath = Schema.encodeSync(LocatorPath);
 const choices = Optic.id<InterfaceDescription>()
     .key('containers')
     .forEach((container) => container.key('controls').forEach((control) => control.check(Schema.makeFilter(({ locator }) => Equal.equals(locator, CHOICE)))));
-const pointerReducer = UndefinedOr.makeReducer(Combiner.make<typeof InterfaceTree.Pointer.Type>((under, over) => ({ ...(over.tool === undefined ? under : Struct.omit(under, ['tool', 'shortcut', 'help'])), ...over })));
+const pointerReducer = UndefinedOr.makeReducer(Combiner.make<typeof InterfaceTree.Pointer.Type>((pointer, update) => ({ ...(update.tool === undefined ? pointer : Struct.omit(pointer, ['tool', 'shortcut', 'help'])), ...update })));
 const soleOfKind = <A extends { readonly kind: string }>(containers: readonly A[]) =>
     Record.filter(
         Array.groupBy(containers, ({ kind }): string => kind),

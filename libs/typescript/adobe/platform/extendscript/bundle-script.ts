@@ -3,14 +3,14 @@ import { buildDefaults } from '@rasm/vite/build-defaults';
 import { workspace } from '@rasm/vite/workspace';
 import { Array, Cause, Codegen, Effect } from 'effect';
 import { build, normalizePath } from 'vite';
-import { lower } from '#/lower';
+import { lowerScript } from '#/lower-script';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const bundleScript = Effect.fnUntraced(function* (entries: Array.NonEmptyReadonlyArray<string>, name?: string) {
     const files = Array.map(entries, normalizePath);
     const input = `data:text/javascript,${encodeURIComponent(files.map((file) => `${name === undefined ? 'import' : 'export * from'} ${Codegen.literal(file)};`).join(''))}`;
-    const built = yield* Effect.tryPromise({
+    const bundle = yield* Effect.tryPromise({
         try: () =>
             build({
                 root: dirname(Array.headNonEmpty(files)),
@@ -24,8 +24,8 @@ const bundleScript = Effect.fnUntraced(function* (entries: Array.NonEmptyReadonl
             }),
         catch: (cause) => new Cause.UnknownError(cause, `bundle of ${entries.join(', ')}: build failed`),
     });
-    const { output } = yield* 'output' in built ? Effect.succeed(built) : new Cause.NoSuchElementError(`bundle of ${entries.join(', ')}: no output`);
-    return (yield* lower(output[0].code, { filename: output[0].fileName, minify: true })).code;
+    const { output } = yield* 'output' in bundle ? Effect.succeed(bundle) : new Cause.NoSuchElementError(`bundle of ${entries.join(', ')}: no output`);
+    return (yield* lowerScript(output[0].code, { filename: output[0].fileName, minify: true })).code;
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

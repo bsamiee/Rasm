@@ -1,12 +1,9 @@
-import { Effect } from 'effect';
-import type { TestProject } from 'vitest/node';
+import { provideScoped } from '@rasm/testing/provide-scoped';
 import { InstalledDialects } from '#/installed-dialects';
 
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
-const setup = async (project: TestProject) => {
-    project.provide('dialects', await Effect.runPromise(InstalledDialects.probeAll));
-};
+const setup = provideScoped('dialects', InstalledDialects.probeAll);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

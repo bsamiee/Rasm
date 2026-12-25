@@ -20,7 +20,7 @@ const options = () =>
     page
         .getByRole('option')
         .elements()
-        .map((option) => `${option.querySelector('[part~=label]')?.textContent}${option.getAttribute('aria-selected') === 'true' ? '*' : ''}`);
+        .map((option) => `${option.querySelector('.part-label')?.textContent}${option.getAttribute('aria-selected') === 'true' ? '*' : ''}`);
 
 const expectOptions = (names: readonly string[]) => Effect.promise(() => expect.poll(options).toStrictEqual(names));
 

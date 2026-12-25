@@ -17,9 +17,9 @@ const Options = Schema.Struct({ manifest: Schema.optionalKey(Schema.NonEmptyStri
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const writePlistVersion = Effect.fnUntraced(function* (text: string, version?: string) {
-    const [found, ...others] = yield* XcodeProject.plistValues(text, VERSION_KEY);
-    const { text: stated, start, end } = yield* found?.name === 'string' && others.length === 0 ? Effect.succeed(found) : Effect.fail(new Cause.UnknownError(VERSION_KEY, `states no single ${VERSION_KEY} string`));
-    return version === undefined ? stated : `${text.slice(0, start)}<string>${version}</string>${text.slice(end)}`;
+    const [value, ...others] = yield* XcodeProject.plistValues(text, VERSION_KEY);
+    const { text: currentVersion, start, end } = yield* value?.name === 'string' && others.length === 0 ? Effect.succeed(value) : Effect.fail(new Cause.UnknownError(VERSION_KEY, `states no single ${VERSION_KEY} string`));
+    return version === undefined ? currentVersion : `${text.slice(0, start)}<string>${version}</string>${text.slice(end)}`;
 });
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
@@ -52,8 +52,8 @@ const SwiftVersionActions = versionActions({ options: Options, manifests: ({ man
                     .flatMap(Xml.children('item'))
                     .flatMap((item) => {
                         const enclosure = Xml.child(item, 'enclosure');
-                        const stated = ['shortVersionString', 'version'].flatMap((name) => [Option.map(Xml.child(item, `{${SPARKLE}}${name}`), Xml.text), Option.flatMap(enclosure, (held) => Xml.attribute(held, SPARKLE, name))]);
-                        return Option.toArray(Array.findFirst(Array.getSomes(stated).map(String.trim), String.isNonEmpty));
+                        const candidates = ['shortVersionString', 'version'].flatMap((name) => [Option.map(Xml.child(item, `{${SPARKLE}}${name}`), Xml.text), Option.flatMap(enclosure, (element) => Xml.attribute(element, SPARKLE, name))]);
+                        return Option.toArray(Array.findFirst(Array.getSomes(candidates).map(String.trim), String.isNonEmpty));
                     });
                 const logText = `Sparkle appcast at ${url}`;
                 return versions.some(Function.flow(SemVer.parse, Result.isSuccess)) ? { versions, logText } : { currentVersion: versions[0] ?? null, logText };

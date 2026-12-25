@@ -11,7 +11,7 @@ import { after, before, DiffCases } from '#/code/diff.cases';
 
 const waitUntil = (read: () => unknown, expected: unknown) => Effect.promise(() => expect.poll(read, { timeout: 15_000 }).toEqual(expected));
 
-const rows = (container: HTMLElement, changes: readonly (string | undefined)[]) => [...container.querySelectorAll<HTMLElement>("[part~='CodeDiff-row']")].filter(({ dataset: { change } }) => changes.includes(change)).map((row) => row.querySelector('code')?.textContent);
+const rows = (container: HTMLElement, changes: readonly (string | undefined)[]) => [...container.querySelectorAll<HTMLElement>('.part-CodeDiff-row')].filter(({ dataset: { change } }) => changes.includes(change)).map((row) => row.querySelector('code')?.textContent);
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -32,12 +32,12 @@ it.live.each([
         );
         yield* Effect.promise(() => userEvent.click(page.getByRole('button', { name: '10 unchanged lines' })));
         yield* Effect.promise(() => userEvent.click(page.getByRole('button', { name: '11 unchanged lines' })));
-        yield* waitUntil(() => container.querySelectorAll("[part~='CodeDiff-expand']").length, 0);
-        yield* waitUntil(() => container.querySelector("[part~='CodeDiff']")?.contains(document.activeElement), true);
+        yield* waitUntil(() => container.querySelectorAll('.part-CodeDiff-expand').length, 0);
+        yield* waitUntil(() => container.querySelector('.part-CodeDiff')?.contains(document.activeElement), true);
         const getTexts = (side: 'before' | 'after') =>
             state === DiffCases.joined
                 ? rows(container, [undefined, side === 'before' ? 'delete' : 'insert'])
-                : [...container.querySelectorAll<HTMLElement>("[part~='CodeDiff-row']")].filter((row, index) => index % 2 === (side === 'before' ? 0 : 1) && row.dataset['change'] !== 'none').map((row) => row.querySelector('code')?.textContent);
+                : [...container.querySelectorAll<HTMLElement>('.part-CodeDiff-row')].filter((row, index) => index % 2 === (side === 'before' ? 0 : 1) && row.dataset['change'] !== 'none').map((row) => row.querySelector('code')?.textContent);
 
         assert.deepStrictEqual([getTexts('before').join('\n'), getTexts('after').join('\n')], [before, after]);
     }),
@@ -47,7 +47,7 @@ it.live(
     'gives a line to a person by one tab stop, the arrows and Enter',
     Effect.fnUntraced(function* () {
         const { container, keyboard, expectFocus } = yield* openCase(DiffCases.joined);
-        yield* waitUntil(() => container.querySelectorAll("[part~='CodeDiff-lineButton'][tabindex='0']").length, 1);
+        yield* waitUntil(() => container.querySelectorAll(".part-CodeDiff-lineButton[tabindex='0']").length, 1);
         page.getByRole('button', { name: 'Line 11' }).element().focus();
         yield* keyboard('{ArrowDown}');
         yield* expectFocus(page.getByRole('button', { name: 'Deleted line 12' }));

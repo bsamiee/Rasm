@@ -190,8 +190,7 @@ extension NavigationStackModel { func pages(above page: NavigationPage) -> [Navi
     private func receiver(of type: ObjectIdentifier, in window: NavigationPage) -> (page: NavigationPage, perform: @MainActor (any Sendable) async throws(any Error) -> Void)? {
         let answering = { (page: NavigationPage) in page.receivers.values.last { $0.route == type }.map { (page: page, perform: $0.perform) } }
         let above = trail.last === window ? trail.lazy.compactMap(answering).first : nil
-        let elsewhere = above == nil ? window.windowPages.compactMap(answering) : []
-        return above ?? elsewhere.last { $0.page.isCurrent } ?? elsewhere.last
+        return above ?? window.windowPages.reversed().compactMap(answering).min { lhs, rhs in lhs.page.trail.count < rhs.page.trail.count }
     }
 
     private func sheets(covering page: NavigationPage) -> [NavigationPage] {

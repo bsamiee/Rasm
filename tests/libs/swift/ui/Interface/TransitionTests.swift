@@ -28,9 +28,9 @@ struct TransitionTests {
     }
 
     @MainActor @Test(arguments: [(TransitionPhase.willAppear, false), (.identity, true), (.didDisappear, false)]) func aTurnedCardIsSeenFromItsFrontAlone(phase: TransitionPhase, isSeen: Bool) throws {
-        let card = Rectangle().fill(.white).frame(width: 20, height: 20)
+        let (card, size) = (Rectangle().fill(.white).frame(width: 20, height: 20), CGSize(width: 40, height: 40))
         let drawn = try [TurnTransition.flip(), .flip(about: .horizontal), .unfold(from: .top), .unfold(from: .trailing)].map { turn in
-            try Offscreen().raster(of: turn.apply(content: card, phase: phase), size: CGSize(width: 40, height: 40)).values.contains { texel in texel.w > 0 }
+            try Offscreen().raster(of: turn.apply(content: card, phase: phase).background(.black), size: size).values.contains { texel in texel.x > 0 }
         }
         expectNoDifference(drawn, [isSeen, isSeen, isSeen, isSeen])
     }

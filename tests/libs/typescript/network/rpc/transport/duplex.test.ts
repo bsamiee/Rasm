@@ -255,9 +255,9 @@ it.effect(
         const request = yield* reply;
         yield* send('not json');
         const { reason } = yield* Fiber.join(waiting);
-        const refused = yield* reply;
+        const defect = yield* reply;
         yield* send('{"_tag":"Request","id":"153","tag":"show","payload":{"text":"ready"},"headers":[]}');
-        const answers = [request, reason, refused, yield* reply];
+        const answers = [request, reason, defect, yield* reply];
 
         expect(answers).toMatchObject([{ _tag: 'Request', tag: 'wait' }, { _tag: 'RpcClientDefect' }, { _tag: 'Defect' }, { _tag: 'Exit', requestId: '153', exit: { _tag: 'Success', value: 'shown ready' } }]);
     }, Effect.provide(RpcSerialization.layerJson)),
@@ -294,10 +294,10 @@ it.effect(
 it.effect(
     'fails a call that waits for a socket that never opens, and closes',
     Effect.fnUntraced(function* () {
-        const refused = Socket.SocketOpenError.make({ kind: 'Unknown', cause: 'refused' });
-        const socket = yield* Socket.SocketError.make({ reason: refused }).pipe(Effect.fail, Socket.fromTransformStream);
+        const openError = Socket.SocketOpenError.make({ kind: 'Unknown', cause: 'refused' });
+        const socket = yield* Socket.SocketError.make({ reason: openError }).pipe(Effect.fail, Socket.fromTransformStream);
         const { client, closed } = yield* Duplex.make({ local: RpcGroup.make(), remote: Catalog, retryPolicy: Schedule.recurs(0) }).pipe(Effect.provideService(Socket.Socket, socket));
-        assert.deepStrictEqual((yield* Effect.flip(client.wait())).reason, refused);
+        assert.deepStrictEqual((yield* Effect.flip(client.wait())).reason, openError);
         yield* closed;
     }, Effect.provide(RpcSerialization.layerNdjson)),
 );

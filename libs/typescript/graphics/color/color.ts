@@ -26,7 +26,7 @@ import adapt from 'colorjs.io/src/adapt.js';
 import { adjust, constrain } from 'colorjs.io/src/angles.js';
 import { CATs } from 'colorjs.io/src/CATs.js';
 import type { ToGamutOptions } from 'colorjs.io/src/toGamut.js';
-import { interpolate, spow, toPrecision } from 'colorjs.io/src/util.js';
+import { interpolate, spow, toPrecision, zdiv } from 'colorjs.io/src/util.js';
 import { blend, modeRgb, useMode } from 'culori/fn';
 import { Array, Boolean, Effect, Function, Match, Number, Option, Order, Predicate, Record, Result, Schema, SchemaGetter, SchemaIssue, Struct } from 'effect';
 import { ColorError } from '#/errors';
@@ -55,6 +55,8 @@ const CONTRAST_ALGORITHMS = {
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Mapping = (Omit<ToGamutOptions, 'space'> & { readonly space?: ColorSpace; readonly gamut?: never }) | { readonly gamut: keyof typeof Color.gamuts; readonly method: GamutMapMethod; readonly space?: never };
+
+const UnitInterval = Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 }));
 
 type ContrastRequirement = typeof Color.ContrastRequirement.Type;
 
@@ -96,8 +98,10 @@ class Color extends Schema.Class<Color, { readonly brand: unique symbol }>('Colo
         }),
     ),
     coords: Schema.Tuple([Schema.NullOr(Schema.Finite), Schema.NullOr(Schema.Finite), Schema.NullOr(Schema.Finite)]),
-    alpha: Schema.NullOr(Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 }))).pipe(Schema.withConstructorDefault(Effect.succeed(1))),
+    alpha: Schema.NullOr(UnitInterval).pipe(Schema.withConstructorDefault(Effect.succeed(1))),
 }) {
+    static readonly UnitInterval = UnitInterval;
+
     static readonly ContrastRequirement = Schema.Struct(Struct.Record(Struct.keys(CONTRAST_ALGORITHMS), Schema.optionalKey(Schema.Finite)));
 
     static readonly Css = Schema.String.pipe(
@@ -128,7 +132,7 @@ class Color extends Schema.Class<Color, { readonly brand: unique symbol }>('Colo
 
     static readonly jnd = 0.02;
 
-    static readonly misses = ({ required, reached }: { readonly required: number; readonly reached: number }): boolean => toPrecision(reached, defaults.precision) < required;
+    static readonly isUnmet = ({ required, reached }: { readonly required: number; readonly reached: number }): boolean => toPrecision(reached, defaults.precision) < required;
 
     static readonly clampUnit = Number.clamp({ minimum: 0, maximum: 1 });
 
@@ -140,6 +144,18 @@ class Color extends Schema.Class<Color, { readonly brand: unique symbol }>('Colo
 
     static readonly fromPlain = ({ space, coords, alpha = 1 }: { readonly space: ColorSpace; readonly coords: readonly (number | null | undefined)[]; readonly alpha?: number | null | undefined }): Color =>
         Color.make({ space, coords: [finite(coords[0]), finite(coords[1]), finite(coords[2])], alpha: alpha === null ? null : Color.clampUnit(finite(alpha) ?? 1) }, { disableChecks: true });
+
+    static readonly channelRamps = (levels: number): Array.NonEmptyReadonlyArray<readonly [red: number, green: number, blue: number]> =>
+        Array.flatMap(
+            Array.makeBy(levels, (step) => zdiv(step, levels - 1)),
+            (level) =>
+                [
+                    [level, 0, 0],
+                    [0, level, 0],
+                    [0, 0, level],
+                    [level, level, level],
+                ] as const,
+        );
 
     static readonly parse = (input: string): Result.Result<Color, ColorError> => Result.try({ try: () => Color.fromPlain(getColor(input.trim())), catch: ColorError.from({ _tag: 'Parse' }, input) });
 
@@ -165,7 +181,7 @@ class Color extends Schema.Class<Color, { readonly brand: unique symbol }>('Colo
         return Color.of(space, [composite.r, composite.g, composite.b], composite.alpha ?? 1);
     };
 
-    static readonly between = (from: Color, into: Color, { space = spaces.OKLab, hue = 'shorter', premultiplied = true }: typeof Color.Interpolation.Type = {}): ((ratio: number) => Color) => {
+    static readonly interpolate = (from: Color, into: Color, { space = spaces.OKLab, hue = 'shorter', premultiplied = true }: typeof Color.Interpolation.Type = {}): ((ratio: number) => Color) => {
         const first = carryForward(from, space);
         const last = carryForward(into, space);
         const start = fillMissing(first, last);
@@ -173,15 +189,15 @@ class Color extends Schema.Class<Color, { readonly brand: unique symbol }>('Colo
         const [startHue, endHue] = adjust(hue, [start.coords[space.hueIndex] ?? Number.Number.NaN, end.coords[space.hueIndex] ?? Number.Number.NaN]);
         return (ratio) => {
             const alpha = interpolate(start.alpha, end.alpha, ratio);
-            const shown = alpha === null || alpha === 0 ? 1 : alpha;
-            const startWeight = premultiplied ? (start.alpha ?? 1) / shown : 1;
-            const endWeight = premultiplied ? (end.alpha ?? 1) / shown : 1;
+            const divisor = alpha === null || alpha === 0 ? 1 : alpha;
+            const startWeight = premultiplied ? (start.alpha ?? 1) / divisor : 1;
+            const endWeight = premultiplied ? (end.alpha ?? 1) / divisor : 1;
             return Color.fromPlain({ space, coords: start.coords.map((coord, index) => (index === space.hueIndex ? interpolate(startHue, endHue, ratio) : interpolate((coord ?? Number.Number.NaN) * startWeight, (end.coords[index] ?? Number.Number.NaN) * endWeight, ratio))), alpha });
         };
     };
 
     mix(other: Color, { ratio = 0.5, progression = Function.identity, ...interpolation }: typeof Color.Interpolation.Type & { readonly ratio?: number | undefined; readonly progression?: ((ratio: number) => number) | undefined } = {}): Color {
-        return Color.between(this, other, interpolation)(progression(ratio));
+        return Color.interpolate(this, other, interpolation)(progression(ratio));
     }
 
     compositeOver(background?: Color): Color {
@@ -197,6 +213,8 @@ class Color extends Schema.Class<Color, { readonly brand: unique symbol }>('Colo
 
     // --- [CONVERSIONS]
 
+    static readonly convert = (coords: Color['coords'], from: ColorSpace, into: ColorSpace): [number, number, number] => missingToZero(from.to(into, [...coords]));
+
     toPlain(): PlainColorObject {
         return { space: this.space, coords: [...this.coords], alpha: this.alpha };
     }
@@ -206,7 +224,7 @@ class Color extends Schema.Class<Color, { readonly brand: unique symbol }>('Colo
     }
 
     components(space: ColorSpace = this.space): [number, number, number] {
-        return missingToZero(this.space.to(space, [...this.coords]));
+        return Color.convert(this.coords, this.space, space);
     }
 
     toCss(options?: SerializeOptions): string {
@@ -221,7 +239,7 @@ class Color extends Schema.Class<Color, { readonly brand: unique symbol }>('Colo
         Match.withReturnType<(plain: PlainColorObject) => PlainColorObject>(),
         Match.when({ gamut: Match.defined }, ({ gamut, method }) => {
             const { boundary, space } = Color.gamuts[gamut];
-            return (plain) => ({ space, coords: spaces.XYZ_D65.to(space, missingToZero(gamutMapOKLCH(missingToZero(plain.space.to(spaces.OKLCH, plain.coords)), boundary, XYZ, [0, 0, 0], method))), alpha: plain.alpha });
+            return (plain) => ({ space, coords: spaces.XYZ_D65.to(space, missingToZero(gamutMapOKLCH(Color.convert(plain.coords, plain.space, spaces.OKLCH), boundary, XYZ, [0, 0, 0], method))), alpha: plain.alpha });
         }),
         Match.orElse(({ space, ...rest }, _mapping, fallback) => {
             const target = space ?? fallback;
@@ -275,8 +293,8 @@ class Color extends Schema.Class<Color, { readonly brand: unique symbol }>('Colo
     }
 
     weakest(backdrops: readonly Color[], { requirement = Color.contrastRequirements.text, view }: ContrastOptions = {}): Option.Option<{ readonly index: number; readonly measure: Algorithms; readonly required: number; readonly reached: number }> {
-        const readings = backdrops.flatMap((backdrop, index) => readMinimums(requirement).map(({ algorithm, minimum }) => ({ index, measure: algorithm, required: minimum, reached: Math.abs(this.contrast(backdrop, { algorithm, view })) })));
-        return Array.match(readings, { onEmpty: Option.none, onNonEmpty: (candidates) => Option.some(Array.min(candidates, BY_SHARE)) });
+        const measurements = backdrops.flatMap((backdrop, index) => readMinimums(requirement).map(({ algorithm, minimum }) => ({ index, measure: algorithm, required: minimum, reached: Math.abs(this.contrast(backdrop, { algorithm, view })) })));
+        return Array.match(measurements, { onEmpty: Option.none, onNonEmpty: (candidates) => Option.some(Array.min(candidates, BY_SHARE)) });
     }
 
     meetsMinimum(backdrops: readonly Color[], reading?: ContrastOptions): boolean {
@@ -384,25 +402,25 @@ class Color extends Schema.Class<Color, { readonly brand: unique symbol }>('Colo
                 () => colorAt(high),
             );
         };
-        const outward = Array.map(extreme === undefined ? Array.make(0, 1) : Array.of(extreme), (end) => {
-            const between = landmarks.map(({ lightness }) => lightness).filter((lightness) => (end < start ? lightness < start : lightness > start));
-            const stops = Array.sort(Array.dedupe([start, ...between, end]), end < start ? Order.flip(Number.Order) : Number.Order);
+        const directions = Array.map(extreme === undefined ? Array.make(0, 1) : Array.of(extreme), (end) => {
+            const landmarkLightnesses = landmarks.map(({ lightness }) => lightness).filter((lightness) => (end < start ? lightness < start : lightness > start));
+            const stops = Array.sort(Array.dedupe([start, ...landmarkLightnesses, end]), end < start ? Order.flip(Number.Order) : Number.Order);
             return Array.window(Array.isArrayNonEmpty(stops) && stops.length > 1 ? stops : [start, end], 2).map(([near, far]) => ({ near, best: peak(near, far) }));
         });
-        const solutions = outward.flatMap((gaps) => Option.toArray(Array.findFirst(gaps, ({ near, best }) => Color.solve(colorAt, (candidate) => margin(candidate) >= 1, { start: near, end: best.lightness }))));
+        const solutions = directions.flatMap((gaps) => Option.toArray(Array.findFirst(gaps, ({ near, best }) => Color.solve(colorAt, (candidate) => margin(candidate) >= 1, { start: near, end: best.lightness }))));
         const closest = Order.mapInput(Number.Order, ({ lightness }: ReturnType<typeof colorAt>) => Math.abs(lightness - start));
         const { color } = Array.match(solutions, {
             onEmpty: () =>
                 Array.max(
                     Array.prepend(
-                        outward.flat().map(({ best }) => best),
+                        directions.flat().map(({ best }) => best),
                         colorAt(start),
                     ),
                     Order.mapInput(Number.Order, margin),
                 ),
             onNonEmpty: Array.min(closest),
         });
-        return Option.match(Option.filter(color.weakest(backdrops, reading), Color.misses), { onNone: () => Result.succeed(color), onSome: ({ measure, required, reached }) => Result.fail(ColorError.of({ _tag: 'Unsolved', measure, required, reached }, 'contrast', undefined, { closest: color })) });
+        return Option.match(Option.filter(color.weakest(backdrops, reading), Color.isUnmet), { onNone: () => Result.succeed(color), onSome: ({ measure, required, reached }) => Result.fail(ColorError.of({ _tag: 'Unsolved', measure, required, reached }, 'contrast', undefined, { closest: color })) });
     }
 }
 
@@ -430,8 +448,8 @@ const oklab = Function.memoize((color: Color) => color.components(spaces.OKLab))
 const finite = (value: number | null | undefined): number | null => (Predicate.isNumber(value) && Number.Number.isFinite(value) ? value : null);
 
 const polarBounds = Function.memoize((space: ColorSpace): readonly [number, number] => {
-    const [, whole = 1, reach = 1] = Record.values(space.coords).map(({ range, refRange }) => (range ?? refRange)?.[1] ?? 1);
-    return [whole, reach];
+    const [, secondMaximum = 1, thirdMaximum = 1] = Record.values(space.coords).map(({ range, refRange }) => (range ?? refRange)?.[1] ?? 1);
+    return [secondMaximum, thirdMaximum];
 });
 
 const analogues = Function.memoize(
@@ -448,10 +466,10 @@ const markPowerless = (color: Color): Color => {
         coords: [first, second, third],
         alpha,
     } = color;
-    const [whole, reach] = polarBounds(space);
-    const blackness = third === null ? null : Number.max(third, whole - (second ?? 0));
-    return ((space === spaces.HWB ? whole - (second ?? 0) - (third ?? 0) : (second ?? 0)) / whole <= POWERLESS || (HSL_SPACES.has(space) && Number.min(Math.abs(third ?? 0), Math.abs(reach - (third ?? 0))) <= reach * POWERLESS)) && space.isPolar
-        ? Color.fromPlain({ space, coords: (space === spaces.HWB ? [first, second === null ? null : Number.max(second, whole - (blackness ?? 0)), blackness] : [first, second === null ? null : Number.min(second, 0), third]).with(space.hueIndex, null), alpha })
+    const [secondMaximum, thirdMaximum] = polarBounds(space);
+    const blackness = third === null ? null : Number.max(third, secondMaximum - (second ?? 0));
+    return ((space === spaces.HWB ? secondMaximum - (second ?? 0) - (third ?? 0) : (second ?? 0)) / secondMaximum <= POWERLESS || (HSL_SPACES.has(space) && Number.min(Math.abs(third ?? 0), Math.abs(thirdMaximum - (third ?? 0))) <= thirdMaximum * POWERLESS)) && space.isPolar
+        ? Color.fromPlain({ space, coords: (space === spaces.HWB ? [first, second === null ? null : Number.max(second, secondMaximum - (blackness ?? 0)), blackness] : [first, second === null ? null : Number.min(second, 0), third]).with(space.hueIndex, null), alpha })
         : color;
 };
 

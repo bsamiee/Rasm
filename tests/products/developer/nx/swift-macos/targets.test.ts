@@ -2,13 +2,13 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
 import swiftPlugin from '@rasm/nx-swift';
-import { install } from '@rasm/nx-swift/executors/install/executor';
-import { run } from '@rasm/nx-swift/executors/run/executor';
+import { installExecutor } from '@rasm/nx-swift/executors/install/executor';
+import { runExecutor } from '@rasm/nx-swift/executors/run/executor';
 import { Workspace } from '@rasm/testing-nx/workspace';
+import { test } from '@rasm/testing-nx/xcode-workspace';
 import { Array, Record, Schema } from 'effect';
 import { createTaskGraph } from 'nx/src/tasks-runner/create-task-graph';
 import { describe, expect } from 'vitest';
-import { test } from '@rasm/testing-nx/xcode-workspace';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -38,10 +38,10 @@ const it = test
 
 describe('targets of SwiftPM products', () => {
     it('signs and versions an executable product named apart from its module by the entitlements and Info.plist that module holds', async ({ graph, fileWorkspace }) => {
-        const { products = [] } = await fileWorkspace.targetOptions(install.options, { graph, project: 'Signer', target: 'install' });
+        const { products = [] } = await fileWorkspace.targetOptions(installExecutor.options, { graph, project: 'Signer', target: 'install' });
 
-        expect({ products: products.map(({ product, sign }) => ({ product, entitled: sign.includes('packages/signer/Sources/Signer/Signer.entitlements') })), release: graph.nodes['Signer']?.data.release?.version?.versionActionsOptions }).toStrictEqual({
-            products: [{ product: 'signer-cli', entitled: true }],
+        expect({ products: products.map(({ name, sign }) => ({ name, entitled: sign.includes('packages/signer/Sources/Signer/Signer.entitlements') })), release: graph.nodes['Signer']?.data.release?.version?.versionActionsOptions }).toStrictEqual({
+            products: [{ name: 'signer-cli', entitled: true }],
             release: { manifest: 'Sources/Signer/Info.plist' },
         });
     });
@@ -49,11 +49,11 @@ describe('targets of SwiftPM products', () => {
 
 describe('targets of Xcode applications', () => {
     it('installs the application at /Applications/Viewer.app below the DSTROOT its one xcodebuild invocation resolves', async ({ graph, fileWorkspace }) => {
-        const { runs = [] } = await fileWorkspace.targetOptions(install.options, { graph, project: 'Viewer', target: 'install' });
-        const [tool = '', ...words] = runs[0]?.run ?? [];
+        const { commands = [] } = await fileWorkspace.targetOptions(installExecutor.options, { graph, project: 'Viewer', target: 'install' });
+        const [tool = '', ...words] = commands[0]?.command ?? [];
 
         expect({
-            invocations: runs.length,
+            invocations: commands.length,
             landed: Schema.decodeSync(Settings)(execFileSync(...fileWorkspace.spawned(tool, ['-showBuildSettings', '-json', ...words], { encoding: 'utf-8', env: { CFFIXED_USER_HOME: fileWorkspace.root } }))).map(({ buildSettings }) =>
                 join(sep, relative(buildSettings.DSTROOT, buildSettings.TARGET_BUILD_DIR), buildSettings.WRAPPER_NAME),
             ),
@@ -93,10 +93,10 @@ describe('targets of native and shader modules', () => {
                 'Sources/Projection/include/standalone.h': 'int standalone_value(void);\n',
             })
             .graph(swiftPlugin);
-        const checked = await Promise.all(['Native', 'StandardCpp', 'StandaloneABI'].map((project) => workspace.targetOptions(run.options, { graph, project, target: 'check--swift' })));
+        const checked = await Promise.all(['Native', 'StandardCpp', 'StandaloneABI'].map((project) => workspace.targetOptions(runExecutor.options, { graph, project, target: 'check--swift' })));
         const calls = join(workspace.root, 'clang-tidy.txt');
         workspace.commands({ 'clang-tidy-cache': 'exec "$@"', 'clang-tidy': `printf '%s\\n' "$*" >> '${calls}'` });
-        const { success } = await workspace.execute(run, { graph, project: 'Native', target: 'check--swift' });
+        const { success } = await workspace.execute(runExecutor, { graph, project: 'Native', target: 'check--swift' });
         const located = readFileSync(calls, 'utf-8')
             .trimEnd()
             .split('\n')
@@ -143,9 +143,9 @@ describe('targets of native and shader modules', () => {
             { hosted: false, host: undefined },
         ]);
 
-        const portable = await workspace.targetOptions(run.options, { graph, project: 'Shading', target: 'test' });
+        const portable = await workspace.targetOptions(runExecutor.options, { graph, project: 'Shading', target: 'test' });
 
-        expect(portable.runs[0]?.slice(-2)).toStrictEqual(['--skip', String.raw`^EffectsTests\.`]);
+        expect(portable.commands[0]?.slice(-2)).toStrictEqual(['--skip', String.raw`^EffectsTests\.`]);
         expect(graph.nodes['Shading']?.data.targets?.['test']?.cache).toBe(true);
         expect(graph.nodes['EffectsTests']?.data.targets?.['test-host']?.cache).toBe(false);
     });

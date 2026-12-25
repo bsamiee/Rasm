@@ -33,8 +33,8 @@ class FontMetrics extends Data.Class<{
 }> {
     static readonly of = (font: Font, em: (units: number) => number, tables: Pick<FontMetrics, 'bounds' | 'typo'>) => {
         const unit = (units: number) => units / font.face.upem;
-        const stated = (tag: MetricsTag) => Option.map(Option.fromUndefinedOr(font.getMetricPosition(tag)), em);
-        const nonzero = (tag: MetricsTag) => Option.filter(stated(tag), (value) => value !== 0);
+        const metricOf = (tag: MetricsTag) => Option.map(Option.fromUndefinedOr(font.getMetricPosition(tag)), em);
+        const nonzero = (tag: MetricsTag) => Option.filter(metricOf(tag), (value) => value !== 0);
         const synthesized = (tag: MetricsTag) => em(font.getMetricPositionWithFallback(tag));
         const horizontal = Record.map({ ascender: MetricsTag.HORIZONTAL_ASCENDER, descender: MetricsTag.HORIZONTAL_DESCENDER, lineGap: MetricsTag.HORIZONTAL_LINE_GAP }, synthesized);
         const stroke = (size: MetricsTag, offset: MetricsTag, unstated: (thickness: number) => number) => {
@@ -45,14 +45,14 @@ class FontMetrics extends Data.Class<{
             bounds: Record.map(tables.bounds, unit),
             typo: Option.map(tables.typo, Record.map(unit)),
             horizontal,
-            clipping: Option.all({ ascender: stated(MetricsTag.HORIZONTAL_CLIPPING_ASCENT), descender: Option.map(stated(MetricsTag.HORIZONTAL_CLIPPING_DESCENT), (depth) => -depth) }),
-            vertical: Option.all({ ascender: stated(MetricsTag.VERTICAL_ASCENDER), descender: stated(MetricsTag.VERTICAL_DESCENDER), lineGap: stated(MetricsTag.VERTICAL_LINE_GAP) }),
+            clipping: Option.all({ ascender: metricOf(MetricsTag.HORIZONTAL_CLIPPING_ASCENT), descender: Option.map(metricOf(MetricsTag.HORIZONTAL_CLIPPING_DESCENT), (depth) => -depth) }),
+            vertical: Option.all({ ascender: metricOf(MetricsTag.VERTICAL_ASCENDER), descender: metricOf(MetricsTag.VERTICAL_DESCENDER), lineGap: metricOf(MetricsTag.VERTICAL_LINE_GAP) }),
             ideographic: Option.map(Option.firstSomeOf(Record.values(IDEOGRAPHIC).map((tag) => Option.fromUndefinedOr(font.getBaseline(tag, Direction.LTR, 'Hani')))), () => Record.map(IDEOGRAPHIC, (tag) => em(font.baseline(tag, Direction.LTR, 'Hani')))),
             xHeight: nonzero(MetricsTag.X_HEIGHT),
             capHeight: nonzero(MetricsTag.CAP_HEIGHT),
             underline: stroke(MetricsTag.UNDERLINE_SIZE, MetricsTag.UNDERLINE_OFFSET, (thickness) => -thickness),
             strikeout: stroke(MetricsTag.STRIKEOUT_SIZE, MetricsTag.STRIKEOUT_OFFSET, () => horizontal.ascender / 2),
-            ...Record.map(SCRIPTS, ({ rise, size, offset }) => Option.all({ size: Option.all(Record.map(size, nonzero)), offset: Option.map(Option.all(Record.map(offset, stated)), ({ x, y }) => ({ x, y: y * rise })) })),
+            ...Record.map(SCRIPTS, ({ rise, size, offset }) => Option.all({ size: Option.all(Record.map(size, nonzero)), offset: Option.map(Option.all(Record.map(offset, metricOf)), ({ x, y }) => ({ x, y: y * rise })) })),
             italicAngle: font.style(StyleTag.SLANT_ANGLE),
         });
     };

@@ -14,13 +14,13 @@ const toText = (line: Line): string => line.map((run) => (Predicate.isString(run
 class Activity extends Context.Service<Activity>()('@rasm/dreamweave/hooks/activity', {
     make: Effect.gen(function* () {
         const [engine, ui, random, state] = yield* Effect.all([Engine, Ui, SecureRandom.SecureRandom, SubscriptionRef.make({ running: HashMap.empty<string, number>(), last: Option.none<Mark>(), notices: HashMap.empty<string, Line>() })]);
-        const count = (label: string, delta: number) => SubscriptionRef.update(state, (held) => ({ ...held, running: HashMap.modifyAt(held.running, label, (runs) => Option.liftPredicate(Option.getOrElse(runs, () => 0) + delta, (remaining) => remaining > 0)) }));
+        const count = (label: string, delta: number) => SubscriptionRef.update(state, (current) => ({ ...current, running: HashMap.modifyAt(current.running, label, (runs) => Option.liftPredicate(Option.getOrElse(runs, () => 0) + delta, (remaining) => remaining > 0)) }));
         return {
             track: (label: string) => Effect.acquireRelease(count(label, 1), () => count(label, -1)),
-            report: (last: Option.Option<Mark>) => SubscriptionRef.update(state, (held) => ({ ...held, last })),
+            report: (last: Option.Option<Mark>) => SubscriptionRef.update(state, (current) => ({ ...current, last })),
             notice: Effect.fnUntraced(function* (line: Line) {
                 const id = yield* random.uuidV7();
-                yield* SubscriptionRef.update(state, (held) => ({ ...held, notices: HashMap.set(held.notices, id, line) }));
+                yield* SubscriptionRef.update(state, (current) => ({ ...current, notices: HashMap.set(current.notices, id, line) }));
                 const isPlaced = yield* ui.place(id).pipe(
                     Effect.map(Struct.get('isPlaced')),
                     Effect.tapError((error) => Effect.logWarning('notice not placed', Cause.fail(error))),
@@ -37,7 +37,7 @@ class Activity extends Context.Service<Activity>()('@rasm/dreamweave/hooks/activ
 }) {
     static readonly layer = Layer.effect(this, this.make);
     static readonly toText = toText;
-    static readonly join = (lines: readonly Line[], separator: string): Option.Option<Line> => Option.map(Option.liftPredicate(lines, Array.isReadonlyArrayNonEmpty), (held) => Array.intersperse(held, [separator]).flat());
+    static readonly join = (lines: readonly Line[], separator: string): Option.Option<Line> => Option.map(Option.liftPredicate(lines, Array.isReadonlyArrayNonEmpty), (texts) => Array.intersperse(texts, [separator]).flat());
 }
 
 // --- [EXPORTS] -------------------------------------------------------------------------

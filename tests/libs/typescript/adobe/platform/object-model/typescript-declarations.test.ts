@@ -125,8 +125,8 @@ layer(Layer.effect(Press, Press.make))('TypeScriptDeclarations', (it) => {
         'models $field by the objects it holds and accepts',
         Effect.fnUntraced(function* ({ field, expected }) {
             const { model } = yield* Press;
-            const { setter, ...held } = yield* Effect.fromNullishOr(model.fields['Document']?.[field]);
-            assert.deepStrictEqual<object>({ ...held, setter: Option.map(setter, Array.sort(Order.String)) }, expected);
+            const { setter, ...fieldModel } = yield* Effect.fromNullishOr(model.fields['Document']?.[field]);
+            assert.deepStrictEqual<object>({ ...fieldModel, setter: Option.map(setter, Array.sort(Order.String)) }, expected);
         }),
     );
 
@@ -235,9 +235,9 @@ test.effect(
         const { load } = yield* TypeScriptDeclarations.make({ modules });
         const { index, declaration } = yield* load({ root: 'globals', lib: [], types: ['globals/index'] });
         assert.deepStrictEqual(index.classes, ['BaseFile', 'File', 'Math']);
-        const declared = yield* Effect.forEach(['File', 'Math'], (name) => Effect.filterOrFail(declaration(name), Declaration.guards.Class));
+        const classes = yield* Effect.forEach(['File', 'Math'], (name) => Effect.filterOrFail(declaration(name), Declaration.guards.Class));
         assert.deepStrictEqual(
-            declared.map(({ parents, constructible, fields, methods }) => ({ parents, constructible, members: [...fields, ...methods].map(({ name, static: shared }) => [name, shared]) })),
+            classes.map(({ parents, constructible, fields, methods }) => ({ parents, constructible, members: [...fields, ...methods].map(({ name, static: isStatic }) => [name, isStatic]) })),
             [
                 {
                     parents: ['BaseFile'],

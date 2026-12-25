@@ -1,5 +1,5 @@
 import { Engine } from '@rasm/claude-mods/session/engine';
-import { EngineLanguageModel } from '@rasm/claude-mods/session/language-model';
+import { EngineLanguageModel } from '@rasm/claude-mods/session/engine-language-model';
 import type { PluginOptions } from 'claude-code';
 import { Array, Config, Context, Effect, Layer, Option, Ref, Schema, Semaphore } from 'effect';
 import { Activity } from '#/hooks/activity';
@@ -33,7 +33,7 @@ class Capture extends Context.Service<Capture>()('@rasm/dreamweave/hooks/capture
                 `Memory directory: ${folder}`,
                 ...(Array.isReadonlyArrayEmpty(candidateStems) ? [] : [`Candidate existing stems: ${candidateStems.join(', ')}`]),
                 'Verified facts to capture:',
-                ...facts.map(({ kind, claim, evidence, expiry }, at) => `${at + 1}. ${kind}: ${claim} | Evidence: ${evidence} | Expiry: ${expiry}`),
+                ...facts.map(({ kind, claim, evidence, expiry }, position) => `${position + 1}. ${kind}: ${claim} | Evidence: ${evidence} | Expiry: ${expiry}`),
             ].join('\n');
             const { summary, faults } = yield* index.runAgent(folder, 'capture', { description: 'Updating project memories', prompt });
             const notes = Activity.join([...Option.toArray(summary), ...faults.map(Array.of)], ' — ');
@@ -54,8 +54,8 @@ class Capture extends Context.Service<Capture>()('@rasm/dreamweave/hooks/capture
             Semaphore.withPermitsIfAvailable(flight, 1),
         );
         return {
-            recordPrompt: (isOwner: boolean, isMidTurn: boolean) => Ref.update(turn, (held) => ({ ...held, isPrompted: isOwner || (isMidTurn && held.isPrompted) })),
-            recordWrite: Ref.update(turn, (held) => ({ ...held, isTouched: true })),
+            recordPrompt: (isOwner: boolean, isMidTurn: boolean) => Ref.update(turn, (current) => ({ ...current, isPrompted: isOwner || (isMidTurn && current.isPrompted) })),
+            recordWrite: Ref.update(turn, (current) => ({ ...current, isTouched: true })),
             endTurn,
             run: Effect.fnUntraced(function* (folder: string) {
                 const [{ isBackgroundEnabled }, surfaces, turns] = yield* Effect.all([engine.agent.limits(), engine.session.surfaces(), engine.session.turns()]);

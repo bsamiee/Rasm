@@ -303,7 +303,7 @@ GREP search and replacement sequence:
 
 - `changeTo` supports `$0`-`$9`, `\r`, `\t`, `\n`, `\x{XXXX}`, `\U`, `\u`, `\L` and inserts `\1`, `$&`, `${1}`, `$$` literally
 - `findChangeGrepOptions` holds no case flag, and inline modifiers (`(?i)`, `(?-i)`) set case
-- Locked-layer and locked-story flags allow finding alone; hidden conditional text stays excluded
+- `includeLockedLayersForFind` lets `change<Mode>()` write text on locked layers too, against its Find Only label; hidden conditional text stays excluded
 - `saveFindChangeQuery(name, SearchModes.GREP_SEARCH)` saves preferences without search scope
 - Factory queries sit under `<app.filePath>/Presets/Find-Change Queries/<mode>/<$.locale>/`; user queries sit beside `scriptsFolder` parent
 - `nestedGrepStyles.add({ grepExpression, appliedCharacterStyle })` attaches inheriting GREP styles to paragraph styles

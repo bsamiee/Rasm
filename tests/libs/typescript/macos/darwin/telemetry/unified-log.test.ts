@@ -21,9 +21,9 @@ const listen = Effect.gen(function* () {
     const { functions } = yield* Ffi;
     const opened = vi.spyOn(functions, 'darwin_unified_log_open').mockReturnValue(HANDLE);
     const enabled = vi.spyOn(functions, 'darwin_unified_log_is_enabled').mockReturnValue(1);
-    const written = vi.spyOn(functions, 'darwin_unified_log_write').mockReturnValue(1);
+    const writeSpy = vi.spyOn(functions, 'darwin_unified_log_write').mockReturnValue(1);
     const closed = vi.spyOn(functions, 'darwin_unified_log_close').mockReturnValue(undefined);
-    return { log: Context.get(yield* UnifiedLog.layerNoDeps.pipe(Layer.fresh, Layer.build), SystemLog), opened, enabled, written, closed };
+    return { log: Context.get(yield* UnifiedLog.layerNoDeps.pipe(Layer.fresh, Layer.build), SystemLog), opened, enabled, writeSpy, closed };
 });
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -75,21 +75,21 @@ layer(Ffi.layer)('UnifiedLog of a scripted log', (suite) => {
     ] as const)(
         'writes $level as the <os/log.h> type $type, private to the reader',
         Effect.fnUntraced(function* ({ level, type }) {
-            const { log, written } = yield* listen;
+            const { log, writeSpy } = yield* listen;
             const write = yield* log.open('org.example.app');
             write('topic', level, () => 'started');
-            assert.deepStrictEqual(written.mock.calls, [[HANDLE, type, 'started', darwin_unified_log_privacy_private]]);
+            assert.deepStrictEqual(writeSpy.mock.calls, [[HANDLE, type, 'started', darwin_unified_log_privacy_private]]);
         }),
     );
 
     suite.effect(
         'writes no message at the thresholds `All` and `None`, between two it writes',
         Effect.fnUntraced(function* () {
-            const { log, written } = yield* listen;
+            const { log, writeSpy } = yield* listen;
             const write = yield* log.open('org.example.app');
             (['Warn', 'All', 'None', 'Fatal'] as const).forEach((level) => write('topic', level, () => level));
             assert.deepStrictEqual(
-                written.mock.calls.map((call) => call[2]),
+                writeSpy.mock.calls.map((call) => call[2]),
                 ['Warn', 'Fatal'],
             );
         }),
@@ -119,7 +119,7 @@ layer(Ffi.layer)('UnifiedLog of a scripted log', (suite) => {
     suite.effect(
         'keeps one handle for each category, and replaces a NUL that would end a category or message early',
         Effect.fnUntraced(function* () {
-            const { log, opened, written } = yield* listen;
+            const { log, opened, writeSpy } = yield* listen;
             opened.mockReturnValueOnce(31n).mockReturnValueOnce(52n);
             const write = yield* log.open('org.example.app');
             ['topic', 'topic\0name', 'topic'].forEach((category) => write(category, 'Error', () => category));
@@ -128,7 +128,7 @@ layer(Ffi.layer)('UnifiedLog of a scripted log', (suite) => {
                 ['org.example.app', 'topic\uFFFDname'],
             ]);
             assert.deepStrictEqual(
-                written.mock.calls.map(([handle, , message]) => [handle, message]),
+                writeSpy.mock.calls.map(([handle, , message]) => [handle, message]),
                 [
                     [31n, 'topic'],
                     [52n, 'topic\uFFFDname'],
@@ -141,15 +141,15 @@ layer(Ffi.layer)('UnifiedLog of a scripted log', (suite) => {
     suite.effect(
         'closes its handles with its scope and stops accepting writes through old handles',
         Effect.fnUntraced(function* () {
-            const { log, write, written, closed } = yield* Effect.gen(function* () {
-                const held = yield* listen;
-                const put = yield* held.log.open('org.example.app');
+            const { log, write, writeSpy, closed } = yield* Effect.gen(function* () {
+                const mocks = yield* listen;
+                const put = yield* mocks.log.open('org.example.app');
                 put('topic', 'Error', () => 'recorded');
-                assert.deepStrictEqual(held.closed.mock.calls, []);
-                return { ...held, write: put };
+                assert.deepStrictEqual(mocks.closed.mock.calls, []);
+                return { ...mocks, write: put };
             }).pipe(Effect.scoped);
             write('topic', 'Error', () => 'after close');
-            assert.deepStrictEqual(written.mock.calls, [[HANDLE, 0x10, 'recorded', darwin_unified_log_privacy_private]]);
+            assert.deepStrictEqual(writeSpy.mock.calls, [[HANDLE, 0x10, 'recorded', darwin_unified_log_privacy_private]]);
             assert.deepStrictEqual(closed.mock.calls, [[HANDLE]]);
             assert.strictEqual((yield* Effect.flip(log.open('org.example.app'))).reason._tag, 'BadResource');
         }),

@@ -12,7 +12,7 @@ import { samplePdf } from '#/sample-pdf';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const written = Effect.flatMap((document: PdfDocument) => document.save());
+const save = Effect.flatMap((document: PdfDocument) => document.save());
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -21,7 +21,7 @@ layer(Layer.effect(DocumentWorker, DocumentWorker.make({ size: 1 })).pipe(Layer.
         'reads, draws, searches, and saves a document it holds',
         Effect.fnUntraced(function* () {
             const worker = yield* DocumentWorker;
-            const handle = yield* worker.open(yield* written(samplePdf({}, { width: 288, height: 72, lines: ['Worker payload'] })));
+            const handle = yield* worker.open(yield* save(samplePdf({}, { width: 288, height: 72, lines: ['Worker payload'] })));
             const [layout, { boundaries }, bitmap, png, matches, saved] = yield* Effect.all([handle.extract(1), handle.inspect(1), handle.render(1, { resolution: 144 }), handle.encode(1, { resolution: 72 }, Raster.Format.cases.Png.make({})), Stream.runCollect(handle.search('payload')), handle.save()]);
             assert.deepStrictEqual([handle.pages, layout.text.trim(), boundaries.MediaBox.width, bitmap.width, bitmap.height], [2, 'Worker payload', 288, 576, 144]);
             const image = new Image(png);
@@ -35,7 +35,7 @@ layer(Layer.effect(DocumentWorker, DocumentWorker.make({ size: 1 })).pipe(Layer.
         Effect.fnUntraced(function* () {
             const files = yield* FileSystem.FileSystem;
             const path = yield* files.makeTempFileScoped({ suffix: '.pdf' });
-            yield* files.writeFile(path, yield* written(samplePdf({}, {})));
+            yield* files.writeFile(path, yield* save(samplePdf({}, {})));
             const worker = yield* DocumentWorker;
             assert.strictEqual((yield* worker.open(path)).pages, 2);
         }),
@@ -45,7 +45,7 @@ layer(Layer.effect(DocumentWorker, DocumentWorker.make({ size: 1 })).pipe(Layer.
         'leaves the bytes it is given to their owner, and forgets a document once its scope ends',
         Effect.fnUntraced(function* () {
             const worker = yield* DocumentWorker;
-            const bytes = yield* written(samplePdf({}));
+            const bytes = yield* save(samplePdf({}));
             const size = bytes.length;
             const closed = yield* Effect.scoped(worker.open(bytes));
             const refusal = yield* Effect.flip(closed.extract(0));
@@ -71,7 +71,7 @@ layer(Layer.effect(DocumentWorker, DocumentWorker.make({ size: 1 })).pipe(Layer.
         'refuses a page the document lacks and recognition without a recognizer',
         Effect.fnUntraced(function* () {
             const worker = yield* DocumentWorker;
-            const handle = yield* worker.open(yield* written(samplePdf({})));
+            const handle = yield* worker.open(yield* save(samplePdf({})));
             const refusals = yield* Effect.all([Effect.flip(handle.extract(9)), handle.makeSearchable({ resolution: 72, languages: [new Intl.Locale('en')] }).pipe(Stream.runDrain, Effect.flip)]);
             assert.containSubset(refusals, [
                 { reason: { _tag: 'Missing' }, subject: 'page index 9 of 1 pages' },

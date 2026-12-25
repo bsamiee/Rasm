@@ -171,7 +171,7 @@ const VideoPlayer = Object.assign(
                     .style({ '--media-color': video.color, '--media-placeholder': video.placeholder === undefined ? undefined : `url("${video.placeholder.dataUrl()}")` })
                     .onMount(VideoPlayback({ source, skin: Layout.guards.Loading(layout), active, presentation, motion: model.motion }))
                     .children(tracks.map(({ kind, src, srclang, label }) => h.track.attrs({ kind, src, srclang, label })));
-            const native = ({ label }: { readonly label: string }) => h.div.attrs({ part: 'root VideoPlayer-root', 'data-playback': 'native' }).children(element({ 'aria-label': label, controls: '', preload: preload('metadata'), poster: still }));
+            const native = ({ label }: { readonly label: string }) => h.div.attrs({ class: 'part-root part-VideoPlayer-root', 'data-playback': 'native' }).children(element({ 'aria-label': label, controls: '', preload: preload('metadata'), poster: still }));
             return model.status === 'error'
                 ? LoadState.failure(h, { kind: 'video', name: Presentation.guards.Inline(presentation) ? presentation.label : undefined, href: source.src, extent: video, locale: h.reads.locale })
                 : Layout.match(layout, {
@@ -179,10 +179,10 @@ const VideoPlayer = Object.assign(
                       Loading: native,
                       Still: ({ alt }) =>
                           h.div
-                              .attrs({ part: 'root VideoPlayer-root', 'data-playback': 'still' })
+                              .attrs({ class: 'part-root part-VideoPlayer-root', 'data-playback': 'still' })
                               .children(element({ ...Alt.match(alt, { Decorative: (): Html.Attributes => ({ 'aria-hidden': 'true' }), Described: ({ text }): Html.Attributes => ({ 'aria-label': text }) }), muted: '', preload: preload('metadata'), poster: still })),
                       Skin: ({ label }) =>
-                          h.div.attrs({ part: 'root VideoPlayer-root', 'data-playback': 'skin' }).children(
+                          h.div.attrs({ class: 'part-root part-VideoPlayer-root', 'data-playback': 'skin' }).children(
                               SkinTextElement(h).children(
                                   VideoPlayerElement(h).children(
                                       VideoSkinElement(h)
@@ -198,10 +198,10 @@ const VideoPlayer = Object.assign(
                               ),
                           ),
                       Background: () =>
-                          h.div.attrs({ part: 'root VideoPlayer-root', 'data-playback': 'background' }).children(
+                          h.div.attrs({ class: 'part-root part-VideoPlayer-root', 'data-playback': 'background' }).children(
                               element({ 'aria-hidden': 'true', muted: '', loop: '', preload: preload(model.motion ? 'auto' : 'metadata'), poster: still }),
                               h.button
-                                  .attrs({ type: 'button', 'aria-pressed': model.motion ? 'true' : 'false', part: 'motionToggle VideoPlayer-motionToggle' })
+                                  .attrs({ type: 'button', 'aria-pressed': model.motion ? 'true' : 'false', class: 'part-motionToggle part-VideoPlayer-motionToggle' })
                                   .on('click', Message.ToggledMotion())
                                   .children(localization(h.reads.locale).motion),
                           ),

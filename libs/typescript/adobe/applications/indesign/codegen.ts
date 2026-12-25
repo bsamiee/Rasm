@@ -9,7 +9,7 @@ import { inDesignDeclarations } from '#/declarations.node';
 const encodeModel = Schema.encodeEffect(Schema.fromJsonString(ObjectModel));
 const model = () =>
     inDesignDeclarations.pipe(
-        Effect.flatMap((declared) => encodeModel(declared.model())),
+        Effect.flatMap((declarations) => encodeModel(declarations.model())),
         Effect.map((text) => ({ 'object-model.js': `const objectModel = ${Codegen.literal(text)};\n\nexport { objectModel };\n`, 'object-model.d.ts': 'declare const objectModel: string;\n\nexport { objectModel };\n' })),
         Effect.provide(TypeScriptDeclarations.layer({ modules: join(import.meta.dirname, 'node_modules') })),
     );

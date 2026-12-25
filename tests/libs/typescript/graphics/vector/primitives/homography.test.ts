@@ -18,9 +18,9 @@ describe(Homography, () => {
     const projection = Option.getOrThrow(Homography.between(SQUARE, TRAPEZOID));
 
     it('maps the corners of one quadrilateral onto another', () => {
-        const mapped = Option.getOrThrow(projection.applyQuad(SQUARE)).corners;
+        const { corners } = Option.getOrThrow(projection.applyQuad(SQUARE));
         assert.deepStrictEqual(
-            Array.zip(mapped, TRAPEZOID.corners).filter(([corner, target]) => Point.distance(corner, target) > 1e-9),
+            Array.zip(corners, TRAPEZOID.corners).filter(([corner, target]) => Point.distance(corner, target) > 1e-9),
             [],
         );
     });

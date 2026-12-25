@@ -1,8 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { Workload } from '@rasm/bench/workload';
 import type { Line } from '@rasm/typesetting/composition/line';
+import { FontLoader } from '@rasm/typesetting/font/loader';
 import { FontStack } from '@rasm/typesetting/font/stack';
-import { Fonts } from '@rasm/typesetting/fonts';
 import { Paragraph } from '@rasm/typesetting/paragraph';
 import { BidiLevels } from '@rasm/typesetting/text/bidi-levels';
 import { Array, Effect, Order, Record, Struct } from 'effect';
@@ -44,7 +44,7 @@ const FONTS = Record.map(
     (file) => readFileSync(new URL(file)),
 );
 
-const openFaces = Fonts.use((fonts) => Effect.all(Record.map(FONTS, (data) => fonts.open(data)))).pipe(Effect.provide(Fonts.layer));
+const openFaces = FontLoader.use((loader) => Effect.all(Record.map(FONTS, (data) => loader.open(data)))).pipe(Effect.provide(FontLoader.layer));
 
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 
@@ -137,8 +137,8 @@ describe('@rasm/typesetting', () => {
             bench,
             [[FONTS.inter], Record.values(FONTS)].map((files) => [Math.sumPrecise(files.map(Struct.get('byteLength'))), files] as const),
             (workload) => [
-                workload('Fonts.open bytes', {
-                    work: (files) => Effect.runPromise(Fonts.use((fonts) => Effect.forEach(files, (data) => fonts.open(data))).pipe(Effect.provide(Fonts.layer))),
+                workload('FontLoader.open bytes', {
+                    work: (files) => Effect.runPromise(FontLoader.use((loader) => Effect.forEach(files, (data) => loader.open(data))).pipe(Effect.provide(FontLoader.layer))),
                     verify: (faces, files) =>
                         assert.deepStrictEqual(
                             faces.map(({ sfnt: { data } }) => new DataView(data.buffer, data.byteOffset).getUint16(4)),
@@ -151,13 +151,13 @@ describe('@rasm/typesetting', () => {
     });
 
     it('static WOFF2 subsets of a variable face', async ({ bench }) => {
-        const { fonts, inter } = await Effect.runPromise(Fonts.use((service) => Effect.map(service.open(FONTS.inter), (face) => ({ fonts: service, inter: face }))).pipe(Effect.provide(Fonts.layer)));
+        const { loader, inter } = await Effect.runPromise(FontLoader.use((service) => Effect.map(service.open(FONTS.inter), (face) => ({ loader: service, inter: face }))).pipe(Effect.provide(FontLoader.layer)));
         await Workload.measure(
             bench,
             [1, 9].map((count) => [count, Array.makeBy(count, (index) => 100 * (index + 1))] as const),
             (workload) => [
-                workload('Fonts.subset weights', {
-                    work: (weights) => Effect.runPromise(Effect.forEach(weights, (value) => fonts.subset(inter, { unicodes: { _tag: 'Text', text: passage('latin', 300) }, axes: { wght: { _tag: 'Pinned', value } }, glyphIds: 'retain' }))),
+                workload('FontLoader.subset weights', {
+                    work: (weights) => Effect.runPromise(Effect.forEach(weights, (value) => loader.subset(inter, { unicodes: { _tag: 'Text', text: passage('latin', 300) }, axes: { wght: { _tag: 'Pinned', value } }, glyphIds: 'retain' }))),
                     verify: (files, weights) => {
                         assert.strictEqual(files.length, weights.length);
                         assert.isTrue(

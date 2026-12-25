@@ -1,4 +1,4 @@
-import { Effect, Number, Schema, SchemaTransformation } from 'effect';
+import { Schema } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -7,11 +7,11 @@ const Severity = Schema.Literals(['Info', 'Warn', 'Error']);
 class Finding extends Schema.Class<Finding, { readonly brand: unique symbol }>('Finding')({
     code: Schema.NonEmptyString,
     detail: Schema.String,
-    severity: Schema.Literals([1, 2, 3]).transform(Severity.literals),
-    pages: Schema.Array(Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)).pipe(Schema.decodeTo(Schema.Natural, SchemaTransformation.transform({ decode: Number.decrement, encode: Number.increment })))),
-    fixed: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))),
-    clause: Schema.OptionFromOptionalKey(Schema.NonEmptyString),
-    source: Schema.Literals(['kura', 'page-validation', 'pdfnative']).pipe(Schema.withDecodingDefaultKey(Effect.succeed('kura'))),
+    severity: Severity,
+    pages: Schema.Array(Schema.Natural),
+    fixed: Schema.Boolean,
+    clause: Schema.Option(Schema.NonEmptyString),
+    source: Schema.Literals(['kura', 'page-validation', 'pdfnative']),
 }) {
     static readonly Severity = Severity;
 }

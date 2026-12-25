@@ -16,8 +16,8 @@ const Traversal = Object.assign(
         return {
             reachable: (start: Iterable<N>, direction: 'outgoing' | 'incoming' = 'outgoing', excludeStart = false): readonly N[] => {
                 const seeds = Array.fromIterable(start);
-                const found = Array.fromIterable(graph.pipe(Graph.dfs({ start: Array.filterMap(seeds, Filter.fromPredicateOption(indexOf)), direction }), Graph.values));
-                return excludeStart ? Array.difference(found, seeds) : found;
+                const visited = Array.fromIterable(graph.pipe(Graph.dfs({ start: Array.filterMap(seeds, Filter.fromPredicateOption(indexOf)), direction }), Graph.values));
+                return excludeStart ? Array.difference(visited, seeds) : visited;
             },
             topo: (): readonly N[] => Array.fromIterable(graph.pipe(Graph.topo(), Graph.values)),
         };
@@ -25,13 +25,13 @@ const Traversal = Object.assign(
     {
         from: <N>(start: Iterable<N>, neighbors: (node: N) => Iterable<N>, excludeStart = false): readonly N[] => {
             const seeds = new Set(start);
-            const seen = new Set(seeds);
-            seen.forEach((node) => {
+            const visited = new Set(seeds);
+            visited.forEach((node) => {
                 Iterable.forEach(neighbors(node), (next) => {
-                    seen.add(next);
+                    visited.add(next);
                 });
             });
-            return [...(excludeStart ? seen.difference(seeds) : seen)];
+            return [...(excludeStart ? visited.difference(seeds) : visited)];
         },
     },
 );

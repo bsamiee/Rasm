@@ -15,7 +15,7 @@ class Store extends Context.Service<Store>()('@rasm/claude-mods/session/store', 
         const codec = <A, I>(key: string, schema: Schema.Codec<A, I>) => {
             const json = Schema.toCodecJson(schema);
             const invalid = (error: Schema.SchemaError) => ModError.of({ _tag: 'InvalidReply', detail: error.message }, key, error);
-            return { decode: (stored: unknown) => Option.fromUndefinedOr(stored).pipe(Option.map(Schema.decodeUnknownEffect(json)), Effect.transposeOption, Effect.mapError(invalid)), encode: (value: A) => Effect.mapError(Schema.encodeEffect(json)(value), invalid) };
+            return { decode: (value: unknown) => Option.fromUndefinedOr(value).pipe(Option.map(Schema.decodeUnknownEffect(json)), Effect.transposeOption, Effect.mapError(invalid)), encode: (value: A) => Effect.mapError(Schema.encodeEffect(json)(value), invalid) };
         };
         return {
             get: <A, I>(key: string, schema: Schema.Codec<A, I>): Effect.Effect<Option.Option<A>, ModError> => Effect.flatMap(store.get(key), codec(key, schema).decode),
@@ -38,24 +38,24 @@ class Store extends Context.Service<Store>()('@rasm/claude-mods/session/store', 
                 }).pipe(Effect.retry({ schedule: backoff, while: ({ reason }) => reason._tag === 'Conflict' })),
             lock: Effect.fnUntraced(function* (key: string, { owner, ttl, isAlive = () => Effect.succeed(true) }: { readonly owner: string; readonly ttl: Duration.Input; readonly isAlive?: (owner: string) => Effect.Effect<boolean> }): Effect.fn.Return<boolean, ModError, Scope.Scope> {
                 const lease = (ifVersion: number) => Effect.flatMap(Clock.currentTimeMillis, (now) => store.set(key, { owner, expiresAtMs: now + Duration.toMillis(ttl) }, { ifVersion }));
-                const held = yield* Effect.acquireRelease(
+                const lastWrite = yield* Effect.acquireRelease(
                     Effect.gen(function* () {
                         const [now, { value, version }] = yield* Effect.all([Clock.currentTimeMillis, store.get(key, { isVersioned: true })]);
                         const holder = Option.filter(decodeLease(value), ({ expiresAtMs }) => expiresAtMs > now);
-                        const isHeld = yield* Option.match(holder, { onNone: () => Effect.succeed(false), onSome: (stored) => isAlive(stored.owner) });
+                        const isHeld = yield* Option.match(holder, { onNone: () => Effect.succeed(false), onSome: (current) => isAlive(current.owner) });
                         return yield* Ref.make(isHeld ? { isSet: false, version } : yield* lease(version));
                     }),
-                    (written) => Effect.flatMap(Ref.get(written), ({ isSet, version }) => (isSet ? Effect.ignore(store.delete(key, { ifVersion: version })) : Effect.void)),
+                    (writeRef) => Effect.flatMap(Ref.get(writeRef), ({ isSet, version }) => (isSet ? Effect.ignore(store.delete(key, { ifVersion: version })) : Effect.void)),
                 );
-                const { isSet } = yield* Ref.get(held);
-                const renew = Ref.get(held).pipe(
+                const { isSet } = yield* Ref.get(lastWrite);
+                const renew = Ref.get(lastWrite).pipe(
                     Effect.flatMap(({ version }) => lease(version)),
-                    Effect.tap((written) => Ref.set(held, written)),
+                    Effect.tap((renewal) => Ref.set(lastWrite, renewal)),
                     Effect.uninterruptible,
                     Effect.tapError((error) => Effect.logWarning(`lock ${key} not renewed yet`, Cause.fail(error))),
                     Effect.retry(BACKOFF),
                     Effect.delay(Duration.divideUnsafe(Duration.fromInputUnsafe(ttl), 2)),
-                    Effect.repeat({ while: (written) => written.isSet }),
+                    Effect.repeat({ while: (renewal) => renewal.isSet }),
                 );
                 yield* isSet ? Effect.forkScoped(renew) : Effect.void;
                 return isSet;

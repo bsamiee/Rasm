@@ -19,7 +19,7 @@ const keeping = Effect.fnUntraced(function* (codePoints: readonly number[], font
     unicodes.add(codePoints);
     return { subsetter, face, input, unicodes };
 });
-const reopened = Effect.fnUntraced(function* <A extends Disposable & { readonly ptr: number }>(open: () => A | undefined, cut: (held: A) => Uint8Array | undefined) {
+const reopened = Effect.fnUntraced(function* <A extends Disposable & { readonly ptr: number }>(open: () => A | undefined, cut: (resource: A) => Uint8Array | undefined) {
     const several = Effect.all(Array.replicate(owned(open), 8));
     const [first, ...before] = yield* several;
     const expected = yield* Effect.fromNullishOr(cut(first));
@@ -27,7 +27,7 @@ const reopened = Effect.fnUntraced(function* <A extends Disposable & { readonly 
     const second = yield* several;
     first[Symbol.dispose]();
     const live = [...before, ...second, ...(yield* several)];
-    return { taken: second.some(({ ptr }) => ptr === first.ptr), addresses: new Set(live.map(({ ptr }) => ptr)).size, cuts: live.map(cut), expected };
+    return { isAddressReused: second.some(({ ptr }) => ptr === first.ptr), addresses: new Set(live.map(({ ptr }) => ptr)).size, cuts: live.map(cut), expected };
 });
 const opened = (file: Uint8Array | undefined) => Effect.map(Effect.fromNullishOr(file), (data) => new Font(new Face(new Blob(data))));
 
@@ -134,8 +134,8 @@ it.effect.each([
 ])(
     'disposes each $kind once, so the next one to take its address outlives a second disposal',
     Effect.fnUntraced(function* ({ reopen }) {
-        const { taken, addresses, cuts, expected } = yield* reopen(yield* keeping([0x42]));
-        assert.deepStrictEqual({ taken, addresses, cuts }, { taken: true, addresses: 23, cuts: Array.replicate(expected, 23) });
+        const { isAddressReused, addresses, cuts, expected } = yield* reopen(yield* keeping([0x42]));
+        assert.deepStrictEqual({ isAddressReused, addresses, cuts }, { isAddressReused: true, addresses: 23, cuts: Array.replicate(expected, 23) });
     }),
 );
 

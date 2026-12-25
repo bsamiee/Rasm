@@ -55,15 +55,15 @@ describe(Ink, () => {
     });
 
     it('fills the outline of each stroke in its place', () => {
-        const filled = ICON.outlineStrokes();
+        const outlines = ICON.outlineStrokes();
         assert.deepStrictEqual(
-            filled.layers.map(({ _tag, paint, opacity }) => ({ _tag, paint, opacity })),
+            outlines.layers.map(({ _tag, paint, opacity }) => ({ _tag, paint, opacity })),
             [
                 { _tag: 'Fill', paint: RAIL.paint, opacity: RAIL.opacity },
                 { _tag: 'Fill', paint: BASE.paint, opacity: BASE.opacity },
             ],
         );
-        assert.closeTo(filled.outline().area(), 16 * 2 + 16 * 4, 1e-9);
+        assert.closeTo(outlines.outline().area(), 16 * 2 + 16 * 4, 1e-9);
     });
 
     it.each([
@@ -80,8 +80,8 @@ describe(Ink, () => {
     it.effect(
         'writes an element that stands as a drawing of its own',
         Effect.fnUntraced(function* () {
-            const written = yield* Stream.fromArray(Xml.toEvents(ICON.toSvg())).pipe(Stream.pipeThroughChannel(Xml.encodeString()), Stream.mkString);
-            assert.deepStrictEqual((yield* Effect.fromResult(Master.parse(written))).viewBox, CANVAS);
+            const svg = yield* Stream.fromArray(Xml.toEvents(ICON.toSvg())).pipe(Stream.pipeThroughChannel(Xml.encodeString()), Stream.mkString);
+            assert.deepStrictEqual((yield* Effect.fromResult(Master.parse(svg))).viewBox, CANVAS);
         }),
     );
 });

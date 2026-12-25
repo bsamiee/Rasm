@@ -176,7 +176,7 @@ public struct Varying: Equatable, Sendable, ExpressibleByFloatLiteral, Expressib
     }
 }
 
-@MemberwiseInit(.public) public struct Scatter: Equatable, Sendable {
+@MemberwiseInit(.public) public struct Scatter: Hashable, Sendable {
     public enum Spread: Equatable, Sendable {
         case fixed
         case uniform(ClosedRange<Float>)
@@ -241,6 +241,11 @@ public struct Varying: Equatable, Sendable, ExpressibleByFloatLiteral, Expressib
     public var attraction: Double = 0
     public var layers: Int = 1
     public var recession: Double = 1
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(spacing)
+        hasher.combine(seed)
+    }
 
     private static let mostLayers = 16
 

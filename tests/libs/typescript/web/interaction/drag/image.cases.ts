@@ -13,7 +13,7 @@ const planes = { flat: {}, turned: { rotate: '8deg', scale: '0.7' }, zoomed: { z
 
 const Lists = Schema.Record(Schema.String, Schema.Array(Schema.String));
 
-const Args = Schema.Struct({ isConfirming: Schema.Boolean, selectedIds: Schema.Array(Schema.String), delay: Schema.Duration });
+const Args = Schema.Struct({ isConfirming: Schema.Boolean, selectedIds: Schema.Array(Schema.String), delay: Schema.optional(Schema.Duration) });
 
 const Carried = UiSchema.TaggedEnum({ Dropped: { id: Schema.String, list: Schema.String } });
 
@@ -49,7 +49,8 @@ const carry = (node: HTMLElement, args: typeof Args.Type, changes: Stream.Stream
                             },
                             Ended: (ended) => {
                                 images.land(() => (MutableRef.get(latest).isConfirming ? Option.none() : Option.some(cards())));
-                                return Stream.fromEffect(Effect.succeed(Carried.Dropped({ id: MutableRef.get(draggedId), list: closestMark(ended, 'list')?.dataset['dragList'] ?? '' })).pipe(Effect.delay(args.delay)));
+                                const dropped = Effect.succeed(Carried.Dropped({ id: MutableRef.get(draggedId), list: closestMark(ended, 'list')?.dataset['dragList'] ?? '' }));
+                                return Stream.fromEffect(args.delay === undefined ? dropped : Effect.delay(dropped, args.delay));
                             },
                         },
                         () => Stream.empty,
@@ -78,7 +79,7 @@ const CardBoard = Html.component({
         Closed: ($, { list }) => $.evolve({ lists: Record.remove($.model.lists, list) }),
     },
     view: (h, { lists, pendingDrop }) => {
-        const { plane, layout, selectedIds = [], hiddenId, delay = Duration.zero } = h.props;
+        const { plane, layout, selectedIds = [], hiddenId, delay } = h.props;
         const card = (id: string) => ({ 'data-drag-card': id, 'aria-label': id });
         const bounds = { userSelect: 'none', blockSize: '120px', inlineSize: '200px', overflow: 'auto', margin: '0', padding: '0', outline: '1px solid' } as const;
         const rows = {

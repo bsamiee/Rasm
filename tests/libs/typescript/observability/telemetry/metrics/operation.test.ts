@@ -7,7 +7,7 @@ import { TestClock } from 'effect/testing';
 
 const query = new OperationMetrics({ name: 'query.duration', boundaries: { min: '100 millis', max: '1 second', precision: 0.2 }, count: { name: 'query.count', unit: '{query}' }, cardinalityLimits: { table: 2 }, attributes: { system: 'postgresql', pool: 'default' } });
 
-const recorded = (attributes: Metric.Metric.AttributeSet) =>
+const readMetrics = (attributes: Metric.Metric.AttributeSet) =>
     Effect.all([query.duration.pipe(Metric.withAttributes(attributes), Metric.value, Effect.map(Struct.pick(['count', 'sum']))), Metric.counter('query.count', { incremental: true, attributes: { unit: '{query}' } }).pipe(Metric.withAttributes(attributes), Metric.value, Effect.map(Struct.get('count')))]);
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -33,7 +33,7 @@ layer(
         Effect.fnUntraced(function* () {
             const operation = yield* query.measure(Effect.sleep('250 millis').pipe(Effect.as('rows')), { pool: 'replica', table: 'orders' }).pipe(Effect.forkChild);
             yield* TestClock.adjust('250 millis');
-            assert.deepStrictEqual([yield* Fiber.join(operation), yield* recorded({ system: 'postgresql', pool: 'replica', table: 'orders' }), yield* recorded({ system: 'postgresql', pool: 'default', table: 'orders' })], ['rows', [{ count: 1, sum: 0.25 }, 1], [{ count: 0, sum: 0 }, 0]]);
+            assert.deepStrictEqual([yield* Fiber.join(operation), yield* readMetrics({ system: 'postgresql', pool: 'replica', table: 'orders' }), yield* readMetrics({ system: 'postgresql', pool: 'default', table: 'orders' })], ['rows', [{ count: 1, sum: 0.25 }, 1], [{ count: 0, sum: 0 }, 0]]);
         }),
     );
 
@@ -43,7 +43,7 @@ layer(
             const error = { _tag: 'Unavailable', host: 'primary' };
             const operation = yield* query.measure(Effect.delay(Effect.fail(error), '2 seconds')).pipe(Effect.forkChild);
             yield* TestClock.adjust('2 seconds');
-            assert.deepStrictEqual([yield* Fiber.await(operation), yield* recorded({ system: 'postgresql', pool: 'default', 'error.type': 'Unavailable' })], [Exit.fail(error), [{ count: 1, sum: 2 }, 1]]);
+            assert.deepStrictEqual([yield* Fiber.await(operation), yield* readMetrics({ system: 'postgresql', pool: 'default', 'error.type': 'Unavailable' })], [Exit.fail(error), [{ count: 1, sum: 2 }, 1]]);
         }),
     );
 
@@ -53,7 +53,7 @@ layer(
             const operation = yield* query.measure(Effect.never).pipe(Effect.forkChild);
             yield* TestClock.adjust('1 second');
             yield* Fiber.interrupt(operation);
-            assert.deepStrictEqual(yield* recorded({ system: 'postgresql', pool: 'default', 'error.type': 'canceled' }), [{ count: 1, sum: 1 }, 1]);
+            assert.deepStrictEqual(yield* readMetrics({ system: 'postgresql', pool: 'default', 'error.type': 'canceled' }), [{ count: 1, sum: 1 }, 1]);
         }),
     );
 
@@ -62,7 +62,7 @@ layer(
         Effect.fnUntraced(function* () {
             yield* query.record('1 second', { table: 'orders' }, Exit.fail({ _tag: 'Refused' }));
             yield* query.record(undefined, { table: 'orders' }, Exit.fail({ _tag: 'Refused' }));
-            assert.deepStrictEqual(yield* recorded({ system: 'postgresql', pool: 'default', table: 'orders', 'error.type': 'Refused' }), [{ count: 1, sum: 1 }, 2]);
+            assert.deepStrictEqual(yield* readMetrics({ system: 'postgresql', pool: 'default', table: 'orders', 'error.type': 'Refused' }), [{ count: 1, sum: 1 }, 2]);
         }),
     );
 
@@ -74,7 +74,7 @@ layer(
             const operation = yield* pages.pipe(Stream.runCollect, Effect.forkChild);
             yield* TestClock.adjust('2 seconds');
             assert.deepStrictEqual(
-                [yield* Fiber.join(operation), yield* recorded({ system: 'postgresql', pool: 'default' })],
+                [yield* Fiber.join(operation), yield* readMetrics({ system: 'postgresql', pool: 'default' })],
                 [
                     ['first', 'second'],
                     [{ count: 1, sum: 2 }, 1],
@@ -89,7 +89,7 @@ it.effect(
     Effect.fnUntraced(function* () {
         const run = (tables: readonly string[]) =>
             Effect.forEach(tables, (table) => query.measure(Effect.void, { table }), { discard: true }).pipe(
-                Effect.andThen(Effect.forEach(['orders', 'items', 'sales', 'returns', '_OTHER'], (table) => recorded({ system: 'postgresql', pool: 'default', table }).pipe(Effect.map(([, count]) => count)))),
+                Effect.andThen(Effect.forEach(['orders', 'items', 'sales', 'returns', '_OTHER'], (table) => readMetrics({ system: 'postgresql', pool: 'default', table }).pipe(Effect.map(([, count]) => count)))),
                 Effect.provideService(Metric.MetricRegistry, new Map()),
             );
         assert.deepStrictEqual(

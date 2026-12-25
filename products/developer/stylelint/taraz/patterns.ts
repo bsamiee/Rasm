@@ -3,9 +3,9 @@ import { Effect, Predicate, Schema, SchemaGetter, SchemaIssue } from 'effect';
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const matcher = (pattern: string | RegExp): Predicate.Predicate<string> => {
-    const literal = typeof pattern === 'string' ? /^\/(?<body>.*)\/(?<flags>[a-z]*)$/v.exec(pattern)?.groups : undefined;
+    const literal = Predicate.isString(pattern) ? /^\/(?<body>.*)\/(?<flags>[a-z]*)$/v.exec(pattern)?.groups : undefined;
     const expression = literal === undefined ? pattern : new RegExp(literal['body'] ?? '', literal['flags']);
-    return (text) => (typeof expression === 'string' ? text === expression : text.search(expression) !== -1);
+    return (text) => (Predicate.isString(expression) ? text === expression : text.search(expression) !== -1);
 };
 
 // --- [TYPES] ---------------------------------------------------------------------------

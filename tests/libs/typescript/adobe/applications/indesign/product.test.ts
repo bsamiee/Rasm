@@ -10,14 +10,14 @@ import { vi } from 'vitest';
 
 const runScript = Effect.fnUntraced(function* (body: string, callStep: (step: () => void) => void, withoutHostModule: boolean = false) {
     const script = yield* InDesignProduct.script.compiler.compile(body);
-    const undo = vi.fn<(step: { readonly options: readonly unknown[]; readonly held: unknown }) => void>();
+    const undo = vi.fn<(step: { readonly options: readonly unknown[]; readonly preferences: unknown }) => void>();
     const setResult = vi.fn<(reply: string) => void>();
     const scriptPreferences = { ...PREFERENCES };
     const indesign = {
         app: {
             scriptPreferences,
             doScript: (step: () => void, ...options: readonly unknown[]): void => {
-                undo({ options, held: { ...scriptPreferences } });
+                undo({ options, preferences: { ...scriptPreferences } });
                 callStep(step);
             },
             page: PAGE,
@@ -62,7 +62,7 @@ describe('InDesignProduct', () => {
         'runs as one undo step under its caller label in points with dialogs and redraw off, restores the preferences, and answers its value',
         Effect.fnUntraced(function* () {
             assert.deepStrictEqual(yield* runScript('return 7;', runStep), {
-                steps: [{ options: ['UXPSCRIPT', [], 'ENTIRE_SCRIPT', 'Run return 7;'], held: { enableRedraw: false, measurementUnit: 'POINTS', userInteractionLevel: 'NEVER_INTERACT' } }],
+                steps: [{ options: ['UXPSCRIPT', [], 'ENTIRE_SCRIPT', 'Run return 7;'], preferences: { enableRedraw: false, measurementUnit: 'POINTS', userInteractionLevel: 'NEVER_INTERACT' } }],
                 answers: [Result.succeed(Option.some(7))],
                 preferences: PREFERENCES,
                 restored: true,
@@ -84,10 +84,10 @@ describe('InDesignProduct', () => {
     it.effect(
         'answers what a function of the body threw, at the line of its throw, in place of the rollback error of the host, and restores the preferences',
         Effect.fnUntraced(function* () {
-            const seen = vi.fn<(error: unknown) => void>();
-            const { answers, preferences, restored } = yield* runScript("const raise = () => {\n    throw new Error('boom');\n};\nraise();", rollBackOnThrow(seen));
+            const observe = vi.fn<(error: unknown) => void>();
+            const { answers, preferences, restored } = yield* runScript("const raise = () => {\n    throw new Error('boom');\n};\nraise();", rollBackOnThrow(observe));
             const { reason, subject } = yield* takeFailure(answers);
-            assert.deepStrictEqual([subject, reason, preferences, seen.mock.calls.length, restored], ['Run const raise = () => {: boom', { _tag: 'Thrown', line: Option.some(2) }, PREFERENCES, 1, true]);
+            assert.deepStrictEqual([subject, reason, preferences, observe.mock.calls.length, restored], ['Run const raise = () => {: boom', { _tag: 'Thrown', line: Option.some(2) }, PREFERENCES, 1, true]);
         }),
     );
 

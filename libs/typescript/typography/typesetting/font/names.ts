@@ -13,7 +13,6 @@ const UTF8_ENCODER = new TextEncoder();
 const FIXED = 2 ** 16;
 const POSTSCRIPT_LIMIT = 127;
 const UNDETERMINED = Locale.unknown().language;
-const FONT_SPECIFIC = 256;
 const UNICODE = 0;
 const MACINTOSH = 1;
 const WINDOWS = 3;
@@ -44,7 +43,7 @@ type NameRecord = Record.ReadonlyRecord<'platformId' | 'encodingId' | 'languageI
 
 class FontNames extends Data.Class<{ readonly strings: ReadonlyMap<number, ReadonlyMap<string, string>> }> {
     static readonly ids = { family: [16, 1], style: [17, 2], fullName: [4], version: [5], postscriptName: [6], prefix: [25] } as const satisfies Record.ReadonlyRecord<string, Array.NonEmptyReadonlyArray<number>>;
-    static readonly spelled = (value: number) => {
+    static readonly formatCoordinate = (value: number) => {
         const unit = BigDecimal.fromNumberUnsafe(FIXED);
         const fixed = BigDecimal.fromNumberUnsafe(Math.round(value * FIXED));
         const exact = BigDecimal.divideUnsafe(fixed, unit);
@@ -55,8 +54,8 @@ class FontNames extends Data.Class<{ readonly strings: ReadonlyMap<number, Reado
         );
     };
     static readonly #Descriptor = Schema.TemplateLiteralParser([
-        Schema.String.check(Schema.makeFilter((text) => Number.isFinite(Number(text)) && FontNames.spelled(Number(text)) === text, { expected: '16.16 coordinate in its shortest decimal spelling' })).pipe(
-            Schema.decodeTo(Schema.Finite, { decode: SchemaGetter.Number(), encode: SchemaGetter.transform(FontNames.spelled) }),
+        Schema.String.check(Schema.makeFilter((text) => Number.isFinite(Number(text)) && FontNames.formatCoordinate(Number(text)) === text, { expected: '16.16 coordinate in its shortest decimal spelling' })).pipe(
+            Schema.decodeTo(Schema.Finite, { decode: SchemaGetter.Number(), encode: SchemaGetter.transform(FontNames.formatCoordinate) }),
         ),
         Tag,
     ]);
@@ -89,17 +88,17 @@ class FontNames extends Data.Class<{ readonly strings: ReadonlyMap<number, Reado
                     Struct.get('id'),
                 )
                     .entries()
-                    .map(([id, held]) => [id, new Map(Array.dedupeWith(held, (left, right) => left.language === right.language).map(({ language, text }) => [language, text] as const))] as const),
+                    .map(([id, languageRecords]) => [id, new Map(Array.dedupeWith(languageRecords, (left, right) => left.language === right.language).map(({ language, text }) => [language, text] as const))] as const),
             ),
         });
     static readonly #subtags = Option.liftThrowable((language: string) => {
         const { language: primary, script, region } = new Intl.Locale(language).maximize();
         return [primary, script, region];
     });
-    static readonly #closest = (stated: Iterable<string>, wanted: string) =>
-        Option.flatMap(FontNames.#subtags(wanted), (subtags) =>
+    static readonly #closest = (languages: Iterable<string>, requestedLanguage: string) =>
+        Option.flatMap(FontNames.#subtags(requestedLanguage), (subtags) =>
             pipe(
-                Array.fromIterable(stated).flatMap((language) =>
+                Array.fromIterable(languages).flatMap((language) =>
                     FontNames.#subtags(language).pipe(
                         Option.map((own) => ({ language, shared: Array.takeWhile(Array.zip(own, subtags), ([left, right]) => left === right).length })),
                         Option.toArray,
@@ -116,10 +115,10 @@ class FontNames extends Data.Class<{ readonly strings: ReadonlyMap<number, Reado
     findById(id: number | undefined, language?: string) {
         return Option.flatMapNullishOr(Option.fromUndefinedOr(id), (key) => this.strings.get(key)).pipe(
             Option.flatMap((byLanguage) => {
-                const candidates = Iterable.map(Array.append(Array.fromNullishOr(language), 'en'), (wanted) => FontNames.#closest(byLanguage.keys(), wanted));
+                const candidates = Iterable.map(Array.append(Array.fromNullishOr(language), 'en'), (requestedLanguage) => FontNames.#closest(byLanguage.keys(), requestedLanguage));
                 return Option.firstSomeOf(candidates).pipe(
                     Option.orElse(() => Option.fromIterable(byLanguage.keys())),
-                    Option.flatMapNullishOr((chosen) => byLanguage.get(chosen)),
+                    Option.flatMapNullishOr((closest) => byLanguage.get(closest)),
                 );
             }),
         );
@@ -133,9 +132,9 @@ class FontNames extends Data.Class<{ readonly strings: ReadonlyMap<number, Reado
     namedInstance({ subfamilyNameId, postscriptNameId }: ReturnType<Face['namedInstances']>[number]) {
         return Effect.gen({ self: this }, function* () {
             const style = this.findById(subfamilyNameId);
-            const stated = this.findById(postscriptNameId === 6 || (postscriptNameId ?? 0) >= FONT_SPECIFIC ? postscriptNameId : undefined);
-            const postscriptName = yield* Option.match(stated, { onSome: () => Effect.succeed(stated), onNone: () => Option.match(style, { onNone: () => Effect.succeedNone, onSome: (given) => this.generated(given) }) });
-            return { names: { postscriptName, fullName: Option.map(Option.all([this.find('family'), style]), Array.join(' ')), style }, keys: Array.getSomes([postscriptName, Option.map(Option.all([this.find('postscriptName'), Option.map(style, (given) => given.replaceAll(' ', '-'))]), Array.join('_'))]) };
+            const ownName = this.findById(postscriptNameId);
+            const postscriptName = yield* Option.match(ownName, { onSome: () => Effect.succeed(ownName), onNone: () => Option.match(style, { onNone: () => Effect.succeedNone, onSome: (styleName) => this.generated(styleName) }) });
+            return { names: { postscriptName, fullName: Option.map(Option.all([this.find('family'), style]), Array.join(' ')), style }, keys: Array.getSomes([postscriptName, Option.map(Option.all([this.find('postscriptName'), Option.map(style, (styleName) => styleName.replaceAll(' ', '-'))]), Array.join('_'))]) };
         });
     }
     generated(style: string | Record.ReadonlyRecord<string, number>) {

@@ -6,13 +6,13 @@ import { Specifier } from '#/specifier';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Selected = typeof Specifier.Selector.Type;
-interface Missed {
+type Selector = typeof Specifier.Selector.Type;
+interface Miss {
     readonly subject: string;
     readonly candidates?: readonly string[];
 }
-type Kind = { is?(value: object): boolean; owner?(value: object): unknown; property?(owner: object): unknown; find?(owner: object, selector: Selected, kind: string): Effect.Effect<object, Missed>; select?(owner: object, value: object): Option.Option<Selected> };
-interface Collected<O extends object, T extends object, K extends string> {
+type Kind = { is?(value: object): boolean; owner?(value: object): unknown; property?(owner: object): unknown; find?(owner: object, selector: Selector, kind: string): Effect.Effect<object, Miss>; select?(owner: object, value: object): Option.Option<Selector> };
+interface Collection<O extends object, T extends object, K extends string> {
     items(owner: O): ArrayLike<T> | { readonly length: number } | null | undefined | PromiseLike<ArrayLike<T> | null | undefined>;
     readonly key?: Readonly<Record<K, (value: T) => unknown>>;
     readonly by?: Readonly<Partial<Record<NoInfer<K>, (owner: O, value: number | string) => unknown>>>;
@@ -21,8 +21,8 @@ interface Collected<O extends object, T extends object, K extends string> {
 }
 
 class Containment<const Name extends string = string> {
-    static readonly kind = <O extends object, T extends object, K extends string = never>(definition: { readonly is?: (value: object) => value is T; owner?(value: NoInfer<T>): unknown } & (Collected<O, T, K> | { property(owner: O): T | null | undefined | PromiseLike<T | null | undefined> })): Kind =>
-        'items' in definition ? { ...definition, ...selecting(definition) } : definition;
+    static readonly kind = <O extends object, T extends object, K extends string = never>(definition: { readonly is?: (value: object) => value is T; owner?(value: NoInfer<T>): unknown } & (Collection<O, T, K> | { property(owner: O): T | null | undefined | PromiseLike<T | null | undefined> })): Kind =>
+        'items' in definition ? { ...definition, ...selectFrom(definition) } : definition;
 
     readonly #root: object;
     readonly kinds: Readonly<Record<Name, Kind>>;
@@ -51,15 +51,15 @@ class Containment<const Name extends string = string> {
     ): Effect.Effect<Option.Option<Schema.Json>, ObjectModelError | E, R> {
         return Effect.gen({ self: this }, function* () {
             const url = `body-${yield* Random.nextIntBetween(0, Number.MAX_SAFE_INTEGER)}.js`;
-            const thrown = (cause: unknown): ObjectModelError => {
-                const [, at = ''] = Predicate.hasProperty(cause, 'stack') && Predicate.isString(cause.stack) ? cause.stack.split(`${url}:`) : [];
-                return ObjectModelError.thrown(Inspectable.toStringUnknown(Predicate.hasProperty(cause, 'message') ? cause.message : cause, 0), Option.liftPredicate(Number.parseInt(at, 10), Number.isInteger))(cause);
+            const toThrownError = (cause: unknown): ObjectModelError => {
+                const [, line = ''] = Predicate.hasProperty(cause, 'stack') && Predicate.isString(cause.stack) ? cause.stack.split(`${url}:`) : [];
+                return ObjectModelError.thrown(Inspectable.toStringUnknown(Predicate.hasProperty(cause, 'message') ? cause.message : cause, 0), Option.liftPredicate(Number.parseInt(line, 10), Number.isInteger))(cause);
             };
             const compile = new globalThis.Function('with (arguments[0]) { return (function () { return eval(arguments[0]); })(arguments[1]); }');
             const globals = { __proto__: null, ...scope, resolve: flow(Specifier.parse, Effect.flatMap(this.resolve), runNow) };
-            const body = yield* Effect.try({ try: (): unknown => Reflect.apply(compile, undefined, [globals, `${code}\n//# sourceURL=${url}`]), catch: thrown }).pipe(Effect.filterOrFail(Predicate.isFunction, (value) => ObjectModelError.invalid(`code evaluates to ${typeof value}, not a body function`)()));
-            const returned = yield* step(Effect.try({ try: (): unknown => Reflect.apply(body, undefined, []), catch: thrown }));
-            const result = yield* Effect.tryPromise({ try: (): Promise<unknown> => Promise.resolve(returned), catch: thrown });
+            const body = yield* Effect.try({ try: (): unknown => Reflect.apply(compile, undefined, [globals, `${code}\n//# sourceURL=${url}`]), catch: toThrownError }).pipe(Effect.filterOrFail(Predicate.isFunction, (value) => ObjectModelError.invalid(`code evaluates to ${typeof value}, not a body function`)()));
+            const returnValue = yield* step(Effect.try({ try: (): unknown => Reflect.apply(body, undefined, []), catch: toThrownError }));
+            const result = yield* Effect.tryPromise({ try: (): Promise<unknown> => Promise.resolve(returnValue), catch: toThrownError });
             return Option.fromUndefinedOr(yield* Effect.try({ try: () => encode(result, { describe: (object) => this.reference(object).pipe(Option.flatMap(Specifier.encodeReference), Option.getOrUndefined) }), catch: ObjectModelError.refused('result') }));
         });
     }
@@ -67,8 +67,8 @@ class Containment<const Name extends string = string> {
     #enter(owner: object, { kind, selector }: (typeof Specifier.fields.steps.Type)[number]) {
         const definition = Record.get<string, Kind>(this.kinds, kind);
         const unknownKind = { subject: kind, candidates: Option.isNone(definition) ? Record.keys(this.kinds) : [] };
-        const { property = (held: object) => readProperty(held, kind.replace(/^@/v, '')), find = () => Effect.fail(unknownKind) } = Option.getOrElse(definition, (): Kind => ({}));
-        return Effect.filterOrFail(selector === undefined ? settle(() => property(owner)) : find(owner, selector, kind), Predicate.isObjectKeyword, () => unknownKind);
+        const { property = (value: object) => readProperty(value, kind.replace(/^@/v, '')), find = () => Effect.fail(unknownKind) } = Option.getOrElse(definition, (): Kind => ({}));
+        return Effect.filterOrFail(selector === undefined ? readHost(() => property(owner)) : find(owner, selector, kind), Predicate.isObjectKeyword, () => unknownKind);
     }
 
     #steps(path: Array.NonEmptyReadonlyArray<object>): Option.Option<typeof Specifier.fields.steps.Type> {
@@ -76,12 +76,12 @@ class Containment<const Name extends string = string> {
         const typeName = String.uncapitalize(readTypeName(value));
         const stepsThrough = (kind: string, { is, owner: ownerOf = () => this.#root, property, select }: Kind) =>
             Option.gen(this, function* () {
-                const matched = Option.liftThrowable(() => (is?.(value) ?? (property !== undefined || kind === typeName)) && ownerOf(value))();
-                const owner = yield* Option.filter(matched, (each): each is object => Predicate.isObjectKeyword(each) && !path.includes(each));
+                const ownerValue = Option.liftThrowable(() => (is?.(value) ?? (property !== undefined || kind === typeName)) && ownerOf(value))();
+                const owner = yield* Option.filter(ownerValue, (candidate): candidate is object => Predicate.isObjectKeyword(candidate) && !path.includes(candidate));
                 yield* Option.filter(Option.liftThrowable(() => is !== undefined || property === undefined || property(owner) === value)(), Predicate.isTruthy);
                 const steps = yield* this.#steps([owner, ...path]);
-                const selected = select === undefined ? {} : { selector: yield* select(owner, value) };
-                return [...steps, { separator: '/' as const, kind, ...selected }];
+                const selectorField = select === undefined ? {} : { selector: yield* select(owner, value) };
+                return [...steps, { separator: '/' as const, kind, ...selectorField }];
             });
         return value === this.#root ? Option.some([]) : Array.findFirst(Record.toEntries(this.kinds), ([kind, definition]) => stepsThrough(kind, definition));
     }
@@ -92,66 +92,66 @@ class Containment<const Name extends string = string> {
 const decodeKey = Schema.decodeUnknownOption(Specifier.Selector.cases.Key);
 
 const readProperty = UndefinedOr.liftThrowable((value: unknown, key: PropertyKey): unknown => (Predicate.isObjectKeyword(value) ? Reflect.get(value, key) : undefined));
-const formatKey = (value: unknown): Option.Option<string> => Option.fromNullishOr(value).pipe(Option.flatMap(Option.liftThrowable((held): unknown => Reflect.apply(held.toString, held, []))), Option.filter(Predicate.isString));
+const formatKey = (value: unknown): Option.Option<string> => Option.fromNullishOr(value).pipe(Option.flatMap(Option.liftThrowable((present): unknown => Reflect.apply(present.toString, present, []))), Option.filter(Predicate.isString));
 const readTypeName = (value: object): string =>
     Option.getOrElse(
         Array.findFirst([['typename'], ['constructor', 'name']], (path) => Option.liftPredicate(Array.reduce(path, value, readProperty), Predicate.isString)),
         () => '',
     );
 
-const settle = <A>(read: () => A | PromiseLike<A>): Effect.Effect<A | undefined> =>
+const readHost = <A>(read: () => A | PromiseLike<A>): Effect.Effect<A | undefined> =>
     Effect.suspend(() => {
-        const held = UndefinedOr.liftThrowable(read)();
-        return Predicate.isPromiseLike(held) ? Effect.orElseSucceed(Effect.tryPromise({ try: () => held, catch: ObjectModelError.refused('host promise') }), Function.constUndefined) : Effect.succeed(held);
+        const value = UndefinedOr.liftThrowable(read)();
+        return Predicate.isPromiseLike(value) ? Effect.orElseSucceed(Effect.tryPromise({ try: () => value, catch: ObjectModelError.refused('host promise') }), Function.constUndefined) : Effect.succeed(value);
     });
 const runNow = <A, E>(effect: Effect.Effect<A, E>): A | Promise<A> => {
     const fiber = Effect.runFork(effect, { scheduler: new Scheduler.MixedScheduler('sync') });
     fiber.currentDispatcher.flush();
     return UndefinedOr.match(fiber.pollUnsafe(), { onDefined: (exit): A | Promise<A> => Effect.runSync(exit), onUndefined: () => Effect.runPromise(Fiber.join(fiber)) });
 };
-const isList = <T>(held: ArrayLike<T> | { readonly length: number } | null | undefined): held is ArrayLike<T> => Number.isSafeInteger(readProperty(held, 'length'));
+const isArrayLike = <T>(value: ArrayLike<T> | { readonly length: number } | null | undefined): value is ArrayLike<T> => Number.isSafeInteger(readProperty(value, 'length'));
 
-const selecting = <O extends object, T extends object, K extends string>({ items, key, by, base = 0, nested = false }: Collected<O, T, K>) => {
+const selectFrom = <O extends object, T extends object, K extends string>({ items, key, by, base = 0, nested = false }: Collection<O, T, K>) => {
     const readers: Record.ReadonlyRecord<string, (value: T) => unknown> = { ...key };
     const lookups: Record.ReadonlyRecord<string, ((owner: O, value: number | string) => unknown) | undefined> = { ...by };
     const list = (owner: O) =>
         Effect.map(
-            settle(() => items(owner)),
+            readHost(() => items(owner)),
             (collection) => {
-                const listed = isList(collection) ? collection : [];
-                const { length } = listed;
-                const item = (index: number) => (index >= 0 && index < length ? UndefinedOr.liftThrowable(() => listed[index + base])() : undefined);
+                const elements = isArrayLike(collection) ? collection : [];
+                const { length } = elements;
+                const item = (index: number) => (index >= 0 && index < length ? UndefinedOr.liftThrowable(() => elements[index + base])() : undefined);
                 return { length, item, all: Iterable.take(Iterable.makeBy(item), length) };
             },
         );
     const readKey = (value: T | undefined, field: string) => formatKey(value === undefined ? undefined : Option.match(Record.get(readers, field), { onNone: () => readProperty(value, field), onSome: (read) => UndefinedOr.liftThrowable(read)(value) }));
     const findByKey = (path: Array.NonEmptyReadonlyArray<O>, field: string, text: string): Effect.Effect<Option.Option<object>> =>
         Effect.flatMap(list(path[0]), ({ all }) => {
-            const own = Iterable.findFirst(all, (each): each is T => Option.contains(readKey(each, field), text));
-            const inner = Iterable.filter(all, (each): each is O & T => nested && Predicate.isObjectKeyword(each) && path.every((owner) => !Object.is(owner, each)));
-            return Option.isSome(own) ? Effect.succeed(own) : Effect.findFirstFilter(inner, (owner) => Effect.map(findByKey([owner, ...path], field, text), Result.fromOption(Function.constVoid)));
+            const ownMatch = Iterable.findFirst(all, (each): each is T => Option.contains(readKey(each, field), text));
+            const owners = Iterable.filter(all, (each): each is O & T => nested && Predicate.isObjectKeyword(each) && path.every((owner) => !Object.is(owner, each)));
+            return Option.isSome(ownMatch) ? Effect.succeed(ownMatch) : Effect.findFirstFilter(owners, (owner) => Effect.map(findByKey([owner, ...path], field, text), Result.fromOption(Function.constVoid)));
         });
     return {
-        find: (owner: O, selector: Selected, kind: string): Effect.Effect<object, Missed> =>
+        find: (owner: O, selector: Selector, kind: string): Effect.Effect<object, Miss> =>
             Specifier.Selector.match(selector, {
-                Index: ({ index }): Effect.Effect<object, Missed> => Effect.flatMap(list(owner), ({ length, item }) => Effect.fromOption(Option.fromNullishOr(item(index < 0 ? length + index : index)), () => ({ subject: length > 0 ? `${kind} among indexes 0 to ${length - 1}` : kind }))),
-                Key: ({ key: field, value }): Effect.Effect<object, Missed> => {
+                Index: ({ index }): Effect.Effect<object, Miss> => Effect.flatMap(list(owner), ({ length, item }) => Effect.fromOption(Option.fromNullishOr(item(index < 0 ? length + index : index)), () => ({ subject: length > 0 ? `${kind} among indexes 0 to ${length - 1}` : kind }))),
+                Key: ({ key: field, value }): Effect.Effect<object, Miss> => {
                     const lookup = lookups[field];
-                    const found =
+                    const match =
                         lookup === undefined
                             ? findByKey([owner], field, `${value}`)
                             : Effect.map(
-                                  settle(() => lookup(owner, value)),
+                                  readHost(() => lookup(owner, value)),
                                   Option.liftPredicate(Predicate.isObjectKeyword),
                               );
                     const missing = Effect.flatMap(list(owner), ({ all }) => Effect.fail({ subject: kind, candidates: Array.getSomes(Iterable.map(all, (each) => readKey(each, field))) }));
-                    return Effect.flatMap(found, Option.match({ onNone: () => missing, onSome: Effect.succeed }));
+                    return Effect.flatMap(match, Option.match({ onNone: () => missing, onSome: Effect.succeed }));
                 },
             }),
-        select: (owner: O, value: T): Option.Option<Selected> =>
+        select: (owner: O, value: T): Option.Option<Selector> =>
             Array.findFirst(Record.toEntries(readers), ([field, read]) => {
-                const held = UndefinedOr.liftThrowable(read)(value);
-                return Option.filter(decodeKey({ _tag: 'Key', key: field, value: Predicate.isObjectKeyword(held) ? Option.getOrUndefined(formatKey(held)) : held }), (selector) => selector.value !== '');
+                const fieldValue = UndefinedOr.liftThrowable(read)(value);
+                return Option.filter(decodeKey({ _tag: 'Key', key: field, value: Predicate.isObjectKeyword(fieldValue) ? Option.getOrUndefined(formatKey(fieldValue)) : fieldValue }), (selector) => selector.value !== '');
             }).pipe(
                 Option.orElse(() =>
                     Exit.getSuccess(Effect.runSyncExit(list(owner))).pipe(

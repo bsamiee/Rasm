@@ -63,9 +63,9 @@ const system = {
             const child = yield* spawn(ChildProcess.make('bash', ['-c', 'exec 9>>"$1"; echo ready; sleep 30', 'bash', file]));
             yield* Stream.runHead(child.stdout);
             const [table, engine] = yield* Effect.all([ProcessTable, Config.Int('CLAUDE_PID')]);
-            const searched = (yield* table.processes).filter(({ pid }) => pid === child.pid || pid === engine);
-            const held = yield* table.filesOpenForWrite(searched);
-            return { searched: searched.length, paths: held.map(({ path }) => path) };
+            const processes = (yield* table.processes).filter(({ pid }) => pid === child.pid || pid === engine);
+            const openFiles = yield* table.filesOpenForWrite(processes);
+            return { searched: processes.length, paths: openFiles.map(({ path }) => path) };
         }, Effect.provide(ProcessTable.layer)),
         idOfClosed: ChildProcess.make('sh', ['-c', 'echo $$; exec sleep 30']).pipe(
             spawn,

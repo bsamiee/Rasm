@@ -7,7 +7,7 @@ import { Recorder } from '#/sample-plugin/tests/recorder';
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const SHADE = { name: 'shades', description: 'Names a shade', prompt: 'Name a shade.' };
-const refused = (event: string, detail: string) => ({ failure: { _tag: 'Denied', event, detail } });
+const denial = (event: string, detail: string) => ({ failure: { _tag: 'Denied', event, detail } });
 
 // --- [CALLS] ---------------------------------------------------------------------------
 
@@ -33,7 +33,7 @@ it('fails a call the engine turns away in each form it says so, with the reason'
         await operate($, 'Engine.agent.register', { ...SHADE, name: 'colors' }),
         await operate($, 'Engine.agent.register', SHADE),
         await operate($, 'Engine.session.messages'),
-    ]).toStrictEqual([refused('session.send', 'stopped'), refused('session.append', 'read only'), refused('agent.register', 'taken'), { value: 'sample:shades' }, { failure: { _tag: 'Failed', event: 'session.messages' } }]);
+    ]).toStrictEqual([denial('session.send', 'stopped'), denial('session.append', 'read only'), denial('agent.register', 'taken'), { value: 'sample:shades' }, { failure: { _tag: 'Failed', event: 'session.messages' } }]);
 
     await operate($, 'Prompts.submitLater', 'a');
 
@@ -78,29 +78,29 @@ const MEMORIES: readonly { readonly env: Readonly<Record<string, string>>; reado
 ];
 
 it('reads auto memory from the environment before the settings', async ($, on) => {
-    const read = new Recorder<unknown>();
-    on('env.get', (_, { name }) => ({ value: MEMORIES[read.entries.length]?.env[name] }));
-    on('settings.read', () => ({ value: { ...MEMORIES[read.entries.length]?.settings } }));
+    const outcomes = new Recorder<unknown>();
+    on('env.get', (_, { name }) => ({ value: MEMORIES[outcomes.entries.length]?.env[name] }));
+    on('settings.read', () => ({ value: { ...MEMORIES[outcomes.entries.length]?.settings } }));
     await Array.fromAsync(MEMORIES, async () => {
-        read.add(await operate($, 'Engine.autoMemory'));
+        outcomes.add(await operate($, 'Engine.autoMemory'));
     });
 
-    expect(read.entries.map((outcome, row) => [MEMORIES[row]?.env, outcome])).toStrictEqual(MEMORIES.map(({ env, isEnabled, directory }) => [env, { value: { isEnabled, directory } }]));
+    expect(outcomes.entries.map((outcome, row) => [MEMORIES[row]?.env, outcome])).toStrictEqual(MEMORIES.map(({ env, isEnabled, directory }) => [env, { value: { isEnabled, directory } }]));
 });
 
 it('prints to the transcript where a surface shows it, else to the debug log', async ($, on) => {
-    const printed = new Recorder<unknown>();
+    const destinations = new Recorder<unknown>();
     const surfaces: ArrayIterator<EngineInterface['session']['surfaces']> = [() => Promise.resolve(['terminal'] as const), () => Promise.resolve([]), () => Promise.reject(new Error('unavailable'))].values();
     on('session.surfaces', async () => ({ value: (await surfaces.next().value?.()) ?? [] }));
     on('ui.log', { text: 'cobalt' }, (_, { to }) => {
-        printed.add(to);
+        destinations.add(to);
         return { value: undefined };
     });
     await operate($, 'Engine.ui.log', 'cobalt');
     await operate($, 'Engine.ui.log', 'cobalt');
     await operate($, 'Engine.ui.log', 'cobalt');
 
-    expect(printed.entries).toStrictEqual(['transcript', 'debug', 'debug']);
+    expect(destinations.entries).toStrictEqual(['transcript', 'debug', 'debug']);
 });
 
 it('names detached work to the host, and prints why it failed', async ($, on) => {

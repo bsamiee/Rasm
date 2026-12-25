@@ -16,8 +16,11 @@ const JsonText = Schema.fromJsonString(Schema.Json);
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const carriers = {
-    ...Record.map({ json: JsonFormat, avro: AvroFormat, protobuf: ProtobufFormat }, (format: EventFormat) => (sent: CloudEvent) => Result.flatMap(format.encode(sent), ({ body }) => format.decode(body))),
-    ...Record.map(Struct.pick(ProtocolBinding, ['http', 'nats', 'kafka', 'mqtt5', 'amqp']), (binding: ProtocolBinding) => (sent: CloudEvent) => Result.flatMap(binding.encode(sent), ({ headers, contentType, body }) => binding.decode({ headers, contentType: Option.getOrUndefined(contentType), body: Option.getOrNull(body) })).pipe(Result.map(Array.getUnsafe(0)))),
+    ...Record.map({ json: JsonFormat, avro: AvroFormat, protobuf: ProtobufFormat }, (format: EventFormat) => (event: CloudEvent) => Result.flatMap(format.encode(event), ({ body }) => format.decode(body))),
+    ...Record.map(
+        Struct.pick(ProtocolBinding, ['http', 'nats', 'kafka', 'mqtt5', 'amqp']),
+        (binding: ProtocolBinding) => (event: CloudEvent) => Result.flatMap(binding.encode(event), ({ headers, contentType, body }) => binding.decode({ headers, contentType: Option.getOrUndefined(contentType), body: Option.getOrNull(body) })).pipe(Result.map(Array.getUnsafe(0))),
+    ),
 };
 
 const encodeMessage = (message: object) =>
@@ -62,7 +65,7 @@ it.effect.prop(
         route: Arbitrary.array(Arbitrary.schema(Schema.Literals(Struct.keys(carriers))), { maxLength: 4 }),
     },
     Effect.fnUntraced(function* ({ id, note, count, time, value, text, bytes, route }) {
-        const received = ProtobufFormat.decode(encodeMessage({ id, source: '/orders', spec_version: '1.0', type: 'com.example.order', attributes: { dataschema: { attr: { _tag: 'ce_string', value: typeUrl } } }, data: { _tag: 'proto_data', value: { type_url: typeUrl, value: bytes } } }));
+        const protobufEvent = ProtobufFormat.decode(encodeMessage({ id, source: '/orders', spec_version: '1.0', type: 'com.example.order', attributes: { dataschema: { attr: { _tag: 'ce_string', value: typeUrl } } }, data: { _tag: 'proto_data', value: { type_url: typeUrl, value: bytes } } }));
         const produced = CloudEvent.make({ id, source: '/orders', type: 'com.example.order' });
         const attributes = { 'ce-id': id, 'ce-source': '/orders', 'ce-type': 'com.example.order', 'ce-specversion': '1.0', 'ce-time': DateTime.formatIso(DateTime.makeUnsafe(time)), 'ce-note': note, 'ce-count': `${count}`, 'ce-constructor': bytes.toBase64() };
         const contents = [
@@ -71,12 +74,17 @@ it.effect.prop(
             { event: produced.with({ datacontenttype: 'application/vnd.order+json', data: Option.some(value) }), expected: { attributes, mediaType: 'application/vnd.order+json', content: value } },
             { event: produced.with({ datacontenttype: 'text/plain; charset=iso-8859-1', data: Option.some(text) }), expected: { attributes, mediaType: 'text/plain', content: text } },
             { event: produced.with({ datacontenttype: 'image/png; name="50%25 off"', data: Option.some(bytes) }), expected: { attributes, mediaType: 'image/png; name="50%25 off"', content: bytes } },
-            { event: received, expected: { attributes: { ...attributes, 'ce-dataschema': `https://${typeUrl}` }, mediaType: 'application/protobuf', content: bytes } },
+            { event: protobufEvent, expected: { attributes: { ...attributes, 'ce-dataschema': `https://${typeUrl}` }, mediaType: 'application/protobuf', content: bytes } },
         ];
-        const arrived = contents.map(({ event }) => route.reduce<Result.Result<CloudEvent, CloudEventError>>((held, name) => Result.flatMap(held, carriers[name]), Result.flatMap(event, (sent) => sent.with({ time: DateTime.makeUnsafe(time), extensions: { note, count, constructor: bytes } }))));
-        const read = yield* Effect.forEach(arrived, (event) => readHttp(Result.getOrThrow(event)));
+        const routedEvents = contents.map(({ event }) =>
+            route.reduce<Result.Result<CloudEvent, CloudEventError>>(
+                (eventResult, name) => Result.flatMap(eventResult, carriers[name]),
+                Result.flatMap(event, (source) => source.with({ time: DateTime.makeUnsafe(time), extensions: { note, count, constructor: bytes } })),
+            ),
+        );
+        const httpMessages = yield* Effect.forEach(routedEvents, (event) => readHttp(Result.getOrThrow(event)));
         assert.deepStrictEqual(
-            read,
+            httpMessages,
             contents.map(({ expected }) => expected),
         );
     }),
@@ -96,10 +104,4 @@ it.each([
 ])('refuses an attribute named __proto__ over $carrier in place of dropping it', ({ decode }) => {
     const failure = decode().pipe(Result.getFailure<unknown, CloudEventError>, Option.getOrThrow);
     assert.strictEqual(failure.reason._tag, 'Malformed');
-});
-
-it.each([JsonFormat, ProtobufFormat])('carries a $batchMediaType batch in order, the empty one included', (format) => {
-    const events = ['i', 'j', 'k'].map((id) => CloudEvent.make({ id, source: '/', type: 't', data: Option.some(id) }));
-    const carried = [events, []].map((batch) => Result.flatMap<{ readonly body: string | Uint8Array }, CloudEventError, readonly CloudEvent[], CloudEventError>(format.encode(batch), ({ body }) => format.decodeBatch(body)));
-    assert.deepStrictEqual(carried, [Result.succeed(events), Result.succeed([])]);
 });

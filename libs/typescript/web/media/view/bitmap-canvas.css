@@ -1,3 +1,12 @@
 /* --- [COMPONENTS] ------------------------------------------------------------------- */
 
-@layer components { canvas[part~='BitmapCanvas-root'] { display: block; inline-size: 100%; block-size: 100%; object-fit: var(--media-object-fit, cover); object-position: var(--media-object-position, 50% 50%); background: var(--media-color, transparent) var(--media-placeholder, none) var(--media-object-position, 50% 50%) / var(--media-object-fit, cover) no-repeat; } }
+@layer components {
+    canvas.part-BitmapCanvas-root {
+        display: block;
+        inline-size: 100%;
+        block-size: 100%;
+        object-fit: var(--media-object-fit, cover);
+        object-position: var(--media-object-position, 50% 50%);
+        background: var(--media-color, transparent) var(--media-placeholder, none) var(--media-object-position, 50% 50%) / var(--media-object-fit, cover) no-repeat;
+    }
+}

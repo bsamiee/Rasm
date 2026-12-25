@@ -5,18 +5,19 @@ import { ExtensionAction } from '@rasm/web-extension/action';
 import { listen } from '@rasm/web-extension/listen';
 import { openMissingShortcuts } from '@rasm/web-extension/open-missing-shortcuts';
 import { ExtensionOverlay } from '@rasm/web-extension/overlay';
-import { Effect, Function } from 'effect';
+import { Effect } from 'effect';
 import type messages from '#/_locales/en/messages.json';
 import { showToast } from '#/show-toast?function';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
 const SHARE_ICONS: Partial<Record<chrome.runtime.PlatformInfo['os'], string>> = { [browser.runtime.PlatformOs.MAC]: iosShare, [browser.runtime.PlatformOs.WIN]: shareWindows };
+const SHAREABLE_URLS = new URLPattern({ protocol: 'http{s}?' });
 const BADGES = { unreadable: '✕', uncopied: '✕', unconfirmed: '✓' } as const satisfies Partial<Record<keyof typeof messages, string>>;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const failWith = (reason: keyof typeof BADGES) => (cause: unknown) => ({ reason, cause });
+const failWith = (reason: keyof typeof BADGES) => (cause: unknown) => ({ cause, action: new ExtensionAction({ badge: BADGES[reason], title: browser.i18n.getMessage(reason) }) });
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
@@ -28,15 +29,15 @@ Effect.gen(function* () {
             const link = yield* Effect.fromNullishOr(url).pipe(Effect.mapError(failWith('unreadable')));
             yield* Effect.tryPromise({ try: () => navigator.clipboard.writeText(link), catch: failWith('uncopied') });
             const [{ os }, title, zoom] = yield* Effect.tryPromise({ try: () => Promise.all([browser.runtime.getPlatformInfo(), browser.action.getTitle({}), browser.tabs.getZoom(id)]), catch: failWith('unconfirmed') });
-            const shareProps = new URL(link).protocol.startsWith('http') ? { share: { url: link, label: browser.i18n.getMessage('share'), icon: SHARE_ICONS[os] ?? share } } : {};
+            const shareProps = SHAREABLE_URLS.test(link) ? { share: { url: link, label: browser.i18n.getMessage('share'), icon: SHARE_ICONS[os] ?? share } } : {};
             yield* Effect.tryPromise({ try: () => browser.scripting.executeScript({ target: { tabId: id }, injectImmediately: true, func: showToast, args: [{ text: browser.i18n.getMessage('copied'), zoom, ...shareProps }] }), catch: failWith('unconfirmed') }).pipe(
                 Effect.filterOrFail(([frame]) => frame?.result === true, failWith('unconfirmed')),
             );
-            return { badge: '', title };
+            return new ExtensionAction({ badge: '', title });
         }).pipe(
             Effect.tapError(({ cause }) => Effect.logWarning(cause)),
-            Effect.match({ onFailure: ({ reason }) => ({ badge: BADGES[reason], title: browser.i18n.getMessage(reason) }), onSuccess: Function.identity }),
-            Effect.flatMap((action) => new ExtensionAction(action).show(id)),
+            Effect.catch(({ action }) => Effect.succeed(action)),
+            Effect.flatMap((action) => action.show(id)),
         ),
     );
     return yield* Effect.never;

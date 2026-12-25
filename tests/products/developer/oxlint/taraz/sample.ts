@@ -37,16 +37,16 @@ type Sample = { readonly rule: string; readonly reports: number; readonly test: 
 
 const Sample = {
     read: (rule: string, cases: RuleTester.TestCases): readonly Sample[] => [
-        ...cases.valid.map((given): Sample => {
-            const test = typeof given === 'string' ? { code: given } : given;
+        ...cases.valid.map((testCase): Sample => {
+            const test = typeof testCase === 'string' ? { code: testCase } : testCase;
             return { rule, reports: 0, test: { ...test, name: test.name ?? test.code } };
         }),
         ...cases.invalid.map(({ errors, output: _output, ...test }): Sample => ({ rule, reports: typeof errors === 'number' ? errors : errors.length, test: { ...test, name: test.name ?? test.code } })),
     ],
     foreign: ({ rule, reports, test }: Sample): readonly Sample[] => {
         const { name, code } = test;
-        const bound = new Set([...code.matchAll(IMPORTS).flatMap(({ groups }) => (groups?.['names'] ?? '').split(/[\s,]+/v)), ...code.matchAll(DECLARED).map(({ groups }) => groups?.['name'] ?? '')]);
-        const globals = new Set(code.match(NAMES)).intersection(GLOBALS).difference(bound);
+        const declaredNames = new Set([...code.matchAll(IMPORTS).flatMap(({ groups }) => (groups?.['names'] ?? '').split(/[\s,]+/v)), ...code.matchAll(DECLARED).map(({ groups }) => groups?.['name'] ?? '')]);
+        const globals = new Set(code.match(NAMES)).intersection(GLOBALS).difference(declaredNames);
         const variants = [
             { name: `${name}, from another package`, code: code.replaceAll(PACKAGES, 'other/') },
             { name: `${name}, over names the module binds`, code: globals.size > 0 ? `import { ${[...globals].join(', ')} } from 'host'; ${code}` : code },

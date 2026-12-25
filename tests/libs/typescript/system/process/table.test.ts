@@ -35,6 +35,7 @@ const fakeTable = (answers: Record.ReadonlyRecord<string, { readonly stdout?: st
         ]),
     }));
 
+const SPIN = 'count=0; while [ $count -lt 40000 ]; do count=$((count + 1)); done; echo; read -r line';
 const BOOT_ID = '/proc/sys/kernel/random/boot_id';
 const STARTED = DateTime.makeUnsafe('2026-12-18T04:39:00.000Z');
 const row = (pid: number) => ({ pid, instance: `${DateTime.toEpochMillis(STARTED) / 1000}` });
@@ -69,15 +70,15 @@ describe(ProcessTable, () => {
                 const folder = yield* FileSystem.FileSystem.use((fs) => fs.makeTempDirectoryScoped());
                 const program = `${folder}/a) R 1 2 (b`;
                 yield* Effect.promise(() => symlink('/bin/sh', program));
-                const child = yield* ChildProcess.make(program, ['-c', 'count=0; while [ $count -lt 40000 ]; do count=$((count + 1)); done; echo; read -r line']);
+                const child = yield* ChildProcess.make(program, ['-c', SPIN]);
                 yield* Stream.runHead(child.stdout);
                 const { cpuTime, processes } = yield* ProcessTable;
                 const listed = (yield* processes).filter(({ pid }) => pid === child.pid);
                 const { text } = yield* runProcess(['ps', '-ww', '-o', 'ppid=,lstart=,args=', '-p', `${child.pid}`], { env: { LC_ALL: 'C', TZ: 'UTC' } });
                 const { parent, started = '', command = '' } = Option.getOrThrow(Option.fromNullishOr(/^ *(?<parent>\d+) (?<started>.{24}) (?<command>.*)$/v.exec(text)?.groups));
                 assert.deepStrictEqual(listed.map(Struct.omit(['instance'])), [{ pid: child.pid, parentPid: Number(parent), started: DateTime.makeUnsafe(`${started} UTC`), commandLine: command }]);
-                const spent = yield* cpuTime(listed);
-                assert.isTrue(Duration.between(spent, { minimum: Duration.millis(10), maximum: Duration.seconds(5) }));
+                const usage = yield* cpuTime(listed);
+                assert.isTrue(Duration.between(usage, { minimum: Duration.millis(10), maximum: Duration.seconds(5) }));
             },
             Effect.provide(ProcessTable.layer.pipe(Layer.provideMerge(nodeServices))),
         ),
@@ -134,8 +135,8 @@ describe(ProcessTable, () => {
                 ),
             );
             yield* Effect.gen(function* () {
-                const written = yield* FileSystem.FileSystem.use((fs) => Effect.flatMap(fs.makeTempFileScoped(), fs.realPath));
-                const child = yield* ChildProcess.make('/bin/sh', ['-c', 'exec 3>>"$1"; count=0; while [ $count -lt 40000 ]; do count=$((count + 1)); done; echo; read -r line', 'sh', written]);
+                const logFile = yield* FileSystem.FileSystem.use((fs) => Effect.flatMap(fs.makeTempFileScoped(), fs.realPath));
+                const child = yield* ChildProcess.make('/bin/sh', ['-c', `exec 3>>"$1"; ${SPIN}`, 'sh', logFile]);
                 yield* Stream.runHead(child.stdout);
                 const { processes, cpuTime, filesOpenForWrite, signal } = yield* ProcessTable;
                 const find = Effect.map(processes, (listed) => listed.filter(({ pid }) => pid === child.pid));
@@ -148,7 +149,7 @@ describe(ProcessTable, () => {
                     (yield* find).map(({ started }) => started),
                     before.map(({ started }) => DateTime.add(started, { hours: 1 })),
                 );
-                assert.deepStrictEqual(yield* ask, { hasRun: true, files: [written] });
+                assert.deepStrictEqual(yield* ask, { hasRun: true, files: [logFile] });
                 yield* signal(before, 'SIGTERM');
                 assert.deepStrictEqual(yield* Effect.timeout(child.exitStatus, '5 seconds'), { _tag: 'Signaled', signal: 'SIGTERM' });
             }).pipe(Effect.provide(Layer.provideMerge(table, nodeServices)));
@@ -214,9 +215,9 @@ describe(ProcessTable, () => {
             'fails on exit $code of lsof with stderr "$stderr"',
             Effect.fnUntraced(function* ({ code, stderr }) {
                 const { layer } = yield* fakeTable({ ps: ps(10), lsof: { code, stderr } });
-                const refused = yield* ProcessTable.use(({ filesOpenForWrite }) => filesOpenForWrite([row(10)])).pipe(Effect.flip, Effect.provide(layer));
-                Assert.hasTag(refused, 'ProcessError');
-                assert.deepStrictEqual({ reason: refused.reason, stderr: refused.stderr }, { reason: { _tag: 'Exited', code }, stderr });
+                const error = yield* ProcessTable.use(({ filesOpenForWrite }) => filesOpenForWrite([row(10)])).pipe(Effect.flip, Effect.provide(layer));
+                Assert.hasTag(error, 'ProcessError');
+                assert.deepStrictEqual({ reason: error.reason, stderr: error.stderr }, { reason: { _tag: 'Exited', code }, stderr });
             }),
         );
     });
@@ -230,8 +231,8 @@ describe(ProcessTable, () => {
         '$name, as $shell reports it',
         Effect.fnUntraced(function* ({ code, stderr, expected }) {
             const { layer } = yield* fakeTable({ ps: ps(10, 20), sh: { code, stderr } });
-            const sent = yield* ProcessTable.use(({ signal }) => signal([10, 20].map(row), 'SIGTERM')).pipe(Effect.exit, Effect.provide(layer));
-            assert.strictEqual(sent._tag, expected);
+            const outcome = yield* ProcessTable.use(({ signal }) => signal([10, 20].map(row), 'SIGTERM')).pipe(Effect.exit, Effect.provide(layer));
+            assert.strictEqual(outcome._tag, expected);
         }),
     );
 });

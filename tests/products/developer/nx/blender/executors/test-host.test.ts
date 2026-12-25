@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { platform } from 'node:process';
 import { Comparison } from '@rasm/benchmark/comparison';
 import blender from '@rasm/nx-blender';
-import { testHost } from '@rasm/nx-blender/executors/test-host/executor';
+import { testHostExecutor } from '@rasm/nx-blender/executors/test-host/executor';
 import { matchError } from '@rasm/testing-nx/match-error';
 import { Workspace } from '@rasm/testing-nx/workspace';
 import { Formatter, Record, Schema } from 'effect';
@@ -81,7 +81,7 @@ place benchmark.json "$benchmark"`,
         return {
             run: (target: string, configuration?: string, overrides?: object) => {
                 const task = { graph, project: 'marker-suite', target, configuration };
-                return workspace.nested(task).execute(testHost, task, overrides);
+                return workspace.nested(task).execute(testHostExecutor, task, overrides);
             },
             received: () => {
                 const [environment, ...words] = readFileSync(join(workspace.root, 'received.txt'), 'utf-8').trimEnd().split('\n');

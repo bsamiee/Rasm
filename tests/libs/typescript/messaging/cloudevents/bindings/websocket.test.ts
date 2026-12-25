@@ -26,13 +26,13 @@ const layer = Layer.merge(layerTest, layerWebSocketConstructor);
 // --- [TESTS] ---------------------------------------------------------------------------
 
 it.each([
-    { offered: ['other', 'cloudevents.proto', 'cloudevents.json'], agreed: Result.succeed(ProtobufFormat) },
-    { offered: 'other, cloudevents.proto', agreed: Result.succeed(ProtobufFormat) },
-    { offered: ['other,cloudevents.proto ', 'cloudevents.json'], agreed: Result.succeed(ProtobufFormat) },
-    { offered: new Set(['cloudevents.json', 'cloudevents.proto']), agreed: Result.succeed(JsonFormat) },
-    { offered: ['cloudevents.avro', 'other'], agreed: Result.fail({ _tag: 'UnsupportedMediaType', received: Option.some('cloudevents.avro,other'), expected: ['cloudevents.json', 'cloudevents.proto'] }) },
-])('agrees on the first supported subprotocol of $offered', ({ offered, agreed }) => {
-    assert.deepStrictEqual<unknown>(Result.mapError(WebSocketBinding.negotiate(offered, [JsonFormat, ProtobufFormat]), Struct.get('reason')), agreed);
+    { subprotocols: ['other', 'cloudevents.proto', 'cloudevents.json'], negotiation: Result.succeed(ProtobufFormat) },
+    { subprotocols: 'other, cloudevents.proto', negotiation: Result.succeed(ProtobufFormat) },
+    { subprotocols: ['other,cloudevents.proto ', 'cloudevents.json'], negotiation: Result.succeed(ProtobufFormat) },
+    { subprotocols: new Set(['cloudevents.json', 'cloudevents.proto']), negotiation: Result.succeed(JsonFormat) },
+    { subprotocols: ['cloudevents.avro', 'other'], negotiation: Result.fail({ _tag: 'UnsupportedMediaType', received: Option.some('cloudevents.avro,other'), expected: ['cloudevents.json', 'cloudevents.proto'] }) },
+])('agrees on the first supported subprotocol of $subprotocols', ({ subprotocols, negotiation }) => {
+    assert.deepStrictEqual<unknown>(Result.mapError(WebSocketBinding.negotiate(subprotocols, [JsonFormat, ProtobufFormat]), Struct.get('reason')), negotiation);
 });
 
 it.live.each([undefined, ProtobufFormat])(
@@ -45,8 +45,8 @@ it.live.each([undefined, ProtobufFormat])(
             ),
         );
         const connection = yield* WebSocketBinding.connect(url, { format });
-        const [echoed] = yield* Effect.all([connection.events().pipe(Stream.take(2), Stream.runCollect), connection.send(events)], { concurrency: 'unbounded' });
-        assert.deepStrictEqual(echoed, events);
+        const [echoes] = yield* Effect.all([connection.events().pipe(Stream.take(2), Stream.runCollect), connection.send(events)], { concurrency: 'unbounded' });
+        assert.deepStrictEqual(echoes, events);
     }, Effect.provide(layer)),
 );
 
@@ -72,8 +72,8 @@ it.live(
             }),
         );
         const connection = yield* WebSocketBinding.connect(url);
-        const received = yield* connection.events().pipe(Stream.retry(Schedule.recurs(1)), Stream.take(2), Stream.runCollect);
-        assert.deepStrictEqual(received, events);
+        const retriedEvents = yield* connection.events().pipe(Stream.retry(Schedule.recurs(1)), Stream.take(2), Stream.runCollect);
+        assert.deepStrictEqual(retriedEvents, events);
     }, Effect.provide(layer)),
 );
 
@@ -96,21 +96,21 @@ it.live(
 it.live(
     'sends events and then its close through one channel',
     Effect.fnUntraced(function* () {
-        const heard = yield* Ref.make<readonly CloudEvent[]>([]);
-        const closed = yield* Deferred.make<unknown>();
+        const peerEvents = yield* Ref.make<readonly CloudEvent[]>([]);
+        const closeSignal = yield* Deferred.make<unknown>();
         const url = yield* serve(
             WebSocketBinding.accept().pipe(
-                Effect.flatMap((peer) => Stream.runForEach(peer.events(), (event) => Ref.update(heard, Array.append(event)))),
+                Effect.flatMap((peer) => Stream.runForEach(peer.events(), (event) => Ref.update(peerEvents, Array.append(event)))),
                 Effect.flip,
-                Effect.flatMap((error) => Deferred.succeed(closed, error)),
+                Effect.flatMap((error) => Deferred.succeed(closeSignal, error)),
                 Effect.ignore,
             ),
         );
         const connection = yield* WebSocketBinding.connect(url);
         yield* Stream.make(...events, new Socket.CloseEvent(4000, 'done')).pipe(Stream.pipeThroughChannel(connection.channel()), Stream.runDrain, Effect.ignore);
-        const ended = yield* Deferred.await(closed);
-        assertInstanceOf(ended, Socket.SocketError);
-        assert.deepInclude(ended.reason, { _tag: 'SocketCloseError', code: 4000 });
-        assert.deepStrictEqual(yield* Ref.get(heard), events);
+        const closeError = yield* Deferred.await(closeSignal);
+        assertInstanceOf(closeError, Socket.SocketError);
+        assert.deepInclude(closeError.reason, { _tag: 'SocketCloseError', code: 4000 });
+        assert.deepStrictEqual(yield* Ref.get(peerEvents), events);
     }, Effect.provide(layer)),
 );

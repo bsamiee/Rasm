@@ -1,5 +1,6 @@
 import { assert, it } from '@effect/vitest';
 import { ContentSecurityPolicy } from '@rasm/http/policy/content-security';
+import { Result, Schema } from 'effect';
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -14,4 +15,23 @@ it.each<{ readonly policy: ContentSecurityPolicy; readonly formatted: string }>(
     { policy: { 'default-src': ['https:'], sandbox: [], 'require-trusted-types-for': [] }, formatted: "default-src https:; sandbox; script-src https: 'nonce-c2NyaXB0'; style-src-elem https: 'nonce-c3R5bGU='" },
 ])('format grants a nonce to each script directive a policy states and to its style elements, as in $formatted', ({ policy, formatted }) => {
     assert.strictEqual(ContentSecurityPolicy.format(policy, { script: ContentSecurityPolicy.Nonce.make('c2NyaXB0'), style: ContentSecurityPolicy.Nonce.make('c3R5bGU=') }), formatted);
+});
+
+it.each<{ readonly policy: ContentSecurityPolicy; readonly formatted: string }>([
+    { policy: { 'img-src': ["'NONE'"], 'font-src': ["'none'", "'self'"] }, formatted: "img-src 'none'; font-src 'self'" },
+    { policy: { 'img-src': ['data:', 'data:'], sandbox: false, 'upgrade-insecure-requests': false }, formatted: 'img-src data:' },
+    { policy: { 'trusted-types': [], 'require-trusted-types-for': ["'script'"], sandbox: true }, formatted: "trusted-types 'none'; require-trusted-types-for 'script'; sandbox" },
+])('format states none alone or not at all, each source once and no directive turned off, as in $formatted', ({ policy, formatted }) => {
+    assert.strictEqual(ContentSecurityPolicy.format(policy), formatted);
+});
+
+it.each([{ 'script-src': ["'self'; script-src-elem *"] }, { 'script-src': ["'self',script-src *"] }, { 'script-src': ["'self' *"] }, { 'script-src': ["'self'\r\nset-cookie: a=b"] }, { 'script-src': [''] }, { sandbox: ['allow-scripts; script-src *'] }, { 'report-to': 'default; script-src *' }])(
+    'refuses %o, whose text would add a source, a directive or a header',
+    (policy) => {
+        assert.isTrue(Result.isFailure(Schema.decodeResult(ContentSecurityPolicy)(policy)));
+    },
+);
+
+it.each(["abc'; script-src *", 'abc def', '', '===', 'abc==='])('refuses nonce %j', (nonce) => {
+    assert.isTrue(Result.isFailure(Schema.decodeResult(ContentSecurityPolicy.Nonce)(nonce)));
 });

@@ -15,7 +15,7 @@ describe('distilling', () => {
         Effect.fnUntraced(function* () {
             const postScript = new TextEncoder().encode('%!PS\n/Helvetica findfont 24 scalefont setfont 72 700 moveto (Distill me) show showpage');
             const distilled = yield* Effect.all([Effect.flatMap(samplePdf({ lines: ['Distill me'] }), (document) => distill(document, { version: 1.4, preset: 'prepress' })), distill({ postScript }, { version: 1.7 })]);
-            const written = yield* Effect.forEach(
+            const outcomes = yield* Effect.forEach(
                 distilled,
                 Effect.fnUntraced(function* (document) {
                     const bytes = yield* document.bytes;
@@ -23,7 +23,7 @@ describe('distilling', () => {
                     return [new TextDecoder('latin1').decode(bytes.subarray(0, 8)), ...(yield* pageTexts(document))];
                 }),
             );
-            assert.deepStrictEqual(written, [
+            assert.deepStrictEqual(outcomes, [
                 ['%PDF-1.4', 'Distill me'],
                 ['%PDF-1.7', 'Distill me'],
             ]);
@@ -36,7 +36,7 @@ describe('distilling', () => {
             const document = yield* samplePdf({ width: 72, height: 72 });
             yield* document.use('image', (pdf) => {
                 const image = pdf.addStream(
-                    Uint8Array.from({ length: 200 * 200 * 3 }, (_, at) => at),
+                    Uint8Array.from({ length: 200 * 200 * 3 }, (_, index) => index),
                     { Type: 'XObject', Subtype: 'Image', Width: 200, Height: 200, ColorSpace: 'DeviceRGB', BitsPerComponent: 8 },
                 );
                 pdf.findPage(0).put('Resources', { XObject: { Im0: image } });

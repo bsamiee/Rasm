@@ -18,7 +18,7 @@ it.for([
     { case: 'the current and older releases alone', published: { '1.0.0': '2026-06-01', '0.9.0': '2026-06-02' }, newest: undefined },
     { case: 'no release', published: {}, newest: undefined },
 ])('moves 1.0.0 to $newest given $case', ({ published, newest }) => {
-    const releases = Record.toEntries<string, string>(published).map(([version, at]) => ({ version: parseVersion(version), published: DateTime.makeUnsafe(at) }));
+    const releases = Record.toEntries<string, string>(published).map(([version, publishedAt]) => ({ version: parseVersion(version), published: DateTime.makeUnsafe(publishedAt) }));
 
     const selected = newestRelease(releases, parseVersion('1.0.0'));
 

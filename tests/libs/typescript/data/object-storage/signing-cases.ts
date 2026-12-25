@@ -45,8 +45,8 @@ const signingCases = (it: Vitest.MethodsNonLive<ObjectStorage | HttpClient.HttpC
             const target = PutObject.make({ key: 'signed/described.csv' });
             const attributes = { contentType: 'text/csv', contentLanguage: 'fa', contentDisposition: 'inline', cacheControl: 'max-age=60', metadata: { title: 'plan' } };
             yield* send(yield* storage.sign(target, attributes), 'a,b');
-            const held = yield* storage.head(target.key).pipe(Effect.flatMap(Effect.fromOption));
-            assert.deepStrictEqual(Struct.pick(held, Struct.keys(attributes)), attributes);
+            const object = yield* storage.head(target.key).pipe(Effect.flatMap(Effect.fromOption));
+            assert.deepStrictEqual(Struct.pick(object, Struct.keys(attributes)), attributes);
         }),
     );
 
@@ -59,9 +59,9 @@ const signingCases = (it: Vitest.MethodsNonLive<ObjectStorage | HttpClient.HttpC
             const signed = yield* storage.sign(GetObject.make({ key: 'signed/read.txt' }), { contentType: 'text/markdown', contentDisposition: 'attachment; filename="plan.md"' });
             const answer = yield* send(signed);
             const elsewhere = yield* send({ ...signed, url: signed.url.replace('read.txt', 'other.txt') });
-            const written = yield* send({ ...signed, method: 'PUT', headers: { 'x-ms-blob-type': 'BlockBlob' } }, 'replaced');
+            const overwrite = yield* send({ ...signed, method: 'PUT', headers: { 'x-ms-blob-type': 'BlockBlob' } }, 'replaced');
             assert.deepStrictEqual([answer.status, answer.body, answer.headers['content-type'], answer.headers['content-disposition']], [200, 'held', 'text/markdown', 'attachment; filename="plan.md"']);
-            assert.deepStrictEqual([elsewhere.status, written.status, yield* read('signed/read.txt')], [403, 403, 'held']);
+            assert.deepStrictEqual([elsewhere.status, overwrite.status, yield* read('signed/read.txt')], [403, 403, 'held']);
         }),
     );
 

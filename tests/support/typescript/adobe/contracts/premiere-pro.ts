@@ -29,16 +29,16 @@ const premiereProContract = new HostContract({
         {
             name: 'lists the sequences of every open project, the active one included',
             run: async ({ Project }, { sequence }) => {
-                const listed = await Promise.all(Project.getOpenProjects().map((project) => project.getSequences()));
-                return listed.flat().some(({ guid }) => guid.toString() === sequence);
+                const sequences = await Promise.all(Project.getOpenProjects().map((project) => project.getSequences()));
+                return sequences.flat().some(({ guid }) => guid.toString() === sequence);
             },
             expected: () => true,
         },
         {
             name: 'answers the player position in seconds and a frame size above zero',
             run: async (_, { sequence }) => {
-                const held = resolve(`/project/sequence[@guid="${sequence}"]`);
-                const [{ seconds }, { width, height }] = await Promise.all([held.getPlayerPosition(), held.getFrameSize()]);
+                const sequenceObject = resolve(`/project/sequence[@guid="${sequence}"]`);
+                const [{ seconds }, { width, height }] = await Promise.all([sequenceObject.getPlayerPosition(), sequenceObject.getFrameSize()]);
                 return [typeof seconds, width > 0, height > 0];
             },
             expected: () => ['number', true, true],
@@ -48,15 +48,15 @@ const premiereProContract = new HostContract({
             run: async ({ Project }) => {
                 const project = await Project.getActiveProject();
                 const root = await project.getRootItem();
-                const made: { readonly earlier?: Action } = {};
+                const earlierActions: readonly Action[] = [];
                 const answers: { readonly earlier?: boolean; readonly current?: boolean; readonly executed?: boolean } = {};
                 project.lockedAccess(() => {
-                    Object.assign(made, { earlier: root.createBinAction('Earlier', true) });
+                    Object.assign(earlierActions, [root.createBinAction('Earlier', true)]);
                 });
                 project.lockedAccess(() => {
                     const current = root.createBinAction('Current', true);
                     const executed = project.executeTransaction((compound) => {
-                        Object.assign(answers, { earlier: compound.addAction(made.earlier ?? current), current: compound.addAction(current) });
+                        Object.assign(answers, { earlier: compound.addAction(earlierActions[0] ?? current), current: compound.addAction(current) });
                     }, 'Contract');
                     Object.assign(answers, { executed });
                 });

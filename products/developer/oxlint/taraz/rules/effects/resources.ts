@@ -32,7 +32,7 @@ const opens = (program: Program, origin: Node, isDisposable: boolean): boolean =
     const creation = Node.as(origin, 'NewExpression', 'CallExpression');
     const resource = program.origin(creation?.callee);
     const { source = '', name = '' } = program.builtin(resource) ?? {};
-    const isHost = creation?.type === 'NewExpression' && resource !== undefined && (isDisposable || HOSTS.some((host) => program.isGlobal(resource, host)));
+    const isHost = creation?.type === 'NewExpression' && resource !== undefined && (isDisposable || program.isGlobal(resource, ...HOSTS));
     return OPEN.get(source)?.includes(name) === true || isHost;
 };
 
@@ -52,13 +52,13 @@ const isLayer = (program: Program, value: Node): boolean => {
 
 const isRoot = (program: Program, member: ESTree.Node): boolean => {
     const boundary = Node.closest(member, (site): site is typeof site => Node.isCallable(site) || (site.type === 'CallExpression' && program.is(site.callee, ROOTS)));
-    const generated = Node.owner(boundary, 'CallExpression', 'arguments');
-    const assembled = generated !== undefined && program.is(generated.callee, { Effect: ['gen'] }) ? program.next(generated) : undefined;
-    const launched = assembled !== undefined && program.is(assembled.callee, { Layer: ['unwrap'] }) ? program.next(assembled.node) : undefined;
-    return boundary?.type === 'CallExpression' || program.is(launched?.callee, ROOTS);
+    const generator = Node.owner(boundary, 'CallExpression', 'arguments');
+    const unwrapStep = generator !== undefined && program.is(generator.callee, { Effect: ['gen'] }) ? program.next(generator) : undefined;
+    const rootStep = unwrapStep !== undefined && program.is(unwrapStep.callee, { Layer: ['unwrap'] }) ? program.next(unwrapStep.node) : undefined;
+    return boundary?.type === 'CallExpression' || program.is(rootStep?.callee, ROOTS);
 };
 
-const imported = (program: Program, node: Node): string | undefined => {
+const importedName = (program: Program, node: Node): string | undefined => {
     const { type, node: specifier } = (node?.type === 'Identifier' ? program.definition(node) : undefined) ?? {};
     return type === 'ImportBinding' && specifier?.type === 'ImportSpecifier' && program.member(node) === undefined ? Node.name(specifier.imported) : undefined;
 };
@@ -79,7 +79,7 @@ const resources = defineRules(import.meta.url, {
             const argument = Node.as(acquire, 'CallExpression')?.arguments[0];
             const isHeld = program.is(callee, { Effect: ['succeed'] });
             const callback = program.is(callee, { Effect: ['promise', 'sync', 'try', 'tryPromise'] }) ? program.origin(program.property(argument, 'try') ?? argument) : undefined;
-            const value = isHeld ? argument : Node.returned(callback);
+            const value = isHeld ? argument : Node.returnValue(callback);
             const origin = program.origin(value);
             const isOutside = callback !== undefined && origin !== undefined && !Node.contains(callback, origin);
             const isEscaping = call !== undefined && value === origin && !program.uses(call).some((use) => program.is(Node.owner(use, 'CallExpression', 'arguments')?.callee, ACQUIRE));
@@ -99,12 +99,12 @@ const resources = defineRules(import.meta.url, {
             const node = Node.call(member) ?? member;
             const isEffect = program.is(member, { Effect: ['cached'] });
             const next = program.next(node);
-            const made = Node.owner(program.result(node), 'YieldExpression', 'argument');
-            const [read, ...others] = program.reads(program.bound(made));
+            const step = Node.owner(program.result(node), 'YieldExpression', 'argument');
+            const [read, ...others] = program.reads(program.binding(step));
             const get = read === undefined || isEffect ? undefined : program.next(read);
             const lookup = get !== undefined && program.is(get.callee, { Cache: ['get'] }) ? program.result(get.node) : undefined;
             const use = isEffect ? read : lookup;
-            const block = made && Node.closest(made, Node.is('BlockStatement'));
+            const block = step && Node.closest(step, Node.is('BlockStatement'));
             const isOnce = others.length === 0 && block !== undefined && isLastRead(use) && use !== undefined && Node.closest(use, Node.is('BlockStatement')) === block;
             return (isOnce || (isEffect && program.is(next?.callee, { Effect: ['flatten'] }))) && { node, messageId: 'single', to: Template.rewrite(program, next?.node, { 'Effect.flatten(Effect.cached($effect))': '$effect' }) };
         },
@@ -116,7 +116,7 @@ const resources = defineRules(import.meta.url, {
         check: {
             PropertyDefinition: (node, program) => {
                 const owner = node.static ? node.parent.parent : undefined;
-                const value = Node.as(node.value?.type === 'ArrowFunctionExpression' && node.value.params.length === 0 ? Node.returned(node.value) : node.value, 'MemberExpression');
+                const value = Node.as(node.value?.type === 'ArrowFunctionExpression' && node.value.params.length === 0 ? Node.returnValue(node.value) : node.value, 'MemberExpression');
                 const live = Node.key(value) ?? '';
                 const isOwn = value?.object.type === 'ThisExpression' || (value?.object.type === 'Identifier' && program.definition(value.object)?.node === owner);
                 const entry = Node.isClass(owner) && isOwn ? owner.body.body.find((field) => field.type === 'PropertyDefinition' && field.static && field !== node && Node.key(field) === live) : undefined;
@@ -129,7 +129,7 @@ const resources = defineRules(import.meta.url, {
             const call = Node.call(member);
             const value = call?.arguments.length === 1 ? Node.call(call)?.arguments[0] : call?.arguments.at(-1);
             const constructor = program.is(member, { Layer: ['sync'] }) ? value : Node.as(value, 'CallExpression')?.callee;
-            const factory = imported(program, constructor) ?? '';
+            const factory = importedName(program, constructor) ?? '';
             const declaration = program.definition(constructor)?.node.parent;
             const isSibling = declaration?.type === 'ImportDeclaration' && /^(?:\.\.?|#)\//v.test(declaration.source.value);
             const isMade = /^make[A-Z]/v.test(factory) && isSibling && !/\.(?:spec|test)\.[cm]?[jt]sx?$/v.test(filename) && !isRoot(program, member);

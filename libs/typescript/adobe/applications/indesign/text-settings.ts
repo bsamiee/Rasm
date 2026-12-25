@@ -158,12 +158,12 @@ const glyphs = Schema.Struct({
                 position: findMember(POSITIONS, (row) => row.position === position && row.tags.every(isFlagged(features)), `No position member for ${position}`),
                 otfFigureStyle: findMember(FIGURE_STYLES, (tags) => tags.every(isFlagged(features)), 'No otfFigureStyle member for the chosen features'),
             });
-            return Effect.map(members, (found) => {
-                const covered = new Set<string>([...stylisticSets, ...Record.values(FEATURE_FLAGS), ...CAPITALIZATIONS[found.capitalization].tags, ...POSITIONS[found.position].tags, ...FIGURE_STYLES[found.otfFigureStyle]]);
+            return Effect.map(members, (glyphMembers) => {
+                const covered = new Set<string>([...stylisticSets, ...Record.values(FEATURE_FLAGS), ...CAPITALIZATIONS[glyphMembers.capitalization].tags, ...POSITIONS[glyphMembers.position].tags, ...FIGURE_STYLES[glyphMembers.otfFigureStyle]]);
                 return {
                     otfStylisticSets: Number.sumAll(stylisticSets.map((tag, bit) => Number.Number(isFlagged(features)(tag)) * 2 ** bit)),
                     ...Record.map(FEATURE_FLAGS, isFlagged(features)),
-                    ...found,
+                    ...glyphMembers,
                     ...Record.getSomes({ opentypeFeatures: Option.liftPredicate(Record.toEntries(Record.filter(features, (_, tag) => !covered.has(tag))), Array.isReadonlyArrayNonEmpty) }),
                 };
             });
@@ -235,11 +235,11 @@ class TextSettings extends Schema.Class<TextSettings, { readonly brand: unique s
     static readonly encodeDeltas = Schema.encodeEffect(Schema.Struct({ kerning: thousandths, tracking: thousandths, baselineShift: Schema.Finite, marks }));
     static readonly decodeIncrement = Schema.decodeEffect(thousandths);
     static readonly AlignmentContext = AlignmentContext;
-    static readonly mergeGlyphs = (held: Glyphs, change: typeof CharacterStyle.Partial.Type, merged: Glyphs): Glyphs => {
+    static readonly mergeGlyphs = (current: Glyphs, change: typeof CharacterStyle.Partial.Type, merged: Glyphs): Glyphs => {
         const mentioned = Struct.keys(change.features ?? {});
         const caps = !('caps' in change) && CAPS.some(({ tags }) => tags.some((tag) => mentioned.includes(tag))) ? (CAPS.find(({ tags }) => tags.every(isFlagged(merged.features)))?.caps ?? 'normal') : merged.caps;
-        const replaced = new Set<string>([...(caps === held.caps ? [] : CAPS.flatMap(({ tags }) => tags)), ...(merged.position === held.position ? [] : Record.values(POSITIONS).flatMap(({ tags }) => tags))].filter((tag) => !mentioned.includes(tag)));
-        const added = caps === held.caps ? [] : CAPS.filter((small) => small.caps === caps).flatMap(({ tags }) => tags);
+        const replaced = new Set<string>([...(caps === current.caps ? [] : CAPS.flatMap(({ tags }) => tags)), ...(merged.position === current.position ? [] : Record.values(POSITIONS).flatMap(({ tags }) => tags))].filter((tag) => !mentioned.includes(tag)));
+        const added = caps === current.caps ? [] : CAPS.filter((small) => small.caps === caps).flatMap(({ tags }) => tags);
         return { ...merged, caps, features: { ...Record.filter(merged.features, (_, tag) => !replaced.has(tag)), ...Record.fromIterableWith(added, (tag) => [tag, 1]) } };
     };
     static readonly codecFor = (context: typeof AlignmentContext.Type) => sections(context);

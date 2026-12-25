@@ -20,11 +20,10 @@ public sealed class NamedViewsTests(Fixtures fixtures) {
     private static readonly Size s_tall = new(320, 480);
 
     private static IO<(RhinoView View, NamedViewRestore Restore)> Saved(RhinoDoc doc)
-        => from wide in RhinoHost.View(doc, "Wide", DefinedViewportProjection.Perspective, s_wide)
+        => from name in IO.lift(StateName.Validated(nameof(NamedViewsTests)))
+           from stored in RhinoHost.View(doc, "Wide", DefinedViewportProjection.Perspective, s_wide)
+               .Bind(wide => NamedStates.Apply(doc, [new NamedViewState(name, new ViewportTarget.Serial(wide.RuntimeSerialNumber))])).Bracket()
            from tall in RhinoHost.View(doc, "Tall", DefinedViewportProjection.Perspective, s_tall)
-           from sized in IO.lift(() => Viewports.Resize(wide, s_wide).Bind(_ => Viewports.Resize(tall, s_tall)))
-           let name = StateName.Validated(nameof(NamedViewsTests)).ThrowIfFail()
-           from stored in NamedStates.Apply(doc, [new NamedViewState(name, new ViewportTarget.Serial(wide.RuntimeSerialNumber))])
            select (tall, new NamedViewRestore(name, new ViewportSet.One(new ViewportTarget.Serial(tall.RuntimeSerialNumber)), new RestorePacing.Immediate(MatchAspect: true)));
 
     [Fact]

@@ -140,7 +140,7 @@ const watchFibers = Effect.fnUntraced(function* (quietFor: Duration.Input) {
     return Supervisor.layer(diagnostics);
 }, Layer.unwrap);
 
-const reportEnd = Effect.fnUntraced(function* (path: Option.Option<string>, refused: SharedOptions['refused']) {
+const reportEnd = Effect.fnUntraced(function* (path: Option.Option<string>, invalidSettings: SharedOptions['invalidSettings']) {
     const [services, { flush }] = yield* Effect.all([Effect.context<never>(), OtlpExporter.Flusher]);
     const report = { compact: true, excludeEnv: true, reportOnFatalError: true, reportOnUncaughtException: true, ...Option.match(path, { onNone: () => ({ filename: 'stderr' }), onSome: (logPath) => ({ directory: dirname(logPath), filename: `${parse(logPath).name}.report.json` }) }) };
     const previousReport = Struct.pick(process.report, Struct.keys(report));
@@ -149,10 +149,10 @@ const reportEnd = Effect.fnUntraced(function* (path: Option.Option<string>, refu
         process.removeListener('uncaughtExceptionMonitor', logUncaught).removeListener('uncaughtException', endAfterExport);
     };
     const endAfterExport = (error: Error) => {
-        Array.liftPredicate(() => process.listenerCount('uncaughtException') === 1)(error).forEach((lost) => {
+        Array.liftPredicate(() => process.listenerCount('uncaughtException') === 1)(error).forEach((uncaught) => {
             Effect.runCallbackWith(services)(flush.pipe(Effect.andThen(Effect.sync(detach)), Effect.andThen(Effect.yieldNow)), {
                 onExit: () => {
-                    throw lost;
+                    throw uncaught;
                 },
             });
         });
@@ -180,11 +180,11 @@ const reportEnd = Effect.fnUntraced(function* (path: Option.Option<string>, refu
         ),
     );
     yield* Effect.addFinalizer((exit) => (exit.pipe(Exit.getCause, Option.exists(Cause.hasInterruptsOnly)) ? Effect.logInfo('process interrupted') : Effect.void));
-    yield* LogRecord.warnRefused(refused);
+    yield* LogRecord.warnInvalidSettings(invalidSettings);
 });
 
 const start = Effect.fnUntraced(function* <R>(options: NodeOptions, systemLog: (serviceName: string, record: ReturnType<typeof LogRecord.make>) => Layer.Layer<never, never, R>): Effect.fn.Return<Layer.Layer<OtlpExporter.Flusher, never, HttpClient.HttpClient | SystemStatistics | R>> {
-    const { resource, file, exporters, metrics, quietFor, refused, shutdownTimeout = '500 millis', ...shared } = options;
+    const { resource, file, exporters, metrics, quietFor, invalidSettings, shutdownTimeout = '500 millis', ...shared } = options;
     const { serviceName } = resource;
     const { path: configuredPath, whileExported = false, ...rotation } = file ?? {};
     const isWritten = file !== undefined && (whileExported || !(yield* Telemetry.isExported('LOGS', options)));
@@ -192,15 +192,9 @@ const start = Effect.fnUntraced(function* <R>(options: NodeOptions, systemLog: (
     const record = LogRecord.make({ ...resource, attributes: { [ATTR_PROCESS_PID]: process.pid, ...resource.attributes } });
     const json = Logger.map(record, Formatter.formatJson);
     const pretty = Logger.consolePrettyTty();
-    const terminal = process.stderr.isTTY
-        ? [
-              Logger.make((entry: Logger.Options<unknown>) => {
-                  Array.liftPredicate(({ logLevel }: Logger.Options<unknown>) => LogLevel.isGreaterThanOrEqualTo(logLevel, 'Warn'))(entry).forEach(pretty.log);
-              }),
-          ]
-        : [];
+    const terminal = process.stderr.isTTY ? [Logger.make((entry: Logger.Options<unknown>) => (LogLevel.isGreaterThanOrEqualTo(entry.logLevel, 'Warn') ? pretty.log(entry) : undefined))] : [];
     const loggers = options.loggers ?? (file === undefined ? [Logger.withConsoleError(json)] : [...Option.toArray(path).map((logPath) => RotatingFile.toLogger(json, logPath, rotation)), ...terminal]);
-    return Layer.effectDiscard(reportEnd(path, refused)).pipe(
+    return Layer.effectDiscard(reportEnd(path, invalidSettings)).pipe(
         Layer.provideMerge(quietFor === undefined ? Layer.empty : watchFibers(quietFor)),
         Layer.provideMerge(systemLog(serviceName, record)),
         Layer.provideMerge(
@@ -233,15 +227,15 @@ const NodeTelemetry = {
             backups: LogRecord.setting('backups', (name) => Config.schema(RotatingFile.Backups, name)),
         }).pipe(
             Config.map(({ shared, target, size, age, backups }) => {
-                const rotatedFile = { ...file, size: size.stated ?? file?.size, age: age.stated ?? file?.age, backups: backups.stated ?? file?.backups };
+                const rotatedFile = { ...file, size: size.value ?? file?.size, age: age.value ?? file?.age, backups: backups.value ?? file?.backups };
                 return {
                     ...shared,
-                    ...Match.value(target.stated).pipe(
+                    ...Match.value(target.value).pipe(
                         Match.when('file', () => ({ file: { ...rotatedFile, whileExported: true } })),
                         Match.when('stderr', Function.constant({})),
                         Match.orElse(() => (file === undefined ? { loggers } : { file: rotatedFile })),
                     ),
-                    refused: [shared, target, size, age, backups].flatMap(Struct.get('refused')),
+                    invalidSettings: [shared, target, size, age, backups].flatMap(Struct.get('invalidSettings')),
                 };
             }),
         ),

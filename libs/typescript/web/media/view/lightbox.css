@@ -1,17 +1,17 @@
 /* --- [COMPONENTS] ------------------------------------------------------------------- */
 
 @layer components {
-    [part~='Lightbox-root'] { display: grid; grid-template-rows: minmax(0, 1fr) auto auto; gap: var(--space-2xs); min-block-size: 0; }
+    .part-Lightbox-root { display: grid; grid-template-rows: minmax(0, 1fr) auto auto; gap: var(--space-2xs); min-block-size: 0; }
 
-    [part~='Lightbox-viewport'] img { display: block; inline-size: 100%; block-size: 100%; object-fit: contain; background-size: contain; }
+    .part-Lightbox-viewport img { display: block; inline-size: 100%; block-size: 100%; object-fit: contain; background-size: contain; }
 
-    [part~='Lightbox-slide'] { display: grid; min-block-size: 0; translate: var(--swipe-movement-x, 0) var(--swipe-movement-y, 0); transition: translate var(--motion-spatial); }
+    .part-Lightbox-slide { display: grid; min-block-size: 0; translate: var(--swipe-movement-x, 0) var(--swipe-movement-y, 0); transition: translate var(--motion-spatial); }
 
-    :root:active-view-transition [data-ending-style] [part~='Lightbox-viewport'] { visibility: hidden; }
+    :root:active-view-transition [data-ending-style] .part-Lightbox-viewport { visibility: hidden; }
 
-    [part~='Lightbox-filmstrip'] { min-inline-size: 0; }
+    .part-Lightbox-filmstrip { min-inline-size: 0; }
 
-    [part~='Lightbox-thumbnail'] {
+    .part-Lightbox-thumbnail {
         aspect-ratio: 3 / 2;
         overflow: clip;
         border: 1px solid var(--color-separator-strong);
@@ -21,10 +21,10 @@
 
         img { display: block; inline-size: 100%; block-size: 100%; object-fit: cover; }
 
-        [part~='LoadState-failure'] { display: grid; place-content: center; block-size: 100%; }
+        .part-LoadState-failure { display: grid; place-content: center; block-size: 100%; }
     }
 
-    [part~='Lightbox-controls'] {
+    .part-Lightbox-controls {
         display: flex;
         flex-wrap: wrap;
         gap: var(--space-2xs);

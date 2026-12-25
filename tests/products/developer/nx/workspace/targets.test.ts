@@ -1,8 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import plugin from '@rasm/nx-workspace';
-import { clean } from '@rasm/nx/executors/clean/executor';
-import { upgrade } from '@rasm/nx/executors/upgrade/executor';
+import { cleanExecutor } from '@rasm/nx/executors/clean/executor';
+import { upgradeExecutor } from '@rasm/nx/executors/upgrade/executor';
 import { Workspace } from '@rasm/testing-nx/workspace';
 import { Formatter } from 'effect';
 import { describe, expect, vi } from 'vitest';
@@ -17,7 +17,7 @@ const test = Workspace.it
     .extend('inferred', ({ workspace }) => {
         workspace.install(import.meta.resolve('@rasm/nx/package.json')).write({ 'nx.json': '{}' });
         const graph = (files: Parameters<typeof workspace.write>[0]) => workspace.write(files).graph(plugin);
-        return { graph, read: (file: string) => readFileSync(join(workspace.root, file), 'utf-8'), upgrade: async (files: Parameters<typeof graph>[0], dryRun = false) => workspace.execute(upgrade, { graph: await graph(files), project: 'repo', target: 'upgrade' }, { dryRun }) };
+        return { graph, read: (file: string) => readFileSync(join(workspace.root, file), 'utf-8'), upgrade: async (files: Parameters<typeof graph>[0], dryRun = false) => workspace.execute(upgradeExecutor, { graph: await graph(files), project: 'repo', target: 'upgrade' }, { dryRun }) };
     });
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -33,7 +33,7 @@ describe('clean target', () => {
         vi.stubEnv('CACHE_DIR', join(workspace.root, 'cache'));
         const graph = await inferred.graph({ '.gitignore': 'artifacts/\ncache/\n', ...manifests, 'artifacts/archive.zip': '', 'cache/entry.bin': '' });
 
-        await workspace.execute(clean, { graph, project: 'repo', target: 'clean', configuration });
+        await workspace.execute(cleanExecutor, { graph, project: 'repo', target: 'clean', configuration });
 
         expect([...workspace.files('node_modules', '.cache', '.gitignore', 'nx.json', ...Object.keys(manifests))].toSorted()).toStrictEqual(['artifacts/archive.zip', 'cache/entry.bin']);
     });

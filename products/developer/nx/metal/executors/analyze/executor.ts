@@ -27,8 +27,8 @@ const INSPECTION = hashFile(fileURLToPath(import.meta.resolve('#/executors/analy
 
 const Group = Schema.Struct({
     units: Schema.NonEmptyArray(Schema.String).annotate({ description: 'Workspace-relative .metal translation units to compile and analyze' }),
-    includes: executor.defaulted(Schema.Array(Schema.String), [], 'Workspace-relative include search directories passed as -I'),
-    pkgConfig: executor.defaulted(Schema.Array(Schema.NonEmptyString), [], 'pkg-config modules supplying system header and framework search paths'),
+    includes: executor.withDefault(Schema.Array(Schema.String), [], 'Workspace-relative include search directories passed as -I'),
+    pkgConfig: executor.withDefault(Schema.Array(Schema.NonEmptyString), [], 'pkg-config modules supplying system header and framework search paths'),
 });
 const Findings = Schema.Array(Schema.Struct({ key: Schema.String, text: Schema.String, headroom: Schema.Finite }));
 
@@ -92,11 +92,11 @@ const analysis = Effect.fnUntraced(function* (root: string) {
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-const analyze = executor.batch(
+const analyzeExecutor = executor.batch(
     Schema.Struct({
         config: Schema.NonEmptyString.annotate({ description: 'Metal compiler and static analyzer configuration file relative to the workspace root' }),
         groups: Schema.NonEmptyArray(Group).annotate({ description: 'Shader translation unit groups analyzed with their include paths' }),
-        instructions: executor.defaulted(Schema.Finite, REFRESH_INSTRUCTIONS, 'Most instructions one thread may run, by default what it issues in one 60 Hz refresh at the 1.278 GHz of an M1 GPU'),
+        instructions: executor.withDefault(Schema.Finite, REFRESH_INSTRUCTIONS, 'Most instructions one thread may run, by default what it issues in one 60 Hz refresh at the 1.278 GHz of an M1 GPU'),
         owners: Schema.optionalKey(Schema.NonEmptyString).annotate({
             description: 'JSON object of owner to path pattern, the first match owning a file. Runs on, checking a snapshot of each new state of the checkout with clangd beside the shaders, and writes the findings of each owner to found/<owner>.md beside this file',
         }),
@@ -168,4 +168,4 @@ const analyze = executor.batch(
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { analyze };
+export { analyzeExecutor };

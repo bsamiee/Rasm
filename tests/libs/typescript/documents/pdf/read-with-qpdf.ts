@@ -21,14 +21,14 @@ const readWithQpdf = Effect.fnUntraced(function* (source: PdfDocument | Uint8Arr
         qpdf: [, objects],
         ...sections
     } = yield* Effect.flatMap(run('--json=2'), decodeReport);
-    const object = (key: string) => Option.map(Record.get(objects, key), (held) => ('value' in held ? held.value : held.stream.dict));
+    const object = (key: string) => Option.map(Record.get(objects, key), (entry) => ('value' in entry ? entry.value : entry.stream.dict));
     return (...path: readonly (string | number)[]): unknown =>
         path.reduce<unknown>(
             (owner, key) => {
-                const held = Predicate.hasProperty(owner, key) ? owner[key] : undefined;
-                return Option.liftPredicate(held, Predicate.isString).pipe(
+                const value = Predicate.hasProperty(owner, key) ? owner[key] : undefined;
+                return Option.liftPredicate(value, Predicate.isString).pipe(
                     Option.flatMap((reference) => object(`obj:${reference}`)),
-                    Option.getOrElse(() => held),
+                    Option.getOrElse(() => value),
                 );
             },
             { ...sections, trailer: Option.getOrUndefined(object('trailer')) },

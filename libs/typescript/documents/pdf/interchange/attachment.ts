@@ -2,8 +2,8 @@ import { Array, ByteSize, DateTime, Effect, Option, Record, Schema, Struct } fro
 import type { PDFDocument, PDFObject } from 'mupdf';
 import { MIMEType } from 'whatwg-mimetype';
 import type { PdfDocument } from '#/document';
-import { PdfObject } from '#/engines/object';
 import { PdfError } from '#/errors';
+import { PdfObject } from '#/object';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -39,8 +39,8 @@ class Attachment extends Schema.Class<Attachment, { readonly brand: unique symbo
                             size: ByteSize.bytes(size.isNumber() ? size.asNumber() : own(stream.readStream()).getLength()),
                             ...(!stream.get('Params', 'CreationDate').isNull() && { created: DateTime.fromDateUnsafe(creationDate) }),
                             ...(!stream.get('Params', 'ModDate').isNull() && { modified: DateTime.fromDateUnsafe(modificationDate) }),
-                            ...Option.match(PdfObject.text(specification.get('Desc')), { onNone: () => ({}), onSome: (description) => ({ description }) }),
-                            ...Option.match(decodeRelationship(specification.get('AFRelationship').asName()), { onNone: () => ({}), onSome: (relationship) => ({ relationship }) }),
+                            ...Record.getSomes({ description: PdfObject.text(specification.get('Desc')) }),
+                            ...Record.getSomes({ relationship: decodeRelationship(specification.get('AFRelationship').asName()) }),
                         });
                     }),
             ),
@@ -82,7 +82,7 @@ class Attachment extends Schema.Class<Attachment, { readonly brand: unique symbo
         document.use('portfolio', (pdf) =>
             Option.map(
                 Option.liftPredicate(pdf.getTrailer().get('Root', 'Collection'), (collection) => collection.isDictionary()),
-                (collection): typeof Portfolio.Type => ({ view: Struct.keys(VIEWS).find((view) => VIEWS[view] === collection.get('View').asName()) ?? 'Details', ...Option.match(PdfObject.text(collection.get('D')), { onNone: () => ({}), onSome: (initial) => ({ initial }) }) }),
+                (collection): typeof Portfolio.Type => ({ view: Struct.keys(VIEWS).find((view) => VIEWS[view] === collection.get('View').asName()) ?? 'Details', ...Record.getSomes({ initial: PdfObject.text(collection.get('D')) }) }),
             ),
         ),
     );
@@ -115,8 +115,8 @@ const decodeRelationship = Schema.decodeUnknownOption(Relationship);
 
 const withdraw = (pdf: PDFDocument, name: string): readonly PDFObject[] => {
     const catalog = pdf.getTrailer().get('Root');
-    const held = Option.toArray(Record.get(pdf.getEmbeddedFiles(), name));
-    held.forEach((specification) => {
+    const specifications = Option.toArray(Record.get(pdf.getEmbeddedFiles(), name));
+    specifications.forEach((specification) => {
         const associated = PdfObject.elements(catalog.get('AF')).filter((file) => !PdfObject.isSame(file, specification));
         catalog.delete('AF');
         PdfObject.put(catalog, associated.length > 0 ? { AF: associated } : {});
@@ -126,7 +126,7 @@ const withdraw = (pdf: PDFDocument, name: string): readonly PDFObject[] => {
                 collection.delete('D');
             });
     });
-    return held;
+    return specifications;
 };
 
 // --- [EXPORTS] -------------------------------------------------------------------------

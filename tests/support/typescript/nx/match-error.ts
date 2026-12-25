@@ -8,12 +8,12 @@ const isCaused = Schema.is(Schema.Struct({ cause: Schema.Unknown }));
 const isStated = Schema.is(Schema.Struct({ message: Schema.String }));
 
 const causes = (error: unknown): readonly object[] => {
-    const seen = new WeakSet<object>();
+    const visited = new WeakSet<object>();
     const visit = (value: object): readonly object[] => {
-        seen.add(value);
+        visited.add(value);
         const own = isAggregate(value) ? [] : [value];
         const inner = isAggregate(value) ? value.errors.map((entry) => (isFiled(entry) ? entry[1] : entry)) : [isCaused(value) ? value.cause : undefined];
-        return [...own, ...inner.filter(Predicate.isObject).flatMap((next) => (seen.has(next) ? [] : visit(next)))];
+        return [...own, ...inner.filter(Predicate.isObject).flatMap((next) => (visited.has(next) ? [] : visit(next)))];
     };
     return Predicate.isObject(error) ? visit(error) : [];
 };

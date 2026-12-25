@@ -4,6 +4,7 @@ import { Illustrator } from '@rasm/illustrator/application';
 import { ObjectModelError } from '@rasm/object-model/errors';
 import { Specifier } from '@rasm/object-model/specifier';
 import { SearchError } from '@rasm/search/errors';
+import { illustratorContract } from '@rasm/testing-adobe/contracts/illustrator';
 import { fakeHostObject } from '@rasm/testing-adobe/fake-host-object';
 import type { File } from 'adobe:uxp';
 import { Array, Effect, Option, Path, Struct } from 'effect';
@@ -45,14 +46,14 @@ FakeIllustrator.suite('Illustrator', (it) => {
     );
 
     it.effect.each([
-        { target: '/document[0]/artboard[1]', held: 0 },
-        { target: '/document[1]/pageItem[@uuid="item-b"]', held: 1 },
-        { target: '/document[@fullName="/art/B.ai"]', held: 1 },
+        { target: '/document[0]/artboard[1]', documentIndex: 0 },
+        { target: '/document[1]/pageItem[@uuid="item-b"]', documentIndex: 1 },
+        { target: '/document[@fullName="/art/B.ai"]', documentIndex: 1 },
     ])(
         'resolves the document $target belongs to',
-        Effect.fnUntraced(function* ({ target, held }) {
+        Effect.fnUntraced(function* ({ target, documentIndex }) {
             const { documents } = yield* FakeIllustrator;
-            assert.strictEqual<unknown>(yield* Effect.flatMap(Specifier.parse(target), Illustrator.resolveDocument), documents[held]);
+            assert.strictEqual<unknown>(yield* Effect.flatMap(Specifier.parse(target), Illustrator.resolveDocument), documents[documentIndex]);
         }),
     );
 
@@ -99,7 +100,7 @@ FakeIllustrator.suite('Illustrator', (it) => {
         Effect.fnUntraced(function* ({ target, options, captured }) {
             const { documents } = yield* FakeIllustrator;
             yield* Illustrator.render(yield* Specifier.parse(target), OUTPUT_FILE, options);
-            const captures = Array.flatMap(documents, ({ fullName, imageCapture }) => imageCapture.mock.calls.map(([file, bounds, given]) => ({ file, captured: { document: fullName, bounds, options: given } })));
+            const captures = Array.flatMap(documents, ({ fullName, imageCapture }) => imageCapture.mock.calls.map(([file, bounds, captureOptions]) => ({ file, captured: { document: fullName, bounds, options: captureOptions } })));
             assert.deepStrictEqual<readonly unknown[]>(captures, [{ file: OUTPUT_FILE, captured }]);
         }),
     );
@@ -132,3 +133,7 @@ FakeIllustrator.suite('Illustrator', (it) => {
         }),
     );
 });
+
+// --- [CONTRACT]
+
+illustratorContract.onFake(FakeIllustrator.layer, { execute: Illustrator.execute, state: FakeIllustrator.useSync(({ documents: [, document] }) => ({ document: document.fullName, item: 'item-b' })) });

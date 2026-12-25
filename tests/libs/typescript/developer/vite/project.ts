@@ -27,9 +27,9 @@ const test = it.extend('project', async ({}, { onCleanup }) => {
         add,
         bundle: async (files: Record.ReadonlyRecord<string, string | Uint8Array>, config: InlineConfig) => {
             await add(files);
-            const built = await build(mergeConfig({ configFile: false, root, logLevel: 'silent', build: { write: false, rolldownOptions: { input: join(root, 'entry.js') } } } satisfies InlineConfig, config));
-            assert('output' in built);
-            return built.output;
+            const result = await build(mergeConfig({ configFile: false, root, logLevel: 'silent', build: { write: false, rolldownOptions: { input: join(root, 'entry.js') } } } satisfies InlineConfig, config));
+            assert('output' in result);
+            return result.output;
         },
     };
 });

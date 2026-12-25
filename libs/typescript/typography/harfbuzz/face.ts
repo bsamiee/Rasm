@@ -47,8 +47,8 @@ class Face extends EngineFace {
     }
 
     getNameRecordLanguage(platform: number, language: number): string | undefined {
-        const held = wasm.hb_ot_name_get_record_language(this.ptr, platform, language);
-        return held === 0 ? undefined : language_to_string(held);
+        const pointer = wasm.hb_ot_name_get_record_language(this.ptr, platform, language);
+        return pointer === 0 ? undefined : language_to_string(pointer);
     }
 
     // --- [VARIATIONS]
@@ -76,15 +76,15 @@ class Face extends EngineFace {
     }
 
     opticalSize(): { readonly designSize: number; readonly subfamily: { readonly id: number; readonly nameId: number; readonly rangeStart: number; readonly rangeEnd: number } | undefined } | undefined {
-        return memory.outputs(wasm.hb_ot_layout_get_size_params, [this.ptr], 5, (held) => {
-            const [designSize = 0, id = 0, nameId = 0, rangeStart = 0, rangeEnd = 0] = new Uint32Array(held);
+        return memory.outputs(wasm.hb_ot_layout_get_size_params, [this.ptr], 5, (buffer) => {
+            const [designSize = 0, id = 0, nameId = 0, rangeStart = 0, rangeEnd = 0] = new Uint32Array(buffer);
             return { designSize: designSize / 10, subfamily: id === 0 ? undefined : { id, nameId, rangeStart: rangeStart / 10, rangeEnd: rangeEnd / 10 } };
         });
     }
 
     requiredFeature(table: LayoutTable, script: number, language: number): { readonly index: number; readonly tag: string } | undefined {
-        return memory.outputs(wasm.hb_ot_layout_language_get_required_feature, [this.ptr, Memory.tag(table), script, language], 2, (held) => {
-            const [index = 0, tag = 0] = new Uint32Array(held);
+        return memory.outputs(wasm.hb_ot_layout_language_get_required_feature, [this.ptr, Memory.tag(table), script, language], 2, (buffer) => {
+            const [index = 0, tag = 0] = new Uint32Array(buffer);
             return { index, tag: hb_untag(tag) };
         });
     }

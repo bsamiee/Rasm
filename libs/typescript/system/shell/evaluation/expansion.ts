@@ -8,6 +8,7 @@ import { Parameter } from '#/evaluation/parameter';
 import { Scope } from '#/evaluation/scope';
 import { splitFields } from '#/evaluation/split-fields';
 import type { Dialect } from '#/syntax/dialect';
+import { Tree } from '#/syntax/tree';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -15,6 +16,7 @@ const encoder = new TextEncoder();
 const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 const escapes: Record.ReadonlyRecord<string, string> = { a: '\u0007', b: '\b', e: '\u001B', E: '\u001B', f: '\f', n: '\n', r: '\r', t: '\t', v: '\v', '\\': '\\', "'": "'", '"': '"', '?': '?' };
 const ansi = /\\(?:c(?<caret>[\s\S])|C-(?<chord>[\s\S])|M-(?<meta>[\s\S])|x(?<hex>[\dA-Fa-f]{1,2})|(?<point>[Uu][\dA-Fa-f]+)|(?<octal>[0-7]{1,3})|(?<other>[\s\S]))|(?<plain>[^\\]+|\\$)/gv;
+const spreads: Record.ReadonlyRecord<string, boolean> = { '@': true, '*': false };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -23,7 +25,7 @@ const Token = Data.taggedEnum<Token>();
 
 type Step = readonly [Scope, readonly Token[]];
 type Segments = ReturnType<typeof splitFields>['fields'][number];
-type Role = { readonly braces: boolean; readonly split: boolean; readonly single: boolean; readonly sole: boolean; readonly tilde: boolean; readonly colons: boolean; readonly named: boolean; readonly heredoc: Option.Option<boolean>; readonly glob: Parameters<typeof Field.of>[2] };
+type Role = { readonly braces: boolean; readonly split: boolean; readonly single: boolean; readonly sole: boolean; readonly tilde: boolean; readonly colons: boolean; readonly assigns: boolean; readonly heredoc: Option.Option<boolean>; readonly glob: Parameters<typeof Field.of>[2] };
 type Reading = { readonly split: (node: Word | DblQuoted) => Option.Option<Word>; readonly secret: (part: WordPart) => boolean; readonly programs: ReadonlyMap<Node, readonly string[]> };
 type Frame = Reading & { readonly role: Role; readonly quoted: boolean; readonly result: boolean };
 type Carry = { readonly scope: Scope; readonly value: Parameter; readonly splice: Option.Option<readonly Token[]> };
@@ -42,11 +44,11 @@ class Expansion extends Data.Class<{ readonly fields: readonly Field[]; readonly
             onSome: (alternatives) => {
                 const [after, words] = Array.mapAccum(alternatives, scope.recover(), (from, parts) => {
                     const [to, tokens] = expandParts(parts, from, frame);
-                    const made = role.single ? { fields: [tokens.filter(isWritten)], exact: true } : splitFields(tokens, parts, to);
-                    const drafts: readonly Segments[] = isBraced && made.fields.length === 0 ? [[]] : made.fields;
+                    const splitResult = role.single ? { fields: [tokens.filter(isWritten)], exact: true } : splitFields(tokens, parts, to);
+                    const drafts: readonly Segments[] = isBraced && splitResult.fields.length === 0 ? [[]] : splitResult.fields;
                     const [last, fields] = Array.mapAccum(drafts, to, findCommand(role));
                     const isScattered = isBraced && tokens.some((token) => token._tag === 'Break' || (token._tag === 'Items' && token.items.length > 1));
-                    return [last, { exact: made.exact, isScattered, fields: fields.map((segments) => Field.of(segments, dialect, role.glob)) }] as const;
+                    return [last, { exact: splitResult.exact, isScattered, fields: fields.map((segments) => Field.of(segments, dialect, role.glob)) }] as const;
                 });
                 const { fields, exact: isSettled } = words.some(Struct.get('isScattered')) ? opaque : { fields: words.flatMap(Struct.get('fields')), exact: words.every(Struct.get('exact')) };
                 const exact = isSettled && !fields.some(Struct.get('isPathGlob'));
@@ -59,7 +61,7 @@ class Expansion extends Data.Class<{ readonly fields: readonly Field[]; readonly
 
     static calculate(node: Parameters<typeof calculate>[0], { scope, ...reading }: Reading & { readonly scope: Scope }): Expansion {
         const [after, integer] = measure(node, scope.recover(), { ...reading, role: operand, quoted: false, result: false });
-        const field = Option.match(integer, { onNone: () => Field.unknown(Origin.Arithmetic()), onSome: (known) => Field.known(`${known}`) });
+        const field = Option.match(integer, { onNone: () => Field.unknown(Origin.Arithmetic()), onSome: (value) => Field.known(`${value}`) });
         return new Expansion({ fields: [field], exact: true, errors: after.errors, scope: after.recover() });
     }
 
@@ -88,8 +90,8 @@ class Expansion extends Data.Class<{ readonly fields: readonly Field[]; readonly
 
 // --- [ROLES]
 
-const operand: Role = { braces: false, split: false, single: true, sole: false, tilde: true, colons: false, named: false, heredoc: Option.none(), glob: Option.none() };
-const argument = ({ options, isBash }: Dialect): Role => ({ ...operand, braces: options.braceexpand, split: true, single: false, named: isBash && !options.posix, glob: Option.some('Paths') });
+const operand: Role = { braces: false, split: false, single: true, sole: false, tilde: true, colons: false, assigns: false, heredoc: Option.none(), glob: Option.none() };
+const argument = ({ options, isBash }: Dialect): Role => ({ ...operand, braces: options.braceexpand, split: true, single: false, assigns: isBash && !options.posix, glob: Option.some('Paths') });
 const roles = {
     Operand: () => operand,
     Evaluated: () => operand,
@@ -117,10 +119,10 @@ const isSecret = (token: Token) => token._tag === 'Text' && token.secret;
 const findCommand =
     (role: Role) =>
     (scope: Scope, segments: Segments): readonly [Scope, Segments] => {
-        const written = Array.dropWhile(segments, ({ _tag }) => _tag !== 'Text');
-        const [first] = written;
-        const names = scope.dialect.options.equals && !role.single && first?._tag === 'Text' && first.glob && !first.quoted && first.text.startsWith('=') && (first.text.length > 1 || written.length > 1);
-        const origin = Origin.Command({ name: written.some(isSecret) ? Option.none() : Option.map(spell(written), String.slice(1)) });
+        const commandSegments = Array.dropWhile(segments, ({ _tag }) => _tag !== 'Text');
+        const [first] = commandSegments;
+        const names = scope.dialect.options.equals && !role.single && first?._tag === 'Text' && first.glob && !first.quoted && first.text.startsWith('=') && (first.text.length > 1 || commandSegments.length > 1);
+        const origin = Origin.Command({ name: commandSegments.some(isSecret) ? Option.none() : Option.map(spell(commandSegments), String.slice(1)) });
         return names ? [scope.fail(origin, false), [toUnknown(origin)]] : [scope, segments];
     };
 
@@ -136,7 +138,7 @@ const measure = (node: Parameters<typeof calculate>[0], from: Scope, frame: Fram
         },
         matches: (word, text, current) => Expansion.of(word, { ...frame, role: 'Pattern', scope: current }).matches(text),
     });
-    return Result.match(integer, { onFailure: ({ certain }) => [scope.fail(Origin.Arithmetic(), certain), Option.none()], onSuccess: (known) => [scope, Option.some(known)] });
+    return Result.match(integer, { onFailure: ({ certain }) => [scope.fail(Origin.Arithmetic(), certain), Option.none()], onSuccess: (value) => [scope, Option.some(value)] });
 };
 const refer: (exp: ParamExp, scope: Scope, frame: Frame) => readonly [Scope, Parameter] = Match.fn((...[exp]: Parameters<typeof refer>) => exp).pipe(
     Match.withReturnType<readonly [Scope, Parameter]>(),
@@ -156,8 +158,8 @@ const refer: (exp: ParamExp, scope: Scope, frame: Frame) => readonly [Scope, Par
 const look = (exp: ParamExp, from: Scope, frame: Frame): readonly [Scope, Parameter] => {
     const { isZsh } = from.dialect;
     const [scope, base] = refer(exp, from, frame);
-    const [mark, ...others] = exp.index?.type === 'Word' ? exp.index.parts : [];
-    const spread = mark?.type === 'Lit' && others.length === 0 && (mark.value === '@' || mark.value === '*') ? Option.some(mark.value === '@') : Option.none();
+    const mark = exp.index?.type === 'Word' ? Tree.literal(exp.index) : Option.none();
+    const spread = Option.flatMap(mark, (text) => Record.get(spreads, text));
     const whole = Scope.identifier.test(nameOf(exp)) && !isZsh ? base.first() : base;
     const readIndexed = (): readonly [Scope, Parameter] => {
         const [next, position] = measure(exp.index, scope, frame);
@@ -179,21 +181,21 @@ const demand =
     (certain: boolean): Operator =>
     ({ value, scope, splice }, { name }) => ({ value: value.toUnknown(), scope: scope.fail(variableOrigin(name), certain), splice });
 const substitute =
-    (given: boolean): Operator =>
+    (usesWord: boolean): Operator =>
     ({ value, scope }, { exp, isPlain }, frame) => {
-        const [next, tokens] = given ? expandParts(exp.exp?.word?.parts ?? [], scope, { ...frame, result: true }) : [scope, []];
-        const empty = given ? Token.Text({ text: '', quoted: frame.quoted, split: false, glob: false, secret: false }) : emit('', scope, frame, exp);
-        const spelled = splits(scope.dialect, frame, exp) ? value.toUnknown({ list: true }) : value.set(spell(tokens));
-        return isPlain ? { value, scope: next, splice: Option.some(tokens.length === 0 ? [empty] : tokens) } : { value: spelled, scope: next, splice: Option.none() };
+        const [next, tokens] = usesWord ? expandParts(exp.exp?.word?.parts ?? [], scope, { ...frame, result: true }) : [scope, []];
+        const empty = usesWord ? Token.Text({ text: '', quoted: frame.quoted, split: false, glob: false, secret: false }) : emit('', scope, frame, exp);
+        const replacementValue = splits(scope.dialect, frame, exp) ? value.toUnknown({ list: true }) : value.set(spell(tokens));
+        return isPlain ? { value, scope: next, splice: Option.some(tokens.length === 0 ? [empty] : tokens) } : { value: replacementValue, scope: next, splice: Option.none() };
     };
 const assign: Operator = ({ value, scope, splice }, { exp, name }, frame) => {
     const [next, tokens] = expandWord(exp.exp?.word, scope, frame);
-    const spelled = spell(tokens);
+    const text = spell(tokens);
     const isNamed = Scope.identifier.test(name);
     const isWhole = isNamed && exp.index === null;
-    const written = isWhole ? Parameter.from(spelled, value.origins) : next.get(name).toUnknown({ list: true });
+    const parameter = isWhole ? Parameter.from(text, value.origins) : next.get(name).toUnknown({ list: true });
     const unnamed = next.dialect.isZsh ? next.withPositional(Option.none()) : next.fail(variableOrigin(name), true);
-    return { value: value.set(isWhole ? spelled : Option.none()), scope: isNamed ? next.set(name, written) : unnamed, splice };
+    return { value: value.set(isWhole ? text : Option.none()), scope: isNamed ? next.set(name, parameter) : unnamed, splice };
 };
 const test =
     (colon: boolean, { empty = keep, full = keep, doubtful = forget }: { readonly empty?: Operator; readonly full?: Operator; readonly doubtful?: Operator }): Operator =>
@@ -258,10 +260,10 @@ const replace: Operator = (carry, { exp: { repl } }, frame) => {
 const resolve = (exp: ParamExp, from: Scope, frame: Frame, trail: readonly string[] = []): Carry => {
     const letters = [...exp.modifiers.map(({ value }) => value), ...trail];
     const flags = exp.flags?.value ?? '';
-    const [scope, found] = look(exp, from, frame);
+    const [scope, parameter] = look(exp, from, frame);
     const target = { exp, name: nameOf(exp), isPlain: letters.length === 0 && flags === '' && !exp.length && exp.slice === null && exp.repl === null };
     const steps = [...(exp.exp === null ? [] : [operators[exp.exp.op]]), ...(exp.slice === null ? [] : [slice]), ...(exp.repl === null ? [] : [replace])];
-    const carry = steps.reduce<Carry>((carried, step) => step(carried, target, frame), { scope, value: exp.isSet ? found.exists(scope.dialect) : found, splice: Option.none() });
+    const carry = steps.reduce<Carry>((carried, step) => step(carried, target, frame), { scope, value: exp.isSet ? parameter.exists(scope.dialect) : parameter, splice: Option.none() });
     const modified = letters.reduce((value, letter) => value.modify(letter, carry.scope.get('PWD').text), carry.value);
     const measured = exp.length ? modified.measure() : modified;
     const isPartial = exp.width || exp.rcExpand === 1 || exp.subscripts.length > 0 || (exp.names !== ParNamesOperator.None && !exp.excl);
@@ -272,7 +274,7 @@ const render = ({ scope, value }: Carry, exp: ParamExp, frame: Frame): Step => {
     const { role, quoted } = frame;
     const { dialect } = scope;
     const { items, list, spread, origins } = value;
-    const isUnset = Option.exists(items, (known) => !list && known.length === 0);
+    const isUnset = Option.exists(items, (texts) => !list && texts.length === 0);
     const separator = spread && role.single && dialect.isBash ? Option.some(' ') : Option.map(scope.separators, (characters) => characters.charAt(0));
     const join = (texts: readonly string[], write: (text: string) => Token) => [Option.match(separator, { onNone: () => toUnknown(variableOrigin('IFS')), onSome: (by) => write(texts.join(by)) })];
     const show = (text: string): Token => emit(text, scope, frame, exp);
@@ -292,41 +294,41 @@ const render = ({ scope, value }: Carry, exp: ParamExp, frame: Frame): Step => {
 // --- [QUOTES]
 
 const control = (character: string) => (character === '?' ? 0x7f : (character.codePointAt(0) ?? 0) & 0x1f);
-const forms: Record.ReadonlyRecord<string, (written: string, dialect: Dialect) => Option.Option<string | readonly number[]>> = {
+const forms: Record.ReadonlyRecord<string, (source: string, dialect: Dialect) => Option.Option<string | readonly number[]>> = {
     plain: Option.some,
-    caret: (written, { isZsh }) => Option.some(isZsh ? `c${written}` : [control(written)]),
-    chord: (written, { isZsh }) => Option.some(isZsh ? [control(written)] : `\\C-${written}`),
-    meta: (written, { isZsh }) => Option.some(isZsh ? [0x80 + ((written.codePointAt(0) ?? 0) & 0x7f)] : `\\M-${written}`),
-    hex: (written) => Option.some([Number.parseInt(written, 16)]),
-    octal: (written) => Option.some([Number.parseInt(written, 8) & 0xff]),
-    point: (written, dialect) => {
-        const digits = written.slice(1, written.startsWith('u') ? 5 : 9);
+    caret: (source, { isZsh }) => Option.some(isZsh ? `c${source}` : [control(source)]),
+    chord: (source, { isZsh }) => Option.some(isZsh ? [control(source)] : `\\C-${source}`),
+    meta: (source, { isZsh }) => Option.some(isZsh ? [0x80 + ((source.codePointAt(0) ?? 0) & 0x7f)] : `\\M-${source}`),
+    hex: (source) => Option.some([Number.parseInt(source, 16)]),
+    octal: (source) => Option.some([Number.parseInt(source, 8) & 0xff]),
+    point: (source, dialect) => {
+        const digits = source.slice(1, source.startsWith('u') ? 5 : 9);
         const code = Number.parseInt(digits, 16);
-        const rest = written.slice(1 + digits.length);
-        const spelled = code < 0x1_00_00 ? `u${code.toString(16).toUpperCase().padStart(4, '0')}` : `U${code.toString(16).toUpperCase().padStart(8, '0')}`;
+        const rest = source.slice(1 + digits.length);
+        const escapeCode = code < 0x1_00_00 ? `u${code.toString(16).toUpperCase().padStart(4, '0')}` : `U${code.toString(16).toUpperCase().padStart(8, '0')}`;
         const character = Option.filter(Option.liftThrowable(globalThis.String.fromCodePoint)(code), String.isWellFormed);
-        return Match.value({ known: dialect.supports('unicode'), converts: code <= 0x7f || dialect.supports('nonAsciiUnicode'), literalUnicode: dialect.supports('literalUnicode') }).pipe(
+        return Match.value({ isUnicode: dialect.supports('unicode'), converts: code <= 0x7f || dialect.supports('nonAsciiUnicode'), literalUnicode: dialect.supports('literalUnicode') }).pipe(
             Match.withReturnType<Option.Option<string | readonly number[]>>(),
-            Match.when({ known: false }, () => Option.some(`\\${written}`)),
+            Match.when({ isUnicode: false }, () => Option.some(`\\${source}`)),
             Match.when({ converts: true }, () => Option.some(Option.match(character, { onNone: () => [0xff], onSome: (text) => `${text}${rest}` }))),
-            Match.when({ literalUnicode: true }, () => (dialect.isZsh ? Option.none() : Option.some(`\\${spelled}${rest}`))),
+            Match.when({ literalUnicode: true }, () => (dialect.isZsh ? Option.none() : Option.some(`\\${escapeCode}${rest}`))),
             Match.orElse(() => Option.some([0xff])),
         );
     },
-    other: (written, { isZsh }) => Option.some(escapes[written] ?? (isZsh ? written : `\\${written}`)),
+    other: (source, { isZsh }) => Option.some(escapes[source] ?? (isZsh ? source : `\\${source}`)),
 };
 const decode = (value: string, scope: Scope, secret: boolean): Step => {
     const { dialect } = scope;
     const units = Array.fromIterable(value.matchAll(ansi)).flatMap(({ groups }: { readonly groups?: Readonly<Record<string, string | undefined>> | undefined }) =>
-        Record.toEntries(groups ?? {}).flatMap(([form, written]) => (written === undefined ? [] : [Option.flatMap(Record.get(forms, form), (decodeForm) => decodeForm(written, dialect))])),
+        Record.toEntries(groups ?? {}).flatMap(([form, source]) => (source === undefined ? [] : [Option.flatMap(Record.get(forms, form), (decodeForm) => decodeForm(source, dialect))])),
     );
     return Option.match(Option.all(units), {
         onNone: () => [scope.fail(Origin.Bytes(), true), []],
-        onSome: (known) => {
-            const bytes = Bytes.concat(known.map((unit) => (String.isString(unit) ? encoder.encode(unit) : Uint8Array.from(unit))));
+        onSome: (decodedUnits) => {
+            const bytes = Bytes.concat(decodedUnits.map((unit) => (String.isString(unit) ? encoder.encode(unit) : Uint8Array.from(unit))));
             const nul = dialect.isZsh ? -1 : bytes.indexOf(0);
-            const text = Option.liftThrowable((written: Uint8Array) => decoder.decode(written))(nul === -1 ? bytes : bytes.subarray(0, nul));
-            return [scope, [Option.match(text, { onNone: () => toUnknown(Origin.Bytes()), onSome: (written) => quote(written, secret) })]];
+            const text = Option.liftThrowable((data: Uint8Array) => decoder.decode(data))(nul === -1 ? bytes : bytes.subarray(0, nul));
+            return [scope, [Option.match(text, { onNone: () => toUnknown(Origin.Bytes()), onSome: (content) => quote(content, secret) })]];
         },
     });
 };
@@ -369,7 +371,7 @@ const write = (text: string, { dialect }: Scope, frame: Frame, secret: boolean):
 const expandParts = (parts: readonly WordPart[], from: Scope, frame: Frame): Step => {
     const { role, quoted } = frame;
     const [head] = parts;
-    const colons = !quoted && (role.colons || (role.named && head?.type === 'Lit' && Scope.assignment.test(head.value)));
+    const colons = !quoted && (role.colons || (role.assigns && head?.type === 'Lit' && Scope.assignment.test(head.value)));
     const items = colons ? parts.flatMap((part): readonly WordPart[] => (part.type === 'Lit' ? part.value.split(/(?<=:|^[A-Z_a-z]\w*=)(?=~)/v).map((value) => ({ ...part, value })) : [part])) : parts;
     const trailOf = (index: number): readonly string[] => {
         const part = items[index];
@@ -387,9 +389,9 @@ const expandParts = (parts: readonly WordPart[], from: Scope, frame: Frame): Ste
 const expandPart: (part: WordPart, scope: Scope, frame: Frame, position: { readonly trail: readonly string[]; readonly skip: number; readonly tilde: Option.Option<RegExp>; readonly after: WordPart | undefined }) => Step = Match.fn((...[part]: Parameters<typeof expandPart>) => part).pipe(
     Match.withReturnType<Step>(),
     Match.discriminatorsExhaustive('type')({
-        Lit: (lit, _, scope, frame, { skip, tilde, after }) => {
-            const text = lit.value.slice(skip);
-            const secret = frame.secret(lit);
+        Lit: (literal, _, scope, frame, { skip, tilde, after }) => {
+            const text = literal.value.slice(skip);
+            const secret = frame.secret(literal);
             const prefix = Option.getOrElse(
                 Option.flatMapNullishOr(tilde, (form) => form.exec(text)?.[0]),
                 () => '',
@@ -410,7 +412,7 @@ const expandPart: (part: WordPart, scope: Scope, frame: Frame, position: { reado
         ProcSubst: (node, _, scope, { programs }) => [scope, [toUnknown(Origin.Substitution({ programs: programs.get(node) ?? [] }))]],
         ArithmExp: ({ x }, _, scope, frame) => {
             const [next, value] = measure(x, scope, frame);
-            return [next, [Option.match(value, { onNone: () => emitUnknown(HashSet.make(Origin.Arithmetic()), scope, frame), onSome: (known) => emit(`${known}`, scope, frame) })]];
+            return [next, [Option.match(value, { onNone: () => emitUnknown(HashSet.make(Origin.Arithmetic()), scope, frame), onSome: (integer) => emit(`${integer}`, scope, frame) })]];
         },
         ExtGlob: ({ pattern }, _, scope, { role }) => [scope, [Token.Unknown({ origins: HashSet.make(Origin.Glob({ text: pattern?.value ?? '' })), certain: false, isMultiple: !role.single && Option.isSome(role.glob) })]],
         BraceExp: (_brace, _, scope) => [scope, [Token.Unknown({ origins: HashSet.make(Origin.Braces()), certain: false, isMultiple: true })]],

@@ -1,7 +1,7 @@
 import { WebMediaError } from '@rasm/web-media/errors';
 import { PdfReader } from '@rasm/web-media/view/pdf/reader';
 import { Icon } from '@rasm/web-ui/display/icon';
-import { Duration, Match, Predicate, Schema } from 'effect';
+import { Duration, Match, Schema } from 'effect';
 import { UiSchema } from 'effect/ui';
 import { Html } from 'effect/ui/html';
 import { ArrowUpRight } from 'lucide';
@@ -11,7 +11,7 @@ import { Asset } from '#/model/asset';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const SheetState = Schema.TaggedUnion({ Loading: {}, Ready: {}, Failed: { reason: Schema.Union([WebMediaError.fields.reason, Schema.TaggedStruct('Render', {})]) } });
+const SheetState = Schema.TaggedUnion({ Loading: {}, Ready: {}, RenderFailed: {}, Failed: { reason: WebMediaError.fields.reason } });
 
 const PdfSheetProps = Schema.Struct({ asset: Asset.cases.pdf, page: Asset.Sheet, expanded: Schema.Boolean });
 
@@ -22,11 +22,11 @@ const PdfSheetMessage = UiSchema.TaggedEnum({ Received: { event: PdfReader.Event
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const failureText = Match.type<(typeof SheetState.cases.Failed.Type)['reason']>().pipe(
-    Match.tags({ Missing: () => 'PDF not found', Unavailable: () => 'PDF failed to load', PasswordRequired: () => 'PDF is password protected', PasswordRejected: () => 'PDF is password protected', Render: () => 'Sheet failed to render' }),
+    Match.tags({ Missing: () => 'PDF not found', Unavailable: () => 'PDF failed to load', PasswordRequired: () => 'PDF is password protected', PasswordRejected: () => 'PDF is password protected' }),
     Match.orElse(() => 'Browser cannot read PDF'),
 );
 
-const canRetry = Predicate.or(Predicate.isTagged('Unavailable'), Predicate.or(Predicate.isTagged('PasswordRequired'), Predicate.isTagged('PasswordRejected')));
+const canRetry = WebMediaError.fields.reason.isAnyOf(['Unavailable', 'PasswordRequired', 'PasswordRejected']);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -38,7 +38,7 @@ const PdfSheet = Html.component({ name: 'PdfSheet', props: PdfSheetProps, model:
                 Match.tags({
                     Ready: () => $.evolve({ state: SheetState.cases.Ready.make({}) }),
                     ViewChanged: ({ snapshot }) => $.evolve({ page: snapshot.currentPageNumber }),
-                    PageRendered: ({ pageNumber, failed }) => (failed && pageNumber === $.props.page.number ? $.evolve({ state: SheetState.cases.Failed.make({ reason: { _tag: 'Render' } }) }) : $.model),
+                    PageRendered: ({ pageNumber, failed }) => (failed && pageNumber === $.props.page.number ? $.evolve({ state: SheetState.cases.RenderFailed.make({}) }) : $.model),
                     Failed: ({ reason }) => $.evolve({ state: SheetState.cases.Failed.make({ reason }) }),
                 }),
                 Match.orElse(() => $.model),
@@ -66,10 +66,12 @@ const PdfSheet = Html.component({ name: 'PdfSheet', props: PdfSheetProps, model:
                 SheetState.match(model.state, {
                     Loading: () => undefined,
                     Ready: () => undefined,
-                    Failed: ({ reason }) => MediaStatus.failure(h, { asset, message: failureText(reason), onRetry: (expanded ? canRetry : Predicate.isTagged('Unavailable'))(reason) ? PdfSheetMessage.ClickedRetry() : undefined }),
+                    RenderFailed: () => MediaStatus.failure(h, { asset, message: 'Sheet failed to render' }),
+                    Failed: ({ reason }) => MediaStatus.failure(h, { asset, message: failureText(reason), onRetry: (expanded ? canRetry : WebMediaError.fields.reason.guards.Unavailable)(reason) ? PdfSheetMessage.ClickedRetry() : undefined }),
                 }),
                 reader,
-                SheetState.guards.Loading(model.state) ? MediaStatus.loading(h) : undefined,);
+                SheetState.guards.Loading(model.state) ? MediaStatus.loading(h) : undefined,
+            );
     },
 });
 

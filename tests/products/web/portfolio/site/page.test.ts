@@ -29,7 +29,7 @@ it.effect(
         const { props } = SitePageCases.storedPlacements;
         const { published } = yield* Effect.fromNullishOr(Effect.isEffect(props) ? undefined : props);
         const wire = yield* Schema.encodeEffect(Portfolio.Document)(published);
-        const restored = yield* Schema.decodeEffect(Portfolio.Document)(wire);
+        const roundTrip = yield* Schema.decodeEffect(Portfolio.Document)(wire);
 
         expect(wire.portfolio).toMatchObject({
             entries: [
@@ -45,6 +45,6 @@ it.effect(
                 },
             ],
         });
-        expect(restored).toStrictEqual(published);
+        expect(roundTrip).toStrictEqual(published);
     }),
 );

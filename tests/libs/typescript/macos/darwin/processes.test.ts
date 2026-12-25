@@ -21,14 +21,14 @@ const PRECISION = Duration.millis(10);
 const { PROC_PIDTASKINFO, PROC_PIDLISTFDS, PROC_PIDVNODEPATHINFO } = sdk.constants;
 const { kinfo_proc, proc_taskinfo, proc_fdinfo, proc_vnodepathinfo } = sdk.structs;
 
-const started = Effect.fnUntraced(function* (command: ChildProcess.Command) {
+const startChild = Effect.fnUntraced(function* (command: ChildProcess.Command) {
     const child = yield* command;
     yield* child.stdout.pipe(Stream.decodeText, Stream.splitLines, Stream.take(1), Stream.runDrain);
     return child;
 });
-const shell = (script: string, words: readonly string[] = [], options: ChildProcess.CommandOptions = {}) => started(ChildProcess.make(SHELL, ['-c', script, 'shell', ...words], { stdin: 'pipe', stderr: 'inherit', ...options }));
+const shell = (script: string, words: readonly string[] = [], options: ChildProcess.CommandOptions = {}) => startChild(ChildProcess.make(SHELL, ['-c', script, 'shell', ...words], { stdin: 'pipe', stderr: 'inherit', ...options }));
 
-const stated = Effect.fnUntraced(function* (pid: number) {
+const readPs = Effect.fnUntraced(function* (pid: number) {
     const printed = yield* ChildProcess.make('ps', ['-o', 'ppid=,pgid=,uid=,ruid=,rgid=,vsz=,ucomm=,lstart=', '-p', `${pid}`], { env: { LC_ALL: 'C', TZ: 'UTC' }, extendEnv: true }).pipe(Effect.flatMap(({ stdout }) => stdout.pipe(Stream.decodeText, Stream.mkString)));
     const [ppid, pgid, uid, ruid, rgid, kibibytes, comm, ...start] = printed.trim().split(/\s+/v);
     return { ...Record.map({ ppid, pgid, uid, ruid, rgid }, Number), comm, virtual: ByteSize.kibibytes(Number(kibibytes)), started: yield* Effect.fromOption(DateTime.make(start.join(' '))) };
@@ -43,26 +43,26 @@ const record = ({ pid = PID, seconds = 100n }: { readonly pid?: number; readonly
     return bytes;
 };
 
-const answering = Effect.fnUntraced(function* (answers: Record.ReadonlyRecord<string, readonly Buffer[]>) {
+const mockKernel = Effect.fnUntraced(function* (answers: Record.ReadonlyRecord<string, readonly Buffer[]>) {
     const { ffi, functions } = yield* Ffi;
-    const asked = new Map<string, number>();
+    const askCounts = new Map<string, number>();
     vi.spyOn(functions, 'sysctl').mockImplementation((mib, size, area, length) => {
         assertInstanceOf(mib, Int32Array);
         assertInstanceOf(length, BigUint64Array);
         const name = mib.subarray(0, size).join('.');
-        const turn = asked.get(name) ?? 0;
-        asked.set(name, turn + 1);
-        const held = Record.get(answers, name).pipe(
+        const turn = askCounts.get(name) ?? 0;
+        askCounts.set(name, turn + 1);
+        const table = Record.get(answers, name).pipe(
             Option.flatMap((states) => Option.orElse(Array.get(states, turn), () => Array.last(states))),
             Option.getOrElse(() => Buffer.alloc(0)),
         );
         const target = area ?? Buffer.alloc(0);
         assertInstanceOf(target, Buffer);
         const row = mib[1] === sdk.constants.KERN_PROC ? kinfo_proc.size : 1;
-        const answer = area === null ? held : held.subarray(0, Math.trunc(target.length / row) * row);
+        const answer = area === null ? table : table.subarray(0, Math.trunc(target.length / row) * row);
         length.set([BigInt(answer.length)]);
         answer.copy(target);
-        const isCut = area !== null && row > 1 && answer.length < held.length;
+        const isCut = area !== null && row > 1 && answer.length < table.length;
         ffi.setInt32(functions.__error(), 0, isCut ? constants.errno.ENOMEM : 0);
         return isCut ? -1 : 0;
     });
@@ -81,11 +81,11 @@ layer(Layer.mergeAll(Processes.layer, Ffi.layer, nodeServices), { excludeTestSer
         Effect.fnUntraced(function* () {
             const processes = yield* Processes;
             const { pid } = yield* shell(WAITING);
-            const [found, listed, told] = yield* Effect.all([processes.instance(pid), processes.list, stated(pid)]);
-            assert.deepStrictEqual({ ...Struct.pick(found, ['ppid', 'pgid', 'uid', 'ruid', 'rgid', 'comm']), started: DateTime.startOf(found.started, 'second'), virtual: (yield* processes.taskInfo(found)).pti_virtual_size }, told);
-            assert.deepStrictEqual(found.executable, Option.some(SHELL));
-            assert.deepStrictEqual(Array.findFirst(listed, (entry) => entry.pid === pid).pipe(Option.map(Struct.omit(['stat']))), Option.some(Struct.omit(found, ['stat'])));
-            const seconds = DateTime.toEpochMillis(told.started) / 1000;
+            const [instance, entries, psFacts] = yield* Effect.all([processes.instance(pid), processes.list, readPs(pid)]);
+            assert.deepStrictEqual({ ...Struct.pick(instance, ['ppid', 'pgid', 'uid', 'ruid', 'rgid', 'comm']), started: DateTime.startOf(instance.started, 'second'), virtual: (yield* processes.taskInfo(instance)).pti_virtual_size }, psFacts);
+            assert.deepStrictEqual(instance.executable, Option.some(SHELL));
+            assert.deepStrictEqual(Array.findFirst(entries, (entry) => entry.pid === pid).pipe(Option.map(Struct.omit(['stat']))), Option.some(Struct.omit(instance, ['stat'])));
+            const seconds = DateTime.toEpochMillis(psFacts.started) / 1000;
             yield* processes.verify({ pid, instance: `${seconds}` });
             assert.include((yield* Effect.flip(processes.verify({ pid, instance: `${seconds + 1}` }))).reason, { _tag: 'NotFound', pathOrDescriptor: pid });
         }),
@@ -103,16 +103,16 @@ layer(Layer.mergeAll(Processes.layer, Ffi.layer, nodeServices), { excludeTestSer
     );
 
     suite.effect.each([
-        { subject: 'a program of the system, whose environment macOS withholds', program: SHELL, script: ['-c', WAITING, 'shell'], shown: false },
-        { subject: 'a program of its own', program: process.execPath, script: ['-e', 'console.log(); process.stdin.resume()'], shown: true },
+        { subject: 'a program of the system, whose environment macOS withholds', program: SHELL, script: ['-c', WAITING, 'shell'], isShown: false },
+        { subject: 'a program of its own', program: process.execPath, script: ['-e', 'console.log(); process.stdin.resume()'], isShown: true },
     ])(
         'reads the arguments of $subject',
-        Effect.fnUntraced(function* ({ program, script, shown }) {
+        Effect.fnUntraced(function* ({ program, script, isShown }) {
             const processes = yield* Processes;
             const words = [...script, 'two words', '', 'démo'];
             const environment = { MODE: 'hello=world', EMPTY: '' };
-            const { pid } = yield* started(ChildProcess.make(program, words, { stdin: 'pipe', stderr: 'inherit', env: environment, extendEnv: false }));
-            assert.deepStrictEqual(yield* Effect.flatMap(processes.instance(pid), processes.invocation), { executable: program, arguments: [program, ...words], environment: shown ? Option.some(environment) : Option.none() });
+            const { pid } = yield* startChild(ChildProcess.make(program, words, { stdin: 'pipe', stderr: 'inherit', env: environment, extendEnv: false }));
+            assert.deepStrictEqual(yield* Effect.flatMap(processes.instance(pid), processes.invocation), { executable: program, arguments: [program, ...words], environment: isShown ? Option.some(environment) : Option.none() });
         }),
     );
 
@@ -131,7 +131,7 @@ layer(Layer.mergeAll(Processes.layer, Ffi.layer, nodeServices), { excludeTestSer
             assert.strictEqual(yield* processes.workingDirectory(child), folder);
             const expected = yield* Effect.forEach(files, ({ descriptor, path, writable, seconds }) => Effect.map(fs.stat(path), ({ mode }) => ({ descriptor, path: Option.some(path), mode, links: 1, modified: DateTime.makeUnsafe(seconds * 1000), writable })));
             assert.deepStrictEqual(
-                (yield* processes.openFiles(child)).filter(({ path }) => Option.exists(path, (held) => held.startsWith(`${folder}/`))),
+                (yield* processes.openFiles(child)).filter(({ path }) => Option.exists(path, (file) => file.startsWith(`${folder}/`))),
                 expected,
             );
             assert.strictEqual((yield* processes.descriptorCount(child)) - (yield* processes.descriptorCount(other)), files.length);
@@ -144,12 +144,12 @@ layer(Layer.mergeAll(Processes.layer, Ffi.layer, nodeServices), { excludeTestSer
             const processes = yield* Processes;
             const input = yield* Queue.make<Uint8Array, Cause.Done>();
             const { pid } = yield* shell(`${WAITING}; exec /bin/cat`, [], { stdin: Stream.fromQueue(input) });
-            const seen = yield* processes.watch(pid).pipe(
+            const executables = yield* processes.watch(pid).pipe(
                 Stream.map(({ executable }) => Option.getOrThrow(executable)),
                 Stream.tap((executable) => (executable === SHELL ? Queue.offer(input, Buffer.from('\n')) : Queue.end(input))),
                 Stream.runCollect,
             );
-            assert.deepStrictEqual(seen, [SHELL, '/bin/cat']);
+            assert.deepStrictEqual(executables, [SHELL, '/bin/cat']);
         }),
     );
 
@@ -162,11 +162,11 @@ layer(Layer.mergeAll(Processes.layer, Ffi.layer, nodeServices), { excludeTestSer
             const ended = yield* processes.instance(child.pid);
             yield* Queue.end(input);
             yield* child.exitStatus;
-            const asked = [processes.instance(ended.pid), processes.verify(ended), processes.invocation(ended), processes.workingDirectory(ended), processes.architecture(ended), processes.taskInfo(ended), processes.descriptorCount(ended), processes.openFiles(ended), processes.resourceUsage(ended)];
-            const reasons = yield* Effect.forEach(asked, (question) => Effect.map(Effect.flip(question), ({ reason }) => reason._tag));
+            const questions = [processes.instance(ended.pid), processes.verify(ended), processes.invocation(ended), processes.workingDirectory(ended), processes.architecture(ended), processes.taskInfo(ended), processes.descriptorCount(ended), processes.openFiles(ended), processes.resourceUsage(ended)];
+            const reasons = yield* Effect.forEach(questions, (question) => Effect.map(Effect.flip(question), ({ reason }) => reason._tag));
             assert.deepStrictEqual(
                 reasons,
-                asked.map(() => 'NotFound'),
+                questions.map(() => 'NotFound'),
             );
         }),
     );
@@ -197,7 +197,7 @@ layer(Layer.mergeAll(Ffi.layer, Layer.mock(DarwinNotifications, {})))('Processes
     ])(
         'lists $name',
         Effect.fnUntraced(function* ({ tables, expected }) {
-            const { processes } = yield* answering({ '1.14.0': Array.map(tables, (rows) => Buffer.concat(rows)) });
+            const { processes } = yield* mockKernel({ '1.14.0': Array.map(tables, (rows) => Buffer.concat(rows)) });
             assert.deepStrictEqual(
                 (yield* processes.list).map(({ pid }) => pid),
                 expected,
@@ -211,7 +211,7 @@ layer(Layer.mergeAll(Ffi.layer, Layer.mock(DarwinNotifications, {})))('Processes
     ])(
         'reads arguments with $name, longer than when their size was asked',
         Effect.fnUntraced(function* ({ header, bytes, executable, argv, environment }) {
-            const { processes } = yield* answering({ [`1.14.1.${PID}`]: [record()], [`1.49.${PID}`]: [Buffer.alloc(8), Buffer.concat([Buffer.from(header, 'hex'), Buffer.from(bytes)])] });
+            const { processes } = yield* mockKernel({ [`1.14.1.${PID}`]: [record()], [`1.49.${PID}`]: [Buffer.alloc(8), Buffer.concat([Buffer.from(header, 'hex'), Buffer.from(bytes)])] });
             assert.deepStrictEqual(yield* processes.invocation(STARTED), { executable, arguments: argv, environment });
         }),
     );
@@ -219,7 +219,7 @@ layer(Layer.mergeAll(Ffi.layer, Layer.mock(DarwinNotifications, {})))('Processes
     suite.effect(
         'refuses an argument area holding fewer strings than it counts',
         Effect.fnUntraced(function* () {
-            const { processes } = yield* answering({ [`1.14.1.${PID}`]: [record()], [`1.49.${PID}`]: [Buffer.concat([Buffer.from('030000002f62696e2f780000', 'hex'), Buffer.from('demo\0')])] });
+            const { processes } = yield* mockKernel({ [`1.14.1.${PID}`]: [record()], [`1.49.${PID}`]: [Buffer.concat([Buffer.from('030000002f62696e2f780000', 'hex'), Buffer.from('demo\0')])] });
             assert.include((yield* Effect.flip(processes.invocation(STARTED))).reason, { _tag: 'InvalidData', method: 'invocation', pathOrDescriptor: PID });
         }),
     );
@@ -230,7 +230,7 @@ layer(Layer.mergeAll(Ffi.layer, Layer.mock(DarwinNotifications, {})))('Processes
     ])(
         '$name',
         Effect.fnUntraced(function* ({ seconds, outcome }) {
-            const { functions, processes } = yield* answering({ [`1.14.1.${PID}`]: [record({ seconds })] });
+            const { functions, processes } = yield* mockKernel({ [`1.14.1.${PID}`]: [record({ seconds })] });
             vi.spyOn(functions, 'proc_pidinfo').mockImplementation((_pid, flavor, _argument, info, size) => {
                 assert.strictEqual(flavor, PROC_PIDVNODEPATHINFO);
                 assertInstanceOf(info, Buffer);
@@ -244,7 +244,7 @@ layer(Layer.mergeAll(Ffi.layer, Layer.mock(DarwinNotifications, {})))('Processes
     suite.effect(
         'refuses a task record the kernel wrote short',
         Effect.fnUntraced(function* () {
-            const { functions, processes } = yield* answering({ [`1.14.1.${PID}`]: [record()] });
+            const { functions, processes } = yield* mockKernel({ [`1.14.1.${PID}`]: [record()] });
             vi.spyOn(functions, 'proc_pidinfo').mockImplementation((_pid, flavor) => {
                 assert.strictEqual(flavor, PROC_PIDTASKINFO);
                 return proc_taskinfo.size - 1;
@@ -256,10 +256,10 @@ layer(Layer.mergeAll(Ffi.layer, Layer.mock(DarwinNotifications, {})))('Processes
     suite.effect(
         'counts descriptors again when more opened than fit',
         Effect.fnUntraced(function* () {
-            const { functions, processes } = yield* answering({ [`1.14.1.${PID}`]: [record()] });
-            const asked = vi.spyOn(functions, 'proc_pidinfo').mockImplementation((_pid, flavor, _argument, listed, size) => {
+            const { functions, processes } = yield* mockKernel({ [`1.14.1.${PID}`]: [record()] });
+            const readDescriptors = vi.spyOn(functions, 'proc_pidinfo').mockImplementation((_pid, flavor, _argument, listed, size) => {
                 assert.strictEqual(flavor, PROC_PIDLISTFDS);
-                return listed === null ? (asked.mock.calls.length === 1 ? 3 : 27) * proc_fdinfo.size : Math.min(27 * proc_fdinfo.size, size);
+                return listed === null ? (readDescriptors.mock.calls.length === 1 ? 3 : 27) * proc_fdinfo.size : Math.min(27 * proc_fdinfo.size, size);
             });
             assert.strictEqual(yield* processes.descriptorCount(STARTED), 27);
         }),

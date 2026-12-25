@@ -55,26 +55,28 @@ class CodeSignature extends Context.Service<CodeSignature>()('@rasm/darwin/code-
         return {
             information: Effect.fnUntraced(function* <Target extends string | Instance>(target: Target, kinds: readonly (Target extends string ? Exclude<keyof typeof INFORMATION, 'kSecCSDynamicInformation'> : keyof typeof INFORMATION)[]) {
                 const called = call('information', functions.SecCodeCopySigningInformation, target);
-                const held = yield* code(target, 'information');
-                const signed = yield* checkStatus(called, ({ result }) => functions.SecCodeCopySigningInformation(held, Ffi.encodeFlags(INFORMATION, kinds), result)).pipe(Effect.flatMap((information) => readDictionary(information, sdk.strings.SecCodeCopySigningInformation, called)));
-                const numbers = yield* decodeSigningNumbers(signed).pipe(Effect.mapError((cause) => Ffi.invalidError(called, cause)));
+                const codeObject = yield* code(target, 'information');
+                const information = yield* checkStatus(called, ({ result }) => functions.SecCodeCopySigningInformation(codeObject, Ffi.encodeFlags(INFORMATION, kinds), result)).pipe(Effect.flatMap((dictionary) => readDictionary(dictionary, sdk.strings.SecCodeCopySigningInformation, called)));
+                const numbers = yield* decodeSigningNumbers(information).pipe(Effect.mapError((cause) => Ffi.invalidError(called, cause)));
                 const algorithm = (value: number) => Ffi.decodeEnum(sdk.enumerations.SecCSDigestAlgorithm, value, called);
                 return {
-                    ...signed,
+                    ...information,
                     ...numbers.kSecCodeInfoFlags.pipe(
-                        Option.map((bits) => ({ kSecCodeInfoFlags: Ffi.decodeFlags(sdk.enumerations.SecCodeSignatureFlags, bits) })),
+                        Option.map((bits) => Ffi.decodeFlags(sdk.enumerations.SecCodeSignatureFlags, bits)),
+                        Option.bindTo('kSecCodeInfoFlags'),
                         Option.getOrUndefined,
                     ),
                     ...numbers.kSecCodeInfoStatus.pipe(
-                        Option.map((bits) => ({ kSecCodeInfoStatus: Ffi.decodeFlags(sdk.enumerations.kSecCodeInfoStatus, bits) })),
+                        Option.map((bits) => Ffi.decodeFlags(sdk.enumerations.kSecCodeInfoStatus, bits)),
+                        Option.bindTo('kSecCodeInfoStatus'),
                         Option.getOrUndefined,
                     ),
-                    ...(yield* numbers.kSecCodeInfoDigestAlgorithm.pipe(Option.map(algorithm), Effect.transposeOption, Effect.map(Option.map((name) => ({ kSecCodeInfoDigestAlgorithm: name }))), Effect.map(Option.getOrUndefined))),
-                    ...(yield* numbers.kSecCodeInfoDigestAlgorithms.pipe(Option.map(Effect.forEach(algorithm)), Effect.transposeOption, Effect.map(Option.map((names) => ({ kSecCodeInfoDigestAlgorithms: names }))), Effect.map(Option.getOrUndefined))),
+                    ...(yield* numbers.kSecCodeInfoDigestAlgorithm.pipe(Option.map(algorithm), Effect.transposeOption, Effect.map(Option.bindTo('kSecCodeInfoDigestAlgorithm')), Effect.map(Option.getOrUndefined))),
+                    ...(yield* numbers.kSecCodeInfoDigestAlgorithms.pipe(Option.map(Effect.forEach(algorithm)), Effect.transposeOption, Effect.map(Option.bindTo('kSecCodeInfoDigestAlgorithms')), Effect.map(Option.getOrUndefined))),
                 };
             }, Effect.scoped),
             validate: Effect.fnUntraced(function* <Target extends string | Instance>(target: Target, checks: readonly (keyof typeof sdk.enumerations.SecCSFlags | (Target extends string ? keyof typeof sdk.enumerations.SecStaticCodeCheckValidity : never))[], requirement?: string) {
-                const held = yield* code(target, 'validate');
+                const codeObject = yield* code(target, 'validate');
                 const stack = yield* Ffi.scopedStack;
                 const required = yield* Option.fromUndefinedOr(requirement).pipe(
                     Option.map((text) => Effect.fromResult(createValue(text, stack))),
@@ -84,7 +86,7 @@ class CodeSignature extends Context.Service<CodeSignature>()('@rasm/darwin/code-
                 const check = Predicate.isString(target) ? functions.SecStaticCodeCheckValidityWithErrors : functions.SecCodeCheckValidityWithErrors;
                 yield* checkStatus(call('validate', check, target), ({ error }) =>
                     check(
-                        held,
+                        codeObject,
                         Ffi.encodeFlags({ ...sdk.enumerations.SecCSFlags, ...sdk.enumerations.SecStaticCodeCheckValidity }, checks),
                         Option.getOrElse(required, () => 0n),
                         error,

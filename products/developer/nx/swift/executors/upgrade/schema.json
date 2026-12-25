@@ -15,7 +15,7 @@
             "type": "array",
             "description": "Xcode containers whose Package.resolved files are relinked and resolved after SwiftPM updates",
             "default": [],
-            "items": { "type": "object", "properties": { "lock": { "type": "string" }, "seed": { "type": "string" }, "resolve": { "type": "array", "minItems": 1, "items": [{ "type": "string" }], "additionalItems": { "type": "string" } } }, "required": ["lock", "resolve"], "additionalProperties": true }
+            "items": { "type": "object", "properties": { "lock": { "type": "string" }, "packageLock": { "type": "string" }, "resolve": { "type": "array", "minItems": 1, "items": [{ "type": "string" }], "additionalItems": { "type": "string" } } }, "required": ["lock", "resolve"], "additionalProperties": true }
         },
         "__unparsed__": { "type": "array", "$default": { "$source": "unparsed" }, "hidden": true, "x-priority": "internal", "items": { "type": "string" } }
     },

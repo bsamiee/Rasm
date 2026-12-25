@@ -35,18 +35,18 @@ layer(Layer.effect(Neighbors, Neighbors.make).pipe(Layer.provideMerge(Layer.merg
         'gives a lock to a second session only once the first released it, however long that holds it',
         Effect.fnUntraced(function* () {
             const { first, second } = yield* Neighbors;
-            const [held, released] = yield* Effect.all([Deferred.make<void>(), Deferred.make<void>()]);
-            const route = HttpRouter.add('GET', '/held', Deferred.succeed(held, undefined).pipe(Effect.andThen(Deferred.await(released)), Effect.as(HttpServerResponse.empty())));
+            const [isHeld, isReleased] = yield* Effect.all([Deferred.make<void>(), Deferred.make<void>()]);
+            const route = HttpRouter.add('GET', '/held', Deferred.succeed(isHeld, undefined).pipe(Effect.andThen(Deferred.await(isReleased)), Effect.as(HttpServerResponse.empty())));
             yield* Layer.build(HttpRouter.serve(route, { disableListenLog: true, disableLogger: true }));
             const url = yield* HttpServer.addressFormattedWith((address) => Effect.succeed(`${address}/held`));
-            const holding = yield* first.evaluate('Lease.hold', 'first', url).pipe(Effect.forkChild);
-            yield* Deferred.await(held);
+            const firstHold = yield* first.evaluate('Lease.hold', 'first', url).pipe(Effect.forkChild);
+            yield* Deferred.await(isHeld);
             const { value } = yield* Effect.flatMap(second.evaluate('Lease.read'), decodeLease);
             yield* Effect.flatMap(Clock.currentTimeMillis, (now) => Effect.sleep(value.value.expiresAtMs - now + 1));
-            const refused = yield* second.evaluate('Lease.take', 'second', true);
-            yield* Deferred.succeed(released, undefined);
+            const early = yield* second.evaluate('Lease.take', 'second', true);
+            yield* Deferred.succeed(isReleased, undefined);
 
-            expect([refused, yield* Fiber.join(holding), yield* second.evaluate('Lease.hold', 'second', url)]).toStrictEqual([{ value: false }, { value: true }, { value: true }]);
+            expect([early, yield* Fiber.join(firstHold), yield* second.evaluate('Lease.hold', 'second', url)]).toStrictEqual([{ value: false }, { value: true }, { value: true }]);
         }),
     );
 });

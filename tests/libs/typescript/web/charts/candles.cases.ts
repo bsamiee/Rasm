@@ -23,7 +23,7 @@ const CandlesChart = chart({
     data: Candles,
     definition: (rows, { theme }) => cartesian([link(rows, { x1: 'day', x2: 'day', y1: 'low', y2: 'high', stroke: theme.muted }), barY(rows, { x: 'day', y1: 'open', y2: 'close', color: ({ open, close }) => (close < open ? 'Fell' : 'Rose'), inset: 1 })], { color: { domain: ['Rose', 'Fell'] } }),
     recede: true,
-    value: ({ datum: { open, close, low, high } }, { format }) => `${format.range(open, close)} (${format.range(low, high)})`,
+    value: ({ datum: { open, close, low, high } }, { format }) => `${format.numberRange(open, close)} (${format.numberRange(low, high)})`,
 });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

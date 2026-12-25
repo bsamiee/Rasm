@@ -4,6 +4,7 @@ import { AfterEffects } from '@rasm/aftereffects/application';
 import { ObjectModelError } from '@rasm/object-model/errors';
 import { Specifier } from '@rasm/object-model/specifier';
 import { SearchError } from '@rasm/search/errors';
+import { afterEffectsContract } from '@rasm/testing-adobe/contracts/after-effects';
 import { Effect, Fiber, Option, Struct } from 'effect';
 import { vi } from 'vitest';
 import { FakeAfterEffects } from '#/fake-after-effects';
@@ -216,3 +217,7 @@ FakeAfterEffects.suite('AfterEffects', (it) => {
         }),
     );
 });
+
+// --- [CONTRACT]
+
+afterEffectsContract.onFake(FakeAfterEffects.layer, { execute: AfterEffects.execute, state: FakeAfterEffects.useSync(({ comp }) => ({ composition: comp.id, layer: comp.layers[1].id })) });

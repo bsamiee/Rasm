@@ -14,7 +14,7 @@ const Said = Schema.Struct({ isBot: Schema.Boolean, text: Schema.Literals(['', '
 
 const file = (name: string, content: readonly number[] = [65, 66]) => ({ name, contentType: 'text/plain', content: Uint8Array.from(content) });
 const user = (text: string, ...files: readonly Prompt.FilePart[]) => Prompt.userMessage({ content: [Prompt.textPart({ text }), ...files] });
-const plain = { formatUserMessage: ({ text }: { readonly text: string }) => text };
+const plainFormat = { formatUserMessage: ({ text }: { readonly text: string }) => text };
 
 const open = Effect.fnUntraced(function* (kind?: Parameters<ChatTest.ChatTest['Service']['makeThread']>[0]) {
     const fake = yield* ChatTest.ChatTest;
@@ -30,7 +30,7 @@ const asking = Layer.effect(
     }),
 );
 
-const decided = Effect.fnUntraced(function* (options?: Parameters<typeof Conversation.layerApprovals>[1]) {
+const openApprovals = Effect.fnUntraced(function* (options?: Parameters<typeof Conversation.layerApprovals>[1]) {
     const decisions = yield* Ref.make(Array.empty<readonly [typeof Conversation.Decision.Type, Prompt.ToolMessage]>());
     return { decisions, approvals: Conversation.layerApprovals((...decision) => Ref.update(decisions, Array.append(decision)), options).pipe(Layer.provideMerge(ChatInteraction.layer())) };
 });
@@ -69,7 +69,7 @@ layer(ChatTest.layer(), { buildPerTest: true })('Conversation', (methods) => {
             const { fake, thread, conversation } = yield* open();
             yield* fake.userPosts(thread, { text: 'first', files: [file('old.txt')] });
             yield* fake.userPosts(thread, { text: 'second', files: [file('ignored.bin'), file('large.txt', [1, 2, 3]), file('report.txt'), file('extra.txt')] });
-            const { prompt, skippedAttachments } = yield* conversation.readPrompt({ ...plain, attachments: { maxSize: 2, maxFiles: 1, accept: ({ name }) => name?.endsWith('.txt') === true } });
+            const { prompt, skippedAttachments } = yield* conversation.readPrompt({ ...plainFormat, attachments: { maxSize: 2, maxFiles: 1, accept: ({ name }) => name?.endsWith('.txt') === true } });
             assert.deepStrictEqual(
                 skippedAttachments.map(({ attachment, reason }) => [attachment.name, reason._tag]),
                 [
@@ -95,14 +95,14 @@ layer(ChatTest.layer(), { buildPerTest: true })('Conversation', (methods) => {
                 return isBot ? Effect.asVoid(chat.post(thread, { markdown: text, files })) : Effect.asVoid(fake.userPosts(thread, { text, files }));
             };
             yield* Effect.forEach(turns, say, { discard: true });
-            const { prompt } = yield* conversation.readPrompt({ ...plain, attachments: { maxSize: '1 MiB' } });
-            const heard = turns.map(({ isBot, text, names }) => {
+            const { prompt } = yield* conversation.readPrompt({ ...plainFormat, attachments: { maxSize: '1 MiB' } });
+            const expectedMessages = turns.map(({ isBot, text, names }) => {
                 const words = text === 'words' ? [Prompt.textPart({ text })] : [];
                 return isBot ? Prompt.assistantMessage({ content: words }) : Prompt.userMessage({ content: [...words, ...names.map((fileName) => Prompt.filePart({ mediaType: 'text/plain', fileName, data: Uint8Array.of(65, 66) }))] });
             });
             assert.deepStrictEqual<readonly Prompt.Message[]>(
                 prompt.content,
-                heard.filter(({ content }) => content.length > 0),
+                expectedMessages.filter(({ content }) => content.length > 0),
             );
         }),
     );
@@ -114,7 +114,7 @@ layer(ChatTest.layer(), { buildPerTest: true })('Conversation', (methods) => {
             yield* fake.userPosts(thread, { text: 'keep', files: [file('report.txt')] });
             const missing = new ChatError.NotFound({ detail: 'attachment_not_found' });
             yield* fake.failNext('download', missing);
-            const { prompt, skippedAttachments } = yield* conversation.readPrompt({ ...plain, attachments: { maxSize: '1 MiB' } });
+            const { prompt, skippedAttachments } = yield* conversation.readPrompt({ ...plainFormat, attachments: { maxSize: '1 MiB' } });
             assert.deepStrictEqual([prompt.content, skippedAttachments.map(({ reason }) => reason._tag === 'Failed' && reason.error.reason)], [[user('keep')], [missing]]);
         }),
     );
@@ -155,7 +155,7 @@ layer(ChatTest.layer(), { buildPerTest: true })('Conversation', (methods) => {
             const handlers = toolkit.toLayer({ review: ({ document }) => Effect.as(Ref.update(reviewed, Array.append(document)), 'fine') });
             const reply = yield* conversation.reply(LanguageModel.streamText({ prompt: 'Review document 9', toolkit })).pipe(Effect.provide([asking, handlers]));
             const [messageId] = yield* Effect.forEach(reply.approvalRequests, (request) => Effect.map(conversation.requestApproval(request), Struct.get('messageId')));
-            const { decisions, approvals } = yield* decided();
+            const { decisions, approvals } = yield* openApprovals();
             yield* fake.click(messageId ?? 'nothing asked', 'tool_approve', { userId: 'reviewer' }).pipe(
                 Effect.flatMap((click) => fake.interact(click)),
                 Effect.provide(approvals),
@@ -171,10 +171,10 @@ layer(ChatTest.layer(), { buildPerTest: true })('Conversation', (methods) => {
         'ends a reply at the stop signal, keeping the text already streamed',
         Effect.fnUntraced(function* () {
             const { conversation, texts } = yield* open();
-            const [entered, stop] = yield* Effect.all([Deferred.make<undefined>(), Deferred.make<void>()]);
-            const parts = Stream.make(Response.makePart('text-delta', { id: 't', delta: 'Partial draft' })).pipe(Stream.concat(entered.pipe(Deferred.succeed(undefined), Effect.andThen(Effect.never), Stream.fromEffect)));
+            const [streamStart, stop] = yield* Effect.all([Deferred.make<undefined>(), Deferred.make<void>()]);
+            const parts = Stream.make(Response.makePart('text-delta', { id: 't', delta: 'Partial draft' })).pipe(Stream.concat(streamStart.pipe(Deferred.succeed(undefined), Effect.andThen(Effect.never), Stream.fromEffect)));
             const reply = yield* conversation.reply(parts, { stopSignal: Deferred.await(stop) }).pipe(Effect.forkChild);
-            yield* Deferred.await(entered);
+            yield* Deferred.await(streamStart);
             yield* Deferred.succeed(stop, undefined);
             assert.deepStrictEqual([(yield* Fiber.join(reply)).finishReason, yield* texts], [Option.none(), ['Partial draft']]);
         }),
@@ -188,7 +188,7 @@ layer(ChatTest.layer(), { buildPerTest: true })('Conversation', (methods) => {
         Effect.fnUntraced(function* ({ button, approved }) {
             const { fake, thread } = yield* open();
             const { id } = yield* Chat.Chat.use((chat) => chat.post(thread, { markdown: 'Edited', actions: [{ _tag: 'LinkButton', label: 'Change', url: 'https://change.example' }, ...Conversation.approvalActions('approval-9', { approve: 'Allow' })] }));
-            const { decisions, approvals } = yield* decided();
+            const { decisions, approvals } = yield* openApprovals();
             yield* fake.click(id, button, { userId: 'reviewer' }).pipe(
                 Effect.flatMap((click) => fake.interact(click)),
                 Effect.provide(approvals),
@@ -202,12 +202,12 @@ layer(ChatTest.layer(), { buildPerTest: true })('Conversation', (methods) => {
         Effect.fnUntraced(function* () {
             const { fake, conversation } = yield* open();
             const { messageId } = yield* conversation.requestApproval({ approvalId: 'approval-9', toolCallId: 'call-5' });
-            const { decisions, approvals } = yield* decided({ rejection: { title: 'Reject tool call', label: 'Why?' } });
+            const { decisions, approvals } = yield* openApprovals({ rejection: { title: 'Reject tool call', label: 'Why?' } });
             yield* Effect.gen(function* () {
                 const click = yield* fake.click(messageId, 'tool_reject', { userId: 'reviewer' });
-                const opened = yield* Effect.flatMap(fake.interact(click), Schema.decodeUnknownEffect(ChatInteraction.OpenModal));
+                const modal = yield* Effect.flatMap(fake.interact(click), Schema.decodeUnknownEffect(ChatInteraction.OpenModal));
                 assert.deepStrictEqual(yield* Ref.get(decisions), []);
-                yield* fake.interact(yield* fake.submit(click, opened, { reason: 'Wrong document' }, { userId: 'reviewer' }));
+                yield* fake.interact(yield* fake.submit(click, modal, { reason: 'Wrong document' }, { userId: 'reviewer' }));
             }).pipe(Effect.provide(approvals));
             assert.deepStrictEqual(
                 (yield* Ref.get(decisions)).map(([{ approvalId, approved, reason }]) => [approvalId, approved, reason]),
@@ -225,20 +225,20 @@ layer(ChatTest.layer(), { buildPerTest: true })('Conversation', (methods) => {
         'works $label alone, to its end past the deadline of a platform',
         Effect.fnUntraced(function* ({ rejection, crashes, approvers, expected }) {
             const { fake, conversation } = yield* open();
-            const [worked, remainingCrashes] = yield* Effect.all([Ref.make(Array.empty<readonly [string, boolean]>()), Ref.make(crashes)]);
+            const [completedWork, remainingCrashes] = yield* Effect.all([Ref.make(Array.empty<readonly [string, boolean]>()), Ref.make(crashes)]);
             const work = Effect.andThen(
                 Effect.sleep('10 seconds'),
                 Effect.flatMap(Ref.getAndUpdate(remainingCrashes, Number.decrement), (count) => (count > 0 ? Effect.die(new RangeError('model crashed')) : Effect.void)),
             );
             const { messageId } = yield* conversation.requestApproval({ approvalId: 'approval-9', toolCallId: 'call-5' });
-            const approvals = Conversation.layerApprovals(({ userId, approved }) => Effect.andThen(work, Ref.update(worked, Array.append([userId, approved] as const))), { rejection }).pipe(Layer.provideMerge(ChatInteraction.layer()));
+            const approvals = Conversation.layerApprovals(({ userId, approved }) => Effect.andThen(work, Ref.update(completedWork, Array.append([userId, approved] as const))), { rejection }).pipe(Layer.provideMerge(ChatInteraction.layer()));
             yield* Effect.gen(function* () {
                 const rejecting = yield* fake.click(messageId, 'tool_reject', { userId: 'ann' });
-                const opened = yield* overMinute(fake.interact(rejecting));
+                const modal = yield* overMinute(fake.interact(rejecting));
                 yield* Effect.forEach(approvers, (userId) => Effect.flatMap(fake.click(messageId, 'tool_approve', { userId }), (click) => overMinute(fake.interact(click))));
-                yield* opened._tag === 'OpenModal' ? Effect.flatMap(fake.submit(rejecting, opened, { reason: 'Wrong document' }, { userId: 'ann' }), (submit) => overMinute(fake.interact(submit))) : Effect.void;
+                yield* modal._tag === 'OpenModal' ? Effect.flatMap(fake.submit(rejecting, modal, { reason: 'Wrong document' }, { userId: 'ann' }), (submit) => overMinute(fake.interact(submit))) : Effect.void;
             }).pipe(Effect.provide([approvals, Logger.layer([Logger.consoleLogFmt])]));
-            assert.deepStrictEqual<readonly (readonly (string | boolean)[])[]>(yield* Ref.get(worked), expected);
+            assert.deepStrictEqual<readonly (readonly (string | boolean)[])[]>(yield* Ref.get(completedWork), expected);
             assert.strictEqual((yield* TestConsole.logLines).filter((line) => Formatter.format(line).includes('model crashed')).length, crashes);
         }),
     );
@@ -250,7 +250,7 @@ layer(ChatTest.layer({ capabilities: [] }), { buildPerTest: true })('Conversatio
         Effect.fnUntraced(function* () {
             const { fake, thread, conversation } = yield* open();
             yield* fake.userPosts(thread, { text: 'document', files: [file('report.txt')] });
-            const { prompt, skippedAttachments } = yield* conversation.readPrompt({ ...plain, fallbackMessages: yield* fake.messages(thread), attachments: { maxSize: 2 } });
+            const { prompt, skippedAttachments } = yield* conversation.readPrompt({ ...plainFormat, fallbackMessages: yield* fake.messages(thread), attachments: { maxSize: 2 } });
             assert.deepStrictEqual([prompt.content, skippedAttachments.map(({ reason }) => reason._tag), yield* fake.calls], [[user('document')], ['Unsupported'], []]);
         }),
     );

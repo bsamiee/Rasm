@@ -32,7 +32,7 @@ const Step = Schema.TaggedUnion({
 
 const followRow = Effect.fnUntraced(function* ({ steps }: { readonly steps: readonly (typeof Step.Type)[] }) {
     const { root, rows, setup, act, press, type, emitted } = yield* TestApp.rendered(TuiList, { items: STOCK.slice(0, 18), filter: {} }, { width: 40, height: 9, theme: {} });
-    const shown = ({ items, query }: { readonly items: readonly (typeof STOCK)[number][]; readonly query: string }) => items.filter(({ label }) => query.split(' ').every((word) => label.toLowerCase().includes(word)));
+    const filterItems = ({ items, query }: { readonly items: readonly (typeof STOCK)[number][]; readonly query: string }) => items.filter(({ label }) => query.split(' ').every((word) => label.toLowerCase().includes(word)));
     const drawnRows = Effect.map(rows, () =>
         setup.captureSpans().lines.flatMap(({ spans }) => Array.fromNullishOr(/(?:Amber|Bronze|Cobalt) \d\d/v.exec(spans.map(({ text }) => text).join(''))).map(([label]) => ({ label, lit: spans.some(({ attributes, text }) => (attributes & TextAttributes.INVERSE) !== 0 && text.includes(label.slice(0, 5))) }))),
     );
@@ -45,54 +45,54 @@ const followRow = Effect.fnUntraced(function* ({ steps }: { readonly steps: read
             Turned: ({ direction }) => act(() => setup.mockMouse.scroll(5, 3, direction)),
         }),
     );
-    const last = yield* Effect.reduce(
+    const finalState = yield* Effect.reduce(
         steps,
         () => ({ items: STOCK.slice(0, 18), query: '', height: 9, index: 0, followed: true }),
-        (before, step) =>
+        (state, step) =>
             Effect.gen(function* () {
                 yield* run(step);
-                const room = before.height - 3;
-                const after = Match.value(step).pipe(
+                const room = state.height - 3;
+                const nextState = Match.value(step).pipe(
                     Match.tagsExhaustive({
                         Loaded: ({ from, count }) => {
                             const items = STOCK.slice(from, from + count);
-                            const kept = shown({ ...before, items }).findIndex(({ id }) => id === shown(before)[before.index]?.id);
-                            return { ...before, items, index: kept === -1 ? before.index : kept, followed: false };
+                            const keptIndex = filterItems({ ...state, items }).findIndex(({ id }) => id === filterItems(state)[state.index]?.id);
+                            return { ...state, items, index: keptIndex === -1 ? state.index : keptIndex, followed: false };
                         },
-                        Pressed: ({ key }) => ({ ...before, followed: true, index: { down: before.index + 1, up: before.index - 1, pagedown: before.index + room, pageup: before.index - room, 'ctrl+home': 0, 'ctrl+end': Infinity }[key] }),
-                        Searched: ({ query }) => (query === '' && before.query === '' ? before : { ...before, query, index: 0, followed: true }),
-                        Resized: ({ height }) => (height === before.height ? before : { ...before, height, followed: true }),
-                        Turned: () => ({ ...before, followed: false }),
+                        Pressed: ({ key }) => ({ ...state, followed: true, index: { down: state.index + 1, up: state.index - 1, pagedown: state.index + room, pageup: state.index - room, 'ctrl+home': 0, 'ctrl+end': Infinity }[key] }),
+                        Searched: ({ query }) => (query === '' && state.query === '' ? state : { ...state, query, index: 0, followed: true }),
+                        Resized: ({ height }) => (height === state.height ? state : { ...state, height, followed: true }),
+                        Turned: () => ({ ...state, followed: false }),
                     }),
                 );
-                const matching = shown(after).map(({ label }) => label);
-                const index = Number.clamp(after.index, { minimum: 0, maximum: Math.max(0, matching.length - 1) });
-                const drawn = yield* drawnRows;
-                const top = Math.max(0, matching.indexOf(drawn[0]?.label ?? ''));
-                const window = matching.slice(top, top + after.height - 3);
+                const matchingLabels = filterItems(nextState).map(({ label }) => label);
+                const index = Number.clamp(nextState.index, { minimum: 0, maximum: Math.max(0, matchingLabels.length - 1) });
+                const currentRows = yield* drawnRows;
+                const top = Math.max(0, matchingLabels.indexOf(currentRows[0]?.label ?? ''));
+                const visibleLabels = matchingLabels.slice(top, top + nextState.height - 3);
                 assert.deepStrictEqual(
-                    drawn,
-                    window.map((label) => ({ label, lit: label === matching[index] })),
+                    currentRows,
+                    visibleLabels.map((label) => ({ label, lit: label === matchingLabels[index] })),
                 );
-                assert.strictEqual(window.length, Math.min(matching.length, after.height - 3));
-                assert.isTrue(!after.followed || matching.length === 0 || window.includes(matching[index] ?? ''), 'the lit row is in view');
+                assert.strictEqual(visibleLabels.length, Math.min(matchingLabels.length, nextState.height - 3));
+                assert.isTrue(!nextState.followed || matchingLabels.length === 0 || visibleLabels.includes(matchingLabels[index] ?? ''), 'the lit row is in view');
                 assert.deepStrictEqual(
                     emitted()
                         .filter((event) => event._tag === 'Highlighted')
                         .slice(-1)
                         .map(({ item }) => item?.label),
-                    [matching[index]],
+                    [matchingLabels[index]],
                 );
-                return { ...after, index };
+                return { ...nextState, index };
             }),
     );
     yield* press('return');
     assert.deepStrictEqual(
         emitted().filter((event) => event._tag === 'Activated'),
-        shown(last)
-            .slice(last.index, last.index + 1)
+        filterItems(finalState)
+            .slice(finalState.index, finalState.index + 1)
             .filter(({ disabled }) => !disabled)
-            .map((item) => TuiList.events.make({ _tag: 'Activated', item, index: last.index })),
+            .map((item) => TuiList.events.make({ _tag: 'Activated', item, index: finalState.index })),
     );
 });
 
@@ -144,12 +144,12 @@ describe('List', () => {
             yield* click('Bronze');
             yield* click('Cobalt', MouseButtons.RIGHT);
             yield* act(() => setup.mockMouse.drag(target.x, target.y - 2, target.x, target.y));
-            const before = emitted();
+            const initialEvents = emitted();
             yield* click('Cobalt');
             yield* click('Cobalt');
-            assert.deepStrictEqual(before, [TuiList.events.make({ _tag: 'Highlighted', item: RESULTS[1], index: 1 })]);
+            assert.deepStrictEqual(initialEvents, [TuiList.events.make({ _tag: 'Highlighted', item: RESULTS[1], index: 1 })]);
             assert.deepStrictEqual(
-                emitted().slice(before.length),
+                emitted().slice(initialEvents.length),
                 events.map((event) => TuiList.events.make(event)),
             );
         }),
@@ -181,11 +181,11 @@ describe('List', () => {
             const state = { highlighted: 'a', query: '', selected: ['c'] };
             const { root, press, type, frame, emitted } = yield* TestApp.rendered(TuiList, { items: RESULTS, multiple: true, filter: {}, state }, { width: 40, height: 8 });
             yield* press('down down ctrl+t');
-            const held = yield* frame;
+            const controlledFrame = yield* frame;
             assert.deepStrictEqual(emitted(), [TuiList.events.make({ _tag: 'Highlighted', item: RESULTS[1], index: 1 }), TuiList.events.make({ _tag: 'Highlighted', item: RESULTS[1], index: 1 }), TuiList.events.make({ _tag: 'Selected', ids: ['c', 'a'] })]);
             root.setProps({ items: RESULTS, multiple: true, filter: {}, state: { ...state, highlighted: 'c' } });
             assert.include(yield* frame, '3/3');
-            assert.include(held, '1/3');
+            assert.include(controlledFrame, '1/3');
             yield* type('x');
             assert.deepStrictEqual(emitted().slice(-1), [TuiList.events.make({ _tag: 'Queried', query: 'x' })]);
             assert.include(yield* frame, 'Amber stone');
@@ -227,18 +227,18 @@ describe('List', () => {
     );
 
     it.live.each([
-        { name: 'a first load', items: AsyncResult.initial(true), shown: ['Loading'] },
-        { name: 'a reload', items: AsyncResult.success(RESULTS, { waiting: true }), shown: ['Amber stone', 'Loading'] },
-        { name: 'a failure', items: AsyncResult.fail('Backend offline'), shown: ['Backend offline'] },
-        { name: 'no items', items: [], shown: ['No materials'] },
+        { name: 'a first load', items: AsyncResult.initial(true), expectedTexts: ['Loading'] },
+        { name: 'a reload', items: AsyncResult.success(RESULTS, { waiting: true }), expectedTexts: ['Amber stone', 'Loading'] },
+        { name: 'a failure', items: AsyncResult.fail('Backend offline'), expectedTexts: ['Backend offline'] },
+        { name: 'no items', items: [], expectedTexts: ['No materials'] },
     ] as const)(
         'tells $name apart from the others',
-        Effect.fnUntraced(function* ({ items, shown }) {
+        Effect.fnUntraced(function* ({ items, expectedTexts }) {
             const { frame } = yield* TestApp.rendered(TuiList, { items, empty: 'No materials', loading: 'Loading' }, { width: 40, height: 8 });
-            const drawn = yield* frame;
+            const currentFrame = yield* frame;
             assert.deepStrictEqual(
-                ['Amber stone', 'Loading', 'Backend offline', 'No materials'].filter((text) => drawn.includes(text)),
-                [...shown],
+                ['Amber stone', 'Loading', 'Backend offline', 'No materials'].filter((text) => currentFrame.includes(text)),
+                [...expectedTexts],
             );
         }),
     );
@@ -248,8 +248,8 @@ describe('List', () => {
         Effect.fnUntraced(function* ({ framed }) {
             const titled = Effect.fnUntraced(function* (focused: boolean) {
                 const { rows, setup } = yield* TestApp.rendered(TuiList, { items: RESULTS, title: 'Materials', framed, focused }, { width: 40, height: 8 });
-                const drawn = yield* rows;
-                return { title: drawn.findIndex((row) => row.includes('Materials')), position: drawn.some((row) => row.includes('1/3')), color: setup.captureSpans().lines.flatMap(({ spans }) => spans.filter(({ text }) => text.includes('Materials')).map(({ fg }) => fg.toInts())) };
+                const currentRows = yield* rows;
+                return { title: currentRows.findIndex((row) => row.includes('Materials')), position: currentRows.some((row) => row.includes('1/3')), color: setup.captureSpans().lines.flatMap(({ spans }) => spans.filter(({ text }) => text.includes('Materials')).map(({ fg }) => fg.toInts())) };
             });
             const lit = yield* titled(true);
             const dim = yield* titled(false);

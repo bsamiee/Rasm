@@ -54,10 +54,8 @@ const fullJson = ({
 // --- [TESTS] ---------------------------------------------------------------------------
 
 describe('BenchmarkDotNet full JSON report', () => {
-    it('decodes Workload Actual measurements, Memory, and custom diagnoser metrics while refusing Debug or attached debugger runs', async () => {
+    it('decodes Workload Actual measurements, Memory, and custom diagnoser metrics', async () => {
         const suite = await Effect.runPromise(decodeBenchmarkDotNet([{ file: 'a-report-full.json', text: fullJson() }]));
-        const debugErr = await Effect.runPromise(decodeBenchmarkDotNet([{ file: 'd.json', text: fullJson({ configuration: 'Debug' }) }]).pipe(Effect.flip));
-        const debuggerErr = await Effect.runPromise(decodeBenchmarkDotNet([{ file: 'a.json', text: fullJson({ debuggerAttached: true }) }]).pipe(Effect.flip));
 
         expect({
             identity: suite.benchmarks[0]?.name,
@@ -69,8 +67,6 @@ describe('BenchmarkDotNet full JSON report', () => {
             residentPeak: suite.benchmarks[0]?.metrics['resident_peak_bytes'],
             duplicateAllocation: suite.benchmarks[0]?.metrics['Allocated Memory'],
             excBudget: suite.benchmarks[0]?.metrics['exceptions']?.budget,
-            debugTag: debugErr.reason._tag,
-            debuggerTag: debuggerErr.reason._tag,
         }).toStrictEqual({
             identity: KERNEL,
             wall: { rounds: [[1000, 1001, 1002, 1000, 1001, 1002, 1000, 1001, 1002, 1000]], unit: 'ns' },
@@ -81,9 +77,14 @@ describe('BenchmarkDotNet full JSON report', () => {
             residentPeak: { samples: [4096], unit: 'bytes', budget: 'ceiling', polarity: 'lower' },
             duplicateAllocation: undefined,
             excBudget: 'zero-tolerance',
-            debugTag: 'Refused',
-            debuggerTag: 'Refused',
         });
+    });
+
+    it.each([
+        { run: 'a Debug build', hostOptions: { configuration: 'Debug' } },
+        { run: 'an attached debugger', hostOptions: { debuggerAttached: true } },
+    ])('refuses a report of $run', async ({ hostOptions }) => {
+        await expect(Effect.runPromise(decodeBenchmarkDotNet([{ file: 'result-report-full.json', text: fullJson(hostOptions) }]))).rejects.toSatisfy(matchError(/optimized assembly run without an attached debugger/v));
     });
 
     it('joins sample files and keeps sample files aligned across interleaved launches', async () => {
@@ -161,7 +162,7 @@ describe('BenchmarkDotNet full JSON report', () => {
     });
 
     it.each([
-        ['unknown case', { moved: { series: { cycles: [1] }, host: {} } }, /no corresponding benchmark/v],
+        ['unknown case', { unlisted: { series: { cycles: [1] }, host: {} } }, /no corresponding benchmark/v],
         ['incomplete series', { [KERNEL]: { series: { cycles: [1] }, host: {} } }, /expected 10 actual workload samples/v],
         ['unexpected launch sizes', { [KERNEL]: { launches: [5, 5], series: { cycles: [1, 2, 3, 4, 5] }, host: {} } }, /Declared launch sizes do not match/v],
         ['incomplete final launch series', { [KERNEL]: { launches: [4, 6], series: { cycles: [1] }, host: {} } }, /expected 6 actual workload samples for the final launch/v],

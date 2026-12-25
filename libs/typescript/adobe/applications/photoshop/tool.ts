@@ -33,12 +33,12 @@ class PhotoshopTool extends Data.Class<Effect.Success<typeof Photoshop.activeToo
     static readonly active = Effect.map(Photoshop.activeTool, (tool) => new PhotoshopTool(tool));
 
     options() {
-        return Effect.map(this.#readOptions(), (held) => listOptions(held, []));
+        return Effect.map(this.#readOptions(), (descriptor) => listOptions(descriptor, []));
     }
     set(path: Path, value: Value) {
         const { id } = this;
         return this.#readOptions().pipe(
-            Effect.flatMap((held) => Effect.fromResult(replaceOption(held, path, value))),
+            Effect.flatMap((descriptor) => Effect.fromResult(replaceOption(descriptor, path, value))),
             Effect.flatMap((descriptor) => Photoshop.executeAsModal(`option ${path.join(' ')} of tool ${id}`, () => Photoshop.batchPlay([{ _obj: 'set', _target: [{ _ref: id }], to: Struct.pick(descriptor, ['_obj', Array.headNonEmpty(path)]) }]))),
             Effect.asVoid,
         );
@@ -98,12 +98,12 @@ const listOptions = (descriptor: typeof Descriptor.Type, parentPath: readonly st
         return Option.match(readOption(value), { onSome: ({ kind, value: option }) => [{ path, kind, value: option }], onNone: () => (isDescriptor(value) ? listOptions(value, path) : []) });
     });
 const replaceOption = (descriptor: typeof Descriptor.Type, [key, ...rest]: Path, to: Value): Result.Result<typeof Descriptor.Type, SearchError | ObjectModelError> => {
-    const { _obj: owner, ...held } = descriptor;
-    const value = held[key];
-    const unmatched = Result.fail(SearchError.from({ _tag: 'Missing' }, `option of ${owner}`, { query: key, candidates: Record.keys(held) })());
+    const { _obj: owner, ...options } = descriptor;
+    const value = options[key];
+    const unmatched = Result.fail(SearchError.from({ _tag: 'Missing' }, `option of ${owner}`, { query: key, candidates: Record.keys(options) })());
     return Array.match(rest, {
         onEmpty: () =>
-            Record.has(held, key)
+            Record.has(options, key)
                 ? readOption(value).pipe(
                       Option.filter((option) => typeof option.value === typeof to),
                       Option.map(({ encode }) => ({ ...descriptor, [key]: encode(to) })),
@@ -140,7 +140,7 @@ const drawingMethods = ({ app, constants }: Pick<Photoshop['Service'], 'app' | '
                 Effect.fromOption,
                 Effect.orDie,
             );
-            const refused = ObjectModelError.refused(`path ${name}`);
+            const refusal = ObjectModelError.refused(`path ${name}`);
             const path = yield* Effect.acquireRelease(
                 Effect.try({
                     try: () => {
@@ -148,9 +148,9 @@ const drawingMethods = ({ app, constants }: Pick<Photoshop['Service'], 'app' | '
                         document.pathItems.add(name, [Object.assign(new app.SubPathInfo(), { closed: false, operation: constants.ShapeOperation.SHAPEXOR, entireSubPath })]);
                         return document.pathItems.getByName(name);
                     },
-                    catch: refused,
+                    catch: refusal,
                 }),
-                (item) => Effect.orDie(Effect.tryPromise({ try: () => item.remove(), catch: refused })),
+                (item) => Effect.orDie(Effect.tryPromise({ try: () => item.remove(), catch: refusal })),
             );
             yield* Effect.tryPromise({ try: () => path.strokePath(tool, simulatePressure), catch: ObjectModelError.refused(`strokePath of path ${name} with ${tool}`) });
         }, Effect.scoped),

@@ -6,7 +6,7 @@
         "manifest": { "type": "string", "minLength": 1, "description": "Workspace-relative path to blender_manifest.toml of the extension under test" },
         "workspace": { "type": "string", "minLength": 1, "description": "Workspace-relative path to the owning uv.lock workspace root of the pytest harness" },
         "mode": { "type": "string", "enum": ["headless", "ui", "bench", "viewport"], "description": "Runs headless tests, visible UI tests, background benchmarks, or non-focused viewport benchmarks" },
-        "testSupport": { "type": "string", "minLength": 1 },
+        "testSupport": { "type": "string", "minLength": 1, "description": "Workspace-relative path to the Blender pytest support package, whose one project script runs pytest inside Blender" },
         "testDependencies": { "type": "boolean", "description": "Expose harness dependencies before enabling a test probe extension" },
         "environmentPath": { "type": "string", "minLength": 1, "description": "Workspace-relative path of the locked environment the pytest harness installs once and later launches reuse" },
         "suitePackage": { "type": "string", "minLength": 1, "description": "Owning uv workspace package of a host suite, whose dependencies include the support package" },

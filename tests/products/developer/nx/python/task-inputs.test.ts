@@ -50,13 +50,13 @@ it.for<{ readonly file: string; readonly edit: string; readonly text: string; re
     { file: 'proj/checks/src/checks/__init__.py', edit: 'a plugin Refurb alone loads', text: 'NAME = "renamed"\n', apart: { 'library:check--refurb': true, 'library:check--mypy': false } },
     { file: 'proj/words-stubs/src/words-stubs/__init__.pyi', edit: 'a stub-only package', text: 'WORD: int\n', apart: { 'library:check--mypy': true, 'library:test': false } },
 ])('hashes apart the tasks that read $edit', async ({ file, text, apart }, { repository: { workspace, hashes } }) => {
-    const at = join(workspace.root, file);
-    const held = existsSync(at) ? readFileSync(at, 'utf-8') : null;
+    const path = join(workspace.root, file);
+    const original = existsSync(path) ? readFileSync(path, 'utf-8') : null;
     const before = await hashes(Record.keys(apart));
 
-    const graph = await workspace.write({ [file]: `${held ?? ''}${text}` }).graph(python);
+    const graph = await workspace.write({ [file]: `${original ?? ''}${text}` }).graph(python);
     const after = await hashes(Record.keys(apart), graph);
-    workspace.write({ [file]: held });
+    workspace.write({ [file]: original });
 
     expect(Record.fromEntries(Array.zipWith(Record.keys(apart), Array.zip(before, after), (task, [first, second]) => [task, first !== second] as const))).toStrictEqual(apart);
 });
@@ -147,10 +147,10 @@ test('hashes the sources behind editable links and PEP 561 markers in the checks
     write({ 'editable paths/.relinked': '' });
     const relinked = await hashes();
     write({ 'proj/library/src/library/py.typed': '' });
-    const marked = await hashes();
+    const withMarker = await hashes();
 
     expect([nested, documented]).toStrictEqual([before, before]);
-    expect([...[edited, relinked].map((after, index) => after.map((hash, project) => hash !== [before, edited][index]?.[project])), marked[0] !== relinked[0]]).toStrictEqual([[true, true, false], [true, true, false], true]);
+    expect([...[edited, relinked].map((after, index) => after.map((hash, project) => hash !== [before, edited][index]?.[project])), withMarker[0] !== relinked[0]]).toStrictEqual([[true, true, false], [true, true, false], true]);
 });
 
 test('hashes the check of a uv root apart after a source edit in its nested member, and not after a README edit there', async ({ workspace, write, lock, member }) => {

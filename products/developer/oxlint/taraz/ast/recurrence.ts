@@ -17,10 +17,10 @@ type End = (typeof FIRST)[number];
 
 const select = (order: readonly End[], ends: readonly End[]): End => order.find((end) => ends.includes(end)) ?? 'unknown';
 
-const bound = (program: Program, limit: Node): End => {
-    const known = limit === null ? { value: undefined } : program.value(limit);
-    const measured = typeof known?.value === 'number' || typeof known?.value === 'string' ? 'finite' : 'unknown';
-    const end = known !== undefined && known.value === undefined ? 'open' : measured;
+const limitEnd = (program: Program, limit: Node): End => {
+    const constant = limit === null ? { value: undefined } : program.value(limit);
+    const literalEnd = typeof constant?.value === 'number' || typeof constant?.value === 'string' ? 'finite' : 'unknown';
+    const end = constant !== undefined && constant.value === undefined ? 'open' : literalEnd;
     return program.isIndefinite(limit) ? 'ineffective' : end;
 };
 
@@ -28,34 +28,34 @@ const recurrence = (program: Program, policy: Node): End => {
     const schedule = (node: Node): End =>
         program.fold<End>(node, 'Schedule', 'unknown', ({ name, subject, rest: [other] }, previous, again) => {
             const branches = () => program.literal(subject, 'ArrayExpression')?.elements.map(again) ?? [];
-            const joined = () => select(LAST, [previous(), again(other)]);
-            const measured = () => bound(program, subject);
+            const sequenceEnd = () => select(LAST, [previous(), again(other)]);
+            const subjectEnd = () => limitEnd(program, subject);
             const finite = (): End => 'finite';
             const ends = {
                 once: finite,
                 duration: finite,
-                recurs: measured,
-                during: measured,
+                recurs: subjectEnd,
+                during: subjectEnd,
                 min: () => select(LAST, branches()),
                 max: () => select(FIRST, branches()),
-                concat: joined,
-                concatResult: joined,
+                concat: sequenceEnd,
+                concatResult: sequenceEnd,
                 upTo: () => {
                     const cap = select(
                         FIRST,
-                        ['times', 'duration'].map((field) => bound(program, program.property(other, field))),
+                        ['times', 'duration'].map((field) => limitEnd(program, program.property(other, field))),
                     );
                     return select(FIRST, [previous(), cap === 'open' ? 'ineffective' : cap]);
                 },
             } satisfies Partial<Record<keyof typeof Schedule, () => End>>;
             const read: Partial<Record<string, () => End>> = ends;
-            const carried = KEEPS_END.has(name) ? previous : undefined;
-            return ENDLESS.has(name) ? 'open' : ((read[name] ?? carried)?.() ?? 'unknown');
+            const keepEnd = KEEPS_END.has(name) ? previous : undefined;
+            return ENDLESS.has(name) ? 'open' : ((read[name] ?? keepEnd)?.() ?? 'unknown');
         });
     const options = program.literal(policy, 'ObjectExpression');
-    const given = (name: string) => program.property(options, name);
-    const isTested = given('while') !== null || given('until') !== null;
-    return options === undefined ? schedule(policy) : select(FIRST, [given('schedule') === null ? 'open' : schedule(given('schedule')), bound(program, given('times')), isTested ? 'unknown' : 'open']);
+    const option = (name: string) => program.property(options, name);
+    const isTested = option('while') !== null || option('until') !== null;
+    return options === undefined ? schedule(policy) : select(FIRST, [option('schedule') === null ? 'open' : schedule(option('schedule')), limitEnd(program, option('times')), isTested ? 'unknown' : 'open']);
 };
 
 // --- [EXPORTS] -------------------------------------------------------------------------

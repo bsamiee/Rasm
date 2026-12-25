@@ -16,8 +16,8 @@ const decodePublishedRelease = Schema.Struct({ data: Schema.Struct({ repository:
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const attach = executor(
-    Schema.Struct({ dryRun: executor.dryRun.annotate({ description: 'Previews upload and release creation without requiring a tag or running gh, default from NX_DRY_RUN' }) }).annotate({
+const attachExecutor = executor(
+    Schema.Struct({ dryRun: executor.dryRun.pipe(Schema.annotateEncoded({ description: 'Previews upload and release creation without requiring a tag or running gh, default from NX_DRY_RUN' })) }).annotate({
         description: 'Uploads release files to the GitHub release of the project tag at HEAD, skipping matching digests, failing on differing digests, creating a missing release, and skipping without a tag',
     }),
     function* ({ dryRun, __unparsed__ }, context) {
@@ -30,7 +30,7 @@ const attach = executor(
         const query = `query($owner: String!, $name: String!, $tag: String!, $endCursor: String) { repository(owner:$owner, name:$name) { release(tagName:$tag) { releaseAssets(first:100, after:$endCursor) { nodes { ${Record.keys(Asset.fields).join(' ')} } pageInfo { hasNextPage endCursor } } } } }`;
         const pages = yield* runProcess(['gh', 'api', 'graphql', '--paginate', '--slurp', '-F', 'owner={owner}', '-F', 'name={repo}', '-f', `tag=${tag}`, '-f', `query=${query}`], { cwd: root }).pipe(Effect.flatMap(({ stdout }) => decodePublishedRelease(stdout)));
         const assets = Record.fromEntries(pages.flatMap(({ data }) => data.repository.release?.releaseAssets.nodes ?? []).map(({ name, digest }) => [name, digest] as const));
-        const [matched, missing] = Array.partition(packed, (file) => Result.liftPredicate(file, (held) => Record.has(assets, basename(held)), Function.identity));
+        const [matched, missing] = Array.partition(packed, (file) => Result.liftPredicate(file, (candidate) => Record.has(assets, basename(candidate)), Function.identity));
         const digests = Record.fromEntries(yield* Effect.forEach(matched, (file) => Effect.map(fs.readFile(join(root, file)), (bytes) => [basename(file), hash('sha256', bytes, 'hex')] as const)));
         yield* Schema.decodeUnknownEffect(Schema.Struct(Record.map(digests, (local) => Schema.Literal(`sha256:${local}`))), { errors: 'all' })(assets);
         yield* Effect.forEach(Record.keys(digests), (name) => Console.log(`skipped ${name} on ${tag}: digest matches`), { discard: true });
@@ -40,4 +40,4 @@ const attach = executor(
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { attach };
+export { attachExecutor };

@@ -1,9 +1,10 @@
 import 'virtual:@rasm/web-ui/theme.css';
 import '@rasm/web-ui/styles/ui.css';
 import { expect, it } from '@effect/vitest';
+import { animationsOf } from '@rasm/testing/web/animations-of';
 import { openCase } from '@rasm/testing/web/open-case';
 import { scanAccessibility } from '@rasm/testing/web/scan-accessibility';
-import { Effect, Struct } from 'effect';
+import { Array, Effect, Struct } from 'effect';
 import { vi } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 import { HeroCases } from '#/collections/hero.cases';
@@ -14,7 +15,10 @@ const findTab = (number: number) => page.getByRole('option', { name: `Tab ${numb
 
 const measureTab = (number: number) => findTab(number).element().getBoundingClientRect();
 
-const waitForLayout = Effect.promise(() => vi.waitUntil(() => page.getByRole('option').elements().length !== 7, { timeout: 5000 })).pipe(Effect.andThen(Effect.suspend(() => Effect.forEach(document.getAnimations(), ({ finished }) => Effect.promise(() => finished), { concurrency: 'unbounded', discard: true }))));
+const waitForLayout = Effect.andThen(
+    Effect.promise(() => vi.waitUntil(() => page.getByRole('option').elements().length !== 7, { timeout: 5000 })),
+    animationsOf(document.documentElement).settle,
+);
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -65,6 +69,23 @@ it.effect.each([
         yield* Effect.promise(() => userEvent.click(findTab(1)));
         yield* Effect.promise(() => expect.element(page.getByRole('status', { name: 'Opened' })).toHaveTextContent('Tab 1'));
         yield* Effect.forEach([2, 3, 4, 5, 6], (number) => Effect.andThen(keyboard(`{${key}}`), expectFocus(findTab(number))));
+    }),
+);
+
+it.effect.each([
+    { name: 'first', key: 'ArrowRight' },
+    { name: 'persian', key: 'ArrowLeft' },
+] as const)(
+    'follows each press of $key that comes before the page draws again, and End to the last item: $name',
+    Effect.fnUntraced(function* ({ name, key }) {
+        const { expectFocus, keyboard } = yield* openCase(HeroCases[name]);
+        yield* waitForLayout;
+        yield* Effect.promise(() => userEvent.click(findTab(1)));
+        yield* expectFocus(findTab(1));
+        yield* Effect.sync(() => Array.makeBy(5, () => document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }))));
+        yield* expectFocus(findTab(6));
+        yield* keyboard('{End}');
+        yield* expectFocus(findTab(20));
     }),
 );
 

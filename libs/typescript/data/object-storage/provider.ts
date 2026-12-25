@@ -7,7 +7,7 @@ import type { PresignedUrl } from '#/presigned-url';
 
 type Failure = ObjectStorageError['reason'] & { readonly cause?: unknown; readonly key?: string | undefined };
 type Attributes = typeof ObjectInfo.Attributes.Type;
-type Held = typeof ObjectInfo.Encoded;
+type EncodedInfo = typeof ObjectInfo.Encoded;
 type Condition = { readonly ifMatch?: string; readonly ifNoneMatch?: '*' };
 
 interface Provider {
@@ -15,17 +15,17 @@ interface Provider {
 
     // --- [READS]
 
-    readonly head: (key: string) => Effect.Effect<Held, Failure>;
+    readonly head: (key: string) => Effect.Effect<EncodedInfo, Failure>;
     readonly get: (
         key: string,
-        options: { readonly range?: { readonly start: number; readonly end?: number | undefined }; readonly ifMatch?: string },
-    ) => Effect.Effect<{ readonly info: Held; readonly range?: { readonly start: number; readonly end: number } | undefined; readonly stream: Stream.Stream<Uint8Array, Failure> }, Failure>;
-    readonly list: { readonly keys: (prefix: string) => Effect.Effect<readonly string[], Failure> } | { readonly entries: (scope: { readonly prefix?: string; readonly delimiter?: string }, pageSize: number) => Stream.Stream<Held | string, Failure> };
+        options: { readonly range?: { readonly start: number; readonly end?: number | undefined } | undefined; readonly ifMatch?: string | undefined },
+    ) => Effect.Effect<{ readonly info: EncodedInfo; readonly range?: { readonly start: number; readonly end: number } | undefined; readonly stream: Stream.Stream<Uint8Array, Failure> }, Failure>;
+    readonly list: { readonly keys: (prefix: string) => Effect.Effect<readonly string[], Failure> } | { readonly limit: number; readonly entries: (scope: { readonly prefix?: string; readonly delimiter?: string }, pageSize: number) => Stream.Stream<EncodedInfo | string, Failure> };
 
     // --- [WRITES]
 
-    readonly put: (key: string, stream: Stream.Stream<Uint8Array, Failure>, options: { readonly attributes: Attributes; readonly size?: number | undefined; readonly partSize: number; readonly concurrency: number; readonly condition: Condition }) => Effect.Effect<Partial<Held>, Failure>;
-    readonly copy?: (source: Held, key: string, options: { readonly attributes: Attributes; readonly replaces: boolean; readonly condition: Condition }) => Effect.Effect<Partial<Held>, Failure>;
+    readonly put: (key: string, stream: Stream.Stream<Uint8Array, Failure>, options: { readonly attributes: Attributes; readonly size?: number | undefined; readonly partSize: number; readonly concurrency: number; readonly condition: Condition }) => Effect.Effect<Partial<EncodedInfo>, Failure>;
+    readonly copy?: (source: EncodedInfo, key: string, options: { readonly attributes: Attributes; readonly replaces: boolean; readonly condition: Condition }) => Effect.Effect<Partial<EncodedInfo>, Failure>;
     readonly delete: { readonly limit: number; readonly run: (keys: Array.NonEmptyReadonlyArray<string>) => Effect.Effect<unknown, Failure> };
     readonly abortUpload?: (key: string, uploadId: string) => Effect.Effect<unknown, Failure>;
 

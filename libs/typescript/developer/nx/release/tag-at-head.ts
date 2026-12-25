@@ -10,13 +10,13 @@ const tagAtHead = Effect.fnUntraced(function* (context: Pick<ExecutorContext, 'n
     const project = yield* Effect.fromNullishOr(context.projectName);
     const [{ groups }, { stdout }] = yield* Effect.all([readConfig(context), runProcess(['git', '-c', 'versionsort.suffix=-', 'tag', '--sort=-v:refname', '--points-at', 'HEAD'], { cwd: context.root })], { concurrency: 'unbounded' });
     const tags = stdout.split('\n').filter((line) => line.length > 0);
-    const found = yield* Effect.forEach(
+    const matches = yield* Effect.forEach(
         Record.toEntries(groups).filter(([, { projects }]) => projects.includes(project)),
         ([releaseGroupName, { releaseTag }]) => Effect.promise(() => getLatestGitTagForPattern(releaseTag.pattern, { projectName: sanitizeProjectNameForGitTag(project), releaseGroupName }, () => Promise.resolve(tags), releaseTag)),
         { concurrency: 'unbounded' },
     );
-    const held = Array.findFirst(found, Predicate.isNotNull);
-    return yield* dryRun || Option.isSome(held) ? Effect.succeed(held) : Cause.done(`skipped ${project}: no tag at HEAD`);
+    const release = Array.findFirst(matches, Predicate.isNotNull);
+    return yield* dryRun || Option.isSome(release) ? Effect.succeed(release) : Cause.done(`skipped ${project}: no tag at HEAD`);
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

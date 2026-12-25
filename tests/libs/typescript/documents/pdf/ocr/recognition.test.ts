@@ -17,7 +17,7 @@ const recognitionOf = (resolution: number, blocks: Recognition['blocks'], { x = 
 
 const line = (...words: Array.NonEmptyReadonlyArray<string>) => Recognition.Line.make({ confidence: 1, words: Array.map(words, (text) => Recognition.Word.make({ text, confidence: 1, quad: Quad.fromBox(Box.make({ x: 0, y: 0, width: 20, height: 10 })) })) });
 
-const placed = (resolution: number, ...words: Array.NonEmptyReadonlyArray<{ readonly text: string; readonly box: Box }>) =>
+const recognizedWords = (resolution: number, ...words: Array.NonEmptyReadonlyArray<{ readonly text: string; readonly box: Box }>) =>
     recognitionOf(resolution, [Recognition.Block.cases.Paragraph.make({ lines: [Recognition.Line.make({ confidence: 1, words: Array.map(words, ({ text, box }) => Recognition.Word.make({ text, confidence: 1, quad: Quad.fromBox(box) })) })] })]);
 
 const layout = (document: PdfDocument) => Effect.flatMap(document.page(0), (page) => TextLayout.of(page));
@@ -63,15 +63,15 @@ describe('searchable text layer', () => {
         'places words over the boxes they were recognized in and paints nothing',
         Effect.fnUntraced(function* () {
             const document = yield* samplePdf({});
-            const read = placed(144, { text: 'Scanned', box: Box.make({ x: 60, y: 260, width: 200, height: 40 }) }, { text: 'page', box: Box.make({ x: 300, y: 260, width: 120, height: 40 }) });
+            const read = recognizedWords(144, { text: 'Scanned', box: Box.make({ x: 60, y: 260, width: 200, height: 40 }) }, { text: 'page', box: Box.make({ x: 300, y: 260, width: 120, height: 40 }) });
             const recognition = recognitionOf(144, read.blocks, { x: 20, y: 40 });
             const words = yield* Effect.flatMap(document.page(0), (page) => recognition.write(page));
             const saved = yield* Effect.flatMap(document.save(), (bytes) => PdfDocument.open(bytes));
             yield* readWithQpdf(document);
-            const written = yield* layout(saved);
+            const savedLayout = yield* layout(saved);
             const { data } = yield* Effect.flatMap(saved.page(0), (page) => Raster.render(page, { resolution: 72 }));
-            assert.deepStrictEqual([words, written.text], [2, 'Scanned page\n\n']);
-            assert.deepStrictEqual(written.search('Scanned'), [[Quad.fromBox(Box.make({ x: 40, y: 150, width: 100, height: 20 }))]]);
+            assert.deepStrictEqual([words, savedLayout.text], [2, 'Scanned page\n\n']);
+            assert.deepStrictEqual(savedLayout.search('Scanned'), [[Quad.fromBox(Box.make({ x: 40, y: 150, width: 100, height: 20 }))]]);
             assert.isTrue(data.every((sample) => sample === 255));
         }),
     );
@@ -82,8 +82,8 @@ describe('searchable text layer', () => {
             const glyphs = `\u{1F600}${Array.makeBy(259, (offset) => String.fromCodePoint(0x01_00 + offset)).join('')}`;
             const document = yield* samplePdf({}, {});
             const write = (index: number, recognition: Recognition) => Effect.flatMap(document.page(index), (page) => recognition.write(page));
-            yield* write(0, placed(72, { text: glyphs, box: Box.make({ x: 20, y: 40, width: 560, height: 14 }) }));
-            yield* write(1, placed(72, { text: '\u{100}\u{1F601}', box: Box.make({ x: 20, y: 80, width: 120, height: 14 }) }));
+            yield* write(0, recognizedWords(72, { text: glyphs, box: Box.make({ x: 20, y: 40, width: 560, height: 14 }) }));
+            yield* write(1, recognizedWords(72, { text: '\u{100}\u{1F601}', box: Box.make({ x: 20, y: 80, width: 120, height: 14 }) }));
             const read = yield* readWithQpdf(document);
             const fonts = [0, 1].map((page) => [0, 1, 2].map((font) => read('pages', page, 'object', '/Resources', '/Font', `/Font${font}`, '/LastChar')));
             assert.deepStrictEqual(fonts, [
@@ -98,7 +98,7 @@ describe('searchable text layer', () => {
         'leaves out words over text the page already holds',
         Effect.fnUntraced(function* () {
             const document = yield* samplePdf({ lines: ['Native'] });
-            const recognition = placed(72, { text: 'Again', box: Box.make({ x: 72, y: 60, width: 60, height: 20 }) }, { text: 'Added', box: Box.make({ x: 72, y: 200, width: 60, height: 20 }) });
+            const recognition = recognizedWords(72, { text: 'Again', box: Box.make({ x: 72, y: 60, width: 60, height: 20 }) }, { text: 'Added', box: Box.make({ x: 72, y: 200, width: 60, height: 20 }) });
             const words = yield* Effect.flatMap(document.page(0), (page) => recognition.write(page));
             const { text } = yield* layout(document);
             assert.deepStrictEqual([words, text.split(/\s+/v).filter(Boolean)], [1, ['Native', 'Added']]);
@@ -112,7 +112,7 @@ describe('searchable text layer', () => {
         'recognizes $name',
         Effect.fnUntraced(function* ({ selected, expected }) {
             const document = yield* samplePdf({ lines: ['Native'] }, {});
-            const recognition = placed(72, { text: 'Scanned', box: Box.make({ x: 72, y: 200, width: 60, height: 20 }) });
+            const recognition = recognizedWords(72, { text: 'Scanned', box: Box.make({ x: 72, y: 200, width: 60, height: 20 }) });
             const progress = yield* Recognition.makeSearchable(document, { resolution: 72, languages: [new Intl.Locale('en')], ...selected }).pipe(Stream.runCollect, Effect.provideService(Recognizer, { recognize: () => Effect.succeed(recognition) }));
             assert.deepStrictEqual(progress, expected);
         }),

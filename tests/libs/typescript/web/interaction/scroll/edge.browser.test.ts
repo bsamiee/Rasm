@@ -1,6 +1,6 @@
-import { assert, expect, it } from '@effect/vitest';
+import { assert, expect, it, vi } from '@effect/vitest';
 import { openCase } from '@rasm/testing/web/open-case';
-import { Array, Effect, Number } from 'effect';
+import { Array, Effect, Number, Record } from 'effect';
 import { page } from 'vitest/browser';
 import { EdgeScrollCases } from '#/scroll/edge.cases';
 
@@ -71,6 +71,29 @@ it.live(
 );
 
 it.live(
+    'moves a list no faster where the browser pulls it as well',
+    Effect.fnUntraced(function* () {
+        const { drag, pointer } = yield* open('board');
+        const list = column.element();
+        yield* drag([100, 100], [100, 150], [100, 199]);
+        yield* Effect.promise(() => expect.poll(() => list.scrollTop).toBeGreaterThan(0));
+        const start = list.scrollTop;
+        const pulled = yield* Effect.callback<number>((resume) => {
+            const begun = performance.now();
+            const pullOn = (done: number) => (now: number) => {
+                const due = Math.round((now - begun) * 0.4);
+                list.scrollBy(0, due - done);
+                const next = due > 400 ? () => resume(Effect.succeed(due)) : () => requestAnimationFrame(pullOn(due));
+                next();
+            };
+            requestAnimationFrame(pullOn(0));
+        });
+        assert.isBelow(list.scrollTop - start, pulled * 1.3);
+        yield* pointer({ keys: '[/MouseLeft]' });
+    }),
+);
+
+it.live(
     'glides over a board that snaps from column to column, and lets it snap again after the drag',
     Effect.fnUntraced(function* () {
         const { drag, pointer } = yield* open('snapping');
@@ -111,6 +134,29 @@ it.live.each([
         yield* Effect.promise(() => expect.poll(scrolled).toEqual(scrolls));
         yield* rest;
         assert.deepStrictEqual<readonly string[]>(scrolled(), scrolls);
+        yield* pointer({ keys: '[/MouseLeft]' });
+    }),
+);
+
+it.live.each([
+    { browser: 'Safari on a phone, whose boxes start at the visible corner', offsetTop: 300, pageTop: 300, from: 150, to: 8 },
+    { browser: 'a browser whose boxes start at the corner of the page', offsetTop: 100, pageTop: 400, from: 250, to: 108 },
+])(
+    'pulls at the visible edge of a page zoomed in by pinch: $browser',
+    Effect.fnUntraced(function* ({ offsetTop, pageTop, from, to }) {
+        const { drag, pointer } = yield* open('tall');
+        const list = column.element();
+        yield* Effect.sync(() => {
+            window.scrollTo(0, 300);
+            list.scrollTo(0, list.scrollHeight);
+        });
+        const furthest = list.scrollTop;
+        yield* Effect.acquireRelease(
+            Effect.sync(() => Record.toEntries({ offsetTop, pageTop, height: 200 }).map(([name, value]) => vi.spyOn(VisualViewport.prototype, name, 'get').mockReturnValue(value))),
+            (spies) => Effect.sync(() => spies.forEach((spy) => spy.mockRestore())),
+        );
+        yield* drag([100, from], [100, to + 40], [100, to]);
+        yield* Effect.promise(() => expect.poll(() => list.scrollTop).toBeLessThan(furthest - 20));
         yield* pointer({ keys: '[/MouseLeft]' });
     }),
 );

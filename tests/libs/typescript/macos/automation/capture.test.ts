@@ -1,11 +1,10 @@
 import { assert, describe, it } from '@effect/vitest';
 import { Capture } from '@rasm/macos-automation/capture';
-import { Schema } from 'effect';
-import { refusedPaths } from '#/refused-paths';
+import { Array, Schema } from 'effect';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const readCapture = Schema.decodeUnknownResult(Capture);
+const { validate } = Schema.toStandardSchemaV1(Capture, { parseOptions: { errors: 'first' } })['~standard'];
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -29,7 +28,8 @@ describe(Capture, () => {
         { raw: { ...RECORDING, source: { _tag: 'windows', numbers: [4_294_967_296] } }, path: ['source', 'numbers', 0] },
         { raw: { ...RECORDING, mode: { ...RECORDING.mode, keyFrameLimit: 0 } }, path: ['mode', 'keyFrameLimit'] },
         { raw: { ...RECORDING, mode: { ...RECORDING.mode, duration: 0 } }, path: ['mode', 'duration'] },
-    ])('refuses $raw at $path alone', ({ raw, path }) => {
-        assert.deepStrictEqual(refusedPaths(readCapture(raw)), [path]);
+    ])('refuses $raw at $path alone', async ({ raw, path }) => {
+        const { issues = [] } = await validate(raw);
+        assert.deepStrictEqual<unknown>(Array.dedupe(issues.map((issue) => issue.path)), [path]);
     });
 });

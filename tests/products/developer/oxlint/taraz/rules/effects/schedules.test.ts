@@ -57,8 +57,8 @@ const [endless, ending] = Array.partition(
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-const retried = (schedule: string) => ({ name: `retries on ${schedule}`, code: `import { Effect, Schedule } from 'effect';\nEffect.retryOrElse(work, ${schedule}, recover);` });
-const collected = (schedule: string) => ({ name: `collects a stream of ${schedule}`, code: `import { Effect, Schedule, Stream } from 'effect';\nStream.runCollect(Stream.fromSchedule(${schedule}));` });
+const retryCase = (schedule: string) => ({ name: `retries on ${schedule}`, code: `import { Effect, Schedule } from 'effect';\nEffect.retryOrElse(work, ${schedule}, recover);` });
+const collectCase = (schedule: string) => ({ name: `collects a stream of ${schedule}`, code: `import { Effect, Schedule, Stream } from 'effect';\nStream.runCollect(Stream.fromSchedule(${schedule}));` });
 
-testRule('no-ineffective-retry-limit', { valid: ending.map(retried), invalid: endless.map((schedule) => ({ ...retried(schedule), errors: [{ messageId: 'unreachable', line: 2 }] })) }, { everywhere: true });
-testRule('no-fold-over-run-collect', { valid: ending.map(collected), invalid: endless.map((schedule) => ({ ...collected(schedule), errors: [{ messageId: 'unbounded', line: 2 }] })) }, { everywhere: true });
+testRule('no-ineffective-retry-limit', { valid: ending.map(retryCase), invalid: endless.map((schedule) => ({ ...retryCase(schedule), errors: [{ messageId: 'unreachable', line: 2 }] })) }, { everywhere: true });
+testRule('no-fold-over-run-collect', { valid: ending.map(collectCase), invalid: endless.map((schedule) => ({ ...collectCase(schedule), errors: [{ messageId: 'unbounded', line: 2 }] })) }, { everywhere: true });

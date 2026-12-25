@@ -17,7 +17,7 @@ class ApicurioWireFormat extends WireFormat {
         const headerOf = (serdeType: string, name: string) => `apicurio.${String.toLowerCase(serdeType)}.${name}`;
         const identities = [{ name: idOption, key: 'id' }, ...idOptions.filter((other) => other !== idOption).map((name) => ({ name, key: name }))];
         super({
-            write: (payload, { id }, { serdeType }) => (placement === 'header' ? { payload, headers: { [headerOf(serdeType, idOption)]: encodeId(8, id) } } : { payload: Buffer.concat([Buffer.alloc(1), encodeId(width, id), payload]) }),
+            write: (payload, { id }, { serdeType }) => ({ header: () => ({ payload, headers: { [headerOf(serdeType, idOption)]: encodeId(8, id) } }), payload: () => ({ payload: Buffer.concat([Buffer.alloc(1), encodeId(width, id), payload]) }) })[placement](),
             read: (message, { serdeType, headers }) =>
                 Array.findFirst(identities, ({ name, key }) => Option.map(Array.last(Array.ensure(headers[headerOf(serdeType, name)] ?? [])), (header) => ({ identity: { [key]: decodeHeader(header) }, offset: 0 }))).pipe(
                     Option.getOrElse(() => ({ identity: { id: message[0] === 0 ? integers[width].read(message.subarray(1)) : undefined }, offset: 1 + width })),

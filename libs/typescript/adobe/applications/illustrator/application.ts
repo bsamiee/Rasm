@@ -1,7 +1,7 @@
 import { Containment } from '@rasm/object-model/containment';
 import { ObjectModelError } from '@rasm/object-model/errors';
 import { HostObject } from '@rasm/object-model/host-object';
-import { preserve } from '@rasm/object-model/preserve';
+import { preserveProperties } from '@rasm/object-model/preserve-properties';
 import { Specifier } from '@rasm/object-model/specifier';
 import { SearchError } from '@rasm/search/errors';
 import { UxpApplication } from '@rasm/uxp/application';
@@ -40,16 +40,16 @@ class Illustrator extends Context.Service<Illustrator>()('@rasm/illustrator/appl
     // --- [OBJECTS]
 
     static readonly resolveDocument = (target: Specifier) =>
-        Illustrator.use(({ containment }) => containment.resolve(Specifier.make({ steps: Array.take(target.steps, 1) }))).pipe(Effect.flatMap((found) => Effect.mapError(decodeDocument(found), SearchError.from({ _tag: 'Missing' }, 'document', { query: target.path }))));
+        Illustrator.use(({ containment }) => containment.resolve(Specifier.make({ steps: Array.take(target.steps, 1) }))).pipe(Effect.flatMap((object) => Effect.mapError(decodeDocument(object), SearchError.from({ _tag: 'Missing' }, 'document', { query: target.path }))));
 
     // --- [EXECUTION]
 
-    static readonly suppressDialogs = Illustrator.use(({ app, UserInteractionLevel }) => preserve(app, { userInteractionLevel: UserInteractionLevel.DONTDISPLAYALERTS }));
+    static readonly suppressDialogs = Illustrator.use(({ app, UserInteractionLevel }) => preserveProperties(app, { userInteractionLevel: UserInteractionLevel.DONTDISPLAYALERTS }));
     static readonly execute = (code: string) => Illustrator.use(({ containment }) => containment.evaluate(code));
     static readonly render = Effect.fnUntraced(function* (target: Specifier, file: File, { resolution = 72, transparency = true, antiAliasing = true, ...matte }: CaptureOptions = {}) {
         const [{ containment, ImageCaptureOptions }, document] = yield* Effect.all([Illustrator, Illustrator.resolveDocument(target)]);
-        const found = yield* containment.resolve(target);
-        const { bounds } = yield* Effect.mapError(decodeBounds(found), SearchError.from({ _tag: 'Missing' }, 'document, artboard, or page item', { query: target.path }));
+        const object = yield* containment.resolve(target);
+        const { bounds } = yield* Effect.mapError(decodeBounds(object), SearchError.from({ _tag: 'Missing' }, 'document, artboard, or page item', { query: target.path }));
         yield* Effect.try({ try: () => document.imageCapture(file, bounds, Object.assign(new ImageCaptureOptions({ resolution, transparency, antiAliasing }), matte)), catch: ObjectModelError.refused(`imageCapture of ${bounds.join(' ')} to ${file.nativePath}`) });
     });
 

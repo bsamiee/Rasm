@@ -21,8 +21,8 @@ const autheliaSecrets = Schema.Struct(Struct.Record(['AUTHELIA_OWNER_PASSWORD_HA
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-class DockerHost extends Data.Class<{ readonly engine: Effect.Success<ReturnType<typeof DockerHost.engine>>; readonly provider: Provider; readonly buildProvider: dockerBuild.Provider; readonly network: Input<string> }> {
-    static readonly engine = Effect.fnUntraced(function* (domain: string) {
+class DockerHost extends Data.Class<{ readonly engine: Effect.Success<ReturnType<typeof DockerHost.readEngine>>; readonly provider: Provider; readonly buildProvider: dockerBuild.Provider; readonly network: Input<string> }> {
+    static readonly readEngine = Effect.fnUntraced(function* (domain: string) {
         const { engines, preview, endpoint } = yield* Inventory.docker;
         const host = yield* Config.NonEmptyString('DOCKER_HOST').pipe(Config.withDefault(endpoint));
         const { ID, Name } = yield* Effect.flatMap(runProcess(['docker', '--host', host, 'info', '--format', '{{json .}}']), ({ stdout }) => decodeEngine(stdout));
@@ -75,7 +75,7 @@ class DockerHost extends Data.Class<{ readonly engine: Effect.Success<ReturnType
         );
     }
 
-    static readonly stack = (engine: DockerHost['engine']) => ({
+    static readonly createStack = (engine: DockerHost['engine']) => ({
         name: engine.stackName,
         resources: Effect.gen(function* () {
             const {

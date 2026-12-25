@@ -56,14 +56,14 @@ it.effect.each([
 ])(
     'delivers $label to a route and reads it back from a response',
     Effect.fnUntraced(function* ({ content, format }) {
-        const seen = yield* Ref.make<readonly CloudEvent[]>([]);
+        const routeEvents = yield* Ref.make<readonly CloudEvent[]>([]);
         yield* serve(
-            binding.route('/events', (incoming) => Ref.update(seen, Array.append(incoming))),
+            binding.route('/events', (incoming) => Ref.update(routeEvents, Array.append(incoming))),
             HttpRouter.route('GET', '/events', Effect.fromResult(binding.response(content, format))),
         );
         const accepted = yield* binding.send(HttpClientRequest.post('/events'), content, format);
-        const answered = yield* Effect.flatMap(HttpClient.get('/events'), (response) => binding.decode(response));
-        assert.deepStrictEqual([accepted.status, yield* Ref.get(seen), answered], [204, Array.ensure(content), Array.ensure(content)]);
+        const responseEvents = yield* Effect.flatMap(HttpClient.get('/events'), (response) => binding.decode(response));
+        assert.deepStrictEqual([accepted.status, yield* Ref.get(routeEvents), responseEvents], [204, Array.ensure(content), Array.ensure(content)]);
     }, Effect.provide(layerTest)),
 );
 
@@ -110,9 +110,9 @@ it.effect(
     'holds a response to the limit and accepts a body of exactly that size',
     Effect.fnUntraced(function* () {
         yield* serve(HttpRouter.route('GET', '/events', Effect.succeed(HttpServerResponse.stream(Stream.make(payload), { headers: binaryHeaders }))));
-        const read = (size: number) => Effect.flatMap(HttpClient.get('/events'), (response) => new HttpBinding({ maxBodySize: ByteSize.bytes(size) }).decode(response));
-        assert.deepStrictEqual(yield* read(payload.byteLength), [event]);
-        const error = yield* Effect.flip(read(payload.byteLength - 1));
+        const decodeWithLimit = (size: number) => Effect.flatMap(HttpClient.get('/events'), (response) => new HttpBinding({ maxBodySize: ByteSize.bytes(size) }).decode(response));
+        assert.deepStrictEqual(yield* decodeWithLimit(payload.byteLength), [event]);
+        const error = yield* Effect.flip(decodeWithLimit(payload.byteLength - 1));
         assert.strictEqual(error.reason._tag, 'PayloadTooLarge');
     }, Effect.provide(layerTest)),
 );

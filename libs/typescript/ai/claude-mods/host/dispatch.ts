@@ -4,7 +4,7 @@ import type { Prompt } from 'effect/ai';
 import type { HttpClient } from 'effect/http';
 import { ModError } from '#/errors';
 import { SessionState } from '#/host/session-state';
-import { toSource } from '#/host/to-source';
+import { toContentSource } from '#/host/to-content-source';
 import type { Mod } from '#/mod';
 import { CurrentToolCall } from '#/session/current-tool-call';
 import { ModElement } from '#/session/element';
@@ -16,12 +16,19 @@ type Proceed<I, O> = (input: I) => Effect.Effect<O, ModError>;
 
 class Dispatch extends Context.Service<Dispatch>()('@rasm/claude-mods/host/dispatch', {
     make: Effect.fnUntraced(function* <A, S>({ agents = {}, commands = {}, render, toolkit }: Mod<A, S>['declared']) {
-        const [{ plugin, ui }, { bands, drawnPanes, place, placed }, context, handlers, runPromise, latest] = yield* Effect.all([Engine, SessionState, Effect.context<Mod<A, S>['Services']>(), toolkit ?? Effect.undefined, FiberSet.makeRuntimePromise<Mod<A, S>['Services']>(), Ref.make(Option.none<S>())]);
+        const [{ plugin, session, ui }, { bands, drawnPanes, place, placedRows }, context, handlers, runPromise, latest] = yield* Effect.all([Engine, SessionState, Effect.context<Mod<A, S>['Services']>(), toolkit ?? Effect.undefined, FiberSet.makeRuntimePromise<Mod<A, S>['Services']>(), Ref.make(Option.none<S>())]);
         const redraw = ui.invalidate('ui.render');
         yield* Stream.changes(render?.state ?? Stream.empty).pipe(
             Stream.runForEach((value) => Effect.andThen(Ref.set(latest, Option.some(value)), redraw)),
             Effect.catchCause((cause) => Effect.logWarning('render state stream failed', cause)),
             Effect.forkScoped,
+        );
+        yield* session.onEnd(() => SubscriptionRef.set(placedRows, {}));
+        yield* session.onCompact(() =>
+            SubscriptionRef.update(
+                placedRows,
+                Record.filter((row) => row.fullscreen || Struct.keys(row.onScreen).some((surface) => surface !== 'terminal')),
+            ),
         );
 
         const provide = <X, E>(effect: Effect.Effect<X, E, Mod<A, S>['Services']>): Effect.Effect<X, E> => Effect.updateContext(effect, (caller: Context.Context<never>) => Context.merge(caller, context));
@@ -29,9 +36,9 @@ class Dispatch extends Context.Service<Dispatch>()('@rasm/claude-mods/host/dispa
             runPromise(Effect.catchCause(effect, (cause) => Effect.logWarning('element handler failed', cause).pipe(Effect.annotateLogs(Predicate.isReadonlyObject(e) ? Struct.pick(e, ['element', 'component', 'requestId', 'surface']) : {}))));
 
         const drawRow = <E extends Frozen<RenderInput>>(row: { draw(e: Frozen<RenderInput>, state: S, next: (rewrite?: object) => Effect.Effect<RenderElement, ModError>): ReturnType<NonNullable<NonNullable<typeof render>['Pane']>[string]['draw']> }['draw'] | undefined, e: E, proceed: Proceed<E, RenderElement>) =>
-            Effect.flatMap(Ref.get(latest), (held) => {
+            Effect.flatMap(Ref.get(latest), (current) => {
                 const drawNext = (rewrite?: object) => proceed(rewrite === undefined ? e : { ...e, props: { ...e.props, ...rewrite } });
-                return Option.match(Option.all({ draw: Option.fromUndefinedOr(row), state: held }), {
+                return Option.match(Option.all({ draw: Option.fromUndefinedOr(row), state: current }), {
                     onNone: () => drawNext(),
                     onSome: ({ draw, state }) =>
                         draw(e, state, drawNext).pipe(
@@ -62,7 +69,7 @@ class Dispatch extends Context.Service<Dispatch>()('@rasm/claude-mods/host/dispa
                         Pane: (pane) => Effect.ensuring(drawRow(render?.Pane?.[pane.requestId]?.draw, pane, proceed), PubSub.publish(drawnPanes, pane.requestId)),
                         Placed: (row) => {
                             const { id, onScreen } = row.props;
-                            const record = place(id, row.requestId, (known) => ({ ...(row.surface === 'terminal' && { fullscreen: row.viewport?.isFullscreen === true }), onScreen: { ...Struct.omit(known.onScreen, [row.surface]), ...(onScreen !== undefined && { [row.surface]: Option.fromNullOr(onScreen) }) } }));
+                            const record = place(id, row.requestId, (previous) => ({ ...(row.surface === 'terminal' && { fullscreen: row.viewport?.isFullscreen === true }), onScreen: { ...Struct.omit(previous.onScreen, [row.surface]), ...(onScreen !== undefined && { [row.surface]: Option.fromNullOr(onScreen) }) } }));
                             return row.props.plugin === plugin.name ? Effect.andThen(record, drawRow(render?.Placed, row, proceed)) : proceed(row);
                         },
                     }),
@@ -70,8 +77,11 @@ class Dispatch extends Context.Service<Dispatch>()('@rasm/claude-mods/host/dispa
                     provide,
                 ),
             onPointer: (e: Frozen<UiPointerInput>) =>
-                Effect.flatMap(Ref.get(latest), (state) =>
-                    Option.match(Option.all({ handlePointer: Option.fromUndefinedOr(render?.Backdrop?.[e.scene]?.pointer), state }), { onNone: () => Effect.void, onSome: ({ handlePointer, state: held }) => Effect.andThen(Effect.ignore(handlePointer(e, held), { log: 'Warn', message: 'backdrop pointer handler failed' }), redraw) }),
+                Effect.flatMap(Ref.get(latest), (current) =>
+                    Option.match(Option.all({ handlePointer: Option.fromUndefinedOr(render?.Backdrop?.[e.scene]?.pointer), state: current }), {
+                        onNone: () => Effect.void,
+                        onSome: ({ handlePointer, state }) => Effect.andThen(Effect.ignore(handlePointer(e, state), { log: 'Warn', message: 'backdrop pointer handler failed' }), redraw),
+                    }),
                 ).pipe(provide),
             beforeClose: ({ id }: Pick<PaneCloseInput, 'id'>) =>
                 Effect.flatMap(ui.panes(), (open) => (open.some((pane) => pane.id === id) ? (render?.Pane?.[id]?.beforeClose ?? Effect.succeed(true)) : Effect.succeed(true))).pipe(
@@ -79,21 +89,16 @@ class Dispatch extends Context.Service<Dispatch>()('@rasm/claude-mods/host/dispa
                     Effect.orElseSucceed(() => true),
                     provide,
                 ),
-            onClear: SubscriptionRef.set(placed, {}),
-            onCompact: SubscriptionRef.update(
-                placed,
-                Record.filter((row) => row.fullscreen || Struct.keys(row.onScreen).some((surface) => surface !== 'terminal')),
-            ),
             isPrivateAgent: (agent: string) => hidden.has(agent),
             runCommand: (e: Frozen<Args<'command.run'>>): Effect.Effect<EventResult<'command.run'>, object> => provide(commands[e.command]?.run?.(e) ?? ModError.of({ _tag: 'Unconfigured' }, `/${e.command}`)),
             runTool: (e: Frozen<Args<'tool.run'>>, proceed: Proceed<Frozen<Args<'tool.run'>>, EventResult<'tool.run'>>): Effect.Effect<ToolCallResult, ModError> =>
-                Option.match(Option.all({ key: Option.fromUndefinedOr(names.get(e.tool)), served: Option.fromUndefinedOr(handlers) }), {
+                Option.match(Option.all({ key: Option.fromUndefinedOr(names.get(e.tool)), toolHandlers: Option.fromUndefinedOr(handlers) }), {
                     onNone: () => proceed(e),
-                    onSome: ({ key, served }) =>
+                    onSome: ({ key, toolHandlers }) =>
                         Effect.gen(function* () {
                             const extension = yield* Ref.make<Parameters<CurrentToolCall['Service']['extend']>[0]>({});
-                            const call = CurrentToolCall.context({ ...Struct.pick(e, ['agentId', 'tool_use_id']), extend: (more) => Ref.update(extension, (known) => ({ ...known, ...more })) });
-                            const { encodedResult, modelOutput = [] } = yield* served.handle(key, Struct.omit(e, ['tool', 'tool_use_id', 'agentId', 'requestMeta']), e.tool_use_id).pipe(
+                            const call = CurrentToolCall.context({ ...Struct.pick(e, ['agentId', 'tool_use_id']), extend: (more) => Ref.update(extension, (previous) => ({ ...previous, ...more })) });
+                            const { encodedResult, modelOutput = [] } = yield* toolHandlers.handle(key, Struct.omit(e, ['tool', 'tool_use_id', 'agentId', 'requestMeta']), e.tool_use_id).pipe(
                                 Effect.flatMap(Stream.runLast),
                                 Effect.flatMap(Effect.fromOption),
                                 Effect.updateContext((caller: Context.Context<never>) => Context.mergeAll(caller, context, call)),
@@ -112,21 +117,21 @@ const isElement = <T>(value: T): value is Extract<T, ModElement<unknown>> => Pre
 
 const lower = <R>(table: Partial<Record.ReadonlyRecord<ElementName, { make(props: object): RenderElement }['make']>>, handle: (effect: Effect.Effect<unknown, object, R>, e: unknown) => Promise<unknown>, node: ModElement<R>): RenderElement => {
     const { _tag, children } = node;
-    const lowered = Array.ensure(children ?? []).map((child) => (isElement(child) ? lower(table, handle, child) : child));
+    const childElements = Array.ensure(children ?? []).map((child) => (isElement(child) ? lower(table, handle, child) : child));
     const build = table[_tag];
     return build === undefined
-        ? Fragment({ children: lowered.map((child) => (Predicate.isNumber(child) ? `${child}` : child)).filter((child) => Predicate.isString(child) || Predicate.isObject(child)) })
+        ? Fragment({ children: childElements.map((child) => (Predicate.isNumber(child) ? `${child}` : child)).filter((child) => Predicate.isString(child) || Predicate.isObject(child)) })
         : build({
               ...Record.map<string, { handle(...args: readonly unknown[]): Effect.Effect<unknown, object, R> }['handle'] | string | number | boolean | readonly unknown[] | Readonly<Record<string, unknown>> | undefined, unknown>({ ...Struct.omit(node, ['_tag', 'children']) }, (value) =>
                   Predicate.isFunction(value) ? (...args: readonly unknown[]) => handle(value(...args), args.at(-1)) : value,
               ),
-              ...(children !== undefined && { children: lowered }),
+              ...(children !== undefined && { children: childElements }),
           });
 };
 
 const toContent = (parts: readonly Prompt.ToolModelOutputPart[]): Effect.Effect<readonly ApiContentBlock[], never, HttpClient.HttpClient> =>
     parts.every((part) => part.type === 'text' || part.mediaType.startsWith('image/'))
-        ? Effect.forEach(parts, (part) => (part.type === 'text' ? Effect.succeed<ApiContentBlock>({ type: 'text', text: part.text }) : Effect.map(toSource(part), (source): ApiContentBlock => ({ type: 'image', source }))), { concurrency: 'unbounded' }).pipe(
+        ? Effect.forEach(parts, (part) => (part.type === 'text' ? Effect.succeed<ApiContentBlock>({ type: 'text', text: part.text }) : Effect.map(toContentSource(part), (source): ApiContentBlock => ({ type: 'image', source }))), { concurrency: 'unbounded' }).pipe(
               Effect.tapError((error) => Effect.logWarning('picture of a tool result unread', Cause.fail(error))),
               Effect.orElseSucceed(Array.empty<ApiContentBlock>),
           )

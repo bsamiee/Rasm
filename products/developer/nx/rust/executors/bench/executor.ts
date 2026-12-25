@@ -19,7 +19,7 @@ const COUNTERS = { instructions: { budget: 'instructions' }, cycles: {}, p_instr
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Side = { readonly at: string; readonly environment: Record.ReadonlyRecord<string, string>; readonly pkg: string; readonly target: string; readonly listing: string | undefined; readonly words: readonly string[] };
+type Side = { readonly cwd: string; readonly environment: Record.ReadonlyRecord<string, string>; readonly pkg: string; readonly target: string; readonly listing: string | undefined; readonly words: readonly string[] };
 type Benchmark = (typeof Suite.Case)['Encoded'];
 
 const NonNegative = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0));
@@ -44,25 +44,25 @@ const globFiles = (pattern: string, directory: string) =>
         Effect.map((files) => files.toSorted().map((file) => join(directory, file))),
     );
 
-const compile = ({ at, environment, pkg }: Side, target: string) =>
-    runProcess(['cargo', 'bench', '--locked', '--package', pkg, '--bench', target, '--no-run', '--message-format=json'], { cwd: at, stderr: 'inherit', env: environment }).pipe(
+const compile = ({ cwd, environment, pkg }: Side, target: string) =>
+    runProcess(['cargo', 'bench', '--locked', '--package', pkg, '--bench', target, '--no-run', '--message-format=json'], { cwd, stderr: 'inherit', env: environment }).pipe(
         Effect.flatMap(({ lines }) =>
             Effect.fromOption(
                 Array.findFirst(lines, (line) => decodeArtifact(line)),
-                missing('Cargo benchmark executable', at),
+                missing('Cargo benchmark executable', cwd),
             ),
         ),
         Effect.map(Struct.get('executable')),
     );
 
-const installRunner = Effect.fnUntraced(function* ({ at, environment }: Side) {
+const installRunner = Effect.fnUntraced(function* ({ cwd, environment }: Side) {
     const fs = yield* FileSystem.FileSystem;
-    const facts = yield* Effect.forEach([['cargo', 'pkgid', '--locked', 'gungraun-runner'] as const, ['rustc', '-vV'] as const, ['rustc', '--print', 'sysroot'] as const], (command) => Effect.map(runProcess(command, { cwd: at, env: environment }), ({ text }) => text), { concurrency: 'unbounded' });
+    const facts = yield* Effect.forEach([['cargo', 'pkgid', '--locked', 'gungraun-runner'] as const, ['rustc', '-vV'] as const, ['rustc', '--print', 'sysroot'] as const], (command) => Effect.map(runProcess(command, { cwd, env: environment }), ({ text }) => text), { concurrency: 'unbounded' });
     const runner = join(yield* UserDirectories.make().cache('gungraun'), hashArray(facts));
     const binary = join(runner, 'bin', 'gungraun-runner');
     const install = Effect.gen(function* () {
         const staged = yield* fs.makeTempDirectoryScoped({ directory: dirname(runner), prefix: '.install-' });
-        yield* runProcess(['cargo', 'install', '--locked', '--root', staged, facts[0]?.replace(/^[^#]*#/v, '') ?? ''], { cwd: at, stderr: 'inherit', env: environment });
+        yield* runProcess(['cargo', 'install', '--locked', '--root', staged, facts[0]?.replace(/^[^#]*#/v, '') ?? ''], { cwd, stderr: 'inherit', env: environment });
         yield* fs.remove(runner, { recursive: true, force: true });
         yield* fs.rename(staged, runner);
     });
@@ -70,7 +70,7 @@ const installRunner = Effect.fnUntraced(function* ({ at, environment }: Side) {
         Effect.andThen(
             Effect.when(
                 install,
-                Effect.map(fs.exists(binary), (held) => !held),
+                Effect.map(fs.exists(binary), (exists) => !exists),
             ),
         ),
         Effect.scoped,
@@ -88,31 +88,31 @@ const decodeCallgrind = Effect.fnUntraced(function* (file: string, cases: readon
     return { name, metrics: { instructions: { samples: [data.total.metrics.Ir.values.new], budget: 'instructions', sampling: 'exact' } } } satisfies Benchmark;
 });
 
-const counted = ({ name, digest, threads, ...values }: (typeof CounterRows.Type)[number]): Benchmark => {
+const toBenchmark = ({ name, digest, threads, ...values }: (typeof CounterRows.Type)[number]): Benchmark => {
     const series = Record.map(COUNTERS, (traits, metric) => Option.map(Option.fromUndefinedOr(values[metric]), (samples) => ({ samples, ...traits })));
     const share = Option.zipWith(series.p_cycles, series.cycles, (fast, all) => ({ samples: Array.zipWith(fast.samples, all.samples, (part, whole) => part / whole), ...(threads === 'one' && { budget: 'residency' as const }) }));
     return { name, digest, metrics: Record.getSomes({ ...series, p_core_ratio: share }) };
 };
 
-const measured = ({ at, environment }: Side, command: readonly [string, ...string[]], added: Record.ReadonlyRecord<string, string> = {}) => runProcess(command, { cwd: at, stdout: 'inherit', stderr: 'inherit', env: { ...environment, ...added } });
+const runHarness = ({ cwd, environment }: Side, command: readonly [string, ...string[]], added: Record.ReadonlyRecord<string, string> = {}) => runProcess(command, { cwd, stdout: 'inherit', stderr: 'inherit', env: { ...environment, ...added } });
 const HARNESSES = {
     timing: Effect.fnUntraced(function* (side: Side) {
         const binary = yield* compile(side, side.target);
-        return (folder: string) => measured(side, [binary, '--bench', ...side.words], { CRITERION_HOME: folder }).pipe(Effect.andThen(globFiles('**/new/sample.json', folder)), Effect.flatMap(Effect.forEach(decodeCriterion)));
+        return (folder: string) => runHarness(side, [binary, '--bench', ...side.words], { CRITERION_HOME: folder }).pipe(Effect.andThen(globFiles('**/new/sample.json', folder)), Effect.flatMap(Effect.forEach(decodeCriterion)));
     }),
     counters: Effect.fnUntraced(function* (side: Side) {
         const binary = yield* compile(side, side.target);
-        return (folder: string) => measured(side, [binary, '--output', join(folder, 'counters.json'), ...side.words]).pipe(Effect.andThen(NxWorkspace.decodeFile(CounterRows, 'counters.json', { root: folder })), Effect.map(Array.map(counted)));
+        return (folder: string) => runHarness(side, [binary, '--output', join(folder, 'counters.json'), ...side.words]).pipe(Effect.andThen(NxWorkspace.decodeFile(CounterRows, 'counters.json', { root: folder })), Effect.map(Array.map(toBenchmark)));
     }),
     instructions: Effect.fnUntraced(function* (side: Side) {
-        const { at, environment, pkg, target, words } = side;
+        const { cwd, environment, pkg, target, words } = side;
         const timing = yield* Effect.mapError(Effect.fromNullishOr(side.listing), missing('timing benchmark target listing the cases', pkg));
         const binary = yield* compile(side, timing);
-        const { lines } = yield* runProcess([binary, '--bench', '--list'], { cwd: at, stderr: 'inherit', env: environment });
+        const { lines } = yield* runProcess([binary, '--bench', '--list'], { cwd, stderr: 'inherit', env: environment });
         const cases = Array.filterMap(lines, (line) => Result.fromNullishOr(/^(?<id>.+): benchmark$/v.exec(line)?.groups?.['id'], () => undefined));
         const runner = yield* installRunner(side);
         return (folder: string) =>
-            measured(side, ['cargo', 'bench', '--locked', '--package', pkg, '--bench', target, '--', ...words], { GUNGRAUN_RUNNER: runner, GUNGRAUN_HOME: folder, GUNGRAUN_SAVE_SUMMARY: 'json' }).pipe(
+            runHarness(side, ['cargo', 'bench', '--locked', '--package', pkg, '--bench', target, '--', ...words], { GUNGRAUN_RUNNER: runner, GUNGRAUN_HOME: folder, GUNGRAUN_SAVE_SUMMARY: 'json' }).pipe(
                 Effect.andThen(globFiles('**/summary.json', folder)),
                 Effect.flatMap(Effect.forEach((file) => decodeCallgrind(file, cases))),
             );
@@ -122,7 +122,7 @@ const Profile = Schema.Literals(Struct.keys(HARNESSES));
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-const bench = Object.assign(
+const benchExecutor = Object.assign(
     benchmarkExecutor(
         {
             description: 'Runs Criterion, counter, and Callgrind benchmarks in each of the merge-base and head trees and compares the two sides with @rasm/benchmark statistics',
@@ -149,7 +149,7 @@ const bench = Object.assign(
             const listing = targets.find((target) => target.profile === 'timing')?.name;
             const prepare = Effect.fnUntraced(function* ({ root: tree, environment }: { readonly root: string; readonly environment: Record.ReadonlyRecord<string, string> }, suite: string) {
                 const { name, profile: harness } = yield* Effect.fromNullishOr(selected[suite]);
-                const measure = yield* HARNESSES[harness]({ at: resolve(tree, cwd), environment: { ...environment, ...(tree !== root && { CARGO_BUILD_BUILD_DIR: build_directory }) }, pkg, target: name, listing, words });
+                const measure = yield* HARNESSES[harness]({ cwd: resolve(tree, cwd), environment: { ...environment, ...(tree !== root && { CARGO_BUILD_BUILD_DIR: build_directory }) }, pkg, target: name, listing, words });
                 return ({ folder }: { readonly folder: string }) => Effect.map(measure(folder), (benchmarks) => ({ benchmarks }));
             });
             return { ecosystem: 'rust', suites, host: { toolchain }, prepare };
@@ -160,4 +160,4 @@ const bench = Object.assign(
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { bench };
+export { benchExecutor };

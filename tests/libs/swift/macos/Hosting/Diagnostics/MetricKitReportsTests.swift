@@ -18,7 +18,7 @@ private func diagnostic(_ name: String, _ fields: String, frames: String = "") t
     let binary = "9F1C2C3A-0B1D-4E5F-8A6B-7C8D9E0F1A2B"
     let tree =
         #"{"callStackThreads":[{"threadAttributed":true,"rootFrames":[\#(frames.replacing("<binary>", with: binary))]}],"callStackPerThread":true,"#
-        + #""binaryInfo":["\#(binary)",{"uuid":"\#(binary)","name":"Editor"}]}"#
+        + #""binaryInfo":[{"uuid":"\#(binary)","name":"Editor"}]}"#
     let report =
         #"{"\#(name)":{"callStackTree":\#(tree),\#(fields)},"timeRange":{"begin":0,"end":1},"environment":{\#(environment),"applicationVersion":"1.4","pid":312,"signpostData":[],"states":[]}}"#
     return try JSONDecoder().decode(DiagnosticReport.self, from: Data(report.utf8))

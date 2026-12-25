@@ -22,12 +22,12 @@ const decodeActionId = Schema.decodeUnknownOption(Schema.TemplateLiteralParser([
 const decodeShortcut = Schema.decodeOption(ShortcutNotation);
 const activeShortcuts = Effect.gen(function* () {
     const [{ app, ScriptLanguage }, files, path] = yield* Effect.all([InDesign, FileSystem.FileSystem, Path.Path]);
-    const refused = ObjectModelError.refused('active shortcut set');
-    const set = yield* Effect.try({ try: () => `${app.generalPreferences.keyboardShortcutSet}.indk`, catch: refused });
-    const located = Effect.try({ try: (): unknown => app.doScript('[app.scriptPreferences.scriptsFolder.parent.parent.fsName, app.filePath.fsName + "/Presets", $.locale]', ScriptLanguage.JAVASCRIPT), catch: refused });
+    const refusal = ObjectModelError.refused('active shortcut set');
+    const set = yield* Effect.try({ try: () => `${app.generalPreferences.keyboardShortcutSet}.indk`, catch: refusal });
+    const located = Effect.try({ try: (): unknown => app.doScript('[app.scriptPreferences.scriptsFolder.parent.parent.fsName, app.filePath.fsName + "/Presets", $.locale]', ScriptLanguage.JAVASCRIPT), catch: refusal });
     const [settings, presets, locale] = yield* Effect.flatMap(located, (folders) => decodeFolders(folders));
-    const shipped = path.join(presets, 'InDesign Shortcut Sets', locale, set);
-    const text = yield* files.readFileString((yield* files.exists(shipped)) ? shipped : path.join(settings, 'InDesign Shortcut Sets', set));
+    const presetFile = path.join(presets, 'InDesign Shortcut Sets', locale, set);
+    const text = yield* files.readFileString((yield* files.exists(presetFile)) ? presetFile : path.join(settings, 'InDesign Shortcut Sets', set));
     const rows = Xml.children(yield* Effect.fromResult(Xml.parse(text, { maxElementSize: globalThis.Number.POSITIVE_INFINITY })), 'shortcut').filter((row) => Xml.children(row, 'context').some((context) => Xml.text(context) === 'DefaultContext'));
     const bindings = Array.getSomes(Array.map(rows, (row) => Option.all([Option.flatMap(Array.head(Xml.children(row, 'action-id')), ({ attributes }) => decodeActionId(attributes['value'])), Option.flatMap(Array.head(Xml.children(row, 'string')), flow(Xml.text, decodeShortcut))])));
     return new Map(Array.reverse(bindings));
@@ -61,8 +61,8 @@ const InDesignInterface = InterfaceSource.toolbar({
         describe: Effect.fn('InDesignInterface.describe')(function* ({ within }: { readonly within?: typeof InterfaceDescription.LocatorPath.Type }) {
             const [{ app }, [menuRoot, panelRoot]] = yield* Effect.all([InDesign, roots]);
             const { panels, menuActions } = app;
-            const areaLocator = (named: string) => Array.append(menuRoot, [menuActions.constructorName, named] as const);
-            const menuLocator = (named: string) => Array.append(areaLocator(named), ['menu' satisfies InterfaceDescription['containers'][number]['kind'], named] as const);
+            const areaLocator = (area: string) => Array.append(menuRoot, [menuActions.constructorName, area] as const);
+            const menuLocator = (area: string) => Array.append(areaLocator(area), ['menu' satisfies InterfaceDescription['containers'][number]['kind'], area] as const);
             return yield* UndefinedOr.match(within, {
                 onUndefined: () =>
                     Effect.try({
@@ -86,8 +86,8 @@ const InDesignInterface = InterfaceSource.toolbar({
                     }),
                 onDefined: Effect.fnUntraced(function* (locator) {
                     const [, area] = Array.lastNonEmpty(locator);
-                    yield* Option.liftPredicate(area, (named) => !Equal.equals(locator, areaLocator(named))).pipe(
-                        Option.map((named) => SearchError.from({ _tag: 'Missing' }, 'menu area', { query: named, candidates: Array.dedupe(menuActions.everyItem().area) })()),
+                    yield* Option.liftPredicate(area, (name) => !Equal.equals(locator, areaLocator(name))).pipe(
+                        Option.map((name) => SearchError.from({ _tag: 'Missing' }, 'menu area', { query: name, candidates: Array.dedupe(menuActions.everyItem().area) })()),
                         Effect.transposeOption,
                     );
                     const shortcuts = yield* activeShortcuts.pipe(
@@ -105,7 +105,7 @@ const InDesignInterface = InterfaceSource.toolbar({
                                         title: area,
                                         parent: menuRoot,
                                         controls: Array.map(
-                                            Array.filterMap(Array.zip(actions.area, actions.id), ([named, id]) => (named === area ? Result.succeed(menuActions.itemByID(id)) : Result.failVoid)),
+                                            Array.filterMap(Array.zip(actions.area, actions.id), ([actionArea, id]) => (actionArea === area ? Result.succeed(menuActions.itemByID(id)) : Result.failVoid)),
                                             (action): InterfaceDescription['containers'][number]['controls'][number] => ({
                                                 locator: Array.append(areaLocator(area), [action.constructorName, action.toSpecifier()] as const),
                                                 kind: 'item',
@@ -127,11 +127,11 @@ const InDesignInterface = InterfaceSource.toolbar({
             const { app } = yield* InDesign;
             const { panels, menuActions } = app;
             const text = Formatter.format(payload.locator);
-            const refused = ObjectModelError.refused(text);
+            const refusal = ObjectModelError.refused(text);
             const { locator, to } = yield* Match.valueTags(payload, { press: (press) => Effect.succeed(press), pointer: () => SearchError.from({ _tag: 'Missing' }, 'canvas of the interface', { query: text })() });
             yield* Match.value([Array.headNonEmpty(locator)[0], ...Array.map(Array.tailNonEmpty(locator), ([, identifier]) => identifier)]).pipe(
                 Match.when([panels.constructorName, Match.string], ([, name]) =>
-                    Effect.try({ try: () => panels.itemByName(name), catch: refused }).pipe(
+                    Effect.try({ try: () => panels.itemByName(name), catch: refusal }).pipe(
                         Effect.filterOrFail(
                             ({ isValid }) => isValid,
                             () => SearchError.from({ _tag: 'Missing' }, 'panel', { query: name })(),
@@ -147,7 +147,7 @@ const InDesignInterface = InterfaceSource.toolbar({
                             (action) => to === undefined || (Predicate.isBoolean(to) && Option.isNone(new InDesignObject({ object: action }).crashReason('checked', 'read'))),
                             () => ObjectModelError.invalid(`${text} takes no value, or a boolean where its action holds a checked state`)(),
                         ),
-                        Effect.flatMap((action) => (to === undefined || to !== action.checked ? Effect.try({ try: action.invoke.bind(action), catch: refused }) : Effect.void)),
+                        Effect.flatMap((action) => (to === undefined || to !== action.checked ? Effect.try({ try: action.invoke.bind(action), catch: refusal }) : Effect.void)),
                     ),
                 ),
                 Match.orElse(() => SearchError.from({ _tag: 'Missing' }, 'control of the interface', { query: text })()),

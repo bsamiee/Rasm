@@ -23,7 +23,7 @@ const Options = Schema.Struct({
 class MedialAxis extends Schema.Class<MedialAxis, { readonly brand: unique symbol }>('MedialAxis')({ region: Region, options: Schema.toType(Options), branches: Schema.Array(Branch), disks: Schema.Array(Disk) }) {
     static readonly Disk = Disk;
 
-    static readonly of = (region: Region, options: MatOptions = {}): Result.Result<MedialAxis, VectorError> => Result.flatMap(Result.mapError(decodeOptions(options), refused), (decoded) => traced(region, decoded, Function.identity));
+    static readonly of = (region: Region, options: MatOptions = {}): Result.Result<MedialAxis, VectorError> => Result.flatMap(Result.mapError(decodeOptions(options), axisError), (settings) => computeAxis(region, settings, Function.identity));
 
     get skeleton(): Path {
         return Path.concat(...this.branches.map(Struct.get('path')));
@@ -39,34 +39,34 @@ class MedialAxis extends Schema.Class<MedialAxis, { readonly brand: unique symbo
         return MedialAxis.of(this.region, { ...this.options, applySat: true, satScale: scale });
     }
     simplify(tolerance: typeof Path.Tolerance.Type): Result.Result<MedialAxis, VectorError> {
-        return traced(this.region, this.options, (mat) => simplifyMat(mat, tolerance));
+        return computeAxis(this.region, this.options, (mat) => simplifyMat(mat, tolerance));
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const BY_RADIUS = Order.mapInput(Number.Order, ({ radius }: typeof Disk.Type) => radius);
+const BY_RADIUS = Order.Struct({ radius: Number.Order });
 
 const decodeOptions = Schema.decodeResult(Options);
 const decodeDisk = Schema.decodeResult(Disk);
 
-const refused = VectorError.from({ _tag: 'InvalidArgument' }, 'medial axis');
+const axisError = VectorError.from({ _tag: 'InvalidArgument' }, 'medial axis');
 
 const transforms = Function.memoize((region: Region) => {
-    const held = MutableHashMap.empty<object, readonly Mat[]>();
+    const cache = MutableHashMap.empty<object, readonly Mat[]>();
     return (options: Omit<Options, 'applySat' | 'satScale'>) =>
-        Option.getOrElse(MutableHashMap.get(held, options), () => {
+        Option.getOrElse(MutableHashMap.get(cache, options), () => {
             const mats = findMats(region.resolve().path.toBeziers(), { ...options, applySat: false });
-            MutableHashMap.set(held, options, mats);
+            MutableHashMap.set(cache, options, mats);
             return mats;
         });
 });
 
-const traced = (region: Region, options: Options, refine: (mat: Mat) => Mat): Result.Result<MedialAxis, VectorError> =>
+const computeAxis = (region: Region, options: Options, refine: (mat: Mat) => Mat): Result.Result<MedialAxis, VectorError> =>
     Result.gen(function* () {
-        const { applySat, satScale, ...drawn } = options;
+        const { applySat, satScale, ...transformOptions } = options;
         const { vertices, branches } = yield* Result.try(() => {
-            const mats = transforms(region)(drawn).map((mat) => refine(applySat ? toScaleAxis(mat, satScale) : mat));
+            const mats = transforms(region)(transformOptions).map((mat) => refine(applySat ? toScaleAxis(mat, satScale) : mat));
             return { vertices: mats.flatMap(({ cpNode }) => getAllVertices(cpNode)), branches: mats.flatMap(({ cpNode }) => getBranches(cpNode)).filter(Array.isArrayNonEmpty) };
         });
         return MedialAxis.make({
@@ -76,12 +76,12 @@ const traced = (region: Region, options: Options, refine: (mat: Mat) => Mat): Re
             branches: yield* Result.all(
                 branches.map((nodes) => {
                     const end = Array.lastNonEmpty(nodes).next;
-                    const cut = [Array.headNonEmpty(nodes), end.prevOnCircle].map(getSalience).filter(Number.isGreaterThan(0));
-                    return Result.map(Result.all([...nodes, end].map(disk)), (disks) => ({ path: Path.fromBeziers([nodes.flatMap(getMatCurveToNext)], { closed: false }), disks, salience: Option.liftPredicate(Number.ReducerMin.combineAll(cut), globalThis.Number.isFinite) }));
+                    const saliences = [Array.headNonEmpty(nodes), end.prevOnCircle].map(getSalience).filter(Number.isGreaterThan(0));
+                    return Result.map(Result.all([...nodes, end].map(disk)), (disks) => ({ path: Path.fromBeziers([nodes.flatMap(getMatCurveToNext)], { closed: false }), disks, salience: Option.liftPredicate(Number.ReducerMin.combineAll(saliences), globalThis.Number.isFinite) }));
                 }),
             ),
         });
-    }).pipe(Result.mapError(refused));
+    }).pipe(Result.mapError(axisError));
 
 const disk = ({ pointOnShape: { circle } }: CpNode) => decodeDisk({ center: Point.fromTuple(circle.center), radius: circle.radius });
 

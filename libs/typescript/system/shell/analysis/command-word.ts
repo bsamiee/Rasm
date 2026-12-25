@@ -36,6 +36,10 @@ class CommandWord extends Data.Class<{ readonly field: Field; readonly exact: bo
         return this.exact ? this.field.text : Option.none();
     }
 
+    get program(): Option.Option<string> {
+        return Option.map(this.text, (path) => path.slice(path.lastIndexOf('/') + 1));
+    }
+
     get parameter(): Parameter {
         return Parameter.from(this.text, this.field.origins);
     }
@@ -51,8 +55,8 @@ class CommandWord extends Data.Class<{ readonly field: Field; readonly exact: bo
     split(): Option.Option<{ readonly name: string; readonly value: Option.Option<Parameter> }> {
         const { name, equals, value = '' } = /^(?<name>[A-Z_a-z]\w*)(?:(?<equals>=)(?<value>.*))?$/sv.exec(Option.getOrElse(this.text, () => this.field.prefix))?.groups ?? {};
         const isKnown = Option.isSome(this.text);
-        const written = equals === undefined ? Option.none() : Option.some(isKnown ? Parameter.of(value) : Parameter.unknown(this.field.origins));
-        return name === undefined || (equals === undefined && !isKnown) ? Option.none() : Option.some({ name, value: written });
+        const parameter = equals === undefined ? Option.none() : Option.some(isKnown ? Parameter.of(value) : Parameter.unknown(this.field.origins));
+        return name === undefined || (equals === undefined && !isKnown) ? Option.none() : Option.some({ name, value: parameter });
     }
 }
 

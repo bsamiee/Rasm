@@ -1,9 +1,10 @@
+import { Locale } from '@rasm/intl/locale';
 import { Array, Option } from 'effect';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const activityCalendar = ({ from, to }: { readonly from: Temporal.PlainDate; readonly to: Temporal.PlainDate }, locale: Intl.Locale) => {
-    const { firstDay } = locale.getWeekInfo();
+    const firstDay = Locale.firstDayOf(locale);
     const { calendar } = new Intl.DateTimeFormat(locale).resolvedOptions();
     const offset = (from.dayOfWeek - firstDay + 7) % 7;
     const dates = Array.unfold(from, (date) => (Temporal.PlainDate.compare(date, to) > 0 ? Option.none() : Option.some([date, date.add({ days: 1 })] as const)));

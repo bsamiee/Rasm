@@ -32,13 +32,13 @@ const countKeyErrors = (member: SchemaIssue.Issue): number =>
         Match.orElse(() => 0),
     );
 
-const formatLines = (issue: SchemaIssue.Issue, at: readonly PropertyKey[]): readonly string[] =>
+const formatLines = (issue: SchemaIssue.Issue, path: readonly PropertyKey[]): readonly string[] =>
     Match.value(issue).pipe(
-        Match.tag('Pointer', (pointer) => formatLines(pointer.issue, [...at, ...pointer.path])),
-        Match.tag('Encoding', (encoding) => formatLines(encoding.issue, at)),
-        Match.when({ _tag: 'AnyOf', issues: Array.isReadonlyArrayNonEmpty<SchemaIssue.Issue> }, ({ issues }) => formatLines(Array.min(issues, Order.mapInput(Order.Number, countKeyErrors)), at)),
-        Match.when({ _tag: 'Composite', issues: Array.isReadonlyArrayNonEmpty<SchemaIssue.Issue> }, ({ issues }) => issues.flatMap((inner) => formatLines(inner, at))),
-        Match.orElse(() => [formatIssue(new SchemaIssue.Pointer(at, issue))]),
+        Match.tag('Pointer', (pointer) => formatLines(pointer.issue, [...path, ...pointer.path])),
+        Match.tag('Encoding', (encoding) => formatLines(encoding.issue, path)),
+        Match.when({ _tag: 'AnyOf', issues: Array.isReadonlyArrayNonEmpty<SchemaIssue.Issue> }, ({ issues }) => formatLines(Array.min(issues, Order.mapInput(Order.Number, countKeyErrors)), path)),
+        Match.when({ _tag: 'Composite', issues: Array.isReadonlyArrayNonEmpty<SchemaIssue.Issue> }, ({ issues }) => issues.flatMap((inner) => formatLines(inner, path))),
+        Match.orElse(() => [formatIssue(new SchemaIssue.Pointer(path, issue))]),
     );
 
 // --- [EXPORTS] -------------------------------------------------------------------------

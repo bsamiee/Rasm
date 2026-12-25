@@ -165,7 +165,7 @@ extension SpatialIndex: Equatable { public static func == (lhs: Self, rhs: Self)
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension CGRect {
-    fileprivate var isIndexable: Bool { !isNull && [origin.x, origin.y, size.width, size.height].allSatisfy(\.isFinite) }
+    fileprivate var isIndexable: Bool { !isNull && !isInfinite && [origin.x, origin.y, size.width, size.height].allSatisfy(\.isFinite) }
 
     fileprivate func enclosing(_ other: Self) -> Self {
         let (minX, minY) = (min(minX, other.minX), min(minY, other.minY))

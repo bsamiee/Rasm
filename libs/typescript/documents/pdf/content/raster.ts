@@ -35,10 +35,10 @@ class Raster extends Schema.Class<Raster, { readonly brand: unique symbol }>('Ra
     static readonly Options = Options;
     static readonly Format = Format;
 
-    static readonly render = Effect.fn('Raster.render')((page: Page, options: typeof Options.Type) => drawn(page, options, 'RGB', raster));
+    static readonly render = Effect.fn('Raster.render')((page: Page, options: typeof Options.Type) => drawPage(page, options, 'RGB', raster));
 
     static readonly encode = Effect.fn('Raster.encode')((page: Page, options: typeof Options.Type, format: typeof Format.Type) =>
-        drawn(page, options, format.colorSpace ?? 'RGB', (pixmap) => Format.match(format, { Png: () => pixmap.asPNG(), Jpeg: ({ quality }) => pixmap.asJPEG(quality, true), Pam: () => pixmap.asPAM() })),
+        drawPage(page, options, format.colorSpace ?? 'RGB', (pixmap) => Format.match(format, { Png: () => pixmap.asPNG(), Jpeg: ({ quality }) => pixmap.asJPEG(quality, true), Pam: () => pixmap.asPAM() })),
     );
 
     static readonly image = Effect.fn('Raster.image')((document: PdfDocument, object: number) => document.use(`image ${object}`, (pdf, library, own) => raster(own(own(pdf.loadImage(pdf.newIndirect(object))).toPixmap()), library, own), { _tag: 'Missing' }));
@@ -48,7 +48,7 @@ class Raster extends Schema.Class<Raster, { readonly brand: unique symbol }>('Ra
 
 const decodeOptions = Schema.decodeEffect(Schema.toType(Options));
 
-const drawn = <A>(page: Page, options: typeof Options.Type, colorSpace: keyof typeof SPACES | Uint8Array, read: (pixmap: Pixmap, library: Library, own: Own) => A): Effect.Effect<A, PdfError> =>
+const drawPage = <A>(page: Page, options: typeof Options.Type, colorSpace: keyof typeof SPACES | Uint8Array, read: (pixmap: Pixmap, library: Library, own: Own) => A): Effect.Effect<A, PdfError> =>
     decodeOptions(options).pipe(
         Effect.mapError(PdfError.from({ _tag: 'Invalid' }, 'raster options')),
         Effect.flatMap(({ resolution, transparent = false, box, usage, annotations }) =>
@@ -63,13 +63,13 @@ const drawn = <A>(page: Page, options: typeof Options.Type, colorSpace: keyof ty
     );
 
 const raster = (pixmap: Pixmap, { ColorSpace: spaces, DrawDevice, Image, Matrix, Pixmap: Canvas }: Library, own: Own): Raster => {
-    const placed = { width: pixmap.getWidth(), height: pixmap.getHeight(), x: pixmap.getX(), y: pixmap.getY() };
-    const canvas = own(new Canvas(spaces.DeviceRGB, [placed.x, placed.y, placed.x + placed.width, placed.y + placed.height], true));
+    const frame = { width: pixmap.getWidth(), height: pixmap.getHeight(), x: pixmap.getX(), y: pixmap.getY() };
+    const canvas = own(new Canvas(spaces.DeviceRGB, [frame.x, frame.y, frame.x + frame.width, frame.y + frame.height], true));
     canvas.clear();
     const device = own(new DrawDevice(Matrix.identity, canvas));
-    device.fillImage(own(new Image(pixmap)), [placed.width, 0, 0, placed.height, placed.x, placed.y], 1);
+    device.fillImage(own(new Image(pixmap)), [frame.width, 0, 0, frame.height, frame.x, frame.y], 1);
     device.close();
-    return Raster.make({ ...placed, data: new Uint8ClampedArray(canvas.asPAM().subarray(-placed.width * placed.height * CHANNELS)), resolution: { x: pixmap.getXResolution(), y: pixmap.getYResolution() } });
+    return Raster.make({ ...frame, data: new Uint8ClampedArray(canvas.asPAM().subarray(-frame.width * frame.height * CHANNELS)), resolution: { x: pixmap.getXResolution(), y: pixmap.getYResolution() } });
 };
 
 // --- [EXPORTS] -------------------------------------------------------------------------

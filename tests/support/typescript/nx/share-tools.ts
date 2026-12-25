@@ -26,11 +26,11 @@ const decodeFolder = Schema.decodeUnknownEffect(Schema.Tuple([Schema.NonEmptyStr
 const lease = Effect.fnUntraced(function* (...args: readonly string[]) {
     const { ended, holder } = yield* Effect.acquireRelease(
         Effect.sync(() => {
-            const held = fork(new URL('lease.ts', import.meta.url), args, { detached: true, stdio: ['ignore', 'ignore', 'inherit', 'ipc'] });
-            return { ended: once(held, 'exit'), holder: held };
+            const child = fork(new URL('lease.ts', import.meta.url), args, { detached: true, stdio: ['ignore', 'ignore', 'inherit', 'ipc'] });
+            return { ended: once(child, 'exit'), holder: child };
         }),
-        ({ ended: exit, holder: held }) => {
-            held.disconnect();
+        ({ ended: exit, holder: child }) => {
+            child.disconnect();
             return Effect.flatMap(
                 Effect.promise(() => exit),
                 (status) => (status[0] === 0 ? Effect.void : Effect.die(new Cause.UnknownError(status, 'lease'))),
@@ -44,18 +44,18 @@ const lease = Effect.fnUntraced(function* (...args: readonly string[]) {
     return folder;
 });
 
-const serveTurns = Effect.fnUntraced(function* (count: number, at: string) {
+const serveTurns = Effect.fnUntraced(function* (count: number, address: string) {
     const [free, services] = yield* Effect.all([Semaphore.make(count), Effect.context<never>()]);
     const server = createServer((socket) => {
-        const taken = Effect.promise((signal) => {
+        const turn = Effect.promise((signal) => {
             socket.write('.');
             return finished(socket, { signal }).catch(Function.constVoid);
         });
         socket.on('error', Function.constVoid);
-        Effect.runForkWith(services)(free.withPermit(taken));
+        Effect.runForkWith(services)(free.withPermit(turn));
     });
     yield* Effect.acquireRelease(
-        Effect.promise((signal) => once(server.listen(at), 'listening', { signal })),
+        Effect.promise((signal) => once(server.listen(address), 'listening', { signal })),
         () => Effect.promise((signal) => once(server.close(), 'close', { signal })),
     );
 });
@@ -89,8 +89,8 @@ const shareTools = Object.assign(
             Object.assign(project.config, { maxConcurrency: Number.POSITIVE_INFINITY });
             const tools = Effect.gen(function* () {
                 const { folder, turns, variables } = yield* RcMap.get(runs, project.vitest.config.maxWorkers);
-                const stated = yield* Effect.forEach(started, (start) => start(folder));
-                return { folder, turns, variables: Array.reduce(stated, variables, (all, own) => ({ ...all, ...own })) };
+                const ownVariables = yield* Effect.forEach(started, (start) => start(folder));
+                return { folder, turns, variables: Array.reduce(ownVariables, variables, (all, own) => ({ ...all, ...own })) };
             });
             return provideScoped('nxTools', tools)(project);
         },

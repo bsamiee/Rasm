@@ -56,11 +56,11 @@ class Receiver<S extends Schema.Top = Schema.Top, out E = never, out R = never> 
             const { tolerance, maxBodySize, eventType, deliveryId, timestamp } = this.#policy.endpoint;
             const body = new Uint8Array(yield* Effect.provideService(request.arrayBuffer, HttpServerRequest.MaxBodySize, maxBodySize));
             const { verify } = yield* verifier(request);
-            const { parameters, covered = body, unsignedId, credentialInUrl = false } = yield* verify(request, { tolerance });
+            const { parameters, signedContent = body, unsignedId, credentialInUrl = false } = yield* verify(request, { tolerance });
             const event = yield* this.#policy.endpoint.decode(request.headers, body);
             yield* HttpError.rejectStale('event', tolerance, { issued: Option.fromUndefinedOr(timestamp?.(event)) });
             const messageId = Option.orElse(filterNonEmpty(parameters.nonce), () => filterNonEmpty(deliveryId?.(event, request.headers)));
-            const id = yield* Option.match(messageId, { onNone: () => digest.digestHex(Digest.sha256, covered), onSome: Effect.succeed });
+            const id = yield* Option.match(messageId, { onNone: () => digest.digestHex(Digest.sha256, signedContent), onSome: Effect.succeed });
             yield* Effect.annotateCurrentSpan(ATTR_MESSAGING_MESSAGE_ID, id);
             return { id, providerId: Option.map(filterNonEmpty(unsignedId), Brand.nominal<Unsigned>()), type: filterNonEmpty(eventType?.(event, request.headers)), event, credentialInUrl };
         }).pipe(Effect.withSpan('Receiver.verify', { attributes: Receiver.metrics.attributes }, { captureStackTrace: false }));
@@ -68,14 +68,14 @@ class Receiver<S extends Schema.Top = Schema.Top, out E = never, out R = never> 
 
     receive<A, EHandle, RHandle>(handle: (delivery: Delivery<S['Type']>) => Effect.Effect<A, EHandle, RHandle>): Effect.Effect<HttpServerResponse.HttpServerResponse, E | EHandle | Refusal | WebhookError, R | RHandle | S['DecodingServices'] | HttpServerRequest.HttpServerRequest> {
         const { abuseProtection } = this.#policy;
-        const answers: Record.ReadonlyRecord<string, (request: HttpServerRequest.HttpServerRequest) => Effect.Effect<HttpServerResponse.HttpServerResponse, E | EHandle | Refusal | WebhookError, R | RHandle | S['DecodingServices']>> = {
-            POST: (request) => this.#answer(request, handle),
-            ...(abuseProtection && { OPTIONS: ({ headers }) => Effect.map(Effect.fromResult(abuseProtection.grant(headers, Record.keys(answers))), (responseHeaders) => HttpServerResponse.empty({ status: 200, headers: responseHeaders })) }),
+        const responders: Record.ReadonlyRecord<string, (request: HttpServerRequest.HttpServerRequest) => Effect.Effect<HttpServerResponse.HttpServerResponse, E | EHandle | Refusal | WebhookError, R | RHandle | S['DecodingServices']>> = {
+            POST: (request) => this.#respond(request, handle),
+            ...(abuseProtection && { OPTIONS: ({ headers }) => Effect.map(Effect.fromResult(abuseProtection.grant(headers, Record.keys(responders))), (responseHeaders) => HttpServerResponse.empty({ status: 200, headers: responseHeaders })) }),
         };
-        return Effect.flatMap(HttpServerRequest.HttpServerRequest, (request) => Option.match(Record.get(answers, request.method), { onNone: () => Effect.succeed(HttpServerResponse.empty({ status: 405, headers: { allow: Record.keys(answers).join(', ') } })), onSome: (answer) => answer(request) }));
+        return Effect.flatMap(HttpServerRequest.HttpServerRequest, (request) => Option.match(Record.get(responders, request.method), { onNone: () => Effect.succeed(HttpServerResponse.empty({ status: 405, headers: { allow: Record.keys(responders).join(', ') } })), onSome: (respond) => respond(request) }));
     }
 
-    #answer<A, EHandle, RHandle>(request: HttpServerRequest.HttpServerRequest, handle: (delivery: Delivery<S['Type']>) => Effect.Effect<A, EHandle, RHandle>) {
+    #respond<A, EHandle, RHandle>(request: HttpServerRequest.HttpServerRequest, handle: (delivery: Delivery<S['Type']>) => Effect.Effect<A, EHandle, RHandle>) {
         return Effect.gen({ self: this }, function* () {
             const { abuseProtection, verifier } = this.#policy;
             yield* abuseProtection === undefined ? Effect.void : Effect.fromResult(abuseProtection.admit(request.headers));

@@ -1,4 +1,4 @@
-import { Array, Effect, Function, Number, Schema, SchemaIssue, SchemaParser, SchemaTransformation, String, Struct } from 'effect';
+import { Array, Effect, Function, Match, Number, Schema, SchemaIssue, SchemaParser, SchemaTransformation, String, Struct } from 'effect';
 import { offsetPath, outline, type ProfilePath } from 'paper/offset';
 import { Path } from '#/path';
 import { Box } from '#/primitives/box';
@@ -24,14 +24,16 @@ const Dash = Schema.TaggedUnion({
 
 const Profile = Schema.TaggedUnion({
     Uniform: {},
-    Variable: { stops: Schema.NonEmptyArray(Schema.Struct({ position: Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 })), width: Schema.optionalKey(Box.Extent), aspect: Schema.optionalKey(Schema.Finite.check(Schema.isGreaterThan(0))), angle: Schema.optionalKey(Schema.Finite), smooth: Schema.Boolean })) },
+    Variable: {
+        stops: Schema.NonEmptyArray(Schema.Struct({ position: Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 })), width: Schema.optionalKey(Box.Extent), aspect: Schema.optionalKey(Schema.Finite.check(Schema.isGreaterThan(0))), angle: Schema.optionalKey(Schema.Finite), smooth: Schema.Boolean })),
+    },
 });
 
 const UserLength = Length.Css.pipe(
     Schema.decodeTo(
         Schema.Finite,
         SchemaTransformation.transformEffect({
-            decode: (length, options) => (length._tag === 'Length' ? Effect.succeed(length.to('px')) : Effect.fail(new SchemaIssue.InvalidValue({ expected: 'absolute CSS length, as a stroke percentage reads the viewport diagonal' }, length, options))),
+            decode: (length, options) => Match.valueTags(length, { Length: (absolute) => Effect.succeed(absolute.toPixels()), Percentage: (percentage) => Effect.fail(new SchemaIssue.InvalidValue({ expected: 'absolute CSS length, as a stroke percentage reads the viewport diagonal' }, percentage, options)) }),
             encode: (value) => Effect.succeed(Length.of(value, 'px')),
         }),
     ),
@@ -94,13 +96,13 @@ class Stroke extends Schema.Class<Stroke, { readonly brand: unique symbol }>('St
     );
 
     scale(factor: typeof Box.Extent.Type): Stroke {
-        return Stroke.make({ ...this, width: this.width * factor, pattern: Dash.matchOrElse(this.pattern, { Dashed: (dashed) => ({ ...dashed, array: Array.map(dashed.array, Number.multiply(factor)), offset: dashed.offset * factor }) }, Function.identity) });
+        return Stroke.make({ ...this, width: this.width * factor, pattern: Dash.matchOrElse(this.pattern, { Dashed: (pattern) => ({ ...pattern, array: Array.map(pattern.array, Number.multiply(factor)), offset: pattern.offset * factor }) }, Function.identity) });
     }
     dash(path: Path): Path {
         return Dash.match(this.pattern, {
             Solid: () => path,
             Dashed: ({ array, offset, alignment }) => {
-                const [period, dashes] = Array.mapAccum(Array.chunksOf(visible(array, path), 2), 0, (lead, [on, off = 0]) => [lead + on + off, { lead, on }]);
+                const [period, dashes] = Array.mapAccum(Array.chunksOf(visibleDashes(array, path), 2), 0, (lead, [on, off = 0]) => [lead + on + off, { lead, on }]);
                 return Path.concat(...PathMeasure.of(path).contours.map((contour) => contour.slice(...DASH_RANGES[alignment](contour, { period, dashes, offset }).filter(([from, to]) => to > from))));
             },
         });
@@ -139,7 +141,7 @@ const DASH_RANGES = {
     (contour: PathMeasure['contours'][number], pattern: { readonly period: number; readonly dashes: Array.NonEmptyReadonlyArray<{ readonly lead: number; readonly on: number }>; readonly offset: number }) => readonly (readonly [from: number, to: number])[]
 >;
 
-const visible = (array: Array.NonEmptyReadonlyArray<number>, path: Path): Array.NonEmptyReadonlyArray<number> => {
+const visibleDashes = (array: Array.NonEmptyReadonlyArray<number>, path: Path): Array.NonEmptyReadonlyArray<number> => {
     const dot = Math.max(SHORTEST_DASH, Path.Tolerance.binary32(path.magnitude));
     return Array.map(array.length % 2 === 0 ? array : Array.appendAll(array, array), (length, index) => (index % 2 === 0 ? Math.max(length, dot) : length));
 };
@@ -148,14 +150,14 @@ const encodeAngle = Schema.encodeSync(Path.Angle);
 
 const outlines = Function.memoize((stroke: Stroke) =>
     Function.memoize((path: Path): Region => {
-        const stroked = outline(
+        const { paths, fillRule } = outline(
             Profile.match(stroke.profile, {
                 Uniform: () => path.toHandles(),
                 Variable: ({ stops }) => Array.zipWith(path.toHandles(), PathMeasure.of(path).contours, (contour, { length }): ProfilePath => ({ ...contour, profile: stops.map(({ position, angle, ...pen }) => ({ ...pen, offset: position * length, ...(angle !== undefined && { angle: encodeAngle(angle) }) })) })),
             }),
-            { width: stroke.width, cap: stroke.cap, ...Path.Join.options(stroke.join), ...Dash.match(stroke.pattern, { Solid: () => ({}), Dashed: ({ array, offset, alignment }) => ({ dashArray: visible(array, path), dashOffset: offset, dashAlignment: alignment }) }) },
+            { width: stroke.width, cap: stroke.cap, ...Path.Join.options(stroke.join), ...Dash.match(stroke.pattern, { Solid: () => ({}), Dashed: ({ array, offset, alignment }) => ({ dashArray: visibleDashes(array, path), dashOffset: offset, dashAlignment: alignment }) }) },
         );
-        return Region.of(Path.fromHandles(stroked.paths), stroked.fillRule);
+        return Region.of(Path.fromHandles(paths), fillRule);
     }),
 );
 

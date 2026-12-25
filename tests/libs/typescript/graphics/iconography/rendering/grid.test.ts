@@ -22,9 +22,9 @@ const SILHOUETTE = IconGrid.make({
     style: IconGrid.Style.cases.Silhouette.make({ secondaryOpacity: Option.some(0.4) }),
     keylines: [IconGrid.Keyline.cases.Circle.make({ center: Point.of(12, 12), radius: 10 }), IconGrid.Keyline.cases.Rect.make({ box: Box.make({ x: 3, y: 3, width: 18, height: 18 }), radius: 2 })],
 });
-const stroked = (d: string, stroke: Parameters<typeof Stroke.make>[0] = ROUND) => Ink.Layer.cases.Stroke.make({ path: Schema.decodeSync(Path.Svg)(d), stroke: Stroke.make(stroke), paint: CURRENT, opacity: 1 });
+const strokeLayer = (d: string, stroke: Parameters<typeof Stroke.make>[0] = ROUND) => Ink.Layer.cases.Stroke.make({ path: Schema.decodeSync(Path.Svg)(d), stroke: Stroke.make(stroke), paint: CURRENT, opacity: 1 });
 const surface = (d: string, opacity = 1) => ({ region: Region.of(Schema.decodeSync(Path.Svg)(d)), paint: CURRENT, opacity });
-const rail = stroked('M6 12H18');
+const rail = strokeLayer('M6 12H18');
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -32,9 +32,9 @@ describe(IconGrid, () => {
     it.each([
         { drawing: 'an outline that keeps every rule', canvas: CANVAS, layer: rail, findings: [] },
         { drawing: 'another canvas', canvas: Box.make({ x: 0, y: 0, width: 24, height: 32 }), layer: rail, findings: [IconGrid.Finding.cases.Canvas.make({ received: { width: 24, height: 32 } })] },
-        { drawing: 'another stroke width', canvas: CANVAS, layer: stroked('M6 12H18', { ...ROUND, width: 1.5 }), findings: [IconGrid.Finding.cases.StrokeWidth.make({ received: 1.5 })] },
-        { drawing: 'other stroke ends', canvas: CANVAS, layer: stroked('M6 12H18', { width: 2, cap: 'butt', join: Path.Join.cases.Bevel.make({}) }), findings: [IconGrid.Finding.cases.StrokeEnds.make({ cap: 'butt', join: Path.Join.cases.Bevel.make({}) })] },
-        { drawing: 'a point between subdivisions', canvas: CANVAS, layer: stroked('M6 12.25H18'), findings: [IconGrid.Finding.cases.OffSubdivision.make({ coordinate: 12.25 })] },
+        { drawing: 'another stroke width', canvas: CANVAS, layer: strokeLayer('M6 12H18', { ...ROUND, width: 1.5 }), findings: [IconGrid.Finding.cases.StrokeWidth.make({ received: 1.5 })] },
+        { drawing: 'other stroke ends', canvas: CANVAS, layer: strokeLayer('M6 12H18', { width: 2, cap: 'butt', join: Path.Join.cases.Bevel.make({}) }), findings: [IconGrid.Finding.cases.StrokeEnds.make({ cap: 'butt', join: Path.Join.cases.Bevel.make({}) })] },
+        { drawing: 'a point between subdivisions', canvas: CANVAS, layer: strokeLayer('M6 12.25H18'), findings: [IconGrid.Finding.cases.OffSubdivision.make({ coordinate: 12.25 })] },
         { drawing: 'a filled shape', canvas: CANVAS, layer: Ink.Layer.cases.Fill.make(surface('M6 6H18V18H6Z')), findings: [IconGrid.Finding.cases.Fill.make({})] },
         { drawing: 'live text', canvas: CANVAS, layer: Ink.Layer.cases.Text.make(surface('M6 6H18V18H6Z')), findings: [IconGrid.Finding.cases.Text.make({})] },
     ])('verifies $drawing in an outline set', ({ canvas, layer, findings }) => {
@@ -42,7 +42,7 @@ describe(IconGrid, () => {
     });
 
     it('finds ink whose round caps leave the safe area', () => {
-        const ink = Ink.make({ canvas: CANVAS, layers: [stroked('M2 12H22')] });
+        const ink = Ink.make({ canvas: CANVAS, layers: [strokeLayer('M2 12H22')] });
         assert.deepStrictEqual(
             OUTLINE.verify(ink).map(({ _tag }) => _tag),
             ['SafeArea'],

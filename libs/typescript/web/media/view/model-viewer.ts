@@ -53,7 +53,7 @@ const ModelViewer = Html.component({
             ? LoadState.failure(h, { kind: 'model', name: alt, href: src, extent: undefined, locale: h.reads.locale })
             : ModelViewerElement(h)
                   .key(`${state.attempt}`)
-                  .attrs({ src, alt, 'camera-controls': '', 'touch-action': 'pan-y', ar: ar ? '' : undefined, 'auto-rotate': state.reduced || (h.reads.motion ?? 'system') !== 'system' ? undefined : '', part: 'root ModelViewer-root' })
+                  .attrs({ src, alt, 'camera-controls': '', 'touch-action': 'pan-y', ar: ar ? '' : undefined, 'auto-rotate': state.reduced || (h.reads.motion ?? 'system') !== 'system' ? undefined : '', class: 'part-root part-ModelViewer-root' })
                   .on('error', Message.FailedLoad())
                   .onMount(ModelReveal())
                   .style({ '--media-color': model.color, '--media-placeholder': model.placeholder === undefined ? undefined : `url("${model.placeholder.dataUrl()}")` })

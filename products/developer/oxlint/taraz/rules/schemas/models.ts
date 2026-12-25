@@ -23,14 +23,14 @@ const PARTS: ReadonlyMap<string, Selector['Schema']> = new Map<string, Selector[
 
 const alternatives = (program: Program, input: Node): readonly ESTree.Node[] => Node.acyclic<readonly ESTree.Node[]>([], (list, again) => program.literal(list, 'ArrayExpression')?.elements.flatMap((node) => (node?.type === 'SpreadElement' ? again(node.argument) : (node ?? []))) ?? [])(input);
 
-const built = (program: Program, node: Node) =>
+const schemaConstructor = (program: Program, node: Node) =>
     Node.acyclic<ESTree.Node | undefined>(undefined, (schema, again) => {
-        const { callee, subject } = program.made(schema) ?? {};
+        const { callee, subject } = program.construction(schema) ?? {};
         const isStep = program.is(callee, { Schema: STEPS }) || (callee?.type === 'MemberExpression' && program.member(callee) === undefined && ['mapFields', ...STEPS].includes(Node.key(callee) ?? ''));
         return program.is(callee, { Schema: DATA }) ? callee : again(isStep ? subject : undefined);
     })(node);
 
-const names = (node: ESTree.Node): readonly { readonly node: ESTree.Node; readonly name: string }[] => (node.type === 'TSQualifiedName' ? [...names(node.left), { node: node.right, name: node.right.name }] : [node].flatMap((root) => (root.type === 'Identifier' ? [{ node: root, name: root.name }] : [])));
+const pathSegments = (node: ESTree.Node): readonly { readonly node: ESTree.Node; readonly name: string }[] => (node.type === 'TSQualifiedName' ? [...pathSegments(node.left), { node: node.right, name: node.right.name }] : [node].flatMap((root) => (root.type === 'Identifier' ? [{ node: root, name: root.name }] : [])));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -63,10 +63,10 @@ const models = defineRules(import.meta.url, {
         uses: { Schema: ['Union'] },
         member: (member, program) => {
             const [members, options] = Node.call(member)?.arguments ?? [];
-            const listed = program.isOption(options, 'mode', [undefined, 'anyOf']) ? alternatives(program, members) : [];
-            const last = listed.findLastIndex((node) => !program.is(program.origin(node), UNREACHABLE));
-            const moved = (position: number) => listed.slice(position, last + 1).map((schema, index, run) => ({ range: schema.range, text: program.text(run[index + 1] ?? run[0] ?? schema) }));
-            return listed.slice(0, Math.max(last, 0)).map((node, position) => program.is(program.origin(node), CATCH_ALLS) && { node, messageId: 'shadowed', data: { name: program.text(node) }, to: moved(position) });
+            const schemas = program.isOption(options, 'mode', [undefined, 'anyOf']) ? alternatives(program, members) : [];
+            const last = schemas.findLastIndex((node) => !program.is(program.origin(node), UNREACHABLE));
+            const reorder = (position: number) => schemas.slice(position, last + 1).map((schema, index, run) => ({ range: schema.range, text: program.text(run[index + 1] ?? run[0] ?? schema) }));
+            return schemas.slice(0, Math.max(last, 0)).map((node, position) => program.is(program.origin(node), CATCH_ALLS) && { node, messageId: 'shadowed', data: { name: program.text(node) }, to: reorder(position) });
         },
     },
     'no-hidden-schema-class': {
@@ -87,16 +87,16 @@ const models = defineRules(import.meta.url, {
         check: {
             TSTypeAliasDeclaration: (node, program) => {
                 const { typeAnnotation, typeParameters, declare, parent, id } = node;
-                const indexed = typeAnnotation.type === 'TSIndexedAccessType' && Node.isLiteral(Node.as(typeAnnotation.indexType, 'TSLiteralType')?.literal, 'Type') ? typeAnnotation.objectType : undefined;
-                const query = Node.as(indexed?.type === 'TSParenthesizedType' ? indexed.typeAnnotation : (indexed ?? typeAnnotation), 'TSTypeQuery')?.exprName;
-                const path = query === undefined ? [] : names(query);
-                const isDecoded = indexed !== undefined || path.at(-1)?.name === 'Type';
-                const [root, ...fields] = indexed === undefined ? path.slice(0, -1) : path;
+                const objectType = typeAnnotation.type === 'TSIndexedAccessType' && Node.isLiteral(Node.as(typeAnnotation.indexType, 'TSLiteralType')?.literal, 'Type') ? typeAnnotation.objectType : undefined;
+                const query = Node.as(objectType?.type === 'TSParenthesizedType' ? objectType.typeAnnotation : (objectType ?? typeAnnotation), 'TSTypeQuery')?.exprName;
+                const path = query === undefined ? [] : pathSegments(query);
+                const isDecoded = objectType !== undefined || path.at(-1)?.name === 'Type';
+                const [root, ...fields] = objectType === undefined ? path.slice(0, -1) : path;
                 const binding = program.variable(root?.node);
                 const declaration = program.definition(binding)?.node;
                 const member = Node.isClass(declaration) ? declaration.body.body.find((entry) => entry.type === 'PropertyDefinition' && entry.static && entry.readonly && Node.key(entry) === fields[0]?.name) : undefined;
                 const from = Node.as(declaration, 'VariableDeclarator')?.init ?? Node.as(member, 'PropertyDefinition')?.value;
-                const schema = isDecoded ? built(program, from) : undefined;
+                const schema = isDecoded ? schemaConstructor(program, from) : undefined;
                 const [projection, , ...deeper] = member === undefined ? fields : fields.slice(1);
                 const isNamed = projection === undefined || (fields.length - Number(member !== undefined) === 2 && deeper.length === 0 && program.is(schema, { Schema: PARTS.get(projection.name) ?? [] }));
 
@@ -105,7 +105,7 @@ const models = defineRules(import.meta.url, {
                 const [site, ...sites] = reads.filter((read) => !Node.contains(node, read) && Node.is('TSTypeReference', 'TSInterfaceHeritage', 'TSClassImplements')(read.parent));
                 const isReplaceable = site?.parent?.type === 'TSTypeReference' && sites.length === 0 && root !== undefined && program.lookup(site, root.name) === binding;
                 const isLocal = isPrivate && !reads.some((read) => read.parent?.type === 'ExportSpecifier') && (site === undefined ? root?.name === id.name : isReplaceable);
-                const name = query === undefined ? '' : `${program.text(query)}${indexed === undefined ? '' : '.Type'}`;
+                const name = query === undefined ? '' : `${program.text(query)}${objectType === undefined ? '' : '.Type'}`;
                 const canReplace = site !== undefined && program.source.getCommentsBefore(node).length === 0;
                 return isLocal && isNamed && schema !== undefined && { node: typeAnnotation, messageId: 'paired', data: { name }, to: canReplace ? [Edits.remove(program, node), { range: (site.parent ?? site).range, text: `typeof ${name}` }] : undefined };
             },

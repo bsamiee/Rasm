@@ -49,7 +49,7 @@ class Mupdf {
 
     attempt<A>(subject: string, run: (library: Mupdf['library'], own: Own) => A, reason: PdfError['reason'] | ((cause: unknown) => PdfError['reason']) = FAILED): Effect.Effect<A, PdfError> {
         return Effect.suspend(() => {
-            const held = new Set<Handle>();
+            const handles = new Set<Handle>();
             const printed = new Set<string>();
             return Effect.try({
                 try: () => {
@@ -57,7 +57,7 @@ class Mupdf {
                         printed.add(message);
                     });
                     return run(this.library, (handle) => {
-                        held.add(handle);
+                        handles.add(handle);
                         return handle;
                     });
                 },
@@ -65,7 +65,7 @@ class Mupdf {
             }).pipe(
                 Effect.ensuring(
                     Effect.sync(() => {
-                        [...held].toReversed().forEach((handle) => handle.destroy());
+                        [...handles].toReversed().forEach((handle) => handle.destroy());
                         this.library.setLog(null);
                     }),
                 ),

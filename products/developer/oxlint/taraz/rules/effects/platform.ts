@@ -19,7 +19,7 @@ const PATTERN = /[*\{\}]|:\/\//v;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const text = (program: Program, node: Node): string => {
+const readText = (program: Program, node: Node): string => {
     const value = program.value(node)?.value;
     return typeof value === 'string' ? value : '';
 };
@@ -40,15 +40,12 @@ const paths = (program: Program, input: ESTree.Node): readonly ESTree.Node[] =>
 
 const isModuleUrl = (program: Program, node: ESTree.Node | undefined): boolean => node !== undefined && Template.of('import.meta.url').match(program, node) !== undefined;
 
-const isConverted = (program: Program, use: ESTree.Node): boolean => {
-    const converter = program.builtin(Node.argument(use, 0)?.callee);
-    return converter?.source === 'url' && converter.name === fileURLToPath.name;
-};
+const isConverted = (program: Program, use: ESTree.Node): boolean => program.isBuiltin(Node.argument(use, 0)?.callee, 'url', fileURLToPath.name);
 
 const isUnchanged = (program: Program, use: ESTree.Node): boolean => {
     const { member } = Node.access(use);
     const isWritten = Node.owner(member, 'AssignmentExpression', 'left') !== undefined;
-    return Node.constant(use.parent)?.id.type === 'Identifier' || (member !== undefined && !isWritten) || Node.is('TSNonNullExpression', 'TSSatisfiesExpression', 'TSAsExpression')(use.parent) || isConverted(program, use);
+    return Node.constant(use.parent)?.id.type === 'Identifier' || (member !== undefined && !isWritten) || Node.isWrapper(use.parent) || isConverted(program, use);
 };
 
 const precedes = (step: ESTree.Node, site: ESTree.Node): boolean => {
@@ -65,34 +62,33 @@ const guards = (test: ESTree.Node, site: ESTree.Node): boolean => {
 };
 
 const isProved = (program: Program, address: ESTree.Node, site: ESTree.Node): boolean => {
-    const [given] = program.urlInput(address) ?? [];
-    const input = Node.as(program.origin(given), 'Identifier');
+    const [source] = program.urlInput(address) ?? [];
+    const input = Node.as(program.origin(source), 'Identifier');
     const isScheme = (use: ESTree.Node): boolean => {
         const { member, name } = Node.access(use);
         const test = Node.as(member?.parent, 'BinaryExpression');
         return name === 'protocol' && (test?.operator === '===' || test?.operator === '==') && [test.left, test.right].some((side) => program.value(side)?.value === fileRoot.protocol) && guards(test, site);
     };
     const uses = program.uses(address);
-    return given !== undefined && (uses.some(isScheme) || [...uses, ...(program.isFixed(input) ? program.reads(input) : [])].some((use) => isConverted(program, use) && use.range[1] <= site.range[0] && precedes(use, site)));
+    return source !== undefined && (uses.some(isScheme) || [...uses, ...(program.isFixed(input) ? program.reads(input) : [])].some((use) => isConverted(program, use) && use.range[1] <= site.range[0] && precedes(use, site)));
 };
 
 const fileUrl = (program: Program, projection: Node, { isLocal = false, key = 'pathname' } = {}): ESTree.Node | undefined => {
     const member = Node.as(program.origin(projection), 'MemberExpression');
     const address = Node.key(member) === key ? program.origin(member?.object) : undefined;
-    const [input, given] = program.urlInput(address) ?? [];
-    const base = program.origin(given);
+    const [input, baseInput] = program.urlInput(address) ?? [];
+    const base = program.origin(baseInput);
     const root = isLocal && isModuleUrl(program, base) ? import.meta.url : program.value(base)?.value;
-    const known = program.value(input)?.value;
-    const url = typeof known === 'string' ? URL.parse(known, typeof root === 'string' ? root : undefined) : undefined;
-    const converter = address?.type === 'CallExpression' ? program.builtin(address.callee) : undefined;
-    const isFile = (isLocal && isModuleUrl(program, program.origin(input))) || (converter?.source === 'url' && converter.name === pathToFileURL.name) || url?.protocol === fileRoot.protocol;
+    const href = program.value(input)?.value;
+    const url = typeof href === 'string' ? URL.parse(href, typeof root === 'string' ? root : undefined) : undefined;
+    const isFile = (isLocal && isModuleUrl(program, program.origin(input))) || program.isBuiltin(Node.as(address, 'CallExpression')?.callee, 'url', pathToFileURL.name) || url?.protocol === fileRoot.protocol;
     return address !== undefined && member !== undefined && (isFile || isProved(program, address, member)) && program.uses(address).every((use) => use.range[0] >= member.range[0] || isUnchanged(program, use)) ? address : undefined;
 };
 
 const isPathname = (program: Program, argument: ESTree.Node): boolean => {
     const strip = Node.as(program.origin(argument), 'CallExpression');
     const method = Node.as(strip?.callee, 'MemberExpression');
-    const [from, to] = (strip?.arguments ?? []).map((held) => program.value(held)?.value);
+    const [from, to] = (strip?.arguments ?? []).map((input) => program.value(input)?.value);
     const source = program.origin(method?.object);
     const strips = { slice: from === filePrefix.length, substring: from === filePrefix.length, replace: from === filePrefix && to === '' }[Node.key(method) ?? ''];
     return fileUrl(program, argument, { isLocal: true }) !== undefined || (strips === true && (isModuleUrl(program, source) || fileUrl(program, source, { isLocal: true, key: 'href' }) !== undefined));
@@ -104,7 +100,7 @@ const losesScheme = (program: Program, left: Node, right: Node): boolean => {
     return origin !== undefined && origin === fileUrl(program, right);
 };
 
-const address = (node: ESTree.Node, prefix: string, isJoined: boolean) => (FILE_SCHEME.test(prefix) || isJoined) && { node, messageId: FILE_SCHEME.test(prefix) ? ('url' as const) : ('origin' as const) };
+const checkPrefix = (node: ESTree.Node, prefix: string, isJoined: boolean) => (FILE_SCHEME.test(prefix) || isJoined) && { node, messageId: FILE_SCHEME.test(prefix) ? ('url' as const) : ('origin' as const) };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -156,11 +152,11 @@ const platform = defineRules(import.meta.url, {
                 program.uses(parent).map((use) => {
                     const template = Node.owner(use, 'TemplateLiteral', 'expressions');
                     const sum = Node.owner(use, 'BinaryExpression', 'left');
-                    const joined = Node.access(Node.owner(use, 'ArrayExpression', 'elements'));
-                    const call = joined.name === 'join' ? joined.call : undefined;
+                    const access = Node.access(Node.owner(use, 'ArrayExpression', 'elements'));
+                    const call = access.name === 'join' ? access.call : undefined;
                     const isTemplate = template?.quasis.find(({ range }) => range[0] >= use.range[1])?.value.raw.startsWith('/') === true && !template.quasis.some(({ value }) => PATTERN.test(value.raw));
-                    const isSum = sum?.operator === '+' && text(program, sum.right).startsWith('/');
-                    const isJoin = text(program, call?.arguments[0]) === '/';
+                    const isSum = sum?.operator === '+' && readText(program, sum.right).startsWith('/');
+                    const isJoin = readText(program, call?.arguments[0]) === '/';
                     return [
                         [isTemplate, template],
                         [isSum, sum],
@@ -171,14 +167,14 @@ const platform = defineRules(import.meta.url, {
                 const { expressions, quasis } = node;
                 return (
                     expressions.length > 0 &&
-                    address(
+                    checkPrefix(
                         node,
                         quasis[0]?.value.cooked ?? '',
                         expressions.some((part, position) => position > 0 && quasis[position]?.value.cooked === '' && losesScheme(program, expressions[position - 1], part)),
                     )
                 );
             },
-            BinaryExpression: (node, program) => node.operator === '+' && address(node, text(program, node.left), losesScheme(program, node.left, node.right)),
+            BinaryExpression: (node, program) => node.operator === '+' && checkPrefix(node, readText(program, node.left), losesScheme(program, node.left, node.right)),
         },
     },
 });

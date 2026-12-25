@@ -136,7 +136,7 @@ struct WindowSettingsFile: Sendable {
     func load() throws(WindowControlError) -> (settings: WindowSettings, refused: JSONValue?)? {
         try storing {
             try stored().map { stored throws(any Error) in
-                let (accepted, refused) = readable(stored, within: \.self)
+                let (accepted, refused) = readable(stored, over: try value(of: defaults), within: \.self)
                 return (try settings(changedBy: accepted ?? .object([:])), refused)
             }
         }
@@ -144,7 +144,7 @@ struct WindowSettingsFile: Sendable {
 
     func save(_ settings: WindowSettings) throws(WindowControlError) {
         try storing {
-            let refused = try stored().flatMap { stored in readable(stored, within: \.self).refused }
+            let refused = try stored().flatMap { stored throws(any Error) in readable(stored, over: try value(of: defaults), within: \.self).refused }
             let changes = try value(of: defaults).patch(to: value(of: settings)).flatMap { patch in meaningful(patch, within: \.self) }
             let kept = [refused, changes].compactMap(\.self).reduce(.object([:]), joined)
             try path.url.writeAtomically(JSONEncoder(outputFormatting: [.sortedKeys, .withoutEscapingSlashes]).encodeLine(kept))
@@ -160,16 +160,32 @@ struct WindowSettingsFile: Sendable {
         }
     }
 
-    private func readable(_ patch: JSONValue, within wrap: @escaping (JSONValue) -> JSONValue) -> (accepted: JSONValue?, refused: JSONValue?) {
-        switch (Result { try settings(changedBy: wrap(patch)) }, patch) {
-        case (.success, _): return (patch, nil)
-        case (.failure, .object(let fields)):
-            let parts = fields.map { key, value in (key, readable(value) { inner in wrap(.object([key: inner])) }) }
+    private func readable(_ patch: JSONValue, over held: JSONValue?, within wrap: @escaping (JSONValue) -> JSONValue) -> (accepted: JSONValue?, refused: JSONValue?) {
+        let replacement: JSONValue =
+            switch (patch, held) {
+            case (.object(let fields), .object(let held)?): .object(held.mapValues { _ in .null }.merging(fields) { _, stated in stated })
+            case (_, _): patch
+            }
+        switch (isRead(wrap(patch)) ? patch : isRead(wrap(replacement)) ? replacement : nil, patch) {
+        case (let accepted?, _): return (accepted, nil)
+        case (nil, .object(let fields)) where !fields.isEmpty:
+            let parts = fields.map { key, value in (key, readable(value, over: held?[key]) { inner in wrap(.object([key: inner])) }) }
             let accepted = parts.compactMap { key, part in part.accepted.map { value in (key, value) } }
             let refused = parts.compactMap { key, part in part.refused.map { value in (key, value) } }
             return (accepted.isEmpty ? nil : .object(Dictionary(uniqueKeysWithValues: accepted)), refused.isEmpty ? nil : .object(Dictionary(uniqueKeysWithValues: refused)))
-        case (.failure, _): return (nil, patch)
+        case (nil, _): return (nil, patch)
         }
+    }
+
+    private func isRead(_ patch: JSONValue) -> Bool {
+        func holds(_ value: JSONValue?, _ patch: JSONValue) -> Bool {
+            switch (value, patch) {
+            case (.object(let held)?, .object(let fields)): fields.allSatisfy { key, field in holds(held[key], field) }
+            case (_, .null): true
+            case (_, _): value != nil && value != .null
+            }
+        }
+        return holds(Result { try value(of: settings(changedBy: patch)) }[case: \.success], patch)
     }
 
     private func joined(_ lhs: JSONValue, _ rhs: JSONValue) -> JSONValue {

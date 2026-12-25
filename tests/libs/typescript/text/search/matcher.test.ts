@@ -50,14 +50,14 @@ it.each([
 });
 
 it.each([
-    { phrase: 'quick brown', text: 'The quick, brown fox', found: true },
-    { phrase: 'quick fox', text: 'The quick brown fox', found: false },
-    { phrase: 'brown quick', text: 'The quick brown fox', found: false },
-    { phrase: 'row', text: 'brown', found: false },
-    { phrase: '   !!!  ', text: 'anything', found: false },
-    { phrase: 'café au lait', text: 'CAFE AU LAIT', found: true },
-])('finds the whole words of $phrase side by side in $text: $found', ({ phrase, text, found }) => {
-    assert.strictEqual(SearchMatcher.default.containsWords(phrase)(text), found);
+    { phrase: 'quick brown', text: 'The quick, brown fox', isMatch: true },
+    { phrase: 'quick fox', text: 'The quick brown fox', isMatch: false },
+    { phrase: 'brown quick', text: 'The quick brown fox', isMatch: false },
+    { phrase: 'row', text: 'brown', isMatch: false },
+    { phrase: '   !!!  ', text: 'anything', isMatch: false },
+    { phrase: 'café au lait', text: 'CAFE AU LAIT', isMatch: true },
+])('finds the whole words of $phrase side by side in $text: $isMatch', ({ phrase, text, isMatch }) => {
+    assert.strictEqual(SearchMatcher.default.containsWords(phrase)(text), isMatch);
 });
 
 it.each([
@@ -109,14 +109,14 @@ it.prop(
         letters: Arbitrary.array(
             Arbitrary.flatMap(Arbitrary.schema(Schema.Literals(LETTERS.map((_, index) => index))), (index) => {
                 const form = Arbitrary.schema(Schema.Literals(LETTERS[index] ?? ['a']));
-                return Arbitrary.map(Arbitrary.all([form, form]), ([held, typed]) => ({ held, typed }));
+                return Arbitrary.map(Arbitrary.all([form, form]), ([itemForm, queryForm]) => ({ itemForm, queryForm }));
             }),
             { minLength: 1, maxLength: 6 },
         ),
     },
     ({ letters }) => {
-        const name = letters.map(Struct.get('held')).join('');
-        const query = letters.map(Struct.get('typed')).join('');
+        const name = letters.map(Struct.get('itemForm')).join('');
+        const query = letters.map(Struct.get('queryForm')).join('');
         assert.isTrue(SearchMatcher.default.equivalence(name, query));
         assert.strictEqual(SearchMatcher.default.fold(name), SearchMatcher.default.fold(query));
         assert.deepStrictEqual(
@@ -127,65 +127,65 @@ it.prop(
 );
 
 it.each([
-    { sensitivity: 'base' as const, folded: 'el 12 fi 3', found: ['ÉŁ', 'el'] },
-    { sensitivity: 'accent' as const, folded: 'e\u0301ł 12 fi 3', found: ['el'] },
-    { sensitivity: 'case' as const, folded: 'EL 12 fi 3', found: ['el'] },
-    { sensitivity: 'variant' as const, folded: 'E\u0301Ł 12 fi 3', found: ['el'] },
-])('writes and ranks text by the differences $sensitivity tells apart, digits and ligatures always alike', ({ sensitivity, folded, found }) => {
+    { sensitivity: 'base' as const, foldedText: 'el 12 fi 3', expected: ['ÉŁ', 'el'] },
+    { sensitivity: 'accent' as const, foldedText: 'e\u0301ł 12 fi 3', expected: ['el'] },
+    { sensitivity: 'case' as const, foldedText: 'EL 12 fi 3', expected: ['el'] },
+    { sensitivity: 'variant' as const, foldedText: 'E\u0301Ł 12 fi 3', expected: ['el'] },
+])('writes and ranks text by the differences $sensitivity tells apart, digits and ligatures always alike', ({ sensitivity, foldedText, expected }) => {
     const matcher = new SearchMatcher({ sensitivity });
     const rank = matcher.rank({ fields: { name: { value: (name: string) => name } } });
-    assert.strictEqual(matcher.fold('ÉŁ ۱۲ ﬁ ３'), folded);
+    assert.strictEqual(matcher.fold('ÉŁ ۱۲ ﬁ ３'), foldedText);
     assert.sameMembers(
         rank(['ÉŁ', 'el'], 'el').map(({ item }) => item),
-        found,
+        expected,
     );
 });
 
 it.each([
-    { typed: 'getfilename', name: 'get_file-name', found: true },
-    { typed: 'coop', name: 'Co-op', found: true },
-    { typed: 'co-op', name: 'Coop', found: true },
-    { typed: 'savedraft', name: 'Save draft', found: true },
-    { typed: 'aeroportc', name: 'Aeroport', found: true },
-    { typed: 'c++', name: 'C sharp', found: false },
-    { typed: 'st', name: 'drawings/thermal', found: false },
-])('finds $name by $typed, written together or apart: $found', ({ typed, name, found }) => {
-    assert.strictEqual(rankNames([name], typed).length, Number(found));
+    { query: 'getfilename', name: 'get_file-name', isMatch: true },
+    { query: 'coop', name: 'Co-op', isMatch: true },
+    { query: 'co-op', name: 'Coop', isMatch: true },
+    { query: 'savedraft', name: 'Save draft', isMatch: true },
+    { query: 'aeroportc', name: 'Aeroport', isMatch: true },
+    { query: 'c++', name: 'C sharp', isMatch: false },
+    { query: 'st', name: 'drawings/thermal', isMatch: false },
+])('finds $name by $query, written together or apart: $isMatch', ({ query, name, isMatch }) => {
+    assert.strictEqual(rankNames([name], query).length, Number(isMatch));
 });
 
 it.each([
-    { locales: 'en', found: ['Øst', 'Ångstrøm'] },
-    { locales: 'da', found: ['Ångstrøm'] },
-])('keeps ø a letter of its own where $locales does', ({ locales, found }) => {
+    { locales: 'en', expected: ['Øst', 'Ångstrøm'] },
+    { locales: 'da', expected: ['Ångstrøm'] },
+])('keeps ø a letter of its own where $locales does', ({ locales, expected }) => {
     const rank = new SearchMatcher({ locales }).rank({ fields: { name: { value: (name: string) => name } } });
     assert.deepStrictEqual(
         [...rank(['Øst'], 'ost'), ...rank(['Ångstrøm'], 'angstrøm')].map(({ item }) => item),
-        found,
+        expected,
     );
 });
 
 it.each([
-    { field: {}, found: ['Port settings', 'portable', 'carPort', 'Export', 'Poort desk'] },
-    { field: { bound: 'start' as const }, found: ['Port settings', 'portable', 'carPort', 'Poort desk'] },
-    { field: { bound: 'word' as const }, found: ['Port settings', 'carPort', 'Poort desk'] },
-])('finds $found for port in a field of $field', ({ field, found }) => {
+    { field: {}, expected: ['Port settings', 'portable', 'carPort', 'Export', 'Poort desk'] },
+    { field: { bound: 'start' as const }, expected: ['Port settings', 'portable', 'carPort', 'Poort desk'] },
+    { field: { bound: 'word' as const }, expected: ['Port settings', 'carPort', 'Poort desk'] },
+])('finds $expected for port in a field of $field', ({ field, expected }) => {
     const rank = SearchMatcher.default.rank({ fields: { name: { value: (name: string) => name, ...field } } });
     assert.deepStrictEqual(
         rank(['Export', 'Port settings', 'Poort desk', 'portable', 'carPort', 'Desk'], 'port').map(({ item }) => item),
-        found,
+        expected,
     );
 });
 
 it.each([
-    { rule: 'a field that takes none', matcher: SearchMatcher.default, field: { typos: false }, found: [] },
-    { rule: 'words from 5 letters', matcher: SearchMatcher.default, field: {}, found: ['Publish'] },
-    { rule: 'words of 8 letters and more', matcher: new SearchMatcher({ typos: { minimum: 8 } }), field: {}, found: [] },
-    { rule: 'words of 6 letters at most', matcher: new SearchMatcher({ typos: { maximum: 6 } }), field: {}, found: [] },
-])('takes a misspelling in $rule: $found', ({ matcher, field, found }) => {
+    { rule: 'a field that takes none', matcher: SearchMatcher.default, field: { typos: false }, expected: [] },
+    { rule: 'words from 5 letters', matcher: SearchMatcher.default, field: {}, expected: ['Publish'] },
+    { rule: 'words of 8 letters and more', matcher: new SearchMatcher({ typos: { minimum: 8 } }), field: {}, expected: [] },
+    { rule: 'words of 6 letters at most', matcher: new SearchMatcher({ typos: { maximum: 6 } }), field: {}, expected: [] },
+])('takes a misspelling in $rule: $expected', ({ matcher, field, expected }) => {
     const rank = matcher.rank({ fields: { name: { value: (name: string) => name, ...field } } });
     assert.deepStrictEqual(
         rank(['Publish'], 'pubilsh').map(({ item }) => item),
-        found,
+        expected,
     );
     assert.lengthOf(rank(['Publish'], 'lish'), 1);
 });
@@ -248,7 +248,7 @@ it.each([
     },
 ] as const)('highlights $query in $name at UTF-16 ranges of whole graphemes', ({ query, name, ranges }) => {
     assert.deepStrictEqual(
-        rankNames(['Zzz', name], query).map((found) => [found.item, found.ranges('name')]),
+        rankNames(['Zzz', name], query).map((match) => [match.item, match.ranges('name')]),
         [[name, [...ranges]]],
     );
 });
@@ -300,7 +300,7 @@ it.prop('marks exactly the code units some range covers, in alternating segments
     assert.strictEqual(segments.map((segment) => segment.text).join(''), text);
     assert.deepStrictEqual(
         segments.flatMap((segment) => segment.text.split('').map(() => segment.matched)),
-        text.split('').map((_, at) => spans.some(([start, end]) => start <= at && at < end)),
+        text.split('').map((_, offset) => spans.some(([start, end]) => start <= offset && offset < end)),
     );
     assert.deepStrictEqual(segments.map(Struct.get('matched')), Array.dedupeAdjacent(segments.filter((segment) => segment.text.length > 0).map(Struct.get('matched'))));
 });
@@ -390,36 +390,36 @@ it('highlights terms, phrases, and filter values in UTF-16 ranges of each field 
 it('ranks a list that changes between keystrokes by what it holds now', () => {
     const items = ['Save draft', 'Open'];
     assert.deepStrictEqual(
-        [items, ['Save', ...items], items].map((held) => rankNames(held, 'save').map(({ item }) => item)),
+        [items, ['Save', ...items], items].map((names) => rankNames(names, 'save').map(({ item }) => item)),
         [['Save draft'], ['Save', 'Save draft'], ['Save draft']],
     );
 });
 
 it.prop('finds every item holding the word, best score first, with the word inside its ranges', { items: Schema.Array(Schema.Struct({ label: Words, tags: Schema.Array(Words) })), word: Word }, ({ items, word }) => {
     const rank = SearchMatcher.default.rank({ fields: { label: { value: ({ label }: (typeof items)[number]) => label.join(' '), weight: 3 }, tags: { value: ({ tags }) => tags.map((tag) => tag.join(' ')) } } });
-    const found = rank(items, word);
-    const scores = found.map(({ score }) => score);
-    const missed = found.flatMap(({ item, ranges }) =>
-        [[item.label, ranges('label')] as const, ...item.tags.map((words, position) => [words, ranges('tags', position)] as const)].filter(([words, held]) => {
-            const highlighted = held.map(([start, end]) => words.join(' ').slice(start, end));
+    const results = rank(items, word);
+    const scores = results.map(({ score }) => score);
+    const mismatches = results.flatMap(({ item, ranges }) =>
+        [[item.label, ranges('label')] as const, ...item.tags.map((words, position) => [words, ranges('tags', position)] as const)].filter(([words, highlightRanges]) => {
+            const highlighted = highlightRanges.map(([start, end]) => words.join(' ').slice(start, end));
             return words.includes(word) !== highlighted.length > 0 || highlighted.some((text) => text !== word);
         }),
     );
     assert.sameMembers(
-        found.map(({ item }) => item),
+        results.map(({ item }) => item),
         items.filter(({ label, tags }) => [label, ...tags].some((words) => words.includes(word))),
     );
     assert.deepStrictEqual(scores, Array.sort(scores, Order.flip(Order.Number)));
-    assert.deepStrictEqual(missed, []);
+    assert.deepStrictEqual(mismatches, []);
 });
 
 it('reads an item once for every list that holds it', () => {
     const names = ['Curtain Wall', 'Thermal Bridge', 'Steel Column'].map((name) => ({ name }));
     const value = vi.fn<(item: { readonly name: string }) => string>(Struct.get('name'));
     const rank = SearchMatcher.default.rank({ fields: { name: { value } } });
-    const found = (items: readonly { readonly name: string }[], query: string) => rank(items, query).map(({ item }) => item.name);
-    assert.deepStrictEqual(found(names, 'column'), ['Steel Column']);
-    assert.deepStrictEqual(found([{ name: 'Steel Beam' }, ...names.toReversed()], 'steel'), ['Steel Beam', 'Steel Column']);
+    const searchNames = (items: readonly { readonly name: string }[], query: string) => rank(items, query).map(({ item }) => item.name);
+    assert.deepStrictEqual(searchNames(names, 'column'), ['Steel Column']);
+    assert.deepStrictEqual(searchNames([{ name: 'Steel Beam' }, ...names.toReversed()], 'steel'), ['Steel Beam', 'Steel Column']);
     assert.deepStrictEqual(
         value.mock.calls.map(([{ name }]) => name),
         ['Curtain Wall', 'Thermal Bridge', 'Steel Column', 'Steel Beam'],

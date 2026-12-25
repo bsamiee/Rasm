@@ -1,4 +1,4 @@
-import { Array, HashMap, Match, Number, Option } from 'effect';
+import { Array, HashSet, Iterable, Match, Number, Option } from 'effect';
 import { type Html, Markdown } from 'effect/ui/html';
 import { decorate } from '#/decorate';
 
@@ -30,15 +30,19 @@ const getHeadings: (block: Markdown.Block) => readonly Markdown.Heading[] = Matc
 
 const createHeadingIds = (headings: readonly Markdown.Heading[], idPrefix: string): ReadonlyMap<Markdown.Heading, string> =>
     new Map(
-        Array.mapAccum(headings, HashMap.empty<string, number>(), (counts, heading) => {
+        Array.mapAccum(headings, HashSet.empty<string>(), (usedSlugs, heading) => {
             const text = getText(heading.content)
                 .toLowerCase()
                 .replaceAll(/[^\p{L}\p{M}\p{N}]+/gv, ' ')
                 .trim()
                 .replaceAll(' ', '-');
-            const slug = text === '' ? 'section' : text;
-            const count = Option.getOrElse(HashMap.get(counts, slug), () => 0) + 1;
-            return [HashMap.set(counts, slug, count), [heading, `${idPrefix}${slug}${count === 1 ? '' : `-${count}`}`] as const];
+            const base = text === '' ? 'section' : text;
+            const candidates = Iterable.makeBy((index) => (index === 0 ? base : `${base}-${index + 1}`));
+            const slug = Option.getOrElse(
+                Iterable.findFirst(candidates, (candidate) => !HashSet.has(usedSlugs, candidate)),
+                () => base,
+            );
+            return [HashSet.add(usedSlugs, slug), [heading, `${idPrefix}${slug}`] as const];
         })[1],
     );
 
@@ -62,10 +66,15 @@ const Prose = <Msg, R = never, InlineR = R>(h: Html.H<Msg>, { document, level = 
             const taskName = first?._tag === 'Paragraph' ? getText(first.content) : undefined;
             return h.li.children(Option.match(checked, { onNone: () => undefined, onSome: (done) => h.input.attrs({ type: 'checkbox', 'aria-label': taskName }).disabled(true).checked(done) }), content);
         },
-        Table: (_, { headerRow }, header, rows) =>
-            decorate(h.div, 'scroller')
-                .attrs({ role: 'group', tabindex: '0', 'aria-label': headerRow.cells.map(({ content }) => getText(content)).join(', ') })
-                .children(decorate(h.table, 'table').children(h.thead.children(header), h.tbody.children(rows))),
+        Table: (_, { headerRow }, header, rows) => {
+            const label = headerRow.cells
+                .map(({ content }) => getText(content).trim())
+                .filter((title) => title !== '')
+                .join(', ');
+            return decorate(h.div, 'scroller')
+                .attrs({ tabindex: '0', ...(label !== '' && { role: 'group', 'aria-label': label }) })
+                .children(decorate(h.table, 'table').children(h.thead.children(header), h.tbody.children(rows)));
+        },
     };
     return decorate(h.div, 'prose')
         .attr('aria-busy', busy ? 'true' : undefined)

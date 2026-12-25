@@ -1,5 +1,5 @@
 import { deltaEOK } from '@texel/color';
-import { RGBColorSpace, spaces, to } from 'colorjs.io/fn';
+import { RGBColorSpace, spaces } from 'colorjs.io/fn';
 import { Array, Number, Option, Order, Result, Struct } from 'effect';
 import { Color } from '#/color';
 import { ColorError } from '#/errors';
@@ -37,18 +37,18 @@ const histogram = (bitmap: Bitmap): readonly Point[] => {
     });
     return Array.makeBy(LEVELS ** 3, (cell) => cell).flatMap((cell) => {
         const [red = 0, green = 0, blue = 0, weight = 0] = sums.subarray(4 * cell, 4 * cell + 4);
-        return weight > 0 ? [{ weight, lab: to({ space, coords: [red / weight, green / weight, blue / weight], alpha: 1 }, spaces.OKLab).coords.map((coord) => coord ?? 0) }] : [];
+        return weight > 0 ? [{ weight, lab: Color.convert([red / weight, green / weight, blue / weight], space, spaces.OKLab) }] : [];
     });
 };
 
 const chooseSeeds = (points: Array.NonEmptyReadonlyArray<Point>, count: number): Array.NonEmptyReadonlyArray<number[]> => {
     const { lab } = Array.max(points, BY_WEIGHT);
-    const others = Array.unfold({ chosen: 1, last: lab, reach: new Float64Array(points.length).fill(Number.Number.POSITIVE_INFINITY) }, ({ chosen, last, reach }) => {
-        const nearest = Array.map(points, (point, index) => ({ ...point, distance: Math.min(reach[index] ?? 0, deltaEOK(point.lab, last)) }));
+    const others = Array.unfold({ seedCount: 1, last: lab, distances: new Float64Array(points.length).fill(Number.Number.POSITIVE_INFINITY) }, ({ seedCount, last, distances }) => {
+        const nearest = Array.map(points, (point, index) => ({ ...point, distance: Math.min(distances[index] ?? 0, deltaEOK(point.lab, last)) }));
         const farthest = nearest.reduce((best, point) => (point.weight * point.distance ** 2 > best.weight * best.distance ** 2 ? point : best));
         return Option.map(
-            Option.liftPredicate(farthest, ({ distance }) => chosen < count && distance > Color.jnd),
-            (seed) => [seed.lab, { chosen: chosen + 1, last: seed.lab, reach: Float64Array.from(nearest, ({ distance }) => distance) }] as const,
+            Option.liftPredicate(farthest, ({ distance }) => seedCount < count && distance > Color.jnd),
+            (seed) => [seed.lab, { seedCount: seedCount + 1, last: seed.lab, distances: Float64Array.from(nearest, ({ distance }) => distance) }] as const,
         );
     });
     return [lab, ...others];

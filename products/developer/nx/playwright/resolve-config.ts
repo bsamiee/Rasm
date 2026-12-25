@@ -10,7 +10,7 @@ import { Array, Cause, Effect, Function, Number, Option, Predicate, Record, Sche
 // --- [VALUES] --------------------------------------------------------------------------
 
 const REPORT_FOLDERS: Record.ReadonlyRecord<string, string> = { html: 'playwright-report', blob: 'blob-report', perfetto: 'test-results' };
-const OWN = new Set([import.meta.url, import.meta.resolve('@rasm/nx/evaluate')].map((at) => fileURLToPath(at)));
+const OWN_MODULES = new Set([import.meta.url, import.meta.resolve('@rasm/nx/evaluate')].map((url) => fileURLToPath(url)));
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -62,7 +62,7 @@ const resolvePlaywrightConfig = Effect.fnUntraced(function* ({ entry, workspaceR
     addToCompilationCache({ sourceMaps: [], fileDependencies: [], memoryCache: serializeCompilationCache().memoryCache.map(([file]) => [file, {}]) });
     const root = realpathSync(workspaceRoot);
     const loader = dirname(createRequire(pwEntry).resolve('playwright/package.json'));
-    const isConfigured = (at: string) => isAbsolute(at) && !OWN.has(at) && NxWorkspace.isWorkspacePath(relative(root, at));
+    const isConfigured = (path: string) => isAbsolute(path) && !OWN_MODULES.has(path) && NxWorkspace.isWorkspacePath(relative(root, path));
     const environment = new Set<string>();
     const track = (key: string | symbol) => {
         Array.fromNullishOr(
@@ -71,7 +71,7 @@ const resolvePlaywrightConfig = Effect.fnUntraced(function* ({ entry, workspaceR
                 !Record.has(variables, key) &&
                 Array.findFirst(
                     getCallSites(200).map(({ scriptName }) => (scriptName.startsWith('file:') ? fileURLToPath(scriptName) : scriptName)),
-                    (at) => isConfigured(at) || NxWorkspace.isContained(relative(loader, at)),
+                    (path) => isConfigured(path) || NxWorkspace.isContained(relative(loader, path)),
                 ).pipe(Option.exists(isConfigured))
                 ? key
                 : undefined,
@@ -87,7 +87,12 @@ const resolvePlaywrightConfig = Effect.fnUntraced(function* ({ entry, workspaceR
                 const originalEnv = process.env;
                 Reflect.deleteProperty(process, '__pw_initiator__');
                 Object.assign(process, {
-                    env: new Proxy(originalEnv, { get: (held, key): unknown => Reflect.get(held, track(key)), has: (held, key) => Reflect.has(held, track(key)), getOwnPropertyDescriptor: (held, key) => Reflect.getOwnPropertyDescriptor(held, track(key)), set: (held, key, value) => Reflect.set(held, key, value) }),
+                    env: new Proxy(originalEnv, {
+                        get: (target, key): unknown => Reflect.get(target, track(key)),
+                        has: (target, key) => Reflect.has(target, track(key)),
+                        getOwnPropertyDescriptor: (target, key) => Reflect.getOwnPropertyDescriptor(target, track(key)),
+                        set: (target, key, value) => Reflect.set(target, key, value),
+                    }),
                 });
                 return originalEnv;
             }),
@@ -100,27 +105,27 @@ const resolvePlaywrightConfig = Effect.fnUntraced(function* ({ entry, workspaceR
     );
     const { configDir, globalSetups, globalTeardowns, webServers, config, projects } = yield* decodeFull(full);
     const fsCache = new Map<string, unknown>();
-    const found = yield* Effect.forEach(projects, (project) => Effect.tryPromise({ try: () => projectUtils.collectFilesForProject(project, fsCache), catch: (cause) => new Cause.UnknownError(cause, `failed to collect test files for project ${project.project.name}`) }));
+    const projectFiles = yield* Effect.forEach(projects, (project) => Effect.tryPromise({ try: () => projectUtils.collectFilesForProject(project, fsCache), catch: (cause) => new Cause.UnknownError(cause, `failed to collect test files for project ${project.project.name}`) }));
     const reporters = config.reporter.map(([name, options]) => {
         const decoded = Option.getOrUndefined(decodeReporter(options));
         const outputDir = decoded?.outputDir ?? decoded?.outputFolder;
         const preset = Record.get(REPORT_FOLDERS, name);
         const routes = !Record.isEmptyReadonlyRecord(variables) && Option.isSome(preset);
         const folder = Option.map(Option.firstSomeOf([preset, Option.fromUndefinedOr(outputDir)]), (fallback) => resolveReporterOutputPath(fallback, configDir, outputDir));
-        return { name, routes, written: Option.toArray(Option.firstSomeOf([Option.map(Option.fromUndefinedOr(decoded?.outputFile), (at) => resolve(configDir, at)), routes ? Option.none() : folder])) };
+        return { name, routes, reportPaths: Option.toArray(Option.firstSomeOf([Option.map(Option.fromUndefinedOr(decoded?.outputFile), (outputFile) => resolve(configDir, outputFile)), routes ? Option.none() : folder])) };
     });
-    const silent = Array.dedupe(reporters.flatMap(({ name, routes, written }) => (routes || written.length > 0 ? [] : [name])));
+    const silent = Array.dedupe(reporters.flatMap(({ name, routes, reportPaths }) => (routes || reportPaths.length > 0 ? [] : [name])));
     const allWebServers = [...webServers, ...projects.flatMap(({ project }) => project.webServer)];
     return {
         loaded: [...globalSetups, ...globalTeardowns],
         environment: [...environment, ...(silent.length === 0 ? ['CI'] : [])],
         routes: reporters.flatMap(({ name, routes }) => (routes ? [name] : [])),
-        reports: reporters.flatMap(Struct.get('written')),
+        reports: reporters.flatMap(Struct.get('reportPaths')),
         stdoutReporters: Array.match(silent, { onEmpty: () => [defaultReporter], onNonEmpty: Function.identity }),
         workers: config.workers,
         hasWebServer: allWebServers.length > 0,
         commands: allWebServers.flatMap(({ command, reuseExistingServer, env, wait }) => (reuseExistingServer === true && wait?.stdout === undefined && wait?.stderr === undefined && Record.isEmptyRecord(env ?? {}) ? Array.fromNullishOr(command) : [])),
-        suites: Iterator.zip([projects, found])
+        suites: Iterator.zip([projects, projectFiles])
             .map(([project, files]) => {
                 const matchers = project.project.testMatch === undefined ? [] : Array.ensure(project.project.testMatch);
                 const { workers = config.workers } = project.project;

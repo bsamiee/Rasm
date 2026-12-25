@@ -2,7 +2,7 @@ import { Buffer } from 'node:buffer';
 import { X509Certificate } from 'node:crypto';
 import type { DynamicLibrary, FunctionSignature, WrappedFunctionFromSignature } from 'node:ffi';
 import { findPackageJSON } from 'node:module';
-import { constants, endianness } from 'node:os';
+import { constants } from 'node:os';
 import { dirname, isAbsolute, join, relative } from 'node:path';
 import { execPath } from 'node:process';
 import { isSea } from 'node:sea';
@@ -15,25 +15,24 @@ import { sdk } from '#/sdk';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const LITTLE_ENDIAN = endianness() === 'LE';
 const READERS = {
-    i8: (view, { offset }) => view.getInt8(offset),
-    u8: (view, { offset }) => view.getUint8(offset),
-    i16: (view, { offset }) => view.getInt16(offset, LITTLE_ENDIAN),
-    u16: (view, { offset }) => view.getUint16(offset, LITTLE_ENDIAN),
-    i32: (view, { offset }) => view.getInt32(offset, LITTLE_ENDIAN),
-    u32: (view, { offset }) => view.getUint32(offset, LITTLE_ENDIAN),
-    i64: (view, { offset }) => view.getBigInt64(offset, LITTLE_ENDIAN),
-    u64: (view, { offset }) => view.getBigUint64(offset, LITTLE_ENDIAN),
-    f32: (view, { offset }) => view.getFloat32(offset, LITTLE_ENDIAN),
-    f64: (view, { offset }) => view.getFloat64(offset, LITTLE_ENDIAN),
-    cstring: (view, { offset, size = 1 }) => {
-        view.getUint8(offset + size - 1);
-        const field = Buffer.from(view.buffer, view.byteOffset + offset, size);
+    i8: (record, { offset }) => record.readInt8(offset),
+    u8: (record, { offset }) => record.readUInt8(offset),
+    i16: (record, { offset }) => record.readInt16LE(offset),
+    u16: (record, { offset }) => record.readUInt16LE(offset),
+    i32: (record, { offset }) => record.readInt32LE(offset),
+    u32: (record, { offset }) => record.readUInt32LE(offset),
+    i64: (record, { offset }) => record.readBigInt64LE(offset),
+    u64: (record, { offset }) => record.readBigUInt64LE(offset),
+    f32: (record, { offset }) => record.readFloatLE(offset),
+    f64: (record, { offset }) => record.readDoubleLE(offset),
+    cstring: (record, { offset, size = 1 }) => {
+        record.readUInt8(offset + size - 1);
+        const field = record.subarray(offset, offset + size);
         const end = field.indexOf(0);
         return field.toString('utf-8', 0, end === -1 ? size : end);
     },
-} satisfies Record.ReadonlyRecord<string, (view: DataView, field: { readonly offset: number; readonly size?: number }) => number | bigint | string>;
+} satisfies Record.ReadonlyRecord<string, (record: Buffer, field: { readonly offset: number; readonly size?: number }) => number | bigint | string>;
 const ERRNO: Record.ReadonlyRecord<string, number> = {
     ...Record.fromEntries(
         getSystemErrorMap()
@@ -152,7 +151,7 @@ class Ffi extends Context.Service<Ffi>()('@rasm/darwin/ffi', {
                     ? Option.none()
                     : Option.flatMap(
                           byType.getOrInsertComputed(functions.CFGetTypeID(ref), (type) => Array.findFirst(readers, ([identify]) => identify() === type)),
-                          ([, held]) => held(ref),
+                          ([, readLeaf]) => readLeaf(ref),
                       );
             return read;
         };
@@ -169,7 +168,7 @@ class Ffi extends Context.Service<Ffi>()('@rasm/darwin/ffi', {
             ],
             [functions.SecTrustGetTypeID, (trust) => readCopied(functions.SecTrustCopyCertificateChain(trust), readValue)],
         ]);
-        const describeError = (error: bigint) => readCopied(error, (held) => readCopied(functions.CFErrorCopyDescription(held), readString));
+        const describeError = (error: bigint) => readCopied(error, (owned) => readCopied(functions.CFErrorCopyDescription(owned), readString));
         const namesOf = Function.memoize((keys: Record.ReadonlyRecord<string, string>): ReadonlyMap<string, string> => new Map(Record.collect(keys, (name, raw) => [raw, name] as const)));
 
         // --- [WRITING]
@@ -181,15 +180,15 @@ class Ffi extends Context.Service<Ffi>()('@rasm/darwin/ffi', {
             Match.when(Match.string, (text, _, stack) => create(stack, creating, functions.CFStringCreateWithBytes, null, Buffer.from(text, 'utf16le'), text.length * 2, kCFStringEncodingUTF16LE, 0)),
             Match.when(Match.boolean, (flag, _, stack) => create(stack, creating, functions.CFRetain, ffi.getUint64(flag ? symbols.kCFBooleanTrue() : symbols.kCFBooleanFalse()))),
             Match.when(
-                (held: unknown): held is bigint => Predicate.isBigInt(held) && BigInt.asIntN(64, held) === held,
-                (held, _, stack) => create(stack, creating, functions.CFNumberCreate, null, kCFNumberSInt64Type, BigInt64Array.of(held)),
+                (value: unknown): value is bigint => Predicate.isBigInt(value) && BigInt.asIntN(64, value) === value,
+                (value, _, stack) => create(stack, creating, functions.CFNumberCreate, null, kCFNumberSInt64Type, BigInt64Array.of(value)),
             ),
             Match.when(
-                (held: unknown): held is bigint => Predicate.isBigInt(held) && BigInt.asUintN(64, held) === held,
-                (held, _, stack) => create(stack, creating, functions.darwin_cf_number_create_uint64, held),
+                (value: unknown): value is bigint => Predicate.isBigInt(value) && BigInt.asUintN(64, value) === value,
+                (value, _, stack) => create(stack, creating, functions.darwin_cf_number_create_uint64, value),
             ),
-            Match.when(Match.bigint, (held) => Result.fail(PlatformError.badArgument({ ...creating, description: `${held} lies outside ${BigInt.asIntN(64, 1n << 63n)} to ${BigInt.asUintN(64, -1n)}` }))),
-            Match.when(Match.number, (held, _, stack) => create(stack, creating, functions.CFNumberCreate, null, kCFNumberFloat64Type, Float64Array.of(held))),
+            Match.when(Match.bigint, (value) => Result.fail(PlatformError.badArgument({ ...creating, description: `${value} lies outside ${BigInt.asIntN(64, 1n << 63n)} to ${BigInt.asUintN(64, -1n)}` }))),
+            Match.when(Match.number, (value, _, stack) => create(stack, creating, functions.CFNumberCreate, null, kCFNumberFloat64Type, Float64Array.of(value))),
             Match.when(Predicate.isUint8Array, (bytes, _, stack) => create(stack, creating, functions.CFDataCreate, null, bytes, bytes.byteLength)),
             Match.when(DateTime.isDateTime, (date, _, stack) => create(stack, creating, functions.CFDateCreate, null, (DateTime.toEpochMillis(date) - kCFAbsoluteTimeIntervalSince1970 * 1000) / 1000)),
             Match.when(Array.isArray<PropertyList>, (items, _, stack) => Result.flatMap(createValues(items, stack), (refs) => create(stack, creating, functions.CFArrayCreate, null, refs, refs.length, symbols.kCFTypeArrayCallBacks()))),
@@ -286,12 +285,12 @@ class Ffi extends Context.Service<Ffi>()('@rasm/darwin/ffi', {
     static readonly statusError = (group: Record.ReadonlyRecord<string, number>, code: number, { description, ...call }: Call): PlatformError.PlatformError => {
         const name = Option.map(
             Record.findFirst(group, (member) => member === code),
-            ([held]) => held,
+            ([member]) => member,
         );
         const label = `${Option.getOrElse(name, () => code)}`;
         const failure = { ...call, description: UndefinedOr.match(description, { onUndefined: () => label, onDefined: (text) => `${text} (${label})` }) };
         return Option.match(
-            Option.flatMap(name, (held) => Record.get(ERROR_TAGS, held)),
+            Option.flatMap(name, (member) => Record.get(ERROR_TAGS, member)),
             { onNone: () => systemError({ ...failure, code: Option.getOrUndefined(name) })(), onSome: (_tag) => PlatformError.systemError({ ...failure, _tag }) },
         );
     };
@@ -301,13 +300,11 @@ class Ffi extends Context.Service<Ffi>()('@rasm/darwin/ffi', {
     static readonly isDictionary = <Leaf>(value: PropertyList<Leaf>): value is Record.ReadonlyRecord<string, PropertyList<Leaf>> => Predicate.isObject(value) && Object.getPrototypeOf(value) === Object.prototype;
     static readonly decodeStruct =
         <Fields extends Record.ReadonlyRecord<string, Field>>(fields: Fields) =>
-        (record: Uint8Array) => {
-            const view = new DataView(record.buffer, record.byteOffset, record.byteLength);
-            return Struct.map(
+        (record: Buffer) =>
+            Struct.map(
                 fields,
-                Struct.lambda<Read>((field) => READERS[field.type](view, field)),
+                Struct.lambda<Read>((field) => READERS[field.type](record, field)),
             );
-        };
     static readonly decodeStructs = <Fields extends Record.ReadonlyRecord<string, Field>>({ size, fields }: { readonly size: number; readonly fields: Fields }) => {
         const decode = Ffi.decodeStruct(fields);
         return (rows: Buffer) =>
@@ -318,8 +315,8 @@ class Ffi extends Context.Service<Ffi>()('@rasm/darwin/ffi', {
     };
     static readonly readRows = <E, R>(size: number, ask: (area: Buffer | null) => Effect.Effect<number, E, R>): Effect.Effect<Buffer, E, R> =>
         ask(null).pipe(
-            Effect.map((held) => Buffer.alloc(held + size)),
-            Effect.flatMap((area) => Effect.flatMap(ask(area), (written) => (area.length - written < size ? Ffi.readRows(size, ask) : Effect.succeed(area.subarray(0, written))))),
+            Effect.map((length) => Buffer.alloc(length + size)),
+            Effect.flatMap((area) => Effect.flatMap(ask(area), (length) => (area.length - length < size ? Ffi.readRows(size, ask) : Effect.succeed(area.subarray(0, length))))),
         );
     static readonly decodeEnum = <const Name extends string, Value extends number | string>(group: Record.ReadonlyRecord<Name, Value>, value: [NoInfer<Value>] extends [number] ? number : [NoInfer<Value>] extends [string] ? string : never, call: Call): Effect.Effect<Name, PlatformError.PlatformError> =>
         Record.findFirst(group, (member) => Object.is(member, value)).pipe(
@@ -329,11 +326,11 @@ class Ffi extends Context.Service<Ffi>()('@rasm/darwin/ffi', {
     static readonly encodeFlags = <const Name extends string>(group: Record.ReadonlyRecord<Name, number>, members: readonly NoInfer<Name>[]) => members.map((member) => group[member]).reduce((bits, flag) => bits | flag, 0) >>> 0;
     static readonly decodeFlags = <const Name extends string>(group: Record.ReadonlyRecord<Name, number>, bits: number | bigint): readonly (Name | number)[] => {
         const value = Predicate.isBigInt(bits) ? BigInt.asUintN(64, bits) : BigInt(bits >>> 0);
-        const named = Record.keys(group).filter((name) => group[name] !== 0 && (value & BigInt(group[name])) === BigInt(group[name]));
+        const names = Record.keys(group).filter((name) => group[name] !== 0 && (value & BigInt(group[name])) === BigInt(group[name]));
         return [
-            ...named,
+            ...names,
             ...Array.unfold(
-                Array.reduce(named, value, (rest, name) => rest & ~BigInt(group[name])),
+                Array.reduce(names, value, (rest, name) => rest & ~BigInt(group[name])),
                 (rest) => Option.map(Option.liftPredicate(rest & -rest, Predicate.isTruthy), (lowest) => [Number(lowest), rest & ~lowest] as const),
             ),
         ];

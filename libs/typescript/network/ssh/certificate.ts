@@ -8,15 +8,14 @@ import { Wire } from '#/wire';
 // --- [VALUES] --------------------------------------------------------------------------
 
 const FOREVER = 0xff_ff_ff_ff_ff_ff_ff_ffn;
-const ROLE = { user: 1, host: 2 } as const;
-const permits: Record.ReadonlyRecord<string, string> = { 'permit-X11-forwarding': '', 'permit-agent-forwarding': '', 'permit-port-forwarding': '', 'permit-pty': '', 'permit-user-rc': '' };
+const roles = { user: { code: 1, extensions: { 'permit-X11-forwarding': '', 'permit-agent-forwarding': '', 'permit-port-forwarding': '', 'permit-pty': '', 'permit-user-rc': '' } }, host: { code: 2, extensions: {} } } as const;
 const KEY_FIELDS = { 'ssh-ed25519': 1, 'ssh-rsa': 2, 'ecdsa-sha2-nistp256': 2, 'ecdsa-sha2-nistp384': 2, 'ecdsa-sha2-nistp521': 2, 'sk-ssh-ed25519@openssh.com': 2, 'sk-ecdsa-sha2-nistp256@openssh.com': 3 } as const;
 const printable = /^[^\p{Cc}\p{Cs}\u{2028}\u{2029}]+$/v;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 class SshCertificate extends Data.Class<{
-    readonly type: keyof typeof ROLE;
+    readonly type: keyof typeof roles;
     readonly keyId: string;
     readonly serial: bigint;
     readonly principals: readonly string[];
@@ -33,7 +32,7 @@ class SshCertificate extends Data.Class<{
     static readonly Line: Schema.Codec<SshCertificate, string> = Schema.String.pipe(
         Schema.decodeTo(
             Schema.instanceOf(SshCertificate),
-            SchemaTransformation.transformEffect({ decode: (line, options) => Effect.try({ try: () => read(parsePublicKey(line)), catch: () => new SchemaIssue.InvalidValue({ expected: 'OpenSSH certificate' }, line, options) }), encode: (certificate) => Effect.sync(() => certificate.toString()) }),
+            SchemaTransformation.transformEffect({ decode: (line, options) => Effect.try({ try: () => parseCertificate(parsePublicKey(line)), catch: () => new SchemaIssue.InvalidValue({ expected: 'OpenSSH certificate' }, line, options) }), encode: (certificate) => Effect.sync(() => certificate.toString()) }),
         ),
     );
 
@@ -45,13 +44,13 @@ class SshCertificate extends Data.Class<{
             principals,
             type = 'user',
             criticalOptions = {},
-            extensions = type === 'user' ? permits : {},
+            extensions = roles[type].extensions,
             ...validityOptions
         }: {
             readonly authority: Redacted.Redacted<string>;
             readonly keyId: string;
             readonly principals: Array.NonEmptyReadonlyArray<string>;
-            readonly type?: keyof typeof ROLE | undefined;
+            readonly type?: keyof typeof roles | undefined;
             readonly serial?: bigint | undefined;
             readonly validAfter?: DateTime.DateTime.Input | undefined;
             readonly validBefore?: DateTime.DateTime.Input | Duration.Duration | undefined;
@@ -62,26 +61,23 @@ class SshCertificate extends Data.Class<{
         const entropy = new SshReader(yield* Option.match(yield* Effect.serviceOption(SecureRandom.SecureRandom), { onNone: () => Effect.sync(() => SecureRandom.randomBytesUnsafe(40)), onSome: (random) => random.randomBytes(40) }));
         const nonce = entropy.readBytes(32);
         const { serial = entropy.readUint64(), validBefore = Duration.hours(8) } = validityOptions;
-        const from = yield* moment(validityOptions.validAfter, 'invalid validAfter');
-        const after = epoch(from);
-        const before = yield* Duration.isDuration(validBefore) ? Effect.succeed(Duration.isFinite(validBefore) ? from.pipe(DateTime.addDuration(validBefore), epoch) : FOREVER) : Effect.map(moment(validBefore, 'invalid validBefore'), epoch);
-        const refusals = [
+        const from = yield* parseTime(validityOptions.validAfter, 'invalid validAfter');
+        const after = toEpochSeconds(from);
+        const before = yield* Duration.isDuration(validBefore) ? Effect.succeed(Duration.isFinite(validBefore) ? from.pipe(DateTime.addDuration(validBefore), toEpochSeconds) : FOREVER) : Effect.map(parseTime(validBefore, 'invalid validBefore'), toEpochSeconds);
+        const requirements = [
             [printable.test(keyId), 'invalid keyId'],
             [principals.every((principal) => printable.test(principal)), 'invalid principal'],
             [Record.toEntries({ ...criticalOptions, ...extensions }).every(([name, value]) => printable.test(name) && !value.includes('\0')), 'invalid certificate option'],
             [serial >= 0n && serial <= FOREVER, 'serial out of uint64 range'],
             [after >= 0n && before > after, 'validity must start after 1970 and end after it starts'],
         ] as const;
-        yield* Option.match(
-            Array.findFirst(refusals, ([isValid]) => !isValid),
-            { onNone: () => Effect.void, onSome: ([, detail]) => failure(detail)() },
-        );
+        yield* Effect.forEach(requirements, ([isValid, detail]) => (isValid ? Effect.void : failure(detail)()), { discard: true });
         const signer = yield* attempt('invalid authority', () => SshPrivateKey.fromSSH(Redacted.value(authority)));
         const { keyData } = (yield* attempt('authority public key', () => signer.getPublicKey())).getBlob();
         const algorithm = AlgorithmRegistry.get(signer.keyType);
-        const signedData = Wire.pack([certificateType(publicKey.type), nonce, { raw: publicKey.data.subarray(Wire.pack([publicKey.type]).length) }, serial, ROLE[type], keyId, principals, after, before, optionFields(criticalOptions), optionFields(extensions), '', keyData]);
+        const signedData = Wire.pack([certificateType(publicKey.type), nonce, { raw: publicKey.data.subarray(Wire.pack([publicKey.type]).length) }, serial, roles[type].code, keyId, principals, after, before, optionFields(criticalOptions), optionFields(extensions), '', keyData]);
         const signature = yield* attempt('certificate signing', () => algorithm.sign({ privateKey: signer.toWebCrypto(), data: signedData, crypto: getCrypto() }));
-        return yield* Effect.try({ try: () => read({ keyData: Bytes.concat([signedData, Wire.pack([algorithm.encodeSignature({ signature, algo: algorithm.getSignatureAlgo() })])]) }), catch: failure(`no certificate holds a ${publicKey.type} key`) });
+        return yield* Effect.try({ try: () => parseCertificate({ keyData: Bytes.concat([signedData, Wire.pack([algorithm.encodeSignature({ signature, algo: algorithm.getSignatureAlgo() })])]) }), catch: failure(`no certificate holds a ${publicKey.type} key`) });
     });
 
     override toString() {
@@ -96,11 +92,11 @@ class SshCertificate extends Data.Class<{
             allowWildcardPrincipal = false,
             knownCriticalOptions = [],
             verifyTime,
-        }: { readonly type?: keyof typeof ROLE | undefined; readonly principal?: string | undefined; readonly allowWildcardPrincipal?: boolean | undefined; readonly knownCriticalOptions?: readonly string[] | undefined; readonly verifyTime?: DateTime.DateTime.Input | undefined } = {},
+        }: { readonly type?: keyof typeof roles | undefined; readonly principal?: string | undefined; readonly allowWildcardPrincipal?: boolean | undefined; readonly knownCriticalOptions?: readonly string[] | undefined; readonly verifyTime?: DateTime.DateTime.Input | undefined } = {},
     ) {
         const knownOptions = new Set(knownCriticalOptions);
         return Effect.gen({ self: this }, function* () {
-            const now = yield* moment(verifyTime, 'invalid verification time');
+            const now = yield* parseTime(verifyTime, 'invalid verification time');
             const isValid =
                 Mac.timingSafeEqual(authority.data, this.authority.data) &&
                 Option.exists(this.validAfter, Order.isLessThanOrEqualTo(DateTime.Order)(now)) &&
@@ -119,11 +115,11 @@ class SshCertificate extends Data.Class<{
 
 const failure = (detail: string) => SshError.from({ _tag: 'Protocol', detail }, 'ssh-certificate');
 const attempt = <A>(detail: string, task: () => Promise<A>) => Effect.tryPromise({ try: task, catch: failure(detail) });
-const moment = (input: DateTime.DateTime.Input | undefined, detail: string) => (input === undefined ? DateTime.now : Effect.mapError(Effect.fromOption(DateTime.make(input)), failure(detail)));
-const epoch = (time: DateTime.DateTime) => BigInt(DateTime.toEpochSeconds(time));
-const instant = (seconds: bigint) => DateTime.make(Number(seconds) * 1000).pipe(Option.map(DateTime.toUtc));
+const parseTime = (input: DateTime.DateTime.Input | undefined, detail: string) => (input === undefined ? DateTime.now : Effect.mapError(Effect.fromOption(DateTime.make(input)), failure(detail)));
+const toEpochSeconds = (time: DateTime.DateTime) => BigInt(DateTime.toEpochSeconds(time));
+const fromEpochSeconds = (seconds: bigint) => DateTime.make(Number(seconds) * 1000).pipe(Option.map(DateTime.toUtc));
 const certificateType = (keyType: string) => `${keyType.replace('@openssh.com', '')}-cert-v01@openssh.com`;
-const read = ({ keyData, comment }: { readonly keyData: Uint8Array; readonly comment?: string | undefined }) => {
+const parseCertificate = ({ keyData, comment }: { readonly keyData: Uint8Array; readonly comment?: string | undefined }) => {
     const reader = new SshReader(keyData);
     const typeName = reader.readString();
     const [keyType, fields] = Option.getOrThrow(Array.findFirst(Record.toEntries(KEY_FIELDS), ([type]) => certificateType(type) === typeName));
@@ -133,21 +129,21 @@ const read = ({ keyData, comment }: { readonly keyData: Uint8Array; readonly com
     const parts = {
         publicKey: new SshKey({ type: keyType, data: Bytes.concat([Wire.pack([keyType]), keyData.subarray(start, reader.getOffset())]) }),
         serial: reader.readUint64(),
-        type: reader.readUint32() === ROLE.user ? ('user' as const) : ('host' as const),
+        type: reader.readUint32() === roles.user.code ? ('user' as const) : ('host' as const),
         keyId: reader.readString(),
-        principals: unpack(reader, (group) => group.readString()),
-        validAfter: instant(reader.readUint64()),
-        validBefore: instant(reader.readUint64()),
-        criticalOptions: Record.fromEntries(unpack(reader, option)),
-        extensions: Record.fromEntries(unpack(reader, option)),
+        principals: readGroup(reader, (group) => group.readString()),
+        validAfter: fromEpochSeconds(reader.readUint64()),
+        validBefore: fromEpochSeconds(reader.readUint64()),
+        criticalOptions: Record.fromEntries(readGroup(reader, readOption)),
+        extensions: Record.fromEntries(readGroup(reader, readOption)),
     };
     reader.readMpInt();
     const authority = reader.readMpInt();
     return new SshCertificate({ ...parts, authority: new SshKey({ type: new SshReader(authority).readString(), data: authority }), signedData: keyData.subarray(0, reader.getOffset()), signature: reader.readMpInt(), ...(comment !== undefined && { comment }) });
 };
-const option = (reader: SshReader) => [reader.readString(), reader.readUint32() === 0 ? '' : reader.readString()] as const;
+const readOption = (reader: SshReader) => [reader.readString(), reader.readUint32() === 0 ? '' : reader.readString()] as const;
 const optionFields = (options: Record.ReadonlyRecord<string, string>) => Array.sortWith(Record.toEntries(options), ([name]) => name, String.Order).flatMap(([name, value]) => [name, value === '' ? '' : [value]]);
-const unpack = <A>(reader: SshReader, take: (group: SshReader) => A) => Array.unfold(new SshReader(reader.readMpInt()), (group) => (group.remaining() === 0 ? Option.none() : Option.some([take(group), group] as const)));
+const readGroup = <A>(reader: SshReader, readItem: (group: SshReader) => A) => Array.unfold(new SshReader(reader.readMpInt()), (group) => (group.remaining() === 0 ? Option.none() : Option.some([readItem(group), group] as const)));
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

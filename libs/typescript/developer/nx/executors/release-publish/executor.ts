@@ -40,7 +40,7 @@ const readNpmVersion = Effect.fnUntraced(function* (manifest: string, version: s
     );
     return yield* Effect.tryPromise({ try: () => packageRegistryView(name, version, ['version', '--json', ...registry], { forceNpm: true }), catch: (cause) => new Cause.UnknownError(cause, `${name}@${version}: npm registry lookup failed`) }).pipe(
         Effect.flatMap((output) => (output.trim() === '' ? Effect.succeed([]) : decodeNpmVersions(output))),
-        Effect.map((versions) => ({ currentVersion: Array.ensure(versions).find((found) => found === version) ?? null, logText: `npm registry for ${name}` })),
+        Effect.map((versions) => ({ currentVersion: Array.ensure(versions).find((candidate) => candidate === version) ?? null, logText: `npm registry for ${name}` })),
         Effect.catchIf(
             (error) => Predicate.isTagged(error, 'UnknownError') && Option.isSome(npmNotFound(error.cause)),
             () => Effect.succeed(null),
@@ -50,12 +50,12 @@ const readNpmVersion = Effect.fnUntraced(function* (manifest: string, version: s
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const releasePublish = executor(
+const releasePublishExecutor = executor(
     Schema.Struct({
-        dryRun: executor.dryRun.annotate({ description: 'Prints gate decisions and expanded commands and runs preview without requiring a tag or credentials, default from NX_DRY_RUN' }),
+        dryRun: executor.dryRun.pipe(Schema.annotateEncoded({ description: 'Prints gate decisions and expanded commands and runs preview without requiring a tag or credentials, default from NX_DRY_RUN' })),
         commands: Schema.NonEmptyArray(CommandTemplate).annotate({ description: 'Shell strings or argv arrays run serially through nx:run-commands; tokens {args.file}, {args.version}, {args.tag}, {args.distTag}, and {args.scratch} substitute shell-quoted' }),
         preview: Schema.Array(CommandTemplate).annotate({ description: 'Shell strings or argv arrays run serially in dry-run mode' }).pipe(Schema.optionalKey),
-        credentials: executor.defaulted(Schema.Array(Schema.String), [], 'Environment variables the commands read, a tagged project failing without them'),
+        credentials: executor.withDefault(Schema.Array(Schema.String), [], 'Environment variables the commands read, a tagged project failing without them'),
         cwd: executor.cwd,
         env: executor.env,
     }).annotate({ hidden: true, description: 'Publishes release files after gating on HEAD tag, credentials, and registry version check, substituting shell-quoted tokens' }),
@@ -89,12 +89,12 @@ const releasePublish = executor(
                     (project.data.release?.version?.versionActions ?? actions.releaseGroup.version.versionActions) === DEFAULT_VERSION_ACTIONS_PATH
                         ? readNpmVersion(join(root, project.data.root, 'package.json'), head.extractedVersion, meta)
                         : Effect.promise(() => actions.readCurrentVersionFromRegistry(tree, { ...meta, ...(file !== undefined && { file }), tag: distTag }));
-                return Effect.map(lookup, (found) => ({ file, found }));
+                return Effect.map(lookup, (registryVersion) => ({ file, registryVersion }));
             },
             { concurrency: 'unbounded' },
         );
-        const published = readings.filter(({ found }) => found?.currentVersion === head.extractedVersion);
-        yield* Effect.forEach(published, ({ file, found }) => Console.log(`skipped ${file ?? project.name}: registry already holds ${head.extractedVersion} (${found?.logText ?? ''})`), { discard: true });
+        const published = readings.filter(({ registryVersion }) => registryVersion?.currentVersion === head.extractedVersion);
+        yield* Effect.forEach(published, ({ file, registryVersion }) => Console.log(`skipped ${file ?? project.name}: registry already holds ${head.extractedVersion} (${registryVersion?.logText ?? ''})`), { discard: true });
         yield* published.length < readings.length || Array.isReadonlyArrayEmpty(readings) ? Effect.void : Cause.done(`skipped ${project.name}: all release files already published at ${head.extractedVersion}`);
         const unpublished = packed.filter((file) => !published.some((reading) => reading.file === file));
         const tokens = { '{args.version}': head.extractedVersion, '{args.tag}': head.tag, '{args.distTag}': distTag, '{args.scratch}': yield* fs.makeTempDirectoryScoped() };
@@ -109,4 +109,4 @@ const releasePublish = executor(
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { releasePublish };
+export { releasePublishExecutor };

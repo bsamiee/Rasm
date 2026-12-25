@@ -14,7 +14,7 @@ const decodeComponents = Schema.decodeUnknownEffect(Schema.Record(Schema.String,
 
 const installedManifests = (name: string, base: string): readonly string[] =>
     Array.fromNullishOr(NxWorkspace.findManifest(name, base))
-        .map((found) => realpathSync(found))
+        .map((manifestPath) => realpathSync(manifestPath))
         .flatMap((manifest) => [manifest, ...Record.keys(readJsonFile<PackageJson>(manifest).optionalDependencies ?? {}).flatMap((dependency) => Array.fromNullishOr(NxWorkspace.findManifest(dependency, manifest)))]);
 
 const read = ({ package: name, file, path }: typeof Source.Type, base: string) =>
@@ -44,8 +44,8 @@ const SupportedVersions = {
                     .map((own) => readJsonFile<PackageJson>(own))
                     .filter((own) => versions[own.name]?.includes(own.version) === true)
                     .flatMap((own) => installedManifests(dependency, base).map((manifest) => ({ home: dirname(manifest), release: [own.name, own.version] as const })))
-                    .flatMap(({ home, release }) => globSync('**/*.original', { cwd: home, exclude: ['node_modules/**'] }).map((kept) => ({ file: join(home, kept.slice(0, -'.original'.length)), release })))
-                    .map(({ file, release }) => ({ dependency, file, release, published: globSync(posix.join('**', ...[...release, basename(file)].map(escapeGlob)), { cwd: folder }).map((at) => join(folder, at)) })),
+                    .flatMap(({ home, release }) => globSync('**/*.original', { cwd: home, exclude: ['node_modules/**'] }).map((original) => ({ file: join(home, original.slice(0, -'.original'.length)), release })))
+                    .map(({ file, release }) => ({ dependency, file, release, published: globSync(posix.join('**', ...[...release, basename(file)].map(escapeGlob)), { cwd: folder }).map((match) => join(folder, match)) })),
             ),
         })),
 } as const;

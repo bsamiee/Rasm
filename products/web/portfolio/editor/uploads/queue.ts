@@ -89,7 +89,7 @@ const UploadQueue = <Msg>(
                 FileDrop(h, {
                     key: 'portfolio-file-drop',
                     props: { accept: [...Asset.acceptedTypes], multiple: true, maxSize: Asset.maxSize },
-                    onEmit: { Picked: ({ files: picked }) => onPicked(picked), Rejected: ({ reason, files: rejected }) => onRejected(reason, rejected) },
+                    onEmit: { Picked: ({ files: picked }) => onPicked(picked), Rejected: ({ reason, files: rejectedFiles }) => onRejected(reason, rejectedFiles) },
                     view: (drop) =>
                         drop
                             .root(h.div.class('file-drop').attrs({ 'data-stack': 'xs', 'data-surface': 'panel' }))

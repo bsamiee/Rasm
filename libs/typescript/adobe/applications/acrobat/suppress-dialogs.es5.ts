@@ -39,9 +39,9 @@ const readLines = (error: unknown): readonly number[] =>
 
 // --- [DIALOG_RULES]
 
-const cancelWhen = (shown: boolean, value?: unknown): Answer => (shown ? { value } : undefined);
-const refuseWhen = (shown: boolean, message: string): Answer => {
-    if (shown) {
+const cancelWhen = (opensDialog: boolean, value?: unknown): Answer => (opensDialog ? { value } : undefined);
+const refuseWhen = (opensDialog: boolean, message: string): Answer => {
+    if (opensDialog) {
         throw { _tag: 'IllegalArgument', message };
     }
     return undefined;
@@ -67,7 +67,7 @@ const refuseWhenTrue =
     (args, _owner, member) =>
         refuseWhen(Boolean(readArgument(args, index, name)), `${member} shows a dialog when ${name} is true`);
 const cancelMailDialog: Rule = (args) => cancelWhen(Boolean(readArgument(args, 0, 'bUI') ?? true));
-const refuseWithoutCredentials: Rule = (args, _owner, member) => refuseWhen(![readArgument(args, 0, 'oAuthenticate')].concat(args).some((given) => isObject(given) && 'Username' in given), `${member} asks for a user name where the server wants one: pass oAuthenticate with Username and Password`);
+const refuseWithoutCredentials: Rule = (args, _owner, member) => refuseWhen(![readArgument(args, 0, 'oAuthenticate')].concat(args).some((argument) => isObject(argument) && 'Username' in argument), `${member} asks for a user name where the server wants one: pass oAuthenticate with Username and Password`);
 
 const MENU_DIALOGS = ['AcroSendMail:SendMail', 'AddFileAttachment', 'CropPages', 'DeletePages', 'ExtractPages', 'GeneralInfo', 'GeneralPrefs', 'GoToPage', 'InsertPages', 'Open', 'PageSetup', 'Print', 'ReplacePages', 'RotatePages', 'SaveAs', 'Scan', 'Spelling:Check', 'Web2PDF:OpenURL', 'ZoomTo'];
 const APPLICATION_RULES: Rules = {
@@ -170,8 +170,7 @@ const pair = <A>({ originals, counterparts }: ObjectPairs, original: unknown, co
     return counterpart;
 };
 const isLiteral = (value: Host): boolean => Array.isArray(value) || Object.getPrototypeOf(value) === Object.prototype;
-const holdsProxy = (value: unknown, above: readonly unknown[]): value is Host =>
-    isObject(value) && above.indexOf(value) === -1 && (typeof value === 'function' || owns(value, ORIGINAL) || (isLiteral(value) && Object.keys(value).some((key) => holdsProxy(value[key], above.concat([value])))));
+const holdsProxy = (value: unknown, above: readonly unknown[]): value is Host => isObject(value) && above.indexOf(value) === -1 && (typeof value === 'function' || owns(value, ORIGINAL) || (isLiteral(value) && Object.keys(value).some((key) => holdsProxy(value[key], above.concat([value])))));
 
 const suppressDialogs = (root: Host, origin?: Error) => {
     const application = root['app'];
@@ -182,11 +181,11 @@ const suppressDialogs = (root: Host, origin?: Error) => {
     const locate = (error: unknown): unknown => {
         const [line] = readLines(error)
             .concat(readLines(new Error('call of the program')))
-            .filter((at) => at > firstLine && at < (LIBRARY?.line ?? 0))
-            .map((at) => at - firstLine);
+            .filter((scriptLine) => scriptLine > firstLine && scriptLine < (LIBRARY?.line ?? 0))
+            .map((scriptLine) => scriptLine - firstLine);
         return isObject(error) && error['line'] === undefined && line !== undefined ? define(error, 'line', line) : error;
     };
-    const attempt = (run: (given: readonly unknown[]) => unknown, args: readonly unknown[]): unknown => {
+    const attempt = (run: (nativeArgs: readonly unknown[]) => unknown, args: readonly unknown[]): unknown => {
         const copies = makePairs();
         try {
             return run(args.map((arg) => unwrap(arg, copies)));
@@ -195,15 +194,14 @@ const suppressDialogs = (root: Host, origin?: Error) => {
         }
     };
 
-    const unwrap = (value: unknown, copies = makePairs()): unknown =>
-        holdsProxy(value, []) ? (value[ORIGINAL] ?? proxies.originals[proxies.counterparts.indexOf(value)] ?? copies.counterparts[copies.originals.indexOf(value)] ?? convert(value, copies)) : value;
-    const convert = (value: Host, copies: ObjectPairs): unknown => (typeof value === 'function' ? bridge(value) : Object.keys(value).reduce((made, key) => define(made, key, unwrap(value[key], copies)), pair(copies, value, (Array.isArray(value) ? [] : {}) as Host)));
+    const unwrap = (value: unknown, copies = makePairs()): unknown => (holdsProxy(value, []) ? (value[ORIGINAL] ?? proxies.originals[proxies.counterparts.indexOf(value)] ?? copies.counterparts[copies.originals.indexOf(value)] ?? convert(value, copies)) : value);
+    const convert = (value: Host, copies: ObjectPairs): unknown => (typeof value === 'function' ? bridge(value) : Object.keys(value).reduce((copy, key) => define(copy, key, unwrap(value[key], copies)), pair(copies, value, (Array.isArray(value) ? [] : {}) as Host)));
     const bridge = (callback: Call): Call => {
-        const made: Call = function (this: unknown, ...args) {
+        const hostCallback: Call = function (this: unknown, ...args) {
             return unwrap(callback.apply(wrap(this), args.map(wrap)));
         };
-        pair(proxies, made, callback);
-        return made;
+        pair(proxies, hostCallback, callback);
+        return hostCallback;
     };
 
     const wrap = (value: unknown): unknown => (isObject(value) ? (proxies.counterparts[proxies.originals.indexOf(value)] ?? expose(value)) : value);
@@ -211,35 +209,38 @@ const suppressDialogs = (root: Host, origin?: Error) => {
     const method = (real: Call, member: string, owner?: Host): Call => {
         const rules = rulesOf(owner);
         const rule = owns(rules, member) ? rules[member] : undefined;
-        const made: Call = function (this: unknown, ...args) {
+        const proxyMethod: Call = function (this: unknown, ...args) {
             const receiver = owner ?? unwrap(this);
-            return (rule?.(args, receiver as Host, member, root) ?? { value: wrap(attempt((given) => (this instanceof made ? new (Function.prototype.bind.apply(real, [undefined, ...given]) as new () => unknown)() : real.call(receiver, ...given)), args)) }).value;
+            return (rule?.(args, receiver as Host, member, root) ?? { value: wrap(attempt((nativeArgs) => (this instanceof proxyMethod ? new (Function.prototype.bind.apply(real, [undefined, ...nativeArgs]) as new () => unknown)() : real.call(receiver, ...nativeArgs)), args)) }).value;
         };
-        return made;
+        return proxyMethod;
     };
     const mirror = (original: Host): Host => {
-        const made = pair(proxies, original, Object.create(wrap(Object.getPrototypeOf(original)) as object | null) as Host);
-        Object.defineProperty(made, ORIGINAL, { value: original });
+        const proxy = pair(proxies, original, Object.create(wrap(Object.getPrototypeOf(original)) as object | null) as Host);
+        Object.defineProperty(proxy, ORIGINAL, { value: original });
         Object.keys(rulesOf(original))
-            .filter((name) => name in original && !(name in made) && !owns(original, name))
+            .filter((name) => name in original && !(name in proxy) && !owns(original, name))
             .concat(Object.getOwnPropertyNames(original))
             .forEach((name) => {
-                Object.defineProperty(made, name, {
+                Object.defineProperty(proxy, name, {
                     enumerable: Object.prototype.propertyIsEnumerable.call(original, name),
                     configurable: true,
                     get(this: Host) {
                         const owner = this[ORIGINAL] as Host;
-                        const held = attempt(() => owner[name], []);
-                        return typeof held === 'function' ? method(held as Call, name, owner) : OPEN_RECORDS.indexOf(name) === -1 ? wrap(held) : held;
+                        const member = attempt(() => owner[name], []);
+                        return typeof member === 'function' ? method(member as Call, name, owner) : OPEN_RECORDS.indexOf(name) === -1 ? wrap(member) : member;
                     },
                     set(this: Host, value: unknown) {
-                        attempt(([given]) => {
-                            (this[ORIGINAL] as Host)[name] = given;
-                        }, [value]);
+                        attempt(
+                            ([nativeValue]) => {
+                                (this[ORIGINAL] as Host)[name] = nativeValue;
+                            },
+                            [value],
+                        );
                     },
                 });
             });
-        return made;
+        return proxy;
     };
 
     return {

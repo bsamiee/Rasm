@@ -19,9 +19,9 @@ const reply = ({ turnId, index }: Step, { answer = '', toolUses = [] }: Partial<
             const text = answer === '' ? [] : [{ kind: 'text', index: 0, text: answer } as const];
             const calls = yield* Effect.forEach(
                 toolUses,
-                Effect.fnUntraced(function* ({ name, input = {} }, at) {
+                Effect.fnUntraced(function* ({ name, input = {} }, position) {
                     const id = `toolu_${(yield* random.uuidV7()).replaceAll('-', '')}`;
-                    return [{ kind: 'tool', index: text.length + at, id, name } as const, { kind: 'input', index: text.length + at, json: yield* encodeInput(input) } as const];
+                    return [{ kind: 'tool', index: text.length + position, id, name } as const, { kind: 'input', index: text.length + position, json: yield* encodeInput(input) } as const];
                 }),
             );
             const stop = { stopReason: Array.isReadonlyArrayNonEmpty(toolUses) ? 'tool_use' : 'end_turn', usage: null } as const;

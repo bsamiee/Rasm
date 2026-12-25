@@ -57,9 +57,9 @@ it.each([
 it('exchanges AMQP attributes in their native types', () => {
     const time = DateTime.makeUnsafe('2018-04-05T15:31:00.000Z');
     const native = { cloudEvents_id: attributes.id, cloudEvents_source: attributes.source, cloudEvents_type: attributes.type, cloudEvents_specversion: '1.0', cloudEvents_time: DateTime.toDateUtc(time), cloudEvents_attempt: 3, cloudEvents_enabled: false, cloudEvents_raw: Uint8Array.of(0, 255) };
-    const received = one(ProtocolBinding.amqp.decode({ headers: native }));
-    assert.deepStrictEqual([received.time, received.extensions], [time, { attempt: 3, enabled: false, raw: Uint8Array.of(0, 255) }]);
-    assert.deepStrictEqual(Result.getOrThrow(ProtocolBinding.amqp.encode(received)).headers, native);
+    const decoded = one(ProtocolBinding.amqp.decode({ headers: native }));
+    assert.deepStrictEqual([decoded.time, decoded.extensions], [time, { attempt: 3, enabled: false, raw: Uint8Array.of(0, 255) }]);
+    assert.deepStrictEqual(Result.getOrThrow(ProtocolBinding.amqp.encode(decoded)).headers, native);
 });
 
 it('writes AMQP attributes as text for a broker that reads no other type', () => {
@@ -87,16 +87,16 @@ it('reads quoted, percent-encoded headers under names in any case', () => {
 
 it('reads Kafka headers a client delivers as bytes', () => {
     const headers = Record.map({ ce_id: attributes.id, ce_source: attributes.source, ce_type: attributes.type, ce_specversion: '1.0', ce_subject: 'é', 'content-type': 'application/json' }, (value) => new TextEncoder().encode(value));
-    const received = one(ProtocolBinding.kafka.decode({ headers, body: payload }));
-    assert.deepStrictEqual([received.subject, received.data], ['é', Option.some(data)]);
+    const decoded = one(ProtocolBinding.kafka.decode({ headers, body: payload }));
+    assert.deepStrictEqual([decoded.subject, decoded.data], ['é', Option.some(data)]);
 });
 
 it.each([
     { label: 'the content type of its message', contentType: 'application/json', readable: true },
     { label: 'another content type', contentType: 'text/plain', readable: false },
 ])('answers readable=$readable to an MQTT datacontenttype naming $label', ({ contentType, readable }) => {
-    const received = ProtocolBinding.mqtt5.decode({ headers: { ...attributes, specversion: '1.0', datacontenttype: 'application/json' }, contentType, body: payload });
-    assert.strictEqual(Result.isSuccess(received), readable);
+    const decoded = ProtocolBinding.mqtt5.decode({ headers: { ...attributes, specversion: '1.0', datacontenttype: 'application/json' }, contentType, body: payload });
+    assert.strictEqual(Result.isSuccess(decoded), readable);
 });
 
 it.each([
@@ -136,10 +136,10 @@ it.each([
 });
 
 it.each([
-    { headers: { 'Content-Type': 'application/cloudevents+json; charset=utf-8', ...attributes }, mode: 'Structured' },
-    { headers: { ...binaryHeaders, 'content-type': 'application/cloudevents-batch+protobuf' }, mode: 'Batched' },
-    { headers: binaryHeaders, mode: 'Binary' },
-    { headers: { 'content-type': 'application/json' }, mode: 'Unknown' },
-])('identifies HTTP mode $mode from metadata', ({ headers, mode }) => {
-    assert.strictEqual(ProtocolBinding.http.contentMode({ headers }), mode);
+    { headers: { 'Content-Type': 'application/cloudevents+json; charset=utf-8', ...attributes }, mode: 'Structured', accepted: true },
+    { headers: { ...binaryHeaders, 'content-type': 'application/cloudevents-batch+protobuf' }, mode: 'Batched', accepted: false },
+    { headers: binaryHeaders, mode: 'Binary', accepted: true },
+    { headers: { 'content-type': 'application/json' }, mode: 'Unknown', accepted: false },
+])('identifies HTTP mode $mode from metadata, and answers accepted=$accepted under the formats it reads', ({ headers, mode, accepted }) => {
+    assert.deepStrictEqual([ProtocolBinding.http.contentMode({ headers }), ProtocolBinding.http.accepts({ headers })], [mode, accepted]);
 });

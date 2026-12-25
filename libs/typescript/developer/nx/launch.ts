@@ -28,7 +28,7 @@ const decodeChannels = Schema.decodeUnknownEffect(Schema.Array(Schema.Array(Chan
 const decodeSeed = Schema.decodeUnknownEffect(Schema.Union([Schema.Int, Schema.FiniteFromString]).check(Schema.isInt(), Schema.isBetween({ minimum: 0, maximum: 2 ** SEED_BITS - 1 })));
 const decodeHash = Schema.decodeUnknownEffect(Schema.BigIntFromString);
 
-const taskSeed = Effect.fnUntraced(function* (id: string, context: ExecutorContext) {
+const deriveSeed = Effect.fnUntraced(function* (id: string, context: ExecutorContext) {
     const graph = yield* Effect.fromNullishOr(context.taskGraph);
     const task = yield* Effect.fromOption(Record.get(graph.tasks, id), () => new Cause.NoSuchElementError(`Missing Nx task ${id}`));
     const hash = task.hash ?? (context.projectName === task.target.project && context.targetName === task.target.target && context.configurationName === task.target.configuration ? process.env['NX_TASK_HASH'] : undefined);
@@ -36,7 +36,7 @@ const taskSeed = Effect.fnUntraced(function* (id: string, context: ExecutorConte
     return Number(BigInt.asUintN(SEED_BITS, yield* decodeHash(hashArray([digest]))));
 });
 
-const spawner = Effect.fnUntraced(function* (channels: readonly (typeof Channel.Type)[], seeded: Record.ReadonlyRecord<string, string>, toolchain: typeof Toolchain.Type | undefined) {
+const makeSpawner = Effect.fnUntraced(function* (channels: readonly (typeof Channel.Type)[], seeded: Record.ReadonlyRecord<string, string>, toolchain: typeof Toolchain.Type | undefined) {
     const [fs, inherited] = yield* Effect.all([FileSystem.FileSystem, ChildProcessSpawner.ChildProcessSpawner]);
     const tmp = yield* fs.makeTempDirectoryScoped();
     const home = join(tmp, 'home');
@@ -48,7 +48,7 @@ const spawner = Effect.fnUntraced(function* (channels: readonly (typeof Channel.
             const place = (patterns: typeof links, write: typeof fs.symlink) =>
                 Effect.flatMap(
                     fs.glob(patterns, { root: source }),
-                    Effect.forEach((at) => fs.makeDirectory(dirname(join(home, at)), { recursive: true }).pipe(Effect.andThen(write(join(source, at), join(home, at)))), { concurrency: 'unbounded', discard: true }),
+                    Effect.forEach((file) => fs.makeDirectory(dirname(join(home, file)), { recursive: true }).pipe(Effect.andThen(write(join(source, file), join(home, file)))), { concurrency: 'unbounded', discard: true }),
                 );
             return Effect.all([place(links, fs.symlink), place(copies, fs.copyFile)], { concurrency: 'unbounded', discard: true });
         },
@@ -58,7 +58,7 @@ const spawner = Effect.fnUntraced(function* (channels: readonly (typeof Channel.
     const owner = platform === 'darwin' && channels.includes('profile') ? userInfo().homedir : undefined;
     const docker = channels.includes('containers')
         ? Option.liftPredicate(process.env['DOCKER_CONFIG'] ?? '', String.hasNonWhitespace).pipe(
-              Option.map((at) => resolve(at === '~' || at.startsWith('~/') || at.startsWith(`~${sep}`) ? join(homedir(), at.slice(2)) : at)),
+              Option.map((path) => resolve(path === '~' || path.startsWith('~/') || path.startsWith(`~${sep}`) ? join(homedir(), path.slice(2)) : path)),
               Option.getOrUndefined,
           )
         : undefined;
@@ -91,7 +91,7 @@ const Launch = {
     Channel,
     RandomSeed,
     Toolchain,
-    prepare: Effect.fnUntraced(function* ({ id, target, project, context, seed: stated }: { readonly id: string; readonly target: string; readonly project: ProjectGraphProjectNode; readonly context: ExecutorContext; readonly seed: unknown }) {
+    prepare: Effect.fnUntraced(function* ({ id, target, project, context, seed: requestedSeed }: { readonly id: string; readonly target: string; readonly project: ProjectGraphProjectNode; readonly context: ExecutorContext; readonly seed: unknown }) {
         const declared = project.data.targets?.[target];
         const policy = yield* decodePolicy(declared?.metadata?.['launch']);
         const host: unknown = project.data.metadata?.['host'];
@@ -102,13 +102,13 @@ const Launch = {
         const groups = [project.data.metadata, declared?.options, configuration, { channels: inherited }].flatMap((settings: unknown) => (Predicate.hasProperty(settings, 'channels') && settings.channels !== undefined ? [settings.channels] : []));
         const channels = Array.dedupe((yield* decodeChannels(groups)).flat());
         return yield* UndefinedOr.match(policy.randomSeed, {
-            onUndefined: () => Effect.map(spawner(channels, {}, policy.toolchain), (made) => ({ spawner: made, seed: undefined, channels, seedArgs: Array.empty<string>() })),
+            onUndefined: () => Effect.map(makeSpawner(channels, {}, policy.toolchain), (taskSpawner) => ({ spawner: taskSpawner, seed: undefined, channels, seedArgs: Array.empty<string>() })),
             onDefined: Effect.fnUntraced(function* ({ flags = [], environment }) {
                 const seed = yield* policy.freshSeed === true
                     ? SecureRandom.SecureRandom.use((random) => random.intBetween(0, 2 ** SEED_BITS, { halfOpen: true })).pipe(Effect.tap((value) => Console.log(`${id} seed ${value}`)))
-                    : UndefinedOr.match(stated, { onUndefined: () => taskSeed(id, context), onDefined: decodeSeed });
+                    : UndefinedOr.match(requestedSeed, { onUndefined: () => deriveSeed(id, context), onDefined: decodeSeed });
                 const seeded = UndefinedOr.match(environment, { onUndefined: Record.empty<string, string>, onDefined: (name) => ({ [name]: `${seed}` }) });
-                return { spawner: yield* spawner(channels, seeded, policy.toolchain), seed, channels, seedArgs: flags.map((flag) => `${flag}=${seed}`) };
+                return { spawner: yield* makeSpawner(channels, seeded, policy.toolchain), seed, channels, seedArgs: flags.map((flag) => `${flag}=${seed}`) };
             }),
         });
     }),

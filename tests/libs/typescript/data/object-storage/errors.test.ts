@@ -17,7 +17,7 @@ it.each([
     { name: 'throttling with a malformed delay', cause: { status: 429, headers: { 'retry-after': 'soon' } }, expected: { reason: 'Throttled' } },
     { name: 'a delay on an answer that is no throttling', cause: { status: 404, headers: { 'retry-after': '30' } }, expected: { reason: 'NotFound' } },
 ] as const)('reports $name as $expected, keeping its cause', ({ cause, expected }) => {
-    const { cause: held, ...reason } = classify(cause);
-    const error = ObjectStorageError.of(reason, 'list', held);
+    const { cause: classifiedCause, ...reason } = classify(cause);
+    const error = ObjectStorageError.of(reason, 'list', classifiedCause);
     assert.deepStrictEqual([error[ErrorReporter.attributes], error.cause], [{ subject: 'list', ...expected }, cause]);
 });

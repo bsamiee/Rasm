@@ -7,7 +7,7 @@ const windows = {
     ...path,
     ...Struct.pick(path.win32, ['dirname', 'basename', 'extname', 'isAbsolute', 'parse', 'matchesGlob']),
     ...Record.map(Struct.pick(path, ['join', 'resolve', 'normalize', 'relative']), (operation: (...paths: string[]) => string) => (...paths: string[]) => {
-        const result = operation(...paths.map((at) => at.replaceAll('\\', '/')));
+        const result = operation(...paths.map((segment) => segment.replaceAll('\\', '/')));
         return path.isAbsolute(result) ? result : result.replaceAll('/', '\\');
     }),
 };
