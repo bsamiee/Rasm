@@ -167,7 +167,7 @@ public actor ApplicationSession {
                 arrangementWindows: held.arrangementWindows.merging([number: element]) { _, element in element })
         }
 
-        func recording(_ frame: CGRect, from initial: CGRect, of element: AXUIElement, at number: CGWindowID, in display: DisplayFrame) -> Self {
+        func recording(_ frame: CGRect, from initial: CGRect, of element: AXUIElement, at number: CGWindowID, in display: Display) -> Self {
             let adopted = adopting(element, at: number)
             return Self(
                 windowLedger: adopted.windowLedger.recording(frame, previousFrame: initial, for: number, in: display), cycleStore: adopted.cycleStore, stashLedger: adopted.stashLedger,

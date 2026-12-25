@@ -43,7 +43,6 @@ public struct NotchGeometry: Equatable, Sendable {
     public var hasHardwareNotch: Bool { notchWidth > 0 && notchHeight > 0 }
 
     @MainActor public static func resolve(for screen: NSScreen, expandedSize: CGSize = Self.defaultExpandedSize, clearance: MenuBarClearance? = nil) -> Self {
-        let workArea = screen.workArea()
         let (frame, id) = (screen.frame, screen.cgDirectDisplayID)
         let available = clearance.flatMap { $0.displayID == id ? $0 : nil }
         let notchHeight = screen.safeAreaInsets.top
@@ -57,16 +56,12 @@ public struct NotchGeometry: Equatable, Sendable {
             }
         let leftEdge = cutout?.lowerBound ?? frame.midX
         let rightEdge = cutout?.upperBound ?? frame.midX
-        let occupied =
-            available.map { sample in
-                let offset = workArea?.toAppKit.tx ?? 0
-                return (left: max(frame.minX, sample.leftOccupiedMaxX + offset), right: min(frame.maxX, sample.rightOccupiedMinX + offset))
-            } ?? (left: frame.minX, right: frame.maxX)
+        let occupied = available.map { sample in (left: max(frame.minX, sample.leftOccupiedMaxX), right: min(frame.maxX, sample.rightOccupiedMinX)) } ?? (left: frame.minX, right: frame.maxX)
         let leftWing = occupied.left <= leftEdge && occupied.right >= leftEdge ? leftEdge - occupied.left : 0
         let rightWing = occupied.left <= rightEdge && occupied.right >= rightEdge ? occupied.right - rightEdge : 0
         var geometry = Self(
-            displayUUID: workArea?.uuid, screenFrame: frame, notchWidth: rightEdge - leftEdge, notchHeight: notchHeight, menuBarHeight: barHeight, leftWingWidth: leftWing, rightWingWidth: rightWing,
-            expandedSize: expandedSize, notchCenterX: (leftEdge + rightEdge) * 0.5, backingScaleFactor: screen.backingScaleFactor)
+            displayUUID: screen.display()?.uuid, screenFrame: frame, notchWidth: rightEdge - leftEdge, notchHeight: notchHeight, menuBarHeight: barHeight, leftWingWidth: leftWing,
+            rightWingWidth: rightWing, expandedSize: expandedSize, notchCenterX: (leftEdge + rightEdge) * 0.5, backingScaleFactor: screen.backingScaleFactor)
         geometry.displayID = id
         geometry.clearance = available
         return geometry
@@ -90,7 +85,7 @@ public struct NotchGeometry: Equatable, Sendable {
 
     private func frame(width: CGFloat, height: CGFloat, scale: CGFloat) -> CGRect {
         let rect = CGRect(x: notchCenterX - width * 0.5, y: screenFrame.maxY - height, width: width, height: height)
-        return DisplayFrame.clampedRect(rect, to: screenFrame).pixelAligned(scale: scale)
+        return rect.clamped(to: screenFrame).pixelAligned(scale: scale)
     }
 }
 
@@ -308,7 +303,7 @@ extension Edge {
         let primary = edge.candidateFrame(anchorRect: anchorRect, size: size, margin: margin)
         let alternate = edge.opposite.candidateFrame(anchorRect: anchorRect, size: size, margin: margin)
         let frame = flipIfOverflow && edge.opposite.overflow(of: alternate, beyond: visibleBounds) < edge.overflow(of: primary, beyond: visibleBounds) ? alternate : primary
-        return constrained ? DisplayFrame.clampedRect(frame, to: visibleBounds) : frame
+        return constrained ? frame.clamped(to: visibleBounds) : frame
     }
 
     private static func insetBounds(_ bounds: CGRect, from point: CGPoint, alignedAt alignment: CGPoint) -> CGRect {
@@ -325,15 +320,13 @@ extension Edge {
         let scale = offscreen?.backingScaleFactor ?? screen?.backingScaleFactor ?? 1
         let bounds = (offscreen?.screenFrame ?? screen?.frame)?.intersects(frame) == true ? visible.union(frame) : visible
         let limit = availableSize.map { size in CGSize(width: min(size.width, visible.width), height: min(size.height, visible.height)) } ?? visible.size
-        return Fitting(availableSize: limit) { size in
-            DisplayFrame.clampedRect(CGRect(x: frame.minX, y: frame.maxY - size.height, width: size.width, height: size.height), to: bounds).pixelAligned(scale: scale)
-        }
+        return Fitting(availableSize: limit) { size in CGRect(x: frame.minX, y: frame.maxY - size.height, width: size.width, height: size.height).clamped(to: bounds).pixelAligned(scale: scale) }
     }
 
     private static func fitting(in bounds: CGRect?, scale: CGFloat, candidate: @escaping (CGSize) -> CGRect) -> Fitting {
         Fitting(availableSize: bounds?.size) { size in
             let frame = candidate(size)
-            return (bounds.map { DisplayFrame.clampedRect(frame, to: $0) } ?? frame).pixelAligned(scale: scale)
+            return (bounds.map { frame.clamped(to: $0) } ?? frame).pixelAligned(scale: scale)
         }
     }
 
@@ -364,7 +357,7 @@ extension Edge {
     internal static func matchedScreen(uuid: UUID?, displayID: CGDirectDisplayID?, in screens: [NSScreen], fallback: NSScreen?) -> NSScreen? {
         let requested: NSScreen? =
             switch uuid {
-            case let uuid?: screens.first { $0.workArea()?.uuid == uuid }
+            case let uuid?: screens.first { $0.display()?.uuid == uuid }
             case nil: displayID.flatMap { target in screens.first { $0.cgDirectDisplayID == target } }
             }
         return requested ?? fallback.flatMap { previous in

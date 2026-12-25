@@ -8,18 +8,18 @@ internal import Host
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public struct DisplayTopology: Equatable, Sendable {
-    public let workAreas: [Display.WorkArea]
+    public let displays: [Display]
     public let spacesByDisplay: [UUID: UInt64]
-    public let activeDisplayID: CGDirectDisplayID?
+    public let activeDisplayID: Display.ID?
     public internal(set) var managedSpaces: [UUID: [UInt64]] = [:]
 
     public static func changes(on connection: ServerConnection) throws(DesktopError) -> some AsyncSequence<Self, Never> & Sendable {
-        let (quartz, session) = (try Display.changes(), try LoginSession.changes())
+        let (quartz, session) = (try Display.reconfigurations(), try LoginSession.changes())
         let workspace = NSWorkspace.shared
         let screens = NotificationCenter.default.stream { center, changed in [center.addObserver(for: NSApplication.DidChangeScreenParametersMessage.self) { _ in changed.yield() }] }
         let focus = workspace.notificationCenter.stream { center, changed in [center.addObserver(of: workspace, for: NSWorkspace.DidActivateApplicationMessage.self) { _ in changed.yield() }] }
         return changes(on: merge(merge(quartz, screens, focus), merge(session.map { _ in () }, connection.transport.spaceChanges()))) {
-            let (areas, focus, layout) = await MainActor.run { (Display.workAreas(), NSScreen.main?.cgDirectDisplayID, connection.spaceLayout) }
+            let (areas, focus, layout) = await MainActor.run { (Display.screens(), (NSScreen.main?.cgDirectDisplayID).map(Display.ID.init(rawValue:)), connection.spaceLayout) }
             let activeIDs = Set(areas.map(\.id))
             let selected = focus.flatMap { id in activeIDs.contains(id) ? id : nil } ?? CGEvent(source: nil).flatMap { event in areas.first { area in area.bounds.contains(event.location) }?.id }
             let observed = Dictionary(connection.managedDisplays().map { ($0.displayUUID, $0) }, uniquingKeysWith: { first, _ in first })
@@ -32,7 +32,7 @@ public struct DisplayTopology: Equatable, Sendable {
                         }
                     return record.map { (area.uuid, $0) }
                 }, uniquingKeysWith: { first, _ in first })
-            return Self(workAreas: areas, spacesByDisplay: surfaces.compactMapValues(\.currentSpaceID), activeDisplayID: selected, managedSpaces: surfaces.mapValues(\.managedSpaceIDs))
+            return Self(displays: areas, spacesByDisplay: surfaces.compactMapValues(\.currentSpaceID), activeDisplayID: selected, managedSpaces: surfaces.mapValues(\.managedSpaceIDs))
         }
     }
 

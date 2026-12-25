@@ -188,7 +188,7 @@ struct ZoneLayoutEditorView: View {
             }
             HUDCanvasLayout(referenceSize: reference.size, minimumTileEdge: theme.spacing.xl) {
                 ForEach(zones.indexed(), id: \.index) { zone, frame in
-                    zoneTile(zone, size: frame.size).environment(\.layoutDirection, layoutDirection).layoutValue(key: HUDTileFrame.self, value: DisplayFrame.normalizedRect(frame, within: reference))
+                    zoneTile(zone, size: frame.size).environment(\.layoutDirection, layoutDirection).layoutValue(key: HUDTileFrame.self, value: frame.normalized(in: reference))
                 }
             }.clipShape(outline).background(theme.colors.panel, in: outline).hairlineBorder(theme.colors.border, in: outline).overlay {
                 GeometryReader { proxy in geometryControls(size: proxy.size, reference: reference) }
@@ -366,7 +366,7 @@ struct DesktopCaptureCandidate<WindowID: Hashable & Sendable>: Identifiable, Equ
     let bundleID: String
     let title: String
     let frame: CGRect
-    let displayFrame: DisplayFrame
+    let display: Display
     var launchTarget: WorkspaceLaunchTarget?
     var isIncluded = true
     var zones: [Int] = []
@@ -375,19 +375,18 @@ struct DesktopCaptureCandidate<WindowID: Hashable & Sendable>: Identifiable, Equ
 
 struct DesktopCaptureEditorModel<WindowID: Hashable & Sendable>: Equatable, Sendable {
     let snapshotID: WorkspaceLayoutSnapshot.ID
-    let displays: [DisplayFrame]
+    let displays: [Display]
     var name: String
     var candidates: [DesktopCaptureCandidate<WindowID>]
     var selectedID: WindowID?
     fileprivate var launchDrafts: [WindowID: WorkspaceLaunchDraft] = [:]
 
-    init(name: String, displays: [DisplayFrame], windows: [DesktopCaptureCandidate<WindowID>], activeLayout: ZoneLayout? = nil, snapshotID: WorkspaceLayoutSnapshot.ID = .init(UUID())) {
+    init(name: String, displays: [Display], windows: [DesktopCaptureCandidate<WindowID>], activeLayout: ZoneLayout? = nil, snapshotID: WorkspaceLayoutSnapshot.ID = .init(UUID())) {
         (self.snapshotID, self.displays, self.name, selectedID) = (snapshotID, displays, name, windows.first?.id)
         candidates = windows.map { window in
             var matched = window
             matched.zones =
-                window.zones.isEmpty
-                ? activeLayout?.selectZone(at: CGPoint(x: window.frame.midX, y: window.frame.midY), in: window.displayFrame.usableBounds).map { index in [index] } ?? [] : window.zones
+                window.zones.isEmpty ? activeLayout?.selectZone(at: CGPoint(x: window.frame.midX, y: window.frame.midY), in: window.display.usableBounds).map { index in [index] } ?? [] : window.zones
             return matched
         }
     }
@@ -399,8 +398,8 @@ struct DesktopCaptureEditorModel<WindowID: Hashable & Sendable>: Equatable, Send
             let target = launchDrafts[candidate.id]?.target ?? candidate.launchTarget
             let sameTarget = target == candidate.launchTarget
             return WorkspaceAppSnapshot(
-                bundleID: candidate.bundleID, displayUUID: candidate.displayFrame.uuid, normalizedFrame: DisplayFrame.normalizedRect(candidate.frame, within: candidate.displayFrame.usableBounds),
-                zoneIndices: candidate.zones, launchTarget: target, windowTitle: sameTarget && !candidate.title.isEmpty ? candidate.title : nil, documentURL: sameTarget ? candidate.documentURL : nil)
+                bundleID: candidate.bundleID, displayUUID: candidate.display.uuid, normalizedFrame: candidate.frame.normalized(in: candidate.display.usableBounds), zoneIndices: candidate.zones,
+                launchTarget: target, windowTitle: sameTarget && !candidate.title.isEmpty ? candidate.title : nil, documentURL: sameTarget ? candidate.documentURL : nil)
         }
         return WorkspaceLayoutSnapshot(id: snapshotID, name: name, displays: displays, apps: apps)
     }
@@ -507,7 +506,7 @@ struct DesktopCaptureEditorView<WindowID: Hashable & Sendable>: View {
     }
 
     private var previews: some View {
-        let included = Dictionary(grouping: model.candidates.filter(\.isIncluded), by: \.displayFrame.id)
+        let included = Dictionary(grouping: model.candidates.filter(\.isIncluded), by: \.display.id)
         return HStack(spacing: theme.spacing.item) {
             ForEach(model.displays) { display in
                 let windows = included[display.id, default: []].map { candidate in
@@ -586,7 +585,7 @@ extension CanvasZoneModel {
     fileprivate func holding(_ zones: some Sequence<CGRect>) -> ZoneEditorMode { .canvas(CanvasZoneModel(referenceSize: referenceSize, zones: Array(zones))) }
 
     fileprivate func fitting(_ rect: CGRect, minimumSize: CGSize = ZoneEditorMetrics.standard.minimumZoneSize) -> CGRect {
-        DisplayFrame.clampedRect(rect, to: CGRect(origin: .zero, size: referenceSize), minSize: minimumSize)
+        rect.clamped(to: CGRect(origin: .zero, size: referenceSize), minSize: minimumSize)
     }
 }
 

@@ -131,7 +131,7 @@ package struct UnmanagedSpaceClient: Sendable {
                 try WindowServerError.check(
                     removeSkyLightWindows(connection: connection.sharedConnectionID, windows: [windowID].span, from: [spaceID].span, backend: backend) ? .success : .cannotComplete)
             }, frame: connection.windowAccess.frame, write: { windowID, pid, frame throws(WindowServerError) in try connection.frameWriter.write(frame, to: windowID, pid: pid) },
-            displays: { () throws(WindowServerError) in try WindowServerError.catching { try Display.ids().map(CGDisplayBounds) } })
+            displays: { () throws(WindowServerError) in try WindowServerError.catching { try Display.ids().map { id in CGDisplayBounds(id.rawValue) } } })
     }
 }
 

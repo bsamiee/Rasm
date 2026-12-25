@@ -591,12 +591,12 @@ extension ApplicationSession {
         return switch step.action {
         case _ where closed: throw .init(.system(.noSuchProcess))
         case .set(_, .rect) where Task.isCancelled: throw .init(.cancelled)
-        case .set(_, .rect(let frame)): try await place(element, at: frame, within: Display.workAreas(), policy: policy)
+        case .set(_, .rect(let frame)): try await place(element, at: frame, within: Display.screens(), policy: policy)
         case .arrange, .press, .set, .select, .replace, .input: try await step.plan(on: element, in: self, presented: presented, policy: policy)
         }
     }
 
-    private func place(_ element: AXUIElement, at frame: CGRect, within workAreas: [Display.WorkArea], policy: ActionPolicy) async throws(AutomationError) -> ActionStep.Planned {
+    private func place(_ element: AXUIElement, at frame: CGRect, within displays: [Display], policy: ActionPolicy) async throws(AutomationError) -> ActionStep.Planned {
         let read = try element.element(requesting: Self.placeRequest).element
         let named: CGWindowID? = read.window ?? element.drawingWindowID
         let window: CGWindowID? = read.role == .window ? element.drawingWindow(using: connection.windows()) : nil
@@ -611,7 +611,7 @@ extension ApplicationSession {
         let initial: CGRect? = owned.flatMap { number in arrangement.windowLedger.entries[number]?.lastAppliedFrame } ?? read.frame
         let restorations = Mutex<[AutomationError]>([])
         let written = await Result { () async throws(AutomationError) -> CGRect in
-            try await applyFrame(frame, to: target, on: element, through: worker(for: element), role: read.role, workAreas: workAreas, policy: policy.frameWrite) { failure in
+            try await applyFrame(frame, to: target, on: element, through: worker(for: element), role: read.role, displays: displays, policy: policy.frameWrite) { failure in
                 restorations.withLock { held in held.append(failure) }
             }
         }
@@ -621,11 +621,10 @@ extension ApplicationSession {
             case .rect(let actual)?: actual
             case .bool?, .number?, .text?, .date?, nil: nil
             }
-        let displays = workAreas.map(\.displayFrame)
         arrangement =
             switch (owned, initial, written) {
             case (let number?, let initial?, .success(let after)) where initial != after:
-                (DisplayFrame.greatestOverlap(for: initial, in: displays) ?? DisplayFrame.stackTarget(for: after, in: displays)).map { display in
+                (Display.greatestOverlap(for: initial, in: displays) ?? Display.stackTarget(for: after, in: displays)).map { display in
                     arrangement.recording(after, from: initial, of: element, at: number, in: display)
                 } ?? arrangement
             case (.some, .some, _), (nil, _, _), (_, nil, _): arrangement

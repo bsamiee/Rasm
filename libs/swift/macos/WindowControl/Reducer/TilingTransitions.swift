@@ -14,7 +14,7 @@ struct TileDropPlan: Equatable, Sendable {
     let targetID: WindowSnapshot.ID
     let targetCreationRank: Int
     let zone: DropZone
-    let display: DisplayFrame
+    let display: Display
     let targetFrame: CGRect
     let previewFrame: CGRect
     let previous: LogicalWorkspace.Layout

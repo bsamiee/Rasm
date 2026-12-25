@@ -161,12 +161,11 @@ public struct ZonePreviewHandle: Sendable {
     }
 
     private func snap(for sample: Drag.Sample, previous: EdgeSnapState?) -> (EdgeSnapState, CGRect)? {
-        let areas = Desktop.Display.workAreas().filter(\.isUsable)
-        let displays = areas.map(\.displayFrame)
-        return DisplayFrame.containing(sample.location, in: displays, previous: previous?.displayID, velocity: sample.velocity).flatMap { display in
+        let displays = Desktop.Display.screens().filter(\.isUsable)
+        return Display.containing(sample.location, in: displays, previous: previous?.displayID, velocity: sample.velocity).flatMap { display in
             let others = displays.filter { $0.id != display.id }
-            return EdgeSnapState.resolve(cursor: sample.location, on: display, velocity: sample.velocity, otherDisplays: others, previous: previous, policy: policy).flatMap { snap in
-                areas.first { $0.displayFrame.id == display.id }.map { area in (snap, WindowSnapCoordinateMath.appKitRect(quartzRect: snap.previewFrame, in: area)) }
+            return EdgeSnapState.resolve(cursor: sample.location, on: display, velocity: sample.velocity, otherDisplays: others, previous: previous, policy: policy).map { snap in
+                (snap, snap.previewFrame.applying(.quartzToAppKit).pixelAligned(scale: display.scale))
             }
         }
     }
@@ -235,10 +234,5 @@ public struct WindowSnapHandleView: NSViewRepresentable {
 public enum WindowSnapCoordinateMath: Sendable {
     public static func appKitOrigin(initialOrigin: CGPoint, quartzTranslation: CGSize) -> CGPoint {
         CGPoint(x: initialOrigin.x + quartzTranslation.width, y: initialOrigin.y - quartzTranslation.height)
-    }
-
-    internal static func appKitRect(quartzRect: CGRect, in workArea: Desktop.Display.WorkArea) -> CGRect {
-        let converted = quartzRect.applying(workArea.toAppKit)
-        return converted.pixelAligned(scale: CGFloat(workArea.scale))
     }
 }

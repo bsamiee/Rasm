@@ -154,7 +154,7 @@ struct EventTapAndDragTests {
         let double = TestEventTapState()
         double.environment.withLock { snapshot in
             snapshot = DragEnvironmentSnapshot(
-                displays: [DisplayFrame(id: 1, bounds: CGRect(x: 0, y: 0, width: 1440, height: 900), usableBounds: CGRect(x: 0, y: 24, width: 1440, height: 876))],
+                displays: [Display(id: 1, bounds: CGRect(x: 0, y: 0, width: 1440, height: 900), usableBounds: CGRect(x: 0, y: 24, width: 1440, height: 876))],
                 windows: [WindowRecord(id: 77, ownerPID: 1, bounds: CGRect(x: 100, y: 100, width: 500, height: 400))])
         }
         let events = Broadcast<InputEvent>()
@@ -228,7 +228,7 @@ struct EventTapAndDragTests {
 
     @Test(.timeLimit(.minutes(1)), arguments: [false, true]) func dragSpansMultipleZonesAndComputesDropZonePreview(stacks: Bool) async throws {
         let double = TestEventTapState()
-        let display = DisplayFrame(id: 1, bounds: CGRect(x: 0, y: 0, width: 1000, height: 800))
+        let display = Display(id: 1, bounds: CGRect(x: 0, y: 0, width: 1000, height: 800))
         double.environment.withLock { snapshot in
             snapshot = DragEnvironmentSnapshot(
                 displays: [display], zonesByDisplay: [1: ZoneLayout(name: "Columns", kind: .columns(count: 2), showSpacing: false, spacing: 0)],

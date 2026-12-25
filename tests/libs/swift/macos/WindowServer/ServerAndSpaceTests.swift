@@ -198,10 +198,8 @@ struct ServerAndSpaceTests {
                 c += 1
                 return c
             }
-            let area = Display.WorkArea(
-                displayFrame: DisplayFrame(id: 1, bounds: CGRect(x: 0, y: 0, width: 1440, height: 900), uuid: displayUUID, usableBounds: CGRect(x: 0, y: 24, width: 1440, height: 876)),
-                frame: CGRect(x: 0, y: 0, width: 1440, height: 900))
-            return DisplayTopology(workAreas: [area], spacesByDisplay: [displayUUID: count >= 3 ? 2 : 1], activeDisplayID: 1)
+            let display = Display(id: 1, bounds: CGRect(x: 0, y: 0, width: 1440, height: 900), uuid: displayUUID, usableBounds: CGRect(x: 0, y: 24, width: 1440, height: 876))
+            return DisplayTopology(displays: [display], spacesByDisplay: [displayUUID: count >= 3 ? 2 : 1], activeDisplayID: 1)
         }
 
         async let emitted = Array(topology.prefix(2))

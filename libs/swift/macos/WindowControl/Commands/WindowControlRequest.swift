@@ -87,7 +87,7 @@ extension WindowControlRequest {
     case executed(summary: CommandExecutionSummary)
     case desktop(snapshot: DesktopSnapshot)
     case windows(items: [WindowSnapshot], projected: Set<WindowSnapshot.ID>)
-    case displays(items: [DisplayFrame])
+    case displays(items: [Display])
     case focusedWindow(window: WindowSnapshot?)
     case zones(store: ZoneStore)
     case stashed(entries: [StashEntry<WindowSnapshot.ID>])
@@ -186,7 +186,7 @@ extension [QueryParameter: String] {
         case "switcher-action": try .switcherAction(action: value(.action))
         case "switcher-open": try .switcherOpen(slot: value(.slot, default: 1))
         case "edit-zones": .editZones
-        case "zone-quick-switch": try .zones(action: .quickSwitch(hotkey: value(.index), displayID: optionalValue(.display, decode: DisplayFrame.ID.init)))
+        case "zone-quick-switch": try .zones(action: .quickSwitch(hotkey: value(.index), displayID: optionalValue(.display, decode: Display.ID.init)))
         case "workspace-capture": try .workspace(action: .capture(named: value(.name) { text in text }, reviewing: true))
         case "workspace-apply": try .workspace(action: .applyNamed(name: value(.name) { text in text }))
         case "workspace-delete": try .workspace(action: .delete(id: value(.id) { text in UUID(uuidString: text).map(WorkspaceLayoutSnapshot.ID.init(rawValue:)) }))

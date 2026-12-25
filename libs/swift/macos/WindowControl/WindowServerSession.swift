@@ -35,7 +35,7 @@ struct WindowServerSession: Sendable {
 
     // --- [EFFECTS]
 
-    func perform(_ effect: DesktopEffect, settings: WindowSettings, on display: DisplayFrame?) async throws(WindowControlError) {
+    func perform(_ effect: DesktopEffect, settings: WindowSettings, on display: Display?) async throws(WindowControlError) {
         try await WindowControlError.catching { [clock] in
             switch effect {
             case .focusWindow(let windowID, let pid, let sameAppHandoff):
@@ -81,7 +81,7 @@ struct WindowServerSession: Sendable {
     }
 
     func write(
-        _ requests: [FrameWriteRequest], in displays: [DisplayFrame], motion: WindowMotion, proxyStyle: WindowProxyStyle
+        _ requests: [FrameWriteRequest], in displays: [Display], motion: WindowMotion, proxyStyle: WindowProxyStyle
     ) async -> (writes: [CGWindowID: FrameWriteOutcome], failures: [WindowServerError]) {
         @Sendable func apply(_ requests: [FrameWriteRequest]) async -> (writes: [CGWindowID: FrameWriteOutcome], failures: [WindowServerError]) {
             connection.frameWriter.enqueue(requests.span)
@@ -140,12 +140,12 @@ struct WindowServerSession: Sendable {
         await hud.refreshNavigation(projection, on: key.surface.displayUUID, accent: tint)
     }
 
-    func presentSwitcherActivationFailure(_ failure: WindowControlError, session: UInt64, on displayID: DisplayFrame.ID?, settings: WindowSettings) async {
+    func presentSwitcherActivationFailure(_ failure: WindowControlError, session: UInt64, on displayID: Display.ID?, settings: WindowSettings) async {
         let clearance = settings.overlays.avoidsOccupiedMenuBar ? await menuBar.refresh() : []
         await hud.presentSwitcherActivationFailure(failure, session: session, on: displayID, for: settings.policy.flashDuration, clearance: clearance.first { $0.displayID == displayID?.rawValue })
     }
 
-    private func accent(_ source: WindowAccent, on display: DisplayFrame?) async -> PerceptualColor? {
+    private func accent(_ source: WindowAccent, on display: Display?) async -> PerceptualColor? {
         switch source {
         case .system: return nil
         case .fixed(let accent): return accent

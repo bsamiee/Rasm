@@ -65,7 +65,7 @@ public enum SwitcherNavigation: String, Hashable, Codable, Sendable, CaseIterabl
 @TaggedCodable public enum ZoneCommand: Hashable, Sendable {
     case edit(surface: ZoneSurfaceKey)
     case assign(layout: ZoneLayout, surface: ZoneSurfaceKey)
-    case quickSwitch(hotkey: Int, displayID: DisplayFrame.ID?)
+    case quickSwitch(hotkey: Int, displayID: Display.ID?)
     case cycleTab(surface: ZoneSurfaceKey, zoneIndex: Int, reverse: Bool)
 }
 

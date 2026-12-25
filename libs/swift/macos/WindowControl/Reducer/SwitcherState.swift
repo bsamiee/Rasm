@@ -180,7 +180,7 @@ struct SwitcherState: Equatable, Sendable {
     }
 
     private(set) var input: Input
-    let displayID: DisplayFrame.ID?
+    let displayID: Display.ID?
     let profile: SwitcherProfile
     let query: String
     private let groups: [Group]
@@ -189,7 +189,7 @@ struct SwitcherState: Equatable, Sendable {
     private(set) var selectedIndex: Int
     private var choice: Choice
 
-    init(_ profile: SwitcherProfile, query: String, input: Input, displayID: DisplayFrame.ID?, in desktop: DesktopState, previous: Self? = nil, starting direction: SwitcherNavigation? = nil) {
+    init(_ profile: SwitcherProfile, query: String, input: Input, displayID: Display.ID?, in desktop: DesktopState, previous: Self? = nil, starting direction: SwitcherNavigation? = nil) {
         let (filter, space, display) = (profile.filter, desktop.activeSpaceID, desktop.activeDisplayID)
         let focused = desktop.focusedWindowID.flatMap { id in desktop.windows[id] }
         let app = desktop.frontmostPID ?? focused?.pid

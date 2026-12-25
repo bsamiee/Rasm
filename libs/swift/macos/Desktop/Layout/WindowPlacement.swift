@@ -210,7 +210,7 @@ public struct WindowPlacement: Hashable, Codable, Sendable {
             case .region(let unit):
                 PaddingInsets(
                     top: unit.minY > 0 ? gap / 2 : 0, bottom: unit.maxY < 1 - CGFloat.ulpOfOne ? gap / 2 : 0, left: unit.minX > 0 ? gap / 2 : 0, right: unit.maxX < 1 - CGFloat.ulpOfOne ? gap / 2 : 0
-                ).insetting(DisplayFrame.denormalizedRect(unit, within: target), minimumSize: CGSize(width: 1, height: 1))
+                ).insetting(unit.denormalized(in: target), minimumSize: CGSize(width: 1, height: 1))
             case .aligned(let size, let point, let alignment): aligned(size, at: point, alignment: alignment, in: target)
             case .custom(let placement): placement.frame(in: target, current: currentFrame?.size, initial: initialFrame?.size, centerGap: centerGap)
             case .reasonableSize:
@@ -218,17 +218,12 @@ public struct WindowPlacement: Hashable, Codable, Sendable {
                     CGSize(width: min(target.width * reasonableSize.ratio, reasonableSize.maximum.width), height: min(target.height * reasonableSize.ratio, reasonableSize.maximum.height)), in: target,
                     centerGap: centerGap)
             case .maximizeAxis(let axis):
-                currentFrame.map { current in
-                    DisplayFrame.clampedRect(current.spanning(max(1, target.size[keyPath: axis.lanes.length] - gap), along: axis, centeredOn: target[keyPath: axis.lanes.center]), to: target)
-                }
-            case .move(let delta): latest.map { current in DisplayFrame.clampedRect(current.offsetBy(dx: delta.dx, dy: delta.dy), to: target) }
+                currentFrame.map { current in current.spanning(max(1, target.size[keyPath: axis.lanes.length] - gap), along: axis, centeredOn: target[keyPath: axis.lanes.center]).clamped(to: target) }
+            case .move(let delta): latest.map { current in current.offsetBy(dx: delta.dx, dy: delta.dy).clamped(to: target) }
             case .resize(let edges, let delta, let pin): latest.map { current in resized(current, edges: edges, delta: delta, pin: pin, minimum: minimumSize, in: target) }
             case .adjustSize(let axis, let delta, let pin): latest.map { current in adjusted(current, along: axis, by: delta, pin: pin, minimum: minimumSize, in: target) }
             case .scale(let axes, let factor, let minimum): latest.map { current in rescaled(current, along: axes, minimum: minimum ?? minimumSize, in: target) { length in length * factor } }
-            case .proportional(let source, _):
-                currentFrame.flatMap { current in
-                    source.isFiniteNonEmpty ? DisplayFrame.clampedRect(DisplayFrame.denormalizedRect(DisplayFrame.normalizedRect(current, within: source), within: target), to: target) : nil
-                }
+            case .proportional(let source, _): currentFrame.flatMap { current in source.isFiniteNonEmpty ? current.normalized(in: source).denormalized(in: target).clamped(to: target) : nil }
             case .fill(let obstacles): largestEmptyRect(in: target, avoiding: obstacles, gap: gap, minimum: minimumSize)
             }
         let alignment: CGPoint =
@@ -259,7 +254,7 @@ public struct WindowPlacement: Hashable, Codable, Sendable {
 
     fileprivate static func aligned(_ size: CGSize, at point: CGPoint, alignment: CGPoint, in bounds: CGRect, gap: Double = 0) -> CGRect {
         let fitted = CGSize(width: min(bounds.width, max(1, min(size.width, bounds.width) - gap)), height: min(bounds.height, max(1, min(size.height, bounds.height) - gap)))
-        return DisplayFrame.clampedRect(CGRect(x: point.x - fitted.width * alignment.x, y: point.y - fitted.height * alignment.y, width: fitted.width, height: fitted.height), to: bounds)
+        return CGRect(x: point.x - fitted.width * alignment.x, y: point.y - fitted.height * alignment.y, width: fitted.width, height: fitted.height).clamped(to: bounds)
     }
 
     private static func largestEmptyRect(in bounds: CGRect, avoiding obstacles: [CGRect], gap: Double, minimum: CGSize) -> CGRect? {
@@ -332,12 +327,11 @@ public struct WindowPlacement: Hashable, Codable, Sendable {
     }
 
     private static func rescaled(_ rect: CGRect, along axes: Set<LayoutAxis>, minimum: CGSize, in bounds: CGRect, _ length: (CGFloat) -> CGFloat) -> CGRect {
-        DisplayFrame.clampedRect(
-            axes.reduce(rect) { (rect: CGRect, axis: LayoutAxis) -> CGRect in
-                let lanes = axis.lanes
-                return rect.spanning(
-                    min(bounds.size[keyPath: lanes.length], max(minimum[keyPath: lanes.length], length(rect.size[keyPath: lanes.length]))), along: axis, centeredOn: rect[keyPath: lanes.center])
-            }, to: bounds)
+        axes.reduce(rect) { (rect: CGRect, axis: LayoutAxis) -> CGRect in
+            let lanes = axis.lanes
+            return rect.spanning(
+                min(bounds.size[keyPath: lanes.length], max(minimum[keyPath: lanes.length], length(rect.size[keyPath: lanes.length]))), along: axis, centeredOn: rect[keyPath: lanes.center])
+        }.clamped(to: bounds)
     }
 
     private static func adjusted(_ rect: CGRect, along axis: LayoutAxis, by delta: Double, pin: Double, minimum: CGSize, in bounds: CGRect) -> CGRect {

@@ -280,7 +280,7 @@ struct AccessibilityTests {
         let target = CGRect(x: 20, y: 40, width: 900, height: 700)
 
         let writer = FrameWriter(accessor: accessor, policy: FrameWritePolicy(mode: .tripleSet, verifyReadBack: true), isAssistiveTechnologyActive: { false })
-        let result = await writer.apply(target, to: 11, pid: 99, workAreas: [])
+        let result = await writer.apply(target, to: 11, pid: 99, displays: [])
         expectNoDifference(result.outcome, .applied(target))
         expectNoDifference(result.restorationFailure, nil)
 
@@ -293,7 +293,7 @@ struct AccessibilityTests {
             frame: { _, _ in nil }, role: { _, _ in .window }, isSettable: { _, _, _ in true }, writeFrameAttribute: { _, _, _, _ in }, enhancedUserInterface: { _ in false },
             setEnhancedUserInterface: { _, _ in }, performRaise: { _, _ in }, performSystemMenuAction: { _, _, _ in })
         let refused = await FrameWriter(accessor: nilReadBackAccess, policy: FrameWritePolicy(mode: .positionThenSize, suspendEnhancedUserInterface: false, verifyReadBack: true)).apply(
-            target, to: 11, pid: 99, workAreas: [])
+            target, to: 11, pid: 99, displays: [])
         expectNoDifference(refused.outcome, .failure(WindowServerError(.unanswered)))
     }
 
@@ -302,7 +302,7 @@ struct AccessibilityTests {
         let assistiveDouble = TestAXWindowState()
         assistiveDouble.state.withLock { current in current.enhancedByPID[99] = true }
 
-        let assistiveResult = await FrameWriter(accessor: assistiveDouble.makeAccess(), isAssistiveTechnologyActive: { true }).apply(target, to: 11, pid: 99, workAreas: [])
+        let assistiveResult = await FrameWriter(accessor: assistiveDouble.makeAccess(), isAssistiveTechnologyActive: { true }).apply(target, to: 11, pid: 99, displays: [])
         expectNoDifference(assistiveResult.outcome, .applied(target))
         expectNoDifference(assistiveResult.restorationFailure, nil)
         expectNoDifference(assistiveDouble.state.withLock(\.enhancedToggleCalls).isEmpty, true)
@@ -314,13 +314,13 @@ struct AccessibilityTests {
         }
         let electronResult = await FrameWriter(
             accessor: electronDouble.makeAccess(), policy: FrameWritePolicy(mode: .positionThenSize, suspendEnhancedUserInterface: true, verifyReadBack: true), isAssistiveTechnologyActive: { false }
-        ).apply(target, to: 12, pid: 100, workAreas: [])
+        ).apply(target, to: 12, pid: 100, displays: [])
         expectNoDifference(electronResult.outcome, .applied(target))
         expectNoDifference(electronResult.restorationFailure, nil)
         expectNoDifference(electronDouble.state.withLock(\.writeCalls).map(\.attribute), [.position, .size])
 
         electronDouble.state.withLock { current in current.readBackError = WindowServerError(.unanswered) }
-        let refused = await FrameWriter(accessor: electronDouble.makeAccess(), isAssistiveTechnologyActive: { false }).apply(target, to: 12, pid: 100, workAreas: [])
+        let refused = await FrameWriter(accessor: electronDouble.makeAccess(), isAssistiveTechnologyActive: { false }).apply(target, to: 12, pid: 100, displays: [])
         expectNoDifference(refused.outcome, .failure(WindowServerError(.unanswered)))
     }
 

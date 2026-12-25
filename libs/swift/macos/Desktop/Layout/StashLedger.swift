@@ -30,7 +30,7 @@ public struct StashEntry<WindowID: Hashable & Sendable>: Hashable, Sendable {
     public let windowID: WindowID
     public let edge: DisplayDirection
     public fileprivate(set) var restoredFrame: CGRect
-    public fileprivate(set) var displayID: DisplayFrame.ID
+    public fileprivate(set) var displayID: Display.ID
     public let peekSize: Double
     public fileprivate(set) var isRevealed = false
 }
@@ -45,12 +45,12 @@ public struct StashLedger<WindowID: Hashable & Sendable>: Hashable, Sendable {
     // --- [PARKING]
 
     public consuming func stashing(
-        _ windowID: WindowID, edge: DisplayDirection, restoredFrame: CGRect, on display: DisplayFrame, peekSize: Double? = nil, policy: StashPolicy = .standard
+        _ windowID: WindowID, edge: DisplayDirection, restoredFrame: CGRect, on display: Display, peekSize: Double? = nil, policy: StashPolicy = .standard
     ) -> (ledger: Self, evicted: [WindowID: StashEntry<WindowID>]) {
-        let incoming = DisplayFrame.clampedRect(restoredFrame, to: display.usableBounds)
+        let incoming = restoredFrame.clamped(to: display.usableBounds)
         let evicted = entries.filter { id, entry in
             id != windowID && entry.displayID == display.id && entry.edge == edge
-                && DisplayFrame.clampedRect(entry.restoredFrame, to: display.usableBounds).overlap(incoming, across: edge).shared > -policy.coexistenceGap
+                && entry.restoredFrame.clamped(to: display.usableBounds).overlap(incoming, across: edge).shared > -policy.coexistenceGap
         }
         evicted.keys.forEach { id in entries[id] = nil }
         entries[windowID] = StashEntry(windowID: windowID, edge: edge, restoredFrame: restoredFrame, displayID: display.id, peekSize: peekSize ?? policy.peekWidth)
@@ -62,7 +62,7 @@ public struct StashLedger<WindowID: Hashable & Sendable>: Hashable, Sendable {
         return (self, restored)
     }
 
-    public consuming func reanchoring(_ windowID: WindowID, to display: DisplayFrame, frame: CGRect) -> Self {
+    public consuming func reanchoring(_ windowID: WindowID, to display: Display, frame: CGRect) -> Self {
         entries[windowID]?.restoredFrame = frame
         entries[windowID]?.displayID = display.id
         return self
@@ -72,7 +72,7 @@ public struct StashLedger<WindowID: Hashable & Sendable>: Hashable, Sendable {
         entries[windowID].map { (entry: StashEntry<WindowID>) -> CGRect in
             let extent = entry.restoredFrame.facing(entry.edge).width
             let peek = entry.isRevealed ? extent : min(max(1, entry.peekSize), bounds.facing(entry.edge).width * policy.maxPeekFraction, extent)
-            return CGRect(origin: DisplayFrame.clampedRect(entry.restoredFrame, to: bounds).origin, size: entry.restoredFrame.size).parked(beyond: entry.edge, of: bounds, peek: peek)
+            return CGRect(origin: entry.restoredFrame.clamped(to: bounds).origin, size: entry.restoredFrame.size).parked(beyond: entry.edge, of: bounds, peek: peek)
         }
     }
 

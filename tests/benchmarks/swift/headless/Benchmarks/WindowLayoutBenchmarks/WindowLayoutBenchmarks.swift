@@ -54,7 +54,7 @@ private func stashed(_ count: Int) -> [(id: Int, edge: DisplayDirection, frame: 
     }
 }
 
-private func stash(_ windows: some Collection<(id: Int, edge: DisplayDirection, frame: CGRect)>, on display: DisplayFrame) -> StashLedger<Int> {
+private func stash(_ windows: some Collection<(id: Int, edge: DisplayDirection, frame: CGRect)>, on display: Display) -> StashLedger<Int> {
     let ledger = windows.reduce(StashLedger<Int>()) { ledger, window in ledger.stashing(window.id, edge: window.edge, restoredFrame: window.frame, on: display).ledger }
     precondition(ledger.entries.count == windows.count, "Stash fixtures must coexist at their declared size")
     return ledger
@@ -64,7 +64,7 @@ private func stash(_ windows: some Collection<(id: Int, edge: DisplayDirection, 
 
 let benchmarks: @Sendable () -> Void = {
     Benchmark.defaultConfiguration = Measurement.current.configuration()
-    let display = DisplayFrame(id: 1, bounds: displayBounds, isMain: true)
+    let display = Display(id: 1, bounds: displayBounds, isMain: true)
     [8, 64].forEach { count in
         Benchmark("WindowPlacement.resolve", configuration: .init(tags: ["action": "fill", "obstacles": "\(count)"])) { _, avoided in
             blackHole(WindowPlacement.resolve(.fill(avoiding: avoided), in: displayBounds, padding: PaddingPolicy(windowGap: 8)))

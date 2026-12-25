@@ -42,7 +42,7 @@ public enum WindowArrangement: Hashable, Sendable {
             let base = size ?? CGSize(width: bounds.width * cascadeMetrics.widthRatio, height: bounds.height * cascadeMetrics.heightRatio)
             let placements = windows.lazy.reductions((step: CGFloat.zero, frame: CGRect.zero)) { previous, window in
                 let desired = CGSize(width: max(0, min(base.width, window.maxSize?.width ?? bounds.width)), height: max(0, min(base.height, window.maxSize?.height ?? bounds.height)))
-                let fitted = DisplayFrame.clampedRect(CGRect(origin: bounds.origin, size: desired), to: bounds, minSize: window.minSize).size
+                let fitted = CGRect(origin: bounds.origin, size: desired).clamped(to: bounds, minSize: window.minSize).size
                 let start = CGPoint(x: offset.dx < 0 ? bounds.maxX - fitted.width : bounds.minX, y: offset.dy < 0 ? bounds.maxY - fitted.height : bounds.minY)
                 let step = previous.step * abs(offset.dx) <= bounds.width - fitted.width && previous.step * abs(offset.dy) <= bounds.height - fitted.height ? previous.step : 0
                 return (step + 1, CGRect(origin: CGPoint(x: start.x + step * offset.dx, y: start.y + step * offset.dy), size: fitted))

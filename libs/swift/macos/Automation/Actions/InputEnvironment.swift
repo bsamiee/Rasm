@@ -46,8 +46,9 @@ extension ActionStep {
                         }
                     }
                     return (
-                        frames: points ? Display.refreshIntervals() : [:], doubleClick: Duration.seconds(NSEvent.doubleClickInterval), delay: Duration.seconds(NSEvent.keyRepeatDelay),
-                        interval: Duration.seconds(NSEvent.keyRepeatInterval), keyboard: keyboard
+                        frames: Dictionary(uniqueKeysWithValues: (points ? Display.screens() : []).compactMap { display in display.refreshInterval.map { interval in (display.id, interval) } }),
+                        doubleClick: Duration.seconds(NSEvent.doubleClickInterval), delay: Duration.seconds(NSEvent.keyRepeatDelay), interval: Duration.seconds(NSEvent.keyRepeatInterval),
+                        keyboard: keyboard
                     )
                 }
             }.mapError(AutomationError.init).get()
@@ -80,7 +81,7 @@ extension ActionStep {
             return Input.Timeline(source: source, events: events, partials: partials, dwellAfterLastEvent: chunks.last?.dwell ?? .zero)
         }
 
-        private func frame(at: SIMD2<Double>, intervals: [CGDirectDisplayID: Duration]) throws(AutomationError) -> Duration {
+        private func frame(at: SIMD2<Double>, intervals: [Display.ID: Duration]) throws(AutomationError) -> Duration {
             let displays = try AutomationError.catching(as: AutomationError.Reason.init) { () throws(DesktopError) in try Display.ids(.at(CGPoint(x: at.x, y: at.y))) }
             return switch (displays.first, displays.compactMap { id in intervals[id] }.max()) {
             case (nil, _): throw .init(.outsideDisplays)

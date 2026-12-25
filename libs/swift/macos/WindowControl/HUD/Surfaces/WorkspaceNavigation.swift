@@ -69,7 +69,7 @@ struct WorkspaceNavigation: Equatable, Sendable {
 
     let workspace: LogicalWorkspaceKey
     let workspaces: [LogicalWorkspaceKey]
-    let display: DisplayFrame
+    let display: Display
     let peeks: [StripEdgePeek]
     let tabs: [Tabs]
 

@@ -22,7 +22,7 @@ public struct WindowArrangementItem<WindowID: Hashable & Sendable>: Identifiable
         self.isMinimized = isMinimized
     }
 
-    public func normalizedRect(within displayFrame: CGRect) -> CGRect { DisplayFrame.normalizedRect(frame, within: displayFrame) }
+    public func normalizedRect(within displayFrame: CGRect) -> CGRect { frame.normalized(in: displayFrame) }
 
     public func accessibilityDimensionsLabel(within displayFrame: CGRect) -> String {
         let normalized = normalizedRect(within: displayFrame)
@@ -61,7 +61,7 @@ struct HUDCanvasLayout: Layout {
             max(1, minimum),
             subviews.reduce(minimum) { scale, subview in
                 let ideal = subview.sizeThatFits(.unspecified)
-                let visible = reference.intersection(DisplayFrame.denormalizedRect(subview[HUDTileFrame.self], within: reference))
+                let visible = reference.intersection(subview[HUDTileFrame.self].denormalized(in: reference))
                 let size = visible.isFiniteNonEmpty ? visible.size : reference.size
                 return max(scale, ideal.width / size.width, ideal.height / size.height)
             })
@@ -70,10 +70,10 @@ struct HUDCanvasLayout: Layout {
     func placeSubviews(in bounds: CGRect, proposal _: ProposedViewSize, subviews: Subviews, cache _: inout ()) {
         let minimum = CGSize(width: minimumTileEdge, height: minimumTileEdge)
         subviews.forEach { subview in
-            let candidate = DisplayFrame.denormalizedRect(subview[HUDTileFrame.self], within: bounds)
+            let candidate = subview[HUDTileFrame.self].denormalized(in: bounds)
             let intersection = bounds.intersection(candidate)
             let visible = intersection.isNull ? CGRect(x: candidate.midX, y: candidate.midY, width: 0, height: 0) : intersection
-            let target = DisplayFrame.clampedRect(visible, to: bounds, minSize: minimum)
+            let target = visible.clamped(to: bounds, minSize: minimum)
             subview.place(at: CGPoint(x: target.midX, y: target.midY), anchor: .center, proposal: ProposedViewSize(target.size))
         }
     }

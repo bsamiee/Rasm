@@ -102,7 +102,7 @@ struct LogicalWorkspace: Equatable, Sendable {
 }
 
 struct WorkspaceProjection {
-    let display: DisplayFrame
+    let display: Display
     let bounds: CGRect
     let tree: TilingNode<WindowSnapshot.ID>?
     let strip: StripWorkspace<WindowSnapshot.ID>?
@@ -167,10 +167,10 @@ public struct WorkspaceAppSnapshot: Hashable, Codable, Sendable {
 public struct WorkspaceLayoutSnapshot: Identifiable, Hashable, Codable, Sendable {
     public let id: Tagged<Self, UUID>
     public let name: String
-    public let displays: [DisplayFrame]
+    public let displays: [Display]
     public let apps: [WorkspaceAppSnapshot]
 
-    public init(id: ID, name: String, displays: [DisplayFrame], apps: [WorkspaceAppSnapshot]) { (self.id, self.name, self.displays, self.apps) = (id, name, displays, apps) }
+    public init(id: ID, name: String, displays: [Display], apps: [WorkspaceAppSnapshot]) { (self.id, self.name, self.displays, self.apps) = (id, name, displays, apps) }
 }
 
 struct LayoutPersistence: Sendable {
@@ -396,7 +396,7 @@ extension DesktopState {
 
     func workspaceKey(on surface: ZoneSurfaceKey) -> LogicalWorkspaceKey { LogicalWorkspaceKey(surface: surface, slot: activeWorkspaceSlots[surface] ?? 1) }
 
-    func workspaceKey(for spaceID: Tagged<Space, UInt64>?, on preferred: DisplayFrame? = nil, slot: Tagged<VirtualWorkspace, Int>? = nil) -> LogicalWorkspaceKey? {
+    func workspaceKey(for spaceID: Tagged<Space, UInt64>?, on preferred: Display? = nil, slot: Tagged<VirtualWorkspace, Int>? = nil) -> LogicalWorkspaceKey? {
         spaceID.flatMap { id in
             let screen =
                 [preferred, activeDisplay].compactMap(\.self).first { display in activeSpaceByDisplay[display.uuid] == id } ?? displays.first { display in activeSpaceByDisplay[display.uuid] == id }
@@ -457,8 +457,8 @@ extension DesktopState {
                 case let original?:
                     WindowPlacement.resolve(
                         .proportional(from: original.usableBounds, to: target.usableBounds), in: target.usableBounds, currentFrame: window.frame, minimumSize: policy.minimumWindowSize)?.frame
-                        ?? DisplayFrame.clampedRect(window.frame, to: target.usableBounds, minSize: policy.minimumWindowSize)
-                case nil: DisplayFrame.clampedRect(window.frame, to: target.usableBounds, minSize: policy.minimumWindowSize)
+                        ?? window.frame.clamped(to: target.usableBounds, minSize: policy.minimumWindowSize)
+                case nil: window.frame.clamped(to: target.usableBounds, minSize: policy.minimumWindowSize)
                 }
             let existingFocus = focusedWindowID
             let parked = layoutParkedWindows.contains(id)
@@ -668,7 +668,7 @@ extension DesktopState {
         let windows: [DesktopCaptureCandidate<WindowSnapshot.ID>] = projectedWindows().compactMap { window in
             display(for: window).map { display in
                 DesktopCaptureCandidate(
-                    id: window.id, bundleID: window.bundleID, title: window.title, frame: window.frame, displayFrame: display,
+                    id: window.id, bundleID: window.bundleID, title: window.title, frame: window.frame, display: display,
                     launchTarget: window.documentURL.map { url in url.isFileURL ? .file(url: url) : .url(url: url) } ?? .appBundle(bundleID: window.bundleID),
                     zones: zoneIndices(covering: window, on: display), documentURL: window.documentURL)
             }
@@ -676,7 +676,7 @@ extension DesktopState {
         return DesktopCaptureEditorModel(name: name, displays: displays, windows: windows, snapshotID: id)
     }
 
-    private func zoneIndices(covering window: WindowSnapshot, on display: DisplayFrame) -> [Int] {
+    private func zoneIndices(covering window: WindowSnapshot, on display: Display) -> [Int] {
         let surface = ZoneSurfaceKey(displayUUID: display.uuid, spaceID: window.spaceID)
         return zones.layout(for: surface).flatMap { layout in
             let rects = layout.resolvedZoneRects(in: display.usableBounds)
@@ -753,11 +753,11 @@ extension DesktopState {
         }
     }
 
-    private func workspaceFrame(for app: WorkspaceAppSnapshot, on display: DisplayFrame) -> CGRect {
+    private func workspaceFrame(for app: WorkspaceAppSnapshot, on display: Display) -> CGRect {
         zones.layout(for: surfaceKey(for: display)).flatMap { layout in
             let rects = layout.resolvedZoneRects(in: display.usableBounds)
             return app.zoneIndices.allSatisfy { index in rects.indices.contains(index) && !rects[index].isEmpty } ? layout.combinedZonesRect(app.zoneIndices, in: display.usableBounds) : nil
-        } ?? DisplayFrame.clampedRect(DisplayFrame.denormalizedRect(app.normalizedFrame, within: display.usableBounds), to: display.usableBounds, minSize: policy.minimumWindowSize)
+        } ?? app.normalizedFrame.denormalized(in: display.usableBounds).clamped(to: display.usableBounds, minSize: policy.minimumWindowSize)
     }
 
     mutating func settleWorkspacePlacement(_ request: FrameWriteRequest, accepted: Bool) {

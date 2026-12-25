@@ -76,7 +76,7 @@ private struct SwitcherThumbnail: Hashable, Sendable {
         let target: SwitcherCandidate.Target
         let id: WindowSnapshot.ID
         let ownerPID: pid_t
-        let displayID: DisplayFrame.ID
+        let displayID: Display.ID
         let space: UInt64
         let bounds: CGRect
         let scale: CGFloat

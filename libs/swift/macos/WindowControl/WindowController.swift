@@ -168,8 +168,7 @@ public actor WindowController: Service {
                     let notifications = try server.mapError { error in WindowControlError(.windowServer(error)) }.get()
                     let displays = try topology.mapError { error in WindowControlError(.desktop(error)) }.get().map { (snapshot: DisplayTopology) -> DesktopEvent in
                         .displaysChanged(
-                            displays: snapshot.workAreas.map(\.displayFrame), activeDisplayID: snapshot.activeDisplayID.map(DisplayFrame.ID.init(rawValue:)),
-                            spacesByDisplay: snapshot.spacesByDisplay.mapValues(Tagged<Space, UInt64>.init(rawValue:)),
+                            displays: snapshot.displays, activeDisplayID: snapshot.activeDisplayID, spacesByDisplay: snapshot.spacesByDisplay.mapValues(Tagged<Space, UInt64>.init(rawValue:)),
                             managed: Set(snapshot.managedSpaces.flatMap { display, spaces in spaces.map { space in ZoneSurfaceKey(displayUUID: display, spaceID: .init(rawValue: space)) } }))
                     }
                     try await self.installInputs(hotkeys)
@@ -425,7 +424,7 @@ public actor WindowController: Service {
             environment: { [latest] _ in
                 let current = latest.withLock { state in state }
                 let zones = current.displays.compactMap { display in current.zones.layout(for: current.surfaceKey(for: display)).map { layout in (display.id, layout) } }
-                let drops = current.displays.compactMap { display -> (DisplayFrame.ID, DragEnvironmentSnapshot.DropPrecedence)? in
+                let drops = current.displays.compactMap { display -> (Display.ID, DragEnvironmentSnapshot.DropPrecedence)? in
                     switch current.layoutMode(for: current.workspaceKey(on: current.surfaceKey(for: display))) {
                     case .bsp, .dwindle, .containers: (display.id, .preferred)
                     case .float, .strip: nil

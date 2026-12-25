@@ -44,7 +44,7 @@ package final class WallpaperPaletteService: Sendable {
     private let imagingQueue: ImagingQueue?
     private let currentInstant: @Sendable () -> ContinuousClock.Instant
     private let swatchCount: Int
-    private let samples = Mutex([DisplayFrame.ID?: (bounds: CGRect?, sample: Sample)]())
+    private let samples = Mutex([Display.ID?: (bounds: CGRect?, sample: Sample)]())
 
     init(
         captureWallpaper: @escaping @Sendable (CGRect?) async throws(WindowServerError) -> (windowID: CGWindowID, image: CGImage)?,
@@ -83,7 +83,7 @@ package final class WallpaperPaletteService: Sendable {
             }, imagingQueue: imagingQueue, currentInstant: currentInstant, swatchCount: swatchCount)
     }
 
-    @concurrent package func palette(for mode: AccentMode, on display: DisplayFrame? = nil, maximumAge: Duration = .seconds(5)) async throws(WindowServerError) -> AccentPalette {
+    @concurrent package func palette(for mode: AccentMode, on display: Display? = nil, maximumAge: Duration = .seconds(5)) async throws(WindowServerError) -> AccentPalette {
         switch mode {
         case .system: await .system(systemAccent())
         case .custom(let primary, let secondary): .custom(primary: primary, secondary: secondary)
@@ -91,7 +91,7 @@ package final class WallpaperPaletteService: Sendable {
         }
     }
 
-    private func wallpaperPalette(on display: DisplayFrame?, maximumAge: Duration) async throws(WindowServerError) -> AccentPalette {
+    private func wallpaperPalette(on display: Display?, maximumAge: Duration) async throws(WindowServerError) -> AccentPalette {
         let now = currentInstant()
         let selected = samples.withLock { held in
             let prior = held[display?.id].flatMap { entry in entry.bounds == display?.bounds ? entry.sample : nil }
@@ -110,7 +110,7 @@ package final class WallpaperPaletteService: Sendable {
         }
     }
 
-    private func sample(_ display: DisplayFrame?) async throws(WindowServerError) -> AccentPalette {
+    private func sample(_ display: Display?) async throws(WindowServerError) -> AccentPalette {
         let shot = try await captureWallpaper(display?.bounds)
         let extracted: AccentPalette? = try shot.flatMap { shot throws(WindowServerError) -> AccentPalette? in
             try WindowServerError.catching(as: WindowServerError.Reason.rendering) { () throws(RenderingError) -> ImagePalette? in
@@ -123,7 +123,7 @@ package final class WallpaperPaletteService: Sendable {
         }
     }
 
-    private func store(_ result: Result<AccentPalette, WindowServerError>, id: UUID, for display: DisplayFrame?) throws(WindowServerError) -> AccentPalette {
+    private func store(_ result: Result<AccentPalette, WindowServerError>, id: UUID, for display: Display?) throws(WindowServerError) -> AccentPalette {
         let now = currentInstant()
         samples.withLock { held in
             switch held[display?.id]?.sample {

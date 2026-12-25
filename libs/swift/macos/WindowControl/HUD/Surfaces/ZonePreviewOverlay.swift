@@ -100,7 +100,7 @@ public struct ZonePreviewConfiguration: Codable, Equatable, Sendable {
 }
 
 public struct ZonePreviewSnapshot: Equatable, Sendable {
-    public let displayID: DisplayFrame.ID
+    public let displayID: Display.ID
     public let canvasBounds: CGRect
     public let zoneRects: [CGRect]
     public let activeIndices: Set<Int>
@@ -108,7 +108,7 @@ public struct ZonePreviewSnapshot: Equatable, Sendable {
     var guide: DragDropTarget?
     var windowFrame: CGRect?
     var windowCornerRadii: BezelRadii?
-    var displays: [DisplayFrame] = []
+    var displays: [Display] = []
     var isSnapping = false
 
     var target: CGRect {
@@ -116,7 +116,7 @@ public struct ZonePreviewSnapshot: Equatable, Sendable {
         return union.isNull ? canvasBounds : union
     }
 
-    func surfaces(from entrance: CGRect, padding: CGFloat) -> [(DisplayFrame.ID, CGRect)] {
+    func surfaces(from entrance: CGRect, padding: CGFloat) -> [(Display.ID, CGRect)] {
         let coverage = zoneRects.reduce(entrance) { bounds, zone in bounds.union(zone) }.union(target).union(guide?.bounds ?? .null)
         let footprint = coverage.insetBy(dx: -padding, dy: -padding)
         return displays.isEmpty
@@ -130,7 +130,7 @@ public struct ZonePreviewSnapshot: Equatable, Sendable {
 
 struct ZonePreviewEntrance {
     let id = UUID()
-    let displayID: DisplayFrame.ID
+    let displayID: Display.ID
     let frame: CGRect
 }
 
@@ -139,7 +139,7 @@ struct ZonePreviewEntrance {
     private let makePanel: @MainActor () -> SurfacePanelWindow
     private let spaceBinder: @MainActor @Sendable (NSWindow) -> Void
     private let presenter: SurfacePanelPresenter
-    private var panels: [DisplayFrame.ID: SurfacePanel<ZonePreviewOverlayView?>] = [:]
+    private var panels: [Display.ID: SurfacePanel<ZonePreviewOverlayView?>] = [:]
     private var preview: (snapshot: ZonePreviewSnapshot, cursor: CGPoint?, accent: AdaptiveColor?)?
     private var entrance: ZonePreviewEntrance?
 
@@ -161,7 +161,7 @@ struct ZonePreviewEntrance {
         let handle = ZonePreviewHandle(
             update: { [self] frame, snap in
                 let zone = frame.applying(.quartzToAppKit)
-                let displays = Desktop.Display.workAreas().map(\.displayFrame)
+                let displays = Desktop.Display.screens()
                 let window = window()
                 let corners = window?.contentView?.effectiveCornerRadii.map { radii in
                     BezelRadii(topLeading: radii.topLeft, topTrailing: radii.topRight, bottomLeading: radii.bottomLeft, bottomTrailing: radii.bottomRight)

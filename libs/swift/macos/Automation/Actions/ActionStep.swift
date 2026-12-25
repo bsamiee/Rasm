@@ -15,10 +15,10 @@ public enum WindowLayoutAction: Sendable {
     case undo
     case redo
     case cycle(id: String, placements: [WindowPlacement], transition: CycleTransition)
-    case stash(WindowPlacement, display: DisplayFrame, edge: DisplayDirection, peek: Double)
+    case stash(WindowPlacement, display: Display, edge: DisplayDirection, peek: Double)
     case peek
     case reveal
-    case restore(display: DisplayFrame? = nil)
+    case restore(display: Display? = nil)
 }
 
 public struct ActionPolicy: Sendable {

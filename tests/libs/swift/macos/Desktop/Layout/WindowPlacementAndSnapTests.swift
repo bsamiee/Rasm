@@ -177,24 +177,24 @@ struct WindowPlacementAndSnapTests {
     // --- [SNAPPING]
 
     @Test func detectsSquareThirdsAndSuppressesEdgeSnapWhenCrossingMonitorSeam() throws {
-        let square = DisplayFrame(id: 1, bounds: CGRect(x: 0, y: 0, width: 1000, height: 1000))
+        let square = Display(id: 1, bounds: CGRect(x: 0, y: 0, width: 1000, height: 1000))
         let snapped = try #require(EdgeSnapState.resolve(cursor: CGPoint(x: 1, y: 500), on: square))
         expectNoDifference(snapped.action, .region(rect: WindowPlacement.leftThird))
 
-        let rightNeighbor = DisplayFrame(id: 2, bounds: CGRect(x: 1000, y: 0, width: 1000, height: 1000))
+        let rightNeighbor = Display(id: 2, bounds: CGRect(x: 1000, y: 0, width: 1000, height: 1000))
         let suppressed = EdgeSnapState.resolve(cursor: CGPoint(x: 999, y: 500), on: square, velocity: CGVector(dx: 700, dy: 0), otherDisplays: [rightNeighbor])
         expectNoDifference(suppressed, nil)
     }
 
     @Test func fastCursorDoesNotCrossASeamOutsideTheSharedDisplaySpan() throws {
-        let target = DisplayFrame(id: 1, bounds: CGRect(x: 0, y: 0, width: 1000, height: 1000))
-        let neighbor = DisplayFrame(id: 2, bounds: CGRect(x: 1000, y: 1500, width: 1000, height: 1000))
+        let target = Display(id: 1, bounds: CGRect(x: 0, y: 0, width: 1000, height: 1000))
+        let neighbor = Display(id: 2, bounds: CGRect(x: 1000, y: 1500, width: 1000, height: 1000))
         let snapped = try #require(EdgeSnapState.resolve(cursor: CGPoint(x: 999, y: 500), on: target, velocity: CGVector(dx: 700, dy: 0), otherDisplays: [neighbor]))
         expectNoDifference(snapped.action, .region(rect: WindowPlacement.rightThird))
     }
 
     @Test func retainedThirdHysteresisUsesInjectedPolicy() throws {
-        let target = DisplayFrame(id: 1, bounds: CGRect(x: 0, y: 0, width: 1000, height: 1000))
+        let target = Display(id: 1, bounds: CGRect(x: 0, y: 0, width: 1000, height: 1000))
         let prior = try #require(EdgeSnapState.resolve(cursor: CGPoint(x: 1, y: 500), on: target))
         let policy = EdgeSnapPolicy(retainedCenterHysteresis: 0.40...0.64)
         let retained = try #require(EdgeSnapState.resolve(cursor: CGPoint(x: 1, y: 630), on: target, previous: prior, policy: policy))
@@ -206,7 +206,7 @@ struct WindowPlacementAndSnapTests {
     }
 
     @Test func snapModesDoNotCompeteAtThePhysicalEdge() throws {
-        let target = DisplayFrame(id: 1, bounds: CGRect(x: 0, y: 0, width: 1200, height: 800))
+        let target = Display(id: 1, bounds: CGRect(x: 0, y: 0, width: 1200, height: 800))
         let cursor = CGPoint(x: 600, y: 1)
         let traditional = try #require(EdgeSnapState.resolve(cursor: cursor, on: target, mode: .edgeAndCorner))
         expectNoDifference(traditional.action, .region(rect: WindowPlacement.maximize))
@@ -221,7 +221,7 @@ struct WindowPlacementAndSnapTests {
         (CompoundSnapArea.sixths, CGPoint(x: 600, y: 1), CGRect(x: 400, y: 0, width: 400, height: 400)),
         (CompoundSnapArea.eighths, CGPoint(x: 750, y: 799), CGRect(x: 600, y: 400, width: 300, height: 400))
     ]) func compoundCatalogsSnapToTheirGridCell(areas: [CompoundSnapArea], cursor: CGPoint, expected: CGRect) throws {
-        let target = DisplayFrame(id: 1, bounds: CGRect(x: 0, y: 0, width: 1200, height: 800))
+        let target = Display(id: 1, bounds: CGRect(x: 0, y: 0, width: 1200, height: 800))
         let snap = try #require(EdgeSnapState.resolve(cursor: cursor, on: target, mode: .compoundGrid(areas: areas)))
         expectNoDifference(snap.previewFrame, expected)
     }

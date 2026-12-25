@@ -79,11 +79,11 @@ struct DragEnvironmentSnapshot: Equatable, Sendable {
         case preferred
     }
 
-    var displays: [DisplayFrame] = []
-    var zonesByDisplay: [DisplayFrame.ID: ZoneLayout] = [:]
+    var displays: [Display] = []
+    var zonesByDisplay: [Display.ID: ZoneLayout] = [:]
     var windows: [WindowRecord] = []
     var dropZones: DropPrecedence?
-    var dropZonesByDisplay: [DisplayFrame.ID: DropPrecedence] = [:]
+    var dropZonesByDisplay: [Display.ID: DropPrecedence] = [:]
     var missionControlActive = false
 }
 
@@ -126,7 +126,7 @@ struct DragMonitor: Sendable {
     private struct Drag: Sendable {
         let origin: DragSample
         let latest: DragSample
-        let targets: (snap: EdgeSnapState?, drop: DropZone?, anchor: (displayID: DisplayFrame.ID, index: Int)?)?
+        let targets: (snap: EdgeSnapState?, drop: DropZone?, anchor: (displayID: Display.ID, index: Int)?)?
 
         var observesNativeMovement: Bool { !origin.isModifierDrag && targets != nil }
 
@@ -183,7 +183,7 @@ struct DragMonitor: Sendable {
                 case (.cancelled, _), (_, .resize): DragEnvironmentSnapshot()
                 }
             let displays = desktop.displays.filter(\.isUsable)
-            let display = DisplayFrame.containing(cursor, in: displays, previous: targets?.snap?.displayID, velocity: velocity)
+            let display = Display.containing(cursor, in: displays, previous: targets?.snap?.displayID, velocity: velocity)
             let precedence = display.flatMap { desktop.dropZonesByDisplay[$0.id] } ?? desktop.dropZones
             let drop = precedence.flatMap { _ in
                 desktop.windows.first { window in window.id != origin.windowID?.rawValue && window.bounds.isFiniteNonEmpty && window.bounds.contains(cursor) }.map { window in
@@ -191,10 +191,10 @@ struct DragMonitor: Sendable {
                 }
             }
             let zones = policy.enableZoneSnap ? desktop.zonesByDisplay : [:]
-            let surface = { (id: DisplayFrame.ID) -> (layout: ZoneLayout, bounds: CGRect)? in
+            let surface = { (id: Display.ID) -> (layout: ZoneLayout, bounds: CGRect)? in
                 zones[id].flatMap { layout in displays.first { display in display.id == id }.map { display in (layout: layout, bounds: display.usableBounds) } }
             }
-            let hovered: (displayID: DisplayFrame.ID, index: Int)? = display.flatMap { display in
+            let hovered: (displayID: Display.ID, index: Int)? = display.flatMap { display in
                 zones[display.id]?.selectZone(at: cursor, in: display.usableBounds).map { index in (displayID: display.id, index: index) }
             }
             let anchor = targets?.anchor ?? hovered

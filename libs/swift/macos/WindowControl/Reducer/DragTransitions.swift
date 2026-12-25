@@ -10,15 +10,15 @@ struct DragSession: Equatable, Sendable {
     @CasePathable @dynamicMemberLookup enum Target: Equatable, Sendable {
         case stash(WindowSnapshot.ID)
         case tile(TileDropPlan, guide: DragDropTarget)
-        case zone(ZonePreview, on: DisplayFrame)
-        case place(WindowPlacement, across: [CGRect], zones: [Int], on: DisplayFrame)
+        case zone(ZonePreview, on: Display)
+        case place(WindowPlacement, across: [CGRect], zones: [Int], on: Display)
     }
 
     let windowID: WindowSnapshot.ID
     let kind: DragKind
     let split: SplitResizePlan?
     var origins: [WindowSnapshot.ID: CGRect]
-    let sourceDisplay: DisplayFrame?
+    let sourceDisplay: Display?
     let followsNativeResize: Bool
     let originCursor: CGPoint
     let originalOpacity: Float?
@@ -36,8 +36,8 @@ struct DragSession: Equatable, Sendable {
             case .resize: nil
             }
         let zone = event.zonePreview.flatMap { zone in
-            DisplayFrame.greatestOverlap(for: zone.frame, in: state.displays).map { display in
-                switch DisplayFrame.classifyOverlap(frame: zone.frame, with: display.bounds) {
+            Display.greatestOverlap(for: zone.frame, in: state.displays).map { display in
+                switch zone.frame.overlap(with: display.bounds) {
                 case .inside: Target.zone(zone, on: display)
                 case .contains, .partial, .disjoint:
                     Target.place(
@@ -86,14 +86,14 @@ struct DragSession: Equatable, Sendable {
         return snapshot.map { snapshot in .presentZonePreview(snapshot: snapshot, cursor: cursor) } ?? .hideZonePreview
     }
 
-    func frames(to cursor: CGPoint, in state: DesktopState, observed: CGRect? = nil) -> (frames: [WindowSnapshot.ID: CGRect], display: DisplayFrame, bounds: CGRect)? {
+    func frames(to cursor: CGPoint, in state: DesktopState, observed: CGRect? = nil) -> (frames: [WindowSnapshot.ID: CGRect], display: Display, bounds: CGRect)? {
         let delta = CGVector(dx: cursor.x - originCursor.x, dy: cursor.y - originCursor.y)
         let home = state.windows[windowID].flatMap { window in state.display(for: window) }
-        let solved: (frames: [WindowSnapshot.ID: CGRect], display: DisplayFrame, bounds: CGRect)? =
+        let solved: (frames: [WindowSnapshot.ID: CGRect], display: Display, bounds: CGRect)? =
             switch kind {
             case .move:
                 origins[windowID].map { origin in origin.offsetBy(dx: delta.dx, dy: delta.dy) }.flatMap { frame in
-                    (DisplayFrame.greatestOverlap(for: frame, in: state.displays, preferring: home?.id) ?? home).map { display in ([windowID: frame], display, display.bounds.union(frame)) }
+                    (Display.greatestOverlap(for: frame, in: state.displays, preferring: home?.id) ?? home).map { display in ([windowID: frame], display, display.bounds.union(frame)) }
                 }
             case .resize(let edges):
                 (sourceDisplay.flatMap { source in state.display(id: source.id) } ?? home).map { display in

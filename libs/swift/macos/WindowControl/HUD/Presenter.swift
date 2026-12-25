@@ -72,7 +72,7 @@ final class ActiveGlassPanel: GlassVariantPanel {
     private lazy var focusBorder = FocusBorderOverlayController(configuration: settings.focusBorder, makePanel: makePanel, spaceBinder: bindSpace)
     private var navigation: [UUID: WorkspaceNavigationController] = [:]
     private lazy var switcher: SurfacePanel<SwitcherPanelView?> = panel(SwitcherPanelView.profile)
-    private var switcherPresentation: (session: UInt64, columns: Int, display: DisplayFrame.ID?)?
+    private var switcherPresentation: (session: UInt64, columns: Int, display: Display.ID?)?
     private var latestSwitcherSession: UInt64?
     private lazy var zoneEditor: SurfacePanel<ZoneEditorPanel?> = panel(Self.editorProfile, cancelling: .zoneEditCancel)
     private lazy var workspaceCapture: SurfacePanel<DesktopCapturePanel?> = panel(Self.editorProfile, cancelling: .workspaceCaptureCancel)
@@ -294,7 +294,7 @@ final class ActiveGlassPanel: GlassVariantPanel {
 
     // --- [TOASTS]
 
-    func presentSwitcherActivationFailure(_ failure: WindowControlError, session: UInt64, on displayID: DisplayFrame.ID?, for duration: Duration, clearance: MenuBarClearance?) {
+    func presentSwitcherActivationFailure(_ failure: WindowControlError, session: UInt64, on displayID: Display.ID?, for duration: Duration, clearance: MenuBarClearance?) {
         let detail: String? =
             switch (failure.reason, failure.reason[case: \.windowServer]?.reason) {
             case _ where latestSwitcherSession != session: nil
@@ -308,7 +308,7 @@ final class ActiveGlassPanel: GlassVariantPanel {
         }
     }
 
-    private func flash(_ content: FlashToast, on displayID: DisplayFrame.ID?, for duration: Duration, clearance: MenuBarClearance?, switcherSession: UInt64? = nil) {
+    private func flash(_ content: FlashToast, on displayID: Display.ID?, for duration: Duration, clearance: MenuBarClearance?, switcherSession: UInt64? = nil) {
         menuSample = clearance
         toastSwitcherSession = switcherSession
         let clearAnchor = clearance.flatMap { clearance in

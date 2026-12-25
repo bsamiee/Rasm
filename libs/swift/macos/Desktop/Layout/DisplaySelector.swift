@@ -1,8 +1,6 @@
 internal import Algorithms
 public import CoreGraphics
 internal import Encoding
-public import Foundation
-public import Tagged
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -43,13 +41,13 @@ public enum DisplayDirection: String, Hashable, Codable, Sendable, CaseIterable 
         case clockwise
     }
 
-    public func destination(from origin: DisplayFrame.ID, in displays: [DisplayFrame], order: Order = .clockwise, wraps: Bool = true) -> DisplayFrame? {
+    public func destination(from origin: Display.ID, in displays: [Display], order: Order = .clockwise, wraps: Bool = true) -> Display? {
         let usable = displays.filter(\.isUsable)
         switch self {
-        case .direction(let direction): return DisplayFrame.directionalTarget(from: origin, direction: direction, in: usable, wrap: wraps)
-        case .index(let slot): return slot > 0 && slot <= usable.count ? DisplayFrame.zOrdered(usable, bounds: \.bounds)[slot - 1] : nil
+        case .direction(let direction): return Display.directionalTarget(from: origin, direction: direction, in: usable, wrap: wraps)
+        case .index(let slot): return slot > 0 && slot <= usable.count ? Display.zOrdered(usable, bounds: \.bounds)[slot - 1] : nil
         case .next, .previous:
-            let ordered = order == .clockwise && usable.count > 2 ? DisplayFrame.clockwise(usable, bounds: \.bounds) : DisplayFrame.zOrdered(usable, bounds: \.bounds)
+            let ordered = order == .clockwise && usable.count > 2 ? Display.clockwise(usable, bounds: \.bounds) : Display.zOrdered(usable, bounds: \.bounds)
             return ordered.firstIndex { display in display.id == origin }.flatMap { index in
                 let next = index + (self == .next ? 1 : -1)
                 return ordered.indices.contains(next) ? ordered[next] : wraps ? (self == .next ? ordered.first : ordered.last) : nil
@@ -65,125 +63,9 @@ public enum DisplayOverlap: Equatable, Sendable {
     case disjoint
 }
 
-public struct PaddingInsets: Hashable, Codable, Sendable {
-    public static let zero = uniform(0)
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
-    public let top: Double
-    public let bottom: Double
-    public let left: Double
-    public let right: Double
-
-    public init(top: Double, bottom: Double, left: Double, right: Double) {
-        self.top = top
-        self.bottom = bottom
-        self.left = left
-        self.right = right
-    }
-
-    public static func uniform(_ inset: Double) -> Self { Self(top: inset, bottom: inset, left: inset, right: inset) }
-
-    func insetting(_ rect: CGRect, minimumSize: CGSize = .zero) -> CGRect {
-        CGRect(x: rect.minX + left, y: rect.minY + top, width: max(minimumSize.width, rect.width - left - right), height: max(minimumSize.height, rect.height - top - bottom))
-    }
-}
-
-public struct PaddingPolicy: Hashable, Codable, Sendable {
-    public static let standard = Self()
-
-    public let outer: PaddingInsets
-    public let externalBar: Double
-    public let windowGap: Double
-    public let ignoreNotch: Bool
-    public let minimumDiagonalInches: Double
-    public let stageManagerStrip: ClosedRange<Double>
-    public let skipInnerGapForCentering: Bool
-
-    public init(
-        outer: PaddingInsets = .zero, externalBar: Double = 0, windowGap: Double = 0, ignoreNotch: Bool = false, minimumDiagonalInches: Double = 0, stageManagerStrip: ClosedRange<Double> = 50...250,
-        skipInnerGapForCentering: Bool = true
-    ) {
-        self.outer = outer
-        self.externalBar = externalBar
-        self.windowGap = windowGap
-        self.ignoreNotch = ignoreNotch
-        self.minimumDiagonalInches = minimumDiagonalInches
-        self.stageManagerStrip = stageManagerStrip
-        self.skipInnerGapForCentering = skipInnerGapForCentering
-    }
-}
-
-public struct BezelRadii: Hashable, Codable, Sendable {
-    public static let zero = uniform(0)
-    public static let standardWindowCorner = 16.0
-
-    public let topLeading: Double
-    public let topTrailing: Double
-    public let bottomLeading: Double
-    public let bottomTrailing: Double
-
-    public init(topLeading: Double, topTrailing: Double, bottomLeading: Double, bottomTrailing: Double) {
-        (self.topLeading, self.topTrailing, self.bottomLeading, self.bottomTrailing) = (topLeading, topTrailing, bottomLeading, bottomTrailing)
-    }
-
-    public static func uniform(_ radius: Double) -> Self { Self(topLeading: radius, topTrailing: radius, bottomLeading: radius, bottomTrailing: radius) }
-}
-
-public struct DisplayFrame: Identifiable, Hashable, Codable, Sendable {
-    private enum CodingKeys: String, CodingKey {
-        case id
-        case uuid
-        case bounds
-        case usableBounds
-        case diagonalInches
-        case bezel = "bezelRadii"
-        case scale
-        case isMain
-        case isBuiltIn
-        case isAsleep
-        case isOnline
-        case rotation
-    }
-
-    public let id: Tagged<Self, UInt32>
-    public let uuid: UUID
-    public let bounds: CGRect
-    public let usableBounds: CGRect
-    public let diagonalInches: Double
-    private let bezel: BezelRadii?
-    public let scale: Double
-    public let isMain: Bool
-    public let isBuiltIn: Bool
-    public let isAsleep: Bool
-    public let isOnline: Bool
-    public let rotation: Double
-
-    public init(
-        id: ID, bounds: CGRect, uuid: UUID? = nil, usableBounds: CGRect? = nil, diagonalInches: Double = 0, bezelRadii: BezelRadii? = nil, scale: Double = 1, isMain: Bool = false,
-        isBuiltIn: Bool = false, isAsleep: Bool = false, isOnline: Bool = true, rotation: Double = 0
-    ) {
-        let raw = id.rawValue
-        self.id = id
-        self.uuid = uuid ?? UUID(uuid: (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, UInt8(raw >> 24), UInt8(raw >> 16 & 0xFF), UInt8(raw >> 8 & 0xFF), UInt8(raw & 0xFF)))
-        self.bounds = bounds
-        self.usableBounds = usableBounds ?? bounds
-        self.diagonalInches = diagonalInches
-        self.bezel = bezelRadii
-        self.scale = scale
-        self.isMain = isMain
-        self.isBuiltIn = isBuiltIn
-        self.isAsleep = isAsleep
-        self.isOnline = isOnline
-        self.rotation = rotation
-    }
-
-    public var isUsable: Bool { !isAsleep && isOnline && bounds.isFiniteNonEmpty }
-
-    public var bezelRadii: BezelRadii { bezel ?? .zero }
-
-    public var center: CGPoint { CGPoint(x: bounds.midX, y: bounds.midY) }
-}
-
-extension DisplayFrame {
+extension Display {
 
     // --- [ORDERING]
 
@@ -291,77 +173,5 @@ extension DisplayFrame {
     private static func nearest(to origin: CGRect, in displays: [Self]) -> Self? {
         let rank = { (display: Self) in (hypot(display.bounds.midX - origin.midX, display.bounds.midY - origin.midY), display.id) }
         return displays.min { lhs, rhs in rank(lhs) < rank(rhs) }
-    }
-
-    // --- [GEOMETRY]
-
-    public func paddedBounds(using policy: PaddingPolicy, stageManager: (edge: DisplayDirection, width: Double)? = nil) -> CGRect {
-        let base = policy.ignoreNotch ? bounds : usableBounds
-        let strip = { (side: DisplayDirection) -> Double in
-            stageManager.map { manager in manager.edge == side ? min(max(manager.width, policy.stageManagerStrip.lowerBound), policy.stageManagerStrip.upperBound) : 0 } ?? 0
-        }
-        return diagonalInches >= policy.minimumDiagonalInches
-            ? PaddingInsets(
-                top: policy.outer.top + policy.externalBar + strip(.up), bottom: policy.outer.bottom + strip(.down), left: policy.outer.left + strip(.left), right: policy.outer.right + strip(.right)
-            ).insetting(base) : base
-    }
-
-    public static func classifyOverlap(frame: CGRect, with bounds: CGRect) -> DisplayOverlap {
-        switch (bounds.contains(frame), frame.contains(bounds), frame.overlapArea(with: bounds) ?? 0) {
-        case (true, _, _): .inside
-        case (false, true, _): .contains
-        case (false, false, let area) where area > 0: .partial(area: area)
-        case (false, false, _): .disjoint
-        }
-    }
-
-    public static func normalizedRect(_ rect: CGRect, within bounds: CGRect) -> CGRect {
-        bounds.width > 0 && bounds.height > 0
-            ? CGRect(x: (rect.minX - bounds.minX) / bounds.width, y: (rect.minY - bounds.minY) / bounds.height, width: rect.width / bounds.width, height: rect.height / bounds.height) : .zero
-    }
-
-    public static func denormalizedRect(_ normalized: CGRect, within bounds: CGRect) -> CGRect {
-        CGRect(x: bounds.minX + normalized.minX * bounds.width, y: bounds.minY + normalized.minY * bounds.height, width: normalized.width * bounds.width, height: normalized.height * bounds.height)
-    }
-
-    public static func clampedRect(_ rect: CGRect, to bounds: CGRect, minSize: CGSize = .zero) -> CGRect {
-        let size = CGSize(width: min(bounds.width, max(minSize.width, rect.width)), height: min(bounds.height, max(minSize.height, rect.height)))
-        return CGRect(x: min(max(rect.minX, bounds.minX), bounds.maxX - size.width), y: min(max(rect.minY, bounds.minY), bounds.maxY - size.height), width: size.width, height: size.height)
-    }
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension CGRect {
-    public func parked(beyond edge: DisplayDirection, of bounds: CGRect, peek: CGFloat, avoiding others: [CGRect] = []) -> CGRect {
-        let place = { (side: DisplayDirection) -> CGRect in
-            let (rect, limit) = (facing(side), bounds.facing(side))
-            return CGRect(x: limit.maxX - peek, y: rect.minY, width: rect.width, height: rect.height).turned(side.outward.inverted())
-        }
-        let covered = { (rect: Self) -> Double in others.reduce(0) { area, other in area + (rect.overlapArea(with: other) ?? 0) } }
-        return ([edge] + DisplayDirection.allCases).map(place).min { lhs, rhs in covered(lhs) < covered(rhs) } ?? place(edge)
-    }
-
-    func facing(_ direction: DisplayDirection) -> CGRect { turned(direction.outward) }
-
-    fileprivate func turned(_ transform: CGAffineTransform) -> CGRect {
-        let (near, far, extent) = (origin.applying(transform), CGPoint(x: maxX, y: maxY).applying(transform), size.applying(transform))
-        return CGRect(x: min(near.x, far.x), y: min(near.y, far.y), width: abs(extent.width), height: abs(extent.height))
-    }
-
-    func overlap(_ other: CGRect, across direction: DisplayDirection) -> (shared: CGFloat, shorter: CGFloat) {
-        let (lhs, rhs) = (facing(direction), other.facing(direction))
-        return (min(lhs.maxY, rhs.maxY) - max(lhs.minY, rhs.minY), min(lhs.height, rhs.height))
-    }
-
-    fileprivate func overlapArea(with other: CGRect) -> Double? {
-        let shared = intersection(other)
-        return shared.isNull ? nil : Double(shared.width * shared.height)
-    }
-}
-
-extension Collection<Double> {
-    func stacked(from origin: Double = 0, gap: Double = 0) -> [(start: Double, length: Double)] {
-        zip(reductions(origin) { start, length in start + (length + gap) }, self).map { start, length in (start: start, length: length) }
     }
 }

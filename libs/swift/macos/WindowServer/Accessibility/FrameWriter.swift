@@ -16,12 +16,12 @@ package enum FrameWriteMode: Sendable {
     case sizeThenPosition
     case tripleSet
 
-    func attributes(from current: CGRect?, to target: CGRect, in workAreas: [DisplayFrame], tolerance: CGFloat) -> [NSAccessibility.Attribute] {
+    func attributes(from current: CGRect?, to target: CGRect, in displays: [Display], tolerance: CGFloat) -> [NSAccessibility.Attribute] {
         let excess = { (rect: CGRect, bounds: CGRect) -> CGFloat in
             max(0, bounds.minX - rect.minX) + max(0, rect.maxX - bounds.maxX) + max(0, bounds.minY - rect.minY) + max(0, rect.maxY - bounds.maxY)
         }
         let balance: CGFloat? = current.flatMap { (current: CGRect) -> CGFloat? in
-            DisplayFrame.greatestOverlap(for: current, in: workAreas).flatMap { (area: DisplayFrame) -> CGFloat? in
+            Display.greatestOverlap(for: current, in: displays).flatMap { (area: Display) -> CGFloat? in
                 area.bounds.contains(target) && area.usableBounds.insetBy(dx: -tolerance, dy: -tolerance).contains(current)
                     ? excess(CGRect(origin: target.origin, size: current.size), area.usableBounds) - excess(CGRect(origin: current.origin, size: target.size), area.usableBounds) : nil
             }
@@ -126,13 +126,13 @@ package final class FrameWriter: Sendable {
         }
     }
 
-    package func flush(in workAreas: [DisplayFrame]? = nil) async -> FrameWriteReport {
+    package func flush(in displays: [Display]? = nil) async -> FrameWriteReport {
         let drained = ledger.withLock { state in
             let taken = exchange(&state.pending, with: [:])
             state.writing.merge(taken.mapValues(\.generation)) { _, latest in latest }
             return taken
         }
-        let settled = await report(of: drained.values, workAreas: workAreas) { [self] pending in ledger.withLock { state in state.writing[pending.request.windowID] == pending.generation } }
+        let settled = await report(of: drained.values, displays: displays) { [self] pending in ledger.withLock { state in state.writing[pending.request.windowID] == pending.generation } }
         ledger.withLock { state in state.writing = state.writing.filter { windowID, generation in drained[windowID]?.generation != generation } }
         return settled
     }
@@ -140,11 +140,11 @@ package final class FrameWriter: Sendable {
     // --- [WRITES]
 
     package func write(
-        _ target: CGRect, to windowID: CGWindowID, pid: pid_t, mode: FrameWriteMode? = nil, workAreas: [DisplayFrame] = [], placement: WindowPlacement? = nil
+        _ target: CGRect, to windowID: CGWindowID, pid: pid_t, mode: FrameWriteMode? = nil, displays: [Display] = [], placement: WindowPlacement? = nil
     ) throws(WindowServerError) -> CGRect {
         let resolved = mode ?? policy.mode
         let before: CGRect? = resolved == .automatic ? try accessor.frame(windowID, pid) : nil
-        let attributes = resolved.attributes(from: before, to: target, in: workAreas, tolerance: policy.readBackTolerance)
+        let attributes = resolved.attributes(from: before, to: target, in: displays, tolerance: policy.readBackTolerance)
         let write = { (attribute: NSAccessibility.Attribute, frame: CGRect) throws(WindowServerError) -> Bool in
             try WindowServerError.catching { try Task.checkCancellation() }
             return switch Result(catching: { () throws(WindowServerError) in try self.accessor.writeFrameAttribute(attribute, .rect(frame), windowID, pid) }) {
@@ -185,13 +185,13 @@ package final class FrameWriter: Sendable {
         }
     }
 
-    package func apply(_ target: CGRect, to windowID: CGWindowID, pid: pid_t, workAreas: [DisplayFrame]? = nil) async -> (outcome: FrameWriteOutcome, restorationFailure: WindowServerError?) {
+    package func apply(_ target: CGRect, to windowID: CGWindowID, pid: pid_t, displays: [Display]? = nil) async -> (outcome: FrameWriteOutcome, restorationFailure: WindowServerError?) {
         let pending = Pending(request: FrameWriteRequest(windowID: windowID, pid: pid, targetFrame: target))
-        let settled = await report(of: [pending], workAreas: workAreas, held: { _ in true })
+        let settled = await report(of: [pending], displays: displays, held: { _ in true })
         return (settled.outcomes[windowID] ?? .skippedStale, settled.restorationFailures[pid])
     }
 
-    private func report(of requests: some Sequence<Pending>, workAreas: [DisplayFrame]?, held: @escaping @Sendable (Pending) -> Bool) async -> FrameWriteReport {
+    private func report(of requests: some Sequence<Pending>, displays: [Display]?, held: @escaping @Sendable (Pending) -> Bool) async -> FrameWriteReport {
         let ordered = requests.sorted { lhs, rhs in (rhs.request.lane, lhs.request.windowID) < (lhs.request.lane, rhs.request.windowID) }
         let local = ordered.filter { pending in pending.request.pid == getpid() }
         let own: [CGWindowID: FrameWriteOutcome] =
@@ -214,10 +214,10 @@ package final class FrameWriter: Sendable {
             }
         let claimed = own.merging(settle(ordered, held: held) { _ in nil }) { own, _ in own }
         let remote = ordered.filter { claimed[$0.request.windowID] == nil }
-        let areas: [DisplayFrame] =
-            switch workAreas {
+        let areas: [Display] =
+            switch displays {
             case let given?: given
-            case nil where remote.contains(where: { ($0.request.mode ?? policy.mode) == .automatic }): await Display.workAreas().map(\.displayFrame)
+            case nil where remote.contains(where: { ($0.request.mode ?? policy.mode) == .automatic }): await Display.screens()
             case nil: []
             }
         return await withTaskGroup(of: FrameWriteReport.self) { group in
@@ -229,14 +229,14 @@ package final class FrameWriter: Sendable {
         }
     }
 
-    private func write(_ batch: [Pending], of pid: pid_t, in workAreas: [DisplayFrame], held: @escaping @Sendable (Pending) -> Bool) async -> FrameWriteReport {
+    private func write(_ batch: [Pending], of pid: pid_t, in displays: [Display], held: @escaping @Sendable (Pending) -> Bool) async -> FrameWriteReport {
         let suspending = policy.suspendEnhancedUserInterface ? !(await isAssistiveTechnologyActive()) : false
         let written = await Result { () async throws(WindowServerError) -> FrameWriteReport in
             try await Self.turns.perform(for: pid, cancelled: WindowServerError(.cancelled)) { [self] () async throws(WindowServerError) -> FrameWriteReport in
                 try await accessor.perform(pid: pid, priority: .high) { [self] () throws(WindowServerError) -> FrameWriteReport in
                     let body = { [self] in
                         settle(batch, held: held) { request throws(WindowServerError) in
-                            try write(request.targetFrame, to: request.windowID, pid: pid, mode: request.mode, workAreas: workAreas, placement: request.placement)
+                            try write(request.targetFrame, to: request.windowID, pid: pid, mode: request.mode, displays: displays, placement: request.placement)
                         }
                     }
                     let enabled = try suspending && batch.contains(where: held) ? enhancedUserInterface(of: pid) : false

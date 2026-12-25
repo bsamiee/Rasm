@@ -9,10 +9,10 @@ internal import WindowServer
 
 enum FrameHistoryPolicy: Sendable {
     case record
-    case recordFrom([WindowSnapshot.ID: CGRect], on: DisplayFrame?)
+    case recordFrom([WindowSnapshot.ID: CGRect], on: Display?)
     case skip
 
-    fileprivate func origin(of window: WindowSnapshot) -> (frame: CGRect, display: DisplayFrame?)? {
+    fileprivate func origin(of window: WindowSnapshot) -> (frame: CGRect, display: Display?)? {
         switch self {
         case .record: (window.frame, nil)
         case .recordFrom(let origins, let display): origins[window.id].map { ($0, display) }
@@ -116,7 +116,7 @@ extension DesktopState {
 
     // --- [FRAMES]
 
-    func frame(of command: WindowCommand, for window: WindowSnapshot, on display: DisplayFrame) -> CGRect? {
+    func frame(of command: WindowCommand, for window: WindowSnapshot, on display: Display) -> CGRect? {
         switch command {
         case .place, .custom, .snapEdge, .initial: placement(of: command, for: window, on: display)?.frame
         case .zone, .zoneSpan: zoneSelection(command, on: display)?.frame
@@ -130,7 +130,7 @@ extension DesktopState {
         }
     }
 
-    private func placement(of command: WindowCommand, for window: WindowSnapshot, on display: DisplayFrame) -> WindowPlacement? {
+    private func placement(of command: WindowCommand, for window: WindowSnapshot, on display: Display) -> WindowPlacement? {
         switch command {
         case .place(let action): placement(of: action, for: window, on: display)
         case .custom(_, let custom): placement(of: .custom(placement: custom), for: window, on: display)
@@ -140,21 +140,21 @@ extension DesktopState {
         }
     }
 
-    func placement(of action: WindowAction, for window: WindowSnapshot, on display: DisplayFrame) -> WindowPlacement? {
+    func placement(of action: WindowAction, for window: WindowSnapshot, on display: Display) -> WindowPlacement? {
         let placed: WindowAction = action == .fill(avoiding: []) ? .fill(avoiding: neighbors(on: display, in: window.spaceID).filter { other in other.id != window.id }.map(\.frame)) : action
         return WindowPlacement.resolve(
             placed, inWorkArea: display.paddedBounds(using: policy.padding), currentFrame: window.frame, initialFrame: ledger.initialFrame(for: window.id, mappedTo: display), padding: policy.padding,
             minimumSize: policy.minimumWindowSize)
     }
 
-    mutating func place(_ id: WindowSnapshot.ID, at placement: WindowPlacement, on display: DisplayFrame, history: FrameHistoryPolicy = .record) -> [DesktopEffect] {
+    mutating func place(_ id: WindowSnapshot.ID, at placement: WindowPlacement, on display: Display, history: FrameHistoryPolicy = .record) -> [DesktopEffect] {
         let before = windows[id]
         let moved = move(id, to: placement.frame, on: display, history: history, placement: placement)
         return written([moved], affecting: before == windows[id] ? [] : [id])
     }
 
     mutating func commitFrames(
-        _ frames: [WindowSnapshot.ID: CGRect], on display: DisplayFrame? = nil, history: FrameHistoryPolicy = .record, reasserting forced: Set<WindowSnapshot.ID> = [],
+        _ frames: [WindowSnapshot.ID: CGRect], on display: Display? = nil, history: FrameHistoryPolicy = .record, reasserting forced: Set<WindowSnapshot.ID> = [],
         accepting fit: (WindowSnapshot.ID, CGRect) -> WindowPlacement? = { _, _ in nil }
     ) -> [DesktopEffect] {
         let moved = frames.sorted { lhs, rhs in lhs.key < rhs.key }.map { id, frame in
@@ -166,11 +166,11 @@ extension DesktopState {
     }
 
     mutating func move(
-        _ id: WindowSnapshot.ID, to frame: CGRect, on display: DisplayFrame? = nil, space: Tagged<Space, UInt64>? = nil, lane: WriteLane = .ordinary, history: FrameHistoryPolicy = .skip,
+        _ id: WindowSnapshot.ID, to frame: CGRect, on display: Display? = nil, space: Tagged<Space, UInt64>? = nil, lane: WriteLane = .ordinary, history: FrameHistoryPolicy = .skip,
         placement: WindowPlacement? = nil, reasserting: Bool = false
     ) -> FrameWriteRequest? {
         (frame.isFiniteNonEmpty ? windows[id] : nil).flatMap { (window: WindowSnapshot) -> FrameWriteRequest? in
-            let target = display ?? (frame == window.frame ? nil : DisplayFrame.greatestOverlap(for: frame, in: displays, preferring: window.displayID))
+            let target = display ?? (frame == window.frame ? nil : Display.greatestOverlap(for: frame, in: displays, preferring: window.displayID))
             switch history.origin(of: window) {
             case let origin?: saveFrameHistory(frame, after: origin.frame, for: window, on: origin.display)
             case nil: ()
@@ -180,11 +180,11 @@ extension DesktopState {
         }
     }
 
-    mutating func saveFrameHistory(_ frame: CGRect, after origin: CGRect?, for window: WindowSnapshot, on source: DisplayFrame? = nil) {
+    mutating func saveFrameHistory(_ frame: CGRect, after origin: CGRect?, for window: WindowSnapshot, on source: Display? = nil) {
         let display =
             source
             ?? origin.flatMap { origin in
-                origin == window.frame ? self.display(for: window) : DisplayFrame.greatestOverlap(for: origin, in: displays, preferring: window.displayID) ?? self.display(for: window)
+                origin == window.frame ? self.display(for: window) : Display.greatestOverlap(for: origin, in: displays, preferring: window.displayID) ?? self.display(for: window)
             }
         ledger = display.flatMap { source in origin.map { ledger.recording(frame, previousFrame: $0, for: window.id, in: source) } } ?? ledger
     }
@@ -210,7 +210,7 @@ extension DesktopState {
             ledger.settle(request.targetFrame, for: id, applied: achieved, previousFrame: prior?.frame, restoring: preceding.flatMap { previous.ledger.entries[$0.id] })
             switch (achieved, prior) {
             case (let frame?, _) where frame != current.frame:
-                let display = DisplayFrame.greatestOverlap(for: frame, in: displays, preferring: current.displayID) ?? self.display(for: current)
+                let display = Display.greatestOverlap(for: frame, in: displays, preferring: current.displayID) ?? self.display(for: current)
                 let space = display?.id == current.displayID ? current.spaceID : nil
                 windows[id] = positioning(current, at: frame, on: display, in: space, from: prior ?? current)
             case (nil, let source?): windows[id] = positioning(current, at: source.frame, on: nil, in: nil, from: source)
@@ -242,7 +242,7 @@ extension DesktopState {
 
     private mutating func confirmTransfer(of target: WindowSnapshot, observed: WindowRecord?) -> WindowServerError? {
         let id = target.id
-        let match = observed.flatMap { record in DisplayFrame.greatestOverlap(for: record.bounds, in: displays, preferring: windows[id]?.displayID) }
+        let match = observed.flatMap { record in Display.greatestOverlap(for: record.bounds, in: displays, preferring: windows[id]?.displayID) }
         switch (observed, match, observed?.spaceIDs.first) {
         case (let record?, let screen?, let first?) where record.ownerPID == target.pid && record.bounds.isFiniteNonEmpty:
             let reached = record.spaceIDs.contains(target.spaceID.rawValue)
@@ -262,7 +262,7 @@ extension DesktopState {
         }
     }
 
-    private func positioning(_ window: WindowSnapshot, at frame: CGRect, on display: DisplayFrame?, in space: Tagged<Space, UInt64>?, from origin: WindowSnapshot) -> WindowSnapshot {
+    private func positioning(_ window: WindowSnapshot, at frame: CGRect, on display: Display?, in space: Tagged<Space, UInt64>?, from origin: WindowSnapshot) -> WindowSnapshot {
         window.with { moved in
             moved.spaceID = space ?? display.flatMap { target in target.id == origin.displayID ? nil : activeSpaceByDisplay[target.uuid] } ?? origin.spaceID
             moved.displayID = display?.id ?? origin.displayID
@@ -305,11 +305,9 @@ extension DesktopState {
 
     // --- [WINDOWS]
 
-    func locate(_ target: WindowTarget) -> (window: WindowSnapshot, display: DisplayFrame)? {
-        resolveWindow(for: target).flatMap { window in display(for: window).map { display in (window, display) } }
-    }
+    func locate(_ target: WindowTarget) -> (window: WindowSnapshot, display: Display)? { resolveWindow(for: target).flatMap { window in display(for: window).map { display in (window, display) } } }
 
-    private func neighbors(on display: DisplayFrame, in space: Tagged<Space, UInt64>) -> [WindowSnapshot] {
+    private func neighbors(on display: Display, in space: Tagged<Space, UInt64>) -> [WindowSnapshot] {
         projectedWindows { window in window.displayID == display.id && window.spaceID == space && !window.isFullscreen && stash.entries[window.id] == nil }
     }
 }

@@ -71,7 +71,7 @@ public struct EdgeSnapPolicy: Hashable, Codable, Sendable {
 }
 
 public struct EdgeSnapState: Hashable, Sendable {
-    public let displayID: DisplayFrame.ID
+    public let displayID: Display.ID
     public let region: CGRect
     public let previewFrame: CGRect
     public let activeEdge: DisplayDirection
@@ -79,8 +79,7 @@ public struct EdgeSnapState: Hashable, Sendable {
     public var action: WindowAction { .region(rect: region) }
 
     public static func resolve(
-        cursor: CGPoint, on display: DisplayFrame, mode: SnapMode = .edgeAndCorner, velocity: CGVector = .zero, otherDisplays: [DisplayFrame] = [], previous: Self? = nil,
-        policy: EdgeSnapPolicy = .standard
+        cursor: CGPoint, on display: Display, mode: SnapMode = .edgeAndCorner, velocity: CGVector = .zero, otherDisplays: [Display] = [], previous: Self? = nil, policy: EdgeSnapPolicy = .standard
     ) -> Self? {
         let (bounds, usable) = (display.bounds, display.usableBounds)
         let normalized = CGPoint(x: min(max((cursor.x - usable.minX) / usable.width, 0), 1), y: min(max((cursor.y - usable.minY) / usable.height, 0), 1))

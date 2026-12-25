@@ -238,7 +238,7 @@ struct TilingZoneStashWorkspaceTests {
         _ = state.reduce(.windowObserved(newBrowser))
         expectNoDifference(state.windows[3]?.frame, state.windows[1]?.frame)
 
-        let shrunkDisplay = DisplayFrame(
+        let shrunkDisplay = Display(
             id: 1, bounds: CGRect(x: 0, y: 0, width: 1_280, height: 800), uuid: DesktopFixtures.primaryUUID, usableBounds: CGRect(x: 0, y: 40, width: 1_280, height: 760), isMain: true)
         let repositionEffects = state.reduce(.displaysChanged(displays: [shrunkDisplay], activeDisplayID: 1, spacesByDisplay: [DesktopFixtures.primaryUUID: 10]))
         #expect(repositionEffects.contains { effect in effect.is(\.writeFrames) })

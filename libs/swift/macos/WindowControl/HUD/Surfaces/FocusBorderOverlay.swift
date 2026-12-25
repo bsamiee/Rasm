@@ -144,7 +144,7 @@ public struct FocusBorderConfiguration: Codable, Equatable, Sendable {
     private let makeShaderPanel: (SurfaceTransitionConfiguration, NSWindow.SharingType) -> SurfacePanel<FocusBorderShaderView?>
     private var panel: SurfacePanel<FocusBorderShaderView?>?
     private var surface: OverlaySurface?
-    private var surfaceDisplay: DisplayFrame.ID?
+    private var surfaceDisplay: Display.ID?
     private var target: (window: WindowSnapshot, connection: ServerConnection?, accent: PerceptualColor?)?
     private var appearanceObservers: [NotificationCenter.ObservationToken] = []
 

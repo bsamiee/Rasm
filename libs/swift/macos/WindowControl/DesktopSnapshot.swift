@@ -15,8 +15,8 @@ public struct DesktopSnapshot: Codable, Equatable, Sendable {
         case swiping
     }
 
-    public let displays: [DisplayFrame]
-    public let activeDisplayID: DisplayFrame.ID?
+    public let displays: [Display]
+    public let activeDisplayID: Display.ID?
     public let activeSpaceID: Tagged<Space, UInt64>?
     public let windows: [WindowSnapshot]
     public let focusedWindowID: WindowSnapshot.ID?

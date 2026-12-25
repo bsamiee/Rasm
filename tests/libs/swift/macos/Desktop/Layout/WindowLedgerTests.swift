@@ -11,8 +11,8 @@ struct WindowLedgerTests {
     // --- [HISTORY]
 
     @Test func preservesInitialFrameAcrossDisplayRetargetingAndUndoRedo() {
-        let displayA = DisplayFrame(id: 1, bounds: CGRect(x: 0, y: 0, width: 1000, height: 1000))
-        let displayB = DisplayFrame(id: 2, bounds: CGRect(x: 1000, y: 0, width: 2000, height: 1000))
+        let displayA = Display(id: 1, bounds: CGRect(x: 0, y: 0, width: 1000, height: 1000))
+        let displayB = Display(id: 2, bounds: CGRect(x: 1000, y: 0, width: 2000, height: 1000))
         let ledger = WindowLedger<Int>().recording(CGRect(x: 0, y: 0, width: 500, height: 1000), previousFrame: CGRect(x: 100, y: 100, width: 400, height: 500), for: 7, in: displayA)
         expectNoDifference(ledger.initialFrame(for: 7, mappedTo: displayB), CGRect(x: 1200, y: 100, width: 800, height: 500))
 
@@ -23,7 +23,7 @@ struct WindowLedgerTests {
     }
 
     @Test func historyDiscardsOldestUndoWhenPolicyCapacityIsReached() {
-        let display = DisplayFrame(id: 1, bounds: CGRect(x: 0, y: 0, width: 1000, height: 800))
+        let display = Display(id: 1, bounds: CGRect(x: 0, y: 0, width: 1000, height: 800))
         let a = CGRect(x: 10, y: 20, width: 300, height: 400)
         let b = CGRect(x: 100, y: 20, width: 300, height: 400)
         let c = CGRect(x: 200, y: 20, width: 300, height: 400)
@@ -41,7 +41,7 @@ struct WindowLedgerTests {
     // --- [STASHING]
 
     @Test func evictsOverlappingStash() {
-        let displayA = DisplayFrame(id: 1, bounds: CGRect(x: 0, y: 0, width: 1000, height: 1000))
+        let displayA = Display(id: 1, bounds: CGRect(x: 0, y: 0, width: 1000, height: 1000))
         let stash = StashLedger<Int>().stashing(1, edge: .left, restoredFrame: CGRect(x: 0, y: 0, width: 400, height: 400), on: displayA, peekSize: 24).ledger.stashing(
             2, edge: .left, restoredFrame: CGRect(x: 0, y: 100, width: 400, height: 400), on: displayA, peekSize: 24
         ).ledger
@@ -57,7 +57,7 @@ struct WindowLedgerTests {
     ]
 
     @Test(arguments: Self.edgeGapCases) func stashesOnOneEdgeRequireActualEdgeGap(edge: DisplayDirection, existing: CGRect, tooClose: CGRect, enough: CGRect) {
-        let display = DisplayFrame(id: 1, bounds: CGRect(x: 0, y: 0, width: 1000, height: 1000))
+        let display = Display(id: 1, bounds: CGRect(x: 0, y: 0, width: 1000, height: 1000))
         let stash = StashLedger<Int>().stashing(1, edge: edge, restoredFrame: existing, on: display).ledger
         let evicting = stash.stashing(2, edge: edge, restoredFrame: tooClose, on: display)
         let coexisting = stash.stashing(2, edge: edge, restoredFrame: enough, on: display)
@@ -68,7 +68,7 @@ struct WindowLedgerTests {
     }
 
     @Test func zeroCoexistenceGapAllowsTouchingEdgesButRejectsOverlap() {
-        let display = DisplayFrame(id: 1, bounds: CGRect(x: 0, y: 0, width: 1000, height: 1000))
+        let display = Display(id: 1, bounds: CGRect(x: 0, y: 0, width: 1000, height: 1000))
         let policy = StashPolicy(coexistenceGap: 0)
         let existing = CGRect(x: 0, y: 50, width: 200, height: 250)
         let stash = StashLedger<Int>().stashing(1, edge: .left, restoredFrame: existing, on: display, policy: policy).ledger
@@ -81,8 +81,8 @@ struct WindowLedgerTests {
     }
 
     @Test func restashingDoesNotEvictSameWindowOrStashesOnOtherDisplaysAndEdges() {
-        let a = DisplayFrame(id: 1, bounds: CGRect(x: 0, y: 0, width: 1000, height: 800))
-        let b = DisplayFrame(id: 2, bounds: CGRect(x: 1000, y: 0, width: 1000, height: 800))
+        let a = Display(id: 1, bounds: CGRect(x: 0, y: 0, width: 1000, height: 800))
+        let b = Display(id: 2, bounds: CGRect(x: 1000, y: 0, width: 1000, height: 800))
         let frame = CGRect(x: 0, y: 0, width: 400, height: 300)
         let stash = StashLedger<Int>().stashing(1, edge: .left, restoredFrame: frame, on: a).ledger.stashing(2, edge: .right, restoredFrame: frame, on: a).ledger.stashing(
             3, edge: .left, restoredFrame: frame, on: b
@@ -93,26 +93,26 @@ struct WindowLedgerTests {
     }
 
     @Test func stashClampsPerpendicularOriginAfterDisplayShrinksAndUsesPolicyPeek() {
-        let display = DisplayFrame(id: 1, bounds: CGRect(x: 0, y: 0, width: 1000, height: 1000))
+        let display = Display(id: 1, bounds: CGRect(x: 0, y: 0, width: 1000, height: 1000))
         let resized = CGRect(x: 100, y: 50, width: 500, height: 400)
         let policy = StashPolicy(peekWidth: 30)
         let vertical = StashLedger<Int>().stashing(1, edge: .left, restoredFrame: CGRect(x: 0, y: 500, width: 200, height: 150), on: display, policy: policy).ledger
         let horizontal = StashLedger<Int>().stashing(2, edge: .down, restoredFrame: CGRect(x: 0, y: 500, width: 200, height: 150), on: display, policy: policy).ledger
         expectNoDifference(vertical.stashedFrame(for: 1, in: resized, policy: policy), CGRect(x: -70, y: 300, width: 200, height: 150))
         expectNoDifference(horizontal.stashedFrame(for: 2, in: resized, policy: policy), CGRect(x: 100, y: 420, width: 200, height: 150))
-        let afterResize = vertical.stashing(3, edge: .left, restoredFrame: CGRect(x: 100, y: 140, width: 200, height: 150), on: DisplayFrame(id: display.id, bounds: resized), policy: policy)
+        let afterResize = vertical.stashing(3, edge: .left, restoredFrame: CGRect(x: 100, y: 140, width: 200, height: 150), on: Display(id: display.id, bounds: resized), policy: policy)
         expectNoDifference(Set(afterResize.evicted.keys), [1])
         expectNoDifference(Set(afterResize.ledger.entries.keys), [3])
     }
 
     @Test func stashPeekCannotExceedWindowExtent() {
-        let display = DisplayFrame(id: 1, bounds: CGRect(x: 0, y: 0, width: 1000, height: 800))
+        let display = Display(id: 1, bounds: CGRect(x: 0, y: 0, width: 1000, height: 800))
         let stash = StashLedger<Int>().stashing(1, edge: .left, restoredFrame: CGRect(x: 100, y: 100, width: 12, height: 50), on: display).ledger
         expectNoDifference(stash.stashedFrame(for: 1, in: display.bounds), CGRect(x: 0, y: 100, width: 12, height: 50))
     }
 
     @Test func hoveringRevealsAndLeavingHysteresisHidesStashedWindow() {
-        let display = DisplayFrame(id: 1, bounds: CGRect(x: 0, y: 0, width: 1000, height: 800))
+        let display = Display(id: 1, bounds: CGRect(x: 0, y: 0, width: 1000, height: 800))
         let policy = StashPolicy(revealHysteresis: 10)
         let stash = StashLedger<Int>().stashing(1, edge: .right, restoredFrame: CGRect(x: 100, y: 100, width: 100, height: 200), on: display, policy: policy).ledger
         let revealed = stash.updatingReveal(for: 1, cursor: CGPoint(x: 980, y: 200), in: display.bounds, policy: policy)
@@ -124,8 +124,8 @@ struct WindowLedgerTests {
     }
 
     @Test func explicitRevealAndReanchoringPreserveRestoredGeometry() {
-        let a = DisplayFrame(id: 1, bounds: CGRect(x: 0, y: 0, width: 1000, height: 800))
-        let b = DisplayFrame(id: 2, bounds: CGRect(x: 1000, y: 0, width: 800, height: 600))
+        let a = Display(id: 1, bounds: CGRect(x: 0, y: 0, width: 1000, height: 800))
+        let b = Display(id: 2, bounds: CGRect(x: 1000, y: 0, width: 800, height: 600))
         let restored = CGRect(x: 1100, y: 80, width: 300, height: 250)
         let hidden = StashLedger<Int>().stashing(1, edge: .right, restoredFrame: CGRect(x: 50, y: 50, width: 300, height: 250), on: a).ledger
         let revealed = hidden.settingRevealed(true, for: 1).reanchoring(1, to: b, frame: restored)

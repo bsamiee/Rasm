@@ -40,7 +40,7 @@ public struct WindowLedger<WindowID: Hashable & Sendable>: Hashable, Sendable {
         (self.entries, self.undoDepth) = (entries.mapValues { entry in entry.keeping(depth) }, depth)
     }
 
-    public consuming func recording(_ frame: CGRect, previousFrame: CGRect?, for windowID: WindowID, in display: DisplayFrame) -> Self {
+    public consuming func recording(_ frame: CGRect, previousFrame: CGRect?, for windowID: WindowID, in display: Display) -> Self {
         switch previousFrame {
         case let previous? where previous == frame: ()
         case .some, nil:
@@ -76,10 +76,10 @@ public struct WindowLedger<WindowID: Hashable & Sendable>: Hashable, Sendable {
         return self
     }
 
-    public func initialFrame(for windowID: WindowID, mappedTo display: DisplayFrame) -> CGRect? {
+    public func initialFrame(for windowID: WindowID, mappedTo display: Display) -> CGRect? {
         entries[windowID].flatMap { entry in
             entry.initialDisplayBounds.isFiniteNonEmpty && display.usableBounds.isFiniteNonEmpty
-                ? DisplayFrame.denormalizedRect(DisplayFrame.normalizedRect(entry.initialFrame, within: entry.initialDisplayBounds), within: display.usableBounds) : nil
+                ? entry.initialFrame.normalized(in: entry.initialDisplayBounds).denormalized(in: display.usableBounds) : nil
         }
     }
 }

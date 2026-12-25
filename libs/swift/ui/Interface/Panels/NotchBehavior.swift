@@ -220,10 +220,10 @@ public struct NotchBehaviorState: Equatable, Sendable {
     public var transitionGeneration: UInt64 { state.transitionGeneration }
 
     public static func defaultMenuBarClearance(on screen: NSScreen) -> MenuBarClearance? {
-        screen.workArea().map { area in
+        screen.display().map { display in
             MenuBarClearance(
-                displayID: area.id, menuBarHeight: max(area.safeAreaInsets.top, area.frame.maxY - screen.visibleFrame.maxY, NotchGeometry.defaultMenuBarHeight), leftOccupiedMaxX: area.bounds.minX,
-                rightOccupiedMinX: area.bounds.maxX, notch: area.notchRect.map { $0.minX..<$0.maxX })
+                displayID: display.id.rawValue, menuBarHeight: max(display.safeAreaInsets.top, screen.frame.maxY - screen.visibleFrame.maxY, NotchGeometry.defaultMenuBarHeight),
+                leftOccupiedMaxX: display.bounds.minX, rightOccupiedMinX: display.bounds.maxX, notch: display.notch.map { $0.minX..<$0.maxX })
         }
     }
 
@@ -275,7 +275,7 @@ public struct NotchBehaviorState: Equatable, Sendable {
         displayTask =
             displayTask
             ?? {
-                switch Result(catching: Desktop.Display.changes) {
+                switch Result(catching: Desktop.Display.reconfigurations) {
                 case .success(let stream):
                     lastDisplayError = nil
                     return Task { @MainActor [weak self] in await stream.forEach { _ in self?.refreshDisplayGeometry() } }

@@ -20,9 +20,9 @@ extension DesktopState {
 
     mutating func stashWindow(_ target: WindowTarget, at edge: DisplayDirection) -> [DesktopEffect] {
         let destination = resolveWindow(for: target).flatMap { window in
-            (DisplayFrame.outerEdgeDisplay(for: edge, in: displays, from: window.displayID) ?? display(for: window)).map { display in (window, display) }
+            (Display.outerEdgeDisplay(for: edge, in: displays, from: window.displayID) ?? display(for: window)).map { display in (window, display) }
         }
-        return destination.map { (window: WindowSnapshot, display: DisplayFrame) -> [DesktopEffect] in
+        return destination.map { (window: WindowSnapshot, display: Display) -> [DesktopEffect] in
             switch self.display(for: window).flatMap({ source in activeSpaceByDisplay[source.uuid] }) {
             case let space? where space != window.spaceID:
                 deferredStashEdges[window.id] = edge
@@ -85,7 +85,7 @@ extension DesktopState {
 
     mutating func park(_ id: WindowSnapshot.ID, lane: WriteLane) -> FrameWriteRequest? { stashPlacement(id).flatMap { placement in move(id, to: placement.frame, on: placement.display, lane: lane) } }
 
-    private func stashPlacement(_ id: WindowSnapshot.ID) -> (display: DisplayFrame, frame: CGRect, revealed: Bool)? {
+    private func stashPlacement(_ id: WindowSnapshot.ID) -> (display: Display, frame: CGRect, revealed: Bool)? {
         switch (stash.entries[id], windows[id]) {
         case (let entry?, let window?):
             (display(id: entry.displayID) ?? display(for: window)).flatMap { display in

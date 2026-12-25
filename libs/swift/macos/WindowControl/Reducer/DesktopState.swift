@@ -71,7 +71,7 @@ enum DesktopEvent: Equatable, Sendable {
     case keyboardLayoutChanged
     case frontmostChanged(pid_t?)
     case focusObserved(WindowSnapshot.ID?)
-    case displaysChanged(displays: [DisplayFrame], activeDisplayID: DisplayFrame.ID?, spacesByDisplay: [UUID: Tagged<Space, UInt64>], managed: Set<ZoneSurfaceKey> = [])
+    case displaysChanged(displays: [Display], activeDisplayID: Display.ID?, spacesByDisplay: [UUID: Tagged<Space, UInt64>], managed: Set<ZoneSurfaceKey> = [])
     case cooperativeResize(windowID: WindowSnapshot.ID, proposedFrame: CGRect)
     case switcherInteraction(session: UInt64, action: SwitcherInteraction)
     case stripMotionTick(workspace: LogicalWorkspaceKey, motion: StripMotion, elapsed: Double)
@@ -113,7 +113,7 @@ enum DesktopEvent: Equatable, Sendable {
     case hideZoneEditor
     case presentWorkspaceCapture(DesktopCaptureEditorModel<WindowSnapshot.ID>)
     case hideWorkspaceCapture
-    case flashToast(title: String, subtitle: String?, displayID: DisplayFrame.ID?)
+    case flashToast(title: String, subtitle: String?, displayID: Display.ID?)
     case launchTarget(target: WorkspaceLaunchTarget, bundleID: String)
     case scheduleWorkspacePlacementExpiry(revision: UInt64, delay: Duration)
     case persistWorkspaceLayout(WorkspaceLayoutSnapshot)
@@ -131,7 +131,7 @@ public struct WindowSnapshot: Identifiable, Hashable, Codable, Sendable {
     public let appName: String
     public internal(set) var title: String
     public internal(set) var frame: CGRect
-    public internal(set) var displayID: DisplayFrame.ID
+    public internal(set) var displayID: Display.ID
     public internal(set) var spaceID: Tagged<Space, UInt64>
     public internal(set) var nativeMembershipConfirmed = true
     public internal(set) var role: String?
@@ -161,7 +161,7 @@ public struct WindowSnapshot: Identifiable, Hashable, Codable, Sendable {
 
 struct ZoneEditState: Equatable, Sendable {
     let surface: ZoneSurfaceKey
-    let displayID: DisplayFrame.ID
+    let displayID: Display.ID
     let displayBounds: CGRect
     let layout: ZoneLayout
     var selectedZoneIndices: Set<Int> = []
@@ -285,8 +285,8 @@ public struct DesktopPolicy: Hashable, Codable, Sendable {
 }
 
 struct DesktopState: Equatable, Sendable {
-    var displays: [DisplayFrame] = []
-    var activeDisplayID: DisplayFrame.ID?
+    var displays: [Display] = []
+    var activeDisplayID: Display.ID?
     var managedSurfaces: Set<ZoneSurfaceKey> = []
     var activeSpaceByDisplay: [UUID: Tagged<Space, UInt64>] = [:]
     var windows: [WindowSnapshot.ID: WindowSnapshot] = [:]
@@ -343,19 +343,19 @@ struct DesktopState: Equatable, Sendable {
 
     // --- [DISPLAYS]
 
-    var activeDisplay: DisplayFrame? { activeDisplayID.flatMap(display(id:)) ?? displays.first(where: \.isMain) ?? displays.first }
+    var activeDisplay: Display? { activeDisplayID.flatMap(display(id:)) ?? displays.first(where: \.isMain) ?? displays.first }
 
     var activeSpaceID: Tagged<Space, UInt64>? { activeDisplay.flatMap { display in activeSpaceByDisplay[display.uuid] } }
 
-    func display(id: DisplayFrame.ID) -> DisplayFrame? { displays.first { display in display.id == id } }
+    func display(id: Display.ID) -> Display? { displays.first { display in display.id == id } }
 
-    func display(uuid: UUID) -> DisplayFrame? { displays.first { display in display.uuid == uuid } }
+    func display(uuid: UUID) -> Display? { displays.first { display in display.uuid == uuid } }
 
-    func display(containing point: CGPoint) -> DisplayFrame? { DisplayFrame.containing(point, in: displays) ?? activeDisplay }
+    func display(containing point: CGPoint) -> Display? { Display.containing(point, in: displays) ?? activeDisplay }
 
-    func display(for window: WindowSnapshot) -> DisplayFrame? { display(id: window.displayID) ?? DisplayFrame.greatestOverlap(for: window.frame, in: displays) ?? activeDisplay }
+    func display(for window: WindowSnapshot) -> Display? { display(id: window.displayID) ?? Display.greatestOverlap(for: window.frame, in: displays) ?? activeDisplay }
 
-    func surfaceKey(for display: DisplayFrame) -> ZoneSurfaceKey { ZoneSurfaceKey(displayUUID: display.uuid, spaceID: activeSpaceByDisplay[display.uuid] ?? 0) }
+    func surfaceKey(for display: Display) -> ZoneSurfaceKey { ZoneSurfaceKey(displayUUID: display.uuid, spaceID: activeSpaceByDisplay[display.uuid] ?? 0) }
 
     // --- [WINDOWS]
 

@@ -34,7 +34,7 @@ public struct LoginSession: Codable, Equatable, Sendable {
     public static func current() -> Self {
         let session = CGSessionCopyCurrentDictionary() as? [String: Any]
         let displays: [CGDirectDisplayID] =
-            switch Result(catching: { () throws(DesktopError) in try Display.ids(.online) }) {
+            switch Result(catching: { () throws(DesktopError) in try Display.ids(.online).map(\.rawValue) }) {
             case .success(let ids): ids
             case .failure: [CGMainDisplayID()]
             }
@@ -50,7 +50,7 @@ public struct LoginSession: Codable, Equatable, Sendable {
     }
 
     public static func systemEvents() throws(DesktopError) -> some AsyncSequence<Void, Never> & Sendable {
-        let displays = try Display.changes()
+        let displays = try Display.reconfigurations()
         let workspace = NSWorkspace.shared.notificationCenter
         let activity = workspace.stream { center, changed in
             [

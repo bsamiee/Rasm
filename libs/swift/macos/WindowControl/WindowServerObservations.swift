@@ -105,7 +105,7 @@ extension WindowServerSession {
         let filter = state.settings.input.windows
         let processName = filter.excludedProcessNames.isEmpty ? nil : application?.localizedName ?? ServerConnection.processDisplayName(of: record.ownerPID)
         let managed = record.ownerPID != ProcessInfo.processInfo.processIdentifier && filter.matches(record, processName: processName)
-        let display = managed ? DisplayFrame.greatestOverlap(for: record.bounds, in: state.displays) ?? state.activeDisplay : nil
+        let display = managed ? Display.greatestOverlap(for: record.bounds, in: state.displays) ?? state.activeDisplay : nil
         return display.map { display in
             let id = WindowSnapshot.ID(rawValue: record.id)
             let prior = state.windows[id].flatMap { known in known.pid == record.ownerPID && (known.process == nil || identity?.process == nil || known.process == identity?.process) ? known : nil }

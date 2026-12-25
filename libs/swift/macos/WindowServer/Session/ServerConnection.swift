@@ -637,7 +637,7 @@ enum SkyLightRegistry {
         let dock = Set(NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.dock").map(\.processIdentifier))
         let windowManager = Set(NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.WindowManager").map(\.processIdentifier))
         let displays: [CGRect] =
-            switch Result(catching: { () throws(DesktopError) in try Display.ids(.online).map(CGDisplayBounds) }) {
+            switch Result(catching: { () throws(DesktopError) in try Display.ids(.online).map { id in CGDisplayBounds(id.rawValue) } }) {
             case .success(let bounds): bounds
             case .failure: []
             }

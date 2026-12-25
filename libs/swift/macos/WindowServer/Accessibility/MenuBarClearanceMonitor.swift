@@ -37,8 +37,8 @@ package final class MenuBarClearanceMonitor: Sendable {
     @discardableResult package func refresh() async -> [MenuBarClearance] {
         let (geometry, owner) = await MainActor.run {
             (
-                Display.workAreas().map { area in
-                    Geometry(id: area.id, bar: area.bounds.divided(atDistance: max(0, area.usableBounds.minY - area.bounds.minY), from: .minYEdge).slice, notch: area.notchRect)
+                Display.screens().map { area in
+                    Geometry(id: area.id.rawValue, bar: area.bounds.divided(atDistance: max(0, area.usableBounds.minY - area.bounds.minY), from: .minYEdge).slice, notch: area.notch)
                 }.sorted { first, second in first.id < second.id }, NSWorkspace.shared.menuBarOwningApplication?.processIdentifier
             )
         }
@@ -49,7 +49,7 @@ package final class MenuBarClearanceMonitor: Sendable {
     }
 
     @discardableResult package func refresh(displayID: CGDirectDisplayID, displayBounds: CGRect, menuBarHeight: CGFloat, frontmostPID: pid_t?) async -> MenuBarClearance {
-        let notch = await MainActor.run { Display.workAreas().first { area in area.id == displayID }?.notchRect }
+        let notch = await MainActor.run { Display.screens().first { area in area.id.rawValue == displayID }?.notch }
         let bar = displayBounds.divided(atDistance: min(max(0, displayBounds.height), max(0, menuBarHeight)), from: .minYEdge).slice
         let occupied = await occupancy(owner: frontmostPID)
         let sampled = clearance(in: Geometry(id: displayID, bar: bar, notch: notch), occupied: occupied)
@@ -104,7 +104,7 @@ package final class MenuBarClearanceMonitor: Sendable {
 
     package func updates(clock: some Clock<Duration> = ContinuousClock()) throws(WindowServerError) -> some AsyncSequence<[MenuBarClearance], WindowServerError> & Sendable {
         let live = try state.withLock { held in held.samples }.stream(bufferingPolicy: .bufferingNewest(1)) { () throws(WindowServerError) -> (@Sendable () -> Void)? in
-            let displays = try WindowServerError.catching { try Display.changes() }
+            let displays = try WindowServerError.catching { try Display.reconfigurations() }
             let windows = try connection.notifications(for: [
                 .windowCreated, .windowDestroyed, .windowMoved, .windowResized, .windowShown, .windowHidden, .activeSpaceChanged, .frontmostApplicationChanged
             ]).map { _ in () }
