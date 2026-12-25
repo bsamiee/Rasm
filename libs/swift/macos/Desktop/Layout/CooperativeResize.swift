@@ -29,30 +29,39 @@ extension CGRect {
     ) -> [Key: CGRect] {
         let (current, proposal, limits) = (facing(direction), proposed.facing(direction), bounds.facing(direction))
         let coincident = frames.filter { _, frame in frame == self }
-        let neighbors = frames.filter { id, frame in
-            let overlap = frame.overlap(self, across: direction)
-            let cross = frame.facing(direction)
-            let corner = min(abs(current.minY - cross.maxY), abs(cross.minY - current.maxY)) <= tolerance
-            return coincident[id] == nil && frame.isFiniteNonEmpty && (corner || overlap.shared > min(tolerance, overlap.shorter / 2))
-        }.mapValues { frame in
-            let span = frame.facing(direction)
-            return (frame: span, before: current.minX - span.maxX, after: span.minX - current.maxX)
+        let others = frames.filter { id, frame in coincident[id] == nil && frame.isFiniteNonEmpty }.mapValues { frame in frame.facing(direction) }
+        let touches = { (lhs: CGRect, rhs: CGRect) -> Bool in
+            let shared = min(lhs.maxY, rhs.maxY) - max(lhs.minY, rhs.minY)
+            return shared > min(tolerance, min(lhs.height, rhs.height) / 2)
         }
-        let preceding = neighbors.filter { _, neighbor in abs(neighbor.before) <= min(tolerance, abs(neighbor.after)) }
-        let following = neighbors.filter { _, neighbor in abs(neighbor.after) <= tolerance && abs(neighbor.after) < abs(neighbor.before) }
-        let starts = preceding.reduce((lower: limits.minX, upper: limits.maxX)) { range, entry in
-            let neighbor = entry.value
-            let size = sizing(entry.key)
-            let anchorOffset = neighbor.frame.minX + neighbor.before
-            return (max(range.lower, anchorOffset + min(CGFloat(size.min), neighbor.frame.width)), min(range.upper, limits.maxX + neighbor.before, anchorOffset + CGFloat(size.max)))
+        let neighbors = others.filter { _, other in
+            let distance = min(abs(current.minY - other.maxY), abs(other.minY - current.maxY))
+            return distance <= tolerance || touches(current, other)
+        }.mapValues { other in (frame: other, before: abs(current.minX - other.maxX), after: abs(other.minX - current.maxX)) }
+        let preceding = neighbors.filter { _, neighbor in neighbor.before <= min(tolerance, neighbor.after) }.mapValues(\.frame)
+        let following = neighbors.filter { _, neighbor in neighbor.after <= tolerance && neighbor.after < neighbor.before }.mapValues(\.frame)
+        let apart = others.filter { id, _ in preceding[id] == nil && following[id] == nil }
+        let startingAlongside = apart.filter { _, other in abs(other.minX - current.minX) <= tolerance && preceding.values.contains { before in touches(before, other) } }
+        let endingAlongside = apart.filter { _, other in abs(other.maxX - current.maxX) <= tolerance && following.values.contains { after in touches(after, other) } }
+        func reach(of line: CGFloat, ending: [Key: CGRect], starting: [Key: CGRect]) -> (lower: CGFloat, upper: CGFloat) {
+            let ends = ending.map { id, frame -> (lower: CGFloat, upper: CGFloat) in
+                let size = sizing(id)
+                let offset = frame.maxX - line
+                let held = frame.minX - offset
+                return (held + min(CGFloat(size.min), frame.width), min(limits.maxX - offset, held + CGFloat(size.max)))
+            }
+            let starts = starting.map { id, frame -> (lower: CGFloat, upper: CGFloat) in
+                let size = sizing(id)
+                let offset = frame.minX - line
+                let held = frame.maxX - offset
+                return (max(limits.minX - offset, held - CGFloat(size.max)), held - min(CGFloat(size.min), frame.width))
+            }
+            return (ends + starts).reduce((lower: limits.minX, upper: limits.maxX)) { range, next in (max(range.lower, next.lower), min(range.upper, next.upper)) }
         }
-        let ends = following.reduce((lower: limits.minX, upper: limits.maxX)) { range, entry in
-            let neighbor = entry.value
-            let size = sizing(entry.key)
-            let anchorOffset = neighbor.frame.maxX - neighbor.after
-            return (max(range.lower, limits.minX - neighbor.after, anchorOffset - CGFloat(size.max)), min(range.upper, anchorOffset - min(CGFloat(size.min), neighbor.frame.width)))
-        }
-        let group = coincident.keys.map(sizing)
+        let starts = reach(of: current.minX, ending: preceding, starting: startingAlongside)
+        let ends = reach(of: current.maxX, ending: endingAlongside, starting: following)
+        let spanning = startingAlongside.keys.filter { id in endingAlongside[id] != nil }
+        let group = (Array(coincident.keys) + spanning).map(sizing)
         let maximum = min(CGFloat(group.map(\.max).min() ?? sizing(anchor).max), ends.upper - starts.lower)
         let minimum = min(max(1, CGFloat(group.map(\.min).max() ?? sizing(anchor).min), ends.lower - starts.upper), maximum)
         let start = min(max(proposal.minX, starts.lower, ends.lower - maximum), starts.upper, ends.upper - minimum)
@@ -68,9 +77,12 @@ extension CGRect {
             case (true, _, false): (start, min(max(end, start + minimum), start + maximum))
             }
         let back = direction.outward.inverted()
-        return preceding.mapValues { neighbor in neighbor.frame.spanning(neighbor.frame.minX, span.lower - neighbor.before).applying(back) }.merging(
-            following.mapValues { neighbor in neighbor.frame.spanning(span.upper + neighbor.after, neighbor.frame.maxX).applying(back) }
-        ) { $1 }.merging(coincident.mapValues { _ in current.spanning(span.lower, span.upper).applying(back) }) { $1 }
+        let moved = others.compactMap { id, frame -> (Key, CGRect)? in
+            let lower: CGFloat? = startingAlongside[id].map { _ in span.lower + frame.minX - current.minX } ?? following[id].map { _ in span.upper + frame.minX - current.maxX }
+            let upper: CGFloat? = endingAlongside[id].map { _ in span.upper + frame.maxX - current.maxX } ?? preceding[id].map { _ in span.lower + frame.maxX - current.minX }
+            return lower == nil && upper == nil ? nil : (id, frame.spanning(lower ?? frame.minX, upper ?? frame.maxX).applying(back))
+        }
+        return coincident.mapValues { _ in current.spanning(span.lower, span.upper).applying(back) }.merging(moved) { $1 }
     }
 
     fileprivate func spanning(_ lower: CGFloat, _ upper: CGFloat) -> CGRect { CGRect(x: lower, y: minY, width: upper - lower, height: height) }

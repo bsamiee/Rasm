@@ -189,8 +189,8 @@ struct WindowControlReducerTests {
                 expectNoDifference(
                     state.windows.mapValues(\.frame),
                     [
-                        1: CGRect(x: 0, y: 40, width: end.x, height: end.y - 40), 2: CGRect(x: end.x, y: 40, width: 1_920 - end.x, height: 520),
-                        3: CGRect(x: 0, y: end.y, width: 960, height: 1_080 - end.y), 4: CGRect(x: end.x, y: end.y, width: 1_920 - end.x, height: 1_080 - end.y)
+                        1: CGRect(x: 0, y: 40, width: end.x, height: end.y - 40), 2: CGRect(x: end.x, y: 40, width: 1_920 - end.x, height: end.y - 40),
+                        3: CGRect(x: 0, y: end.y, width: end.x, height: 1_080 - end.y), 4: CGRect(x: end.x, y: end.y, width: 1_920 - end.x, height: 1_080 - end.y)
                     ])
             }, sourceLocation: #Testing::sourceLocation)
     }

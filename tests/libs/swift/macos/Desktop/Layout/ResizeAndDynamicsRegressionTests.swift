@@ -1,22 +1,42 @@
 internal import CoreGraphics
 internal import CustomDump
 internal import Desktop
+internal import PropertyBased
 internal import SwiftUI
 internal import Testing
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct ResizeAndDynamicsRegressionTests {
-    @Test func sharedCornersFollowBothEdgesAndPreserveGaps() {
+    @Test func windowsMeetingAtACornerFollowItAndKeepTheirGaps() {
         let frames = [
             1: CGRect(x: 0, y: 0, width: 300, height: 250), 2: CGRect(x: 304, y: 0, width: 300, height: 250), 3: CGRect(x: 0, y: 253, width: 300, height: 300),
             4: CGRect(x: 304, y: 253, width: 300, height: 300), 5: CGRect(x: 650, y: 253, width: 150, height: 300)
         ]
         let resized = frames.resizingCooperatively(1, to: CGRect(x: 0, y: 0, width: 360, height: 290), in: CGRect(x: 0, y: 0, width: 800, height: 553))
-        expectNoDifference(resized[2], CGRect(x: 364, y: 0, width: 240, height: 250))
-        expectNoDifference(resized[3], CGRect(x: 0, y: 293, width: 300, height: 260))
-        expectNoDifference(resized[4], CGRect(x: 364, y: 293, width: 240, height: 260))
-        expectNoDifference(resized[5], frames[5])
+        let expected = [
+            1: CGRect(x: 0, y: 0, width: 360, height: 290), 2: CGRect(x: 364, y: 0, width: 240, height: 290), 3: CGRect(x: 0, y: 293, width: 360, height: 260),
+            4: CGRect(x: 364, y: 293, width: 240, height: 260), 5: CGRect(x: 650, y: 253, width: 150, height: 300)
+        ]
+        expectNoDifference(resized, expected)
+    }
+
+    @Test func aGridHasNoHoleAndNoOverlapHoweverOneOfItsTilesIsResized() async {
+        let bounds = CGRect(x: 0, y: 0, width: 1_200, height: 900)
+        let grid = Dictionary(uniqueKeysWithValues: (0..<9).map { index in (index, CGRect(x: 400 * (index % 3), y: 300 * (index / 3), width: 400, height: 300)) })
+        await propertyCheck(
+            input: Gen.int(in: 0...8), Gen.int(in: -300...300), Gen.int(in: -200...200),
+            perform: { tile, dx, dy in
+                let (isLast, isLowest) = (tile % 3 == 2, tile / 3 == 2)
+                let (left, width) = isLast ? (800 + dx, 400 - dx) : (400 * (tile % 3), 400 + dx)
+                let (top, height) = isLowest ? (600 + dy, 300 - dy) : (300 * (tile / 3), 300 + dy)
+                let proposed = CGRect(x: left, y: top, width: width, height: height)
+                let tiles = Array(grid.resizingCooperatively(tile, to: proposed, in: bounds, moving: [isLast ? .left : .right, isLowest ? .up : .down]).values)
+                let covered: Double = tiles.reduce(0) { area, tile in area + tile.width * tile.height }
+                let shared = tiles.indices.flatMap { index in tiles[..<index].map { other in other.intersection(tiles[index]) } }.filter { shared in shared.width > 1e-6 && shared.height > 1e-6 }
+                expectNoDifference(covered, 1_080_000)
+                expectNoDifference(shared, [])
+            }, sourceLocation: #Testing::sourceLocation)
     }
 
     @Test func narrowestSiblingClampsAnchorWithoutMovingOppositeEdges() {
@@ -28,7 +48,7 @@ struct ResizeAndDynamicsRegressionTests {
             1, to: CGRect(x: 20, y: 30, width: 680, height: 470), in: CGRect(x: 0, y: 0, width: 800, height: 600), minimumSize: { _ in CGSize(width: 120, height: 90) })
         expectNoDifference(resized[1], CGRect(x: 125, y: 94, width: 415, height: 406))
         expectNoDifference(resized[2], CGRect(x: 0, y: 0, width: 120, height: 90))
-        expectNoDifference(resized[3], CGRect(x: 0, y: 180, width: 120, height: 320))
+        expectNoDifference(resized[3], CGRect(x: 0, y: 94, width: 120, height: 406))
         expectNoDifference(resized[4], CGRect(x: 545, y: 180, width: 120, height: 320))
         expectNoDifference(resized[5], CGRect(x: 545, y: 180, width: 255, height: 320))
     }
