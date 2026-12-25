@@ -34,6 +34,7 @@
         "./scrubbing/scrub": "./scrubbing/scrub.ts",
         "./selection/list": "./selection/list.ts",
         "./selection/marquee": "./selection/marquee.ts",
+        "./undo-history": "./undo-history.ts",
         "./package.json": "./package.json"
     },
     "dependencies": {
