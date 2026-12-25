@@ -397,7 +397,8 @@ private struct SurfaceHostState: Sendable {
             layer.name = configuration.label
             let resolvedCapabilities = device.map { SurfaceCapabilities(device: $0, screen: unsafe window?.screen) }
             capabilities = resolvedCapabilities
-            let mapsTones = configuration.toneMapping != .none
+            let toneMapping = configuration.toneMapping.metadata
+            let mapsTones = toneMapping != nil
             let effectivePixels = resolvedCapabilities?.resolvedPixels(for: configuration.pixels, isOpaque: configuration.isOpaque && !mapsTones) ?? configuration.pixels
             let upscales = configuration.upscaling == .spatial && content.program.form == .passes && device.map(MTLFXSpatialScalerDescriptor.supportsMetal4FX) == true
             let access = upscales ? .shaderReadWrite : configuration.drawableAccess
@@ -421,7 +422,7 @@ private struct SurfaceHostState: Sendable {
                 layer.pixelFormat = effectivePixels.drawablePixelFormat
                 layer.colorspace = effectivePixels.drawableColorSpace.cgColorSpace
                 layer.wantsExtendedDynamicRangeContent = mapsTones || dynamicRange != .standard
-                layer.edrMetadata = configuration.toneMapping.metadata
+                layer.edrMetadata = toneMapping
                 layer.preferredDynamicRange = dynamicRange.layerDynamicRange
                 layer.contentsHeadroom = mapsTones ? 0 : headroom
                 layer.toneMapMode = mapsTones || dynamicRange == .standard ? .automatic : .ifSupported
