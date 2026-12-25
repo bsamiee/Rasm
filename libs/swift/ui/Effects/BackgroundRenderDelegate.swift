@@ -26,7 +26,6 @@ struct BackgroundRenderSnapshot<State: Equatable & Sendable>: Sendable {
 
     var isActive: Bool { visibleExtent != nil && !renderActivity.isPaused && budget.permitsShaders && cadence != .request(nil) }
     var isContinuous: Bool { cadence.resolved(in: budget) == .display }
-    var residencyPolicy: ComputeEffectSession.ResidencyPolicy { cadence.resolved(in: budget).residencyPolicy(isActive: isActive) }
 }
 
 final class BackgroundRenderDelegate<State: Equatable & Sendable>: NSObject, CAMetalDisplayLinkDelegate, Sendable {
@@ -132,7 +131,7 @@ final class BackgroundRenderDelegate<State: Equatable & Sendable>: NSObject, CAM
             case (false, false): ()
             }
         }
-        session.setResidencyPolicy(snapshot.residencyPolicy)
+        session.isResident = snapshot.isActive && snapshot.isContinuous
     }
 
     func stop() {
@@ -147,7 +146,7 @@ final class BackgroundRenderDelegate<State: Equatable & Sendable>: NSObject, CAM
         passContinuation.finish()
         completionContinuation.finish()
         tasks.forEach { $0.cancel() }
-        session.endResidency()
+        session.isResident = false
     }
 
     // --- [FRAMES]
@@ -192,7 +191,6 @@ final class BackgroundRenderDelegate<State: Equatable & Sendable>: NSObject, CAM
                     try submitFrame { graph throws(RenderingError) in try encode(&graph, tick.drawable, tick.extent, tick.presentation, active.state, context, active.budget) }
                 case (.session(let encode), _):
                     try submitFrame { graph throws(RenderingError) in
-                        try session.useResidency(in: graph)
                         try encode(&graph, tick.drawable, tick.extent, tick.presentation, active.state, context, active.budget, session)
                     }
                 case (.passes(let bundle, let make), let renderer?):

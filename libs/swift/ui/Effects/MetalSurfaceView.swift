@@ -195,8 +195,6 @@ private struct SurfaceHostState: Sendable {
 
     private var cadence: EffectPass.Cadence { content.cadence.resolved(in: budget) }
 
-    private var desiredResidencyPolicy: ComputeEffectSession.ResidencyPolicy { cadence.residencyPolicy(isActive: canSubmit) }
-
     private var playback: DisplayLinkLoop.Playback {
         let range =
             capabilities?.resolvedFrameRateRange(for: configuration, renderActivity: renderActivity, budget: budget)
@@ -438,7 +436,7 @@ private struct SurfaceHostState: Sendable {
                     default: try FrameRing(device: device, depth: configuration.ringDepth, label: configuration.label)
                     }
                 try ring.residency.attachLayer(drawableLayer, to: ring.commandQueue, owner: self, evictable: false)
-                _ = try activeSession(for: ring)
+                _ = activeSession(for: ring)
                 layer?.addSublayer(drawableLayer)
                 frameRing = ring
                 pipelineError = nil
@@ -530,9 +528,8 @@ private struct SurfaceHostState: Sendable {
             do throws(RenderingError) {
                 let ring = try FrameRing(device: device, depth: configuration.ringDepth, label: configuration.label)
                 try ring.residency.attachLayer(layer, to: ring.commandQueue, owner: self, evictable: false)
-                let session = try ComputeEffectSession(ring: ring, residencyPolicy: desiredResidencyPolicy, label: "\(configuration.label).Session")
                 frameRing = ring
-                computeSession = session
+                _ = activeSession(for: ring)
                 pipelineError = nil
             } catch {
                 frameRing = nil
@@ -546,8 +543,6 @@ private struct SurfaceHostState: Sendable {
     }
 
     private func detachRingResources(layer: CAMetalLayer?) {
-        computeSession?.reset()
-        computeSession?.detachFromRing()
         computeSession = nil
         switch (frameRing, layer) {
         case (let ring?, let layer?): ring.residency.detachLayer(layer, from: ring.commandQueue)
@@ -556,11 +551,12 @@ private struct SurfaceHostState: Sendable {
         frameRing = nil
     }
 
-    private func activeSession(for ring: FrameRing) throws(RenderingError) -> ComputeEffectSession {
+    private func activeSession(for ring: FrameRing) -> ComputeEffectSession {
         switch computeSession {
         case let existing? where existing.device === ring.device: return existing
         default:
-            let created = try ComputeEffectSession(ring: ring, residencyPolicy: desiredResidencyPolicy, label: "\(configuration.label).Session")
+            let created = ComputeEffectSession(ring: ring)
+            created.isResident = canSubmit && cadence == .display
             computeSession = created
             return created
         }
@@ -666,7 +662,7 @@ private struct SurfaceHostState: Sendable {
         }
         reconcilePreparation()
         startPreparation()
-        computeSession?.setResidencyPolicy(desiredResidencyPolicy)
+        computeSession?.isResident = canSubmit && cadence == .display
         switch content.program {
         case .main:
             stopBackgroundRunner()
@@ -714,7 +710,7 @@ private struct SurfaceHostState: Sendable {
             active.loop.update(id: active.id, playback: playback)
         case (nil, let layer?, let ring?) where snapshot.isActive:
             do throws(RenderingError) {
-                let session = try activeSession(for: ring)
+                let session = activeSession(for: ring)
                 let id = UUID()
                 let loop = execution.displayLinkLoop()
                 let handler = BackgroundRenderDelegate(id: id, snapshot: snapshot, frameRing: ring, session: session, requests: requests, scheduler: loop.scheduler) { [presentationContinuation] in
@@ -732,7 +728,7 @@ private struct SurfaceHostState: Sendable {
     private func stopScheduling() {
         stopMainDisplayLink()
         stopBackgroundRunner()
-        computeSession?.endResidency()
+        computeSession?.isResident = false
     }
 
     private func stopMainDisplayLink() {
@@ -790,18 +786,14 @@ private struct SurfaceHostState: Sendable {
                     @MainActor func submitFrame(session: ComputeEffectSession? = nil, encode: (inout PassGraph) throws(RenderingError) -> Void) throws(RenderingError) {
                         let validate = { [requests] () throws(RenderingError) in try attempt.validate(for: content.cadence, requests: requests) }
                         let ticket = try tick.submit(
-                            on: ring, label: configuration.label, validate: validate,
-                            encode: { graph throws(RenderingError) in
-                                try session?.useResidency(in: graph)
-                                try encode(&graph)
-                            })
+                            on: ring, label: configuration.label, validate: validate, encode: encode)
                         finishSubmission(ticket, content: content, tick: tick, ring: ring, session: session, clock: nextClock, configuration: configuration, attempt: attempt)
                     }
                     switch (content.program, prepared) {
                     case (.main(.encoder(let encode)), _):
                         try submitFrame { graph throws(RenderingError) in try encode(&graph, tick.drawable, tick.extent, tick.presentation, content.state, context, budget) }
                     case (.main(.session(let encode)), _):
-                        let session = try activeSession(for: ring)
+                        let session = activeSession(for: ring)
                         try submitFrame(session: session) { graph throws(RenderingError) in try encode(&graph, tick.drawable, tick.extent, tick.presentation, content.state, context, budget, session) }
                     case (.main(.passes(_, let make)), let renderer?):
                         let target = try tick.frame(at: context.time, drawing: hostState.drawnSize, by: renderer, on: ring, upscaling: hostState.pixels.upscaling)

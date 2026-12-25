@@ -1,4 +1,3 @@
-internal import CustomDump
 @unsafe @preconcurrency internal import Metal
 internal import Rendering
 internal import TestSupport
@@ -6,114 +5,94 @@ internal import Testing
 
 @testable internal import Effects
 
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+extension FrameRing {
+    fileprivate func encodingWithoutCommit<Value>(_ encode: (inout PassGraph) throws(RenderingError) -> Value) async throws -> Value {
+        var encoded: Value?
+        do throws(RenderingError) {
+            _ = try await submit { graph throws(RenderingError) in
+                encoded = try encode(&graph)
+                throw .cancelled
+            }
+        } catch where error == .cancelled && encoded != nil {}
+        return try #require(encoded)
+    }
+}
+
+extension ComputeEffectSession {
+    fileprivate func texture(for owner: Any.Type, side: Int, in graph: borrowing PassGraph) throws(RenderingError) -> any MTLTexture {
+        try resources(of: owner, for: side, in: graph) { allocator throws(RenderingError) in
+            try allocator.texture(width: side, height: side, pixelFormat: .r16Float, label: "Tests.Texture")
+        }
+    }
+}
+
 // --- [TESTS] ---------------------------------------------------------------------------
 
 @Suite(.gpu) struct ComputeSessionResidencyTests {
-    private enum SlotA {}
-    private enum SlotB {}
+    private enum First {}
+    private enum Second {}
 
-    @Test func resizingOneScopeLeavesTheOtherTextureResident() async throws {
+    @Test func aResizedScopeLeavesTheTextureOfAnother() async throws {
+        let ring = try FrameRing(device: GPU.current.device, depth: .double)
+        let session = ComputeEffectSession(ring: ring)
+        session.isResident = true
+        let start = ring.residency.persistentUsage.allocations
+        func draw(side: Int) async throws -> (resized: any MTLTexture, kept: any MTLTexture) {
+            try await ring.encodingWithoutCommit { graph throws(RenderingError) in
+                let resized = try session.instance("alpha").texture(for: First.self, side: side, in: graph)
+                return (resized: resized, kept: try session.instance("beta").texture(for: First.self, side: 32, in: graph))
+            }
+        }
+        let small = try await draw(side: 16)
+        let large = try await draw(side: 64)
+        #expect(small.resized.width == 16)
+        #expect(large.resized.width == 64)
+        #expect(small.kept === large.kept)
+        #expect(ring.residency.persistentUsage.allocations == start + 2)
+        session.instance("alpha").reset()
+        #expect(ring.residency.persistentUsage.allocations == start + 1)
+    }
+
+    @Test func memoryTwoEffectsShareStaysResidentUntilTheLastOneEnds() async throws {
         let device = try GPU.current.device
         let ring = try FrameRing(device: device, depth: .double)
-        let session = ComputeEffectSession(device: device, residencyPolicy: .resident, label: "Tests.Scoped")
-        let alpha = session.instance("alpha")
-        let beta = session.instance("beta")
-        let manual = try device.buffer(of: UInt32.self, count: 32, label: "Tests.ManualBuffer")
-        try session.track([manual])
+        let session = ComputeEffectSession(ring: ring)
+        session.isResident = true
+        let start = ring.residency.persistentUsage.allocations
+        let shared = try session.makeTexture(width: 32, height: 32, pixelFormat: .rgba16Float, label: "Tests.Shared")
+        let view = try #require(shared.makeTextureView(pixelFormat: shared.pixelFormat))
+        try await ring.encodingWithoutCommit { graph throws(RenderingError) in
+            try session.instance(1).resources(of: First.self, for: 0, in: graph) { $0.track(shared) }
+            try session.instance(2).resources(of: Second.self, for: 0, in: graph) { $0.track(view) }
+        }
+        #expect(ring.residency.persistentUsage.allocations == start + 1)
+        session.instance(1).reset()
+        #expect(ring.residency.persistentUsage.allocations == start + 1)
+        session.isResident = false
+        #expect(ring.residency.persistentUsage.allocations == start)
+    }
 
-        func texture(in scope: ComputeEffectSession, side: Int, graph: borrowing PassGraph) throws(RenderingError) -> any MTLTexture {
-            try scope.resources(of: SlotA.self, for: side, in: graph) { allocator throws(RenderingError) in
-                try allocator.texture(width: side, height: side, pixelFormat: .r16Float, label: "Tests.ScopedTexture")
+    @Test func aSessionRefusesTheRingOfAnotherQueue() async throws {
+        let device = try GPU.current.device
+        let session = ComputeEffectSession(ring: try FrameRing(device: device, depth: .double))
+        let other = try FrameRing(device: device, depth: .double)
+        await #expect(throws: RenderingError.unmet(.sameRing)) {
+            _ = try await other.submit { graph throws(RenderingError) in _ = try session.texture(for: First.self, side: 24, in: graph) }
+        }
+    }
+
+    @Test(.timeLimit(.minutes(1))) func anEffectCanAskForTheResourcesOfAnotherWhileItMakesItsOwn() async throws {
+        let ring = try FrameRing(device: GPU.current.device, depth: .double)
+        let session = ComputeEffectSession(ring: ring)
+        let sides = try await ring.encodingWithoutCommit { graph throws(RenderingError) in
+            try session.resources(of: First.self, for: 16, in: graph) { allocator throws(RenderingError) in
+                let inner = try session.texture(for: Second.self, side: 8, in: graph)
+                return try (inner.width, allocator.texture(width: 16, height: 16, pixelFormat: .r16Float, label: "Tests.Outer").width)
             }
         }
-
-        var betaTexture: (any MTLTexture)?
-        let initial = try await ring.submit { graph throws(RenderingError) in
-            _ = try texture(in: alpha, side: 16, graph: graph)
-            betaTexture = try texture(in: beta, side: 32, graph: graph)
-        }
-        _ = try await initial.completion()
-        expectNoDifference(session.residency.residentAllocationCount, 3)
-
-        let resized = try await ring.submit { graph throws(RenderingError) in
-            let replacement = try texture(in: alpha, side: 64, graph: graph)
-            expectNoDifference(replacement.width, 64)
-        }
-        _ = try await resized.completion()
-        expectNoDifference(session.residency.trackedAllocationCount, 3)
-
-        alpha.reset()
-        expectNoDifference(session.residency.residentAllocationCount, 2)
-
-        let afterAlphaReset = try await ring.submit { graph throws(RenderingError) in
-            let cachedBeta = try texture(in: beta, side: 32, graph: graph)
-            #expect(cachedBeta === betaTexture)
-        }
-        _ = try await afterAlphaReset.completion()
-
-        session.reset()
-        expectNoDifference(session.residency.residentAllocationCount, 1)
-
-        session.untrack([manual])
-        expectNoDifference(session.residency.residentAllocationCount, 0)
-    }
-
-    @Test func rejectsEncodingOnASecondFrameRing() async throws {
-        let device = try GPU.current.device
-        let ringA = try FrameRing(device: device, depth: .double)
-        let ringB = try FrameRing(device: device, depth: .double)
-        let session = try ComputeEffectSession(ring: ringA, residencyPolicy: .resident, label: "Tests.RingBound")
-
-        func encode(_ graph: inout PassGraph) throws(RenderingError) {
-            _ = try session.resources(of: SlotA.self, for: 24, in: graph) { allocator throws(RenderingError) in
-                try allocator.texture(width: 24, height: 24, pixelFormat: .rgba16Float, label: "Tests.RingTexture")
-            }
-        }
-        let submitted = try await ringA.submit(encode: encode)
-        _ = try await submitted.completion()
-
-        await #expect(throws: RenderingError.unmet(.sameRing)) { _ = try await ringB.submit(encode: encode) }
-    }
-
-    @Test func aTextureStaysResidentWhileItOrAViewOfItIsTracked() throws {
-        let session = ComputeEffectSession(device: try GPU.current.device, residencyPolicy: .resident, label: "Tests.Views")
-        let texture = try session.makeTexture(width: 32, height: 32, pixelFormat: .rgba16Float, label: "Tests.Texture")
-        let view = try #require(texture.makeTextureView(pixelFormat: texture.pixelFormat))
-        try session.track([texture])
-        try session.track([view])
-        let shared = session.residency.residentAllocationCount
-        session.untrack([texture])
-        let viewed = session.residency.residentAllocationCount
-        session.untrack([view])
-        expectNoDifference([shared, viewed, session.residency.residentAllocationCount], [1, 1, 0])
-    }
-
-    @Test(arguments: [(.private, 1), (.memoryless, 0)] as [(MTLStorageMode, Int)]) func aTextureWithoutMemoryIsNotMadeResident(storage: MTLStorageMode, resident: Int) throws {
-        let device = try GPU.current.device
-        let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba16Float, width: 16, height: 16, mipmapped: false)
-        (descriptor.storageMode, descriptor.usage) = (storage, .renderTarget)
-        let texture = try #require(device.makeTexture(descriptor: descriptor))
-        let session = ComputeEffectSession(device: device, residencyPolicy: .resident, label: "Tests.Memoryless")
-        try session.track([texture])
-        expectNoDifference(session.residency.residentAllocationCount, resident)
-    }
-
-    @Test func supportsReentrantAllocatorWithoutDeadlock() async throws {
-        let device = try GPU.current.device
-        let ring = try FrameRing(device: device, depth: .double)
-        let session = ComputeEffectSession(device: device, residencyPolicy: .resident, label: "Tests.Reentrant")
-
-        let ticket = try await ring.submit { graph throws(RenderingError) in
-            _ = try session.instance("outer").resources(of: SlotA.self, for: 16, in: graph) { allocator throws(RenderingError) in
-                let inner = try session.instance("inner").resources(of: SlotB.self, for: 8, in: graph) { innerAllocator throws(RenderingError) in
-                    try innerAllocator.buffer(of: UInt32.self, count: 8, label: "Tests.InnerBuffer")
-                }
-                let outer = try allocator.texture(width: 16, height: 16, pixelFormat: .r16Float, label: "Tests.OuterTexture")
-                return (outer, inner)
-            }
-        }
-        _ = try await ticket.completion()
-        expectNoDifference(session.residency.trackedAllocationCount, 2)
-        expectNoDifference(session.residency.residentAllocationCount, 2)
+        #expect(sides.0 == 8)
+        #expect(sides.1 == 16)
     }
 }

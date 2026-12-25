@@ -146,6 +146,7 @@ public final class ResidencyLedger: Sendable {
         let transientSet: any MTLResidencySet
         var working = WorkingSet()
         var attachedSets: OrderedDictionary<ObjectIdentifier, AttachedSet> = [:]
+        var requesters: Set<ObjectIdentifier> = []
 
         func apply(_ change: WorkingSet.Change) {
             ResidencyLedger.applyChanges(to: transientSet, adding: change.transient.added)
@@ -275,6 +276,20 @@ public final class ResidencyLedger: Sendable {
         state.withLock { held in
             let change = held.working.update(adding: allocations, removing: released, owner: owner)
             held.apply(change)
+        }
+    }
+
+    public var persistentUsage: (allocations: Int, bytes: UInt64) { state.withLock { held in (held.persistentSet.allocationCount, held.persistentSet.allocatedSize) } }
+
+    package func setRequested(_ isRequested: Bool, owner: ObjectIdentifier) {
+        state.withLock { held in
+            let requested = held.requesters.isEmpty == false
+            held.requesters = isRequested ? held.requesters.union([owner]) : held.requesters.subtracting([owner])
+            switch (requested, held.requesters.isEmpty) {
+            case (false, false): held.persistentSet.requestResidency()
+            case (true, true): held.persistentSet.endResidency()
+            case (false, true), (true, false): ()
+            }
         }
     }
 

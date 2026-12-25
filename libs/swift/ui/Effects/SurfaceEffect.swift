@@ -42,14 +42,6 @@ public enum EffectPass: Sendable {
         case request(UUID?)
 
         func resolved(in budget: EffectBudget) -> Self { self == .display && budget.isPaused ? .demand : self }
-
-        func residencyPolicy(isActive: Bool) -> ComputeEffectSession.ResidencyPolicy {
-            switch (isActive, self) {
-            case (false, _): .dormant
-            case (true, .demand), (true, .request): .onDemand
-            case (true, .display): .resident
-            }
-        }
     }
 
     case inline(@Sendable (CGSize) -> InlinePass)
