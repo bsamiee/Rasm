@@ -1,5 +1,5 @@
 {
-    "name": "@rasm/typography",
+    "name": "@rasm/typesetting",
     "version": "0.1.0",
     "description": "OpenType typesetting of Latin and Perso-Arabic text from font faces to composed lines and verse, with fallback font-face overrides and fluid type scales for the web",
     "files": [
@@ -29,7 +29,7 @@
         "./font/stack": "./font/stack.ts",
         "./fonts": "./fonts.ts",
         "./paragraph": "./paragraph.ts",
-        "./scale": "./scale.ts",
+        "./type-scale": "./type-scale.ts",
         "./style/character": "./style/character.ts",
         "./style/paragraph": "./style/paragraph.ts",
         "./text/bidi-levels": "./text/bidi-levels.ts",
@@ -42,12 +42,12 @@
     "dependencies": {
         "@rasm/color": "workspace:*",
         "@rasm/errors": "workspace:*",
+        "@rasm/harfbuzz": "workspace:*",
+        "@rasm/icu": "workspace:*",
         "@rasm/intl": "workspace:*",
         "@rasm/search": "workspace:*",
         "@rasm/vector": "workspace:*",
         "@solana/codecs": "catalog:",
-        "harfbuzzjs": "catalog:",
-        "icu": "catalog:",
         "justif": "catalog:",
         "utopia-core": "catalog:",
         "woff-lib": "catalog:",

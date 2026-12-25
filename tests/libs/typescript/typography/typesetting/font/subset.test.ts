@@ -1,8 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { assert, it } from '@effect/vitest';
 import { sampleFont } from '@rasm/testing/sample-font';
-import { FontFace } from '@rasm/typography/font/face';
-import { Fonts } from '@rasm/typography/fonts';
+import { FontFace } from '@rasm/typesetting/font/face';
+import { Fonts } from '@rasm/typesetting/fonts';
 import { Array, Effect, Option, Order, Schema, Struct } from 'effect';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
@@ -61,7 +61,7 @@ it.layer(Fonts.layer, { excludeTestServices: true })('Fonts.subset', (methods) =
         'refuses an axis the face lacks as Unsupported',
         Effect.fnUntraced(function* () {
             const refused = yield* Effect.flip(Fonts.use((fonts) => Effect.flatMap(fonts.open(INTER_WOFF2), (face) => fonts.subset(face, { unicodes: { _tag: 'All' }, axes: { ZZZZ: { _tag: 'Pinned', value: 100 } }, container: 'sfnt' }))));
-            assert.strictEqual(refused._tag === 'TypographyError' ? refused.reason._tag : refused._tag, 'Unsupported');
+            assert.strictEqual(refused._tag === 'TypesettingError' ? refused.reason._tag : refused._tag, 'Unsupported');
         }),
     );
 

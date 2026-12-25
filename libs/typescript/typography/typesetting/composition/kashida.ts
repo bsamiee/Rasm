@@ -1,5 +1,5 @@
+import { CodePointMapData8, CodePointSetData, type JoiningGroup, JoiningType, Script, ScriptWithExtensions } from '@rasm/icu/icu4x';
 import { Array, Data, Equal, Function, Match, Number, Option, Order, Record, Result, Schema, Struct } from 'effect';
-import { CodePointMapData8, CodePointSetData, type JoiningGroup, JoiningType, Script, ScriptWithExtensions } from 'icu';
 import type { Justification } from '#/composition/justification';
 import type { FontInstance } from '#/font/instance';
 import { FontLayout } from '#/font/layout';

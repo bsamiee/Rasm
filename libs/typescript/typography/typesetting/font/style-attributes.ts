@@ -1,5 +1,5 @@
+import { StyleTag } from '@rasm/harfbuzz/types';
 import { Array, Data, Equivalence, Number, Option, Order, Record, Result, Struct } from 'effect';
-import { StyleTag } from 'harfbuzzjs/engine/types';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

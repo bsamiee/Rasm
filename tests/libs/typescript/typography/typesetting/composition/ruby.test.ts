@@ -1,9 +1,9 @@
 import { it } from '@effect/vitest';
 import { sampleFont } from '@rasm/testing/sample-font';
-import { Line } from '@rasm/typography/composition/line';
-import { Drawing } from '@rasm/typography/drawing';
-import { Fonts } from '@rasm/typography/fonts';
-import { Paragraph } from '@rasm/typography/paragraph';
+import { Line } from '@rasm/typesetting/composition/line';
+import { Drawing } from '@rasm/typesetting/drawing';
+import { Fonts } from '@rasm/typesetting/fonts';
+import { Paragraph } from '@rasm/typesetting/paragraph';
 import { Array, Effect, Order } from 'effect';
 
 // --- [FIXTURES] ------------------------------------------------------------------------

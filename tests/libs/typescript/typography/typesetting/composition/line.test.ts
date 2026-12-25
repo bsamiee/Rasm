@@ -1,9 +1,9 @@
 import { assert, it } from '@effect/vitest';
 import { sampleFont } from '@rasm/testing/sample-font';
-import type { Line } from '@rasm/typography/composition/line';
-import { Fonts } from '@rasm/typography/fonts';
-import { Paragraph } from '@rasm/typography/paragraph';
-import { Span } from '@rasm/typography/text/span';
+import type { Line } from '@rasm/typesetting/composition/line';
+import { Fonts } from '@rasm/typesetting/fonts';
+import { Paragraph } from '@rasm/typesetting/paragraph';
+import { Span } from '@rasm/typesetting/text/span';
 import { Path } from '@rasm/vector/path';
 import { Point } from '@rasm/vector/primitives/point';
 import { Transform } from '@rasm/vector/primitives/transform';

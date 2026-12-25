@@ -29,7 +29,7 @@
         "@rasm/intl": "workspace:*",
         "@rasm/object-model": "workspace:*",
         "@rasm/search": "workspace:*",
-        "@rasm/typography": "workspace:*",
+        "@rasm/typesetting": "workspace:*",
         "@rasm/uxp": "workspace:*"
     },
     "devDependencies": {

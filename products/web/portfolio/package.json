@@ -50,7 +50,7 @@
         "@cloudflare/workers-types": "catalog:",
         "@effect/ui-devtools": "catalog:",
         "@rasm/iconography": "workspace:*",
-        "@rasm/typography": "workspace:*",
+        "@rasm/typesetting": "workspace:*",
         "@rasm/vite": "workspace:*",
         "@types/node": "catalog:",
         "@types/validator": "catalog:",

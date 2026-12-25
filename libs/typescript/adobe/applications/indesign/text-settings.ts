@@ -1,7 +1,7 @@
 import { Digits } from '@rasm/intl/digits';
-import { CharacterStyle } from '@rasm/typography/style/character';
-import { ParagraphStyle } from '@rasm/typography/style/paragraph';
-import { TextDirection } from '@rasm/typography/text/direction';
+import { CharacterStyle } from '@rasm/typesetting/style/character';
+import { ParagraphStyle } from '@rasm/typesetting/style/paragraph';
+import { TextDirection } from '@rasm/typesetting/text/direction';
 import type { Capitalization, CharacterDirectionOptions, DigitsTypeOptions, Justification, KashidasOptions, Leading, OTFFigureStyle, PageSideOptions, ParagraphDirectionOptions, ParagraphJustificationOptions, Position, SingleWordJustification, TextDefault } from 'adobe:indesign';
 import { Array, Effect, Equal, flow, Number, Option, Predicate, Record, Schema, SchemaGetter, SchemaIssue, SchemaTransformation, Struct } from 'effect';
 

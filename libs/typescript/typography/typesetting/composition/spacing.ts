@@ -1,5 +1,5 @@
+import { GeneralCategory, GeneralCategoryGroup } from '@rasm/icu/icu4x';
 import { Array, Data, Function, Number, Option, Record, Struct } from 'effect';
-import { GeneralCategory, GeneralCategoryGroup } from 'icu';
 import { CharacterStyle } from '#/style/character';
 import { CharacterClass } from '#/text/character-class';
 import { TextDirection } from '#/text/direction';

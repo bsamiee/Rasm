@@ -1,6 +1,6 @@
+import { StyleTag } from '@rasm/harfbuzz/types';
+import { CodePointSetData, GeneralCategory } from '@rasm/icu/icu4x';
 import { Array, Data, Function, Number, Option, Order, Record, Result, Schema, Struct, UndefinedOr } from 'effect';
-import { StyleTag } from 'harfbuzzjs/engine/types';
-import { CodePointSetData, GeneralCategory } from 'icu';
 import { Kashida } from '#/composition/kashida';
 import type { Spacing } from '#/composition/spacing';
 import { FontLayout } from '#/font/layout';

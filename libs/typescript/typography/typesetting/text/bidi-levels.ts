@@ -1,5 +1,5 @@
+import { Bidi, BidiClass } from '@rasm/icu/icu4x';
 import { Array, Data, Option, Struct } from 'effect';
-import { Bidi, BidiClass } from 'icu';
 import { TextDirection } from '#/text/direction';
 import { Span } from '#/text/span';
 

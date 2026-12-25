@@ -11,10 +11,6 @@
         "./dist/dictionaries.mjs"
     ],
     "exports": {
-        ".": {
-            "types": "./dist/lib/index.d.mts",
-            "default": "./dist/lib/index.mjs"
-        },
         "./dictionaries": {
             "types": "./dist/dictionaries.d.mts",
             "default": "./dist/dictionaries.mjs"

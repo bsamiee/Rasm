@@ -1,8 +1,8 @@
 import { ObjectModelError } from '@rasm/object-model/errors';
 import { SearchError } from '@rasm/search/errors';
 import { lookup } from '@rasm/search/lookup';
-import { CharacterStyle } from '@rasm/typography/style/character';
-import { ParagraphStyle } from '@rasm/typography/style/paragraph';
+import { CharacterStyle } from '@rasm/typesetting/style/character';
+import { ParagraphStyle } from '@rasm/typesetting/style/paragraph';
 import type indesign from 'adobe:indesign';
 import { Array, Data, Effect, Equal, flow, Option, Order, Predicate, Record, Result, Schema, Struct } from 'effect';
 import { InDesign } from '#/application';

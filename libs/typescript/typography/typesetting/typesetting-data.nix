@@ -4,7 +4,7 @@
   lib,
   linkFarm,
 }:
-linkFarm "typography-data" {
+linkFarm "typesetting-data" {
   tex-hyphen = fetchFromGitHub {
     owner = "hyphenation";
     repo = "tex-hyphen";

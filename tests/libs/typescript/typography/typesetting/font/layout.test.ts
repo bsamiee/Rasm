@@ -1,6 +1,6 @@
 import { assert, it } from '@effect/vitest';
 import { sampleFont } from '@rasm/testing/sample-font';
-import { Fonts } from '@rasm/typography/fonts';
+import { Fonts } from '@rasm/typesetting/fonts';
 import { Effect, Option, Struct } from 'effect';
 
 // --- [FIXTURES] ------------------------------------------------------------------------

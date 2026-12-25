@@ -16,14 +16,6 @@
         "#/engine/*": "./engine/*.mjs"
     },
     "exports": {
-        ".": {
-            "types": "./engine/index.d.mts",
-            "default": "./engine/index.mjs"
-        },
-        "./engine/*": {
-            "types": "./engine/*.d.mts",
-            "default": "./engine/*.mjs"
-        },
         "./engine/*.wasm": "./engine/*.wasm",
         "./blob": {
             "types": "./engine/blob.d.mts",

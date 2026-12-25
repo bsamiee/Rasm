@@ -4,7 +4,7 @@ import { Array, Effect, Match, Number, Option, Order, Predicate, Record, Struct 
 import { Xml } from 'effect/encoding';
 import { OperatorDictionary } from '#/composition/operator-dictionary';
 import { Drawing } from '#/drawing';
-import { TypographyError } from '#/errors';
+import { TypesettingError } from '#/errors';
 import type { FontFace } from '#/font/face';
 import type { MathTable } from '#/font/math-table';
 import { CharacterStyle } from '#/style/character';
@@ -454,18 +454,18 @@ const unknownIn = (element: Xml.Element): readonly string[] => {
     return [...(known ? [] : [`<${name}> of ${children.length} children`]), ...stated.map((attribute) => `${attribute}="${element.attributes[attribute]}" of <${name}>`), ...(name === 'semantics' ? children.slice(0, 1) : children).flatMap(unknownIn)];
 };
 const formula = Effect.fn('formula')(function* (mathml: string | Xml.Element, face: FontFace, { character, display }: { readonly character?: Parameters<typeof CharacterStyle.of>[0]; readonly display?: 'block' | 'inline' } = {}) {
-    const element = Predicate.isString(mathml) ? yield* Effect.mapError(Effect.fromResult(Xml.parse(mathml)), TypographyError.from({ _tag: 'Unreadable' }, 'MathML')) : mathml;
+    const element = Predicate.isString(mathml) ? yield* Effect.mapError(Effect.fromResult(Xml.parse(mathml)), TypesettingError.from({ _tag: 'Unreadable' }, 'MathML')) : mathml;
     const unknown = unknownIn(element);
-    yield* unknown.length === 0 ? Effect.void : TypographyError.of({ _tag: 'Unsupported' }, unknown.join(', '));
+    yield* unknown.length === 0 ? Effect.void : TypesettingError.of({ _tag: 'Unsupported' }, unknown.join(', '));
     const style = CharacterStyle.of(character);
-    const constants = yield* Effect.fromOption(face.at(style).math(), () => TypographyError.of({ _tag: 'Unsupported' }, `mathematics in ${face.name()}`));
+    const constants = yield* Effect.fromOption(face.at(style).math(), () => TypesettingError.of({ _tag: 'Unsupported' }, `mathematics in ${face.name()}`));
     const block = (display ?? element.attributes['display']) === 'block';
     const scope: Scope = { table: constants, style, direction: Option.getOrElse(style.direction, () => 'LTR' as const), size: style.size, depth: 0, mathStyle: block ? 'normal' : 'compact', mathShift: 'normal', form: 'infix', stretch: Option.none() };
     const inner = row(scope, [element]);
     const box = Option.match(inner.operator, { onNone: () => inner, onSome: ({ lspace, rspace }) => assemble(scope, [{ box: inner, x: lspace, y: 0 }], { width: lspace + inner.width + rspace }) });
     return yield* Array.match(Array.dedupe(box.missing), {
         onEmpty: () => Effect.succeed({ _tag: 'Inline' as const, text: contentOf(element), ...Struct.pick(box, ['width', 'ascent', 'descent', 'drawing']) }),
-        onNonEmpty: (characters) => TypographyError.of({ _tag: 'Unmapped', characters }, `formula in ${face.name()}`),
+        onNonEmpty: (characters) => TypesettingError.of({ _tag: 'Unmapped', characters }, `formula in ${face.name()}`),
     });
 });
 

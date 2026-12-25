@@ -1,12 +1,12 @@
 import { assert, it } from '@effect/vitest';
+import { Blob } from '@rasm/harfbuzz/blob';
+import { Buffer, Direction } from '@rasm/harfbuzz/buffer';
+import { Face } from '@rasm/harfbuzz/face';
+import { Feature } from '@rasm/harfbuzz/feature';
+import { Font } from '@rasm/harfbuzz/font';
+import { GlyphClass, MathConstant } from '@rasm/harfbuzz/types';
 import { sampleFont } from '@rasm/testing/sample-font';
 import { Array, Option, Record } from 'effect';
-import { Blob } from 'harfbuzzjs/blob';
-import { Buffer, Direction } from 'harfbuzzjs/buffer';
-import { Face } from 'harfbuzzjs/face';
-import { Feature } from 'harfbuzzjs/feature';
-import { Font } from 'harfbuzzjs/font';
-import { GlyphClass, MathConstant } from 'harfbuzzjs/types';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 

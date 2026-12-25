@@ -163,7 +163,7 @@ Workspace configuration and operations for Nx plugins.
 export default {
     dist: { source: { package: 'icu4x', inputs: ['rustWasm', '{projectRoot}/rewrites.yml'], system: 'x86_64-linux' } },
     types: { source: { file: 'schema' }, commands: [['tsc', '--project', 'types']] },
-    tables: { sources: { data: { package: 'typography-data', inputs: ['flake'], system: 'x86_64-linux' } }, make: ({ data }) => render(data) },
+    tables: { sources: { data: { package: 'typesetting-data', inputs: ['flake'], system: 'x86_64-linux' } }, make: ({ data }) => render(data) },
 };
 ```
 

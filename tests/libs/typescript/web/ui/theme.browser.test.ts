@@ -1,8 +1,8 @@
 import { assert, it } from '@effect/vitest';
 import { attachElement } from '@rasm/testing/web/attach-element';
 import { emulateMedia } from '@rasm/testing/web/emulate-media';
-import { FontFallback } from '@rasm/typography/font/fallback';
-import { TypeScale } from '@rasm/typography/scale';
+import { FontFallback } from '@rasm/typesetting/font/fallback';
+import { TypeScale } from '@rasm/typesetting/type-scale';
 import { Theme } from '@rasm/web-ui/theme';
 import { Effect } from 'effect';
 import { page } from 'vitest/browser';

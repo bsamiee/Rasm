@@ -1,5 +1,5 @@
 import { assert, it } from '@effect/vitest';
-import { TypeScale } from '@rasm/typography/scale';
+import { TypeScale } from '@rasm/typesetting/type-scale';
 import { Effect, Option, Schema, SchemaIssue } from 'effect';
 
 // --- [FIXTURES] ------------------------------------------------------------------------

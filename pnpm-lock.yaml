@@ -762,9 +762,6 @@ catalogs:
     google-auth-library:
       specifier: 11.4.1
       version: 11.4.1
-    harfbuzzjs:
-      specifier: workspace:@rasm/harfbuzz@*
-      version: workspace:@rasm/harfbuzz@*
     hls.js:
       specifier: 1.7.6-0.canary.12161
       version: 1.7.6-0.canary.12161
@@ -774,9 +771,6 @@ catalogs:
     http-message-sig:
       specifier: 0.4.0
       version: 0.4.0
-    icu:
-      specifier: workspace:@rasm/icu@*
-      version: workspace:@rasm/icu@*
     idb-keyval:
       specifier: 6.3.0
       version: 6.3.0
@@ -1532,7 +1526,7 @@ importers:
       '@rasm/search':
         specifier: workspace:*
         version: link:../../../text/search
-      '@rasm/typography':
+      '@rasm/typesetting':
         specifier: workspace:*
         version: link:../../../typography/typesetting
       '@rasm/uxp':
@@ -2121,7 +2115,7 @@ importers:
       '@rasm/intl':
         specifier: workspace:*
         version: link:../../text/intl
-      '@rasm/typography':
+      '@rasm/typesetting':
         specifier: workspace:*
         version: link:../../typography/typesetting
       '@rasm/vector':
@@ -2829,6 +2823,12 @@ importers:
       '@rasm/errors':
         specifier: workspace:*
         version: link:../../observability/errors
+      '@rasm/harfbuzz':
+        specifier: workspace:*
+        version: link:../harfbuzz
+      '@rasm/icu':
+        specifier: workspace:*
+        version: link:../icu
       '@rasm/intl':
         specifier: workspace:*
         version: link:../../text/intl
@@ -2841,12 +2841,6 @@ importers:
       '@solana/codecs':
         specifier: 'catalog:'
         version: 8.8.0-canary-20261223171427(@typescript/typescript6@6.0.2)
-      harfbuzzjs:
-        specifier: 'catalog:'
-        version: link:../harfbuzz
-      icu:
-        specifier: 'catalog:'
-        version: link:../icu
       justif:
         specifier: 'catalog:'
         version: 0.10.0
@@ -3195,7 +3189,7 @@ importers:
       '@rasm/color':
         specifier: workspace:*
         version: link:../../graphics/color
-      '@rasm/typography':
+      '@rasm/typesetting':
         specifier: workspace:*
         version: link:../../typography/typesetting
       '@types/node':
@@ -3411,7 +3405,7 @@ importers:
       '@rasm/mcp':
         specifier: workspace:*
         version: link:../../../../../libs/typescript/ai/mcp
-      '@rasm/typography':
+      '@rasm/typesetting':
         specifier: workspace:*
         version: link:../../../../../libs/typescript/typography/typesetting
       '@rasm/uxp':
@@ -4438,7 +4432,7 @@ importers:
       '@rasm/iconography':
         specifier: workspace:*
         version: link:../../../libs/typescript/graphics/iconography
-      '@rasm/typography':
+      '@rasm/typesetting':
         specifier: workspace:*
         version: link:../../../libs/typescript/typography/typesetting
       '@rasm/vite':
@@ -4738,7 +4732,13 @@ importers:
       '@rasm/bench':
         specifier: workspace:*
         version: link:../../../../support/typescript/bench
-      '@rasm/typography':
+      '@rasm/harfbuzz':
+        specifier: workspace:*
+        version: link:../../../../../libs/typescript/typography/harfbuzz
+      '@rasm/icu':
+        specifier: workspace:*
+        version: link:../../../../../libs/typescript/typography/icu
+      '@rasm/typesetting':
         specifier: workspace:*
         version: link:../../../../../libs/typescript/typography/typesetting
       '@types/node':
@@ -4747,12 +4747,6 @@ importers:
       effect:
         specifier: 'catalog:'
         version: 4.2.2(patch_hash=7f4dac840de0d7c635eec74813ac3cdb1cf7e323c73e33ed63bf9358ca3d1d5b)
-      harfbuzzjs:
-        specifier: 'catalog:'
-        version: link:../../../../../libs/typescript/typography/harfbuzz
-      icu:
-        specifier: 'catalog:'
-        version: link:../../../../../libs/typescript/typography/icu
       vitest:
         specifier: 'catalog:'
         version: 5.2.0-beta.3(@opentelemetry/api@1.10.0)(@types/node@26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854))(@vitest/browser-playwright@5.2.0-beta.3)(@vitest/ui@5.2.0-beta.3)(vite@8.4.6)
@@ -6259,6 +6253,9 @@ importers:
       '@effect/vitest':
         specifier: 'catalog:'
         version: 4.2.2(effect@4.2.2(patch_hash=7f4dac840de0d7c635eec74813ac3cdb1cf7e323c73e33ed63bf9358ca3d1d5b))(vitest@5.2.0-beta.3)
+      '@rasm/harfbuzz':
+        specifier: workspace:*
+        version: link:../../../../../libs/typescript/typography/harfbuzz
       '@rasm/testing':
         specifier: workspace:*
         version: link:../../../../support/typescript/testing
@@ -6268,9 +6265,6 @@ importers:
       effect:
         specifier: 'catalog:'
         version: 4.2.2(patch_hash=7f4dac840de0d7c635eec74813ac3cdb1cf7e323c73e33ed63bf9358ca3d1d5b)
-      harfbuzzjs:
-        specifier: 'catalog:'
-        version: link:../../../../../libs/typescript/typography/harfbuzz
       vitest:
         specifier: 'catalog:'
         version: 5.2.0-beta.3(@opentelemetry/api@1.10.0)(@types/node@26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854))(@vitest/browser-playwright@5.2.0-beta.3)(@vitest/ui@5.2.0-beta.3)(vite@8.4.6)
@@ -6280,15 +6274,15 @@ importers:
       '@effect/vitest':
         specifier: 'catalog:'
         version: 4.2.2(effect@4.2.2(patch_hash=7f4dac840de0d7c635eec74813ac3cdb1cf7e323c73e33ed63bf9358ca3d1d5b))(vitest@5.2.0-beta.3)
+      '@rasm/icu':
+        specifier: workspace:*
+        version: link:../../../../../libs/typescript/typography/icu
       '@types/node':
         specifier: 26.6.12
         version: 26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854)
       effect:
         specifier: 'catalog:'
         version: 4.2.2(patch_hash=7f4dac840de0d7c635eec74813ac3cdb1cf7e323c73e33ed63bf9358ca3d1d5b)
-      icu:
-        specifier: 'catalog:'
-        version: link:../../../../../libs/typescript/typography/icu
       vitest:
         specifier: 'catalog:'
         version: 5.2.0-beta.3(@opentelemetry/api@1.10.0)(@types/node@26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854))(@vitest/browser-playwright@5.2.0-beta.3)(@vitest/ui@5.2.0-beta.3)(vite@8.4.6)
@@ -6313,10 +6307,13 @@ importers:
       '@rasm/color':
         specifier: workspace:*
         version: link:../../../../../libs/typescript/graphics/color
+      '@rasm/harfbuzz':
+        specifier: workspace:*
+        version: link:../../../../../libs/typescript/typography/harfbuzz
       '@rasm/testing':
         specifier: workspace:*
         version: link:../../../../support/typescript/testing
-      '@rasm/typography':
+      '@rasm/typesetting':
         specifier: workspace:*
         version: link:../../../../../libs/typescript/typography/typesetting
       '@rasm/vector':
@@ -6328,9 +6325,6 @@ importers:
       effect:
         specifier: 'catalog:'
         version: 4.2.2(patch_hash=7f4dac840de0d7c635eec74813ac3cdb1cf7e323c73e33ed63bf9358ca3d1d5b)
-      harfbuzzjs:
-        specifier: 'catalog:'
-        version: link:../../../../../libs/typescript/typography/harfbuzz
       vitest:
         specifier: 'catalog:'
         version: 5.2.0-beta.3(@opentelemetry/api@1.10.0)(@types/node@26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854))(@vitest/browser-playwright@5.2.0-beta.3)(@vitest/ui@5.2.0-beta.3)(vite@8.4.6)
@@ -6631,7 +6625,7 @@ importers:
       '@rasm/testing':
         specifier: workspace:*
         version: link:../../../../support/typescript/testing
-      '@rasm/typography':
+      '@rasm/typesetting':
         specifier: workspace:*
         version: link:../../../../../libs/typescript/typography/typesetting
       '@rasm/web-interaction':

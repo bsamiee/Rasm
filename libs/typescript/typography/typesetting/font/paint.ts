@@ -1,12 +1,12 @@
 import { Color } from '@rasm/color/color';
+import { PaintFuncs } from '@rasm/harfbuzz/paint-funcs';
+import { type ColorLine, type ColorStop, type GlyphExtents, PaintCompositeMode, PaintExtend } from '@rasm/harfbuzz/types';
 import { Path } from '@rasm/vector/path';
 import { Box } from '@rasm/vector/primitives/box';
 import { Point } from '@rasm/vector/primitives/point';
 import { Transform } from '@rasm/vector/primitives/transform';
 import { Array, Chunk, Data, Effect, Equal, Option, Order, pipe, Record, Schema, Struct } from 'effect';
-import { type ColorLine, type ColorStop, type GlyphExtents, PaintFuncs } from 'harfbuzzjs';
-import { PaintCompositeMode, PaintExtend } from 'harfbuzzjs/engine/types';
-import { TypographyError } from '#/errors';
+import { TypesettingError } from '#/errors';
 import type { FontFace } from '#/font/face';
 import type { FontInstance } from '#/font/instance';
 
@@ -54,7 +54,7 @@ const Paint = Object.assign(
                 Option.map((stored) =>
                     Effect.tryPromise({
                         try: () => new Response([0x1f, 0x8b, 0x08].every((byte, index) => stored[index] === byte) ? new Blob([stored.slice()]).stream().pipeThrough(new DecompressionStream('gzip')) : stored.slice()).text(),
-                        catch: TypographyError.from({ _tag: 'Unreadable' }, `SVG document of glyph ${glyph} in ${face.name()}`),
+                        catch: TypesettingError.from({ _tag: 'Unreadable' }, `SVG document of glyph ${glyph} in ${face.name()}`),
                     }),
                 ),
                 Effect.transposeOption,

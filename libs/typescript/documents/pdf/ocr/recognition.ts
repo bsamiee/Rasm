@@ -1,5 +1,5 @@
-import { BidiLevels } from '@rasm/typography/text/bidi-levels';
-import { Span } from '@rasm/typography/text/span';
+import { BidiLevels } from '@rasm/typesetting/text/bidi-levels';
+import { Span } from '@rasm/typesetting/text/span';
 import { Box } from '@rasm/vector/primitives/box';
 import { Length } from '@rasm/vector/primitives/length';
 import { Point } from '@rasm/vector/primitives/point';

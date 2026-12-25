@@ -1,5 +1,5 @@
+import { CodePointSetData, JoiningGroup, JoiningType } from '@rasm/icu/icu4x';
 import { Array, Data, Effect, Option, Schema, SchemaGetter, SchemaIssue, Struct } from 'effect';
-import { CodePointSetData, JoiningGroup, JoiningType } from 'icu';
 import { Span } from '#/text/span';
 
 // --- [VALUES] --------------------------------------------------------------------------

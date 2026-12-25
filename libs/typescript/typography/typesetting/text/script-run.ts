@@ -1,5 +1,5 @@
+import { BidiMirroringGlyph, BidiPairedBracketType, CodePointMapData16, CodePointMapData8, CodePointSetData, EastAsianWidth, GeneralCategoryGroup, JoiningType, LineBreak, Script, ScriptWithExtensions } from '@rasm/icu/icu4x';
 import { Array, Data, Function, Option, pipe, Record, Struct, Tuple } from 'effect';
-import { BidiMirroringGlyph, BidiPairedBracketType, CodePointMapData16, CodePointMapData8, CodePointSetData, EastAsianWidth, GeneralCategoryGroup, JoiningType, LineBreak, Script, ScriptWithExtensions } from 'icu';
 import { Span } from '#/text/span';
 
 // --- [VALUES] --------------------------------------------------------------------------

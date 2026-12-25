@@ -1,10 +1,10 @@
 import { readFileSync } from 'node:fs';
 import { Workload } from '@rasm/bench/workload';
-import type { Line } from '@rasm/typography/composition/line';
-import { FontStack } from '@rasm/typography/font/stack';
-import { Fonts } from '@rasm/typography/fonts';
-import { Paragraph } from '@rasm/typography/paragraph';
-import { BidiLevels } from '@rasm/typography/text/bidi-levels';
+import type { Line } from '@rasm/typesetting/composition/line';
+import { FontStack } from '@rasm/typesetting/font/stack';
+import { Fonts } from '@rasm/typesetting/fonts';
+import { Paragraph } from '@rasm/typesetting/paragraph';
+import { BidiLevels } from '@rasm/typesetting/text/bidi-levels';
 import { Array, Effect, Order, Record, Struct } from 'effect';
 import { assert, describe, it } from 'vitest';
 import { passage } from '#/passage';
@@ -48,7 +48,7 @@ const openFaces = Fonts.use((fonts) => Effect.all(Record.map(FONTS, (data) => fo
 
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 
-describe('@rasm/typography', () => {
+describe('@rasm/typesetting', () => {
     it('bidirectional shaping over fallback faces', { timeout: 300_000 }, async ({ bench }) => {
         const { inter, naskh } = await Effect.runPromise(openFaces);
         const stack = new FontStack({ families: [[inter], [naskh]] });

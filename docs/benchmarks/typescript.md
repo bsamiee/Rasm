@@ -88,7 +88,6 @@ Benchmarks answer whether an event somebody waits on got slower:
 
 Workloads measure public Rasm operations over inputs shaped like production data:
 - Each `work` calls a Rasm export, and a case timing a dependency alone has no row, as the dependency owns that cost
-- Catalog aliases resolving a dependency name to a Rasm build (`harfbuzzjs` to `@rasm/harfbuzz`) make its cases Rasm operations
 - Inputs come from repository files at a pinned commit, `fixtures/` (ICC profiles), catalog packages (fonts), or domain-shaped generators
 - `extractCorpus(folder, commit)` of `@rasm/bench/extract-corpus` reads a folder as a commit held it, as the live tree changes with every commit
 - Corpora are extracted inside the checkout, as a glob over files outside the working folder lists each folder up to their common parent

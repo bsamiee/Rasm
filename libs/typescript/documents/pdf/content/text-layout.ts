@@ -1,7 +1,7 @@
 import { Locale } from '@rasm/intl/locale';
-import { BidiLevels } from '@rasm/typography/text/bidi-levels';
-import { TextDirection } from '@rasm/typography/text/direction';
-import { Span } from '@rasm/typography/text/span';
+import { BidiLevels } from '@rasm/typesetting/text/bidi-levels';
+import { TextDirection } from '@rasm/typesetting/text/direction';
+import { Span } from '@rasm/typesetting/text/span';
 import { Box } from '@rasm/vector/primitives/box';
 import { Point } from '@rasm/vector/primitives/point';
 import { Quad } from '@rasm/vector/primitives/quad';

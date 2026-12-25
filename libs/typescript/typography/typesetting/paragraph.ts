@@ -4,7 +4,7 @@ import { Justification } from '#/composition/justification';
 import { Line } from '#/composition/line';
 import { Ruby } from '#/composition/ruby';
 import { Spacing } from '#/composition/spacing';
-import { TypographyError } from '#/errors';
+import { TypesettingError } from '#/errors';
 import type { FontInstance } from '#/font/instance';
 import { FontLayout } from '#/font/layout';
 import { FontStack } from '#/font/stack';
@@ -76,14 +76,14 @@ class Paragraph extends Data.Class<{
     readonly #initial = this.items.find(Item.$is('Initial'));
     readonly #used = this.style.used();
 
-    static readonly of: (content: Content, settings: Settings) => Effect.Effect<Paragraph, TypographyError | Schema.SchemaError> = Effect.fn('Paragraph.of')(function* (content: Content, { families, character: base, paragraph }: Settings) {
+    static readonly of: (content: Content, settings: Settings) => Effect.Effect<Paragraph, TypesettingError | Schema.SchemaError> = Effect.fn('Paragraph.of')(function* (content: Content, { families, character: base, paragraph }: Settings) {
         const style = yield* ParagraphStyle.decode(paragraph);
-        yield* VERTICAL.has(style.writingMode) ? TypographyError.of({ _tag: 'Unsupported' }, `writing mode ${style.writingMode}`) : Effect.void;
+        yield* VERTICAL.has(style.writingMode) ? TypesettingError.of({ _tag: 'Unsupported' }, `writing mode ${style.writingMode}`) : Effect.void;
         const outer = yield* CharacterStyle.decode(base);
         const stack = new FontStack({ families });
         const annotate = (character: CharacterStyle) => (held: Content) => Paragraph.of(held, { families, character });
         const listed: Array.NonEmptyReadonlyArray<string | Piece> = Predicate.isString(content) ? [content] : content;
-        const parts = yield* Effect.forEach(listed, (piece): Effect.Effect<{ readonly text: string; readonly character: CharacterStyle; readonly stack: FontStack } | { readonly text: string; readonly box: (bidi: BidiLevels, at: number) => Extent }, TypographyError | Schema.SchemaError> =>
+        const parts = yield* Effect.forEach(listed, (piece): Effect.Effect<{ readonly text: string; readonly character: CharacterStyle; readonly stack: FontStack } | { readonly text: string; readonly box: (bidi: BidiLevels, at: number) => Extent }, TypesettingError | Schema.SchemaError> =>
             Match.valueTags(Predicate.isString(piece) ? { _tag: 'Text' as const, text: piece } : piece, {
                 Text: ({ text, character, families: own }) => Effect.map(CharacterStyle.decode(character, outer), (decoded) => ({ text, character: decoded, stack: own === undefined ? stack : new FontStack({ families: own }) })),
                 Inline: ({ text = OBJECT, ...box }) => Effect.as(decodeInline({ ...box, text }), { text, box: () => box }),

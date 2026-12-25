@@ -1,5 +1,5 @@
 import { assert, it } from '@effect/vitest';
-import { ParagraphStyle } from '@rasm/typography/style/paragraph';
+import { ParagraphStyle } from '@rasm/typesetting/style/paragraph';
 import { Effect, Option, SchemaIssue, Struct } from 'effect';
 
 // --- [FIXTURES] ------------------------------------------------------------------------

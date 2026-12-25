@@ -1,11 +1,11 @@
 import { assert, it } from '@effect/vitest';
+import { Blob } from '@rasm/harfbuzz/blob';
+import { Face } from '@rasm/harfbuzz/face';
+import { Font } from '@rasm/harfbuzz/font';
+import { Subsetter } from '@rasm/harfbuzz/subsetter';
+import { SubsetFlags, SubsetSets } from '@rasm/harfbuzz/types';
 import { sampleFont } from '@rasm/testing/sample-font';
 import { Array, Effect, Schema } from 'effect';
-import { Blob } from 'harfbuzzjs/blob';
-import { Face } from 'harfbuzzjs/face';
-import { Font } from 'harfbuzzjs/font';
-import { Subsetter } from 'harfbuzzjs/subsetter';
-import { SubsetFlags, SubsetSets } from 'harfbuzzjs/types';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 

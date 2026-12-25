@@ -1,11 +1,11 @@
 import { assert, it } from '@effect/vitest';
+import { MathConstant } from '@rasm/harfbuzz/types';
 import { sampleFont } from '@rasm/testing/sample-font';
-import { formula } from '@rasm/typography/composition/formula';
-import { Drawing } from '@rasm/typography/drawing';
-import { Fonts } from '@rasm/typography/fonts';
+import { formula } from '@rasm/typesetting/composition/formula';
+import { Drawing } from '@rasm/typesetting/drawing';
+import { Fonts } from '@rasm/typesetting/fonts';
 import { Box } from '@rasm/vector/primitives/box';
 import { Array, Effect, Order, Record } from 'effect';
-import { MathConstant } from 'harfbuzzjs/engine/types';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 

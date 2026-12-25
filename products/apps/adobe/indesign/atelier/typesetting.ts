@@ -1,7 +1,7 @@
 import { InDesign } from '@rasm/indesign/application';
 import { InDesignText } from '@rasm/indesign/text';
 import { TextSettings } from '@rasm/indesign/text-settings';
-import { ParagraphStyle } from '@rasm/typography/style/paragraph';
+import { ParagraphStyle } from '@rasm/typesetting/style/paragraph';
 import { UxpApplication } from '@rasm/uxp/application';
 import { Spectrum } from '@rasm/uxp/spectrum';
 import { Array, Cause, Effect, Match, Number, Option, Predicate, Record, Stream, Struct } from 'effect';

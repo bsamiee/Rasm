@@ -12,11 +12,11 @@
         "@fontsource-variable/noto-nastaliq-urdu": "catalog:",
         "@fontsource-variable/source-serif-4": "catalog:",
         "@rasm/bench": "workspace:*",
-        "@rasm/typography": "workspace:*",
+        "@rasm/harfbuzz": "workspace:*",
+        "@rasm/icu": "workspace:*",
+        "@rasm/typesetting": "workspace:*",
         "@types/node": "catalog:",
         "effect": "catalog:",
-        "harfbuzzjs": "catalog:",
-        "icu": "catalog:",
         "vitest": "catalog:"
     }
 }

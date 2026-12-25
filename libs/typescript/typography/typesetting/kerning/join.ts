@@ -1,6 +1,6 @@
+import { CodePointMapData8, CodePointSetData, GeneralCategoryGroup, GraphemeClusterBreak, JoiningType } from '@rasm/icu/icu4x';
 import { Array, Cache, Effect, Function, Number, Option, Order, Record, Result, Schema, Struct } from 'effect';
-import { CodePointMapData8, CodePointSetData, GeneralCategoryGroup, GraphemeClusterBreak, JoiningType } from 'icu';
-import { TypographyError } from '#/errors';
+import { TypesettingError } from '#/errors';
 import type { FontFace } from '#/font/face';
 import type { FontInstance } from '#/font/instance';
 import { KerningProfile } from '#/kerning/profile';
@@ -85,7 +85,7 @@ const JoinKerning = {
     calibrate: ({ face, joins, ...subject }: Subject & Optical & { readonly face: FontFace }) =>
         SPACINGS(face).pipe(
             Cache.get(Struct.pick(subject, ['character', 'synthesis', 'script'])),
-            Effect.flatMap(({ joined, floors }) => (joined ? Effect.succeed({ fit: Option.none(), kern: (pair: Pair) => kern(joins, pair, floors[pair.side]) }) : TypographyError.of({ _tag: 'Unsupported' }, `cursive joins of ${face.name()}`))),
+            Effect.flatMap(({ joined, floors }) => (joined ? Effect.succeed({ fit: Option.none(), kern: (pair: Pair) => kern(joins, pair, floors[pair.side]) }) : TypesettingError.of({ _tag: 'Unsupported' }, `cursive joins of ${face.name()}`))),
         ),
 } as const;
 

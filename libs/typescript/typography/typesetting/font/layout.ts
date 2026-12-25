@@ -1,6 +1,7 @@
+import type { Face } from '@rasm/harfbuzz/face';
+import { Feature } from '@rasm/harfbuzz/feature';
+import { otTagsFromScriptAndLanguage } from '@rasm/harfbuzz/shape';
 import { Array, Data, Option, Record, Struct } from 'effect';
-import { Feature, otTagsFromScriptAndLanguage } from 'harfbuzzjs';
-import type { Face } from 'harfbuzzjs/face';
 import type { FontNames } from '#/font/names';
 import type { ShapedText } from '#/text/shaped-text';
 

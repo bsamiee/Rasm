@@ -1,5 +1,5 @@
+import { CaseMapper, CodePointMapData8, CodePointSetData, EastAsianWidth, GeneralCategory, HangulSyllableType, LeadingAdjustment, Locale, Script, TrailingCase } from '@rasm/icu/icu4x';
 import { Array, Equal, Function, Number, Option, type Record, Struct } from 'effect';
-import { CaseMapper, CodePointMapData8, CodePointSetData, EastAsianWidth, GeneralCategory, HangulSyllableType, LeadingAdjustment, Locale, Script, TrailingCase } from 'icu';
 import type { CharacterStyle } from '#/style/character';
 import type { ParagraphStyle } from '#/style/paragraph';
 import { ItalicMappings } from '#/text/italic-mappings';

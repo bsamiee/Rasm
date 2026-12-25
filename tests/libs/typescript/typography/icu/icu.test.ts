@@ -1,7 +1,7 @@
 import { assert, describe, it } from '@effect/vitest';
+import { dictionaries } from '@rasm/icu/dictionaries';
+import { CaseMapper, CodePointSetBuilder, CodePointSetData, type LineBreakOptions_obj, LineBreakStrictness, LineBreakWordOption, LineSegmenter, Locale, WordSegmenter } from '@rasm/icu/icu4x';
 import { Array } from 'effect';
-import { dictionaries } from 'icu/dictionaries';
-import { CaseMapper, CodePointSetBuilder, CodePointSetData, type LineBreakOptions_obj, LineBreakStrictness, LineBreakWordOption, LineSegmenter, Locale, WordSegmenter } from 'icu/icu4x';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 

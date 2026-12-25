@@ -1,13 +1,13 @@
+import { Buffer, BufferFlag, ClusterLevel, Direction } from '@rasm/harfbuzz/buffer';
+import { Feature } from '@rasm/harfbuzz/feature';
+import { shape } from '@rasm/harfbuzz/shape';
+import { type GlyphClass, GlyphFlag } from '@rasm/harfbuzz/types';
+import { CodePointSetData, GeneralCategory } from '@rasm/icu/icu4x';
 import { Box } from '@rasm/vector/primitives/box';
 import { Point } from '@rasm/vector/primitives/point';
 import { Array, Data, Function, Number, Option, Predicate, Record, Struct, Tuple, UndefinedOr } from 'effect';
-import { Buffer, Feature, shape } from 'harfbuzzjs';
-import { BufferFlag, ClusterLevel, Direction } from 'harfbuzzjs/engine/buffer';
-import type { GlyphClass } from 'harfbuzzjs/engine/face';
-import { GlyphFlag } from 'harfbuzzjs/engine/types';
-import { CodePointSetData, GeneralCategory } from 'icu';
 import { Drawing } from '#/drawing';
-import { TypographyError } from '#/errors';
+import { TypesettingError } from '#/errors';
 import type { FontInstance } from '#/font/instance';
 import { CharacterStyle } from '#/style/character';
 import { BidiLevels } from '#/text/bidi-levels';
@@ -130,7 +130,7 @@ const CLUSTERS = Function.memoize(({ glyphs, span, direction, vertical }: Shaped
 });
 const FEATURES = Record.map({ plain: false, spaced: true }, (spaced) => Function.memoize((style: CharacterStyle) => Record.collect(style.resolveFeatures(spaced), (tag, value) => new Feature(tag, value))));
 const PLAIN = Function.memoize((style: CharacterStyle) => CharacterStyle.make({ ...style, position: 'normal' }));
-const feature = (given: string | Setting['features'][number]) => (Predicate.isString(given) ? Option.getOrThrowWith(Option.fromUndefinedOr(Feature.fromString(given)), () => TypographyError.of({ _tag: 'Unsupported' }, `OpenType feature ${given}`)) : given);
+const feature = (given: string | Setting['features'][number]) => (Predicate.isString(given) ? Option.getOrThrowWith(Option.fromUndefinedOr(Feature.fromString(given)), () => TypesettingError.of({ _tag: 'Unsupported' }, `OpenType feature ${given}`)) : given);
 const transformed = (font: FontInstance, text: string, options: Options): Omit<Options, 'features'> & Pick<Setting, 'features'> & { readonly font: FontInstance; readonly text: string; readonly span: Span } => {
     const { character } = font;
     const { transform, numberingSystem } = character;

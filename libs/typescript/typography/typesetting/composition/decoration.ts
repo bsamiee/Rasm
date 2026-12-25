@@ -1,9 +1,9 @@
+import { Script } from '@rasm/icu/icu4x';
 import { Path } from '@rasm/vector/path';
 import { Box } from '@rasm/vector/primitives/box';
 import { Point } from '@rasm/vector/primitives/point';
 import { Region } from '@rasm/vector/region';
 import { Array, type Data, Function, Number, Option, Order, type Record, Struct } from 'effect';
-import { Script } from 'icu';
 import { Line } from '#/composition/line';
 import type { FontMetrics } from '#/font/metrics';
 import { ScriptRun } from '#/text/script-run';
