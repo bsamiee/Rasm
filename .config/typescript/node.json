@@ -1,7 +1,13 @@
 {
     "extends": "./base.json",
     "compilerOptions": { "allowArbitraryExtensions": true, "checkJs": true, "types": ["node"] },
-    "files": ["../../tests/libs/typescript/adobe/applications/acrobat/script.test.ts", "../../tests/libs/typescript/adobe/applications/acrobat/suppress-dialogs.test.ts", "../../tests/libs/typescript/ai/claude-harness/plugin/vite.node.test.ts"],
+    "files": [
+        "../../tests/libs/typescript/adobe/applications/acrobat/conformance.ts",
+        "../../tests/libs/typescript/adobe/applications/acrobat/conformance.test.ts",
+        "../../tests/libs/typescript/adobe/applications/acrobat/script.test.ts",
+        "../../tests/libs/typescript/adobe/applications/acrobat/suppress-dialogs.test.ts",
+        "../../tests/libs/typescript/ai/claude-harness/plugin/vite.node.test.ts"
+    ],
     "include": [
         "../../*.ts",
         "../../.config/*.ts",

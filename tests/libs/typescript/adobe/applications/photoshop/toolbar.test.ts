@@ -165,6 +165,19 @@ FakePhotoshop.suite('toolbar', (it) => {
         }),
     );
 
+    it.effect.each([
+        { classId: 'marqueeSingleRowTool', member: 'selectRow', at: 83 },
+        { classId: 'marqueeSingleColumnTool', member: 'selectColumn', at: 95 },
+    ] as const)(
+        'selects through $member at the point the drag ends on',
+        Effect.fnUntraced(function* ({ classId, member, at }) {
+            const { core, document } = yield* FakePhotoshop;
+            core.getActiveTool.mockResolvedValue({ classId, key: 'single', title: 'Single' });
+            yield* toolbar.canvas.apply({ pointer: [19, 23], path: [[95, 83]], modifiers: [] });
+            assert.deepStrictEqual(document.selection[member].mock.calls, [[at, constants.SelectionType.REPLACE]]);
+        }),
+    );
+
     it.effect(
         'moves each selected layer by the drag from its first to its last point, and reports the timing and modifiers it drops',
         Effect.fnUntraced(function* () {

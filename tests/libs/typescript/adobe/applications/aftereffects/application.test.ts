@@ -67,12 +67,15 @@ FakeAfterEffects.suite('AfterEffects', (it) => {
 
     // --- [RENDERS]
 
-    it.effect(
-        'saves only the requested composition in full resolution and restores its preview',
-        Effect.fnUntraced(function* () {
+    it.effect.each([
+        { asked: 'nothing', options: {}, saved: { time: 13.25, resolution: [1, 1] } },
+        { asked: 'a time and a downsampling', options: { time: 2.5, resolutionFactor: [2, 2] }, saved: { time: 2.5, resolution: [2, 2] } },
+    ] as const)(
+        'saves only the requested composition as $asked asks, and restores its preview',
+        Effect.fnUntraced(function* ({ options, saved }) {
             const { comp, other } = yield* FakeAfterEffects;
-            yield* AfterEffects.render(yield* Specifier.parse('/project/item[@id=31]'), WRITTEN);
-            assert.deepStrictEqual([comp.frames, other.frames, other.resolutionFactor], [[], [{ time: 13.25, path: WRITTEN.nativePath, resolution: [1, 1] }], [3, 5]]);
+            yield* AfterEffects.render(yield* Specifier.parse('/project/item[@id=31]'), WRITTEN, options);
+            assert.deepStrictEqual([comp.frames, other.frames, other.resolutionFactor], [[], [{ ...saved, path: WRITTEN.nativePath }], [3, 5]]);
         }),
     );
 

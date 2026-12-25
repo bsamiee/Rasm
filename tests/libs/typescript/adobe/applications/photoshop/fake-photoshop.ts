@@ -32,6 +32,8 @@ class PhotoshopDocument {
     readonly selection = {
         selectRectangle: vi.fn<(bounds: unknown, mode: string) => Promise<void>>(() => Promise.resolve()),
         selectEllipse: vi.fn<(bounds: unknown, mode: string) => Promise<void>>(() => Promise.resolve()),
+        selectRow: vi.fn<(y: number, mode: string) => Promise<void>>(() => Promise.resolve()),
+        selectColumn: vi.fn<(x: number, mode: string) => Promise<void>>(() => Promise.resolve()),
         selectPolygon: vi.fn<(points: unknown, mode: string) => Promise<void>>(() => Promise.resolve()),
     };
     readonly crop = vi.fn<(bounds: unknown) => Promise<void>>(() => Promise.resolve());
@@ -59,7 +61,7 @@ class FakePhotoshop extends Context.Service<FakePhotoshop>()('@rasm/test-photosh
             onCancel: Function.constVoid,
         };
         const action = {
-            batchPlay: vi.fn<(commands: ActionDescriptor[], options: object) => Promise<unknown[]>>(() => Promise.resolve([])),
+            batchPlay: vi.fn<(commands: ActionDescriptor[], options: object) => Promise<unknown[]>>((commands) => Promise.resolve(commands.map(({ _obj }) => (_obj === 'get' ? { _obj: 'error', result: -25_920, message: 'The object is not currently available.' } : {})))),
             validateReference: vi.fn<(reference: unknown) => boolean>(() => true),
             addNotificationListener: (_names: readonly string[], listener: (event: string, descriptor: unknown) => void) => Promise.resolve(listeners.add(listener)).then(() => Deferred.doneUnsafe(ready, Effect.void)),
             removeNotificationListener: (_names: readonly string[], listener: (event: string, descriptor: unknown) => void) => Promise.resolve(listeners.delete(listener)),

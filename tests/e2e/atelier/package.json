@@ -7,7 +7,13 @@
     ],
     "type": "module",
     "devDependencies": {
-        "@rasm/test-aftereffects": "workspace:*"
+        "@rasm/test-acrobat": "workspace:*",
+        "@rasm/test-aftereffects": "workspace:*",
+        "@rasm/test-illustrator": "workspace:*",
+        "@rasm/test-indesign": "workspace:*",
+        "@rasm/test-mediaencoder": "workspace:*",
+        "@rasm/test-photoshop": "workspace:*",
+        "@rasm/test-premierepro": "workspace:*"
     },
     "nx": {
         "metadata": {

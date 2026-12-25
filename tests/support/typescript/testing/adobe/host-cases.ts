@@ -6,13 +6,13 @@ import { AtelierSession } from '#/adobe/atelier-session';
 
 class HostCases<Module, State extends Schema.Json> extends Data.Class<{
     readonly application: string;
-    readonly module: string;
+    readonly module?: string;
     readonly state: Schema.Decoder<State>;
     readonly open: (module: Module) => State | Promise<State>;
     readonly close: (module: Module, state: State) => unknown;
     readonly cases: readonly { readonly name: string; readonly run: (module: Module, state: State) => unknown; readonly expected: (state: State) => Schema.Json }[];
 }> {
-    readonly #call = (step: (module: Module, state: State) => unknown, ...given: readonly State[]) => `return (${String(step)})(${[`require('${this.module}')`, ...given.map((state) => Formatter.formatJson(state))].join(', ')});`;
+    readonly #call = (step: (module: Module, state: State) => unknown, ...given: readonly State[]) => `return (${String(step)})(${[this.module === undefined ? 'app' : `require('${this.module}')`, ...given.map((state) => Formatter.formatJson(state))].join(', ')});`;
 
     onDouble<R, E, X, Y>(double: Layer.Layer<R, E>, { execute, state }: { readonly execute: (code: string, label: string) => Effect.Effect<Option.Option<Schema.Json>, X, R>; readonly state: Effect.Effect<State, Y, R> }): void {
         const call = this.#call;

@@ -29,26 +29,63 @@ class Sequence {
     }
 }
 
+class Project {
+    readonly name = 'Edit.prproj';
+    readonly sequences: readonly Sequence[];
+    readonly bins: string[] = [];
+    readonly executed: (string | undefined)[] = [];
+    #lock = {};
+
+    constructor(sequences: readonly Sequence[]) {
+        this.sequences = sequences;
+    }
+
+    getSequences() {
+        return Promise.resolve(this.sequences);
+    }
+
+    getRootItem() {
+        return Promise.resolve({ createBinAction: (name: string) => this.makeAction(name) });
+    }
+
+    makeAction(name: string) {
+        return { name, lock: this.#lock };
+    }
+
+    lockedAccess(work: () => void) {
+        this.#lock = {};
+        work();
+        return true;
+    }
+
+    executeTransaction(fill: (compound: { readonly addAction: (action: { readonly name: string; readonly lock: object }) => boolean }) => void, undo?: string) {
+        fill({ addAction: ({ name, lock }) => lock === this.#lock && this.bins.push(name) > 0 });
+        this.executed.push(undo);
+        return true;
+    }
+}
+
 class FakePremierePro extends Context.Service<FakePremierePro>()('@rasm/test-premierepro/fake-premiere-pro/FakePremierePro', {
     make: Effect.sync(() => {
         const sequences = [new Sequence('Assembly', 'a1', 2, { width: 1920, height: 1080 }), new Sequence('Final', 'b2', 5, { width: 1080, height: 1920 })] as const;
-        const Constants = { ProjectEvent: { OPENED: 'projectOpened', ACTIVATED: 'projectActivated', CLOSED: 'projectClosed' }, SequenceEvent: { ACTIVATED: 47, CLOSED: 53 } };
-        const emitter = new HostEmitter([...Record.values(Constants.ProjectEvent), ...Record.values(Constants.SequenceEvent).map(String)]);
+        const Constants = { ProjectEvent: { OPENED: 'ProjectEvent.Opened', ACTIVATED: 'ProjectEvent.Activated', CLOSED: 'ProjectEvent.Closed' }, SequenceEvent: { ACTIVATED: 'SequenceEvent.Activated', CLOSED: 'SequenceEvent.Closed' } };
+        const project = new Project(sequences);
+        const emitter = new HostEmitter([...Record.values(Constants.ProjectEvent), ...Record.values(Constants.SequenceEvent)]);
         const module = {
-            Project: { getActiveProject: (): Promise<unknown> => Promise.resolve({ name: 'Edit.prproj', getSequences: () => Promise.resolve(sequences) }) },
+            Project: { getActiveProject: (): Promise<unknown> => Promise.resolve(project) },
             Exporter: { exportSequenceFrame: vi.fn<(...args: readonly unknown[]) => Promise<boolean>>(() => Promise.resolve(true)) },
             EventManager: {
-                addGlobalEventListener: (name: string | number, listener: EventListener) => {
-                    emitter.addEventListener(String(name), listener);
+                addGlobalEventListener: (name: string, listener: EventListener) => {
+                    emitter.addEventListener(name, listener);
                 },
-                removeGlobalEventListener: (name: string | number, listener: EventListener) => {
-                    emitter.removeEventListener(String(name), listener);
+                removeGlobalEventListener: (name: string, listener: EventListener) => {
+                    emitter.removeEventListener(name, listener);
                 },
             },
             Constants,
         };
         vi.stubGlobal('require', hostRequire({ premierepro: module }));
-        return { ...module, sequences, emitter };
+        return { ...module, project, sequences, emitter };
     }),
 }) {
     static readonly suite = layer(Layer.effect(PremierePro, PremierePro.make).pipe(Layer.merge(Path.layer), Layer.provideMerge(Layer.effect(this, this.make))), { buildPerTest: true });

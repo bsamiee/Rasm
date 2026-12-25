@@ -4668,9 +4668,27 @@ importers:
 
   tests/e2e/atelier:
     devDependencies:
+      '@rasm/test-acrobat':
+        specifier: workspace:*
+        version: link:../../libs/typescript/adobe/applications/acrobat
       '@rasm/test-aftereffects':
         specifier: workspace:*
         version: link:../../libs/typescript/adobe/applications/aftereffects
+      '@rasm/test-illustrator':
+        specifier: workspace:*
+        version: link:../../libs/typescript/adobe/applications/illustrator
+      '@rasm/test-indesign':
+        specifier: workspace:*
+        version: link:../../libs/typescript/adobe/applications/indesign
+      '@rasm/test-mediaencoder':
+        specifier: workspace:*
+        version: link:../../libs/typescript/adobe/applications/mediaencoder
+      '@rasm/test-photoshop':
+        specifier: workspace:*
+        version: link:../../libs/typescript/adobe/applications/photoshop
+      '@rasm/test-premierepro':
+        specifier: workspace:*
+        version: link:../../libs/typescript/adobe/applications/premierepro
 
   tests/e2e/portfolio:
     devDependencies:
@@ -4905,6 +4923,9 @@ importers:
       '@adobe-uxp-types/uxp':
         specifier: 'catalog:'
         version: 0.1.4
+      '@adobe/premierepro':
+        specifier: 'catalog:'
+        version: 27.1.0-beta.68
       '@effect/vitest':
         specifier: 'catalog:'
         version: 4.2.2(effect@4.2.2(patch_hash=7f4dac840de0d7c635eec74813ac3cdb1cf7e323c73e33ed63bf9358ca3d1d5b))(vitest@5.2.0-beta.3)

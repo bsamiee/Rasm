@@ -6,6 +6,10 @@
     "imports": {
         "#/*": "./*.ts"
     },
+    "exports": {
+        "./conformance": "./conformance.ts",
+        "./package.json": "./package.json"
+    },
     "devDependencies": {
         "@effect/vitest": "catalog:",
         "@rasm/mediaencoder": "workspace:*",

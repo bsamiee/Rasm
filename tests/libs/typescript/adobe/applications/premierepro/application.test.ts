@@ -29,6 +29,26 @@ FakePremierePro.suite('PremierePro', (suite) => {
         }),
     );
 
+    suite.effect(
+        'runs every action as one transaction under its label, and fails naming those the application declined',
+        Effect.fnUntraced(function* () {
+            const { project } = yield* FakePremierePro;
+            const plan = (...names: readonly string[]) => names.map((name) => ({ subject: name, action: project.makeAction(name) }));
+            const stale = plan('Stale');
+            yield* PremierePro.commit('Add bins', () => plan('Audio', 'Video'));
+            const failed = yield* Effect.flip(PremierePro.commit('Add stale bin', () => [...plan('Titles'), ...stale]));
+            assert.deepStrictEqual(
+                [project.bins, project.executed],
+                [
+                    ['Audio', 'Video', 'Titles'],
+                    ['Add bins', 'Add stale bin'],
+                ],
+            );
+            assert.instanceOf(failed, ObjectModelError);
+            assert.deepStrictEqual([failed.reason._tag, failed.subject, failed.cause], ['Refused', 'Add stale bin', { declined: ['Stale'] }]);
+        }),
+    );
+
     // --- [RENDERS]
 
     suite.effect(
@@ -67,10 +87,10 @@ FakePremierePro.suite('PremierePro', (suite) => {
     // --- [EVENTS]
 
     suite.effect(
-        'reports every project and sequence event by its name, a numeric one as text, then stops listening',
+        'reports every project and sequence event by its name, then stops listening',
         Effect.fnUntraced(function* () {
-            const { emitter } = yield* FakePremierePro;
-            const names = ['projectOpened', 'projectActivated', 'projectClosed', '47', '53'];
+            const { emitter, Constants } = yield* FakePremierePro;
+            const names = [...Object.values(Constants.ProjectEvent), ...Object.values(Constants.SequenceEvent)];
             const reported = yield* PremierePro.events.pipe(Stream.take(names.length), Stream.runCollect, Effect.forkScoped);
             yield* emitter.ready;
             names.forEach((name) => {
@@ -87,15 +107,15 @@ FakePremierePro.suite('PremierePro', (suite) => {
     suite.effect(
         'removes the listeners already added when the application refuses another',
         Effect.fnUntraced(function* () {
-            const { emitter, EventManager } = yield* FakePremierePro;
+            const { emitter, EventManager, Constants } = yield* FakePremierePro;
             const add = EventManager.addGlobalEventListener;
             const cause = new Error('closed host');
-            const refuse = vi.fn<(name: string | number, listener: EventListener) => void>().mockThrow(cause);
-            vi.spyOn(EventManager, 'addGlobalEventListener').mockImplementation((name, listener) => (name === 47 ? refuse : add)(name, listener));
+            const refuse = vi.fn<(name: string, listener: EventListener) => void>().mockThrow(cause);
+            vi.spyOn(EventManager, 'addGlobalEventListener').mockImplementation((name, listener) => (name === Constants.SequenceEvent.ACTIVATED ? refuse : add)(name, listener));
             const failed = yield* PremierePro.events.pipe(Stream.runHead, Effect.flip);
             assert.instanceOf(failed, ObjectModelError);
             assert.deepStrictEqual([failed.reason._tag, failed.cause], ['Refused', cause]);
-            assert.include(failed.subject, '47');
+            assert.include(failed.subject, Constants.SequenceEvent.ACTIVATED);
             assert.strictEqual(emitter.listenerCount(), 0);
         }),
     );
