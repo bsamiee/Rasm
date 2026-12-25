@@ -87,12 +87,11 @@ nonisolated struct ColabUsageReport: Sendable {
         let staging = target.deletingLastPathComponent().appending(path: "gcloud-\(UUID().uuidString)", directoryHint: .isDirectory)
         try staging.createDirectory(permissions: .ownerReadWriteExecute)
         let account: [String] = expected?.email.map { [$0] } ?? []
-        let invocation = Configuration(
-            executable: .name("gcloud"), arguments: Arguments(["auth", "application-default", "login"] + account + ["--scopes=\(Self.scopes)"]),
-            environment: .custom(environment.filter { key, _ in !key.rawValue.hasPrefix("CLOUDSDK_") && key != "GOOGLE_APPLICATION_CREDENTIALS" }).updating(["CLOUDSDK_CONFIG": staging.filePath.string]
-            ), workingDirectory: staging.filePath, platformOptions: .session(shutDownWithin: .seconds(2)))
+        let gcloud = ProviderTool(.colab, .name("gcloud"), environment: environment, withholding: ["CLOUDSDK_", "GOOGLE_APPLICATION_CREDENTIALS"])
         let outcome = await Result { () async throws(AccountError) in
-            do throws(ProcessError) { try await invocation.output(.discarded, within: Self.signInLimit) } catch { throw AccountError(.colab, child: error) }
+            try await gcloud.run(
+                Arguments(["auth", "application-default", "login"] + account + ["--scopes=\(Self.scopes)"]), ["CLOUDSDK_CONFIG": staging.filePath.string], in: staging, within: Self.signInLimit,
+                output: .discarded)
             switch try staging.appending(path: "application_default_credentials.json").contents() {
             case let data?: try await target.write(data)
             case nil: throw AccountError.signInRequired(.colab, .missing)
@@ -117,22 +116,17 @@ nonisolated struct ColabUsageReport: Sendable {
     }
 
     private func report(for credentials: URL) async throws(AccountError) -> AccountUsage {
-        let invocation = Configuration(
-            executable: .name("colab"), arguments: ["--auth", "adc", "usage"],
-            environment: .custom(environment).updating(["GOOGLE_APPLICATION_CREDENTIALS": credentials.filePath.string, "COLAB_CLI_PUBLIC_API": "true"]), workingDirectory: locations.home.filePath,
-            platformOptions: .session(shutDownWithin: .seconds(1)))
-        let output = try await text(of: invocation, within: Self.usageLimit)
-        return try ColabUsageReport.parse(output).usage(observedAt: Date())
-    }
-
-    private func text(of invocation: Configuration, within limit: Duration) async throws(AccountError) -> String {
-        do throws(ProcessError) { return try await invocation.output(within: limit) } catch {
-            let revoked =
-                switch error {
-                case .exit(_, _, let standardError): standardError.contains("invalid_grant") || standardError.contains("RefreshError")
-                default: false
-                }
-            throw revoked ? AccountError.signInRequired(.colab, .ended) : AccountError(.colab, child: error)
+        let colab = ProviderTool(.colab, .name("colab"), environment: environment)
+        do throws(AccountError) {
+            let printed = try await colab.run(
+                ["--auth", "adc", "usage"], ["GOOGLE_APPLICATION_CREDENTIALS": credentials.filePath.string, "COLAB_CLI_PUBLIC_API": "true"], in: locations.home, within: Self.usageLimit,
+                output: .string(limit: Configuration.outputByteLimit))
+            return try ColabUsageReport.parse(printed).usage(observedAt: Date())
+        } catch {
+            switch error {
+            case .process(.exit(_, _, let standardError)) where standardError.contains("invalid_grant") || standardError.contains("RefreshError"): throw AccountError.signInRequired(.colab, .ended)
+            default: throw error
+            }
         }
     }
 }

@@ -73,14 +73,14 @@ actor ClaudeClient: ProviderClient {
     private var lockedItems: [LoginStore: JSONDocument<ClaudeCredentialItem>?] = [:]
     private nonisolated let active: ClaudeCredentialStore
     private nonisolated let locations: FileLocations
-    private let environment: [Environment.Key: String]
+    private let tool: ProviderTool
     private nonisolated let username: String
     private let children = AsyncLock()
     private let logger = Logger(label: String(reflecting: ClaudeClient.self))
 
     init(locations: FileLocations, environment: [Environment.Key: String]) {
         self.locations = locations
-        self.environment = environment
+        tool = ProviderTool(.claude, .name("claude"), environment: environment, withholding: ["ANTHROPIC_", "CLAUDE_", "CCR_"])
         let candidate = environment["USER"].flatMap { value in value.isEmpty ? nil : value } ?? NSUserName()
         username = candidate.contains(#/^[a-zA-Z0-9._-]+$/#) ? candidate : "claude-code-user"
         active = ClaudeCredentialStore(home: locations.home, environment: environment, username: username)
@@ -326,10 +326,6 @@ actor ClaudeClient: ProviderClient {
     ) async throws(AccountError) -> Output.OutputType {
         let credentials = credentials(in: store)
         try credentials.directory.createDirectory()
-        let invocation = Configuration(
-            executable: .name("claude"), arguments: arguments,
-            environment: .custom(environment.filter { key, _ in !["ANTHROPIC_", "CLAUDE_", "CCR_"].contains(where: key.rawValue.hasPrefix) }).updating(credentials.variables),
-            platformOptions: .session(shutDownWithin: .seconds(2)))
-        do throws(ProcessError) { return try await invocation.output(output, input: input, within: timeout) } catch { throw AccountError(.claude, child: error) }
+        return try await tool.run(arguments, credentials.variables, within: timeout, output: output, input: input)
     }
 }

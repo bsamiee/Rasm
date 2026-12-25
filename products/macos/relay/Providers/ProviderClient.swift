@@ -5,7 +5,11 @@ internal import Concurrency
 internal import Encoding
 internal import Files
 internal import Foundation
+internal import JSONRPC
 internal import Logging
+internal import Processes
+internal import Subprocess
+internal import System
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -75,6 +79,47 @@ nonisolated enum StoredLogin<Login: ProviderLogin>: Sendable {
         case (.held, .active), (.ended, .active): throw AccountError.activeAccountChanged(account.provider)
         case (.ended(let cause, _), .saved): throw AccountError.signInRequired(account.provider, cause)
         case (.held, .saved): throw AccountError.signInRequired(account.provider, .otherAccount)
+        }
+    }
+}
+
+nonisolated struct ProviderTool: Sendable {
+    let provider: Provider
+    var executable: Executable
+    private let environment: [Environment.Key: String]
+    private let grace: Duration
+
+    init(_ provider: Provider, _ executable: Executable, environment: [Environment.Key: String], withholding prefixes: [String] = [], shutDownWithin grace: Duration = .seconds(2)) {
+        (self.provider, self.executable, self.grace) = (provider, executable, grace)
+        self.environment = environment.filter { key, _ in !prefixes.contains(where: key.rawValue.hasPrefix) }
+    }
+
+    private func configuration(_ arguments: Arguments, _ variables: [Environment.Key: String?], in directory: URL?) -> Configuration {
+        Configuration(
+            executable: executable, arguments: arguments, environment: .custom(environment).updating(variables), workingDirectory: directory?.filePath, platformOptions: .session(shutDownWithin: grace)
+        )
+    }
+
+    func resolvedExecutable() async throws(AccountError) -> FilePath {
+        do throws(SubprocessError) { return try await executable.resolveExecutablePath(in: .custom(environment)) } catch { throw AccountError(provider, child: .subprocess(error)) }
+    }
+
+    @discardableResult func run<Output: OutputProtocol>(
+        _ arguments: Arguments, _ variables: [Environment.Key: String?] = [:], in directory: URL? = nil, within limit: Duration, output: Output, input: some InputProtocol = .none
+    ) async throws(AccountError) -> Output.OutputType {
+        do throws(ProcessError) { return try await configuration(arguments, variables, in: directory).output(output, input: input, within: limit) } catch { throw AccountError(provider, child: error) }
+    }
+
+    func connection(
+        _ arguments: Arguments, _ variables: [Environment.Key: String?] = [:], in directory: URL? = nil, options: Connection<AccountError>.Options = .init(),
+        standardError report: @escaping @Sendable (String) -> Void = { _ in }
+    ) -> Connection<AccountError> {
+        Connection(to: .process(configuration(arguments, variables, in: directory), standardError: report), dialect: .standard, options: options) { [provider, executable] failure in
+            switch failure {
+            case .process(let error): AccountError(provider, child: .subprocess(error))
+            case .exited(let status, let standardError): AccountError(provider, child: .exit(executable, status, standardError: standardError))
+            default: AccountError(failure)
+            }
         }
     }
 }

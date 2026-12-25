@@ -33,14 +33,14 @@ actor CodexClient: ProviderClient {
     var remembered: CodexLogin?
     private nonisolated let activeHome: URL
     private let locations: FileLocations
-    private let environment: [Environment.Key: String]
+    private let tool: ProviderTool
     private let logger = Logger(label: String(reflecting: CodexClient.self))
     private var servers: [URL: (connection: Connection<AccountError>, task: Task<Void, Never>, login: Data?, executable: Inode)] = [:]
     private var storesLoginInFile = false
 
     init(locations: FileLocations, environment: [Environment.Key: String]) {
         self.locations = locations
-        self.environment = environment
+        tool = ProviderTool(.openAI, .name("codex"), environment: environment, withholding: ["CODEX_", "OPENAI_"])
         activeHome = environment.directory("CODEX_HOME") ?? locations.home.appending(path: ".codex", directoryHint: .isDirectory)
     }
 
@@ -153,9 +153,7 @@ actor CodexClient: ProviderClient {
     }
 
     private func daemon(_ command: String, executable: FilePath, within limit: Duration, overrides: [String] = []) async throws(AccountError) {
-        do throws(ProcessError) { try await invocation(Arguments(overrides + ["app-server", "daemon", command]), executable: executable, home: activeHome).output(.discarded, within: limit) } catch {
-            throw AccountError(.openAI, child: error)
-        }
+        try await tool(at: executable).run(Arguments(overrides + ["app-server", "daemon", command]), ["CODEX_HOME": activeHome.filePath.string], within: limit, output: .discarded)
     }
 
     // --- [SIGN_IN]
@@ -231,27 +229,20 @@ actor CodexClient: ProviderClient {
     // --- [SERVERS]
 
     private func resolveExecutable() async throws(AccountError) -> FilePath {
-        let resolved: Result<FilePath, SubprocessError> = await Result(catching: { () async throws(SubprocessError) in
-            try await Executable.name("codex").resolveExecutablePath(in: .custom(environment))
-        })
-        switch resolved {
-        case .success(let path): return path
-        case .failure(let error) where error.code == .executableNotFound:
+        do throws(AccountError) { return try await tool.resolvedExecutable() } catch where error.is(\.notInstalled) {
             let package = Provider.openAI.desktopBundleIdentifier.flatMap(NSWorkspace.shared.urlForApplication(withBundleIdentifier:)).flatMap(Bundle.init(url:))?.url(
                 forResource: "codex-cli", withExtension: nil)
             switch (package, try package?.appending(path: "codex-package.json").contents()) {
             case (let package?, let data?): return package.appending(path: try AccountError.catching { try JSONDecoder().decode(CodexPackage.self, from: data).entrypoint }).filePath
-            default: throw AccountError.notInstalled(.openAI)
+            default: throw error
             }
-        case .failure(let error): throw AccountError(.openAI, child: ProcessError.subprocess(error))
         }
     }
 
-    private nonisolated func invocation(_ arguments: Arguments, executable: FilePath, home: URL) -> Configuration {
-        Configuration(
-            executable: .path(executable), arguments: arguments,
-            environment: .custom(environment.filter { key, _ in !["CODEX_", "OPENAI_"].contains(where: key.rawValue.hasPrefix) }).updating(["CODEX_HOME": home.filePath.string]),
-            platformOptions: .session(shutDownWithin: .seconds(2)))
+    private func tool(at executable: FilePath) -> ProviderTool {
+        var found = tool
+        found.executable = .path(executable)
+        return found
     }
 
     private func connection(for home: URL) async throws(AccountError) -> Connection<AccountError> {
@@ -263,10 +254,10 @@ actor CodexClient: ProviderClient {
         default: await stopServer(home)
         }
         try home.createDirectory()
-        let invocation = invocation(["-c", "model_provider=\"openai\"", "app-server"], executable: executable, home: home)
         let fields: Logger.Metadata = ["home": "\(home.path(percentEncoded: false), privacy: .private)", "executable": "\(executable.string, privacy: .private)"]
-        let transport = Transport.process(invocation) { [logger] line in logger.debug("codex app-server wrote standard error", metadata: ["line": "\(line, privacy: .private)"]) }
-        let connection = Connection(to: transport, dialect: .standard) { failure in AccountError(.openAI, connectedTo: invocation.executable, failure) }
+        let connection = tool(at: executable).connection(["-c", "model_provider=\"openai\"", "app-server"], ["CODEX_HOME": home.filePath.string]) { [logger] line in
+            logger.debug("codex app-server wrote standard error", metadata: ["line": "\(line, privacy: .private)"])
+        }
         let task = Task(name: "codex app-server \(home.lastPathComponent)") { [logger] in
             let ended = await Result { () async throws(AccountError) in try await connection.run() }
             logger.log(

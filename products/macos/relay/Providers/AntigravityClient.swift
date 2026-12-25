@@ -122,7 +122,6 @@ nonisolated struct AntigravityUsageReport: Decodable, Sendable {
     private static let usageLimit: Duration = .seconds(30)
     private static let signInLimit: Duration = .seconds(300)
     private static let activeItem = KeychainItem(service: "gemini", account: "antigravity")
-    private static let executable: Executable = .name("agy")
 
     @Init(.ignore) var remembered: AntigravityLogin? = nil
     let locations: FileLocations
@@ -130,6 +129,8 @@ nonisolated struct AntigravityUsageReport: Decodable, Sendable {
 
     private static func dataDirectory(in home: URL) -> URL { home.appending(path: ".gemini/antigravity-cli", directoryHint: .isDirectory) }
     private static func loginFile(in home: URL) -> URL { dataDirectory(in: home).appending(path: "antigravity-oauth-token") }
+
+    private var tool: ProviderTool { ProviderTool(.antigravity, .name("agy"), environment: environment.merging(["AGY_CLI_DISABLE_AUTO_UPDATE": "true"]) { _, disabled in disabled }) }
 
     private func home(of store: LoginStore) -> URL {
         switch store {
@@ -171,13 +172,9 @@ nonisolated struct AntigravityUsageReport: Decodable, Sendable {
 
     func authenticate(id: UUID, as _: AccountIdentity?) async throws(AccountError) {
         let home = locations.antigravityHome(id)
-        let executable = try await Result { () async throws(SubprocessError) in try await Self.executable.resolveExecutablePath(in: .custom(environment)) }.mapError { failure in
-            AccountError(.antigravity, child: ProcessError.subprocess(failure))
-        }.get()
-        let invocation = try invocation(["acp"], in: home, executable: .path(executable))
-        let connection = Connection(to: .process(invocation), dialect: .standard, options: .init(timeout: Self.signInLimit)) { failure in
-            AccountError(.antigravity, connectedTo: invocation.executable, failure)
-        }
+        var tool = tool
+        tool.executable = .path(try await tool.resolvedExecutable())
+        let connection = tool.connection(["acp"], try Self.isolation(in: home), in: home, options: .init(timeout: Self.signInLimit))
         try await Task.race(
             { () async throws(AccountError) in
                 try await connection.request(.initialize, ACPInitializeParams())
@@ -193,7 +190,7 @@ nonisolated struct AntigravityUsageReport: Decodable, Sendable {
 
     func endLogin(of _: Account, in store: LoginStore) async throws(AccountError) {
         switch store {
-        case .active: _ = try await output(of: invocation(["logout"]), within: Self.usageLimit)
+        case .active: try await tool.run(["logout"], in: locations.home, within: Self.usageLimit, output: .discarded)
         case .saved: break
         }
     }
@@ -212,7 +209,10 @@ nonisolated struct AntigravityUsageReport: Decodable, Sendable {
     private func report(in home: URL) async throws(AccountError) -> AccountUsage {
         let directory = Self.dataDirectory(in: home)
         _ = try AccountError.catching { try directory.appending(path: "log", directoryHint: .isDirectory).remove() }
-        do throws(AccountError) { return try AntigravityUsageReport.decode(await output(of: invocation(["usage", "--json"], in: home), within: Self.usageLimit)).usage(observedAt: Date()) } catch {
+        do throws(AccountError) {
+            let printed = try await tool.run(["usage", "--json"], try Self.isolation(in: home), in: home, within: Self.usageLimit, output: .data(limit: Configuration.outputByteLimit))
+            return try AntigravityUsageReport.decode(printed).usage(observedAt: Date())
+        } catch {
             let log = try directory.appending(path: "cli.log").contents().map { data in String(decoding: data, as: UTF8.self) }
             throw log?.contains("\"invalid_grant\"") == true && !error.isCancellation ? AccountError.signInRequired(.antigravity, .ended) : error
         }
@@ -220,16 +220,9 @@ nonisolated struct AntigravityUsageReport: Decodable, Sendable {
 
     // --- [PROCESSES]
 
-    private func invocation(_ arguments: Arguments, in home: URL? = nil, executable: Executable = AntigravityClient.executable) throws(AccountError) -> Configuration {
-        try home?.createDirectory(permissions: .ownerReadWriteExecute)
-        let isolation: [Subprocess.Environment.Key: String?] = home.map { home in ["HOME": home.filePath.string, "AGY_CLI_FORCE_FILE_TOKEN_STORAGE": "1"] } ?? [:]
-        return Configuration(
-            executable: executable, arguments: arguments, environment: .custom(environment).updating(isolation.merging(["AGY_CLI_DISABLE_AUTO_UPDATE": "true"]) { isolated, _ in isolated }),
-            workingDirectory: (home ?? locations.home).filePath, platformOptions: .session(shutDownWithin: .seconds(1)))
-    }
-
-    private func output(of invocation: Configuration, within limit: Duration) async throws(AccountError) -> Data {
-        do throws(ProcessError) { return try await invocation.output(.data(limit: Configuration.outputByteLimit), within: limit) } catch { throw AccountError(.antigravity, child: error) }
+    private static func isolation(in home: URL) throws(AccountError) -> [Subprocess.Environment.Key: String?] {
+        try home.createDirectory(permissions: .ownerReadWriteExecute)
+        return ["HOME": home.filePath.string, "AGY_CLI_FORCE_FILE_TOKEN_STORAGE": "1"]
     }
 }
 
