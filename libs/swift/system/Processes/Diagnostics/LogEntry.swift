@@ -181,12 +181,10 @@ extension LogEntry {
         let predicate = try source.predicate(filter).predicateFormat
         let log = Configuration(executable: .path("/usr/bin/log"), arguments: ["stream", "--style", "ndjson", "--level", filter.streamedLevel, "--predicate", predicate])
         try await log.lines { lines throws(ProcessError) in
-            try await ProcessError.catching {
-                try await lines.forEach { line throws(any Error) in
-                    switch try Update(streamed: line) {
-                    case let update?: try await body(update)
-                    case nil: ()
-                    }
+            try await lines.forEach { line throws(ProcessError) in
+                switch try ProcessError.catching({ try Update(streamed: line) }) {
+                case let update?: try await body(update)
+                case nil: ()
                 }
             }
         }
