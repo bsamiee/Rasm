@@ -295,16 +295,8 @@ extension DesktopState {
     mutating func cooperativeResize(_ windowID: WindowSnapshot.ID, to proposedFrame: CGRect) -> [DesktopEffect] {
         switch interactionMode {
         case .dragging(let session) where session.followsNativeResize && session.windowID == windowID:
-            return session.split.map { resizeSplit($0, to: .native(proposedFrame)) } ?? follow(session, to: session.cursor, history: .skip, observed: proposedFrame)
-        default:
-            return locate(.window(id: windowID)).map { anchor, display in
-                let origins = cooperativeFrames(around: anchor)
-                let bounds = display.paddedBounds(using: policy.padding)
-                let frames = origins.resizingCooperatively(windowID, to: proposedFrame, in: bounds, tolerance: policy.cooperativeResizeTolerance, minimumSize: { _ in policy.minimumWindowSize })
-                return commitFrames(frames.filter { id, frame in origins[id] != frame }, on: display) { id, frame in
-                    origins[id].map { original in WindowPlacement(frame: frame, bounds: bounds, preservingEdgesOf: original) }
-                }
-            } ?? []
+            session.split.map { resizeSplit($0, to: .native(proposedFrame)) } ?? follow(session, to: session.cursor, history: .skip, observed: proposedFrame)
+        default: []
         }
     }
 

@@ -76,7 +76,6 @@ enum DesktopEvent: Equatable, Sendable {
     case frontmostChanged(pid_t?)
     case focusObserved(WindowSnapshot.ID?)
     case displaysChanged(displays: [Display], activeDisplayID: Display.ID?, spacesByDisplay: [UUID: Tagged<Space, UInt64>], managed: OrderedSet<ZoneSurfaceKey> = [])
-    case cooperativeResize(windowID: WindowSnapshot.ID, proposedFrame: CGRect)
     case stripMotionTick(workspace: LogicalWorkspaceKey, motion: StripMotion, elapsed: Double)
     case stripCentered(workspace: LogicalWorkspaceKey, columnID: UUID)
     case tabSelected(workspace: LogicalWorkspaceKey, member: WindowSnapshot)

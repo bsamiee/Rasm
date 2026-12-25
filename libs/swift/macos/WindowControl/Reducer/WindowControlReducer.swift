@@ -34,7 +34,6 @@ extension DesktopState {
         case .focusObserved(let windowID): observeFocus(windowID)
         case .displaysChanged(let displays, let activeDisplayID, let spacesByDisplay, let managed):
             cancelStripSwipe() + updateDisplays(displays, active: activeDisplayID, spaces: spacesByDisplay, managed: managed) + reconcileWorkspacePlacement()
-        case .cooperativeResize(let windowID, let proposedFrame): cooperativeResize(windowID, to: proposedFrame)
         case .stripMotionTick(let key, let motion, let elapsed): advanceStripMotion(for: key, expected: motion, elapsed: elapsed)
         case .stripCentered(let key, let columnID): isWorkspaceVisible(key) ? cancelStripSwipe() + centerStripColumn(columnID, in: key) : []
         case .tabSelected(let key, let member): selectTab(member, in: key)
