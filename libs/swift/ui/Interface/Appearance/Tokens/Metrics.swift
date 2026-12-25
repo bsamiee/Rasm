@@ -185,6 +185,15 @@ public enum Density: String, CaseIterable, Codable, CodingKeyRepresentable, Hash
         try self.init(density: fields.decodeIfPresent(Density.self, forKey: .density), itemSpacing: length(.itemSpacing), contentPadding: length(.contentPadding), cornerRadius: length(.cornerRadius))
     }
 
+    public func encode(to encoder: any Encoder) throws(any Error) {
+        func readable(_ length: CGFloat?) -> CGFloat? { length.flatMap { $0.isFinite && $0 >= 0 ? $0 : nil } }
+        var fields = encoder.container(keyedBy: CodingKeys.self)
+        try fields.encodeIfPresent(density, forKey: .density)
+        try fields.encodeIfPresent(readable(itemSpacing), forKey: .itemSpacing)
+        try fields.encodeIfPresent(readable(contentPadding), forKey: .contentPadding)
+        try fields.encodeIfPresent(readable(cornerRadius), forKey: .cornerRadius)
+    }
+
     public func merging(over inherited: Self?) -> Self {
         Self(
             density: density ?? inherited?.density, itemSpacing: itemSpacing ?? inherited?.itemSpacing, contentPadding: contentPadding ?? inherited?.contentPadding,

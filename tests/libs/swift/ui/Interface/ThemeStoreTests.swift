@@ -47,6 +47,11 @@ struct ThemeStoreTests {
         #expect(stored.deltaE(to: surface) < 1e-4)
     }
 
+    @Test(arguments: [-4, .nan, .infinity] as [CGFloat]) func aLengthNoThemeCanUseIsLeftOutOfTheFile(length: CGFloat) throws {
+        let document = ThemeDocument(name: "Paper", metrics: MetricsOverride(density: .compact, itemSpacing: length))
+        expectNoDifference(try JSONDecoder().decode(ThemeDocument.self, from: document.encoded()).metrics, MetricsOverride(density: .compact))
+    }
+
     @Test(arguments: [1, 3] as [UInt8]) func aThemeThatDescendsFromItselfIsRefused(length: UInt8) {
         let ring = Dictionary(uniqueKeysWithValues: (0..<length).map { number in (id(number), ThemeDocument(name: "Theme", id: id(number), parent: id((number + 1) % length))) })
         let error = #expect(throws: InterfaceError.self) { try #require(ring[id(0)]).resolve { ring[$0] } }
