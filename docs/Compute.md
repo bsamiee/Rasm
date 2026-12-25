@@ -55,7 +55,10 @@ devSandbox = {
 };
 ```
 
-- `programs` names programs of dependency folders (`nx`, `tsc`, `vitest`) and packages reading a sandbox's folders or engine (`hk`, `ty`, `docker`)
+- `programs` names programs of dependency folders (`nx`, `tsc`, `vitest`) and packages reading a sandbox's folders or engine (`ty`, `docker`)
+- Checkers of named files (`ty`, `oxlint`) link on Linux alone, as a Mac's own dependency folders serve them in less time than a sync takes
+- `hk` never links, and `BOATPARTY` in its configuration keeps each tool a step starts on the same machine
+- Files of its Node and Python steps go to a sandbox as one run where a checkout holds no `node_modules`
 - `drivers` links each toolchain's build program (`cargo`, `dotnet`, `cmake`, `pnpm`, `uv`) and `dev-setup`
 - `drivers` is on for Linux alone, as a Mac keeps dependency folders and real drivers for targets it alone runs
 - Programs a Nix shell supplies whole (`ruff`, `rustfmt`, `clang-format`) stay unlinked, and `bash`, `git`, `nix`, `sh` and `ssh` never link
@@ -109,9 +112,9 @@ Work only one system or machine can do reaches it inside the same call:
 - Use `docs/Nx.md` for targets limited to a system and commands handed back to a caller
 
 T3 Code runs the worktree scripts of Forge's policy:
-- Creation runs `dev-setup`, in the background on an agent host with sandboxes, so a sandbox restores while first edits happen
+- Creation runs `dev-setup` in the background on a machine with sandboxes, so an agent starts once its files are checked out
 - `dev-setup` is a linked name on a Linux agent host and runs in the worktree's sandbox, so creation installs nothing on that machine
-- `dev-setup` on a Mac is its real program, where step `sandbox` runs `boatparty start` beside steps preparing dependency folders
+- `dev-setup` on a Mac is its real program and prepares dependency folders, and a Mac worktree takes a sandbox at its first linked command
 - `boatparty release` runs once a worktree's last thread finishes, and leaves its sandbox running for the next checkout
 
 ## [03]-[RUNS]

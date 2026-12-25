@@ -63,6 +63,8 @@ const decodePlatform = Schema.decodeUnknownOption(Platform);
 const decodePlacement = Schema.decodeUnknownOption(Placement);
 const calling = () => Option.all({ system: decodePlatform(process.env['CALLER_PLATFORM']), commands: Option.fromUndefinedOr(process.env['BOATPARTY_HAND_BACK']) });
 
+Reflect.deleteProperty(process.env, 'BOATPARTY_ROUTE');
+
 const findManifest = (specifier: string, base?: string | URL) =>
     Option.fromUndefinedOr(UndefinedOr.liftThrowable(findPackageJSON)(specifier, base)).pipe(
         Option.filter((f) => basename(f) === 'package.json'),

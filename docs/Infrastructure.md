@@ -20,7 +20,7 @@ First apply runs locally with `nx deploy @rasm/infra`. The command creates or se
 - Applies write those values to Doppler configs and GitHub environment secrets, and Doppler syncs `release` to its GitHub environment
 - Applies write Boat's account state through the Boat CLI: environment `rasm` with each value sandboxes read, the telemetry endpoint and runner access
 - Deploys typed on a machine with sandboxes run in their checkout's sandbox, which receives its caller's `DOPPLER_TOKEN` and `GOOGLE_CREDENTIALS`
-- Forge's `google <account>` wrapper sets `GOOGLE_CREDENTIALS` to that account's sign-in for the command it runs
+- On a Forge machine, run `google <account> nx <target> @rasm/infra`, as that wrapper sets `GOOGLE_CREDENTIALS` to one account's sign-in
 - Previews read no item, so a changed value first shows in an apply
 - To rotate a secret, edit its item and deploy. To add one, also add its name to the repository definitions
 - `nx deploy <project>` selects production on the default branch, unpushed commits included, and preview elsewhere

@@ -431,6 +431,10 @@
             DERANG_DEV_SHELL = "debug";
           };
           links.".cache/editor-tools" = "${config.devShells.default.editorTools}";
+          setup.codegen = {
+            needs = [ "pnpm" ];
+            run = "nx run-many -t codegen -p 'tag:npm:*'";
+          };
         };
         debug.requires = [
           "default"
@@ -456,13 +460,14 @@
         programs = [
           "nx"
           "npx"
-          "oxlint"
           "tsc"
           "vitest"
           "pytest"
-          pkgs.local.ty
-          pkgs.local.hk
           pkgs.local.docker-client
+        ]
+        ++ lib.optionals isLinux [
+          "oxlint"
+          pkgs.local.ty
         ];
         definition = {
           project.name = "rasm";
@@ -486,6 +491,7 @@
               "NX_VERBOSE_LOGGING"
               "BENCH_BATCHES"
               "DOPPLER_TOKEN"
+              "GH_TOKEN"
               "GITHUB_REF"
               "GITHUB_SHA"
               "GOOGLE_CREDENTIALS"
@@ -558,6 +564,7 @@
               name = "workspace";
               key_files = [
                 "flake.lock"
+                "infra/Pulumi.json"
                 "pnpm-lock.yaml"
                 "uv.lock"
               ];

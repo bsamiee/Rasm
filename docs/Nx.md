@@ -36,6 +36,8 @@ Workspace configuration and operations for Nx plugins.
 - Runs fail only where every row a command names is one no system of that run takes, and each run lists rows it did not run
 - Rows whose effect belongs to the machine that called them state `local`, as `context.install` rows do
 - Sandbox runs read their caller's system from `CALLER_PLATFORM` and hand rows only that system can run back to it as their original call
+- Nx processes drop `BOATPARTY_ROUTE` as `@rasm/nx/workspace` loads, so each tool they start runs on their own machine
+- Kept in place, each driver a plugin calls on an agent's host would go to a sandbox as a run of its own
 - `install` of `@rasm/nx/delivery/install` hands a build output it places outside the checkout to a caller of the sandbox's own system
 - Executors of `local` rows pass `host` their effect on this machine and the command line a sandbox hands a caller of its own system
 - Handed-back commands run at the caller's checkout root, with each checkout path they name written under that root
@@ -109,6 +111,10 @@ Workspace configuration and operations for Nx plugins.
 - Run `nx sync` to write generated workspace configuration. Local tasks apply their own sync generators before Nx hashes the first task
 - `-c <configuration>` applies to each dependency declaring that configuration, and other dependencies run their default
 - `dependsOn` entries naming a `configuration` run their dependency under it, whatever the command names
+- `--shard=<index>/<count>` gives a run one part of `count`, and `@rasm/nx/executor` keeps that word from each tool
+- Batch executors state which tasks split through their runner: Vitest by `--shard`, Cargo commands stating `partition` by nextest `--partition`
+- Other tasks run whole on one shard their task ID selects, and end on every other shard as kept rows do
+- Parts holding no test pass, and Nx keys each task by its `shard` option, so no part's result stands for a whole suite
 - Nx refuses task cycles and continuous dependencies with `parallelism: false` at either end
 - `NX_PARALLEL` of the dev shell gives a run every thread of a Linux machine as slots and half a Mac's. Nx takes 3 where nothing states them
 - Tasks hold as many slots as their `weight`, 1 without one, and start while any slot is free
