@@ -384,7 +384,8 @@ extension ApplicationSession {
     func refresh() {
         let process = instance.process.pid
         switch Result(catching: { () throws(AutomationError) in
-            let listed = try InstanceState.Window.listed(in: connection, responsibleFor: process)
+            let desktop = InstanceState.Window.listed(in: connection)
+            let listed = try InstanceState.Window.listed(among: desktop, responsibleFor: process)
             connection.addObservedWindows(listed.map(\.number))
             let ordered = exchange(&reconciliation.reordered, with: false)
             let blocking = state.running?.status.is(\.unresponsive) == true
@@ -435,7 +436,7 @@ extension ApplicationSession {
                 switch mode {
                 case .active where ordered || !appeared.isEmpty:
                     try AutomationError.catching { try ProcessSerial.frontProcess() }.map { front in
-                        let stack = InstanceState.Window.listed(in: connection) { row in row.onScreen && !row.desktop && row.layer == CGWindowLevelForKey(.normalWindow) }
+                        let stack = desktop.filter { row in row.onScreen && !row.desktop && row.layer == CGWindowLevelForKey(.normalWindow) }
                         return Set((stack.firstIndex { row in row.owner == front }.map { ahead in stack[..<ahead] } ?? []).filter { row in row.owner == process }.map(\.number))
                     } ?? []
                 case .active, .passive: reconciliation.lowered

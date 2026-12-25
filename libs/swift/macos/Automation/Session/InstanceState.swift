@@ -204,8 +204,8 @@ extension InstanceState.Window {
         return projected(owner.map { owner in records.filter { record in record.ownerPID == owner } } ?? records, in: connection).filter(included)
     }
 
-    static func listed(in connection: ServerConnection, responsibleFor owner: pid_t, where included: (Self) -> Bool = { _ in true }) throws(AutomationError) -> [Self] {
-        let (others, owned) = listed(in: connection, where: included).partitioned { row in row.owner == owner }
+    static func listed(among rows: [Self], responsibleFor owner: pid_t) throws(AutomationError) -> [Self] {
+        let (others, owned) = rows.partitioned { row in row.owner == owner }
         let hosts = Dictionary(grouping: owned, by: \.frame)
         let candidates = others.filter { row in hosts[row.frame] != nil }
         let serving = try servers(among: candidates, for: owner)

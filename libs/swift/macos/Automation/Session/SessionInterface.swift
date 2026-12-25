@@ -312,9 +312,13 @@ extension ApplicationSession {
     func shut(_ containers: [Container]) {
         let closed = OrderedSet(containers.map(\.ref)).compactMap { ref in open[ref] }
         let refs = Set(closed.map(\.ref))
+        switch refs.isEmpty {
+        case true: return pruneHandles()
+        case false: ()
+        }
         open.removeAll { ref, _ in refs.contains(ref) }
         let front: Result<String?, AutomationError> =
-            instance.isActive || refs.isEmpty
+            instance.isActive
             ? .success(nil) : Result { () throws(AutomationError) -> String? in try AutomationError.catching { try ProcessSerial.frontProcess() }.flatMap(ServerConnection.processDisplayName(of:)) }
         switch front {
         case .success: ()
@@ -387,9 +391,10 @@ extension ApplicationSession {
                 of: app, full: Set(windows(of: app)).subtracting(kept).union(unverified ? app.menuBars.keys.elements : []), recognizing: cached?.labels ?? [])
             try requireOpen()
             let tree: InterfaceTree = try await merged(read)
-            let cursor: DesktopCursor? = instance.isActive ? await connection.desktopCursor() : nil
+            let dragged = read.windows.first { row in row.layer == DesktopCursor.draggingWindowLevel && row.onScreen }?.frame
+            let cursor: DesktopCursor? = instance.isActive ? await connection.desktopCursor(dragging: dragged) : nil
             let pointer: InterfaceTree.Pointer? =
-                switch (cursor?.shape, cursor?.draggingFrame ?? read.windows.first(where: { row in row.layer == DesktopCursor.draggingWindowLevel && row.onScreen })?.frame) {
+                switch (cursor?.shape, cursor?.draggingFrame ?? dragged) {
                 case (nil, nil): nil
                 case (let shape, let dragging): InterfaceTree.Pointer(cursor: shape, draggingFrame: dragging)
                 }

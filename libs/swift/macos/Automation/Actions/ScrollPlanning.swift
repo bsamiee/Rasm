@@ -37,7 +37,7 @@ extension ActionStep {
         let point = CGPoint(x: sample.at.x, y: sample.at.y)
         let first = try await hit(at: point, in: AXUIElementCreateApplication(process), through: accessibility)
         let receiver = first.flatMap { first in first.actualProcess ?? first.process }
-        let start = receiver == process ? first : try await hit(at: point, in: receiver.map(AXUIElementCreateApplication), through: accessibility) ?? first
+        let start = try await receiver == process ? first : hit(at: point, in: receiver.map(AXUIElementCreateApplication), through: accessibility) ?? first
         let under: AXUIElement? =
             switch start {
             case nil: nil
@@ -64,7 +64,7 @@ extension ActionStep {
         let bar =
             shown == nil
             ? InstanceState.Window.listed(in: connection) { bar in bar.statusBar && bar.owner != process && (numbers.isEmpty || numbers.contains(bar.number)) && bar.frame.contains(point) }.first : nil
-        let served = bar == nil ? nil : try await hit(at: point, in: AXUIElementCreateSystemWide(), through: accessibility, onBehalfOf: process)
+        let served = try await bar == nil ? nil : hit(at: point, in: AXUIElementCreateSystemWide(), through: accessibility, onBehalfOf: process)
         let isServed = served.flatMap { served in served.actualProcess ?? served.process } == process
         return shown ?? (isServed ? bar : nil).map { bar in (number: bar.number, owner: bar.owner, element: nil, host: nil, frame: bar.frame) }
     }
@@ -88,8 +88,8 @@ extension ActionStep {
     private static func descend(from host: AXUIElement, at point: CGPoint, depth: Int, seen: Set<AXUIElement>, through accessibility: AccessibilityService) async throws(AutomationError) -> AXUIElement
     {
         let served =
-            depth > 0
-            ? try await accessibility.ask(host) { host throws(AutomationError) in
+            try await depth > 0
+            ? accessibility.ask(host) { host throws(AutomationError) in
                 let receiver = host.actualProcess
                 return try host.elements(.children).first { child in child.actualProcess != receiver && child.frame?.contains(point) == true }.map(AXElementHandle.init)
             } : nil
