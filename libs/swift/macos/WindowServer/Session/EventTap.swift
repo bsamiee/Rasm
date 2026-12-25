@@ -1,6 +1,7 @@
 internal import Concurrency
 @unsafe @preconcurrency internal import CoreFoundation
 public import CoreGraphics
+internal import Privacy
 internal import Synchronization
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -35,7 +36,7 @@ public final class EventTap: Sendable {
                 }, userInfo: registration.context)
             {
             case let port?: port
-            case nil: throw WindowServerError.refused
+            case nil: throw (options == .listenOnly ? Permission.listenEvent : .accessibility).missing.map(WindowServerError.privacy) ?? .refused
             }
         let source: RunLoopSource
         switch CFMachPortCreateRunLoopSource(nil, port, 0) {
