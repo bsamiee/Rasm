@@ -16,6 +16,7 @@ const INSTALLED = 'STATUS Installed "marker_tools"';
 const manifest = (platforms: readonly string[], { version = '1.2.3', id = 'marker_tools' } = {}) => `schema_version = "1.0.0"\nid = "${id}"\nversion = "${version}"\nplatforms = ${Formatter.formatJson(platforms)}\n`;
 
 const test = Workspace.it.extend('installer', ({ workspace }) => {
+    vi.stubEnv('BLENDER_BIN', undefined);
     workspace.install(import.meta.resolve('@rasm/nx-blender/package.json')).write({ '.gitignore': 'node_modules\n*.zip\n', 'marker/blender_manifest.toml': manifest([host, other]) });
     return {
         reporting: (lines: readonly string[] = [INSTALLED], binary = 'blender') => workspace.commands({ [binary]: [`printf '%s\\n' "$@" > '${join(workspace.root, `${binary}.arguments`)}'`, ...lines.map((line) => `printf '%s\\n' '${line}'`)].join('\n') }),
