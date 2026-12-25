@@ -38,8 +38,11 @@ it.each([
 
 it.live(
     'server-renders into a valid HTML document, and says nothing in the log of the server',
-    Effect.fnUntraced(function* () {
-        yield* validateHtml(HtmlServer.document('<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Canvas</title></head><body><!--app-html--></body></html>', yield* HtmlServer.renderToHtml(BitmapCanvas, props)));
-        assert.deepStrictEqual(yield* TestConsole.logLines, []);
-    }, Effect.provide([TestHost.layer(), TestConsole.layer])),
+    Effect.fnUntraced(
+        function* () {
+            yield* validateHtml(HtmlServer.document('<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Canvas</title></head><body><!--app-html--></body></html>', yield* HtmlServer.renderToHtml(BitmapCanvas, props)));
+            assert.deepStrictEqual(yield* TestConsole.logLines, []);
+        },
+        Effect.provide([TestHost.layer(), TestConsole.layer]),
+    ),
 );

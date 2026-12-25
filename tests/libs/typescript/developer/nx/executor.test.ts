@@ -67,7 +67,12 @@ describe('executor.batch', () => {
         const shards = await globalThis.Array.fromAsync(['1/3', '2/3', '3/3'], (shard) => workspace.batch(splitting, { graph, projects: ['split', 'elsewhere', ...whole], target: 'check' }, { shard, __unparsed__: [`--shard=${shard}`, '--bail'] }));
         const outputsOf = (name: string) => shards.flatMap((results) => [results[`${name}:check`]?.terminalOutput ?? 'absent']).filter((output) => !output.startsWith('row: '));
 
-        expect({ whole: whole.map((name) => outputsOf(name).length), shared: new Set(whole.flatMap(outputsOf)).size > 1, split: outputsOf('split'), elsewhere: outputsOf('elsewhere') }).toStrictEqual({ whole: whole.map(() => 1), shared: true, split: ['ran 1/3 --bail', 'ran 2/3 --bail', 'ran 3/3 --bail'], elsewhere: [] });
+        expect({ whole: whole.map((name) => outputsOf(name).length), shared: new Set(whole.flatMap(outputsOf)).size > 1, split: outputsOf('split'), elsewhere: outputsOf('elsewhere') }).toStrictEqual({
+            whole: whole.map(() => 1),
+            shared: true,
+            split: ['ran 1/3 --bail', 'ran 2/3 --bail', 'ran 3/3 --bail'],
+            elsewhere: [],
+        });
     });
 
     test('refuses a shard past the count it states', async ({ workspace }) => {

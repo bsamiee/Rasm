@@ -37,23 +37,7 @@ const makeHost = () => {
     }
     const fields = Record.fromIterableWith(['Lot', 'Site'], (name) => [name, new Field(name)]);
     const doc = {
-        ...fakeMethods([
-            'addAnnot',
-            'addEmbeddedFile',
-            'applyRedactions',
-            'buttonImportIcon',
-            'checkText',
-            'closeDoc',
-            'encryptUsingPolicy',
-            'exportDataObject',
-            'importDataObject',
-            'importIcon',
-            'importTextData',
-            'print',
-            'saveAs',
-            'signatureSign',
-            'submitForm',
-        ]),
+        ...fakeMethods(['addAnnot', 'addEmbeddedFile', 'applyRedactions', 'buttonImportIcon', 'checkText', 'closeDoc', 'encryptUsingPolicy', 'exportDataObject', 'importDataObject', 'importIcon', 'importTextData', 'print', 'saveAs', 'signatureSign', 'submitForm']),
         dirty: false,
         info: { Title: 'Lots' },
         parent: null,

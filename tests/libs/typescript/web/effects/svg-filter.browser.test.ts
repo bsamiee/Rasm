@@ -11,10 +11,38 @@ import { SvgFilterCases } from '#/svg-filter.cases';
 // --- [TESTS] ---------------------------------------------------------------------------
 
 it.live.each([
-    { state: 'unchanged', greens: [[70, 0], [104, 255], [30, 255]] },
-    { state: 'joined', greens: [[70, 0], [104, 0], [30, 255]] },
-    { state: 'haloed', greens: [[70, 0], [120, 200], [30, 200]] },
-    { state: 'outlined', greens: [[70, 255], [36, 0], [30, 255]] },
+    {
+        state: 'unchanged',
+        greens: [
+            [70, 0],
+            [104, 255],
+            [30, 255],
+        ],
+    },
+    {
+        state: 'joined',
+        greens: [
+            [70, 0],
+            [104, 0],
+            [30, 255],
+        ],
+    },
+    {
+        state: 'haloed',
+        greens: [
+            [70, 0],
+            [120, 200],
+            [30, 200],
+        ],
+    },
+    {
+        state: 'outlined',
+        greens: [
+            [70, 255],
+            [36, 0],
+            [30, 255],
+        ],
+    },
 ] as const)(
     'draws two dots as $state',
     Effect.fnUntraced(function* ({ state, greens }) {

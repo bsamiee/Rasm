@@ -10,7 +10,12 @@ const protobufDefinition = <S extends Schema.ConstraintCodec<unknown, unknown, n
 });
 
 const codec = <Input, Output>(run: (input: Input) => Result.Result<Output, ProtobufMessage.ProtobufMessageError>) =>
-    SchemaGetter.transformEffect<Output, Input>((input, options) => run(input).pipe(Result.mapError(({ path, message }) => new SchemaIssue.Pointer(path, new SchemaIssue.InvalidValue({ message }, input, options))), Effect.fromResult));
+    SchemaGetter.transformEffect<Output, Input>((input, options) =>
+        run(input).pipe(
+            Result.mapError(({ path, message }) => new SchemaIssue.Pointer(path, new SchemaIssue.InvalidValue({ message }, input, options))),
+            Effect.fromResult,
+        ),
+    );
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

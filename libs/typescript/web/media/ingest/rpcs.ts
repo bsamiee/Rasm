@@ -16,7 +16,14 @@ const blob = Schema.instanceOf(Blob).pipe(Transferable.schema(Array.empty));
 
 const IngestRpcs = RpcGroup.make(
     Rpc.make('ingest', {
-        payload: { file, ladder: Ladder, concurrency: Schema.optional(Schema.Union([count, Schema.Literal('unbounded')])), peakCount: Schema.optional(count), poster: Schema.optional(Schema.Union([blob, Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 }))])), metadata: Schema.optional(Schema.Literals(['strip', 'keep', 'skip'])) },
+        payload: {
+            file,
+            ladder: Ladder,
+            concurrency: Schema.optional(Schema.Union([count, Schema.Literal('unbounded')])),
+            peakCount: Schema.optional(count),
+            poster: Schema.optional(Schema.Union([blob, Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 }))])),
+            metadata: Schema.optional(Schema.Literals(['strip', 'keep', 'skip'])),
+        },
         success: Schema.Struct({ asset: MediaAsset, file, encoded: Schema.Array(Schema.Struct({ rendition: Rendition, blob })) }),
         error: WebMediaError,
     }),

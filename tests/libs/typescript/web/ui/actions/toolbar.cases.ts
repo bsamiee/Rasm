@@ -19,17 +19,7 @@ const Tools = Html.component({ name: 'Tools', model: Schema.Struct({ done: Schem
     view: (h, { done }) => {
         const icon = h.span.attr('aria-hidden', 'true').children('+');
         return h.div.children(
-            ActionToolbar(h, {
-                label: 'Drawing',
-                grows: 1.5,
-                actions: [
-                    { ...act('Rectangle'), leading: icon, collapse: 'icon' },
-                    { ...act('Ellipse'), leading: icon, collapse: 'label' },
-                    { ...act('Duplicate'), collapse: 'menu' },
-                    { ...act('Bring forward'), collapse: 'menu' },
-                    act('Undo'),
-                ],
-            }),
+            ActionToolbar(h, { label: 'Drawing', grows: 1.5, actions: [{ ...act('Rectangle'), leading: icon, collapse: 'icon' }, { ...act('Ellipse'), leading: icon, collapse: 'label' }, { ...act('Duplicate'), collapse: 'menu' }, { ...act('Bring forward'), collapse: 'menu' }, act('Undo')] }),
             h.output.attr('aria-label', 'Done').children(done.join(' ')),
         );
     },

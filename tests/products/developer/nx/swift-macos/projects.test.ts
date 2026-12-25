@@ -2,9 +2,9 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, symlinkSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import swiftPlugin from '@rasm/nx-swift';
+import { test } from '@rasm/testing-nx/xcode-workspace';
 import { Formatter, Record } from 'effect';
 import { describe, expect, vi } from 'vitest';
-import { test } from '@rasm/testing-nx/xcode-workspace';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -14,13 +14,12 @@ const linked = (edges: readonly { readonly target: string }[] | undefined) => (e
 
 const library = (name: string) => `let package = Package(name: "${name}", targets: [.target(name: "Lib")])\n`;
 
-const it = test
-    .extend('swift', ({ workspace, scratch }) => {
-        const folder = scratch('swift-');
-        const shim = (toolchain: string) => workspace.commands({ swift: `# ${toolchain}\nprintf '%s\\n' "$*" >> '${folder}/calls.log'\nPATH="\${PATH#*:}"\nexec swift "$@"` }, { folder });
-        shim('first');
-        return { shim, calls: () => (existsSync(join(folder, 'calls.log')) ? readFileSync(join(folder, 'calls.log'), 'utf-8').split('\n').filter(Boolean) : []) };
-    });
+const it = test.extend('swift', ({ workspace, scratch }) => {
+    const folder = scratch('swift-');
+    const shim = (toolchain: string) => workspace.commands({ swift: `# ${toolchain}\nprintf '%s\\n' "$*" >> '${folder}/calls.log'\nPATH="\${PATH#*:}"\nexec swift "$@"` }, { folder });
+    shim('first');
+    return { shim, calls: () => (existsSync(join(folder, 'calls.log')) ? readFileSync(join(folder, 'calls.log'), 'utf-8').split('\n').filter(Boolean) : []) };
+});
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

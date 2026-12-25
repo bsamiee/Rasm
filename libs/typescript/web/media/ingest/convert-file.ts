@@ -1,5 +1,26 @@
 import { Array, Duration, Effect, Option, Queue, Record, Stream, Struct } from 'effect';
-import { AdtsOutputFormat, ALL_FORMATS, BlobSource, BufferTarget, CmafOutputFormat, canEncodeAudio, FlacOutputFormat, HlsOutputFormat, Input, Conversion, MovOutputFormat, Mp3OutputFormat, Mp4OutputFormat, OggOutputFormat, Output, type OutputFormat, PathedTarget, Quality, WavOutputFormat, WebMOutputFormat } from 'mediabunny';
+import {
+    AdtsOutputFormat,
+    ALL_FORMATS,
+    BlobSource,
+    BufferTarget,
+    CmafOutputFormat,
+    canEncodeAudio,
+    FlacOutputFormat,
+    HlsOutputFormat,
+    Input,
+    Conversion,
+    MovOutputFormat,
+    Mp3OutputFormat,
+    Mp4OutputFormat,
+    OggOutputFormat,
+    Output,
+    type OutputFormat,
+    PathedTarget,
+    Quality,
+    WavOutputFormat,
+    WebMOutputFormat,
+} from 'mediabunny';
 import { WebMediaError } from '#/errors';
 import { MediaConversion } from '#/ingest/media-conversion';
 
@@ -14,7 +35,8 @@ const formats = {
     'audio/aac': withEncoder(new AdtsOutputFormat(), '@mediabunny/aac-encoder', () =>
         canEncodeAudio('aac')
             .then((native) => (native ? undefined : import('@mediabunny/aac-encoder')))
-            .then((loaded) => loaded?.registerAacEncoder())),
+            .then((loaded) => loaded?.registerAacEncoder()),
+    ),
     'audio/flac': withEncoder(new FlacOutputFormat(), '@mediabunny/flac-encoder', () => import('@mediabunny/flac-encoder').then(({ registerFlacEncoder }) => registerFlacEncoder())),
     'audio/mpeg': withEncoder(new Mp3OutputFormat(), '@mediabunny/mp3-encoder', () => import('@mediabunny/mp3-encoder').then(({ registerMp3Encoder }) => registerMp3Encoder())),
     'audio/ogg': Effect.succeed(new OggOutputFormat()),

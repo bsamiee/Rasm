@@ -12,7 +12,16 @@
     "nx": {
         "targets": {
             "test": {
-                "inputs": ["...", "{workspaceRoot}/oxlint.config.ts", { "input": "default", "projects": ["oxlint-plugin-taraz"] }]
+                "inputs": [
+                    "...",
+                    "{workspaceRoot}/oxlint.config.ts",
+                    {
+                        "input": "default",
+                        "projects": [
+                            "oxlint-plugin-taraz"
+                        ]
+                    }
+                ]
             }
         }
     }

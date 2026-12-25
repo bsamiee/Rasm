@@ -168,9 +168,7 @@ const handBack = Effect.fnUntraced(function* ({ argv, taskResults, workspaceRoot
         onNone: () => Effect.void,
         onSome: Effect.fnUntraced(function* ({ caller: { handBack: hand }, call: [verb, ...rest] }) {
             const hasLocalRequest = [...own, ...callerRows].some(Struct.get('isRequested'));
-            const batches = Record.values(
-                Array.groupBy(Record.values(Array.groupBy(outermostRequests, ({ project, configuration = '' }) => `${project}:${configuration}`)), (requests) => [reachable(requests[0].platforms), requests[0].configuration ?? '', ...requests.map(Struct.get('target'))].join()),
-            );
+            const batches = Record.values(Array.groupBy(Record.values(Array.groupBy(outermostRequests, ({ project, configuration = '' }) => `${project}:${configuration}`)), (requests) => [reachable(requests[0].platforms), requests[0].configuration ?? '', ...requests.map(Struct.get('target'))].join()));
             yield* Effect.forEach(
                 batches,
                 (batch) => {

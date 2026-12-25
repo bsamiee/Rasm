@@ -16,10 +16,7 @@ const ingestVite: Plugin = {
     resolveId: { filter: { id: exactRegex('node:fs/promises') }, handler: (_id, importer) => (importer?.split('?', 1)[0] === locate('@6over3/zeroperl-ts') ? locate('#/ingest/interpreter-file') : undefined) },
     config: () => ({
         worker: { format: 'es', plugins: () => [ingestVite] },
-        optimizeDeps: {
-            exclude: ['@6over3/zeroperl-ts'],
-            rolldownOptions: { plugins: [{ name: '@rasm/web-media/ingest/vite.node:scan', transform: { filter: { id: exactRegex(locate('#/ingest/worker')) }, handler: (code) => `${code}\nimport ${Codegen.literal('#/ingest/runner.worker')};` } }] },
-        },
+        optimizeDeps: { exclude: ['@6over3/zeroperl-ts'], rolldownOptions: { plugins: [{ name: '@rasm/web-media/ingest/vite.node:scan', transform: { filter: { id: exactRegex(locate('#/ingest/worker')) }, handler: (code) => `${code}\nimport ${Codegen.literal('#/ingest/runner.worker')};` } }] } },
     }),
 };
 

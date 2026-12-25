@@ -58,7 +58,10 @@ const containerSpec = Effect.fn('containerSpec')(function* ({
         ),
         { concurrency: 'unbounded' },
     );
-    const mounts = Record.map(Record.filter(app.env, ({ _tag }) => databaseFiles.has(_tag)), (_, variable) => ({ name: app.resourceName(environment, variable), target: join(MOUNT, variable), protect }));
+    const mounts = Record.map(
+        Record.filter(app.env, ({ _tag }) => databaseFiles.has(_tag)),
+        (_, variable) => ({ name: app.resourceName(environment, variable), target: join(MOUNT, variable), protect }),
+    );
     const volumes = Record.values(mounts);
     const release = `node-${version}-linux`;
     const readiness = ['bash', '-c', `exec 3<>/dev/tcp/127.0.0.1/${port} && printf 'GET ${App.probes.readiness} HTTP/1.1\\r\\nHost: 127.0.0.1\\r\\nConnection: close\\r\\n\\r\\n' >&3 && read -r _ status _ <&3 && [[ $status == ${HttpStatus.fromLiteral('NoContent')} ]]`] as const;

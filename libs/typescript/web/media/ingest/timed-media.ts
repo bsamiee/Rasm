@@ -75,12 +75,19 @@ const timedMedia = {
                 sample.copyTo(data, { planeIndex: 0, format: 'f32' });
                 const peakAt = (frame: number) => Number.clamp(Math.floor(((sample.timestamp - start + frame / sample.sampleRate) / seconds) * peakCount), { minimum: 0, maximum: peakCount - 1 });
                 const frameAt = (peak: number) => Math.ceil(((peak * seconds) / peakCount + start - sample.timestamp) * sample.sampleRate);
-                return Array.range(peakAt(0), peakAt(sample.numberOfFrames - 1)).map(
-                    (peak) => [peak, data.subarray(Number.max(0, frameAt(peak)) * channels, Number.min(sample.numberOfFrames, frameAt(peak + 1)) * channels).reduce((level, value) => Number.max(level, Math.abs(value)), 0)] as const,
-                );
+                return Array.range(peakAt(0), peakAt(sample.numberOfFrames - 1)).map((peak) => [peak, data.subarray(Number.max(0, frameAt(peak)) * channels, Number.min(sample.numberOfFrames, frameAt(peak + 1)) * channels).reduce((level, value) => Number.max(level, Math.abs(value)), 0)] as const);
             }),
             Stream.flattenIterable,
-            Stream.runFold(HashMap.empty<number, number>, (levels, [peak, level]) => HashMap.modifyAt(levels, peak, (loudestYet) => Option.some(Number.max(level, Option.getOrElse(loudestYet, () => 0))))),
+            Stream.runFold(HashMap.empty<number, number>, (levels, [peak, level]) =>
+                HashMap.modifyAt(levels, peak, (loudestYet) =>
+                    Option.some(
+                        Number.max(
+                            level,
+                            Option.getOrElse(loudestYet, () => 0),
+                        ),
+                    ),
+                ),
+            ),
             Effect.map((levels) => {
                 const loudest = Number.ReducerMax.combineAll(HashMap.values(levels));
                 return Uint8Array.from({ length: peakCount }, (_, peak) => Math.round(Option.getOrElse(Option.flatMap(HashMap.get(levels, peak), Number.divide(loudest)), () => 0) * LOUDEST));

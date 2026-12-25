@@ -19,8 +19,7 @@ class ExtensionAction extends Data.Class<{
             read,
         );
     }).pipe(Stream.changes);
-    static readonly openPopup = (path: string, { id, windowId }: Pick<chrome.tabs.Tab, 'id' | 'windowId'>) =>
-        ExtensionError.call('popup', () => browser.action.setPopup({ ...(id !== undefined && { tabId: id }), popup: path }).then(() => browser.action.openPopup({ windowId })));
+    static readonly openPopup = (path: string, { id, windowId }: Pick<chrome.tabs.Tab, 'id' | 'windowId'>) => ExtensionError.call('popup', () => browser.action.setPopup({ ...(id !== undefined && { tabId: id }), popup: path }).then(() => browser.action.openPopup({ windowId })));
 
     show(tabId?: number) {
         const { action } = browser;
