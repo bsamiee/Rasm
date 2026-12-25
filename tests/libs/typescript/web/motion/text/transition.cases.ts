@@ -1,5 +1,5 @@
 import { TextTransition } from '@rasm/web-motion/text/transition';
-import { Schema } from 'effect';
+import { Array, Schema } from 'effect';
 import { UiSchema } from 'effect/ui';
 import { Html } from 'effect/ui/html';
 import { Case } from 'effect/ui/testing';
@@ -44,6 +44,7 @@ const TextTransitionCases = Case.make(Caption, {
     ended: { props: { texts: ['999', '1,000'], style: { textAlign: 'end' } } },
     kerned: { props: { texts: ['AVATAR Typo office', 'AVAST Type fifty'] } },
     wrapped: { props: { texts: ['Glued laminated timber on concrete plinths', 'Cross laminated timber on tall concrete plinths'], around: { inlineSize: '300px' } } },
+    long: { props: { texts: ['Glued', 'Cross laminated'].map((first) => `${first} ${Array.makeBy(800, (at) => `beam ${at * 37}`).join(' ')}`), style: { font: '16px/24px sans-serif' } } },
     lines: { props: { texts: ['alpha bravo\ncharlie delta', 'charlie delta\nalpha bravo'] } },
     scaled: { props: { texts: ['Copy link', 'Copied link'], around: { scale: '0.8' } } },
     turned: { props: { texts: ['Copy link', 'Copied link'], around: { rotate: '10deg' } } },

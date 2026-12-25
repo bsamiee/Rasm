@@ -33,7 +33,8 @@ const glyphsOf = (root: Element, isHidden: (node: Node, at: number) => boolean):
             range.setStart(text, index);
             range.setEnd(text, index + segment.length);
             const { left, top, width, height } = range.getBoundingClientRect();
-            return width === 0 || segment.trim() === '' || isHidden(text, index) ? [] : [{ text: segment, x: left + width / 2, y: top + height / 2 }];
+            const y = top + height / 2;
+            return width === 0 || segment.trim() === '' || y < 0 || y > innerHeight || isHidden(text, index) ? [] : [{ text: segment, x: left + width / 2, y }];
         }),
     );
 };
@@ -114,6 +115,31 @@ it.effect.each(Record.toEntries(TextTransitionCases).map(([name, state]) => ({ n
         const last = straysOf(drawnOn(status), restingOn(status));
 
         assert.deepStrictEqual({ first, turned, last }, { first: [], turned: [], last: [] });
+    }),
+);
+
+it.effect(
+    'moves in a long text what the window shows',
+    Effect.fnUntraced(function* () {
+        const { status, next } = yield* open(TextTransitionCases.long);
+        yield* next;
+        const covered = [...(CSS.highlights.get('moving-text') ?? [])];
+        const middle = (status.firstChild?.textContent ?? '').length / 2;
+
+        assert.isNotEmpty(covered);
+        assert.isTrue(covered.every(({ endOffset }) => endOffset < middle));
+    }),
+);
+
+it.effect(
+    'draws nothing for a text outside the window',
+    Effect.fnUntraced(function* () {
+        const { status } = yield* open(TextTransitionCases.label);
+        status.style.setProperty('margin-block-start', '200vh');
+        yield* Effect.promise(() => userEvent.click(page.getByRole('button', { name: 'Next' })));
+        yield* Effect.promise(() => vi.waitUntil(() => status.textContent !== 'Copy link'));
+
+        assert.strictEqual(status.innerHTML, 'Copied link');
     }),
 );
 

@@ -32,7 +32,7 @@ type Span = { readonly start: number; readonly text: string };
 
 type Point = { readonly x: number; readonly y: number };
 
-type Plane = (rect: DOMRect) => DOMRect;
+type Place = (rect: DOMRect) => DOMRect;
 
 type Slice = Span & { readonly node: Text; readonly path: readonly Element[]; readonly color: string };
 
@@ -40,7 +40,9 @@ type Moment = { readonly since: number };
 
 type Motion = { readonly slides: readonly (Moment & Point)[]; readonly rolls: readonly (Moment & { readonly steps: number })[]; readonly entries: readonly Moment[]; readonly colors: readonly (Moment & { readonly from: string; readonly to: string })[] };
 
-type Line = Span & { readonly corner: Span & { readonly rect: DOMRect } };
+type Word = Span & { readonly rect: DOMRect };
+
+type Line = Span & { readonly words: Array.NonEmptyReadonlyArray<Word> };
 
 type Placed = Span & { readonly rect: DOMRect; readonly line: Line; readonly color: string; readonly faces: number; readonly motion: Motion; readonly drift: Point | undefined };
 
@@ -76,7 +78,7 @@ class Passage extends Data.Class<{ readonly slices: readonly Slice[] }> {
         });
     }
 
-    rectOf(span: Span, place: Plane): DOMRect | undefined {
+    rectOf(span: Span, place: Place): DOMRect | undefined {
         return UndefinedOr.map(this.rangeOf(span), ({ startContainer, startOffset, endContainer, endOffset }) => {
             const range = document.createRange();
             range.setStart(startContainer, startOffset);
@@ -101,26 +103,22 @@ class Passage extends Data.Class<{ readonly slices: readonly Slice[] }> {
     }
 }
 
-class Layout extends Data.Class<{
-    readonly segmentation: TextSegmentation;
-    readonly passage: Passage;
-    readonly words: ReadonlyMap<number, Span & { readonly rect: DOMRect }>;
-    readonly lines: readonly Line[];
-    readonly screen: DOMRect;
-    readonly box: DOMRect;
-    readonly moving: readonly (Span & { readonly motion: Motion })[];
-}> {
+class Layout extends Data.Class<{ readonly segmentation: TextSegmentation; readonly passage: Passage; readonly words: ReadonlyMap<number, Word>; readonly lines: readonly Line[]; readonly screen: DOMRect; readonly box: DOMRect; readonly moving: readonly (Span & { readonly motion: Motion })[] }> {
+    readonly #lines = new Map(this.lines.flatMap((line) => line.words.map(({ start }) => [start, line] as const)));
+
+    readonly #motions = new Map(this.moving.flatMap(({ start, text, motion }) => Array.makeBy(text.length, (at) => [start + at, motion] as const)));
+
     wordAt({ start, text }: Span): DOMRect | undefined {
         const word = this.words.get(start);
         return word?.text === text ? word.rect : undefined;
     }
 
     lineAt({ start }: Span): Line | undefined {
-        return this.lines.findLast((line) => line.start <= start);
+        return this.#lines.get(start) ?? this.lines.findLast((line) => line.start <= start);
     }
 
     motionAt({ start }: Span): Motion {
-        return this.moving.findLast((moving) => moving.start <= start && start < moving.start + moving.text.length)?.motion ?? RESTING;
+        return this.#motions.get(start) ?? RESTING;
     }
 
     copies(spans: readonly Span[]): ReadonlyMap<Line, ReturnType<Passage['copyOf']>> {
@@ -144,17 +142,30 @@ const spread = (rects: readonly DOMRect[]) => {
     return new DOMRect(left, top, Number.ReducerMax.combineAll(rects.map(({ right }) => right)) - left, Number.ReducerMax.combineAll(rects.map(({ bottom }) => bottom)) - top);
 };
 
+const isApart = ({ x, y }: Point) => Math.max(Math.abs(x), Math.abs(y)) * devicePixelRatio >= WHOLE_PIXEL;
+
+const isMeeting = (left: DOMRect, right: DOMRect) => left.left < right.right && right.left < left.right && left.top < right.bottom && right.top < left.bottom;
+
 const ancestorsOf = (node: Node): readonly Element[] => Array.unfold(node instanceof Element ? node : node.parentElement, (each) => Option.map(Option.fromNullishOr(each), (element) => [element, element.parentElement]));
 
-const planeOf = (node: HTMLElement): Plane => {
+const windowOf = ({ defaultView }: Document): DOMRect => {
+    const { innerWidth, innerHeight } = defaultView ?? globalThis;
+    return new DOMRect(0, 0, innerWidth, innerHeight);
+};
+
+const planeOf = (node: HTMLElement): { readonly place: Place; readonly view: DOMRect } => {
+    const { p1, p2, p3, p4 } = DOMQuad.fromRect(windowOf(node.ownerDocument));
     const back = new CoordinateSpace(node).fromClient();
     const { a, b, c, d } = back.inverse();
     const share = Math.abs(a * d) - Math.abs(b * c);
-    return (rect) => {
-        const { x, y } = back.transformPoint(middle(rect));
-        const width = (Math.abs(d) * rect.width - Math.abs(c) * rect.height) / share;
-        const height = (Math.abs(a) * rect.height - Math.abs(b) * rect.width) / share;
-        return new DOMRect(x - width / 2, y - height / 2, width, height);
+    return {
+        view: new DOMQuad(back.transformPoint(p1), back.transformPoint(p2), back.transformPoint(p3), back.transformPoint(p4)).getBounds(),
+        place: (rect) => {
+            const { x, y } = back.transformPoint(middle(rect));
+            const width = (Math.abs(d) * rect.width - Math.abs(c) * rect.height) / share;
+            const height = (Math.abs(a) * rect.height - Math.abs(b) * rect.width) / share;
+            return new DOMRect(x - width / 2, y - height / 2, width, height);
+        },
     };
 };
 
@@ -162,7 +173,7 @@ const planeOf = (node: HTMLElement): Plane => {
 
 const textsIn = (node: Node, layer: Element): readonly Text[] => [...node.childNodes].flatMap((child) => (child instanceof Text ? [child] : Array.filter([child], (each) => each !== layer).flatMap((each) => textsIn(each, layer))));
 
-const layoutOf = ({ node, layer }: Session, previous: Layout | undefined, place = planeOf(node)): Layout => {
+const layoutOf = ({ node, layer }: Session, previous: Layout | undefined, { place } = planeOf(node)): Layout => {
     const [, slices] = Array.mapAccum(textsIn(node, layer), 0, (start, text) => {
         const path = ancestorsOf(text);
         return [start + text.data.length, { start, text: text.data, node: text, path: path.slice(0, path.indexOf(node)).toReversed(), color: getComputedStyle(path[0] ?? node).color }];
@@ -171,7 +182,18 @@ const layoutOf = ({ node, layer }: Session, previous: Layout | undefined, place 
     const text = slices.map((slice) => slice.text).join('');
     const segmentation = TextSegmentation.of(text, node.closest<HTMLElement>('[lang]')?.lang);
     const isHorizontal = getComputedStyle(node).writingMode === 'horizontal-tb';
-    const words = segmentation.words.filter(({ kind }) => isHorizontal && kind !== 'space').flatMap((word) => Array.fromNullishOr(passage.rectOf(word, place)).map((rect) => ({ start: word.start, text: word.text, rect })));
+    const isResting = ({ start, text: line, words }: Line) => {
+        const last = Array.lastNonEmpty(words);
+        const rect = text.startsWith(line, start) ? passage.rectOf(last, place) : undefined;
+        return rect !== undefined && !isApart(offset(middle(rect), middle(last.rect)));
+    };
+    const resting = new Map((previous?.lines ?? []).filter(isResting).flatMap((line) => line.words.map((word) => [word.start, word])));
+    const words = segmentation.words
+        .filter(({ kind }) => isHorizontal && kind !== 'space')
+        .flatMap(({ start, text: word }) => {
+            const held = resting.get(start);
+            return held?.text === word ? [held] : Array.fromNullishOr(passage.rectOf({ start, text: word }, place)).map((rect) => ({ start, text: word, rect }));
+        });
     const rows = Array.match(words, { onEmpty: () => [], onNonEmpty: Array.groupWith((left, right) => middle(right.rect).y > left.rect.top && middle(right.rect).y < left.rect.bottom) });
     const screen = node.getBoundingClientRect();
     return new Layout({
@@ -182,7 +204,7 @@ const layoutOf = ({ node, layer }: Session, previous: Layout | undefined, place 
         words: new Map(words.map((word) => [word.start, word])),
         lines: rows.map((row) => {
             const last = Array.lastNonEmpty(row);
-            return { start: row[0].start, text: text.slice(row[0].start, last.start + last.text.length), corner: row[0] };
+            return { start: row[0].start, text: text.slice(row[0].start, last.start + last.text.length), words: row };
         }),
         moving: previous?.segmentation.text === text ? previous.moving : [],
     });
@@ -190,7 +212,7 @@ const layoutOf = ({ node, layer }: Session, previous: Layout | undefined, place 
 
 const isPlain = ({ node }: Session): boolean => {
     const selection = node.ownerDocument.getSelection();
-    return matchMedia(FORCED_COLORS).matches || (selection !== null && !selection.isCollapsed && selection.getRangeAt(0).intersectsNode(node));
+    return matchMedia(FORCED_COLORS).matches || !isMeeting(node.getBoundingClientRect(), windowOf(node.ownerDocument)) || (selection !== null && !selection.isCollapsed && selection.getRangeAt(0).intersectsNode(node));
 };
 
 const remember = (session: Session): void => {
@@ -242,7 +264,7 @@ const wheelOf = ({ text, rect, motion: { rolls }, faces, drift }: Placed, timing
     return wheel;
 };
 
-const windowOf = (rect: DOMRect, crowd: readonly DOMRect[], { element, box }: { readonly element: HTMLElement; readonly box: DOMRect }) => {
+const cutOut = (rect: DOMRect, crowd: readonly DOMRect[], { element, box }: { readonly element: HTMLElement; readonly box: DOMRect }) => {
     const center = middle(rect).x;
     const room = (gaps: readonly number[]) => Number.ReducerMin.combineAll([rect.height, ...gaps]) / 2;
     const left = rect.left - box.left - room(crowd.filter((other) => middle(other).x < center).map((other) => rect.left - other.right));
@@ -260,20 +282,23 @@ const read = (session: Session, held: Held) => {
     const style = getComputedStyle(node);
     const travels = MotionToken.hasTravel(node);
     const before = held.layout;
-    const place = planeOf(node);
-    const next = layoutOf(session, before, place);
+    const plane = planeOf(node);
+    const { place, view } = plane;
+    const next = layoutOf(session, before, plane);
     const carry = offset(middle(place(held.screen)), middle(before.box));
     const reach = Number.ReducerMax.combineAll([...before.lines, ...next.lines].map(({ text }) => text.length));
     const { after, left } = before.segmentation.match(next.segmentation, { ...matching, ...(!travels && { numerals: 'text' }), reach });
     const units = after.flatMap(({ from, ...unit }) => {
         const line = next.lineAt(unit);
         const rect = next.wordAt(unit) ?? next.passage.rectOf(unit, place);
-        return line === undefined || rect === undefined ? [] : [{ ...unit, line, rect, color: next.passage.colorOf(unit), source: Option.getOrUndefined(from) }];
+        const source = Option.getOrUndefined(from);
+        const color = next.passage.colorOf(unit);
+        const stood = UndefinedOr.map(source, (each) => before.wordAt(each));
+        const isStill = source !== undefined && stood !== undefined && rect !== undefined && unit.steps === 0 && before.motionAt(source) === RESTING && before.passage.colorOf(source) === color && !isApart(offset(middle(moved(stood, carry)), middle(rect)));
+        return line === undefined || rect === undefined ? [] : [{ ...unit, line, rect, color, source, isStill }];
     });
-    const isStill = ({ source, steps, rect, color }: (typeof units)[number]) => {
-        const word = UndefinedOr.map(source, (each) => before.wordAt(each));
-        return source !== undefined && word !== undefined && steps === 0 && before.motionAt(source) === RESTING && before.passage.colorOf(source) === color && !isApart(offset(middle(moved(word, carry)), middle(rect)));
-    };
+    const wasSeen = (source: Span) => before.motionAt(source) !== RESTING || Array.fromNullishOr(before.wordAt(source) ?? before.lineAt(source)?.words[0].rect).some((rect) => isMeeting(moved(rect, carry), view));
+    const seen = units.filter(({ isStill, rect, source }) => !isStill && (isMeeting(rect, view) || Array.fromNullishOr(source).some(wasSeen)));
     return {
         session,
         before,
@@ -292,12 +317,10 @@ const read = (session: Session, held: Held) => {
             leave: MotionToken.timing(node, 'effects-fast'),
             stagger: node.matches('[data-stagger]') ? globalThis.Number.parseFloat(style.getPropertyValue('--stagger-interval') || style.getPropertyValue('--motion-stagger') || '0') * 1000 : 0,
         },
-        olds: before.copies([...left, ...units.flatMap(({ source }) => Array.fromNullishOr(source).filter((each) => before.wordAt(each) === undefined))]),
-        news: next.copies(units.filter((unit) => !isStill(unit))),
+        olds: before.copies([...left.filter(wasSeen), ...seen.flatMap(({ source }) => Array.fromNullishOr(source).filter((each) => before.wordAt(each) === undefined))]),
+        news: next.copies(seen),
     };
 };
-
-const isApart = ({ x, y }: Point) => Math.max(Math.abs(x), Math.abs(y)) * devicePixelRatio >= WHOLE_PIXEL;
 
 const stage = ({ session: { node, layer }, olds, news }: ReturnType<typeof read>): void => {
     layer.append(...[...olds.values(), ...news.values()].map(({ element }) => element));
@@ -328,7 +351,7 @@ const compose = ({ session, before, next, place, carry, units, left, origin, pos
     const settled = (copies: typeof olds, by: Point) =>
         new Map(
             Iterable.map(copies, ([line, { element, passage }]) => {
-                const shift = UndefinedOr.match(passage.rectOf(line.corner, place), { onUndefined: () => by, onDefined: (drawn) => offset(middle(moved(line.corner.rect, by)), middle(drawn)) });
+                const shift = UndefinedOr.match(passage.rectOf(line.words[0], place), { onUndefined: () => by, onDefined: (drawn) => offset(middle(moved(line.words[0].rect, by)), middle(drawn)) });
                 return [line, { element, passage, shift, box: moved(place(element.getBoundingClientRect()), shift) }] as const;
             }),
         );
@@ -342,22 +365,22 @@ const compose = ({ session, before, next, place, carry, units, left, origin, pos
     const live = <A extends Moment>(all: readonly A[], duration: number) => all.filter(({ since }) => now < since + duration);
     const carried = ({ slides, rolls, entries, colors }: Motion): Motion => ({ slides: live(slides, slide.duration), rolls: live(rolls, slide.duration), entries: live(entries, Math.max(slide.duration, fade.duration)), colors: live(colors, fade.duration) });
     const kept = units.flatMap(({ source, ...unit }) => {
-        const from = UndefinedOr.map(source, rectBefore);
-        return source === undefined || from === undefined ? [] : [{ ...unit, source, from, by: offset(middle(from), middle(unit.rect)) }];
+        const from = unit.isStill ? unit.rect : UndefinedOr.map(source, rectBefore);
+        return source === undefined || from === undefined ? [] : [{ ...unit, source, from, by: unit.isStill ? STILL : offset(middle(from), middle(unit.rect)) }];
     });
     const motions = new Map(
-        kept.map(({ start, steps, color, source, by }) => {
-            const { slides, rolls, entries, colors } = carried(before.motionAt(source));
+        kept.map(({ start, steps, color, source, by, isStill }): readonly [number, Motion] => {
+            const { slides, rolls, entries, colors } = isStill ? RESTING : carried(before.motionAt(source));
             const from = before.passage.colorOf(source);
-            return [start, { slides: travels && isApart(by) ? [...slides, { ...by, since: now }] : slides, rolls: steps === 0 ? rolls : [...rolls, { steps, since: now }], entries, colors: from === color ? colors : [...colors, { from, to: color, since: now }] }];
+            return [start, isStill ? RESTING : { slides: travels && isApart(by) ? [...slides, { ...by, since: now }] : slides, rolls: steps === 0 ? rolls : [...rolls, { steps, since: now }], entries, colors: from === color ? colors : [...colors, { from, to: color, since: now }] }];
         }),
     );
-    const arrivals = units.filter(({ start }) => !motions.has(start));
+    const arrivals = units.filter(({ start, line }) => is.has(line) && !motions.has(start));
     const begin = now + (left.length === 0 ? 0 : leave.duration);
     const step = Math.min(stagger, slide.duration / Math.max(1, arrivals.length - 1));
     const entered = new Map(arrivals.map(({ start }, at) => [start, { since: begin + at * step }]));
     const anchors = kept.map((unit) => ({ at: unit, line: unit.line }));
-    const present = units.map(({ source: _, steps, ...unit }): Placed => ({
+    const present = units.map(({ source: _, isStill: __, steps, ...unit }): Placed => ({
         ...unit,
         drift: undefined,
         motion: motions.get(unit.start) ?? { slides: UndefinedOr.map(nearest(anchors, unit, unit.line, 'earlier'), ({ at }) => motions.get(at.start))?.slides ?? [], rolls: steps === 0 ? [] : [{ steps, since: now }], entries: Array.fromNullishOr(entered.get(unit.start)), colors: [] },
@@ -371,7 +394,7 @@ const compose = ({ session, before, next, place, carry, units, left, origin, pos
             ? []
             : [{ ...unit, rect, line, color: before.passage.colorOf(unit), drift: travels ? offset(STILL, nearest(sources, unit, line, 'later')?.by ?? STILL) : STILL, motion: { slides, rolls: steps === 0 ? rolls : [...rolls, { steps, since: now }], entries, colors: [] } }];
     });
-    const shown = present.filter(({ motion: { slides, rolls, entries, colors } }) => slides.length + rolls.length + entries.length + colors.length > 0);
+    const shown = present.filter(({ line, motion: { slides, rolls, entries, colors } }) => is.has(line) && slides.length + rolls.length + entries.length + colors.length > 0);
     const runsOf = (pieces: readonly Placed[], all: readonly { readonly line: Line; readonly rect: DOMRect }[], copies: typeof was) => {
         const lines = Map.groupBy(all, ({ line }) => line);
         return Array.match(pieces, { onEmpty: () => [], onNonEmpty: Array.groupWith(isJoined) })
@@ -394,7 +417,7 @@ const draw = ({ session, next, home, pace: { now, slide, fade, leave, travels },
         const { motion, color, drift } = placed;
         const isWheel = motion.rolls.length > 0;
         const corner = isWheel ? rect : copy.box;
-        const piece = span(...(isWheel ? assemble(next.passage.slicesOf(placed).map(({ path }) => ({ path, node: wheelOf(placed, slide) }))) : [windowOf(rect, crowd, copy)]));
+        const piece = span(...(isWheel ? assemble(next.passage.slicesOf(placed).map(({ path }) => ({ path, node: wheelOf(placed, slide) }))) : [cutOut(rect, crowd, copy)]));
         const center = middle(rect);
         Object.assign(piece.style, { color, transformOrigin: `${center.x - corner.left}px ${center.y - corner.top}px` });
         const poses = ({ opacity = 0, filter = 'none', x = '0px', y = '0px', scale = 1, rotate = '0deg' }: typeof Presence.Offset.Type) => [
