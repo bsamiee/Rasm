@@ -192,11 +192,6 @@ public enum WarpEffect: DrawnEffect {
         }
     }
 
-    public enum SortAxis: CaseIterable, Sendable {
-        case horizontal
-        case vertical
-    }
-
     public enum BrushMode: CaseIterable, Sendable {
         case push
         case pinch
@@ -238,7 +233,7 @@ public enum WarpEffect: DrawnEffect {
     case curvedEdgeScroll(edgeBand: CGFloat = 0.18, curlPixels: CGFloat = 18, pinch: CGFloat = 0.015)
     case embossRelief(strength: CGFloat = 1.25, angle: Angle = .degrees(-45), grayMix: CGFloat = 0, sampleRadius: CGFloat = 1, midpoint: CGFloat = 0.5)
     case pixelSort(
-        lowThreshold: CGFloat = 0.2, highThreshold: CGFloat = 0.85, spanLength: CGFloat? = nil, axis: SortAxis = .horizontal, descending: Bool = false, jitter: CGFloat = 0, seed: Int32 = 0,
+        lowThreshold: CGFloat = 0.2, highThreshold: CGFloat = 0.85, spanLength: CGFloat? = nil, axis: Axis = .horizontal, descending: Bool = false, jitter: CGFloat = 0, seed: Int32 = 0,
         metric: SortMetric = .luma)
     case liquify(center: UnitPoint = .center, radius: CGFloat = 64, strength: CGFloat = 0.85, mode: BrushMode = .push, falloff: CGFloat = 2, pressure: CGFloat = 0.03, turn: Angle = .degrees(27))
     case meshDeform(offset: CGSize = .zero, bulge: CGFloat = 0.15, twist: Angle = .degrees(12))

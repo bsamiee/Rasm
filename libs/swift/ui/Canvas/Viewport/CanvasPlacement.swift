@@ -15,12 +15,7 @@ public enum CanvasPlacement: Equatable, Sendable {
 private enum CanvasPlacementKey: LayoutValueKey { static let defaultValue = CanvasPlacement.point(.zero) }
 
 @MemberwiseInit(.public) public struct CanvasAlignmentGuide: Equatable, Hashable, Sendable {
-    public enum AxisKind: Equatable, Hashable, Sendable {
-        case horizontal
-        case vertical
-    }
-
-    public let axis: AxisKind
+    public let axis: Axis
     public let coordinate: CGFloat
     public let span: ClosedRange<CGFloat>
 }

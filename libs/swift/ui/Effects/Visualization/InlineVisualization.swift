@@ -14,11 +14,6 @@ internal enum InlineFunction: String, EffectFunction {
 }
 
 public struct GlyphRevealEffect: InlineSurfaceEffect, TextRenderer {
-    public enum Axis: Equatable, Sendable {
-        case horizontal
-        case vertical
-    }
-
     @MemberwiseInit(.public) public struct Glyph: Equatable, Sendable {
         public let span: Range<Float>
         public let index: UInt32

@@ -2,6 +2,7 @@ internal import Algorithms
 internal import EffectsLayout
 @unsafe @preconcurrency public import Metal
 public import Rendering
+public import SwiftUI
 public import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -64,11 +65,6 @@ public struct SpectrogramRing: Sendable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public enum RasterVisualization: Sendable {
-    public enum Axis: UInt32, Sendable {
-        case horizontal
-        case vertical
-    }
-
     public enum Comparison: Equatable, Sendable {
         case split(location: Float, along: Axis)
         case blink(showSecond: Bool)
@@ -77,7 +73,7 @@ public enum RasterVisualization: Sendable {
 
         internal var traits: (mode: ComparisonMode, axis: UInt32, radius: UInt32, style: SIMD4<Float>) {
             switch self {
-            case .split(let divider, let axis): (.split, axis.rawValue, 0, SIMD4(RasterVisualization.unit(divider), 0, 0, 0))
+            case .split(let divider, let axis): (.split, axis == .vertical ? 1 : 0, 0, SIMD4(RasterVisualization.unit(divider), 0, 0, 0))
             case .blink(let second): (.blink, 0, 0, SIMD4(0, second ? 1 : 0, 0, 0))
             case .perceptual(let tolerance, let gain, let radius): (.perceptual, 0, UInt32(radius), SIMD4(0, 0, max(0, tolerance), max(0, gain)))
             case .signedLightness(let tolerance, let gain, let radius): (.signedLightness, 0, UInt32(radius), SIMD4(0, 0, max(0, tolerance), max(0, gain)))
