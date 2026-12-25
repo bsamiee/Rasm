@@ -103,9 +103,11 @@ public struct PixelContract: Hashable, Sendable {
     public let drawablePixelFormat: MTLPixelFormat
     public let drawableColorSpace: PixelColorSpace
 
-    public init(dynamicRange: DynamicRangeMode = .sdr, prefersDisplayP3: Bool = true) {
+    public init(dynamicRange: DynamicRangeMode = .sdr, prefersDisplayP3: Bool = true, isOpaque: Bool = false) {
         let space: PixelColorSpace = prefersDisplayP3 ? .displayP3 : .sRGB
-        self.init(drawablePixelFormat: dynamicRange.isExtended ? .rgba16Float : .bgr10a2Unorm, colorSpace: dynamicRange.isExtended ? space.linear : space, dynamicRange: dynamicRange)
+        self.init(
+            drawablePixelFormat: dynamicRange.isExtended ? .rgba16Float : isOpaque ? .bgr10a2Unorm : .bgra8Unorm, colorSpace: dynamicRange.isExtended ? space.linear : space, dynamicRange: dynamicRange
+        )
     }
 
     public init(drawablePixelFormat: MTLPixelFormat, colorSpace: PixelColorSpace, dynamicRange: DynamicRangeMode) {

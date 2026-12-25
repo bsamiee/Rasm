@@ -507,7 +507,7 @@ extension TransitionFrame {
             case (let value?, _): value.stored(in: format)
             case (nil, _) where format.appliesSRGBTransfer: .init(encoding: .linearSRGB, alpha: .premultiplied)
             case (nil, .r8Unorm), (nil, .rg8Unorm), (nil, .rgba8Unorm), (nil, .bgra8Unorm): .init(space: .sRGB)
-            case (nil, PixelContract.sdr.drawablePixelFormat): .init(space: PixelContract.sdr.drawableColorSpace)
+            case (nil, .bgr10a2Unorm): .init(space: .displayP3)
             default: .init(space: .extendedLinearDisplayP3)
             }
         }

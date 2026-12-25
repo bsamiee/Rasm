@@ -24,6 +24,16 @@ struct ImagingUnitTests {
         expectNoDifference(try output.raster(.rgba8)[3, 1], SIMD4<UInt8>(255, 0, 0, 255))
     }
 
+    @Test(.gpu) func keepsTheCoverageOfAnOverlayInStandardRange() async throws {
+        let device = try GPU.current.device
+        let source = try device.texture(.rgba8, 2, 2) { _, _ in SIMD4<UInt8>(50, 50, 50, 100) }
+        let drawable = try ImagingQueue(device: device).makeTexture(width: 2, height: 2, role: .drawable, usage: [.renderTarget, .shaderRead])
+        let output = try device.output(.rgba8, 2, 2)
+        let present = ImagePresentation(blend: .disabled)
+        _ = try await Renderer.shared(for: device).run([present.pass(source, into: drawable), present.pass(drawable, into: output)])
+        expectNoDifference(try output.raster(.rgba8)[0, 0], SIMD4(50, 50, 50, 100))
+    }
+
     @Test func extractsVariableCountImagePaletteWithDominantAndDistinctAccents() async throws {
         let extent = CGRect(x: 0, y: 0, width: 32, height: 32)
         let leftHalf = CIImage(color: CIColor(red: 0.9, green: 0.1, blue: 0.1, alpha: 1.0)).cropped(to: CGRect(x: 0, y: 0, width: 24, height: 32))
