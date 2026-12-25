@@ -406,9 +406,10 @@ const chart = <Data extends object, D, X extends ChartValue, Y extends ChartValu
             const root = p.part('figure', (b) =>
                 b.attrs({ lang: locale.toString(), dir: direction, ...asPart('root'), 'aria-busy': pending ? 'true' : undefined, 'data-pending': pending ? '' : undefined, 'data-live': Option.isSome(model.live) ? '' : undefined, 'data-empty': scene.points.length === 0 ? '' : undefined }),
             );
+            const within = Number.clamp({ minimum: 0, maximum: 1 });
             const place = ({ x, y, color = 'currentcolor' }: { readonly x: number; readonly y: number; readonly color?: string }, side: 'left' | 'right') => ({
                 'data-side': (side === 'left') === (direction === 'rtl') ? 'end' : 'start',
-                style: `--series-color:${color};--chart-x:${direction === 'rtl' ? 1 - x : x};--chart-y:${y}`,
+                style: `--series-color:${color};--chart-x:${within(direction === 'rtl' ? 1 - x : x)};--chart-y:${within(y)}`,
             });
             const tooltip = p.part('div', (b) => {
                 const { x, y } = Option.getOrElse(pointed, () => scene.chart);

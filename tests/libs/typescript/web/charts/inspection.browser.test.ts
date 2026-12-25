@@ -4,6 +4,7 @@ import { animationsOf } from '@rasm/testing/web/animations-of';
 import { attachElement } from '@rasm/testing/web/attach-element';
 import { Effect, Number } from 'effect';
 import { userEvent } from 'vitest/browser';
+import { BarsCases } from '#/bars.cases';
 import { CandlesCases } from '#/candles.cases';
 import { DonutCases } from '#/donut.cases';
 import { drawChart } from '#/fixtures/drawn-chart.browser';
@@ -358,5 +359,19 @@ it.effect(
         yield* keys('{End}');
 
         assert.deepStrictEqual([before, rings()], [0, 1]);
+    }),
+);
+
+it.effect(
+    'keeps its tooltip inside the plot for a reading beyond the range of its axis',
+    Effect.fnUntraced(function* () {
+        const { container, keys, surface, tooltips } = yield* drawChart(BarsCases.cut);
+        const tooltip = yield* Effect.fromNullishOr(container.querySelector('[part~=Chart-tooltip]'));
+        surface.focus();
+        yield* keys('{End}');
+        yield* animationsOf(container).finish;
+
+        assert.include(tooltips()[0], '130');
+        assert.isAtLeast(tooltip.getBoundingClientRect().top, surface.getBoundingClientRect().top - 1);
     }),
 );
