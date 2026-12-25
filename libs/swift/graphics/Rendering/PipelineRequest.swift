@@ -1,5 +1,6 @@
 internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
+public import VectorLayout
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -78,7 +79,15 @@ public enum ComputeLinkage: Hashable, Sendable {
 
 // --- [VECTOR] --------------------------------------------------------------------------
 
-extension ComputeRequest { public static var vector: Self { Self("vector_resolve_compute") } }
+extension ComputeRequest {
+    public static func vector(_ kind: VectorResolveKind) -> Self {
+        switch kind {
+        case .plain: Self("vector_resolve_plain")
+        case .masked: Self("vector_resolve_masked")
+        case .nested: Self("vector_resolve_nested")
+        }
+    }
+}
 
 extension RenderRequest {
     public static func vector(into attachments: [Attachment], sampleCount: Int = 1) -> Self {

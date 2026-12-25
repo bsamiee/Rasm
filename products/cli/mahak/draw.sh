@@ -19,4 +19,4 @@ language=(-std=c++26 -fdeclspec -fno-exceptions -fno-rtti -fno-finite-loops -fno
 
 # --- [SCENE] ----------------------------------------------------------------------------
 
-exec "${BLENDER_BIN}" -b --factory-startup --python-exit-code 1 --python-expr "import site; site.addsitedir('${sites[0]}'); from rasm.mahak.scene import drawn; drawn('${job}')"
+exec "${BLENDER_BIN:?}" -b --factory-startup --python-exit-code 1 --python-expr "import site; site.addsitedir('${sites[0]}'); from rasm.mahak.scene import drawn; drawn('${job}')"

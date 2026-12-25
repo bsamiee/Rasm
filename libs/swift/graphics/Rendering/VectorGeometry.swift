@@ -29,6 +29,8 @@ public enum VectorGeometry: Sendable {
         let extent: SIMD2<Float>
         let points: [SIMD2<Float>]
         let contours: [Contour]
+
+        var longestCurve: Float { points.chunks(ofCount: 4).lazy.map { curve in curve.adjacentPairs().reduce(0) { way, leg in way + simd_distance(leg.0, leg.1) } }.max() ?? 0 }
     }
 
     private struct PreparedGeometry: Sendable {
@@ -64,8 +66,9 @@ public enum VectorGeometry: Sendable {
             }
             func shape(_ geometry: PreparedGeometry, stroke: UInt32 = VectorShape.absent, paint: UInt32, rule: VectorFillRule) -> VectorShape {
                 VectorShape(
-                    transform: .init(rows: (SIMD2(1, 0), SIMD2(0, 1), geometry.origin)), bounds: SIMD4(lowHalf: .zero, highHalf: geometry.outline.extent), firstCurve: intern(geometry.outline),
-                    curveCount: UInt32(geometry.outline.points.count / 4), stroke: stroke, paint: paint, mask: VectorShape.absent, over: VectorShape.absent, fillRule: rule, blendMode: 0, drawn: 0)
+                    transform: .init(rows: (SIMD2(1, 0), SIMD2(0, 1), geometry.origin)), bounds: SIMD4(lowHalf: .zero, highHalf: geometry.outline.extent), longestCurve: geometry.outline.longestCurve,
+                    firstCurve: intern(geometry.outline), curveCount: UInt32(geometry.outline.points.count / 4), stroke: stroke, paint: paint, mask: VectorShape.absent, over: VectorShape.absent,
+                    fillRule: rule, blendMode: 0, drawn: 0)
             }
             let path = item.path
             let masks = zip(path.clips, item.clips).reduce(VectorShape.absent) { next, clip in

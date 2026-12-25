@@ -47,6 +47,8 @@ disabled_rules:
     - vertical_parameter_alignment_on_call
     - vertical_whitespace
     - vertical_whitespace_between_cases
+    # Its fix turns a closure over a property of type `Self` into a key path the Swift 6.5 compiler aborts on
+    - prefer_key_path
     # Rewrites belong to `swift-format`, through the rule named beside each
     - control_statement # NoParensAroundConditions
     - discouraged_object_literal # NoPlaygroundLiterals

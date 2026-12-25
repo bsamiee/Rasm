@@ -18,7 +18,6 @@ from rasm.records.fields import Frozen
 OCTAVES: Final = 6
 LEVELS: Final = (numpy.arange(9) + 0.5) / 9
 SEEN_CONTRAST: Final = 0.01
-SEEN_GLOSS: Final = 0.02
 OWN_SHARE: Final = 0.5
 _KERNEL: Final = numpy.array((1.0, 4.0, 6.0, 4.0, 1.0)) / 16.0
 _NEAR: Final = 16
@@ -100,14 +99,16 @@ class Texture(Frozen, frozen=True, kw_only=True, eq=False):
     relief: Channel | None = None
 
     @classmethod
-    def of(cls, color: NDArray[numpy.floating], /, *, roughness: NDArray[numpy.floating] | None = None, height: NDArray[numpy.floating] | None = None) -> Self:
+    def of(
+        cls, color: NDArray[numpy.float32 | numpy.float64], /, *, roughness: NDArray[numpy.float32 | numpy.float64] | None = None, height: NDArray[numpy.float32 | numpy.float64] | None = None
+    ) -> Self:
         """Measures a square patch of at least 64 texels a side, its maps of the patch's shape."""
         lab = xyz_to_oklab(numpy.asarray(color, numpy.float64)[..., :3] @ BT709_RGB_TO_XYZ.T)
         light, green, blue = (bands(lab[..., lane]) for lane in range(3))
         deviation, sparsity, lean = numpy.transpose([_shape(band) for band in light])
         spread = numpy.linalg.det(numpy.cov(lab[..., 1:].reshape(-1, 2).T))
 
-        def channel(plane: NDArray[numpy.floating] | None, /) -> Channel | None:
+        def channel(plane: NDArray[numpy.float32 | numpy.float64] | None, /) -> Channel | None:
             return None if plane is None else Channel.of(plane.astype(numpy.float64), lab, light)
 
         return cls(
@@ -135,7 +136,7 @@ class Texture(Frozen, frozen=True, kw_only=True, eq=False):
         gloss = (
             {
                 Measure.GLOSS_LEVEL: float(numpy.sqrt(numpy.mean((mine.levels - theirs.levels) ** 2))),
-                Measure.GLOSS_VARIATION: float(numpy.mean(_spread(mine.contrast, theirs.contrast, SEEN_GLOSS))),
+                Measure.GLOSS_VARIATION: float(numpy.mean(_spread(mine.contrast, theirs.contrast, 0.02))),
                 Measure.GLOSS_FOLLOWS_COLOR: _weighted(numpy.abs(mine.follows - theirs.follows), weight),
             }
             if (mine := self.gloss) is not None and (theirs := reference.gloss) is not None and theirs.own
@@ -186,7 +187,7 @@ def bands(plane: Plane, /) -> tuple[Plane, ...]:
     return tuple(level - _smoothed(level) for level in lows)
 
 
-def relief(height: NDArray[numpy.floating], normal: NDArray[numpy.floating], across: float, /) -> tuple[float, float]:
+def relief(height: NDArray[numpy.float32 | numpy.float64], normal: NDArray[numpy.float32 | numpy.float64], across: float, /) -> tuple[float, float]:
     """Finds what a height map from 0 to 1 stands for beside the normal map, y up, of the same square of `across` meters.
 
     Returns:
@@ -270,7 +271,7 @@ def _visible(deviation: Plane, /) -> Plane:
 
 
 def _spread(made: Plane, reference: Plane, seen: float, /) -> Plane:
-    return numpy.abs(numpy.log2((made + seen) / (reference + seen)))
+    return numpy.asarray(numpy.abs(numpy.log2((made + seen) / (reference + seen))), dtype=numpy.float64)
 
 
 def _weighted(terms: Plane, weights: Plane, /) -> float:

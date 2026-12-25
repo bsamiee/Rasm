@@ -88,6 +88,13 @@ public struct VectorPaint: Sendable {
         return ImageGPU.attach(record, [(\.image, image)])
     }
 
+    fileprivate var isMesh: Bool {
+        switch style {
+        case .mesh: true
+        case .solid, .linear, .radial, .conic, .image: false
+        }
+    }
+
     fileprivate var isDrawable: Bool {
         switch style {
         case .solid, .image: true
@@ -159,18 +166,30 @@ struct VectorRecords: Sendable {
 private final class VectorArrangement: Sendable {
     let placements: [VectorPlacement]
     let storage: VectorStorage
+    let deepest: UInt32
 
     init(view: VectorView, records: VectorRecords) {
         var storage = VectorStorage()
-        placements = unsafe Array(unsafeUninitializedCapacity: records.shapes.count) { buffer, count in
+        let placements = unsafe [VectorPlacement](unsafeUninitializedCapacity: records.shapes.count) { buffer, count in
             records.shapes.withUnsafeBufferPointer { shapes in
                 records.strokes.withUnsafeBufferPointer { strokes in
-                    storage = shapes.indices.reduce(VectorStorage()) { before, index in unsafe vector_arranged(view, shapes.baseAddress, strokes.baseAddress, buffer.baseAddress, before, UInt32(index))
+                    records.dashes.withUnsafeBufferPointer { dashes in
+                        storage = shapes.indices.reduce(VectorStorage()) { before, index in
+                            unsafe vector_arranged(view, shapes.baseAddress, strokes.baseAddress, dashes.baseAddress, buffer.baseAddress, before, UInt32(index))
+                        }
                     }
                 }
             }
             count = records.shapes.count
         }
+        let grid = view.tileGrid
+        var changes = [UInt32](repeating: 0, count: (Int(grid.x) + 1) * (Int(grid.y) + 1))
+        deepest = changes.withUnsafeMutableBufferPointer { changes in
+            records.shapes.withUnsafeBufferPointer { shapes in
+                placements.withUnsafeBufferPointer { placed in unsafe vector_deepest_tile(view, shapes.baseAddress, placed.baseAddress, changes.baseAddress) }
+            }
+        }
+        self.placements = placements
         self.storage = storage
     }
 }
@@ -231,6 +250,8 @@ public final class VectorScene: Sendable {
         return VectorScene(self, view: updated, records: records)
     }
 
+    var resolveKind: VectorResolveKind { vector_resolve_kind_of(arrangement.storage, records.paints.contains(where: \.isMesh)) }
+
     func match(_ target: any MTLTexture) throws(RenderingError) {
         try RenderingError.require(target.width == view.width && target.height == view.height, .matchingExtent)
         try RenderingError.require(images.allSatisfy { $0.usage.isEmpty || $0.usage.contains(.shaderRead) }, .textureUsage(.shaderRead))
@@ -251,38 +272,56 @@ public struct VectorSceneBuffers: Sendable {
     let owner: FrameHistory
 
     var resolveBuffers: [any MTLBuffer] {
-        [paint.view, paint.shapes, outlines.placements, outlines.tiles, outlines.segments, paint.bins, paint.references, paint.paints, paint.stops, paint.meshPoints, paint.meshHulls]
+        [paint.view, paint.shapes, outlines.placements, outlines.tiles, outlines.segments, paint.bins, paint.references, paint.paints, paint.stops, paint.meshPoints, paint.meshHulls, paint.areas]
     }
 
     public var reads: [PassResourceUsage] {
         resolveBuffers.map { PassResourceUsage(resource: $0, access: .read(stages: .dispatch)) } + scene.images.map { PassResourceUsage(resource: $0, access: .read(stages: .dispatch)) }
     }
 
-    public func bindResolve(output: any MTLTexture, into graph: inout PassGraph) throws(RenderingError) -> any MTL4ArgumentTable {
+    public var colors: any MTLBuffer { paint.colors }
+
+    public func bindResolve(output: any MTLTexture, into graph: inout PassGraph) throws(RenderingError) -> [any MTL4ArgumentTable] {
         try RenderingError.require(graph.history === owner, .sameQueue)
         try scene.match(output)
         scene.images.forEach { graph.residency.retain($0) }
-        return try graph.argumentTable(buffers: resolveBuffers.map { .buffer($0) }, textures: [output])
+        return try paint.requests.map { request throws(RenderingError) in try graph.argumentTable(buffers: (resolveBuffers + [paint.colors, request]).map { .buffer($0) }, textures: [output]) }
     }
 
-    public func distances(toPathAt position: Int, within reach: Float, into target: any MTLTexture) throws(RenderingError) -> Pass {
+    public func distances(toPathAt position: Int, within reach: Float, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
         try RenderingError.require(target.width == scene.view.width && target.height == scene.view.height, .matchingExtent)
         try RenderingError.require(scene.pathIndices.indices.contains(position) && reach >= 0 && reach <= Float(scene.view.tileSize * UInt32(vector_ring_limit)), .parameters)
-        let shape: [Pass.Binding: Pass.Argument] = [
-            .texture(0): .texture(target), .buffer(0): .buffer(paint.view), .buffer(1): .buffer(paint.shapes), .buffer(2): .buffer(outlines.placements), .buffer(3): .buffer(outlines.tiles),
-            .buffer(4): .buffer(outlines.segments), .buffer(5): .value(VectorDistanceRequest(shape: scene.records.bodies[position], reach: reach))
-        ]
-        return Pass("vector_distance", bindings: shape, library: .rendering)
+        let shape = Int(scene.records.bodies[position])
+        let extent = scene.arrangement.placements[shape].outline.extent
+        let exposures = Pass.Transient(bytes: Int(outlines.totals.segments) * MemoryLayout<VectorExposure>.stride, label: "VectorExposures")
+        let occupied = Pass.Transient(bytes: Int(extent.x) * Int(extent.y) * MemoryLayout<UInt32>.stride, label: "VectorOccupancy")
+        let request = Pass.Argument.value(VectorDistanceRequest(shape: UInt32(shape), reach: reach))
+        let placed: [Pass.Binding: Pass.Argument] = [.buffer(2): .buffer(outlines.placements), .buffer(3): .buffer(outlines.tiles), .buffer(5): request]
+        let traced = placed.merging([.buffer(0): .buffer(paint.view), .buffer(1): .buffer(paint.shapes), .buffer(4): .buffer(outlines.segments), .buffer(6): .transient(exposures)]) { first, _ in first
+        }
+        func summed(down: UInt32, lines: UInt32) -> Pass {
+            Pass(
+                "vector_occupancy", bindings: placed.merging([.buffer(6): .transient(occupied), .buffer(7): .value(down)]) { first, _ in first }, library: .rendering,
+                grid: .threads(MTLSize(width: Int(lines), height: 1, depth: 1)))
+        }
+        let measured = traced.merging([.texture(0): .texture(target), .buffer(7): .transient(occupied), .buffer(8): .buffer(paint.areas)]) { first, _ in first }
+        return outlines.totals.segments == 0 || extent.x == 0 || extent.y == 0
+            ? [Pass("vector_distance", bindings: measured.merging([.buffer(6): .value(VectorExposure()), .buffer(7): .value(UInt32(0))]) { _, empty in empty }, library: .rendering)]
+            : [
+                summed(down: 0, lines: extent.y), summed(down: 1, lines: extent.x),
+                Pass("vector_exposures", bindings: traced, library: .rendering, grid: .threads(MTLSize(width: Int(outlines.totals.segments), height: 1, depth: 1))),
+                Pass("vector_distance", bindings: measured, library: .rendering)
+            ]
     }
 }
 
 struct VectorOutlineBuffers: Sendable {
     fileprivate let arrangement: VectorArrangement
     fileprivate let tolerance: Float
-    let capacity: UInt32
-    let curves: any MTLBuffer
+    let totals: VectorTotals
     let placements: any MTLBuffer
     let tiles: any MTLBuffer
+    let dense: any MTLBuffer
     let segments: any MTLBuffer
 }
 
@@ -295,6 +334,9 @@ private struct VectorPaintBuffers: Sendable {
     let meshHulls: any MTLBuffer
     let bins: any MTLBuffer
     let references: any MTLBuffer
+    let areas: any MTLBuffer
+    let colors: any MTLBuffer
+    let requests: [any MTLBuffer]
 }
 
 actor VectorPreparation {
@@ -331,21 +373,22 @@ actor VectorPreparation {
             let contours = try device.buffer(copying: records.contours.span, label: "VectorContours")
             let strokes = try device.buffer(copying: records.strokes.span, label: "VectorStrokes")
             let stations = try device.buffer(of: VectorStation.self, count: max(records.curves.count, 1), label: "VectorStations")
-            let tiles = try device.buffer(of: VectorTile.self, count: Int(storage.tiles) + 1, options: .storageModeShared, label: "VectorTiles")
+            let tiles = try device.buffer(of: VectorTile.self, count: Int(storage.tiles) + 1, label: "VectorTiles")
+            let dense = try device.buffer(of: VectorTileReference.self, count: Int(storage.tiles) + 1, label: "VectorDenseTiles")
+            let totals = try device.buffer(of: VectorTotals.self, count: 1, options: .storageModeShared, label: "VectorTotals")
             let dashes = try device.buffer(copying: records.dashes.span, label: "VectorDashes")
             let widths = try device.buffer(copying: records.widths.span, label: "VectorWidths")
             let uncounted = try device.buffer(of: VectorTileSegment.self, count: 1, label: "VectorUncountedSegments")
 
-            func traced(into segments: any MTLBuffer, capacity: UInt32) async throws(RenderingError) -> Pass {
+            func placed(_ arcs: any MTLBuffer, count: Int, into segments: any MTLBuffer, capacity: UInt32) async throws(RenderingError) -> Pass {
                 var view = scene.view
                 view.segmentCapacity = capacity
                 return Pass(
                     pipeline: try await pipeline("vector_segments"),
                     bindings: [
-                        .buffer(0): .buffer(try device.buffer(copying: view, label: "VectorView")), .buffer(1): .buffer(shapes), .buffer(2): .buffer(placements), .buffer(3): .buffer(tiles),
-                        .buffer(4): .buffer(segments), .buffer(5): .buffer(curves), .buffer(6): .buffer(contours), .buffer(7): .buffer(stations), .buffer(8): .buffer(strokes),
-                        .buffer(9): .buffer(dashes), .buffer(10): .buffer(widths)
-                    ], grid: .threads(MTLSize(width: Int(storage.curves), height: 1, depth: 1)))
+                        .buffer(0): .buffer(try device.buffer(copying: view, label: "VectorView")), .buffer(2): .buffer(placements), .buffer(3): .buffer(tiles), .buffer(4): .buffer(segments),
+                        .buffer(5): .buffer(arcs), .buffer(6): .buffer(totals)
+                    ], grid: .threads(MTLSize(width: count, height: 1, depth: 1)))
             }
 
             func rows(_ name: String, _ bindings: [Pass.Binding: Pass.Argument], count: Int) async throws(RenderingError) -> Pass {
@@ -358,21 +401,35 @@ actor VectorPreparation {
                 _ = try await ring.awaitCompletion(submission)
             }
 
-            let cleared = Pass.fill(tiles, range: 0..<tiles.length, value: 0)
-            let counting =
-                storage.curves == 0
-                ? [cleared]
-                : [
-                    cleared, try await rows("vector_measure", [.buffer(0): .buffer(contours), .buffer(1): .buffer(curves), .buffer(2): .buffer(stations)], count: records.contours.count),
-                    try await traced(into: uncounted, capacity: 0), try await rows("vector_tiles", [.buffer(2): .buffer(placements), .buffer(3): .buffer(tiles)], count: records.shapes.count)
-                ]
-            try await ran(counting, "VectorCounts")
-            let used = unsafe tiles.contents().load(fromByteOffset: MemoryLayout<VectorTile>.offset(of: \.first) ?? 0, as: UInt32.self)
-            let capacity = max(used, 1)
-            let segments = try device.buffer(of: VectorTileSegment.self, count: Int(capacity), label: "VectorSegments")
-            try await ran(used == 0 ? [] : [try await traced(into: segments, capacity: capacity)], "VectorSegments")
-            let result = VectorOutlineBuffers(
-                arrangement: scene.arrangement, tolerance: scene.view.tolerance, capacity: capacity, curves: curves, placements: placements, tiles: tiles, segments: segments)
+            func traced(capacity: UInt32, measured: Bool) async throws(RenderingError) -> (arcs: any MTLBuffer, totals: VectorTotals) {
+                let arcs = try device.buffer(of: VectorArc.self, count: Int(capacity), label: "VectorArcs")
+                let cleared = [Pass.fill(tiles, range: 0..<tiles.length, value: 0), Pass.fill(totals, range: 0..<totals.length, value: 0)]
+                let measuring =
+                    measured ? [] : [try await rows("vector_measure", [.buffer(0): .buffer(contours), .buffer(1): .buffer(curves), .buffer(2): .buffer(stations)], count: records.contours.count)]
+                let drawing = Pass(
+                    pipeline: try await pipeline("vector_arcs"),
+                    bindings: [
+                        .buffer(0): .buffer(try device.buffer(copying: scene.view, label: "VectorView")), .buffer(1): .buffer(shapes), .buffer(2): .buffer(placements), .buffer(3): .buffer(totals),
+                        .buffer(4): .buffer(arcs), .buffer(5): .buffer(curves), .buffer(6): .buffer(contours), .buffer(7): .buffer(stations), .buffer(8): .buffer(strokes), .buffer(9): .buffer(dashes),
+                        .buffer(10): .buffer(widths), .buffer(11): .value(capacity)
+                    ], grid: .threads(MTLSize(width: Int(storage.curves), height: Int(storage.dashSlices), depth: 1)))
+                let counting =
+                    storage.curves == 0
+                    ? cleared
+                    : cleared + measuring + [
+                        drawing, try await placed(arcs, count: Int(capacity), into: uncounted, capacity: 0),
+                        try await rows(
+                            "vector_tiles", [.buffer(2): .buffer(placements), .buffer(3): .buffer(tiles), .buffer(4): .buffer(totals), .buffer(5): .buffer(dense)], count: records.shapes.count)
+                    ]
+                try await ran(counting, "VectorCounts")
+                let found = unsafe totals.contents().load(as: VectorTotals.self)
+                return found.arcs > capacity ? try await traced(capacity: found.arcs, measured: true) : (arcs, found)
+            }
+
+            let (arcs, found) = try await traced(capacity: max(4 * storage.curves, 1), measured: false)
+            let segments = try device.buffer(of: VectorTileSegment.self, count: Int(max(found.segments, 1)), label: "VectorSegments")
+            try await ran(found.segments == 0 ? [] : [try await placed(arcs, count: Int(found.arcs), into: segments, capacity: found.segments)], "VectorSegments")
+            let result = VectorOutlineBuffers(arrangement: scene.arrangement, tolerance: scene.view.tolerance, totals: found, placements: placements, tiles: tiles, dense: dense, segments: segments)
             outlines = result
             return result
         }
@@ -382,17 +439,25 @@ actor VectorPreparation {
         let grid = scene.view.tileGrid
         let pipeline = try await library.pipeline(for: ComputeRequest("vector_tile_bins"))
         var view = scene.view
-        view.segmentCapacity = outlines.capacity
+        view.segmentCapacity = max(outlines.totals.segments, 1)
         try RenderingError.require(scene.records.paints.allSatisfy(\.isDrawable), .parameters)
         let (paints, tables) = scene.records.paints.reduce(into: ([VectorPaintRecord](), VectorPaintTables())) { held, paint in held.0.append(paint.record(into: &held.1)) }
         let (stops, points) = (max(tables.stops.count, 1), max(tables.meshPoints.count, 1))
+        let layers = vector_resolve_layers(scene.resolveKind)
+        let resolves = max(1, (scene.arrangement.deepest + layers - 1) / layers)
+        let texels = Int(view.tileSize * view.tileSize)
         let buffers = VectorPaintBuffers(
             view: try device.buffer(copying: view, label: "VectorView"), shapes: try device.buffer(copying: scene.records.shapes.span, label: "VectorShapes"),
-            paints: try device.buffer(copying: paints.span, label: "VectorPaints"), stops: try device.buffer(of: VectorGradientStop.self, count: stops, label: "VectorStops"),
+            paints: try device.buffer(copying: paints.span, label: "VectorPaints"), stops: try device.buffer(of: VectorRampStop.self, count: stops, label: "VectorStops"),
             meshPoints: try device.buffer(of: VectorMeshPoint.self, count: points, label: "VectorMeshPoints"),
-            meshHulls: try device.buffer(of: SIMD4<Float>.self, count: points, label: "VectorMeshHulls"),
+            meshHulls: try device.buffer(of: SIMD4<Float>.self, count: Int(vector_hulls_a_point) * points, label: "VectorMeshHulls"),
             bins: try device.buffer(of: VectorTileBin.self, count: Int(grid.x) * Int(grid.y), label: "VectorTileBins"),
-            references: try device.buffer(of: VectorTileReference.self, count: Int(max(scene.arrangement.storage.references, 1)), label: "VectorTileReferences"))
+            references: try device.buffer(of: VectorTileReference.self, count: Int(max(scene.arrangement.storage.references, 1)), label: "VectorTileReferences"),
+            areas: try device.buffer(of: Float.self, count: max(texels * Int(outlines.totals.dense), 1), label: "VectorAreas"),
+            colors: try device.buffer(of: SIMD4<Float>.self, count: resolves > 1 ? Int(view.width) * Int(view.height) : 1, label: "VectorColors"),
+            requests: try (0..<resolves).map { pass throws(RenderingError) in
+                try device.buffer(copying: VectorResolveRequest(first: pass * layers, last: pass + 1 == resolves ? 1 : 0), label: "VectorResolveRequest")
+            })
         let crossing = try await library.pipeline(for: ComputeRequest("vector_tile_rows"))
         let rows = try device.buffer(of: VectorTileRow.self, count: Int(grid.y), label: "VectorTileRows")
         let rowShapes = try device.buffer(of: UInt32.self, count: Int(max(scene.arrangement.storage.rowShapes, 1)), label: "VectorRowShapes")
@@ -411,8 +476,21 @@ actor VectorPreparation {
             tables.stops.isEmpty && tables.meshPoints.isEmpty
             ? [] : [Pass(pipeline: try await library.pipeline(for: ComputeRequest("vector_paint_colors")), bindings: mixing, grid: .threads(MTLSize(width: paints.count, height: 1, depth: 1)))]
         let row = pipeline.requiredThreadsPerThreadgroup
+        let covering = outlines.totals.dense == 0 ? nil : try await library.pipeline(for: ComputeRequest("vector_dense_areas"))
+        let rounds = (outlines.totals.most + UInt32(vector_dense_segments) - 1) / UInt32(vector_dense_segments)
+        let covered =
+            covering.map { pipeline in
+                (0..<rounds).map { round in
+                    Pass(
+                        pipeline: pipeline,
+                        bindings: [
+                            .buffer(0): .buffer(buffers.view), .buffer(1): .buffer(buffers.shapes), .buffer(2): .buffer(outlines.placements), .buffer(3): .buffer(outlines.tiles),
+                            .buffer(4): .buffer(outlines.segments), .buffer(5): .buffer(outlines.dense), .buffer(6): .buffer(buffers.areas), .buffer(7): .value(round)
+                        ], grid: .threads(MTLSize(width: texels, height: Int(outlines.totals.dense), depth: 1)))
+                }
+            } ?? []
         let passes =
-            mixed + [
+            mixed + covered + [
                 Pass(pipeline: crossing, bindings: shared, grid: .threadgroups(MTLSize(width: Int(grid.y), height: 1, depth: 1), threadsPerThreadgroup: crossing.requiredThreadsPerThreadgroup)),
                 Pass(
                     pipeline: pipeline, bindings: shared.merging(tiled) { first, _ in first },

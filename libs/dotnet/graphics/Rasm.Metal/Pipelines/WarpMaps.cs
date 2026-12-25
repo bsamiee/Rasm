@@ -55,11 +55,8 @@ internal static class WarpMaps {
     private static bool Grouped(WarpSample sample)
         => 2 * int.Max(1, sample.Map.Sampling.Reach) + 1 <= (int)InternalMetalTypes.warp_group_axis
             && Components([sample.Map], []).Run() is { Count: <= (int)InternalMetalTypes.warp_group_maps } parts
-            && parts[^1] switch {
-                CoordinateMap.Gradient gradient => gradient.Light.IsNone && gradient.Dispersion is 0f,
-                CoordinateMap.Polar polar => !polar.Inverse || polar.Feather.Revolutions <= 0,
-                _ => true,
-            };
+            && (parts[^1] is not CoordinateMap.Gradient gradient || (gradient.Light.IsNone && gradient.Dispersion is 0f))
+            && (parts[^1] is not CoordinateMap.Polar polar || !polar.Inverse || polar.Feather.Revolutions <= 0);
 
     private static Trampoline<Seq<CoordinateMap>> Components(Seq<CoordinateMap> pending, Seq<CoordinateMap> steps)
         => pending switch {

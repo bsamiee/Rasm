@@ -221,12 +221,18 @@ private enum PreparedPass: Sendable {
         case .vector(let pipeline, let buffers, let target):
             let threads = MTLSize(width: target.width, height: target.height, depth: 1)
             let group = try Renderer.threadgroupSize(for: .threads(threads), pipeline: pipeline)
-            let table = try buffers.bindResolve(output: target, into: &graph)
-            let usages = buffers.reads + [PassResourceUsage(resource: target, access: .write(stages: .dispatch))]
+            let tables = try buffers.bindResolve(output: target, into: &graph)
+            let usages = buffers.reads + [PassResourceUsage(resource: target, access: .write(stages: .dispatch)), PassResourceUsage(resource: buffers.colors, access: .readWrite(stages: .dispatch))]
             try graph.computePass(label: label, usages: usages) { scope in
                 scope.setComputePipelineState(pipeline)
-                scope.setArgumentTable(table)
-                scope.encoder.dispatchThreads(threadsPerGrid: threads, threadsPerThreadgroup: group)
+                tables.enumerated().forEach { index, table in
+                    switch index {
+                    case 0: ()
+                    default: scope.encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch, visibilityOptions: .device)
+                    }
+                    scope.setArgumentTable(table)
+                    scope.encoder.dispatchThreads(threadsPerGrid: threads, threadsPerThreadgroup: group)
+                }
             }
         case .vectorRaster(let raster): try raster.encode(into: &graph)
         case .native(let label, let usages, let body): try graph.computePass(label: label, usages: usages, body)
@@ -576,7 +582,7 @@ public final class Renderer: Sendable {
             switch target.usage {
             case _ where scene.prefersRaster(target): return .vectorRaster(try await prepareVectorRaster(scene: scene, target: target, ring: ring, library: library))
             case let usage where usage.contains(.shaderWrite):
-                async let resolve = Result { () async throws(RenderingError) in try await library.pipeline(for: .vector) }
+                async let resolve = Result { () async throws(RenderingError) in try await library.pipeline(for: .vector(scene.resolveKind)) }
                 let buffers = try await scene.makeBuffers(frameRing: ring, pipelineLibrary: library)
                 return .vector(pipeline: try await resolve.get(), buffers: buffers, target: target)
             default: throw .unmet(.textureUsage(.shaderWrite))
