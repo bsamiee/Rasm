@@ -1,5 +1,6 @@
 internal import Color
 internal import CoreGraphics
+internal import Desktop
 internal import MemberwiseInit
 public import SwiftUI
 

@@ -2,7 +2,7 @@ public import AppKit
 internal import Concurrency
 public import Desktop
 internal import Pointer
-public import SwiftUI
+internal import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
