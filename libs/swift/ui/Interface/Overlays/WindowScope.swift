@@ -38,9 +38,8 @@ extension View {
     public func inheritedByPanels(_ key: WritableKeyPath<EnvironmentValues, some Equatable>) -> some View { modifier(PanelInheritance(key)) }
 
     func captureWindowScope(_ scope: WindowScope) -> some View {
-        inheritedByPanels(\.configuredTheme).inheritedByPanels(\.themeAccent).inheritedByPanels(\.colorSchemeContrastOverride).inheritedByPanels(\.requestedMotionPolicy).inheritedByPanels(
-            \.fieldChrome
-        ).inheritedByPanels(\.syntaxTheme).inheritedByPanels(\.locale).inheritedByPanels(\.layoutDirection).inheritedByPanels(\.dynamicTypeSize).inheritedByPanels(\.legibilityWeight)
+        inheritedByPanels(\.configuredTheme).inheritedByPanels(\.themeAccent).inheritedByPanels(\._colorSchemeContrast).inheritedByPanels(\.requestedMotionPolicy).inheritedByPanels(\.fieldChrome)
+            .inheritedByPanels(\.syntaxTheme).inheritedByPanels(\.locale).inheritedByPanels(\.layoutDirection).inheritedByPanels(\.dynamicTypeSize).inheritedByPanels(\.legibilityWeight)
             .inheritedByPanels(\.controlSize).environment(scope)
     }
 

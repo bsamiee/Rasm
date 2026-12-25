@@ -107,7 +107,7 @@ struct ChartAppearance<Series: Plottable & Hashable>: ViewModifier {
     @Environment(\.chartStyle) private var chartStyle
     @Environment(\.theme) private var theme
     @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.effectiveColorSchemeContrast) private var contrast
+    @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.hairlineWidth) private var hairline
 
     let series: [Series]

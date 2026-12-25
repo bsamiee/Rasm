@@ -129,7 +129,7 @@ public struct EffectContext: Equatable, Sendable {
     internal init(resolving environment: EnvironmentValues, authoredColors: Set<Color>, interaction: SurfaceInteraction = .idle, time: Double = 0) {
         let resolvedAppearance = environment.resolvedAppearance
         let pixel = environment.pixelLength.isFinite && environment.pixelLength > 0 ? environment.pixelLength : resolvedAppearance.pixelLength
-        let colors = Dictionary(uniqueKeysWithValues: authoredColors.map { color in (color, ResolvedColor(resolvedAppearance.resolveHDR(color, in: environment))) })
+        let colors = Dictionary(uniqueKeysWithValues: authoredColors.map { color in (color, ResolvedColor(color.resolvedHDR(in: environment))) })
         self.init(
             interaction: interaction, time: time, theme: environment.theme.uniforms(in: environment), appearance: resolvedAppearance, pixelLength: pixel,
             isRTL: environment.layoutDirection == .rightToLeft, destination: .extendedLinearDisplayP3, frameTiming: nil, resolvedColors: colors)
@@ -165,13 +165,13 @@ public struct EffectContext: Equatable, Sendable {
         case let cached?: cached.sRGB
         case nil:
             {
-                let resolved = appearance.resolveHDR(color)
+                let resolved = color.resolvedHDR(in: appearance.environmentValues)
                 return SIMD4(resolved.linearRed, resolved.linearGreen, resolved.linearBlue, resolved.opacity)
             }()
         }
     }
 
-    public func resolveRGBA(_ color: Color) -> SIMD4<Float> { resolvedColors[color]?.displayP3 ?? ResolvedColor(appearance.resolveHDR(color)).displayP3 }
+    public func resolveRGBA(_ color: Color) -> SIMD4<Float> { resolvedColors[color]?.displayP3 ?? ResolvedColor(color.resolvedHDR(in: appearance.environmentValues)).displayP3 }
 
     internal func resolveColor(_ color: Color?, fallback: KeyPath<ThemeUniforms, SIMD4<Float>>) -> SIMD4<Float> { color.map(resolveRGBA) ?? theme[keyPath: fallback] }
 

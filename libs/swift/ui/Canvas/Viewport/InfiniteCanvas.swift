@@ -708,7 +708,7 @@ public struct CanvasDotGrid: View {
     @Environment(\.canvasStyle) private var canvasStyle
     @Environment(\.theme) private var theme
     @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.effectiveColorSchemeContrast) private var contrast
+    @Environment(\.colorSchemeContrast) private var contrast
     private let viewport: CanvasViewport
     private let requestedPolicy: CanvasGridPolicy?
 

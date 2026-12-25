@@ -9,7 +9,7 @@ public import SwiftUI
 public struct ThemeEditor<Preview: View>: View {
     @Environment(\.theme) private var inherited
     @Environment(\.colorScheme) private var systemScheme
-    @Environment(\.effectiveColorSchemeContrast) private var systemContrast
+    @Environment(\.colorSchemeContrast) private var systemContrast
     @Environment(\.undoManager) private var undoManager
 
     @State private var layer: ThemeDocument.Appearance = .all
@@ -35,7 +35,7 @@ public struct ThemeEditor<Preview: View>: View {
         let error = session.validationError ?? saveError.flatMap { $0.draft == session.draft ? $0.error : nil }
         return HSplitView {
             editor
-            preview.themeDocument(session).environment(\.colorScheme, scheme).environment(\.colorSchemeContrastOverride, contrast)
+            preview.themeDocument(session).environment(\.colorScheme, scheme).environment(\._colorSchemeContrast, contrast)
         }.safeAreaInset(edge: .bottom) {
             HStack(spacing: inherited.spacing.item) {
                 error.map { error in Text(error.localizedDescription).font(inherited.typography.callout).foregroundStyle(inherited.colors.secondary) }
@@ -196,8 +196,9 @@ public struct ThemeEditor<Preview: View>: View {
 
     private func colorPicker(_ title: LocalizedStringResource, selection: Binding<PerceptualColor>) -> some View {
         let (scheme, contrast) = appearance
-        let resolvedAppearance = ResolvedAppearance(colorScheme: scheme, contrast: contrast)
-        return ColorPicker(title, selection: Binding(get: { selection.wrappedValue.swiftUIColor }, set: { color in selection.wrappedValue = resolvedAppearance.resolvePerceptual(color) }))
+        let environment = ResolvedAppearance(colorScheme: scheme, contrast: contrast).environmentValues
+        return ColorPicker(
+            title, selection: Binding(get: { selection.wrappedValue.swiftUIColor }, set: { color in selection.wrappedValue = PerceptualColor(resolved: color.resolvedHDR(in: environment)) }))
     }
 }
 

@@ -157,7 +157,7 @@ struct ColorPanel: View {
         ).accessibilityElement(children: .contain).accessibilityLabel(title)
     }
 
-    private func receive(_ colors: [SwiftUI.Color]) { colors.suffix(1).forEach { select(appearance.resolvePerceptual($0)) } }
+    private func receive(_ colors: [SwiftUI.Color]) { colors.suffix(1).forEach { select(PerceptualColor(resolved: $0.resolvedHDR(in: appearance.environmentValues))) } }
 
     // --- [HEADER]
 
@@ -282,7 +282,7 @@ extension AdjustableAxis {
 
 extension Binding<SwiftUI.Color> {
     @MainActor fileprivate func perceptual(in appearance: ResolvedAppearance) -> Binding<PerceptualColor> {
-        Binding<PerceptualColor>(get: { appearance.resolvePerceptual(wrappedValue) }, set: { wrappedValue = $0.swiftUIColor })
+        Binding<PerceptualColor>(get: { PerceptualColor(resolved: wrappedValue.resolvedHDR(in: appearance.environmentValues)) }, set: { wrappedValue = $0.swiftUIColor })
     }
 }
 
@@ -291,7 +291,7 @@ extension Binding<PerceptualColor> {
         Binding<SwiftUI.Color>(
             get: { wrappedValue.swiftUIColor },
             set: { picked in
-                let color = appearance.resolvePerceptual(picked)
+                let color = PerceptualColor(resolved: picked.resolvedHDR(in: appearance.environmentValues))
                 wrappedValue = supportsOpacity ? color : color.withAlpha(1)
             })
     }

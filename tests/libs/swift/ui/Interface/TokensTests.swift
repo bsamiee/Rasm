@@ -1,3 +1,4 @@
+internal import AppKit
 internal import Color
 internal import CustomDump
 internal import Foundation
@@ -99,6 +100,11 @@ struct TokensTests {
         #expect(colors[.secondary].meets(.text, against: [ground]))
         #expect(colors[.accent].meets(.text, against: [ground]))
         #expect(colors[.controlBorder].meets(.ui, against: [ground]))
+    }
+
+    @Test(arguments: [ColorScheme.light, .dark]) func aSystemColorFollowsTheContrastChosenForAView(scheme: ColorScheme) {
+        let color = AdaptiveColor(SwiftUI.Color(nsColor: .secondaryLabelColor))
+        #expect(color.color(for: scheme) != color.color(for: scheme, contrast: .increased))
     }
 
     @Test(arguments: [ColorScheme.light, .dark]) func increasedContrastRaisesTheTextOfASchemeThatStatesNone(scheme: ColorScheme) throws {

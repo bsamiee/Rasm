@@ -74,7 +74,7 @@ public struct MarkdownView<Picture: View>: View {
     @Environment(\.theme) private var theme
     @Environment(\.syntaxTheme) private var syntaxTheme
     @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.effectiveColorSchemeContrast) private var contrast
+    @Environment(\.colorSchemeContrast) private var contrast
     @State private var rendering = MarkdownRendering()
 
     public init(

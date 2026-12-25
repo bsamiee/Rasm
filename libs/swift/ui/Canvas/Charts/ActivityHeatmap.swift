@@ -198,7 +198,7 @@ public struct ActivityHeatmap: View {
     @Environment(\.chartStyle) private var chartStyle
     @Environment(\.theme) private var theme
     @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.effectiveColorSchemeContrast) private var contrast
+    @Environment(\.colorSchemeContrast) private var contrast
     @State private var visibleWeekCount = 1
     @State private var scrollWeek = 0.0
     @State private var pinned: Date?

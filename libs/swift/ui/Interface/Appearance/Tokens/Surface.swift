@@ -89,7 +89,7 @@ private struct SurfaceModifier<Outline: Shape>: ViewModifier {
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.isOnGlass) private var isOnGlass
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-    @Environment(\.effectiveColorSchemeContrast) private var contrast
+    @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.hairlineWidth) private var hairline
 
     let tier: SurfaceStyle.Tier
@@ -159,7 +159,7 @@ private struct Grounded: ViewModifier {
     @Environment(\.theme) private var theme
     @Environment(\.themeAccent) private var accent
     @Environment(\.colorScheme) private var scheme
-    @Environment(\.effectiveColorSchemeContrast) private var contrast
+    @Environment(\.colorSchemeContrast) private var contrast
 
     let fill: AdaptiveColor?
 

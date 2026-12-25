@@ -20,60 +20,19 @@ private import Synchronization
 
     public init(environment: EnvironmentValues) {
         self.init(
-            colorScheme: environment.colorScheme, contrast: environment.effectiveColorSchemeContrast, displayScale: environment.displayScale, dynamicRange: environment.allowedDynamicRange,
+            colorScheme: environment.colorScheme, contrast: environment.colorSchemeContrast, displayScale: environment.displayScale, dynamicRange: environment.allowedDynamicRange,
             reduceTransparency: environment.accessibilityReduceTransparency, differentiateWithoutColor: environment.accessibilityDifferentiateWithoutColor)
     }
 
     public var pixelLength: CGFloat { 1.0 / displayScale }
 
-    private var nsAppearance: NSAppearance? { NSAppearance.resolved(for: colorScheme, contrast: contrast) }
-
-    var documentAppearance: ThemeDocument.Appearance { ThemeDocument.Appearance(scheme: colorScheme, contrast: contrast) }
-
     public var environmentValues: EnvironmentValues {
         var environment = EnvironmentValues()
         environment.colorScheme = colorScheme
-        environment.colorSchemeContrastOverride = contrast
+        environment._colorSchemeContrast = contrast
         environment.displayScale = displayScale
         environment.allowedDynamicRange = dynamicRange
         return environment
-    }
-
-    public func resolveHDR(_ color: SwiftUI.Color, in environment: EnvironmentValues? = nil) -> SwiftUI.Color.ResolvedHDR {
-        switch environment {
-        case let live? where live.colorScheme == colorScheme && live.colorSchemeContrast == contrast && live.colorSchemeContrastOverride == nil: color.resolveHDR(in: live)
-        default: resolveOverriddenHDR(color, in: environment)
-        }
-    }
-
-    public func resolvePerceptual(_ color: SwiftUI.Color, in environment: EnvironmentValues? = nil) -> PerceptualColor { PerceptualColor(resolved: resolveHDR(color, in: environment)) }
-
-    private func resolveOverriddenHDR(_ color: SwiftUI.Color, in base: EnvironmentValues?) -> SwiftUI.Color.ResolvedHDR {
-        var target = base ?? EnvironmentValues()
-        target.colorScheme = colorScheme
-        target.colorSchemeContrastOverride = contrast
-        target.displayScale = displayScale
-        target.allowedDynamicRange = dynamicRange
-        let resolved = color.resolveHDR(in: target)
-        return contrast == target.colorSchemeContrast ? resolved : resolveAppKitContrastFallback(color, target: target, resolved: resolved)
-    }
-
-    private func resolveAppKitContrastFallback(_ color: SwiftUI.Color, target: EnvironmentValues, resolved: SwiftUI.Color.ResolvedHDR) -> SwiftUI.Color.ResolvedHDR {
-        var baseline = target
-        baseline.colorSchemeContrastOverride = target.colorSchemeContrast
-        let baselineResolved = color.resolveHDR(in: baseline)
-        return resolved != baselineResolved ? resolved : resolveNativeAppKitColor(color, systemContrast: target.colorSchemeContrast, fallback: resolved)
-    }
-
-    private func resolveNativeAppKitColor(_ color: SwiftUI.Color, systemContrast: ColorSchemeContrast, fallback: SwiftUI.Color.ResolvedHDR) -> SwiftUI.Color.ResolvedHDR {
-        let native = NSColor(color)
-        let desired = nsAppearance.flatMap { appearance in native.resolvedPerceptualColor(in: appearance) }
-        let standard = NSAppearance.resolved(for: colorScheme, contrast: systemContrast).flatMap { appearance in native.resolvedPerceptualColor(in: appearance) }
-        return switch (desired, standard) {
-        case (let overridden?, let baseColor?) where overridden != baseColor:
-            PerceptualColor(xyz: overridden.xyz, alpha: overridden.alpha, headroom: fallback.headroom.map(Double.init) ?? overridden.headroom).resolved
-        default: fallback
-        }
     }
 }
 
@@ -127,13 +86,12 @@ public struct AdaptiveColor: ShapeStyle, Hashable, Sendable {
     public func color(for appearance: ResolvedAppearance) -> PerceptualColor { color(in: appearance.environmentValues) }
 
     func color(in environment: EnvironmentValues) -> PerceptualColor {
-        let appearance = ResolvedAppearance(environment: environment)
-        let documentAppearance = appearance.documentAppearance
+        let documentAppearance = ThemeDocument.Appearance(scheme: environment.colorScheme, contrast: environment.colorSchemeContrast)
         return switch (source, documentAppearance) {
         case (.variants(_, _, let high, _), .lightIncreasedContrast), (.variants(_, _, _, let high), .darkIncreasedContrast): high
         case (.variants(_, let dark, _, _), .dark): dark
         case (.variants(let light, _, _, _), _): light
-        case (.native(let color), _): appearance.resolvePerceptual(color, in: environment)
+        case (.native(let color), _): PerceptualColor(resolved: color.resolvedHDR(in: environment))
         case (.layered(let layers, let fallback), _): documentAppearance.layers.reversed().firstNonNil { layer in layers[layer] } ?? fallback.color(in: environment)
         case (.token(let token, let palette), _): palette.resolved(in: environment)[token]
         }
@@ -145,7 +103,7 @@ public struct AdaptiveColor: ShapeStyle, Hashable, Sendable {
 
     public func resolve(in environment: EnvironmentValues) -> SwiftUI.Color.ResolvedHDR {
         switch source {
-        case .native(let color): ResolvedAppearance(environment: environment).resolveHDR(color, in: environment)
+        case .native(let color): color.resolvedHDR(in: environment)
         default: color(in: environment).resolved
         }
     }
@@ -176,7 +134,7 @@ public struct SolvedForeground: ShapeStyle, Hashable, Sendable {
         let ground = background.color(in: environment)
         let base = backing?.color(in: environment).withAlpha(1)
         let backdrop = base.map(ground.composited) ?? ground.withAlpha(1)
-        return preferred.color(in: environment).legible(on: backdrop, requirement: requirement.promoted(for: Contrast.Preference(environment.effectiveColorSchemeContrast))).resolved
+        return preferred.color(in: environment).legible(on: backdrop, requirement: requirement.promoted(for: Contrast.Preference(environment.colorSchemeContrast))).resolved
     }
 }
 
@@ -356,7 +314,7 @@ public struct ResolvedPalette: Hashable, Sendable {
 
     public func resolved(in environment: EnvironmentValues) -> ResolvedPalette {
         let context = Context(
-            appearance: ThemeDocument.Appearance(scheme: environment.colorScheme, contrast: environment.effectiveColorSchemeContrast),
+            appearance: ThemeDocument.Appearance(scheme: environment.colorScheme, contrast: environment.colorSchemeContrast),
             system: storage.configuration.readsSystemColors ? systemColors ?? SystemColorStore.shared.colors : nil, accent: scopedAccent?.color(in: environment),
             authored: storage.varying.map { color in color.color(in: environment) })
         return storage.solutions.value(forKey: context) { solved(in: environment, context: context) }
@@ -377,7 +335,7 @@ public struct ResolvedPalette: Hashable, Sendable {
     private func solved(in environment: EnvironmentValues, context: Context) -> ResolvedPalette {
         let configuration = storage.configuration
         let standard = configuration.standardScheme
-        let contrast = Contrast.Preference(environment.effectiveColorSchemeContrast)
+        let contrast = Contrast.Preference(environment.colorSchemeContrast)
         let highContrast = contrast == .increased ? configuration.highContrastScheme ?? Self.increasing(standard) : nil
         let roles = (highContrast ?? standard)[environment.colorScheme == .dark ? .dark : .light]
         let system = context.system?.colors(for: context.appearance) ?? [:]
@@ -494,6 +452,23 @@ extension Contrast.Preference {
             case .standard: .standard
             @unknown default: .standard
             }
+    }
+}
+
+extension SwiftUI.Color {
+    public func resolvedHDR(in environment: EnvironmentValues) -> ResolvedHDR {
+        let resolved = resolveHDR(in: environment)
+        let system: ColorSchemeContrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast ? .increased : .standard
+        var baseline = environment
+        baseline._colorSchemeContrast = system
+        let native = environment.colorSchemeContrast == system || resolved != resolveHDR(in: baseline) ? nil : NSColor(self)
+        let drawn = { (contrast: ColorSchemeContrast) in
+            NSAppearance.resolved(for: environment.colorScheme, contrast: contrast).flatMap { appearance in native?.resolvedPerceptualColor(in: appearance) }
+        }
+        return switch (drawn(environment.colorSchemeContrast), drawn(system)) {
+        case (let chosen?, let standing?) where chosen != standing: PerceptualColor(xyz: chosen.xyz, alpha: chosen.alpha, headroom: resolved.headroom.map(Double.init) ?? chosen.headroom).resolved
+        default: resolved
+        }
     }
 }
 

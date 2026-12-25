@@ -879,7 +879,7 @@ struct EditorHost: NSViewRepresentable {
     @Environment(\.layoutDirection) var layoutDirection
     @Environment(\.syntaxTheme) var syntaxTheme
     @Environment(\.colorScheme) var colorScheme
-    @Environment(\.effectiveColorSchemeContrast) var contrast
+    @Environment(\.colorSchemeContrast) var contrast
     @Environment(\.resolvedFocusModality) var focusModality
     @Environment(\.renderActivity) var renderActivity
     @Environment(\.windowObserver) var windowObserver

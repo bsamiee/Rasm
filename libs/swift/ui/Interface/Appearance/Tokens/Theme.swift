@@ -54,7 +54,7 @@ public import SwiftUI
 
     public func uniforms(in environment: EnvironmentValues) -> ThemeUniforms {
         let palette = colors.resolved(in: environment)
-        let contrast = environment.effectiveColorSchemeContrast
+        let contrast = environment.colorSchemeContrast
         let channel = { (role: SolvedColorScheme.Role) in palette[role].linearRGBA(.displayP3) }
         return ThemeUniforms(
             canvas: channel(.canvas), surface: channel(.surface), panel: channel(.panel), overlay: channel(.overlay), primaryInk: channel(.primary), secondaryInk: channel(.secondary),
@@ -120,9 +120,6 @@ private struct ThemeChange: ViewModifier {
 extension EnvironmentValues {
     @Entry package var configuredTheme: Theme = .system
     @Entry public var themeAccent: AdaptiveColor?
-    @Entry public var colorSchemeContrastOverride: ColorSchemeContrast?
-
-    public var effectiveColorSchemeContrast: ColorSchemeContrast { colorSchemeContrastOverride ?? colorSchemeContrast }
 
     public var theme: Theme {
         get {
@@ -142,9 +139,9 @@ extension EnvironmentValues {
 
     public var resolvedPalette: ResolvedPalette { theme.colors.resolved(in: self) }
 
-    public var hairlineWidth: CGFloat { configuredTheme.controls.hairlineWidth(pixelLength: pixelLength, contrast: effectiveColorSchemeContrast) }
+    public var hairlineWidth: CGFloat { configuredTheme.controls.hairlineWidth(pixelLength: pixelLength, contrast: colorSchemeContrast) }
 
-    public var focusRingWidth: CGFloat { configuredTheme.controls.focusRingWidth(for: effectiveColorSchemeContrast) }
+    public var focusRingWidth: CGFloat { configuredTheme.controls.focusRingWidth(for: colorSchemeContrast) }
 }
 
 extension View { public func theme(_ change: @escaping (inout Theme) -> Void) -> some View { modifier(ThemeChange(change: change)) } }
