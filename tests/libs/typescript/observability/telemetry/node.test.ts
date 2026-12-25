@@ -1,7 +1,7 @@
 import process from 'node:process';
 import { layer } from '@effect/platform-node/NodeServices';
 import { assert, it } from '@effect/vitest';
-import { runtimeMetrics } from '@rasm/metrics/runtime.node';
+import { runtimeMetrics } from '@rasm/telemetry/metrics/runtime.node';
 import { NodeTelemetry } from '@rasm/telemetry/node';
 import { Array, Config, ConfigProvider, Effect, Exit, FileSystem, Layer, Logger, Metric, Queue, Record, Schema, Struct, Tracer } from 'effect';
 import { HttpClient, HttpClientRequest, HttpClientResponse, HttpTraceContext } from 'effect/http';

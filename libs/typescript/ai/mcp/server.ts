@@ -2,8 +2,8 @@ import { ATTR_ERROR_TYPE, ATTR_RPC_METHOD, ATTR_RPC_STATUS_CODE, ATTR_RPC_SYSTEM
 import { RPC_SYSTEM_NAME_VALUE_JSONRPC } from '@opentelemetry/semantic-conventions/incubating';
 import { Column } from '@rasm/database/schema/column';
 import { OriginPolicy } from '@rasm/http/policy/origin';
-import { Operation } from '@rasm/metrics/operation';
 import { Query } from '@rasm/search/query';
+import { Operation } from '@rasm/telemetry/metrics/operation';
 import { Array, Boolean, Cause, Context, Deferred, Duration, Effect, Exit, Fiber, FiberSet, Formatter, Function, Layer, Match, Number, Option, Order, RcMap, Record, Redacted, Ref, Result, Schema, type Scope, Stream, Struct, SubscriptionRef, Tuple, TxRef, TxSubscriptionRef, UndefinedOr } from 'effect';
 import { McpProtocol, McpSchema, McpServer } from 'effect/ai';
 import { type Aead, SecureRandom } from 'effect/crypto';

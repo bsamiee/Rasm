@@ -34,7 +34,7 @@
         "@rasm/cloudevents": "workspace:*",
         "@rasm/errors": "workspace:*",
         "@rasm/http": "workspace:*",
-        "@rasm/metrics": "workspace:*",
+        "@rasm/telemetry": "workspace:*",
         "whatwg-mimetype": "catalog:"
     },
     "devDependencies": {

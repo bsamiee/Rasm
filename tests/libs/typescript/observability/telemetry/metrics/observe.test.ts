@@ -1,5 +1,5 @@
 import { assert, layer } from '@effect/vitest';
-import { observe } from '@rasm/metrics/observe';
+import { observe } from '@rasm/telemetry/metrics/observe';
 import { Effect, Layer, Metric, Number, Ref } from 'effect';
 
 // --- [FIXTURES] ------------------------------------------------------------------------

@@ -5,7 +5,6 @@ import { layerNodeHttp } from '@effect/platform-node/NodeHttpClient';
 import { layer } from '@effect/platform-node/NodeServices';
 import { ATTR_SERVICE_INSTANCE_ID } from '@opentelemetry/semantic-conventions';
 import { ATTR_PROCESS_PID } from '@opentelemetry/semantic-conventions/incubating';
-import { runtimeMetrics } from '@rasm/metrics/runtime.node';
 import { Array, Cause, Config, ConfigProvider, Duration, Effect, Exit, Formatter, Function, Layer, Logger, LogLevel, Option, Predicate, Record, References, Result, Runtime, Schema, SchemaTransformation, String, Struct } from 'effect';
 import { SecureRandom } from 'effect/crypto';
 import { Headers, HttpClient, HttpTraceContext } from 'effect/http';
@@ -14,6 +13,7 @@ import { UserDirectories } from 'effect/persistence';
 import { LogRecord } from '#/logs/record';
 import { RotatingFile } from '#/logs/rotating-file.node';
 import { SystemLog } from '#/logs/system';
+import { runtimeMetrics } from '#/metrics/runtime.node';
 import { OtlpTelemetry } from '#/otlp';
 
 // --- [VALUES] --------------------------------------------------------------------------

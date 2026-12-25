@@ -1,5 +1,5 @@
 import { ATTR_MESSAGING_OPERATION_NAME, ATTR_MESSAGING_SYSTEM_NAME, MESSAGING_OPERATION_TYPE_VALUE_PROCESS, METRIC_MESSAGING_CLIENT_CONSUMED_MESSAGES, METRIC_MESSAGING_PROCESS_DURATION } from '@opentelemetry/semantic-conventions/incubating';
-import { Operation } from '@rasm/metrics/operation';
+import { Operation } from '@rasm/telemetry/metrics/operation';
 import { Cause, Effect, Metric } from 'effect';
 import { ChatEvent, ChatHandler } from 'effect/chat';
 

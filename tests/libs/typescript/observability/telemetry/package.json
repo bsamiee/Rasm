@@ -10,7 +10,6 @@
         "@opentelemetry/browser-api": "catalog:",
         "@opentelemetry/sdk-logs": "catalog:",
         "@opentelemetry/sdk-trace": "catalog:",
-        "@rasm/metrics": "workspace:*",
         "@rasm/telemetry": "workspace:*",
         "@types/node": "catalog:",
         "effect": "catalog:",

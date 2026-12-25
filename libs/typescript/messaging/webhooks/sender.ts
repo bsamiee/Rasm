@@ -2,7 +2,7 @@ import { ATTR_MESSAGING_OPERATION_NAME, ATTR_MESSAGING_SYSTEM_NAME, MESSAGING_OP
 import { HttpBinding } from '@rasm/cloudevents/bindings/http';
 import type { HttpSecurityError } from '@rasm/http/errors';
 import { Egress } from '@rasm/http/policy/egress';
-import { Operation } from '@rasm/metrics/operation';
+import { Operation } from '@rasm/telemetry/metrics/operation';
 import { type Array, Cause, Context, Duration, Effect, Metric, Option, Predicate, type Record, type Result, Schedule, Schema, type Types } from 'effect';
 import { type CryptoError, SecureRandom } from 'effect/crypto';
 import { Base64 } from 'effect/encoding';

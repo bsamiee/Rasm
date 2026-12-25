@@ -22,7 +22,7 @@ class OsCounters extends Context.Service<
         readonly memory: Effect.Effect<{ readonly used?: ByteSize.ByteSize; readonly available?: ByteSize.ByteSize; readonly paging?: typeof Paging.Type | undefined }, PlatformError.PlatformError>;
         readonly process: Effect.Effect<{ readonly threads?: number; readonly virtual?: ByteSize.ByteSize; readonly descriptors?: number | undefined; readonly disk?: typeof Disk.Type | undefined }, PlatformError.PlatformError>;
     }
->()('@rasm/metrics/os-counters.node/OsCounters') {
+>()('@rasm/telemetry/metrics/os-counters.node/OsCounters') {
     static readonly fromProc = (root = '/proc'): OsCounters['Service'] => {
         const read = <A>(path: string, method: string, run: (path: string) => A) =>
             Effect.try({ try: () => run(`${root}/${path}`), catch: (cause) => systemError({ module: OsCounters.key, method, pathOrDescriptor: `${root}/${path}`, cause }) }).pipe(Effect.asSome, Effect.catchReasons('PlatformError', { NotFound: () => Effect.succeedNone, PermissionDenied: () => Effect.succeedNone }));

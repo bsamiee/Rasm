@@ -1,5 +1,5 @@
 import { assert, it, layer } from '@effect/vitest';
-import { Operation } from '@rasm/metrics/operation';
+import { Operation } from '@rasm/telemetry/metrics/operation';
 import { Cause, Effect, Exit, Fiber, Layer, Metric, Stream, Struct } from 'effect';
 import { TestClock } from 'effect/testing';
 

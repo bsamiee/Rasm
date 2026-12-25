@@ -3,7 +3,7 @@ import { HttpBinding } from '@rasm/cloudevents/bindings/http';
 import { HttpSecurityError } from '@rasm/http/errors';
 import { CacheControl } from '@rasm/http/message/cache-control';
 import { Egress } from '@rasm/http/policy/egress';
-import { Operation } from '@rasm/metrics/operation';
+import { Operation } from '@rasm/telemetry/metrics/operation';
 import { Array, type Duration, Effect, Function, type Layer, Metric, Number, Option, Order, Predicate, Result, Schema, type Scope, String, type Types, UndefinedOr } from 'effect';
 import { type CryptoError, Digest } from 'effect/crypto';
 import { Headers, HttpEffect, type HttpMiddleware, HttpRouter, type HttpServerError, HttpServerRequest, HttpServerResponse, Url } from 'effect/http';

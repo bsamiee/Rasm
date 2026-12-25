@@ -1,7 +1,7 @@
 {
     "name": "@rasm/telemetry",
     "version": "0.1.0",
-    "description": "Logs, traces, and SDK bootstrap of Effect programs over OTLP, with log rotation and crash reports on Node",
+    "description": "Logs, traces and metrics of Effect programs over OTLP: Node and browser programs, operation timing, runtime and system metrics, log rotation and crash reports",
     "files": [
         "dist/**/*.js",
         "dist/**/*.d.ts"
@@ -14,13 +14,17 @@
     "exports": {
         "./browser": "./browser.ts",
         "./logs/system": "./logs/system.ts",
+        "./metrics/observe": "./metrics/observe.ts",
+        "./metrics/operation": "./metrics/operation.ts",
+        "./metrics/os-counters.node": "./metrics/os-counters.node.ts",
+        "./metrics/runtime.node": "./metrics/runtime.node.ts",
         "./node": "./node.ts",
         "./otlp": "./otlp.ts",
         "./package.json": "./package.json"
     },
     "dependencies": {
         "@opentelemetry/semantic-conventions": "catalog:",
-        "@rasm/metrics": "workspace:*"
+        "@rasm/process": "workspace:*"
     },
     "devDependencies": {
         "@effect/opentelemetry": "catalog:",

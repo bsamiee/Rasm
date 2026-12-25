@@ -2,8 +2,8 @@ import { totalmem } from 'node:os';
 import { constants, PerformanceObserver } from 'node:perf_hooks';
 import { getHeapSpaceStatistics, queryObjects } from 'node:v8';
 import { assert, layer } from '@effect/vitest';
-import { OsCounters } from '@rasm/metrics/os-counters.node';
-import { runtimeMetrics } from '@rasm/metrics/runtime.node';
+import { OsCounters } from '@rasm/telemetry/metrics/os-counters.node';
+import { runtimeMetrics } from '@rasm/telemetry/metrics/runtime.node';
 import { ByteSize, Cause, Effect, Layer, Logger, Metric, PlatformError, Queue, Record, Schema } from 'effect';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

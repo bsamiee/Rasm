@@ -8,7 +8,7 @@ import { Notifications } from '@rasm/darwin/notifications';
 import { Processes } from '@rasm/darwin/processes';
 import { sdk } from '@rasm/darwin/sdk';
 import { KernelStatistics } from '@rasm/darwin/telemetry/kernel-statistics';
-import { OsCounters } from '@rasm/metrics/os-counters.node';
+import { OsCounters } from '@rasm/telemetry/metrics/os-counters.node';
 import { ByteSize, Effect, Layer, Option, Record } from 'effect';
 
 // --- [FIXTURES] ------------------------------------------------------------------------

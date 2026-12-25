@@ -75,9 +75,9 @@ import {
     V8JS_GC_TYPE_VALUE_WEAKCB,
 } from '@opentelemetry/semantic-conventions/incubating';
 import { Array, ByteSize, Cause, Duration, Effect, Function, Layer, Metric, MutableRef, Option, type PlatformError, Record, Schema, Struct, UndefinedOr } from 'effect';
-import { observe } from '#/observe';
-import { Operation } from '#/operation';
-import { OsCounters } from '#/os-counters.node';
+import { observe } from '#/metrics/observe';
+import { Operation } from '#/metrics/operation';
+import { OsCounters } from '#/metrics/os-counters.node';
 
 // --- [VALUES] --------------------------------------------------------------------------
 

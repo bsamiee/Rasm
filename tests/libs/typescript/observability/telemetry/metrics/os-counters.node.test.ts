@@ -1,7 +1,7 @@
 import { dirname, join } from 'node:path';
 import { layer } from '@effect/platform-node/NodeServices';
 import { assert, layer as suite } from '@effect/vitest';
-import { OsCounters } from '@rasm/metrics/os-counters.node';
+import { OsCounters } from '@rasm/telemetry/metrics/os-counters.node';
 import { ByteSize, Effect, FileSystem, Record } from 'effect';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
