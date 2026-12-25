@@ -47,6 +47,17 @@ struct SpatialIndexTests {
         }
     }
 
+    @Test func theNearestEntryIsFoundWithoutAskingEveryEntry() {
+        let index = SpatialIndex(points: (0..<1_000).map { (id: $0, point: CGPoint(x: $0, y: 0)) })
+        var asked = 0
+        let match = index.nearest(to: CGPoint(x: 731.9, y: 3)) { _ in
+            asked += 1
+            return true
+        }
+        expectNoDifference(match?.entry.id, 732)
+        #expect(asked < 20)
+    }
+
     @Test(arguments: [CGRect.null, .infinite, CGRect(x: CGFloat.nan, y: 0, width: 1, height: 1)]) func anEntryWithoutAPlaceLeavesTheIndex(bounds: CGRect) {
         var index = SpatialIndex([(id: 1, bounds: CGRect(x: 0, y: 0, width: 10, height: 10)), (id: 2, bounds: CGRect(x: 20, y: 0, width: 10, height: 10))])
         index.update([(id: 1, bounds: bounds)])

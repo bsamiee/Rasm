@@ -108,7 +108,7 @@ private struct SurfaceModifier<Outline: Shape>: ViewModifier {
         case .control(let isInteractive): return layer(style.control, isInteractive: isInteractive ?? style.isInteractive)
         case .field(let isFocused):
             var drawing = layer(style.field, isInteractive: style.isInteractive)
-            drawing.border = isFocused ? AnyShapeStyle(colors.foreground(colors.accent, on: colors.surface, requirement: .ui)) : nil
+            drawing.border = isFocused && style.fieldFocusWidth > 0 ? AnyShapeStyle(colors.foreground(colors.accent, on: colors.surface, requirement: .ui)) : nil
             drawing.borderWidth = max(style.fieldFocusWidth, hairline)
             return drawing
         case .accent(let tint): return layer(style.accent, tint: tint ?? colors.accent)
@@ -124,7 +124,7 @@ private struct SurfaceModifier<Outline: Shape>: ViewModifier {
 
     func body(content: Content) -> some View {
         let drawing = drawing
-        let shadow = theme.elevation[elevation ?? drawing.elevation ?? theme.elevation.baseLevel]
+        let shadow = theme.elevation[elevation ?? drawing.elevation ?? theme.elevation.baseLevel].flatMap { $0.opacity > 0 && ($0.radius > 0 || $0.yOffset != 0) ? $0 : nil }
         content.background { drawing.fill.map { outline.fill($0).allowsHitTesting(false).accessibilityHidden(true) } }.overlay {
             drawing.border.map { outline.stroke($0, lineWidth: drawing.borderWidth ?? hairline).allowsHitTesting(false).accessibilityHidden(true) }
         }.glassEffect(drawing.glass, in: outline).background {

@@ -76,7 +76,8 @@ struct ScrollMotionTests {
             _ = deltas.reduce((distance: CGFloat.zero, counted: CGFloat.zero)) { run, delta in
                 let turned = delta * Double(run.distance - run.counted) < 0
                 let steps = accumulator?.accumulate(CGFloat(delta)) ?? 0
-                let next = (distance: (turned ? 0 : run.distance) + CGFloat(delta), counted: (turned ? 0 : run.counted) + CGFloat(steps) * CGFloat(size))
+                let start = turned ? (distance: 0, counted: 0) : run
+                let next = (distance: start.distance + CGFloat(delta), counted: start.counted + CGFloat(steps) * CGFloat(size))
                 #expect(abs(next.distance - next.counted - (accumulator?.remainder ?? .nan)) < 1e-6)
                 return next
             }
@@ -113,5 +114,11 @@ struct ScrollMotionTests {
         expectNoDifference(ticks.map(\.?.elapsed), [0.015625, 0.046875, nil, nil, 0.0625, nil, 0.078125, 0.015625])
         expectNoDifference(ticks.map(\.?.duration), [0.015625, 0.03125, nil, nil, 0.015625, nil, 0.015625, 0.015625])
         expectNoDifference(ticks.map(\.?.hz), [96, 96, nil, nil, 47, nil, 96, 96])
+    }
+
+    @Test func aFrameWithoutAPreferredRateRunsAtTheRateOfItsOwnInterval() {
+        var state = FramePacerState()
+        expectNoDifference(state.recordFrame(timestamp: 16, targetTimestamp: 16.015625)?.targetHz, 64)
+        expectNoDifference(state.recordFrame(timestamp: 16.03125, targetTimestamp: 16.046875)?.targetHz, 64)
     }
 }

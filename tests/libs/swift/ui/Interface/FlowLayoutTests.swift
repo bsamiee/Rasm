@@ -6,7 +6,7 @@ internal import Testing
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-@MainActor private func origins(of widths: [CGFloat], in width: CGFloat, direction: LayoutDirection = .leftToRight, _ layout: FlowLayout) -> [CGPoint] {
+@MainActor private func origins(of widths: [CGFloat], in width: CGFloat, height: CGFloat? = nil, direction: LayoutDirection = .leftToRight, _ layout: FlowLayout) -> [CGPoint] {
     var origins: [Int: CGPoint] = [:]
     let content = layout {
         ForEach(Array(widths.enumerated()), id: \.offset) { index, width in
@@ -16,7 +16,7 @@ internal import Testing
                 origins[index] = $0
             }
         }
-    }.frame(width: width, alignment: .topLeading).coordinateSpace(.named("flow")).environment(\.layoutDirection, direction)
+    }.frame(width: width, height: height, alignment: .topLeading).coordinateSpace(.named("flow")).environment(\.layoutDirection, direction)
     let host = Offscreen().host(content)
     return withExtendedLifetime(host) { widths.indices.compactMap { origins[$0] } }
 }
@@ -43,7 +43,6 @@ internal import Testing
     @Test func aVerticalFlowFillsColumns() {
         var columns = flow
         columns.axis = .vertical
-        let tops = origins(of: [40, 40], in: 100, columns)
-        expectNoDifference(tops, [CGPoint(x: 0, y: 0), CGPoint(x: 0, y: 14)])
+        expectNoDifference(origins(of: [40, 40, 40], in: 100, height: 30, columns), [CGPoint(x: 0, y: 0), CGPoint(x: 0, y: 14), CGPoint(x: 42, y: 0)])
     }
 }

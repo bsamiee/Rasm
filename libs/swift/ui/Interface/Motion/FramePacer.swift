@@ -113,7 +113,7 @@ struct FramePacerState: Equatable, Sendable {
         applyActivity()
     }
 
-    func receiveFrame(timestamp: TimeInterval, targetTimestamp: TimeInterval) {
+    public func receiveFrame(timestamp: TimeInterval, targetTimestamp: TimeInterval) {
         switch state.recordFrame(timestamp: timestamp, targetTimestamp: targetTimestamp) {
         case let tick?: onTick(tick)
         case nil: break

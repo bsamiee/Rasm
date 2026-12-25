@@ -57,39 +57,39 @@ public struct SpatialIndex<ID: Hashable & Sendable>: Sendable {
 
     public func nearest(to point: CGPoint, within radius: CGFloat = .infinity, where admits: (Entry) -> Bool = { _ in true }) -> Match? {
         var best: Match?
-        withoutActuallyEscaping(admits) { admits in
-            found({ bounds in bounds.distance(to: point) <= min(radius, best?.distance ?? .infinity) }, nearestTo: point).filter(admits).forEach { entry in
-                let match = Match(entry: entry, distance: entry.bounds.distance(to: point))
-                best = best.map { held in Self.precedes(match, held) ? match : held } ?? match
-            }
+        visit(nearestTo: point) { bounds in
+            bounds.distance(to: point) <= min(radius, best?.distance ?? .infinity)
+        } take: { entry in
+            let match = Match(entry: entry, distance: entry.bounds.distance(to: point))
+            best = admits(entry) && best.map { held in Self.precedes(match, held) } ?? true ? match : best
         }
         return best
     }
 
     private static func precedes(_ lhs: Match, _ rhs: Match) -> Bool { (lhs.distance, lhs.entry.order) < (rhs.distance, rhs.entry.order) }
 
-    private func found(_ reaches: (CGRect) -> Bool, nearestTo point: CGPoint? = nil) -> [Entry] {
-        var pending = nodes.isEmpty ? [] : [0]
-        return withoutActuallyEscaping(reaches) { reaches in
-            sequence(state: ()) { _ -> [Entry]? in
-                pending.popLast().map { index in
-                    switch nodes[index].kind {
-                    case _ where !reaches(nodes[index].bounds): return []
-                    case .leaf(let entry): return [entries[entry]]
-                    case .branch(let left, let right):
-                        let leftFirst = point.map { nodes[left].bounds.distance(to: $0) <= nodes[right].bounds.distance(to: $0) } ?? true
-                        pending += leftFirst ? [right, left] : [left, right]
-                        return []
-                    }
-                }
-            }.flatMap(\.self)
+    private func found(_ reaches: (CGRect) -> Bool) -> [Entry] {
+        var found: [Entry] = []
+        visit(reaching: reaches) { found.append($0) }
+        return found
+    }
+
+    private func visit(_ index: Int = 0, nearestTo point: CGPoint? = nil, reaching reaches: (CGRect) -> Bool, take: (Entry) -> Void) {
+        switch nodes[index...].first.flatMap({ reaches($0.bounds) ? $0.kind : nil }) {
+        case nil: ()
+        case .leaf(let entry): take(entries[entry])
+        case .branch(let left, let right):
+            let leftFirst = point.map { nodes[left].bounds.distance(to: $0) <= nodes[right].bounds.distance(to: $0) } ?? true
+            let (near, far) = leftFirst ? (left, right) : (right, left)
+            visit(near, nearestTo: point, reaching: reaches, take: take)
+            visit(far, nearestTo: point, reaching: reaches, take: take)
         }
     }
 
     // --- [UPDATES]
 
     public mutating func update(_ changes: some Sequence<(id: ID, bounds: CGRect)>) {
-        let changes = OrderedDictionary(changes.lazy.map { ($0.id, $0.bounds) }) { _, last in last }
+        let changes = OrderedDictionary(changes.lazy.map { ($0.id, $0.bounds) }) { _, last in last }.filter { id, bounds in bounds.isIndexable || leaves[id] != nil }
         let moved = changes.compactMap { id, bounds in bounds.isIndexable ? leaves[id].map { ($0, bounds.standardized) } : nil }
         switch moved.count {
         case changes.count:
@@ -104,8 +104,11 @@ public struct SpatialIndex<ID: Hashable & Sendable>: Sendable {
     }
 
     public mutating func remove(_ ids: some Sequence<ID>) {
-        let removed = Set(ids)
-        rebuild(OrderedDictionary(uniqueKeysWithValues: entries.lazy.filter { !removed.contains($0.id) }.map { ($0.id, $0.bounds) }))
+        let removed = Set(ids).filter { leaves[$0] != nil }
+        switch removed.count {
+        case 0: ()
+        default: rebuild(OrderedDictionary(uniqueKeysWithValues: entries.lazy.filter { !removed.contains($0.id) }.map { ($0.id, $0.bounds) }))
+        }
     }
 
     private func entry(at leaf: Int) -> Int {

@@ -58,6 +58,8 @@ public enum SymbolSource: Equatable, Sendable {
 
     public static func image(_ image: Image) -> Self { .artwork(.image(image)) }
 
+    private static func namedType(of url: URL) -> UTType { url.hasDirectoryPath ? .folder : UTType(filenameExtension: url.pathExtension) ?? .item }
+
     var placeholder: Artwork {
         func standard(isFolder: Bool, isExpanded: Bool) -> Artwork {
             let name =
@@ -81,7 +83,7 @@ public enum SymbolSource: Equatable, Sendable {
             request.iconMode = types == .icon
             return switch await Result(catching: { () async throws(any Error) in try await QLThumbnailGenerator.shared.generateBestRepresentation(for: request) }) {
             case .success(let thumbnail): .image(Image(nsImage: thumbnail.nsImage))
-            case .failure: .image(Image(nsImage: NSWorkspace.shared.icon(for: UTType(filenameExtension: url.pathExtension) ?? .item)))
+            case .failure: .image(Image(nsImage: NSWorkspace.shared.icon(for: Self.namedType(of: url))))
             }
         }
         switch self {
@@ -90,7 +92,7 @@ public enum SymbolSource: Equatable, Sendable {
         case .file(let url, .preview, _): return await thumbnail(of: url, [.icon, .lowQualityThumbnail, .thumbnail])
         case .file(let url, .icon, let isExpanded):
             let type = try? url.resourceValues(forKeys: [.contentTypeKey]).contentType
-            switch rules.artwork(for: type ?? UTType(filenameExtension: url.pathExtension) ?? .item, named: url.lastPathComponent, isExpanded: isExpanded) {
+            switch rules.artwork(for: type ?? Self.namedType(of: url), named: url.lastPathComponent, isExpanded: isExpanded) {
             case let ruled?: return ruled
             case nil: return await thumbnail(of: url, .icon)
             }

@@ -42,14 +42,21 @@ private enum FlowLineBreakKey: LayoutValueKey { static var defaultValue: Bool { 
     }
 
     public var axis: Axis = .horizontal
-    public var horizontalAlignment: HorizontalAlignment = .leading
-    public var verticalAlignment: VerticalAlignment = .center
+    public var horizontalAlignment: HorizontalAlignment? = nil
+    public var verticalAlignment: VerticalAlignment? = nil
     public var spacing: CGFloat? = nil
     public var lineSpacing: CGFloat? = nil
     public var lineBreaking: LineBreaking = .greedy
     public var lineSizing: LineSizing = .natural
 
     private var breadthKey: KeyPath<CGSize, CGFloat> { axis == .horizontal ? \.width : \.height }
+
+    private var alignment: Alignment {
+        switch axis {
+        case .horizontal: Alignment(horizontal: horizontalAlignment ?? .leading, vertical: verticalAlignment ?? .center)
+        case .vertical: Alignment(horizontal: horizontalAlignment ?? .center, vertical: verticalAlignment ?? .top)
+        }
+    }
 
     // --- [LAYOUT]
 
@@ -90,7 +97,7 @@ private enum FlowLineBreakKey: LayoutValueKey { static var defaultValue: Bool { 
 
     private func leadingOffset(for arrangement: Arrangement, in bounds: CGRect) -> CGPoint {
         let slack = max(0, bounds.size[keyPath: breadthKey] - arrangement.size[keyPath: breadthKey])
-        return switch (axis, horizontalAlignment, verticalAlignment) {
+        return switch (axis, alignment.horizontal, alignment.vertical) {
         case (.horizontal, .center, _): CGPoint(x: slack / 2, y: 0)
         case (.horizontal, .trailing, _): CGPoint(x: slack, y: 0)
         case (.vertical, _, .center): CGPoint(x: 0, y: slack / 2)
@@ -111,8 +118,8 @@ private enum FlowLineBreakKey: LayoutValueKey { static var defaultValue: Bool { 
     }
 
     private func flow(in proposal: ProposedViewSize, subviews: Subviews, cache: CacheData) -> Arrangement {
-        let available = (axis == .horizontal ? proposal.width : proposal.height) ?? .infinity
-        let depth = axis == .horizontal ? proposal.height : proposal.width
+        let (breadth, depth) = oriented(proposal.width, proposal.height)
+        let available = breadth ?? .infinity
         let ideal = depth.map { value in subviews.map { measure($0, in: proposed(breadth: nil, depth: value)) } } ?? cache.ideal
         let cell = lineSizing == .equalCells ? min(available, ideal.map(\.breadth).max() ?? 0) : nil
         let fitted = zip(subviews, ideal).map { view, item in
@@ -145,12 +152,12 @@ private enum FlowLineBreakKey: LayoutValueKey { static var defaultValue: Bool { 
             let starts = zip(actual, lineGaps).reductions(CGFloat.zero) { offset, item in offset + item.0 + item.1 + extraGap }
             let breadth = used + extraGap * CGFloat(indices.count - 1)
             let guide: CGFloat =
-                switch (axis, horizontalAlignment, verticalAlignment) {
+                switch (axis, alignment.horizontal, alignment.vertical) {
                 case (.horizontal, .leading, _), (.vertical, _, .top): 0
                 case (.horizontal, .center, _), (.vertical, _, .center): breadth / 2
                 case (.horizontal, .trailing, _), (.vertical, _, .bottom): breadth
-                case (.horizontal, _, _): horizontalAlignment.combineExplicit(zip(starts, items).lazy.map { start, item in item.breadthGuide.map { start + $0 } }) ?? 0
-                case (.vertical, _, _): verticalAlignment.combineExplicit(zip(starts, items).lazy.map { start, item in item.breadthGuide.map { start + $0 } }) ?? 0
+                case (.horizontal, _, _): alignment.horizontal.combineExplicit(zip(starts, items).lazy.map { start, item in item.breadthGuide.map { start + $0 } }) ?? 0
+                case (.vertical, _, _): alignment.vertical.combineExplicit(zip(starts, items).lazy.map { start, item in item.breadthGuide.map { start + $0 } }) ?? 0
                 }
             let lineEdges = lineSpacing == nil && spacing == nil ? indices.reduce(.zero) { aggregate, index in aggregate.union(subviews[index].spacing) } : ViewSpacing.zero
             return (ascent + descent, ascent, guide, breadth, starts, lineEdges, items)
@@ -165,13 +172,12 @@ private enum FlowLineBreakKey: LayoutValueKey { static var defaultValue: Bool { 
             zip(row.starts, row.items).map { start, item in
                 let advance = leading - row.guide + start
                 let cross = top + row.ascent - item.depthGuide
-                let origin = axis == .horizontal ? CGPoint(x: advance, y: cross) : CGPoint(x: cross, y: advance)
-                return (origin: origin, proposal: item.proposal)
+                let (x, y) = oriented(advance, cross)
+                return (origin: CGPoint(x: x, y: y), proposal: item.proposal)
             }
         }
-        let crossExtent = tops.last ?? 0
-        let size = axis == .horizontal ? CGSize(width: leading + trailing, height: crossExtent) : CGSize(width: crossExtent, height: leading + trailing)
-        return Arrangement(proposal: proposal, size: size, placements: placements)
+        let (width, height) = oriented(leading + trailing, tops.last ?? 0)
+        return Arrangement(proposal: proposal, size: CGSize(width: width, height: height), placements: placements)
     }
 
     private func expandedBreadths(_ indices: Range<Int>, fitted: [Measurement], subviews: Subviews, maximum: ProposedViewSize, slack: CGFloat) -> [Int: CGFloat] {
@@ -202,14 +208,17 @@ private enum FlowLineBreakKey: LayoutValueKey { static var defaultValue: Bool { 
         let dimensions = view.dimensions(in: proposal)
         return switch axis {
         case .horizontal:
-            Measurement(breadth: dimensions.width, depth: dimensions.height, breadthGuide: dimensions[explicit: horizontalAlignment], depthGuide: dimensions[verticalAlignment], proposal: proposal)
+            Measurement(breadth: dimensions.width, depth: dimensions.height, breadthGuide: dimensions[explicit: alignment.horizontal], depthGuide: dimensions[alignment.vertical], proposal: proposal)
         case .vertical:
-            Measurement(breadth: dimensions.height, depth: dimensions.width, breadthGuide: dimensions[explicit: verticalAlignment], depthGuide: dimensions[horizontalAlignment], proposal: proposal)
+            Measurement(breadth: dimensions.height, depth: dimensions.width, breadthGuide: dimensions[explicit: alignment.vertical], depthGuide: dimensions[alignment.horizontal], proposal: proposal)
         }
     }
 
+    private func oriented<Length>(_ breadth: Length, _ depth: Length) -> (Length, Length) { axis == .horizontal ? (breadth, depth) : (depth, breadth) }
+
     private func proposed(breadth: CGFloat?, depth: CGFloat?) -> ProposedViewSize {
-        axis == .horizontal ? ProposedViewSize(width: breadth, height: depth) : ProposedViewSize(width: depth, height: breadth)
+        let (width, height) = oriented(breadth, depth)
+        return ProposedViewSize(width: width, height: height)
     }
 
     // --- [LINE_BREAKS]
