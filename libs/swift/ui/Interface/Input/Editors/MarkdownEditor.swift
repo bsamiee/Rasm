@@ -123,23 +123,38 @@ public struct MarkdownEditor: View {
     private let session: EditorSession
     private let configuration: MarkdownEditingConfiguration
     private let prompt: LocalizedStringResource?
+    private let formattingBar: Visibility
+    private let commands: [RichTextCommand]
     private let scrollToken: ScrollToken?
 
+    @FocusState private var isEditorFocused: Bool
+    @State private var formatting = MarkdownFormatting()
+
     public init(
-        _ title: LocalizedStringResource, session: EditorSession, configuration: MarkdownEditingConfiguration = .standard, prompt: LocalizedStringResource? = nil, scrollToken: ScrollToken? = nil
+        _ title: LocalizedStringResource, session: EditorSession, configuration: MarkdownEditingConfiguration = .standard, prompt: LocalizedStringResource? = nil,
+        formattingBar: Visibility = .automatic, commands: [RichTextCommand] = RichTextCommand.markdown, scrollToken: ScrollToken? = nil
     ) {
         self.title = title
         self.session = session
         self.configuration = configuration
         self.prompt = prompt
+        self.formattingBar = formattingBar
+        self.commands = commands
         self.scrollToken = scrollToken
     }
 
     public var body: some View {
-        EditorHost(
-            title: title, session: session, presentation: session.presentation, mode: .markdown(configuration),
-            configuration: .init(showsLineNumbers: false, wrapsLines: true, highlightsCurrentLine: false, assistance: configuration.assistance), prompt: prompt, scrollToken: scrollToken
-        ).windowFocusScope()
+        VStack(alignment: .leading, spacing: 0) {
+            RichTextCommandBar(commands: commands, visibility: formattingBar, isEditorFocused: isEditorFocused) {
+                formatting.active(commands, in: session, configuration: configuration)
+            } apply: { command in
+                formatting.apply(command, to: session, configuration: configuration)
+            }
+            EditorHost(
+                title: title, session: session, presentation: session.presentation, mode: .markdown(configuration),
+                configuration: .init(showsLineNumbers: false, wrapsLines: true, highlightsCurrentLine: false, assistance: configuration.assistance), prompt: prompt, scrollToken: scrollToken
+            ).focused($isEditorFocused)
+        }.windowFocusScope()
     }
 }
 

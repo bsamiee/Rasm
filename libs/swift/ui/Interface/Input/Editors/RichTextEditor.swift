@@ -73,9 +73,7 @@ public struct RichTextEditor: View {
 
     @Environment(\.theme) private var theme
     @Environment(\.editorMetrics) private var metrics
-    @Environment(\.isEnabled) private var isEnabled
     @FocusState private var isEditorFocused: Bool
-    @FocusState private var focusedCommand: RichTextCommand?
     @State private var localSelection = AttributedTextSelection()
 
     public init(
@@ -95,40 +93,49 @@ public struct RichTextEditor: View {
 
     public var body: some View {
         let isEmpty = text.wrappedValue.characters.isEmpty
-        return VStack(alignment: .leading, spacing: theme.spacing.xs) {
-            switch formattingBar {
-            case .automatic, .visible: commandBar
-            case .hidden: EmptyView()
-            }
+        return VStack(alignment: .leading, spacing: 0) {
+            RichTextCommandBar(commands: commands, visibility: formattingBar, isEditorFocused: isEditorFocused, active: active, apply: apply)
 
-            TextEditor(text: text, selection: selection ?? $localSelection).scrollContentBackground(.hidden).font(theme.typography.body).focused($isEditorFocused).frame(minHeight: minimumHeight)
+            TextEditor(text: text, selection: selection ?? $localSelection).attributedTextFormattingDefinition(RichTextFormatting(commands: commands)).scrollContentBackground(.hidden).font(theme.typography.body).focused($isEditorFocused).frame(minHeight: minimumHeight)
                 .overlay(alignment: .topLeading) {
                     (isEmpty ? prompt : nil).map { prompt in prompt.foregroundStyle(theme.colors.secondary).padding(.horizontal, theme.spacing.xs).allowsHitTesting(false).accessibilityHidden(true) }
-                }.background {
-                    switch formattingBar {
-                    case .hidden: hiddenShortcutBridge
-                    case .automatic, .visible: EmptyView()
-                    }
                 }.fieldFrame().accessibilityLabel(Text(title))
         }.windowFocusScope()
     }
 
-    private var hiddenShortcutBridge: some View {
-        let active = isEditorFocused && isEnabled
-        return ZStack {
-            ForEach(commands.filter { $0.shortcut != nil }, id: \.self) { command in
-                Button {
-                    apply(command)
-                } label: {
-                    EmptyView()
-                }.buttonStyle(.plain).focusable(false).keyboardShortcut(active ? command.shortcut : nil)
-            }
-        }.frame(width: 0, height: 0).opacity(0).allowsHitTesting(false).accessibilityHidden(true)
+    private func active() -> Set<RichTextCommand> { (selection?.wrappedValue ?? localSelection).activeCommands(in: text.wrappedValue) }
+
+    private func apply(_ command: RichTextCommand) {
+        let selection = selection ?? $localSelection
+        var (formatted, selected) = (text.wrappedValue, selection.wrappedValue)
+        formatted.apply(command, in: &selected)
+        text.wrappedValue = formatted
+        selection.wrappedValue = selected
+    }
+}
+
+struct RichTextCommandBar: View {
+    let commands: [RichTextCommand]
+    let visibility: Visibility
+    let isEditorFocused: Bool
+    let active: () -> Set<RichTextCommand>
+    let apply: (RichTextCommand) -> Void
+
+    @Environment(\.theme) private var theme
+    @Environment(\.editorMetrics) private var metrics
+    @Environment(\.isEnabled) private var isEnabled
+    @FocusState private var focused: RichTextCommand?
+
+    var body: some View {
+        switch visibility {
+        case .automatic, .visible: bar
+        case .hidden: shortcuts
+        }
     }
 
-    private var commandBar: some View {
+    private var bar: some View {
         let shape = theme.surfaceShape(.control)
-        let active = (selection?.wrappedValue ?? localSelection).activeCommands(in: text.wrappedValue)
+        let active = active()
         return HStack(spacing: theme.spacing.xxs) {
             ForEach(commands, id: \.self) { command in
                 let isActive = active.contains(command)
@@ -138,19 +145,60 @@ public struct RichTextEditor: View {
                     Image(systemName: command.symbolName).font(theme.typography.callout).foregroundStyle(theme.colors[isActive ? .accent : .primary]).frame(
                         width: metrics.commandButtonWidth, height: metrics.commandButtonHeight
                     ).surface(isActive ? .wash(.selected) : .opaque(.canvas), in: shape)
-                }.buttonStyle(.plain).focused($focusedCommand, equals: command).focusEffectDisabled().focusVisibleRing(isFocused: focusedCommand == command).accessibilityLabel(Text(command.label))
-                    .accessibilityAddTraits(isActive ? .isSelected : []).keyboardShortcut(isEditorFocused || focusedCommand != nil ? command.shortcut : nil)
+                }.buttonStyle(.plain).focused($focused, equals: command).focusEffectDisabled().focusVisibleRing(isFocused: focused == command).accessibilityLabel(Text(command.label))
+                    .accessibilityAddTraits(isActive ? .isSelected : []).keyboardShortcut(isEditorFocused || focused != nil ? command.shortcut : nil)
             }
             Spacer(minLength: 0)
-        }.padding(theme.spacing.xxs).surface(.control(), in: shape).disabled(!isEnabled)
+        }.padding(theme.spacing.xxs).surface(.control(), in: shape).padding(.bottom, theme.spacing.xs)
     }
 
-    private func apply(_ command: RichTextCommand) {
-        let selection = selection ?? $localSelection
-        var (formatted, selected) = (text.wrappedValue, selection.wrappedValue)
-        formatted.apply(command, in: &selected)
-        text.wrappedValue = formatted
-        selection.wrappedValue = selected
+    private var shortcuts: some View {
+        ZStack {
+            ForEach(commands.filter { command in command.shortcut != nil }, id: \.self) { command in
+                Button {
+                    apply(command)
+                } label: {
+                    EmptyView()
+                }.buttonStyle(.plain).focusable(false).keyboardShortcut(isEditorFocused && isEnabled ? command.shortcut : nil)
+            }
+        }.frame(width: 0, height: 0).opacity(0).allowsHitTesting(false).accessibilityHidden(true)
+    }
+}
+
+public struct RichTextFormatting: AttributedTextFormattingDefinition {
+    public struct Emphasis: AttributedTextValueConstraint {
+        let allowed: InlinePresentationIntent
+
+        public func constrain(
+            _ container: inout AttributedTextFormatting.AttributeContainerProxy<
+                AttributeScopes.SwiftUIAttributes, AttributeScopes.FoundationAttributes.InlinePresentationIntentAttribute
+            >
+        ) {
+            let key = AttributeScopes.FoundationAttributes.InlinePresentationIntentAttribute.self
+            container[key] = container[key]?.intersection(allowed)
+        }
+    }
+
+    private let commands: Set<RichTextCommand>
+
+    public init(commands: some Sequence<RichTextCommand> = RichTextCommand.allCases) { self.commands = Set(commands) }
+
+    private var emphasis: InlinePresentationIntent {
+        commands.reduce(into: []) { allowed, command in
+            switch command.traits.mark {
+            case .intent(let intent): allowed.formUnion(intent)
+            case .line, .clear: break
+            }
+        }
+    }
+
+    public var body: some AttributedTextFormattingDefinition<AttributeScopes.SwiftUIAttributes> {
+        AttributedTextFormatting.ValueConstraint(for: \.foregroundColor, values: [nil], default: nil)
+        AttributedTextFormatting.ValueConstraint(for: \.backgroundColor, values: [nil], default: nil)
+        AttributedTextFormatting.ValueConstraint(for: \.font, values: [nil], default: nil)
+        AttributedTextFormatting.ValueConstraint(for: \.underlineStyle, values: commands.contains(.underline) ? [nil, .single] : [nil], default: nil)
+        AttributedTextFormatting.ValueConstraint(for: \.strikethroughStyle, values: commands.contains(.strikethrough) ? [nil, .single] : [nil], default: nil)
+        Emphasis(allowed: emphasis)
     }
 }
 
