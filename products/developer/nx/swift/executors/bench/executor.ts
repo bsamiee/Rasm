@@ -143,7 +143,7 @@ const bench = benchmarkExecutor(
             ] as const;
             const echo = (line: string, from: 'stdout' | 'stderr') => (from === 'stdout' ? Console.log(line) : Console.error(line));
             const ended = yield* runProcess(argv, { cwd: at.cwd, env: yield* runDeveloperTool.env({ ...at.environment, BENCHMARK_MODE: benchmarkMode }), stdin: 'inherit', accepts: Function.constTrue, onLine: echo });
-            const refusals = [...String.linesIterator(ended.stderr)].flatMap((line) => Array.fromNullishOr(REFUSAL.exec(line)?.groups?.['reason']));
+            const refusals = ended.lines.flatMap((line) => Array.fromNullishOr(REFUSAL.exec(line)?.groups?.['reason']));
             yield* refusals.length === 0 ? Effect.void : BenchmarkError.of({ _tag: 'Refused', detail: `${phase} benchmark run refused by its host`, findings: refusals }, project.name);
             return yield* ended.hasExitCode(0) ? Effect.succeed(ended.lines) : ended.toError();
         });
