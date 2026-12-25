@@ -103,8 +103,8 @@ printf '%s\\n' "$launched"`,
                 options,
             ),
         );
-        const [pid, , identity, , stated] = yield* Effect.orDie(decodeLaunched(text));
-        const start = DateTime.make(stated);
+        const [pid, , identity, , startText] = yield* Effect.orDie(decodeLaunched(text));
+        const start = DateTime.make(startText);
         const instance = identity === '' ? Option.map(start, secondsOf) : Option.some(identity);
         return DetachedProcess.make({ pid, start: Option.getOrElse(start, () => before), folder, ...Record.getSomes({ instance }) });
     });

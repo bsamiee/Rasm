@@ -22,7 +22,7 @@ const runProcess: <E = never, R = never>(target: ChildProcess.Command | readonly
     const limit = Duration.fromInputUnsafe(timeout);
     yield* Effect.annotateCurrentSpan(ATTR_PROCESS_COMMAND_LINE, subject);
     const output = yield* Effect.all({ stdout: Ref.make(Chunk.empty<Uint8Array>()), stderr: Ref.make(Chunk.empty<Uint8Array>()) });
-    const late = yield* Ref.make<'StartTimedOut' | 'TimedOut'>('StartTimedOut');
+    const timeoutReason = yield* Ref.make<'StartTimedOut' | 'TimedOut'>('StartTimedOut');
     const read = (handle: ChildProcessSpawner.ChildProcessHandle, from: 'stdout' | 'stderr') =>
         handle[from].pipe(
             Stream.tap((bytes) => Ref.update(output[from], Chunk.append(bytes))),
@@ -36,15 +36,15 @@ const runProcess: <E = never, R = never>(target: ChildProcess.Command | readonly
         );
     const reason = yield* command.pipe(
         Effect.provide(ProcessInheritance.layer({ ...options, stdin, extendEnv, forceKillAfter })),
-        Effect.tap(() => Ref.set(late, 'TimedOut')),
+        Effect.tap(() => Ref.set(timeoutReason, 'TimedOut')),
         Effect.flatMap((handle) => Effect.all([handle.exitStatus, read(handle, 'stdout'), read(handle, 'stderr')], { concurrency: 'unbounded' })),
         Effect.map(([status]) => status),
-        Effect.timeoutOrElse({ duration: limit, orElse: () => Effect.map(Ref.get(late), (_tag) => ({ _tag, after: limit })) }),
+        Effect.timeoutOrElse({ duration: limit, orElse: () => Effect.map(Ref.get(timeoutReason), (_tag) => ({ _tag, after: limit })) }),
     );
     yield* Effect.annotateCurrentSpan(ProcessError.attributes({ reason }));
     const { stdout, stderr } = yield* Effect.all(Record.map(output, flow(Ref.get, Effect.map(flow(Chunk.toReadonlyArray, Bytes.concat)))));
     const fields = { stderr: new TextDecoder().decode(stderr), ...(cwd !== undefined && { cwd }) };
-    return yield* 'after' in reason ? ProcessError.of(reason, subject, undefined, { ...fields, stdout: new TextDecoder().decode(stdout) }) : Effect.filterOrFail(Effect.succeed(new ProcessResult({ ...fields, subject, status: reason, stdoutBytes: stdout })), accepts, (refused) => refused.toError());
+    return yield* 'after' in reason ? ProcessError.of(reason, subject, undefined, { ...fields, stdout: new TextDecoder().decode(stdout) }) : Effect.filterOrFail(Effect.succeed(new ProcessResult({ ...fields, subject, status: reason, stdoutBytes: stdout })), accepts, (result) => result.toError());
 }, Effect.scoped);
 
 // --- [EXPORTS] -------------------------------------------------------------------------

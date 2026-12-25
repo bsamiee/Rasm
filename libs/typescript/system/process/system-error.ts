@@ -29,10 +29,10 @@ const TAGS: Record.ReadonlyRecord<string, PlatformError.SystemErrorTag> = {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const systemError =
-    ({ code, ...at }: Omit<PlatformError.SystemError, keyof Cause.YieldableError | '_tag'> & { readonly code?: string | undefined }) =>
+    ({ code, ...details }: Omit<PlatformError.SystemError, keyof Cause.YieldableError | '_tag'> & { readonly code?: string | undefined }) =>
     (cause?: unknown): PlatformError.PlatformError =>
         PlatformError.systemError({
-            ...at,
+            ...details,
             ...(cause !== undefined && { cause }),
             _tag: pipe(
                 [Predicate.hasProperty(cause, 'code') && cause.code, code],

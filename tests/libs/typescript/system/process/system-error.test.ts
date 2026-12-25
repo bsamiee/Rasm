@@ -20,10 +20,10 @@ describe(systemError, () => {
             const [thrown] = yield* Effect.promise(() => Promise.allSettled([fail()]));
             assertTrue(thrown.status === 'rejected');
             const cause: unknown = thrown.reason;
-            const at = { module: 'FileSystem', method: 'read', pathOrDescriptor: '/with spaces', description: 'read failed' };
-            const error = systemError(at)(cause);
+            const details = { module: 'FileSystem', method: 'read', pathOrDescriptor: '/with spaces', description: 'read failed' };
+            const error = systemError(details)(cause);
             Assert.hasTag(error.reason, expected);
-            assert.deepStrictEqual({ ...Struct.pick(error.reason, ['module', 'method', 'pathOrDescriptor', 'description', '_tag']), cause: error.cause }, { ...at, _tag: expected, cause });
+            assert.deepStrictEqual({ ...Struct.pick(error.reason, ['module', 'method', 'pathOrDescriptor', 'description', '_tag']), cause: error.cause }, { ...details, _tag: expected, cause });
         }),
     );
 

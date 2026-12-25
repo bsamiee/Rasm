@@ -99,7 +99,7 @@ suite(Layer.provideMerge(ProcessTable.layer, layer), { excludeTestServices: true
         'finishes a stop whose caller is cut while the program still has its grace',
         Effect.fnUntraced(function* () {
             const fs = yield* FileSystem.FileSystem;
-            const until = (path: string, isThere: boolean) => fs.exists(path).pipe(Effect.repeat({ until: (found) => found === isThere, schedule: Schedule.spaced('20 millis') }), Effect.timeout('10 seconds'));
+            const until = (path: string, isThere: boolean) => fs.exists(path).pipe(Effect.repeat({ until: (exists) => exists === isThere, schedule: Schedule.spaced('20 millis') }), Effect.timeout('10 seconds'));
             const { child, folder, left } = yield* start(`trap 'echo > "$1.asked"' TERM; ${READY}; while :; do sleep 0.05; done`);
             const stopping = yield* Effect.forkChild(child.stop({ forceKillAfter: '1 second' }));
             yield* until(`${folder}.ready.asked`, true);
@@ -134,7 +134,7 @@ suite(Layer.provideMerge(ProcessTable.layer, layer), { excludeTestServices: true
     );
 
     it.effect.each([
-        { name: 'its own record', former: ({ instance, start: begun }: DetachedProcess) => ({ instance: `${instance}0`, start: DateTime.subtract(begun, { minutes: 1 }) }) },
+        { name: 'its own record', former: ({ instance, start: startTime }: DetachedProcess) => ({ instance: `${instance}0`, start: DateTime.subtract(startTime, { minutes: 1 }) }) },
         { name: 'its exit status', former: ({ instance }: DetachedProcess) => ({ instance }), status: '0\n' },
         { name: 'a record of an earlier version', former: () => ({ instance: undefined, start: DateTime.makeUnsafe(0) }) },
     ])(
@@ -145,12 +145,12 @@ suite(Layer.provideMerge(ProcessTable.layer, layer), { excludeTestServices: true
             yield* endSupervisor(child);
             assert.deepStrictEqual(yield* child.wait(), Option.none());
             yield* status === undefined ? Effect.void : fs.writeFileString(`${child.folder}/status`, status);
-            const known = { ...child, ...former(child) };
-            const taken = yield* Effect.flatMap(encodeJson({ ...known, start: DateTime.toEpochMillis(known.start) }), decodeRecord);
+            const record = { ...child, ...former(child) };
+            const stale = yield* Effect.flatMap(encodeJson({ ...record, start: DateTime.toEpochMillis(record.start) }), decodeRecord);
             const bin = yield* fs.makeTempDirectoryScoped();
             yield* Effect.forEach(['bash', 'cat', 'grep', 'rm', 'sleep'], (name) => Effect.flatMap(runProcess(['/bin/sh', '-c', 'command -v "$1"', 'sh', name]), ({ text }) => fs.symlink(text, `${bin}/${name}`)));
-            yield* taken.signal('SIGKILL');
-            yield* searching(bin, Effect.andThen(taken.signal('SIGKILL'), taken.stop(GRACE)));
+            yield* stale.signal('SIGKILL');
+            yield* searching(bin, Effect.andThen(stale.signal('SIGKILL'), stale.stop(GRACE)));
             const alive = yield* left;
             yield* Effect.sync(() => process.kill(-child.pid, 'SIGKILL'));
             assert.include(alive, child.pid);

@@ -43,11 +43,11 @@ describe(ProcessTree, () => {
                     entry: Option.getOrUndefined(tree.get(pid)),
                     members: Option.map(tree.subtree(pid), ({ processes }) =>
                         Array.sort(
-                            processes.map((held) => held.pid),
+                            processes.map((member) => member.pid),
                             Number.Order,
                         ),
                     ),
-                    ancestors: pids.filter((other) => Option.isSome(tree.ancestor(pid, (held) => held.pid === other))),
+                    ancestors: pids.filter((other) => Option.isSome(tree.ancestor(pid, (member) => member.pid === other))),
                 })),
                 pids.map((pid) => ({ entry: last.get(pid), members: Option.some(pids.filter((other) => lineage(other).includes(pid))), ancestors: pids.filter((other) => other !== pid && lineage(pid).includes(other)) })),
             );

@@ -18,19 +18,19 @@ const carriers = {
     BAGGAGE: ({ baggage }: Effect.Success<typeof current>) => Option.liftPredicate(HttpTraceContext.baggageToHeader(baggage), String.isNonEmpty),
 };
 const traceContext = current.pipe(
-    Effect.map((held) => Record.getSomes(Record.map(carriers, (carry) => carry(held)))),
+    Effect.map((sources) => Record.getSomes(Record.map(carriers, (carry) => carry(sources)))),
     Effect.when(Effect.zipWith(References.TracerEnabled, Tracer.DisablePropagation, (enabled, disabled) => enabled && !disabled)),
     Effect.map(Option.getOrElse(Record.empty<string, string>)),
 );
 
 // --- [COMMANDS]
 
-const inherit = (command: ChildProcess.Command, beneath: ChildProcess.CommandOptions, stdinIsTerminal: Effect.Effect<boolean>): Effect.Effect<ChildProcess.Command> =>
+const inherit = (command: ChildProcess.Command, defaults: ChildProcess.CommandOptions, stdinIsTerminal: Effect.Effect<boolean>): Effect.Effect<ChildProcess.Command> =>
     ChildProcess.isPipedCommand(command)
-        ? Effect.zipWith(inherit(command.left, beneath, stdinIsTerminal), inherit(command.right, { ...beneath, ...(ChildProcess.parseFdName(command.options.to ?? 'stdin') === undefined && { stdin: undefined }) }, stdinIsTerminal), (left, right) => ChildProcess.pipeTo(left, right, command.options))
+        ? Effect.zipWith(inherit(command.left, defaults, stdinIsTerminal), inherit(command.right, { ...defaults, ...(ChildProcess.parseFdName(command.options.to ?? 'stdin') === undefined && { stdin: undefined }) }, stdinIsTerminal), (left, right) => ChildProcess.pipeTo(left, right, command.options))
         : Effect.gen(function* () {
-              const stated = Struct.keys(beneath).filter((option) => command.options[option] !== undefined || (option === 'extendEnv' && command.options.env !== undefined));
-              const options = { ...command.options, ...Struct.omit(beneath, stated) };
+              const ownOptions = Struct.keys(defaults).filter((option) => command.options[option] !== undefined || (option === 'extendEnv' && command.options.env !== undefined));
+              const options = { ...command.options, ...Struct.omit(defaults, ownOptions) };
               const { env, extendEnv = env === undefined, stdin, detached } = options;
               const source = Predicate.hasProperty(stdin, 'stream') ? stdin.stream : stdin;
               const attached = detached === undefined && (source === 'inherit' || source === 0 ? yield* stdinIsTerminal : Predicate.isNumber(source));

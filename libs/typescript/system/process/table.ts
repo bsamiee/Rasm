@@ -39,9 +39,9 @@ class ProcessTable extends Context.Service<
                 ...table,
                 filesOpenForWrite: Effect.fnUntraced(function* (processes, paths) {
                     const realPaths = paths && new Set(Array.getSomes(yield* Effect.forEach(paths, (path) => unlessGone(fs.realPath(path)), UNBOUNDED)));
-                    const held = realPaths?.size === 0 ? [] : Array.dedupe(yield* table.filesOpenForWrite(processes, realPaths));
+                    const openFiles = realPaths?.size === 0 ? [] : Array.dedupe(yield* table.filesOpenForWrite(processes, realPaths));
                     const files = yield* Effect.forEach(
-                        Array.dedupe(held.map(Struct.get('path'))),
+                        Array.dedupe(openFiles.map(Struct.get('path'))),
                         (path) =>
                             Effect.map(
                                 unlessGone(fs.stat(path)),
@@ -49,9 +49,9 @@ class ProcessTable extends Context.Service<
                             ),
                         UNBOUNDED,
                     );
-                    const modified = new Map(Array.getSomes(files));
+                    const modifiedByPath = new Map(Array.getSomes(files));
                     return Array.sortWith(
-                        held.flatMap((entry) => Array.fromNullishOr(modified.get(entry.path)).map((at) => ({ ...entry, modified: at }))),
+                        openFiles.flatMap((entry) => Array.fromNullishOr(modifiedByPath.get(entry.path)).map((modified) => ({ ...entry, modified }))),
                         Struct.get('modified'),
                         Order.flip(DateTime.Order),
                     );
@@ -79,19 +79,19 @@ const unlessGone = <A, R>(read: Effect.Effect<A, PlatformError.PlatformError, R>
         ),
     );
 
-const keepAsked = <A extends Instance>(processes: readonly Instance[], found: readonly A[]) => {
+const filterInstances = <A extends Instance>(processes: readonly Instance[], candidates: readonly A[]) => {
     const instances = HashSet.fromIterable(processes.map(Struct.pick(['pid', 'instance'])));
-    return found.filter(({ pid, instance }) => HashSet.has(instances, { pid, instance }));
+    return candidates.filter(({ pid, instance }) => HashSet.has(instances, { pid, instance }));
 };
 
 const sendSignal = (processes: readonly Instance[], signal: ChildProcess.Signal) =>
     Array.match(processes, {
         onEmpty: () => Effect.void,
-        onNonEmpty: (found) =>
+        onNonEmpty: (running) =>
             Effect.asVoid(
-                runProcess(['sh', '-c', 'kill -s "$0" "$@"', encodeSignal(signal), ...found.map(({ pid }) => `${pid}`)], {
+                runProcess(['sh', '-c', 'kill -s "$0" "$@"', encodeSignal(signal), ...running.map(({ pid }) => `${pid}`)], {
                     env: { LC_ALL: 'C' },
-                    accepts: (sent) => (sent.stderr === '' ? sent.hasExitCode(0) : Array.fromIterable(String.linesIterator(sent.stderr)).every((line) => line === '' || line.endsWith('No such process'))),
+                    accepts: (result) => (result.stderr === '' ? result.hasExitCode(0) : Array.fromIterable(String.linesIterator(result.stderr)).every((line) => line === '' || line.endsWith('No such process'))),
                 }),
             ),
     });
@@ -127,7 +127,7 @@ const readProc = Effect.gen(function* () {
         );
         return Array.zip(pids, stats).flatMap(([pid, stat]) => Option.toArray(stat).map(({ name = '', parent, user, system, start }) => ({ pid, instance: `${boot}:${start}`, name, parent: Number(parent), start: Duration.times(TICK, Number(start)), cpu: Duration.times(TICK, Number(user) + Number(system)) })));
     });
-    const find = (processes: readonly Instance[]) => Effect.map(readStats(Array.dedupe(processes.map(Struct.get('pid')))), (stats) => keepAsked(processes, stats));
+    const find = (processes: readonly Instance[]) => Effect.map(readStats(Array.dedupe(processes.map(Struct.get('pid')))), (stats) => filterInstances(processes, stats));
     return {
         processes: Effect.gen(function* () {
             const stats = yield* Effect.flatMap(fs.readDirectory(PROC), (names) => readStats(names.map(Number).filter(Number.isInteger)));
@@ -139,7 +139,7 @@ const readProc = Effect.gen(function* () {
                 parentPid: parent,
                 started: boot.pipe(Duration.sum(start), Duration.toMillis, DateTime.makeUnsafe, DateTime.startOf('second')),
                 commandLine: words.pipe(
-                    Option.map((held) => held.replaceAll('\0', ' ').trimEnd()),
+                    Option.map((text) => text.replaceAll('\0', ' ').trimEnd()),
                     Option.filter(String.isNonEmpty),
                     Option.getOrElse(() => `[${name}]`),
                 ),
@@ -152,7 +152,7 @@ const readProc = Effect.gen(function* () {
                 const isHeld = (paths?.has(path) ?? path.startsWith('/')) && WRITABLE.test(yield* fs.readFileString(`${PROC}/${pid}/fdinfo/${descriptor}`));
                 return isHeld ? [{ pid, path }] : [];
             });
-            const held = yield* Effect.forEach(
+            const descriptors = yield* Effect.forEach(
                 yield* find(processes),
                 ({ pid }) =>
                     unlessGone(
@@ -163,9 +163,9 @@ const readProc = Effect.gen(function* () {
                     ),
                 UNBOUNDED,
             );
-            return Array.getSomes(Array.getSomes(held).flat()).flat();
+            return Array.getSomes(Array.getSomes(descriptors).flat()).flat();
         }),
-        signal: (processes: readonly Instance[], signal: ChildProcess.Signal) => Effect.flatMap(find(processes), (found) => provide(sendSignal(found, signal))),
+        signal: (processes: readonly Instance[], signal: ChildProcess.Signal) => Effect.flatMap(find(processes), (running) => provide(sendSignal(running, signal))),
     };
 });
 
@@ -182,7 +182,7 @@ const listProcesses = (...selection: Array.NonEmptyReadonlyArray<string>) =>
             .matchAll(ROWS)
             .flatMap(({ groups: { pid = '', parent = '', started = '', command = '' } = {} }) =>
                 DateTime.make(started).pipe(
-                    Option.map((at) => ({ pid: Number(pid), instance: `${DateTime.toEpochMillis(at) / 1000}`, parentPid: Number(parent), started: at, commandLine: command })),
+                    Option.map((start) => ({ pid: Number(pid), instance: `${DateTime.toEpochMillis(start) / 1000}`, parentPid: Number(parent), started: start, commandLine: command })),
                     Option.toArray,
                 ),
             )
@@ -219,17 +219,17 @@ const listTimes = (pids: Array.NonEmptyReadonlyArray<string>) =>
 
 const listDescriptors = (pids: Array.NonEmptyReadonlyArray<string>, paths: ReadonlySet<string> | undefined) =>
     Effect.map(runProcess(['lsof', '-w', '-n', '-P', '-F', 'pftan0', '-p', pids.join(','), ...(paths === undefined ? ['-b'] : ['-a', ...paths])], { accepts: isAnswer }), ({ stdout }) => {
-        const [, written] = Array.mapAccum(stdout.split('\n'), Record.empty<string, string>(), (owner, line) => {
+        const [, openFiles] = Array.mapAccum(stdout.split('\n'), Record.empty<string, string>(), (previous, line) => {
             const fields = Record.fromIterableWith(line.split('\0').filter(String.isNonEmpty), (field) => [field.charAt(0), field.slice(1)]);
-            const held = Record.has(fields, 'p') ? fields : owner;
-            return [held, Option.map(decodeLsof({ ...held, ...fields }), Struct.pick(['pid', 'path']))];
+            const owner = Record.has(fields, 'p') ? fields : previous;
+            return [owner, Option.map(decodeLsof({ ...owner, ...fields }), Struct.pick(['pid', 'path']))];
         });
-        return Array.getSomes(written);
+        return Array.getSomes(openFiles);
     });
 
 const runCommands = Effect.map(Effect.context<ChildProcessSpawner.ChildProcessSpawner>(), (context) => {
     const provide = Effect.provideContext(context);
-    const find = (processes: readonly Instance[]) => Array.match(Array.dedupe(processes.map(Struct.get('pid'))), { onEmpty: () => Effect.succeed([]), onNonEmpty: (pids) => Effect.map(listProcesses('-p', pids.join(',')), (listed) => keepAsked(processes, listed)) });
+    const find = (processes: readonly Instance[]) => Array.match(Array.dedupe(processes.map(Struct.get('pid'))), { onEmpty: () => Effect.succeed([]), onNonEmpty: (pids) => Effect.map(listProcesses('-p', pids.join(',')), (candidates) => filterInstances(processes, candidates)) });
     const readFound = <A>(processes: readonly Instance[], read: (pids: Array.NonEmptyReadonlyArray<string>) => Effect.Effect<readonly A[], Failure, ChildProcessSpawner.ChildProcessSpawner>) =>
         provide(
             Effect.flatMap(
@@ -244,7 +244,7 @@ const runCommands = Effect.map(Effect.context<ChildProcessSpawner.ChildProcessSp
         processes: provide(listProcesses('-A')),
         cpuTime: (processes: readonly Instance[]) => Effect.map(readFound(processes, readRusage), Duration.ReducerSum.combineAll),
         filesOpenForWrite: (processes: readonly Instance[], paths: ReadonlySet<string> | undefined) => readFound(processes, (pids) => listDescriptors(pids, paths)),
-        signal: (processes: readonly Instance[], signal: ChildProcess.Signal) => provide(Effect.flatMap(find(processes), (found) => sendSignal(found, signal))),
+        signal: (processes: readonly Instance[], signal: ChildProcess.Signal) => provide(Effect.flatMap(find(processes), (running) => sendSignal(running, signal))),
     };
 });
 
