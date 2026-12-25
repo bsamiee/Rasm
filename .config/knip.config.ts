@@ -156,7 +156,7 @@ const configuration = Effect.gen(function* () {
 
         ignoreBinaries: ['lsappinfo', 'osacompile', 'uv', 'xcode-select'],
         ignoreDependencies: ['@effect/language-service', 'adobe', 'uxp', PluginLayout.module],
-        ignoreIssues: Record.fromIterableWith(Record.keys(Record.filter(manifests, ({ imports = {} }) => Record.keys(imports).some((row) => row.includes('?')))), (root) => [join(root, packageFile), ['subpaths' as const]]),
+        ignoreIssues: Record.fromIterableWith(Record.keys(Record.filter(manifests, ({ imports = {} }) => Record.toEntries(imports).some(([row, target]) => row.includes('?') || (Predicate.isString(target) && PACKAGE.test(target))))), (root) => [join(root, packageFile), ['subpaths' as const]]),
 
         compilers: {
             css: (text: string) =>
