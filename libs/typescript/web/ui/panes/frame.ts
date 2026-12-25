@@ -1,4 +1,5 @@
 import { Move } from '@rasm/web-interaction/pointer/move';
+import { SynchronousStream } from '@rasm/web-interaction/synchronous-stream';
 import { LayoutTransition } from '@rasm/web-motion/layout-transition';
 import { Clock, Effect, Option, type Record, Schema, Stream } from 'effect';
 import { Command, Component, Mount, Renderer, UiSchema } from 'effect/ui';
@@ -44,24 +45,21 @@ const getTree = ({ tree, isUncontrolled }: typeof Props.Type, { localTree }: typ
 const arrangeTree = (props: typeof Props.Type, model: typeof Model.Type, tree = getTree(props, model)) => (model.size === null ? tree.arrange(defaultSize) : tree.arrange({ ...model.size, divider: 1, limits: props.limits }));
 
 const Measure = Mount.makeStream('PanesMeasure', {}, (node: HTMLElement) =>
-    Stream.mergeAll(
-        [
-            LayoutTransition.stream(node, { size: 'clip', when: ':not([data-resizing], [data-unmeasured])' }),
-            Stream.map(HtmlMount.size(node), ({ width, height }) => Message.Measured({ width, height, rtl: node.matches(':dir(rtl)') })),
-            Stream.fromEventListener<FocusEvent>(node, 'focusin').pipe(
-                Stream.mapEffect(({ target }) =>
-                    Effect.sync(() => {
-                        const element = target instanceof Element ? target : undefined;
-                        const pane = element?.closest('[data-pane]');
-                        pane?.querySelectorAll(`[${lastFocusedAttribute}]`).forEach((previous) => previous.removeAttribute(lastFocusedAttribute));
-                        element?.toggleAttribute(lastFocusedAttribute, pane !== null && pane !== element);
-                    }),
-                ),
-                Stream.drain,
+    SynchronousStream.merge([
+        LayoutTransition.stream(node, { size: 'clip', when: ':not([data-resizing], [data-unmeasured])' }),
+        Stream.map(HtmlMount.size(node), ({ width, height }) => Message.Measured({ width, height, rtl: node.matches(':dir(rtl)') })),
+        Stream.fromEventListener<FocusEvent>(node, 'focusin').pipe(
+            Stream.mapEffect(({ target }) =>
+                Effect.sync(() => {
+                    const element = target instanceof Element ? target : undefined;
+                    const pane = element?.closest('[data-pane]');
+                    pane?.querySelectorAll(`[${lastFocusedAttribute}]`).forEach((previous) => previous.removeAttribute(lastFocusedAttribute));
+                    element?.toggleAttribute(lastFocusedAttribute, pane !== null && pane !== element);
+                }),
             ),
-        ],
-        { concurrency: 'unbounded' },
-    ),
+            Stream.drain,
+        ),
+    ]),
 );
 
 const ReadTime = Command.make('PanesReadTime', { args: { changes: Changes, divider: Schema.String } }, ({ changes, divider }) => Effect.map(Clock.currentTimeMillis, (time) => Message.Timed({ changes, divider, time })));

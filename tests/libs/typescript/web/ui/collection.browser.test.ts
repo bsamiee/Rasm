@@ -1,6 +1,7 @@
 import 'virtual:@rasm/web-ui/theme.css';
 import '@rasm/web-ui/styles/ui.css';
 import { assert, expect, it } from '@effect/vitest';
+import { actWhenDrawn } from '@rasm/testing/web/act-when-drawn';
 import { nextFrame } from '@rasm/testing/web/next-frame';
 import { openCase } from '@rasm/testing/web/open-case';
 import { scanAccessibility } from '@rasm/testing/web/scan-accessibility';
@@ -537,5 +538,21 @@ it.live(
         yield* expectLog('order-14 to pending, before order-19');
         yield* expectItems(container, ['order-15', 'order-16', 'order-17', 'order-18', 'order-14', 'order-19']);
         yield* Effect.promise(() => expect.element(handle).toHaveFocus());
+    }),
+);
+
+it.live(
+    'sizes a column by an arrow pressed as the table appears, and keeps the arrow from scrolling the table',
+    Effect.fnUntraced(function* () {
+        const { answer } = yield* actWhenDrawn('[role="separator"][aria-label="Width of Customer"]', (element) => {
+            const event = new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true, composed: true });
+            const { width = 0 } = element.closest('th')?.getBoundingClientRect() ?? {};
+            element.dispatchEvent(event);
+            return { width, isTaken: event.defaultPrevented };
+        });
+        yield* openCase(CollectionCases.table);
+        const { width, isTaken } = yield* answer;
+        yield* Effect.promise(() => expect.element(page.getByRole('separator', { name: 'Width of Customer' })).toHaveAttribute('aria-valuenow', `${Math.round(width + 16)}`));
+        assert.isTrue(isTaken);
     }),
 );

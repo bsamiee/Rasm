@@ -1,6 +1,7 @@
 import { translate } from '@rasm/intl/translate';
 import { Pacing } from '@rasm/web-effects/pacing';
 import { Move } from '@rasm/web-interaction/pointer/move';
+import { SynchronousStream } from '@rasm/web-interaction/synchronous-stream';
 import { Array, Clock, Duration, Effect, Equal, Function, Number, Predicate, Queue, Ref, Schema, Stream, Struct, UndefinedOr } from 'effect';
 import { Mount, UiSchema } from 'effect/ui';
 import { Html, HtmlKeyboard } from 'effect/ui/html';
@@ -182,7 +183,7 @@ const Draw = Mount.makeStream('Spectrogram', { args: { look: Look, cursor: Schem
             Stream.changesWith((one, other) => Equal.equals(one.cursor, other.cursor)),
             Stream.mapEffect(({ cursor, look }) => Effect.andThen(Ref.set(cursorRef, cursor), readLevel(look))),
         );
-        return Stream.mergeAll<typeof Message.Type, never, never>([Pacing.playWhileVisible(canvas, scenes, play), moves, readings], { concurrency: 'unbounded' });
+        return SynchronousStream.merge<typeof Message.Type, never, never>([Pacing.playWhileVisible(canvas, scenes, play), moves, readings]);
     }).pipe(Effect.orDie, Stream.unwrap),
 );
 

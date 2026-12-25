@@ -1,4 +1,4 @@
-import { Array, Equal, Number, Option, Schema, Stream } from 'effect';
+import { Array, Effect, Equal, MutableRef, Number, Option, Queue, Schema, Stream } from 'effect';
 import { Mount } from 'effect/ui';
 import { scrollContainers } from '#/scroll/containers';
 
@@ -50,16 +50,25 @@ const findCurrentId = (node: HTMLElement, { item, ids, axis = 'block', requested
 };
 
 const stream = (node: HTMLElement, args: typeof Args.Type, changes: Stream.Stream<typeof Args.Type> = Stream.succeed(args)): Stream.Stream<typeof Event.Type> =>
-    changes.pipe(
-        Stream.switchMap((options) =>
-            Stream.fromEventListener(node.ownerDocument, 'scrollend', { capture: true }).pipe(
-                Stream.as(true),
-                Stream.merge(Stream.succeed(false)),
-                Stream.map((scrolled) => ({ id: findCurrentId(node, options), scrolled })),
-            ),
-        ),
-        Stream.changesWith((one, other) => Equal.equals(one.id, other.id)),
-    );
+    Stream.callback<typeof Event.Type>(
+        Effect.fnUntraced(function* (queue) {
+            const signal = yield* Effect.abortSignal;
+            const latestArgs = MutableRef.make(args);
+            const report = (scrolled: boolean) => {
+                Queue.offerUnsafe(queue, { id: findCurrentId(node, MutableRef.get(latestArgs)), scrolled });
+            };
+            node.ownerDocument.addEventListener('scrollend', () => report(true), { capture: true, signal });
+            yield* changes.pipe(
+                Stream.runForEach((nextArgs) =>
+                    Effect.sync(() => {
+                        MutableRef.set(latestArgs, nextArgs);
+                        report(false);
+                    }),
+                ),
+                Effect.forkScoped({ startImmediately: true }),
+            );
+        }),
+    ).pipe(Stream.changesWith((one, other) => Equal.equals(one.id, other.id)));
 
 const ScrollSpy = Object.assign(Mount.makeStream('ScrollSpy', { args: Args }, stream), { Args, Event, stream });
 

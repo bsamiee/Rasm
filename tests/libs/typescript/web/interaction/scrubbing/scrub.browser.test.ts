@@ -1,4 +1,5 @@
 import { expect, it } from '@effect/vitest';
+import { actWhenDrawn } from '@rasm/testing/web/act-when-drawn';
 import { attachElement } from '@rasm/testing/web/attach-element';
 import { openCase } from '@rasm/testing/web/open-case';
 import { Array, Effect } from 'effect';
@@ -182,5 +183,16 @@ it.live.each([
         yield* expectStatus('Reports', `back to 30,40 | ${drag}`);
         yield* keyboard('{ArrowRight}{PageUp}{Home}');
         yield* expectStatus('Reports', `back to 30,40 | ${drag} | ${keyed}`);
+    }),
+);
+
+it.live(
+    'steps by an arrow pressed as the field appears',
+    Effect.fnUntraced(function* () {
+        yield* actWhenDrawn('[role="spinbutton"]', (element) => {
+            element.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true, cancelable: true, composed: true }));
+        });
+        const { expectStatus } = yield* openCase(ScrubCases.offset);
+        yield* expectStatus('Reports', '10 to 10.5');
     }),
 );

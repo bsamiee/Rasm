@@ -22,6 +22,7 @@
         "./fake-control-master": "./fake-control-master.ts",
         "./temporary-folder": "./temporary-folder.ts",
         "./vitest/config": "./vitest/config.ts",
+        "./web/act-when-drawn": "./web/act-when-drawn.ts",
         "./web/animations-of": "./web/animations-of.ts",
         "./web/attach-element": "./web/attach-element.ts",
         "./web/count-layouts": "./web/count-layouts.ts",

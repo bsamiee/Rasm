@@ -1,5 +1,6 @@
 import { Effect, MutableRef, Schema, Stream } from 'effect';
 import { Mount, UiSchema } from 'effect/ui';
+import { SynchronousStream } from '#/synchronous-stream';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -31,26 +32,23 @@ const stream = (node: HTMLElement, args: typeof Args.Type, changes: Stream.Strea
                 return Event.Released({ reason: MutableRef.get(latest).locked ? cause : 'requested' });
             };
             yield* Effect.addFinalizer(() => Effect.when(exit, Effect.sync(holds)));
-            return Stream.mergeAll<typeof Event.Type, never, never>(
-                [
-                    changes.pipe(
-                        Stream.tap((next) => Effect.sync(() => MutableRef.set(latest, next))),
-                        Stream.filter(({ locked }) => locked !== holds()),
-                        Stream.flatMap((next) => Stream.fromIterableEffect(next.locked ? lock(next) : Effect.as(exit, []))),
-                    ),
-                    Stream.fromEventListener(document, 'pointerlockchange').pipe(
-                        Stream.map(holds),
-                        Stream.changes,
-                        Stream.tap((isLocked) => (isLocked && !MutableRef.get(latest).locked ? exit : Effect.void)),
-                        Stream.map((isLocked) => (isLocked ? Event.Locked() : released())),
-                    ),
-                    Stream.fromEventListener<MouseEvent>(node, 'mousemove').pipe(
-                        Stream.filter(({ movementX, movementY }) => holds() && (movementX !== 0 || movementY !== 0)),
-                        Stream.map(({ movementX, movementY, timeStamp }) => Event.Moved({ x: movementX, y: movementY, time: timeStamp })),
-                    ),
-                ],
-                { concurrency: 'unbounded' },
-            );
+            return SynchronousStream.merge<typeof Event.Type>([
+                changes.pipe(
+                    Stream.tap((next) => Effect.sync(() => MutableRef.set(latest, next))),
+                    Stream.filter(({ locked }) => locked !== holds()),
+                    Stream.flatMap((next) => Stream.fromIterableEffect(next.locked ? lock(next) : Effect.as(exit, []))),
+                ),
+                Stream.fromEventListener(document, 'pointerlockchange').pipe(
+                    Stream.map(holds),
+                    Stream.changes,
+                    Stream.tap((isLocked) => (isLocked && !MutableRef.get(latest).locked ? exit : Effect.void)),
+                    Stream.map((isLocked) => (isLocked ? Event.Locked() : released())),
+                ),
+                Stream.fromEventListener<MouseEvent>(node, 'mousemove').pipe(
+                    Stream.filter(({ movementX, movementY }) => holds() && (movementX !== 0 || movementY !== 0)),
+                    Stream.map(({ movementX, movementY, timeStamp }) => Event.Moved({ x: movementX, y: movementY, time: timeStamp })),
+                ),
+            ]);
         }),
     );
 

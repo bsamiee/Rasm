@@ -1,5 +1,7 @@
 import { translate } from '@rasm/intl/translate';
 import { Move } from '@rasm/web-interaction/pointer/move';
+import { SynchronousStream } from '@rasm/web-interaction/synchronous-stream';
+import { track } from '@rasm/web-interaction/track';
 import { Array, Number, Option, Record, Result, Stream, Struct, UndefinedOr } from 'effect';
 import { Mount, type View } from 'effect/ui';
 import type { CollectionLayout, CollectionList, CollectionRow } from '#/collection';
@@ -105,20 +107,26 @@ const ColumnResize = Mount.makeStream('ColumnResize', { args: {} }, (node: HTMLE
             ),
         ),
     );
-    const keys = Stream.fromEventListener<KeyboardEvent>(node, 'keydown').pipe(
-        Stream.filterMap((event) => {
-            const direction = node.matches(':dir(rtl)') ? -1 : 1;
-            const widths: Record.ReadonlyRecord<string, () => number | null> = { ArrowLeft: () => limit(measure() - keyboardStep * direction), ArrowRight: () => limit(measure() + keyboardStep * direction), Home: () => widthLimits.minimum, End: () => widthLimits.maximum, Enter: () => null };
-            return Option.match(Record.get(widths, event.key), {
-                onNone: () => Result.failVoid,
-                onSome: (read) => {
-                    event.preventDefault();
-                    return Result.succeed(read());
-                },
-            });
-        }),
+    const presses = track<null, null, number | null>(
+        {
+            initial: null,
+            listeners: [
+                [
+                    node,
+                    {
+                        keydown: (state, { key }) => {
+                            const direction = node.matches(':dir(rtl)') ? -1 : 1;
+                            const widths: Record.ReadonlyRecord<string, () => number | null> = { ArrowLeft: () => limit(measure() - keyboardStep * direction), ArrowRight: () => limit(measure() + keyboardStep * direction), Home: () => widthLimits.minimum, End: () => widthLimits.maximum, Enter: () => null };
+                            return Option.getOrUndefined(Option.map(Record.get(widths, key), (read) => ({ state, emit: [read()], consume: true })));
+                        },
+                        dblclick: (state) => ({ state, emit: [null] }),
+                    },
+                ],
+            ],
+        },
+        null,
     );
-    return Stream.mergeAll([drags, keys, Stream.as(Stream.fromEventListener(node, 'dblclick'), null)], { concurrency: 'unbounded' });
+    return SynchronousStream.merge([drags, presses]);
 });
 
 const CollectionTable = <Item, Name extends string = string, Msg = never, R = never>({
@@ -238,7 +246,7 @@ const CollectionTable = <Item, Name extends string = string, Msg = never, R = ne
             decorate(h.div, 'scroller')
                 .key('scroller')
                 .children(
-                    collection.root(decorate(h.table, 'table').style({ '--columns': columnTracks.map(({ track }) => track).join(' '), '--columns-size': `calc(${columnTracks.map(({ minimum }) => minimum).join(' + ')})` })).children(
+                    collection.root(decorate(h.table, 'table').style({ '--columns': columnTracks.map(Struct.get('track')).join(' '), '--columns-size': `calc(${columnTracks.map(({ minimum }) => minimum).join(' + ')})` })).children(
                         h.thead.attr('role', 'rowgroup').children(h.tr.attr('role', 'row').children(visible.map(header))),
                         lists.filter(({ count }) => count > 0).flatMap(group),
                         hasTotals

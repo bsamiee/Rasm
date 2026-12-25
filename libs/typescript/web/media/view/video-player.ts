@@ -1,4 +1,5 @@
 import { translate } from '@rasm/intl/translate';
+import { SynchronousStream } from '@rasm/web-interaction/synchronous-stream';
 import { MotionPolicy } from '@rasm/web-motion/policy';
 import { LocaleProvider } from '@rasm/web-ui/localization';
 import { Array, Cause, Effect, Function, Match, Number, Option, Order, Queue, Schema, Stream, Struct } from 'effect';
@@ -94,17 +95,14 @@ const VideoPlayback = Mount.makeStream('VideoPlayback', { args: { source: Source
                 Effect.as<typeof Message.Type | Component.Noop>(Component.noop),
                 Effect.catch((error) => error.pipe(Cause.fail, Effect.logInfo, Effect.as(Message.Blocked()))),
             );
-            return Stream.mergeAll<typeof Message.Type | Component.Noop, never, never>(
-                [
-                    firstReveal.pipe(Stream.map(() => Message.Revealed({ extent: { width: node.getBoundingClientRect().width, density: devicePixelRatio } }))),
-                    firstReveal.pipe(Stream.flatMap(() => sourceEvents)),
-                    skin ? firstReveal.pipe(Stream.mapEffect(() => loadSkin)) : Stream.empty,
-                    Stream.zipLatest(visibility, changes).pipe(Stream.mapEffect(([visible, { active, presentation, motion }]) => Presentation.match(presentation, { Inline: () => (visible && active ? keepPlaying : pause), Background: () => (visible && active && motion ? play : pause), Still: () => pause }))),
-                    Stream.map(Playback.stream(node), (event) => Message.Heard({ event })),
-                    Stream.fromEventListener(node, 'error', { capture: true }).pipe(Stream.take(1), Stream.as(Message.FailedLoad())),
-                ],
-                { concurrency: 'unbounded' },
-            );
+            return SynchronousStream.merge<typeof Message.Type | Component.Noop, never, never>([
+                firstReveal.pipe(Stream.map(() => Message.Revealed({ extent: { width: node.getBoundingClientRect().width, density: devicePixelRatio } }))),
+                firstReveal.pipe(Stream.flatMap(() => sourceEvents)),
+                skin ? firstReveal.pipe(Stream.mapEffect(() => loadSkin)) : Stream.empty,
+                Stream.zipLatest(visibility, changes).pipe(Stream.mapEffect(([visible, { active, presentation, motion }]) => Presentation.match(presentation, { Inline: () => (visible && active ? keepPlaying : pause), Background: () => (visible && active && motion ? play : pause), Still: () => pause }))),
+                Stream.map(Playback.stream(node), (event) => Message.Heard({ event })),
+                Stream.fromEventListener(node, 'error', { capture: true }).pipe(Stream.take(1), Stream.as(Message.FailedLoad())),
+            ]);
         }),
     ),
 );

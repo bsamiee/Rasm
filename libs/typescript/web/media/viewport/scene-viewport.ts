@@ -2,6 +2,7 @@ import type { Format } from '@rasm/intl/format';
 import { translate } from '@rasm/intl/translate';
 import { Pacing } from '@rasm/web-effects/pacing';
 import { Move } from '@rasm/web-interaction/pointer/move';
+import { SynchronousStream } from '@rasm/web-interaction/synchronous-stream';
 import { PanZoom } from '@rasm/web-motion/gestures/pan-zoom';
 import { Momentum } from '@rasm/web-motion/momentum';
 import { MotionScheme } from '@rasm/web-motion/scheme';
@@ -302,7 +303,7 @@ const Drawing = Mount.makeStream('SceneDrawing', { args: { source: Source, style
                 }),
             );
             const styleUpdates = Stream.mapEffect(Pacing.styleChanges(canvas), () => wake);
-            yield* Stream.runDrain(Stream.mergeAll<unknown, WebMediaError, never>([pointerPresses, turnGestures, zoomGestures, argumentUpdates, styleUpdates, Pacing.playWhileVisible(canvas, Stream.succeed({ margin: '0px' }), play)], { concurrency: 'unbounded' }));
+            yield* Stream.runDrain(SynchronousStream.merge<unknown, WebMediaError, never>([pointerPresses, turnGestures, zoomGestures, argumentUpdates, styleUpdates, Pacing.playWhileVisible(canvas, Stream.succeed({ margin: '0px' }), play)]));
         }),
     ).pipe(Stream.catch((error) => Stream.fromEffect(error.pipe(Cause.fail, Effect.logWarning, Effect.as(Message.FailedLoad()))))),
 );

@@ -1,5 +1,5 @@
 import { translate } from '@rasm/intl/translate';
-import { Array, Effect, Equal, Function, MutableRef, Number, Option, Order, Result, Schema, Stream } from 'effect';
+import { Array, Effect, Equal, MutableRef, Number, Option, Order, Queue, Schema, Stream } from 'effect';
 import { Mount, UiSchema, type View } from 'effect/ui';
 import { Html } from 'effect/ui/html';
 import { ArrowLeft, ArrowRight } from 'lucide';
@@ -58,46 +58,48 @@ const findNearestId = (node: HTMLElement): Option.Option<string> =>
             ),
     });
 
-const Track = Mount.makeStream('CarouselTrack', { args: { current: Schema.String, ids: Schema.Array(Schema.String) } }, (node: HTMLElement, initial, changes) => {
-    const requestedId = MutableRef.make(Option.none<string>());
-    const scrollToSlide = (id: string, behavior: ScrollBehavior): boolean => {
-        const offset = Option.match(Option.fromNullOr(node.querySelector(`[${slideId}="${CSS.escape(id)}"]`)), { onNone: () => 0, onSome: (slide) => measureOffset(node, slide) });
-        node.scrollTo({ left: node.scrollLeft + offset, behavior });
-        return offset !== 0;
-    };
-    scrollToSlide(initial.current, 'instant');
-    return Stream.mergeAll(
-        [
-            changes.pipe(
-                Stream.prepend([initial]),
-                Stream.changes,
-                Stream.zipWithPrevious,
-                Stream.filterMap(([previous, args]) =>
-                    Result.fromOption(
-                        Option.map(previous, ({ ids }) => ({ ...args, hasSameSlides: Equal.equals(ids, args.ids) })),
-                        Function.constVoid,
-                    ),
-                ),
-                Stream.tap(({ current, hasSameSlides }) => Effect.sync(() => MutableRef.set(requestedId, scrollToSlide(current, hasSameSlides ? 'auto' : 'instant') ? Option.some(current) : Option.none()))),
-                Stream.drain,
-            ),
-            ...(['pointerdown', 'wheel', 'keydown'] as const).map((type) =>
-                Stream.fromEventListener(node, type, { passive: true }).pipe(
-                    Stream.tap(() => Effect.sync(() => MutableRef.set(requestedId, Option.none()))),
-                    Stream.drain,
-                ),
-            ),
-            Stream.fromEventListener(node, 'scrollend').pipe(
-                Stream.filterMap(() => {
+const Track = Mount.makeStream('CarouselTrack', { args: { current: Schema.String, ids: Schema.Array(Schema.String) } }, (node: HTMLElement, initial, changes) =>
+    Stream.callback<typeof Message.Type>(
+        Effect.fnUntraced(function* (queue) {
+            const signal = yield* Effect.abortSignal;
+            const latestIds = MutableRef.make(initial.ids);
+            const requestedId = MutableRef.make(Option.none<string>());
+            const scrollToSlide = (id: string, behavior: ScrollBehavior): boolean => {
+                const offset = Option.match(Option.fromNullOr(node.querySelector(`[${slideId}="${CSS.escape(id)}"]`)), { onNone: () => 0, onSome: (slide) => measureOffset(node, slide) });
+                node.scrollTo({ left: node.scrollLeft + offset, behavior });
+                return offset !== 0;
+            };
+            scrollToSlide(initial.current, 'instant');
+            (['pointerdown', 'wheel', 'keydown'] as const).forEach((type) => {
+                node.addEventListener(
+                    type,
+                    () => {
+                        MutableRef.set(requestedId, Option.none());
+                    },
+                    { passive: true, signal },
+                );
+            });
+            node.addEventListener(
+                'scrollend',
+                () => {
                     const isInterrupted = Option.exists(MutableRef.getAndSet(requestedId, Option.none()), (id) => scrollToSlide(id, 'instant'));
-                    return Result.fromOption(isInterrupted ? Option.none() : findNearestId(node), Function.constVoid);
-                }),
-                Stream.map((id) => Message.Scrolled({ id })),
-            ),
-        ],
-        { concurrency: 'unbounded' },
-    );
-});
+                    Option.map(isInterrupted ? Option.none() : findNearestId(node), (id) => Queue.offerUnsafe(queue, Message.Scrolled({ id })));
+                },
+                { signal },
+            );
+            yield* changes.pipe(
+                Stream.drop(1),
+                Stream.runForEach(({ current, ids }) =>
+                    Effect.sync(() => {
+                        const hasSameSlides = Equal.equals(MutableRef.getAndSet(latestIds, ids), ids);
+                        MutableRef.set(requestedId, scrollToSlide(current, hasSameSlides ? 'auto' : 'instant') ? Option.some(current) : Option.none());
+                    }),
+                ),
+                Effect.forkScoped({ startImmediately: true }),
+            );
+        }),
+    ),
+);
 
 const CarouselState = Html.component({
     name: 'Carousel',

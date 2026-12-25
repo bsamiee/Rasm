@@ -41,7 +41,8 @@ const ScrollReveal = Mount.makeStream('ScrollReveal', { args: { item: Schema.Str
                 reveal('instant');
             };
             const mutations = new MutationObserver(() => reveal('auto'));
-            const sizes = new ResizeObserver(revealAgain);
+            const hasOpened = MutableRef.make(node.clientWidth === 0 && node.clientHeight === 0);
+            const sizes = new ResizeObserver(() => (MutableRef.getAndSet(hasOpened, true) ? revealAgain() : undefined));
             reveal('instant');
             mutations.observe(node, { subtree: true, childList: true, attributes: true });
             sizes.observe(node);
