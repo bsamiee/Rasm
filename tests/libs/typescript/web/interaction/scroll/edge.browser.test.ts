@@ -2,7 +2,7 @@ import { assert, expect, it } from '@effect/vitest';
 import { openCase } from '@rasm/testing/web/open-case';
 import { Effect } from 'effect';
 import { page } from 'vitest/browser';
-import { TransferCases } from '#/drag/transfer.cases';
+import { DragDropCases } from '#/drag/drop.cases';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -28,7 +28,7 @@ const tallPage = (overflow: 'auto' | 'hidden') =>
 it.live(
     'holds a list still until the pointer nears an edge, then pulls it to its end, past the edge too',
     Effect.fnUntraced(function* () {
-        const { point, within } = yield* openCase(TransferCases.long);
+        const { point, within } = yield* openCase(DragDropCases.thirty);
         const at = within(review);
         const list = review.element();
         const scrolls = (pixels: number) => Effect.promise(() => expect.poll(() => list.scrollTop).toBeGreaterThan(pixels));
@@ -50,14 +50,14 @@ it.live(
 it.live(
     'names the place under a resting pointer again when the list turns by the wheel',
     Effect.fnUntraced(function* () {
-        const { point, reads, within } = yield* openCase(TransferCases.long);
+        const { point, reads, within } = yield* openCase(DragDropCases.thirty);
         const at = within(review);
         yield* point({ ...within(page.getByText('Plan', { exact: true }))(4, 6), keys: '[MouseLeft>]' }, at(100, 90), at(100, 95));
-        yield* reads('Target', 'Review/R3');
+        yield* reads('Aim', 'Review/R3');
         yield* Effect.sync(() => review.element().scrollBy(0, 200));
-        yield* reads('Target', 'Review/R8');
+        yield* reads('Aim', 'Review/R8');
         yield* point({ keys: '[/MouseLeft]' });
-        yield* reads('Reports', 'pointer lifts Plan | move to Review/R8');
+        yield* reads('Log', /move to Review\/R8$/v);
     }),
 );
 
@@ -65,7 +65,7 @@ it.live(
     'hands a slow pull to the page once the list under the pointer has come to its end',
     Effect.fnUntraced(function* () {
         yield* tallPage('auto');
-        const { point, within } = yield* openCase(TransferCases.long, { height: 268 });
+        const { point, within } = yield* openCase(DragDropCases.thirty, { height: 268 });
         const at = within(review);
         yield* Effect.sync(() => review.element().scrollTo(0, review.element().scrollHeight));
         yield* point({ ...within(page.getByText('Plan', { exact: true }))(4, 6), keys: '[MouseLeft>]' }, at(100, 120), at(100, 225));
@@ -81,7 +81,7 @@ it.live.each([
     'pulls the page behind a fixed panel by its own overflow, $overflow',
     Effect.fnUntraced(function* ({ overflow, pulls }) {
         yield* tallPage(overflow);
-        const { point, within } = yield* openCase(TransferCases.board, { height: 400, style: 'position: fixed; inset: auto 0 0' });
+        const { point, within } = yield* openCase(DragDropCases.board, { height: 400, style: 'position: fixed; inset: auto 0 0' });
         yield* point({ ...within(page.getByText('Plan', { exact: true }))(4, 6), keys: '[MouseLeft>]' }, { coords: { x: 60, y: 385 } }, { coords: { x: 60, y: 398 } });
         yield* rest;
         assert.strictEqual(window.scrollY > 0, pulls);

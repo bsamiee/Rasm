@@ -65,13 +65,14 @@ const pull = ({ free, frame: area }: ReturnType<typeof scrollers>[number], { poi
 
 const EdgeScroll = {
     Options,
-    stream: <A>(node: Element, events: Stream.Stream<A>, at: (event: A) => (Point & { readonly over: Element }) | undefined, { edge = 0.2, speed = 2 }: typeof Options.Type = {}): Stream.Stream<A> =>
+    stream: <A>(node: Element, events: Stream.Stream<A>, at: (event: A) => (Point & { readonly over: Element }) | undefined, options: () => typeof Options.Type = () => ({})): Stream.Stream<A> =>
         Stream.callback<A>((queue) =>
             Effect.gen(function* () {
                 const pulling = yield* FiberHandle.make<void>();
                 const held = MutableRef.make<Held<A> | undefined>(undefined);
                 const moving = MutableRef.make<{ readonly element?: Element; readonly owed: Point }>({ owed: still });
                 const advance = (elapsed: number): void => {
+                    const { edge = 0.2, speed = 2 } = options();
                     const now = MutableRef.get(held);
                     const last = MutableRef.get(moving);
                     const next = Array.findFirst(now?.around ?? [], (scroller) => {
