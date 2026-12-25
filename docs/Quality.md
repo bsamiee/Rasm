@@ -126,7 +126,7 @@ Settings with an owner outside their linter:
 
 ### [04.1]-[TYPESCRIPT]
 
-Keep `oxlint.config.ts` at the root. Its ignore patterns cover only files below the config directory. Moving it to `.config/` includes the generated Darwin SDK and the benchmark fixtures that contain deliberate violations. Nx, hk and VS Code read the same file. The TypeScript and Oxc extensions run on the SSH host when editing remotely.
+Keep `oxlint.config.ts` at the root, as Oxlint resolves its globs from the folder of its configuration. Nx, hk and VS Code read the same file. The TypeScript and Oxc extensions run on the SSH host when editing remotely.
 
 Owners in order: `.config/typescript/base.json` option, oxlint native row, `effecttsgo` row, restriction row, oxlint product rule, review.
 

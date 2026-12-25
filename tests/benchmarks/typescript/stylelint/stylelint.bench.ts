@@ -1,15 +1,12 @@
-import { join, relative } from 'node:path';
+import { dirname, join, relative } from 'node:path';
 import { layer } from '@effect/platform-node/NodeServices';
 import { coldImport } from '@rasm/bench/cold-import';
+import { extractCorpus } from '@rasm/bench/extract-corpus';
 import { Workload } from '@rasm/bench/workload';
 import { Array, Effect, FileSystem, Order, Struct } from 'effect';
 import stylelint from 'stylelint';
 import taraz from 'stylelint-taraz';
 import { assert, describe, it } from 'vitest';
-
-// --- [VALUES] --------------------------------------------------------------------------
-
-const FIXTURES = join(import.meta.dirname, 'fixtures');
 
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 
@@ -21,9 +18,10 @@ describe('stylelint-taraz', () => {
     it('preset over the pinned sheets of a package', ({ bench }) =>
         Effect.gen(function* () {
             const fs = yield* FileSystem.FileSystem;
+            const corpus = yield* extractCorpus(join(import.meta.dirname, 'fixtures'), 'ce8d5df2af667ebd9e2bd2c4cc617b7611ceb045');
             const packages = yield* Effect.forEach(['mezrab', 'ui'], (folder) =>
-                fs.glob('**/*.css', { root: join(FIXTURES, folder) }).pipe(
-                    Effect.map((found) => Array.sort(found, Order.String).map((file) => join(FIXTURES, folder, file))),
+                fs.glob('**/*.css', { root: join(corpus, folder) }).pipe(
+                    Effect.map((found) => Array.sort(found, Order.String).map((file) => join(corpus, folder, file))),
                     Effect.flatMap((files) => Effect.forEach(files, (file) => Effect.map(fs.readFileString(file), (code) => ({ file, code, references: files })))),
                 ),
             );
@@ -42,10 +40,10 @@ describe('stylelint-taraz', () => {
                                     results.map(({ source, ignored = false, invalidOptionWarnings, parseErrors }) => ({ source, ignored, invalidOptionWarnings, parseErrors })),
                                     input.map(({ file }) => ({ source: file, ignored: false, invalidOptionWarnings: [], parseErrors: [] })),
                                 ),
-                            digest: (results) => results.map(({ source = '', warnings }) => [relative(import.meta.dirname, source), warnings.map(({ rule, line, column, text }) => [rule, line, column, text])]),
+                            digest: (results) => results.map(({ source = '', warnings }) => [relative(dirname(corpus), source), warnings.map(({ rule, line, column, text }) => [rule, line, column, text])]),
                         }),
                     ],
                 ),
             );
-        }).pipe(Effect.provide(layer), Effect.runPromise));
+        }).pipe(Effect.scoped, Effect.provide(layer), Effect.runPromise));
 });

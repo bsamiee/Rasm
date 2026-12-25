@@ -89,8 +89,9 @@ Benchmarks answer whether an event somebody waits on got slower:
 Workloads measure public Rasm operations over inputs shaped like production data:
 - Each `work` calls a Rasm export, and a case timing a dependency alone has no row, as the dependency owns that cost
 - Catalog aliases resolving a dependency name to a Rasm build (`harfbuzzjs` to `@rasm/harfbuzz`) make its cases Rasm operations
-- Fixtures come from pinned `fixtures/` corpora (stylesheets, ICC profiles), catalog packages (Material Symbols, fonts), or domain-shaped generators
-- Corpora read from the live tree (`git ls-files`) change with every commit, so a refresh copies them into `fixtures/` and starts a new series
+- Inputs come from repository files at a pinned commit, `fixtures/` (ICC profiles), catalog packages (fonts), or domain-shaped generators
+- `extractCorpus(folder, commit)` of `@rasm/bench/extract-corpus` reads a folder as a commit held it, as the live tree changes with every commit
+- Corpora are extracted inside the checkout, as a glob over files outside the working folder lists each folder up to their common parent
 - Benchmark config sets `seed: 'bench'`. Generators split the `random` fixture per input with `random.fork(<label>)`
 - Each family runs at least 2 sizes a decade apart, the larger one an input somebody has, so fixed cost and growth show apart. Time over sizes takes at least 4 where the curve itself is the question
 - Growth bounds a count can state are assertions in the subject's cached `test` suite, and drift between revisions is the paired comparison's job

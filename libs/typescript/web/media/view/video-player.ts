@@ -87,13 +87,7 @@ const Playing = Mount.makeStream('VideoPlaying', { args: { source: Source, skin:
             );
             const hold = Effect.succeed(Component.noop);
             const pause = Effect.sync(() => node.pause()).pipe(Effect.as(Component.noop));
-            const play = Effect.tryPromise({
-                try: () => {
-                    node.muted = true;
-                    return node.play();
-                },
-                catch: WebMediaError.from({ _tag: 'Unavailable' }, source.src),
-            }).pipe(
+            const play = Effect.tryPromise({ try: () => Object.assign(node, { muted: true } satisfies Partial<HTMLVideoElement>).play(), catch: WebMediaError.from({ _tag: 'Unavailable' }, source.src) }).pipe(
                 Effect.as<typeof Message.Type | Component.Noop>(Component.noop),
                 Effect.catch((error) => error.pipe(Cause.fail, Effect.logInfo, Effect.as(Message.Blocked()))),
             );

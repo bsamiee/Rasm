@@ -7,7 +7,7 @@ import taraz from 'oxlint-plugin-taraz/plugin.config';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const covered = (module: string, entry: string): string => `\`${module}\` from \`${entry}\` does this job`;
+const replacedBy = (answer: string, entry: string): string => `\`${answer.replaceAll(' with ', '` with `')}\` from \`${entry}\` does this job`;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -48,12 +48,12 @@ export default defineConfig({
             'error',
             {
                 paths: [
-                    { name: 'jsonc-parser', importNames: ['parse', 'parseTree'], message: covered('Jsonc', 'effect/encoding') },
-                    { name: 'yaml', importNames: ['parse'], message: covered('Yaml', 'effect/encoding') },
+                    { name: 'jsonc-parser', importNames: ['parse', 'parseTree'], message: replacedBy('Jsonc', 'effect/encoding') },
+                    { name: 'yaml', importNames: ['parse'], message: replacedBy('Yaml', 'effect/encoding') },
                     { name: 'embla-carousel', message: 'Build carousels with `Carousel` of `@rasm/web-ui`, over native scroll snap' },
                     { name: '@uppy/dashboard', message: 'Upload files through `FileDrop` from `effect/ui/kit` and `uploadObject` of `@rasm/object-storage`' },
                     { name: 'effect/ui/html/HtmlServerVite', message: 'Render with `HtmlServer.renderToHtml` and `HtmlServer.document` through `@rasm/web-hosting`, as `HtmlServerVite` deletes `index.html` and collides with Cloudflare/Node builders' },
-                    { name: 'node:crypto', importNames: ['getRandomValues', 'randomBytes', 'randomInt', 'randomUUID'], message: covered('SecureRandom', 'effect/crypto') },
+                    { name: 'node:crypto', importNames: ['getRandomValues', 'randomBytes', 'randomInt', 'randomUUID'], message: replacedBy('SecureRandom', 'effect/crypto') },
                     { name: 'node:perf_hooks', importNames: ['performance'], message: 'Read monotonic time through `Clock` from `effect`' },
                     { name: 'node:process', importNames: ['hrtime', 'nextTick'], message: 'Read monotonic time through `Clock`, and yield through `Effect.yieldNow`' },
                     { name: 'node:process', importNames: ['env'], message: 'Read `process.env` at each use, as the `env` export keeps the object `process.env` held at import and misses a replaced environment' },
@@ -64,12 +64,12 @@ export default defineConfig({
                         effect: {
                             BigDecimal: ['big.js', 'bignumber.js', 'decimal.js'],
                             ByteSize: ['bytes', 'pretty-bytes'],
-                            Cron: ['cron-parser', 'croner'],
+                            'Cron with Schedule': ['cron-parser', 'croner'],
                             DateTime: ['date-fns', 'dayjs', 'luxon', 'moment'],
                             Duration: ['ms'],
-                            FileSystem: ['fast-glob', 'globby'],
+                            'FileSystem.glob': ['fast-glob', 'globby'],
                             Glob: ['micromatch', 'minimatch', 'picomatch'],
-                            IgnoreFile: ['ignore'],
+                            'IgnoreFile with PathFilter': ['ignore'],
                             JsonPatch: ['rfc6902'],
                             JsonPointer: ['json-pointer', 'jsonpointer'],
                             Rational: ['fraction.js'],
@@ -83,8 +83,11 @@ export default defineConfig({
                         'effect/persistence': { UserDirectories: ['env-paths'] },
                         'effect/process': { CommandLine: ['shell-quote'] },
                         '@effect': { 'chat-discord': ['discord.js'], 'chat-slack': ['@slack/bolt', '@slack/web-api'], 'chat-teams': ['botbuilder'], 'chat-telegram': ['grammy', 'telegraf'], 'chat-whatsapp': ['whatsapp-web.js'] },
-                    }).flatMap(([entry, modules]) => Object.entries(modules).map(([module, names]) => ({ regex: `^(?:${names.map(RegExp.escape).join('|')})(?:/|$)`, message: covered(module, entry) }))),
-                    { regex: '(?:^|[/-])react(?:-[a-z-]+)?(?:/|$)', message: 'Build web interfaces on `effect/ui`, with components of `@rasm/web-ui`, motion, drag and zoom of `@rasm/web-motion`, and input of `@rasm/web-interaction`' },
+                    }).flatMap(([entry, modules]) => Object.entries(modules).map(([module, names]) => ({ regex: `^(?:${names.map(RegExp.escape).join('|')})(?:/|$)`, message: replacedBy(module, entry) }))),
+                    {
+                        regex: '(?:^|[/-])react(?:-[a-z-]+)?(?:/|$)',
+                        message: 'Build web interfaces on `effect/ui`, with components of `@rasm/web-ui`, motion, drag and zoom of `@rasm/web-motion`, and input of `@rasm/web-interaction`. Icons of `lucide` go through `Icon`, and views that load or fail through `Component.lazy`',
+                    },
                     { group: ['./**', '../**', '.', '..'], message: "Import the package's own modules through `#/` and other packages by name" },
                     { regex: '^@effect/platform-(?:browser|bun|cloudflare|deno|node)$', message: 'Import a service subpath such as `@effect/platform-node/NodeRuntime` to avoid evaluating every platform service' },
                     { regex: '^effect/chat/internal(?:/|$)', message: 'Use `Chat.withoutRetries` from `effect/chat` instead of importing internal retry state' },
@@ -98,7 +101,7 @@ export default defineConfig({
             { object: 'process', property: 'nextTick', message: 'Schedule cooperative yields through `Effect.yieldNow`' },
         ],
         'no-underscore-dangle': ['error', { allow: ['__error', '__unparsed__', '_meta', '_path', '_tag'] }],
-        'no-unused-vars': ['error', { args: 'all', argsIgnorePattern: '^_', varsIgnorePattern: '^_' }],
+        'no-unused-vars': ['error', { args: 'all', argsIgnorePattern: '^_', varsIgnorePattern: '^_', fix: { imports: 'safe-fix' } }],
         'no-use-before-define': ['error', { functions: false, classes: false, variables: false }],
         'no-warning-comments': ['error', { terms: ['eslint-disable', 'oxlint-disable'] }],
         'one-var': ['error', 'never'],
@@ -313,13 +316,8 @@ export default defineConfig({
         'unicorn/throw-new-error': 'off',
     },
 
-    ignorePatterns: ['libs/typescript/macos/darwin/sdk.ts', 'tests/libs/typescript/adobe/platform/object-model/globals/**', 'tests/benchmarks/typescript/oxlint/fixtures/**'],
     overrides: [
-        {
-            files: ['**/*.config.ts', '**/codegen.ts', '**/server/main{,.worker}.ts', '**/nx/*/{icons,plugin,sdks,worker-types}.ts', '**/{oxlint,stylelint}/*/plugin.ts', '**/version-actions.ts', '**/conformance/*/rule.ts', '**/tests/support/typescript/bench/browser-provider.ts'],
-            rules: { 'import/no-anonymous-default-export': 'off', 'import/no-default-export': 'off' },
-        },
-        { files: ['**/web/media/view/*.ts'], rules: { 'no-param-reassign': ['error', { props: true, ignorePropertyModificationsFor: ['node'] }] } },
+        { files: ['**/{*.config,browser-provider,codegen,icons,main,main.worker,plugin,rule,sdks,version-actions,worker-types}.ts'], rules: { 'import/no-anonymous-default-export': 'off', 'import/no-default-export': 'off' } },
         { files: ['**/*.gpu.ts'], rules: { 'logical-assignment-operators': 'off', 'no-useless-assignment': 'off', 'operator-assignment': 'off', 'prefer-destructuring': 'off', 'unicorn/prefer-ternary': 'off' } },
         { files: ['**/premierepro/**/*.ts'], jsPlugins: ['@adobe/eslint-plugin-premierepro'], rules: Object.fromEntries(Object.entries(premierepro.rules).flatMap(([name, rule]) => (rule.meta.docs?.requiresTypeChecking === true ? [] : [[`@adobe/premierepro/${name}`, 'error']]))) },
         {
@@ -352,15 +350,10 @@ export default defineConfig({
             },
         },
         { files: ['**/*.worker.ts'], rules: { 'taraz/no-reexport': 'off', 'unicorn/prefer-blob-reading-methods': 'off', 'unicorn/require-post-message-target-origin': 'off' } },
-        { files: ['**/*.d.ts'], rules: { 'import/unambiguous': 'off', 'taraz/no-reexport': 'off' } },
+        { files: ['**/*.d.ts'], rules: { 'import/unambiguous': 'off' } },
         { files: ['**/plugins/claude/*/hooks/**/*.ts', '**/plugins/claude/*/skills/*/templates/*.ts', '**/plugins/claude/*/skills/*/scripts/*/hooks/*.js', '**/libs/typescript/ai/claude-mods/**/*.ts'], rules: { 'func-style': 'off', 'node/callback-return': 'off', 'unicorn/catch-error-name': 'off' } },
-        { files: ['**/*.test.ts', '**/*.spec.ts', '**/tests/**/*.ts'], rules: { 'taraz/no-async-function': 'off' } },
-        { files: ['**/*.config.ts', '**/*.js', '**/*.test.ts', '**/*.spec.ts', '**/developer/**', '**/tests/**'], rules: { 'effecttsgo/process-env-in-effect': 'off' } },
-        {
-            files: ['**/libs/typescript/{data,documents,graphics,typography,messaging,network,observability,web}/**/*.ts', '**/products/{apps/chrome,web}/**/*.ts'],
-            excludeFiles: ['**/*.node.ts', '**/node.ts', '**/bun.ts', '**/*.config.ts', '**/vite*.ts', '**/codegen.ts', '**/testing/**', '**/*.test.ts', '**/*.spec.ts', '**/tests/**', '**/libs/typescript/messaging/schema-registry/**', '**/libs/typescript/network/ssh/**'],
-            rules: { 'import/no-nodejs-modules': 'error' },
-        },
+        { files: ['tests/**/*.ts'], rules: { 'taraz/no-async-function': 'off' } },
+        { files: ['**/*.{config.ts,js}', '**/developer/**', 'tests/**'], rules: { 'effecttsgo/process-env-in-effect': 'off' } },
         {
             files: ['**/*.{spec,media}.ts', 'tests/support/typescript/testing/playwright/**/*.ts'],
             jsPlugins: ['eslint-plugin-playwright'],
@@ -389,7 +382,7 @@ export default defineConfig({
             plugins: ['vitest'],
             rules: {
                 'vitest/consistent-test-it': ['error', { fn: 'it' }],
-                'vitest/expect-expect': ['error', { assertFunctionNames: ['expect', 'assert*', '*.expect'] }],
+                'vitest/expect-expect': ['error', { assertFunctionNames: ['expect', 'assert*', 'Assert.*', '*.expect'] }],
                 'vitest/max-expects': 'off',
                 'vitest/max-nested-describe': 'off',
                 'vitest/no-importing-vitest-globals': 'off',

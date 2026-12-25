@@ -18,7 +18,6 @@ import { themeReference } from 'stylelint-taraz/theme-reference';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const IGNORED = ['**/dist/**', 'tests/benchmarks/typescript/stylelint/fixtures/**'];
 const rulePlugins = [...defensive, ...wallace];
 const VENDOR_PREFIX = /^-(?!-)/v;
 const WORKSPACE_ROOT = dirname(import.meta.dirname);
@@ -55,7 +54,7 @@ const defaultThemes = {
     [webMotion.name]: themeReference(fileURLToPath(import.meta.resolve('@rasm/web-motion/scheme')), () => import('@rasm/web-motion/scheme').then((module) => module.MotionScheme.default.toCss())),
     [webUi.name]: themeReference(fileURLToPath(import.meta.resolve('@rasm/web-ui/theme')), () => import('@rasm/web-ui/theme').then((module) => themeCss(module.Theme.of({})))),
 };
-const sheets = execFileSync('git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard', '--deduplicate', '--', ':(glob)**/*.css', ...IGNORED.map((glob) => `:(exclude,glob)${glob}`)], { cwd: WORKSPACE_ROOT, encoding: 'utf-8' })
+const sheets = execFileSync('git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard', '--deduplicate', '--', ':(glob)**/*.css'], { cwd: WORKSPACE_ROOT, encoding: 'utf-8' })
     .split('\0')
     .filter(String.isNonEmpty)
     .map((file) => join(WORKSPACE_ROOT, file))
@@ -63,20 +62,16 @@ const sheets = execFileSync('git', ['ls-files', '-z', '--cached', '--others', '-
 
 const packages = [...Map.groupBy(sheets, (file) => findPackageJSON(pathToFileURL(file)))].map(([manifest = join(WORKSPACE_ROOT, 'package.json'), files]) => {
     const { name, exports, ...declared } = decodeManifest(readFileSync(manifest, 'utf-8'));
-    const published = Predicate.isObject(exports) ? new Set(Struct.keys(exports)) : new Set<string>();
-    return { published: (file: string) => published.has(`./${relative(dirname(manifest), file)}`), config: join(dirname(manifest), 'theme.config.ts'), files, name, reads: new Set([...Array.fromNullishOr(name), ...Object.values(declared).flatMap(Struct.keys)]) };
+    const exported = files.filter((file) => Predicate.hasProperty(exports, `./${relative(dirname(manifest), file)}`));
+    return { config: join(dirname(manifest), 'theme.config.ts'), dependencies: new Set([...Array.fromNullishOr(name), ...Object.values(declared).flatMap(Struct.keys)]), exported, files, name };
 });
 
 const REGISTRATION = /@property\s+(?<name>--[\w\-]+)/gv;
 
-const overrides = packages.flatMap(({ config, files, name, published, reads }) => {
-    const imported = packages.flatMap((peer) => (peer.name !== undefined && peer.name !== name && reads.has(peer.name) ? peer.files : []));
-    const themes = existsSync(config) ? [themeReference(config, (target) => import(pathToFileURL(target).href).then((module: { readonly default: Theme }) => themeCss(module.default)))] : Object.entries(defaultThemes).flatMap(([owner, theme]) => (reads.has(owner) ? [theme] : []));
-    return files.map((file) => ({
-        files: file,
-        referenceFiles: [...files.filter((peer) => peer !== file), ...imported, ...themes],
-        rules: published(file) ? { 'projectwallace/no-unused-custom-properties': [true, { ignore: [...readFileSync(file, 'utf-8').matchAll(REGISTRATION)].flatMap(({ groups }) => Array.fromNullishOr(groups?.['name'])) }] } : {},
-    }));
+const overrides = packages.flatMap(({ config, dependencies, exported, files, name }) => {
+    const imported = packages.flatMap((peer) => (peer.name !== undefined && peer.name !== name && dependencies.has(peer.name) ? peer.files : []));
+    const themes = existsSync(config) ? [themeReference(config, (target) => import(pathToFileURL(target).href).then((module: { readonly default: Theme }) => themeCss(module.default)))] : Object.entries(defaultThemes).flatMap(([owner, theme]) => (dependencies.has(owner) ? [theme] : []));
+    return [{ files, referenceFiles: [...files, ...imported, ...themes] }, ...exported.map((file) => ({ files: file, rules: { 'projectwallace/no-unused-custom-properties': [true, { ignore: [...readFileSync(file, 'utf-8').matchAll(REGISTRATION)].flatMap(({ groups }) => Array.fromNullishOr(groups?.['name'])) }] } }))];
 });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -84,8 +79,6 @@ const overrides = packages.flatMap(({ config, files, name, published, reads }) =
 const stylelintConfig: Config = {
     ignoreDisables: true,
     languageOptions: { ...taraz.languageOptions, directionality: { block: 'top-to-bottom', inline: 'left-to-right' } },
-
-    ignoreFiles: IGNORED.map((glob) => join(WORKSPACE_ROOT, glob)),
 
     extends: ['stylelint-config-standard', '@double-great/stylelint-a11y/strict', taraz],
     plugins: [...rulePlugins, '@csstools/stylelint-no-invalid-at-import-rules-when-bundling', '@mrhenry/stylelint-mrhenry-attribute-selector-no-unknown', 'stylelint-declaration-block-no-ignored-properties', 'stylelint-order'],

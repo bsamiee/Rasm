@@ -9,6 +9,7 @@
     },
     "exports": {
         "./cold-import": "./cold-import.ts",
+        "./extract-corpus": "./extract-corpus.ts",
         "./measure-commands": "./measure-commands.ts",
         "./node-provider": "./node-provider.ts",
         "./open-instructions": "./open-instructions.ts",

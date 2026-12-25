@@ -34,9 +34,7 @@ local dependent: Mapping<String, Step> = new {
   // --- [WEB]
 
   ["oxfmt"] = (Builtins.oxfmt) {
-    glob =
-      "**/*.{js,mjs,cjs,ts,mts,cts,jsx,tsx,mdx,vue,json,jsonc,json5,markdown,htm,scss,less,graphql,gql,handlebars,hbs}"
-    exclude = List("**/package-lock.json", "**/vcpkg.json")
+    glob = "**/*.{js,mjs,cjs,ts,mts,cts,jsx,tsx,json,jsonc,json5}"
     depends = List("ast-grep", "oxlint", "stylelint")
     check_diff = null
   }

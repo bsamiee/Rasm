@@ -5,7 +5,6 @@
     "lineWidth": 320,
 
     "includes": ["**/*.{css,html}"],
-    "excludes": ["fixtures/", "../plugins/*/*/skills/*/assets/"],
     "plugins": ["npm:dprint-plugin-malva", "npm:dprint-plugin-markup"],
 
     "malva": { "blockSelectorLinebreak": "wrap", "fontFamilyNames": "wrap", "preferSingleLine": true, "quotes": "preferSingle", "singleLineBlockThreshold": 320 },

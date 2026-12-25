@@ -209,7 +209,30 @@ layer(Layer.effect(Press, Press.make))('TypeScriptDeclarations', (it) => {
 test.effect(
     'reads global declarations as classes: a constructor interface as the static side of its class, and an object of its own type as static members alone',
     Effect.fnUntraced(function* () {
-        const { load } = yield* TypeScriptDeclarations.make({ modules: import.meta.dirname });
+        const modules = yield* temporaryFolder({
+            'globals/index.d.ts': `
+                interface FileConstructor {
+                    readonly prototype: File;
+                    readonly separator: string;
+                    new (path?: string): File;
+                    open(path: string): File;
+                }
+                declare const File: FileConstructor;
+                interface BaseFile {
+                    readonly exists: boolean;
+                }
+                interface File extends BaseFile {
+                    readonly opener: FileConstructor;
+                    write(text: string): boolean;
+                }
+                interface Math {
+                    readonly PI: number;
+                    abs(value: number): number;
+                }
+                declare const Math: Math;
+            `,
+        });
+        const { load } = yield* TypeScriptDeclarations.make({ modules });
         const { index, declaration } = yield* load({ root: 'globals', lib: [], types: ['globals/index'] });
         assert.deepStrictEqual(index.classes, ['BaseFile', 'File', 'Math']);
         const declared = yield* Effect.forEach(['File', 'Math'], (name) => Effect.filterOrFail(declaration(name), Declaration.guards.Class));
@@ -237,7 +260,7 @@ test.effect(
                 },
             ],
         );
-    }),
+    }, Effect.provide(platform)),
 );
 
 test.effect(
