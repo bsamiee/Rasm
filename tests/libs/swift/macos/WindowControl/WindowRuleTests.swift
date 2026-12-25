@@ -8,7 +8,7 @@ internal import WindowControl
 struct WindowRuleTests {
     @Test func aRuleWhosePatternTriesEveryWayToMatchATitleLeavesItAlone() async {
         await #expect(processExitsWith: .success) {
-            try await Watchdog(limit: .seconds(5)).run("The rule") {
+            await Watchdog(limit: .seconds(5)).run("The rule") {
                 let rule = WindowRule(outcome: WindowRuleOutcome(), titlePattern: RulePattern(rawValue: "(a+)+$"))
                 #expect(!rule.matches(RuleTarget(appBundleID: "com.example.editor", title: String(repeating: "a", count: 64) + "!")))
             }

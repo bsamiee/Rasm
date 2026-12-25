@@ -3,6 +3,7 @@ internal import CasePathsCore
 internal import Concurrency
 internal import CoreGraphics
 internal import CustomDump
+internal import Darwin
 internal import Desktop
 internal import Foundation
 internal import Keyboard
@@ -359,7 +360,7 @@ private func notice() throws -> CGEvent { try #require(CGEvent(source: CGEventSo
         }
         let stream = events.stream()
         let routed = try await Task.detached {
-            #expect(!Thread.isMainThread)
+            #expect(pthread_main_np() == 0)
             return try [Key.Special.tab.codes.key, letterOnFrenchLayout].map { code in try double.deliver(keyboard(.keyDown, code: code, flags: .maskCommand)) }
         }.value
         events.finish()
