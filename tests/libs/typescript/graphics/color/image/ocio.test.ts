@@ -41,7 +41,7 @@ describe(Ocio, () => {
         Record.toEntries({ ...files, 'config.ocio': yaml }).forEach(([path, text]) => {
             writeFileSync(join(folder.path, path), text);
         });
-        const { error, samples } = decodeAnswer(execFileSync('uv', ['run', '--no-config', '--locked', '--script', join(import.meta.dirname, 'ocio_look.py')], { input: encodeQuestion({ config, look: 'Graded', space, samples: SAMPLES }), encoding: 'utf-8' }));
+        const { error, samples } = decodeAnswer(execFileSync('uv', ['run', '--quiet', '--no-config', '--locked', '--script', join(import.meta.dirname, 'ocio_look.py')], { input: encodeQuestion({ config, look: 'Graded', space, samples: SAMPLES }), encoding: 'utf-8' }));
         const expected = SAMPLES.map((sample) => lut.apply(Color.of(input, sample)).to(input).coords);
         assert.strictEqual(error, '');
         assert.deepStrictEqual(
