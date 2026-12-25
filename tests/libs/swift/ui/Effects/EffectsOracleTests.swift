@@ -17,9 +17,9 @@ struct EffectsOracleTests {
     // --- [CHAINS]
 
     @EffectChain private static func layeredBackdrop(withRelief: Bool) -> EffectChain {
-        EffectChain(BlurEffect.backdrop(radius: 14), id: "background")
+        EffectChain(BlurEffect.Backdrop(radius: 14), id: "background")
         withRelief ? EffectChain.buildExpression(WarpEffect.Emboss()) : EffectChain.buildBlock()
-        EffectChain(BlurEffect.backdrop(radius: 14), id: "foreground")
+        EffectChain(BlurEffect.Backdrop(radius: 14), id: "foreground")
     }
 
     @Test func surfaceEffectsKeepTheirIdentityWhenTheMiddleLayerOrTransparencyChanges() {
@@ -90,7 +90,7 @@ struct EffectsOracleTests {
 
     @Test(
         arguments: [
-            BlurEffect.gaussian(), BlurEffect.backdrop(), OpticsEffect.velocityMotionBlur(), LightingEffect.layerStylesSDF(.init(stroke: .init(width: 4))), FinishingEffect.deband(FinishingDeband()),
+            BlurEffect.Gaussian(), BlurEffect.Backdrop(), OpticsEffect.velocityMotionBlur(), LightingEffect.LayerStyles(stroke: .init(width: 4)), FinishingEffect.deband(FinishingDeband()),
             MediaEffect.blockGlitch()
         ] as [any DrawnEffect]) func anEffectKeepsItsLengthsOnBattery(_ effect: any DrawnEffect)
     {
@@ -101,7 +101,7 @@ struct EffectsOracleTests {
 
     @Test(arguments: [(8, nil), (20, nil), (12, 4), (3, 9)] as [(CGFloat, CGFloat?)]) func aGaussianIsAsWideInAViewAsInATexture(_ radius: CGFloat, _ sigma: CGFloat?) {
         let budget = EffectBudget.full
-        let blur = BlurEffect.gaussian(radius: radius, sigma: sigma)
+        let blur = BlurEffect.Gaussian(radius: radius, sigma: sigma)
         let size = CGSize(width: 100, height: 100)
         let drawn = unsafe blur.draw(in: size, context: .idle, budget: budget).record.withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: GaussianBlurRecord.self) }
         let system: CGFloat? =
@@ -112,21 +112,24 @@ struct EffectsOracleTests {
         expectNoDifference(system, drawn.radius < 2 * drawn.sigma ? nil : CGFloat(drawn.sigma))
     }
 
-    @Test(arguments: [(.gaussian(radius: 12, edge: .normalize), 2), (.progressive(radius: 12), 2), (.progressive(radius: Varying(12, follows: .highlights)), 1)] as [(BlurEffect, Int)])
-    func aBlurOfAViewReadsOneAxisAtATime(_ blur: BlurEffect, _ passes: Int) {
-        let reaches = blur.passes(context: .idle, budget: .full).compactMap { pass -> CGSize? in
-            switch pass {
-            case .inline(let make):
-                switch make(CGSize(width: 100, height: 100)) {
-                case .layer(_, let reach): reach
-                case .color, .distortion, .gaussianBlur: nil
+    @Test func aBlurOfAViewReadsOneAxisAtATime() {
+        func reaches(_ blur: some DrawnEffect) -> [CGSize] {
+            blur.passes(context: .idle, budget: .full).compactMap { pass -> CGSize? in
+                switch pass {
+                case .inline(let make):
+                    switch make(CGSize(width: 100, height: 100)) {
+                    case .layer(_, let reach): reach
+                    case .color, .distortion, .gaussianBlur: nil
+                    }
+                case .surface: nil
                 }
-            case .surface: nil
             }
         }
-        expectNoDifference(reaches.count, passes)
-        #expect(passes == 1 || reaches.allSatisfy { reach in min(reach.width, reach.height) == 0 && max(reach.width, reach.height) == 12 })
-        expectNoDifference(blur.limited(mix: 0.5).passes(context: .idle, budget: .full).count, 1)
+        let axes = [CGSize(width: 12, height: 0), CGSize(width: 0, height: 12)]
+        expectNoDifference(reaches(BlurEffect.Gaussian(radius: 12, edge: .normalize)), axes)
+        expectNoDifference(reaches(BlurEffect.Progressive(radius: 12)), axes)
+        expectNoDifference(reaches(BlurEffect.Progressive(radius: Varying(12, follows: .highlights))), [CGSize(width: 12, height: 12)])
+        expectNoDifference(BlurEffect.Progressive(radius: 12).limited(mix: 0.5).passes(context: .idle, budget: .full).count, 1)
     }
 
     // --- [RIPPLES]

@@ -33,7 +33,7 @@ internal enum LightFunction: String, EffectFunction {
     var dithersColor: Bool { usage == .colorEffect }
 }
 
-public enum LightingEffect: DrawnEffect {
+public enum LightingEffect {
     @MemberwiseInit(.public) public struct FlareAppearance: Equatable, Sendable {
         public struct Stage: Equatable, Sendable {
             public static let hotspot = Self(spectrum: linear([SIMD3(1, 0.96, 0.88), SIMD3(1, 0.72, 0.38)]), gain: exp2(1.4))
@@ -84,7 +84,7 @@ public enum LightingEffect: DrawnEffect {
         }
     }
 
-    @MemberwiseInit(.public) public struct LayerStyles: Equatable, Sendable {
+    @MemberwiseInit(.public) public struct LayerStyles: DrawnEffect {
         @MemberwiseInit(.public) public struct Glow: Equatable, Sendable {
             public var radius: CGFloat
             public var opacity: CGFloat = 1
@@ -117,8 +117,6 @@ public enum LightingEffect: DrawnEffect {
             case shadowAndSatin
         }
 
-        public static let glowing = Self(outerGlow: Glow(radius: 6, opacity: 0.65), innerGlow: Glow(radius: 6, opacity: 0.25))
-
         public var shadow: Shadow? = nil
         public var inset: Shadow? = nil
         public var insetMode: InsetMode = .shadow
@@ -128,9 +126,18 @@ public enum LightingEffect: DrawnEffect {
         public var bevel: Bevel? = nil
         public var lighting: MaterialLighting = .init()
 
-        fileprivate var authoredColors: [Color?] { [shadow?.blur.color, inset?.blur.color, outerGlow?.color, innerGlow?.color, stroke?.color, bevel?.highlight, bevel?.shade] }
+        public var authoredColors: Set<Color> { .stated(shadow?.blur.color, inset?.blur.color, outerGlow?.color, innerGlow?.color, stroke?.color, bevel?.highlight, bevel?.shade) }
 
-        fileprivate func colors(in context: EffectContext) -> [SIMD4<Float>] {
+        public func draw(in _: CGSize, context: EffectContext, budget: EffectBudget) -> EffectDraw {
+            let record = record(taps: budget.maxBlurTaps)
+            let radius = max(record.outerGlowRadius, record.innerGlowRadius, record.strokeWidth, record.bevelDepth)
+            let shadow = pointwiseMax(record.dropShadowOffset, -record.dropShadowOffset) + record.dropShadowRadius
+            let inset = pointwiseMax(record.innerShadowOffset, -record.innerShadowOffset) + record.innerShadowRadius
+            let reach = pointwiseMax(SIMD2(repeating: radius), pointwiseMax(shadow, inset))
+            return EffectDraw(LightFunction.layerStyles, record, colors: colors(in: context), reach: CGSize(width: CGFloat(reach.x), height: CGFloat(reach.y)))
+        }
+
+        private func colors(in context: EffectContext) -> [SIMD4<Float>] {
             let glow = { (glow: Glow?, fallback: KeyPath<ThemeUniforms, SIMD4<Float>>) in context.resolveColor(glow?.color, fallback: fallback, opacity: min(max(glow?.opacity ?? 0, 0), 1)) }
             return [
                 glow(shadow?.blur, \.shadow), glow(inset?.blur, \.shadow), glow(outerGlow, \.accent), glow(innerGlow, \.primaryInk),
@@ -140,7 +147,7 @@ public enum LightingEffect: DrawnEffect {
             ]
         }
 
-        fileprivate func record(scale: Double = 1, taps: Int = 0) -> LayerStylesRecord {
+        private func record(scale: Double = 1, taps: Int = 0) -> LayerStylesRecord {
             let flags: LayerEffectFlags = [
                 shadow == nil ? [] : .dropShadow, inset == nil || insetMode == .satin ? [] : .innerShadow, inset == nil || insetMode == .shadow ? [] : .satin, outerGlow == nil ? [] : .outerGlow,
                 innerGlow == nil ? [] : .innerGlow, stroke == nil ? [] : .stroke, bevel == nil ? [] : .bevel
@@ -162,8 +169,8 @@ public enum LightingEffect: DrawnEffect {
             return length > 0 ? heading / length : .zero
         }
 
-        fileprivate func encode(
-            source: any MTLTexture, destination: any MTLTexture, scale: Double, context: EffectContext, session: ComputeEffectSession, into graph: inout PassGraph
+        public func encode(
+            source: any MTLTexture, image _: (any MTLTexture)?, destination: any MTLTexture, context: EffectContext, budget _: EffectBudget, session: ComputeEffectSession, into graph: inout PassGraph
         ) throws(RenderingError) {
             try destination.validateWrite(inputs: [source], device: graph.commandQueue.device)
             let (width, height) = (source.width, source.height)
@@ -185,169 +192,52 @@ public enum LightingEffect: DrawnEffect {
                 [
                     EffectLibrary.pass("edt_row_pass", textures: [source], buffers: [.value(edges), .buffer(offsets)], grid: lines(height)),
                     EffectLibrary.pass("edt_col_pass", textures: [field], buffers: [.value(edges), .buffer(offsets), .buffer(sites)], grid: lines(width)),
-                    EffectLibrary.pass("image_layer_styles", textures: [destination, source, field], buffers: [.value(record(scale: scale)), .array(palette), .value(formats)])
+                    EffectLibrary.pass("image_layer_styles", textures: [destination, source, field], buffers: [.value(record(scale: 1 / Double(context.pixelLength))), .array(palette), .value(formats)])
                 ], into: &graph, label: "Effects.LayerStyles")
         }
     }
 
-    case bloom(
-        thresholdStops: CGFloat? = nil, intensity: CGFloat = 0.12, radius: CGFloat = 0.5, knee: CGFloat = 0, tint: Color? = .white, falloff: CGFloat = 0.25, core: CGFloat = 1, from: Coverage = .whole)
-    case halation(
-        radius: CGFloat = 12.8 / 1080, strength: CGFloat = 0.24, threshold: Float = 0.65, knee: Float = 0.15, layers: SIMD3<Float> = SIMD3(1, 0.35, 0), tint: Color = .white, from: Coverage = .whole)
-    case lensFlare(
-        lightOrigin: UnitPoint = UnitPoint(x: 0.3, y: 0.4), intensity: CGFloat = 1, streakScale: CGFloat = 0.486 * 16 / 9, primaryTint: Color? = nil, ghostTint: Color? = nil,
-        ringWidth: CGFloat = 0.02 * 16 / 9, barFalloff: CGFloat = 2, ghostSpacing: CGFloat = 1.45, hotspotRadius: CGFloat = 0.03 * 16 / 9, barWidth: CGFloat = 0.004 * 16 / 9,
-        ringRadius: CGFloat = 1 / 2.1, ghostRadius: CGFloat = 0.03 * 16 / 9, ghostSoftness: CGFloat = 0.55, ghosts: Int = 7, iris: Aperture = Aperture(blades: 6, rotation: .degrees(60), roundness: 0),
-        seed: UInt32 = 0, appearance: FlareAppearance = FlareAppearance())
-    case godRays(
-        lightOrigin: UnitPoint = .center, density: CGFloat = 1, decay: CGFloat = 1, weight: CGFloat = 0.55, tint: Color? = .white, thresholdStops: CGFloat = CGFloat(log2(0.6)), falloff: CGFloat = 2,
-        from: Coverage = .whole)
-    case rimLight(width: CGFloat = 4, angle: Angle = .degrees(-45), intensity: CGFloat = 0.85, color: Color? = nil)
-    case layerStylesSDF(LayerStyles = .glowing)
-    case backlitIconTile(
-        cornerRadius: CGFloat = 14, glowFalloff: CGFloat = 10, glowStrength: CGFloat = 0.5, glowColor: Color? = nil, tileColor: Color? = nil, fill: CGFloat = 0.92, rounding: CGFloat = 0.42,
-        lighting: MaterialLighting = .init())
-    case ambientWash(
-        primaryColor: Color? = nil, secondaryColor: Color? = nil, speed: CGFloat = 0.5, intensity: CGFloat = 0.25, first: UnitPoint = .topLeading, second: UnitPoint = .bottomTrailing,
-        drift: CGFloat = 0.18, falloff: CGFloat = 2)
-    case radianceCascades(reach: CGFloat = 32, intensity: CGFloat = 0.65, emissionThreshold: CGFloat = 0.55, falloff: CGFloat = 0.08, probeSpacing: Int = 4, levels: Int = 2)
-    case indirectLighting(radius: CGFloat = 14, aoStrength: CGFloat = 0.45, bounceStrength: CGFloat = 0.35, falloff: CGFloat = 0.08, probeSpacing: Int = 4, levels: Int = 2)
+    // --- [EFFECTS]
 
-    public var drivers: EffectDriver {
-        switch self {
-        case .ambientWash(_, _, let speed, _, _, _, let drift, _): speed * drift != 0 ? .clock : []
-        case .lensFlare(_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, let appearance):
-            (appearance.followsPointer ? EffectDriver.hover : []).union(appearance.shimmerRate != 0 && appearance.starburst.gain > 0 ? .clock : [])
-        case .bloom(_, _, _, _, _, _, _, let coverage), .halation(_, _, _, _, _, _, let coverage), .godRays(_, _, _, _, _, _, _, let coverage): coverage.drivers
-        case .rimLight, .layerStylesSDF, .backlitIconTile, .radianceCascades, .indirectLighting: []
+    @MemberwiseInit(.public) public struct Bloom: DrawnEffect {
+        public var thresholdStops: CGFloat? = nil
+        public var intensity: CGFloat = 0.12
+        public var radius: CGFloat = 0.5
+        public var knee: CGFloat = 0
+        public var tint: Color? = .white
+        public var falloff: CGFloat = 0.25
+        public var core: CGFloat = 1
+        public var from: Coverage = .whole
+
+        public var drivers: EffectDriver { from.drivers }
+        public var authoredColors: Set<Color> { .stated(tint) }
+
+        private func emission(in context: EffectContext) -> LightSourceRecord {
+            LightingEffect.emission(thresholdStops.map { stops in Float(exp2(stops)) } ?? 0, knee: Float(knee), coverage: from, context: context)
         }
-    }
 
-    public var authoredColors: Set<Color> {
-        let colors: [Color?] =
-            switch self {
-            case .bloom(_, _, _, _, let tint, _, _, _), .godRays(_, _, _, _, let tint, _, _, _): [tint]
-            case .halation(_, _, _, _, _, let tint, _): [tint]
-            case .rimLight(_, _, _, let tint): [tint]
-            case .lensFlare(_, _, _, let first, let second, _, _, _, _, _, _, _, _, _, _, _, _): [first, second]
-            case .backlitIconTile(_, _, _, let first, let second, _, _, _), .ambientWash(let first, let second, _, _, _, _, _, _): [first, second]
-            case .layerStylesSDF(let styles): styles.authoredColors
-            case .radianceCascades, .indirectLighting: []
-            }
-        return Set(colors.compactMap(\.self))
-    }
-
-    private static func source(_ threshold: Float, knee: Float, coverage: Coverage, context: EffectContext, opacity: Float = 0) -> LightSourceRecord {
-        LightSourceRecord(coverage: coverage.record(at: context.time), threshold: max(threshold, 0), knee: min(max(knee, 0), max(threshold, 0)), opacity: opacity)
-    }
-
-    private static func shafts(
-        origin: UnitPoint, density: CGFloat, decay: CGFloat, weight: CGFloat, threshold: CGFloat, falloff: CGFloat, coverage: Coverage, context: EffectContext, budget: EffectBudget
-    ) -> GodRaysRecord {
-        GodRaysRecord(
-            source: source(Float(exp2(threshold)), knee: 0.1, coverage: coverage, context: context), origin: SIMD2(Float(origin.x), Float(origin.y)), density: Float(min(max(density, 0), 1.5)),
-            decay: Float(min(max(decay, 0.001), 1)), weight: Float(max(weight, 0)), falloff: Float(max(falloff, 0)), steps: UInt32(2 * (budget.maxBlurTaps + 4)))
-    }
-
-    // --- [DRAWING]
-
-    public func draw(in size: CGSize, context: EffectContext, budget: EffectBudget) -> EffectDraw {
-        let shortSide = Float(max(1, min(size.width, size.height)))
-        let square: (Float) -> CGSize = { side in CGSize(width: CGFloat(side), height: CGFloat(side)) }
-        switch self {
-        case .bloom(let threshold, let intensity, let radius, let knee, let tint, let falloff, let core, let coverage):
+        public func draw(in size: CGSize, context: EffectContext, budget: EffectBudget) -> EffectDraw {
             let record = BloomRecord(
-                source: Self.source(threshold.map { Float(exp2($0)) } ?? 0, knee: Float(knee), coverage: coverage, context: context), radius: max(Float(radius) * shortSide, 0),
-                intensity: Float(max(0, intensity)), taps: Float(budget.maxBlurTaps + 4), falloff: Float(min(max(0, falloff), 8)), core: Float(max(core, 0)))
-            return EffectDraw(LightFunction.bloom, record, colors: [context.resolveColor(tint, fallback: \.primaryInk)], images: [coverage.picture?.image], reach: square(record.radius))
-        case .halation(let radius, let strength, let threshold, let knee, let layers, let tint, let coverage):
-            let shares = pointwiseMin(pointwiseMax(layers, .zero), SIMD3(repeating: 1))
-            let record = HalationRecord(
-                source: Self.source(threshold, knee: knee, coverage: coverage, context: context), layers: SIMD4(shares.x, shares.y, shares.z, 0), radius: max(Float(radius) * shortSide, 0),
-                strength: Float(max(0, strength)), taps: Float(budget.maxBlurTaps + 4))
-            return EffectDraw(LightFunction.halation, record, colors: [context.resolveRGBA(tint)], images: [coverage.picture?.image], reach: square(record.radius * max(shares.x, shares.y, shares.z)))
-        case .lensFlare(
-            let lightOrigin, let intensity, let streakScale, let primaryTint, let ghostTint, let ringWidth, let barFalloff, let ghostSpacing, let hotspot, let barWidth, let ringRadius,
-            let ghostRadius, let ghostSoftness, let ghosts, let iris, let seed, let appearance):
-            let origin = appearance.followsPointer && context.interaction.isActive ? context.interaction.normalizedLocation : CGPoint(x: lightOrigin.x, y: lightOrigin.y)
-            let coatings = appearance.sampled
-            let direction = appearance.barDirection.radians
-            let record = LensFlareRecord(
-                iris: iris.record, origin: SIMD2(Float(origin.x), Float(origin.y)), barDirection: SIMD2(Float(cos(direction)), Float(sin(direction))), ghostSpan: appearance.ghostSpan,
-                spectra: coatings.spectra, intensity: Float(max(0, intensity)), hotspotRadius: Float(max(0, hotspot)), barLength: Float(max(0, streakScale)), barWidth: Float(max(0, barWidth)),
-                barFalloff: Float(max(0, barFalloff)), ringRadius: Float(max(0, ringRadius)), ringWidth: Float(max(0, ringWidth)), ghostSpacing: Float(max(0.01, ghostSpacing)),
-                ghostRadius: Float(max(0, ghostRadius)), ghostSoftness: Float(max(0, ghostSoftness)), ghosts: Int32(min(max(0, ghosts), 64)), seed: seed, hotspotGain: max(0, appearance.hotspot.gain),
-                starburstGain: max(0, appearance.starburst.gain), barGain: max(0, appearance.bar.gain), ringGain: max(0, appearance.ring.gain), ghostGain: max(0, appearance.ghosts.gain),
-                hotspotSoftness: max(0, appearance.hotspotSoftness), starburstLength: max(0, appearance.starburstLength), starburstDensity: max(0, appearance.starburstDensity),
-                starburstSharpness: max(0, appearance.starburstSharpness), shimmer: Float(context.time) * appearance.shimmerRate, ringMagnification: appearance.ringMagnification,
-                ghostVariation: min(max(0, appearance.ghostVariation), 1), fringe: appearance.fringe)
-            return EffectDraw(LightFunction.lensFlare, record, payload: Data(elements: coatings.colors), colors: [context.resolveRGBA(primaryTint ?? .white), context.resolveRGBA(ghostTint ?? .white)])
-        case .godRays(let origin, let density, let decay, let weight, let tint, let threshold, let falloff, let coverage):
-            let record = Self.shafts(origin: origin, density: density, decay: decay, weight: weight, threshold: threshold, falloff: falloff, coverage: coverage, context: context, budget: budget)
-            let span = CGFloat(record.density)
-            let reach = CGSize(width: size.width * max(abs(origin.x), abs(1 - origin.x)) * span, height: size.height * max(abs(origin.y), abs(1 - origin.y)) * span)
-            return EffectDraw(LightFunction.godRays, record, colors: [context.resolveColor(tint, fallback: \.primaryInk)], images: [coverage.picture?.image], reach: reach)
-        case .rimLight(let width, let angle, let intensity, let color):
-            let record = RimLightRecord(facing: SIMD2(Float(cos(angle.radians)), Float(sin(angle.radians))), width: Float(min(max(width, 1), 16)), intensity: Float(max(0, intensity)))
-            return EffectDraw(LightFunction.rimLight, record, colors: [context.resolveColor(color, fallback: \.primaryInk)], reach: square(record.width))
-        case .layerStylesSDF(let styles):
-            let record = styles.record(taps: budget.maxBlurTaps)
-            let radius = max(record.outerGlowRadius, record.innerGlowRadius, record.strokeWidth, record.bevelDepth)
-            let shadow = pointwiseMax(record.dropShadowOffset, -record.dropShadowOffset) + record.dropShadowRadius
-            let inset = pointwiseMax(record.innerShadowOffset, -record.innerShadowOffset) + record.innerShadowRadius
-            let reach = pointwiseMax(SIMD2(repeating: radius), pointwiseMax(shadow, inset))
-            return EffectDraw(LightFunction.layerStyles, record, colors: styles.colors(in: context), reach: CGSize(width: CGFloat(reach.x), height: CGFloat(reach.y)))
-        case .backlitIconTile(let cornerRadius, let falloff, let strength, let glowColor, let tileColor, let fill, let rounding, let lighting):
-            let record = BacklitTileRecord(
-                facing: LayerStyles.facing(lighting), radius: Float(max(0, cornerRadius)), falloff: Float(max(context.pixelLength, falloff)), strength: Float(max(0, strength)),
-                fill: Float(min(max(fill, 0), 1)), rounding: Float(min(max(rounding, 0), 1)))
-            return EffectDraw(LightFunction.backlitTile, record, colors: [context.resolveColor(glowColor, fallback: \.accent), context.resolveColor(tileColor, fallback: \.canvas)])
-        case .ambientWash(let primaryColor, let secondaryColor, let speed, let intensity, let first, let second, let drift, let falloff):
-            let phase = context.time * Double(speed)
-            let offset = SIMD2(Float(sin(phase)), Float(cos(phase * 0.7))) * Float(drift)
-            let record = AmbientWashRecord(
-                first: SIMD2(Float(first.x), Float(first.y)) + offset, second: SIMD2(Float(second.x), Float(second.y)) - offset, falloff: Float(max(0, falloff)),
-                opacity: Float(min(max(intensity, 0), 1)))
-            return EffectDraw(LightFunction.ambientWash, record, colors: [context.resolveColor(primaryColor, fallback: \.accent), context.resolveColor(secondaryColor, fallback: \.surface)])
-        case .radianceCascades(let reach, let intensity, let threshold, let falloff, let spacing, let levels):
-            let extent = max(Float(reach), 0)
-            let rays = 1 << (2 * min(max(1, levels), 6))
-            let steps = min(Float(max(1, budget.maxBlurTaps)), max(1, (extent / Float(max(1, spacing))).rounded(.up)))
-            let record = RadianceRecord(
-                reach: extent, intensity: Float(max(0, intensity)), threshold: Float(max(threshold, 0)), falloff: Float(max(0, falloff)), rays: UInt32(min(rays, budget.maxBlurTaps + 4)),
-                steps: UInt32(steps))
-            return EffectDraw(LightFunction.radiance, record, reach: square(record.reach))
-        case .indirectLighting(let radius, let occlusion, let bounce, let falloff, _, _):
-            let record = IndirectLightRecord(radius: max(Float(radius), 0), occlusion: Float(min(max(occlusion, 0), 1)), bounce: Float(max(0, bounce)), falloff: Float(max(0, falloff)))
-            return EffectDraw(LightFunction.indirectLight, record, reach: square(record.radius))
+                source: emission(in: context), radius: max(Float(radius) * size.shortSide, 0), intensity: Float(max(0, intensity)), taps: Float(budget.maxBlurTaps + 4),
+                falloff: Float(min(max(0, falloff), 8)), core: Float(max(core, 0)))
+            return EffectDraw(LightFunction.bloom, record, colors: [context.resolveColor(tint, fallback: \.primaryInk)], images: [from.picture(in: size)?.image], reach: .square(record.radius))
         }
-    }
 
-    // --- [ENCODING]
-
-    public func encode(
-        source: any MTLTexture, image mask: (any MTLTexture)?, destination: any MTLTexture, context: EffectContext, budget: EffectBudget, session: ComputeEffectSession, into graph: inout PassGraph
-    ) throws(RenderingError) {
-        switch self {
-        case .layerStylesSDF(let styles): try styles.encode(source: source, destination: destination, scale: 1 / Double(context.pixelLength), context: context, session: session, into: &graph)
-        case .rimLight(let width, let angle, let intensity, let color):
-            let direction = SIMD3(Float(cos(angle.radians)), Float(sin(angle.radians)), 0)
-            let styles = LayerStyles(bevel: .init(depth: width, highlight: color, shade: .clear, opacity: intensity), lighting: .init(lights: [.init(direction: direction, intensity: 1)]))
-            try styles.encode(source: source, destination: destination, scale: 1 / Double(context.pixelLength), context: context, session: session, into: &graph)
-        case .bloom(let threshold, let intensity, let radius, let knee, let tint, let falloff, let core, let coverage):
+        public func encode(
+            source: any MTLTexture, image: (any MTLTexture)?, destination: any MTLTexture, context: EffectContext, budget _: EffectBudget, session: ComputeEffectSession, into graph: inout PassGraph
+        ) throws(RenderingError) {
             let support = Double(radius) * Double(min(source.width, source.height))
             let extent = Double(max(source.width, source.height))
             let octaves = support.isFinite ? max(0, log2(min(max(1, support), extent)) - 1) : 0
             let levels = Int(ceil(octaves))
             let outermostWeight = levels == 1 ? 1 : Float(1 + octaves - Double(levels))
-            let selected = Self.source(threshold.map { Float(exp2($0)) } ?? 0, knee: Float(knee), coverage: coverage, context: context)
             let color = EffectContext.convertLinearDisplayP3(context.resolveColor(tint, fallback: \.primaryInk), to: .extendedLinearSRGB)
-            try RenderingError.require(coverage.picture == nil || mask != nil, .requiredInput)
+            try RenderingError.require(!from.readsPicture || image != nil, .requiredInput)
             switch (levels, intensity, color.w) {
             case (...0, _, _), (_, ...0, _), (_, _, ...0): try EffectDraw.unchanged.encode(source: source, destination: destination, context: context, into: &graph)
             default:
-                try spread(
-                    source: source, mask: mask, selection: selected, destination: destination, intensity: Float(Double(intensity) * min(1, octaves)), core: 1, occlusion: 0,
+                try LightingEffect.spread(
+                    source: source, mask: image, selection: emission(in: context), destination: destination, intensity: Float(Double(intensity) * min(1, octaves)), core: 1, occlusion: 0,
                     tint: SIMD4(1, 1, 1, color.w), context: context, session: session, into: &graph
                 ) { input, output, graph throws(RenderingError) in
                     try graph.encode(
@@ -357,85 +247,306 @@ public enum LightingEffect: DrawnEffect {
                     return (output, nil, nil)
                 }
             }
-        case .halation(let radius, let strength, _, _, let layers, _, let coverage) where radius <= 0 || strength <= 0 || max(layers.x, layers.y, layers.z) <= 0:
-            try RenderingError.require(coverage.picture == nil || mask != nil, .requiredInput)
-            try EffectDraw.unchanged.encode(source: source, destination: destination, context: context, into: &graph)
-        case .halation(let radius, let strength, let threshold, let knee, let layers, let tint, let coverage):
-            let shares = pointwiseMin(pointwiseMax(layers, .zero), SIMD3(repeating: 1))
-            let selected = Self.source(threshold, knee: knee, coverage: coverage, context: context)
-            try RenderingError.require(coverage.picture == nil || mask != nil, .requiredInput)
-            try spread(
-                source: source, mask: mask, selection: selected, destination: destination, intensity: Float(max(0, strength)), core: 0, occlusion: 0,
-                tint: context.resolveLinearSRGB(tint) * SIMD4(shares.x, shares.y, shares.z, 1), context: context, session: session, into: &graph
-            ) { input, output, graph throws(RenderingError) in
-                let unique = Set([shares.x, shares.y, shares.z].filter { $0 > 0 }).sorted()
-                let additional = try session.resources(of: HalationRecord.self, for: (source.width, source.height, unique.count), in: graph) { allocator throws(RenderingError) in
-                    try unique.dropFirst().map { _ throws(RenderingError) in try allocator.texture(width: source.width, height: source.height, pixelFormat: .rgba16Float, label: "Halation.Layer") }
-                }
-                let shortSide = CGFloat(min(source.width, source.height)) * context.pixelLength
-                let layers = try zip(unique, [output] + additional).map { share, target throws(RenderingError) in
-                    let radius = max(0, radius) * shortSide * CGFloat(share)
-                    let sigma = Double(radius) / (3 * Double(context.pixelLength))
-                    let window = ceil(4 * sigma)
-                    switch window {
-                    case 0: try graph.encode(.copy(from: input, to: target))
-                    case 1... where window <= Double(2 * budget.maxBlurTaps):
-                        let reach = Int(window)
-                        let weights = (-reach...reach).map { offset in
-                            let distance = Double(offset) / sigma
-                            return exp(-0.5 * distance * distance)
+        }
+    }
+
+    @MemberwiseInit(.public) public struct Halation: DrawnEffect {
+        public var radius: CGFloat = 12.8 / 1080
+        public var strength: CGFloat = 0.24
+        public var threshold: Float = 0.65
+        public var knee: Float = 0.15
+        public var layers: SIMD3<Float> = SIMD3(1, 0.35, 0)
+        public var tint: Color = .white
+        public var from: Coverage = .whole
+
+        public var drivers: EffectDriver { from.drivers }
+        public var authoredColors: Set<Color> { [tint] }
+
+        private var shares: SIMD3<Float> { pointwiseMin(pointwiseMax(layers, .zero), SIMD3(repeating: 1)) }
+
+        private func emission(in context: EffectContext) -> LightSourceRecord { LightingEffect.emission(threshold, knee: knee, coverage: from, context: context) }
+
+        public func draw(in size: CGSize, context: EffectContext, budget: EffectBudget) -> EffectDraw {
+            let shares = shares
+            let record = HalationRecord(
+                source: emission(in: context), layers: SIMD4(shares, 0), radius: max(Float(radius) * size.shortSide, 0), strength: Float(max(0, strength)), taps: Float(budget.maxBlurTaps + 4))
+            return EffectDraw(LightFunction.halation, record, colors: [context.resolveRGBA(tint)], images: [from.picture(in: size)?.image], reach: .square(record.radius * shares.max()))
+        }
+
+        public func encode(
+            source: any MTLTexture, image: (any MTLTexture)?, destination: any MTLTexture, context: EffectContext, budget: EffectBudget, session: ComputeEffectSession, into graph: inout PassGraph
+        ) throws(RenderingError) {
+            let shares = shares
+            try RenderingError.require(!from.readsPicture || image != nil, .requiredInput)
+            switch radius > 0 && strength > 0 && shares.max() > 0 {
+            case false: try EffectDraw.unchanged.encode(source: source, destination: destination, context: context, into: &graph)
+            case true:
+                try LightingEffect.spread(
+                    source: source, mask: image, selection: emission(in: context), destination: destination, intensity: Float(strength), core: 0, occlusion: 0,
+                    tint: context.resolveLinearSRGB(tint) * SIMD4(shares, 1), context: context, session: session, into: &graph
+                ) { input, output, graph throws(RenderingError) in
+                    let unique = Set([shares.x, shares.y, shares.z].filter { $0 > 0 }).sorted()
+                    let additional = try session.resources(of: HalationRecord.self, for: (source.width, source.height, unique.count), in: graph) { allocator throws(RenderingError) in
+                        try unique.dropFirst().map { _ throws(RenderingError) in
+                            try allocator.texture(width: source.width, height: source.height, pixelFormat: .rgba16Float, label: "Halation.Layer")
                         }
-                        let total = weights.reduce(0, +)
-                        let across = try ImageConvolution(size: SIMD2(Int32(2 * reach + 1), 1), weights: weights.map { Float($0 / total) })
-                        let down = try across.transposed
-                        let intermediate = try session.resources(of: ImageConvolution.self, for: (input.width, input.height), in: graph) { allocator throws(RenderingError) in
-                            try allocator.texture(width: input.width, height: input.height, pixelFormat: .rgba16Float, label: "Halation.Horizontal")
-                        }
-                        try graph.encode([across.pass(from: input, into: intermediate), down.pass(from: intermediate, into: target)])
-                    default:
-                        let blur = BlurEffect.gaussian(radius: radius, sigma: radius / 3, edge: .clamp)
-                        try blur.encode(
-                            source: input, destination: target, context: context.withTime(context.time, destination: .extendedLinearSRGB), budget: budget, session: session.instance(share),
-                            into: &graph)
                     }
-                    return (share, target)
+                    let widest = radius * CGFloat(min(source.width, source.height)) * context.pixelLength
+                    let layers = try zip(unique, [output] + additional).map { share, target throws(RenderingError) in
+                        try blur(input, into: target, radius: widest * CGFloat(share), share: share, context: context, budget: budget, session: session, graph: &graph)
+                        return (share, target)
+                    }
+                    let plane = Dictionary(uniqueKeysWithValues: layers)
+                    return (plane[shares.x] ?? input, plane[shares.y] ?? input, plane[shares.z] ?? input)
                 }
-                let plane = Dictionary(uniqueKeysWithValues: layers)
-                return (plane[shares.x] ?? input, plane[shares.y] ?? input, plane[shares.z] ?? input)
             }
-        case .radianceCascades(let reach, let intensity, let threshold, let falloff, let spacing, let levels):
-            try illuminate(
-                source: source, destination: destination, reach: reach, gain: intensity, threshold: threshold, occlusion: 0, falloff: falloff, spacing: spacing, levels: levels, context: context,
-                budget: budget, session: session, into: &graph)
-        case .indirectLighting(let radius, let occlusion, let bounce, let falloff, let spacing, let levels):
-            try illuminate(
-                source: source, destination: destination, reach: radius, gain: bounce, threshold: 0, occlusion: occlusion, falloff: falloff, spacing: spacing, levels: levels, context: context,
-                budget: budget, session: session, into: &graph)
-        case .godRays(let origin, let density, let decay, let weight, let tint, let threshold, let falloff, let coverage):
-            try RenderingError.require(coverage.picture == nil || mask != nil, .requiredInput)
+        }
+
+        private func blur(
+            _ input: any MTLTexture, into target: any MTLTexture, radius: CGFloat, share: Float, context: EffectContext, budget: EffectBudget, session: ComputeEffectSession,
+            graph: inout PassGraph
+        ) throws(RenderingError) {
+            let sigma = Double(radius) / (3 * Double(context.pixelLength))
+            let window = ceil(4 * sigma)
+            switch window {
+            case 0: try graph.encode(.copy(from: input, to: target))
+            case 1... where window <= Double(2 * budget.maxBlurTaps):
+                let reach = Int(window)
+                let weights = (-reach...reach).map { offset in
+                    let distance = Double(offset) / sigma
+                    return exp(-0.5 * distance * distance)
+                }
+                let total = weights.reduce(0, +)
+                let across = try ImageConvolution(size: SIMD2(Int32(2 * reach + 1), 1), weights: weights.map { Float($0 / total) })
+                let down = try across.transposed
+                let intermediate = try session.resources(of: ImageConvolution.self, for: (input.width, input.height), in: graph) { allocator throws(RenderingError) in
+                    try allocator.texture(width: input.width, height: input.height, pixelFormat: .rgba16Float, label: "Halation.Horizontal")
+                }
+                try graph.encode([across.pass(from: input, into: intermediate), down.pass(from: intermediate, into: target)])
+            default:
+                try BlurEffect.Gaussian(radius: radius, sigma: radius / 3, edge: .clamp).encode(
+                    source: input, destination: target, context: context.withTime(context.time, destination: .extendedLinearSRGB), budget: budget, session: session.instance(share), into: &graph)
+            }
+        }
+    }
+
+    @MemberwiseInit(.public) public struct LensFlare: DrawnEffect {
+        public var lightOrigin: UnitPoint = UnitPoint(x: 0.3, y: 0.4)
+        public var intensity: CGFloat = 1
+        public var streakScale: CGFloat = 0.486 * 16 / 9
+        public var primaryTint: Color? = nil
+        public var ghostTint: Color? = nil
+        public var ringWidth: CGFloat = 0.02 * 16 / 9
+        public var barFalloff: CGFloat = 2
+        public var ghostSpacing: CGFloat = 1.45
+        public var hotspotRadius: CGFloat = 0.03 * 16 / 9
+        public var barWidth: CGFloat = 0.004 * 16 / 9
+        public var ringRadius: CGFloat = 1 / 2.1
+        public var ghostRadius: CGFloat = 0.03 * 16 / 9
+        public var ghostSoftness: CGFloat = 0.55
+        public var ghosts: Int = 7
+        public var iris: Aperture = Aperture(blades: 6, rotation: .degrees(60), roundness: 0)
+        public var seed: UInt32 = 0
+        public var appearance: FlareAppearance = FlareAppearance()
+
+        public var drivers: EffectDriver {
+            (appearance.followsPointer ? EffectDriver.hover : []).union(appearance.shimmerRate != 0 && appearance.starburst.gain > 0 ? .clock : [])
+        }
+        public var authoredColors: Set<Color> { .stated(primaryTint, ghostTint) }
+
+        public func draw(in _: CGSize, context: EffectContext, budget _: EffectBudget) -> EffectDraw {
+            let origin = appearance.followsPointer ? context.interaction.location(resting: lightOrigin) : lightOrigin
+            let coatings = appearance.sampled
+            let direction = appearance.barDirection.radians
+            let record = LensFlareRecord(
+                iris: iris.record, origin: SIMD2(Float(origin.x), Float(origin.y)), barDirection: SIMD2(Float(cos(direction)), Float(sin(direction))), ghostSpan: appearance.ghostSpan,
+                spectra: coatings.spectra, intensity: Float(max(0, intensity)), hotspotRadius: Float(max(0, hotspotRadius)), barLength: Float(max(0, streakScale)), barWidth: Float(max(0, barWidth)),
+                barFalloff: Float(max(0, barFalloff)), ringRadius: Float(max(0, ringRadius)), ringWidth: Float(max(0, ringWidth)), ghostSpacing: Float(max(0.01, ghostSpacing)),
+                ghostRadius: Float(max(0, ghostRadius)), ghostSoftness: Float(max(0, ghostSoftness)), ghosts: Int32(min(max(0, ghosts), 64)), seed: seed, hotspotGain: max(0, appearance.hotspot.gain),
+                starburstGain: max(0, appearance.starburst.gain), barGain: max(0, appearance.bar.gain), ringGain: max(0, appearance.ring.gain), ghostGain: max(0, appearance.ghosts.gain),
+                hotspotSoftness: max(0, appearance.hotspotSoftness), starburstLength: max(0, appearance.starburstLength), starburstDensity: max(0, appearance.starburstDensity),
+                starburstSharpness: max(0, appearance.starburstSharpness), shimmer: Float(context.time) * appearance.shimmerRate, ringMagnification: appearance.ringMagnification,
+                ghostVariation: min(max(0, appearance.ghostVariation), 1), fringe: appearance.fringe)
+            return EffectDraw(LightFunction.lensFlare, record, payload: Data(elements: coatings.colors), colors: [context.resolveRGBA(primaryTint ?? .white), context.resolveRGBA(ghostTint ?? .white)])
+        }
+    }
+
+    @MemberwiseInit(.public) public struct GodRays: DrawnEffect {
+        public var lightOrigin: UnitPoint = .center
+        public var density: CGFloat = 1
+        public var decay: CGFloat = 1
+        public var weight: CGFloat = 0.55
+        public var tint: Color? = .white
+        public var thresholdStops: CGFloat = CGFloat(log2(0.6))
+        public var falloff: CGFloat = 2
+        public var from: Coverage = .whole
+
+        public var drivers: EffectDriver { from.drivers }
+        public var authoredColors: Set<Color> { .stated(tint) }
+
+        private func record(in context: EffectContext, budget: EffectBudget) -> GodRaysRecord {
+            GodRaysRecord(
+                source: LightingEffect.emission(Float(exp2(thresholdStops)), knee: 0.1, coverage: from, context: context), origin: SIMD2(Float(lightOrigin.x), Float(lightOrigin.y)),
+                density: Float(min(max(density, 0), 1.5)), decay: Float(min(max(decay, 0.001), 1)), weight: Float(max(weight, 0)), falloff: Float(max(falloff, 0)),
+                steps: UInt32(2 * (budget.maxBlurTaps + 4)))
+        }
+
+        public func draw(in size: CGSize, context: EffectContext, budget: EffectBudget) -> EffectDraw {
+            let record = record(in: context, budget: budget)
+            let span = CGFloat(record.density)
+            let reach = CGSize(
+                width: size.width * max(abs(lightOrigin.x), abs(1 - lightOrigin.x)) * span, height: size.height * max(abs(lightOrigin.y), abs(1 - lightOrigin.y)) * span)
+            return EffectDraw(LightFunction.godRays, record, colors: [context.resolveColor(tint, fallback: \.primaryInk)], images: [from.picture(in: size)?.image], reach: reach)
+        }
+
+        public func encode(
+            source: any MTLTexture, image: (any MTLTexture)?, destination: any MTLTexture, context: EffectContext, budget: EffectBudget, session: ComputeEffectSession, into graph: inout PassGraph
+        ) throws(RenderingError) {
+            try RenderingError.require(!from.readsPicture || image != nil, .requiredInput)
             try destination.validateWrite(inputs: [source], device: graph.commandQueue.device)
-            let record = Self.shafts(origin: origin, density: density, decay: decay, weight: weight, threshold: threshold, falloff: falloff, coverage: coverage, context: context, budget: budget)
+            let record = record(in: context, budget: budget)
             let color = EffectContext.convertLinearDisplayP3(context.resolveColor(tint, fallback: \.primaryInk), to: .extendedLinearSRGB)
             switch (record.weight, color.w) {
             case (...0, _), (_, ...0): try EffectDraw.unchanged.encode(source: source, destination: destination, context: context, into: &graph)
             default:
-                let selected = try Self.extracted(source, mask: mask, selection: record.source, context: context, session: session, into: &graph)
+                let selected = try LightingEffect.extracted(source, mask: image, selection: record.source, context: context, session: session, into: &graph)
                 let encodings = (context.destination.stored(in: source.pixelFormat).displayEncoding, context.destination.stored(in: destination.pixelFormat).displayEncoding)
                 let pass = EffectLibrary.pass("lighting_shafts", textures: [destination, source, selected], buffers: [.value(record), .value(encodings.0), .value(encodings.1), .value(color)])
                 try EffectLibrary.encode([pass], into: &graph, label: "Effects.LightRays")
             }
-        case .lensFlare, .backlitIconTile, .ambientWash:
-            try draw(in: context.size(of: destination), context: context, budget: budget).encode(source: source, destination: destination, context: context, into: &graph, image: mask)
         }
     }
 
-    private func spread(
+    @MemberwiseInit(.public) public struct RimLight: DrawnEffect {
+        public var width: CGFloat = 4
+        public var angle: Angle = .degrees(-45)
+        public var intensity: CGFloat = 0.85
+        public var color: Color? = nil
+
+        public var authoredColors: Set<Color> { .stated(color) }
+
+        private var facing: SIMD2<Float> { SIMD2(Float(cos(angle.radians)), Float(sin(angle.radians))) }
+
+        public func draw(in _: CGSize, context: EffectContext, budget _: EffectBudget) -> EffectDraw {
+            let record = RimLightRecord(facing: facing, width: Float(min(max(width, 1), 16)), intensity: Float(max(0, intensity)))
+            return EffectDraw(LightFunction.rimLight, record, colors: [context.resolveColor(color, fallback: \.primaryInk)], reach: .square(record.width))
+        }
+
+        public func encode(
+            source: any MTLTexture, image: (any MTLTexture)?, destination: any MTLTexture, context: EffectContext, budget: EffectBudget, session: ComputeEffectSession, into graph: inout PassGraph
+        ) throws(RenderingError) {
+            let bevel = LayerStyles.Bevel(depth: width, highlight: color, shade: .clear, opacity: intensity)
+            try LayerStyles(bevel: bevel, lighting: .init(lights: [.init(direction: SIMD3(facing, 0), intensity: 1)])).encode(
+                source: source, image: image, destination: destination, context: context, budget: budget, session: session, into: &graph)
+        }
+    }
+
+    @MemberwiseInit(.public) public struct BacklitIconTile: DrawnEffect {
+        public var cornerRadius: CGFloat = 14
+        public var glowFalloff: CGFloat = 10
+        public var glowStrength: CGFloat = 0.5
+        public var glowColor: Color? = nil
+        public var tileColor: Color? = nil
+        public var fill: CGFloat = 0.92
+        public var rounding: CGFloat = 0.42
+        public var lighting: MaterialLighting = .init()
+
+        public var authoredColors: Set<Color> { .stated(glowColor, tileColor) }
+
+        public func draw(in _: CGSize, context: EffectContext, budget _: EffectBudget) -> EffectDraw {
+            let record = BacklitTileRecord(
+                facing: LayerStyles.facing(lighting), radius: Float(max(0, cornerRadius)), falloff: Float(max(context.pixelLength, glowFalloff)), strength: Float(max(0, glowStrength)),
+                fill: Float(min(max(fill, 0), 1)), rounding: Float(min(max(rounding, 0), 1)))
+            return EffectDraw(LightFunction.backlitTile, record, colors: [context.resolveColor(glowColor, fallback: \.accent), context.resolveColor(tileColor, fallback: \.canvas)])
+        }
+    }
+
+    @MemberwiseInit(.public) public struct AmbientWash: DrawnEffect {
+        public var primaryColor: Color? = nil
+        public var secondaryColor: Color? = nil
+        public var speed: CGFloat = 0.5
+        public var intensity: CGFloat = 0.25
+        public var first: UnitPoint = .topLeading
+        public var second: UnitPoint = .bottomTrailing
+        public var drift: CGFloat = 0.18
+        public var falloff: CGFloat = 2
+
+        public var drivers: EffectDriver { speed * drift != 0 ? .clock : [] }
+        public var authoredColors: Set<Color> { .stated(primaryColor, secondaryColor) }
+
+        public func draw(in _: CGSize, context: EffectContext, budget _: EffectBudget) -> EffectDraw {
+            let phase = context.time * Double(speed)
+            let offset = SIMD2(Float(sin(phase)), Float(cos(phase * 0.7))) * Float(drift)
+            let record = AmbientWashRecord(
+                first: SIMD2(Float(first.x), Float(first.y)) + offset, second: SIMD2(Float(second.x), Float(second.y)) - offset, falloff: Float(max(0, falloff)),
+                opacity: Float(min(max(intensity, 0), 1)))
+            return EffectDraw(LightFunction.ambientWash, record, colors: [context.resolveColor(primaryColor, fallback: \.accent), context.resolveColor(secondaryColor, fallback: \.surface)])
+        }
+    }
+
+    @MemberwiseInit(.public) public struct RadianceCascades: DrawnEffect {
+        public var reach: CGFloat = 32
+        public var intensity: CGFloat = 0.65
+        public var emissionThreshold: CGFloat = 0.55
+        public var falloff: CGFloat = 0.08
+        public var probeSpacing: Int = 4
+        public var levels: Int = 2
+
+        public func draw(in _: CGSize, context _: EffectContext, budget: EffectBudget) -> EffectDraw {
+            let extent = max(Float(reach), 0)
+            let rays = 1 << (2 * min(max(1, levels), 6))
+            let steps = min(Float(max(1, budget.maxBlurTaps)), max(1, (extent / Float(max(1, probeSpacing))).rounded(.up)))
+            let record = RadianceRecord(
+                reach: extent, intensity: Float(max(0, intensity)), threshold: Float(max(emissionThreshold, 0)), falloff: Float(max(0, falloff)), rays: UInt32(min(rays, budget.maxBlurTaps + 4)),
+                steps: UInt32(steps))
+            return EffectDraw(LightFunction.radiance, record, reach: .square(record.reach))
+        }
+
+        public func encode(
+            source: any MTLTexture, image _: (any MTLTexture)?, destination: any MTLTexture, context: EffectContext, budget: EffectBudget, session: ComputeEffectSession, into graph: inout PassGraph
+        ) throws(RenderingError) {
+            try LightingEffect.illuminate(
+                source: source, destination: destination, reach: reach, gain: intensity, threshold: emissionThreshold, occlusion: 0, falloff: falloff, spacing: probeSpacing, levels: levels,
+                context: context, budget: budget, session: session, into: &graph)
+        }
+    }
+
+    @MemberwiseInit(.public) public struct IndirectLighting: DrawnEffect {
+        public var radius: CGFloat = 14
+        public var aoStrength: CGFloat = 0.45
+        public var bounceStrength: CGFloat = 0.35
+        public var falloff: CGFloat = 0.08
+        public var probeSpacing: Int = 4
+        public var levels: Int = 2
+
+        public func draw(in _: CGSize, context _: EffectContext, budget _: EffectBudget) -> EffectDraw {
+            let record = IndirectLightRecord(
+                radius: max(Float(radius), 0), occlusion: Float(min(max(aoStrength, 0), 1)), bounce: Float(max(0, bounceStrength)), falloff: Float(max(0, falloff)))
+            return EffectDraw(LightFunction.indirectLight, record, reach: .square(record.radius))
+        }
+
+        public func encode(
+            source: any MTLTexture, image _: (any MTLTexture)?, destination: any MTLTexture, context: EffectContext, budget: EffectBudget, session: ComputeEffectSession, into graph: inout PassGraph
+        ) throws(RenderingError) {
+            try LightingEffect.illuminate(
+                source: source, destination: destination, reach: radius, gain: bounceStrength, threshold: 0, occlusion: aoStrength, falloff: falloff, spacing: probeSpacing, levels: levels,
+                context: context, budget: budget, session: session, into: &graph)
+        }
+    }
+
+    // --- [ENCODING]
+
+    fileprivate static func emission(_ threshold: Float, knee: Float, coverage: Coverage, context: EffectContext, opacity: Float = 0) -> LightSourceRecord {
+        LightSourceRecord(coverage: coverage.record(at: context.time), threshold: max(threshold, 0), knee: min(max(knee, 0), max(threshold, 0)), opacity: opacity)
+    }
+
+    fileprivate static func spread(
         source: any MTLTexture, mask: (any MTLTexture)?, selection: LightSourceRecord, destination: any MTLTexture, intensity: Float, core: Float, occlusion: Float, tint: SIMD4<Float>,
         context: EffectContext, session: ComputeEffectSession, into graph: inout PassGraph,
         filtering: (any MTLTexture, any MTLTexture, inout PassGraph) throws(RenderingError) -> (first: any MTLTexture, green: (any MTLTexture)?, blue: (any MTLTexture)?)
     ) throws(RenderingError) {
         try destination.validateWrite(inputs: [source], device: graph.commandQueue.device)
-        let selected = try Self.extracted(source, mask: mask, selection: selection, context: context, session: session, into: &graph)
+        let selected = try extracted(source, mask: mask, selection: selection, context: context, session: session, into: &graph)
         let glow = try session.resources(of: LightJoinRecord.self, for: (source.width, source.height), in: graph) { allocator throws(RenderingError) in
             try allocator.texture(width: source.width, height: source.height, pixelFormat: .rgba16Float, label: "Light.Spread")
         }
@@ -447,7 +558,7 @@ public enum LightingEffect: DrawnEffect {
             [EffectLibrary.pass("lighting_join", textures: [destination, source, layers.first, selected, layers.green, layers.blue], buffers: [.value(join), .value(tint)])], into: &graph)
     }
 
-    private static func extracted(
+    fileprivate static func extracted(
         _ source: any MTLTexture, mask: (any MTLTexture)?, selection: LightSourceRecord, context: EffectContext, session: ComputeEffectSession, into graph: inout PassGraph
     ) throws(RenderingError) -> any MTLTexture {
         let selected = try session.resources(of: LightSourceRecord.self, for: (source.width, source.height), in: graph) { allocator throws(RenderingError) in
@@ -460,14 +571,14 @@ public enum LightingEffect: DrawnEffect {
         return selected
     }
 
-    private func illuminate(
+    fileprivate static func illuminate(
         source: any MTLTexture, destination: any MTLTexture, reach: CGFloat, gain: CGFloat, threshold: CGFloat, occlusion: CGFloat, falloff: CGFloat, spacing: Int, levels: Int, context: EffectContext,
         budget: EffectBudget, session: ComputeEffectSession, into graph: inout PassGraph
     ) throws(RenderingError) {
         let count = min(max(1, levels), 6)
         let range = Float(max(reach, context.pixelLength) / context.pixelLength)
         let interval = max(range, 1) * 3 / Float((1 << (count * 2)) - 1)
-        let selection = Self.source(Float(max(threshold, 0)), knee: 0.25, coverage: .whole, context: context, opacity: 1)
+        let selection = emission(Float(max(threshold, 0)), knee: 0.25, coverage: .whole, context: context, opacity: 1)
         try spread(
             source: source, mask: nil, selection: selection, destination: destination, intensity: Float(max(gain, 0)), core: 0, occlusion: Float(min(max(occlusion, 0), 1)), tint: SIMD4(repeating: 1),
             context: context, session: session, into: &graph
@@ -478,3 +589,18 @@ public enum LightingEffect: DrawnEffect {
         }
     }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension CGSize { fileprivate var shortSide: Float { Float(max(1, min(width, height))) } }
+
+extension SurfaceEffect where Self == LightingEffect.Bloom { public static var bloom: Self { Self() } }
+extension SurfaceEffect where Self == LightingEffect.Halation { public static var halation: Self { Self() } }
+extension SurfaceEffect where Self == LightingEffect.LensFlare { public static var lensFlare: Self { Self() } }
+extension SurfaceEffect where Self == LightingEffect.GodRays { public static var godRays: Self { Self() } }
+extension SurfaceEffect where Self == LightingEffect.RimLight { public static var rimLight: Self { Self() } }
+extension SurfaceEffect where Self == LightingEffect.LayerStyles { public static var glowing: Self { Self(outerGlow: .init(radius: 6, opacity: 0.65), innerGlow: .init(radius: 6, opacity: 0.25)) } }
+extension SurfaceEffect where Self == LightingEffect.BacklitIconTile { public static var backlitIconTile: Self { Self() } }
+extension SurfaceEffect where Self == LightingEffect.AmbientWash { public static var ambientWash: Self { Self() } }
+extension SurfaceEffect where Self == LightingEffect.RadianceCascades { public static var radianceCascades: Self { Self() } }
+extension SurfaceEffect where Self == LightingEffect.IndirectLighting { public static var indirectLighting: Self { Self() } }

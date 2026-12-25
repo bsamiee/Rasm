@@ -30,21 +30,11 @@ private struct LiquidRow: Sendable {
     static let all: [Self] = [Self(particles: 1_024, cellSize: 8), Self(particles: 4_096, cellSize: 8), Self(particles: 4_096, cellSize: 16)]
 }
 
-private let blurs: [(name: String, blur: BlurEffect)] = [
-    ("gaussian", .gaussian(radius: 4)), ("gaussian", .gaussian(radius: 16)), ("dualKawase", .dualKawase(radius: 24, passes: 2)), ("dualKawase", .dualKawase(radius: 24, passes: 4)),
-    ("progressive", .progressive(radius: Varying(24, follows: .linear(start: .top, end: .bottom)))), ("backdrop", .backdrop(radius: 28)), ("directional", .directional(strength: 20)),
-    ("spectralRainbow", .spectralRainbow(spread: 12))
+private let blurs: [(name: String, scale: String, blur: any DrawnEffect)] = [
+    ("gaussian", "r4", BlurEffect.Gaussian(radius: 4)), ("gaussian", "r16", BlurEffect.Gaussian(radius: 16)), ("dualKawase", "p2", BlurEffect.DualKawase(radius: 24, passes: 2)),
+    ("dualKawase", "p4", BlurEffect.DualKawase(radius: 24, passes: 4)), ("progressive", "r24", BlurEffect.Progressive(radius: Varying(24, follows: .linear(start: .top, end: .bottom)))),
+    ("backdrop", "r28", BlurEffect.Backdrop(radius: 28)), ("directional", "s20", BlurEffect.Directional(strength: 20)), ("spectralRainbow", "s12", BlurEffect.SpectralRainbow(spread: 12))
 ]
-
-private func blurScale(_ blur: BlurEffect) -> String {
-    switch blur {
-    case .dualKawase(_, _, let passes, _): "p\(passes)"
-    case .gaussian(let radius, _, _, _), .backdrop(let radius, _, _, _, _, _): "r\(Int(radius))"
-    case .progressive(let radius, _): "r\(Int(radius.value))"
-    case .directional(_, let strength, _, _, _, _): "s\(Int(strength))"
-    case .spectralRainbow(let spread, _, _): "s\(Int(spread))"
-    }
-}
 
 private let glasses: KeyValuePairs<[String: String], any DrawnEffect> = [
     ["variant": "clearGlass", "frost": "0"]: GlassEffect.Clear(refraction: .dome(material: .flint), frost: 0),
@@ -59,9 +49,10 @@ private let liquids: KeyValuePairs<String, any DrawnEffect> = [
     "volumetricJelly": LiquidDynamicsEffect.Jelly(), "waterCaustics": LiquidDynamicsEffect.Caustics()
 ]
 
-private let lights: KeyValuePairs<String, LightingEffect> = [
-    "bloom": .bloom(), "halation": .halation(), "lensFlare": .lensFlare(), "godRays": .godRays(), "rimLight": .rimLight(), "layerStylesSDF": .layerStylesSDF(), "backlitIconTile": .backlitIconTile(),
-    "ambientWash": .ambientWash(), "radianceCascades": .radianceCascades(), "indirectLighting": .indirectLighting()
+private let lights: KeyValuePairs<String, any DrawnEffect> = [
+    "bloom": LightingEffect.Bloom(), "halation": LightingEffect.Halation(), "lensFlare": LightingEffect.LensFlare(), "godRays": LightingEffect.GodRays(), "rimLight": LightingEffect.RimLight(),
+    "layerStylesSDF": LightingEffect.LayerStyles(outerGlow: .init(radius: 6, opacity: 0.65), innerGlow: .init(radius: 6, opacity: 0.25)), "backlitIconTile": LightingEffect.BacklitIconTile(),
+    "ambientWash": LightingEffect.AmbientWash(), "radianceCascades": LightingEffect.RadianceCascades(), "indirectLighting": LightingEffect.IndirectLighting()
 ]
 
 private let opticsCatalog: KeyValuePairs<String, OpticsEffect> = [
@@ -122,7 +113,7 @@ internal enum CoreEffectsSuite {
             }
         }
 
-        blurs.forEach { name, blur in registerEffect("BlurEffect.encode", tags: ["algorithm": name, "scale": blurScale(blur)]) { _ in blur } }
+        blurs.forEach { name, scale, blur in registerEffect("BlurEffect.encode", tags: ["algorithm": name, "scale": scale]) { _ in blur } }
 
         glasses.forEach { tags, glass in registerEffect("GlassEffect.encode", tags: tags) { _ in glass } }
 
