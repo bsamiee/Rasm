@@ -3,6 +3,7 @@ import { translate } from '@rasm/intl/translate';
 import { Box } from '@rasm/vector/primitives/box';
 import { Point } from '@rasm/vector/primitives/point';
 import { Transform } from '@rasm/vector/primitives/transform';
+import { CoordinateSpace } from '@rasm/web-interaction/coordinate-space';
 import { PanZoom } from '@rasm/web-motion/gestures/pan-zoom';
 import { Momentum } from '@rasm/web-motion/momentum';
 import { MotionPolicy } from '@rasm/web-motion/policy';
@@ -77,7 +78,7 @@ const Message = UiSchema.TaggedEnum({
     Panned: { delta: Point },
     Zoomed: { zoom: Zoom },
     DoubleClicked: { position: Point },
-    Focused: { box: Box },
+    Focused: { center: Point, size: Box.Size },
     TransformChanged: { transform: PanZoomTransform },
     Centered: { center: Point },
     AutoPanned: { velocity: Point },
@@ -218,7 +219,10 @@ const reduce = (state: State, message: typeof Message.Type, props: Props, isAnim
             );
             return props.doubleClick === undefined ? state : animate(state, target, props, isAnimated);
         },
-        Focused: ({ box }) => (isDragging ? state : animate(state, clamp(destination.reveal(box, viewport, props.revealMargin)), props, isAnimated)),
+        Focused: ({ center, size }) => {
+            const box = Box.around(destination.toMatrix(viewport).apply(center), size.width * destination.scale, size.height * destination.scale);
+            return isDragging ? state : animate(state, clamp(destination.reveal(box, viewport, props.revealMargin)), props, isAnimated);
+        },
         TransformChanged: ({ transform: next }) => {
             const target = next.isFitted ? Option.getOrElse(fitContent(props, viewport, next.angle), () => next) : clamp(next);
             return isDragging || Equal.equals(next, state.reportedTransform) ? state : { ...animate(state, target, props, isAnimated && isMeasured(viewport)), reportedTransform: next };
@@ -294,13 +298,15 @@ const Viewport = Mount.makeStream('PanZoomArea', { args: { gesture: PanZoom.Args
         }
     };
     const readFocus = ({ target }: FocusEvent) =>
-        Option.map(
-            Option.liftPredicate(target, (element): element is HTMLElement => element instanceof HTMLElement && element !== node && element.matches(':focus-visible')),
-            (element) => {
-                const { left, top, width, height } = element.getBoundingClientRect();
-                return Message.Focused({ box: Box.make({ ...toLocal(left, top), width, height }) });
-            },
-        );
+        Option.gen(function* () {
+            const element = yield* Option.liftPredicate(target, (focused): focused is HTMLElement => focused instanceof HTMLElement && focused.matches(':focus-visible'));
+            const plane = yield* Option.fromNullOr(element.closest<HTMLElement>('[data-pan-zoom-plane]'));
+            const { x, y, width, height } = element.getBoundingClientRect();
+            const toPlane = new CoordinateSpace(plane).fromClient();
+            const center = toPlane.transformPoint({ x: x + width / 2, y: y + height / 2 });
+            const scale = Math.hypot(toPlane.a, toPlane.b);
+            return Message.Focused({ center: Point.of(center.x, center.y), size: { width: width * scale, height: height * scale } });
+        });
     return Stream.mergeAll(
         [
             listen(node, 'wheel', (event) => {

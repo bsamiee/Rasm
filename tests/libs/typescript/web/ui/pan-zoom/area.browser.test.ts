@@ -162,6 +162,20 @@ it.live(
 );
 
 it.live(
+    'reveals the button focused last, though the plane was not drawn since the one before',
+    Effect.fnUntraced(function* () {
+        const { measure } = yield* open(centered);
+        yield* expectSettled(measure('sheet'), [-160, -120, 640, 480]);
+        yield* Effect.sync(() => {
+            ['Move note', 'Exit'].forEach((name) => {
+                page.getByRole('button', { name }).element().focus();
+            });
+        });
+        yield* expectSettled(measure('sheet'), [-320, -240, 640, 480]);
+    }),
+);
+
+it.live(
     'moves a note under the mouse on a turned and zoomed plane, and by an arrow without moving the plane',
     Effect.fnUntraced(function* () {
         const { measure, pointTo } = yield* open(PanZoomTransform.make({ center: { x: 80, y: 60 }, scale: 1.5, angle: Math.PI / 2 }));
