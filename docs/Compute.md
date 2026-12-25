@@ -205,9 +205,8 @@ Files cross by Git's rules:
 |  [04]   | Variables of every command                             | `[run.env]`                                      |
 |  [05]   | Caller variables a command receives                    | `[run] pass_env`                                 |
 |  [06]   | History `nx affected` and release tags compare against | `[sync] history = "full"`                        |
-|  [07]   | Build folders                                          | `[build] output_dirs`                            |
-|  [08]   | Calls split across sandboxes                           | `[run.shards]`                                   |
-|  [09]   | Values no commit can hold                              | Boat environment of `[sandbox] environment`      |
+|  [07]   | Calls split across sandboxes                           | `[run.shards]`                                   |
+|  [08]   | Values no commit can hold                              | Boat environment of `[sandbox] environment`      |
 
 - Forge's builder adds its steps ahead of a repository's, the cache and telemetry rows of `[run.env]`, and one `sccache` service
 - Repository keys replace Forge's where both state one, and steps run in file order, every setup step ahead of every ensure step
@@ -215,7 +214,7 @@ Files cross by Git's rules:
 - Step `nix` installs static Nix for one user with no daemon, as a daemon started during a restore keeps a slow view of `/nix`
 - Step `tools` fetches `flakenv`, `sccache` and the `default` shell by store path, with no flake fetch and no evaluation
 - Step text holds x86-64 Linux store paths on every caller, so a Mac and a Linux machine write one definition and name one base
-- Sandboxes created from a base record each `[[ensure]]` key on a passing `check` and skip the step
+- Sandboxes created from a base hold its record of each `[[ensure]]` key and skip the step, and a step with `key_files` and no record runs
 - Sandboxes keep the disk of their creation, so a need of every sandbox is an `[[ensure]]` step, reaching old ones at their next command
 - Each toolchain with a lockfile gets one step (`pnpm`, `uv`, a folder's own), keyed by that lock and a digest of its setup scripts
 - Lock moves rerun their own install, and a Forge move reruns `tools` alone
@@ -227,8 +226,6 @@ Files cross by Git's rules:
 - `[run.env]` sets `XDG_CACHE_HOME` to `$HOME/.local/cache`, as a snapshot drops `~/.cache`, `/tmp`, `/var/tmp` and `/var/cache`
 - Caches growing by one file a run (`NODE_COMPILE_CACHE`) sit under `~/.cache`, so no snapshot holds them
 - Service `sccache` starts one compiler server with a temp folder of its own, as a server a test started keeps that test's deleted folder
-- `boatparty` rounds modification times under `output_dirs` down to whole seconds after each command, as a restore truncates them
-- Outputs outside `output_dirs` can look older than their sources after a restore, and their tools rebuild
 - Step `codegen` generates the ignored sources `hk` reads, and its failure stops no command, as a broken Nx graph would otherwise end every one
 - Step `codegen` keys on `infra/Pulumi.json` and `**/codegen.ts`, a Git pathspec the engine resolves in the synced tree
 - Lockfile and Forge moves rerun no `codegen`, as a sandbox lives until it is idle and the next one takes its sources from a newer base
@@ -374,7 +371,7 @@ Forge panels read each measure for every machine from one source:
 - Collectors count each line of `runs.jsonl` into metrics, and every panel over them shows the records that held no value
 - Figures Boat's export states are read there, and `runs.jsonl` supplies what `boatparty` alone knows
 - Figures are stored as metrics, and a log record holds one only where no metric states it
-- Alerts show on dashboards and in Grafana's alert list
+- Alerts show on dashboards and in Grafana's alert list, and each firing rule reaches the owner's phone
 - Use `docs/Infrastructure.md` for collectors and panels, and `docs/Nx.md` for run records
 
 ## [09]-[CHANGES]
