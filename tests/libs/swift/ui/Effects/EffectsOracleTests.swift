@@ -95,12 +95,12 @@ struct EffectsOracleTests {
             }
             #expect(records[0] == records[1], sourceLocation: location)
         }
-        expectKept(BlurEffect.Gaussian(), GaussianBlurRecord.self)
-        expectKept(BlurEffect.Backdrop(), BackdropBlurRecord.self)
-        expectKept(OpticsEffect.VelocityMotionBlur(), MotionBlurRecord.self)
-        expectKept(LightingEffect.LayerStyles(stroke: .init(width: 4)), LayerStylesRecord.self)
-        expectKept(FinishingEffect.Deband(), DebandRecord.self)
-        expectKept(MediaEffect.BlockGlitch(), BlockGlitchRecord.self)
+        expectKept(BlurEffect.Gaussian(), FieldBlur.self)
+        expectKept(BlurEffect.Backdrop(), BackdropBlur.self)
+        expectKept(OpticsEffect.VelocityMotionBlur(), DirectionalBlur.self)
+        expectKept(LightingEffect.LayerStyles(stroke: .init(width: 4)), LayerStylesUniforms.self)
+        expectKept(FinishingEffect.Deband(), DebandParameters.self)
+        expectKept(MediaEffect.BlockGlitch(), GlitchParameters.self)
     }
 
     @Test(arguments: [(8, nil), (20, nil), (12, 4), (3, 9)] as [(CGFloat, CGFloat?)]) func aGaussianIsAsWideInAViewAsInATexture(_ radius: CGFloat, _ sigma: CGFloat?) {

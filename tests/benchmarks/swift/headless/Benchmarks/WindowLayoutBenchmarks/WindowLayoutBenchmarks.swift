@@ -119,7 +119,7 @@ let benchmarks: @Sendable () -> Void = {
             return onDivider == expected && steps.allSatisfy { step in step.zone != nil && step.frames.count == count && fillsDisplay(Array(step.frames.values)) }
         }.register()
     }
-    BenchmarkCase("swipe-strip", "scrolled", 32, "columns", moves: [.instructions, .counted, .timed], input: Swipe.init(columns:), run: \.frames) { swipe, frames in
+    BenchmarkCase("swipe-strip", "scrolled", 32, "columns", moves: [.instructions, .counted, .timed], input: { columns in Swipe(columns: columns) }, run: \.frames) { swipe, frames in
         frames == swipe.offsets.map { offset in stripFrames(32, at: offset) }
     }.register()
 }
