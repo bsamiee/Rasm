@@ -13,8 +13,10 @@ import { compileScene } from '#/scene/compile';
 import { Drawing } from '#/scene/draw';
 import { measureText } from '#/scene/measure';
 import { Raster } from '#/scene/raster';
+import type { SceneSeries } from '#/scene/series';
 import { showStates } from '#/scene/states';
 import { textOf } from '#/scene/text';
+import { ChartSound } from '#/sound';
 import { Surface } from '#/surface';
 import type { Track } from '#/track';
 
@@ -34,8 +36,11 @@ const Rest = Command.make('ChartRest', {}, () => Effect.sleep('250 millis'));
 
 const texts = translate(
     'en',
-    { missing: 'No data', loading: 'Loading', pause: 'Pause updates', resume: 'Resume updates', table: 'Data table', series: 'Series' },
-    { ar: { missing: 'لا توجد بيانات', loading: 'جارٍ التحميل', pause: 'إيقاف التحديث', resume: 'متابعة التحديث', table: 'جدول البيانات', series: 'السلاسل' }, fa: { missing: 'بدون داده', loading: 'در حال بارگذاری', pause: 'توقف به‌روزرسانی', resume: 'ادامه به‌روزرسانی', table: 'جدول داده‌ها', series: 'سری‌ها' } },
+    { missing: 'No data', loading: 'Loading', listen: 'Listen', pause: 'Pause updates', resume: 'Resume updates', table: 'Data table', series: 'Series' },
+    {
+        ar: { missing: 'لا توجد بيانات', listen: 'استماع', loading: 'جارٍ التحميل', pause: 'إيقاف التحديث', resume: 'متابعة التحديث', table: 'جدول البيانات', series: 'السلاسل' },
+        fa: { missing: 'بدون داده', listen: 'شنیدن', loading: 'در حال بارگذاری', pause: 'توقف به‌روزرسانی', resume: 'ادامه به‌روزرسانی', table: 'جدول داده‌ها', series: 'سری‌ها' },
+    },
 );
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -73,6 +78,7 @@ const State = Schema.Struct({
     live: Schema.Option(LiveWindow.State),
     paused: Schema.Boolean,
     vector: Schema.Boolean,
+    sounding: Schema.Boolean,
     shown: Schema.Boolean,
     tabled: Schema.Boolean,
 });
@@ -85,6 +91,8 @@ const messages = {
     Magnified: { factor: Schema.Finite },
     Committed: {},
     Cleared: {},
+    Listened: {},
+    Silenced: {},
     Focused: { visible: Schema.Boolean },
     Toggled: { series: Schema.String },
     Emphasized: { series: Schema.NullOr(Schema.String) },
@@ -131,6 +139,17 @@ const openingOf = ({ scales, chart, width, height }: Pick<ChartScene, 'scales' |
     const along = measure === 'x' ? 'y' : 'x';
     const baseline = share(measure, domain.some(Predicate.isNumber) ? 0 : domain[0], measure === 'x' ? 'low' : 'high');
     return type === 'none' ? { 'data-opens': 'radius' } : { 'data-opens': measure, style: `--from:${baseline};--start:${Math.round(share(along, scales[along]?.domain[0], 'low'))}` };
+};
+
+const linesOf = <D, X extends ChartValue, Y extends ChartValue>({ scene: { chart, points }, series, inspection: { axis, stops } }: { readonly scene: ChartScene<D, X, Y>; readonly series: Pick<SceneSeries, 'nameOf'>; readonly inspection: Pick<ChartInspection<D, X, Y>, 'axis' | 'stops'> }) => {
+    const sides = { x: (x: number) => (x - chart.x) / chart.width, y: (y: number) => 1 - (y - chart.y) / chart.height };
+    const across = axis === 'x' ? 'y' : 'x';
+    return Array.dedupe(points.map((point) => series.nameOf(point))).map((name) =>
+        stops.map((stop) => {
+            const held = stop.points.find((point) => series.nameOf(point) === name);
+            return { across: sides[axis](stop[axis]), up: held === undefined ? null : sides[across](held[across]) };
+        }),
+    );
 };
 
 const make = <Data extends object, D, X extends ChartValue, Y extends ChartValue, Frame>(
@@ -192,6 +211,7 @@ const make = <Data extends object, D, X extends ChartValue, Y extends ChartValue
                 live: timeline.start(props.data),
                 paused: false,
                 vector: false,
+                sounding: false,
                 shown: true,
                 tabled: false,
             }) as const,
@@ -263,6 +283,8 @@ const make = <Data extends object, D, X extends ChartValue, Y extends ChartValue
                 Toggled: ({ series }) => $.emit(Events.Toggled({ series })),
                 Emphasized: ({ series }) => $.evolve({ emphasis: series }),
                 Tabled: ({ open }) => $.evolve({ tabled: open }),
+                Silenced: () => $.evolve({ sounding: false }),
+                Listened: () => ($.model.sounding ? $.evolve({ sounding: false }).run(Command.interrupt(ChartSound)) : $.evolve({ sounding: true }).run(Command.map(ChartSound.make({ lines: linesOf(drawn($)) }), () => Message.Silenced()))),
                 Ticked: ({ time }) => ($.model.pointer === null || $.model.pinned ? $ : show(inspection.at($.model.pointer))).evolve({ live: Option.map($.model.live, (state) => timeline.advance(state, $.props.data, time, $.reads.environment)) }),
             });
         },
@@ -356,6 +378,7 @@ const make = <Data extends object, D, X extends ChartValue, Y extends ChartValue
             const leaving = p.part('g', (b) => b.ref(Leaving).attrs({ 'data-chart-marks': '', 'data-ending-style': '' }));
             const opens = model.fades === model.opened ? openingOf(scene, across) : {};
             const canvas = raster === null ? undefined : p.part('div', (b) => b.attrs({ 'data-chart-raster': '', 'aria-hidden': 'true', ...opens }).onMount(Raster({ scene: raster, focus, emphasis: model.emphasis, dimmed: theme.dimmed })));
+            const listen = p.part('button', (b) => b.attrs({ type: 'button', 'aria-pressed': `${model.sounding}`, 'data-chart-listen': '' }).on('click', Message.Listened()));
             const pause = p.part('button', (b) => b.attrs({ type: 'button', 'data-chart-pause': '' }).on('click', Message.Paused({ paused: !paused })));
             const disclosure = p.part('details', (b) => b.attr('data-chart-table', '').on('toggle', ({ open }) => Message.Tabled({ open })));
             const latest = Record.collect(heads, (heading, held) => ({ ...held, series: heading, text: text(held.value), color: scene.colors.map(heading), x: (scene.chart.x + scene.chart.width) / scene.width, y: (scene.scales['y']?.map(held.value) ?? 0) / scene.height }));
@@ -429,10 +452,11 @@ const make = <Data extends object, D, X extends ChartValue, Y extends ChartValue
                         ),
                         scene.points.length === 0 && h.p.attr('data-chart-empty', '').children(nothing),
                     ),
+                    stops.length > 1 && scene.scales[across]?.invert !== undefined && listen(h.button).children(words.listen),
                     Option.isSome(model.live) && pause(h.button).children(paused ? words.resume : words.pause),
                     table(h),
                 );
-            return { scene, reading: shown, legend, latest, root, plot, tooltip, pause, table, figure };
+            return { scene, reading: shown, legend, latest, root, plot, tooltip, listen, pause, table, figure };
         },
     });
 };

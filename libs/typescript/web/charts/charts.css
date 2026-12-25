@@ -67,7 +67,7 @@
         @starting-style { opacity: 0; }
     }
 
-    [data-chart-pause] { justify-self: start; }
+    :is([data-chart-listen], [data-chart-pause]) { justify-self: start; }
 
     [data-chart-surface] { position: absolute; inset: 0; cursor: crosshair; border-radius: var(--chart-corner-inner); }
 

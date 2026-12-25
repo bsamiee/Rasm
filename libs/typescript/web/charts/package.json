@@ -24,6 +24,7 @@
         "./inspection": "./inspection.ts",
         "./scene/redraw": "./scene/redraw.ts",
         "./series": "./series.ts",
+        "./sound": "./sound.ts",
         "./sparkline": "./sparkline.ts",
         "./theme": "./theme.ts",
         "./with-symbol": "./with-symbol.ts",
