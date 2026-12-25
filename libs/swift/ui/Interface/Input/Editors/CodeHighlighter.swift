@@ -17,8 +17,8 @@ public struct CodeHighlighter: Sendable {
 
     public init(_ highlight: @escaping @Sendable (String?, String) async -> CodeSyntaxSnapshot?) { provide = highlight }
 
-    public init(script: URL?) {
-        let script = HighlightScript(script)
+    public init(script: URL?, limit: Int = 500_000) {
+        let script = HighlightScript(script, limit: limit)
         self.init { language, code in await script.snapshot(of: code, language: language) }
     }
 
@@ -49,16 +49,17 @@ private actor HighlightScript {
         """
 
     private let script: URL?
+    private let limit: Int
     private lazy var spans: JSValue? = {
         let context = JSContext()
         let library = script.flatMap { url in FileManager.default.contents(atPath: url.path(percentEncoded: false)) }.map { data in String(decoding: data, as: UTF8.self) }
         return library.flatMap { source in (context?.evaluateScript(source), context?.evaluateScript(Self.walk)).1 }
     }()
 
-    init(_ script: URL?) { self.script = script }
+    init(_ script: URL?, limit: Int) { (self.script, self.limit) = (script, limit) }
 
     func snapshot(of code: String, language: String?) -> CodeSyntaxSnapshot? {
-        let label = Task.isCancelled ? nil : language?.split(whereSeparator: \.isWhitespace).first.map { word in word.lowercased() }
+        let label = Task.isCancelled || code.utf16.count > limit ? nil : language?.split(whereSeparator: \.isWhitespace).first.map { word in word.lowercased() }
         let values = label.flatMap { label in spans?.call(withArguments: [code, label])?.toArray() }
         return values.map { values in CodeSyntaxSnapshot(source: code, spans: values.chunks(ofCount: 3).compactMap(Self.span)) }
     }
