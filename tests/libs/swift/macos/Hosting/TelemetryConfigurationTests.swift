@@ -69,46 +69,33 @@ struct TelemetryConfigurationTests {
         expectNoDifference(failures.map(\.value), ["Bad=bogus"])
     }
 
-    @Test(.temporaryFolder, .timeLimit(.minutes(1))) func reloadSettingsUpdatesFilterRulesAndReportsUnrecognizedOnFileChange() async throws {
-        let folder = try TemporaryFolder.current.url
-        let file = folder.appending(component: "preferences.plist")
-        try Data("initial\n".utf8).write(to: file)
+    @Test func everyLevelAReportNamesIsTaken() throws {
+        var refused: [String: [String]] = [:]
+        let read = { (level: String) in
+            let provider = InMemoryProvider(values: [AbsoluteConfigKey(["log", "level"]): ConfigValue(.string(level), isSecret: false)])
+            _ = Telemetry.rules(from: ConfigReader(provider: provider)) { _, value, accepted in refused[value] = accepted }
+        }
+        read("bogus")
+        let accepted = try #require(refused["bogus"])
+        accepted.forEach(read)
+        expectNoDifference(refused, ["bogus": accepted])
+    }
 
-        let provider = MutableInMemoryProvider(initialValues: [:])
-        let (reloaded, reloadSignal) = AsyncStream<[(key: String, value: String, accepted: [String])]>.makeStream()
-        let reported = Mutex<[(key: String, value: String, accepted: [String])]>([])
-        let reloadCount = Mutex(0)
-        let filter = LogFilter(roots: [Self.self])
-        let scope = "\(String(reflecting: Self.self)).Sub"
-
-        let sink = InMemoryLogHandler()
-        let logger = Logger(label: String(reflecting: Self.self)) { _ in sink }
-        let service = Telemetry.reloadSettings(
-            watching: file, filter: filter, reporting: logger,
-            didReload: {
-                reloadCount.withLock { count in count += 1 }
-                reloadSignal.yield(reported.withLock { failures in exchange(&failures, with: []) })
-            }, { Telemetry.rules(from: ConfigReader(provider: provider)) { key, value, accepted in reported.withLock { failures in failures.append((key, value, accepted)) } } })
+    @Test(.temporaryFolder, .timeLimit(.minutes(1))) func aSavedPreferenceFileSetsTheLevelInUse() async throws {
+        let file = try TemporaryFolder.current.url.appending(component: "level")
+        try Data("error".utf8).write(to: file)
+        let (filter, logger) = (LogFilter(roots: []), Logger(label: "reload") { _ in InMemoryLogHandler() })
+        let (levels, level) = AsyncStream<Logger.Level>.makeStream()
+        let service = Telemetry.reloadSettings(watching: file, filter: filter, reporting: logger, didReload: { level.yield(filter.level(for: "Net")) }) {
+            LogFilter.Rules(
+                others: FileManager.default.contents(atPath: file.path(percentEncoded: false)).flatMap { text in Logger.Level(rawValue: String(decoding: text, as: UTF8.self)) } ?? .critical)
+        }
         let group = ServiceGroup(services: [service], logger: logger)
-        let runner = Task { try await group.run() }
-        defer { runner.cancel() }
-
-        var events = reloaded.makeAsyncIterator()
-        let initial = try #require(await events.next())
-        #expect(initial.isEmpty)
-        expectNoDifference(filter.level(for: scope), .info)
-        provider.setValues([
-            AbsoluteConfigKey(["log", "level"]): ConfigValue(.string("trace"), isSecret: false), AbsoluteConfigKey(["log", "filter"]): ConfigValue(.stringArray(["Bad=bogus"]), isSecret: false)
-        ])
-        try Data("updated\n".utf8).write(to: file)
-        let changed = try #require(await events.next())
+        async let running: Void = group.run()
+        #expect(await levels.first { level in level == .error } != nil)
+        try Data("trace".utf8).write(to: file)
+        #expect(await levels.first { level in level == .trace } != nil)
         await group.triggerGracefulShutdown()
-        try await runner.value
-
-        expectNoDifference(filter.level(for: scope), .trace)
-        expectNoDifference(changed.map(\.key), ["log.filter"])
-        expectNoDifference(changed.map(\.value), ["Bad=bogus"])
-        expectNoDifference(changed.map(\.accepted), [["trace", "debug", "info", "notice", "warning", "error", "critical", "warn", "fatal"]])
-        #expect(reloadCount.withLock { count in count } >= 2)
+        try await running
     }
 }
