@@ -1,7 +1,7 @@
 public import AppKit
 public import CoreGraphics
 internal import Desktop
-public import Foundation
+internal import Foundation
 public import Pointer
 public import SwiftUI
 
