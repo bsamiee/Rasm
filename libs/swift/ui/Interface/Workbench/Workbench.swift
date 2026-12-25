@@ -60,25 +60,29 @@ public struct WorkbenchMetrics: Codable, Hashable, Sendable {
 
 }
 
-@MainActor final class WorkbenchWindow<Pane> {
+@MainActor final class WorkbenchWindow<Pane: Hashable> {
     weak var window: NSWindow?
     var neighbor: ((Pane, MoveCommandDirection) -> Pane?)?
     var requestFocus: ((Pane) -> Void)?
+    var panels: [Pane: PanelDescriptor] = [:]
 
-    func permitsClose(_ panel: PanelDescriptor?, overlays: OverlayController?) async -> Bool {
+    func permitsClose(_ pane: Pane, overlays: OverlayController?) async -> Bool {
+        let panel = panels[pane]
         let overlays = overlays ?? window.map { _ in OverlayController() }
-        return await panel?.permitsClose { question in
-            switch overlays {
-            case let overlays?: return await overlays.ask(question.title, message: question.message, answers: question.answers, on: window)
-            case nil:
-                workbenchLogger.warning("A panel stays open, as neither its window nor an overlay controller is there to ask with", metadata: ["panel": "\(String(localized: question.title))"])
-                return nil
-            }
-        } report: { error in
-            _ = await overlays?.ask(
-                LocalizedStringResource("“\(String(localized: panel?.title ?? ""))” could not be saved.", bundle: .module), message: "\(error.localizedDescription)",
-                answers: [Overlay.Answer(LocalizedStringResource("OK", bundle: .module), value: ())], on: window)
-        } ?? true
+        let isPermitted =
+            await panel?.permitsClose { question in
+                switch overlays {
+                case let overlays?: return await overlays.ask(question.title, message: question.message, answers: question.answers, on: window)
+                case nil:
+                    workbenchLogger.warning("A panel stays open, as neither its window nor an overlay controller is there to ask with", metadata: ["panel": "\(String(localized: question.title))"])
+                    return nil
+                }
+            } report: { error in
+                _ = await overlays?.ask(
+                    LocalizedStringResource("“\(String(localized: panel?.title ?? ""))” could not be saved.", bundle: .module), message: "\(error.localizedDescription)",
+                    answers: [Overlay.Answer(LocalizedStringResource("OK", bundle: .module), value: ())], on: window)
+            } ?? true
+        return isPermitted && !Task.isCancelled && panels[pane]?.isPinned != true
     }
 }
 
@@ -109,6 +113,7 @@ public struct Workbench<Pane: Hashable & Sendable, Content: View>: View {
     @Environment(\.motionPolicy) private var motionPolicy
     @Environment(\.renderActivity) private var renderActivity
     @Environment(\.commandScopeDepth) private var commandScopeDepth
+    @Environment(\.layoutDirection) private var layoutDirection
     @Environment(\.theme) private var theme
     @Environment(\.workbenchMetrics) private var metrics
     @SceneStorage private var storedLayout: Data?
@@ -120,7 +125,6 @@ public struct Workbench<Pane: Hashable & Sendable, Content: View>: View {
     @State private var dragSource: (id: UUID, pane: Pane)?
     @State private var closeRequest: Pane?
     @State private var closing: Set<Pane> = []
-    @State private var pinned: Set<Pane> = []
     @State private var window = WorkbenchWindow<Pane>()
 
     public init(_ layout: Binding<SplitTree<Pane>>, panes: [Pane], historyDepth: Int = 64, @ContentBuilder content: @escaping @MainActor (Pane) -> Content) {
@@ -232,7 +236,9 @@ public struct Workbench<Pane: Hashable & Sendable, Content: View>: View {
     private func mounted(_ children: SubviewsCollection, available: Set<Pane>) -> some View {
         let identified = children.compactMap { child -> (Pane, Subview)? in (child.containerValues.workbenchPaneID?.base as? Pane).map { id in (id, child) } }
         let entries = OrderedDictionary(identified, uniquingKeysWith: { first, _ in first })
-        let sizes = Dictionary(uniqueKeysWithValues: entries.compactMap { id, child in child.containerValues.workbenchPanel?.size.map { (id, $0) } })
+        let panels = Dictionary(uniqueKeysWithValues: entries.compactMap { id, child in child.containerValues.workbenchPanel.map { (id, $0) } })
+        let sizes = panels.compactMapValues(\.size)
+        window.panels = panels
         let current = WorkbenchWindowState(history.current, activePane: activePane)
         let external = externalState
         let input = LayoutAdmission(panes: available, collapsible: Set(sizes.compactMap { id, size in size.isCollapsible ? id : nil }), desired: external ?? current)
@@ -245,7 +251,6 @@ public struct Workbench<Pane: Hashable & Sendable, Content: View>: View {
                 let current = externalState?.tree ?? history.current
                 publish(history.committing(input.apply(current)), activating: pane)
             }, content: { pane in paneView(pane, entries: entries, tree: tree, isActive: active == pane) })
-        let pinned = Set(entries.compactMap { pane, child in child.containerValues.workbenchPanel?.isPinned == true ? pane : nil })
         let commandTarget = active.flatMap { entries[$0] == nil ? nil : $0 }
         return host.commands(LocalizedStringResource("Panels", bundle: .module)) { commands(tree: tree, active: commandTarget, entries: entries) }.onChange(of: input, initial: true) { _, input in
             let admitted = history.admitting(input.apply)
@@ -255,10 +260,10 @@ public struct Workbench<Pane: Hashable & Sendable, Content: View>: View {
             case true: publish(next, activating: input.desired.activePane)
             case false: ()
             }
-        }.onChange(of: pinned, initial: true) { _, current in self.pinned = current }.task(id: closeRequest) {
+        }.task(id: closeRequest) {
             switch closeRequest {
             case let pane?:
-                await close(pane, descriptor: entries[pane]?.containerValues.workbenchPanel)
+                await close(pane)
                 closeRequest = closeRequest == pane ? nil : closeRequest
             case nil: break
             }
@@ -271,38 +276,55 @@ public struct Workbench<Pane: Hashable & Sendable, Content: View>: View {
         let zoomed = tree.zoomedPane != nil
         let zoomTitle: LocalizedStringResource = zoomed ? LocalizedStringResource("Restore Panel Layout", bundle: .module) : LocalizedStringResource("Zoom Panel", bundle: .module)
 
-        let layoutCommands = [
-            Command("interface.workbench.close", LocalizedStringResource("Close Panel", bundle: .module), systemImage: "xmark", isEnabled: canClose) {
-                switch activePane {
-                case let pane?: await close(pane, descriptor: panel)
-                case nil: break
-                }
-            }.targeting(activePane),
-            Command(
-                "interface.workbench.zoom", zoomTitle, systemImage: zoomed ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right", isEnabled: activePane != nil && tree.count > 1
-            ) { commit(history.current.settingZoom(zoomed ? nil : activePane)) }.targeting(activePane),
-            Command("interface.workbench.equalize", LocalizedStringResource("Equalize Panels", bundle: .module), systemImage: "rectangle.split.2x1", isEnabled: tree != tree.equalized()) {
-                commit(history.current.equalized(), animated: true)
-            },
-            Command("interface.workbench.undo-layout", LocalizedStringResource("Undo Layout Change", bundle: .module), systemImage: "arrow.uturn.backward", isEnabled: history.canUndo) {
-                switch history.undoing() {
-                case let previous?: publish(previous, traversing: .back)
-                case nil: break
-                }
-            },
-            Command("interface.workbench.redo-layout", LocalizedStringResource("Redo Layout Change", bundle: .module), systemImage: "arrow.uturn.forward", isEnabled: history.canRedo) {
-                switch history.redoing() {
-                case let next?: publish(next, traversing: .forward)
-                case nil: break
-                }
-            },
-            Command("interface.workbench.previous", LocalizedStringResource("Previous Panel", bundle: .module), isEnabled: tree.visiblePanes.count > 1) {
-                publish(history, activating: history.current.orderedNeighbor(of: activePane, direction: .back))
-            }.targeting(activePane),
-            Command("interface.workbench.next", LocalizedStringResource("Next Panel", bundle: .module), isEnabled: tree.visiblePanes.count > 1) {
-                publish(history, activating: history.current.orderedNeighbor(of: activePane, direction: .forward))
-            }.targeting(activePane)
+        let mirrored = layoutDirection == .rightToLeft
+        let extensions: [(id: CommandID, title: LocalizedStringResource, key: KeyEquivalent, direction: MoveCommandDirection)] = [
+            ("interface.workbench.extend-left", LocalizedStringResource("Extend Panel Left", bundle: .module), .leftArrow, mirrored ? .right : .left),
+            ("interface.workbench.extend-right", LocalizedStringResource("Extend Panel Right", bundle: .module), .rightArrow, mirrored ? .left : .right),
+            ("interface.workbench.extend-up", LocalizedStringResource("Extend Panel Up", bundle: .module), .upArrow, .up),
+            ("interface.workbench.extend-down", LocalizedStringResource("Extend Panel Down", bundle: .module), .downArrow, .down)
         ]
+        let extended = { @MainActor (tree: SplitTree<Pane>, direction: MoveCommandDirection) in
+            activePane.map { tree.resizing($0, toward: direction, by: metrics.dividerAccessibilityStep, in: SplitTree<Pane>.unitBounds) } ?? tree
+        }
+        let extendCommands = extensions.map { id, title, key, direction in
+            Command(id, title, shortcut: KeyboardShortcut(key, modifiers: [.control, .command]), isEnabled: extended(tree, direction) != tree, recordsRecent: false) {
+                commit(extended(history.current, direction), animated: true)
+            }.targeting(activePane)
+        }
+        let layoutCommands: [Command] =
+            [
+                Command("interface.workbench.close", LocalizedStringResource("Close Panel", bundle: .module), systemImage: "xmark", isEnabled: canClose) {
+                    switch activePane {
+                    case let pane?: await close(pane)
+                    case nil: break
+                    }
+                }.targeting(activePane),
+                Command(
+                    "interface.workbench.zoom", zoomTitle, systemImage: zoomed ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
+                    isEnabled: activePane != nil && tree.count > 1
+                ) { commit(history.current.settingZoom(zoomed ? nil : activePane)) }.targeting(activePane),
+                Command("interface.workbench.equalize", LocalizedStringResource("Equalize Panels", bundle: .module), systemImage: "rectangle.split.2x1", isEnabled: tree != tree.equalized()) {
+                    commit(history.current.equalized(), animated: true)
+                },
+                Command("interface.workbench.undo-layout", LocalizedStringResource("Undo Layout Change", bundle: .module), systemImage: "arrow.uturn.backward", isEnabled: history.canUndo) {
+                    switch history.undoing() {
+                    case let previous?: publish(previous, traversing: .back)
+                    case nil: break
+                    }
+                },
+                Command("interface.workbench.redo-layout", LocalizedStringResource("Redo Layout Change", bundle: .module), systemImage: "arrow.uturn.forward", isEnabled: history.canRedo) {
+                    switch history.redoing() {
+                    case let next?: publish(next, traversing: .forward)
+                    case nil: break
+                    }
+                },
+                Command("interface.workbench.previous", LocalizedStringResource("Previous Panel", bundle: .module), isEnabled: tree.visiblePanes.count > 1) {
+                    publish(history, activating: history.current.orderedNeighbor(of: activePane, direction: .back))
+                }.targeting(activePane),
+                Command("interface.workbench.next", LocalizedStringResource("Next Panel", bundle: .module), isEnabled: tree.visiblePanes.count > 1) {
+                    publish(history, activating: history.current.orderedNeighbor(of: activePane, direction: .forward))
+                }.targeting(activePane)
+            ] + extendCommands
         switch source {
         case .managed(let standard, _, let visibilityID):
             let canInsert = tree.isEmpty || tree.insertion(beside: activePane, allows: canSplit) != nil
@@ -320,7 +342,7 @@ public struct Workbench<Pane: Hashable & Sendable, Content: View>: View {
                     return visibilityID(pane).map { id in
                         Command(id, label, systemImage: panel?.systemImage, isEnabled: enabled) {
                             switch hides {
-                            case true: await close(pane, descriptor: panel)
+                            case true: await close(pane)
                             case false: commit(history.current.revealing(pane, beside: activePane, allows: canSplit), activating: pane)
                             }
                         }.targeting(hides)
@@ -409,18 +431,16 @@ public struct Workbench<Pane: Hashable & Sendable, Content: View>: View {
         }
     }
 
-    private func close(_ pane: Pane, descriptor: PanelDescriptor?) async {
-        switch (history.current.contains(pane), descriptor?.isPinned == true, closing.contains(pane)) {
-        case (true, false, false):
+    private func close(_ pane: Pane) async {
+        switch (history.current.contains(pane), closing.contains(pane)) {
+        case (true, false):
             closing.insert(pane)
             defer { closing.remove(pane) }
-            let permitted = await window.permitsClose(descriptor, overlays: overlays)
-            let canRemove = permitted && !Task.isCancelled && !pinned.contains(pane) && history.current.contains(pane)
-            switch canRemove {
+            switch await window.permitsClose(pane, overlays: overlays) && history.current.contains(pane) {
             case true: commit(history.current.removing(pane))
             case false: ()
             }
-        default: break
+        case (false, _), (true, true): break
         }
     }
 }
@@ -478,7 +498,7 @@ private struct WorkbenchPaneView<Pane: Hashable & Sendable>: View {
                 ? nil
                 : Menu(LocalizedStringResource("Move Panel", bundle: .module)) {
                     ForEach(destinations, id: \.id) { target in
-                        Menu(target.title) { ForEach(SplitDropZone.allCases, id: \.self) { zone in Button(zone.menuTitle) { move(target.id, zone) }.disabled(!canMove(target.id, zone)) } }
+                        Menu(target.title) { ForEach(SplitDropZone.allCases.filter { canMove(target.id, $0) }, id: \.self) { zone in Button(zone.menuTitle) { move(target.id, zone) } } }
                     }
                 }
         }

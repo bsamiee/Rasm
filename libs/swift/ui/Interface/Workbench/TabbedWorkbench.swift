@@ -1,6 +1,8 @@
+internal import Algorithms
 internal import AppKit
 internal import Color
 public import Foundation
+internal import Keyboard
 internal import OrderedCollections
 public import SwiftUI
 
@@ -188,17 +190,17 @@ public struct TabbedWorkbench<Pane: Hashable & Sendable, Document: Hashable & Se
     private let newPane: (@MainActor () -> Pane)?
     private let content: @MainActor (WorkbenchTab<Document>) -> Content
     private var permitsSplit: @MainActor (Pane, SplitPlacement) -> Bool = { _, _ in true }
+    private var openTab: (@MainActor (Pane) -> Void)?
 
     @Environment(OverlayController.self) private var overlays: OverlayController?
     @Environment(\.appearsActive) private var appearsActive
     @Environment(\.commandScopeDepth) private var commandScopeDepth
     @Environment(\.theme) private var theme
     @Environment(\.workbenchMetrics) private var metrics
-    @State private var window = WorkbenchWindow<Pane>()
+    @State private var window = WorkbenchWindow<UUID>()
     @State private var mounts = WorkbenchTabMounts()
     @State private var drag: (token: UUID, tab: UUID)?
     @State private var closing: Set<UUID> = []
-    @State private var pinned: Set<UUID> = []
     @State private var tabSplits: [Pane: TabSplit] = [:]
     @FocusState private var focusedTabControl: TabControlFocus?
 
@@ -218,6 +220,12 @@ public struct TabbedWorkbench<Pane: Hashable & Sendable, Document: Hashable & Se
         return workbench
     }
 
+    public func onNewTab(_ open: @escaping @MainActor (Pane) -> Void) -> Self {
+        var workbench = self
+        workbench.openTab = open
+        return workbench
+    }
+
     // --- [PRESENTATION]
 
     public var body: some View {
@@ -226,16 +234,18 @@ public struct TabbedWorkbench<Pane: Hashable & Sendable, Document: Hashable & Se
         let visibleTabIDs = Set(layout.window.tree.visiblePanes.compactMap { pane in layout.groups[pane]?.selected?.id })
         let selected = layout.window.activePane.flatMap { layout.groups[$0]?.selected?.id }
         let declared = ForEach(tabs) { tab in content(tab).environment(\.commandScopeDepth, tab.id == selected ? commandScopeDepth.map { $0 + 2 } : nil).containerValue(\.workbenchTabID, tab.id) }
-        return Group(subviews: declared) { children in
-            let entries = Dictionary(children.compactMap { child in child.containerValues.workbenchTabID.map { ($0, child) } }, uniquingKeysWith: { first, _ in first })
-            let pinned = Set(entries.compactMap { id, child in child.containerValues.workbenchPanel?.isPinned == true ? id : nil })
-            let state = Binding(get: { layout.window }, set: { layout = layout.replacingWindow($0) })
-            Workbench(state, panes: Array(OrderedSet(panes + layout.groups.keys))) { pane in groupView(pane, entries: entries) }.allowsSplit(permitsSplit).restoresLayout(restore).onChange(
-                of: pinned, initial: true
-            ) { _, current in self.pinned = current }
-        }.observeWindow(onChange: { window.window = $0 }).onChange(of: Set(tabs.map(\.id)), initial: true) { _, ids in mounts.retain(ids) }.onChange(of: visibleTabIDs, initial: true) { _, visible in
-            mounts.pruneDetached(keeping: visible)
-        }.onChange(of: Set(layout.groups.keys)) { _, panes in tabSplits = tabSplits.filter { pane, _ in panes.contains(pane) } }
+        return Group(subviews: declared) { children in mounted(children, panes: panes) }.observeWindow(onChange: { window.window = $0 }).onChange(of: Set(tabs.map(\.id)), initial: true) { _, ids in
+            mounts.retain(ids)
+        }.onChange(of: visibleTabIDs, initial: true) { _, visible in mounts.pruneDetached(keeping: visible) }.onChange(of: Set(layout.groups.keys)) { _, panes in
+            tabSplits = tabSplits.filter { pane, _ in panes.contains(pane) }
+        }
+    }
+
+    private func mounted(_ children: SubviewsCollection, panes: [Pane]) -> some View {
+        let entries = Dictionary(children.compactMap { child in child.containerValues.workbenchTabID.map { ($0, child) } }, uniquingKeysWith: { first, _ in first })
+        let state = Binding(get: { layout.window }, set: { layout = layout.replacingWindow($0) })
+        window.panels = entries.compactMapValues(\.containerValues.workbenchPanel)
+        return Workbench(state, panes: Array(OrderedSet(panes + layout.groups.keys))) { pane in groupView(pane, entries: entries) }.allowsSplit(permitsSplit).restoresLayout(restore)
     }
 
     private func groupView(_ pane: Pane, entries: [UUID: Subview]) -> some View {
@@ -246,9 +256,10 @@ public struct TabbedWorkbench<Pane: Hashable & Sendable, Document: Hashable & Se
                 ScrollView(.horizontal) {
                     HStack(spacing: metrics.tabSpacing ?? theme.spacing.xxs) {
                         ForEach(group.tabs) { tab in
-                            tabButton(tab, in: pane, panel: entries[tab.id]?.containerValues.workbenchPanel, isSelected: group.selected?.id == tab.id, isActivePane: active).id(tab.id)
+                            tabButton(tab, in: pane, group: group, panel: entries[tab.id]?.containerValues.workbenchPanel, isSelected: group.selected?.id == tab.id, isActivePane: active).id(tab.id)
                         }
-                        tabDropTarget(Rectangle().fill(.clear).frame(width: metrics.trailingDropTargetWidth ?? theme.spacing.lg), in: pane, before: nil)
+                        tabDropTarget(Rectangle().fill(.clear).frame(width: metrics.trailingDropTargetWidth ?? theme.spacing.lg), in: pane, before: nil).onTapGesture(count: 2) { openTab?(pane) }
+                        openTab.map { open in IconButton(LocalizedStringResource("New Tab", bundle: .module), systemImage: "plus") { open(pane) } }
                     }.padding(.horizontal, metrics.tabBarHorizontalPadding ?? theme.spacing.xs).onRovingMoveCommand(axes: .horizontal) { delta in
                         let ids = group.tabs.map(\.id)
                         let current: UUID? =
@@ -312,16 +323,20 @@ public struct TabbedWorkbench<Pane: Hashable & Sendable, Document: Hashable & Se
         }
     }
 
-    private func tabButton(_ tab: WorkbenchTab<Document>, in pane: Pane, panel: PanelDescriptor?, isSelected: Bool, isActivePane: Bool) -> some View {
+    private func tabButton(_ tab: WorkbenchTab<Document>, in pane: Pane, group: WorkbenchTabGroup<Document>, panel: PanelDescriptor?, isSelected: Bool, isActivePane: Bool) -> some View {
         let name = panel?.title ?? "\(String(describing: tab.document))"
         let pinned = tab.kind == .pinned || panel?.isPinned == true
         let isTabActive = isSelected && isActivePane && appearsActive
         let tabShape = metrics.tabCornerRadius.map { radius in ConcentricRectangle(corners: .fixed(radius), isUniform: true) } ?? theme.surfaceShape(.control)
+        let inset = metrics.tabHorizontalPadding ?? theme.spacing.sm
         let label = HStack(spacing: metrics.tabLabelSpacing ?? theme.spacing.xs) {
             panel?.systemImage.map { Image(systemName: $0).accessibilityHidden(true) }
             Text(name).italic(tab.kind == .preview).lineLimit(1)
             panel?.isDirty == true ? Image(systemName: "circle.fill").font(.system(size: theme.controls.dirtyIndicatorSize)).accessibilityLabel(Text("Unsaved Changes", bundle: .module)) : nil
-        }.contentShape(.rect)
+            pinned ? Image(systemName: "pin.fill").accessibilityLabel(Text("Pinned", bundle: .module)) : nil
+        }.padding(.leading, inset).padding(.trailing, pinned ? inset : (metrics.tabContentSpacing ?? theme.spacing.sm) + theme.spacing.xl).padding(
+            .vertical, metrics.tabVerticalPadding ?? theme.spacing.xs
+        ).contentShape(tabShape)
         let button = Button {
             select(tab.id, in: pane)
         } label: {
@@ -332,41 +347,38 @@ public struct TabbedWorkbench<Pane: Hashable & Sendable, Document: Hashable & Se
                 drag = (token, tab.id)
                 return SplitDropPayload(id: token)
             }
+        let closeButton = Button {
+            Task { await close(tab.id) }
+        } label: {
+            Image(systemName: "xmark").accessibilityLabel(Text(PanelDescriptor.closeTitle(name))).frame(width: theme.spacing.xl).frame(maxHeight: .infinity).contentShape(.rect)
+        }.buttonStyle(.plain).focused($focusedTabControl, equals: .close(tab.id)).focusEffectDisabled().focusVisibleRing(isFocused: focusedTabControl == .close(tab.id), tier: .pill).disabled(
+            closing.contains(tab.id))
         return tabDropTarget(
-            HStack(spacing: metrics.tabContentSpacing ?? theme.spacing.sm) {
-                button
-                pinned ? Image(systemName: "pin.fill").accessibilityLabel(Text("Pinned", bundle: .module)) : nil
-                pinned
-                    ? nil
-                    : Button {
-                        Task { await close(tab.id, panel: panel) }
-                    } label: {
-                        Image(systemName: "xmark").accessibilityLabel(Text(PanelDescriptor.closeTitle(name)))
-                    }.buttonStyle(.plain).focused($focusedTabControl, equals: .close(tab.id)).focusEffectDisabled().focusVisibleRing(isFocused: focusedTabControl == .close(tab.id), tier: .pill)
-                        .disabled(closing.contains(tab.id))
-            }.font(theme.typography.caption).foregroundStyle(isTabActive ? theme.colors.primary : theme.colors.secondary).opacity(appearsActive ? 1 : theme.controls.inactiveOpacity).padding(
-                .horizontal, metrics.tabHorizontalPadding ?? theme.spacing.sm
-            ).padding(.vertical, metrics.tabVerticalPadding ?? theme.spacing.xs).background(
-                isSelected ? theme.colors.selected.swiftUIColor.opacity(isActivePane && appearsActive ? 1 : theme.controls.inactiveOpacity) : .clear, in: tabShape), in: pane, before: tab.id
-        ).contextMenu {
-            Button(tab.kind == .pinned ? LocalizedStringResource("Unpin Tab", bundle: .module) : LocalizedStringResource("Pin Tab", bundle: .module)) {
-                layout = layout.settingKind(tab.kind == .pinned ? .regular : .pinned, of: tab.id, in: pane)
-            }
-            switch tab.kind {
-            case .preview: Button(LocalizedStringResource("Keep Tab", bundle: .module)) { layout = layout.settingKind(.regular, of: tab.id, in: pane) }
-            case .regular, .pinned: EmptyView()
-            }
-            Menu(LocalizedStringResource("Move Tab", bundle: .module)) {
-                ForEach(layout.window.tree.leaves.filter { $0 != pane }, id: \.self) { target in Button(title(target)) { move(tab.id, to: .group(target)) } }
-                switch newPane {
-                case let newPane?:
-                    ForEach(SplitPlacement.allCases, id: \.self) { placement in
-                        Button(placement.title) { move(tab.id, to: .split(newPane(), beside: pane, placement: placement)) }.disabled(!permitsSplit(pane, placement))
-                    }
-                case nil: EmptyView()
-                }
-            }.disabled(layout.window.tree.count < 2 && newPane == nil)
+            button.overlay(alignment: .trailing) { pinned ? nil : closeButton }.font(theme.typography.caption).foregroundStyle(isTabActive ? theme.colors.primary : theme.colors.secondary).opacity(
+                appearsActive ? 1 : theme.controls.inactiveOpacity
+            ).background(isSelected ? theme.colors.selected.swiftUIColor.opacity(isActivePane && appearsActive ? 1 : theme.controls.inactiveOpacity) : .clear, in: tabShape), in: pane, before: tab.id
+        ).contextMenu { tabMenu(tab, in: pane, group: group, pinned: pinned) }
+    }
+
+    @ContentBuilder private func tabMenu(_ tab: WorkbenchTab<Document>, in pane: Pane, group: WorkbenchTabGroup<Document>, pinned: Bool) -> some View {
+        let others = group.closable(besides: tab.id)
+        let following = group.closable(besides: tab.id, following: true)
+        let panes = layout.window.tree.leaves.filter { $0 != pane }
+        let placements = newPane == nil ? [] : SplitPlacement.allCases.filter { permitsSplit(pane, $0) }
+        pinned ? nil : Button(LocalizedStringResource("Close Tab", bundle: .module)) { Task { await close(tab.id) } }
+        others.isEmpty ? nil : Button(LocalizedStringResource("Close Other Tabs", bundle: .module)) { Task { await close(others[...]) } }
+        following.isEmpty ? nil : Button(LocalizedStringResource("Close Tabs to the Right", bundle: .module)) { Task { await close(following[...]) } }
+        Divider()
+        Button(tab.kind == .pinned ? LocalizedStringResource("Unpin Tab", bundle: .module) : LocalizedStringResource("Pin Tab", bundle: .module)) {
+            layout = layout.settingKind(tab.kind == .pinned ? .regular : .pinned, of: tab.id, in: pane)
         }
+        tab.kind == .preview ? Button(LocalizedStringResource("Keep Tab", bundle: .module)) { layout = layout.settingKind(.regular, of: tab.id, in: pane) } : nil
+        panes.isEmpty && placements.isEmpty
+            ? nil
+            : Menu(LocalizedStringResource("Move Tab", bundle: .module)) {
+                ForEach(panes, id: \.self) { target in Button(title(target)) { move(tab.id, to: .group(target)) } }
+                newPane.map { newPane in ForEach(placements, id: \.self) { placement in Button(placement.title) { move(tab.id, to: .split(newPane(), beside: pane, placement: placement)) } } }
+            }
     }
 
     private func tabDropTarget(_ target: some View, in pane: Pane, before anchor: UUID?) -> some View {
@@ -387,30 +399,55 @@ public struct TabbedWorkbench<Pane: Hashable & Sendable, Document: Hashable & Se
     private func draggedTab(_ token: UUID?) -> UUID? { drag.flatMap { source in source.token == token && layout.owner(of: source.tab) != nil ? source.tab : nil } }
 
     private func commands(in pane: Pane, group: WorkbenchTabGroup<Document>, panel: PanelDescriptor?) -> [Command] {
-        [
+        let ids = group.tabs.map(\.id)
+        let others = group.selected.map { group.closable(besides: $0.id) } ?? []
+        let opens = openTab.map { open in
+            [Command("interface.workbench.tabs.new", LocalizedStringResource("New Tab", bundle: .module), systemImage: "plus", shortcut: KeyboardShortcut("t")) { open(pane) }]
+        }
+        let tabs: [Command] = [
             Command(
-                "interface.workbench.tabs.close", LocalizedStringResource("Close Tab", bundle: .module), systemImage: "xmark",
+                "interface.workbench.tabs.close", LocalizedStringResource("Close Tab", bundle: .module), systemImage: "xmark", shortcut: KeyboardShortcut("w"),
                 isEnabled: group.selected.map { tab in tab.kind != .pinned && panel?.isPinned != true && !closing.contains(tab.id) } ?? false
             ) {
                 switch group.selected {
-                case let tab?: await close(tab.id, panel: panel)
+                case let tab?: await close(tab.id)
+                case nil: break
+                }
+            },
+            Command(
+                "interface.workbench.tabs.close-others", LocalizedStringResource("Close Other Tabs", bundle: .module), shortcut: KeyboardShortcut("w", modifiers: [.command, .option]),
+                isEnabled: !others.isEmpty
+            ) { await close(others[...]) },
+            Command("interface.workbench.tabs.move-backward", LocalizedStringResource("Move Tab Backward", bundle: .module), isEnabled: group.selected.map { $0.id != ids.first } ?? false) {
+                switch ids.adjacentPairs().first(where: { $0.1 == group.selected?.id }) {
+                case (let previous, let id)?: move(id, to: .group(pane, before: previous))
+                case nil: break
+                }
+            },
+            Command("interface.workbench.tabs.move-forward", LocalizedStringResource("Move Tab Forward", bundle: .module), isEnabled: group.selected.map { $0.id != ids.last } ?? false) {
+                switch group.selected?.id {
+                case let id?: move(id, to: .group(pane, before: ids.drop { $0 != id }.dropFirst(2).first))
                 case nil: break
                 }
             }, Command("interface.workbench.tabs.back", LocalizedStringResource("Go Back in Tabs", bundle: .module), isEnabled: group.stepping(.back) != nil) { step(.back, in: pane) },
             Command("interface.workbench.tabs.forward", LocalizedStringResource("Go Forward in Tabs", bundle: .module), isEnabled: group.stepping(.forward) != nil) { step(.forward, in: pane) },
-            Command("interface.workbench.tabs.previous", LocalizedStringResource("Previous Tab", bundle: .module), isEnabled: group.tabs.count > 1) {
+            Command(
+                "interface.workbench.tabs.previous", LocalizedStringResource("Previous Tab", bundle: .module), shortcut: KeyboardShortcut(.tab, modifiers: [.control, .shift]),
+                physicalShortcut: PhysicalShortcut(keyCodes: [Key.Special.tab.codes.key], modifiers: [.control, .shift]), isEnabled: group.tabs.count > 1
+            ) {
                 switch FocusTrap.nextTarget(in: group.tabs.map(\.id), current: group.selected?.id, backward: true) {
                 case let id?: select(id, in: pane)
                 case nil: break
                 }
             },
-            Command("interface.workbench.tabs.next", LocalizedStringResource("Next Tab", bundle: .module), isEnabled: group.tabs.count > 1) {
+            Command("interface.workbench.tabs.next", LocalizedStringResource("Next Tab", bundle: .module), shortcut: KeyboardShortcut(.tab, modifiers: .control), isEnabled: group.tabs.count > 1) {
                 switch FocusTrap.nextTarget(in: group.tabs.map(\.id), current: group.selected?.id, backward: false) {
                 case let id?: select(id, in: pane)
                 case nil: break
                 }
             }
-        ].map { $0.targeting(group.selected?.id) }
+        ]
+        return (tabs + (opens ?? [])).map { $0.targeting(group.selected?.id) }
     }
 
     // --- [LAYOUT]
@@ -479,13 +516,23 @@ public struct TabbedWorkbench<Pane: Hashable & Sendable, Document: Hashable & Se
         }
     }
 
-    private func close(_ id: UUID, panel: PanelDescriptor?) async {
-        switch (layout.owner(of: id).flatMap({ layout.groups[$0]?[id] }), closing.contains(id)) {
-        case (let tab?, false) where tab.kind != .pinned:
+    private func close(_ tabs: ArraySlice<WorkbenchTab<Document>>) async {
+        switch tabs.first {
+        case let tab?:
+            switch await close(tab.id) {
+            case true: await close(tabs.dropFirst())
+            case false: break
+            }
+        case nil: break
+        }
+    }
+
+    @discardableResult private func close(_ id: UUID) async -> Bool {
+        switch (layout.owner(of: id).flatMap { layout.groups[$0]?[id] }?.kind, closing.contains(id)) {
+        case (.regular, false), (.preview, false):
             closing.insert(id)
             defer { closing.remove(id) }
-            let permitted = await window.permitsClose(panel, overlays: overlays)
-            switch (permitted && !Task.isCancelled && !pinned.contains(id), layout.owner(of: id)) {
+            switch (await window.permitsClose(id, overlays: overlays), layout.owner(of: id)) {
             case (true, let owner?):
                 let next = layout.closing(id, in: owner)
                 switch next.groups[owner]?.selected?.id {
@@ -493,9 +540,10 @@ public struct TabbedWorkbench<Pane: Hashable & Sendable, Document: Hashable & Se
                 default: break
                 }
                 layout = next
-            default: break
+                return true
+            case (true, nil), (false, _): return false
             }
-        default: break
+        case (.pinned, _), (nil, _), (_, true): return false
         }
     }
 }

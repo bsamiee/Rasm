@@ -49,6 +49,8 @@ public struct WorkbenchTabGroup<Document: Hashable & Sendable>: Equatable, Senda
     public var selected: WorkbenchTab<Document>? { history.path.last.flatMap { entries[$0] } }
     public subscript(id: UUID) -> WorkbenchTab<Document>? { entries[id] }
 
+    func closable(besides id: UUID, following: Bool = false) -> [WorkbenchTab<Document>] { (following ? Array(tabs.drop { $0.id != id }) : tabs).filter { tab in tab.id != id && tab.kind != .pinned } }
+
     public func selecting(_ id: UUID) -> Self { entries[id] == nil || selected?.id == id ? self : Self(entries: entries, history: history.replacingPath(history.path + [id])) }
 
     public func stepping(_ direction: NavigationDirection) -> Self? { history.stepping(direction).flatMap { next in next.path.isEmpty ? nil : Self(entries: entries, history: next) } }

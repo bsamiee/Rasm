@@ -103,6 +103,12 @@ struct SplitTreeTests {
         expectNoDifference(reopened.stepping(.back, in: 2)?.groups[2]?.selected, first)
     }
 
+    @Test(arguments: [(false, ["Plan", "Draft"]), (true, ["Draft"])]) func closingManyTabsLeavesTheOneThatWasAskedAndEveryPinnedOne(following: Bool, closes: [String]) {
+        let asked = WorkbenchTab("Notes")
+        let group = WorkbenchTabGroup([WorkbenchTab("Plan"), asked, WorkbenchTab("Log", kind: .pinned), WorkbenchTab("Draft")])
+        expectNoDifference(group.closable(besides: asked.id, following: following).map(\.document), closes)
+    }
+
     @Test func evensTheSplitThatWasAskedForAndLeavesTheOthers() throws {
         let tree = SplitTree(pane: "list").inserting("editor", relativeTo: "list", placement: .trailing, ratio: 0.2).inserting("log", relativeTo: "editor", placement: .bottom, ratio: 0.8)
         let inner = try #require(tree.enclosingSplitID(of: "log"))
