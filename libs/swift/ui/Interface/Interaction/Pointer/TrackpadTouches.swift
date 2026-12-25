@@ -308,29 +308,22 @@ private final class TrackpadHostingView<Content: View>: NSHostingView<Content> {
 }
 
 private struct TrackpadTouchRepresentable<Content: View>: NSViewRepresentable {
-    struct Root: View {
-        let content: Content
-        let environment: EnvironmentValues
-
-        var body: some View { content.environment(\.self, environment) }
-    }
-
     let content: Content
     let onFrame: @MainActor (TrackpadFrame?) -> Void
     let onTermination: (@MainActor (TrackpadTermination) -> Void)?
 
     @Environment(\.suppressesPointerHover) private var isSuppressed
 
-    func makeNSView(context: Context) -> TrackpadHostingView<Root> { TrackpadHostingView(rootView: Root(content: content, environment: context.environment)) }
+    func makeNSView(context: Context) -> TrackpadHostingView<HostedContent<Content>> { TrackpadHostingView(rootView: HostedContent(content, environment: context.environment)) }
 
-    func updateNSView(_ view: TrackpadHostingView<Root>, context: Context) {
-        view.rootView = Root(content: content, environment: context.environment)
+    func updateNSView(_ view: TrackpadHostingView<HostedContent<Content>>, context: Context) {
+        view.update(content, environment: context.environment, transaction: context.transaction)
         view.contacts.onFrame = onFrame
         view.contacts.onTermination = onTermination
         view.contacts.isEnabled = context.environment.isEnabled && !isSuppressed
     }
 
-    static func dismantleNSView(_ view: TrackpadHostingView<Root>, coordinator _: Void) {
+    static func dismantleNSView(_ view: TrackpadHostingView<HostedContent<Content>>, coordinator _: Void) {
         view.contacts.detach()
         view.contacts.onFrame = nil
         view.contacts.onTermination = nil
