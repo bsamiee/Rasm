@@ -67,6 +67,34 @@ it.effect(
 );
 
 it.effect(
+    'gives the focus to the first row once the filters are cleared, and leaves it in the search field as rows come back',
+    Effect.fnUntraced(function* () {
+        const { container, keyboard } = yield* openCase(CollectionCases.selectable);
+        const search = page.getByRole('searchbox');
+        yield* Effect.promise(() => search.click());
+        yield* keyboard('zzz{Tab}');
+        yield* Effect.promise(() => expect.element(page.getByRole('button', { name: 'Clear search and filters' })).toHaveFocus());
+        yield* keyboard('{Enter}');
+        yield* expectRowFocus('Ann');
+        yield* Effect.promise(() => search.click());
+        yield* keyboard('cyz{Backspace}');
+        yield* expectItems(container, ['Cy 10', 'Cy 9']);
+        yield* Effect.promise(() => expect.element(search).toHaveFocus());
+    }),
+);
+
+it.effect(
+    'gives the focus to the search field where no row can take it once the filters are cleared',
+    Effect.fnUntraced(function* () {
+        const { container, keyboard } = yield* openCase(CollectionCases.plain);
+        yield* Effect.promise(() => page.getByRole('searchbox').click());
+        yield* keyboard('zzz{Tab}{Enter}');
+        yield* expectItems(container, ['Ann', 'Bo', 'Cy 10', 'Cy 9']);
+        yield* Effect.promise(() => expect.element(page.getByRole('searchbox')).toHaveFocus());
+    }),
+);
+
+it.effect(
     'opens by a press, by Enter and from the search field, and chooses by a press with a modifier',
     Effect.fnUntraced(function* () {
         const { keyboard, mod } = yield* openCase(CollectionCases.clickable);

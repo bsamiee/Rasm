@@ -1,7 +1,7 @@
 import { expect, it } from '@effect/vitest';
 import { openCase } from '@rasm/testing/web/open-case';
 import { scanAccessibility } from '@rasm/testing/web/scan-accessibility';
-import { Effect } from 'effect';
+import { DateTime, Effect } from 'effect';
 import { page, userEvent } from 'vitest/browser';
 import 'virtual:@rasm/web-ui/theme.css';
 import '@rasm/web-ui/styles/ui.css';
@@ -40,6 +40,30 @@ it.live(
         yield* press(button('Send'));
         yield* expectStatus('Submitted', 'Ada Lovelace 12 true fast Tuesday A+B door');
         yield* Effect.promise(() => expect.element(textbox('Recipient')).toHaveValue('Ada Lovelace'));
+    }, Effect.scoped),
+);
+
+it.live(
+    'sends a day with its time, a secret and a file as the values of their fields',
+    Effect.fnUntraced(function* () {
+        const { keyboard, expectStatus } = yield* openCase(SchemaInputCases.stored);
+        yield* Effect.promise(() => userEvent.fill(textbox('Departure'), '12/24/2026'));
+        yield* keyboard('{Enter}');
+        yield* Effect.promise(() => userEvent.fill(textbox('Time'), '09:30 am'));
+        yield* keyboard('{Tab}');
+        yield* press(page.getByLabelText('Token'));
+        yield* keyboard('s3cret');
+        yield* Effect.sync(() => {
+            const clipboardData = new DataTransfer();
+            clipboardData.items.add(new File([new Uint8Array(4)], 'roof.png', { type: 'image/png' }));
+            button('Choose a file')
+                .element()
+                .dispatchEvent(Object.assign(new Event('paste', { bubbles: true, cancelable: true }), { clipboardData }));
+        });
+        yield* Effect.promise(() => expect.element(page.getByText('roof.png').first()).toBeVisible());
+        yield* press(button('Send'));
+        const departure = DateTime.makeZonedUnsafe({ year: 2026, month: 12, day: 24, hour: 9, minute: 30 }, { timeZone: DateTime.zoneMakeLocal(), adjustForTimeZone: true });
+        yield* expectStatus('Submitted', `Ada 12 ${DateTime.formatIso(departure)} true fast Monday A pickup s3cret roof.png 4`);
     }, Effect.scoped),
 );
 

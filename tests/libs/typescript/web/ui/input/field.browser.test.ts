@@ -28,7 +28,7 @@ it.live.each([{ state: FieldCases.ltr }, { state: FieldCases.rtl }])(
         yield* expectFocus(weight);
         yield* press(unit);
         yield* keyboard('12');
-        yield* expectStatus('Left', '');
+        yield* expectStatus('Blurred', '');
         yield* expectStatus('Values', 'Weight=12');
         yield* Effect.promise(() => expect.element(weight).toHaveAccessibleDescription('Packed, with its box'));
 
@@ -45,13 +45,13 @@ it.live(
 
         yield* press(textbox('Code 1'));
         yield* keyboard('{Tab}');
-        yield* expectStatus('Left', 'Code 1');
+        yield* expectStatus('Blurred', 'Code 1');
         yield* press(page.getByRole('radio', { name: 'Fast' }));
         yield* press(page.getByRole('radio', { name: 'Slow' }));
         yield* expectFocus(page.getByRole('radio', { name: 'Slow' }));
-        yield* expectStatus('Left', 'Code 1');
+        yield* expectStatus('Blurred', 'Code 1');
         yield* press(button('Go to error'));
-        yield* expectStatus('Left', 'Code 1 Speed');
+        yield* expectStatus('Blurred', 'Code 1 Speed');
     }, Effect.scoped),
 );
 

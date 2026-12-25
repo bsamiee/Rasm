@@ -8,8 +8,8 @@ import { DragPlacement } from '@rasm/web-interaction/drag/placement';
 import { RovingFocus } from '@rasm/web-interaction/focus/roving';
 import { ListSelection } from '@rasm/web-interaction/selection/list';
 import { Array, DateTime, Equal, Function, HashSet, MutableRef, Number, type Optic, Option, Order, Predicate, Record, Result, Schema, SchemaGetter, UndefinedOr } from 'effect';
-import { Mount, type Query, UiSchema, type View } from 'effect/ui';
-import { Html, HtmlMount } from 'effect/ui/html';
+import { Command, Mount, type Query, UiSchema, type View } from 'effect/ui';
+import { Html, HtmlCommand, HtmlMount } from 'effect/ui/html';
 import { CollectionQuery } from '#/collections/query';
 import { QueryKey } from '#/collections/query-key';
 import { decorate, type StyleOptions } from '#/decorate';
@@ -26,6 +26,8 @@ const triggerTags = ['a', 'button', 'div', 'th'] as const;
 const treeIndent = 24;
 
 const choosableRoles: ReadonlySet<string> = new Set(['option', 'row']);
+
+const SearchRef = Html.ref('CollectionSearch', 'input');
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -174,10 +176,11 @@ const Refused = Schema.Array(Schema.Struct({ place: DragPlacement.Place, refusal
 
 const Drag = Schema.Struct({ step: Schema.Literals(['lifted', 'moved', 'refused', 'dropped', 'cancelled']), ids: Schema.Array(Schema.String), list: Schema.String, position: Schema.Int, count: Schema.Int, refusal: Schema.UndefinedOr(DragPlacement.Refusal), origin: Schema.UndefinedOr(DragPlacement.Place) });
 
-const State = Schema.Struct({ query: CollectionQuery, selection: ListSelection, isAllMatching: Schema.Boolean, current: Schema.NullOr(Schema.String), focus: Schema.UndefinedOr(Schema.Struct({ id: Schema.String, request: Schema.Int })), drag: Schema.UndefinedOr(Drag), refused: Refused });
+const State = Schema.Struct({ query: CollectionQuery, selection: ListSelection, isAllMatching: Schema.Boolean, current: Schema.NullOr(Schema.String), focus: Schema.Struct({ id: Schema.UndefinedOr(Schema.String), request: Schema.Int }), drag: Schema.UndefinedOr(Drag), refused: Refused });
 
 const Message = UiSchema.TaggedEnum({
     Queried: { query: CollectionQuery },
+    ClearedFilters: {},
     Reconciled: { previous: Schema.Array(Schema.String) },
     Moved: { id: Schema.String, shift: Schema.Boolean, keepSelection: Schema.Boolean },
     Pressed: { id: Schema.String, shift: Schema.Boolean, ctrl: Schema.Boolean, meta: Schema.Boolean, pointerType: Schema.String },
@@ -605,7 +608,7 @@ const Collection = {
             shares: { key: QueryKey, value: ({ model, props }) => props.query ?? model.query, schema: CollectionQuery, receives: ['Queried'] },
             reads: { locale: { provider: LocaleProvider, optional: true } },
         }).make({
-            init: ({ props: { query = CollectionQuery.empty, current } }) => ({ query, selection: ListSelection.empty, isAllMatching: false, current: current ?? null, focus: undefined, drag: undefined, refused: [] }),
+            init: ({ props: { query = CollectionQuery.empty, current } }) => ({ query, selection: ListSelection.empty, isAllMatching: false, current: current ?? null, focus: { id: undefined, request: 0 }, drag: undefined, refused: [] }),
             onPropsChange: (props, previous) => {
                 const currentChange = props.current !== undefined && props.current !== previous.current ? Message.ChangedCurrent({ id: props.current }) : undefined;
                 return currentChange ?? (props.items === previous.items ? undefined : Message.Reconciled({ previous: flatten(previous.items).map(({ id }) => id) }));
@@ -635,6 +638,7 @@ const Collection = {
                     const number = arrangement.findPage(id);
                     return changeQuery(query.page === null || number === null ? expandedQuery : expandedQuery.with({ page: { ...query.page, number } }), { current: id, ...changes });
                 };
+                const requestFocus = (id: string) => ({ current: id, focus: { id, request: model.focus.request + 1 } });
                 const board = readBoard(arrangement, { ...props, refused: model.refused, selected: selection.selected });
                 const findDestination = (place: typeof DragPlacement.Place.Type): Option.Option<Pick<CollectionMove<Item>, 'list' | 'before'>> =>
                     DragPlacement.Place.match(place, { Between: ({ list, before }) => Option.some({ list, before }), On: ({ id }) => Option.some({ list: id, before: null }).pipe(Option.filter(({ list }) => !arrangement.entriesById.has(list))), At: () => Option.none() });
@@ -682,7 +686,13 @@ const Collection = {
                         { onNone: () => $.model, onSome: ({ item }) => (props.hasItemAction ? $.evolve({ current: id }).emit(...reportCurrent(id), Events.Opened({ item })) : select(ListSelection.Event.Toggled({ ids: [id] }), { current: id }).emit(...reportCurrent(id))) },
                     );
                 return Message.match(message, {
-                    Queried: ({ query: next }) => changeQuery(next),
+                    Queried: ({ query: next }) => changeQuery(next, { focus: { ...model.focus, id: undefined } }),
+                    ClearedFilters: () => {
+                        const cleared = query.with({ text: '', conditions: [] });
+                        const hasFocusableRows = props.isSelectable || props.hasItemAction || props.roles.root === 'treegrid';
+                        const [first] = hasFocusableRows ? arrangeCached(props, cleared, texts($.reads.locale)).rows : [];
+                        return first === undefined ? changeQuery(cleared).run(Command.asNoop(HtmlCommand.Focus.make({ ref: SearchRef }))) : changeQuery(cleared, requestFocus(first.id)).emit(...reportCurrent(first.id));
+                    },
                     Reconciled: ({ previous }) => select(ListSelection.Event.Reconciled({ previous })),
                     Moved: ({ id, shift, keepSelection }) => (props.isSelectable ? select(ListSelection.ofMove({ id, shift, keepSelection }, { behavior: 'toggle' }), { current: id }) : $.evolve({ current: id })).emit(...reportCurrent(id)),
                     Pressed: ({ id, ...press }) => {
@@ -693,10 +703,10 @@ const Collection = {
                     Selected: ({ event }) => select(event),
                     SelectedResults: ({ isAllMatching }) => {
                         const focusId = isAllMatching ? undefined : (ids.find((id) => id === model.current) ?? ids[0]);
-                        return select(ListSelection.Event.Replaced({ ids: [] }), { isAllMatching, ...(focusId !== undefined && { current: focusId, focus: { id: focusId, request: (model.focus?.request ?? 0) + 1 } }) });
+                        return select(ListSelection.Event.Replaced({ ids: [] }), { isAllMatching, ...(focusId !== undefined && requestFocus(focusId)) });
                     },
                     ChangedCurrent: ({ id }) => showRow(id),
-                    RequestedFocus: ({ id }) => showRow(id, { focus: { id, request: (model.focus?.request ?? 0) + 1 } }).emit(...reportCurrent(id)),
+                    RequestedFocus: ({ id }) => showRow(id, requestFocus(id)).emit(...reportCurrent(id)),
                     Dragged: ({ event }) =>
                         DragDrop.Event.match(event, {
                             Lifted: ({ payload }) => {
@@ -819,7 +829,7 @@ const Collection = {
                                 'aria-multiselectable': props.isSelectable && choosableRoles.has(props.roles.row) ? 'true' : undefined,
                             })
                             .onMount(
-                                RovingFocus({ current: model.current ?? undefined, typeahead: true, focus: model.focus }).pipe(
+                                RovingFocus({ current: model.current ?? undefined, typeahead: true, focus: model.focus.id === undefined ? undefined : { ...model.focus, id: model.focus.id } }).pipe(
                                     Mount.map((event) => RovingFocus.Event.match(event, { Moved: Message.Moved, Picked: Message.Picked, Toggled: ({ id, shift }) => Message.Selected({ event: ListSelection.ofPress(id, { shift }, { behavior: 'toggle' }) }), RequestedScroll: ({ id }) => Message.RequestedFocus({ id }) })),
                                 ),
                             ),
@@ -858,8 +868,10 @@ const Collection = {
                     rowTrigger: p.part(triggerTags, (b, id: string) => b.on('click', Message.RequestedFocus({ id }))),
                     queryTrigger: p.part(triggerTags, (b, next: CollectionQuery) => b.on('click', Message.Queried({ query: next }))),
                     queryMount: p.part(triggerTags, (b, changes: Mount.Issued<CollectionQuery, never, HTMLElement, never>) => b.onMount(Mount.map(changes, (next) => Message.Queried({ query: next })))),
+                    clearFiltersButton: p.part('button', (b) => b.on('click', Message.ClearedFilters())),
                     search: p.part('input', (b) =>
                         b
+                            .ref(SearchRef)
                             .value(query.text)
                             .on('input', ({ value }) => Message.Queried({ query: query.with({ text: value }) }))
                             .on(
@@ -960,7 +972,7 @@ const Collection = {
                     const visibleLists = lists.filter(({ count }) => groups === 'beside' || count > 0);
                     const isEmpty = parts.rows.length === 0 && visibleLists.every(({ count }) => count === 0);
                     const emptyContent: readonly View.Input<Msg, R>[] = parts.isFiltered
-                        ? [h.p(sharedMessages.noResults), parts.queryTrigger(button('clear-filters'), parts.query.with({ text: '', conditions: [] })).children(messages.clearFilters)]
+                        ? [h.p(sharedMessages.noResults), parts.clearFiltersButton(button('clear-filters')).children(messages.clearFilters)]
                         : [h.p(empty?.label ?? messages.empty), empty?.description === undefined ? undefined : h.p(empty.description), empty?.trailing];
                     const dragMessage = UndefinedOr.match(parts.drag, {
                         onUndefined: () => '',

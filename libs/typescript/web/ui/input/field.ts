@@ -70,7 +70,7 @@ const Control = decorate(
     'Field',
 );
 
-const draw = <Msg, R = never>(
+const renderField = <Msg, R = never>(
     h: Html.H<Msg>,
     { key, path, label, labelHidden = false, description, errors = [], warnings = [], required = false, busy = false, disabled = false, leading, trailing, above, below, size, tone, variant, density, scheme, labelElement, hasFrame = false, filled, onBlur }: Frame<Msg, R>,
     control: (field: Component.Headless.Parts<typeof Control>) => View.Content<Msg, R>,
@@ -82,11 +82,11 @@ const draw = <Msg, R = never>(
         props: { disabled: disabled !== false, invalid: Array.isReadonlyArrayNonEmpty(errors) || undefined, described, filled, required, busy, hasLabelElement: labelElement === 'label' },
         onEmit: { Blurred: () => onBlur },
         view: (field) => {
-            const slot = (part: 'above' | 'leading' | 'trailing' | 'below', content: View.Input<Msg, R>) =>
+            const renderAffix = (part: 'above' | 'leading' | 'trailing' | 'below', content: View.Input<Msg, R>) =>
                 labelElement === 'label' && Predicate.isString(content) ? field.unit(h.label.key(part)).attr('part', `${part} unit`).children(content) : Array.match(View.children([content]), { onEmpty: () => undefined, onNonEmpty: (nodes) => View.withContent(h.span.key(part).attr('part', part), nodes) });
             const units = labelElement === 'label' ? [leading, trailing].filter(Predicate.isString) : [];
             const name = Predicate.isFunction(labelElement) ? labelElement(h.div) : { label: () => field.label(h.label), legend: () => field.legend(h.span), control: () => undefined }[labelElement]();
-            const controlContent = [slot('above', above), slot('leading', leading), control(field), slot('trailing', trailing), slot('below', below)];
+            const controlContent = [renderAffix('above', above), renderAffix('leading', leading), control(field), renderAffix('trailing', trailing), renderAffix('below', below)];
             return field.root(h.div.attr('data-path', path === undefined ? undefined : encodePath(path))).children(
                 name?.attrs({ 'data-visually-hidden': labelHidden ? '' : undefined }).children(label, units.length === 0 ? undefined : h.span.attr('data-visually-hidden', '').children(` ${units.join(' ')}`), required ? h.span.attrs({ part: 'required', 'aria-hidden': 'true' }).children('*') : undefined),
                 described
@@ -111,7 +111,7 @@ const draw = <Msg, R = never>(
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const InputField = Object.assign(draw, {
+const InputField = Object.assign(renderField, {
     Focus: Command.make('InputField.focus', { args: { within: Renderer.Ref, path: Schema.Array(Schema.PropertyKey) } }, ({ within, path }) =>
         Renderer.Refs.use((refs) => refs.lookup(within)).pipe(
             Effect.map((scope) =>
