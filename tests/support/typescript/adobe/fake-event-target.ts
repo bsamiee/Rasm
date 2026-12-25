@@ -1,5 +1,5 @@
 import { getEventListeners } from 'node:events';
-import { Effect, Number } from 'effect';
+import { Effect, Number, Option } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -19,8 +19,9 @@ class FakeEventTarget extends EventTarget {
     }
 
     override addEventListener(...registration: Parameters<EventTarget['addEventListener']>) {
+        const heard = Option.getOrThrowWith(Option.fromNullishOr(this.#events.get(registration[0])), () => new Error(`${registration[0]} is not stated on this event target`));
         super.addEventListener(...registration);
-        this.#events.get(registration[0])?.resolve();
+        heard.resolve();
     }
 
     listenerCount() {

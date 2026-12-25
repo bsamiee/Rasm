@@ -246,12 +246,16 @@ class Workspace {
         return { ...graph, externalNodes: { ...graph.externalNodes, ...packageNodes(versions) } };
     }
     static unportable(graph: ProjectGraph) {
-        return Record.values(graph.nodes)
-            .flatMap(({ name, data: { root, namedInputs, targets = {} } }) => [
-                ...strings({ root, namedInputs }, name),
-                ...Record.collect(targets, (target, { inputs, outputs, ...rest }) => [...strings({ inputs, outputs }, `${name}:${target}`), ...strings(rest, `${name}:${target}`).filter(({ field }) => field.endsWith('.cwd'))]).flat(),
-            ])
-            .filter(({ field, path }) => !field.endsWith('.runtime') && /\\|^!?(?:\/|[A-Za-z]:)/v.test(path));
+        const stated = Record.values(graph.nodes).flatMap(({ name, data: { root, namedInputs, targets = {} } }) => [
+            ...strings({ root, namedInputs }, name),
+            ...Record.collect(targets, (target, { inputs, outputs, ...rest }) => [...strings({ inputs, outputs }, `${name}:${target}`), ...strings(rest, `${name}:${target}`).filter(({ field }) => field.endsWith('.cwd'))]).flat(),
+        ]);
+        return Array.match(stated, {
+            onEmpty: () => {
+                throw new Cause.NoSuchElementError('The graph holds no project to read paths from');
+            },
+            onNonEmpty: Array.filter(({ field, path }) => !field.endsWith('.runtime') && /\\|^!?(?:\/|[A-Za-z]:)/v.test(path)),
+        });
     }
 
     // --- [TASKS]
