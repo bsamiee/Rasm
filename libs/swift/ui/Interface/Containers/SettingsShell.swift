@@ -57,9 +57,24 @@ private struct SettingsSelection: Equatable {
 @MainActor private final class SettingsReveal {
     let page: NavigationPage
     let target: SettingsLocation
-    var isPending = true
+    fileprivate(set) var isPending = true
+    private var attempt: Task<Void, Never>?
 
     init(_ target: SettingsLocation, on page: NavigationPage) { (self.target, self.page) = (target, page) }
+
+    func reveal(_ view: NSView, while isCurrent: @escaping @MainActor () -> Bool, then revealed: @escaping @MainActor () -> Void) {
+        attempt =
+            attempt
+            ?? Task { [weak view] in
+                attempt = nil
+                switch view {
+                case let view? where isPending && isCurrent() && (unsafe view.window) != nil && !view.isHiddenOrHasHiddenAncestor && !view.bounds.isEmpty && view.revealInViewport():
+                    isPending = false
+                    revealed()
+                default: break
+                }
+            }
+    }
 }
 
 @MainActor @Observable public final class SettingsSearch {
@@ -313,93 +328,33 @@ private struct SettingsTargetModifier: ViewModifier {
             }.allowsHitTesting(false).accessibilityHidden(true)
         }.background {
             request.map { request in
-                SettingsRevealAnchor(isPending: { request.isPending && navigation?.isCurrent != false }) {
-                    request.isPending = false
-                    isFocused = true
-                    hasAccessibilityFocus = true
-                    reveals += 1
+                Color.clear.windowAnchor { view, window in
+                    window.map { _ in
+                        request.reveal(view, while: { navigation?.isCurrent != false }) {
+                            isFocused = true
+                            hasAccessibilityFocus = true
+                            reveals += 1
+                        }
+                    }
                 }.allowsHitTesting(false).accessibilityHidden(true)
             }
         }
     }
 }
 
-private struct SettingsRevealAnchor: NSViewRepresentable {
-    final class Anchor: NSView {
-        var request: SettingsRevealAnchor?
-        private var delivery: Task<Void, Never>?
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
-        override func hitTest(_: NSPoint) -> NSView? { nil }
-
-        override func viewDidMoveToWindow() {
-            super.viewDidMoveToWindow()
-            schedule()
-        }
-
-        override func viewDidUnhide() {
-            super.viewDidUnhide()
-            schedule()
-        }
-
-        override func setFrameSize(_ size: NSSize) {
-            super.setFrameSize(size)
-            schedule()
-        }
-
-        override func layout() {
-            super.layout()
-            schedule()
-        }
-
-        func schedule() {
-            switch (delivery, request, unsafe window) {
-            case (nil, .some, .some):
-                delivery = Task { @MainActor [weak self] in
-                    switch self {
-                    case let anchor?:
-                        anchor.delivery = nil
-                        switch anchor.request {
-                        case let request? where request.isPending() && (unsafe anchor.window) != nil && !anchor.isHiddenOrHasHiddenAncestor && !anchor.bounds.isEmpty && anchor.revealInViewport():
-                            anchor.request = nil
-                            request.didReveal()
-                        default: break
-                        }
-                    case nil: break
-                    }
-                }
+extension NSView {
+    fileprivate func revealInViewport() -> Bool {
+        sequence(first: self as NSView, next: \.enclosingScrollView).forEach { source in
+            switch (source.enclosingScrollView, source === self || visibleRect.isEmpty) {
+            case (.some, true): _ = source.scrollToVisible(source.convert(bounds, from: self).intersection(source.bounds))
             default: break
             }
         }
-
-        private func revealInViewport() -> Bool {
-            sequence(first: self as NSView, next: \.enclosingScrollView).forEach { source in
-                switch (source.enclosingScrollView, source === self || visibleRect.isEmpty) {
-                case (.some, true): _ = source.scrollToVisible(source.convert(bounds, from: self).intersection(source.bounds))
-                default: break
-                }
-            }
-            return !visibleRect.isEmpty
-        }
+        return !visibleRect.isEmpty
     }
-
-    let isPending: @MainActor () -> Bool
-    let didReveal: @MainActor () -> Void
-
-    func makeNSView(context _: Context) -> Anchor {
-        let view = Anchor(frame: .zero)
-        view.setAccessibilityElement(false)
-        return view
-    }
-
-    func updateNSView(_ view: Anchor, context _: Context) {
-        view.request = self
-        view.schedule()
-    }
-
-    static func dismantleNSView(_ view: Anchor, coordinator _: Void) { view.request = nil }
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension ContainerValues { @Entry fileprivate var settingsPane: SettingsPane? }
 
