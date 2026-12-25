@@ -17,6 +17,9 @@ it('selects the previous tab on the first press after its service worker stopped
     await switcher.openTab('https://beacon.test/', 'Beacon');
     await switcher.openTab('https://cedar.test/', 'Cedar');
     await switcher.open();
+    const worker = await extension.startWorker();
+    const [shown] = await switcher.tabs('https://origin.test/');
+    await expect.poll(() => worker.evaluate(() => browser.storage.session.get('recent')), 'the last visit written down, which Chrome gives a worker 30 idle seconds for').toHaveProperty('recent.visited.0', shown?.id);
     await extension.stopWorker();
 
     const panel = await switcher.pressShortcut();
