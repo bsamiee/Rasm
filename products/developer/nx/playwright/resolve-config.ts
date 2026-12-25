@@ -48,7 +48,7 @@ const decodeReporter = Schema.decodeUnknownOption(Schema.Struct(Struct.Record(['
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-const handle = Effect.fnUntraced(function* ({ entry, workspaceRoot, variables }: { readonly entry: string; readonly workspaceRoot: string; readonly variables: Record.ReadonlyRecord<string, string> }) {
+const resolvePlaywrightConfig = Effect.fnUntraced(function* ({ entry, workspaceRoot, variables }: { readonly entry: string; readonly workspaceRoot: string; readonly variables: Record.ReadonlyRecord<string, string> }) {
     const pwEntry = yield* Effect.try({ try: () => createRequire(entry).resolve('@playwright/test'), catch: (cause) => new Cause.UnknownError(cause, 'resolves no @playwright/test package') });
     const pwRequire: (specifier: string) => unknown = createRequire(pwEntry);
     const modules = yield* Effect.try({ try: (): readonly unknown[] => ['playwright/lib/common', 'playwright/lib/util', 'playwright/lib/runner'].map((specifier) => pwRequire(specifier)), catch: (cause) => new Cause.UnknownError(cause, 'could not load Playwright internal modules') });
@@ -101,7 +101,7 @@ const handle = Effect.fnUntraced(function* ({ entry, workspaceRoot, variables }:
     const { configDir, globalSetups, globalTeardowns, webServers, config, projects } = yield* decodeFull(full);
     const fsCache = new Map<string, unknown>();
     const found = yield* Effect.forEach(projects, (project) => Effect.tryPromise({ try: () => projectUtils.collectFilesForProject(project, fsCache), catch: (cause) => new Cause.UnknownError(cause, `failed to collect test files for project ${project.project.name}`) }));
-    const reports = config.reporter.map(([name, options]) => {
+    const reporters = config.reporter.map(([name, options]) => {
         const decoded = Option.getOrUndefined(decodeReporter(options));
         const outputDir = decoded?.outputDir ?? decoded?.outputFolder;
         const preset = Record.get(REPORT_FOLDERS, name);
@@ -109,14 +109,14 @@ const handle = Effect.fnUntraced(function* ({ entry, workspaceRoot, variables }:
         const folder = Option.map(Option.firstSomeOf([preset, Option.fromUndefinedOr(outputDir)]), (fallback) => resolveReporterOutputPath(fallback, configDir, outputDir));
         return { name, routes, written: Option.toArray(Option.firstSomeOf([Option.map(Option.fromUndefinedOr(decoded?.outputFile), (at) => resolve(configDir, at)), routes ? Option.none() : folder])) };
     });
-    const silent = Array.dedupe(reports.flatMap(({ name, routes, written }) => (routes || written.length > 0 ? [] : [name])));
+    const silent = Array.dedupe(reporters.flatMap(({ name, routes, written }) => (routes || written.length > 0 ? [] : [name])));
     const allWebServers = [...webServers, ...projects.flatMap(({ project }) => project.webServer)];
     return {
         loaded: [...globalSetups, ...globalTeardowns],
         environment: [...environment, ...(silent.length === 0 ? ['CI'] : [])],
-        routes: reports.flatMap(({ name, routes }) => (routes ? [name] : [])),
-        reported: reports.flatMap(Struct.get('written')),
-        quiet: Array.match(silent, { onEmpty: () => [defaultReporter], onNonEmpty: Function.identity }),
+        routes: reporters.flatMap(({ name, routes }) => (routes ? [name] : [])),
+        reports: reporters.flatMap(Struct.get('written')),
+        stdoutReporters: Array.match(silent, { onEmpty: () => [defaultReporter], onNonEmpty: Function.identity }),
         workers: config.workers,
         hasWebServer: allWebServers.length > 0,
         commands: allWebServers.flatMap(({ command, reuseExistingServer, env, wait }) => (reuseExistingServer === true && wait?.stdout === undefined && wait?.stderr === undefined && Record.isEmptyRecord(env ?? {}) ? Array.fromNullishOr(command) : [])),
@@ -143,4 +143,4 @@ const handle = Effect.fnUntraced(function* ({ entry, workspaceRoot, variables }:
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { handle };
+export { resolvePlaywrightConfig };
