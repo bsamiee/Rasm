@@ -64,7 +64,7 @@ struct PageStrip<Item: Identifiable> where Item.ID: Sendable {
         return target.flatMap { target in
             let start = origin ?? laps / 2 * items.count + target
             let ways = (0..<laps).map { lap in (pages: abs(lap * items.count + target - start), offCenter: abs(lap - laps / 2), lap: lap) }
-            return ways.min { $0 < $1 }.map { way in Stop(lap: way.lap, id: items[target].id) }
+            return ways.min { first, second in first < second }.map { way in Stop(lap: way.lap, id: items[target].id) }
         }
     }
 

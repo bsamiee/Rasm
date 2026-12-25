@@ -66,8 +66,9 @@ public enum GlassEffect {
                 }
             let record = ClearGlassRecord(
                 radii: cornerRadii ?? SIMD4(repeating: context.theme.cornerRadius), lighting: reflection.record, transmission: transmission.record, material: optics.material,
-                continuous: continuousCorners ? 1 : 0, feather: max(pixel, Float(feather)), bend: optics.bend, dispersion: optics.dispersion, frost: context.reduceTransparency ? 0 : Float(max(0, frost)),
-                rim: Float(max(0, rimWidth)), index: optics.index, specular: Float(max(0, specularStrength)), dome: optics.dome, rimPull: optics.pull, rimDepth: optics.depth)
+                continuous: continuousCorners ? 1 : 0, feather: max(pixel, Float(feather)), bend: optics.bend, dispersion: optics.dispersion,
+                frost: context.reduceTransparency ? 0 : Float(max(0, frost)), rim: Float(max(0, rimWidth)), index: optics.index, specular: Float(max(0, specularStrength)), dome: optics.dome,
+                rimPull: optics.pull, rimDepth: optics.depth)
             let bent = min(max(abs(record.bend) * halfLength, record.rimPull), halfSide) + abs(record.dispersion)
             let reach = bent + (record.frost > 0 ? 0.75 * record.frost + 0.5 * pixel : 0)
             let colors = context.glassColors(tint: tint, tintOpacity, rim: rimColor, rimOpacity) + [context.resolveRGBA(transmission.recess)]
@@ -86,9 +87,8 @@ public enum GlassEffect {
             try draw(in: context.size(of: destination), context: context, budget: budget).encode(source: source, destination: destination, context: context, into: &graph, image: backdrop)
         }
 
-        private func frosted(
-            _ source: any MTLTexture, radius: CGFloat, context: EffectContext, session: ComputeEffectSession, into graph: inout PassGraph
-        ) throws(RenderingError) -> (any MTLTexture)? {
+        private func frosted(_ source: any MTLTexture, radius: CGFloat, context: EffectContext, session: ComputeEffectSession, into graph: inout PassGraph) throws(RenderingError) -> (any MTLTexture)?
+        {
             let available = BlurEffect.levelCount(width: source.width, height: source.height)
             let count = 1 + Int(min(CGFloat(available - 1), ceil(log2(max(1, radius)))))
             switch count {
@@ -164,8 +164,8 @@ public enum GlassEffect {
                 strength: SIMD2(Float(max(0, keyStrength)) * key.intensity, Float(max(0, fillStrength)) * fill.intensity), radius: Float(max(0, cornerRadius)),
                 width: Float(max(context.pixelLength, bevelWidth)))
             let colors = [
-                context.resolveColor(tint, fallback: \.surface, opacity: min(max(tintOpacity, 0), 1)), context.resolveColor(highlightColor, fallback: \.primaryInk), context.resolveRGBA(shade), key.color,
-                fill.color
+                context.resolveColor(tint, fallback: \.surface, opacity: min(max(tintOpacity, 0), 1)), context.resolveColor(highlightColor, fallback: \.primaryInk), context.resolveRGBA(shade),
+                key.color, fill.color
             ]
             return EffectDraw(GlassFunction.bevel, record, colors: colors)
         }

@@ -73,8 +73,7 @@ public enum BlurEffect: DrawnEffect {
     public func passes(context: EffectContext, budget: EffectBudget) -> [EffectPass] {
         switch self {
         case .gaussian(let radius, let sigma, .both, let edge) where systemBlur(in: budget) == nil:
-            GaussianAxis.both.spatialOrder.map { axis in
-                .inline { size in Self.gaussian(radius: radius, sigma: sigma, axis: axis, edge: edge).inlinePass(in: size, context: context, budget: budget) }
+            GaussianAxis.both.spatialOrder.map { axis in .inline { size in Self.gaussian(radius: radius, sigma: sigma, axis: axis, edge: edge).inlinePass(in: size, context: context, budget: budget) }
             }
         case .progressive(let radius, let edge) where radius.follows?.needsLight != true:
             GaussianAxis.both.spatialOrder.map { axis in .inline { _ in Self.field(radius, along: axis, edge: edge, context: context, budget: budget).inline } }
@@ -120,8 +119,7 @@ public enum BlurEffect: DrawnEffect {
     }
 
     private static func field(_ radius: Varying, along axis: GaussianAxis, edge: BlurEdge, context: EffectContext, budget: EffectBudget) -> EffectDraw {
-        let record = FieldBlurRecord(
-            radius: radius.record(at: context.time), direction: SIMD2(axis.direction), taps: Float(max(1, budget.maxBlurTaps)), edge: edge)
+        let record = FieldBlurRecord(radius: radius.record(at: context.time), direction: SIMD2(axis.direction), taps: Float(max(1, budget.maxBlurTaps)), edge: edge)
         return EffectDraw(BlurFunction.field, record, images: [radius.follows?.picture?.image], reach: axis.reach(abs(record.radius.value)))
     }
 

@@ -176,8 +176,13 @@ struct EffectsOracleTests {
         expectNoDifference(pixel.w, Float(1 - progress))
     }
 
-    @Test(.gpu, arguments: [ImageTransition.liquidWipe(feather: .fraction(0)), .liquidWipe(amplitude: 2, feather: .fraction(0)), .mapWipe(.clock(center: .topLeading), softness: 0), .mapWipe(.clock(center: .leading), softness: 0), .radialSweep(feather: 0, center: .bottomTrailing)])
-    func aWipeTakesItsWholeTime(_ wipe: ImageTransition) async throws {
+    @Test(
+        .gpu,
+        arguments: [
+            ImageTransition.liquidWipe(feather: .fraction(0)), .liquidWipe(amplitude: 2, feather: .fraction(0)), .mapWipe(.clock(center: .topLeading), softness: 0),
+            .mapWipe(.clock(center: .leading), softness: 0), .radialSweep(feather: 0, center: .bottomTrailing)
+        ]) func aWipeTakesItsWholeTime(_ wipe: ImageTransition) async throws
+    {
         let device = try GPU.current.device
         let ring = try FrameRing(device: device, depth: .double)
         let black = try device.texture(.rgba8, 24, 16) { _, _ in SIMD4<UInt8>(0, 0, 0, 255) }

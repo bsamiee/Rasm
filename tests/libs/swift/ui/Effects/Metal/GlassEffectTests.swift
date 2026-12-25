@@ -18,8 +18,7 @@ import Testing
     }
 
     private static func lens(radius: CGFloat, refractiveIndex: CGFloat? = nil, dispersion: CGFloat = 0) -> GlassEffect.Lens {
-        .init(
-            cornerRadius: radius, thickness: 10, refractiveIndex: refractiveIndex, dispersion: dispersion, fresnelStrength: 0, tintOpacity: 0, rimOpacity: 0, transmission: Self.clear)
+        .init(cornerRadius: radius, thickness: 10, refractiveIndex: refractiveIndex, dispersion: dispersion, fresnelStrength: 0, tintOpacity: 0, rimOpacity: 0, transmission: Self.clear)
     }
 
     @Test(arguments: [Self.pane(radius: 24, refraction: .dome(bend: 0.18, dispersion: 4)), Self.lens(radius: 24, refractiveIndex: 1.52, dispersion: 1.8)] as [any DrawnEffect])
@@ -44,14 +43,16 @@ import Testing
         #expect(zip(input, output).contains { before, after in abs(Int(before.w) - Int(after.w)) > 2 })
     }
 
-    @Test(arguments: [Self.pane(refraction: .dome(index: 1, dispersion: 0)), Self.lens(radius: 8, refractiveIndex: 1)] as [any DrawnEffect])
-    func glassAsThinAsAirMovesNothing(_ effect: any DrawnEffect) async throws {
+    @Test(arguments: [Self.pane(refraction: .dome(index: 1, dispersion: 0)), Self.lens(radius: 8, refractiveIndex: 1)] as [any DrawnEffect]) func glassAsThinAsAirMovesNothing(
+        _ effect: any DrawnEffect
+    ) async throws {
         let positions = try await effect.sampledPositions(width: 128, height: 64)
         #expect(positions.farthest { _, _ in true } < 0.5)
     }
 
-    @Test(arguments: [Self.pane(radius: 8), Self.pane(radius: 8, refraction: .rim()), Self.lens(radius: 8)] as [any DrawnEffect])
-    func mirroredPixelsLookAtMirroredPlaces(_ effect: any DrawnEffect) async throws {
+    @Test(arguments: [Self.pane(radius: 8), Self.pane(radius: 8, refraction: .rim()), Self.lens(radius: 8)] as [any DrawnEffect]) func mirroredPixelsLookAtMirroredPlaces(
+        _ effect: any DrawnEffect
+    ) async throws {
         let positions = try await effect.sampledPositions(width: 128, height: 64)
         let (width, height) = (positions.width, positions.height)
         #expect(positions.farthest { _, _ in true } > 1)
@@ -67,9 +68,7 @@ import Testing
 
     @Test(arguments: [GlassEffect.Refraction.dome(dispersion: 0), .rim()]) func aLongBarNeverShowsItsOtherHalf(_ refraction: GlassEffect.Refraction) async throws {
         let positions = try await Self.pane(refraction: refraction).sampledPositions(width: 512, height: 16)
-        let crossed = (0..<positions.height).flatMap { y in (0..<positions.width).map { x in (x: x, y: y) } }.filter { at in
-            (Float(at.y) + 0.5 - 8) * (positions[at.x, at.y].y - 8) < 0
-        }
+        let crossed = (0..<positions.height).flatMap { y in (0..<positions.width).map { x in (x: x, y: y) } }.filter { at in (Float(at.y) + 0.5 - 8) * (positions[at.x, at.y].y - 8) < 0 }
         #expect(crossed.isEmpty)
     }
 

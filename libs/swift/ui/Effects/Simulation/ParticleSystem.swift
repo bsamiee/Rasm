@@ -362,7 +362,7 @@ extension ParticleSystem {
         let device = destination.device
         let area: [CGFloat] = [region.minX, region.minY, region.width, region.height]
         try RenderingError.require(emission.isValid && flight.isDrawable && area.allSatisfy(\.isFinite), .parameters)
-        try RenderingError.require(stages.allSatisfy { stage in stage.count > 0 && stage.flight.isDrawable }, .parameters)
+        try RenderingError.require(stages.allSatisfy { stage in stage.count >= 1 && stage.flight.isDrawable }, .parameters)
         let primaries = min(max(1, capacity ?? .max), emission.capacity(longest: longest.chain))
         let children = stages.reduce(0) { total, stage in total + min(stage.count, Self.mostParticles) }
         let slots = min(primaries, Self.mostParticles + 1) * (1 + children)

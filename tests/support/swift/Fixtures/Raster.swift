@@ -1,4 +1,5 @@
 public import CoreGraphics
+internal import MemberwiseInit
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -56,11 +57,9 @@ extension Raster where Value: SIMD, Value.Scalar: FloatingPoint {
 
 // --- [DIFFERENCE] ----------------------------------------------------------------------
 
-public struct RasterDifference: Equatable, Sendable {
+@MemberwiseInit(.public) public struct RasterDifference: Equatable, Sendable {
     public let share: Double
     public let densestPatch: Double
-
-    public init(share: Double, densestPatch: Double) { (self.share, self.densestPatch) = (share, densestPatch) }
 }
 
 extension Raster where Value: SIMD, Value.Scalar: FixedWidthInteger & UnsignedInteger {

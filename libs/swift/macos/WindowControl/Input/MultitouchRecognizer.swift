@@ -107,8 +107,7 @@ struct MultitouchStateMachine: Sendable {
 
         static func begin(_ contacts: [MultitouchContact], at frame: MultitouchDevice.Frame, senderID: UInt64?) -> Self {
             let shape = Self.shape(of: contacts)
-            return Self(
-                session: .init(id: UUID(), senderID: senderID, startedAt: frame.timestamp), identities: contacts.map(Identity.init), anchor: shape, last: (shape.centroid, frame.timestamp))
+            return Self(session: .init(id: UUID(), senderID: senderID, startedAt: frame.timestamp), identities: contacts.map(Identity.init), anchor: shape, last: (shape.centroid, frame.timestamp))
         }
 
         private static func shape(of contacts: [MultitouchContact]) -> (centroid: CGPoint, span: Double, angle: Double?) {
@@ -196,7 +195,9 @@ struct MultitouchStateMachine: Sendable {
         }
     }
 
-    mutating func process(_ frame: MultitouchDevice.Frame, senderID: UInt64?, policy: MultitouchPolicy, titlebarDistance: () -> Double?, admitting: (TrackpadGestureEvent.Kind) -> Bool) -> TrackpadGestureEvent? {
+    mutating func process(
+        _ frame: MultitouchDevice.Frame, senderID: UInt64?, policy: MultitouchPolicy, titlebarDistance: () -> Double?, admitting: (TrackpadGestureEvent.Kind) -> Bool
+    ) -> TrackpadGestureEvent? {
         switch lastFrame {
         case let previous? where (frame.timestamp, frame.number) <= previous: return nil
         case .some, nil: lastFrame = (frame.timestamp, frame.number)
@@ -216,8 +217,7 @@ struct MultitouchStateMachine: Sendable {
         func begin() -> Phase {
             let track = Track.begin(contacts, at: frame, senderID: senderID)
             return switch (policy.activationRegion, contacts.count) {
-            case (.titlebar(let height), 2):
-                titlebarDistance().map { (0...max(0, height)).contains($0) } == true ? .tracking(track, gesture: nil) : .rejected(track.identities)
+            case (.titlebar(let height), 2): titlebarDistance().map { (0...max(0, height)).contains($0) } == true ? .tracking(track, gesture: nil) : .rejected(track.identities)
             case (.anywhere, _), (.titlebar, _): .tracking(track, gesture: nil)
             }
         }
@@ -254,15 +254,9 @@ struct MultitouchClient: Sendable {
 
     static func live(connection: ServerConnection) -> Self {
         Self(
-            attachedDevices: MultitouchDevice.attached,
-            startDevice: { device, handler throws(WindowControlError) in
-                try WindowControlError.catching {
-                    try device.subscribe(handler).cancel
-                }
-            },
-            actuateHaptic: { haptic, device in
-                do throws(TrackpadError) { try device.actuate(haptic) } catch { Logger().error("A trackpad played no haptic: \(error.localizedDescription)") }
-            }, windowDistanceAtCursor: { (CGEvent(source: nil)?.location).flatMap { point in connection.window(at: point).map { window in Double(point.y - window.bounds.minY) } } })
+            attachedDevices: MultitouchDevice.attached, startDevice: { device, handler throws(WindowControlError) in try WindowControlError.catching { try device.subscribe(handler).cancel } },
+            actuateHaptic: { haptic, device in do throws(TrackpadError) { try device.actuate(haptic) } catch { Logger().error("A trackpad played no haptic: \(error.localizedDescription)") } },
+            windowDistanceAtCursor: { (CGEvent(source: nil)?.location).flatMap { point in connection.window(at: point).map { window in Double(point.y - window.bounds.minY) } } })
     }
 }
 
@@ -313,7 +307,8 @@ final class MultitouchRecognizer: Sendable {
         func process(_ frame: MultitouchDevice.Frame) {
             let haptic: MultitouchDevice.Haptic? = active.withLock { active in
                 let policy = frame.deviceID == device.id ? active?.policy : nil
-                let event = policy.flatMap { policy in active?.machine.process(frame, senderID: device.senderID, policy: policy, titlebarDistance: client.windowDistanceAtCursor, admitting: admitting) }
+                let event = policy.flatMap { policy in active?.machine.process(frame, senderID: device.senderID, policy: policy, titlebarDistance: client.windowDistanceAtCursor, admitting: admitting)
+                }
                 switch event {
                 case let emitted?: broadcast.yield(.trackpadGesture(emitted))
                 case nil: ()

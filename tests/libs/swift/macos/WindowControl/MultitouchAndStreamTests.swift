@@ -149,9 +149,7 @@ struct MultitouchAndStreamTests {
         var probe = GestureProbe(double, events: events)
         try recognizer.start()
         var recognized: [TrackpadGestureEvent?] = []
-        await frames.enumerated().async.forEach { index, frame in
-            recognized.append(await probe.send(frame.contacts, at: .milliseconds(1_000 + 50 * index), fromTop: frame.fromTop))
-        }
+        await frames.enumerated().async.forEach { index, frame in recognized.append(await probe.send(frame.contacts, at: .milliseconds(1_000 + 50 * index), fromTop: frame.fromTop)) }
         withExtendedLifetime(recognizer) {}
         return recognized
     }

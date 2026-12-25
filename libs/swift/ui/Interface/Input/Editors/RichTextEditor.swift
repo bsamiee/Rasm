@@ -96,10 +96,11 @@ public struct RichTextEditor: View {
         return VStack(alignment: .leading, spacing: 0) {
             RichTextCommandBar(commands: commands, visibility: formattingBar, isEditorFocused: isEditorFocused, active: active, apply: apply)
 
-            TextEditor(text: text, selection: selection ?? $localSelection).attributedTextFormattingDefinition(RichTextFormatting(commands: commands)).scrollContentBackground(.hidden).font(theme.typography.body).focused($isEditorFocused).frame(minHeight: minimumHeight)
-                .overlay(alignment: .topLeading) {
-                    (isEmpty ? prompt : nil).map { prompt in prompt.foregroundStyle(theme.colors.secondary).padding(.horizontal, theme.spacing.xs).allowsHitTesting(false).accessibilityHidden(true) }
-                }.fieldFrame().accessibilityLabel(Text(title))
+            TextEditor(text: text, selection: selection ?? $localSelection).attributedTextFormattingDefinition(RichTextFormatting(commands: commands)).scrollContentBackground(.hidden).font(
+                theme.typography.body
+            ).focused($isEditorFocused).frame(minHeight: minimumHeight).overlay(alignment: .topLeading) {
+                (isEmpty ? prompt : nil).map { prompt in prompt.foregroundStyle(theme.colors.secondary).padding(.horizontal, theme.spacing.xs).allowsHitTesting(false).accessibilityHidden(true) }
+            }.fieldFrame().accessibilityLabel(Text(title))
         }.windowFocusScope()
     }
 
@@ -170,9 +171,7 @@ public struct RichTextFormatting: AttributedTextFormattingDefinition {
         let allowed: InlinePresentationIntent
 
         public func constrain(
-            _ container: inout AttributedTextFormatting.AttributeContainerProxy<
-                AttributeScopes.SwiftUIAttributes, AttributeScopes.FoundationAttributes.InlinePresentationIntentAttribute
-            >
+            _ container: inout AttributedTextFormatting.AttributeContainerProxy<AttributeScopes.SwiftUIAttributes, AttributeScopes.FoundationAttributes.InlinePresentationIntentAttribute>
         ) {
             let key = AttributeScopes.FoundationAttributes.InlinePresentationIntentAttribute.self
             container[key] = container[key]?.intersection(allowed)

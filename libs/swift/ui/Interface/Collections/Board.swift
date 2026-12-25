@@ -46,7 +46,9 @@ public struct Board<ID: Hashable & Sendable, Card: Identifiable> where Card.ID: 
 
     public func location(of card: Card.ID) -> Location? { locations[card] }
 
-    public func cards(_ ids: Set<Card.ID>) -> [Card] { ids.compactMap { locations[$0] }.sorted { ($0.column, $0.row) < ($1.column, $1.row) }.map { columns[$0.column].cards[$0.row] } }
+    public func cards(_ ids: Set<Card.ID>) -> [Card] {
+        ids.compactMap { locations[$0] }.sorted { first, second in (first.column, first.row) < (second.column, second.row) }.map { columns[$0.column].cards[$0.row] }
+    }
 
     func column(at leading: CGFloat, width: CGFloat, spacing: CGFloat) -> BoardColumn<ID, Card>? {
         let index = Int(exactly: ((leading + spacing / 2) / max(1, width + spacing)).rounded(.down))

@@ -303,7 +303,7 @@ let exported: [(target: Target, suite: Suite?)] = [
 
     // --- [TEST_SUPPORT]
 
-    (library("Fixtures", "tests/support/swift/Fixtures", []), nil),
+    (library("Fixtures", "tests/support/swift/Fixtures", ["MemberwiseInit"]), nil),
 
     // --- [TEXT]
 

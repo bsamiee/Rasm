@@ -35,9 +35,12 @@ struct MarkdownFormat {
     private func enclosing(_ piece: NSRange, contents: [NSRange]) -> NSRange? { contents.first { content in content.location <= piece.location && content.upperBound >= piece.upperBound } }
 
     private func removal(around piece: NSRange, contents: [NSRange], in source: NSString) -> (replacements: [EditorSourceEdit.Replacement], selection: NSRange, delta: Int) {
-        let marks = enclosing(piece, contents: contents).flatMap { content in self.marks(around: content, in: source) }
-        let removed = marks.map { marks in [marks.opening, marks.closing] } ?? []
-        return (removed.map { range in .init(range: range, text: "") }, NSRange(location: piece.location - (removed.first?.length ?? 0), length: piece.length), -removed.reduce(0) { sum, range in sum + range.length })
+        let held = enclosing(piece, contents: contents).flatMap { content in marks(around: content, in: source) }
+        let removed = held.map { marks in [marks.opening, marks.closing] } ?? []
+        return (
+            removed.map { range in .init(range: range, text: "") }, NSRange(location: piece.location - (removed.first?.length ?? 0), length: piece.length),
+            -removed.reduce(0) { sum, range in sum + range.length }
+        )
     }
 
     private func addition(to piece: NSRange, contents: [NSRange], in source: NSString) -> (replacements: [EditorSourceEdit.Replacement], selection: NSRange, delta: Int) {
@@ -87,15 +90,14 @@ struct MarkdownFormat {
 
     func active(_ commands: [RichTextCommand], in session: EditorSession, configuration: MarkdownEditingConfiguration) -> Set<RichTextCommand> {
         let (source, runs) = (session.document.text as NSString, runs(in: session, configuration: configuration))
-        return Set(commands.filter { command in command.markdown.map { format in format.isActive(over: session.selectedRanges, contents: format.contents(in: runs, of: source), in: source) } ?? false })
+        return Set(
+            commands.filter { command in command.markdown.map { format in format.isActive(over: session.selectedRanges, contents: format.contents(in: runs, of: source), in: source) } ?? false })
     }
 
     func apply(_ command: RichTextCommand, to session: EditorSession, configuration: MarkdownEditingConfiguration) {
         let (text, version) = (session.document.text, session.document.version)
         let source = text as NSString
-        let change = command.markdown.map { format in
-            format.toggling(session.selectedRanges, contents: format.contents(in: runs(in: session, configuration: configuration), of: source), in: source)
-        }
+        let change = command.markdown.map { format in format.toggling(session.selectedRanges, contents: format.contents(in: runs(in: session, configuration: configuration), of: source), in: source) }
         switch change {
         case let change? where !change.edit.isEmpty && !session.document.hasActiveInput:
             let after = change.edit.applying(to: text)
@@ -115,7 +117,9 @@ struct MarkdownFormat {
                 (entry.block, known[entry.block] ?? configuration.parse(entry.block.source).sourceRuns(in: entry.block.source).map { run, range in (range, run.inlinePresentationIntent ?? []) })
             }, uniquingKeysWith: { first, _ in first })
         return selected.flatMap { entry in
-            (parsed[entry.block] ?? []).filter { run in run.range.upperBound <= entry.block.utf16Length }.map { run in (NSRange(location: run.range.location + entry.offset, length: run.range.length), run.intent) }
+            (parsed[entry.block] ?? []).filter { run in run.range.upperBound <= entry.block.utf16Length }.map { run in
+                (NSRange(location: run.range.location + entry.offset, length: run.range.length), run.intent)
+            }
         }
     }
 

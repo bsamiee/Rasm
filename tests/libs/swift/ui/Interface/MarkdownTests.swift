@@ -31,12 +31,15 @@ struct MarkdownTests {
         "| a | b | c |\n| --- | --: | :-: |\n| 1 | 2 | 3 |", "[a **b**](https://a.example)\n\n- c"
     ]) func copiedMarkdownPastesBackAsItWasWritten(source: String) { expectNoDifference(HTMLNode.markdown(from: MarkdownNode.html(of: source)), source) }
 
-    @MainActor @Test(arguments: [
-        (RichTextCommand.bold, "one two", NSRange(4..<7), "one **two**", NSRange(6..<9)), (.bold, "one **two**", NSRange(6..<9), "one two", NSRange(4..<7)), (.bold, "one two", NSRange(5..<5), "one **two**", NSRange(7..<7)),
-        (.bold, "one ", NSRange(4..<4), "one ****", NSRange(6..<6)), (.bold, "one two ", NSRange(3..<8), "one **two** ", NSRange(6..<9)), (.bold, "**one** two", NSRange(2..<11), "**one two**", NSRange(2..<9)),
+    @MainActor
+    @Test(arguments: [
+        (RichTextCommand.bold, "one two", NSRange(4..<7), "one **two**", NSRange(6..<9)), (.bold, "one **two**", NSRange(6..<9), "one two", NSRange(4..<7)),
+        (.bold, "one two", NSRange(5..<5), "one **two**", NSRange(7..<7)), (.bold, "one ", NSRange(4..<4), "one ****", NSRange(6..<6)),
+        (.bold, "one two ", NSRange(3..<8), "one **two** ", NSRange(6..<9)), (.bold, "**one** two", NSRange(2..<11), "**one two**", NSRange(2..<9)),
         (.bold, "**`one`**", NSRange(3..<6), "`one`", NSRange(1..<4)), (.italic, "***one***", NSRange(3..<6), "**one**", NSRange(2..<5)), (.italic, "_one_", NSRange(1..<4), "one", NSRange(0..<3)),
         (.strikethrough, "- one\n- two", NSRange(0..<11), "- ~~one~~\n- ~~two~~", NSRange(4..<17)), (.inlineCode, "one", NSRange(0..<3), "`one`", NSRange(1..<4)),
-        (.bold, "## one", NSRange(0..<6), "## **one**", NSRange(5..<8)), (.bold, "- [ ] one", NSRange(0..<9), "- [ ] **one**", NSRange(8..<11)), (.underline, "one", NSRange(0..<3), "one", NSRange(0..<3))
+        (.bold, "## one", NSRange(0..<6), "## **one**", NSRange(5..<8)), (.bold, "- [ ] one", NSRange(0..<9), "- [ ] **one**", NSRange(8..<11)),
+        (.underline, "one", NSRange(0..<3), "one", NSRange(0..<3))
     ]) func aCommandTurnsItsMarksOnAndOff(command: RichTextCommand, source: String, selection: NSRange, expected: String, kept: NSRange) {
         let session = EditorSession(document: EditorDocument(source))
         session.select([selection])
