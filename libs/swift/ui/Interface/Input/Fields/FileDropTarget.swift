@@ -44,6 +44,7 @@ public struct FileDropZone<Content: View>: View {
     @Environment(\.isEnabled) private var isEnabled
     @State private var isTargeted = false
     @State private var isImporterPresented = false
+    @State private var refusal: FieldValidation = .valid
     @FocusState private var isFocused: Bool
 
     public init(policy: FileDropPolicy = FileDropPolicy(), isInteractive: Bool = true, onDrop: @escaping @MainActor ([URL]) -> Bool, @ContentBuilder content: @escaping (_ isTargeted: Bool) -> Content)
@@ -87,10 +88,13 @@ public struct FileDropZone<Content: View>: View {
             isPresented: $isImporterPresented, allowedContentTypes: policy.selectableTypes, allowsMultipleSelection: policy.allowsMultiple
         ) { result in
             switch result {
-            case .success(let urls): _ = policy.withAcceptedFiles(urls, url: \.self) { accepted in isEnabled && !accepted.isEmpty && onDrop(accepted) }
-            case .failure: ()
+            case .success(let urls):
+                refusal = .valid
+                _ = policy.withAcceptedFiles(urls, url: \.self) { accepted in isEnabled && !accepted.isEmpty && onDrop(accepted) }
+            case .failure(let error): refusal = .invalid(Text(verbatim: error.localizedDescription))
             }
-        }.onChange(of: isEnabled) { _, enabled in isImporterPresented = enabled && isImporterPresented }.motionAnimation(.micro, value: isTargeted)
+        }.modifier(FieldCaption()).fieldValidation(refusal).onChange(of: isTargeted) { refusal = .valid }.onChange(of: isEnabled) { _, enabled in isImporterPresented = enabled && isImporterPresented }
+            .motionAnimation(.micro, value: isTargeted)
     }
 }
 
