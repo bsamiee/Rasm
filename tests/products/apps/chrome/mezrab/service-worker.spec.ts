@@ -1,4 +1,6 @@
+import { cpSync } from 'node:fs';
 import { type BrowserContext, expect, type Page } from '@playwright/test';
+import { builtApp } from '@rasm/testing/built-app';
 import type { ChromeExtension } from '@rasm/testing/playwright/chrome-extension';
 import { ToastPage } from '#/toast-page';
 
@@ -22,6 +24,18 @@ it('copies the full serialized URL and replaces it on the first action after the
     await extension.triggerAction(page);
 
     await expect.poll(() => readClipboard(page)).toBe('https://page.test/after-idle');
+});
+
+it("opens Chrome's shortcuts page where another extension holds its key as it is installed", async ({ browser, context, extension }, info) => {
+    await extension.startWorker();
+    const path = info.outputPath('mezrab');
+    cpSync(builtApp(import.meta.resolve('@rasm/mezrab/package.json')).outDir, path, { recursive: true });
+    const session = await browser.newBrowserCDPSession();
+
+    const { id } = await session.send('Extensions.loadUnpacked', { path });
+
+    await expect.poll(() => context.pages().map((page) => page.url())).toContain('chrome://extensions/shortcuts');
+    await session.send('Extensions.uninstall', { id });
 });
 
 (

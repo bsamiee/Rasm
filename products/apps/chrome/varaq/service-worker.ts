@@ -1,8 +1,10 @@
 import { Color } from '@rasm/color/color';
 import { material } from '@rasm/color/theme/material';
 import { ColorScheme } from '@rasm/color/theme/scheme';
+import { ExtensionAction } from '@rasm/web-extension/action';
 import { ExtensionError } from '@rasm/web-extension/errors';
 import { listen } from '@rasm/web-extension/listen';
+import { openMissingShortcuts } from '@rasm/web-extension/open-missing-shortcuts';
 import { ExtensionOverlay } from '@rasm/web-extension/overlay';
 import { ExtensionPort } from '@rasm/web-extension/port';
 import { ExtensionStorage } from '@rasm/web-extension/storage';
@@ -62,10 +64,6 @@ const themeCss = ({ seed, accent }: Record<'seed' | 'accent', string>): string =
         return `@layer tokens { :root, :host > [popover] { --accent: ${accent}; --glass-fill: ${glass}; ${Record.collect(colors, (name, color) => `--${name}: ${color.toCss()};`).join(' ')} } }`;
     }).pipe(Result.getOrElse(Function.constant('')));
 
-const openMissingShortcuts = ExtensionError.call('extension commands', () => browser.commands.getAll()).pipe(
-    Effect.flatMap((commands) => (commands.some(({ name = '', shortcut }) => shortcut === '' && Record.has<string, number>(STEPS, name)) ? ExtensionError.call('shortcuts page', () => browser.tabs.create({ url: 'chrome://extensions/shortcuts' })) : Effect.void)),
-);
-
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 Effect.gen(function* () {
@@ -116,12 +114,6 @@ Effect.gen(function* () {
 
     // --- [OPENING]
 
-    const openPopup = (tabId: number, windowId: number) =>
-        Effect.andThen(
-            ExtensionError.call('popup page', () => browser.action.setPopup({ tabId, popup: PAGE })),
-            ExtensionError.call('popup', () => browser.action.openPopup({ windowId })),
-        );
-
     const open = ({ key, hostTabId, delta, held }: OpenSwitcher, windowId: number) =>
         Effect.all([ExtensionError.call('page zoom', () => browser.tabs.getZoom(hostTabId)), theme], { concurrency: 'unbounded' }).pipe(
             Effect.flatMap(([zoom, css]) =>
@@ -132,7 +124,7 @@ Effect.gen(function* () {
             Effect.matchEffect({
                 onFailure: () =>
                     close(key).pipe(
-                        Effect.andThen(openPopup(hostTabId, windowId)),
+                        Effect.andThen(ExtensionAction.openPopup(PAGE, { id: hostTabId, windowId })),
                         Effect.catch(() => step({ hostTabId, delta })),
                     ),
                 onSuccess: ([frame]) =>
