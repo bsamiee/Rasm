@@ -210,7 +210,7 @@ nonisolated enum CodexProtocol {
 
         func usage(identity: AccountIdentity, observedAt: Date) throws(AccountError) -> AccountUsage {
             switch accountId {
-            case let account? where account != identity.organizationID: throw AccountError(.usageWorkspaceMismatch(reported: account))
+            case let account? where account != identity.organizationID: throw AccountError.usageWorkspaceMismatch(reported: account)
             default: return try usage(observedAt: observedAt)
             }
         }
@@ -248,7 +248,7 @@ nonisolated enum CodexProtocol {
                 return rolling + [spend].compactMap(\.self)
             }
             switch (windows.isEmpty, ordinaryUsageAllowed, spendReached, restriction, unlimited) {
-            case (true, nil, nil, nil, nil): throw AccountError(.usageUnavailable(.openAI))
+            case (true, nil, nil, nil, nil): throw AccountError.usageUnavailable(.openAI)
             default:
                 return try AccountUsage(
                     windows: windows, ordinaryUsageAllowed: ordinaryUsageAllowed, observedAt: observedAt, signInExpiresAt: nil, spendControlReached: spendReached, restriction: restriction,
@@ -323,9 +323,9 @@ nonisolated struct CodexLogin: ProviderLogin {
         case let data?:
             let document = try AccountError.catching { try decoder.decode(Document.self, from: data) }
             switch (document.authMode, document.tokens, document.tokens?.idToken) {
-            case (let mode?, _, _) where mode != CodexProtocol.authMode: return .unidentified(AccountError(.unmanagedActiveLogin))
-            case (_, nil, _): return .unidentified(AccountError(.unmanagedActiveLogin))
-            case (_, _, nil): throw AccountError(.identityUnconfirmed)
+            case (let mode?, _, _) where mode != CodexProtocol.authMode: return .unidentified(AccountError.unmanagedActiveLogin)
+            case (_, nil, _): return .unidentified(AccountError.unmanagedActiveLogin)
+            case (_, _, nil): throw AccountError.identityUnconfirmed
             case (_, let tokens?, let token?):
                 let claims: Claims = try decodeClaims(token)
                 let auth = claims.auth
@@ -336,7 +336,7 @@ nonisolated struct CodexLogin: ProviderLogin {
                     let renewed = document.lastRefresh?.value
                     let renewsAt = expiry.map { seconds in Date(timeIntervalSince1970: seconds - renewal.window) } ?? renewed?.addingTimeInterval(renewal.interval)
                     return .held(Self(data: data, identity: identity, renewed: renewed, renewsAt: renewsAt))
-                default: throw AccountError(.identityUnconfirmed)
+                default: throw AccountError.identityUnconfirmed
                 }
             }
         }
@@ -347,7 +347,7 @@ nonisolated struct CodexLogin: ProviderLogin {
         let encoded = segments.count == 3 ? String(segments[1]).replacing("-", with: "+").replacing("_", with: "/") : ""
         return switch Data(base64Encoded: encoded.padding(toLength: (encoded.count + 3) / 4 * 4, withPad: "=", startingAt: 0)) {
         case let payload? where !payload.isEmpty: try AccountError.catching { try decoder.decode(Value.self, from: payload) }
-        default: throw AccountError(.idTokenMalformed)
+        default: throw AccountError.idTokenMalformed
         }
     }
 }

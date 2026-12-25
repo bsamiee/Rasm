@@ -109,7 +109,7 @@ private let spellings: [(captured: String, launched: String, capture: Date, laun
         expectNoDifference(found.reports.map(\.pid), [103, 102])
         let all = CrashReport.reports(since: cutoff, in: [folder]) { _ in true }
         expectNoDifference(all.reports.map(\.pid), [103, 102, 101])
-        let malformed: [String] = found.failures.compactMap { failure in failure.reason[case: \.at].flatMap { file, cause in cause.reason.is(\.decoding) ? file.lastPathComponent : nil } }
+        let malformed: [String] = found.failures.compactMap { failure in failure[case: \.at].flatMap { file, cause in cause.is(\.decoding) ? file.lastPathComponent : nil } }
         expectNoDifference(malformed.sorted(), ["MalformedBody.ips", "MalformedHeader.ips", "MalformedTime.ips"])
         expectNoDifference(found.failures.count, malformed.count)
     }
@@ -118,6 +118,6 @@ private let spellings: [(captured: String, launched: String, capture: Date, laun
         let process = try #require(ProcessInstance(rawValue: "42@123456"))
         let clock = ImmediateClock()
         let error = await #expect(throws: HostingError.self) { try await CrashReport.first(writtenBy: process, since: .testEpoch, within: .seconds(5), in: folder, clock: clock) }
-        expectNoDifference(error?.reason[case: \.timedOut], .seconds(5))
+        expectNoDifference(error?[case: \.timedOut], .seconds(5))
     }
 }

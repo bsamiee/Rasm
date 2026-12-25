@@ -56,7 +56,7 @@ private final class TestAXWindowState: Sendable {
                 let rect =
                     switch value {
                     case .rect(let rect): rect
-                    case .bool, .number, .text, .date: throw WindowServerError(.invalidValue(value))
+                    case .bool, .number, .text, .date: throw WindowServerError.invalidValue(value)
                     }
                 state.withLock { current in
                     current.writeCalls.append(WriteCall(windowID: windowID, pid: pid, attribute: attribute, frame: rect))
@@ -95,8 +95,8 @@ struct AccessibilityTests {
         expectNoDifference(
             [first, second, third],
             [
-                .failure(WindowServerError(.unresponsive(stall: .milliseconds(1500)))), .failure(WindowServerError(.unresponsive(stall: .milliseconds(1500)))),
-                .failure(WindowServerError(.circuitOpen(retryAfter: policy.circuitBreakerCooldown)))
+                .failure(WindowServerError.unresponsive(stall: .milliseconds(1500))), .failure(WindowServerError.unresponsive(stall: .milliseconds(1500))),
+                .failure(WindowServerError.circuitOpen(retryAfter: policy.circuitBreakerCooldown))
             ])
 
         stall.withLock { value in value = nil }
@@ -110,7 +110,7 @@ struct AccessibilityTests {
         let policy = AXWorkerPolicy(messagingTimeout: .seconds(1), unresponsiveStallThreshold: .seconds(1), circuitBreakerFailureThreshold: 2, circuitBreakerCooldown: .seconds(5))
         let stall = Mutex<Duration?>(nil)
         let worker = ProcessAXWorker(pid: 500, connectionID: 1, policy: policy, responsivenessProbe: { _, _ in stall.withLock { $0 } }, startObserver: { _, _, _ in {} }, currentInstant: { clock.now })
-        let unanswered = WindowServerError(.unanswered)
+        let unanswered = WindowServerError.unanswered
 
         let fastResults = await Array(
             [1, 2, 3].async.map { _ in
@@ -130,7 +130,7 @@ struct AccessibilityTests {
                 }
             })
         let blockedAfterTimeouts = await worker.outcome { 99 }
-        expectNoDifference(slowResults + [blockedAfterTimeouts], [.failure(unanswered), .failure(unanswered), .failure(WindowServerError(.circuitOpen(retryAfter: policy.circuitBreakerCooldown)))])
+        expectNoDifference(slowResults + [blockedAfterTimeouts], [.failure(unanswered), .failure(unanswered), .failure(WindowServerError.circuitOpen(retryAfter: policy.circuitBreakerCooldown))])
 
         worker.resetCircuit()
         let cleared = await worker.outcome { 99 }
@@ -146,14 +146,14 @@ struct AccessibilityTests {
                 return outcome
             })
         let blockedAfterStalled = await worker.outcome { 100 }
-        expectNoDifference(stalledResults + [blockedAfterStalled], [.failure(unanswered), .failure(unanswered), .failure(WindowServerError(.circuitOpen(retryAfter: policy.circuitBreakerCooldown)))])
+        expectNoDifference(stalledResults + [blockedAfterStalled], [.failure(unanswered), .failure(unanswered), .failure(WindowServerError.circuitOpen(retryAfter: policy.circuitBreakerCooldown))])
     }
 
     @Test func processAXWorkerShutdownCancelsQueuedWorkWithoutLeakingContinuations() async {
         let worker = ProcessAXWorker(pid: 999, connectionID: 1, responsivenessProbe: { _, _ in nil }, startObserver: { _, _, _ in {} })
         worker.shutdown()
         let outcome = await worker.outcome { 42 }
-        expectNoDifference(outcome, .failure(WindowServerError(.cancelled)))
+        expectNoDifference(outcome, .failure(WindowServerError.cancelled))
     }
 
     @Test(.timeLimit(.minutes(1))) func processAXWorkerExecutesConcurrentCallsInParallel() async {
@@ -199,7 +199,7 @@ struct AccessibilityTests {
         let queued = Task { await worker.outcome { 99 } }
         queued.cancel()
         let cancelled = await queued.value
-        expectNoDifference(cancelled, .failure(WindowServerError(.cancelled)))
+        expectNoDifference(cancelled, .failure(WindowServerError.cancelled))
         let overflow = (limit..<(limit + 4)).map { index in
             Task {
                 await worker.outcome {
@@ -228,7 +228,7 @@ struct AccessibilityTests {
                     return await worker.outcome { index }
                 }.value
             })
-        expectNoDifference(cancelled, Array(repeating: .failure(WindowServerError(.cancelled)), count: limit))
+        expectNoDifference(cancelled, Array(repeating: .failure(WindowServerError.cancelled), count: limit))
         let later = await worker.outcome { 42 }
         expectNoDifference(later, .success(42))
     }
@@ -249,11 +249,11 @@ struct AccessibilityTests {
 
         let failed = await worker.performBatch(of: subjects, maxConcurrent: 1) { _ throws(WindowServerError) -> Int in
             clock.advance(by: policy.messagingTimeout)
-            throw WindowServerError(.unanswered)
+            throw WindowServerError.unanswered
         }
-        expectNoDifference(failed, [.failure(WindowServerError(.unanswered)), .failure(WindowServerError(.unanswered))])
+        expectNoDifference(failed, [.failure(WindowServerError.unanswered), .failure(WindowServerError.unanswered)])
         let blocked = await worker.outcome { 42 }
-        expectNoDifference(blocked, .failure(WindowServerError(.circuitOpen(retryAfter: policy.circuitBreakerCooldown))))
+        expectNoDifference(blocked, .failure(WindowServerError.circuitOpen(retryAfter: policy.circuitBreakerCooldown)))
     }
 
     @Test func refusesValuesNoNumberCanState() {
@@ -283,11 +283,10 @@ struct AccessibilityTests {
         WriteCase(policy: FrameWritePolicy(mode: .positionThenSize), enhanced: false, written: [.position, .size]),
         WriteCase(policy: FrameWritePolicy(mode: .sizeThenPosition), assistive: true, written: [.size, .position]),
         WriteCase(policy: FrameWritePolicy(mode: .positionThenSize, suspendsEnhancedUserInterface: false), written: [.position, .size]),
-        WriteCase(policy: FrameWritePolicy(mode: .positionThenSize), enhancedWriteError: WindowServerError(.unanswered), written: [.position, .size]),
+        WriteCase(policy: FrameWritePolicy(mode: .positionThenSize), enhancedWriteError: WindowServerError.unanswered, written: [.position, .size]),
         WriteCase(
-            policy: FrameWritePolicy(mode: .positionThenSize), readBackError: WindowServerError(.unanswered), written: [.position, .size], toggles: [false, true],
-            failure: WindowServerError(.unanswered)),
-        WriteCase(policy: FrameWritePolicy(mode: .positionThenSize), enhancedWriteError: WindowServerError(.refused), written: [], failure: WindowServerError(.refused))
+            policy: FrameWritePolicy(mode: .positionThenSize), readBackError: WindowServerError.unanswered, written: [.position, .size], toggles: [false, true], failure: WindowServerError.unanswered),
+        WriteCase(policy: FrameWritePolicy(mode: .positionThenSize), enhancedWriteError: WindowServerError.refused, written: [], failure: WindowServerError.refused)
     ]
 
     @Test(arguments: Self.writeCases) func writesSuspendAndRestoreTheEnhancedInterfaceAroundTheirAttributes(row: WriteCase) async {

@@ -65,7 +65,7 @@ struct LifetimeTests {
         exitSink.yield(.failure(.noSuchProcess))
         exitSink.finish()
         let states = await Array(lifetime)
-        expectNoDifference(states, [.failed(failure: AutomationError(.system(.noSuchProcess)))])
+        expectNoDifference(states, [.failed(failure: AutomationError.system(.noSuchProcess))])
     }
 
     @Test func fallsBackToUnobservedExitWhenTerminationArrivesBeforeExitCode() async {

@@ -54,7 +54,7 @@ public struct ArgumentTablePool: ~Copyable, Sendable {
             }.map(Pass.Binding.buffer) ?? textures.firstIndex { $0.map { $0.device !== device } == true }.map(Pass.Binding.texture)
             ?? samplers.firstIndex { $0.map { $0.device !== device } == true }.map(Pass.Binding.sampler)
         switch invalidBinding {
-        case let slot?: throw .init(.unmet(.argument(slot)))
+        case let slot?: throw .unmet(.argument(slot))
         case nil: ()
         }
         let slots = SIMD3(buffers.count, textures.count, samplers.count)

@@ -59,7 +59,7 @@ struct EditorsTests {
 
         var invalidRegex = FindQuery(pattern: "[unterminated", options: [.regularExpression])
         invalidRegex.search(text)
-        let hasPatternError = invalidRegex.patternError?.reason.is(\.invalidPattern) == true
+        let hasPatternError = invalidRegex.patternError?.is(\.invalidPattern) == true
         #expect(hasPatternError)
         #expect(invalidRegex.matches.isEmpty)
 

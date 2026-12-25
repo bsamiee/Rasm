@@ -95,20 +95,20 @@ struct TokensTests {
         let otherID = UUID(uuid: (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2))
         let sampleURL = URL(filePath: "/tmp/theme.json")
         let underlying = NSError(domain: "AppearanceTests", code: 42)
-        let allReasons: [InterfaceError.Reason] = [
+        let allReasons: [InterfaceError] = [
             .unsupportedVersion(2), .invalidName(sampleID), .invalidColor(sampleID), .missingParent(document: otherID, parent: sampleID), .inheritanceCycle(document: otherID, ancestor: sampleID),
             .duplicateDocument(sampleID), .mismatchedReplacement(original: sampleID, replacement: otherID), .staleDocument(sampleID), .staleFile(sampleURL),
             .oversizedDocument(sampleID, bytes: 2_000_000), .oversizedFile(sampleURL, bytes: 2_000_000), .invalidFileURL(sampleURL), .invalidDirectory(sampleURL), .notRegularFile(sampleURL),
             .decoding(sampleURL, .dataCorrupted(.init(codingPath: [], debugDescription: "", underlyingError: underlying))),
-            .encoding(sampleID, .invalidValue(2, .init(codingPath: [], debugDescription: ""))), .file(sampleURL, FileError(.foundation(underlying))),
+            .encoding(sampleID, .invalidValue(2, .init(codingPath: [], debugDescription: ""))), .file(sampleURL, FileError.foundation(underlying)),
             .coordination(directory: sampleURL, file: sampleURL, cause: underlying),
-            .colorScheme(sampleID, ColorError(.unverified(.gamut(mode: .light, target: .role(.canvas), gamut: .sRGB, excursion: 0.25))))
+            .colorScheme(sampleID, ColorError.unverified(.gamut(mode: .light, target: .role(.canvas), gamut: .sRGB, excursion: 0.25)))
         ]
-        let allHaveRecovery = allReasons.allSatisfy { reason in !(InterfaceError(reason).recoverySuggestion?.isEmpty ?? true) }
-        let missing = InterfaceError(.missingParent(document: otherID, parent: sampleID))
-        let engine = InterfaceError(.audioEngine(underlying))
-        let hasMissingCase = missing.reason.is(\.missingParent)
-        let hasDecodingCase = allReasons.contains { reason in reason.is(\.decoding) }
+        let allHaveRecovery = allReasons.allSatisfy { error in error.recoverySuggestion?.isEmpty == false }
+        let missing = InterfaceError.missingParent(document: otherID, parent: sampleID)
+        let engine = InterfaceError.audioEngine(underlying)
+        let hasMissingCase = missing.is(\.missingParent)
+        let hasDecodingCase = allReasons.contains { error in error.is(\.decoding) }
         let exposesCause = (engine.errorUserInfo[NSUnderlyingErrorKey] as? NSError) == underlying
 
         #expect(allHaveRecovery)

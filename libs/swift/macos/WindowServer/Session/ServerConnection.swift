@@ -161,12 +161,12 @@ package struct ProcessSerial: Hashable, Sendable {
 
     package static func permittedFrontCount() throws(WindowServerError) -> Int {
         switch unsafe _LSCopyMetaApplicationInformationItem {
-        case nil: throw WindowServerError(.absent)
+        case nil: throw WindowServerError.absent
         case let read?:
             switch unsafe read(kLSDefaultSessionID, "LSPermittedFrontASNs" as CFString)?.takeRetainedValue() {
             case nil: 0
             case let listed as [AnyObject]: listed.count
-            case _?: throw WindowServerError(.refused)
+            case _?: throw WindowServerError.refused
             }
         }
     }
@@ -225,7 +225,7 @@ package struct ProcessSerial: Hashable, Sendable {
         let record =
             switch (CGEventField.windowNumber, CGEventField.compoundSubtype, CGEventType.appKitDefined, CGEvent(source: nil)) {
             case (let window?, let subtype?, let type?, let event?): (window: window, subtype: subtype, type: type, event: event)
-            case (nil, _, _, _), (_, nil, _, _), (_, _, nil, _), (_, _, _, nil): throw WindowServerError(.absent)
+            case (nil, _, _, _), (_, nil, _, _), (_, _, nil, _), (_, _, _, nil): throw WindowServerError.absent
             }
         let subtype = active ? NSEvent.EventSubtype.applicationActivated : .applicationDeactivated
         let values: [(field: CGEventField, value: Int64)] = [(record.subtype, Int64(subtype.rawValue)), (.eventSourceUnixProcessID, Int64(receiver)), (record.window, Int64(windowID))]
@@ -286,7 +286,7 @@ extension ServerTransport {
             var created: Int32 = 0
             let status = SLSReleaseConnection == nil ? CGError.notImplemented : unsafe SLSNewConnection?(0, &created) ?? .notImplemented
             return switch (status, created) {
-            case (.success, 0): throw WindowServerError(.notOpen)
+            case (.success, 0): throw WindowServerError.notOpen
             case (.success, _): created
             case (let failed, _): throw WindowServerError(failed)
             }
@@ -533,8 +533,8 @@ enum SkyLightRegistry {
 
     static func connectionID(_ given: Int32? = nil) throws(WindowServerError) -> Int32 {
         switch given ?? SLSMainConnectionID?() {
-        case nil: throw WindowServerError(.absent)
-        case 0: throw WindowServerError(.notOpen)
+        case nil: throw WindowServerError.absent
+        case 0: throw WindowServerError.notOpen
         case let resolved?: resolved
         }
     }
@@ -607,7 +607,7 @@ enum SkyLightRegistry {
         let operations: (register: SLSConnectionNotifyProcRegistration, remove: SLSConnectionNotifyProcRegistration) =
             switch unsafe (SLSRegisterConnectionNotifyProc, SLSRemoveConnectionNotifyProc) {
             case (let register?, let remove?): unsafe (register, remove)
-            case (nil, _), (_, nil): throw .init(.absent)
+            case (nil, _), (_, nil): throw .absent
             }
         let registration = handlers.register(handler)
         let ordered = kinds.sorted { lhs, rhs in lhs.rawValue < rhs.rawValue }

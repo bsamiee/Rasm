@@ -60,9 +60,9 @@ public struct ThemeEditor<Preview: View>: View {
                 Button("Revert Changes", action: session.discardChanges).disabled(!session.hasChanges || session.isSaving)
                 Button("Save") { saveRequest = UUID() }.keyboardShortcut(.defaultAction).disabled(session.isSaving || saveRequest != nil)
             }.padding(inherited.spacing.contentPadding).background(TrackMaterial.bar.swiftUIMaterial)
-        }.onChange(of: session.validationError?.reason.case) { previous, next in
+        }.onChange(of: session.validationError?.case) { previous, next in
             switch (previous, next) {
-            case (let cleared?, nil) where saveError?.error.reason.case == cleared: saveError = nil
+            case (let cleared?, nil) where saveError?.error.case == cleared: saveError = nil
             default: ()
             }
         }.task(id: saveRequest) {

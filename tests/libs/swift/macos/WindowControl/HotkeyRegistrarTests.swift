@@ -36,7 +36,7 @@ internal import Testing
             setSymbolicHotKey: { [self] hotKeyID, enabled throws(WindowControlError) in
                 symbolicUpdates.append((hotKeyID, enabled))
                 switch failingSymbolic.firstIndex(of: hotKeyID) {
-                case .some: throw .init(.cancelled)
+                case .some: throw .cancelled
                 case nil: enabledSymbolic = enabled ? enabledSymbolic.union([hotKeyID]) : enabledSymbolic.subtracting([hotKeyID])
                 }
             }, keyMappings: { [self] sources in mapped.filter { entry in sources.contains(entry.key) } },
@@ -80,11 +80,11 @@ private func bindings(_ links: BindingLink<KeyChord>...) -> BindingStore<KeyChor
         let registrar = HotkeyRegistrar(broadcast: Broadcast(), client: double.makeClient())
 
         let reservedFailure = #expect(throws: WindowControlError.self) { try registrar.configure(bindings: bindings(reserved), input: input()) }
-        expectNoDifference(reservedFailure?.reason[case: \.reservedShortcut], reservedShortcut)
+        expectNoDifference(reservedFailure?[case: \.reservedShortcut], reservedShortcut)
 
         _ = try registrar.configure(bindings: bindings(left), input: input())
         let duplicateFailure = #expect(throws: WindowControlError.self) { try registrar.configure(bindings: bindings(left, duplicate), input: input()) }
-        expectNoDifference(duplicateFailure?.reason[case: \.duplicateBinding], leftShortcut)
+        expectNoDifference(duplicateFailure?[case: \.duplicateBinding], leftShortcut)
 
         _ = try registrar.configure(bindings: bindings(right), input: input())
         expectNoDifference(Set(registrar.registrationAvailability.keys), [rightShortcut])
@@ -163,7 +163,7 @@ private func bindings(_ links: BindingLink<KeyChord>...) -> BindingStore<KeyChor
         let relaunched = HotkeyRegistrar(broadcast: events, client: double.makeClient(), journal: journal)
         let recovered = relaunched.restoreSymbolicHotKeys()
         expectNoDifference(recovered.restored, [79, 81])
-        expectNoDifference(recovered.failures, [WindowControlError(.cancelled)])
+        expectNoDifference(recovered.failures, [WindowControlError.cancelled])
         expectNoDifference(double.enabledSymbolic, Set([79]))
         expectNoDifference(try JSONDecoder().decode([SymbolicHotKeyJournalEntry].self, from: Data(contentsOf: journalURL)), [SymbolicHotKeyJournalEntry(hotKeyID: 80, wasEnabled: true)])
 

@@ -7,7 +7,7 @@ public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public enum SoundSource: Hashable, Sendable {
+@CaseDescription public enum SoundSource: Hashable, Sendable {
     case file(URL)
     case pcm(SoundSamples)
 }
@@ -161,11 +161,11 @@ public actor SoundEffectPlayer {
         let admits = { [maximumDuration] (frames: Int64, sampleRate: Double) in Double(frames) <= (maximumDuration / .seconds(1) * sampleRate).rounded(.up) }
         switch source {
         case .file(let url):
-            let file = try InterfaceError.catching(as: { failure in .soundFile(url, failure as NSError) }, { () throws(any Error) in try AVAudioFile(forReading: url) })
+            let file = try InterfaceError.catching(AVAudioFile(forReading: url)) { failure in .soundFile(url, failure as NSError) }
             return switch AVAudioFrameCount(exactly: file.length) {
             case let frameCount? where admits(file.length, file.processingFormat.sampleRate):
-                try InterfaceError.catching(as: { failure in .soundFile(url, failure as NSError) }, { () throws(any Error) in try file.read(frameCount: frameCount) })
-            default: throw InterfaceError(.soundDuration(source, limit: maximumDuration))
+                try InterfaceError.catching(file.read(frameCount: frameCount)) { failure in .soundFile(url, failure as NSError) }
+            default: throw InterfaceError.soundDuration(source, limit: maximumDuration)
             }
         case .pcm(let clip):
             switch AVAudioFrameCount(exactly: clip.samples.count) {
@@ -176,12 +176,12 @@ public actor SoundEffectPlayer {
                     audio.frameLength = frameCount
                     switch unsafe audio.mutableChannelData(0) {
                     case .float(var channel): _ = channel.withUnsafeMutableBufferPointer { storage in unsafe storage.update(fromContentsOf: clip.samples) }
-                    default: throw InterfaceError(.soundBuffer(clip))
+                    default: throw InterfaceError.soundBuffer(clip)
                     }
                     return unsafe AVReadOnlyAudioPCMBuffer(unsafeRetaining: audio)
-                case nil: throw InterfaceError(.soundBuffer(clip))
+                case nil: throw InterfaceError.soundBuffer(clip)
                 }
-            default: throw InterfaceError(.soundDuration(source, limit: maximumDuration))
+            default: throw InterfaceError.soundDuration(source, limit: maximumDuration)
             }
         }
     }
@@ -216,7 +216,9 @@ public actor SoundEffectPlayer {
         return index
     }
 
-    private static func driving<Value>(_ body: () throws(any Error) -> Value) throws(InterfaceError) -> Value { try InterfaceError.catching(as: { failure in .audioEngine(failure as NSError) }, body) }
+    private static func driving<Value>(_ body: () throws(any Error) -> Value) throws(InterfaceError) -> Value {
+        try InterfaceError.catching(body(), as: { failure in .audioEngine(failure as NSError) })
+    }
 
     public func stopAll() {
         voices.indices.forEach { voices[$0].stop() }

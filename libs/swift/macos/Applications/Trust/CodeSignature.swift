@@ -126,7 +126,7 @@ extension CodeSignature {
             switch reported({ unsafe SecCodeCheckValidityWithErrors(code, .strictValidate, nil, $0) }) {
             case (errSecSuccess, _): true
             case (errSecCSStaticCodeChanged, _): false
-            case (let status, let error): throw .init(security: status, error: error)
+            case (let status, let error): throw ApplicationError(security: status, error: error)
             }
         }
     }
@@ -137,13 +137,12 @@ extension CodeSignature {
 
     public static func satisfies(_ process: ProcessInstance, requirement: ProcessCodeRequirement) throws(ApplicationError) -> Bool {
         try inspecting(process, task) { task throws(ApplicationError) in
-            try ApplicationError.catching(
-                as: { (error: any Error) -> ApplicationError.Reason in
-                    switch error {
-                    case ConstraintError.taskIsNoLongerValid: .system(.noSuchProcess)
-                    case let failure: ApplicationError(security: failure).reason
-                    }
-                }, { try SecTaskValidateForRequirement(task: task, requirement: requirement) })
+            try ApplicationError.catching(SecTaskValidateForRequirement(task: task, requirement: requirement)) { error in
+                switch error {
+                case ConstraintError.taskIsNoLongerValid: .system(.noSuchProcess)
+                case let failure: ApplicationError(security: failure)
+                }
+            }
         }
     }
 
@@ -157,7 +156,7 @@ extension CodeSignature {
         try ApplicationError.catching { try ProcessInstance.currentUser() }.filter { instance throws(ApplicationError) in
             switch Result(catching: { () throws(ApplicationError) in try satisfies(instance, requirement: requirement) }) {
             case .success(let matched): matched
-            case .failure(let error) where error.reason[case: \.system] == .noSuchProcess: false
+            case .failure(let error) where error[case: \.system] == .noSuchProcess: false
             case .failure(let error): throw error
             }
         }
@@ -166,14 +165,13 @@ extension CodeSignature {
     private static func inspecting<Handle, Value>(
         _ process: ProcessInstance, _ handle: (audit_token_t) throws(ApplicationError) -> Handle, _ body: (Handle) throws(ApplicationError) -> Value
     ) throws(ApplicationError) -> Value {
-        try process.read(exited: ApplicationError(.system(.noSuchProcess))) { () throws(ApplicationError) -> Value in
-            let token = try ApplicationError.catching(
-                as: { (error: ProcessError) -> ApplicationError.Reason in
-                    switch error.reason {
-                    case .system(.noSuchProcess): .system(.noSuchProcess)
-                    default: .process(error)
-                    }
-                }, { () throws(ProcessError) in try process.auditToken() })
+        try process.read(exited: ApplicationError.system(.noSuchProcess)) { () throws(ApplicationError) -> Value in
+            let token = try ApplicationError.catching(process.auditToken()) { error in
+                switch error {
+                case .system(.noSuchProcess): .system(.noSuchProcess)
+                default: .process(error)
+                }
+            }
             return try body(handle(token))
         }
     }
@@ -185,7 +183,7 @@ extension CodeSignature {
     private static func task(_ token: audit_token_t) throws(ApplicationError) -> SecTask {
         switch SecTaskCreateWithAuditToken(nil, token) {
         case let task?: task
-        case nil: throw .init(.system(.noMemory))
+        case nil: throw .system(.noMemory)
         }
     }
 
@@ -199,7 +197,7 @@ extension CodeSignature {
         let fields: [String: Any] =
             switch information as? [String: Any] {
             case let fields?: fields
-            case nil: throw .init(.invalidData)
+            case nil: throw .invalidData
             }
         let location: CFURL = try copy { unsafe SecCodeCopyPath(code, [], $0) }
         let requirement = copied { unsafe SecCodeCopyDesignatedRequirement(code, [], $0) }.value.flatMap { designated in copied { unsafe SecRequirementCopyString(designated, [], $0) }.value }
@@ -223,7 +221,7 @@ extension CodeSignature {
         switch try entitlements.map({ value throws(ApplicationError) in try json(value) }) {
         case nil: [:]
         case .object(let values): values
-        case .null, .bool, .integer, .unsignedInteger, .number, .string, .array: throw .init(.invalidData)
+        case .null, .bool, .integer, .unsignedInteger, .number, .string, .array: throw .invalidData
         }
     }
 
@@ -238,7 +236,7 @@ extension CodeSignature {
         case let data as Data: .string(data.base64EncodedString())
         case let items as [Any]: .array(try items.map { item throws(ApplicationError) in try json(item) })
         case let fields as [String: Any]: .object(try fields.mapValues { field throws(ApplicationError) in try json(field) })
-        default: throw .init(.invalidData)
+        default: throw .invalidData
         }
     }
 

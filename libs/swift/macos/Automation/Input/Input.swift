@@ -133,11 +133,7 @@ extension Input {
             case .button: (travelled, traced, max(walked.count, dragSteps), pacing, [], .zero)
             case .hover: (travelled, traced, walked.count, pacing, [], .zero)
             case .wheel(let by, _): (max(by.x.magnitude, by.y.magnitude), path.map(\.at), 1, pacing, [], .zero)
-            case .key(let key):
-                (
-                    0, [], 0, keyRepeat?.interval ?? .zero,
-                    try AutomationError.catching(as: AutomationError.Reason.init) { () throws(KeyboardError) in try KeyChord(key, modifiers).strokes(on: layout) }, .zero
-                )
+            case .key(let key): (0, [], 0, keyRepeat?.interval ?? .zero, try AutomationError.catching { try KeyChord(key, modifiers).strokes(on: layout) }, .zero)
             case .text(let text): (0, [], 0, keyRepeat?.interval ?? .zero, Stroke.typing(text), timing.textStrokeSpacing)
             case .modifiers: (0, [], 0, pacing, [], .zero)
             }
@@ -160,7 +156,7 @@ extension Input {
                     let leaving: Set<ActionStep.Edge> = index < starts.count - 1 ? [.up] : []
                     return (starts[index], clickStates[index], edges.union(entered).union(leaving))
                 }
-            case _: throw .init(.pastReplyDeadline(timing.replyLimit))
+            case _: throw .pastReplyDeadline(timing.replyLimit)
             }
         let flags = CGEventFlags(modifiers.map(\.key.flag))
         let stylus: ActionStep.Sample? = path.prefix(1).first { sample in sample.pressure != nil || sample.tilt != nil }
@@ -272,7 +268,7 @@ extension Input {
         ).map { offset, event throws(AutomationError) -> TimedEvent in
             switch event {
             case let event?: TimedEvent(offset: offset, event: event, transition: transition(of: event, button: button, up: up))
-            case nil: throw .init(.refused)
+            case nil: throw .refused
             }
         }
     }

@@ -26,7 +26,7 @@ extension ActionStep {
             let source: CGEventSource =
                 switch CGEventSource(stateID: held ?? .privateState) {
                 case let source?: source
-                case nil: throw .init(.refused)
+                case nil: throw .refused
                 }
             let keyboardType = source.keyboardType
             let translates = inputs.contains { input in
@@ -41,7 +41,7 @@ extension ActionStep {
                     let keyboard = try (translates ? keyboardType : nil).flatMap { type throws(KeyboardError) -> KeyboardLayout? in
                         switch Result(catching: { () throws(KeyboardError) in try KeyboardLayout.current(keyboardType: type) }) {
                         case .success(let layout): layout
-                        case .failure(let failure) where failure.reason.is(\.noInputSource): nil
+                        case .failure(let failure) where failure.is(\.noInputSource): nil
                         case .failure(let failure): throw failure
                         }
                     }
@@ -83,9 +83,9 @@ extension ActionStep {
         private func frame(at: SIMD2<Double>, among displays: [Display]) throws(AutomationError) -> Duration {
             let shown = displays.filter { display in display.bounds.contains(CGPoint(x: at.x, y: at.y)) }
             return switch (shown.isEmpty, shown.compactMap(\.refreshInterval).max()) {
-            case (true, _): throw .init(.outsideDisplays)
+            case (true, _): throw .outsideDisplays
             case (false, let refresh?): refresh
-            case (false, nil): throw .init(.absent)
+            case (false, nil): throw .absent
             }
         }
     }

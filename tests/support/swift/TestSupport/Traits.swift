@@ -12,7 +12,7 @@ package struct TemporaryDirectory: TestTrait, SuiteTrait, TestScoping {
 
     package var isRecursive: Bool { true }
 
-    package func provideScope(for test: Test, testCase _: Test.Case?, performing body: @concurrent @Sendable () async throws -> Void) async throws {
+    package func provideScope(for _: Test, testCase _: Test.Case?, performing body: @concurrent @Sendable () async throws -> Void) async throws {
         try Task.checkCancellation()
         let (outcome, removed) = try await root.withTemporaryDirectory { folder in
             try Task.checkCancellation()

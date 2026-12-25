@@ -27,7 +27,7 @@ public struct ColorCube: Equatable, Sendable {
     }
 
     public init(contentsOf url: URL, interpolation: LUTInterpolation = .tetrahedral) throws(RenderingError) {
-        let failure: (NSError) -> RenderingError.Reason = { _ in .unreadableImage(url) }
+        let failure: (NSError) -> RenderingError = { _ in .unreadableImage(url) }
         let contents = try RenderingError.bridging(as: failure) { try String(contentsOf: url, encoding: .utf8) }
         let lines = contents.split(whereSeparator: \.isNewline).lazy.map { line in line.prefix { $0 != "#" }.split(whereSeparator: \.isWhitespace) }.filter { !$0.isEmpty }
         let initial: (size: Int?, minimum: SIMD3<Float>, maximum: SIMD3<Float>, samples: [SIMD3<Float>]) = (nil, .zero, .one, [])
@@ -61,7 +61,7 @@ public struct ColorCube: Equatable, Sendable {
     private static func required<Value>(_ value: Value?, at url: URL) throws(RenderingError) -> Value {
         switch value {
         case let held?: held
-        case nil: throw RenderingError(.unreadableImage(url))
+        case nil: throw RenderingError.unreadableImage(url)
         }
     }
 

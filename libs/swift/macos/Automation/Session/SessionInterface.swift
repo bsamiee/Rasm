@@ -78,7 +78,7 @@ extension ApplicationSession {
         let mapped = zip(ids, outcomes).map { id, outcome in outcome.map { observation in remap(observation.element, source: observation.handles, to: id) } }
         let owned = zip(requests, mapped).compactMap { request, outcome in request.element.process == instance.process.pid ? outcome : nil }
         let answered = owned.contains { read in read[case: \.success] != nil }
-        _ = answered || owned.contains(where: { read in read[case: \.failure]?.reason == .unanswered }) ? recordAccessibilityReply(answered, asked: asked) : nil
+        _ = answered || owned.contains(where: { read in read[case: \.failure] == .unanswered }) ? recordAccessibilityReply(answered, asked: asked) : nil
         return mapped
     }
 
@@ -92,7 +92,7 @@ extension ApplicationSession {
     func readAvailable(_ element: AXUIElement, requesting request: AXElementRequest = .standard) async throws(AutomationError) -> AccessibilityElement? {
         switch await read(element, requesting: request) {
         case .success(let shown): shown
-        case .failure(let failure) where failure.reason == .notOpen || failure.reason.isAbsent: nil
+        case .failure(let failure) where failure == .notOpen || failure.isAbsent: nil
         case .failure(let failure): throw AutomationError(failure)
         }
     }
@@ -136,8 +136,7 @@ extension ApplicationSession {
             let resolvable = wave.compactMap { entry in handleStore.handles[entry.id].map { element in (entry: entry, element: element) } }
             let asked: ContinuousClock.Instant = .now
             let batch = await readBatch(resolvable.map { item in (item.element, item.entry.reach.request) })
-            switch batch.lazy.compactMap({ result in result[case: \.failure] }).first(where: { failure in failure.reason.is(\.privacy) || failure.reason[case: \.accessibility]?.code == .apiDisabled })
-            {
+            switch batch.lazy.compactMap({ result in result[case: \.failure] }).first(where: { failure in failure.is(\.privacy) || failure[case: \.accessibility]?.code == .apiDisabled }) {
             case let denied?: throw AutomationError(denied)
             case nil: ()
             }
@@ -204,7 +203,7 @@ extension ApplicationSession {
                         }
                         return (stored, reach == .application ? nil : depth, climb + children.map { child in WalkEntry(id: child, parent: node.id, reach: below, depth: depth - 1) }, cut)
                     } ?? (stored: nil, depth: nil, next: [], truncated: [])
-                case .failure(let failure) where failure.reason == .notOpen || failure.reason.isAbsent: return (stored: nil, depth: nil, next: [], truncated: [])
+                case .failure(let failure) where failure == .notOpen || failure.isAbsent: return (stored: nil, depth: nil, next: [], truncated: [])
                 case .failure: return (stored: nil, depth: nil, next: [], truncated: [item.entry.parent ?? item.entry.id])
                 }
             }
@@ -215,7 +214,7 @@ extension ApplicationSession {
                     let known = handleStore.owners[item.entry.id].map { ref in open[ref] != nil } == true
                     return item.entry.parent != nil && role.map { role in Self.discoveredSurfaceRoles.contains(role) } == true && !known
                 }.map { item, reading in (entry: item.entry, absorbed: reading) } : []
-            let nextUnanswered = unanswered + batch.count { result in result[case: \.failure]?.reason.isUnanswered == true }
+            let nextUnanswered = unanswered + batch.count { result in result[case: \.failure]?.isUnanswered == true }
             switch discovered.isEmpty ? nil : discovered {
             case let discovered?:
                 let discoveredIDs = Set(discovered.map(\.entry.id))
@@ -270,7 +269,7 @@ extension ApplicationSession {
                 let owner = row.remote.flatMap { number in InstanceState.Window.described(number, in: connection)?.owner }
                 return switch owner {
                 case let owner?:
-                    try await AutomationError.catching(as: AutomationError.Reason.init) { () async throws(WindowServerError) -> (handle: AXElementHandle, host: AccessibilityElement.ID?)? in
+                    try await AutomationError.catching { () async throws(any Error) -> (handle: AXElementHandle, host: AccessibilityElement.ID?)? in
                         let worker = try axWorkers.worker(for: owner)
                         return try await worker.perform { () throws(WindowServerError) -> (handle: AXElementHandle, host: AccessibilityElement.ID?)? in
                             let listed: (answer: AXError, elements: [AXUIElement]?) = worker.application.elements(.windows)
@@ -372,7 +371,7 @@ extension ApplicationSession {
             switch read {
             case .success(true): nil
             case .success(false): (check.container, InstanceEvent.Answer(ref: check.field.ref, label: check.field.label?.text))
-            case .failure(let failure) where failure.reason == .notOpen || failure.reason == .noSuchProcess || failure.reason.isAbsent || failure.reason.isUnanswered: nil
+            case .failure(let failure) where failure == .notOpen || failure == .noSuchProcess || failure.isAbsent || failure.isUnanswered: nil
             case .failure(let failure): throw AutomationError(failure)
             }
         }
@@ -402,10 +401,7 @@ extension ApplicationSession {
         open.removeAll { ref, _ in refs.contains(ref) }
         let front: Result<String?, AutomationError> =
             instance.isActive || refs.isEmpty
-            ? .success(nil)
-            : Result { () throws(AutomationError) -> String? in
-                try AutomationError.catching(as: AutomationError.Reason.init, ProcessSerial.frontProcess).flatMap(ServerConnection.processDisplayName(of:))
-            }
+            ? .success(nil) : Result { () throws(AutomationError) -> String? in try AutomationError.catching { try ProcessSerial.frontProcess() }.flatMap(ServerConnection.processDisplayName(of:)) }
         switch front {
         case .success: ()
         case .failure(let failure): send(.failure(failure))
@@ -450,7 +446,7 @@ extension ApplicationSession {
         pruneHandles()
         return switch reference {
         case let reference?: reference
-        case nil: throw .init(.absent)
+        case nil: throw .absent
         }
     }
 
@@ -510,12 +506,11 @@ extension ApplicationSession {
             let window: Range<Int> =
                 switch (from, count, end.overflow) {
                 case (0..., 0..., false): from..<end.partialValue
-                case (_, _, _): throw .init(.invalidStep(field: .range, rules: [.invalidRowRange]))
+                case (_, _, _): throw .invalidStep(field: .range, rules: [.invalidRowRange])
                 }
             let (collection, element, control, container, root) = try held(ref)
             let worker = try worker(for: element)
-            let (positions, rows): ([(bar: AXElementHandle, before: Double)], [AXElementHandle]) = try await AutomationError.catching(as: AutomationError.Reason.init) {
-                () async throws(WindowServerError) in
+            let (positions, rows): ([(bar: AXElementHandle, before: Double)], [AXElementHandle]) = try await AutomationError.catching {
                 try await worker.access(element) { [applicationElement, limit = policy.lineageLimit] target in
                     Result { () throws(AutomationError) -> ([(bar: AXElementHandle, before: Double)], [AXElementHandle]) in
                         let positions: [(bar: AXElementHandle, before: Double)] = try Array(
@@ -546,7 +541,7 @@ extension ApplicationSession {
                     positions.compactMap { bar, before -> AutomationError? in
                         switch Result(catching: { () throws(AutomationError) -> Double? in try bar.element.value(.value)?.number == before ? before : bar.element.scroll(to: before) }) {
                         case .success(before): nil
-                        case .success(let after): AutomationError(.readBack(after.map(AttributeValue.Scalar.number)))
+                        case .success(let after): AutomationError.readBack(after.map(AttributeValue.Scalar.number))
                         case .failure(let failure): failure
                         }
                     }
@@ -568,7 +563,7 @@ extension ApplicationSession {
             let (id, element, _, container, root) = try held(ref)
             let shown = try await readAvailable(element) ?? AccessibilityElement(id: id)
             let worker = try worker(for: element)
-            let rawRuns: (runs: [Control.Run], handles: [AXUIElement]) = try await AutomationError.catching(as: AutomationError.Reason.init) { () async throws(WindowServerError) in
+            let rawRuns: (runs: [Control.Run], handles: [AXUIElement]) = try await AutomationError.catching {
                 try await worker.access(element) { target in Result { () throws(AutomationError) in try target.runs(of: shown) } }
             }.get()
             let mapped = Dictionary(uniqueKeysWithValues: rawRuns.handles.enumerated().map { slot, handle in (AccessibilityElement.ID(rawValue: slot), intern(handle).rawValue) })

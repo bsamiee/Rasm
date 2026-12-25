@@ -44,7 +44,7 @@ struct PassMeasurements: Sendable {
 
     init(labels: [String], device: any MTLDevice, reusing recycled: (any MTL4CounterHeap)?) throws(RenderingError) {
         let count = labels.count + 1
-        let mapError: (NSError) -> RenderingError.Reason = { error in .creationFailed(.counterHeap, error) }
+        let mapError: (NSError) -> RenderingError = { error in .creationFailed(.counterHeap, error) }
         self.labels = labels
         self.heap =
             switch recycled {
@@ -151,7 +151,7 @@ public final class CounterHeapPool: Sendable {
                 case ..<liveHeapLimit:
                     held.allocating += 1
                     return nil
-                case let live: throw .init(.unmet(.capacity(live + 1, limit: liveHeapLimit)))
+                case let live: throw .unmet(.capacity(live + 1, limit: liveHeapLimit))
                 }
             }
         }
@@ -168,7 +168,7 @@ public final class CounterHeapPool: Sendable {
                 case .success(let heap):
                     held.checkedOut[ObjectIdentifier(heap)] = heap
                     return heap
-                case .failure(let error): throw .init(.creationFailed(.counterHeap, error as NSError))
+                case .failure(let error): throw .creationFailed(.counterHeap, error as NSError)
                 }
             }
         }

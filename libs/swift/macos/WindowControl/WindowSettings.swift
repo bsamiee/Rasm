@@ -140,8 +140,8 @@ struct WindowSettingsFile: Sendable {
     let defaults: WindowSettings
 
     func load() throws(WindowControlError) -> WindowSettings? {
-        let classify: (any Error) -> WindowControlError.Reason = { error in .statePersistenceFailed(path: path, cause: error as NSError) }
-        return try WindowControlError.catching(as: classify) {
+        let classify: (any Error) -> WindowControlError = { error in .statePersistenceFailed(path: path, cause: error as NSError) }
+        return try Result { () throws(any Error) in
             let url = path.url
             return try url.ifPresent {
                 let stored = try JSONDecoder().decode([String: JSONValue].self, from: Data(contentsOf: url))
@@ -158,12 +158,12 @@ struct WindowSettingsFile: Sendable {
                 ) { _, stored in stored }
                 return try JSONDecoder().decode(WindowSettings.self, from: JSONEncoder().encode(merged))
             }
-        }
+        }.mapError(classify).get()
     }
 
     func save(_ settings: WindowSettings) throws(WindowControlError) {
-        let classify: (any Error) -> WindowControlError.Reason = { error in .statePersistenceFailed(path: path, cause: error as NSError) }
-        try WindowControlError.catching(as: classify) {
+        let classify: (any Error) -> WindowControlError = { error in .statePersistenceFailed(path: path, cause: error as NSError) }
+        try Result { () throws(any Error) in
             let base = try fields(of: defaults)
             let current = try fields(of: settings)
             let delta: [String: JSONValue] = Dictionary(
@@ -177,7 +177,7 @@ struct WindowSettingsFile: Sendable {
                     return changed.map { value in (key, value) }
                 })
             try path.url.writeAtomically(JSONLines.encode(delta, using: JSONEncoder(outputFormatting: [.sortedKeys, .withoutEscapingSlashes])))
-        }
+        }.mapError(classify).get()
     }
 
     private func fields(of settings: WindowSettings) throws(any Error) -> [String: JSONValue] { try JSONDecoder().decode([String: JSONValue].self, from: JSONEncoder().encode(settings)) }

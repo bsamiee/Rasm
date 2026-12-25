@@ -67,7 +67,7 @@ private struct SocketReply<Result: Decodable>: Decodable {
 
         let wrongScheme = #expect(throws: WindowControlError.self) { try router("other://maximize") }
         let scheme: (expected: String, actual: String?)? =
-            switch wrongScheme?.reason {
+            switch wrongScheme {
             case .unsupportedScheme(let expected, let actual): (expected, actual)
             default: nil
             }
@@ -75,13 +75,13 @@ private struct SocketReply<Result: Decodable>: Decodable {
         expectNoDifference(scheme?.actual, "other")
 
         let missingParam = #expect(throws: WindowControlError.self) { try router("custom-wm://zone") }
-        expectNoDifference(missingParam?.reason[case: \.missingQueryParameter], .index)
+        expectNoDifference(missingParam?[case: \.missingQueryParameter], .index)
 
         let badTarget = #expect(throws: WindowControlError.self) { try router("custom-wm://maximize?target=window:abc") }
-        expectNoDifference(badTarget?.reason[case: \.unknownTarget], "window:abc")
+        expectNoDifference(badTarget?[case: \.unknownTarget], "window:abc")
 
         let unknownCmd = #expect(throws: WindowControlError.self) { try router("custom-wm://warp-drive") }
-        expectNoDifference(unknownCmd?.reason[case: \.unknownCommand], "warp-drive")
+        expectNoDifference(unknownCmd?[case: \.unknownCommand], "warp-drive")
     }
 
     @Test(arguments: [
@@ -158,7 +158,7 @@ private struct SocketReply<Result: Decodable>: Decodable {
         #expect(recordedToasts.withLock { log in log.contains("Daily") })
 
         let missingLayout = await #expect(throws: WindowControlError.self) { try await controller.execute(.workspace(action: .applyNamed(name: "Nonexistent"))) }
-        expectNoDifference(missingLayout?.reason[case: \.layoutNotFound], "Nonexistent")
+        expectNoDifference(missingLayout?[case: \.layoutNotFound], "Nonexistent")
 
         try await controller.shutdown()
         #expect(await controller.state.stash.isEmpty)
@@ -190,7 +190,7 @@ private struct SocketReply<Result: Decodable>: Decodable {
         }
         let failures: [WindowControlError] = dropped.withLock { $0 }
         expectNoDifference(failures.count, 1)
-        expectNoDifference(try #require(failures.first).reason[case: \.rpc]?.reason[case: \.peer], UserID(rawValue: Darwin.geteuid()))
+        expectNoDifference(try #require(failures.first)[case: \.rpc]?[case: \.peer], UserID(rawValue: Darwin.geteuid()))
     }
 
     @Test(.socketFolder) func controlServerPreservesExecuteAndQuerySocketMethods() async throws {

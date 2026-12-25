@@ -340,10 +340,10 @@ public enum MediaEffect: DrawnEffect {
             let glyphs: CGImage
             switch Self.glyphs {
             case let image?: glyphs = image
-            case nil: throw .init(.unmet(.requiredInput))
+            case nil: throw .unmet(.requiredInput)
             }
             let atlas = try session.resources(of: GlyphMosaicRecord.self, for: (glyphs.width, glyphs.height), in: graph) { allocator throws(RenderingError) -> any MTLTexture in
-                let texture = try RenderingError.bridging(as: RenderingError.Reason.renderFailed) {
+                let texture = try RenderingError.bridging(as: RenderingError.renderFailed) {
                     try MTKTextureLoader(device: session.device).newTexture(cgImage: glyphs, options: [.SRGB: false, .textureUsage: MTLTextureUsage.shaderRead.rawValue])
                 }
                 allocator.track(texture)

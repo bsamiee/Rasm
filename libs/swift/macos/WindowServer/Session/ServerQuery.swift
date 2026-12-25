@@ -299,9 +299,9 @@ extension ServerConnection {
     @discardableResult public func switchSpace(
         to target: NativeSpaceTarget, settlingWithin timeout: Duration, on displayUUID: UUID? = nil, clock: some Clock<Duration> = ContinuousClock()
     ) async throws(WindowServerError) -> NativeSpaceSwitch {
-        try WindowServerError.catching { try Task.checkCancellation() }
+        try WindowServerError.checkCancellation()
         let resolved = try await destination(of: target, on: displayUUID)
-        try WindowServerError.catching { try Task.checkCancellation() }
+        try WindowServerError.checkCancellation()
 
         switch resolved.spaceID {
         case resolved.fromSpaceID: return resolved
@@ -333,10 +333,10 @@ extension ServerConnection {
                 }
             default: ()
             }
-            try WindowServerError.catching { try Task.checkCancellation() }
+            try WindowServerError.checkCancellation()
             return switch active() {
             case resolved.spaceID: resolved
-            default: throw WindowServerError(.unansweredMayHaveRun)
+            default: throw WindowServerError.unansweredMayHaveRun
             }
         }
     }
@@ -354,10 +354,10 @@ extension ServerConnection {
         let display = candidates.count == 1 ? candidates.first : nil
         return switch (display, display?.activation, display?.spaceID(for: target)) {
         case (let display?, .current(let current)?, let spaceID?): NativeSpaceSwitch(displayUUID: display.displayUUID, fromSpaceID: current, spaceID: spaceID)
-        case (_, .current?, _): throw WindowServerError(.refused)
-        case (_, .transitioning?, _): throw WindowServerError(.refused)
-        case (_, .unavailable?, _): throw WindowServerError(.unanswered)
-        case (_, nil, _): throw candidates.isEmpty ? WindowServerError(.absent) : WindowServerError(.refused)
+        case (_, .current?, _): throw WindowServerError.refused
+        case (_, .transitioning?, _): throw WindowServerError.refused
+        case (_, .unavailable?, _): throw WindowServerError.unanswered
+        case (_, nil, _): throw candidates.isEmpty ? WindowServerError.absent : WindowServerError.refused
         }
     }
 

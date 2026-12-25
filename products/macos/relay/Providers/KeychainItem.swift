@@ -8,7 +8,7 @@ internal import System
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-nonisolated struct KeychainItem: Sendable {
+nonisolated struct KeychainItem: Equatable, Sendable {
     let service: String
     let account: String
 
@@ -39,7 +39,7 @@ nonisolated struct KeychainItem: Sendable {
             default: try await Self.security(Arguments(arguments))
             }
         switch result {
-        case nil: throw AccountError(.keychainItemMissing(self))
+        case nil: throw AccountError.keychainItemMissing(self)
         case .some: break
         }
     }
@@ -52,10 +52,10 @@ nonisolated struct KeychainItem: Sendable {
             executable: .path("/usr/bin/security"), arguments: arguments, environment: .custom([:]), workingDirectory: URL.homeDirectory.filePath,
             platformOptions: .session(shutDownWithin: .seconds(2)))
         do throws(ProcessError) { return try await invocation.output(input: input, within: .seconds(15)) } catch {
-            return switch error.reason {
+            return switch error {
             case .exit(_, .exited(code(errSecItemNotFound)), _): nil
-            case .exit(_, .exited(code(errSecInteractionNotAllowed)), _): throw AccountError(.keychain(errSecInteractionNotAllowed))
-            default: throw AccountError(AccountError.reason(classifying: error))
+            case .exit(_, .exited(code(errSecInteractionNotAllowed)), _): throw AccountError.keychain(errSecInteractionNotAllowed)
+            default: throw AccountError(error)
             }
         }
     }

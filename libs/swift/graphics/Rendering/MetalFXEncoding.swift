@@ -67,7 +67,7 @@ final class MetalFXResources: Sendable {
                 case let scaler?:
                     cache.insert(scaler, forKey: key)
                     return scaler
-                case nil: throw .init(.unavailable(.spatialScaler))
+                case nil: throw .unavailable(.spatialScaler)
                 }
             }
         }
@@ -173,7 +173,7 @@ public final class TemporalUpscaler: Sendable {
             case nil: (nil, false)
             }
         switch graph.submittedHistory[identity] {
-        case .some: throw .init(.unmet(.exclusiveFrame))
+        case .some: throw .unmet(.exclusiveFrame)
         case nil: ()
         }
         let inputs = [frame.color, frame.depth, frame.motion, frame.reactiveMask, exposureTexture].compactMap(\.self)
@@ -209,8 +209,8 @@ public final class TemporalUpscaler: Sendable {
         let queueRevision = history.revision
         let submitted = try state.withLock { state throws(RenderingError) -> Submission in
             switch (state.recording, state.owner) {
-            case (.some, _): throw .init(.unmet(.exclusiveFrame))
-            case (_, let owner?) where owner !== history: throw .init(.unmet(.sameQueue))
+            case (.some, _): throw .unmet(.exclusiveFrame)
+            case (_, let owner?) where owner !== history: throw .unmet(.sameQueue)
             default: ()
             }
             let previous = state.committed.flatMap { state.owner === history && $0.configuration == configuration && $0.queueRevision == queueRevision ? $0 : nil }
@@ -297,7 +297,7 @@ public final class TemporalUpscaler: Sendable {
         }
         return switch descriptor.makeTemporalScaler(device: device, compiler: compiler) {
         case let scaler?: scaler
-        case nil: throw .init(.unavailable(.temporalScaler))
+        case nil: throw .unavailable(.temporalScaler)
         }
     }
 }
@@ -404,7 +404,7 @@ extension PassResourceUsage {
             try RenderingError.require(all(offset .>= .zero) && all(offset .< bounds) && all(content .>= .zero) && all(content .<= bounds &- offset), .region)
             try RenderingError.require(access.writeStages.isEmpty || texture.storageMode == .private, .storageMode(.private))
             return Self(resource: texture, access: access)
-        case nil: throw .init(.unmet(.requiredInput))
+        case nil: throw .unmet(.requiredInput)
         }
     }
 }

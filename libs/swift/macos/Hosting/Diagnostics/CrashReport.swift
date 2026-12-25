@@ -301,7 +301,7 @@ extension CrashReport {
                 case .success(.fresh): list(directory, since: earliest)
                 case .success(.events(let batch, _)) where batch.contains(where: \.mustScanSubDirs): list(directory, since: earliest)
                 case .success(.events(let batch, _)): modified(Set(batch.filter(direct).map(\.url)), since: earliest)
-                case .failure(let failure): ([], [HostingError(.file(failure))])
+                case .failure(let failure): ([], [HostingError.file(failure)])
                 }
             let observed = listed.files.compactMap { file in
                 let result = held.read[file.url] == file.modified ? nil : read(file.url, since: earliest, headerScanLimit: headerScanLimit)
@@ -320,7 +320,7 @@ extension CrashReport {
         let report = try await Task.withDeadline(clock.now.advanced(by: limit), clock: clock) { () async throws(HostingError) in
             let exhaustion: [Result<Self, HostingError>?] = [nil]
             let reports = chain(written(since: launch, in: directory, configuration: configuration).map(Optional.some), exhaustion.async)
-            let stopped = HostingError(.cancelled)
+            let stopped = HostingError.cancelled
             let initial: (failure: HostingError?, result: Result<Self, HostingError>?) = (nil, nil)
             let last = await reports.reductions(initial) { previous, found in
                 switch found {
@@ -334,7 +334,7 @@ extension CrashReport {
         }
         return switch report {
         case let report?: report
-        case nil: throw HostingError(.timedOut(limit))
+        case nil: throw HostingError.timedOut(limit)
         }
     }
 }

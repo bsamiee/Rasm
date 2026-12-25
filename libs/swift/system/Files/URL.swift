@@ -37,7 +37,7 @@ extension URL {
         let target =
             switch FilePath(self) {
             case let path? where path.lastComponent?.kind == .regular: path
-            default: throw FileError(.invalidPath(self))
+            default: throw FileError.invalidPath(self)
             }
         let folder = target.removingLastComponent()
         let staged = folder.appending(".\(UUID().uuidString).tmp")
@@ -65,7 +65,7 @@ extension URL {
                 let directory = OwnedFileDescriptor(try FileDescriptor.open(folder, relativeTo: .workingDirectory, .readOnly, options: [.directory, .closeOnExec]))
                 try FileDescriptor.synchronize([directory.descriptor], .full)
             }
-        } catch { throw FileError(.replacementCommitted(target, error)) }
+        } catch { throw FileError.replacementCommitted(target, error) }
     }
 
     // --- [DIRECTORIES]

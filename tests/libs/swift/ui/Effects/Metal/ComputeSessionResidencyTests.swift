@@ -72,7 +72,7 @@ internal import Testing
         let submitted = try await ringA.submit(encode: encode)
         _ = try await submitted.completion()
 
-        await #expect(throws: RenderingError(.unmet(.sameRing))) { _ = try await ringB.submit(encode: encode) }
+        await #expect(throws: RenderingError.unmet(.sameRing)) { _ = try await ringB.submit(encode: encode) }
     }
 
     @Test func deduplicatesRootStorageAndSkipsMemorylessTextures() throws {

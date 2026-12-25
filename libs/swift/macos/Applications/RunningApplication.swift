@@ -23,7 +23,7 @@ internal import System
         get throws(ApplicationError) {
             switch bundleURL {
             case let bundle?: try Installation(at: bundle)
-            case nil: throw .init(.absent)
+            case nil: throw .absent
             }
         }
     }
@@ -35,15 +35,13 @@ extension RunningApplication {
     public init(_ application: NSRunningApplication) throws(ApplicationError) {
         let process: ProcessInstance =
             switch application.isTerminated || application.processIdentifier < 1 ? nil : application.processIdentifier {
-            case let pid?:
-                try ApplicationError.catching(
-                    as: { (code: Errno) -> ApplicationError.Reason in code == .noSuchProcess ? .notRunning : .system(code) }, { () throws(Errno) in try ProcessInstance(of: pid) })
-            case nil: throw .init(.notRunning)
+            case let pid?: try ApplicationError.catching(ProcessInstance(of: pid)) { code in code == .noSuchProcess ? .notRunning : .system(code) }
+            case nil: throw .notRunning
             }
         self =
             switch NSRunningApplication(processIdentifier: process.pid) {
             case let current? where current.isEqual(application) && !current.isTerminated && !process.hasExited: Self(application: application, process: process)
-            default: throw .init(.notRunning)
+            default: throw .notRunning
             }
     }
 
@@ -51,8 +49,8 @@ extension RunningApplication {
         self =
             switch try NSRunningApplication(processIdentifier: process.pid).map(Self.init(_:)) {
             case let running? where running.process == process && running.application.matches(predicate): running
-            case let running? where running.process == process: throw .init(.outsideScope)
-            default: throw .init(.notRunning)
+            case let running? where running.process == process: throw .outsideScope
+            default: throw .notRunning
             }
     }
 
@@ -67,7 +65,7 @@ extension RunningApplication {
     private static func live(_ application: NSRunningApplication) throws(ApplicationError) -> Self? {
         switch Result(catching: { () throws(ApplicationError) in try Self(application) }) {
         case .success(let running): running
-        case .failure(let failure) where failure.reason == .notRunning: nil
+        case .failure(let failure) where failure == .notRunning: nil
         case .failure(let failure): throw failure
         }
     }
@@ -88,9 +86,9 @@ extension RunningApplication {
 
     public func activate(options: NSApplication.ActivationOptions = [], unhide: Bool = true) async throws(ApplicationError) {
         switch (isAlive, application.activationPolicy) {
-        case (false, _): throw .init(.notRunning)
+        case (false, _): throw .notRunning
         case (true, .regular), (true, .accessory): ()
-        case (true, _): throw .init(.refused)
+        case (true, _): throw .refused
         }
         _ = unhide && application.isHidden ? application.unhide() : nil
         let yielded: Bool =
@@ -108,20 +106,20 @@ extension RunningApplication {
             }
         switch yielded ? application.activate(from: .current, options: options) : application.activate(options: options) {
         case true: ()
-        case false: throw .init(isAlive ? .refused : .notRunning)
+        case false: throw isAlive ? .refused : .notRunning
         }
     }
 
     public func quit(within limit: Duration) async throws(ApplicationError) {
         switch !isAlive || application.terminate() || !isAlive {
         case true: ()
-        case false: throw .init(.refused)
+        case false: throw .refused
         }
         let terminated = await Task.withDeadline(SuspendingClock.now.advanced(by: limit)) { await wait(for: \.isTerminated, equals: true) }
-        try ApplicationError.catching { try Task.checkCancellation() }
+        try ApplicationError.checkCancellation()
         switch terminated {
         case true?: ()
-        case false?, nil: throw .init(.refused)
+        case false?, nil: throw .refused
         }
     }
 
@@ -162,11 +160,10 @@ extension RunningApplication {
             }
         default: ()
         }
-        let failures = replacements.compactMap { replacement in replacement.opened[case: \.failure] }
-        return switch (outcome, failures.first) {
-        case (.success(let value), let restoration): (value, reopened, failures.count > 1 ? ApplicationError(.attempts(failures)) : restoration)
-        case (.failure(let failure), nil): throw failure
-        case (.failure(let failure), .some): throw .init(.attempts([failure] + failures))
+        let failures = replacements.map { replacement in replacement.opened[case: \.failure] }
+        return switch outcome {
+        case .success(let value): (value, reopened, ApplicationError(failures))
+        case .failure(let failure): throw failure.adding(failures)
         }
     }
 }

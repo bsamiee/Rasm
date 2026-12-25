@@ -211,7 +211,7 @@ internal func digest(of output: WorkloadOutput, for label: String, on renderer: 
         let copy: any MTLBuffer =
             switch renderer.device.makeBuffer(length: buffer.length, options: .storageModeShared) {
             case let copy?: copy
-            case nil: throw RenderingError(.unavailable(.buffer(bytes: buffer.length)))
+            case nil: throw RenderingError.unavailable(.buffer(bytes: buffer.length))
             }
         _ = try await renderer.run([.copy(from: buffer, to: copy, size: buffer.length)])
         let bytes = unsafe [UInt8](UnsafeRawBufferPointer(start: copy.contents(), count: copy.length))
@@ -232,7 +232,7 @@ internal func prepareOnGPU<Value: Sendable>(on device: any MTLDevice, label: Str
     _ = try await ring.awaitCompletion(submission)
     return switch prepared {
     case let value?: value
-    case nil: throw RenderingError(.unmet(.parameters))
+    case nil: throw RenderingError.unmet(.parameters)
     }
 }
 

@@ -134,7 +134,7 @@ extension LogEntry.Source {
             switch resolved {
             case .success(let path): path
             case .failure(.noSuchProcess), .failure(.noSuchFileOrDirectory): nil
-            case .failure(let code): throw HostingError(.system(code))
+            case .failure(let code): throw HostingError.system(code)
             }
         let own: NSPredicate =
             switch self {
@@ -232,7 +232,7 @@ extension LogEntry {
         let arguments: [String] = ["stream", "--style", "ndjson", "--predicate", format] + level
         let log = Configuration(executable: .path(configuration.logExecutablePath), arguments: Arguments(arguments))
         let decoder = JSONDecoder()
-        let streamed = try await HostingError.catching(as: HostingError.Reason.process) { () async throws(ProcessError) in
+        let streamed = try await HostingError.catching {
             try await log.run(
                 input: .none, output: .sequence, error: .string(limit: configuration.errorByteLimit), accepting: { status in status.isSuccess || status == .signaled(SIGTERM) },
                 body: { execution async in
@@ -241,7 +241,7 @@ extension LogEntry {
                         try await read(
                             execution.standardOutput.strings(separatedBy: .unicodeScalarSequence(["\n"])).dropFirst().filter { line in !line.isEmpty }.map { line in
                                 try decoder.decode(Self.self, from: Data(line.utf8))
-                            }.mapError { error in HostingError(HostingError.reason(classifying: error)) })
+                            }.mapError { error in HostingError(error) })
                     }
                 })
         }

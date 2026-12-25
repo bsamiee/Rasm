@@ -6,7 +6,11 @@ internal import notify
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@DomainError(UInt32.self, domain: "com.apple.notify") public struct NotifyStatus {
+@MemberwiseInit(.public) public struct NotifyStatus: StatusCode {
+    public static let errorDomain = "com.apple.notify"
+
+    @Init(label: "_") public let code: UInt32
+
     public var name: String {
         switch Int32(bitPattern: code) {
         case NOTIFY_STATUS_OK: "ok"
@@ -45,7 +49,7 @@ internal import notify
     private static func call(_ name: String, _ operation: (UnsafePointer<CChar>) -> UInt32) throws(HostError) {
         switch name.utf8.contains(0) ? NOTIFY_STATUS_INVALID_NAME : Int32(bitPattern: name.withCString(operation)) {
         case NOTIFY_STATUS_OK: ()
-        case let status: throw .init(.notify(.notification(name), NotifyStatus(UInt32(bitPattern: status))))
+        case let status: throw .notify(.notification(name), NotifyStatus(UInt32(bitPattern: status)))
         }
     }
 
@@ -67,7 +71,7 @@ internal import notify
         try unsafe Self.call(name) { _ in notify_set_state(registration.token, state) }
         switch try self.state {
         case state: ()
-        case let current: throw .init(.readBack(.notification(name), current))
+        case let current: throw .readBack(.notification(name), current)
         }
     }
 
@@ -82,7 +86,7 @@ internal import notify
 
     public func post() throws(HostError) {
         switch geteuid() {
-        case let user where user != 0 && isReserved(from: user): throw .init(.reserved(.notification(name), user))
+        case let user where user != 0 && isReserved(from: user): throw .reserved(.notification(name), user)
         default: try unsafe Self.call(name) { name in unsafe notify_post(name) }
         }
     }

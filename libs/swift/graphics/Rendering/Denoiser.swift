@@ -134,7 +134,7 @@ public struct Denoiser: Sendable {
         let queue: any MTLCommandQueue =
             switch device.makeCommandQueue() {
             case let queue?: queue
-            case nil: throw .init(.unavailable(.commandQueue))
+            case nil: throw .unavailable(.commandQueue)
             }
         self.device = device
         self.configuration = configuration
@@ -162,7 +162,7 @@ public struct Denoiser: Sendable {
             case let format?:
                 let row = texture.width * format.bytesPerPixel
                 return (format, row, row * texture.height)
-            case nil: throw .init(.unmet(.pixelFormat(texture.pixelFormat)))
+            case nil: throw .unmet(.pixelFormat(texture.pixelFormat))
             }
         }
         let alignment = layout.map(\.format.bytesPerPixel).max() ?? 1
@@ -237,7 +237,7 @@ private final class DenoiserHandle: Sendable {
                     continuation.resume(
                         returning: Result { () throws(RenderingError) in
                             switch cancelled.withLock({ $0 }) {
-                            case true: throw .init(.cancelled)
+                            case true: throw .cancelled
                             case false: try self.execute(job, quality: quality, memoryBudgetMiB: memoryBudgetMiB)
                             }
                         })
@@ -262,7 +262,7 @@ private final class DenoiserHandle: Sendable {
         let (width, height): (UInt32, UInt32) =
             switch (UInt32(exactly: job.width), UInt32(exactly: job.height)) {
             case (let wide?, let high?) where wide > 0 && high > 0: (wide, high)
-            default: throw .init(.unmet(.parameters))
+            default: throw .unmet(.parameters)
             }
         try withExtendedLifetime(job) { () throws(RenderingError) in
             let request = unsafe DenoiseRequest(
@@ -272,7 +272,7 @@ private final class DenoiserHandle: Sendable {
             case let raw?:
                 try unsafe runtime.execute(raw, request: request)
                 try unsafe runtime.sync(raw)
-            case nil: throw .init(.unavailable(.denoiser))
+            case nil: throw .unavailable(.denoiser)
             }
         }
     }
@@ -353,7 +353,7 @@ private final class DenoiserHandle: Sendable {
         }.first
         return switch resolved {
         case let runtime?: runtime
-        case nil: throw .init(.unavailable(.denoiser))
+        case nil: throw .unavailable(.denoiser)
         }
     }
 
@@ -385,7 +385,7 @@ private final class DenoiserHandle: Sendable {
         try unsafe check(status, error: error)
         return switch unsafe denoiser {
         case let handle?: unsafe handle
-        case nil: throw .init(.unavailable(.denoiser))
+        case nil: throw .unavailable(.denoiser)
         }
     }
 
@@ -420,7 +420,7 @@ private final class DenoiserHandle: Sendable {
                 case .outOfMemory: .outOfMemory
                 case .failed, .done: .executionFailed
                 }
-            throw .init(.denoisingFailed(failure, underlying))
+            throw .denoisingFailed(failure, underlying)
         }
     }
 

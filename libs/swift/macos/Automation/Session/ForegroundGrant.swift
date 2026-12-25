@@ -26,11 +26,11 @@ actor ForegroundGrant {
         init(_ path: FilePath, options: FileDescriptor.OpenOptions = []) throws(AutomationError) {
             self.path = path
             owner = OwnedFileDescriptor(
-                try AutomationError.system { try FileDescriptor.open(path, .readWrite, options: options.union([.create, .append, .closeOnExec]), permissions: .ownerReadWrite) })
+                try AutomationError.catching { try FileDescriptor.open(path, .readWrite, options: options.union([.create, .append, .closeOnExec]), permissions: .ownerReadWrite) })
         }
 
         func record(_ serials: some Collection<ProcessSerial>) throws(AutomationError) {
-            _ = try AutomationError.system { try serials.map(\.number.littleEndian).withUnsafeBytes { raw in try unsafe owner.descriptor.writeAll(raw) } }
+            _ = try AutomationError.catching { try serials.map(\.number.littleEndian).withUnsafeBytes { raw in try unsafe owner.descriptor.writeAll(raw) } }
         }
 
         func add(_ serials: some Collection<ProcessSerial>) -> (failed: [ProcessSerial], outcome: Result<Void, AutomationError>) {
@@ -41,9 +41,7 @@ actor ForegroundGrant {
         }
 
         func clear() throws(AutomationError) {
-            let journaled = try AutomationError.catching(as: AutomationError.Reason.system) { () throws(Errno) in
-                try owner.descriptor.readData(fromAbsoluteOffset: 0, length: Int(owner.descriptor.stat().size))
-            }
+            let journaled = try AutomationError.catching { try owner.descriptor.readData(fromAbsoluteOffset: 0, length: Int(owner.descriptor.stat().size)) }
             let bytes = journaled.bytes
             let width = MemoryLayout<UInt64>.stride
             let recorded = OrderedSet((0..<(journaled.count / width)).reversed().map { index in ProcessSerial(number: bytes.load(fromByteOffset: index * width, as: UInt64.self, .littleEndian)) })
@@ -52,13 +50,13 @@ actor ForegroundGrant {
             let (others, last) = recorded.partitioned { serial in serial == foremost }
             let removed = ForegroundGrant.change(others + last, by: ProcessSerial.removeFromPermittedFront)
             let rewritten = Result { () throws(AutomationError) in
-                try AutomationError.system { try owner.descriptor.resize(to: 0) }
+                try AutomationError.catching { try owner.descriptor.resize(to: 0) }
                 try record(removed.failed)
             }
             try ForegroundGrant.outcome([frontmost.map { _ in () }.mapError(AutomationError.init), removed.outcome, rewritten]).get()
         }
 
-        consuming func close() -> Result<Void, AutomationError> { do throws(Errno) { return .success(try owner.close()) } catch { return .failure(AutomationError(.system(error))) } }
+        consuming func close() -> Result<Void, AutomationError> { do throws(Errno) { return .success(try owner.close()) } catch { return .failure(AutomationError.system(error)) } }
     }
 
     private struct Held: ~Copyable {
@@ -71,10 +69,8 @@ actor ForegroundGrant {
         func permits(_ application: NSRunningApplication) -> Bool { !holds.values.contains { hold in hold.excludes(application) && !hold.permitted.contains(application.processIdentifier) } }
 
         mutating func sync() throws(AutomationError) {
-            let holders = try AutomationError.catching(as: AutomationError.Reason.init) { () throws(WindowServerError) in try [ProcessSerial.front(), ProcessSerial.keyFocus()].compactMap(\.self) }
-            let running = try AutomationError.catching(as: AutomationError.Reason.init) { () throws(ApplicationError) in
-                try RunningApplication.all { application in application.activationPolicy != .prohibited && permits(application) }
-            }
+            let holders = try AutomationError.catching { try [ProcessSerial.front(), ProcessSerial.keyFocus()].compactMap(\.self) }
+            let running = try AutomationError.catching { try RunningApplication.all { application in application.activationPolicy != .prohibited && permits(application) } }
             let wanted = OrderedSet(holders + running.compactMap { application in ProcessSerial.of(application.process.pid) })
             let added = journal.add(wanted.subtracting(listed))
             let removed = ForegroundGrant.change(listed.subtracting(wanted), by: ProcessSerial.removeFromPermittedFront)
@@ -112,7 +108,7 @@ actor ForegroundGrant {
     nonisolated func recover() -> Result<Void, AutomationError> {
         switch Result(catching: { () throws(AutomationError) in try Journal(path, options: [.exclusiveLock, .nonBlocking]) }) {
         case .success(let journal): Self.outcome([Result { () throws(AutomationError) in try journal.clear() }, journal.close()])
-        case .failure(let error) where error.reason == .system(.wouldBlock): .success(())
+        case .failure(let error) where error == .system(.wouldBlock): .success(())
         case .failure(let error): .failure(error)
         }
     }
@@ -120,8 +116,8 @@ actor ForegroundGrant {
     nonisolated func holding<Value, Failure: Error>(
         excluding target: @escaping @Sendable (NSRunningApplication) -> Bool, _ body: () async throws(Failure) -> Value
     ) async throws(AutomationError) -> (value: Result<Value, Failure>, released: AutomationError?) {
-        let holders = try AutomationError.catching(as: AutomationError.Reason.init) { () throws(WindowServerError) in try [ProcessSerial.frontProcess(), ProcessSerial.keyFocusProcess()] }.compactMap {
-            pid in pid.flatMap(NSRunningApplication.init(processIdentifier:))
+        let holders = try AutomationError.catching { try [ProcessSerial.frontProcess(), ProcessSerial.keyFocusProcess()] }.compactMap { pid in
+            pid.flatMap(NSRunningApplication.init(processIdentifier:))
         }
         let hold: UUID? =
             switch holders.first(where: target) {
@@ -140,7 +136,7 @@ actor ForegroundGrant {
     func permit(_ process: pid_t, _: ForegroundConsent) throws(AutomationError) { try held?.permit(process) }
 
     private func acquire(excluding target: @escaping @Sendable (NSRunningApplication) -> Bool) async throws(AutomationError) -> UUID {
-        try await acquiring.withLock(cancelled: AutomationError(.cancelled)) { () async throws(AutomationError) -> UUID in
+        try await acquiring.withLock(cancelled: AutomationError.cancelled) { () async throws(AutomationError) -> UUID in
             let hold = UUID()
             held =
                 switch held.take() {
@@ -150,7 +146,7 @@ actor ForegroundGrant {
             held?.holds[hold] = (target, [])
             return switch Result(catching: { () throws(AutomationError) in try held?.sync() }) {
             case .success: hold
-            case .failure(let error): throw AutomationError.joined([error, release(hold)]) ?? error
+            case .failure(let error): throw error.adding([release(hold)])
             }
         }
     }
@@ -159,13 +155,13 @@ actor ForegroundGrant {
         let journal = try Journal(path)
         let refusal: AutomationError? =
             switch await Result(catching: { () async throws(AutomationError) -> Int in
-                try await AutomationError.catching(as: { error in error == .canceled ? .cancelled : .system(error) }, { () async throws(Errno) in try await journal.owner.descriptor.lock(.exclusive) })
+                try await AutomationError.catching(await journal.owner.descriptor.lock(.exclusive)) { error in error == .canceled ? .cancelled : .system(error) }
                 try AutomationError.checkCancellation()
                 try journal.clear()
-                return try AutomationError.catching(as: AutomationError.Reason.init, ProcessSerial.permittedFrontCount)
+                return try AutomationError.catching { try ProcessSerial.permittedFrontCount() }
             }) {
             case .success(0): nil
-            case .success(let entries): AutomationError(.frontListHeld(entries: entries))
+            case .success(let entries): AutomationError.frontListHeld(entries: entries)
             case .failure(let error): error
             }
         return switch refusal {
@@ -180,7 +176,7 @@ actor ForegroundGrant {
                         }
                     }.forEach { launch in self.join(launch) }
                 })
-        case let refusal?: throw AutomationError.joined([refusal, Self.failure(of: journal.close())]) ?? refusal
+        case let refusal?: throw refusal.adding([Self.failure(of: journal.close())])
         }
     }
 
@@ -205,7 +201,7 @@ actor ForegroundGrant {
         let attempts: [(serial: ProcessSerial, outcome: Result<Void, AutomationError>)] = serials.map { serial in
             switch Result(catching: edit(serial)) {
             case .success: (serial, .success(()))
-            case .failure(let error) where error.reason[case: \.windowServer]?.code.rawValue == Int32(procNotFound): (serial, .success(()))
+            case .failure(let error) where error[case: \.windowServer]?.code.rawValue == Int32(procNotFound): (serial, .success(()))
             case .failure(let error): (serial, .failure(AutomationError(error)))
             }
         }
@@ -220,7 +216,7 @@ actor ForegroundGrant {
         }
     }
 
-    private static func outcome(_ outcomes: [Result<Void, AutomationError>]) -> Result<Void, AutomationError> { AutomationError.joined(outcomes.map(failure(of:))).map(Result.failure) ?? .success(()) }
+    private static func outcome(_ outcomes: [Result<Void, AutomationError>]) -> Result<Void, AutomationError> { AutomationError(outcomes.map(failure(of:))).map(Result.failure) ?? .success(()) }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

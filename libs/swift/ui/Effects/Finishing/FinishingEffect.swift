@@ -52,8 +52,8 @@ public struct FinishingGainMap: Equatable, Sendable {
                 && hdrOffset[axis] >= 0
         }
         switch (finite && domains, headroom.lowerBound >= 1 && headroom.upperBound.isFinite && headroom.lowerBound < headroom.upperBound) {
-        case (false, _): throw RenderingError(.unmet(.gainRange))
-        case (true, false): throw RenderingError(.unmet(.headroom(headroom)))
+        case (false, _): throw RenderingError.unmet(.gainRange)
+        case (true, false): throw RenderingError.unmet(.headroom(headroom))
         case (true, true): ()
         }
         self.minimumLogGain = minimumLogGain

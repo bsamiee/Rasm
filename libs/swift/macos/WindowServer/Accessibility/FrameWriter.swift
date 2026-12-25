@@ -74,8 +74,8 @@ public enum WriteLane: Comparable, Sendable {
 
 @MemberwiseInit(.package) package final class FrameWriter: Sendable {
     private static let locks = AsyncLock(keyedBy: pid_t.self)
-    private static let unanswered: [WindowServerError.Reason] = [.unanswered, .unansweredMayHaveRun, .accessibility(AccessibilityStatus(.cannotComplete))]
-    private static let unsupported: [WindowServerError.Reason] = [.notOpen, .accessibility(AccessibilityStatus(.attributeUnsupported)), .accessibility(AccessibilityStatus(.notImplemented))]
+    private static let unanswered: [WindowServerError] = [.unanswered, .unansweredMayHaveRun, .accessibility(AccessibilityStatus(.cannotComplete))]
+    private static let unsupported: [WindowServerError] = [.notOpen, .accessibility(AccessibilityStatus(.attributeUnsupported)), .accessibility(AccessibilityStatus(.notImplemented))]
 
     private let latest = Mutex<[CGWindowID: UUID]>([:])
     @Init(.package) private let accessor: AXWindowAccess
@@ -117,7 +117,7 @@ public enum WriteLane: Comparable, Sendable {
                 group.addTask { [self] in
                     let suspends = policy.suspendsEnhancedUserInterface ? !(await isAssistiveTechnologyActive()) : false
                     let written = await Result { () async throws(WindowServerError) -> FrameWriteReport in
-                        try await Self.locks.withLock(for: pid, cancelled: WindowServerError(.cancelled)) { () async throws(WindowServerError) -> FrameWriteReport in
+                        try await Self.locks.withLock(for: pid, cancelled: WindowServerError.cancelled) { () async throws(WindowServerError) -> FrameWriteReport in
                             let animated = moving(batch)
                             let suspended = animated.isEmpty || !suspends ? nil : try await accessor.perform(pid: pid) { [self] () throws(WindowServerError) in try suspend(pid) }
                             await step(animated, from: frames, motion: motion, clock: clock) { requests in
@@ -167,7 +167,7 @@ public enum WriteLane: Comparable, Sendable {
                 let suspended = try suspended ?? (suspends && batch.contains { request in self.holds(request, turn: turn) } ? self.suspend(pid) : false)
                 let outcomes =
                     cancelled
-                    ? self.settle(batch, turn: turn) { _ throws(WindowServerError) in throw WindowServerError(.cancelled) }
+                    ? self.settle(batch, turn: turn) { _ throws(WindowServerError) in throw WindowServerError.cancelled }
                     : self.write(batch, turn: turn, in: displays, verifying: self.policy.verifiesReadBack)
                 return FrameWriteReport(outcomes: outcomes, restorationFailures: suspended ? self.resume(pid).map { failure in [pid: failure] } ?? [:] : [:])
             }
@@ -184,7 +184,7 @@ public enum WriteLane: Comparable, Sendable {
         let before: CGRect? = resolved == .automatic ? try accessor.frame(windowID, pid) : nil
         let attributes = resolved.attributes(from: before, to: target, in: displays, tolerance: policy.readBackTolerance)
         let write = { (attribute: NSAccessibility.Attribute, frame: CGRect) throws(WindowServerError) -> Bool in
-            try WindowServerError.catching { try Task.checkCancellation() }
+            try WindowServerError.checkCancellation()
             return switch Result(catching: { () throws(WindowServerError) in try self.accessor.writeFrameAttribute(attribute, .rect(frame), windowID, pid) }) {
             case .success: false
             case .failure(Self.unanswered): true
@@ -208,9 +208,9 @@ public enum WriteLane: Comparable, Sendable {
     @MainActor private func place(_ requests: [FrameWriteRequest], turn: UUID, verifying: Bool) -> [CGWindowID: FrameWriteOutcome] {
         let coordinates = CGAffineTransform.quartzToAppKit
         return settle(requests, turn: turn) { request throws(WindowServerError) in
-            try WindowServerError.catching { try Task.checkCancellation() }
+            try WindowServerError.checkCancellation()
             switch Self.localWindow(request.windowID) {
-            case nil: throw WindowServerError(.absent)
+            case nil: throw WindowServerError.absent
             case let window?:
                 window.setFrame(request.targetFrame.applying(coordinates), display: true, animate: false)
                 return try settle(window.frame.applying(coordinates), against: request.targetFrame, placement: request.placement, verifying: verifying) { frame in
@@ -242,21 +242,21 @@ public enum WriteLane: Comparable, Sendable {
     ) throws(WindowServerError) -> CGRect {
         let differs = { (lhs: CGPoint, rhs: CGPoint) in abs(lhs.x - rhs.x) > self.policy.readBackTolerance || abs(lhs.y - rhs.y) > self.policy.readBackTolerance }
         switch (observed, placement) {
-        case (nil, _): throw .init(.unanswered)
+        case (nil, _): throw .unanswered
         case (let frame?, nil) where verifying && (differs(frame.origin, target.origin) || differs(CGPoint(x: frame.width, y: frame.height), CGPoint(x: target.width, y: target.height))):
-            throw .init(.readBack(.rect(frame)))
+            throw .readBack(.rect(frame))
         case (let frame?, nil): return frame
         case (let frame?, let placement?):
             switch placement.frame(accepting: frame.size) {
             case let aligned? where differs(frame.origin, aligned.origin):
                 let repaired = try move(CGRect(origin: aligned.origin, size: frame.size))
                 return switch repaired.observed {
-                case let observed? where (verifying || repaired.uncertain) && differs(observed.origin, aligned.origin): throw .init(.readBack(.rect(observed)))
+                case let observed? where (verifying || repaired.uncertain) && differs(observed.origin, aligned.origin): throw .readBack(.rect(observed))
                 case let observed?: observed
-                case nil: throw .init(.unanswered)
+                case nil: throw .unanswered
                 }
             case .some: return frame
-            case nil: throw .init(.readBack(.rect(frame)))
+            case nil: throw .readBack(.rect(frame))
             }
         }
     }
@@ -280,11 +280,11 @@ public enum WriteLane: Comparable, Sendable {
     private func resume(_ pid: pid_t) -> WindowServerError? {
         switch Result(catching: { () throws(WindowServerError) in try accessor.setEnhancedUserInterface(true, pid) }) {
         case .success: nil
-        case .failure(let error) where Self.unanswered.contains(error.reason):
+        case .failure(let error) where Self.unanswered.contains(error):
             switch Result(catching: { () throws(WindowServerError) in try accessor.enhancedUserInterface(pid) }) {
             case .success(true): nil
             case .success(false): error
-            case .failure(let read): WindowServerError(.attempts([error, read]))
+            case .failure(let read): error.adding([read])
             }
         case .failure(let error): error
         }
@@ -293,4 +293,4 @@ public enum WriteLane: Comparable, Sendable {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension Array where Element == WindowServerError.Reason { fileprivate static func ~= (reasons: Self, error: WindowServerError) -> Bool { reasons.contains(error.reason) } }
+extension Array where Element == WindowServerError { fileprivate static func ~= (reasons: Self, error: WindowServerError) -> Bool { reasons.contains(error) } }

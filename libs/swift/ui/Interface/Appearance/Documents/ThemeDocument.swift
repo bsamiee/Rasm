@@ -148,7 +148,7 @@ public struct ThemeDocument: Codable, Equatable, Identifiable, Sendable {
                 throw DecodingError.dataCorrupted(
                     .init(
                         codingPath: fields.codingPath + [CodingKeys.schemaVersion], debugDescription: "Unsupported theme schema version \(version)",
-                        underlyingError: InterfaceError(.unsupportedVersion(version))))
+                        underlyingError: InterfaceError.unsupportedVersion(version)))
             }
             try decoder.rejectUnknownKeys(CodingKeys.self)
             let id = try fields.decode(UUID.self, forKey: .id)
@@ -189,12 +189,12 @@ public struct ThemeDocument: Codable, Equatable, Identifiable, Sendable {
     }
 
     public func encoded() throws(InterfaceError) -> Data {
-        let data = try InterfaceError.catching(
-            as: { failure in .encoding(id, failure) },
-            { () throws(EncodingError) in try EncodingError.converting(self, at: []) { try JSONEncoder(outputFormatting: [.sortedKeys, .withoutEscapingSlashes, .prettyPrinted]).encode(self) } })
+        let data = try InterfaceError.catching(EncodingError.converting(self, at: []) { try JSONEncoder(outputFormatting: [.sortedKeys, .withoutEscapingSlashes, .prettyPrinted]).encode(self) }) {
+            failure in .encoding(id, failure)
+        }
         return switch data.count {
         case ...Self.maximumDocumentBytes: data
-        default: throw InterfaceError(.oversizedDocument(id, bytes: data.count))
+        default: throw InterfaceError.oversizedDocument(id, bytes: data.count)
         }
     }
 
@@ -219,8 +219,7 @@ public struct ThemeDocument: Codable, Equatable, Identifiable, Sendable {
                                 state.next = child.parent.map { parent in
                                     state.visited.insert(parent).inserted
                                         ? known[parent].map(Ancestor.resolved) ?? lookup(parent).flatMap { candidate in candidate.id == parent ? .document(candidate) : nil }
-                                            ?? .resolved(.failure(.init(.missingParent(document: child.id, parent: parent))))
-                                        : .resolved(.failure(.init(.inheritanceCycle(document: child.id, ancestor: parent))))
+                                            ?? .resolved(.failure(.missingParent(document: child.id, parent: parent))) : .resolved(.failure(.inheritanceCycle(document: child.id, ancestor: parent)))
                                 }
                             case .resolved, nil: state.next = nil
                             }
@@ -246,7 +245,7 @@ public struct ThemeDocument: Codable, Equatable, Identifiable, Sendable {
 
     private func resolving(over inherited: Resolved?) -> Result<Resolved, InterfaceError> {
         let channels = colors.mapValues { layer in layer.mapValues(Self.channels) }
-        return Self.invalidField(name: name, colors: channels).map { invalid in Result.failure(.init(invalid.key == .name ? .invalidName(id) : .invalidColor(id))) } ?? merging(over: inherited)
+        return Self.invalidField(name: name, colors: channels).map { invalid in Result.failure(invalid.key == .name ? .invalidName(id) : .invalidColor(id)) } ?? merging(over: inherited)
     }
 
     private func merging(over inherited: Resolved?) -> Result<Resolved, InterfaceError> {
@@ -267,7 +266,7 @@ public struct ThemeDocument: Codable, Equatable, Identifiable, Sendable {
             }
         let resolvedDocument = Self(name: name, id: id, colors: flattened, seeds: mergedSeeds, variant: mergedVariant, metrics: mergedMetrics, typography: mergedTypography)
 
-        return solvedPalette.map { Resolved(document: resolvedDocument, solvedPalette: $0) }.mapError { InterfaceError(.colorScheme(id, $0)) }
+        return solvedPalette.map { Resolved(document: resolvedDocument, solvedPalette: $0) }.mapError { InterfaceError.colorScheme(id, $0) }
     }
 }
 

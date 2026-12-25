@@ -28,7 +28,7 @@ private struct WorkError: Error, Equatable {}
         try FileManager.default.createDirectory(at: occupied, withIntermediateDirectories: false)
         try Data("kept".utf8).write(to: occupied.appending(component: "inside"))
         let failure = #expect(throws: FileError.self) { try occupied.writeAtomically(Data("new".utf8)) }
-        expectNoDifference(failure?.reason[case: \.system].map { code, path in [code.description, path?.string] }, [Errno.isDirectory.description, occupied.filePath.string])
+        expectNoDifference(failure?[case: \.system].map { code, path in [code.description, path?.string] }, [Errno.isDirectory.description, occupied.filePath.string])
         expectNoDifference(try FileManager.default.subpathsOfDirectory(atPath: folder.path(percentEncoded: false)).sorted(), ["record", "record/inside"])
     }
 

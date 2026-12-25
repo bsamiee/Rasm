@@ -71,7 +71,7 @@ private enum SocketRequest: Decodable, Sendable {
             expectNoDifference(closed, nil)
         }
         let failures = dropped.withLock { $0 }
-        expectNoDifference(failures.map(\.reason[case: \.peer]), [UserID(rawValue: Darwin.geteuid())])
+        expectNoDifference(failures.map(\.[case: \.peer]), [UserID(rawValue: Darwin.geteuid())])
     }
 
     @Test func dropsLineOverflowAndClosesConnectionWhenLineExceedsMaxBytes() async throws {
@@ -90,7 +90,7 @@ private enum SocketRequest: Decodable, Sendable {
             expectNoDifference(closed, nil)
         }
         let failures = dropped.withLock { $0 }
-        expectNoDifference(failures.map(\.reason[case: \.overflow]), [32])
+        expectNoDifference(failures.map(\.[case: \.overflow]), [32])
     }
 
     @Test func refusesSymlinkAtSocketPathWithoutUnlinkingTarget() async throws {
@@ -108,7 +108,7 @@ private enum SocketRequest: Decodable, Sendable {
                 Issue.record("Client ran after the server refused the socket path")
             }
         }
-        let refused = try #require(error.reason[case: \.socket])
+        let refused = try #require(error[case: \.socket])
         #expect(refused.0 == linkURL)
         expectNoDifference(refused.1, .notSocket)
         #expect(try FileManager.default.destinationOfSymbolicLink(atPath: socketPath.string) == targetURL.path(percentEncoded: false))
@@ -126,7 +126,7 @@ private enum SocketRequest: Decodable, Sendable {
             try await Server(on: .socket(socketURL), onReady: ready) { (_: SocketRequest) in .value("ok") }.run()
         } client: { client in
             let conflict = try await #require(throws: JSONRPCError.self) { try await Server(on: .socket(socketURL)) { (_: SocketRequest) in .value("conflict") }.run() }
-            let refused = try #require(conflict.reason[case: \.socket])
+            let refused = try #require(conflict[case: \.socket])
             #expect(refused.0 == socketURL)
             expectNoDifference(refused.1, .addressInUse)
             try await client.write(Data((#"{"jsonrpc":"2.0","id":2,"method":"ping","params":{"value":"hi"}}"# + "\n").utf8))

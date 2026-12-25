@@ -77,8 +77,8 @@ package struct ThrottledLogHandler: LogHandler {
                 event.error.map { error in
                     .error(
                         event.level,
-                        EncodedError(error: error).diagnosticCauses.map { node in
-                            .init(parent: node.parent, domain: node.bridged.domain, code: node.bridged.code, reason: (node.original as? any ModuleError)?.reason.caseName)
+                        error.loggedCauses().map { cause in
+                            .init(parent: cause.parent, domain: (cause.error as NSError).domain, code: (cause.error as NSError).code, reason: (cause.error as? any DomainError)?.reason.name)
                         })
                 } ?? .message(event.level, event.message.description, metadata: metadata.mapValues(\.description))
             let count = occurrences.record(diagnostic)

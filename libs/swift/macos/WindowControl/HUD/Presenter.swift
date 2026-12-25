@@ -129,7 +129,7 @@ final class ActiveGlassPanel: GlassVariantPanel {
             let windows = managedPanels.allObjects.filter(\.isVisible)
             let ids = windows.compactMap { window in CGWindowID(exactly: window.windowNumber) }
             do throws(WindowServerError) { try replacement.bind(ids) } catch {
-                do throws(WindowServerError) { try lockScreen?.bind(ids) } catch let rollback { throw WindowServerError(.attempts([error, rollback])) }
+                do throws(WindowServerError) { try lockScreen?.bind(ids) } catch let rollback { throw error.adding([rollback]) }
                 throw error
             }
             lockScreen = consume replacement
@@ -281,7 +281,7 @@ final class ActiveGlassPanel: GlassVariantPanel {
 
     func presentSwitcherActivationFailure(_ failure: WindowControlError, session: UInt64, on displayID: Display.ID?, for duration: Duration, clearance: MenuBarClearance?) {
         let detail: String? =
-            switch (failure.reason, failure.reason[case: \.windowServer]?.reason) {
+            switch (failure, failure[case: \.windowServer]) {
             case _ where latestSwitcherSession != session: nil
             case (.cancelled, _), (_, .cancelled): nil
             case (.windowNotFound, _), (_, .absent), (_, .noSuchProcess): String(localized: "The selected target is no longer available.")

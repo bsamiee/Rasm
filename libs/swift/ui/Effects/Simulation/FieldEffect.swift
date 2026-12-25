@@ -285,8 +285,8 @@ public enum FieldEffect: DrawnEffect {
             let simulate = EffectLibrary.pass("field_reaction_diffusion", textures: [field.next, field.current], buffers: [.value(try reactionUniforms(context: context, budget: budget))])
             try EffectLibrary.encode([initialize, simulate], into: &graph, label: label, retiring: field.seeds, preserving: [(field.next, field.current)])
             return field.next
-        case .reactionDiffusion: throw .init(.unmet(.pixelFormat(pixelFormat)))
-        case .themeBackdrop, .starfield, .mist, .noiseField, .lightning, .patternGrid, .sdfComposer, .plasmaBands: throw .init(.unmet(.effectCase))
+        case .reactionDiffusion: throw .unmet(.pixelFormat(pixelFormat))
+        case .themeBackdrop, .starfield, .mist, .noiseField, .lightning, .patternGrid, .sdfComposer, .plasmaBands: throw .unmet(.effectCase)
         }
     }
 
@@ -300,7 +300,7 @@ public enum FieldEffect: DrawnEffect {
             let stable = 1 / max(1, max(diffusion.x, diffusion.y) + feed.value + kill.value)
             let elapsed = Float(max(0, rate) * (context.frameTiming?.elapsed ?? 1.0 / 60))
             return ReactionDiffusionUniforms(feedRate: feed, killRate: kill, diffusionA: diffusion.x, diffusionB: diffusion.y, deltaTime: budget.isPaused ? 0 : min(elapsed, stable))
-        default: throw .init(.unmet(.effectCase))
+        default: throw .unmet(.effectCase)
         }
     }
 }

@@ -19,7 +19,7 @@ public enum FieldImageEffect: ComputeEffect {
         case .signedDistance(let threshold) where threshold.isFinite: try distance(threshold: min(max(0, threshold), 1), mask: source, output: destination, session: session, into: &graph)
         case .radiance(let interval, let spacing, let count, let falloff) where interval.isFinite && interval > 0 && spacing > 0 && count > 0 && falloff.isFinite && falloff >= 0:
             try radiance(interval: interval, spacing: spacing, levelLimit: count, falloff: falloff, scene: source, output: destination, session: session, into: &graph)
-        case .signedDistance, .radiance: throw .init(.unmet(.parameters))
+        case .signedDistance, .radiance: throw .unmet(.parameters)
         }
     }
 

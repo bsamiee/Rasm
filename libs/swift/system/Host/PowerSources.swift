@@ -73,7 +73,7 @@ extension PowerSources.Source {
         func field<Value>(_ key: String) throws(HostError) -> Value {
             switch description[key] as? Value {
             case let value?: value
-            case nil: throw .init(description[key].map { value in .mistyped(.powerSourceField(key), CFGetTypeID(value as CFTypeRef)) } ?? .absent(.powerSourceField(key)))
+            case nil: throw description[key].map { value in HostError.mistyped(.powerSourceField(key), CFGetTypeID(value as CFTypeRef)) } ?? .absent(.powerSourceField(key))
             }
         }
         let named: String = try field(kIOPSTypeKey)
@@ -93,7 +93,7 @@ extension PowerSources.Source {
             case kIOPSBatteryPowerValue where charging, kIOPSACPowerValue where charging:
                 .charging(timeToFullCharge: Self.time(kIOPSTimeToFullChargeKey, in: description), finishing: description[kIOPSIsFinishingChargeKey] as? Bool)
             case kIOPSACPowerValue: charged ? .charged : .acPower
-            default: throw .init(.unrecognized(.powerSourceField(kIOPSPowerSourceStateKey), reported))
+            default: throw .unrecognized(.powerSourceField(kIOPSPowerSourceStateKey), reported)
             }
         try self.init(
             id: field(kIOPSPowerSourceIDKey), name: field(kIOPSNameKey), type: type, state: state, currentCapacity: field(kIOPSCurrentCapacityKey), maximumCapacity: field(kIOPSMaxCapacityKey),
@@ -108,15 +108,15 @@ extension PowerSources.Source {
 extension PowerSources {
     public init() throws(HostError) {
         switch unsafe IOPSCopyPowerSourcesInfo()?.takeRetainedValue() {
-        case nil: throw .init(.absent(.powerSources))
+        case nil: throw .absent(.powerSources)
         case let info?:
             switch unsafe IOPSCopyPowerSourcesList(info)?.takeRetainedValue() as? [AnyObject] {
-            case nil: throw .init(.absent(.powerSourceList))
+            case nil: throw .absent(.powerSourceList)
             case let list?:
                 let descriptions = try list.map { source throws(HostError) in
                     switch unsafe IOPSGetPowerSourceDescription(info, source)?.takeUnretainedValue() as? [String: Any] {
                     case let description?: description
-                    case nil: throw .init(.absent(.powerSourceDescription))
+                    case nil: throw .absent(.powerSourceDescription)
                     }
                 }
                 let adapter = unsafe IOPSCopyExternalPowerAdapterDetails()?.takeRetainedValue() as? [String: Any]
@@ -133,15 +133,15 @@ extension PowerSources {
             case kIOPSTimeRemainingUnlimited: .unlimited
             case kIOPSTimeRemainingUnknown: .unknown
             case 0..<Double(Int64.max): .estimate(.seconds(remainingSeconds))
-            default: throw .init(.outOfRange(.timeRemaining, remainingSeconds))
+            default: throw .outOfRange(.timeRemaining, remainingSeconds)
             }
         let provider: Provider =
             switch providing {
             case .some(kIOPMACPowerKey): .acPower
             case .some(kIOPMBatteryPowerKey): .batteryPower
             case .some(kIOPMUPSPowerKey): .upsPower
-            case let other?: throw .init(.unrecognized(.providingSource, other))
-            case nil: throw .init(.absent(.providingSource))
+            case let other?: throw .unrecognized(.providingSource, other)
+            case nil: throw .absent(.providingSource)
             }
         let sources = try descriptions.filter { description in description[kIOPSIsPresentKey] as? Bool == true }.map(Source.init(_:))
         self.init(

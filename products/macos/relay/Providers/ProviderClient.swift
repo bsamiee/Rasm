@@ -70,10 +70,10 @@ nonisolated enum StoredLogin<Login: ProviderLogin>: Sendable {
         switch (self, store) {
         case (.held(let login), _) where login.belongs(to: account): login
         case (.unidentified(let error), _): throw error
-        case (.ended(let cause, let named?), .active) where named.isSameAccount(as: account.identity): throw AccountError(.signInRequired(account.provider, cause))
-        case (.held, .active), (.ended, .active): throw AccountError(.activeAccountChanged(account.provider))
-        case (.ended(let cause, _), .saved): throw AccountError(.signInRequired(account.provider, cause))
-        case (.held, .saved): throw AccountError(.signInRequired(account.provider, .otherAccount))
+        case (.ended(let cause, let named?), .active) where named.isSameAccount(as: account.identity): throw AccountError.signInRequired(account.provider, cause)
+        case (.held, .active), (.ended, .active): throw AccountError.activeAccountChanged(account.provider)
+        case (.ended(let cause, _), .saved): throw AccountError.signInRequired(account.provider, cause)
+        case (.held, .saved): throw AccountError.signInRequired(account.provider, .otherAccount)
         }
     }
 }
@@ -152,10 +152,10 @@ extension ProviderClient {
             let entering: Login
             switch stored.login {
             case let current? where current.belongs(to: account): entering = current
-            case let current? where outgoing.map(current.belongs(to:)) != true: throw AccountError(.activeAccountChanged(Self.provider))
+            case let current? where outgoing.map(current.belongs(to:)) != true: throw AccountError.activeAccountChanged(Self.provider)
             case .some, nil: entering = try await self.read(incoming).login(of: account, in: incoming)
             }
-            try AccountError.catching { try Task.checkCancellation() }
+            try AccountError.checkCancellation()
             return try await withTaskCancellationShield { () async throws(AccountError) in
                 switch (outgoing, stored, remembered) {
                 case (let outgoing?, .held(let current), _) where current.belongs(to: outgoing): try await self.write(current, to: .saved(outgoing.id))
@@ -184,7 +184,7 @@ extension ProviderClient {
         try await authenticate(id: id, as: expected)
         return switch try await read(.saved(id)).identified() {
         case .held(let login): login.identity
-        case .ended(let cause, _): throw AccountError(.signInRequired(Self.provider, cause))
+        case .ended(let cause, _): throw AccountError.signInRequired(Self.provider, cause)
         case .unidentified(let error): throw error
         }
     }
@@ -194,7 +194,7 @@ extension ProviderClient {
         let login = try await locking([source, store]) { () async throws(AccountError) in
             let login = try await self.read(source).login(of: account, in: source)
             switch store == .active ? try await self.read(.active).identified().identity : nil {
-            case let current? where !current.isSameAccount(as: account.identity): throw AccountError(.activeAccountChanged(Self.provider))
+            case let current? where !current.isSameAccount(as: account.identity): throw AccountError.activeAccountChanged(Self.provider)
             case .some, nil: try await withTaskCancellationShield { () async throws(AccountError) in try await self.write(login, to: store) }
             }
             return login
@@ -218,15 +218,9 @@ nonisolated extension Provider {
         case nil: return (try await work(), [])
         case let identifier?:
             let (outcome, reopened, restoration) = try await AccountError.catching(
-                as: { (failure: ApplicationError) in failure.reason == .refused ? .desktopRunning(self) : .application(failure) },
-                { () async throws(ApplicationError) in
-                    try await RunningApplication.relaunching(bundleIdentifier: identifier, within: limit) { await Result { () async throws(AccountError) in try await work() } }
-                })
-            let cleanup: Result<Void, AccountError> = restoration.map { .failure(.init(.application($0))) } ?? .success(())
-            return switch outcome {
-            case .success(let value): (try cleanup.map { _ in value }.get(), reopened)
-            case .failure(let failure): throw failure.releasing(cleanup)
-            }
+                await RunningApplication.relaunching(bundleIdentifier: identifier, within: limit) { await Result { () async throws(AccountError) in try await work() } }
+            ) { failure in failure == .refused ? .desktopRunning(self) : .application(failure) }
+            return (try AccountError.combine(outcome, restoration.map { failure in .failure(.application(failure)) } ?? .success(())).0, reopened)
         }
     }
 }

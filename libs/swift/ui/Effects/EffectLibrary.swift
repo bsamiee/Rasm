@@ -29,7 +29,7 @@ public enum EffectLibrary: Sendable {
     public static func pipelineLibrary(on device: any MTLDevice) throws(RenderingError) -> PipelineLibrary {
         switch prepared {
         case let library? where library.device === device: library
-        case .some: throw .init(.unmet(.sameDevice))
+        case .some: throw .unmet(.sameDevice)
         case nil: try Renderer.shared(for: device).pipelineLibrary(bundle: bundle)
         }
     }
@@ -41,9 +41,9 @@ public enum EffectLibrary: Sendable {
                 try RenderingError.checkCancellation()
                 try await RenderingError.bridging(as: { .pipelineCompilationFailed(shader.function.name, $0) }) { try await shader.compile(as: usage) }
                 return nil
-            } catch { return error.reason == .cancelled ? nil : error }
+            } catch { return error == .cancelled ? nil : error }
         }
-        return failures.compactMap(\.self) + (Task.isCancelled ? [RenderingError(.cancelled)] : [])
+        return failures.compactMap(\.self) + (Task.isCancelled ? [RenderingError.cancelled] : [])
     }
 
     private static var stitchablePasses: [InlinePass] {

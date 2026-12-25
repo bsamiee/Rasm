@@ -200,7 +200,7 @@ extension DesktopState {
             let readBack: CGRect? =
                 switch outcome {
                 case .failure(let error):
-                    switch error.reason {
+                    switch error {
                     case .readBack(.rect(let frame)): frame
                     default: nil
                     }
@@ -242,7 +242,7 @@ extension DesktopState {
             return refusal
         default:
             settleWorkspacePlacement(request, accepted: false)
-            return WindowServerError(.cancelled)
+            return WindowServerError.cancelled
         }
     }
 
@@ -261,10 +261,10 @@ extension DesktopState {
                 seed([actual], in: key)
             case nil: ()
             }
-            return reached && screen.id == target.displayID ? nil : .init(.readBack(.rect(record.bounds)))
+            return reached && screen.id == target.displayID ? nil : .readBack(.rect(record.bounds))
         default:
             windows[id]?.nativeMembershipConfirmed = false
-            return .init(.unansweredMayHaveRun)
+            return .unansweredMayHaveRun
         }
     }
 

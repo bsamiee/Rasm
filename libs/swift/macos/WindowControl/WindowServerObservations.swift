@@ -64,7 +64,7 @@ extension WindowServerSession {
     ) async -> Result<CGWindowID?, WindowServerError> {
         switch await Result(catching: { () async throws(WindowServerError) in try await connection.focusedWindow(of: pid) }) {
         case .success(let id): .success(id)
-        case .failure(let failure) where failure.reason.is(\.cancelled): .failure(failure)
+        case .failure(let failure) where failure.is(\.cancelled): .failure(failure)
         case .failure(let failure):
             switch records() {
             case let fallback?: .success(fallback.first { record in record.ownerPID == pid && record.tags.isDisjoint(with: [.minimized, .hidden]) && record.matches(visibleSpaces: spaces) }?.id)

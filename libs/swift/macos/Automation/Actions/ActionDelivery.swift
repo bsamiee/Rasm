@@ -4,6 +4,7 @@ internal import Applications
 internal import AsyncAlgorithms
 internal import CasePathsCore
 internal import CoreGraphics
+internal import Encoding
 internal import IdentifiedCollections
 internal import Keyboard
 internal import OrderedCollections
@@ -46,7 +47,7 @@ extension ActionStep {
             return StepOutcome(
                 proof: confirmed.proof, frame: prepared.planned.frame, route: confirmed.route, inputDelivery: confirmed.inputDelivery, tried: prepared.planned.tried + confirmed.tried + attempts,
                 activation: confirmed.activation ?? prepared.activation, scrolled: scrolled ?? prepared.revealed, resolved: prepared.resolution, evidence: confirmed.evidence,
-                openedContainer: prepared.openedContainer, restored: AutomationError.joined([prepared.planned.restored, confirmed.restored, prepared.unrestored]))
+                openedContainer: prepared.openedContainer, restored: AutomationError([prepared.planned.restored, confirmed.restored, prepared.unrestored]))
         }
 
         private func isUnrelated(window number: CGWindowID?) -> Bool {
@@ -81,17 +82,17 @@ extension ActionStep {
                         }
                     default:
                         let failure = AutomationError(answer, process: element.process, call: .action)
-                        switch failure.reason {
+                        switch failure {
                         case .unansweredMayHaveRun:
                             return await confirmAccessibility(.change, seeing: changes).with { outcome in outcome.tried.insert(StepOutcome.Attempt(route: .accessibility, failure: failure), at: 0) }
                         default: throw failure
                         }
                     }
                 })
-            let restored = AutomationError.joined([activated.promoted, activated.closed])
+            let restored = AutomationError([activated.promoted, activated.closed])
             return switch activated.value {
-            case .success(let outcome): outcome.with { updated in updated.restored = AutomationError.joined([updated.restored, restored]) }
-            case .failure(let failure): throw AutomationError.joined([failure, restored]) ?? failure
+            case .success(let outcome): outcome.with { updated in updated.restored = AutomationError([updated.restored, restored]) }
+            case .failure(let failure): throw failure.adding([restored])
             }
         }
 
@@ -99,7 +100,7 @@ extension ActionStep {
             let lifted = try environment.held.withLock { contacts throws(AutomationError) -> HeldContact? in
                 let overlap = inputs.first { input in input.edges.contains(.down) && contacts[input.contact] != nil }
                 return switch overlap {
-                case .some: throw .init(.refused)
+                case .some: throw .refused
                 case nil: inputs.count == 1 && inputs[0].edges == [.up] ? contacts[inputs[0].contact] : nil
                 }
             }
@@ -126,7 +127,7 @@ extension ActionStep {
             let receiving = !unrelatedReceiver || (barred && route.kind == .window && route.number == target)
             return switch allowed.contains(route.kind) && receiving {
             case true: try await attempt(route, inputs, readBack, prepared, lifted: lifted, barred: barred)
-            case false: throw .init(.undelivered(routes: [StepOutcome.Attempt(route: route.kind, failure: .init(.refused))]))
+            case false: throw .undelivered(routes: [StepOutcome.Attempt(route: route.kind, failure: .refused)])
             }
         }
 
@@ -146,7 +147,7 @@ extension ActionStep {
                 case (nil, _), (_, nil): nil
                 }
             switch pressed {
-            case let surface? where surface.startsWindowSession(within: environment.policy.resizeMargin): throw AutomationError(.startsWindowDrag)
+            case let surface? where surface.startsWindowSession(within: environment.policy.resizeMargin): throw AutomationError.startsWindowDrag
             case .some, nil: ()
             }
             let corners = { (frame: CGRect) -> [Double] in [frame.minX, frame.minY, frame.maxX, frame.maxY] }
@@ -158,10 +159,10 @@ extension ActionStep {
                 } ?? input
             }
             switch (pointed, prepared.landing, under) {
-            case (_?, _?, nil): throw AutomationError(.notOpen(nearest: nil))
+            case (_?, _?, nil): throw AutomationError.notOpen(nearest: nil)
             case (_?, let landing?, let under?)
             where under.number != landing.number || !corners(landing.frame).elementsEqual(corners(under.frame), by: { start, end in abs(start - end) <= environment.policy.landingTolerance }):
-                throw AutomationError(.notOpen(nearest: nil))
+                throw AutomationError.notOpen(nearest: nil)
             case (nil, _, _), (_, nil, _), (_?, _?, _?): ()
             }
             let hosted = { () throws(AutomationError) -> Set<CGWindowID> in
@@ -241,7 +242,7 @@ extension ActionStep {
                     case (nil, _), (_, .failure): []
                     }
                 let failures = [posted.restored] + released.map { Optional.some($0) }
-                let restored = AutomationError.joined(failures)
+                let restored = AutomationError(failures)
                 let receipt = StepOutcome.InputDelivery(posted: posted.posted, processReceipt: received.load(ordering: .relaxed))
                 return switch posted.proof {
                 case .success(let confirmed):

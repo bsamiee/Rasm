@@ -18,7 +18,7 @@ private func candidates(_ value: AppleEventValue, in dictionary: ScriptingDictio
     do {
         _ = try value.descriptor(as: [], in: dictionary)
         return []
-    } catch { return error.errors.flatMap { failure in failure.reason[case: \.unmatched]?.candidates ?? [] } }
+    } catch { return error.errors.flatMap { failure in failure[case: \.unmatched]?.candidates ?? [] } }
 }
 
 // --- [FIXTURES] ------------------------------------------------------------------------
@@ -105,8 +105,8 @@ struct ScriptingDictionaryTests {
     }
 
     @Test func resolvesCommandsByName() throws {
-        expectNoDifference(try dictionary.command(.name("launch file"), taking: []).get().name, "open")
-        expectNoDifference(try dictionary.command(.script, taking: ["runtime"]).get().name, "do script")
+        expectNoDifference(try dictionary.command(.name("launch file"), taking: []).name, "open")
+        expectNoDifference(try dictionary.command(.script, taking: ["runtime"]).name, "do script")
     }
 
     @Test func resolvesClassesByPluralAndSynonym() throws {
@@ -213,8 +213,8 @@ struct ScriptingDictionaryTests {
             </dictionary>
             """.utf8)
         let parsed = try ScriptingDictionary(definition: dual)
-        expectNoDifference(try parsed.command(.script, taking: ["direct"]).get().name, "do javascript")
-        expectNoDifference(try parsed.command(.script, taking: []).get().name, "do javascript")
-        expectNoDifference(try parsed.command(.script, taking: ["direct", "from"]).get().name, "do script")
+        expectNoDifference(try parsed.command(.script, taking: ["direct"]).name, "do javascript")
+        expectNoDifference(try parsed.command(.script, taking: []).name, "do javascript")
+        expectNoDifference(try parsed.command(.script, taking: ["direct", "from"]).name, "do script")
     }
 }

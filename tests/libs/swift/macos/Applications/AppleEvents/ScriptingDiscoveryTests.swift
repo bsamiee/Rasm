@@ -61,7 +61,7 @@ private func emptyApplication(in directory: URL) throws -> Installation {
         let cache = DictionaryCache(.init(fallbackDefinition: { _ in fallback }), capacity: 1)
 
         let failure = try await #require(throws: ApplicationError.self) { try await cache.dictionary(of: installation) }
-        #expect(failure.reason.is(\.undeclared))
+        #expect(failure.is(\.undeclared))
 
         try sdef(command: "open", code: "aevtodoc").write(to: fallback)
         let loaded = try await cache.dictionary(of: installation)

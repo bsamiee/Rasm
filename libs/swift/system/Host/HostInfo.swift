@@ -38,7 +38,7 @@ extension HostInfo.PerformanceLevel {
     init(level: UInt32) throws(HostError) {
         func count(_ field: String) throws(HostError) -> Int { try Int(Sysctl("hw.perflevel\(level).\(field)").value(as: Int32.self)) }
         func cache(_ field: String) throws(HostError) -> Int? {
-            do throws(HostError) { return try count(field) } catch where [.invalidArgument, .noSuchFileOrDirectory].contains(error.reason[case: \.system]?.1) { return nil }
+            do throws(HostError) { return try count(field) } catch where [.invalidArgument, .noSuchFileOrDirectory].contains(error[case: \.system]?.1) { return nil }
         }
         try self.init(
             name: Sysctl("hw.perflevel\(level).name").string(), physicalCPU: count("physicalcpu"), physicalCPUMax: count("physicalcpu_max"), logicalCPU: count("logicalcpu"),
@@ -68,8 +68,8 @@ extension HostInfo {
     public static func platformUUID() throws(HostError) -> UUID {
         var host: uuid_t = (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
         var wait = timespec()
-        _ = try HostError.catching(as: HostError.system(.hostUUID)) { () throws(Errno) in
-            try fileCall { withUnsafeMutableBytes(of: &host) { buffer in unsafe gethostuuid(buffer.baseAddress?.assumingMemoryBound(to: UInt8.self), &wait) } }
+        _ = try HostError.catching(fileCall { withUnsafeMutableBytes(of: &host) { buffer in unsafe gethostuuid(buffer.baseAddress?.assumingMemoryBound(to: UInt8.self), &wait) } }) {
+            .system(.hostUUID, $0)
         }
         return UUID(uuid: host)
     }
@@ -86,7 +86,7 @@ extension HostInfo {
         let text = try Sysctl("kern.bootsessionuuid").string()
         return switch UUID(uuidString: text) {
         case let session?: session
-        case nil: throw .init(.unrecognized(.sysctl("kern.bootsessionuuid"), text))
+        case nil: throw .unrecognized(.sysctl("kern.bootsessionuuid"), text)
         }
     }
 

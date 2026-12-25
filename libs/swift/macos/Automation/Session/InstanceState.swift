@@ -45,7 +45,7 @@ public struct SpaceSnapshot: Encodable, Hashable, Sendable {
                 self =
                     switch thread {
                     case .success(let state): .unresponsive(thread: state, source: source)
-                    case .failure(let cause): .unresponsive(thread: nil, source: source, threadFailure: AutomationError(.system(cause)))
+                    case .failure(let cause): .unresponsive(thread: nil, source: source, threadFailure: AutomationError.system(cause))
                     }
             }
         }
@@ -116,7 +116,7 @@ public struct SpaceSnapshot: Encodable, Hashable, Sendable {
         public static func == (lhs: Self, rhs: Self) -> Bool {
             switch (lhs.exit == rhs.exit, lhs.report, rhs.report) {
             case (true, .completed(.success(let first)?), .completed(.success(let second)?)): first == second
-            case (true, .completed(.failure(let first)?), .completed(.failure(let second)?)): first.reason.wireCase == second.reason.wireCase
+            case (true, .completed(.failure(let first)?), .completed(.failure(let second)?)): first == second
             case (true, .pending, .pending), (true, .completed(nil), .completed(nil)): true
             default: false
             }
@@ -147,7 +147,7 @@ extension InstanceState {
                 switch outcome {
                 case .success(let exit) where exit.producesReport != false: (.exited(termination: Termination(exit: exit, report: .pending)), exit)
                 case .success(let exit): (.exited(termination: Termination(exit: exit, report: .completed(nil))), nil)
-                case .failure(let error): (.failed(failure: .init(.system(error))), nil)
+                case .failure(let error): (.failed(failure: .system(error)), nil)
                 }
             return chain(
                 [state].async,
@@ -195,7 +195,7 @@ extension InstanceState.Activity {
             }
             return switch counted {
             case .success(let counts): counts
-            case .failure(let failure) where failure.reason == .notOpen || failure.reason == .noSuchProcess: [:]
+            case .failure(let failure) where failure == .notOpen || failure == .noSuchProcess: [:]
             case .failure(let failure): throw AutomationError(failure)
             }
         }
@@ -240,7 +240,7 @@ extension InstanceState.Window {
                 switch server == owner ? Result<pid_t, Errno>.success(owner) : Result(catching: { () throws(Errno) in try ProcessInstance.responsible(for: server) }) {
                 case .success(let responsible): responsible == owner
                 case .failure(.noSuchProcess): false
-                case .failure(let error): throw AutomationError(.system(error))
+                case .failure(let error): throw AutomationError.system(error)
                 }
             })
     }
@@ -293,10 +293,10 @@ extension InstanceState.Termination: Encodable {
                 switch exit {
                 case .exited(.exited(let code), let detail): (.status(status: code), detail)
                 case .exited(.signaled(let signal), let detail): (.signal(signal: signal), detail)
-                case .statusWithheld(let detail): (.unread(failure: AutomationError(.refused)), detail)
+                case .statusWithheld(let detail): (.unread(failure: AutomationError.refused), detail)
                 case .unobserved(.exited(let code)?): (.status(status: code), [])
                 case .unobserved(.signaled(let signal)?): (.signal(signal: signal), [])
-                case .unobserved(nil): (.unread(failure: AutomationError(.absent)), [])
+                case .unobserved(nil): (.unread(failure: AutomationError.absent), [])
                 }
             try status.encode(to: encoder)
             var fields = encoder.container(keyedBy: CodingKeys.self)
@@ -332,7 +332,7 @@ extension RunningApplication {
             (url, identifier) =
                 switch (instance.bundleURL, instance.bundleIdentifier) {
                 case (let url?, let identifier?): (url, identifier)
-                case (nil, _), (_, nil): throw .init(.absent)
+                case (nil, _), (_, nil): throw .absent
                 }
             self.instance = instance.process
             name = instance.localizedName

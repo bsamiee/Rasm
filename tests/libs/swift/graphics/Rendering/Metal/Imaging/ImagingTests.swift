@@ -99,7 +99,7 @@ struct ImagingUnitTests {
             }
             return committed.width
         }
-        let coalesced = Task.immediate { try await cache.prepare(raceKey) { () async throws(RenderingError) in throw RenderingError(.renderFailed(nil)) }.width }
+        let coalesced = Task.immediate { try await cache.prepare(raceKey) { () async throws(RenderingError) in throw RenderingError.renderFailed(nil) }.width }
         cache.invalidate(raceRevision)
         releaseContinuation.yield()
         releaseContinuation.finish()

@@ -1,4 +1,5 @@
 internal import Darwin
+internal import Encoding
 public import Foundation
 internal import MemberwiseInit
 public import System
@@ -64,7 +65,7 @@ private final class CopyProgress {
             _ = try fileCall { unsafe copyfile_state_set(state, UInt32(COPYFILE_STATE_STATUS_CTX), Unmanaged.passUnretained(self).toOpaque()) }
         }
         do throws(Errno) { _ = try fileCall { unsafe source.withPlatformString { from in unsafe destination.withPlatformString { to in unsafe copyfile(from, to, state, options.rawValue) } } } } catch
-        { throw failure ?? FileError(.copyFailed(from: source, to: destination, cause: error)) }
+        { throw failure ?? FileError.copyFailed(from: source, to: destination, cause: error) }
         progress?.finish()
     }
 
@@ -76,13 +77,13 @@ private final class CopyProgress {
         let isIgnored = what == COPYFILE_COPY_XATTR && (unsafe name.map { name in ignoresAttribute(unsafe String(cString: name)) }) == true
         switch (what, stage) {
         case (_, _) where Task.isCancelled:
-            failure = failure ?? FileError(.cancelled)
+            failure = failure ?? FileError.cancelled
             return COPYFILE_QUIT
         case (COPYFILE_COPY_XATTR, COPYFILE_START) where isIgnored: return COPYFILE_SKIP
         case (COPYFILE_COPY_XATTR, COPYFILE_ERR) where isIgnored && !options.contains(.unpack): return COPYFILE_CONTINUE
         case (_, COPYFILE_ERR):
             let (from, to) = unsafe (from.map(FilePath.init(platformString:)) ?? source, to.map(FilePath.init(platformString:)) ?? destination)
-            failure = failure ?? FileError(.copyFailed(from: from, to: to, cause: code))
+            failure = failure ?? FileError.copyFailed(from: from, to: to, cause: code)
             return COPYFILE_QUIT
         case (COPYFILE_COPY_DATA, COPYFILE_PROGRESS): progress?.advance(UInt64(clamping: copied))
         case (COPYFILE_RECURSE_FILE, COPYFILE_FINISH): progress?.finishFile(UInt64(clamping: copied))
@@ -171,7 +172,7 @@ extension FilePath {
         let manager = subprogress.take()?.start(totalCount: nil)
         let start = clock.now
         try await withTaskExecutorPreference(Self.copyQueue) { () async throws(FileError) in
-            do { try Task.checkCancellation() } catch { throw FileError(.cancelled) }
+            try FileError.checkCancellation()
             let progress = try manager.map { manager throws(FileError) in CopyProgress(manager, sizes: try copiedSizes(options)) { start.duration(to: clock.now) } }
             try Copying(source: self, destination: destination, options: options, ignoresAttribute: ignores, progress: progress).run()
         }

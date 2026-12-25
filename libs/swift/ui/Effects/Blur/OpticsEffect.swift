@@ -167,7 +167,7 @@ public enum OpticsEffect: DrawnEffect {
             filtering = try Self.diffract(
                 input, into: output, radius: reach * CGFloat(shortPixels) * budget.sampleScale, aperture: aperture, threshold: Float(max(0, threshold)), intensity: Float(max(0, intensity)),
                 spectralSpread: min(max(0, spectralSpread), 1), core: max(Double(core) * shortPixels, 1), displayP3: color.linear.displayEncoding == .linearDisplayP3, session: session, graph: &graph)
-        default: throw .init(.unmet(.effectCase))
+        default: throw .unmet(.effectCase)
         }
         try EffectLibrary.encode([imported].compactMap(\.self) + filtering + [presented].compactMap(\.self), into: &graph)
     }

@@ -132,8 +132,8 @@ public struct ViewportDaylight: Sendable {
         switch (target.pixelFormat, previous?.pixelFormat) {
         case (format, nil): ()
         case (format, let prior?) where prior == format: ()
-        case (format, let prior?): throw .init(.unmet(.pixelFormat(prior)))
-        case (let current, _): throw .init(.unmet(.pixelFormat(current)))
+        case (format, let prior?): throw .unmet(.pixelFormat(prior))
+        case (let current, _): throw .unmet(.pixelFormat(current))
         }
     }
 

@@ -30,7 +30,7 @@ extension CGImage {
     }
 
     private func marked(with annotations: [Capture.Annotation], in area: CGRect, style: Capture.AnnotationStyle) throws(AutomationError) -> CGImage {
-        let absent = AutomationError(.absent)
+        let absent = AutomationError.absent
         let scale = (x: CGFloat(width) / area.width, y: CGFloat(height) / area.height)
         let point = max(1, 1 / min(scale.x, scale.y))
         let font = CTFontCreateUIFontForLanguage(.smallSystem, style.fontSize * point, nil) ?? CTFontCreateWithName(style.fallbackFontName as CFString, style.fontSize * point, nil)

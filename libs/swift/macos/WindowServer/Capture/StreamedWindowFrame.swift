@@ -69,7 +69,7 @@ public struct StreamedWindowFrame: Sendable {
             nonisolated(unsafe) let pixels = source
             self.init(scope: scope, info: info, pixels: unsafe CVReadOnlyPixelBuffer(unsafeBuffer: pixels))
         case .some: throw WindowServerError(CGError.illegalArgument)
-        case nil: throw WindowServerError(.absent)
+        case nil: throw WindowServerError.absent
         }
     }
 

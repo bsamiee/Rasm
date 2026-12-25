@@ -43,7 +43,7 @@ struct ScriptingDictionaries: Sendable {
     let cache: DictionaryCache
 
     func dictionary(of installation: Installation) async throws(AutomationError) -> ScriptingDictionary {
-        try await AutomationError.catching(as: AutomationError.Reason.event) { () async throws(ApplicationError) in try await cache.dictionary(of: installation) }
+        try await AutomationError.catching(await cache.dictionary(of: installation), as: AutomationError.event)
     }
 }
 
@@ -138,14 +138,12 @@ public actor SessionRegistry {
         mutating func list(_ windows: Result<[InstanceState.Window], AutomationError>, matching: (NSRunningApplication) -> Bool) {
             listed = Result { () throws(AutomationError) in
                 let owned = Dictionary(grouping: try windows.get(), by: \.owner)
-                let instances = try AutomationError.catching(as: AutomationError.Reason.init) { () throws(ApplicationError) in
-                    try RunningApplication.all { application in application.activationPolicy != .prohibited && matching(application) }
-                }
+                let instances = try AutomationError.catching { try RunningApplication.all { application in application.activationPolicy != .prohibited && matching(application) } }
                 return OrderedDictionary(
                     uniqueKeys: instances,
                     values: instances.map { instance -> InstanceState in
                         switch Result(catching: { () throws(AutomationError) in
-                            try AutomationError.catching(as: AutomationError.Reason.init) { () throws(WindowServerError) in try ProcessSerial.of(instance.process.pid)?.pendingEventAge() }.map { _ in
+                            try AutomationError.catching { try ProcessSerial.of(instance.process.pid)?.pendingEventAge() }.map { _ in
                                 Result { () throws(Errno) in try MainThread(of: instance.process).state }
                             }
                         }) {
@@ -197,7 +195,7 @@ public actor SessionRegistry {
         let requested: [Permission] = policy.accessibility == .allApplications ? [.accessibility, .screenCapture] : [.screenCapture]
         let missing = await Permission.request(requested).map(AutomationError.init)
         let stale = Result { () throws(AutomationError) in
-            try AutomationError.foundation {
+            try AutomationError.catching {
                 try (tables.ifPresent { try FileManager.default.contentsOfDirectory(at: tables, includingPropertiesForKeys: nil) } ?? []).filter { table in
                     ProcessInstance(rawValue: table.lastPathComponent).map(\.hasExited) ?? true
                 }.forEach(FileManager.default.removeItem(at:))
@@ -228,11 +226,11 @@ public actor SessionRegistry {
                     (name: "recording timeout", invalid: policy.recordingTimeout <= .zero, value: policy.recordingTimeout / .seconds(1))
                 ]
                 switch values.first(where: \.invalid) {
-                case let field?: throw .init(.invalidValue(.number(field.value)))
+                case let field?: throw .invalidValue(.number(field.value))
                 case nil: ()
                 }
                 return switch AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), Float(policy.messagingTimeout / .seconds(1))) {
-                case .success: try AutomationError.catching(as: AutomationError.Reason.init) { () throws(WindowServerError) in try ServerConnection() }
+                case .success: try AutomationError.catching { try ServerConnection() }
                 case let refused: throw AutomationError(refused, process: nil)
                 }
             }, tables: tables, foregroundGrant: grant, dictionaries: ScriptingDictionaries(cache: DictionaryCache(policy.scriptingDiscovery, capacity: policy.dictionaryLimit)), policy: policy,
@@ -321,7 +319,7 @@ public actor SessionRegistry {
             .created: { windows in connection.addObservedWindows(windows) }, .destroyed: { windows in connection.removeObservedWindows(windows) }
         ]
         connection.addObservedWindows(listed.filter { record in owner.map { owner in owner == record.ownerPID } ?? true }.map(\.id))
-        try await AutomationError.catching(as: AutomationError.Reason.init) { () async throws(WindowServerError) in
+        try await AutomationError.catching {
             var owners = listed.keyed(by: \.id).mapValues(\.ownerPID)
             try await connection.notifications(for: Set(notifications.compactMap(\.serverNotification))).compactMap(WindowNotification.parse).filter { parsed in
                 notifications.contains(parsed.notification)
@@ -363,32 +361,29 @@ public actor SessionRegistry {
         let app: RunningApplication =
             switch target {
             case .instance(let identity): try instance(identity.process, matching: { NSPredicate(value: true) })
-            case .processIdentifier(let pid):
-                try instance(AutomationError.catching(as: AutomationError.Reason.system) { () throws(Errno) in try ProcessInstance(of: pid) }, matching: { NSPredicate(value: true) })
+            case .processIdentifier(let pid): try instance(AutomationError.catching { try ProcessInstance(of: pid) }, matching: { NSPredicate(value: true) })
             case .bundleIdentifier(let identifier):
                 switch try matchingBundle(identifier) {
                 case let app?: app
-                case nil: throw .init(.absent)
+                case nil: throw .absent
                 }
             }
         let id = UUID()
-        let cancelled = AutomationError(.cancelled)
+        let cancelled = AutomationError.cancelled
         let session = try await admissions.withLock(for: app.process, cancelled: cancelled) { () async throws(AutomationError) in try await self.attached(to: app, cancelled: cancelled, owner: id) }
         return Attachment(session: session) { [weak self] in await self?.detach(app.process, owner: id, matching: session) }
     }
 
     private nonisolated func matchingBundle(_ identifier: String) throws(AutomationError) -> RunningApplication? {
-        let matches = try AutomationError.catching(as: AutomationError.Reason.init) { () throws(ApplicationError) in
-            try RunningApplication.all { application in application.bundleIdentifier == identifier }
-        }
+        let matches = try AutomationError.catching { try RunningApplication.all { application in application.bundleIdentifier == identifier } }
         return switch matches.count {
         case 0...1: matches.first
-        default: throw .init(.unmatched(SearchError(subject: "running process", reason: .ambiguous, query: identifier, candidates: matches.map(\.process.rawValue).sorted())))
+        default: throw .unmatched(SearchError(subject: "running process", reason: .ambiguous, query: identifier, candidates: matches.map(\.process.rawValue).sorted()))
         }
     }
 
     public nonisolated func session(bundleIdentifier identifier: String) async throws(AutomationError) -> ApplicationSession {
-        let cancelled = AutomationError(.cancelled)
+        let cancelled = AutomationError.cancelled
         return try await launches.withLock(for: identifier, cancelled: cancelled) { () async throws(AutomationError) in try await self.attach(bundleIdentifier: identifier, cancelled: cancelled) }
     }
 
@@ -405,12 +400,12 @@ public actor SessionRegistry {
 
     private func openApplication(_ identifier: String) async throws(AutomationError) -> RunningApplication {
         let installation =
-            switch try AutomationError.catching(as: AutomationError.Reason.init, { () throws(ApplicationError) in try Installation(bundleIdentifier: identifier) }) {
+            switch try AutomationError.catching { try Installation(bundleIdentifier: identifier) } {
             case let installed?: installed
-            case nil: throw .init(.absent)
+            case nil: throw .absent
             }
         let held = try await foregroundGrant.holding(excluding: installation.runs) { () async throws(AutomationError) in
-            try await AutomationError.catching(as: AutomationError.Reason.init) { () async throws(ApplicationError) in
+            try await AutomationError.catching {
                 try await installation.open { configuration in
                     configuration.activates = false
                     configuration.promptsUserIfNeeded = false
@@ -421,12 +416,12 @@ public actor SessionRegistry {
         return switch (held.value, held.released) {
         case (.success(let instance), nil): instance
         case (.failure(let failure), nil), (.success, let failure?): throw failure
-        case (.failure(let failure), let released?): throw .init(.attempts([failure, released]))
+        case (.failure(let failure), let released?): throw .aggregate([failure, released])
         }
     }
 
     nonisolated func session(for instance: RunningApplication) async throws(AutomationError) -> ApplicationSession {
-        let cancelled = AutomationError(.cancelled)
+        let cancelled = AutomationError.cancelled
         return try await admissions.withLock(for: instance.process, cancelled: cancelled) { () async throws(AutomationError) in try await self.attached(to: instance, cancelled: cancelled) }
     }
 
@@ -496,7 +491,7 @@ public actor SessionRegistry {
     private nonisolated func instance(_ process: ProcessInstance, matching: () -> NSPredicate) throws(AutomationError) -> RunningApplication {
         switch Result(catching: { () throws(ApplicationError) in try RunningApplication(process, matching: matching()) }) {
         case .success(let found): found
-        case .failure(let error) where [.notRunning, .system(.noSuchProcess)].contains(error.reason): throw AutomationError(.absent)
+        case .failure(let error) where [.notRunning, .system(.noSuchProcess)].contains(error): throw AutomationError.absent
         case .failure(let error): throw AutomationError(error)
         }
     }
@@ -513,17 +508,14 @@ public actor SessionRegistry {
             switch (running, application) {
             case (let running?, _): ({ report in report.isWritten(by: running.process) }, .success(.process(running.process)))
             case (nil, let application?):
-                switch Bundle(url: try AutomationError.catching(as: AutomationError.Reason.init) { () throws(ApplicationError) in try Installation(at: application.url, matching: matching()).url })
-                    .flatMap({ bundle in bundle.executableURL.map { executable in (bundle: bundle, executable: executable) } })
-                {
+                switch Bundle(url: try AutomationError.catching { try Installation(at: application.url, matching: matching()).url }).flatMap({ bundle in
+                    bundle.executableURL.map { executable in (bundle: bundle, executable: executable) }
+                }) {
                 case let installed?: ({ report in report.isWritten(by: installed.bundle) }, .success(.executable(installed.executable)))
-                case nil: ({ _ in false }, .failure(AutomationError(.absent)))
+                case nil: ({ _ in false }, .failure(AutomationError.absent))
                 }
             case (nil, nil):
-                (
-                    { report in report.isWritten(by: Bundle.main) },
-                    Result { () throws(AutomationError) -> LogEntry.Source in try .process(AutomationError.catching(as: AutomationError.Reason.system, ProcessInstance.current)) }
-                )
+                ({ report in report.isWritten(by: Bundle.main) }, Result { () throws(AutomationError) -> LogEntry.Source in try .process(AutomationError.catching { try ProcessInstance.current() }) })
             }
         let earliest = [since.map { since in Date.now.addingTimeInterval(-(since / .seconds(1))) }, running?.launchDate].compactMap(\.self).max()
         let floor = earliest ?? .distantPast
@@ -537,7 +529,7 @@ public actor SessionRegistry {
             }
         return DiagnosticsReport(
             reports: reports.reports, samples: Array((sampled[case: \.success] ?? []).prefix(limit)), logs: logs.lines, unified: unified,
-            unreadable: (reports.failures + logs.failures + [sampled[case: \.failure]].compactMap(\.self)).map { error in EncodedError(error: error, causes: .nest) })
+            unreadable: (reports.failures + logs.failures + [sampled[case: \.failure]].compactMap(\.self)).map { error in EncodedError(error, causes: .nested) })
     }
 
     private nonisolated func report() async {
@@ -570,7 +562,7 @@ public actor SessionRegistry {
         let listing: @Sendable () -> Result<[InstanceState.Window], AutomationError> = { [connection] in connection.map { connection in InstanceState.Window.listed(in: connection) } }
         let hosts = ServerConnection.statusItemHosts.keys.map { host in
             Result { () throws(AutomationError) -> AXObserverSession in
-                let observer = try AutomationError.catching(as: AutomationError.Reason.init) { () throws(WindowServerError) in try AXObserverSession(pid: host) { _, _, _ in recount.yield() } }
+                let observer = try AutomationError.catching { try AXObserverSession(pid: host) { _, _, _ in recount.yield() } }
                 let application = AXUIElementCreateApplication(host)
                 let refusal = [NSAccessibility.Notification.layoutChanged, .uiElementDestroyed].map { name in observer.addNotification(name, for: application) }.first { answer in
                     ![.success, .notificationAlreadyRegistered].contains(answer)
@@ -699,9 +691,9 @@ extension LoginSession {
         let session = current()
         return switch session.availability {
         case .available: session
-        case .notOnConsole: throw .init(.notOnConsole)
-        case .screenLocked: throw .init(.screenLocked)
-        case .displayAsleep: throw .init(.displayAsleep)
+        case .notOnConsole: throw .notOnConsole
+        case .screenLocked: throw .screenLocked
+        case .displayAsleep: throw .displayAsleep
         }
     }
 }

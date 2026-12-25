@@ -42,7 +42,7 @@ public struct PassResourceUsage: Sendable {
         switch (offset, length, alignment) {
         case (0...buffer.length, 0..., 1...) where length <= buffer.length - offset && (buffer.gpuAddress + UInt64(offset)).isMultiple(of: UInt64(alignment)) && length.isMultiple(of: alignment):
             self.init(buffer: buffer, bytes: offset..<(offset + length), access: access)
-        default: throw .init(.unmet(.region))
+        default: throw .unmet(.region)
         }
     }
 

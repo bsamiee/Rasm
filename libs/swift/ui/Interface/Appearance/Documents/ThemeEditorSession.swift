@@ -73,7 +73,7 @@ public import SwiftUI
     @discardableResult public func save() async throws(InterfaceError) -> ThemeStore.SavedDocument {
         let submitted =
             switch saving {
-            case let pending?: throw InterfaceError(.saveInProgress(pending.id))
+            case let pending?: throw InterfaceError.saveInProgress(pending.id)
             case nil: draft
             }
         saving = submitted
@@ -142,9 +142,9 @@ private struct StoredThemeModifier: ViewModifier {
     func body(content: Content) -> some View {
         let identity = ObjectIdentifier(store)
         let snapshot = selection.flatMap { $0.store == identity ? $0 : nil }
-        let resolution = snapshot?.catalog.flatMap { catalog in document.map { id in catalog.resolutions[id] ?? .failure(.init(.staleDocument(id))) } }
+        let resolution = snapshot?.catalog.flatMap { catalog in document.map { id in catalog.resolutions[id] ?? .failure(.staleDocument(id)) } }
         let failure = snapshot?.failure ?? resolution?[case: \.failure]
-        return content.modifier(ThemeDocumentModifier(document: resolution?[case: \.success])).onChange(of: failure?.reason.case, initial: true) { _, _ in
+        return content.modifier(ThemeDocumentModifier(document: resolution?[case: \.success])).onChange(of: failure?.case, initial: true) { _, _ in
             switch (failure, onFailure) {
             case (let failure?, let onFailure?): onFailure(failure)
             default: break

@@ -42,22 +42,22 @@ enum Socket {
     // --- [CONNECTION]
 
     static func connect(to url: URL, allowedUser: UserID) async throws(JSONRPCError) -> Descriptor {
-        let failed = { (code: Errno) in JSONRPCError.Reason.socket(url, code) }
-        let address = try JSONRPCError.catching(as: failed) { () throws(Errno) in try Address(url) }
-        try JSONRPCError.catching { try Task.checkCancellation() }
-        let client = try JSONRPCError.catching(as: failed) { () throws(Errno) in try open() }
+        let failed = { (code: Errno) in JSONRPCError.socket(url, code) }
+        let address = try JSONRPCError.catching(Address(url), as: failed)
+        try JSONRPCError.checkCancellation()
+        let client = try JSONRPCError.catching(open(), as: failed)
         let connected = unsafe address.call { pointer, length in unsafe Darwin.connect(client.descriptor.rawValue, pointer, length) }
         switch (connected, errno) {
         case (0, _): ()
         case (_, EINPROGRESS), (_, EALREADY), (_, EINTR): try await waitForConnect(client, failing: failed)
-        case (_, let code): throw JSONRPCError(failed(Errno(rawValue: code)))
+        case (_, let code): throw failed(Errno(rawValue: code))
         }
         try authorize(client.descriptor, allowedUser: allowedUser)
-        try JSONRPCError.catching { try Task.checkCancellation() }
+        try JSONRPCError.checkCancellation()
         return client
     }
 
-    private static func waitForConnect(_ socket: Descriptor, failing failed: (Errno) -> JSONRPCError.Reason) async throws(JSONRPCError) {
+    private static func waitForConnect(_ socket: Descriptor, failing failed: (Errno) -> JSONRPCError) async throws(JSONRPCError) {
         let fd = socket.descriptor.rawValue
         let source = DispatchSource.makeWriteSource(fileDescriptor: fd, queue: .global())
         let ready = Deferred<Void, Never>()
@@ -72,15 +72,15 @@ enum Socket {
         source.cancel()
         await withTaskCancellationShield { _ = await closed.outcome() }
         switch outcome {
-        case nil: throw JSONRPCError(.cancelled)
+        case nil: throw JSONRPCError.cancelled
         case .success:
             var pending: Int32 = 0
             var length = socklen_t(MemoryLayout.size(ofValue: pending))
-            try JSONRPCError.catching(as: failed) { () throws(Errno) in
+            try Result { () throws(Errno) in
                 _ = try fileCall { unsafe getsockopt(fd, SOL_SOCKET, SO_ERROR, &pending, &length) }
                 let check: Result<Void, Errno> = pending == 0 ? .success(()) : .failure(Errno(rawValue: pending))
                 try check.get()
-            }
+            }.mapError(failed).get()
         }
     }
 
@@ -90,8 +90,8 @@ enum Socket {
         at url: URL, allowedUser: UserID, maxLineBytes: Int, backlog: Int32, maxConnections: Int?, onReady: @Sendable () -> Void, onDrop: @escaping @Sendable (JSONRPCError) -> Void,
         _ serve: @escaping @Sendable (Peer) async throws(JSONRPCError) -> Void
     ) async throws(JSONRPCError) {
-        let failed = { (code: Errno) in JSONRPCError.Reason.socket(url, code) }
-        let (address, directory, name, listener) = try JSONRPCError.catching(as: failed) { () throws(Errno) in
+        let failed = { (code: Errno) in JSONRPCError.socket(url, code) }
+        let (address, directory, name, listener) = try Result { () throws(Errno) in
             let address = try Address(url)
             let parent = address.path.removingLastComponent()
             let folder = parent.isEmpty ? FilePath(".") : parent
@@ -102,15 +102,15 @@ enum Socket {
                 case nil: throw .invalidArgument
                 }
             return (address, directory, name, try open())
-        }
+        }.mapError(failed).get()
         defer { withExtendedLifetime(directory) {} }
         let fd = listener.descriptor.rawValue
         let directoryFD = directory.descriptor
-        try await JSONRPCError.catching(as: { code in Task.isCancelled ? .cancelled : failed(code) }, { () async throws(Errno) in try await directory.descriptor.lock(.exclusive) })
-        let bound = try AggregateError<JSONRPCError>.withCleanup(
+        try await JSONRPCError.catching(await directory.descriptor.lock(.exclusive)) { code in Task.isCancelled ? .cancelled : failed(code) }
+        let bound = try JSONRPCError.withCleanup(
             { () throws(JSONRPCError) -> Stat in
-                try JSONRPCError.catching { try Task.checkCancellation() }
-                let entry = try JSONRPCError.catching(as: failed) { () throws(Errno) -> Stat in
+                try JSONRPCError.checkCancellation()
+                let entry = try Result { () throws(Errno) -> Stat in
                     try removeStale(name, in: directoryFD, address: address)
                     _ = try fileCall { unsafe address.call { pointer, length in unsafe Darwin.bind(fd, pointer, length) } }
                     return switch try status(name, in: directoryFD) {
@@ -118,7 +118,7 @@ enum Socket {
                     case .some: throw .notSocket
                     case nil: throw .noSuchFileOrDirectory
                     }
-                }
+                }.mapError(failed).get()
                 let prepared = Result { () throws(Errno) in
                     _ = try fileCall { unsafe name.withPlatformString { path in unsafe Darwin.fchmodat(directoryFD.rawValue, path, 0o600, AT_SYMLINK_NOFOLLOW) } }
                     _ = try fileCall { Darwin.listen(fd, backlog) }
@@ -127,11 +127,11 @@ enum Socket {
                 case .success: entry
                 case .failure(let primary):
                     throw switch Result(catching: { () throws(Errno) in try unlink(name, in: directoryFD, matching: entry) }) {
-                    case .success: JSONRPCError(failed(primary))
-                    case .failure(let cleanup): .combined(JSONRPCError(failed(primary)), JSONRPCError(failed(cleanup)))
+                    case .success: failed(primary)
+                    case .failure(let cleanup): failed(primary).adding([failed(cleanup)])
                     }
                 }
-            }, cleanup: { () throws(JSONRPCError) in try JSONRPCError.catching(as: failed, directory.descriptor.unlock) }, combine: JSONRPCError.combined)
+            }, cleanup: { () throws(JSONRPCError) in try JSONRPCError.catching(directory.descriptor.unlock(), as: failed) })
         let (clients, source, closed) = accepting(on: listener, allowedUser: allowedUser, backlog: backlog, onDrop: onDrop)
         let connections = Mutex(0)
         onReady()
@@ -151,7 +151,7 @@ enum Socket {
                         group.addTaskUnlessCancelled {
                             defer { connections.withLock { $0 -= 1 } }
                             switch await Result(catching: { () async throws(JSONRPCError) in try await client.withPeer(reading: client.descriptor, maxLineBytes: maxLineBytes, serve) }) {
-                            case .failure(let failure) where !failure.reason.is(\.cancelled): onDrop(failure)
+                            case .failure(let failure) where !failure.is(\.cancelled): onDrop(failure)
                             case .failure, .success: ()
                             }
                         }
@@ -159,7 +159,7 @@ enum Socket {
                     return switch scheduled {
                     case .some(true): ()
                     case .some(false): connections.withLock { $0 -= 1 }
-                    case nil: onDrop(JSONRPCError(.atCapacity))
+                    case nil: onDrop(JSONRPCError.atCapacity)
                     }
                 }
             }
@@ -167,9 +167,9 @@ enum Socket {
         source.cancel()
         await withTaskCancellationShield { _ = await closed.outcome() }
         let cleanup = Result { () throws(JSONRPCError) in
-            try withExtendedLifetime(listener) { () throws(JSONRPCError) in try JSONRPCError.catching(as: failed) { () throws(Errno) in try unlink(name, in: directoryFD, matching: bound) } }
+            try withExtendedLifetime(listener) { () throws(JSONRPCError) in try JSONRPCError.catching(unlink(name, in: directoryFD, matching: bound), as: failed) }
         }
-        try AggregateError.reconcile(ended.mapError { code in JSONRPCError(failed(code)) }, cleanup: cleanup, combine: JSONRPCError.combined)
+        _ = try JSONRPCError.combine(ended.mapError(failed), cleanup)
     }
 
     private static func accepting(
@@ -196,13 +196,13 @@ enum Socket {
                     let owned = OwnedFileDescriptor(FileDescriptor(rawValue: descriptor))
                     let file = owned.descriptor
                     let admitted = Result { () throws(JSONRPCError) in
-                        try JSONRPCError.catching(as: JSONRPCError.Reason.system) { () throws(Errno) in try configure(file) }
+                        try JSONRPCError.catching { try configure(file) }
                         try authorize(file, allowedUser: allowedUser)
                     }
                     switch admitted {
                     case .success:
                         switch continuation.yield(Descriptor(owning: owned)) {
-                        case .dropped: onDrop(JSONRPCError(.atCapacity))
+                        case .dropped: onDrop(JSONRPCError.atCapacity)
                         case .enqueued, .terminated: ()
                         @unknown default: ()
                         }
@@ -262,10 +262,10 @@ enum Socket {
 
     private static func authorize(_ fd: FileDescriptor, allowedUser: UserID) throws(JSONRPCError) {
         var (uid, gid): (uid_t, gid_t) = (0, 0)
-        _ = try JSONRPCError.catching(as: JSONRPCError.Reason.system) { () throws(Errno) in try fileCall { unsafe Darwin.getpeereid(fd.rawValue, &uid, &gid) } }
+        _ = try JSONRPCError.catching { try fileCall { unsafe Darwin.getpeereid(fd.rawValue, &uid, &gid) } }
         switch UserID(rawValue: uid) {
         case allowedUser: ()
-        case let peer: throw JSONRPCError(.peer(peer))
+        case let peer: throw JSONRPCError.peer(peer)
         }
     }
 }

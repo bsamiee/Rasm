@@ -88,11 +88,10 @@ public struct Capture: Encodable, Sendable {
     }
 
     public static func scale(_ data: Data, longestSide: LongestSide) async throws(AutomationError) -> CGImage {
-        try await AutomationError.catching(as: AutomationError.Reason.init) { () async throws(RenderingError) in try await ImageThumbnail.data(data).decode(maximumPixelDimension: longestSide.rawValue)
-        }
+        try await AutomationError.catching { try await ImageThumbnail.data(data).decode(maximumPixelDimension: longestSide.rawValue) }
     }
 
-    public static func png(of image: CGImage) throws(AutomationError) -> Data { try AutomationError.catching(as: AutomationError.Reason.init) { () throws(RenderingError) in try image.encodedData() } }
+    public static func png(of image: CGImage) throws(AutomationError) -> Data { try AutomationError.catching { try image.encodedData() } }
 
     public static func screen(longestSide: LongestSide? = nil) async throws(AutomationError) -> [Result<Self, AutomationError>] {
         try LoginSession.require()
@@ -102,7 +101,7 @@ public struct Capture: Encodable, Sendable {
                 await Result { () async throws(AutomationError) -> Self in
                     let scale = CGFloat(SCContentFilter(display: display, excludingWindows: []).pointPixelScale)
                     let windows = content.windows.filter { window in window.frame.intersects(display.frame) }.map(\.windowID)
-                    let image = try await AutomationError.catching(as: AutomationError.Reason.init) { () async throws(WindowServerError) in
+                    let image = try await AutomationError.catching {
                         try await CaptureService.captureScreen(display.frame, options: CaptureOptions(scale: scale, longestSide: longestSide?.rawValue, ignoresShadows: false))
                     }
                     return Self(image: image, frame: display.frame, windows: windows)
@@ -146,8 +145,7 @@ extension ApplicationSession {
                     let raw = captured.image
                     let sized: CGImage =
                         switch (reading, longestSide) {
-                        case (.some, let side?):
-                            try AutomationError.catching(as: AutomationError.Reason.init) { () throws(RenderingError) in try raw.scaled(longestSide: side.rawValue, using: CapturePlan.imageContext) }
+                        case (.some, let side?): try AutomationError.catching { try raw.scaled(longestSide: side.rawValue, using: CapturePlan.imageContext) }
                         case (nil, _), (.some, nil): raw
                         }
                     let recognized: Recognition? =
@@ -168,7 +166,7 @@ extension ApplicationSession {
 
     func still(_ source: Capture.Source) async throws(AutomationError) -> CGImage {
         try await Capture.granted { () async throws(AutomationError) in
-            let plan = try (await capturePlan(source, showing: hasOpenMenus()).first ?? .failure(.init(.absent))).get()
+            let plan = try (await capturePlan(source, showing: hasOpenMenus()).first ?? .failure(.absent)).get()
             return try await plan.capture(longestSide: nil).image
         }
     }
@@ -192,7 +190,7 @@ extension ApplicationSession {
             zip(windows, reads).map { window, lines throws(AutomationError) -> (CGWindowID, [RecognizedText])? in
                 switch lines {
                 case .success(let text): (window, text)
-                case .failure(let error) where error.reason == .absent || error.reason == .noBackingStore: nil
+                case .failure(let error) where error == .absent || error == .noBackingStore: nil
                 case .failure(let error): throw error
                 }
             }.compactMap(\.self)

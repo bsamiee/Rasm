@@ -23,8 +23,8 @@ public struct ImagePresentation: Sendable {
                 case nil: (0, 0)
                 case .clip(let peak): (0, peak ?? 1)
                 case .compress(let source?, let peak) where allowed.contains(source): (source, peak ?? 1)
-                case .compress(nil, _): throw RenderingError(.unmet(.requiredInput))
-                case .compress: throw RenderingError(.unmet(.headroom(allowed)))
+                case .compress(nil, _): throw RenderingError.unmet(.requiredInput)
+                case .compress: throw RenderingError.unmet(.headroom(allowed))
                 }
             try RenderingError.require(highlights == nil || allowed.contains(peaks.destination) && (peaks.source == 0 || allowed.contains(peaks.source)), .headroom(allowed))
             let peak = peaks.source == 0 || peaks.source > peaks.destination ? peaks.destination : 0

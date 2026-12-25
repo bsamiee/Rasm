@@ -31,7 +31,7 @@ public struct FinishingDepth: Sendable {
             switch texture.pixelFormat {
             case .depth16Unorm, .depth32Float, .depth32Float_stencil8: .native
             case .r16Float, .r16Unorm, .r32Float: .sampled
-            default: throw .init(.unmet(.pixelFormat(texture.pixelFormat)))
+            default: throw .unmet(.pixelFormat(texture.pixelFormat))
             }
         self.texture = texture
         self.direction = direction

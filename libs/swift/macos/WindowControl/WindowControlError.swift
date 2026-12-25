@@ -54,74 +54,53 @@ public enum QueryParameter: String, CaseIterable, Codable, Hashable, Sendable {
     case width
 }
 
-@ErrorStorage public struct WindowControlError: ClassifyingError, Equatable {
-    @CasePathable @ErrorReason public enum Reason: Equatable {
-        case windowServer(WindowServerError)
-        case desktop(DesktopError)
-        case application(ApplicationError)
-        case privacy(PrivacyError)
-        case trackpad(TrackpadError)
-        case rendering(RenderingError)
-        case graphics(GraphicsStatus)
-        case keyLayout(KeyboardError)
-        case rpc(JSONRPCError)
-        case foundation(NSError)
-        case unsupportedScheme(expected: String, actual: String?)
-        case invalidURL(String)
-        case unknownCommand(String)
-        case unknownTarget(String)
-        case invalidQueryParameter(parameter: QueryParameter, value: String)
-        case missingQueryParameter(QueryParameter)
-        case layoutNotFound(String)
-        case reservedShortcut(SystemShortcut)
-        case duplicateBinding(SystemShortcut)
-        case keyMappingFailed
-        case requestTimedOut
-        case cancelled
-        case alreadyRunning
-        case statePersistenceFailed(path: FilePath, cause: NSError)
-        case windowNotFound
-        case failures([WindowControlError])
+@CasePathable @DomainError public enum WindowControlError: AggregateError, ClassifyingError {
+    case windowServer(WindowServerError)
+    case desktop(DesktopError)
+    case application(ApplicationError)
+    case privacy(PrivacyError)
+    case trackpad(TrackpadError)
+    case rendering(RenderingError)
+    case graphics(GraphicsStatus)
+    case keyLayout(KeyboardError)
+    case rpc(JSONRPCError)
+    case foundation(NSError)
+    case unsupportedScheme(expected: String, actual: String?)
+    case invalidURL(String)
+    case unknownCommand(String)
+    case unknownTarget(String)
+    case invalidQueryParameter(parameter: QueryParameter, value: String)
+    case missingQueryParameter(QueryParameter)
+    case layoutNotFound(String)
+    case reservedShortcut(SystemShortcut)
+    case duplicateBinding(SystemShortcut)
+    case keyMappingFailed
+    case requestTimedOut
+    case cancelled
+    case alreadyRunning
+    case statePersistenceFailed(path: FilePath, cause: NSError)
+    case windowNotFound
+    case aggregate([Self])
 
-        public static func == (lhs: Self, rhs: Self) -> Bool { lhs.wireCase == rhs.wireCase }
-
-        public var recoverySuggestion: String? {
-            switch self {
-            case .windowServer(let error): error.recoverySuggestion
-            case .privacy(let error): error.recoverySuggestion
-            case .trackpad(let error): error.recoverySuggestion
-            case .application(let error): error.recoverySuggestion
-            case .keyLayout(let error): error.recoverySuggestion
-            case .desktop, .rendering, .graphics, .rpc, .foundation, .unsupportedScheme, .invalidURL, .unknownCommand, .unknownTarget, .invalidQueryParameter, .missingQueryParameter, .layoutNotFound,
-                .reservedShortcut, .duplicateBinding, .keyMappingFailed, .requestTimedOut, .cancelled, .alreadyRunning, .statePersistenceFailed, .windowNotFound, .failures:
-                nil
+    public init(classifying error: any Error) {
+        self =
+            switch error {
+            case is CancellationError: .cancelled
+            case let value as WindowServerError: .windowServer(value)
+            case let value as DesktopError: .desktop(value)
+            case let value as ApplicationError: .application(value)
+            case let value as PrivacyError: .privacy(value)
+            case let value as TrackpadError: .trackpad(value)
+            case let value as RenderingError: .rendering(value)
+            case let value as GraphicsStatus: .graphics(value)
+            case let value as KeyboardError: .keyLayout(value)
+            case let value as JSONRPCError: .rpc(value)
+            default: .foundation(error as NSError)
             }
-        }
-    }
-
-    public static func reason(classifying error: any Error) -> Reason {
-        switch error {
-        case is CancellationError: .cancelled
-        case let value as WindowServerError: .windowServer(value)
-        case let value as DesktopError: .desktop(value)
-        case let value as ApplicationError: .application(value)
-        case let value as PrivacyError: .privacy(value)
-        case let value as TrackpadError: .trackpad(value)
-        case let value as RenderingError: .rendering(value)
-        case let value as GraphicsStatus: .graphics(value)
-        case let value as KeyboardError: .keyLayout(value)
-        case let value as JSONRPCError: .rpc(value)
-        default: .foundation(error as NSError)
-        }
     }
 }
 
 extension WindowControlError {
-    static func joined(_ failures: [Self?]) -> Self? {
-        let found = failures.compactMap(\.self)
-        return found.count > 1 ? Self(.failures(found)) : found.first
-    }
-
     static func failure(of body: () throws(Self) -> Void) -> Self? {
         do throws(Self) {
             try body()

@@ -42,7 +42,7 @@ nonisolated struct ColabUsageReport: Sendable {
         let active = output.firstMatch(of: #/Active assignments:\s+([0-9]+)/#).flatMap { match in Int(match.output.1) }
         return switch (balance, rate, active) {
         case (let balance?, let rate?, let active?) where balance.isFinite && rate.isFinite: Self(balance: balance, hourlyRate: rate, activeAssignments: active)
-        default: throw AccountError(.usageUnavailable(.colab))
+        default: throw AccountError.usageUnavailable(.colab)
         }
     }
 
@@ -100,14 +100,10 @@ actor ColabClient: ProviderClient {
             do throws(ProcessError) { try await invocation.output(.discarded, within: Self.signInLimit, clock: SuspendingClock()) } catch { throw AccountError(.colab, child: error) }
             switch try staging.appending(path: "application_default_credentials.json").contents() {
             case let data?: try await data.write(to: target)
-            case nil: throw AccountError(.signInRequired(.colab, .missing))
+            case nil: throw AccountError.signInRequired(.colab, .missing)
             }
         }
-        let cleanup = Result { () throws(AccountError) in try staging.remove() }
-        switch outcome {
-        case .success: try cleanup.get()
-        case .failure(let error): throw error.releasing(cleanup)
-        }
+        _ = try AccountError.combine(outcome, Result { () throws(AccountError) in try staging.remove() })
     }
 
     func endLogin(of _: Account, in store: LoginStore) throws(AccountError) {
@@ -137,11 +133,11 @@ actor ColabClient: ProviderClient {
     private func text(of invocation: Configuration, within limit: Duration) async throws(AccountError) -> String {
         do throws(ProcessError) { return try await invocation.output(within: limit, clock: SuspendingClock()) } catch {
             let revoked =
-                switch error.reason {
+                switch error {
                 case .exit(_, _, let standardError): standardError.contains("invalid_grant") || standardError.contains("RefreshError")
                 default: false
                 }
-            throw revoked ? AccountError(.signInRequired(.colab, .ended)) : AccountError(.colab, child: error)
+            throw revoked ? AccountError.signInRequired(.colab, .ended) : AccountError(.colab, child: error)
         }
     }
 }

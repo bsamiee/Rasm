@@ -58,7 +58,7 @@ public struct WorldTexture: Equatable, Sendable {
             case (.color, _): ("world_texture_color", image)
             case (.tangentNormal, _) where !image.pixelFormat.appliesSRGBTransfer: ("world_texture_normal", image)
             case (.signedTangentNormal, _) where image.pixelFormat.storesSignedNormal: ("world_texture_signed_normal", image)
-            case (.tangentNormal, _), (.signedTangentNormal, _): throw RenderingError(.unmet(.pixelFormat(image.pixelFormat)))
+            case (.tangentNormal, _), (.signedTangentNormal, _): throw RenderingError.unmet(.pixelFormat(image.pixelFormat))
             }
         let record = WorldTextureRecord(
             origin: SIMD4(origin, 0), tile: tileSize.isFinite && tileSize > 0 ? tileSize : 0.000001, sharpness: min(max(sharpness, 1), 32), rotation: Float(rotation.radians),

@@ -20,7 +20,7 @@ private struct Peer: Sendable {
 
     static func connect<Value>(
         handler: @escaping @Sendable (_ method: String, _ params: JSONValue?) async throws(JSONRPCError) -> JSONValue = { method, _ in
-            throw JSONRPCError(.refused(JSONRPCError.ErrorObject(code: -32_601, message: method)))
+            throw JSONRPCError.refused(JSONRPCError.ErrorObject(code: -32_601, message: method))
         }, _ body: (Connection<Method, JSONRPCError>, Self) async throws -> Value
     ) async throws -> Value {
         let transport = LineTransport()
@@ -93,7 +93,7 @@ private struct Peer: Sendable {
                 return try await answer
             }
         }
-        expectNoDifference(failure.reason[case: \.refused]?.code, -32_602)
+        expectNoDifference(failure[case: \.refused]?.code, -32_602)
     }
 
     @Test(arguments: [#""jsonrpc":"1.0","result":5"#, #""jsonrpc":"2.0""#, #""jsonrpc":"2.0","result":5,"error":{"code":-32603,"message":"Internal error"}"#])
@@ -107,7 +107,7 @@ private struct Peer: Sendable {
                 return try await answer
             }
         }
-        #expect(failure.reason.is(\.decoding))
+        #expect(failure.is(\.decoding))
     }
 
     @Test func returnsANullResultAsNull() async throws {
@@ -146,9 +146,9 @@ private struct Peer: Sendable {
         }
         try answers.forEach { answer in
             let failure = try #require(answer[case: \.failure])
-            #expect(failure.reason.is(\.closed))
+            #expect(failure.is(\.closed))
         }
-        endings.forEach { ending in #expect(ending.reason.is(\.closed)) }
+        endings.forEach { ending in #expect(ending.is(\.closed)) }
     }
 
     @Test func servesPeerRequests() async throws {
@@ -156,7 +156,7 @@ private struct Peer: Sendable {
             handler: { (method: String, params: JSONValue?) async throws(JSONRPCError) -> JSONValue in
                 switch method == Method.sum.rawValue ? Peer.total(of: params) : nil {
                 case let total?: .integer(total)
-                default: throw JSONRPCError(.refused(JSONRPCError.ErrorObject(code: -32_601, message: method)))
+                default: throw JSONRPCError.refused(JSONRPCError.ErrorObject(code: -32_601, message: method))
                 }
             },
             { _, peer in
@@ -183,8 +183,8 @@ private struct Peer: Sendable {
             try drained.forEach { events in
                 let ending = try #require(events.ending, "Expected a terminal error after buffered notifications")
                 switch reset {
-                case let failure?: #expect((ending.reason[case: \.transport] as? POSIXError)?.code == failure.code)
-                case nil: #expect(ending.reason.is(\.closed))
+                case let failure?: #expect((ending[case: \.transport] as? POSIXError)?.code == failure.code)
+                case nil: #expect(ending.is(\.closed))
                 }
             }
         }

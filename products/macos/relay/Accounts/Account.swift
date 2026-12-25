@@ -14,7 +14,7 @@ internal import System
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-nonisolated enum Provider: String, CaseIterable, Codable, ErrorFactFormattable, Sendable {
+nonisolated enum Provider: String, CaseIterable, Codable, CustomStringConvertible, Sendable {
     case claude
     case openAI
     case antigravity
@@ -33,7 +33,7 @@ nonisolated enum Provider: String, CaseIterable, Codable, ErrorFactFormattable, 
     var tool: String { traits.tool }
     var desktopBundleIdentifier: String? { traits.desktop }
 
-    func formattedFact() -> String? { name }
+    var description: String { name }
 
     func metadata(_ id: UUID, _ fields: Logger.Metadata = [:]) -> Logger.Metadata {
         fields.merging(["provider": "\(name, privacy: .public)", "account": "\(id, privacy: .public)"]) { stated, _ in stated }
@@ -54,7 +54,7 @@ nonisolated struct AccountIdentity: Codable, Equatable, Sendable {
         case (let account?, .none): (self.accountID, self.organizationID) = (account, nil)
         case (let account?, .some(let organization?)): (self.accountID, self.organizationID) = (account, organization)
         case (let account, let organization):
-            throw AccountError(.identityIncomplete([account == nil ? CodingKeys.accountID : nil, organization == .some(nil) ? CodingKeys.organizationID : nil].compactMap(\.self)))
+            throw AccountError.identityIncomplete([account == nil ? CodingKeys.accountID : nil, organization == .some(nil) ? CodingKeys.organizationID : nil].compactMap(\.self))
         }
         (self.email, self.plan, self.workspaceName) = (Self.nonempty(email), Self.nonempty(plan), Self.nonempty(workspaceName))
     }
@@ -144,7 +144,7 @@ nonisolated struct Account: Codable, Identifiable, Sendable {
     }
 }
 
-@CasePathable nonisolated enum SignInCause: Codable, Equatable, Sendable {
+@CasePathable @CaseDescription nonisolated enum SignInCause: Codable, Equatable, Sendable {
     case missing
     case ended
     case expired(Date)
@@ -169,122 +169,107 @@ struct AuthenticationPresentation: Sendable {
     var phase: AuthenticationPhase
 }
 
-@ErrorStorage nonisolated struct AccountError: ClassifyingError {
-    @CasePathable @ErrorReason enum Reason {
-        case identityIncomplete([AccountIdentity.CodingKeys])
-        case identityUnconfirmed
-        case idTokenMalformed
-        case accessTokenMissing
-        case accountEntryMissing
-        case outOfRange(RateLimitKind, percent: Double)
-        indirect case invalid(AggregateError<AccountError>)
-        case usageUnavailable(Provider)
-        case usageWorkspaceMismatch(reported: String)
-        case decoding(DecodingError)
-        case encoding(EncodingError)
-        case file(FileError)
-        case keychain(OSStatus)
-        case keychainItemMissing(KeychainItem)
-        case keychainItemConflict(KeychainItem)
-        case keychainItemUnreadable(KeychainItem)
-        case sealed(KeychainItem)
-        case process(ProcessError)
-        case rpc(JSONRPCError)
-        case foundation(NSError)
-        case notInstalled(Provider)
-        case timedOut(Provider, Duration)
-        case cancelled
-        case signInRequired(Provider, SignInCause)
-        case signInPageInvalid(URL)
-        case signInPageUnopened(URL)
-        case signInRefused(reason: String?)
-        case accountOnHold(appeal: URL)
-        case activeAccountChanged(Provider)
-        case unmanagedActiveLogin
-        case keyringStorage
-        case forcedWorkspace(JSONValue)
-        case desktopRunning(Provider)
-        case sessionsOnDaemon([CodexProcess])
-        case loginRenewing([CodexProcess])
-        case otherAccountActive(Provider, held: String?)
-        case application(ApplicationError)
-        indirect case cleanup(operation: AccountError, release: AccountError)
+@CasePathable @DomainError nonisolated enum AccountError: AggregateError, ClassifyingError {
+    case identityIncomplete([AccountIdentity.CodingKeys])
+    case identityUnconfirmed
+    case idTokenMalformed
+    case accessTokenMissing
+    case accountEntryMissing
+    case outOfRange(RateLimitKind, percent: Double)
+    case usageUnavailable(Provider)
+    case usageWorkspaceMismatch(reported: String)
+    case decoding(DecodingError)
+    case encoding(EncodingError)
+    case file(FileError)
+    case keychain(OSStatus)
+    case keychainItemMissing(KeychainItem)
+    case keychainItemConflict(KeychainItem)
+    case keychainItemUnreadable(KeychainItem)
+    case sealed(KeychainItem)
+    case process(ProcessError)
+    case rpc(JSONRPCError)
+    case foundation(NSError)
+    case notInstalled(Provider)
+    case timedOut(Provider, Duration)
+    case cancelled
+    case signInRequired(Provider, SignInCause)
+    case signInPageInvalid(URL)
+    case signInPageUnopened(URL)
+    case signInRefused(reason: String?)
+    case accountOnHold(appeal: URL)
+    case activeAccountChanged(Provider)
+    case unmanagedActiveLogin
+    case keyringStorage
+    case forcedWorkspace(JSONValue)
+    case desktopRunning(Provider)
+    case sessionsOnDaemon([CodexProcess])
+    case loginRenewing([CodexProcess])
+    case otherAccountActive(Provider, held: String?)
+    case application(ApplicationError)
+    case aggregate([Self])
 
-        var recoverySuggestion: String? {
-            switch self {
-            case .file(let failure) where failure.reason.is(\.alreadyLocked): "Retry when the credential update finishes"
-            case .keychain(let status): SecCopyErrorMessageString(status, nil) as String?
-            case .notInstalled(let provider): "Install \(provider.tool) to use \(provider.name) accounts"
-            case .signInPageUnopened(let page): "Open \(page.absoluteString) in a browser"
-            case .accountOnHold(let appeal): "View details or appeal at \(appeal.absoluteString)"
-            case .unmanagedActiveLogin: "Switch Codex to ChatGPT sign-in first"
-            case .keyringStorage: "Set cli_auth_credentials_store = \"file\" to switch accounts"
-            case .forcedWorkspace: "Unset forced_chatgpt_workspace_id to switch accounts"
-            case .desktopRunning(let provider): "Quit the \(provider.tool) app and try again"
-            case .sessionsOnDaemon: "Switch again once these Codex sessions in a terminal end"
-            case .loginRenewing: "Switch again once these Codex sessions renew the login or end"
-            case .cleanup(let operation, _): operation.recoverySuggestion
-            default: nil
-            }
+    var recoverySuggestion: String? {
+        switch self {
+        case .file(let failure) where failure.is(\.alreadyLocked): "Retry when the credential update finishes"
+        case .keychain(let status): SecCopyErrorMessageString(status, nil) as String?
+        case .notInstalled(let provider): "Install \(provider.tool) to use \(provider.name) accounts"
+        case .signInPageUnopened(let page): "Open \(page.absoluteString) in a browser"
+        case .accountOnHold(let appeal): "View details or appeal at \(appeal.absoluteString)"
+        case .unmanagedActiveLogin: "Switch Codex to ChatGPT sign-in first"
+        case .keyringStorage: "Set cli_auth_credentials_store = \"file\" to switch accounts"
+        case .forcedWorkspace: "Unset forced_chatgpt_workspace_id to switch accounts"
+        case .desktopRunning(let provider): "Quit the \(provider.tool) app and try again"
+        case .sessionsOnDaemon: "Switch again once these Codex sessions in a terminal end"
+        case .loginRenewing: "Switch again once these Codex sessions renew the login or end"
+        default: underlyingRecoverySuggestion
         }
     }
 
-    static func reason(classifying error: any Error) -> Reason {
-        switch error {
-        case let failure as Self: failure.reason
-        case is CancellationError: .cancelled
-        case let failure as DecodingError: .decoding(failure)
-        case let failure as EncodingError: .encoding(failure)
-        case let failure as ApplicationError: .application(failure)
-        case let failure as FileError where failure.reason.is(\.cancelled): .cancelled
-        case let failure as FileError: .file(failure)
-        case let failure as ProcessError where failure.reason.is(\.cancelled): .cancelled
-        case let failure as ProcessError: .process(failure)
-        case let failure as JSONRPCError where failure.reason.is(\.cancelled): .cancelled
-        case let failure as JSONRPCError: .rpc(failure)
-        case let failure as SubprocessError: .process(ProcessError(.subprocess(failure)))
-        case is Errno, is POSIXError, is CocoaError: .file(FileError(FileError.reason(classifying: error)))
-        default: .foundation(error as NSError)
-        }
+    init(classifying error: any Error) {
+        self =
+            switch error {
+            case is CancellationError: .cancelled
+            case let failure as DecodingError: .decoding(failure)
+            case let failure as EncodingError: .encoding(failure)
+            case let failure as ApplicationError: .application(failure)
+            case let failure as FileError: Self(failure.errors.map { cause in cause.is(\.cancelled) ? .cancelled : .file(cause) }) ?? .file(failure)
+            case let failure as ProcessError where failure.is(\.cancelled): .cancelled
+            case let failure as ProcessError: .process(failure)
+            case let failure as JSONRPCError where failure.is(\.cancelled): .cancelled
+            case let failure as JSONRPCError: .rpc(failure)
+            case let failure as SubprocessError: .process(.subprocess(failure))
+            case is Errno, is POSIXError, is CocoaError: .file(FileError(error))
+            default: .foundation(error as NSError)
+            }
     }
 }
 
 nonisolated extension AccountError {
     init(_ provider: Provider, child failure: ProcessError) {
-        let reason: Reason =
-            switch failure.reason {
+        self =
+            switch failure {
             case .cancelled: .cancelled
             case .subprocess(let error) where error.code == .executableNotFound: .notInstalled(provider)
             case .exit(_, _, let standardError) where standardError.contains("Your account is on hold"):
                 standardError.firstMatch(of: URL.ParseStrategy()).map { link in .accountOnHold(appeal: link.output) } ?? .process(failure)
             default: .process(failure)
             }
-        self.init(reason)
     }
 
-    init(lockErrors causes: AggregateError<FileError>) { self = causes.remaining.reduce(Self(.file(causes.first))) { held, next in held.releasing(.failure(Self(.file(next)))) } }
+    var cause: Self { errors.first ?? self }
 
-    var cause: Self { reason[case: \.cleanup]?.operation.cause ?? self }
+    var signIn: SignInCause? { cause[case: \.signInRequired]?.1 }
 
-    var signIn: SignInCause? { cause.reason[case: \.signInRequired]?.1 }
+    var isCancellation: Bool { cause.is(\.cancelled) }
 
-    var isCancellation: Bool { cause.reason.is(\.cancelled) }
-
-    var isInternalRefusal: Bool { cause.reason[case: \.rpc]?.reason[case: \.refused]?.code == JSONRPCError.ErrorObject.Code.internalError }
+    var isInternalRefusal: Bool { cause[case: \.rpc]?[case: \.refused]?.code == JSONRPCError.ErrorObject.Code.internalError }
 
     var isTransient: Bool {
-        switch cause.reason {
+        switch cause {
         case .usageUnavailable, .timedOut: true
-        case .process(let failure): failure.reason.is(\.timedOut)
-        case .rpc(let failure): failure.reason.is(\.timedOut) || isInternalRefusal
+        case .process(let failure): failure.is(\.timedOut)
+        case .rpc(let failure): failure.is(\.timedOut) || isInternalRefusal
         default: false
-        }
-    }
-
-    func releasing(_ release: Result<Void, Self>) -> Self {
-        switch release {
-        case .success: self
-        case .failure(let error): Self(.cleanup(operation: self, release: error))
         }
     }
 }

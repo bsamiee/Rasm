@@ -1,5 +1,6 @@
 internal import Benchmark
 internal import BenchmarkSupport
+internal import CasePaths
 internal import Encoding
 internal import Foundation
 internal import Search
@@ -12,12 +13,11 @@ internal import Search
     case fault(code: Int, detail: String)
 }
 
-@ErrorStorage private struct DataBenchmarkError: DomainError {
-    @ErrorReason enum Reason {
-        case coding(CodingError)
-        case rejected(slot: Int)
-        indirect case wrapping(DataBenchmarkError)
-    }
+@CasePathable @DomainError private enum DataBenchmarkError: AggregateError {
+    case coding(CodingError)
+    case rejected(slot: Int)
+    indirect case wrapping(DataBenchmarkError)
+    case aggregate([Self])
 }
 
 private func wireRecords(_ count: Int) -> [WireRecord] {
@@ -46,7 +46,7 @@ private func document(_ count: Int) -> JSONValue {
 
 private func bytes(_ count: Int) -> [UInt8] { (0..<count).map { index in UInt8(truncatingIfNeeded: (index &* 2_654_435_761) >> 7) } }
 
-private func causeChain(depth: Int) -> DataBenchmarkError { (1..<depth).reduce(DataBenchmarkError(.rejected(slot: 0))) { inner, _ in DataBenchmarkError(.wrapping(inner)) } }
+private func causeChain(depth: Int) -> DataBenchmarkError { (1..<depth).reduce(DataBenchmarkError.rejected(slot: 0)) { inner, _ in DataBenchmarkError.wrapping(inner) } }
 
 private func catalog(_ count: Int) -> [SearchableCandidate] {
     let prefixes = ["Window", "Shader", "Contrast", "Overlay", "Layout", "Pipeline", "Motion", "Workspace"]
@@ -61,17 +61,18 @@ private func catalog(_ count: Int) -> [SearchableCandidate] {
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 
 private func lines(_ values: [some Encodable], using encoder: JSONEncoder) throws(DataBenchmarkError) -> [Data] {
-    try DataBenchmarkError.catching(as: DataBenchmarkError.Reason.coding) { () throws(CodingError) in try values.map { value throws(CodingError) in try JSONLines.encode(value, using: encoder) } }
+    try DataBenchmarkError.catching(values.map { value throws(CodingError) in try JSONLines.encode(value, using: encoder) }, as: DataBenchmarkError.coding)
 }
 
 private func decoded<Value: Decodable>(_ type: Value.Type, _ lines: [Data], using decoder: JSONDecoder) throws(DataBenchmarkError) -> [Value] {
-    try DataBenchmarkError.catching(as: DataBenchmarkError.Reason.coding) { () throws(CodingError) in
-        try lines.map { line throws(CodingError) in try JSONLines.decode(type, from: line, using: decoder) }
-    }
+    try DataBenchmarkError.catching(lines.map { line throws(CodingError) in try JSONLines.decode(type, from: line, using: decoder) }, as: DataBenchmarkError.coding)
 }
 
-private func traversed(_ inputs: [Int]) -> Result<[Int], AggregateError<DataBenchmarkError>> {
-    AggregateError.traverse(inputs) { value in value.isMultiple(of: 16) ? .failure(AggregateError(first: DataBenchmarkError(.rejected(slot: value)))) : .success(value &* 3) }
+private func tripled(_ value: Int) throws(DataBenchmarkError) -> Int {
+    switch value % 16 {
+    case 0: throw .rejected(slot: value)
+    default: value &* 3
+    }
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -117,21 +118,21 @@ let benchmarks: @Sendable () -> Void = {
             bytes(count)
         }
         Benchmark("Hex.decode", configuration: .init(tags: tags)) { _, input in
-            blackHole(try DataBenchmarkError.catching(as: DataBenchmarkError.Reason.coding) { () throws(CodingError) in try Hex.decode(input, as: [UInt8].self) })
+            blackHole(try DataBenchmarkError.catching(Hex.decode(input, as: [UInt8].self), as: DataBenchmarkError.coding))
         } setup: {
             Hex.encode(bytes(count), letterCase: .lower)
         }
     }
     [4, 32].forEach { depth in
         Benchmark("EncodedError.encode", configuration: .init(tags: ["depth": "\(depth)"])) { _, fixture in
-            blackHole(try JSONLines.encode(EncodedError(error: fixture.chain, causes: .nest, maximumDepth: depth), using: fixture.encoder))
+            blackHole(try JSONLines.encode(EncodedError(fixture.chain, causes: .nested, maximumDepth: depth), using: fixture.encoder))
         } setup: {
             (chain: causeChain(depth: depth), encoder: JSONEncoder(outputFormatting: [.sortedKeys, .withoutEscapingSlashes]))
         }
     }
     [64, 2_048].forEach { count in
-        Benchmark("AggregateError.traverse", configuration: .init(tags: ["items": "\(count)"])) { _, inputs in
-            blackHole(traversed(inputs))
+        Benchmark("Sequence.mapCollectingErrors", configuration: .init(tags: ["items": "\(count)"])) { _, inputs in
+            blackHole(Result { () throws(DataBenchmarkError) in try inputs.mapCollectingErrors(tripled) })
         } setup: {
             Array(0..<count)
         }

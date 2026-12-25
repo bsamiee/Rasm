@@ -54,7 +54,7 @@ extension MTLDevice {
         resource?.label = label
         return switch resource {
         case let resource?: resource
-        case nil: throw .init(.unavailable(failure))
+        case nil: throw .unavailable(failure)
         }
     }
 }

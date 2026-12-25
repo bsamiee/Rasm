@@ -193,7 +193,7 @@ public struct FileEvent: Equatable, Sendable {
                         let database = FSEventsCopyUUIDForDevice(device).map(UUID.init(_:))
                         volume = (mount, device, metadata.inode, database, identifier)
                         scope = database.map { .volume(root: path, database: $0, identifier: identifier) }
-                    case (_, _): throw .init(.watchFailed([mount]))
+                    case (_, _): throw .watchFailed([mount])
                     }
                 }
             }
@@ -201,15 +201,15 @@ public struct FileEvent: Equatable, Sendable {
             private static func absolutePath(_ url: URL) throws(FileError) -> FilePath {
                 switch FilePath(url) {
                 case let path? where path.isAbsolute && FilePath(path.string) == path: path
-                default: throw .init(.invalidPath(url))
+                default: throw .invalidPath(url)
                 }
             }
 
             private static func relativePath(_ path: FilePath) throws(FileError) -> FilePath {
                 switch path.components.first?.kind {
-                case .parentDirectory: throw .init(.system(.invalidArgument, at: path))
+                case .parentDirectory: throw .system(.invalidArgument, at: path)
                 case _ where path.isRelative && path.isLexicallyNormal && FilePath(path.string) == path: path
-                default: throw .init(.system(.invalidArgument, at: path))
+                default: throw .system(.invalidArgument, at: path)
                 }
             }
 
@@ -268,13 +268,13 @@ public struct FileEvent: Equatable, Sendable {
                     case nil: unsafe FSEventStreamCreate(nil, callback, &context, paths, cursor, interval, options)
                     case let volume?: unsafe FSEventStreamCreateRelativeToDevice(nil, callback, &context, volume.device, paths, cursor, interval, options)
                     }
-                let watchFailure = FileError(.watchFailed(watch.roots))
+                let watchFailure = FileError.watchFailed(watch.roots)
                 switch unsafe created {
                 case nil: throw watchFailure
                 case let created?:
                     unsafe FSEventStreamSetDispatchQueue(created, owner.queue)
                     let excluded = watch.exclusions.isEmpty || (unsafe FSEventStreamSetExclusionPaths(created, watch.exclusions.map(\.string) as CFArray))
-                    let failure: FileError? = excluded ? ((unsafe FSEventStreamStart(created)) ? nil : watchFailure) : .init(.exclusionFailed(watch.exclusions))
+                    let failure: FileError? = excluded ? ((unsafe FSEventStreamStart(created)) ? nil : watchFailure) : .exclusionFailed(watch.exclusions)
                     switch failure {
                     case nil: unsafe stream = Mutex(created)
                     case let failure?:
@@ -323,7 +323,7 @@ public struct FileEvent: Equatable, Sendable {
                 self.watch = watch
                 switch watch.paths.first {
                 case nil: stop()
-                case let path? where latency < .zero: throw .init(.system(.invalidArgument, at: watch.roots.first ?? path))
+                case let path? where latency < .zero: throw .system(.invalidArgument, at: watch.roots.first ?? path)
                 case .some:
                     let current: FSEventStreamEventId =
                         switch (watch.scope, watch.volume) {
@@ -342,7 +342,7 @@ public struct FileEvent: Equatable, Sendable {
                     history = resumed ?? initial
                     handle = try Handle(watching: watch, since: (resumed ?? baseline)?.id, selfEvents: selfEvents, latency: latency, for: self)
                     switch watch.volume {
-                    case .some where !watch.isMounted: throw .init(.watchFailed(watch.roots))
+                    case .some where !watch.isMounted: throw .watchFailed(watch.roots)
                     case nil, .some: deliver(resumed == nil ? .fresh(baseline) : .resumed)
                     }
                 }

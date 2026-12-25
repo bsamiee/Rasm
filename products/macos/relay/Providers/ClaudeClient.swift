@@ -51,7 +51,7 @@ private nonisolated struct ClaudeUsageReport: Decodable, Sendable {
             return try AccountUsage(windows: windows, ordinaryUsageAllowed: nil, observedAt: observedAt, signInExpiresAt: signInExpiresAt) { entry throws(AccountError) in
                 try RateLimitWindow(kind: entry.kind, percent: entry.limit.percent, resetsAt: entry.limit.resetsAt)
             }
-        default: throw AccountError(.usageUnavailable(.claude))
+        default: throw AccountError.usageUnavailable(.claude)
         }
     }
 }
@@ -123,7 +123,7 @@ actor ClaudeClient: ProviderClient {
     }
 
     func locking<Value: Sendable>(_ stores: [LoginStore], _ work: @escaping @Sendable () async throws(AccountError) -> Value) async throws(AccountError) -> Value {
-        do throws(AccountError) { return try await holding(stores, work) } catch where error.cause.reason.is(\.accountEntryMissing) {
+        do throws(AccountError) { return try await holding(stores, work) } catch where error.cause.is(\.accountEntryMissing) {
             try await identify(stores)
             return try await holding(stores, work)
         }
@@ -139,7 +139,7 @@ actor ClaudeClient: ProviderClient {
                 case .failure(let error): self.logger.error("saved copy of the active Claude login not deleted", error: error)
                 }
                 return value
-            case .failure(let error): throw error.releasing(await withTaskCancellationShield { await self.finish(stores, rereading: stores) })
+            case .failure(let error): return try AccountError.combine(Result<Value, _>.failure(error), await withTaskCancellationShield { await self.finish(stores, rereading: stores) }).0
             }
         }
     }
@@ -266,7 +266,7 @@ actor ClaudeClient: ProviderClient {
     // --- [USAGE]
 
     func usage(of account: Account, in store: LoginStore) -> @Sendable () async throws(AccountError) -> (AccountIdentity, AccountUsage) {
-        { () async throws(AccountError) in try await self.children.withLock(cancelled: AccountError(.cancelled)) { () async throws(AccountError) in try await self.readUsage(of: account, in: store) } }
+        { () async throws(AccountError) in try await self.children.withLock(cancelled: AccountError.cancelled) { () async throws(AccountError) in try await self.readUsage(of: account, in: store) } }
     }
 
     private func readUsage(of account: Account, in store: LoginStore) async throws(AccountError) -> (AccountIdentity, AccountUsage) {
@@ -275,18 +275,18 @@ actor ClaudeClient: ProviderClient {
             let usage = try await report(from: store, holding: held.token).usage(observedAt: .now, signInExpiresAt: held.token.loginEnds)
             switch try credentials(in: store).identity() {
             case let current? where current.isSameAccount(as: account.identity): return (held.identity, usage)
-            case .some, nil: throw AccountError(.activeAccountChanged(.claude))
+            case .some, nil: throw AccountError.activeAccountChanged(.claude)
             }
         } catch where !error.isCancellation {
             switch await Result(catching: { () async throws(AccountError) in try await stored(in: store).login(of: account, in: store) }) {
-            case .failure(let ended) where ended.signIn != nil || ended.cause.reason.is(\.activeAccountChanged): throw ended
+            case .failure(let ended) where ended.signIn != nil || ended.cause.is(\.activeAccountChanged): throw ended
             case .success, .failure: throw error
             }
         }
     }
 
     private func identify(_ stores: [LoginStore]) async throws(AccountError) {
-        try await children.withLock(cancelled: AccountError(.cancelled)) { () async throws(AccountError) in
+        try await children.withLock(cancelled: AccountError.cancelled) { () async throws(AccountError) in
             try await stores.async.forEach { store async throws(AccountError) in _ = try await identified(store) }
         }
     }
@@ -316,7 +316,7 @@ actor ClaudeClient: ProviderClient {
         }
         switch reports.firstNonNil(\.self) {
         case let report?: return report
-        case nil: throw AccountError(.usageUnavailable(.claude))
+        case nil: throw AccountError.usageUnavailable(.claude)
         }
     }
 

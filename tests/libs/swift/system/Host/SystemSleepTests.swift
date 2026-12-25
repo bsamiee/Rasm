@@ -44,12 +44,12 @@ struct SystemSleepTests {
             try change.allow()
             try change.allow()
             let refusal = #expect(throws: HostError.self) { try change.vetoIdleSleep() }
-            expectNoDifference(refusal?.reason, .unsupported(.cancelPowerChange))
+            expectNoDifference(refusal, .unsupported(.cancelPowerChange))
         }
         expectNoDifference(calls.load(ordering: .relaxed), 1)
         do { _ = SystemSleep.PowerChange(message: .willSleep, allowAction: allow) }
         expectNoDifference(calls.load(ordering: .relaxed), 2)
         let failure = #expect(throws: HostError.self) { try SystemSleep.PowerChange(message: .canSleep) { kIOReturnNotPrivileged }.allow() }
-        expectNoDifference(failure?.reason, .mach(.allowPowerChange, MachStatus(kIOReturnNotPrivileged)))
+        expectNoDifference(failure, .mach(.allowPowerChange, MachStatus(kIOReturnNotPrivileged)))
     }
 }

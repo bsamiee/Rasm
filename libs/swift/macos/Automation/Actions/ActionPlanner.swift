@@ -6,6 +6,7 @@ internal import AsyncAlgorithms
 internal import CasePathsCore
 internal import CoreGraphics
 internal import Desktop
+internal import Encoding
 internal import Foundation
 internal import IdentifiedCollections
 internal import Keyboard
@@ -51,7 +52,7 @@ extension ActionStep {
             get throws(AutomationError) {
                 switch try element.inputWindow(using: session.connection.windows(), fallback: located) {
                 case let number?: .window(number: number)
-                case nil: throw .init(.absent)
+                case nil: throw .absent
                 }
             }
         }
@@ -70,7 +71,7 @@ extension ActionStep {
             }
             return switch (revealed, try element.inputWindow(using: session.connection.windows(), fallback: located)) {
             case (let sample?, let number?): .posting(route: .window(number: number), inputs: [Input(.button(.left), at: [sample])], readBack: .change)
-            case (nil, _), (.some, nil): throw .init(.absent)
+            case (nil, _), (.some, nil): throw .absent
             }
         }
 
@@ -91,7 +92,7 @@ extension ActionStep {
             case .attributeUnsupported, .notImplemented, nil:
                 switch try click() {
                 case .posting(let route, let clicked, _): Planned(window: located, plan: .posting(route: route, inputs: clicked + typed, readBack: readBack), tried: tried, focusRef: step.action.ref)
-                case .proven, .answered, .pressing, .opening: throw .init(.refused)
+                case .proven, .answered, .pressing, .opening: throw .refused
                 }
             case let refused?: throw .init(refused, process: element.process, call: .action)
             }
@@ -112,14 +113,14 @@ extension ActionStep {
                 switch outcome {
                 case .success(true): child
                 case .success(false): nil
-                case .failure(let failure) where failure.reason == .notOpen || failure.reason.isAbsent: nil
+                case .failure(let failure) where failure == .notOpen || failure.isAbsent: nil
                 case .failure(let failure): throw AutomationError(failure)
                 }
             }.compactMap(\.self)
             return switch (action, from, pressable.count) {
             case _ where presented: planned(.proven(.change))
             case (_, _, 1): try await delegated(to: pressable[0])
-            case (_, _, 2...): throw .init(.unmatched(SearchError(subject: "item", query: nil, candidates: pressable.map(\.diagnosticName))))
+            case (_, _, 2...): throw .unmatched(SearchError(subject: "item", query: nil, candidates: pressable.map(\.diagnosticName)))
             case (.press, _, _) where drawn?.host != nil && read.role != .menuBarItem: planned(try click())
             case (.showMenu, _, _): planned(.opening(action: action))
             case (.press, .accessibility, _) where read.actions.contains(.press) && read.opensPopup: planned(.opening(action: action))
@@ -160,14 +161,14 @@ extension ActionStep {
             }
             let failure: AutomationError? =
                 switch owner {
-                case .none: .init(.unmatched(SearchError(subject: "list", query: nil, candidates: selecting.map(\.rawValue))))
-                case .some((_, .none)): .init(.refused)
+                case .none: .unmatched(SearchError(subject: "list", query: nil, candidates: selecting.map(\.rawValue)))
+                case .some((_, .none)): .refused
                 case .some((let ancestor, let attribute?)):
                     switch ancestor.writeAttribute(attribute, value: [element] as CFArray) {
                     case .success:
                         switch try ancestor.elements(attribute).first(where: { selected in selected == element }) {
                         case .some: nil
-                        case nil: throw .init(.readBack(nil))
+                        case nil: throw .readBack(nil)
                         }
                     case let refused where [.attributeUnsupported, .notImplemented].contains(refused): .init(refused, process: ancestor.process, call: .action)
                     case let refused: throw .init(refused, process: ancestor.process, call: .action)
@@ -210,7 +211,7 @@ extension ActionStep {
             case .success: return planned(.proven(.accepted), tried)
             case let refused:
                 let failure = AutomationError(refused, process: target.process, call: .action)
-                return switch failure.reason {
+                return switch failure {
                 case .unansweredMayHaveRun: planned(.answered(.change), tried + [.accessibility(failure)])
                 default: throw failure
                 }
@@ -223,8 +224,8 @@ extension ActionStep {
             let matching = actions.filter { action in action != requested && labels[action] == requested.rawValue }
             return switch (matching.count, matching.first) {
             case (1, let action?): try await acknowledged(session.press(element, action: action), by: element)
-            case (0, _): throw .init(.unmatched(SearchError(subject: "action", reason: .missing, query: requested.rawValue, candidates: actions.map(\.rawValue))))
-            case (_, _): throw .init(.unmatched(SearchError(subject: "action", reason: .ambiguous, query: requested.rawValue, candidates: matching.map(\.rawValue))))
+            case (0, _): throw .unmatched(SearchError(subject: "action", reason: .missing, query: requested.rawValue, candidates: actions.map(\.rawValue)))
+            case (_, _): throw .unmatched(SearchError(subject: "action", reason: .ambiguous, query: requested.rawValue, candidates: matching.map(\.rawValue)))
             }
         }
 
@@ -236,7 +237,7 @@ extension ActionStep {
                 switch shown {
                 case .bool: target.text.flatMap(Bool.init).map(AttributeValue.Scalar.bool) ?? target
                 case .number: target.number.map(AttributeValue.Scalar.number) ?? target
-                case .date: try target.text.map { text throws(AutomationError) -> AttributeValue.Scalar in .date(try AutomationError.foundation { try Date(text, strategy: .iso8601) }) } ?? target
+                case .date: try target.text.map { text throws(AutomationError) -> AttributeValue.Scalar in .date(try AutomationError.catching { try Date(text, strategy: .iso8601) }) } ?? target
                 case .text, .rect, nil: target
                 }
             let settable = try accessible && !(nonAtomicEditable && target.text != nil) ? element.settable(attribute) : false
@@ -250,16 +251,14 @@ extension ActionStep {
             let stepping: Double? = accessible && read.actions.contains(.increment) && read.actions.contains(.decrement) ? target.number : nil
             return switch (value, shown, target.text, stepping) {
             case _ where !allowed.isEmpty && !allowed.contains(where: { option in option.states(value) }):
-                throw .init(.unmatched(SearchError(subject: "value", query: value.description, candidates: allowed.map(\.description))))
+                throw .unmatched(SearchError(subject: "value", query: value.description, candidates: allowed.map(\.description)))
             case (.bool, let held?, _, _) where held.states(value): planned(.proven(.unchanged))
             case _ where settable:
                 switch try await written(value) {
                 case nil: planned(.proven(.value))
-                case let failure? where asyncValueWrite && stepping == nil && failure.reason.is(\.readBack):
-                    planned(.answered(.value(attribute: attribute, before: shown, after: value, masked: masked)))
-                case let failure?
-                where [.accessibility(AccessibilityStatus(.attributeUnsupported)), .accessibility(AccessibilityStatus(.notImplemented))].contains(failure.reason) || failure.reason.is(\.readBack):
-                    switch (stepping, failure.reason[case: \.readBack]) {
+                case let failure? where asyncValueWrite && stepping == nil && failure.is(\.readBack): planned(.answered(.value(attribute: attribute, before: shown, after: value, masked: masked)))
+                case let failure? where [.accessibility(AccessibilityStatus(.attributeUnsupported)), .accessibility(AccessibilityStatus(.notImplemented))].contains(failure) || failure.is(\.readBack):
+                    switch (stepping, failure[case: \.readBack]) {
                     case (let goal?, _): try approach(goal)
                     case (nil, .some(let after)) where after != shown: throw failure
                     case (nil, _): try await entered(value, as: target, at: ref, after: [.accessibility(failure)])
@@ -276,7 +275,7 @@ extension ActionStep {
             let answer: AXError =
                 switch value.accessibility {
                 case let boxed?: element.writeAttribute(attribute, value: boxed)
-                case nil: throw .init(.refused)
+                case nil: throw .refused
                 }
             let after = try answer == .success ? element.value(attribute)?.scalar : nil
             let tokenized: Bool =
@@ -288,7 +287,7 @@ extension ActionStep {
             return switch (answer, after, tokenized) {
             case (.success, _, true): nil
             case (.success, let after, false) where after.states(value, within: increment, masked: masked, emptyAllowsNewline: emptyAllowsNewline): nil
-            case (.success, _, false): .init(.readBack(after))
+            case (.success, _, false): .readBack(after)
             case (let refused, _, _): .init(refused, process: element.process, call: .action)
             }
         }
@@ -303,7 +302,7 @@ extension ActionStep {
                         labels: [read.values[.title]?.text, read.values[.value]?.text, read.values[.description]?.text].compactMap(\.self),
                         nested: (read.values[.children]?.elements ?? []).map { id in read.handles[id.rawValue] }
                     )
-                case .failure(let failure) where failure.reason == .notOpen || failure.reason.isAbsent: ([], [])
+                case .failure(let failure) where failure == .notOpen || failure.isAbsent: ([], [])
                 case .failure(let failure): throw AutomationError(failure)
                 }
             }
@@ -313,7 +312,7 @@ extension ActionStep {
                 try nestedReads.map { outcome throws(AutomationError) -> [String] in
                     switch outcome {
                     case .success(let read): [read.values[.title]?.text, read.values[.value]?.text, read.values[.description]?.text].compactMap(\.self)
-                    case .failure(let failure) where failure.reason == .notOpen || failure.reason.isAbsent: []
+                    case .failure(let failure) where failure == .notOpen || failure.isAbsent: []
                     case .failure(let failure): throw AutomationError(failure)
                     }
                 }.joined())
@@ -336,9 +335,9 @@ extension ActionStep {
                     .value(attribute: attribute, before: shown, after: value), after: tried)
                 {
                 case let planned?: return planned
-                case nil: throw .init(.readBack(shown))
+                case nil: throw .readBack(shown)
                 }
-            case (nil, .number), (nil, .text), (nil, .date), (nil, .rect): throw tried.last?.failure ?? .init(.readBack(shown))
+            case (nil, .number), (nil, .text), (nil, .date), (nil, .rect): throw tried.last?.failure ?? .readBack(shown)
             }
         }
 
@@ -365,7 +364,7 @@ extension ActionStep {
             }
             return switch try Array(reads).last?.get() ?? shown {
             case let after? where after.states(.number(goal), within: increment): planned(.proven(.value))
-            case let after: throw .init(.readBack(after))
+            case let after: throw .readBack(after)
             }
         }
 
@@ -426,7 +425,7 @@ extension ActionStep {
         func unlisted(_ item: String, cancelling menus: [AXUIElement], among candidates: [String]) -> AutomationError {
             menus.map { menu in (menu: menu, answer: menu.performAction(.cancel)) }.first { cancelled in cancelled.answer != .success }.map { cancelled in
                 AutomationError(cancelled.answer, process: cancelled.menu.process, call: .action)
-            } ?? AutomationError(.unmatched(SearchError(subject: "item", query: item, candidates: candidates)))
+            } ?? AutomationError.unmatched(SearchError(subject: "item", query: item, candidates: candidates))
         }
 
         // --- [TEXT]
@@ -439,7 +438,7 @@ extension ActionStep {
                 case nil where !masked: try element.textViaMarkers() ?? ""
                 case nil: ""
                 }
-            let unmatched = { AutomationError(.unmatched(SearchError(subject: "text", query: "\(range)", candidates: []))) }
+            let unmatched = { AutomationError.unmatched(SearchError(subject: "text", query: "\(range)", candidates: [])) }
             let found: NSRange? =
                 switch range {
                 case .text(let sought): value.range(of: sought).map { match in NSRange(match, in: value) }
@@ -452,7 +451,7 @@ extension ActionStep {
             let explicit = found.map { span in Result { () throws(AutomationError) in try select(span, of: value, replacing: text, offering: parameterized) } }
             switch (range, explicit) {
             case (_, .success(let plan)?): return plan
-            case (_, .failure(let failure)?) where failure.reason[case: \.accessibility].map({ [.attributeUnsupported, .parameterizedAttributeUnsupported, .notImplemented].contains($0.code) }) != true:
+            case (_, .failure(let failure)?) where failure[case: \.accessibility].map({ [.attributeUnsupported, .parameterizedAttributeUnsupported, .notImplemented].contains($0.code) }) != true:
                 throw failure
             case (.text(let sought), _) where parameterized.contains(.selectTextWithCriteria):
                 let criteria = [kAXSelectTextSearchStrings: [sought]] as CFDictionary
@@ -468,7 +467,7 @@ extension ActionStep {
                         try replaceSelection(with: text, at: NSRange(location: actual.location, length: actual.length), in: value)
                     case .some, nil: try replaceSelected(text, readBack: .change)
                     }
-                case _ where (returned as? String) == sought: throw .init(.readBack(selected.map(AttributeValue.Scalar.text)))
+                case _ where (returned as? String) == sought: throw .readBack(selected.map(AttributeValue.Scalar.text))
                 default: throw unmatched()
                 }
             case (_, .failure(let failure)?): throw failure
@@ -517,7 +516,7 @@ extension ActionStep {
             case (.success, true, nil): planned(.proven(.value))
             case (.success, true, let inserted?): try replaceSelection(with: inserted, at: span, in: value)
             case (.success, false, nil) where unmoved && held != chosen && span.length > 0: planned(.answered(.value(attribute: .selectedText, before: held, after: chosen)))
-            case (.success, false, _): throw .init(.readBack(try element.value(.selectedText)?.scalar))
+            case (.success, false, _): throw .readBack(try element.value(.selectedText)?.scalar)
             case (let refused, _, _): throw .init(refused, process: element.process, call: .action)
             }
         }
@@ -571,8 +570,8 @@ extension ActionStep {
         return switch (action, read.secured, read.disabled) {
         case (.set, let reason?, _), (.select, let reason?, _), (.replace, let reason?, _), (.input, let reason?, _), (.arrange, let reason?, _), (.press, _, let reason?), (.set, _, let reason?),
             (.select, _, let reason?), (.replace, _, let reason?):
-            throw .init(reason)
-        case (.arrange, _, _): throw .init(.refused)
+            throw reason
+        case (.arrange, _, _): throw .refused
         case (.press(_, let action), _, _): try await planner.press(action)
         case (.set(let ref, let value), _, _): try await planner.assign(value, at: ref)
         case (.select(_, let range), _, _): try planner.select(range, replacing: nil)
@@ -590,8 +589,8 @@ extension ApplicationSession {
     func plan(_ step: ActionStep, on ref: Int, presented: Bool, policy: ActionPolicy) async throws(AutomationError) -> ActionStep.Planned {
         let element = try await resolve(ref)
         return switch step.action {
-        case _ where closed: throw .init(.system(.noSuchProcess))
-        case .set(_, .rect) where Task.isCancelled: throw .init(.cancelled)
+        case _ where closed: throw .system(.noSuchProcess)
+        case .set(_, .rect) where Task.isCancelled: throw .cancelled
         case .set(_, .rect(let frame)): try await place(element, at: frame, within: Display.screens(), policy: policy)
         case .arrange, .press, .set, .select, .replace, .input: try await step.plan(on: element, in: self, presented: presented, policy: policy)
         }
@@ -603,8 +602,8 @@ extension ApplicationSession {
         let window: CGWindowID? = read.role == .window ? element.drawingWindow(using: connection.windows()) : nil
         let target: CGWindowID =
             switch (read.secured ?? read.disabled, window ?? named) {
-            case (let reason?, _): throw .init(reason)
-            case (nil, nil): throw .init(.absent)
+            case (let reason?, _): throw reason
+            case (nil, nil): throw .absent
             case (nil, let number?): number
             }
         let owned: CGWindowID? = element.process == instance.process.pid ? window : nil
@@ -615,9 +614,9 @@ extension ApplicationSession {
                 restorations.withLock { held in held.append(failure) }
             }
         }
-        let restored = AutomationError.joined(restorations.withLock { held in held })
+        let restored = AutomationError(restorations.withLock { held in held })
         let observed: CGRect? =
-            switch written[case: \.failure]?.reason[case: \.readBack].flatMap(\.self) {
+            switch written[case: \.failure]?[case: \.readBack].flatMap(\.self) {
             case .rect(let actual)?: actual
             case .bool?, .number?, .text?, .date?, nil: nil
             }
@@ -677,8 +676,8 @@ extension AttributeValue.Scalar? {
 }
 
 extension AccessibilityElement {
-    fileprivate var secured: AutomationError.Reason? { subrole == .secureTextField && settable != true ? .secureField : nil }
-    fileprivate var disabled: AutomationError.Reason? { values[.enabled]?.bool == false ? .disabled : nil }
+    fileprivate var secured: AutomationError? { subrole == .secureTextField && settable != true ? .secureField : nil }
+    fileprivate var disabled: AutomationError? { values[.enabled]?.bool == false ? .disabled : nil }
 }
 
 extension AXUIElement {
@@ -764,7 +763,7 @@ extension AXUIElement {
         let classified: [(element: AXUIElement, role: NSAccessibility.Role?)] = try zip(children, reads).map { child, outcome throws(AutomationError) in
             switch outcome {
             case .success(let read): (child, read.values[.role]?.text.map(NSAccessibility.Role.init(rawValue:)))
-            case .failure(let failure) where failure.reason == .notOpen || failure.reason.isAbsent: (child, nil)
+            case .failure(let failure) where failure == .notOpen || failure.isAbsent: (child, nil)
             case .failure(let failure): throw AutomationError(failure)
             }
         }
@@ -786,7 +785,7 @@ extension [AXUIElement] {
             try containerReads.map { outcome throws(AutomationError) -> [AXUIElement] in
                 switch outcome {
                 case .success(let read): (read.values[.children]?.elements ?? []).map { id in read.handles[id.rawValue] }
-                case .failure(let failure) where failure.reason == .notOpen || failure.reason.isAbsent: []
+                case .failure(let failure) where failure == .notOpen || failure.isAbsent: []
                 case .failure(let failure): throw AutomationError(failure)
                 }
             }.joined())
@@ -806,7 +805,7 @@ extension [AXUIElement] {
             try zip(titleElements, titleReads).map { titleElement, outcome throws(AutomationError) -> (AXUIElement, String)? in
                 switch outcome {
                 case .success(let read): read.values[.value]?.text.map { text in (titleElement, text) }
-                case .failure(let failure) where failure.reason == .notOpen || failure.reason.isAbsent: nil
+                case .failure(let failure) where failure == .notOpen || failure.isAbsent: nil
                 case .failure(let failure): throw AutomationError(failure)
                 }
             }.compactMap(\.self)

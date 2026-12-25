@@ -324,7 +324,7 @@ public enum ParticleEffect: DrawnEffect {
         let (preset, count, gravity, damping, colorMode, seed, dynamics) =
             switch self {
             case .simulation(let preset, let count, let gravity, let damping, let colorMode, let seed, let dynamics): (preset, count, gravity, damping, colorMode, seed, dynamics)
-            case .fluidDust, .bokehParticles: throw RenderingError(.unmet(.effectCase))
+            case .fluidDust, .bokehParticles: throw RenderingError.unmet(.effectCase)
             }
         let device = destination.device
         let presetParameters = preset.parameters

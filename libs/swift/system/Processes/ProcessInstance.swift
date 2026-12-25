@@ -349,7 +349,7 @@ extension ProcessInstance {
     // --- [AUDIT_TOKENS]
 
     public func auditToken() throws(ProcessError) -> audit_token_t {
-        let live = { () throws(ProcessError) in try ProcessError.catching(as: ProcessError.Reason.system) { () throws(Errno) in try requireLive() } }
+        let live = { () throws(ProcessError) in try ProcessError.catching { try requireLive() } }
         try live()
         var name = mach_port_name_t()
         try requireMachSuccess(unsafe task_name_for_pid(mach_task_self_, pid, &name))
@@ -366,20 +366,20 @@ extension ProcessInstance {
         try live()
         return switch Int(count) {
         case words: token
-        default: throw .init(.system(.ioError))
+        default: throw .system(.ioError)
         }
     }
 
     private func requireMachSuccess(_ status: kern_return_t) throws(ProcessError) {
         switch status {
         case KERN_SUCCESS: ()
-        default: throw .init(.mach(MachStatus(status)))
+        default: throw .mach(MachStatus(status))
         }
     }
 
     public func signal(_ signal: Int32) throws(ProcessError) {
         var token = try auditToken()
-        try ProcessError.catching(as: ProcessError.Reason.system) { () throws(Errno) in try checkPOSIX(unsafe proc_signal_with_audittoken(&token, signal)) }
+        try ProcessError.catching { try checkPOSIX(unsafe proc_signal_with_audittoken(&token, signal)) }
     }
 }
 

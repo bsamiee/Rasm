@@ -6,7 +6,24 @@ public import System
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@DomainError public struct JSONRPCError {
+@CasePathable @DomainError public enum JSONRPCError: AggregateError, ClassifyingError {
+    case refused(ErrorObject)
+    case malformed(method: String, DecodingError)
+    case decoding(DecodingError)
+    case encoding(EncodingError)
+    case unexpected(Frame)
+    case overflow(limit: Int)
+    case system(Errno)
+    case socket(URL, Errno)
+    case peer(UserID)
+    case process(SubprocessError)
+    case transport(any Error)
+    case timedOut(Duration)
+    case atCapacity
+    case closed
+    case cancelled
+    case aggregate([Self])
+
     public struct ErrorObject: Codable, CustomStringConvertible, Equatable, Sendable {
         public enum Code: Sendable {
             public static let parseError = -32_700
@@ -31,37 +48,16 @@ public import System
         public var description: String { rawValue }
     }
 
-    @CasePathable public enum Reason {
-        case refused(ErrorObject)
-        case malformed(method: String, DecodingError)
-        case decoding(DecodingError)
-        case encoding(EncodingError)
-        case unexpected(Frame)
-        case overflow(limit: Int)
-        case system(Errno)
-        case socket(URL, Errno)
-        case peer(UserID)
-        case process(SubprocessError)
-        case transport(any Error)
-        case timedOut(Duration)
-        case atCapacity
-        case closed
-        case cancelled
-        indirect case aggregate(AggregateError<JSONRPCError>)
-    }
-
-    public static func reason(classifying error: any Error) -> Reason {
-        switch error {
-        case let failure as Self: failure.reason
-        case is CancellationError: .cancelled
-        case let code as Errno: .system(code)
-        case let failure as DecodingError: .decoding(failure)
-        case let failure as EncodingError: .encoding(failure)
-        case let failure as SubprocessError: .process(failure)
-        case let failure as CodingError: failure.reason.lineOverflow.map { limit in .overflow(limit: limit) } ?? failure.reason.underlyingErrors.first.map(reason(classifying:)) ?? .transport(failure)
-        default: .transport(error)
-        }
+    public init(classifying error: any Error) {
+        self =
+            switch error {
+            case is CancellationError: .cancelled
+            case let code as Errno: .system(code)
+            case let failure as DecodingError: .decoding(failure)
+            case let failure as EncodingError: .encoding(failure)
+            case let failure as SubprocessError: .process(failure)
+            case let failure as CodingError: failure.lineOverflow.map(Self.overflow(limit:)) ?? failure.underlyingErrors.first.map { cause in Self(cause) } ?? .transport(failure)
+            default: .transport(error)
+            }
     }
 }
-
-extension JSONRPCError { static func combined(_ primary: Self, _ cleanup: Self) -> Self { Self(.aggregate(AggregateError(first: primary, remaining: [cleanup]))) } }

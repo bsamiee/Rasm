@@ -89,7 +89,7 @@ extension Installation {
                 continuation.finish()
             }
             _ = await started == true ? gathering.next(isolation: #isolation) : nil
-            let initialFailures: [Listing.Unreadable] = started == false ? [Listing.Unreadable(url: nil, failure: .init(.refused))] : []
+            let initialFailures: [Listing.Unreadable] = started == false ? [Listing.Unreadable(url: nil, failure: .refused)] : []
             let changes = merge(
                 updates.map { _ in (filesChanged: false, failures: [Listing.Unreadable]()) }, launches.map { _ in (filesChanged: false, failures: [Listing.Unreadable]()) },
                 files.results().compactMap { delivery -> (filesChanged: Bool, failures: [Listing.Unreadable])? in
@@ -101,7 +101,7 @@ extension Installation {
                     }): (true, [])
                     case .success(.fresh), .success(.resumed): (true, [])
                     case .success(.events): nil
-                    case .failure(let failure): (true, [Listing.Unreadable(url: nil, failure: ApplicationError(.file(failure)))])
+                    case .failure(let failure): (true, [Listing.Unreadable(url: nil, failure: ApplicationError.file(failure))])
                     }
                 })
             let initial = roots.isEmpty ? [(filesChanged: true, failures: [Listing.Unreadable]())] : []
@@ -172,7 +172,7 @@ extension Installation {
                             }
                         }
                     })
-            case nil: return [.failure(Listing.Unreadable(url: root, failure: .init(.refused)))]
+            case nil: return [.failure(Listing.Unreadable(url: root, failure: .refused))]
             }
         }
     }
@@ -187,7 +187,7 @@ extension Installation {
         let matched = listing.installations.filter { installation in installation.matches(predicate) }
         return switch matched.first {
         case .some: Listing(installations: matched, unreadable: listing.unreadable)
-        case nil: throw .init(.unmatched(SearchError(subject: "application opening \(subject)", candidates: listing.installations.map(\.name))))
+        case nil: throw .unmatched(SearchError(subject: "application opening \(subject)", candidates: listing.installations.map(\.name)))
         }
     }
 

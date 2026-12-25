@@ -55,6 +55,6 @@ struct PowerSourcesTests {
 
     @Test func namesTheFieldASourceLacks() {
         let failure = #expect(throws: HostError.self) { try read([battery.filter { field in field.key != kIOPSNameKey }], providing: kIOPMACPowerKey, seconds: kIOPSTimeRemainingUnlimited) }
-        expectNoDifference(failure?.reason, .absent(.powerSourceField(kIOPSNameKey)))
+        expectNoDifference(failure, .absent(.powerSourceField(kIOPSNameKey)))
     }
 }

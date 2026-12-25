@@ -1,5 +1,5 @@
 internal import Algorithms
-public import Encoding
+internal import Encoding
 public import OrderedCollections
 internal import simd
 
@@ -308,8 +308,8 @@ public enum VerificationFinding: Equatable, Hashable, Sendable {
     }
 }
 
-extension VerificationFinding: ErrorFactFormattable {
-    public func formattedFact() -> String? {
+extension VerificationFinding: CustomStringConvertible {
+    public var description: String {
         switch self {
         case .contrast(let mode, let target, let backdrop, let algorithm, let measured, let minimum):
             ([mode.rawValue, target.description, "on"] + backdrop.map(\.rawValue) + [algorithm.rawValue, "\(measured)", "below", "\(minimum)"]).joined(separator: " ")
@@ -524,7 +524,7 @@ public struct SolvedColorScheme: Equatable, Hashable, Sendable {
 
     private func validated() throws(ColorError) -> Self {
         switch verificationFindings().min(by: { lhs, rhs in lhs.ratio < rhs.ratio }) {
-        case let worst?: throw ColorError(.unverified(worst))
+        case let worst?: throw ColorError.unverified(worst)
         case nil: self
         }
     }

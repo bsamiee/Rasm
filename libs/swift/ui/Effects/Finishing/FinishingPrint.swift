@@ -211,7 +211,7 @@ public struct FinishingWatercolor: ComputeEffect {
         try RenderingError.require(edgeRange.lowerBound >= 0 && edgeRange.upperBound.isFinite && edgeRange.lowerBound < edgeRange.upperBound && paperAngle.radians.isFinite, .parameters)
         switch regions?.pixelFormat {
         case .r8Uint, .r16Uint, .r32Uint, nil: ()
-        case let format?: throw .init(.unmet(.pixelFormat(format)))
+        case let format?: throw .unmet(.pixelFormat(format))
         }
         self.paperHeight = paperHeight
         self.regions = regions

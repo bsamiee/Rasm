@@ -103,8 +103,8 @@ public struct ViewportVisibility: Sendable {
         let (pipeline, prior, previousCamera, weight): (any MTLComputePipelineState, [any MTLTexture], ViewportCamera, Float) =
             switch history {
             case .reset: (historyReset, [], camera, 1)
-            case .resting(let previous, _, _) where previous.pixelFormat != .rgba32Float: throw RenderingError(.unmet(.pixelFormat(previous.pixelFormat)))
-            case .resting where target.pixelFormat != .rgba32Float: throw RenderingError(.unmet(.pixelFormat(target.pixelFormat)))
+            case .resting(let previous, _, _) where previous.pixelFormat != .rgba32Float: throw RenderingError.unmet(.pixelFormat(previous.pixelFormat))
+            case .resting where target.pixelFormat != .rgba32Float: throw RenderingError.unmet(.pixelFormat(target.pixelFormat))
             case .resting(let previous, let previousPositions, let samples): (historyResting, [previous, previousPositions], camera, 1 / (1 + Float(samples)))
             case .moving(let previous, let previousPositions, let oldCamera, let weight): (historyMoving, [previous, previousPositions], oldCamera, min(max(0, weight), 1))
             }

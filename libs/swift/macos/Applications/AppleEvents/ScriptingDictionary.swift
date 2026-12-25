@@ -3,7 +3,7 @@ internal import Carbon.OpenScripting
 public import CasePaths
 internal import CasePathsCore
 public import CoreServices.AE
-public import Encoding
+internal import Encoding
 internal import Files
 public import Foundation
 internal import OrderedCollections
@@ -241,7 +241,7 @@ public struct ScriptingDictionary: Encodable, Sendable {
         let root: XMLElement =
             switch document.rootElement() {
             case let root? where root.dictionaryKind == .dictionary: root
-            case .some, nil: throw .init(.invalidDefinition)
+            case .some, nil: throw .invalidDefinition
             }
         let dictionaries: [[XMLElement]] = sequence(first: [root]) { (level: [XMLElement]) -> [XMLElement]? in level.flatMap { dictionary in dictionary.elements(.dictionary) } }.prefix { level in
             !level.isEmpty
@@ -325,7 +325,7 @@ extension ScriptingDictionary {
         try await NSAppleEventDescriptor.send(.event(class: AEEventClass(kASAppleScriptSuite), id: getScriptingDefinitionEventID, target: target), within: deadline) { reply throws(ApplicationError) in
             switch reply.coerce(toDescriptorType: DescType(typeUTF8Text)) {
             case let text? where !text.data.isEmpty: text.data
-            case .some, nil: throw .init(.invalidDefinition)
+            case .some, nil: throw .invalidDefinition
             }
         }
     }
@@ -338,22 +338,21 @@ extension ScriptingDictionary {
             return switch status {
             case noErr: definition
             case OSStatus(resNotFound): nil
-            case let status: throw .init(.osa(AppleEventStatus(status)))
+            case let status: throw .osa(AppleEventStatus(status))
             }
         }
     }
 
     // --- [TERMS]
 
-    static func resolve(_ name: String, in scopes: [Scope]) -> Result<Term, AggregateError<ApplicationError>> {
+    static func resolve(_ name: String, in scopes: [Scope]) -> Result<Term, ApplicationError> {
         let named = scopes.firstNonNil { scope in scope.byName[name] } ?? []
         let code = FourCharCode(codeString: name)
         let terms = named.isEmpty ? code.flatMap { code in scopes.firstNonNil { scope in scope.byCode[code] } } ?? [] : named
         let matches = named.isEmpty ? [code].compactMap(\.self) : OrderedSet(named.map(\.code)).elements
-        let resolved = SearchError.single(matches, subject: "term", query: name, candidates: OrderedSet(scopes.flatMap(\.visibleNames)).elements, named: \.codeString).map { code in
+        return SearchError.single(matches, subject: "term", query: name, candidates: OrderedSet(scopes.flatMap(\.visibleNames)).elements, named: \.codeString).map { code in
             Term(name: name, code: code, types: Set(terms.flatMap(\.types)), isList: terms.contains(where: \.isList))
-        }
-        return AggregateError.lift(resolved) { miss in ApplicationError(.unmatched(miss)) }
+        }.mapError(ApplicationError.unmatched)
     }
 
     static func name(of code: FourCharCode, in scopes: [Scope]) -> String {
@@ -382,7 +381,7 @@ extension ScriptingDictionary {
 
     // --- [COMMANDS]
 
-    public func command(_ query: Command.Query, taking arguments: Set<String> = []) -> Result<Command, AggregateError<ApplicationError>> {
+    public func command(_ query: Command.Query, taking arguments: Set<String> = []) throws(ApplicationError) -> Command {
         let (named, kind, text): ([[Command]], String, String?) =
             switch query {
             case .name(let name): ([Command.language, commands].map { $0.filter { command in command.name == name || command.synonyms.contains(name) } }, "command", query.description)
@@ -400,31 +399,26 @@ extension ScriptingDictionary {
         }
         let found: [Command] = named.lazy.map { tier in tier.filter(takes) }.first { taking in !taking.isEmpty } ?? []
         let subject = arguments.isEmpty ? kind : "\(kind) (\(arguments.sorted().joined(separator: ", ")))"
-        return AggregateError.lift(
-            SearchError.single(
-                found, subject: subject, query: text,
-                candidates: named.joined().isEmpty
-                    ? OrderedSet((Command.language + commands).filter { command in takes(command) && !command.isHidden }.map(\.name)).elements
-                    : Scope(named.joined().flatMap(\.parameters)).visibleNames, named: \.code.codeString)
-        ) { miss in ApplicationError(.unmatched(miss)) }
+        return try SearchError.single(
+            found, subject: subject, query: text,
+            candidates: named.joined().isEmpty
+                ? OrderedSet((Command.language + commands).filter { command in takes(command) && !command.isHidden }.map(\.name)).elements : Scope(named.joined().flatMap(\.parameters)).visibleNames,
+            named: \.code.codeString
+        ).mapError(ApplicationError.unmatched).get()
     }
 
     public func send(
         _ query: Command.Query, arguments: [String: AppleEventValue], target: sending NSAppleEventDescriptor, within deadline: Duration? = nil, activation: Activation = .preserveForeground
-    ) async throws(AggregateError<ApplicationError>) -> AppleEventValue {
-        try await send(command(query, taking: Set(arguments.keys)).get(), arguments: arguments, target: target, within: deadline, activation: activation)
-    }
+    ) async throws(ApplicationError) -> AppleEventValue { try await send(command(query, taking: Set(arguments.keys)), arguments: arguments, target: target, within: deadline, activation: activation) }
 
     public func send(
         _ resolved: Command, arguments: [String: AppleEventValue], target: sending NSAppleEventDescriptor, within deadline: Duration? = nil, activation: Activation = .preserveForeground
-    ) async throws(AggregateError<ApplicationError>) -> AppleEventValue {
+    ) async throws(ApplicationError) -> AppleEventValue {
         let scopes = [Scope(resolved.parameters)]
-        let parameters: [(AEKeyword, NSAppleEventDescriptor)] = try AggregateError.traverse(arguments.sorted { left, right in left.key < right.key }) { key, value in
-            Result { () throws(AggregateError<ApplicationError>) in
-                let term = try Self.resolve(key, in: scopes).get()
-                return (term.code, try value.descriptor(as: term.types, in: self))
-            }
-        }.get()
+        let parameters: [(AEKeyword, NSAppleEventDescriptor)] = try arguments.sorted { left, right in left.key < right.key }.mapCollectingErrors { key, value throws(ApplicationError) in
+            let term = try Self.resolve(key, in: scopes).get()
+            return (term.code, try value.descriptor(as: term.types, in: self))
+        }
         let event = NSAppleEventDescriptor.event(class: resolved.eventClass, id: resolved.eventID, target: target, parameters: parameters, attributes: [(AEKeyword(keySubjectAttr), .null())])
         let direct = event.paramDescriptor(forKeyword: AEKeyword(keyDirectObject))
         let permitted =
@@ -432,19 +426,17 @@ extension ScriptingDictionary {
             case (.preserveForeground, AEEventClass(kAEMiscStandards), AEEventID(kAEActivate), _, _),
                 (.preserveForeground, AEEventClass(kAECoreSuite), AEEventID(kAESetData), FourCharCode(formPropertyID), FourCharCode(pIsFrontProcess)),
                 (.preserveForeground, AEEventClass(kAECoreSuite), AEEventID(kAESetData), FourCharCode(formPropertyID), FourCharCode(pProperties))
-            where event.paramDescriptor(forKeyword: AEKeyword(keyAEData))?.forKeyword(FourCharCode(pIsFrontProcess)) != nil: throw AggregateError(first: ApplicationError(.activating))
+            where event.paramDescriptor(forKeyword: AEKeyword(keyAEData))?.forKeyword(FourCharCode(pIsFrontProcess)) != nil: throw .activating
             default: event
             }
-        do throws(ApplicationError) {
-            return try await NSAppleEventDescriptor.send(
-                permitted, within: deadline,
-                formatOffending: { object in
-                    switch Result(catching: { try JSONEncoder(outputFormatting: .withoutEscapingSlashes, dateEncodingStrategy: .fractionalISO8601).encode(AppleEventValue(object, in: self)) }) {
-                    case .success(let data): String(validating: data, as: UTF8.self)
-                    case .failure(let error): error.localizedDescription
-                    }
-                }, reading: { reply in AppleEventValue(reply, in: self) })
-        } catch { throw AggregateError(first: error) }
+        return try await NSAppleEventDescriptor.send(
+            permitted, within: deadline,
+            formatOffending: { object in
+                switch Result(catching: { try JSONEncoder(outputFormatting: .withoutEscapingSlashes, dateEncodingStrategy: .fractionalISO8601).encode(AppleEventValue(object, in: self)) }) {
+                case .success(let data): String(validating: data, as: UTF8.self)
+                case .failure(let error): error.localizedDescription
+                }
+            }, reading: { reply in AppleEventValue(reply, in: self) })
     }
 }
 

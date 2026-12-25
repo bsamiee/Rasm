@@ -49,29 +49,27 @@ package enum ProcessSampler: Sendable {
     }
 
     package static func sample(_ process: ProcessInstance, for duration: Duration, in directory: URL? = nil, configuration: Configuration = .init()) async throws(HostingError) -> URL {
-        let absence = HostingError(.system(.noSuchProcess))
+        let absence = HostingError.system(.noSuchProcess)
         switch Result(catching: { () throws(Errno) in try process.presence() }) {
         case .success(.living):
             let reports = directory ?? self.directory(for: process, configuration: configuration)
             let report = reports.appending(component: "\(Date.now.formatted(.iso8601)).\(configuration.fileExtension)")
             try HostingError.catching(at: reports) { try FileManager.default.createDirectory(at: reports, withIntermediateDirectories: true) }
-            try await HostingError.catching(
-                as: { (error: ProcessError) in process.hasExited ? .system(.noSuchProcess) : .process(error) },
-                { () async throws(ProcessError) -> Void in
-                    try await Subprocess.Configuration(
-                        executable: .name(configuration.executableName),
-                        arguments: [String(process.pid), String(max(1, Int((duration / .seconds(1)).rounded(.up)))), "-mayDie", "-file", report.path(percentEncoded: false)]
-                    ).output(.discarded, errorLimit: configuration.errorByteLimit)
-                })
+            _ = try await HostingError.catching(
+                await Subprocess.Configuration(
+                    executable: .name(configuration.executableName),
+                    arguments: [String(process.pid), String(max(1, Int((duration / .seconds(1)).rounded(.up)))), "-mayDie", "-file", report.path(percentEncoded: false)]
+                ).output(.discarded, errorLimit: configuration.errorByteLimit)
+            ) { error in process.hasExited ? .system(.noSuchProcess) : .process(error) }
             return switch Result(catching: { () throws(Errno) in try ProcessInstance(of: process.pid) }) {
             case .success(let current) where current != process:
                 try HostingError.catching(at: report) { try FileManager.default.removeItem(at: report) }
                 throw absence
             case .success, .failure(.noSuchProcess): report
-            case .failure(let code): throw HostingError(.system(code))
+            case .failure(let code): throw HostingError.system(code)
             }
         case .success(.zombie), .success(.gone), .success(.replaced), .failure(.noSuchProcess): throw absence
-        case .failure(let code): throw HostingError(.system(code))
+        case .failure(let code): throw HostingError.system(code)
         }
     }
 }

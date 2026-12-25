@@ -14,7 +14,7 @@ struct DisplayTests {
         expectNoDifference(status.errorCode, Int(CGError.cannotComplete.rawValue))
         expectNoDifference(status.name, "kCGErrorCannotComplete")
 
-        let error = DesktopError(.graphics(.activeDisplays, status)) as NSError
+        let error = DesktopError.graphics(.activeDisplays, status) as NSError
         expectNoDifference(error.userInfo[NSUnderlyingErrorKey] as? GraphicsStatus, status)
     }
 

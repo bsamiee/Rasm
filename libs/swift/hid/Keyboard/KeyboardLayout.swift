@@ -253,7 +253,7 @@ public struct KeyboardLayout: Sendable {
 
     @MainActor public static var reservedShortcuts: Set<SystemShortcut> {
         get throws(KeyboardError) {
-            let listed = try unsafe KeyboardError.checking(as: KeyboardError.Reason.symbolicHotKeys) { (listed: inout Unmanaged<CFArray>?) -> OSStatus in unsafe CopySymbolicHotKeys(&listed) }
+            let listed = try unsafe KeyboardError.checking(as: KeyboardError.symbolicHotKeys) { (listed: inout Unmanaged<CFArray>?) -> OSStatus in unsafe CopySymbolicHotKeys(&listed) }
             let entries = unsafe listed.takeRetainedValue() as [AnyObject]
             return try Set(
                 entries.filter { (entry: AnyObject) -> Bool in (entry as? [String: Any])?[kHISymbolicHotKeyEnabled] as? Bool != false }.map {
@@ -262,7 +262,7 @@ public struct KeyboardLayout: Sendable {
                     return switch (fields?[kHISymbolicHotKeyEnabled] as? Bool, fields?[kHISymbolicHotKeyCode] as? CGKeyCode, fields?[kHISymbolicHotKeyModifiers] as? Int) {
                     case (_?, let code?, let modifiers?): SystemShortcut(keyCode: code, modifierMask: ModifierMask(carbonModifiers: modifiers))
                     case (nil, _, _), (_, nil, _), (_, _, nil):
-                        throw .init(.corruptSymbolicHotKeys(DecodingError.typeMismatch([String: Any].self, DecodingError.Context(codingPath: [], debugDescription: String(describing: entry)))))
+                        throw .corruptSymbolicHotKeys(DecodingError.typeMismatch([String: Any].self, DecodingError.Context(codingPath: [], debugDescription: String(describing: entry))))
                     }
                 })
         }
@@ -330,7 +330,7 @@ public struct KeyboardLayout: Sendable {
     public func translate(_ keyCode: CGKeyCode, modifiers: ModifierMask = [], after deadKey: DeadKey? = nil) throws(KeyboardError) -> Translation? {
         let (key, state) = Self.translationInput(for: keyCode, modifiers: modifiers.layoutState, using: commandPositions, tables: modifierTables, fallback: defaultModifierTable)
         return switch (key < keyCount, deadKey == nil || deadKey?.map == map) {
-        case (_, false): throw .init(.mismatchedDeadKey)
+        case (_, false): throw .mismatchedDeadKey
         case (false, true): nil
         case (true, true):
             try unsafe Self.withLayout(map.data) { layout in unsafe Self.read(layout, key: key, modifiers: state, keyboardType: keyboardType, capacity: outputCapacity, after: deadKey?.state) }.map {
@@ -368,8 +368,8 @@ public struct KeyboardLayout: Sendable {
             let stateID = UInt16(truncatingIfNeeded: next)
             return switch status {
             case noErr where (0...units.count).contains(length): .success((unsafe String(decoding: units.prefix(length), as: UTF16.self), stateID == 0 ? nil : next))
-            case noErr: .failure(.init(.translation(key, OSStatus(paramErr))))
-            default: .failure(.init(.translation(key, status)))
+            case noErr: .failure(.translation(key, OSStatus(paramErr)))
+            default: .failure(.translation(key, status))
             }
         }
     }
@@ -399,7 +399,7 @@ public struct KeyboardLayout: Sendable {
         let (input, data) =
             switch candidate {
             case let candidate?: candidate
-            case nil: throw KeyboardError(.noInputSource)
+            case nil: throw KeyboardError.noInputSource
             }
         let selected = unsafe TISCopyCurrentKeyboardInputSource()?.takeRetainedValue()
         let identity = input.identity
@@ -407,8 +407,7 @@ public struct KeyboardLayout: Sendable {
         var layout: Self =
             switch cache[key] {
             case let cached?: cached
-            case nil:
-                try KeyboardError.catching(as: { (error: DecodingError) in .corruptLayout(identity?.id, error) }, { () throws(DecodingError) in try Self(data: data, keyboardType: keyboardType) })
+            case nil: try KeyboardError.catching(Self(data: data, keyboardType: keyboardType)) { (error: DecodingError) in .corruptLayout(identity?.id, error) }
             }
         cache[key] = layout
         layout.selectedSource = selected?.identity
@@ -429,7 +428,7 @@ public struct KeyboardLayout: Sendable {
                 let update: Result<Self, KeyboardError>? =
                     switch (previous, next) {
                     case (.success(let old), .success(let new)) where old.map == new.map && old.selectedSource == new.selectedSource && old.backingSource == new.backingSource: nil
-                    case (.failure(let old), .failure(let new)) where old.reason.wireCase == new.reason.wireCase: nil
+                    case (.failure(let old), .failure(let new)) where old == new: nil
                     default: next
                     }
                 previous = next

@@ -147,7 +147,7 @@ public enum ImageScope: Sendable {
             switch target.pixelFormat {
             case .rgba32Uint: "histogram_integer_counts"
             case .rgba32Float: "histogram_counts"
-            default: throw RenderingError(.unmet(.pixelFormat(target.pixelFormat)))
+            default: throw RenderingError.unmet(.pixelFormat(target.pixelFormat))
             }
         let (reference, origin) = exposure ?? (1, 0)
         let floor = reference * exp2(origin)

@@ -26,7 +26,7 @@ extension Installation {
         configuration.allowsRunningApplicationSubstitution = false
         let existing = try runningInstances
         let reusesInstance = !configuration.createsNewApplicationInstance && !existing.isEmpty
-        switch reusesInstance && (!configuration.arguments.isEmpty || !configuration.environment.isEmpty) ? ApplicationError(.alreadyRunning) : nil {
+        switch reusesInstance && (!configuration.arguments.isEmpty || !configuration.environment.isEmpty) ? ApplicationError.alreadyRunning : nil {
         case let conflict?: throw conflict
         case nil: ()
         }
@@ -57,7 +57,7 @@ extension Installation {
         let launched: RunningApplication =
             switch Result(catching: { () throws(ApplicationError) in try RunningApplication(opened) }) {
             case .success(let launched): launched
-            case .failure(let failure) where failure.reason == .notRunning:
+            case .failure(let failure) where failure == .notRunning:
                 switch try runningInstances.filter({ candidate in !configuration.createsNewApplicationInstance || !existing.contains { prior in prior.process == candidate.process } }).max(by: {
                     first, second in first.process.started < second.process.started
                 }) {

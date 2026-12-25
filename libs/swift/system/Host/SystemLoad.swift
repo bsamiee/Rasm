@@ -100,7 +100,7 @@ extension SystemLoad {
         var averages = [Double](repeating: 0, count: SIMD3<Double>.scalarCount)
         switch unsafe Int(getloadavg(&averages, Int32(averages.count))) {
         case averages.count: ()
-        case let sampled: throw .init(.size(.loadAverage, expected: averages.count, read: sampled))
+        case let sampled: throw .size(.loadAverage, expected: averages.count, read: sampled)
         }
         try self.init(
             processors: processors, vmStatistics: vmStatistics, swapUsage: Sysctl("vm.swapusage").value(), memoryFreePercentage: Int(Sysctl("kern.memorystatus_level").value(as: UInt32.self)),
@@ -123,10 +123,10 @@ extension SystemLoad {
                 processors = unsafe UnsafeRawBufferPointer(start: loads, count: bytes).withMemoryRebound(to: processor_cpu_load_info.self) { cpus in
                     unsafe cpus.map { cpu in SIMD4(cpu.cpu_ticks.0, cpu.cpu_ticks.1, cpu.cpu_ticks.2, cpu.cpu_ticks.3) }
                 }
-            default: throw HostError(.size(.processorLoad, expected: expected, read: Int(words)))
+            default: throw HostError.size(.processorLoad, expected: expected, read: Int(words))
             }
-        case (KERN_SUCCESS, nil): throw HostError(.absent(.processorLoad))
-        default: throw HostError(.mach(.processorLoad, MachStatus(loaded)))
+        case (KERN_SUCCESS, nil): throw HostError.absent(.processorLoad)
+        default: throw HostError.mach(.processorLoad, MachStatus(loaded))
         }
         let capacity: Int = MemoryLayout<vm_statistics64>.size / MemoryLayout<integer_t>.stride
         var vmStatistics = vm_statistics64()
@@ -137,8 +137,8 @@ extension SystemLoad {
         let filled = Int(count) * MemoryLayout<integer_t>.stride
         return switch (read, filled) {
         case (KERN_SUCCESS, MemoryLayout<vm_statistics64>.size): (processors, vmStatistics)
-        case (KERN_SUCCESS, _): throw HostError(.size(.vmStatistics, expected: MemoryLayout<vm_statistics64>.size, read: filled))
-        default: throw HostError(.mach(.vmStatistics, MachStatus(read)))
+        case (KERN_SUCCESS, _): throw HostError.size(.vmStatistics, expected: MemoryLayout<vm_statistics64>.size, read: filled)
+        default: throw HostError.mach(.vmStatistics, MachStatus(read))
         }
     }
 }

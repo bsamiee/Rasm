@@ -478,11 +478,11 @@ public enum GlyphVisualization: Sendable {
                     let pixels = unsafe Array(UnsafeBufferPointer(start: data.assumingMemoryBound(to: UInt32.self), count: Int(width) * Int(height)))
                     let local = SIMD4(Float(area.minX / scale), Float(area.minY / scale), Float(area.width / scale), Float(area.height / scale))
                     return Bitmap(bounds: local, size: SIMD2(width, height), pixels: pixels)
-                case nil: throw .init(.unavailable(.bitmapContext(width: Int(width), height: Int(height))))
+                case nil: throw .unavailable(.bitmapContext(width: Int(width), height: Int(height)))
                 }
-            case nil: throw .init(.unavailable(.bitmapContext(width: Int(width), height: Int(height))))
+            case nil: throw .unavailable(.bitmapContext(width: Int(width), height: Int(height)))
             }
-        default: throw .init(.unmet(.parameters))
+        default: throw .unmet(.parameters)
         }
     }
 

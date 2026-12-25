@@ -19,7 +19,7 @@ public enum Transport: Sendable {
     ) async throws(JSONRPCError) -> (status: TerminationStatus?, value: Value) {
         switch self {
         case .standardStreams:
-            let output = try JSONRPCError.catching(as: JSONRPCError.Reason.system) { () throws(Errno) in try Descriptor(duplicating: .standardOutput) }
+            let output = try JSONRPCError.catching { try Descriptor(duplicating: .standardOutput) }
             return (nil, try await output.withPeer(reading: .standardInput, maxLineBytes: maxLineBytes, body))
         case .socket(let url):
             let socket = try await Socket.connect(to: url, allowedUser: allowedUser)
@@ -58,25 +58,23 @@ final class Descriptor: Sendable {
 
     func withPeer<Value: Sendable>(reading input: FileDescriptor, maxLineBytes: Int, _ body: @Sendable (Peer) async throws(JSONRPCError) -> Value) async throws(JSONRPCError) -> Value {
         let queue = DispatchQueue(label: String(reflecting: Self.self))
-        _ = try JSONRPCError.catching(as: JSONRPCError.Reason.system) { () throws(Errno) in try fileCall { Darwin.fcntl(descriptor.rawValue, F_SETNOSIGPIPE, 1) } }
+        _ = try JSONRPCError.catching { try fileCall { Darwin.fcntl(descriptor.rawValue, F_SETNOSIGPIPE, 1) } }
         let released = Deferred<Int32, Never>()
         let output = DispatchIO(type: .stream, fileDescriptor: descriptor.rawValue, queue: queue) { [self] error in withExtendedLifetime(self) { _ = released.resolve(error) } }
-        return try await AggregateError<JSONRPCError>.withCleanup(
+        return try await JSONRPCError.withCleanup(
             { () async throws(JSONRPCError) in
                 try await body(
                     Peer(
                         lines: JSONLines.chunks(input.chunks(queue: queue), maxBytes: maxLineBytes),
-                        write: { line throws(JSONRPCError) in
-                            try await JSONRPCError.catching(as: { code in Task.isCancelled ? .cancelled : .system(code) }) { () async throws(Errno) in try await output.write(line, on: queue) }
-                        }))
+                        write: { line throws(JSONRPCError) in try await JSONRPCError.catching(await output.write(line, on: queue)) { code in Task.isCancelled ? .cancelled : .system(code) } }))
             },
             cleanup: { () async throws(JSONRPCError) in
                 output.close(flags: .stop)
                 switch await released.outcome() {
-                case .success(let error)? where error != 0: throw JSONRPCError(.system(Errno(rawValue: error)))
+                case .success(let error)? where error != 0: throw JSONRPCError.system(Errno(rawValue: error))
                 case .success, nil: ()
                 }
-            }, combine: JSONRPCError.combined)
+            })
     }
 }
 

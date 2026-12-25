@@ -199,10 +199,7 @@ internal import os
     private func deleteOrphans() async {
         do throws(AccountError) {
             let directory = locations.accountsDirectory
-            let entries =
-                try AccountError.catching(as: AccountError.Reason.file) { () throws(FileError) in
-                    try FileError.ifPresent(directory) { try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: []) }
-                } ?? []
+            let entries = try AccountError.catching { try FileError.ifPresent(directory) { try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: []) } } ?? []
             let orphans = Set(entries.compactMap { UUID(uuidString: $0.lastPathComponent) }).subtracting(accounts.map(\.id))
             try await orphans.async.forEach { id async throws(AccountError) in
                 let released = await Provider.allCases.concurrentMap { provider in
@@ -334,7 +331,7 @@ internal import os
                         case (token, store) where model.signIn == nil && accounts[id: id] === model && !Task.isCancelled:
                             do throws(AccountError) {
                                 try await relaunching(turn) { () async throws(AccountError) in
-                                    do throws(AccountError) { try await self.switchLocked(to: model, turn: turn) } catch where error.cause.reason.is(\.activeAccountChanged) {
+                                    do throws(AccountError) { try await self.switchLocked(to: model, turn: turn) } catch where error.cause.is(\.activeAccountChanged) {
                                         await self.readActiveLocked(turn)
                                         try await self.switchLocked(to: model, turn: turn)
                                     }
@@ -354,7 +351,7 @@ internal import os
     }
 
     private func switchLocked(to model: AccountModel, turn: ProviderTurn) async throws(AccountError) {
-        try AccountError.catching { try Task.checkCancellation() }
+        try AccountError.checkCancellation()
         try model.update(await turn.client.activate(model.account, outgoing: active(turn.provider)?.account))
         clearFailure(for: model)
         select(model, provider: turn.provider)
@@ -393,14 +390,14 @@ internal import os
             select(selected, provider: turn.provider)
             unreadProviders.remove(turn.provider)
             switch (selected, login?.signIn) {
-            case (let selected?, let cause?): record(AccountError(.signInRequired(turn.provider, cause)), of: .refresh, for: selected)
+            case (let selected?, let cause?): record(AccountError.signInRequired(turn.provider, cause), of: .refresh, for: selected)
             case (let selected?, nil) where selected.signIn != nil && login?.isNew == true: launchUsage(selected)
             default: break
             }
             [previous].compactMap(\.self).filter { previous in previous !== selected }.forEach(launchUsage)
             refresh([previous, selected].compactMap(\.self))
         } catch {
-            switch error.cause.reason {
+            switch error.cause {
             case .cancelled: break
             default:
                 unreadProviders.insert(turn.provider)
@@ -492,7 +489,7 @@ internal import os
                 }
                 switch connected {
                 case let connected?: return try connected.get()
-                case nil: throw AccountError(.cancelled)
+                case nil: throw AccountError.cancelled
                 }
             }
             await releaseStore(storeID, provider: provider)
@@ -560,7 +557,7 @@ internal import os
                 await withUrgentTurn(model.provider, for: model) { turn in
                     await readActiveLocked(turn)
                     do throws(AccountError) {
-                        try AccountError.catching { try Task.checkCancellation() }
+                        try AccountError.checkCancellation()
                         try await turn.client.signOut(model.account, from: model.loginStore)
                         try await withTaskCancellationShield { () async throws(AccountError) in try await deletePrivateStore(id, provider: turn.provider) }
                         accounts[id: id] = nil
@@ -635,11 +632,11 @@ internal import os
             }
             logger.debug("account usage read", metadata: model.account.metadata())
         } catch {
-            switch error.cause.reason {
+            switch error.cause {
             case .activeAccountChanged, .unmanagedActiveLogin: await withTurn(model.provider) { turn in await readActiveLocked(turn) }
             default: break
             }
-            switch error.cause.reason {
+            switch error.cause {
             case .cancelled: break
             case .activeAccountChanged where !model.isActive, .unmanagedActiveLogin where !model.isActive: break
             default:
@@ -803,11 +800,11 @@ internal import os
     @discardableResult private func save(installing account: AccountModel? = nil) async -> Result<Void, AccountError> {
         let file = locations.accountsFile
         switch storageState {
-        case .loading, .unavailable: return .failure(AccountError(.cancelled))
+        case .loading, .unavailable: return .failure(AccountError.cancelled)
         case .available:
             return await withTaskCancellationShield {
                 do throws(AccountError) {
-                    try await writes.withLock(for: file, cancelled: AccountError(.cancelled)) { () async throws(AccountError) in
+                    try await writes.withLock(for: file, cancelled: AccountError.cancelled) { () async throws(AccountError) in
                         let snapshot = account.map(inserting) ?? accounts
                         let records = try AccountError.catching { try encoder.encode(Records(records: snapshot, directory: recordedDirectory)) }
                         switch savedRecords {
@@ -834,8 +831,8 @@ internal import os
     // --- [FAILURES]
 
     private func record(_ error: AccountError, of operation: AccountOperation, for model: AccountModel) {
-        switch error.reason {
-        case _ where error.isCancellation && !error.reason.is(\.cleanup): return
+        switch error {
+        case .cancelled: return
         default: break
         }
         let failure = FailureRecord(operation: operation, cause: error, after: model.failure)

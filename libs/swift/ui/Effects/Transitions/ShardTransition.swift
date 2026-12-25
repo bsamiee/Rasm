@@ -31,15 +31,15 @@ public struct ShardTransition: Equatable, Sendable {
             try RenderingError.require(output.storageMode != .memoryless, .storageMode(output.storageMode))
             try RenderingError.require(output.usage.isEmpty || output.usage.contains(.renderTarget), .textureUsage(output.usage))
             switch textures.first(where: { input in input.textureType != .type2D }) {
-            case let invalid?: throw .init(.unmet(.textureType(invalid.textureType)))
+            case let invalid?: throw .unmet(.textureType(invalid.textureType))
             case nil: ()
             }
             switch textures.first(where: { input in input.storageMode == .memoryless }) {
-            case let invalid?: throw .init(.unmet(.storageMode(invalid.storageMode)))
+            case let invalid?: throw .unmet(.storageMode(invalid.storageMode))
             case nil: ()
             }
             switch textures.first(where: { input in input.isFramebufferOnly || (!input.usage.isEmpty && !input.usage.contains(.shaderRead)) }) {
-            case let invalid?: throw .init(.unmet(.textureUsage(invalid.usage)))
+            case let invalid?: throw .unmet(.textureUsage(invalid.usage))
             case nil: ()
             }
             try RenderingError.require(!textures.contains { input in StorageIdentity.overlaps(input, output) }, .disjointStorage)

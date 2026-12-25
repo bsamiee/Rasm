@@ -144,7 +144,7 @@ extension ActionStep {
                             let proof: StepOutcome.Proof? =
                                 switch (scrolling, pending?.count, moved) {
                                 case (.writing, 0, _): .scrollLimit
-                                case (.writing, _, 0): throw .init(.readBack(nil))
+                                case (.writing, _, 0): throw .readBack(nil)
                                 case (.writing, _, _?): .value
                                 default: nil
                                 }
@@ -180,7 +180,7 @@ extension ActionStep {
         let element =
             switch element {
             case let element?: element
-            case nil: throw AutomationError(.notOpen(nearest: nil))
+            case nil: throw AutomationError.notOpen(nearest: nil)
             }
         let refusal = { (answer: AXError, refusing: AXUIElement) -> StepOutcome.Attempt in
             StepOutcome.Attempt(route: .accessibility, failure: AutomationError(answer, process: refusing.process, call: .action))
@@ -245,7 +245,7 @@ extension ActionStep {
         let sample =
             switch ActionStep.Sample.aimed(within: values.frame, at: values[.activationPoint]?.point) {
             case let sample?: sample
-            case nil: throw AutomationError(.absent)
+            case nil: throw AutomationError.absent
             }
         let alternate: AXError? =
             switch contact {
@@ -283,7 +283,7 @@ extension ActionStep {
             try zip(liveBars, barReads).map { bar, outcome throws(AutomationError) -> (AXUIElement, Double)? in
                 switch outcome {
                 case .success(let read): read.values[.value]?.number.map { value in (bar, value) }
-                case .failure(let failure) where failure.reason == .notOpen || failure.reason.isAbsent: nil
+                case .failure(let failure) where failure == .notOpen || failure.isAbsent: nil
                 case .failure(let failure): throw AutomationError(failure)
                 }
             }.compactMap(\.self)
@@ -313,7 +313,7 @@ extension ActionStep {
                 return try (visible ? placed.values[.index]?.index : nil).map { index throws(AutomationError) in
                     StepOutcome.Scrolled.Row(index: index, label: try label(of: row, read: placed, handles: read.handles, within: budget)?.text)
                 }
-            case .failure(let failure) where failure.reason == .notOpen || failure.reason.isAbsent: return nil
+            case .failure(let failure) where failure == .notOpen || failure.isAbsent: return nil
             case .failure(let failure): throw AutomationError(failure)
             }
         }.compactMap(\.self)

@@ -120,18 +120,18 @@ public struct Locator: Codable, Hashable, Sendable {
             case .label(let label):
                 switch Step.Key.label(folding: label) {
                 case let label?: label
-                case nil: throw .init(.invalidValue(.text(label)))
+                case nil: throw .invalidValue(.text(label))
                 }
             case .sole: .sole
             case .occurrence(let index) where index > 0: .offset(from: nil, by: index)
-            case .occurrence(let index): throw .init(.invalidValue(.number(Double(index))))
+            case .occurrence(let index): throw .invalidValue(.number(Double(index)))
             }
         return appending(Step(role: .element(role), key: key))
     }
 
     func appending(_ step: Step) -> Self { Self(steps: steps + CollectionOfOne(step)) }
 
-    func text() throws(AutomationError) -> String { try AutomationError.catching(as: AutomationError.Reason.encoding) { () throws(EncodingError) in try json } }
+    func text() throws(AutomationError) -> String { try AutomationError.catching(json, as: AutomationError.encoding) }
 
     public func encode(to encoder: any Encoder) throws(EncodingError) { try EncodingError.converting(self, at: encoder.codingPath) { try json.encode(to: encoder) } }
 }

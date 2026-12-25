@@ -23,7 +23,7 @@ nonisolated struct ClaudeOAuthToken: Sendable {
 
     init?(_ document: JSONDocument<Attributes>) throws(AccountError) {
         switch document.known.accessToken {
-        case nil: throw AccountError(.accessTokenMissing)
+        case nil: throw AccountError.accessTokenMissing
         case let token? where token.isEmpty || document.known.refreshToken?.isEmpty == true: return nil
         case let token?: (self.document, accessToken) = (document, token)
         }
@@ -98,13 +98,13 @@ nonisolated struct ClaudeCredentialStore: Sendable {
         let token = try oauth.flatMap(ClaudeOAuthToken.init)
         switch (token, token?.loginEnds) {
         case (nil, _) where oauth != nil: return .ended(.ended, of: try identity())
-        case (nil, _) where item?.known.keychainOverflow != nil: throw AccountError(.sealed(self.item(service)))
+        case (nil, _) where item?.known.keychainOverflow != nil: throw AccountError.sealed(self.item(service))
         case (nil, _): return .ended(.missing, of: try identity())
         case (.some, let end?) where end <= .now: return .ended(.expired(end), of: try identity())
         case (let token?, _):
             return try readAccount().map { account throws(AccountError) in
                 .held(ClaudeCredential(token: token, account: account, identity: try account.known.identity(plan: token.document.known.subscriptionType)))
-            } ?? .unidentified(AccountError(.accountEntryMissing))
+            } ?? .unidentified(AccountError.accountEntryMissing)
         }
     }
 
@@ -129,8 +129,7 @@ nonisolated struct ClaudeCredentialStore: Sendable {
         try file.deletingLastPathComponent().createDirectory()
         try await Self.runLocked([Lockfile(file.appendingPathExtension("lock").filePath)]) { () async throws(AccountError) in
             let fields = try Self.decode(JSONDocument<ClaudeAccountFile>.self, from: file)?.fields ?? [:]
-            let mode = try AccountError.catching(
-                as: { (code: Errno) in .file(FileError(.system(code, at: file.filePath))) }, { () throws(Errno) in try file.ifPresent { () throws(Errno) in try file.filePath.stat().permissions } })
+            let mode = try AccountError.catching(file.ifPresent { () throws(Errno) in try file.filePath.stat().permissions }) { code in .file(.system(code, at: file.filePath)) }
             let document = try AccountError.catching { try JSONEncoder().encode(JSONDocument(fields: fields, known: ClaudeAccountFile(oauthAccount: account, hasCompletedOnboarding: true))) }
             try await document.write(to: file, permissions: mode ?? .ownerReadWrite)
         }
@@ -186,12 +185,12 @@ nonisolated struct ClaudeCredentialStore: Sendable {
         case let held?:
             switch try await target.read() {
             case let stored? where stored == held: return (source, false)
-            case .some: throw AccountError(.keychainItemConflict(target))
+            case .some: throw AccountError.keychainItemConflict(target)
             case nil: try await target.write(held)
             }
             switch try await target.read() {
             case let stored? where stored == held: return (source, true)
-            default: throw AccountError(.keychainItemMissing(target))
+            default: throw AccountError.keychainItemMissing(target)
             }
         }
     }
@@ -203,7 +202,7 @@ nonisolated struct ClaudeCredentialStore: Sendable {
     static func withLock<Value: Sendable>(directories: [URL], _ body: @escaping @Sendable () async throws(AccountError) -> Value) async throws(AccountError) -> Value {
         let lockfiles = try Set(directories).sorted { first, second in first.path(percentEncoded: false) < second.path(percentEncoded: false) }.map { directory throws(AccountError) in
             try directory.createDirectory()
-            let canonical = try AccountError.catching(as: { (code: Errno) in .file(FileError(.system(code, at: directory.filePath))) }, { () throws(Errno) in try directory.canonical() })
+            let canonical = try AccountError.catching(directory.canonical()) { (code: Errno) in .file(FileError.system(code, at: directory.filePath)) }
             return [directory.appending(path: ".oauth_refresh.lock"), canonical.appendingPathExtension("lock")].map { url in
                 Lockfile(url.filePath, policy: .init(stale: .seconds(60), update: .seconds(5)))
             } + [Lockfile(storageWriteLockfile(in: directory).filePath, policy: .init(stale: .seconds(15)))]
@@ -212,13 +211,7 @@ nonisolated struct ClaudeCredentialStore: Sendable {
     }
 
     private static func runLocked<Value: Sendable>(_ lockfiles: [Lockfile], _ body: @escaping @Sendable () async throws(AccountError) -> Value) async throws(AccountError) -> Value {
-        let (outcome, released): (Result<Value, AccountError>, AggregateError<FileError>?)
-        do throws(AggregateError<FileError>) { (outcome, released) = try await Lockfile.withLocks(lockfiles, within: .seconds(10), body) } catch { throw .init(lockErrors: error) }
-        return switch (outcome, released) {
-        case (.success(let value), .none): value
-        case (.success, .some(let errors)): throw .init(lockErrors: errors)
-        case (.failure(let error), .none): throw error
-        case (.failure(let error), .some(let errors)): throw error.releasing(.failure(AccountError(lockErrors: errors)))
-        }
+        let (outcome, released) = try await AccountError.catching { try await Lockfile.withLocks(lockfiles, within: .seconds(10), body) }
+        return try AccountError.combine(outcome, released.map { failure in .failure(AccountError(failure)) } ?? .success(())).0
     }
 }

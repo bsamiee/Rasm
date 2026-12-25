@@ -115,7 +115,7 @@ struct ContrastSolverTests {
     @Test func unsatisfiableDistinctionReportsTypedColorError() throws {
         let failure = #expect(throws: ColorError.self) { try SolvedColorScheme.derive(distinction: 1.0) }
         let error = try #require(failure)
-        switch error.reason {
+        switch error {
         case .unverified(.contrast(_, _, _, _, let measured, let minimum)): #expect(minimum > measured)
         case .unverified(.distinction(_, _, _, let distance, let minimum)): #expect(minimum > distance)
         case .unverified(.gamut): Issue.record("Expected the infeasible distinction requirement to be reported.")

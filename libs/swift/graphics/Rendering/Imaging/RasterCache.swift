@@ -159,7 +159,7 @@ public struct RasterSnapshot: Equatable, Sendable {
             let space = colorSpace ?? CGColorSpace(name: pixelFormat == .rgba16Float || pixelFormat == .rgba32Float ? CGColorSpace.extendedLinearDisplayP3 : CGColorSpace.sRGB)
             let snapshot = Self(width: pixelWidth, height: pixelHeight, format: pixelFormat, bytesPerPixel: layout.bytes, colorSpace: space, tiles: [:])
             self = try snapshot.applying(tiles.mapValues(Patch.replace))
-        default: throw .init(.unmet(.parameters))
+        default: throw .unmet(.parameters)
         }
     }
 
@@ -199,7 +199,7 @@ public struct RasterSnapshot: Equatable, Sendable {
         let format: CIFormat =
             switch pixelFormat.bitmapFormat {
             case let format?: format
-            case nil: throw .init(.unmet(.pixelFormat(pixelFormat)))
+            case nil: throw .unmet(.pixelFormat(pixelFormat))
             }
         let size = extent(at: level)
         let (bounds, _, _) = try CGRect(x: 0, y: 0, width: size.width, height: size.height).finitePixelExtent()
@@ -301,7 +301,7 @@ public struct RasterSnapshot: Equatable, Sendable {
         case (true, true) where width == pixelWidth && height == pixelHeight && topLeftAligned.tiles.allSatisfy({ tiles[$0.key] == $0.value }): self
         case (true, true):
             Self(width: width, height: height, format: pixelFormat, bytesPerPixel: bytesPerPixel, colorSpace: colorSpace, tiles: tiles.merging(topLeftAligned.tiles) { _, incoming in incoming })
-        default: throw .init(.unmet(pixelFormat == topLeftAligned.pixelFormat ? .parameters : .pixelFormat(pixelFormat)))
+        default: throw .unmet(pixelFormat == topLeftAligned.pixelFormat ? .parameters : .pixelFormat(pixelFormat))
         }
     }
 
@@ -311,9 +311,9 @@ public struct RasterSnapshot: Equatable, Sendable {
         let count = data?.count ?? 0
         let capacity = Self.tileDimension * Self.tileDimension * bytesPerPixel
         return switch count {
-        case _ where !(0..<dimensions.width).contains(x) || !(0..<dimensions.height).contains(y): throw .init(.unmet(.region))
-        case (capacity + 1)...: throw .init(.unmet(.capacity(count, limit: capacity)))
-        case _ where !count.isMultiple(of: bytesPerPixel): throw .init(.unmet(.parameters))
+        case _ where !(0..<dimensions.width).contains(x) || !(0..<dimensions.height).contains(y): throw .unmet(.region)
+        case (capacity + 1)...: throw .unmet(.capacity(count, limit: capacity))
+        case _ where !count.isMultiple(of: bytesPerPixel): throw .unmet(.parameters)
         default: CGRect(x: 0, y: 0, width: min(Self.tileDimension, dimensions.width - x), height: min(Self.tileDimension, dimensions.height - y))
         }
     }
@@ -587,7 +587,7 @@ public final class RasterCache: Sendable {
                     filter.aspectRatio = Float(width) / Float(baseWidth) / filter.scale
                     switch filter.outputImage {
                     case let output?: scaled = output
-                    case nil: throw .init(.renderFailed(nil))
+                    case nil: throw .renderFailed(nil)
                     }
                 }
                 let target = try queue.makeTexture(width: width, height: height, role: .working)

@@ -55,7 +55,7 @@ struct HapticSoundTests {
         let oversized = try #require(oversizedSamples)
         try await player.preload(.pcm(fitting))
         let error = await #expect(throws: InterfaceError.self) { try await player.preload(.pcm(oversized)) }
-        expectNoDifference(error?.reason[case: \.soundDuration]?.0, .pcm(oversized))
+        expectNoDifference(error?[case: \.soundDuration]?.0, .pcm(oversized))
     }
 
     @Test(.temporaryFolder) func stoppingPreservesPreloadedSoundsAndCacheEvictsLeastRecentlyUsed() async throws {
@@ -72,7 +72,7 @@ struct HapticSoundTests {
         let sources = files.map(SoundSource.file)
         let zeroDuration = SoundEffectPlayer(maximumDuration: .zero)
         let oversizedFile = await #expect(throws: InterfaceError.self) { try await zeroDuration.preload(sources[0]) }
-        expectNoDifference(oversizedFile?.reason[case: \.soundDuration]?.0, sources[0])
+        expectNoDifference(oversizedFile?[case: \.soundDuration]?.0, sources[0])
         let player = SoundEffectPlayer(maximumCacheCount: 2)
         try await player.preload(sources[0])
         try await player.preload(sources[1])
@@ -85,7 +85,7 @@ struct HapticSoundTests {
         let evicted = await #expect(throws: InterfaceError.self) { try await player.preload(sources[1]) }
         await player.clearCache()
         let cleared = await #expect(throws: InterfaceError.self) { try await player.preload(sources[0]) }
-        expectNoDifference(evicted?.reason[case: \.soundFile]?.0, files[1])
-        expectNoDifference(cleared?.reason[case: \.soundFile]?.0, files[0])
+        expectNoDifference(evicted?[case: \.soundFile]?.0, files[1])
+        expectNoDifference(cleared?[case: \.soundFile]?.0, files[0])
     }
 }

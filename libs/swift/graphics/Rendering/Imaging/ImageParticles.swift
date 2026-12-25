@@ -105,7 +105,7 @@ public struct ImageParticles: Sendable {
             let variation = strata == 1 ? spread : 0
             switch depth.isFinite && variation.isFinite ? Lattice(covering: extent, layer: layer, spacing: cell, depth: (depth - variation)...(depth + variation)) : nil {
             case let window?: return window
-            case nil: throw .init(.unmet(.parameters))
+            case nil: throw .unmet(.parameters)
             }
         }
         try self.init(lattice: windows, colors: colors, shutter: shutter, quadrature: quadrature)

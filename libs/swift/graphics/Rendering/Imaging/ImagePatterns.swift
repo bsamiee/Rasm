@@ -46,7 +46,7 @@ public enum ImageAtmosphere: Sendable {
             try RenderingError.require(reads.allSatisfy { !$0.isFramebufferOnly }, .framebufferAccess)
             try RenderingError.require(reads.allSatisfy { $0.storageMode != .memoryless }, .storageMode(.memoryless))
             switch reads.first(where: { !$0.usage.isEmpty && !$0.usage.contains(.shaderRead) }) {
-            case let texture?: throw .init(.unmet(.textureUsage(texture.usage)))
+            case let texture?: throw .unmet(.textureUsage(texture.usage))
             case nil: ()
             }
             let elements = settings.stars.elements

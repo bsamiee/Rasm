@@ -41,7 +41,7 @@ public struct ImageTexture: Sendable {
             case .straight: source.premultiplyingAlpha()
             case .opaque: source.settingAlphaOne(in: source.extent)
             }
-        case nil: throw .init(.unreadableImage(nil))
+        case nil: throw .unreadableImage(nil)
         }
     }
 }
@@ -76,7 +76,7 @@ actor PixelBufferTextureCache {
             var options: [CIContextOption: Any] = [.cacheIntermediates: false, .cvMetalTextureCache: cache, .name: label]
             options[.workingColorSpace] = workingSpace.map { $0 as Any }
             return (CIContext(mtlCommandQueue: queue, options: options), PixelBufferTextureCache(cache: cache))
-        default: throw .init(.unavailable(.textureCache(status)))
+        default: throw .unavailable(.textureCache(status))
         }
     }
 
@@ -91,18 +91,18 @@ actor PixelBufferTextureCache {
                 isPlanar
                     ? (CVPixelBufferGetWidthOfPlane(pixelBuffer, planeIndex), CVPixelBufferGetHeightOfPlane(pixelBuffer, planeIndex))
                     : (CVPixelBufferGetWidth(pixelBuffer), CVPixelBufferGetHeight(pixelBuffer))
-            default: throw .init(.unmet(.parameters))
+            default: throw .unmet(.parameters)
             }
         let format = pixelFormat ?? metalFormat(for: CVPixelBufferGetPixelFormatType(pixelBuffer), plane: planeIndex) ?? fallback
         var textureHandle: CVMetalTexture?
         let status =
             switch (width, height) {
             case (1..., 1...): unsafe CVMetalTextureCacheCreateTextureFromImage(kCFAllocatorDefault, cache, pixelBuffer, nil, format, width, height, planeIndex, &textureHandle)
-            default: throw .init(.unmet(.parameters))
+            default: throw .unmet(.parameters)
             }
         switch (status, textureHandle, textureHandle.flatMap(CVMetalTextureGetTexture)) {
         case (kCVReturnSuccess, let handle?, let texture?): return (texture, handle)
-        default: throw .init(.unavailable(status == kCVReturnSuccess ? .texture(width: width, height: height) : .textureCache(status)))
+        default: throw .unavailable(status == kCVReturnSuccess ? .texture(width: width, height: height) : .textureCache(status))
         }
     }
 
@@ -119,7 +119,7 @@ final class ImageResources: Sendable {
         let queue: any MTLCommandQueue =
             switch device.makeCommandQueue() {
             case let queue?: queue
-            case nil: throw .init(.renderFailed(nil))
+            case nil: throw .renderFailed(nil)
             }
         queue.label = "\(label).Classic"
         let working = try color.colorSpace(for: .working)
@@ -197,11 +197,11 @@ public final class ImagingQueue: Sendable {
         let commandBuffer: any MTLCommandBuffer =
             switch classicQueue.makeCommandBuffer() {
             case let buffer?: buffer
-            case nil: throw .init(.renderFailed(nil))
+            case nil: throw .renderFailed(nil)
             }
         let destination = CIRenderDestination(mtlTexture: destinationTexture, commandBuffer: commandBuffer)
         try colorContract.configureDestination(destination, for: role, dithered: dithered)
-        _ = try RenderingError.bridging(as: RenderingError.Reason.renderFailed, { try ciContext.startTask(toRender: image, from: sourceBounds, to: destination, at: .zero) })
+        _ = try RenderingError.bridging(as: RenderingError.renderFailed, { try ciContext.startTask(toRender: image, from: sourceBounds, to: destination, at: .zero) })
         return commandBuffer
     }
 
@@ -211,7 +211,7 @@ public final class ImagingQueue: Sendable {
                 let result: Result<Void, RenderingError> =
                     switch completed.status {
                     case .completed: .success(())
-                    default: .failure(.init(.renderFailed(completed.error as NSError?)))
+                    default: .failure(.renderFailed(completed.error as NSError?))
                     }
                 continuation.resume(returning: result)
             }
@@ -234,13 +234,13 @@ public final class ImagingQueue: Sendable {
         filter.inputImage =
             switch measured {
             case let source?: source
-            case nil: throw RenderingError(.unmet(.region))
+            case nil: throw RenderingError.unmet(.region)
             }
         filter.displayHeadroom = headroom
         filter.preferredDynamicRange = preferredDynamicRange ?? (colorContract.dynamicRange.isExtended ? .high : .standard)
         return switch filter.outputImage {
         case let mapped?: mapped
-        case nil: throw RenderingError(.renderFailed(nil))
+        case nil: throw RenderingError.renderFailed(nil)
         }
     }
 
@@ -256,7 +256,7 @@ public final class ImagingQueue: Sendable {
             let hdr = role == .drawable ? colorContract.dynamicRange.isExtended : colorContract.dynamicRange.isExtended || image.contentHeadroom > 1
             return switch ciContext.createCGImage(output, from: extent.integral, format: bitmapFormat, colorSpace: space, deferred: false, calculateHDRStats: hdr) {
             case let image?: image
-            case nil: throw .init(.renderFailed(nil))
+            case nil: throw .renderFailed(nil)
             }
         }
     }
@@ -265,11 +265,11 @@ public final class ImagingQueue: Sendable {
         let length: Int =
             switch width.multipliedFullWidth(by: height) {
             case (0, let bytes) where bytes <= UInt(Int.max): Int(bytes)
-            default: throw .init(.unavailable(.bitmapContext(width: width, height: height)))
+            default: throw .unavailable(.bitmapContext(width: width, height: height))
             }
         var bytes = Data(count: length)
         try RenderingError.bridging(
-            as: RenderingError.Reason.renderFailed,
+            as: RenderingError.renderFailed,
             {
                 try unsafe bytes.withUnsafeMutableBytes { storage in
                     switch storage.baseAddress {
@@ -277,7 +277,7 @@ public final class ImagingQueue: Sendable {
                         let destination = unsafe CIRenderDestination(bitmapData: base, width: width, height: height, bytesPerRow: width, format: colorContract.ciFormat(for: .mask))
                         try colorContract.configureDestination(destination, for: .mask)
                         _ = try ciContext.startTask(toRender: image, from: bounds, to: destination, at: .zero).waitUntilCompleted()
-                    case nil: throw RenderingError(.unavailable(.bitmapContext(width: width, height: height)))
+                    case nil: throw RenderingError.unavailable(.bitmapContext(width: width, height: height))
                     }
                 }
             })
@@ -288,7 +288,7 @@ public final class ImagingQueue: Sendable {
         }
         return switch bitmap {
         case let image?: image
-        case nil: throw .init(.renderFailed(nil))
+        case nil: throw .renderFailed(nil)
         }
     }
 
@@ -299,7 +299,7 @@ public final class ImagingQueue: Sendable {
         let missing = requiredFunctions.filter { name in !available.contains(name) }
         switch missing.isEmpty {
         case true: ()
-        case false: throw .init(.functionNotFound(missing))
+        case false: throw .functionNotFound(missing)
         }
     }
 
@@ -366,7 +366,7 @@ public final class ImagingQueue: Sendable {
             }
         return switch texture {
         case let texture?: texture
-        case nil: throw .init(.unavailable(.texture(width: width, height: height)))
+        case nil: throw .unavailable(.texture(width: width, height: height))
         }
     }
 
@@ -439,7 +439,7 @@ extension Renderer {
             try await queue.waitForInput(producer, gpuWaits: gpuWaits)
             let evaluated = try program?(source, queue) ?? (source, [])
             return try await complete(evaluated, using: queue, bundle: bundle, outputRole: outputRole, highlights: highlights)
-        default: throw .init(.unmet(.sameDevice))
+        default: throw .unmet(.sameDevice)
         }
     }
 
@@ -464,7 +464,7 @@ extension Renderer {
         let result: CIImage =
             switch ObjectIdentifier(program.output.texture.device) {
             case ObjectIdentifier(device): try program.output.image()
-            default: throw .init(.unmet(.sameDevice))
+            default: throw .unmet(.sameDevice)
             }
         _ = try await program.passes.isEmpty ? nil : submit(program.passes, bundle: bundle).completion()
         return try await queue.materialize(result, role: outputRole, highlights: highlights)

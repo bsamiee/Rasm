@@ -70,7 +70,7 @@ struct KeyAndHotKeyTests {
         expectNoDifference(fallback, [Stroke(code: Key.unmappedCode, flags: [], text: .unicode("é"))])
 
         let thrown = #expect(throws: KeyboardError.self) { _ = try KeyChord(.character("é"), [.command, .shift]).strokes { _, _ in nil } }
-        expectNoDifference(thrown?.reason[case: \.unmapped], KeyChord(.character("é"), [.command, .shift]))
+        expectNoDifference(thrown?[case: \.unmapped], KeyChord(.character("é"), [.command, .shift]))
     }
 
     @Test func modifierMasksRoundTripLogicalAndSidedEventFlags() {

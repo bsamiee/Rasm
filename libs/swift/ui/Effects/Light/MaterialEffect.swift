@@ -85,7 +85,7 @@ public struct MaterialEffect: DrawnEffect {
             switch (positions, charts) {
             case (let positions?, let charts): .projected(positions, charts: charts, source: source)
             case (nil, nil): .planar(source)
-            case (nil, .some): throw .init(.unmet(.requiredInput))
+            case (nil, .some): throw .unmet(.requiredInput)
             }
         try encode(placement, to: output, context: context, into: &graph, channels: channels)
     }
@@ -140,7 +140,7 @@ public struct MaterialEffect: DrawnEffect {
         try RenderingError.require(outputs.allSatisfy { ($0.width, $0.height) == (targets.base.width, targets.base.height) }, .matchingExtent)
         try PassResourceUsage.validateTextureBindings(outputs.map { .init(resource: $0, access: .write(stages: .dispatch)) })
         switch bindings.first(where: { entry in entry.texture.map { !entry.formats.contains($0.pixelFormat) } ?? false })?.texture {
-        case let texture?: throw .init(.unmet(.pixelFormat(texture.pixelFormat)))
+        case let texture?: throw .unmet(.pixelFormat(texture.pixelFormat))
         case nil: ()
         }
         _ = try outputs.map { texture throws(RenderingError) in try texture.validateWrite(inputs: reads, device: targets.base.device) }

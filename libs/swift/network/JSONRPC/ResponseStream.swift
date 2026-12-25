@@ -29,7 +29,7 @@ final class StreamInbox: Sendable {
                 held = .finished(reply)
                 return reply
             case (.delivered(let reply, nil), .chunk):
-                held = .delivered(reply, following: .failure(JSONRPCError(.unexpected(.chunk))))
+                held = .delivered(reply, following: .failure(JSONRPCError.unexpected(.chunk)))
                 return nil
             case (.delivered(let reply, nil), _):
                 held = .delivered(reply, following: frame)

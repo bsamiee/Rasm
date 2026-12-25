@@ -320,9 +320,9 @@ enum HUDPass {
             (nil, 4, guides.count, { arena throws(RenderingError) in try arena.bind(ZonePassInput(glowColor: .zero, shadowColor: .zero, instances: []).abi(in: viewport), guides) })
         case .focusBorders(let input) where input.instances.isEmpty: nil
         case .focusBorders(let input): (nil, 10, input.instances.count, { arena throws(RenderingError) in try input.bindings(in: viewport, scratch: &arena) })
-        case .windowProxies(_, let texture?) where texture.device !== device: throw .init(.unmet(.sameDevice))
-        case .windowProxies(_, let texture?) where texture.textureType != .type2D: throw .init(.unmet(.textureType(.type2D)))
-        case .windowProxies(_, let texture?) where texture.isFramebufferOnly || (!texture.usage.isEmpty && !texture.usage.contains(.shaderRead)): throw .init(.unmet(.textureUsage(.shaderRead)))
+        case .windowProxies(_, let texture?) where texture.device !== device: throw .unmet(.sameDevice)
+        case .windowProxies(_, let texture?) where texture.textureType != .type2D: throw .unmet(.textureType(.type2D))
+        case .windowProxies(_, let texture?) where texture.isFramebufferOnly || (!texture.usage.isEmpty && !texture.usage.contains(.shaderRead)): throw .unmet(.textureUsage(.shaderRead))
         case .windowProxies(let input, let texture) where !input.instances.isEmpty && (texture != nil || input.mode == .edgePeek):
             (texture, 4, input.instances.count, { arena throws(RenderingError) in try arena.bind(input.abi(in: viewport), input.instances.map(\.abi)) })
         case .windowProxies: nil

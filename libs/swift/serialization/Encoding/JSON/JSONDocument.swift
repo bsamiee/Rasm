@@ -25,7 +25,7 @@ public struct JSONDocument<Known: Codable & Sendable>: Codable, DecodableWithCon
             let conflict = byModelKey.keys.sorted().first { byModelKey[$0]?.count != 1 } ?? byWireKey.keys.sorted().first { byWireKey[$0]?.count != 1 }
             (self.fields, modelKeys) =
                 switch conflict {
-                case let key?: throw CodingError(.keyConflict(StringCodingKey(stringValue: key)))
+                case let key?: throw .keyConflict(StringCodingKey(stringValue: key))
                 case nil: (byModelKey.compactMapValues { $0.first?.value }, byWireKey.compactMapValues(\.first))
                 }
         }

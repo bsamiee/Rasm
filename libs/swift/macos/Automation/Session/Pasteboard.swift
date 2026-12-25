@@ -80,7 +80,7 @@ extension Pasteboard {
             case .concealed: .success(([], nil))
             case .text, .withheld, nil:
                 await Result { () async throws(AutomationError) in
-                    try await AutomationError.foundation {
+                    try await AutomationError.catching {
                         async let found = NSPasteboard(name: name).__detectPatterns(forPatterns: detecting)
                         async let file = types.contains(.fileURL) ? NSPasteboard(name: name).detectedMetadata(for: [\.contentType]).contentType : nil
                         return try await (found, file)
@@ -92,14 +92,14 @@ extension Pasteboard {
             let (patterns, contentType) = try detected.get()
             return Self(name: name, changeCount: changeCount, types: types, accessBehavior: accessBehavior, detectedPatterns: patterns, contentType: contentType, content: content)
         case (_, _, 2...): return try await read(name, reading: reading, attempts: attempts - 1)
-        case (let current, _, _): throw .init(.readBack(.number(Double(current))))
+        case (let current, _, _): throw .readBack(.number(Double(current)))
         }
     }
 
     static func write(_ text: String, to name: NSPasteboard.Name) throws(AutomationError) {
         let board = NSPasteboard(name: name)
         _ = board.prepareForNewContents(with: .currentHostOnly)
-        let written: Result<Void, AutomationError> = board.setString(text, forType: .string) ? .success(()) : .failure(.init(.refused))
+        let written: Result<Void, AutomationError> = board.setString(text, forType: .string) ? .success(()) : .failure(.refused)
         try written.get()
     }
 

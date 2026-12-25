@@ -416,7 +416,7 @@ private struct SurfaceHostState: Sendable {
                 computeSession = session
                 pipelineError = nil
             } catch { pipelineError = error }
-        case nil: pipelineError = .init(.metal4Unsupported)
+        case nil: pipelineError = .metal4Unsupported
         }
         publishStatus()
     }
@@ -815,7 +815,7 @@ private struct SurfaceHostState: Sendable {
 
     private func recordSubmissionFailure(_ error: RenderingError, on ring: FrameRing, attempt: SurfaceAttempt) {
         switch hostState.encoding {
-        case let active? where active === attempt && error.reason != .cancelled:
+        case let active? where active === attempt && error != .cancelled:
             hostState.demand.accept(attempt)
             recordResult(.failure(error), on: ring)
         default: ()
@@ -828,7 +828,7 @@ private struct SurfaceHostState: Sendable {
         case .success(let metrics):
             pipelineError = nil
             circuitBreaker.recordCommitDuration(max(0, metrics.gpuEndTime - metrics.gpuStartTime), available: available)
-        case .failure(let error) where error.reason != .cancelled:
+        case .failure(let error) where error != .cancelled:
             pipelineError = error
             circuitBreaker.recordCommitDuration(circuitBreaker.frameBudgetSeconds.nextUp)
             switch (ring.faultedSubmissionID, recovery, hostState.recoveredGeneration) {

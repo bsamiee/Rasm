@@ -62,7 +62,7 @@ public enum PlatformImagePass: Sendable {
             switch frame.reactiveMask {
             case let reactive? where !frame.motionIncludesJitter && frame.motionScale == SIMD2(repeating: 1) && frame.motion.width == frame.color.width && frame.motion.height == frame.color.height:
                 reactive
-            default: throw .init(.unmet(.parameters))
+            default: throw .unmet(.parameters)
             }
         try frame.color.validateField(inputs: [frame.motion, reactive], device: graph.commandQueue.device)
         try frameInputs(

@@ -4,6 +4,7 @@ public import CasePaths
 public import Desktop
 public import Encoding
 public import Foundation
+internal import MemberwiseInit
 public import Privacy
 internal import Processes
 public import Rendering
@@ -16,7 +17,11 @@ public enum AccessibilityCall: Sendable {
     case action
 }
 
-@ErrorStorage(AXError.self, value: \.rawValue) public struct AccessibilityStatus: StatusCode {
+@MemberwiseInit(.public) public struct AccessibilityStatus: StatusCode {
+    public static let errorDomain = "AXError"
+
+    @Init(label: "_") public let code: AXError
+
     public var name: String {
         switch code {
         case .success: "kAXErrorSuccess"
@@ -40,62 +45,51 @@ public enum AccessibilityCall: Sendable {
     }
 }
 
-@ErrorStorage public struct WindowServerError: ClassifyingError, Equatable {
-    @CasePathable @ErrorReason public enum Reason: Equatable {
-        case privacy(PrivacyError)
-        case accessibility(AccessibilityStatus)
-        case windowServer(GraphicsStatus)
-        case system(Errno)
-        case foundation(NSError)
-        case rendering(RenderingError)
-        case absent
-        case invalidValue(AttributeValue.Scalar)
-        case unanswered
-        case unansweredMayHaveRun
-        case notOpen
-        case refused
-        case readBack(AttributeValue.Scalar?)
-        case attempts([WindowServerError])
-        case noSuchProcess
-        case unresponsive(stall: Duration)
-        case circuitOpen(retryAfter: Duration)
-        case noBackingStore
-        case cancelled
+@CasePathable @DomainError public enum WindowServerError: AggregateError, ClassifyingError {
+    case privacy(PrivacyError)
+    case accessibility(AccessibilityStatus)
+    case windowServer(GraphicsStatus)
+    case system(Errno)
+    case foundation(NSError)
+    case rendering(RenderingError)
+    case absent
+    case invalidValue(AttributeValue.Scalar)
+    case unanswered
+    case unansweredMayHaveRun
+    case notOpen
+    case refused
+    case readBack(AttributeValue.Scalar?)
+    case aggregate([Self])
+    case noSuchProcess
+    case unresponsive(stall: Duration)
+    case circuitOpen(retryAfter: Duration)
+    case noBackingStore
+    case cancelled
 
-        public var recoverySuggestion: String? {
-            switch self {
-            case .privacy(let error): error.recoverySuggestion
-            case .rendering(let error): error.recoverySuggestion
-            case .accessibility, .windowServer, .system, .foundation, .absent, .invalidValue, .unanswered, .unansweredMayHaveRun, .notOpen, .refused, .readBack, .attempts, .noSuchProcess,
-                .unresponsive, .circuitOpen, .noBackingStore, .cancelled:
-                nil
+    public init(classifying error: any Error) {
+        self =
+            switch error {
+            case is CancellationError: .cancelled
+            case let value as PrivacyError: .privacy(value)
+            case let value as AccessibilityStatus: .accessibility(value)
+            case let value as GraphicsStatus: .windowServer(value)
+            case let value as Errno: .system(value)
+            case let value as RenderingError: .rendering(value)
+            default: .foundation(error as NSError)
             }
-        }
-    }
-
-    public static func reason(classifying error: any Error) -> Reason {
-        switch error {
-        case is CancellationError: .cancelled
-        case let value as PrivacyError: .privacy(value)
-        case let value as AccessibilityStatus: .accessibility(value)
-        case let value as GraphicsStatus: .windowServer(value)
-        case let value as Errno: .system(value)
-        case let value as RenderingError: .rendering(value)
-        default: .foundation(error as NSError)
-        }
     }
 }
 
 extension WindowServerError {
-    public init(_ code: CGError) { self.init(.windowServer(GraphicsStatus(code))) }
+    public init(_ code: CGError) { self = .windowServer(GraphicsStatus(code)) }
 
     public init(_ error: AXError, process: pid_t? = nil, call: AccessibilityCall = .read) {
         let exited = { process.map { pid in Result { () throws(Errno) in try ProcessInstance(of: pid) } == .failure(.noSuchProcess) } ?? false }
         let trust = { (application: String?) in application.map { application in Permission.accessibilityStatus(for: application) } ?? Permission.accessibilityStatus() }
-        let reason: WindowServerError.Reason =
+        self =
             switch (error, call) {
             case (.apiDisabled, _):
-                Permission.accessibility.missing(for: trust(in: process.flatMap { pid in NSRunningApplication(processIdentifier: pid)?.bundleIdentifier })).map(Reason.privacy)
+                Permission.accessibility.missing(for: trust(process.flatMap { pid in NSRunningApplication(processIdentifier: pid)?.bundleIdentifier })).map(Self.privacy)
                     ?? .accessibility(AccessibilityStatus(error))
             case (.cannotComplete, _) where exited(), (.invalidUIElement, _) where exited(): .noSuchProcess
             case (.cannotComplete, .action): .unansweredMayHaveRun
@@ -103,7 +97,6 @@ extension WindowServerError {
             case (.invalidUIElement, _): .notOpen
             default: .accessibility(AccessibilityStatus(error))
             }
-        self.init(reason)
     }
 
     package static func check(_ code: CGError) throws(Self) {
@@ -114,11 +107,11 @@ extension WindowServerError {
     }
 }
 
-extension WindowServerError.Reason {
+extension WindowServerError {
     package var isUnanswered: Bool {
         switch self {
         case .unanswered, .unansweredMayHaveRun, .unresponsive, .circuitOpen: true
-        case .privacy, .accessibility, .windowServer, .system, .foundation, .rendering, .absent, .invalidValue, .notOpen, .refused, .readBack, .attempts, .noSuchProcess, .noBackingStore, .cancelled:
+        case .privacy, .accessibility, .windowServer, .system, .foundation, .rendering, .absent, .invalidValue, .notOpen, .refused, .readBack, .aggregate, .noSuchProcess, .noBackingStore, .cancelled:
             false
         }
     }

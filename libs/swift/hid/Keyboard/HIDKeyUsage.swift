@@ -100,7 +100,7 @@ public struct HIDKeyUsage: RawRepresentable, Hashable, Codable, Sendable {
             return switch value {
             case nil: nil
             case let entries as [Any]: entries
-            case .some: throw .init(.malformedMapping(nil))
+            case .some: throw .malformedMapping(nil)
             }
         }
 
@@ -108,7 +108,7 @@ public struct HIDKeyUsage: RawRepresentable, Hashable, Codable, Sendable {
             switch (previous, try read()) {
             case (nil, nil): ()
             case (let previous?, let latest?) where CFEqual(previous as CFArray, latest as CFArray): ()
-            default: throw .init(.mappingReplacement(OSStatus(kIOReturnBusy)))
+            default: throw .mappingReplacement(OSStatus(kIOReturnBusy))
             }
             let accepted =
                 switch self {
@@ -117,9 +117,9 @@ public struct HIDKeyUsage: RawRepresentable, Hashable, Codable, Sendable {
                 }
             switch (accepted, try read().map { CFEqual($0 as CFArray, replacement as CFArray) }) {
             case (true, true?): ()
-            case (true, nil): throw .init(.mappingReplacement(OSStatus(kIOReturnNotReadable)))
-            case (true, false?), (false, true?): throw .init(.mappingReplacement(OSStatus(kIOReturnBusy)))
-            case (false, nil), (false, false?): throw .init(.mappingReplacement(OSStatus(kIOReturnError)))
+            case (true, nil): throw .mappingReplacement(OSStatus(kIOReturnNotReadable))
+            case (true, false?), (false, true?): throw .mappingReplacement(OSStatus(kIOReturnBusy))
+            case (false, nil), (false, false?): throw .mappingReplacement(OSStatus(kIOReturnError))
             }
         }
     }
@@ -145,7 +145,7 @@ public struct HIDKeyUsage: RawRepresentable, Hashable, Codable, Sendable {
                 let id = IOHIDServiceClientGetRegistryID(service) as? UInt64
                 return keyboard ? id.map { (KeyboardService.ID(rawValue: $0), service) } : nil
             }
-        case nil: throw .init(.keyboardServices)
+        case nil: throw .keyboardServices
         }
     }
 
@@ -166,7 +166,7 @@ public struct HIDKeyUsage: RawRepresentable, Hashable, Codable, Sendable {
             let current = try destinations(for: Set(changes.keys), in: entries ?? [])
             let ordered = changes.sorted(using: KeyPathComparator(\.key.rawValue))
             switch ordered.first(where: { source, change in current[source, default: []] != change.expected }) {
-            case (let source, _)?: throw .init(.mappingConflict(source))
+            case (let source, _)?: throw .mappingConflict(source)
             case nil:
                 let edited = ordered.filter { _, change in change.expected != change.replacement }
                 switch edited.first {
@@ -189,7 +189,7 @@ public struct HIDKeyUsage: RawRepresentable, Hashable, Codable, Sendable {
         case .keyboard(let id):
             switch try keyboards(on: client).first(where: { $0.id == id }) {
             case let keyboard?: .keyboard(keyboard.service)
-            case nil: throw .init(.keyboardService(id))
+            case nil: throw .keyboardService(id)
             }
         }
     }
@@ -200,7 +200,7 @@ public struct HIDKeyUsage: RawRepresentable, Hashable, Codable, Sendable {
             case let source? where sources.contains(source):
                 switch ((entry as? [String: Any])?[destinationKey] as? UInt64).flatMap(HIDKeyUsage.init(rawValue:)) {
                 case let destination?: (source, destination)
-                case nil: throw .init(.malformedMapping(source))
+                case nil: throw .malformedMapping(source)
                 }
             default: nil
             }

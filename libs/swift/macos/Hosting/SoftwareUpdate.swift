@@ -107,7 +107,7 @@ public struct SoftwareUpdate: Service {
         }
 
         private func activate(_ policy: NSApplication.ActivationPolicy) throws(HostingError) {
-            let refusal: HostingError? = NSApplication.shared.setActivationPolicy(policy) ? nil : HostingError(.activationRefused(policy))
+            let refusal: HostingError? = NSApplication.shared.setActivationPolicy(policy) ? nil : HostingError.activationRefused(policy)
             switch refusal {
             case nil: ()
             case let error?: throw error

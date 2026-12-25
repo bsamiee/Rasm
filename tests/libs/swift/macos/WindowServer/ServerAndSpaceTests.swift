@@ -101,7 +101,7 @@ private final class TestSpaceState: Sendable {
                     switch (current.destroyedSpaces.contains(space.id), current.createdSpaces.contains(space), current.memberships.values.contains { $0.contains(space.id) }) {
                     case (true, _, _): ()
                     case (false, true, false): current.destroyedSpaces.append(space.id)
-                    default: throw .init(.refused)
+                    default: throw .refused
                     }
                 }
             },
@@ -361,6 +361,6 @@ struct ServerAndSpaceTests {
         expectNoDifference(secondDesktop.spaceID, 3)
         let previous = try await connection.switchSpace(to: .previous, settlingWithin: .zero)
         expectNoDifference(previous.spaceID, 2)
-        await #expect(throws: WindowServerError(.refused)) { try await connection.switchSpace(to: .space(3), settlingWithin: .zero) }
+        await #expect(throws: WindowServerError.refused) { try await connection.switchSpace(to: .space(3), settlingWithin: .zero) }
     }
 }

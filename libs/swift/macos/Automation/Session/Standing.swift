@@ -87,9 +87,7 @@ extension Standing {
     private static let motions: [CGEventType] = [.mouseMoved, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged]
 
     init() throws(AutomationError) {
-        let holders = try AutomationError.catching(as: AutomationError.Reason.init) { () throws(WindowServerError) in
-            (front: try ProcessSerial.frontProcess(), keyFocus: try ProcessSerial.keyFocusProcess())
-        }
+        let holders = try AutomationError.catching { (front: try ProcessSerial.frontProcess(), keyFocus: try ProcessSerial.keyFocusProcess()) }
         let pointer = Pointer(
             locating: { CGEvent(source: nil)?.location }, counting: { Self.motions.reduce(0) { total, type in total &+ CGEventSource.counterForEventType(.hidSystemState, eventType: type) } })
         let level = CGWindowLevelForKey(.normalWindow)

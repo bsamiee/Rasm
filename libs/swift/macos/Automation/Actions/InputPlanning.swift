@@ -116,7 +116,7 @@ extension ActionStep {
         let eligible = Set(scoped.filter { row in owned.contains(row.owner) || (!path.isEmpty && row.statusBar) }.map(\.number))
         let requested = windows.filter(eligible.contains)
         switch (windows.isEmpty, requested.isEmpty) {
-        case (false, true): throw .init(.notOpen(nearest: nil))
+        case (false, true): throw .notOpen(nearest: nil)
         case (true, _), (_, false): ()
         }
         let front = try ProcessSerial.frontPID
@@ -163,7 +163,7 @@ extension ActionStep {
             case (let target?, nil, _): (target, target)
             case (let target?, _?, _) where !requested.isEmpty && modifiers.contains(.command) && front != process: (target, target)
             case (nil, _, _) where windows.isEmpty: nil
-            case (_, _, _): throw AutomationError(.absent)
+            case (_, _, _): throw AutomationError.absent
             }
         }
         let menuShortcut = focus == nil || !InputRoute.Kind.allowed(from: from, through: policy.through).contains(.focused)
@@ -190,7 +190,7 @@ extension ActionStep {
             case .element, .scoped:
                 switch target.binding {
                 case let ref?: reached.append(try await session.perform(on: ref) { element throws(AutomationError) in try Self.reach(element, by: contact, revealing: revealing) })
-                case nil: throw .init(.absent)
+                case nil: throw .absent
                 }
             }
         }
@@ -200,7 +200,7 @@ extension ActionStep {
             try Self.window(holding: start, of: process, among: numbers, windowRecords: windowRecords, connection: session.connection, policy: policy)
         }
         switch (samples.first, landing) {
-        case (.some, nil): throw .init(.outsideWindow)
+        case (.some, nil): throw .outsideWindow
         case (_, .some), (nil, nil): ()
         }
         let pointedRef: Int? = samples.count == 1 ? path.first?.binding : nil
@@ -269,7 +269,7 @@ extension ActionStep {
                     plan: .posting(
                         route: route, inputs: [Input(contact: contact, path: samples, hold: hold, modifiers: modifiers, schedule: schedule, edges: edges)],
                         readBack: scrolled.position.isEmpty ? ReadBack(contact: contact, edges: edges, observing: policy.observations) : .position(before: scrolled.position)), tried: tried)
-            case (_, nil): throw AutomationError(.absent)
+            case (_, nil): throw AutomationError.absent
             }
         return ReadyStep(planned: planned, landing: landing, resolution: resolution, revealed: reached.compactMap(\.scrolled).last, aimed: aimed)
     }

@@ -3,6 +3,7 @@ internal import CoreImage
 internal import CoreMedia
 internal import CoreVideo
 internal import CustomDump
+internal import Encoding
 internal import Foundation
 internal import IOSurface
 internal import Rendering
@@ -43,7 +44,7 @@ private final class TestCaptureState: Sendable {
                 }
                 return switch image {
                 case let image?: (image, area ?? shot.family.map(\.bounds).reduce(CGRect.null) { joint, bounds in joint.union(bounds) })
-                case nil: throw WindowServerError(.noBackingStore)
+                case nil: throw WindowServerError.noBackingStore
                 }
             }, markTransient: { [self] _ in state.withLock { current in current.markedTransientCount += 1 } })
     }
@@ -89,12 +90,7 @@ struct CaptureTests {
 
         captureDouble.state.withLock { current in current.backingStoreImages = [transparent] }
         let failure = await #expect(throws: WindowServerError.self) { _ = try await service.captureWindow(10) }
-        let attemptCount: Int? =
-            switch failure?.reason {
-            case .attempts(let attempts): attempts.count
-            default: nil
-            }
-        expectNoDifference(attemptCount, 2)
+        expectNoDifference(failure?.errors.count, 2)
     }
 
     @Test func capturePreservesChildStackingAndQuartzCoordinates() async throws {
@@ -156,9 +152,7 @@ struct CaptureTests {
             currentInstant: { clock.now },
             read: { _ throws(WindowServerError) in
                 captureCount.withLock { count in count += 1 }
-                return (
-                    700, try WindowServerError.catching(as: WindowServerError.Reason.rendering) { () throws(RenderingError) in try ImagePalette.extract(from: CIImage(cgImage: wallpaper), count: 4) }
-                )
+                return (700, try WindowServerError.catching { try ImagePalette.extract(from: CIImage(cgImage: wallpaper), count: 4) })
             })
 
         let first = try await service.palette(maximumAge: maximumAge)

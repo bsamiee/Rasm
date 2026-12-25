@@ -21,8 +21,8 @@ public enum GPUCapture: Sendable {
             descriptor.captureObject = scope
             descriptor.destination = supported
             descriptor.outputURL = outputURL
-            try RenderingError.bridging(as: RenderingError.Reason.captureFailed) { try manager.startCapture(with: descriptor) }
-        case nil: throw .init(.captureUnsupported(destination))
+            try RenderingError.bridging(as: RenderingError.captureFailed) { try manager.startCapture(with: descriptor) }
+        case nil: throw .captureUnsupported(destination)
         }
     }
 

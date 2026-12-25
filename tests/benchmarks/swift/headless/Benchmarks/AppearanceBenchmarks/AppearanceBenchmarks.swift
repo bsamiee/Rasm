@@ -6,7 +6,7 @@ private import Foundation
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@ErrorStorage private struct AppearanceBenchmarkError: DomainError { @ErrorReason enum Reason { case color(ColorError) } }
+@DomainError private enum AppearanceBenchmarkError { case color(ColorError) }
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -32,9 +32,7 @@ private func pairs(_ count: Int) -> [(PerceptualColor, PerceptualColor)] {
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 
 private func solved(variant: SchemeVariant, contrast: SchemeContrast, gamut: ColorGamut) throws(AppearanceBenchmarkError) -> SolvedColorScheme {
-    try AppearanceBenchmarkError.catching(as: AppearanceBenchmarkError.Reason.color) { () throws(ColorError) in
-        try SolvedColorScheme.solve(seeds: brandSeeds, variant: variant, contrast: contrast, gamut: gamut)
-    }
+    try AppearanceBenchmarkError.catching(SolvedColorScheme.solve(seeds: brandSeeds, variant: variant, contrast: contrast, gamut: gamut), as: AppearanceBenchmarkError.color)
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

@@ -79,16 +79,14 @@ extension Recognition {
         let parameters = DocumentRecognitionParameters(
             minimumTextHeight: policy.minimumTextHeight, maximumCandidateCount: labels.isEmpty ? policy.captureCandidateCount : policy.labelCandidateCount, detectsBarcodes: barcodes)
         let result = try await AutomationError.catching(
-            as: { (error: VisionRecognitionError) in
-                switch error.reason {
-                case .cancelled: .cancelled
-                case .vision(let cause): .foundation(cause)
-                case .unsupportedLanguages: .foundation(error as NSError)
-                }
-            },
-            { () async throws(VisionRecognitionError) in
-                try await VisionRecognizer.observeDocuments(in: image, options: RecognitionOptions(parameters: parameters, languages: [language], words: Array(labels)), allowingLanguageFallback: true)
-            })
+            await VisionRecognizer.observeDocuments(in: image, options: RecognitionOptions(parameters: parameters, languages: [language], words: Array(labels)), allowingLanguageFallback: true)
+        ) { error in
+            switch error.reason {
+            case .cancelled: .cancelled
+            case .vision(let cause): .foundation(cause)
+            case .unsupportedLanguages: .foundation(error as NSError)
+            }
+        }
         let documents = result.documents.map(\.document)
         let placed = { (box: NormalizedRect) -> CGRect in box.toImageCoordinates(frame.size, origin: .upperLeft).offsetBy(dx: frame.minX, dy: frame.minY) }
         let tables: [DocumentObservation.Container.Table] = documents.flatMap(\.tables)
@@ -113,9 +111,7 @@ extension Recognition {
             case nil: [(text: line.transcript, box: line.boundingBox, trailing: marked)]
             }
         }
-        let contrasts: [Float] = try AutomationError.catching(as: AutomationError.Reason.init) { () throws(RenderingError) in
-            try image.contrasts(in: lines.map { line in line.box.toImageCoordinates(pixels) }, using: CapturePlan.imageContext)
-        }
+        let contrasts: [Float] = try AutomationError.catching { try image.contrasts(in: lines.map { line in line.box.toImageCoordinates(pixels) }, using: CapturePlan.imageContext) }
         let threshold: Float = max(policy.minimumEnabledContrast, (contrasts.max() ?? 0) * policy.enabledContrastRatio)
         return Self(
             text: zip(lines, contrasts).map { line, contrast in

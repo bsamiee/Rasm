@@ -27,16 +27,14 @@ private func transportChunks(frames: Int, chunkBytes: Int) throws(CodingError) -
 
 private func faults(_ count: Int) -> [JSONRPCError] {
     (0..<count).map { index in
-        let reason: JSONRPCError.Reason =
-            switch index % 6 {
-            case 0: .refused(.init(code: -32_000 - index % 100, message: "refused-\(index)", data: .integer(Int128(index))))
-            case 1: .timedOut(.milliseconds(100 + index))
-            case 2: .overflow(limit: 16_384)
-            case 3: .atCapacity
-            case 4: .closed
-            default: .cancelled
-            }
-        return JSONRPCError(reason)
+        switch index % 6 {
+        case 0: .refused(.init(code: -32_000 - index % 100, message: "refused-\(index)", data: .integer(Int128(index))))
+        case 1: .timedOut(.milliseconds(100 + index))
+        case 2: .overflow(limit: 16_384)
+        case 3: .atCapacity
+        case 4: .closed
+        default: .cancelled
+        }
     }
 }
 
@@ -46,7 +44,7 @@ private func failures(_ count: Int) -> [any Error] {
         case 0: CancellationError()
         case 1: DecodingError.dataCorrupted(DecodingError.Context(codingPath: [], debugDescription: "frame \(index)"))
         case 2: EncodingError.invalidValue(index, EncodingError.Context(codingPath: [], debugDescription: "frame \(index)"))
-        case 3: JSONRPCError(.closed)
+        case 3: JSONRPCError.closed
         default: URLError(.networkConnectionLost)
         }
     }
@@ -94,12 +92,12 @@ let benchmarks: @Sendable () -> Void = {
         }
     }
     Benchmark("JSONRPCError.encode", configuration: .init(tags: ["faults": "\(load)"])) { _, fixture in
-        blackHole(try fixture.faults.map { fault throws(CodingError) in try JSONLines.encode(EncodedError(error: fault, causes: .nest), using: fixture.encoder) })
+        blackHole(try fixture.faults.map { fault throws(CodingError) in try JSONLines.encode(EncodedError(fault, causes: .nested), using: fixture.encoder) })
     } setup: {
         (faults: faults(load), encoder: JSONEncoder(outputFormatting: [.sortedKeys, .withoutEscapingSlashes]))
     }
-    Benchmark("JSONRPCError.reason", configuration: .init(tags: ["failures": "\(load)"])) { _, input in
-        blackHole(input.map(JSONRPCError.reason(classifying:)))
+    Benchmark("JSONRPCError.init(classifying:)", configuration: .init(tags: ["failures": "\(load)"])) { _, input in
+        blackHole(input.map { error in JSONRPCError(classifying: error) })
     } setup: {
         failures(load)
     }

@@ -121,7 +121,7 @@ public struct MenuBarClearance: Hashable, Sendable {
             return switch (ids.count < Int(capacity) ? ids : nil, retries > 0 ? retries - 1 : nil) {
             case (let complete?, _): complete
             case (nil, let remaining?): try unsafe listed(call, retries: remaining, query)
-            case (nil, nil): throw .init(.size(call, expected: Int(count), read: ids.count))
+            case (nil, nil): throw .size(call, expected: Int(count), read: ids.count)
             }
         }
     }
@@ -213,7 +213,7 @@ extension CGError {
     fileprivate func checked<Value>(_ call: DesktopError.Call, _ value: () -> Value) throws(DesktopError) -> Value {
         switch self {
         case .success: value()
-        case let failure: throw .init(.graphics(call, GraphicsStatus(failure)))
+        case let failure: throw .graphics(call, GraphicsStatus(failure))
         }
     }
 }

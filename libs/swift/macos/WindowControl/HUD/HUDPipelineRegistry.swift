@@ -70,7 +70,7 @@ internal import Rendering
                 }
                 switch result {
                 case .success(let pipeline): entries[key] = .ready(pipeline)
-                case .failure(let error) where error.reason.isRetryableHUDCompilationFailure:
+                case .failure(let error) where error.isRetryableHUDCompilationFailure:
                     let failures = min(failedAttempts + 1, policy.maximumBackoffExponent)
                     let deadline = ContinuousClock.now.advanced(by: .milliseconds(policy.baseDelayMilliseconds << failures))
                     entries[key] = .coolingDown(error, attempts: failures, until: deadline)
@@ -96,7 +96,7 @@ internal import Rendering
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension RenderingError.Reason {
+extension RenderingError {
     fileprivate var isRetryableHUDCompilationFailure: Bool {
         switch self {
         case .unavailable, .creationFailed, .libraryNotFound, .cancelled: true

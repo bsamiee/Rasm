@@ -5,6 +5,7 @@ internal import AsyncAlgorithms
 internal import CasePathsCore
 internal import Concurrency
 internal import CoreGraphics
+internal import Encoding
 internal import IdentifiedCollections
 internal import OrderedCollections
 internal import Processes
@@ -31,7 +32,7 @@ extension ActionStep {
     func run(on session: ApplicationSession, clipboard: Int?, environment: InputEnvironment<some Clock<Duration>>) async throws(AutomationError) -> StepOutcome {
         let allowed = InputRoute.Kind.allowed(from: from, through: environment.policy.through)
         switch (from, allowed.isEmpty) {
-        case (.source, _), (_, true): throw .init(.undelivered(routes: [.init(route: from ?? .accessibility, failure: .init(.refused))]))
+        case (.source, _), (_, true): throw .undelivered(routes: [.init(route: from ?? .accessibility, failure: .refused)])
         case (_, false): ()
         }
         let (focus, waypoints): (Int?, [PointerTarget]) =
@@ -44,8 +45,8 @@ extension ActionStep {
         let scoped = Array(OrderedSet([reference].compactMap(\.self) + waypoints.compactMap { target in target[case: \.scoped] }))
         let bounds = Set(scoped.map(\.binding))
         switch (Task.isCancelled, refs.allSatisfy { ref in ref >= 0 || bounds.contains(ref) }) {
-        case (true, _): throw .init(.cancelled)
-        case (false, false): throw .init(.notOpen(nearest: nil))
+        case (true, _): throw .cancelled
+        case (false, false): throw .notOpen(nearest: nil)
         case (false, true): try await session.validate(scoped)
         }
         return switch (action, reference) {
@@ -54,7 +55,7 @@ extension ActionStep {
         case (.set(let ref, let value), _) where ref == clipboard:
             switch try value.text.map({ text throws(AutomationError) in try Pasteboard.write(text, to: .general) }) {
             case .some: StepOutcome(proof: .accepted)
-            case .none: throw .init(.invalidValue(value))
+            case .none: throw .invalidValue(value)
             }
         default: try await reaching(focus.map { [$0] } ?? path, on: session, environment: environment)
         }
@@ -65,7 +66,7 @@ extension ActionStep {
         try await refs.async.forEach { ref async throws(AutomationError) in
             switch await Result(catching: { () async throws(AutomationError) in _ = try await session.resolve(ref, opening: false) }) {
             case .success: ()
-            case .failure(let failure) where failure.reason.is(\.notOpen): closed.append(ref)
+            case .failure(let failure) where failure.is(\.notOpen): closed.append(ref)
             case .failure(let failure): throw failure
             }
         }
@@ -78,7 +79,7 @@ extension ActionStep {
                 { _ async throws(AutomationError) in try await attempt() })
             return scoped.value.with { outcome in
                 outcome.activation = scoped.activation ?? outcome.activation
-                outcome.restored = AutomationError.joined([outcome.restored, scoped.restored])
+                outcome.restored = AutomationError([outcome.restored, scoped.restored])
             }
         }
     }
@@ -94,7 +95,7 @@ extension ActionStep {
         let prepared: ReadyStep =
             switch (action, scrolled) {
             case (_, .some((_, _, _, let proof?, let report))): ReadyStep(planned: Planned(window: nil, plan: .proven(proof)), revealed: report)
-            case (.arrange, _): throw .init(.refused)
+            case (.arrange, _): throw .refused
             case (.input(let contact, let path, .none, let hold, let modifiers, let schedule, let edges, let windows), let scrolled):
                 try await pointing(
                     contact, along: path, hold: hold, modifiers: modifiers, schedule: schedule, edges: edges, windows: windows, after: (scrolled?.window, scrolled?.position ?? []), on: session,
@@ -115,14 +116,14 @@ extension ActionStep {
         try await session.requireReachable(control: ref, window: nil)
         let opening: (action: NSAccessibility.Action?, validating: Bool)
         let firstPlan = await Result { () async throws(AutomationError) in try await session.plan(self, on: ref, presented: false, policy: environment.policy) }
-        let unopened = firstPlan[case: \.failure]?.reason == .disabled ? await session.isUnopenedMenuItem(ref) : false
+        let unopened = firstPlan[case: \.failure] == .disabled ? await session.isUnopenedMenuItem(ref) : false
         switch firstPlan {
         case .success(let read):
             switch read.plan[case: \.opening] {
             case let action?: opening = (action, false)
             case nil: return ReadyStep(planned: read, aimed: ref)
             }
-        case .failure(let failure) where failure.reason.is(\.notOpen): opening = (nil, false)
+        case .failure(let failure) where failure.is(\.notOpen): opening = (nil, false)
         case .failure where unopened: opening = (nil, true)
         case .failure(let failure): throw failure
         }

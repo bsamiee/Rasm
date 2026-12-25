@@ -121,10 +121,10 @@ struct RelayAlignmentTests {
         expectNoDifference(direct.windows[.secondaryWeekly]?.percent, 100)
 
         let negative = #expect(throws: AccountError.self) { _ = try RateLimitWindow(kind: .weekly, percent: -0.1, resetsAt: nil) }
-        expectNoDifference(negative?.reason[case: \.outOfRange].map { kind, percent in [kind: percent] }, [.weekly: -0.1])
+        expectNoDifference(negative?[case: \.outOfRange].map { kind, percent in [kind: percent] }, [.weekly: -0.1])
 
         let overflow = #expect(throws: AccountError.self) { _ = try RateLimitWindow(kind: .weekly, percent: 100.1, resetsAt: nil) }
-        expectNoDifference(overflow?.reason[case: \.outOfRange].map { kind, percent in [kind: percent] }, [.weekly: 100.1])
+        expectNoDifference(overflow?[case: \.outOfRange].map { kind, percent in [kind: percent] }, [.weekly: 100.1])
     }
 
     @Test func codexProtocolPreservesDurationsAndPrefersWeeklyWindowsForPresentation() throws {
@@ -211,7 +211,7 @@ struct RelayAlignmentTests {
             """
         let wrongAccountLimits = try JSONDecoder().decode(CodexProtocol.AccountRateLimits.self, from: Data(wrongAccountJSON.utf8))
         let mismatch = #expect(throws: AccountError.self) { _ = try wrongAccountLimits.usage(identity: identity, observedAt: epoch) }
-        expectNoDifference(mismatch?.reason[case: \.usageWorkspaceMismatch], "org-other")
+        expectNoDifference(mismatch?[case: \.usageWorkspaceMismatch], "org-other")
     }
 
     @Test func antigravityUsageKeepsGroupWindowsAndHidesShortOnesBesideWeekly() throws {

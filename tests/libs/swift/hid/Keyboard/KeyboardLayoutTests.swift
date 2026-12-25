@@ -62,7 +62,7 @@ struct KeyboardLayoutTests {
         #expect(terminated.text == "´x")
         expectNoDifference(terminated.deadKey, nil)
         let refused = try #require(throws: KeyboardError.self) { try fallback.translate(a, after: acute) }
-        #expect(refused.reason[case: \.mismatchedDeadKey] != nil)
+        #expect(refused[case: \.mismatchedDeadKey] != nil)
         #expect(try layout.translate(.max) == nil)
 
         let option = Modifier.option.key.flag

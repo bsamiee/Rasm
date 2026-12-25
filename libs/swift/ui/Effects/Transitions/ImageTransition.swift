@@ -553,7 +553,7 @@ private func filterablePyramid(_ source: any MTLTexture, pixels: PixelEncoding, 
     let levels = Int(ceil(log2(footprint))) + 1
     switch source.textureType {
     case .type2D where source.device === graph.commandQueue.device && !source.isFramebufferOnly: ()
-    default: throw .init(.unmet(.textureType(source.textureType)))
+    default: throw .unmet(.textureType(source.textureType))
     }
     let needsFilterableFormat = !source.device.supports32BitFloatFiltering && [.r32Float, .rg32Float, .rgba32Float].contains(source.pixelFormat)
     let linearize = !pixels.filtersLinearly || needsFilterableFormat
@@ -570,7 +570,7 @@ private func filterablePyramid(_ source: any MTLTexture, pixels: PixelEncoding, 
         let base = { (image: any MTLTexture) throws(RenderingError) -> any MTLTexture in
             switch image.makeTextureView(pixelFormat: image.pixelFormat, textureType: .type2D, levels: 0..<1, slices: 0..<1) {
             case let level?: level
-            case nil: throw .init(.unavailable(.texture(width: image.width, height: image.height)))
+            case nil: throw .unavailable(.texture(width: image.width, height: image.height))
             }
         }
         let origin = TransitionFrame(progress: 0, source: pixels, destination: PixelEncoding(), output: PixelEncoding())

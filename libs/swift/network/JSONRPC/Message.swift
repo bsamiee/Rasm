@@ -134,7 +134,7 @@ enum Incoming<Request: Decodable & Sendable>: Decodable, Sendable {
         let sampled: Bool?
     }
 
-    case call(id: JSONValue, method: String, trace: Trace, request: Result<Request, AggregateError<Reason>>)
+    case call(id: JSONValue, method: String, trace: Trace, request: Result<Request, Cause>)
     case interrupt(target: JSONValue)
     case ack(target: JSONValue)
     case ignored
@@ -164,14 +164,12 @@ enum Incoming<Request: Decodable & Sendable>: Decodable, Sendable {
             }
     }
 
-    private static func decodeRequest(method: String, from header: EnvelopeHeader) -> Result<Request, AggregateError<Reason>> {
+    private static func decodeRequest(method: String, from header: EnvelopeHeader) -> Result<Request, Cause> {
         Result { try Request(from: MethodDecoder(method: method, fields: header.fields, codingPath: header.codingPath, userInfo: header.userInfo)) }.mapError { error in
-            let reason: Reason =
-                switch error {
-                case let failure as DecodingError: .fail(error: EncodedError(error: JSONRPCError(.malformed(method: method, failure))))
-                default: .die(defect: EncodedError(error: error))
-                }
-            return AggregateError(first: reason)
+            switch error {
+            case let failure as DecodingError: Cause(error: JSONRPCError.malformed(method: method, failure))
+            default: Cause(.die(defect: EncodedError(error)))
+            }
         }
     }
 }

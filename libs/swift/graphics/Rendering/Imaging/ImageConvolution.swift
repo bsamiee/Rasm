@@ -114,7 +114,7 @@ public struct ImageConvolution: Sendable {
             try RenderingError.require(bands <= Int(Int32.max) / output[3], .parameters)
             shader = "spatial_features"
             groups = MTLSize(width: count(output[1], width), height: count(output[2], height), depth: bands * output[3])
-        default: throw .init(.unmet(.parameters))
+        default: throw .unmet(.parameters)
         }
         return Pass(
             shader, bindings: Pass.bindings(buffers: [.tensor(source), nil, .tensor(weights), .tensor(bias), .tensor(target), .value(negativeSlope)]), library: .rendering,

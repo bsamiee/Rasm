@@ -56,12 +56,10 @@ private func collectLines(
         var batches = LogLine.follow(in: LogLine.Folder(url: folder, glob: "*.log")).makeAsyncIterator()
         _ = await batches.next(isolation: #isolation)
         let held = try FileDescriptor.open(current.filePath, .writeOnly, options: [.append, .closeOnExec])
-        let read = try await AggregateError<any Error>.withCleanup(
-            {
-                _ = try held.writeAll(Data("first while held\n".utf8))
-                _ = try held.writeAll(Data("second while held\n".utf8))
-                return await collectLines(from: &batches, until: ["second while held"])
-            }, cleanup: { try held.close() })
+        defer { #expect(throws: Never.self) { try held.close() } }
+        _ = try held.writeAll(Data("first while held\n".utf8))
+        _ = try held.writeAll(Data("second while held\n".utf8))
+        let read = await collectLines(from: &batches, until: ["second while held"])
         expectNoDifference(read.map(\.text), ["first while held", "second while held"])
     }
 

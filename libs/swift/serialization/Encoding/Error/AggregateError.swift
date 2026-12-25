@@ -1,86 +1,54 @@
-public import Foundation
+public import CasePaths
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public struct AggregateError<Element: Sendable>: Error {
-    public let first: Element
-    public let remaining: [Element]
-
-    public init(first: Element, remaining: [Element] = []) {
-        self.first = first
-        self.remaining = remaining
-    }
-
-    public init?(_ errors: some Collection<Element>) {
-        switch errors.first {
-        case let first?: self.init(first: first, remaining: Array(errors.dropFirst()))
-        case nil: return nil
-        }
-    }
-
-    public var errors: [Element] { [first] + remaining }
-}
-
-extension AggregateError: Equatable where Element: Equatable {}
-
-extension AggregateError: CustomNSError, LocalizedError where Element: Error {
-    public var errorDescription: String? { errors.map(\.localizedDescription).joined(separator: "\n") }
-
-    public var errorUserInfo: [String: Any] { [NSMultipleUnderlyingErrorsKey: errors] }
-}
-
-extension AggregateError: ErrorFactFormattable { public func formattedFact() -> String? { errors.compactMap { element in formatErrorFact(element) }.joinedFact(separator: "\n") } }
+public protocol AggregateError: DomainError { static var aggregateCase: AnyCasePath<Self, [Self]> { get } }
 
 extension AggregateError {
-    public static func combine<each Value>(_ results: repeat Result<each Value, Self>) -> Result<(repeat each Value), Self> {
-        var errors: [Element] = []
-        for result in repeat each results { errors += failures(in: result) }
-        return Self(errors).map(Result.failure) ?? Result { () throws(Self) in (repeat try (each results).get()) }
-    }
-
-    public static func traverse<Item, Value>(_ items: some Sequence<Item>, _ transform: (Item) -> Result<Value, Self>) -> Result<[Value], Self> {
-        let results = items.map(transform)
-        return Self(results.flatMap(failures(in:))).map(Result.failure) ?? Result { () throws(Self) in try results.map { result throws(Self) in try result.get() } }
-    }
-
-    private static func failures<Value>(in result: Result<Value, Self>) -> [Element] {
-        switch result {
-        case .success: []
-        case .failure(let error): error.errors
+    public init?(_ failures: [Self?]) {
+        let errors = failures.compactMap(\.self).flatMap(\.errors)
+        switch errors.count {
+        case 0: return nil
+        case 1: self = errors[0]
+        default: self = Self.aggregateCase.embed(errors)
         }
     }
 
-    public static func lift<Success, Failure: Error>(_ result: Result<Success, Failure>, _ transform: (Failure) -> Element) -> Result<Success, Self> {
-        result.mapError { error in Self(first: transform(error)) }
+    public var errors: [Self] { Self.aggregateCase.extract(from: self) ?? [self] }
+
+    public func adding(_ others: [Self?]) -> Self { Self([self] + others) ?? self }
+
+    public static func checkFailures(_ failures: [Self?]) throws(Self) { try Self(failures).map { failure throws(Self) in throw failure } }
+
+    public static func combine<each Value>(_ results: repeat Result<each Value, Self>) throws(Self) -> (repeat each Value) {
+        var failures: [Self?] = []
+        for result in repeat each results { failures.append(result.failure) }
+        try checkFailures(failures)
+        return (repeat try (each results).get())
+    }
+
+    public static func withCleanup<Value>(_ body: () throws(Self) -> Value, cleanup: () throws(Self) -> Void) throws(Self) -> Value { try combine(Result(catching: body), Result(catching: cleanup)).0 }
+
+    public static func withCleanup<Value>(_ body: () async throws(Self) -> Value, cleanup: () async throws(Self) -> Void) async throws(Self) -> Value {
+        try await combine(Result(catching: body), withTaskCancellationShield { await Result(catching: cleanup) }).0
     }
 }
 
-extension AggregateError where Element: Error {
-    public static func reconcile<Value>(_ primary: Result<Value, Element>, cleanup: Result<Void, Element>, combine: (Element, Element) -> Element) throws(Element) -> Value {
-        switch (primary, cleanup) {
-        case (.success(let value), .success): value
-        case (.failure(let failure), .success), (.success, .failure(let failure)): throw failure
-        case (.failure(let failure), .failure(let closing)): throw combine(failure, closing)
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension Sequence {
+    public func mapCollectingErrors<Value, Failure: AggregateError>(_ transform: (Element) throws(Failure) -> Value) throws(Failure) -> [Value] {
+        let results = map { element in Result { () throws(Failure) in try transform(element) } }
+        try Failure.checkFailures(results.map(\.failure))
+        return try results.map { result throws(Failure) in try result.get() }
+    }
+}
+
+extension Result where Failure: AggregateError {
+    fileprivate var failure: Failure? {
+        switch self {
+        case .success: nil
+        case .failure(let error): error
         }
-    }
-
-    public static func withCleanup<Value>(_ body: () throws(Element) -> Value, cleanup: () throws(Element) -> Void, combine: (Element, Element) -> Element) throws(Element) -> Value {
-        try reconcile(Result(catching: body), cleanup: Result(catching: cleanup), combine: combine)
-    }
-
-    public static func withCleanup<Value>(_ body: () async throws(Element) -> Value, cleanup: () async throws(Element) -> Void, combine: (Element, Element) -> Element) async throws(Element) -> Value {
-        let primary = await Result(catching: body)
-        let closing = await withTaskCancellationShield { await Result(catching: cleanup) }
-        return try reconcile(primary, cleanup: closing, combine: combine)
-    }
-}
-
-extension AggregateError where Element == any Error {
-    public static func withCleanup<Value>(_ body: () throws(Element) -> Value, cleanup: () throws(Element) -> Void) throws(Element) -> Value {
-        try withCleanup(body, cleanup: cleanup) { first, second in Self(first: first, remaining: [second]) }
-    }
-
-    public static func withCleanup<Value>(_ body: () async throws(Element) -> Value, cleanup: () async throws(Element) -> Void) async throws(Element) -> Value {
-        try await withCleanup(body, cleanup: cleanup) { first, second in Self(first: first, remaining: [second]) }
     }
 }

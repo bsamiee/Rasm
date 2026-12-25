@@ -17,7 +17,7 @@ extension Configuration {
         case let timeout?:
             switch try await Task.withDeadline(clock.now.advanced(by: timeout), clock: clock, capture) {
             case let captured?: captured
-            case nil: throw ProcessError(.timedOut(timeout))
+            case nil: throw ProcessError.timedOut(timeout)
             }
         }
     }
@@ -49,7 +49,7 @@ extension Configuration {
         case let status where accepts(status): return result
         case let status:
             let diagnostics = result.standardError as? String ?? (result.standardError as? any Sequence<UInt8>).map { bytes in String(decoding: Array(bytes), as: UTF8.self) }
-            throw .init(.exit(executable, status, standardError: diagnostics ?? ""))
+            throw .exit(executable, status, standardError: diagnostics ?? "")
         }
     }
 }

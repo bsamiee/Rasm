@@ -2,7 +2,7 @@ internal import AsyncAlgorithms
 internal import CasePathsCore
 internal import Concurrency
 internal import Darwin
-public import Encoding
+internal import Encoding
 public import Foundation
 public import System
 
@@ -30,7 +30,7 @@ public struct Lockfile: Sendable {
     public static func withLocks<Value: Sendable, Failure: Error>(
         _ lockfiles: [Self], within limit: Duration = .zero, clock: some Clock<Duration> = ContinuousClock(), wallClock: @escaping @Sendable () -> Date = { .now },
         _ body: @escaping @Sendable () async throws(Failure) -> Value
-    ) async throws(AggregateError<FileError>) -> (outcome: Result<Value, Failure>, released: AggregateError<FileError>?) {
+    ) async throws(FileError) -> (outcome: Result<Value, Failure>, released: FileError?) {
         let ordered = Dictionary(lockfiles.map { lockfile in (lockfile.path.string, lockfile) }) { first, _ in first }.sorted { first, second in first.key < second.key }.map(\.value)
         let holder = try await acquire(ordered, until: clock.now.advanced(by: limit), clock: clock, wallClock: wallClock)
         let outcome = await Result { () async throws(FileError) in
@@ -40,12 +40,12 @@ public struct Lockfile: Sendable {
         let released = release(await holder.takeLocks())
         return switch outcome {
         case .success(let finished): (finished, released)
-        case .failure(let lost): throw AggregateError(first: lost, remaining: released?.errors ?? [])
+        case .failure(let lost): throw lost.adding([released])
         }
     }
 
-    private static func acquire<C: Clock<Duration>>(_ lockfiles: [Self], until ends: C.Instant, clock: C, wallClock: @Sendable () -> Date) async throws(AggregateError<FileError>) -> Holder {
-        do { try Task.checkCancellation() } catch { throw AggregateError(first: FileError(.cancelled)) }
+    private static func acquire<C: Clock<Duration>>(_ lockfiles: [Self], until ends: C.Instant, clock: C, wallClock: @Sendable () -> Date) async throws(FileError) -> Holder {
+        try FileError.checkCancellation()
         let now = wallClock()
         let taken = lockfiles.reduce(Result<[Lock], Refusal>.success([])) { taken, next in
             taken.flatMap { held in Result { () throws(FileError) in held + [try Lock.acquire(next, at: now)] }.mapError { failure in Refusal(lockfile: next, failure: failure, held: held) } }
@@ -55,10 +55,10 @@ public struct Lockfile: Sendable {
         case .failure(let refusal):
             let released = release(refusal.held)
             switch released {
-            case nil where refusal.failure.reason.is(\.alreadyLocked) && clock.now < ends:
-                do throws(FileError) { try await refusal.lockfile.waitForRelease(until: ends, clock: clock, at: now) } catch { throw AggregateError(first: error) }
+            case nil where refusal.failure.is(\.alreadyLocked) && clock.now < ends:
+                try await refusal.lockfile.waitForRelease(until: ends, clock: clock, at: now)
                 return try await acquire(lockfiles, until: ends, clock: clock, wallClock: wallClock)
-            case .some, nil: throw AggregateError(first: refusal.failure, remaining: released?.errors ?? [])
+            case .some, nil: throw refusal.failure.adding([released])
             }
         }
     }
@@ -78,8 +78,8 @@ public struct Lockfile: Sendable {
         }
     }
 
-    fileprivate static func release(_ locks: [Lock]) -> AggregateError<FileError>? {
-        AggregateError(
+    fileprivate static func release(_ locks: [Lock]) -> FileError? {
+        FileError(
             locks.reversed().compactMap { lock in
                 do throws(FileError) {
                     try lock.release()
@@ -96,7 +96,7 @@ private struct Lock: Sendable {
     let modified: Duration
 
     static func acquire(_ lockfile: Lockfile, at now: Date) throws(FileError) -> Self {
-        do throws(FileError) { return try create(lockfile.path) } catch where error.reason.is(\.alreadyLocked) {
+        do throws(FileError) { return try create(lockfile.path) } catch .alreadyLocked {
             try reclaim(lockfile.path, before: .seconds(now.timeIntervalSince1970) - lockfile.policy.stale)
             return try create(lockfile.path)
         }
@@ -108,7 +108,7 @@ private struct Lock: Sendable {
 
     private static func create(_ path: FilePath) throws(FileError) -> Self {
         do throws(Errno) { _ = try fileCall { unsafe path.withPlatformString { name in unsafe mkdir(name, FilePermissions.ownerReadWriteExecute.rawValue) } } } catch {
-            throw FileError(error == .fileExists ? .alreadyLocked(path) : .system(error, at: path))
+            throw error == .fileExists ? .alreadyLocked(path) : .system(error, at: path)
         }
         do throws(Errno) {
             let owner = OwnedFileDescriptor(try open(path))
@@ -116,7 +116,7 @@ private struct Lock: Sendable {
             return Self(path: path, descriptor: owner.relinquish(), identity: stat.identity, modified: Duration(stat.st_mtim))
         } catch {
             _ = Result { () throws(Errno) in try path.removeDirectory() }
-            throw FileError(.system(error, at: path))
+            throw FileError.system(error, at: path)
         }
     }
 
@@ -129,7 +129,7 @@ private struct Lock: Sendable {
             default: throw .wouldBlock
             }
             try owner.close()
-        } catch where error == .noSuchFileOrDirectory {} catch { throw FileError(error == .wouldBlock ? .alreadyLocked(path) : .system(error, at: path)) }
+        } catch where error == .noSuchFileOrDirectory {} catch { throw error == .wouldBlock ? .alreadyLocked(path) : .system(error, at: path) }
     }
 
     func updated() throws(FileError) -> Self {
@@ -142,7 +142,7 @@ private struct Lock: Sendable {
     func release() throws(FileError) {
         let owner = OwnedFileDescriptor(descriptor)
         try holding(path.removeDirectory)
-        do throws(Errno) { try owner.close() } catch { throw FileError(.system(error, at: path)) }
+        do throws(Errno) { try owner.close() } catch { throw FileError.system(error, at: path) }
     }
 
     private func holding<Value>(_ operation: () throws(Errno) -> Value) throws(FileError) -> Value {
@@ -156,7 +156,7 @@ private struct Lock: Sendable {
                 return value
             default: throw .noSuchFileOrDirectory
             }
-        } catch { throw FileError(error == .noSuchFileOrDirectory ? .lockLost(path) : .system(error, at: path)) }
+        } catch { throw error == .noSuchFileOrDirectory ? .lockLost(path) : .system(error, at: path) }
     }
 }
 

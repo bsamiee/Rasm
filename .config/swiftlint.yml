@@ -114,7 +114,7 @@ disabled_rules:
     - trailing_closure # OnlyOneTrailingClosureArgument for APIs taking several closures
     # Report correct code
     - capture_variable # Views and locks copy a property into a closure on purpose, and `weak` needs the list
-    - convenience_type # Macro-attributed types such as `@OptionSet` expand to instances, `no-convenience-type` reads attributes
+    - convenience_type # Macro-attributed types such as `@MemberwiseInit` expand to instances, `no-convenience-type` reads attributes
     - direct_return # Typed bindings a `switch` expression needs to infer its cases
     - discouraged_default_parameter # Defaulted parameters of public API
     - discouraged_optional_boolean # `Bool?` inheriting an environment value when nil

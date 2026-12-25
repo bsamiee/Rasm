@@ -50,10 +50,10 @@ extension ServerConnection {
     public func setFrame(
         _ requested: CGRect, for window: WindowRecord, motion: FrameMotion = .instant, clock: some Clock<Duration> = ContinuousClock()
     ) async throws(WindowServerError) -> (change: WindowFrameChange, restorationFailure: WindowServerError?) {
-        try WindowServerError.catching { try Task.checkCancellation() }
+        try WindowServerError.checkCancellation()
         let target = try currentWindow(matching: window)
         switch requested {
-        case _ where !requested.isFiniteNonEmpty || !requested.size.isPositiveFinite: throw .init(.invalidValue(.rect(requested)))
+        case _ where !requested.isFiniteNonEmpty || !requested.size.isPositiveFinite: throw .invalidValue(.rect(requested))
         case target.bounds: return (WindowFrameChange(windowID: target.id, previous: target.bounds, requested: requested, achieved: target.bounds), nil)
         default:
             let report = await setFrames([FrameWriteRequest(windowID: target.id, pid: target.ownerPID, targetFrame: requested)], motion: motion, clock: clock)
@@ -62,12 +62,12 @@ extension ServerConnection {
                 switch report.outcomes[target.id] {
                 case .applied(let frame): frame
                 case .failure(let error):
-                    switch (error.reason, restorationFailure) {
+                    switch (error, restorationFailure) {
                     case (.readBack(.some(.rect(let frame))), _): frame
-                    case (_, let restore?): throw .init(.attempts([error, restore]))
+                    case (_, let restore?): throw .aggregate([error, restore])
                     case (_, nil): throw error
                     }
-                case .superseded, nil: throw .init(.cancelled)
+                case .superseded, nil: throw .cancelled
                 }
             return (WindowFrameChange(windowID: target.id, previous: target.bounds, requested: requested, achieved: achieved), restorationFailure)
         }
@@ -78,8 +78,8 @@ extension ServerConnection {
         let current = observed?[id: previous.id]
         return switch (observed, current) {
         case (_, let window?) where window.ownerPID == previous.ownerPID && (previous.ownerConnection == 0 || window.ownerConnection == previous.ownerConnection): window
-        case (nil, _): throw WindowServerError(.unanswered)
-        case (.some, _): throw WindowServerError(.absent)
+        case (nil, _): throw WindowServerError.unanswered
+        case (.some, _): throw WindowServerError.absent
         }
     }
 }

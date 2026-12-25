@@ -43,7 +43,7 @@ struct ReflectedArguments: Sendable {
         bindings = try active.map { binding throws(RenderingError) in
             switch arguments[binding] ?? shared[binding] {
             case let argument?: try Self.bind(argument, to: binding, stages: stages, device: device)
-            case nil: throw .init(.unmet(.binding(name: binding.name, index: binding.index)))
+            case nil: throw .unmet(.binding(name: binding.name, index: binding.index))
             }
         }
     }
@@ -126,18 +126,18 @@ struct ReflectedArguments: Sendable {
             }
         let layout = binding.type == .buffer ? Self.references(in: bufferBinding, bytes: inlineBytes) : []
         switch layout {
-        case _ where layout.contains(.allocations) && references.accesses?.isEmpty != false: throw .init(.unmet(.binding(name: binding.name, index: binding.index)))
-        case _ where layout.contains(.samplers) && references.samplers.isEmpty: throw .init(.unmet(.binding(name: binding.name, index: binding.index)))
-        case _ where layout.contains(.unreflected) && references.accesses == nil && references.samplers.isEmpty: throw .init(.unmet(.binding(name: binding.name, index: binding.index)))
-        case _ where binding.type == .instanceAccelerationStructure && references.accesses == nil: throw .init(.unmet(.binding(name: binding.name, index: binding.index)))
-        case _ where references.samplers.contains(where: { $0.device !== device }): throw .init(.unmet(.sameDevice))
+        case _ where layout.contains(.allocations) && references.accesses?.isEmpty != false: throw .unmet(.binding(name: binding.name, index: binding.index))
+        case _ where layout.contains(.samplers) && references.samplers.isEmpty: throw .unmet(.binding(name: binding.name, index: binding.index))
+        case _ where layout.contains(.unreflected) && references.accesses == nil && references.samplers.isEmpty: throw .unmet(.binding(name: binding.name, index: binding.index))
+        case _ where binding.type == .instanceAccelerationStructure && references.accesses == nil: throw .unmet(.binding(name: binding.name, index: binding.index))
+        case _ where references.samplers.contains(where: { $0.device !== device }): throw .unmet(.sameDevice)
         default: ()
         }
         let referenced = try (references.accesses ?? []).map { entry throws(RenderingError) in
             try RenderingError.require(entry.resource.owningDevice === device, .sameDevice)
             let usage = entry.staged(in: stages)
             switch usage.resource as? any MTLTexture {
-            case let texture? where !Self.canBind(texture, for: usage.access.textureUsage): throw .init(.unmet(.textureUsage(usage.access.textureUsage)))
+            case let texture? where !Self.canBind(texture, for: usage.access.textureUsage): throw .unmet(.textureUsage(usage.access.textureUsage))
             default: return usage
             }
         }
@@ -240,7 +240,7 @@ extension Dictionary where Key == Pass.Binding, Value == Pass.Argument {
             }
         }
         switch invalid {
-        case let key?: throw .init(.unmet(.argument(key)))
+        case let key?: throw .unmet(.argument(key))
         case nil: ()
         }
     }

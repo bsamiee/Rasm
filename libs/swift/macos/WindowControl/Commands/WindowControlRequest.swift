@@ -65,7 +65,7 @@ extension WindowControlRequest {
                 switch (kind, kind.flatMap(WindowQuery.init(rawValue:))) {
                 case (_, let query?): .query(kind: query)
                 case (nil, nil): .query()
-                case (let text?, nil): throw WindowControlError(.invalidQueryParameter(parameter: .kind, value: text))
+                case (let text?, nil): throw WindowControlError.invalidQueryParameter(parameter: .kind, value: text)
                 }
             case (scheme, _, let name?):
                 try .execute(command: parameters.command(named: name), target: WindowTarget(text: parameters[.target] ?? path.dropFirst().first), modifiers: parameters.modifiers)
@@ -77,8 +77,8 @@ extension WindowControlRequest {
                         case .failure: nil
                         }
                     }, target: WindowTarget(text: parameters[.target]), modifiers: parameters.modifiers)
-            case (scheme, nil, nil): throw WindowControlError(.invalidURL(text))
-            case (_, _, _): throw WindowControlError(.unsupportedScheme(expected: scheme, actual: url.scheme))
+            case (scheme, nil, nil): throw WindowControlError.invalidURL(text)
+            case (_, _, _): throw WindowControlError.unsupportedScheme(expected: scheme, actual: url.scheme)
             }
     }
 }
@@ -115,7 +115,7 @@ extension WindowController {
             }
         return switch reply {
         case let reply?: reply
-        case nil: throw WindowControlError(.requestTimedOut)
+        case nil: throw WindowControlError.requestTimedOut
         }
     }
 
@@ -124,7 +124,7 @@ extension WindowController {
         onDrop: @escaping @Sendable (WindowControlError) -> Void = { _ in }
     ) async throws(WindowControlError) {
         let configuration = JSONRPC.Server.Configuration(allowedUser: allowedUser, maxConcurrentCalls: maxConcurrentCalls, maxLineBytes: max(1, maxLineBytes))
-        let drop: @Sendable (JSONRPCError) -> Void = { error in onDrop(WindowControlError(.rpc(error))) }
+        let drop: @Sendable (JSONRPCError) -> Void = { error in onDrop(WindowControlError.rpc(error)) }
         let server = JSONRPC.Server(on: .socket(socketPath.url), configuration: configuration, onReady: onReady, onDrop: drop) {
             (request: WindowControlRequest) async throws(WindowControlError) -> JSONRPC.Server.Response in
             switch request {
@@ -132,7 +132,7 @@ extension WindowController {
             case .execute, .query: .value(try await self.handle(request, timeout: requestTimeout))
             }
         }
-        try await WindowControlError.catching(as: WindowControlError.Reason.rpc, server.run)
+        try await WindowControlError.catching(await server.run(), as: WindowControlError.rpc)
     }
 }
 
@@ -186,7 +186,7 @@ extension [QueryParameter: String] {
             case (let ratio?, _, _): .stripResize(size: .fraction(ratio: ratio))
             case (nil, let points?, _): .stripResize(size: .points(value: points))
             case (nil, nil, "fill"): .stripResize(size: .fillRemaining)
-            case (nil, nil, _): throw WindowControlError(.missingQueryParameter(.ratio))
+            case (nil, nil, _): throw WindowControlError.missingQueryParameter(.ratio)
             }
         case "switcher-move": try .switcherMove(direction: value(.direction))
         case "switcher-action": try .switcherAction(action: value(.action))
@@ -246,7 +246,7 @@ extension [QueryParameter: String] {
         case let id:
             switch WindowCommandEntity.catalog.first(where: { entity in entity.id == id }) {
             case let entity?: entity.command
-            case nil: throw WindowControlError(.unknownCommand(name))
+            case nil: throw WindowControlError.unknownCommand(name)
             }
         }
     }
@@ -264,7 +264,7 @@ extension [QueryParameter: String] {
         case let text? where !text.isEmpty:
             switch decode(text) {
             case let value?: value
-            case nil: throw WindowControlError(.invalidQueryParameter(parameter: parameter, value: text))
+            case nil: throw WindowControlError.invalidQueryParameter(parameter: parameter, value: text)
             }
         case .some, .none: nil
         }
@@ -273,7 +273,7 @@ extension [QueryParameter: String] {
     fileprivate func value<Decoded>(_ parameter: QueryParameter, default fallback: Decoded? = nil, decode: (String) -> Decoded?) throws(WindowControlError) -> Decoded {
         switch try optionalValue(parameter, decode: decode) ?? fallback {
         case let value?: value
-        case nil: throw WindowControlError(.missingQueryParameter(parameter))
+        case nil: throw WindowControlError.missingQueryParameter(parameter)
         }
     }
 
@@ -314,7 +314,7 @@ extension WindowTarget {
         self =
             switch target {
             case let target?: target
-            case nil: throw WindowControlError(.unknownTarget(text))
+            case nil: throw WindowControlError.unknownTarget(text)
             }
     }
 }

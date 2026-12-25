@@ -138,6 +138,6 @@ func viewportDirection(_ vector: SIMD3<Float>) throws(RenderingError) -> SIMD3<F
     let scale = simd_reduce_max(simd_abs(vector))
     return switch scale {
     case Float.leastNonzeroMagnitude...Float.greatestFiniteMagnitude where vector.x.isFinite && vector.y.isFinite && vector.z.isFinite: simd_normalize(vector / scale)
-    default: throw .init(.unmet(.parameters))
+    default: throw .unmet(.parameters)
     }
 }

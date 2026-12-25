@@ -40,7 +40,7 @@ public struct ImagePalette: Equatable, Sendable {
         switch image.extent {
         case let bounds where bounds.hasFinitePixels: try ImagePaletteExtractor(context: context)?.palette(in: image, extent: bounds, count: min(max(1, count), 16))
         case let bounds where bounds.isEmpty: nil
-        default: throw .init(.unmet(.region))
+        default: throw .unmet(.region)
         }
     }
 
@@ -185,7 +185,7 @@ private struct ImagePaletteExtractor: Sendable {
         let maximumPixels = Self.maximumDimension * Self.maximumDimension
         try RenderingError.require(extent.width <= maximumPixels / extent.height, .capacity(extent.width, limit: maximumPixels / extent.height))
         let count = extent.width * extent.height
-        let pixels = try RenderingError.bridging(as: RenderingError.Reason.renderFailed) {
+        let pixels = try RenderingError.bridging(as: RenderingError.renderFailed) {
             try unsafe [SIMD4<Float>](unsafeUninitializedCapacity: count) { buffer, initialized in
                 try unsafe context.renderFloatRGBA(image, into: buffer.baseAddress.unsafelyUnwrapped, bounds: extent.integral, colorSpace: targetSpace, alphaMode: .unpremultiplied)
                 initialized = count

@@ -294,8 +294,8 @@ public final class ComputeEffectSession: Sendable {
         try storage.held.withLock { state throws(RenderingError) in
             switch (state.ring, state.queue) {
             case (let bound?, _) where bound === ring: ()
-            case (.some, _): throw .init(.unmet(.sameRing))
-            case (nil, let boundQueue?) where boundQueue !== ring.commandQueue: throw .init(.unmet(.sameRing))
+            case (.some, _): throw .unmet(.sameRing)
+            case (nil, let boundQueue?) where boundQueue !== ring.commandQueue: throw .unmet(.sameRing)
             case (nil, _):
                 state.ring = ring
                 state.queue = ring.commandQueue
@@ -379,7 +379,7 @@ public final class ComputeEffectSession: Sendable {
         let reservation = try storage.held.withLock { state throws(RenderingError) in
             try state.checkQueue(queue, device: device)
             switch state.revision {
-            case let previous where previous > revision: throw .init(.cancelled)
+            case let previous where previous > revision: throw .cancelled
             case revision: ()
             default:
                 let removed = state.evict(scope: [])
@@ -401,7 +401,7 @@ public final class ComputeEffectSession: Sendable {
             let retained = try storage.held.withLock { state throws(RenderingError) -> (value: Value, retentions: SubmissionRetentions) in
                 switch (state.cacheEpoch, currentRevision) {
                 case (reservation.epoch, revision): ()
-                default: throw .init(.cancelled)
+                default: throw .cancelled
                 }
                 try state.checkQueue(queue, device: device)
                 let entry = state.resources[slot]
@@ -489,7 +489,7 @@ public final class ComputeEffectSession: Sendable {
         resource?.label = label
         return switch resource {
         case let resource?: resource
-        case nil: throw RenderingError(.unavailable(missing))
+        case nil: throw RenderingError.unavailable(missing)
         }
     }
 
@@ -504,7 +504,7 @@ public final class ComputeEffectSession: Sendable {
             let (width, height, depth): (UInt32, UInt32, UInt32) =
                 switch (UInt32(exactly: grid.width), UInt32(exactly: grid.height), UInt32(exactly: grid.depth)) {
                 case (let width?, let height?, let depth?) where width > 0 && height > 0 && depth > 0: (width, height, depth)
-                default: throw .init(.unmet(.parameters))
+                default: throw .unmet(.parameters)
                 }
             let group: MTLSize =
                 switch explicitGroup {
@@ -529,7 +529,7 @@ extension MTLTexture {
         let compatible = [self] + inputs
         try RenderingError.require(compatible.allSatisfy { texture in texture.device === device }, .sameDevice)
         switch compatible.first(where: { texture in texture.textureType != .type2D }) {
-        case let mismatched?: throw .init(.unmet(.textureType(mismatched.textureType)))
+        case let mismatched?: throw .unmet(.textureType(mismatched.textureType))
         case nil: ()
         }
         try RenderingError.require(!matchingSize || compatible.allSatisfy { texture in texture.width == width && texture.height == height }, .matchingExtent)
@@ -544,7 +544,7 @@ extension MTLTexture {
         try RenderingError.require(sampled.allSatisfy { !$0.isFramebufferOnly }, .framebufferAccess)
         try RenderingError.require(sampled.allSatisfy { $0.storageMode != .memoryless }, .storageMode(.memoryless))
         switch inputs.first(where: { image in image.usage != .unknown && !image.usage.contains(.shaderRead) }) {
-        case let invalid?: throw .init(.unmet(.textureUsage(invalid.usage)))
+        case let invalid?: throw .unmet(.textureUsage(invalid.usage))
         case nil: ()
         }
     }

@@ -287,9 +287,9 @@ extension Coverage.Raster {
         let feather: Float =
             switch values {
             case .coverage: 0
-            case .signedDistance where ![.r16Float, .r32Float, .rg16Float, .rg32Float, .rgba16Float, .rgba32Float].contains(texture.pixelFormat): throw .init(.unmet(.pixelFormat(texture.pixelFormat)))
+            case .signedDistance where ![.r16Float, .r32Float, .rg16Float, .rg32Float, .rgba16Float, .rgba32Float].contains(texture.pixelFormat): throw .unmet(.pixelFormat(texture.pixelFormat))
             case .signedDistance(let width) where width.isFinite && width > 0: width
-            case .signedDistance: throw .init(.unmet(.parameters))
+            case .signedDistance: throw .unmet(.parameters)
             }
         return BlurRasterRecord(extent: try geometry(), fit: (override ?? fit).kind, channel: channel, feather: feather)
     }

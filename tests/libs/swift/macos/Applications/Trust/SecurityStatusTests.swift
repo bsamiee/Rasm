@@ -12,7 +12,7 @@ import Testing
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-private let mappedStatusCases: [(status: OSStatus, expected: ApplicationError.Reason)] = [
+private let mappedStatusCases: [(status: OSStatus, expected: ApplicationError)] = [
     (errSecItemNotFound, .itemNotFound), (errSecDuplicateItem, .duplicateItem), (errSecAuthFailed, .authenticationFailed), (errSecUserCanceled, .userCanceled),
     (errSecInteractionNotAllowed, .interactionNotAllowed), (errSecCSStaticCodeNotFound, .security(SecurityStatus(errSecCSStaticCodeNotFound), nil))
 ]
@@ -20,27 +20,25 @@ private let mappedStatusCases: [(status: OSStatus, expected: ApplicationError.Re
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct SecurityStatusTests {
-    @Test(arguments: mappedStatusCases) func securityStatusMapsIntoSpecificReason(status: OSStatus, expected: ApplicationError.Reason) {
-        expectNoDifference(ApplicationError(security: status).reason, expected)
-    }
+    @Test(arguments: mappedStatusCases) func securityStatusMapsIntoSpecificReason(status: OSStatus, expected: ApplicationError) { expectNoDifference(ApplicationError(security: status), expected) }
 
     @Test func securityErrorsMapCFErrorDomainsAndBridgeUnderlyingError() throws {
         let posixError = CFErrorCreate(nil, kCFErrorDomainPOSIX, CFIndex(ENOENT), nil)
         let mappedPosix = ApplicationError(security: try #require(posixError))
-        expectNoDifference(mappedPosix.reason[case: \.system], .noSuchFileOrDirectory)
+        expectNoDifference(mappedPosix[case: \.system], .noSuchFileOrDirectory)
 
         let osStatusError = try #require(CFErrorCreate(nil, kCFErrorDomainOSStatus, CFIndex(errSecCSUnsigned), nil))
-        let security = try #require(ApplicationError(security: osStatusError).reason[case: \.security])
+        let security = try #require(ApplicationError(security: osStatusError)[case: \.security])
         expectNoDifference(security.0, SecurityStatus(errSecCSUnsigned))
         expectNoDifference(security.1, osStatusError as NSError)
 
         let customDomainError = CFErrorCreate(nil, "com.example.custom" as CFString, 42, nil)
         let mappedCustom = ApplicationError(security: try #require(customDomainError))
-        expectNoDifference(mappedCustom.reason[case: \.foundation], try #require(customDomainError) as NSError)
+        expectNoDifference(mappedCustom[case: \.foundation], try #require(customDomainError) as NSError)
 
-        let selfError = ApplicationError(.invalidData)
-        #expect(ApplicationError(selfError).reason.is(\.invalidData))
-        expectNoDifference(ApplicationError(Errno.permissionDenied).reason[case: \.system], .permissionDenied)
+        let selfError = ApplicationError.invalidData
+        #expect(ApplicationError(selfError).is(\.invalidData))
+        expectNoDifference(ApplicationError(Errno.permissionDenied)[case: \.system], .permissionDenied)
 
         let customError = ApplicationError(security: errSecCSStaticCodeNotFound) as NSError
         let underlying = customError.userInfo[NSUnderlyingErrorKey] as? SecurityStatus
@@ -75,6 +73,6 @@ struct SecurityStatusTests {
         let folder = try TemporaryFolder.current.url
         let missing = FilePath(folder.appending(component: "missing-binary").path(percentEncoded: false))
         let thrown = #expect(throws: ApplicationError.self) { _ = try CodeSignature.of(missing) }
-        expectNoDifference(thrown?.reason.is(\.security), true)
+        expectNoDifference(thrown?.is(\.security), true)
     }
 }

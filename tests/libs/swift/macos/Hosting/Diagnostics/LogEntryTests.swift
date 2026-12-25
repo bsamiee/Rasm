@@ -34,10 +34,10 @@ struct LogEntryTests {
 
     @Test(.temporaryFolder) func signatureLookupFailureIsPropagatedOnlyForDefaultScope() throws {
         let source = LogEntry.Source.executable(try TemporaryFolder.current.url)
-        let rejected = HostingError(.system(.permissionDenied))
+        let rejected = HostingError.system(.permissionDenied)
         let defaults = LogEntry.QueryConfiguration.defaultLevels
         let error = #expect(throws: HostingError.self) { try source.predicate(levels: nil, containing: nil, defaultLevels: defaults) { _ throws(HostingError) in throw rejected } }
-        expectNoDifference(error?.reason[case: \.system], .permissionDenied)
+        expectNoDifference(error?[case: \.system], .permissionDenied)
         _ = try source.predicate(levels: [.fault], containing: nil, defaultLevels: defaults) { _ throws(HostingError) in throw rejected }
     }
 

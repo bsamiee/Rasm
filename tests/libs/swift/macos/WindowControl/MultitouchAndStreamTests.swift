@@ -32,7 +32,7 @@ private final class TestMultitouchState: Sendable {
                 try state.withLock { current throws(TrackpadError) in
                     switch current.available {
                     case true: current.devices.map { id in MultitouchDevice(id: id) }
-                    case false: throw TrackpadError(.unavailable)
+                    case false: throw TrackpadError.unavailable
                     }
                 }
             },
@@ -40,7 +40,7 @@ private final class TestMultitouchState: Sendable {
                 let deviceID = attachment.id
                 try state.withLock { current throws(WindowControlError) in
                     switch current.failOnDeviceID {
-                    case deviceID: throw WindowControlError(.windowServer(WindowServerError(.refused)))
+                    case deviceID: throw WindowControlError.windowServer(WindowServerError.refused)
                     case nil, .some:
                         current.started.append(deviceID)
                         current.streams[deviceID] = deliver
@@ -122,13 +122,13 @@ struct MultitouchAndStreamTests {
         let recognizer = MultitouchRecognizer(client: double.makeClient())
 
         let refused = #expect(throws: WindowControlError.self) { try recognizer.start() }
-        expectNoDifference(refused?.reason[case: \.windowServer], WindowServerError(.refused))
+        expectNoDifference(refused?[case: \.windowServer], WindowServerError.refused)
         expectNoDifference(double.state.withLock(\.started), [10])
         expectNoDifference(double.state.withLock(\.stopped), [])
 
         double.state.withLock { current in current.available = false }
         let unavailable = #expect(throws: WindowControlError.self) { try recognizer.start() }
-        expectNoDifference(unavailable?.reason[case: \.trackpad]?.reason, .unavailable)
+        expectNoDifference(unavailable?[case: \.trackpad], .unavailable)
     }
 
     @Test func multitouchEmitsEndedOnFingerCountTransitionRejectsPalmsEnforcesTitlebarAndFiltersDockEvents() async throws {

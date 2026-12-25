@@ -4,7 +4,6 @@ internal import CustomDump
 internal import Encoding
 internal import Foundation
 internal import PropertyBased
-import Search
 internal import TestSupport
 internal import Testing
 
@@ -214,16 +213,10 @@ private struct EmptyContainerlessPayload: Encodable { func encode(to _: any Enco
 
 @MainActor @TaggedEncodable @TaggedDecodable private enum IsolatedTagged: Equatable { case ping(code: Int) }
 
-private struct SampleError: ModuleError {
-    @ErrorReason enum Reason {
-        case failed(Int)
-        case unmatched(SearchError)
-    }
+@DomainError private enum SampleError {
+    case failed(Int)
 
-    let reason: Reason
-    let recoverySuggestion: String?
-
-    init(_ reason: Reason, recoverySuggestion: String? = nil) { (self.reason, self.recoverySuggestion) = (reason, recoverySuggestion) }
+    var recoverySuggestion: String? { "retry" }
 }
 
 // --- [JSON_LINES]
@@ -257,11 +250,11 @@ struct HexTests {
         let odd = #expect(throws: CodingError.self) { try Hex.decode("0") }
         let stray = #expect(throws: CodingError.self) { try Hex.decode("0g") }
         let wide = #expect(throws: CodingError.self) { try Hex.decode("\u{FF21}\u{FF22}") }
-        expectNoDifference(odd?.reason.oddLength, 1)
-        expectNoDifference(stray?.reason.unexpectedByte?.0, UInt8(ascii: "g"))
-        expectNoDifference(stray?.reason.unexpectedByte?.offset, 1)
-        expectNoDifference(wide?.reason.unexpectedByte?.0, 0xEF)
-        expectNoDifference(wide?.reason.unexpectedByte?.offset, 0)
+        expectNoDifference(odd?.oddLength, 1)
+        expectNoDifference(stray?.unexpectedByte?.0, UInt8(ascii: "g"))
+        expectNoDifference(stray?.unexpectedByte?.offset, 1)
+        expectNoDifference(wide?.unexpectedByte?.0, 0xEF)
+        expectNoDifference(wide?.unexpectedByte?.offset, 0)
     }
 }
 
@@ -476,63 +469,8 @@ struct CaseEncodingTests {
         let dateOk = try encoder.encode(EncodedResult(Result<Date, SampleError>.success(Date(timeIntervalSince1970: 0.25))))
         expectNoDifference(String(data: dateOk, encoding: .utf8), #""1970-01-01T00:00:00.250Z""#)
 
-        let failed = try encoder.encode(EncodedResult(Result<Numbered, SampleError>.failure(SampleError(.failed(2), recoverySuggestion: "retry"))))
+        let failed = try encoder.encode(EncodedResult(Result<Numbered, SampleError>.failure(SampleError.failed(2))))
         expectNoDifference(String(data: failed, encoding: .utf8), #"{"$error":{"_tag":"SampleError","message":"failed 2","reason":"failed","recoverySuggestion":"retry","values":["2"]}}"#)
-    }
-
-    @Test func capsEncodedErrorCausesAtDepthTwoAndHoistsShallowestSearchErrorEvenAfterWideDepthOne() throws {
-        let encoder = JSONEncoder()
-        let decoder = JSONDecoder()
-        let deep = (0..<3).reversed().reduce(ChainedError(label: "d3", underlying: nil)) { cause, depth in ChainedError(label: "d\(depth)", underlying: cause) }
-        let decoded = try decoder.decode(JSONValue.self, from: encoder.encode(EncodedError(error: deep)))
-        let name = JSONValue.string(String(reflecting: ChainedError.self))
-        let expected: JSONValue = .object([
-            "name": name, "message": .string("d0"), "cause": .object(["name": name, "message": .string("d1"), "cause": .object(["name": name, "message": .string("d2")])])
-        ])
-        expectNoDifference(decoded, expected)
-
-        let shallowMiss = SearchError(subject: "window", reason: .missing, query: "OK", candidates: ["Settings"])
-        let deepMiss = SearchError(subject: "button", reason: .missing, query: "NO", candidates: ["Cancel", "Save"])
-        let earlierBranch = ChainedError(label: "Inspect toolbar", underlying: deepMiss)
-        let competing = MultiCauseError(causes: [earlierBranch, shallowMiss], description: "Locate the active window")
-        let hoisted = try decoder.decode(JSONValue.self, from: encoder.encode(EncodedError(error: competing)))
-        expectNoDifference(
-            hoisted,
-            .object([
-                "_tag": .string("SearchError"), "reason": .object(["_tag": .string("Missing")]), "subject": .string("window"), "query": .string("OK"), "candidates": .array([.string("Settings")]),
-                "message": .string("Locate the active window")
-            ]))
-
-        let leaves = (0..<64).map { index in ChainedError(label: "No match in item \(index)", underlying: nil) }
-        let wideRoot = MultiCauseError(causes: leaves + [earlierBranch], description: "Locate the toolbar button")
-        let wideHoisted = try decoder.decode(JSONValue.self, from: encoder.encode(EncodedError(error: wideRoot, causes: .hoist)))
-        expectNoDifference(
-            wideHoisted,
-            .object([
-                "_tag": .string("SearchError"), "reason": .object(["_tag": .string("Missing")]), "subject": .string("button"), "query": .string("NO"),
-                "candidates": .array([.string("Cancel"), .string("Save")]), "message": .string("Locate the toolbar button")
-            ]))
-    }
-
-    @Test func nestsSearchLeavesWithoutChangingTheStatedErrorOrItsDepthLimit() throws {
-        let miss = SearchError(subject: "button", reason: .ambiguous, candidates: ["A", "B"])
-        let error = SampleError(.unmatched(miss), recoverySuggestion: "choose")
-        let encoder = JSONEncoder()
-        let decoder = JSONDecoder()
-        let message = "Multiple button, candidates: A and B"
-        let expected: JSONValue = .object([
-            "_tag": .string("SampleError"), "reason": .string("unmatched"), "message": .string("unmatched \(message)"), "recoverySuggestion": .string("choose"), "values": .array([.string(message)]),
-            "cause": .object([
-                "_tag": .string("SearchError"), "reason": .object(["_tag": .string("Ambiguous")]), "message": .string(message), "subject": .string("button"),
-                "candidates": .array([.string("A"), .string("B")])
-            ])
-        ])
-        let nested = try decoder.decode(JSONValue.self, from: encoder.encode(EncodedError(error: error, causes: .nest)))
-        expectNoDifference(nested, expected)
-
-        let wrapped = ChainedError(label: "outer", underlying: error)
-        let depthTwo = try decoder.decode(JSONValue.self, from: encoder.encode(EncodedError(error: wrapped, causes: .nest)))
-        expectNoDifference(depthTwo, .object(["name": .string(String(reflecting: ChainedError.self)), "message": .string("outer"), "cause": expected]))
     }
 }
 
@@ -547,7 +485,7 @@ struct JSONLinesTests {
 
     @Test func refusesLinesExceedingMaxBytes() async throws {
         let overflow = await #expect(throws: CodingError.self) { _ = try await JSONLines.chunks([Data("12345\n".utf8)].async, maxBytes: 4).reduce(0) { count, _ in count + 1 } }
-        expectNoDifference(overflow?.reason.lineOverflow, 4)
+        expectNoDifference(overflow?.lineOverflow, 4)
     }
 
     @Test func writesOneSortedLineWithFractionalSecondDatesAndRefusesPrettyPrintedAndInvalidUTF8() throws {
@@ -559,11 +497,11 @@ struct JSONLinesTests {
         let prettyEncoder = JSONEncoder(outputFormatting: .withoutEscapingSlashes)
         prettyEncoder.outputFormatting = [.prettyPrinted]
         let pretty = #expect(throws: CodingError.self) { try JSONLines.encode(Numbered(number: 1), using: prettyEncoder) }
-        expectNoDifference(pretty?.reason.is(\.prettyPrinted), true)
+        expectNoDifference(pretty?.is(\.prettyPrinted), true)
 
         let malformedUnreadUTF8 = Data(Array("{\"number\":1,\"unread\":\"".utf8) + [0xFF, 0xFE] + Array("\"}\n".utf8))
         let malformed = #expect(throws: CodingError.self) { try JSONLines.decode(Numbered.self, from: malformedUnreadUTF8) }
-        expectNoDifference(malformed?.reason.is(\.invalidUTF8), true)
+        expectNoDifference(malformed?.is(\.invalidUTF8), true)
     }
 
     @Test func loadsUnalignedBytesWithBoundsChecking() {

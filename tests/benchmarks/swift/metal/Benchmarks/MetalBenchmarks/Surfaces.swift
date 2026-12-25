@@ -60,7 +60,7 @@ internal func makeTexture(
     descriptor.storageMode = storageMode
     return switch device.makeTexture(descriptor: descriptor) {
     case let texture?: texture
-    case nil: throw RenderingError(.unavailable(.texture(width: width, height: height)))
+    case nil: throw RenderingError.unavailable(.texture(width: width, height: height))
     }
 }
 
@@ -75,7 +75,7 @@ internal func makeTexture3D(device: any MTLDevice, size: Int, pixelFormat: MTLPi
     descriptor.storageMode = .shared
     return switch device.makeTexture(descriptor: descriptor) {
     case let texture?: texture
-    case nil: throw RenderingError(.unavailable(.texture(width: size, height: size)))
+    case nil: throw RenderingError.unavailable(.texture(width: size, height: size))
     }
 }
 
@@ -84,7 +84,7 @@ internal func makeBuffer<Value: BitwiseCopyable>(_ values: [Value], device: any 
     }
     return switch made {
     case let buffer?: buffer
-    case nil: throw RenderingError(.unavailable(.buffer(bytes: values.count * MemoryLayout<Value>.stride)))
+    case nil: throw RenderingError.unavailable(.buffer(bytes: values.count * MemoryLayout<Value>.stride))
     }
 }
 
@@ -161,12 +161,12 @@ internal func nativeDepthTexture(device: any MTLDevice, width: Int, height: Int,
     let queue =
         switch device.makeCommandQueue() {
         case let made?: made
-        case nil: throw RenderingError(.unavailable(.commandBuffer(0)))
+        case nil: throw RenderingError.unavailable(.commandBuffer(0))
         }
     let command =
         switch queue.makeCommandBuffer() {
         case let made?: made
-        case nil: throw RenderingError(.unavailable(.commandBuffer(0)))
+        case nil: throw RenderingError.unavailable(.commandBuffer(0))
         }
     let descriptor = MTLRenderPassDescriptor()
     descriptor.depthAttachment.texture = texture
@@ -176,7 +176,7 @@ internal func nativeDepthTexture(device: any MTLDevice, width: Int, height: Int,
     let encoder =
         switch command.makeRenderCommandEncoder(descriptor: descriptor) {
         case let made?: made
-        case nil: throw RenderingError(.unavailable(.commandBuffer(0)))
+        case nil: throw RenderingError.unavailable(.commandBuffer(0))
         }
     encoder.endEncoding()
     command.commit()
@@ -316,14 +316,14 @@ internal func defaultViewportCamera(width: Int, height: Int, shift: Float = 0) t
     let projection = simd_float4x4(columns: (SIMD4(focal / aspect, 0, 0, 0), SIMD4(0, focal, 0, 0), SIMD4(0, 0, far / (near - far), -1), SIMD4(shift, 0, (far * near) / (near - far), 0)))
     return switch ViewportCamera(clipFromWorld: projection) {
     case let camera?: camera
-    case nil: throw RenderingError(.unmet(.parameters))
+    case nil: throw RenderingError.unmet(.parameters)
     }
 }
 
 internal func defaultViewportPlane() throws(RenderingError) -> ViewportPlane {
     switch ViewportPlane(origin: SIMD3(0, 0, -4), normal: SIMD3(0, 1, 0), xAxis: SIMD3(1, 0, 0)) {
     case let plane?: plane
-    case nil: throw RenderingError(.unmet(.parameters))
+    case nil: throw RenderingError.unmet(.parameters)
     }
 }
 

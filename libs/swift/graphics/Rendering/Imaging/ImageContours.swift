@@ -26,7 +26,7 @@ public enum ImageEdges: Sendable {
         filter.hysteresisPasses = hysteresisPasses ?? filter.hysteresisPasses
         return switch filter.outputImage {
         case let contours?: contours.cropped(to: source.extent)
-        case nil: throw .init(.renderFailed(nil))
+        case nil: throw .renderFailed(nil)
         }
     }
 

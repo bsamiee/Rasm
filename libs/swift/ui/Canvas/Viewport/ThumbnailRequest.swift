@@ -196,7 +196,7 @@ private actor DecodedImageCoalescer {
             let abandoned = inFlight[key]?.subscribers.isEmpty == true ? inFlight.removeValue(forKey: key) : nil
             abandoned?.task.cancel()
             try RenderingError.checkCancellation()
-            return try (outcome ?? .failure(RenderingError(.cancelled))).get()
+            return try (outcome ?? .failure(RenderingError.cancelled)).get()
         }
     }
 
@@ -223,9 +223,9 @@ private actor DecodedImageCoalescer {
                 let decoded = try await decode(thumbnail)
                 switch thumbnail.fileVersion.map(FileRevisionKey.init) {
                 case version: pixels = decoded
-                default: throw .init(.cancelled)
+                default: throw .cancelled
                 }
-            default: throw .init(.cancelled)
+            default: throw .cancelled
             }
         case .data(let bytes): pixels = try await decode(.data(bytes))
         case .raster(let revision): pixels = try await preview(revision)

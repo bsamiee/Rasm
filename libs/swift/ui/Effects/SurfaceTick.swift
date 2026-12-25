@@ -166,7 +166,7 @@ final class SurfaceAttempt: Sendable {
     func validate(_ tick: SurfaceTick, for cadence: EffectPass.Cadence, requests: SurfacePresentationRequests) throws(RenderingError) {
         switch tick.deadline {
         case let deadline where deadline > CACurrentMediaTime() && isValid && !Task.isCancelled && requests.needsFrame(for: cadence): ()
-        default: throw .init(.cancelled)
+        default: throw .cancelled
         }
     }
 }

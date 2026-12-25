@@ -15,7 +15,7 @@ internal import Testing
         expectNoDifference(try journal.load(), [])
         try Data("[1, 2".utf8).write(to: path.url)
         let failure = #expect(throws: FileError.self) { try journal.load() }
-        expectNoDifference(failure?.reason[case: \.decoding]?.at, path)
+        expectNoDifference(failure?[case: \.decoding]?.at, path)
         try journal.remove()
         expectNoDifference(try journal.load(), [])
         try journal.remove()

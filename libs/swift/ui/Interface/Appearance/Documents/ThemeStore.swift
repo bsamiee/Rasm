@@ -73,7 +73,7 @@ public actor ThemeStore {
             switch (self, previous) {
             case (.saved(let entry), .saved(let old)): entry.revision == old.revision
             case (.issue(let issue, let status), .issue(let old, let oldStatus)) where status == oldStatus && issue.revision == old.revision:
-                switch (issue.error.reason, old.error.reason) {
+                switch (issue.error, old.error) {
                 case (.file(_, let cause), .file(_, let prev)): cause as NSError == prev as NSError
                 case (.oversizedFile(_, let size), .oversizedFile(_, let prev)): size == prev
                 case (.decoding, .decoding), (.notRegularFile, .notRegularFile), (.staleFile, .staleFile): true
@@ -123,7 +123,7 @@ public actor ThemeStore {
         try coordinateWrite { directory, _ throws(InterfaceError) in
             let catalog = try reconcile(in: directory)
             switch catalog.fileCounts[document.id] {
-            case .some: throw .init(.duplicateDocument(document.id))
+            case .some: throw .duplicateDocument(document.id)
             case nil: break
             }
             _ = try document.resolve { id in catalog.entries[id]?.document }
@@ -135,8 +135,8 @@ public actor ThemeStore {
     @discardableResult public func update(_ document: ThemeDocument, replacing original: SavedDocument) throws(InterfaceError) -> SavedDocument {
         let id = document.id
         switch (id == original.document.id, identity == original.storeID) {
-        case (false, _): throw .init(.mismatchedReplacement(original: original.document.id, replacement: id))
-        case (true, false): throw .init(.staleDocument(id))
+        case (false, _): throw .mismatchedReplacement(original: original.document.id, replacement: id)
+        case (true, false): throw .staleDocument(id)
         case (true, true): break
         }
         return try coordinateChange(to: original.file) { directory, file throws(InterfaceError) in
@@ -167,7 +167,7 @@ public actor ThemeStore {
         try coordinateChange(to: entry.file, options: .forDeleting) { directory, file throws(InterfaceError) -> Void in
             let catalog = try reconcile(in: directory)
             try validate(entry, at: file, in: catalog)
-            try InterfaceError.catching(as: { failure in .file(file, failure) }, { () throws(FileError) in try moveToTrash(file) })
+            try InterfaceError.catching(moveToTrash(file)) { failure in .file(file, failure) }
             _ = try reconcile(in: directory)
         }
     }
@@ -180,12 +180,12 @@ public actor ThemeStore {
                 let matchingIssue = catalog.issues.first { current in current.file.filePath == file.filePath && current.revision == revision }
                 switch (matchingIssue, Self.revision(of: file)) {
                 case (.some, .success(revision.metadata)):
-                    try InterfaceError.catching(as: { failure in .file(file, failure) }, { () throws(FileError) in try moveToTrash(file) })
+                    try InterfaceError.catching(moveToTrash(file)) { failure in .file(file, failure) }
                     _ = try reconcile(in: directory)
-                default: throw .init(.staleFile(file))
+                default: throw .staleFile(file)
                 }
             }
-        default: throw .init(.staleFile(issue.file))
+        default: throw .staleFile(issue.file)
         }
     }
 
@@ -212,7 +212,7 @@ public actor ThemeStore {
                     _ = try reconcile(in: directory)
                     return published
                 } catch {
-                    switch error.reason {
+                    switch error {
                     case .duplicateDocument(document.id): return try publishCopy(in: try reconcile(in: directory))
                     default: throw error
                     }
@@ -233,7 +233,7 @@ public actor ThemeStore {
         let latency = watcherLatency
         let task = Task { [weak store = self] in
             do throws(InterfaceError) {
-                try await FileEvent.events(of: [parent], latency: latency).mapError { failure in InterfaceError(.file(parent, failure)) }.forEach { delivery throws(InterfaceError) in
+                try await FileEvent.events(of: [parent], latency: latency).mapError { failure in InterfaceError.file(parent, failure) }.forEach { delivery throws(InterfaceError) in
                     try await (Task.isCancelled ? nil : store)?.receive(delivery)
                 }
                 await store?.finishUpdates()
@@ -302,7 +302,7 @@ public actor ThemeStore {
         let entry = try reconcile(in: directory, .files([file])).entries[id]
         return switch entry {
         case let saved? where saved.file.filePath == file.filePath: saved
-        default: throw .init(.staleDocument(id))
+        default: throw .staleDocument(id)
         }
     }
 
@@ -313,7 +313,7 @@ public actor ThemeStore {
         let candidates = Dictionary(grouping: savedDocuments, by: \.document.id)
         let unique = candidates.compactMapValues { matches in matches.count == 1 ? matches.first : nil }
         let duplicateResults: [UUID: Result<ThemeDocument.Resolved, InterfaceError>] = Dictionary(
-            uniqueKeysWithValues: candidates.lazy.filter { $0.value.count > 1 }.map { id, _ in (id, .failure(.init(.duplicateDocument(id)))) })
+            uniqueKeysWithValues: candidates.lazy.filter { $0.value.count > 1 }.map { id, _ in (id, .failure(.duplicateDocument(id))) })
         var memo: [UUID: Result<ThemeDocument.Resolved, InterfaceError>] = [:]
         let resolutions = unique.values.sorted(using: KeyPathComparator(\.file.lastPathComponent)).reduce(into: duplicateResults) { results, source in
             results[source.document.id] = source.document.resolve(lookingUp: { id in unique[id]?.document }, memo: &memo)
@@ -330,10 +330,10 @@ public actor ThemeStore {
             case loaded(metadata: Stat, data: Data)
         }
         let readResult = Result { () throws(InterfaceError) -> ReadSample in
-            let metadata = try status.mapError { code in InterfaceError(.system(code, at: file)) }.get()
+            let metadata = try status.mapError { code in InterfaceError.system(code, at: file) }.get()
             return try Self.withReader(file) { descriptor, opened throws(InterfaceError) in
                 switch (opened == metadata, reloadBytes, previous) {
-                case (false, _, _): throw InterfaceError(.staleFile(file))
+                case (false, _, _): throw InterfaceError.staleFile(file)
                 case (true, false, let previous?) where previous.revision?.metadata == opened: .unchanged(previous)
                 case (true, _, _): .loaded(metadata: opened, data: try Self.readBytes(file, from: descriptor, at: opened))
                 }
@@ -359,7 +359,7 @@ public actor ThemeStore {
             }
         case .failure(let error):
             let revision: Revision? =
-                switch (error.reason, status) {
+                switch (error, status) {
                 case (.oversizedFile, .success(let metadata)) where metadata.size > ThemeDocument.maximumDocumentBytes: Revision(metadata: metadata, digest: nil)
                 default: nil
                 }
@@ -373,7 +373,7 @@ public actor ThemeStore {
         try coordinateWrite(file: candidate, options: options) { directory, file throws(InterfaceError) in
             switch file {
             case let file? where file.filePath == candidate.filePath && Self.contains(file, in: directory): try operation(directory, file)
-            default: throw .init(.staleFile(candidate))
+            default: throw .staleFile(candidate)
             }
         }
     }
@@ -389,13 +389,13 @@ public actor ThemeStore {
             }
         case nil: unsafe coordinator.coordinate(writingItemAt: directory, error: &coordinationError) { directory in outcome = Result { () throws(InterfaceError) in try operation(directory, nil) } }
         }
-        return try (outcome ?? .failure(.init(.coordination(directory: directory, file: file, cause: coordinationError)))).get()
+        return try (outcome ?? .failure(.coordination(directory: directory, file: file, cause: coordinationError))).get()
     }
 
     private func validateDirectory(_ directory: URL) throws(InterfaceError) {
         switch FilePath(directory.resolvingSymlinksInPath()) {
         case self.directory.filePath: break
-        default: throw .init(.invalidDirectory(directory))
+        default: throw .invalidDirectory(directory)
         }
     }
 
@@ -418,12 +418,12 @@ public actor ThemeStore {
         let id = entry.document.id
         switch (catalog.entries[id], Self.revision(of: file)) {
         case (let saved?, .success(entry.revision.metadata)) where identity == entry.storeID && saved.file.filePath == file.filePath: break
-        default: throw .init(.staleDocument(id))
+        default: throw .staleDocument(id)
         }
         let sample = try Self.readBytes(file)
         switch (sample.revision, Self.revision(of: file), entry.revision.digest) {
         case (entry.revision.metadata, .success(sample.revision), let digest?) where SHA256.hash(data: sample.data) == digest: break
-        default: throw .init(.staleDocument(id))
+        default: throw .staleDocument(id)
         }
     }
 
@@ -439,11 +439,11 @@ public actor ThemeStore {
             case .success: return .success(file)
             case .failure(.fileExists):
                 let existing = Result { () throws(InterfaceError) in try Self.decode(Self.readBytes(file).data, from: file) }
-                return existing[case: \.success]?.id == id ? .failure(.init(.duplicateDocument(id))) : nil
-            case .failure(let code): return .failure(InterfaceError(.system(code, at: file)))
+                return existing[case: \.success]?.id == id ? .failure(.duplicateDocument(id)) : nil
+            case .failure(let code): return .failure(InterfaceError.system(code, at: file))
             }
         }.first { _ in true }
-        return try (outcome ?? .failure(InterfaceError(.system(.fileExists, at: directory)))).get()
+        return try (outcome ?? .failure(InterfaceError.system(.fileExists, at: directory))).get()
     }
 
     private static func stage(_ data: Data, near destination: URL, named name: String) throws(InterfaceError) -> (directory: URL, file: URL) {
@@ -464,7 +464,7 @@ public actor ThemeStore {
                 let status = unsafe directory.filePath.withPlatformString { path in unsafe rmdir(path) }
                 switch status == 0 ? nil : Errno(rawValue: errno) {
                 case nil, .noSuchFileOrDirectory: ()
-                case let failure?: throw InterfaceError(.system(failure, at: directory))
+                case let failure?: throw InterfaceError.system(failure, at: directory)
                 }
             case .includingContents: _ = try InterfaceError.filing(directory) { try directory.ifPresent { try FileManager.default.removeItem(at: directory) } }
             }
@@ -481,13 +481,13 @@ public actor ThemeStore {
 
     private static func withReader<Value>(_ file: URL, _ read: (FileDescriptor, Stat) throws(InterfaceError) -> Value) throws(InterfaceError) -> Value {
         switch FilePath(file) {
-        case nil: throw .init(.invalidFileURL(file))
+        case nil: throw .invalidFileURL(file)
         case let path?:
             let opened = try InterfaceError.filing(file) { OwnedFileDescriptor(try FileDescriptor.open(path, .readOnly, options: [.noFollow, .nonBlocking, .closeOnExec])) }
             let info = normalized(try InterfaceError.filing(file) { try opened.descriptor.stat() })
             return switch info.type {
             case .regular: try read(opened.descriptor, info)
-            default: throw InterfaceError(.notRegularFile(file))
+            default: throw InterfaceError.notRegularFile(file)
             }
         }
     }
@@ -500,7 +500,7 @@ public actor ThemeStore {
         let limit = ThemeDocument.maximumDocumentBytes
         switch info.size {
         case ...Int64(limit): ()
-        default: throw InterfaceError(.oversizedFile(file, bytes: info.size))
+        default: throw InterfaceError.oversizedFile(file, bytes: info.size)
         }
         let capacity = Int(max(0, info.size)) + 1
         let reads = sequence(state: 0) { offset -> Result<Data, Errno>? in
@@ -516,12 +516,12 @@ public actor ThemeStore {
                 return read
             }
         }
-        let data = Data(try reads.map { read throws(InterfaceError) in try read.mapError { code in InterfaceError(.system(code, at: file)) }.get() }.joined())
-        let current = normalized(try InterfaceError.catching(as: { code in .system(code, at: file) }, { () throws(Errno) in try descriptor.stat() }))
+        let data = Data(try reads.map { read throws(InterfaceError) in try read.mapError { code in InterfaceError.system(code, at: file) }.get() }.joined())
+        let current = normalized(try InterfaceError.catching(descriptor.stat()) { code in .system(code, at: file) })
         return switch data.count {
-        case let count where count > limit: throw InterfaceError(.oversizedFile(file, bytes: Int64(count)))
+        case let count where count > limit: throw InterfaceError.oversizedFile(file, bytes: Int64(count))
         case let count where Int64(count) == info.size && current == info: data
-        default: throw InterfaceError(.staleFile(file))
+        default: throw InterfaceError.staleFile(file)
         }
     }
 

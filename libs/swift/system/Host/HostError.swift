@@ -6,7 +6,7 @@ public import System
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public enum HostQuery: Hashable, Sendable {
+@CaseDescription public enum HostQuery: Hashable, Sendable {
     case sysctl(String)
     case loadAverage
     case processorLoad
@@ -30,20 +30,16 @@ public enum HostQuery: Hashable, Sendable {
     case process(pid_t)
 }
 
-@DomainError public struct HostError: Equatable, Hashable {
-    @CasePathable public enum Reason: Equatable, Hashable {
-        case absent(HostQuery)
-        case unsupported(HostQuery)
-        case size(HostQuery, expected: Int, read: Int)
-        case mistyped(HostQuery, CFTypeID)
-        case unrecognized(HostQuery, String)
-        case outOfRange(HostQuery, Double)
-        case system(HostQuery, Errno)
-        case mach(HostQuery, MachStatus)
-        case notify(HostQuery, NotifyStatus)
-        case readBack(HostQuery, UInt64)
-        case reserved(HostQuery, uid_t)
-    }
+@CasePathable @DomainError public enum HostError: Hashable {
+    case absent(HostQuery)
+    case unsupported(HostQuery)
+    case size(HostQuery, expected: Int, read: Int)
+    case mistyped(HostQuery, CFTypeID)
+    case unrecognized(HostQuery, String)
+    case outOfRange(HostQuery, Double)
+    case system(HostQuery, Errno)
+    case mach(HostQuery, MachStatus)
+    case notify(HostQuery, NotifyStatus)
+    case readBack(HostQuery, UInt64)
+    case reserved(HostQuery, uid_t)
 }
-
-extension HostError { static func system(_ query: HostQuery) -> (Errno) -> Reason { { code in .system(query, code) } } }

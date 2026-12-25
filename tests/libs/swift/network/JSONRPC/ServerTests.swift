@@ -83,7 +83,7 @@ private struct Session: Sendable {
                     case .subtract(let left, let right): return .value(left - right)
                     case .find(let name): throw SearchError(subject: "application", query: name, candidates: ["Finder"])
                     case .wrapped(let name): throw Wrapped(cause: Wrapped(cause: SearchError(subject: "application", query: name, candidates: ["Finder"])))
-                    case .deep: throw Wrapped(cause: Wrapped(cause: Wrapped(cause: Wrapped(cause: JSONRPCError(.atCapacity)))))
+                    case .deep: throw Wrapped(cause: Wrapped(cause: Wrapped(cause: Wrapped(cause: JSONRPCError.atCapacity))))
                     case .unreadable: throw Wrapped(cause: Errno.noSuchFileOrDirectory)
                     case .count(let limit): return .stream(stride(from: 1, through: limit, by: 1).async)
                     case .waitInStream(let id):
@@ -213,12 +213,10 @@ private func chunk(_ id: Int, _ value: Int128) -> JSONValue { .object(["jsonrpc"
 
     // --- [FAILURES]
 
-    @Test(arguments: [("find", ""), ("wrapped", "wrapped wrapped ")]) func encodesAThrownSearchErrorUnderAnyWrapperAsAFailCauseHoldingItsFieldsAndTheThrownMessage(
-        method: String, wrappers: String
-    ) async throws {
+    @Test(arguments: ["find", "wrapped"]) func encodesAThrownSearchErrorUnderAnyWrapperAsAFailCauseHoldingItsFields(method: String) async throws {
         try await Session.run { session in
             let failed = try await session.failure(2, method, ["name": .string("Xcode")])
-            let message = wrappers + SearchError(subject: "application", query: "Xcode", candidates: ["Finder"]).localizedDescription
+            let message = SearchError(subject: "application", query: "Xcode", candidates: ["Finder"]).localizedDescription
             expectNoDifference(failed.id, .integer(2))
             expectNoDifference(
                 failed.reasons,
@@ -238,15 +236,14 @@ private func chunk(_ id: Int, _ value: Int128) -> JSONValue { .object(["jsonrpc"
     @Test func encodesAForeignErrorAsItsDomainAndMessageWithEachUnderlyingErrorAsItsCause() async throws {
         try await Session.run { session in
             let failed = try await session.failure(14, "unreadable", [:])
-            let missing = Errno.noSuchFileOrDirectory.localizedDescription
             expectNoDifference(
                 failed.reasons,
                 [
                     [
                         "_tag": .string("Fail"),
                         "error": .object([
-                            "name": .string(String(reflecting: Wrapped.self)), "message": .string("wrapped \(missing)"),
-                            "cause": .object(["name": .string(NSPOSIXErrorDomain), "message": .string(missing)])
+                            "name": .string(String(reflecting: Wrapped.self)), "message": .string("wrapped \(Errno.noSuchFileOrDirectory.localizedDescription)"),
+                            "cause": .object(["name": .string(NSPOSIXErrorDomain), "message": .string("No such file or directory")])
                         ])
                     ]
                 ])
@@ -374,6 +371,6 @@ private func chunk(_ id: Int, _ value: Int128) -> JSONValue { .object(["jsonrpc"
                 expectNoDifference(events, [.cancelled(11)])
             }
         }
-        expectNoDifference(ended.reason[case: \.system], .brokenPipe)
+        expectNoDifference(ended[case: \.system], .brokenPipe)
     }
 }

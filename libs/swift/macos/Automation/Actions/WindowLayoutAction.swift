@@ -27,7 +27,7 @@ extension ApplicationSession {
             case .some, nil: frame
             }
         }
-        let (before, target): (CGRect?, CGRect) = try await AutomationError.catching(as: AutomationError.Reason.init) { () async throws(WindowServerError) in
+        let (before, target): (CGRect?, CGRect) = try await AutomationError.catching {
             try await access.perform(pid: pid) { () throws(WindowServerError) -> (CGRect?, CGRect) in
                 let before = try access.frame(number, pid)
                 let admits = { (attribute: NSAccessibility.Attribute, changing: Bool) throws(WindowServerError) -> Bool in
@@ -35,7 +35,7 @@ extension ApplicationSession {
                 }
                 return switch try admits(.size, before?.size != frame.size) ? frame : placement.flatMap({ _ in before }).flatMap({ current in fitted(current.size) }) {
                 case let target? where try admits(.position, before?.origin != target.origin): (before, target)
-                case .some, nil: throw .init(.refused)
+                case .some, nil: throw .refused
                 }
             }
         }
@@ -47,12 +47,12 @@ extension ApplicationSession {
             return switch written.outcomes[number] {
             case .applied(let achieved): achieved
             case .failure(let failure): throw AutomationError(failure)
-            case .superseded, nil: throw AutomationError(.cancelled)
+            case .superseded, nil: throw AutomationError.cancelled
             }
         }
         let observed = try await Result(catching: { () async throws(AutomationError) in try await before == target ? target : write(target, motion: motion) }).flatMapError {
             failure -> Result<CGRect, AutomationError> in
-            switch (placement, failure.reason[case: \.readBack].flatMap(\.self)) {
+            switch (placement, failure[case: \.readBack].flatMap(\.self)) {
             case (_?, .rect(let actual)): .success(actual)
             case (nil, _), (_?, nil), (_?, .bool), (_?, .number), (_?, .text), (_?, .date): .failure(failure)
             }
@@ -60,7 +60,7 @@ extension ApplicationSession {
         return switch fitted(observed.size) {
         case let goal? where abs(observed.minX - goal.minX) > tolerance || abs(observed.minY - goal.minY) > tolerance: try await write(goal)
         case .some: observed
-        case nil: throw .init(.readBack(.rect(observed)))
+        case nil: throw .readBack(.rect(observed))
         }
     }
 
@@ -78,12 +78,12 @@ extension ApplicationSession {
                 element.process == instance.process.pid ? element.drawingWindow(using: connection.windows()) : nil, read, values[.role]?.text.map(NSAccessibility.Role.init(rawValue:)),
                 values[.enabled], values.frame, values.frame.flatMap { frame in Display.greatestOverlap(for: frame, in: displays) }
             ) {
-            case (nil, _, _, _, _, _): throw .init(.notOpen(nearest: nil))
+            case (nil, _, _, _, _, _): throw .notOpen(nearest: nil)
             case (.some, .failure(let failure), _, _, _, _): throw AutomationError(failure)
-            case (.some, .success, .some(.window), .bool(value: false), .some, _): throw .init(.disabled)
+            case (.some, .success, .some(.window), .bool(value: false), .some, _): throw .disabled
             case (let number?, .success, .some(.window), _, let frame?, let display?): (number, frame, display)
-            case (.some, .success, .some(.window), _, .some, nil): throw .init(.outsideDisplays)
-            case (.some, .success, _, _, _, _): throw .init(.absent)
+            case (.some, .success, .some(.window), _, .some, nil): throw .outsideDisplays
+            case (.some, .success, _, _, _, _): throw .absent
             }
         arrangement.adopt(element, at: number)
         let initial = arrangement.histories[number]?.appliedFrame ?? before
@@ -100,7 +100,7 @@ extension ApplicationSession {
                 clock: clock
             ) { failure in restorations.withLock { held in held.append(failure) } }
         }
-        let restored = AutomationError.joined(restorations.withLock { held in held })
+        let restored = AutomationError(restorations.withLock { held in held })
         let current = Result(catching: { () throws(AutomationError) -> AXUIElement in
             let held = try window(ref, held: id, as: element, allowCancelled: true)
             return switch held.drawingWindow(using: connection.windows()) {
@@ -117,7 +117,7 @@ extension ApplicationSession {
             case (.success(let settled), .success):
                 switch Result(catching: { () throws(AutomationError) in try arrangement.resolving(request, for: number, on: display, among: displays) }) {
                 case .success((let still, _, let next)) where still == target: (settled, nil, next)
-                case .success: (settled, AutomationError(.readBack(.rect(settled))), nil)
+                case .success: (settled, AutomationError.readBack(.rect(settled)), nil)
                 case .failure(let error): (settled, error, nil)
                 }
             }
@@ -134,7 +134,7 @@ extension ApplicationSession {
     }
 
     private func window(_ ref: Int, held id: AccessibilityElement.ID?, as expected: AXUIElement? = nil, allowCancelled: Bool = false) throws(AutomationError) -> AXUIElement {
-        let halts: [(halted: Bool, reason: AutomationError.Reason)] = [(closed, .system(.noSuchProcess)), (!allowCancelled && Task.isCancelled, .cancelled)]
+        let halts: [(halted: Bool, reason: AutomationError)] = [(closed, .system(.noSuchProcess)), (!allowCancelled && Task.isCancelled, .cancelled)]
         let held: AXUIElement? =
             switch ref {
             case ..<0:
@@ -145,7 +145,7 @@ extension ApplicationSession {
             default: id.flatMap { id in handleStore.handles[id] }
             }
         return switch (halts.first(where: \.halted)?.reason, held, expected) {
-        case (let reason?, _, _): throw .init(reason)
+        case (let reason?, _, _): throw reason
         case (nil, let element?, nil): element
         case (nil, let element?, let expected?) where element == expected: element
         case (nil, .some, .some), (nil, nil, _): throw stale(ref)
@@ -159,7 +159,7 @@ extension ApplicationSession.ArrangementState {
     ) throws(AutomationError) -> (frame: CGRect, placement: WindowPlacement?, next: Self) {
         var next = self
         let stashed = stash[id: number].flatMap { stashed in displays.first { display in display.id == stashed.displayID } }?.usableBounds
-        let resolved: (frame: CGRect?, placement: WindowPlacement?, missing: AutomationError.Reason)
+        let resolved: (frame: CGRect?, placement: WindowPlacement?, missing: AutomationError)
         switch request {
         case .place(let placement): resolved = (placement.frame, placement, .absent)
         case .undo: resolved = (next.histories[number]?.undo(), nil, .absent)
@@ -182,7 +182,7 @@ extension ApplicationSession.ArrangementState {
         }
         return switch resolved.frame {
         case let frame?: (frame, resolved.placement, next)
-        case nil: throw .init(resolved.missing)
+        case nil: throw resolved.missing
         }
     }
 }

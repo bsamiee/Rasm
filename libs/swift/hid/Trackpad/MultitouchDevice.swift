@@ -50,7 +50,7 @@ internal import Synchronization
             let isRegistered = unsafe !native.isRunning && native.register(Self.callback, context: registration.context)
             switch isRegistered {
             case true: ()
-            case false: throw TrackpadError(native.isRunning ? .alreadyStreaming : .registrationFailed)
+            case false: throw native.isRunning ? .alreadyStreaming : .registrationFailed
             }
         }
 
@@ -90,7 +90,7 @@ internal import Synchronization
     public static func attached() throws(TrackpadError) -> [Self] {
         switch MTDevice.isAvailable() ? MTDevice.copyList() as? [MTDevice] : nil {
         case let devices?: devices.compactMap(Self.init)
-        case nil: throw TrackpadError(.unavailable)
+        case nil: throw TrackpadError.unavailable
         }
     }
 
@@ -114,8 +114,8 @@ internal import Synchronization
     private func handle<Handle>(isAvailable: Bool, _ create: (UInt64) -> Handle?) throws(TrackpadError) -> Handle {
         switch (isAvailable, isAvailable ? create(id) : nil) {
         case (true, let handle?): handle
-        case (true, nil): throw TrackpadError(.deviceNotFound(id))
-        case (false, _): throw TrackpadError(.unavailable)
+        case (true, nil): throw TrackpadError.deviceNotFound(id)
+        case (false, _): throw TrackpadError.unavailable
         }
     }
 
@@ -123,10 +123,10 @@ internal import Synchronization
 
     public func subscribe(_ deliver: @escaping @Sendable (Frame) -> Void) throws(TrackpadError) -> Subscription {
         switch Self.claims.withLock({ claims in claims.updateValue(.streaming, forKey: id) }) {
-        case .streaming: throw TrackpadError(.alreadyStreaming)
+        case .streaming: throw TrackpadError.alreadyStreaming
         case .closing(let stream) where !stream.close():
             Self.claims.withLock { claims in claims[id] = .closing(stream) }
-            throw TrackpadError(.closePending)
+            throw TrackpadError.closePending
         case .closing, nil: ()
         }
         let stream = try Result { () throws(TrackpadError) in try Stream(of: self, deliver) }.mapError { failure in
@@ -138,7 +138,7 @@ internal import Synchronization
         case KERN_SUCCESS: return subscription
         case let status:
             subscription.cancel()
-            throw TrackpadError(.startFailed(status))
+            throw TrackpadError.startFailed(status)
         }
     }
 
@@ -156,7 +156,7 @@ internal import Synchronization
     private static func requireSuccess(_ status: Int32) throws(TrackpadError) {
         switch status {
         case KERN_SUCCESS: ()
-        default: throw TrackpadError(.actuationFailed(status))
+        default: throw TrackpadError.actuationFailed(status)
         }
     }
 }

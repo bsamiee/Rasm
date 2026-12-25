@@ -178,7 +178,7 @@ package final class ProcessAXWorker: Sendable {
         windows.invalidate()
     }
 
-    private var cancellation: WindowServerError { WindowServerError(.cancelled) }
+    private var cancellation: WindowServerError { WindowServerError.cancelled }
 
     // --- [SCHEDULING]
 
@@ -212,7 +212,7 @@ package final class ProcessAXWorker: Sendable {
             ) { [self] subject in
                 let scheduled = await schedule(priority: priority) { [self] () -> Result<(outcome: Result<Value, WindowServerError>, observation: Circuit.Observation), WindowServerError> in
                     switch failures.load(ordering: .relaxed) {
-                    case policy.circuitBreakerFailureThreshold...: return .success((.failure(WindowServerError(.unresponsive(stall: .zero))), .ignored))
+                    case policy.circuitBreakerFailureThreshold...: return .success((.failure(WindowServerError.unresponsive(stall: .zero)), .ignored))
                     default:
                         let started = currentInstant()
                         let outcome = Result(catching: { () throws(WindowServerError) in try operation(subject) })
@@ -280,11 +280,11 @@ package final class ProcessAXWorker: Sendable {
         let (running, circuit) = state.withLock { held in (held.live != nil, held.circuit) }
         return switch (Task.isCancelled || !running, identity?.hasExited == true, circuit) {
         case (true, _, _): cancellation
-        case (false, true, _): WindowServerError(.noSuchProcess)
-        case (false, false, .open(let until)) where now < until: WindowServerError(.circuitOpen(retryAfter: now.duration(to: until)))
+        case (false, true, _): WindowServerError.noSuchProcess
+        case (false, false, .open(let until)) where now < until: WindowServerError.circuitOpen(retryAfter: now.duration(to: until))
         case (false, false, .open), (false, false, .closed):
             switch stall() {
-            case .success(let age?) where age >= policy.unresponsiveStallThreshold: WindowServerError(.unresponsive(stall: age))
+            case .success(let age?) where age >= policy.unresponsiveStallThreshold: WindowServerError.unresponsive(stall: age)
             case .success: nil
             case .failure(let error): error
             }
@@ -299,11 +299,11 @@ package final class ProcessAXWorker: Sendable {
     }
 
     private func observeCircuitFailure(_ error: WindowServerError, elapsed: Duration) -> Circuit.Observation {
-        switch error.reason {
+        switch error {
         case .unresponsive: .failed(1)
         case .unanswered, .unansweredMayHaveRun: elapsed >= policy.messagingTimeout / 2 || stalled ? .failed(1) : .ignored
-        case .privacy, .accessibility, .windowServer, .system, .foundation, .rendering, .absent, .invalidValue, .notOpen, .refused, .readBack, .attempts, .noSuchProcess, .circuitOpen, .noBackingStore,
-            .cancelled:
+        case .privacy, .accessibility, .windowServer, .system, .foundation, .rendering, .absent, .invalidValue, .notOpen, .refused, .readBack, .aggregate, .noSuchProcess, .circuitOpen,
+            .noBackingStore, .cancelled:
             .ignored
         }
     }
@@ -400,7 +400,7 @@ package final class ProcessAXWorker: Sendable {
         }
         return switch item {
         case let item?: item
-        case nil: throw .init(.absent)
+        case nil: throw .absent
         }
     }
 
@@ -479,7 +479,7 @@ package final class ProcessAXWorker: Sendable {
                                         }
                                     }
                                 }
-                            case nil: throw WindowServerError(.cancelled)
+                            case nil: throw WindowServerError.cancelled
                             }
                         }
                     }
@@ -517,10 +517,10 @@ package final class ProcessAXWorkerPool: Sendable {
     package func worker(for pid: pid_t) throws(WindowServerError) -> ProcessAXWorker {
         let (held, retired) = try workers.withLock { table throws(WindowServerError) -> (Worker, Worker?) in
             switch (table, table?[pid]) {
-            case (nil, _): throw .init(.cancelled)
+            case (nil, _): throw .cancelled
             case (.some, let current?) where !current.identity.hasExited: return (current, nil)
             case (.some, let stale):
-                let identity = try WindowServerError.catching(as: { _ in .noSuchProcess }, { try ProcessInstance(of: pid) })
+                let identity = try WindowServerError.catching(ProcessInstance(of: pid)) { _ in .noSuchProcess }
                 let fresh = Worker(worker: ProcessAXWorker(pid: pid, connectionID: connectionID, policy: policy, identity: identity), identity: identity, watch: watch(identity))
                 table?[pid] = fresh
                 return (fresh, stale)
@@ -563,7 +563,7 @@ package final class ProcessAXWorkerPool: Sendable {
                 switch entry.key.map({ pid in Result { () throws(WindowServerError) in try worker(for: pid) } }) {
                 case .success(let worker)?: await reading(worker, entry.value.map(\.element))
                 case .failure(let error)?: entry.value.map { _ in .failure(error) }
-                case nil: entry.value.map { _ in .failure(WindowServerError(.notOpen)) }
+                case nil: entry.value.map { _ in .failure(WindowServerError.notOpen) }
                 }
             return Array(zip(entry.value, reads))
         }
@@ -617,7 +617,7 @@ package struct AXWindowAccess: Sendable {
             by: { requested throws(WindowServerError) in
                 switch requested {
                 case worker.pid: worker
-                default: throw WindowServerError(.noSuchProcess)
+                default: throw WindowServerError.noSuchProcess
                 }
             }, target: (element, windowID))
     }
@@ -636,7 +636,7 @@ package struct AXWindowAccess: Sendable {
         @Sendable func existing(_ id: CGWindowID, of worker: ProcessAXWorker) throws(WindowServerError) -> AXUIElement {
             switch try window(id, of: worker) {
             case let located?: located
-            case nil: throw WindowServerError(.absent)
+            case nil: throw WindowServerError.absent
             }
         }
         return Self(
@@ -649,7 +649,7 @@ package struct AXWindowAccess: Sendable {
                         return switch (read.answer, dropped, refusal) {
                         case (.success, false, .success): read.values.frame
                         case (.success, false, let status): throw worker.failure(status, window: id)
-                        case (.success, true, _): throw WindowServerError(.unanswered)
+                        case (.success, true, _): throw WindowServerError.unanswered
                         case (let refused, _, _): throw worker.failure(refused, window: id)
                         }
                     }
@@ -692,7 +692,7 @@ package struct AXWindowAccess: Sendable {
                     let status: AXError =
                         switch encoded {
                         case let encoded?: located.writeAttribute(attribute, value: encoded)
-                        case nil: throw WindowServerError(.invalidValue(value))
+                        case nil: throw WindowServerError.invalidValue(value)
                         }
                     try worker.check(status, window: id)
                 }

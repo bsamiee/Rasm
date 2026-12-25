@@ -44,7 +44,7 @@ public struct SurfaceLumaSensor: Sendable {
         renderer =
             switch device {
             case let device?: try Renderer.shared(for: device)
-            case nil: throw .init(.metal4Unsupported)
+            case nil: throw .metal4Unsupported
             }
         self.maxAnalysisDimension = max(1, maxAnalysisDimension)
         self.threadsPerThreadgroup = threadsPerThreadgroup
@@ -62,10 +62,10 @@ public struct SurfaceLumaSensor: Sendable {
         of texture: any MTLTexture, pixels: PixelEncoding = .init(space: .extendedLinearSRGB), sampling: Sampling = .bounded
     ) async throws(RenderingError) -> Double? {
         switch texture.textureType {
-        case _ where texture.device !== renderer.device: throw .init(.unmet(.sameDevice))
+        case _ where texture.device !== renderer.device: throw .unmet(.sameDevice)
         case .type2D where !texture.isFramebufferOnly && (texture.usage.isEmpty || texture.usage.contains(.shaderRead)): try await reduce(texture, pixels: pixels, sampling: sampling)
-        case .type2D: throw .init(.unmet(.textureUsage(texture.usage)))
-        case let type: throw .init(.unmet(.textureType(type)))
+        case .type2D: throw .unmet(.textureUsage(texture.usage))
+        case let type: throw .unmet(.textureType(type))
         }
     }
 
@@ -92,8 +92,8 @@ public struct SurfaceLumaSensor: Sendable {
             canvas.interpolationQuality = .high
             canvas.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
             return try await reduce(texture, pixels: .init(space: space), sampling: .exact)
-        case (nil, _): throw .init(.unreadableImage(nil))
-        case (_, nil): throw .init(.unavailable(.texture(width: width, height: height)))
+        case (nil, _): throw .unreadableImage(nil)
+        case (_, nil): throw .unavailable(.texture(width: width, height: height))
         }
     }
 

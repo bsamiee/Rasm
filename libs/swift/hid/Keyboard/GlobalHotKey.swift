@@ -99,8 +99,8 @@ public struct GlobalHotKeyEvent: Equatable, Hashable, Sendable {
             func error(for shortcut: SystemShortcut) -> KeyboardError? {
                 switch self {
                 case .inactive, .registered: nil
-                case .registrationFailed(let status): KeyboardError(.hotKeyRegistration(shortcut, status))
-                case .removalFailed(_, let status): KeyboardError(.hotKeyRemoval(shortcut, status))
+                case .registrationFailed(let status): KeyboardError.hotKeyRegistration(shortcut, status)
+                case .removalFailed(_, let status): KeyboardError.hotKeyRemoval(shortcut, status)
                 }
             }
         }
@@ -159,7 +159,7 @@ public struct GlobalHotKeyEvent: Equatable, Hashable, Sendable {
 
         init() throws(KeyboardError) {
             let specs = [kEventHotKeyPressed, kEventHotKeyReleased].map { kind in EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kind)) }
-            let _: EventHandlerRef = try unsafe KeyboardError.checking(as: KeyboardError.Reason.eventHandler) { (installed: inout EventHandlerRef?) -> OSStatus in
+            let _: EventHandlerRef = try unsafe KeyboardError.checking(as: KeyboardError.eventHandler) { (installed: inout EventHandlerRef?) -> OSStatus in
                 unsafe InstallEventHandler(GetApplicationEventTarget(), Self.callback, specs.count, specs, nil, &installed)
             }
             let center = NotificationCenter.default
@@ -216,7 +216,7 @@ public struct GlobalHotKeyEvent: Equatable, Hashable, Sendable {
         func add(_ listener: Listener, to shortcut: SystemShortcut, sharing: Sharing) throws(KeyboardError) {
             let existing = registrations[shortcut]
             switch existing {
-            case let registration? where !registration.listeners.isEmpty && registration.sharing != sharing: throw .init(.sharingConflict(shortcut))
+            case let registration? where !registration.listeners.isEmpty && registration.sharing != sharing: throw .sharingConflict(shortcut)
             default: ()
             }
             let native = reconcile(existing?.native ?? .inactive, for: shortcut, sharing: mode == .global ? sharing : nil)

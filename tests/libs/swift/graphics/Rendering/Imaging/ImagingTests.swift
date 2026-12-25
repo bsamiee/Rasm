@@ -44,7 +44,7 @@ struct ImagingUnitTests {
         expectNoDifference(dithered.extent, overbright.extent)
 
         let untagged = overbright.settingContentHeadroom(0)
-        #expect(throws: RenderingError(.unmet(.headroom(1...Float.greatestFiniteMagnitude)))) { _ = try edr.mapHighlights(untagged, using: .compress()) }
+        #expect(throws: RenderingError.unmet(.headroom(1...Float.greatestFiniteMagnitude))) { _ = try edr.mapHighlights(untagged, using: .compress()) }
         let tagged = overbright.settingContentHeadroom(8)
         let compressed = try edr.mapHighlights(tagged, using: .compress(peakHeadroom: 3))
         let reference = CIFilter.toneMapHeadroom()
@@ -103,7 +103,7 @@ struct ImagingUnitTests {
 
         let maxTileBytes = RasterSnapshot.tileDimension * RasterSnapshot.tileDimension * 4
         let oversized = Data(repeating: 1, count: maxTileBytes + 1)
-        #expect(throws: RenderingError(.unmet(.capacity(maxTileBytes + 1, limit: maxTileBytes)))) { _ = try snapshot.applying([originTile: .replace(oversized)]) }
+        #expect(throws: RenderingError.unmet(.capacity(maxTileBytes + 1, limit: maxTileBytes))) { _ = try snapshot.applying([originTile: .replace(oversized)]) }
     }
 
     @Test(.temporaryDirectory) func decodesThumbnailsAndReadsPropertiesWithoutFullDecode() async throws {
@@ -143,6 +143,6 @@ struct ImagingUnitTests {
         cancelledTask.cancel()
         markRelease.yield()
         markRelease.finish()
-        await #expect(throws: RenderingError(.cancelled)) { _ = try await cancelledTask.value }
+        await #expect(throws: RenderingError.cancelled) { _ = try await cancelledTask.value }
     }
 }

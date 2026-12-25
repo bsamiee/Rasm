@@ -69,7 +69,7 @@ public struct PlaceWindowIntent: AppIntent {
             try windowID.map { identifier throws(WindowControlError) in
                 switch WindowSnapshot.ID(exactly: identifier) {
                 case let id?: .window(id: id)
-                case nil: throw WindowControlError(.unknownTarget("window:\(identifier)"))
+                case nil: throw WindowControlError.unknownTarget("window:\(identifier)")
                 }
             } ?? .focused
         _ = try await controller.execute(command.command, target: target)

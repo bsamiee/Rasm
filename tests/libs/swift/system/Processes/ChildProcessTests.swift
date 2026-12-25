@@ -21,7 +21,7 @@ private func shell(_ script: String, inheriting descriptors: [FileDescriptor] = 
     @Test(arguments: [(#"printf 'first\nlast\n' >&2; exit 3"#, TerminationStatus.exited(3), "first\nlast\n"), ("kill -TERM $$", .signaled(SIGTERM), "")])
     func failsWithTheStatusAndWholeStandardErrorOfItsChild(script: String, status: TerminationStatus, standardError: String) async throws {
         let failure = try await #require(throws: ProcessError.self) { try await shell(script).output() }
-        let exit = try #require(failure.reason[case: \.exit])
+        let exit = try #require(failure[case: \.exit])
         #expect(exit.0 == .path("/bin/sh"))
         #expect(exit.1 == status)
         #expect(exit.standardError == standardError)
@@ -50,7 +50,7 @@ private func shell(_ script: String, inheriting descriptors: [FileDescriptor] = 
         }
         #expect(try await read(5) == 5)
         let failure = try await #require(throws: ProcessError.self) { try await read(4) }
-        #expect(failure.reason[case: \.subprocess]?.code == .outputLimitExceeded)
+        #expect(failure[case: \.subprocess]?.code == .outputLimitExceeded)
     }
 
     // --- [ENDINGS]
@@ -66,7 +66,7 @@ private func shell(_ script: String, inheriting descriptors: [FileDescriptor] = 
         _ = await started.first { _ in true }
         child.cancel()
         let failure = try await #require(throws: ProcessError.self) { try await child.value.get() }
-        #expect(failure.reason.is(\.cancelled))
+        #expect(failure.is(\.cancelled))
     }
 
     @Test func endsItsChildAtTheTimeLimit() async throws {
@@ -82,13 +82,13 @@ private func shell(_ script: String, inheriting descriptors: [FileDescriptor] = 
         let failure = try await #require(throws: ProcessError.self) {
             try await shell("echo $$ >&\(writeEnd.rawValue); exec sleep 600", inheriting: [writeEnd]).output(within: .seconds(1), clock: clock)
         }
-        #expect(failure.reason[case: \.timedOut] == .seconds(1))
+        #expect(failure[case: \.timedOut] == .seconds(1))
         let ended = try #require(pid.withLock { held in held })
         #expect(kill(ended, 0) == -1)
     }
 
     @Test func startsNoChildWithoutTime() async throws {
         let failure = try await #require(throws: ProcessError.self) { try await shell("exit 0").output(within: .zero) }
-        #expect(failure.reason[case: \.timedOut] == .zero)
+        #expect(failure[case: \.timedOut] == .zero)
     }
 }

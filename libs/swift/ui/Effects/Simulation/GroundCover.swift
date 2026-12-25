@@ -71,9 +71,9 @@ public struct GroundCover: Sendable {
         self.depthState =
             switch depthState {
             case let depthState?: depthState
-            case nil: throw .init(.unavailable(.depthStencilState))
+            case nil: throw .unavailable(.depthStencilState)
             }
-        let mapError: (NSError) -> RenderingError.Reason = { error in .pipelineCompilationFailed(mesh.name ?? "ground_cover", error) }
+        let mapError: (NSError) -> RenderingError = { error in .pipelineCompilationFailed(mesh.name ?? "ground_cover", error) }
         let pipeline = try RenderingError.bridging(as: mapError) {
             try device.makeCompiler(descriptor: MTL4CompilerDescriptor()).makeRenderPipelineState(descriptor: descriptor, compilerTaskOptions: nil)
         }
@@ -91,15 +91,15 @@ public struct GroundCover: Sendable {
         let device = pipeline.device
         try RenderingError.require(graph.commandQueue.device === device && (targets + inputs).allSatisfy { texture in texture.device === device }, .sameDevice)
         switch targets.first(where: { $0.sampleCount != sampleCount }) {
-        case let mismatched?: throw .init(.unmet(.sampleCount(mismatched.sampleCount)))
+        case let mismatched?: throw .unmet(.sampleCount(mismatched.sampleCount))
         case nil: ()
         }
         switch targets.first(where: { !$0.usage.contains(.renderTarget) }) {
-        case let invalid?: throw .init(.unmet(.textureUsage(invalid.usage)))
+        case let invalid?: throw .unmet(.textureUsage(invalid.usage))
         case nil: ()
         }
         switch inputs.first(where: { $0.textureType != .type2D }) {
-        case let invalid?: throw .init(.unmet(.textureType(invalid.textureType)))
+        case let invalid?: throw .unmet(.textureType(invalid.textureType))
         case nil: ()
         }
         try RenderingError.require(destination.pixelFormat == pixelFormat, .pixelFormat(destination.pixelFormat))

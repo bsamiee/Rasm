@@ -194,7 +194,7 @@ extension LogLine {
                 let delivery =
                     switch batch {
                     case .success(let events): events
-                    case .failure(let error): throw HostingError(.file(error))
+                    case .failure(let error): throw HostingError.file(error)
                     }
                 return switch delivery {
                 case .events(let events, _) where !events.contains(where: \.mustScanSubDirs):
@@ -248,15 +248,18 @@ extension LogLine {
     }
 
     private static func openFollowable(_ file: URL, followed: inout Set<Inode>) throws(HostingError) -> (file: URL, descriptor: SharedDescriptor, inode: Inode)? {
-        try HostingError.catching(at: file) {
-            try file.ifPresent { try FileDescriptor.open(file.filePath, .readOnly, options: [.nonBlocking, .closeOnExec]) }.flatMap { descriptor in
+        try HostingError.catching(at: file) { () throws(any Error) in
+            try file.ifPresent { try FileDescriptor.open(file.filePath, .readOnly, options: [.nonBlocking, .closeOnExec]) }.flatMap { descriptor throws(any Error) in
                 let box = SharedDescriptor(OwnedFileDescriptor(descriptor))
                 do throws(Errno) {
                     let stat = try descriptor.stat()
                     let accepted = stat.type == .regular && followed.insert(stat.inode).inserted ? (file, box, stat.inode) : nil
                     try (accepted == nil ? box.close : nil)?()
                     return accepted
-                } catch { return try AggregateError<any Error>.withCleanup({ throw error }, cleanup: box.close) }
+                } catch {
+                    return try HostingError.withCleanup(
+                        { () throws(HostingError) -> (URL, SharedDescriptor, Inode)? in throw .system(error) }, cleanup: { () throws(HostingError) in try HostingError.catching(box.close) })
+                }
             }
         }
     }
@@ -280,10 +283,10 @@ extension LogLine {
                         return (current, start + Int64(cutoff), lines)
                     }
                     (held.file, held.offset, held.lines, held.failures) = (step.file, step.offset, step.lines, [])
-                } catch { (held.lines, held.failures) = ([], [HostingError(.at(held.file, HostingError(.system(error))))]) }
+                } catch { (held.lines, held.failures) = ([], [HostingError.at(held.file, HostingError.system(error))]) }
             }
             await reads.filter { !$0.lines.isEmpty || !$0.failures.isEmpty }.forEach { held in delivery.yield((held.lines, held.failures)) }
-        } catch { delivery.yield(([], [HostingError(.at(file, HostingError(.system(error))))])) }
-        do throws(Errno) { try box.close() } catch { delivery.yield(([], [HostingError(.at(file, HostingError(.system(error))))])) }
+        } catch { delivery.yield(([], [HostingError.at(file, HostingError.system(error))])) }
+        do throws(Errno) { try box.close() } catch { delivery.yield(([], [HostingError.at(file, HostingError.system(error))])) }
     }
 }

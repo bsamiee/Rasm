@@ -283,7 +283,7 @@ final class BackgroundRenderDelegate<State: Equatable & Sendable>: NSObject, CAM
         let generation = attempt.generation
         let fault = frameRing.faultedSubmissionID
         let changed = lifecycle.withLock { current -> Bool in
-            switch error.reason {
+            switch error {
             case .cancelled: return false
             case _ where current.isStopped || current.generation != generation: return false
             default:

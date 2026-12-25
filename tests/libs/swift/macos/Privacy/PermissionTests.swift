@@ -9,7 +9,7 @@ internal import Testing
 struct PermissionTests {
     @Test(arguments: [(Permission.Status.granted, nil), (.restricted, "restricted"), (.denied, "denied"), (.notDetermined, "notDetermined")] as [(Permission.Status, String?)])
     func namesWhatAnAccessLacks(status: Permission.Status, access: String?) throws {
-        let denial = Permission.camera.missing(for: status)?.reason[case: \.denied]
+        let denial = Permission.camera.missing(for: status)?[case: \.denied]
         let named: String? =
             switch denial?.access {
             case .restricted: "restricted"

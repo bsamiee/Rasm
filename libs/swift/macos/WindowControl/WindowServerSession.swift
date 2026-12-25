@@ -73,7 +73,7 @@ struct WindowServerSession: Sendable {
     private func window(_ id: WindowSnapshot.ID, of pid: pid_t) throws(WindowServerError) -> WindowRecord {
         switch connection.window(id: id.rawValue, reading: []) {
         case let record? where record.ownerPID == pid: record
-        case .some, nil: throw .init(.absent)
+        case .some, nil: throw .absent
         }
     }
 
@@ -130,7 +130,7 @@ struct WindowServerSession: Sendable {
         case .wallpaper:
             switch await Result(catching: { () async throws(WindowServerError) in try await wallpaper.palette(on: display) }) {
             case .success(let palette): return palette.map { palette in PerceptualColor(gamut: .sRGB, linear: SIMD3<Double>(palette.accent.linearRGB)) }
-            case .failure(let error) where error.reason[case: \.privacy] != nil && Permission.screenCapture.status() == .notDetermined:
+            case .failure(let error) where error[case: \.privacy] != nil && Permission.screenCapture.status() == .notDetermined:
                 _ = await Permission.request([.screenCapture])
                 return Permission.screenCapture.status() == .granted ? await accent(source, on: display) : nil
             case .failure(let error):
@@ -167,7 +167,7 @@ extension WorkspaceLaunchTarget {
         case (let executable?, _):
             switch FilePath(executable) {
             case let path?: return try ApplicationError.catching { try ProcessInstance.spawn(executable: path, arguments: arguments) }
-            case nil: throw .init(.noExecutable)
+            case nil: throw .noExecutable
             }
         case (nil, _):
             switch documents.first {
@@ -176,7 +176,7 @@ extension WorkspaceLaunchTarget {
                 configuration.activates = false
                 let application = try await ApplicationError.catching { try await workspace.open(document, configuration: configuration) }
                 return try RunningApplication(application).process
-            case nil: throw .init(.absent)
+            case nil: throw .absent
             }
         }
     }

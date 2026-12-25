@@ -211,7 +211,7 @@ private func rectangleSegments(x: Float, y: Float, width: Float, height: Float) 
 
         let overflowLayer = CAMetalLayer()
         overflowLayer.device = device
-        #expect(throws: RenderingError(.unmet(.capacity(ResidencyLedger.maximumQueueResidencySets + 1, limit: ResidencyLedger.maximumQueueResidencySets)))) {
+        #expect(throws: RenderingError.unmet(.capacity(ResidencyLedger.maximumQueueResidencySets + 1, limit: ResidencyLedger.maximumQueueResidencySets))) {
             try ring.residency.attachLayer(overflowLayer, to: ring.commandQueue)
         }
         pinnedSets.forEach { set in ring.residency.detachSet(set, from: ring.commandQueue) }
@@ -249,7 +249,7 @@ private func rectangleSegments(x: Float, y: Float, width: Float, height: Float) 
         waiters[0].cancel()
         executor.drain()
         let cancelledOutcome = await waiters[0].value
-        #expect(throws: RenderingError(.cancelled)) { _ = try cancelledOutcome.get() }
+        #expect(throws: RenderingError.cancelled) { _ = try cancelledOutcome.get() }
         let firstGrant = try await waiters[1].value.get()
         let secondGrant = try await waiters[2].value.get()
         expectNoDifference([firstGrant, secondGrant], [0, 0])
@@ -273,9 +273,9 @@ private func rectangleSegments(x: Float, y: Float, width: Float, height: Float) 
         nextError.withLock { $0 = syntheticError }
         let secondTicket = try await ring.submit(label: "FaultQuarantineCheck", signaling: [QueueEventSignal(event: drained, value: 1)]) { _ in }
 
-        await #expect(throws: RenderingError(.submissionFailed(secondTicket.id, syntheticError))) { _ = try await ring.awaitCompletion(secondTicket) }
+        await #expect(throws: RenderingError.submissionFailed(secondTicket.id, syntheticError)) { _ = try await ring.awaitCompletion(secondTicket) }
         expectNoDifference(ring.faultedSubmissionID, secondTicket.id)
-        #expect(throws: RenderingError(.ringFaulted(secondTicket.id))) { _ = try ring.tryAcquireSlot() }
+        #expect(throws: RenderingError.ringFaulted(secondTicket.id)) { _ = try ring.tryAcquireSlot() }
 
         expectNoDifference(drained.signaledValue, 0)
         try await ring.recoverFromFault()
@@ -286,7 +286,7 @@ private func rectangleSegments(x: Float, y: Float, width: Float, height: Float) 
         expectNoDifference(recoveredMetrics.error, nil)
 
         let otherRing = try FrameRing(device: device)
-        await #expect(throws: RenderingError(.unmet(.sameRing))) { _ = try await otherRing.awaitCompletion(recoveredTicket) }
+        await #expect(throws: RenderingError.unmet(.sameRing)) { _ = try await otherRing.awaitCompletion(recoveredTicket) }
     }
 
     @Test func queueHandoffWaitsBeforeReadingAndSignalsOnlyAfterGPUWrites() async throws {
@@ -360,7 +360,7 @@ private func rectangleSegments(x: Float, y: Float, width: Float, height: Float) 
         #expect(sceneBuffers.geometry.clipSpans === tinted.geometry.clipSpans)
         #expect(sceneBuffers.geometry.clips === tinted.geometry.clips)
         let unrelated = try FrameRing(device: device)
-        await #expect(throws: RenderingError(.unmet(.sameQueue))) {
+        await #expect(throws: RenderingError.unmet(.sameQueue)) {
             _ = try await unrelated.submit { graph throws(RenderingError) in _ = try sceneBuffers.bindResolve(output: targetTexture, into: &graph) }
         }
         #expect(sceneBuffers.resolveBuffers[3] === tinted.resolveBuffers[3])
@@ -401,7 +401,7 @@ private func rectangleSegments(x: Float, y: Float, width: Float, height: Float) 
         descriptor.colorAttachments[0].texture = renderTargetTexture
         descriptor.colorAttachments[0].loadAction = .dontCare
         descriptor.colorAttachments[0].storeAction = .dontCare
-        await #expect(throws: RenderingError(.unmet(.encoderStages([.vertex, .object, .mesh])))) {
+        await #expect(throws: RenderingError.unmet(.encoderStages([.vertex, .object, .mesh]))) {
             _ = try await ring.submit { graph throws(RenderingError) in
                 try graph.renderPass(descriptor: descriptor) { pass throws(RenderingError) in try pass.barrier(afterEncoderStages: .fragment, beforeEncoderStages: .fragment) }
             }
@@ -422,7 +422,7 @@ private func rectangleSegments(x: Float, y: Float, width: Float, height: Float) 
         let painted = scene.painted { _, _ in (.init(image: field), .init(.zero), .normal) }
         let compute = try device.makeTexture(width: 24, height: 8, pixelFormat: .rgba16Float, usage: .shaderWrite)
         let raster = try device.makeTexture(width: 24, height: 8, pixelFormat: .rgba16Float, usage: .renderTarget)
-        await #expect(throws: RenderingError(.unmet(.disjointStorage))) { _ = try await renderer.run([.vector(painted, into: field)]) }
+        await #expect(throws: RenderingError.unmet(.disjointStorage)) { _ = try await renderer.run([.vector(painted, into: field)]) }
         _ = try await renderer.run([.vector(painted, into: compute), .vector(painted, into: raster)])
         let bounds = try #require(scene.primitives.first).bounds
         let spacing = bounds.z / Float(0x7FFF)
@@ -550,8 +550,8 @@ private func rectangleSegments(x: Float, y: Float, width: Float, height: Float) 
         let maxBlendRender = try await pipelineLibrary.renderPipeline(vertexFunction: "present_vertex", fragmentFunction: "present_fragment", colorPixelFormats: [.bgra8Unorm], blendModes: [.max])
         #expect(additiveRender !== maxBlendRender)
 
-        await #expect(throws: RenderingError(.functionNotFound(["missing_kernel"]))) { _ = try await pipelineLibrary.computePipeline(functionName: "missing_kernel") }
-        await #expect(throws: RenderingError(.functionNotFound(["missing_ml"]))) { _ = try await pipelineLibrary.machineLearningPipeline(functionName: "missing_ml") }
+        await #expect(throws: RenderingError.functionNotFound(["missing_kernel"])) { _ = try await pipelineLibrary.computePipeline(functionName: "missing_kernel") }
+        await #expect(throws: RenderingError.functionNotFound(["missing_ml"])) { _ = try await pipelineLibrary.machineLearningPipeline(functionName: "missing_ml") }
 
         let archiveURL = try #require(TemporaryDirectory.current).appending(path: "captured.metallib")
         try await pipelineLibrary.serializeArchive(to: archiveURL)

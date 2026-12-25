@@ -172,10 +172,10 @@ public enum Permission: String, CaseIterable, Hashable, Sendable {
         let names = try permissions.map { permission throws(PrivacyError) in
             switch permission.changeNotification {
             case let name?: name
-            case nil: throw .init(.notificationUnavailable(permission))
+            case nil: throw .notificationUnavailable(permission)
             }
         }
-        let wakes = try PrivacyError.catching(as: PrivacyError.Reason.host) { () throws(HostError) in try DarwinNotification.deliveries(of: Set(names)) }
+        let wakes = try PrivacyError.catching(DarwinNotification.deliveries(of: Set(names)), as: PrivacyError.host)
         return chain([()].async, wakes).map { _ in Dictionary(uniqueKeysWithValues: permissions.map { permission in (permission, permission.status()) }) }.removeDuplicates()
     }
 
@@ -197,7 +197,7 @@ public enum Permission: String, CaseIterable, Hashable, Sendable {
     public var missing: PrivacyError? { missing(for: status()) }
 
     public func missing(for access: Status) -> PrivacyError? {
-        let reason: PrivacyError.Reason? =
+        let reason: PrivacyError? =
             switch (access, Self.responsible) {
             case (.granted, _): nil
             case (.restricted, _): .denied(Denial(permission: self, access: .restricted))

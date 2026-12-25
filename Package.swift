@@ -185,7 +185,7 @@ let exported: [(target: Target, suite: Suite?)] = [
             "Applications", "libs/swift/macos/Applications",
             [
                 "CDarwin", "Concurrency", "Containers", "Encoding", "Files", "Privacy", "Processes", "Search", "Algorithms", "AsyncAlgorithms", "CasePaths", "CasePathsCore", "Logging",
-                "OrderedCollections"
+                "MemberwiseInit", "OrderedCollections"
             ]), ["Encoding", "Search", "CasePathsCore", "PropertyBased"]
     ),
     (
@@ -237,7 +237,7 @@ let exported: [(target: Target, suite: Suite?)] = [
             [
                 "Concurrency", "Containers", "Desktop", "Encoding", "Files", "Host", "MacOSSPI", "Privacy", "Processes", "Rendering", "AsyncAlgorithms", "CasePaths", "CasePathsCore",
                 "IdentifiedCollections", "MemberwiseInit", "OrderedCollections", "Tagged"
-            ], linker: [.linkedFramework("ScreenCaptureKit"), .linkedFramework("IOSurface")]), Suite(["Desktop", "AsyncAlgorithms", "Tagged"], metal: ["Rendering"])
+            ], linker: [.linkedFramework("ScreenCaptureKit"), .linkedFramework("IOSurface")]), Suite(["Desktop", "AsyncAlgorithms", "Tagged"], metal: ["Encoding", "Rendering"])
     ),
 
     // --- [NETWORK]
@@ -251,7 +251,7 @@ let exported: [(target: Target, suite: Suite?)] = [
 
     // --- [SERIALIZATION]
 
-    (library("Encoding", "libs/swift/serialization/Encoding", ["EncodingMacros", "CasePaths"]), ["Processes", "Search", "AsyncAlgorithms", "CasePathsCore", "PropertyBased"]),
+    (library("Encoding", "libs/swift/serialization/Encoding", ["EncodingMacros", "CasePaths"]), ["AsyncAlgorithms", "CasePaths", "CasePathsCore", "PropertyBased"]),
 
     // --- [SYSTEM]
 
@@ -270,7 +270,7 @@ let exported: [(target: Target, suite: Suite?)] = [
 
     // --- [TEXT]
 
-    (library("Search", "libs/swift/text/Search", ["Encoding", "Algorithms", "CasePaths", "HeapModule"]), []),
+    (library("Search", "libs/swift/text/Search", ["Encoding", "Algorithms", "CasePaths", "HeapModule"]), ["Encoding"]),
 
     // --- [UI]
 

@@ -9,7 +9,8 @@ let workspaceIdentity = (workspace.pathExtension == "git" ? workspace.deletingPa
 
 let suites: KeyValuePairs<String, KeyValuePairs<String, [String]>> = [
     "AppearanceBenchmarks": [workspaceIdentity: ["Color", "Encoding"]], "ConcurrencyRPCBenchmarks": [workspaceIdentity: ["Concurrency", "Encoding", "JSONRPC"]],
-    "DataBenchmarks": [workspaceIdentity: ["Encoding", "Search"]], "InterfaceBenchmarks": [workspaceIdentity: ["Interface"]], "WindowLayoutBenchmarks": [workspaceIdentity: ["Desktop"]]
+    "DataBenchmarks": [workspaceIdentity: ["Encoding", "Search"], "swift-case-paths": ["CasePaths"]], "InterfaceBenchmarks": [workspaceIdentity: ["Interface"]],
+    "WindowLayoutBenchmarks": [workspaceIdentity: ["Desktop"]]
 ]
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -24,7 +25,8 @@ let package = Package(
     ], traits: [.trait(name: "AllocationCounting")],
     dependencies: [
         .package(path: workspace.path(percentEncoded: false)), .package(path: "../../../support/swift/BenchmarkSupport"),
-        .package(url: "https://github.com/ordo-one/benchmark", from: "1.44.1", traits: [.trait(name: "MallocInterposer", condition: .when(traits: ["AllocationCounting"]))])
+        .package(url: "https://github.com/ordo-one/benchmark", from: "1.44.1", traits: [.trait(name: "MallocInterposer", condition: .when(traits: ["AllocationCounting"]))]),
+        .package(url: "https://github.com/pointfreeco/swift-case-paths", from: "1.11.1")
     ],
     targets: suites.map { suite, packages in
         .executableTarget(

@@ -155,9 +155,7 @@ public import UnixSignals
             maximumShutdownDuration: maximumShutdownDuration, quitting: nil, services)
     }
 
-    private static func disclaim(_ required: Bool) throws(HostingError) {
-        try HostingError.catching(as: HostingError.Reason.system) { () throws(Errno) in try (required ? ProcessInstance.disclaimResponsibility : nil)?() }
-    }
+    private static func disclaim(_ required: Bool) throws(HostingError) { try HostingError.catching { try (required ? ProcessInstance.disclaimResponsibility : nil)?() } }
 
     private static func host(
         scopes: [Any.Type], registering: @MainActor ([LaunchdService]) throws(any Error) -> [LaunchdService], observability: Observability, updates: SoftwareUpdate?,
@@ -196,7 +194,7 @@ public import UnixSignals
 
     private static func installTelemetry(observability: Observability, scopes: [Any.Type]) throws(HostingError) -> (telemetry: any Service, watchdog: WatchdogConfiguration)? {
         switch observability {
-        case .process where processObservabilityInstalled: throw HostingError(.observabilityInstalled)
+        case .process where processObservabilityInstalled: throw HostingError.observabilityInstalled
         case .process(let logRetention, let logging, let watchdog):
             processObservabilityInstalled = true
             let telemetry = Telemetry.bootstrap(scopes: scopes, identity: .current, logRetention: logRetention, logging: logging)
@@ -217,10 +215,7 @@ public import UnixSignals
         notifyApproval?()
         let failures = result.compactMap { outcome in outcome[case: \.failure] }
         failures.forEach { logger.error("Launchd service registration failed", error: $0) }
-        switch AggregateError(failures) {
-        case let aggregate?: throw HostingError(.aggregate(aggregate))
-        case nil: ()
-        }
+        try HostingError.checkFailures(failures)
     }
 
     private static func diagnostics(to logger: Logger, watchdog configuration: WatchdogConfiguration) -> ClosureService {

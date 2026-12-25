@@ -68,9 +68,9 @@ struct ThemeStoreTests {
         let selfCycleError = #expect(throws: InterfaceError.self) { try selfCycle.resolve { id in id == rootID ? selfCycle : nil } }
         let cycleError = #expect(throws: InterfaceError.self) { try cycleA.resolve { id in cycleMap[id] } }
         let missingError = #expect(throws: InterfaceError.self) { try left.resolve { _ in nil } }
-        expectNoDifference(selfCycleError?.reason[case: \.inheritanceCycle].map { cycle in [cycle.document, cycle.ancestor] }, [rootID, rootID])
-        expectNoDifference(cycleError?.reason[case: \.inheritanceCycle].map { cycle in [cycle.document, cycle.ancestor] }, [rightID, rootID])
-        expectNoDifference(missingError?.reason[case: \.missingParent].map { missing in [missing.document, missing.parent] }, [leftID, rootID])
+        expectNoDifference(selfCycleError?[case: \.inheritanceCycle].map { cycle in [cycle.document, cycle.ancestor] }, [rootID, rootID])
+        expectNoDifference(cycleError?[case: \.inheritanceCycle].map { cycle in [cycle.document, cycle.ancestor] }, [rightID, rootID])
+        expectNoDifference(missingError?[case: \.missingParent].map { missing in [missing.document, missing.parent] }, [leftID, rootID])
         #expect(throws: DecodingError.self) { try JSONDecoder().decode(ThemeDocument.self, from: unknownKeyJSON) }
         #expect(throws: DecodingError.self) { try JSONDecoder().decode(ThemeDocument.self, from: unsupportedVersionJSON) }
         #expect(throws: DecodingError.self) { try JSONDecoder().decode(ThemeDocument.self, from: blankNameJSON) }
@@ -119,11 +119,11 @@ struct ThemeStoreTests {
         #expect(updatePersisted)
 
         let staleOverwriteError = await #expect(throws: InterfaceError.self) { try await store.update(ThemeDocument(name: "Stale", id: docID), replacing: saved) }
-        let isStaleReason = staleOverwriteError?.reason.is(\.staleDocument) == true
+        let isStaleReason = staleOverwriteError?.is(\.staleDocument) == true
         #expect(isStaleReason)
 
         let mismatchError = await #expect(throws: InterfaceError.self) { try await store.update(ThemeDocument(name: "Wrong", id: otherID), replacing: updatedSaved) }
-        let isMismatchReason = mismatchError?.reason.is(\.mismatchedReplacement) == true
+        let isMismatchReason = mismatchError?.is(\.mismatchedReplacement) == true
         #expect(isMismatchReason)
 
         let batchIDs: [UUID] = (50..<56).map { byte in UUID(uuid: (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, UInt8(byte))) }
@@ -148,8 +148,8 @@ struct ThemeStoreTests {
         try Data(repeating: UInt8(ascii: " "), count: ThemeDocument.maximumDocumentBytes + 128).write(to: oversizedFile)
 
         let catalogWithIssues = try await store.read()
-        let decodingIssue = try #require(catalogWithIssues.issues.first { issue in issue.error.reason.is(\.decoding) })
-        let oversizedIssue = try #require(catalogWithIssues.issues.first { issue in issue.error.reason.is(\.oversizedFile) })
+        let decodingIssue = try #require(catalogWithIssues.issues.first { issue in issue.error.is(\.decoding) })
+        let oversizedIssue = try #require(catalogWithIssues.issues.first { issue in issue.error.is(\.oversizedFile) })
         let validThemesRetained = catalogWithIssues.entries.count == batchIDs.count + 1
 
         #expect(validThemesRetained)

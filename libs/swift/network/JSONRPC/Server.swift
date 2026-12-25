@@ -207,7 +207,7 @@ private final class Runner<Request: Decodable & Sendable, Failure: Error>: Senda
             }
             switch admission {
             case .accepted(let stop): calls.addTask { await self.answer(id, method, trace, request, stoppingOn: stop) }
-            case .full: await send(id) { () throws(JSONRPCError) in try encodeExit(id, JSONRPCError(.atCapacity)) }
+            case .full: await send(id) { () throws(JSONRPCError) in try encodeExit(id, JSONRPCError.atCapacity) }
             case .duplicate: ()
             }
         case .ignored: ()
@@ -229,7 +229,7 @@ private final class Runner<Request: Decodable & Sendable, Failure: Error>: Senda
 
     // --- [ANSWERS]
 
-    private func answer(_ id: JSONValue, _ method: String, _ trace: Incoming<Request>.Trace, _ request: Result<Request, AggregateError<Reason>>, stoppingOn stop: Deferred<Void, Never>) async {
+    private func answer(_ id: JSONValue, _ method: String, _ trace: Incoming<Request>.Trace, _ request: Result<Request, Cause>, stoppingOn stop: Deferred<Void, Never>) async {
         defer { state.withLock { held in held.running[id] = nil } }
         await Task.race({ await self.respond(id, method, trace, request, ownedBy: stop) }, against: stop.outcome)
         switch state.withLock({ held in held.running[id]?.phase }) {
@@ -238,7 +238,7 @@ private final class Runner<Request: Decodable & Sendable, Failure: Error>: Senda
         }
     }
 
-    private func respond(_ id: JSONValue, _ method: String, _ trace: Incoming<Request>.Trace, _ request: Result<Request, AggregateError<Reason>>, ownedBy stop: Deferred<Void, Never>) async {
+    private func respond(_ id: JSONValue, _ method: String, _ trace: Incoming<Request>.Trace, _ request: Result<Request, Cause>, ownedBy stop: Deferred<Void, Never>) async {
         let context = traceContext(for: trace)
         let outcome = await Result { () async throws(any Error) -> Server.Response in
             try await withSpan(method, context: context, ofKind: .server) { span in
@@ -315,7 +315,7 @@ private final class Runner<Request: Decodable & Sendable, Failure: Error>: Senda
             let streamed = await Result { () async throws(any Error) in
                 try await chunks.filter { chunk in !chunk.values.isEmpty }.forEach { chunk in
                     try Task.checkCancellation()
-                    let data = try Result { () throws(JSONRPCError) in try self.encodeResult(id, chunk, delivery: .chunk) }.mapError(self.encodingDefect).get()
+                    let data = try Result { () throws(JSONRPCError) in try self.encodeResult(id, chunk, delivery: .chunk) }.mapError { failure in Cause(.die(defect: EncodedError(failure))) }.get()
                     let acknowledgement = Deferred<Void, Never>()
                     await self.output.send(.chunk(data, id: id, owner: owner, acknowledgement: acknowledgement))
                     try await acknowledgement.value(cancelled: CancellationError())
@@ -357,13 +357,11 @@ private final class Runner<Request: Decodable & Sendable, Failure: Error>: Senda
     }
 
     private func encodeFailure(_ id: JSONValue, cause failure: JSONRPCError) async {
-        switch Result(catching: { () throws(JSONRPCError) in try encodeExit(id, encodingDefect(failure)) }) {
+        switch Result(catching: { () throws(JSONRPCError) in try encodeExit(id, Cause(.die(defect: EncodedError(failure)))) }) {
         case .success(let data): await output.send(.reply(data))
-        case .failure(let error): onDrop(.combined(failure, error))
+        case .failure(let error): onDrop(failure.adding([error]))
         }
     }
-
-    private func encodingDefect(_ failure: JSONRPCError) -> AggregateError<Reason> { AggregateError(first: .die(defect: EncodedError(error: failure))) }
 
     private func encodeResult(_ id: JSONValue, _ value: some Encodable & Sendable, delivery: ResultDelivery = .final) throws(JSONRPCError) -> Data {
         try JSONRPCError.catching { try JSONLines.encode(Message<_, Never>(.result(id: id, value: value, delivery: delivery)), using: encoder) }

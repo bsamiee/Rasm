@@ -27,7 +27,7 @@ public struct SubmissionRetentions: Sendable {
         let pipelineDevices = chain(computePipelines.lazy.map(\.device), renderPipelines.lazy.map(\.device))
         let bindingDevices = chain(argumentTables.lazy.map(\.device), samplers.lazy.map(\.device))
         switch chain(chain(resources, textureDevices), chain(pipelineDevices, bindingDevices)).first(where: { $0 !== device }) {
-        case .some: throw .init(.unmet(.sameDevice))
+        case .some: throw .unmet(.sameDevice)
         case nil: ()
         }
     }
@@ -170,7 +170,7 @@ public final class ResidencyLedger: Sendable {
     public init(device: any MTLDevice, queue: any MTL4CommandQueue, initialCapacity: Int = Configuration.standard.initialCapacity) throws(RenderingError) {
         switch ObjectIdentifier(queue.device) {
         case ObjectIdentifier(device): ()
-        default: throw .init(.unmet(.sameDevice))
+        default: throw .unmet(.sameDevice)
         }
         let persistentSet = try Self.makeResidencySet(device: device, label: "MetalPipeline.PersistentResidency", capacity: initialCapacity)
         let transientSet = try Self.makeResidencySet(device: device, label: "MetalPipeline.TransientResidency", capacity: initialCapacity)
@@ -189,7 +189,7 @@ public final class ResidencyLedger: Sendable {
         switch layer.device {
         case let device? where device === queue.device:
             try attach(AttachedSet(residencySet: layer.residencySet, owner: owner.map { AttachedSet.Owner(object: $0) }, layer: AttachedSet.Owner(object: layer), evictable: evictable), to: queue)
-        default: throw .init(.unmet(.sameDevice))
+        default: throw .unmet(.sameDevice)
         }
     }
 
@@ -200,7 +200,7 @@ public final class ResidencyLedger: Sendable {
     private func attach(_ attachment: AttachedSet, to queue: any MTL4CommandQueue) throws(RenderingError) {
         switch (ObjectIdentifier(queue), ObjectIdentifier(attachment.residencySet.device)) {
         case (ObjectIdentifier(self.queue), ObjectIdentifier(queue.device)): ()
-        default: throw .init(.unmet(.sameQueue))
+        default: throw .unmet(.sameQueue)
         }
         let identifier = ObjectIdentifier(attachment.residencySet)
         let layer = attachment.layer?.object
@@ -223,7 +223,7 @@ public final class ResidencyLedger: Sendable {
                 case ...0:
                     switch held.attachedSets.elements.firstIndex(where: { $0.value.evictable }) {
                     case let victim?: queue.removeResidencySet(held.attachedSets.remove(at: victim).value.residencySet)
-                    case nil: throw .init(.unmet(.capacity(Self.internalQueueSetCount + held.attachedSets.count + 1, limit: Self.maximumQueueResidencySets)))
+                    case nil: throw .unmet(.capacity(Self.internalQueueSetCount + held.attachedSets.count + 1, limit: Self.maximumQueueResidencySets))
                     }
                 default: ()
                 }
@@ -403,7 +403,7 @@ public final class ResidencyLedger: Sendable {
         let descriptor = MTLResidencySetDescriptor()
         descriptor.label = label
         descriptor.initialCapacity = max(capacity, 0)
-        let mapError: (NSError) -> RenderingError.Reason = { error in .creationFailed(.residencySet, error) }
+        let mapError: (NSError) -> RenderingError = { error in .creationFailed(.residencySet, error) }
         return try RenderingError.bridging(as: mapError) { try device.makeResidencySet(descriptor: descriptor) }
     }
 

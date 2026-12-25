@@ -193,8 +193,8 @@ extension Installation {
                 Self(
                     url: bundle, identifier: identifier, name: name, executable: info.executableName.flatMap { _ in application?.executableURL }, quarantine: quarantine, info: info, plist: plist,
                     scriptability: scriptability, intents: Result { () throws(ApplicationError) in try application.map(AppIntent.declared(by:)) ?? [] })
-            case (.some, .some): throw .init(.outsideScope)
-            case (nil, _), (_, nil): throw .init(.absent)
+            case (.some, .some): throw .outsideScope
+            case (nil, _), (_, nil): throw .absent
             }
     }
 

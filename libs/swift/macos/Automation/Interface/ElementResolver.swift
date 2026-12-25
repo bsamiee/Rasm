@@ -15,7 +15,7 @@ internal import WindowServer
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension AXUIElement {
-    func failure(_ error: AXError) -> AutomationError { AutomationError(error, process: process) { status in AutomationError(.accessibility(status)) } }
+    func failure(_ error: AXError) -> AutomationError { AutomationError(error, process: process) { status in AutomationError.accessibility(status) } }
 
     func answered<Value>(_ answer: AXError, _ value: Value?) throws(AutomationError) -> Value? {
         switch answer {

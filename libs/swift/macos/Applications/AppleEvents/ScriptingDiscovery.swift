@@ -81,13 +81,13 @@ private struct DefinitionSources: Equatable, Sendable {
 
     private static func read(_ sources: ArraySlice<Source>, refused: ApplicationError? = nil) async throws(ApplicationError) -> ScriptingDictionary {
         switch sources.first {
-        case nil: throw refused ?? ApplicationError(.undeclared)
+        case nil: throw refused ?? ApplicationError.undeclared
         case let source?:
             switch await Result(catching: source.read) {
             case .success(let dictionary?): dictionary
             case .success(nil): try await read(sources.dropFirst(), refused: refused)
-            case .failure(let failure) where failure.reason.is(\.cancelled): throw failure
-            case .failure(let failure) where failure.reason[case: \.osa] == AppleEventStatus(OSStatus(resNotFound)): try await read(sources.dropFirst(), refused: refused)
+            case .failure(let failure) where failure.is(\.cancelled): throw failure
+            case .failure(let failure) where failure[case: \.osa] == AppleEventStatus(OSStatus(resNotFound)): try await read(sources.dropFirst(), refused: refused)
             case .failure(let failure): try await read(sources.dropFirst(), refused: refused ?? failure)
             }
         }
@@ -122,7 +122,7 @@ package actor DictionaryCache {
             case .failure: false
             }
         entries[key] = keep ? entries[key] : entries[key].flatMap { entry in entry.reading == reading ? nil : entry }
-        try ApplicationError.catching { try Task.checkCancellation() }
+        try ApplicationError.checkCancellation()
         return try outcome.get()
     }
 }

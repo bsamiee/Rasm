@@ -84,14 +84,14 @@ public enum ImageThumbnail: Equatable, Sendable {
         let resolved = requestedIndex ?? CGImageSourceGetPrimaryImageIndex(source)
         return switch resolved {
         case 0..<CGImageSourceGetCount(source): resolved
-        default: throw .init(.unmet(.parameters))
+        default: throw .unmet(.parameters)
         }
     }
 
     private func read<Value>(_ value: Value?) throws(RenderingError) -> Value {
         switch value {
         case let value?: value
-        case nil: throw .init(.unreadableImage(url))
+        case nil: throw .unreadableImage(url)
         }
     }
 
@@ -151,7 +151,7 @@ public enum ImageThumbnail: Equatable, Sendable {
         try RenderingError.checkCancellation()
         return switch fileVersion {
         case version: try RasterRevision(CIImage(cgImage: pixels).oriented(orientation), metadata: metadata, layout: pixels.bitsPerComponent > 8 ? .rgba16Float : nil)
-        default: throw .init(.cancelled)
+        default: throw .cancelled
         }
     }
 

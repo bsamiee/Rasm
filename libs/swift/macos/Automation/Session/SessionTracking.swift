@@ -24,8 +24,8 @@ internal import WindowServer
 extension RunningApplication {
     static var front: Self? {
         get throws(AutomationError) {
-            try AutomationError.catching(as: AutomationError.Reason.init, ProcessSerial.frontProcess).flatMap { pid throws(AutomationError) in
-                try AutomationError.catching(as: AutomationError.Reason.init) { () throws(ApplicationError) in try all { application in application.processIdentifier == pid }.first }
+            try AutomationError.catching { try ProcessSerial.frontProcess() }.flatMap { pid throws(AutomationError) in
+                try AutomationError.catching { try all { application in application.processIdentifier == pid }.first }
             }
         }
     }
@@ -60,8 +60,8 @@ extension ApplicationSession {
             }
             return switch receipt {
             case .some(.some): true
-            case .some(nil): throw AutomationError(Task.isCancelled ? .cancelled : .system(.noSuchProcess))
-            case nil: throw AutomationError(.unansweredMayHaveRun)
+            case .some(nil): throw Task.isCancelled ? .cancelled : .system(.noSuchProcess)
+            case nil: throw AutomationError.unansweredMayHaveRun
             }
         case (nil, _), (_, nil): return false
         }
@@ -70,7 +70,7 @@ extension ApplicationSession {
     nonisolated func next<Matched: Sendable>(
         _ match: @escaping @Sendable (InstanceEvent.Change) async -> Matched?, in stream: some AsyncSequence<Message, Never> & Sendable, clock: some Clock<Duration>, within timeout: Duration? = nil
     ) async throws(AutomationError) -> Matched? {
-        let exited = AutomationError(.system(.noSuchProcess))
+        let exited = AutomationError.system(.noSuchProcess)
         return try await Task.withDeadline(clock.now.advanced(by: timeout ?? policy.messagingTimeout), clock: clock) { () async throws(AutomationError) -> Matched? in
             let fresh = stream.reductions((newest: Int.min, message: Message?.none)) { (held: (newest: Int, message: Message?), message: Message) -> (newest: Int, message: Message?) in
                 switch message.event?.sequence {
@@ -151,7 +151,7 @@ extension ApplicationSession {
             return container?.kind != .menu && held.modal && !held.closed && !lineage.contains(held.ref) && !separate && !within && (host.map { number in number == aimed } ?? true)
         }
         switch blocking {
-        case let modal?: throw .init(.covered(by: modal.title ?? modal.kind.rawValue))
+        case let modal?: throw .covered(by: modal.title ?? modal.kind.rawValue)
         case nil: ()
         }
     }
@@ -213,7 +213,7 @@ extension ApplicationSession {
                 switch outcome {
                 case .success(let menu?): _ = try await self.track(menu.element, openedBy: pair.opener)
                 case .success(nil): ()
-                case .failure(let failure) where failure.reason == .notOpen || failure.reason.isAbsent: ()
+                case .failure(let failure) where failure == .notOpen || failure.isAbsent: ()
                 case .failure(let failure): throw AutomationError(failure)
                 }
             }
@@ -314,7 +314,7 @@ extension ApplicationSession {
             switch outcome {
             case .success(let number?): (number, element)
             case .success(nil): nil
-            case .failure(let failure) where failure.reason == .notOpen || failure.reason.isAbsent: nil
+            case .failure(let failure) where failure == .notOpen || failure.isAbsent: nil
             case .failure(let failure): throw AutomationError(failure)
             }
         }.compactMap(\.self)
@@ -323,7 +323,7 @@ extension ApplicationSession {
         let movedFrames: [CGRect?] = try await axWorkers.readAttributes(of: moved.map(\.element), attributes: [.position, .size]).map { outcome throws(AutomationError) -> CGRect? in
             switch outcome {
             case .success(let read): read.values.frame
-            case .failure(let failure) where failure.reason == .notOpen || failure.reason.isAbsent: nil
+            case .failure(let failure) where failure == .notOpen || failure.isAbsent: nil
             case .failure(let failure): throw AutomationError(failure)
             }
         }
@@ -340,7 +340,7 @@ extension ApplicationSession {
         let settledRead = { (result: Result<AccessibilityElement, WindowServerError>) throws(AutomationError) -> AccessibilityElement? in
             switch result {
             case .success(let shown): shown
-            case .failure(let failure) where failure.reason == .notOpen || failure.reason.isAbsent || [.illegalArgument, .failure].contains(failure.reason[case: \.accessibility]?.code): nil
+            case .failure(let failure) where failure == .notOpen || failure.isAbsent || [.illegalArgument, .failure].contains(failure[case: \.accessibility]?.code): nil
             case .failure(let failure): throw AutomationError(failure)
             }
         }
@@ -532,7 +532,7 @@ extension ApplicationSession {
         try requireOpen()
         let pid = instance.process.pid
         try await foregroundGrant.permit(pid, consent)
-        let isFront: () throws(AutomationError) -> Bool = { try AutomationError.catching(as: AutomationError.Reason.init, ProcessSerial.frontProcess) == pid }
+        let isFront: () throws(AutomationError) -> Bool = { try AutomationError.catching { try ProcessSerial.frontProcess() } == pid }
         let alreadyFront = try isFront()
         switch alreadyFront && !instance.isHidden ? ActivationState.foreground : nil {
         case let ready?:
@@ -541,9 +541,9 @@ extension ApplicationSession {
         case nil:
             activation.active = alreadyFront
             let activations = messages()
-            let frontChanges = try AutomationError.catching(as: AutomationError.Reason.init) { () throws(WindowServerError) in try connection.notifications(for: [.frontmostApplicationChanged]) }
+            let frontChanges = try AutomationError.catching { try connection.notifications(for: [.frontmostApplicationChanged]) }
             let hidden = instance.isHidden
-            switch hidden && !instance.application.unhide() ? AutomationError(.refused) : nil {
+            switch hidden && !instance.application.unhide() ? AutomationError.refused : nil {
             case let refusal?: throw refusal
             case nil: ()
             }
@@ -553,8 +553,8 @@ extension ApplicationSession {
             let fronted: Result<Void, WindowServerError>? = (serial ?? ProcessSerial.of(pid)).map { target in Result { () throws(WindowServerError) in try target.bringForward(showing: frontWindow) } }
             switch fronted {
             case .success?: ()
-            case .failure(let error)? where error.reason != .absent && error.reason[case: \.windowServer]?.code != .notImplemented: throw AutomationError(error)
-            case nil, .failure?: try await AutomationError.catching(as: AutomationError.Reason.init) { () async throws(ApplicationError) in try await instance.activate(unhide: false) }
+            case .failure(let error)? where error != .absent && error[case: \.windowServer]?.code != .notImplemented: throw AutomationError(error)
+            case nil, .failure?: try await AutomationError.catching { try await instance.activate(unhide: false) }
             }
             updates.continuation.yield()
             let awaited: ActivationState? =
@@ -579,7 +579,7 @@ extension ApplicationSession {
                 case nil:
                     switch try isFront() ? ActivationState.foreground : nil {
                     case let ready?: ready
-                    case nil: throw AutomationError(.unanswered)
+                    case nil: throw AutomationError.unanswered
                     }
                 }
             _ = await update(reconciling: false)
@@ -631,14 +631,14 @@ extension ApplicationSession {
             }
         let root = element ?? applicationElement
         let worker = try worker(for: root)
-        let outcome = try await AutomationError.catching(as: AutomationError.Reason.init) { () async throws(WindowServerError) -> Result<Value, AutomationError> in
+        let outcome = try await AutomationError.catching { () async throws(any Error) -> Result<Value, AutomationError> in
             try await worker.access(root) { target in Result { () throws(AutomationError) in try body(ref == nil ? nil : target) } }
         }
         return try outcome.get()
     }
 
     @concurrent public nonisolated func scriptingDictionary() async throws(AutomationError) -> ScriptingDictionary {
-        try await dictionaries.dictionary(of: AutomationError.catching(as: AutomationError.Reason.init) { () throws(ApplicationError) in try instance.installation })
+        try await dictionaries.dictionary(of: AutomationError.catching { try instance.installation })
     }
 
     @concurrent public nonisolated func execute(
@@ -646,10 +646,7 @@ extension ApplicationSession {
     ) async throws(AutomationError) -> (reply: AppleEventValue, written: Result<[URL], AutomationError>, released: AutomationError?) {
         let pid = instance.process.pid
         let dictionary = try await scriptingDictionary()
-        let lift = { (failures: AggregateError<ApplicationError>) in
-            AutomationError(failures.remaining.isEmpty ? .event(failures.first) : .attempts(failures.errors.map { error in AutomationError(.event(error)) }))
-        }
-        let command = try dictionary.command(query, taking: Set(arguments.keys)).mapError(lift).get()
+        let command = try AutomationError.catching { try dictionary.command(query, taking: Set(arguments.keys)) }
         let status = { [instance] (prompting: Bool) async -> Result<Permission.Status, ApplicationError> in
             await Result { () async throws(ApplicationError) in try await instance.automationStatus(eventClass: command.eventClass, eventID: command.eventID, prompting: prompting) }
         }
@@ -660,12 +657,11 @@ extension ApplicationSession {
         case .success(.granted), .success(.denied), .success(.restricted), .failure: ()
         }
         let (hold, written) = try await FileEvent.written(await documentFiles) { () async throws(AutomationError) in
-            try await foregroundGrant.holding(excluding: { application in application.processIdentifier == pid }) { () async throws(AggregateError<ApplicationError>) in
+            try await foregroundGrant.holding(excluding: { application in application.processIdentifier == pid }) { () async throws(ApplicationError) in
                 try await dictionary.send(command, arguments: arguments, target: NSAppleEventDescriptor(processIdentifier: pid), within: deadline)
             }
         }
-        let reply = hold.value.mapError(lift)
-        return (try reply.get(), written.mapError { error in AutomationError(.file(error)) }, hold.released)
+        return (try hold.value.mapError(AutomationError.init).get(), written.mapError { error in AutomationError.file(error) }, hold.released)
     }
 
     // --- [DOCUMENTS]

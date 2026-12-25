@@ -91,8 +91,8 @@ struct PointerTests {
     }
 
     @Test(arguments: [
-        (at: SIMD2<Double>(300, 300), down: CGMouseButton?.none, refusal: AutomationError(.outsideWindow)),
-        (at: SIMD2<Double>(120, 210), down: CGMouseButton?.some(.right), refusal: AutomationError(.hardwareButtonHeld))
+        (at: SIMD2<Double>(300, 300), down: CGMouseButton?.none, refusal: AutomationError.outsideWindow),
+        (at: SIMD2<Double>(120, 210), down: CGMouseButton?.some(.right), refusal: AutomationError.hardwareButtonHeld)
     ]) func refusesAPressBeforeSendingAnything(at point: SIMD2<Double>, down: CGMouseButton?, refusal: AutomationError) async throws {
         let posted = Mutex<[CGEventType]>([])
         let window = WindowRecord(id: 41, ownerPID: 501, bounds: CGRect(x: 100, y: 200, width: 64, height: 48))
@@ -108,7 +108,7 @@ struct PointerTests {
             let source: CGEventSource =
                 switch CGEventSource(stateID: .privateState) {
                 case let source?: source
-                case nil: throw AutomationError(.refused)
+                case nil: throw AutomationError.refused
                 }
             let events = try click.timeline(
                 doubleClick: .milliseconds(500), keyRepeat: nil, frame: { _ in .milliseconds(8) }, layout: { _, _ in nil }, clickState: 1, using: &generator, source: source)
@@ -116,7 +116,7 @@ struct PointerTests {
                 Input.Timeline(source: source, events: events, partials: []), for: 501, connection: connection, clock: ImmediateClock(), matching: { _ in }
             ).posted
         }
-        expectNoDifference(refused[case: \.failure]?.reason, refusal.reason)
+        expectNoDifference(refused[case: \.failure], refusal)
         expectNoDifference(posted.withLock(\.self), [])
     }
 

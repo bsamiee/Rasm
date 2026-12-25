@@ -16,16 +16,17 @@ internal import Foundation
     }
 }
 
-@TaggedEncodable(cases: .capitalized) enum Cause: Sendable {
+@TaggedEncodable(cases: .capitalized) enum Cause: Error {
     case cause(code: Int = 0, message: String, data: [Reason])
 
+    init(_ reason: Reason) { self = .cause(message: reason.cause.localizedDescription, data: [reason]) }
+
     init(error: any Error) {
-        let reasons: [Reason] =
+        self =
             switch error {
-            case let aggregate as AggregateError<Reason>: aggregate.errors
-            case is CancellationError: [.interrupt()]
-            default: [.fail(error: EncodedError(error: error))]
+            case let stated as Self: stated
+            case is CancellationError: Self(.interrupt())
+            default: Self(.fail(error: EncodedError(error)))
             }
-        self = .cause(message: (reasons.first?.cause ?? error).localizedDescription, data: reasons)
     }
 }

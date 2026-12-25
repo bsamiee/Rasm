@@ -37,7 +37,7 @@ public enum ImageField: Sendable {
         try RenderingError.require(projection.positions.pixelFormat == .rgba32Float, .pixelFormat(projection.positions.pixelFormat))
         try RenderingError.require(projection.charts.pixelFormat == .r32Uint, .pixelFormat(projection.charts.pixelFormat))
         switch [projection.normals, projection.tangents, target].first(where: { !rgba.contains($0.pixelFormat) }) {
-        case let unsupported?: throw .init(.unmet(.pixelFormat(unsupported.pixelFormat)))
+        case let unsupported?: throw .unmet(.pixelFormat(unsupported.pixelFormat))
         case nil: ()
         }
         return ImageGPU.kernel("height_normals_projected", into: target, reading: inputs)
@@ -130,7 +130,7 @@ public struct ImageRamp: Sendable {
             switch pattern {
             case .gradient(let settings) where settings.extent.x > 0 && settings.extent.y > 0: ("ramp_gradient", .sawtooth, .value(settings))
             case .stripes(let settings, let profile) where settings.wavelength.isFinite && settings.wavelength > 0 && (0...1).contains(settings.radial): ("stripe_layer", profile, .value(settings))
-            case .gradient, .stripes: throw .init(.unmet(.parameters))
+            case .gradient, .stripes: throw .unmet(.parameters)
             }
         let groupsPerRow = 8
         let blockRows = 8

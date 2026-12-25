@@ -75,9 +75,7 @@ extension ApplicationSession {
         let stopped = stopping.stream()
         let process = instance.process
         let clockStart = clock.now
-        let observing = try AutomationError.catching(as: AutomationError.Reason.init) { () throws(WindowServerError) in
-            try AXObserverSession(pid: source.process ?? process.pid) { _, _, _ in continuation.yield() }
-        }
+        let observing = try AutomationError.catching { try AXObserverSession(pid: source.process ?? process.pid) { _, _, _ in continuation.yield() } }
         defer {
             continuation.finish()
             observing.invalidate()
@@ -95,7 +93,7 @@ extension ApplicationSession {
             case (.value(let value), .focused): value.bool == true
             case (.value(let value), .selected(let selected)): value.bool == selected
             case (.value(let value), .value(let exact)): value.scalar == exact
-            case (.protected, _): throw .init(.secureField)
+            case (.protected, _): throw .secureField
             case (.refused(let raw), _):
                 switch AXError(rawValue: raw) ?? .failure {
                 case let absent where absent.isAbsent: false
@@ -106,9 +104,7 @@ extension ApplicationSession {
         }
         let reached: Void? = try await Task.withDeadline(clockStart.advanced(by: deadline), clock: clock) { () async throws(AutomationError) in
             try await Task.race { () async throws(AutomationError) in
-                let status = try await AutomationError.catching(as: AutomationError.Reason.init) { () async throws(WindowServerError) in
-                    try await worker.access(source) { element in observing.addNotification(notice, for: element) }
-                }
+                let status = try await AutomationError.catching { try await worker.access(source) { element in observing.addNotification(notice, for: element) } }
                 switch (try await read(), status) {
                 case (true, _): ()
                 case (false, .success), (false, .notificationAlreadyRegistered):
@@ -118,29 +114,29 @@ extension ApplicationSession {
                         case let outcome: outcome
                         }
                     }.first { _ in true }
-                    _ = try (first ?? .failure(.init(Task.isCancelled ? .cancelled : .system(.noSuchProcess)))).get()
+                    _ = try (first ?? .failure(Task.isCancelled ? .cancelled : .system(.noSuchProcess))).get()
                 case (false, let refused): throw .init(refused, process: process)
                 }
             } against: {
                 _ = await stopped.first { _ in true }
-                return .failure(.init(Task.isCancelled ? .cancelled : .system(.noSuchProcess)))
+                return .failure(Task.isCancelled ? .cancelled : .system(.noSuchProcess))
             }
         }
         switch reached {
         case .some: ()
-        case nil: throw .init(.unanswered)
+        case nil: throw .unanswered
         }
     }
 
     public func text<Value: Sendable>(_ projection: TextProjection<Value>, on reference: ElementReference) async throws(AutomationError) -> Value? {
         try requireOpen()
         let target = try scopedElement(reference)
-        let result = try await AutomationError.catching(as: AutomationError.Reason.init) { () async throws(WindowServerError) in
+        let result = try await AutomationError.catching {
             try await target.read(in: instance.process, via: axWorkers) { element -> Result<Value?, AutomationError> in
                 let role: (answer: AXError, value: AttributeValue?) = element.value(.subrole)
                 return switch (role.answer, role.value?.text) {
-                case (.success, let subrole?) where subrole == NSAccessibility.Subrole.secureTextField.rawValue: .failure(.init(.secureField))
-                case (.success, nil): .failure(.init(.absent))
+                case (.success, let subrole?) where subrole == NSAccessibility.Subrole.secureTextField.rawValue: .failure(.secureField)
+                case (.success, nil): .failure(.absent)
                 case (let answer, _) where answer == .success || answer.isAbsent:
                     Result { () throws(AutomationError) in
                         let shown = projection.read(element)
@@ -160,7 +156,7 @@ extension ApplicationSession {
         let cell = AXParameterizedAttribute<(Int, Int), AXUIElement>(
             .cellForColumnAndRow, encoding: { column, row in column >= 0 && row >= 0 && column != NSNotFound && row != NSNotFound ? [column as NSNumber, row as NSNumber] as CFArray : nil },
             decoding: AXUIElement.decode)
-        let result = try await AutomationError.catching(as: AutomationError.Reason.init) { () async throws(WindowServerError) in
+        let result = try await AutomationError.catching {
             try await target.read(in: instance.process, via: axWorkers) { element -> Result<AXUIElement?, AutomationError> in
                 Result { () throws(AutomationError) -> AXUIElement? in try element.parameterized(cell, (column, row)) }
             }

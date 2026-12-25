@@ -66,7 +66,7 @@ extension GlobalHotKey {
             case (true?, .repeated) where free > 0: enqueue(event)
             case (_?, .unavailable) where free > 0: enqueue(event)
             case (false?, .pressed), (_?, .unavailable):
-                overflow = KeyboardError(.bufferCapacity(capacity))
+                overflow = KeyboardError.bufferCapacity(capacity)
                 stop()
             default: ()
             }

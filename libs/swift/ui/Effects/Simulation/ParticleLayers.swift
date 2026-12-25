@@ -242,15 +242,15 @@ public enum ParticleLayers: Sendable {
     private static func validateImageTextures(_ images: [any MTLTexture], device: any MTLDevice) throws(RenderingError) {
         try RenderingError.require(images.allSatisfy { image in image.device === device }, .sameDevice)
         switch images.first(where: { $0.textureType != .type2D }) {
-        case let invalid?: throw .init(.unmet(.textureType(invalid.textureType)))
+        case let invalid?: throw .unmet(.textureType(invalid.textureType))
         case nil: ()
         }
         switch images.first(where: { $0.storageMode == .memoryless }) {
-        case let invalid?: throw .init(.unmet(.storageMode(invalid.storageMode)))
+        case let invalid?: throw .unmet(.storageMode(invalid.storageMode))
         case nil: ()
         }
         switch images.first(where: { $0.isFramebufferOnly || (!$0.usage.isEmpty && !$0.usage.contains(.shaderRead)) }) {
-        case let invalid?: throw .init(.unmet(.textureUsage(invalid.usage)))
+        case let invalid?: throw .unmet(.textureUsage(invalid.usage))
         case nil: ()
         }
     }
@@ -302,7 +302,7 @@ public enum ParticleLayers: Sendable {
             where source === prepared.source && target === prepared.target && prepared.sourceRevision == sourceRevision && prepared.targetRevision == targetRevision && prepared.extent == extent
                 && prepared.spacing == spacing:
                 prepared.layout
-            case .preparedCoverage: throw RenderingError(.unmet(.parameters))
+            case .preparedCoverage: throw RenderingError.unmet(.parameters)
             }
         let limit = particleLimit(on: device)
         let pairing: (count: Int, mode: ImagePairing, halfSlots: UInt32, argument: Pass.Argument, dynamic: (keys: ImageKeys, order: ImageOrder, minimumAlpha: Float)?) =
@@ -389,15 +389,15 @@ public enum ParticleLayers: Sendable {
         let domain: (minimum: SIMD3<Float>, extent: SIMD3<Float>, velocity: (any MTLTexture)?, camera: ViewportCamera?, curlScale: Float) =
             switch flow {
             case .curl(let scale) where scale.isFinite && scale > 0: (.zero, canvas, nil, nil, scale * pixels.min())
-            case .curl: throw RenderingError(.unmet(.parameters))
-            case .planar(let velocity) where velocity.textureType != .type2D: throw RenderingError(.unmet(.textureType(velocity.textureType)))
-            case .planar(let velocity) where ![.rg16Float, .rg32Float, .rgba16Float, .rgba32Float].contains(velocity.pixelFormat): throw RenderingError(.unmet(.pixelFormat(velocity.pixelFormat)))
+            case .curl: throw RenderingError.unmet(.parameters)
+            case .planar(let velocity) where velocity.textureType != .type2D: throw RenderingError.unmet(.textureType(velocity.textureType))
+            case .planar(let velocity) where ![.rg16Float, .rg32Float, .rgba16Float, .rgba32Float].contains(velocity.pixelFormat): throw RenderingError.unmet(.pixelFormat(velocity.pixelFormat))
             case .planar(let velocity): (.zero, canvas, velocity, nil, 0)
-            case .volume(let velocity, _, _, _) where velocity.textureType != .type3D: throw RenderingError(.unmet(.textureType(velocity.textureType)))
-            case .volume(let velocity, _, _, _) where ![.rgba16Float, .rgba32Float].contains(velocity.pixelFormat): throw RenderingError(.unmet(.pixelFormat(velocity.pixelFormat)))
+            case .volume(let velocity, _, _, _) where velocity.textureType != .type3D: throw RenderingError.unmet(.textureType(velocity.textureType))
+            case .volume(let velocity, _, _, _) where ![.rgba16Float, .rgba32Float].contains(velocity.pixelFormat): throw RenderingError.unmet(.pixelFormat(velocity.pixelFormat))
             case .volume(let velocity, let minimum, let maximum, let camera) where (0..<3).allSatisfy({ axis in (maximum - minimum)[axis].isFinite && (maximum - minimum)[axis] > 0 }):
                 (minimum, maximum - minimum, velocity, camera, 0)
-            case .volume: throw RenderingError(.unmet(.parameters))
+            case .volume: throw RenderingError.unmet(.parameters)
             }
         let volume = domain.camera != nil
         let width: (amount: Float, worldSpace: Bool) =
@@ -405,13 +405,13 @@ public enum ParticleLayers: Sendable {
             case .fraction(let fraction): (fraction * pixels.min(), false)
             case .pixels(let amount): (amount, false)
             case .world(let amount) where volume: (amount, true)
-            case .world: throw RenderingError(.unmet(.parameters))
+            case .world: throw RenderingError.unmet(.parameters)
             }
         let interval: Float =
             switch step {
             case .authored(let seconds): seconds
             case .elapsed(let seconds, let maximum) where seconds.isFinite && seconds >= 0 && maximum.isFinite && maximum > 0: Float(min(seconds, maximum))
-            case .elapsed: throw RenderingError(.unmet(.parameters))
+            case .elapsed: throw RenderingError.unmet(.parameters)
             }
         let flowTextures = [domain.velocity].compactMap(\.self)
         let stride = 2 * MemoryLayout<SIMD4<Float>>.stride
@@ -421,15 +421,15 @@ public enum ParticleLayers: Sendable {
         try RenderingError.require(destination.textureType == .type2D, .textureType(destination.textureType))
         try RenderingError.require(destination.usage.contains(.renderTarget), .textureUsage(destination.usage))
         switch flowTextures.first(where: { $0.storageMode == .memoryless }) {
-        case let invalid?: throw .init(.unmet(.storageMode(invalid.storageMode)))
+        case let invalid?: throw .unmet(.storageMode(invalid.storageMode))
         case nil: ()
         }
         switch flowTextures.first(where: { $0.isFramebufferOnly || (!$0.usage.isEmpty && !$0.usage.contains(.shaderRead)) }) {
-        case let invalid?: throw .init(.unmet(.textureUsage(invalid.usage)))
+        case let invalid?: throw .unmet(.textureUsage(invalid.usage))
         case nil: ()
         }
         switch flowTextures.first(where: { !device.supports32BitFloatFiltering && ![.rg16Float, .rgba16Float].contains($0.pixelFormat) }) {
-        case let invalid?: throw .init(.unmet(.pixelFormat(invalid.pixelFormat)))
+        case let invalid?: throw .unmet(.pixelFormat(invalid.pixelFormat))
         case nil: ()
         }
         try RenderingError.require(

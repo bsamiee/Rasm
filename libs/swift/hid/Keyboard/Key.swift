@@ -417,7 +417,7 @@ public struct KeyChord: Codable, Hashable, Sendable, CustomStringConvertible {
                     ?? (modifiers.isEmpty ? Stroke.typing(String(character)) : nil)
                 {
                 case let mapped?: mapped
-                case nil: throw KeyboardError(.unmapped(self))
+                case nil: throw KeyboardError.unmapped(self)
                 }
             }
         let held = CGEventFlags(modifiers.map(\.key.flag))
@@ -430,7 +430,7 @@ public struct KeyChord: Codable, Hashable, Sendable, CustomStringConvertible {
         let strokes = try strokes { character, held in layout?.stroke(forShortcut: character, holding: held).map { [$0] } }
         return switch (strokes.first, strokes.dropFirst().first) {
         case (let stroke?, nil) where stroke.code != Key.unmappedCode && stroke.text != .deadKey: SystemShortcut(keyCode: stroke.code, modifierMask: ModifierMask(flags: stroke.flags))
-        case (_?, nil), (_?, _?), (nil, _): throw KeyboardError(.unmapped(self))
+        case (_?, nil), (_?, _?), (nil, _): throw KeyboardError.unmapped(self)
         }
     }
 }

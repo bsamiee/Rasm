@@ -14,7 +14,7 @@ internal import UniformTypeIdentifiers
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public struct LaunchdService: Sendable {
-    public enum Kind: Hashable, Sendable {
+    @CaseDescription public enum Kind: Hashable, Sendable {
         case mainApp
         case loginItem(identifier: String)
         case agent(plistName: String)
@@ -65,7 +65,7 @@ public struct LaunchdService: Sendable {
                 let plist = try LaunchdPlist(contentsOf: file)
                 return switch plist.resolveExecutable(in: root) {
                 case let executable?: Self(kind: folder.kind(file.lastPathComponent), label: plist.label, declaration: (file, plist, executable))
-                case nil: throw HostingError(.noExecutable(file))
+                case nil: throw HostingError.noExecutable(file)
                 }
             }
         }
@@ -93,13 +93,13 @@ public struct LaunchdService: Sendable {
     @MainActor public static func openSettings() { SMAppService.openSystemSettingsLoginItems() }
 
     @discardableResult public func register() async throws(HostingError) -> Registration {
-        try await Self.locks.withLock(for: kind, cancelled: HostingError(.cancelled)) { () async throws(HostingError) in
+        try await Self.locks.withLock(for: kind, cancelled: HostingError.cancelled) { () async throws(HostingError) in
             try await withTaskCancellationShield { () async throws(HostingError) in try await register(kind.service) }
         }
     }
 
     public func unregister() async throws(HostingError) {
-        try await Self.locks.withLock(for: kind, cancelled: HostingError(.cancelled)) { () async throws(HostingError) in
+        try await Self.locks.withLock(for: kind, cancelled: HostingError.cancelled) { () async throws(HostingError) in
             try await withTaskCancellationShield { () async throws(HostingError) in try await unregister(kind.service) }
         }
     }
@@ -119,7 +119,7 @@ public struct LaunchdService: Sendable {
                         return try PropertyListEncoder().encode([Data(contentsOf: declared.file), code])
                     }
                 }
-            @unknown default: throw HostingError(refusal(initial))
+            @unknown default: throw refusal(initial)
             }
         let stored = defaults.data(forKey: key)
         let result: Registration =
@@ -127,7 +127,7 @@ public struct LaunchdService: Sendable {
             case .requiresApproval: .awaitingApproval
             case .enabled where fingerprint == nil || fingerprint == stored: .unchanged
             case .enabled, .notRegistered, .notFound: try await reconcileRegistration(of: service, replacing: initial == .enabled)
-            @unknown default: throw HostingError(refusal(initial))
+            @unknown default: throw refusal(initial)
             }
         let persist: (() -> Void)? = ([.registered, .requestedApproval].contains(result) ? fingerprint : nil).map { fingerprint in { defaults.set(fingerprint, forKey: key) } }
         persist?()
@@ -136,7 +136,7 @@ public struct LaunchdService: Sendable {
 
     private func unregister(_ service: SMAppService) async throws(HostingError) {
         Self.logger.info("Unregistering launchd service", metadata: ["label": .string(label)])
-        try await HostingError.catching(as: { failure in refusal(service.status, failure) }, { try await service.unregister() })
+        try await HostingError.catching(await service.unregister()) { failure in refusal(service.status, failure) }
     }
 
     private func reconcileRegistration(of service: SMAppService, replacing: Bool) async throws(HostingError) -> Registration {
@@ -146,12 +146,12 @@ public struct LaunchdService: Sendable {
         return switch (attempted, service.status) {
         case (.success, .enabled): .registered
         case (_, .requiresApproval): .requestedApproval
-        case (.failure(let error), let status): throw HostingError(refusal(status, error))
-        case (.success, let status): throw HostingError(refusal(status))
+        case (.failure(let error), let status): throw refusal(status, error)
+        case (.success, let status): throw refusal(status)
         }
     }
 
-    private func refusal(_ status: SMAppService.Status, _ failure: (any Error)? = nil) -> HostingError.Reason {
+    private func refusal(_ status: SMAppService.Status, _ failure: (any Error)? = nil) -> HostingError {
         switch status {
         case .requiresApproval: .requiresApproval(kind, failure)
         case .notRegistered, .enabled, .notFound: .registrationStatus(kind, status, underlying: failure)

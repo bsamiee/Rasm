@@ -34,6 +34,6 @@ func viewportComputePass(
 func viewportResource<Resource>(_ resource: Resource?, _ missing: RenderingError.Resource) throws(RenderingError) -> Resource {
     switch resource {
     case let resource?: resource
-    case nil: throw .init(.unavailable(missing))
+    case nil: throw .unavailable(missing)
     }
 }

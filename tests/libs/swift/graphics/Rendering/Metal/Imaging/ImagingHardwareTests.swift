@@ -182,7 +182,7 @@ internal import Testing
         let bytesPerRow = paddedRow.count * MemoryLayout.size(ofValue: padding)
         let availableBytes = source.span.bytes.byteCount
 
-        await #expect(throws: RenderingError(.unmet(.capacity(availableBytes, limit: availableBytes - 1)))) {
+        await #expect(throws: RenderingError.unmet(.capacity(availableBytes, limit: availableBytes - 1))) {
             _ = try await queue.stageTile(bytes: source.span.bytes.extracting(droppingLast: 1), bytesPerRow: bytesPerRow, region: region, to: target)
         }
         _ = try await queue.stageTile(bytes: source.span.bytes, bytesPerRow: bytesPerRow, region: region, to: target)

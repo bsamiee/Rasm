@@ -218,7 +218,7 @@ public struct MetalCanvasSurface<Content: Equatable & Sendable, Overlay: View>: 
             return switch drawableSize {
             case expected where expected.isPositiveFinite:
                 try passes(CanvasFrame(frame: frame, presentation: requested, damage: requested.damage(from: displayed, comparing: worldDamage), context: context, budget: budget))
-            default: throw RenderingError(.cancelled)
+            default: throw RenderingError.cancelled
             }
         }
     }

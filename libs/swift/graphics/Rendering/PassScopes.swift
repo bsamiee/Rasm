@@ -58,7 +58,7 @@ public struct RenderPassScope: ~Copyable, ~Sendable, RecordingScope {
 
     package mutating func prepareDraw(_ usages: [PassResourceUsage]) throws(RenderingError) {
         switch usages.first(where: { StorageIdentity.overlaps($0.storageRegions, attachments) }) {
-        case .some: throw .init(.unmet(.disjointStorage))
+        case .some: throw .unmet(.disjointStorage)
         case nil:
             let access = try commands.prepareCommand(usages, in: encoder, following: queue, accessed: &accesses, residency: &residency)
             commands.record(access, source: .encoder)
@@ -103,11 +103,11 @@ public struct RenderPassScope: ~Copyable, ~Sendable, RecordingScope {
             switch type {
             case .uint16: MemoryLayout<UInt16>.stride
             case .uint32: MemoryLayout<UInt32>.stride
-            @unknown default: throw .init(.unmet(.parameters))
+            @unknown default: throw .unmet(.parameters)
             }
         return switch indices.lowerBound {
         case 0... where indices.upperBound <= buffer.length / stride && buffer.gpuAddress.isMultiple(of: UInt64(stride)): (indices.lowerBound * stride)..<(indices.upperBound * stride)
-        default: throw .init(.unmet(.region))
+        default: throw .unmet(.region)
         }
     }
 
@@ -197,7 +197,7 @@ public struct ComputePassScope: ~Copyable, ~Sendable, RecordingScope {
             let target = try PassResourceUsage(buffer: destinationBuffer, offset: destinationOffset, length: size, access: .write(stages: .blit))
             switch size {
             case 0: ()
-            case _ where StorageIdentity.overlaps(source.storageRegions, target.storageRegions): throw .init(.unmet(.disjointStorage))
+            case _ where StorageIdentity.overlaps(source.storageRegions, target.storageRegions): throw .unmet(.disjointStorage)
             default:
                 encode(accessing: [source, target]) { scope in
                     scope.encoder.copy(sourceBuffer: sourceBuffer, sourceOffset: sourceOffset, destinationBuffer: destinationBuffer, destinationOffset: destinationOffset, size: size)
@@ -211,7 +211,7 @@ public struct ComputePassScope: ~Copyable, ~Sendable, RecordingScope {
         case let source where source.canCopy(to: destinationTexture):
             let usages = [PassResourceUsage(resource: source, access: .read(stages: .blit)), PassResourceUsage(resource: destinationTexture, access: .write(stages: .blit))]
             encode(accessing: usages) { $0.encoder.copy(sourceTexture: source, destinationTexture: destinationTexture) }
-        default: recordingFailure = recordingFailure ?? .init(.unmet(.parameters))
+        default: recordingFailure = recordingFailure ?? .unmet(.parameters)
         }
     }
 
@@ -220,7 +220,7 @@ public struct ComputePassScope: ~Copyable, ~Sendable, RecordingScope {
         case (0...buffer.length, 0...buffer.length) where range.isEmpty: ()
         case (0...buffer.length, 0...buffer.length):
             encode(accessing: [PassResourceUsage(buffer: buffer, bytes: range, access: .write(stages: .blit))]) { $0.encoder.fill(buffer: buffer, range: range, value: value) }
-        default: recordingFailure = recordingFailure ?? .init(.unmet(.region))
+        default: recordingFailure = recordingFailure ?? .unmet(.region)
         }
     }
 

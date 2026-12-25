@@ -59,7 +59,7 @@ enum StorageState: Sendable {
     func update(_ current: AccountIdentity) throws(AccountError) {
         switch current {
         case _ where identity.isSameAccount(as: current): identity = identity.enrich(email: current.email, plan: current.plan, workspaceName: current.workspaceName)
-        default: throw AccountError(.activeAccountChanged(provider))
+        default: throw AccountError.activeAccountChanged(provider)
         }
     }
 
@@ -96,7 +96,7 @@ struct FailureRecord {
         self.cause = cause
         repeats =
             previous.map { previous in
-                let recurs = previous.cause.reason.wireCase == cause.reason.wireCase || previous.cause.isTransient && cause.isTransient
+                let recurs = previous.cause == cause || previous.cause.isTransient && cause.isTransient
                 return previous.operation == operation && recurs ? previous.repeats + 1 : 0
             } ?? 0
     }

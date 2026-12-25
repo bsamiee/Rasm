@@ -418,7 +418,7 @@ struct ScopedQueryElement: Sendable {
     private func validate(in scope: ProcessInstance) throws(WindowServerError) {
         switch element.actualProcess ?? owner.pid {
         case receiver.pid where Self.owns(owner, in: scope) && (receiver == owner || Self.isLiving(receiver)): return
-        default: throw .init(.noSuchProcess)
+        default: throw .noSuchProcess
         }
     }
 }
@@ -432,7 +432,7 @@ extension ApplicationSession {
     public func actions(for reference: ElementReference) async throws(AutomationError) -> [InterfaceAction] {
         try requireOpen()
         let target = try scopedElement(reference)
-        let read = try await AutomationError.catching(as: AutomationError.Reason.init) { () async throws(WindowServerError) in
+        let read = try await AutomationError.catching {
             try await target.read(in: instance.process, via: axWorkers) { element throws(WindowServerError) -> [InterfaceAction] in
                 let offered = element.actions()
                 let actions = try offered.answer.answered(offered.actions, process: element.process) ?? []
@@ -450,7 +450,7 @@ extension ApplicationSession {
         switch open.values.contains(where: { $0.modal && !$0.closed }) {
         case false: ()
         case true:
-            let location = try await AutomationError.catching(as: AutomationError.Reason.init) { () async throws(WindowServerError) -> (window: CGWindowID?, point: CGPoint?) in
+            let location = try await AutomationError.catching { () async throws(any Error) -> (window: CGWindowID?, point: CGPoint?) in
                 try await target.read(in: instance.process, via: axWorkers) { element throws(WindowServerError) -> (window: CGWindowID?, point: CGPoint?) in
                     let placed = element.attributeBatch([.window, .activationPoint, .position, .size])
                     let values = try placed.answer.answered(placed.values, process: element.process) ?? [:]
@@ -461,7 +461,7 @@ extension ApplicationSession {
             }
             try requireReachable(control: reference.binding, window: location.window, point: location.point)
         }
-        let result = try await AutomationError.catching(as: AutomationError.Reason.init) { () async throws(WindowServerError) in
+        let result = try await AutomationError.catching {
             try await target.read(in: instance.process, via: axWorkers) { element -> (status: AXError, available: [String], disabled: Bool) in
                 let enabled: (answer: AXError, value: AttributeValue?) = element.value(.enabled)
                 let allowed = enabled.value?.bool != false
@@ -471,8 +471,8 @@ extension ApplicationSession {
         }
         return switch (result.status, result.disabled) {
         case (.success, _): ActionStep.StepOutcome(proof: .accepted)
-        case (_, true): throw .init(.disabled)
-        case (.actionUnsupported, false): throw .init(.unmatched(SearchError(subject: "action", query: action.rawValue, candidates: result.available)))
+        case (_, true): throw .disabled
+        case (.actionUnsupported, false): throw .unmatched(SearchError(subject: "action", query: action.rawValue, candidates: result.available))
         case (let refused, false): throw .init(refused, process: instance.process, call: .action)
         }
     }
@@ -484,13 +484,11 @@ extension ApplicationSession {
         let attributeLimit = policy.maxProjectedAttributes
         switch (request.offset, request.limit, request.depth ?? 0, policy.walkBudget, policy.handleLimit, request.attributes.count) {
         case (0..., 1..., 0..., 1..., 1..., ...attributeLimit): ()
-        default: throw .init(.invalidStep(field: .range, rules: [.invalidQueryBounds(maxProjectedAttributes: attributeLimit)]))
+        default: throw .invalidStep(field: .range, rules: [.invalidQueryBounds(maxProjectedAttributes: attributeLimit)])
         }
         let root = try await queryRoot(request.root)
         let budget = min(policy.walkBudget, policy.handleLimit)
-        let found = try await AutomationError.catching(as: AutomationError.Reason.init) { () async throws(WindowServerError) in
-            try await request.find(under: root, in: instance.process, via: axWorkers, budget: budget)
-        }
+        let found = try await AutomationError.catching { try await request.find(under: root, in: instance.process, via: axWorkers, budget: budget) }
         try requireOpen()
         let matched = found.matches.map { match in InterfaceQuery.Results.Match(reference: bind(match.target), attributes: match.attributes) }
         pruneHandles()
@@ -498,7 +496,7 @@ extension ApplicationSession {
     }
 
     private func queryRoot(_ root: InterfaceQuery.Root) async throws(AutomationError) -> ScopedQueryElement {
-        let absent = AutomationError(.absent)
+        let absent = AutomationError.absent
         let scope = instance.process
         let reached: AXUIElement?
         switch root {
@@ -512,7 +510,7 @@ extension ApplicationSession {
                 case let app?: app
                 case nil: throw absent
                 }
-            reached = try await AutomationError.catching(as: AutomationError.Reason.init) { () async throws(WindowServerError) in
+            reached = try await AutomationError.catching {
                 try await app.read(in: scope, via: axWorkers) { target throws(WindowServerError) -> AXUIElement? in
                     let read = target.rawAttribute(.focusedUIElement)
                     return try read.answer.answered(read.value, process: target.process).flatMap(AXUIElement.decode)
@@ -526,16 +524,16 @@ extension ApplicationSession {
     }
 
     private func queryPoint(_ point: CGPoint, in number: CGWindowID?) async throws(AutomationError) -> ScopedQueryElement {
-        let absent = AutomationError(.absent)
+        let absent = AutomationError.absent
         let scope = instance.process
         let records = number == nil ? [] : connection.windows(reading: [.title])
         let window: WindowRecord? =
             switch (Float(point.x).isFinite && Float(point.y).isFinite, number) {
-            case (false, _): throw .init(.outsideDisplays)
+            case (false, _): throw .outsideDisplays
             case (true, let number?):
                 switch records[id: number] {
                 case let record? where record.bounds.contains(point): record
-                case .some: throw AutomationError(.outsideWindow)
+                case .some: throw AutomationError.outsideWindow
                 case nil: throw absent
                 }
             case (true, nil): nil
@@ -545,7 +543,7 @@ extension ApplicationSession {
             case let application?: application
             case nil: throw absent
             }
-        let reached = try await AutomationError.catching(as: AutomationError.Reason.init) { () async throws(WindowServerError) -> AXUIElement? in
+        let reached = try await AutomationError.catching { () async throws(any Error) -> AXUIElement? in
             try await application.read(in: scope, via: axWorkers) { target throws(WindowServerError) -> AXUIElement? in
                 let result = (window == nil ? AXUIElementCreateSystemWide() : target).element(at: point)
                 return try result.answer.answered(result.element, process: target.process)
@@ -559,7 +557,7 @@ extension ApplicationSession {
         switch window {
         case nil: return hit
         case let window?:
-            let matches = try await AutomationError.catching(as: AutomationError.Reason.init) { () async throws(WindowServerError) -> Bool in
+            let matches = try await AutomationError.catching { () async throws(any Error) -> Bool in
                 try await hit.read(in: scope, via: axWorkers) { element throws(WindowServerError) -> Bool in
                     let identifies = { (element: AXUIElement) in element.drawingWindowID == window.id || element.drawingWindow(using: records) == window.id }
                     switch element.drawingWindowID {
@@ -588,7 +586,7 @@ extension ApplicationSession {
         let (row, app) = selection
         let budget = policy.walkBudget
         let uniqueSignature = row.title != nil && records.count(where: { record in record.bounds == row.bounds && record.title == row.title && record.ownerPID == row.ownerPID }) == 1
-        let page = try await AutomationError.catching(as: AutomationError.Reason.init) { () async throws(WindowServerError) in
+        let page = try await AutomationError.catching {
             try await app.read(in: scope, via: axWorkers) { target throws(WindowServerError) in
                 let page = target.elementPage(.windows, limit: budget)
                 return switch page.answer {
@@ -615,7 +613,7 @@ extension ApplicationSession {
             }
             return switch result {
             case .success(let matched): matched
-            case .failure(let failure) where failure.reason == .notOpen || failure.reason == .noSuchProcess || failure.reason.isAbsent: nil
+            case .failure(let failure) where failure == .notOpen || failure == .noSuchProcess || failure.isAbsent: nil
             case .failure(let failure): throw AutomationError(failure)
             }
         }
@@ -625,14 +623,14 @@ extension ApplicationSession {
         let candidates = direct.isEmpty ? matches : direct
         return switch (candidates.count, connection.window(id: number)?.ownerPID) {
         case (1, let owner?) where owner == row.ownerPID && Result(catching: { () throws(Errno) in try app.owner.presence() })[case: \.success] == .living: candidates[0].target
-        case (2..., _): throw .init(.unmatched(SearchError(subject: "accessibility window", reason: .ambiguous)))
+        case (2..., _): throw .unmatched(SearchError(subject: "accessibility window", reason: .ambiguous))
         case (_, _): throw missing
         }
     }
 
     func worker(for element: AXUIElement) throws(AutomationError) -> ProcessAXWorker {
         let pid = element.process.flatMap { pid in pid > 0 ? pid : nil } ?? instance.process.pid
-        return try AutomationError.catching(as: AutomationError.Reason.init) { () throws(WindowServerError) in try axWorkers.worker(for: pid) }
+        return try AutomationError.catching { try axWorkers.worker(for: pid) }
     }
 
     // --- [REFERENCES]

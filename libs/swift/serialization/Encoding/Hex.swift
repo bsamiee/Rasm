@@ -43,7 +43,7 @@ public enum Hex: Sendable {
     private static func decode<Output: RangeReplaceableCollection<UInt8>>(_ source: Span<UInt8>) throws(CodingError) -> Output {
         switch source.count % 2 {
         case 0: Output(try stride(from: 0, to: source.count, by: 2).map { offset throws(CodingError) in try nibble(source, at: offset) << 4 | nibble(source, at: offset + 1) })
-        default: throw CodingError(.oddLength(source.count))
+        default: throw .oddLength(source.count)
         }
     }
 
@@ -52,7 +52,7 @@ public enum Hex: Sendable {
         return switch (byte, byte | 0x20) {
         case (UInt8(ascii: "0")...UInt8(ascii: "9"), _): byte - UInt8(ascii: "0")
         case (_, UInt8(ascii: "a")...UInt8(ascii: "f")): (byte | 0x20) - UInt8(ascii: "a") + 10
-        default: throw CodingError(.unexpectedByte(byte, offset: offset))
+        default: throw .unexpectedByte(byte, offset: offset)
         }
     }
 }

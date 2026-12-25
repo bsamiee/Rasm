@@ -201,7 +201,7 @@ struct LayoutPersistence: Sendable {
     }
 
     private static func persisting<Value>(_ path: FilePath, _ body: (URL) throws(any Error) -> Value) throws(WindowControlError) -> Value {
-        try WindowControlError.catching(as: { (error: any Error) in .statePersistenceFailed(path: path, cause: error as NSError) }, { try body(path.url) })
+        try WindowControlError.catching(body(path.url)) { (error: any Error) in .statePersistenceFailed(path: path, cause: error as NSError) }
     }
 }
 

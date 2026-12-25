@@ -9,7 +9,7 @@ nonisolated let readingSeparator: String = " · "
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@CasePathable nonisolated enum RateLimitKind: Hashable, Codable, Sendable {
+@CasePathable nonisolated enum RateLimitKind: Codable, CustomStringConvertible, Hashable, Sendable {
     fileprivate enum Bucket: Hashable {
         case account
         case model(String)
@@ -38,6 +38,8 @@ nonisolated let readingSeparator: String = " · "
         case .spendControl: "Spend limit"
         }
     }
+
+    var description: String { name }
 
     fileprivate var bucket: Bucket {
         switch self {
@@ -77,7 +79,7 @@ nonisolated struct RateLimitWindow: Codable, Equatable, Sendable {
     init(kind: RateLimitKind, percent: Double, resetsAt: Date?, bucketName: String? = nil) throws(AccountError) {
         switch percent {
         case Self.validPercent: (self.kind, self.percent, self.resetsAt, self.bucketName) = (kind, percent, resetsAt, bucketName)
-        default: throw AccountError(.outOfRange(kind, percent: percent))
+        default: throw AccountError.outOfRange(kind, percent: percent)
         }
     }
 
@@ -256,12 +258,9 @@ nonisolated struct AccountUsage: Codable, Equatable, Sendable {
         windows source: some Sequence<Item>, ordinaryUsageAllowed: Bool?, observedAt: Date, signInExpiresAt: Date?, spendControlReached: Bool? = nil, restriction: Restriction? = nil,
         unlimitedSpend: UnlimitedSpend? = nil, balance: CreditBalance? = nil, _ window: (Item) throws(AccountError) -> RateLimitWindow
     ) throws(AccountError) {
-        do throws(AggregateError<AccountError>) {
-            let windows = try AggregateError.traverse(source) { item in AggregateError.lift(Result(catching: { () throws(AccountError) in try window(item) }), \.self) }.get()
-            self.init(
-                windows: windows, ordinaryUsageAllowed: ordinaryUsageAllowed, observedAt: observedAt, signInExpiresAt: signInExpiresAt, spendControlReached: spendControlReached,
-                restriction: restriction, unlimitedSpend: unlimitedSpend, balance: balance)
-        } catch { throw AccountError(.invalid(error)) }
+        self.init(
+            windows: try source.mapCollectingErrors(window), ordinaryUsageAllowed: ordinaryUsageAllowed, observedAt: observedAt, signInExpiresAt: signInExpiresAt,
+            spendControlReached: spendControlReached, restriction: restriction, unlimitedSpend: unlimitedSpend, balance: balance)
     }
 
     init(from decoder: any Decoder) throws(DecodingError) {

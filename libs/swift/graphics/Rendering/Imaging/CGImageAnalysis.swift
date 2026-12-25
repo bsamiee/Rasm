@@ -44,7 +44,7 @@ extension CGSize {
         let scale = min(1, CGFloat(longestSide) / max(width, height))
         return switch (Int(exactly: (width * scale).rounded()), Int(exactly: (height * scale).rounded())) {
         case (let w?, let h?): (max(1, w), max(1, h))
-        default: throw .init(.unmet(.region))
+        default: throw .unmet(.region)
         }
     }
 }
@@ -79,7 +79,7 @@ extension CGImage {
     public func scaled(longestSide: Int, using context: CIContext? = nil) throws(RenderingError) -> CGImage {
         let longest = max(width, height)
         switch (min(width, height), longestSide) {
-        case (...0, _), (_, ...0): throw .init(.unmet(.parameters))
+        case (...0, _), (_, ...0): throw .unmet(.parameters)
         case (_, let side) where side < longest:
             let (scaled, _, _) = try CIImage(cgImage: self).fitted(longestSide: longestSide)
             let floating = bitmapInfo.component == .float
@@ -100,7 +100,7 @@ extension CGImage {
                 }
             return switch (context ?? ImagingContextCache.displayP3).createCGImage(scaled, from: scaled.extent, format: format, colorSpace: outputSpace) {
             case let output?: output
-            case nil: throw .init(.renderFailed(nil))
+            case nil: throw .renderFailed(nil)
             }
         default: return self
         }
@@ -174,7 +174,7 @@ extension CGImage {
         let b = CIImage(cgImage: second)
         let c = CIImage(cgImage: self)
         let stripPixels = width * stripHeight
-        return try RenderingError.bridging(as: RenderingError.Reason.renderFailed) {
+        return try RenderingError.bridging(as: RenderingError.renderFailed) {
             try withUnsafeTemporaryAllocation(of: SIMD4<Float>.self, capacity: stripPixels * 3) { pixels in
                 let before = unsafe pixels.baseAddress.unsafelyUnwrapped
                 let reference = unsafe before + stripPixels
@@ -263,7 +263,7 @@ extension CGImage {
                     var pixel = SIMD4<Float>.zero
                     try unsafe context.renderFloatRGBA(output, into: &pixel, bounds: output.extent)
                     return pixel.y - pixel.x
-                case nil: throw .init(.renderFailed(nil))
+                case nil: throw .renderFailed(nil)
                 }
             default: return 0
             }
@@ -281,6 +281,6 @@ extension CIContext {
         destination.alphaMode = alphaMode
         destination.colorSpace = colorSpace
         destination.isFlipped = true
-        _ = try RenderingError.bridging(as: RenderingError.Reason.renderFailed) { try startTask(toRender: image, from: bounds, to: destination, at: .zero).waitUntilCompleted() }
+        _ = try RenderingError.bridging(as: RenderingError.renderFailed) { try startTask(toRender: image, from: bounds, to: destination, at: .zero).waitUntilCompleted() }
     }
 }

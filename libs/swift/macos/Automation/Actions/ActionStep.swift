@@ -2,7 +2,7 @@ public import AppKit
 public import CasePaths
 public import CoreGraphics
 public import Desktop
-public import Encoding
+internal import Encoding
 internal import Foundation
 public import Keyboard
 public import Pointer
@@ -178,7 +178,7 @@ public struct ActionStep: Decodable, Sendable, CustomStringConvertible {
                 case .mouse(let button):
                     switch CGMouseButton(rawValue: UInt32(button.rawValue)) {
                     case let mouse?: .button(mouse)
-                    case nil: throw .init(.invalidValue(.number(Double(button.rawValue))))
+                    case nil: throw .invalidValue(.number(Double(button.rawValue)))
                     }
                 }
             }
@@ -269,7 +269,7 @@ public struct ActionStep: Decodable, Sendable, CustomStringConvertible {
             public let processReceipt: Bool
         }
 
-        public struct Attempt: Encodable, Equatable, Sendable, ErrorFactFormattable {
+        public struct Attempt: CustomStringConvertible, Encodable, Equatable, Sendable {
             public let route: InputRoute.Kind
             public let failure: AutomationError
 
@@ -278,7 +278,7 @@ public struct ActionStep: Decodable, Sendable, CustomStringConvertible {
                 self.failure = failure
             }
 
-            public func formattedFact() -> String? { [route.rawValue, formatErrorFact(failure.reason)].compactMap(\.self).joined(separator: " ") }
+            public var description: String { "\(route.rawValue) \(failure.reason)" }
         }
 
         public struct PopUp: Encodable, Equatable, Sendable {
@@ -620,7 +620,7 @@ extension ActionStep {
 
     public static func press(_ ref: Int, action: NSAccessibility.Action = .press, from route: InputRoute.Kind? = nil) throws(AutomationError) -> Self {
         switch action {
-        case .raise: throw .init(.invalidStep(field: .action, rules: [.disallowedAction(.raise)]))
+        case .raise: throw .invalidStep(field: .action, rules: [.disallowedAction(.raise)])
         case let action: Self(action: .press(ref: ref, action: action), from: route)
         }
     }
@@ -654,7 +654,7 @@ extension ActionStep {
 
     private static func checked(_ range: TextRange) throws(AutomationError) -> TextRange {
         switch range {
-        case .characters(let span) where span.lowerBound < 0: throw .init(.invalidStep(field: .range, rules: [.negativeRangeStart]))
+        case .characters(let span) where span.lowerBound < 0: throw .invalidStep(field: .range, rules: [.negativeRangeStart])
         case .characters, .text: range
         }
     }
@@ -740,7 +740,7 @@ extension ActionStep {
         ]
         let refused = rules.filter(\.broken)
         return switch refused.first {
-        case let first?: throw .init(.invalidStep(field: first.key, rules: refused.map(\.rule)))
+        case let first?: throw .invalidStep(field: first.key, rules: refused.map(\.rule))
         case nil: .input(contact: typed, path: path, focus: focus, hold: pacing.hold, modifiers: held, schedule: schedule, edges: edges, windows: windows)
         }
     }
@@ -784,7 +784,7 @@ extension ActionStep {
                         switch (action, value, range) {
                         case (.raise, _, _): try .press(ref.binding, action: action, from: route)
                         case (_, .some(.text(let text)), let range?): try .replace(range, in: ref.binding, with: text, from: route)
-                        case (_, _?, _?): throw .init(.invalidStep(field: .to, rules: [.textRequiredForReplacement]))
+                        case (_, _?, _?): throw .invalidStep(field: .to, rules: [.textRequiredForReplacement])
                         case (_, nil, let range?): try .select(range, in: ref.binding, from: route)
                         case (_, let value?, nil): .set(ref.binding, to: value, from: route)
                         case (_, nil, nil): try .press(ref.binding, action: action, from: route)
@@ -797,7 +797,7 @@ extension ActionStep {
 
     private static func decoded(at codingPath: [any CodingKey], _ build: () throws(AutomationError) -> Self) throws(DecodingError) -> Self {
         try Result(catching: build).mapError { (failure: AutomationError) -> DecodingError in
-            failure.reason[case: \.invalidStep].map { field, rules in field.refusal(rules.map(\.description).joined(separator: "; "), at: codingPath) }
+            failure[case: \.invalidStep].map { field, rules in field.refusal(rules.map(\.description).joined(separator: "; "), at: codingPath) }
                 ?? .dataCorrupted(DecodingError.Context(codingPath: codingPath, debugDescription: failure.localizedDescription, underlyingError: failure))
         }.get()
     }

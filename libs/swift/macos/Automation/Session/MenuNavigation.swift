@@ -44,7 +44,7 @@ extension ApplicationSession {
 
     private func menu(of element: AXUIElement) async throws(AutomationError) -> AXUIElement? {
         let worker = try worker(for: element)
-        let found: (menu: AXElementHandle?, children: [AXElementHandle]) = try await AutomationError.catching(as: AutomationError.Reason.init) { () async throws(WindowServerError) in
+        let found: (menu: AXElementHandle?, children: [AXElementHandle]) = try await AutomationError.catching {
             try await worker.access(element) { target throws(WindowServerError) in
                 let batch = target.attributeBatch([.role, .children])
                 let values = try batch.answer.answered(batch.values, process: target.process)
@@ -65,7 +65,7 @@ extension ApplicationSession {
             let menus = try zip(found.children, roles).map { handle, outcome throws(AutomationError) -> AXUIElement? in
                 switch outcome {
                 case .success(let read): read.values[.role]?.text == NSAccessibility.Role.menu.rawValue ? handle.element : nil
-                case .failure(let failure) where failure.reason == .notOpen || failure.reason.isAbsent: nil
+                case .failure(let failure) where failure == .notOpen || failure.isAbsent: nil
                 case .failure(let failure): throw AutomationError(failure)
                 }
             }
@@ -77,7 +77,7 @@ extension ApplicationSession {
         let root: AccessibilityElement? =
             switch await read(menu, requesting: .menu) {
             case .success(let element): element.role == .menu ? element : nil
-            case .failure(let failure) where failure.reason.isAbsent: nil
+            case .failure(let failure) where failure.isAbsent: nil
             case .failure(let failure): throw AutomationError(failure)
             }
         switch root {
@@ -89,9 +89,7 @@ extension ApplicationSession {
             case (let number?, true): windowID = number
             case (_?, false):
                 let worker = try worker(for: menu)
-                windowID = try await AutomationError.catching(as: AutomationError.Reason.init) { () async throws(WindowServerError) in
-                    try await worker.access(menu) { target in target.drawingWindow(using: records) }
-                }
+                windowID = try await AutomationError.catching { try await worker.access(menu) { target in target.drawingWindow(using: records) } }
             case (nil, _): windowID = nil
             }
             let row: InstanceState.Window? = windowID.flatMap { number in InstanceState.Window.described(number, in: connection) }.flatMap { row in
@@ -169,7 +167,7 @@ extension ApplicationSession {
         case let back?:
             activation.active = true
             let activations = messages()
-            let frontChanges = try AutomationError.catching(as: AutomationError.Reason.init) { () throws(WindowServerError) in try connection.notifications(for: [.frontmostApplicationChanged]) }
+            let frontChanges = try AutomationError.catching { try connection.notifications(for: [.frontmostApplicationChanged]) }
             let backWindow = InstanceState.Window.front(among: InstanceState.Window.listed(in: connection, of: back.process.pid), in: connection)
             let restored: Bool =
                 switch ProcessSerial.of(back.process.pid).map({ target in Result { () throws(WindowServerError) in try target.bringForward(showing: backWindow) } }) {
@@ -235,12 +233,12 @@ extension ApplicationSession {
                 }
             }
         }
-        let presented: Value = try value.mapError { failure in AutomationError.joined([failure, restoring[case: \.failure], closed[case: \.failure]]) ?? failure }.get()
+        let presented: Value = try value.mapError { failure in failure.adding([restoring[case: \.failure], closed[case: \.failure]]) }.get()
         let shown: [ActivationState] = levels.compactMap(\.activation)
         let raised: Bool = try standing && previous != nil ? ProcessSerial.frontPID == process : false
-        let holding: AutomationError? = raised && appeared && !kept ? AutomationError(.frontKept(previous?.localizedName)) : nil
+        let holding: AutomationError? = raised && appeared && !kept ? AutomationError.frontKept(previous?.localizedName) : nil
         let stated: ActivationState? = raised || shown.contains(.foreground) ? .foreground : shown.first
-        return (presented, restoring[case: \.success].flatMap(\.self) ?? stated, AutomationError.joined([restoring[case: \.failure], closed[case: \.failure], holding]))
+        return (presented, restoring[case: \.success].flatMap(\.self) ?? stated, AutomationError([restoring[case: \.failure], closed[case: \.failure], holding]))
     }
 
     private nonisolated func reach(
@@ -298,7 +296,7 @@ extension ApplicationSession {
             case (let opener, let standing?)? where opener.terminal:
                 switch try await cancel(standing.ref, clock: clock) {
                 case .some: []
-                case nil: throw AutomationError(.unansweredMayHaveRun)
+                case nil: throw AutomationError.unansweredMayHaveRun
                 }
             case (_, let standing?)?: [Level(container: standing, activation: nil, keeping: false)]
             case (let opener, nil)?:
@@ -334,7 +332,7 @@ extension ApplicationSession {
         let bypassHold = activating || barKind == .statusItem
         switch (activating, barKind == .statusItem, foreground) {
         case (true, _, let consent?): _ = try await activate(consent, clock: clock)
-        case (true, _, nil): throw AutomationError(.foregroundRequired)
+        case (true, _, nil): throw AutomationError.foregroundRequired
         case (false, true, let consent?): try await foregroundGrant.permit(process, consent)
         case (false, true, nil), (false, false, _): ()
         }
@@ -364,7 +362,7 @@ extension ApplicationSession {
                     case (.success(nil), .success), (.success(nil), nil): nil
                     }
                 }.first { _ in true }
-                return try (settled ?? .failure(AutomationError(.unanswered))).get()
+                return try (settled ?? .failure(AutomationError.unanswered)).get()
             }
             return await (readback, pressed)
         }
@@ -392,7 +390,7 @@ extension ApplicationSession {
             case nil:
                 throw try pressed.map { answer in
                     switch answer {
-                    case .success, .cannotComplete: AutomationError(.unansweredMayHaveRun)
+                    case .success, .cannotComplete: AutomationError.unansweredMayHaveRun
                     case let refused: AutomationError(refused, process: instance.process, call: .action)
                     }
                 }.get()
@@ -406,7 +404,7 @@ extension ApplicationSession {
             case let element?:
                 switch await read(element) {
                 case .success(let held): held
-                case .failure(let failure) where failure.reason == .notOpen || failure.reason.isAbsent || failure.reason.isUnanswered: nil
+                case .failure(let failure) where failure == .notOpen || failure.isAbsent || failure.isUnanswered: nil
                 case .failure(let failure): throw AutomationError(failure)
                 }
             case nil: nil
@@ -440,7 +438,7 @@ extension ApplicationSession {
         return switch (ready.count, standing.isSubset(of: shown.map(\.ref))) {
         case (0, true): nil
         case (0, false), (1, _): ready
-        default: throw .init(.refused)
+        default: throw .refused
         }
     }
 
@@ -520,7 +518,7 @@ extension ApplicationSession {
         case (_?, _, let element?, _, _): reached = element
         case (_?, _?, nil, (let index, let list)?, _):
             let worker = try worker(for: list)
-            let scrolled: AXError? = try await AutomationError.catching(as: AutomationError.Reason.init) { () async throws(WindowServerError) in
+            let scrolled: AXError? = try await AutomationError.catching {
                 try await worker.access(list) { target throws(WindowServerError) in
                     let page: (answer: AXError, elements: [AXUIElement]) = target.elements(.rows, in: index..<(index + 1))
                     return try page.answer.answered(page.elements, process: target.process)?.first?.performAction(.scrollToVisibleAction)
@@ -534,7 +532,7 @@ extension ApplicationSession {
         case (_?, nil, nil, _, false): throw stale(ref)
         case (_?, nil, nil, _, true):
             switch await reach([ref], by: nil, keeping: false, validating: false, foreground: nil, clock: SuspendingClock()).reached {
-            case .failure(let failure) where !failure.reason.is(\.notOpen): throw failure
+            case .failure(let failure) where !failure.is(\.notOpen): throw failure
             case .success, .failure: reached = handleStore.element(ref)
             }
         }
@@ -552,9 +550,7 @@ extension ApplicationSession {
             let element = try await resolve(ref)
             let worker = try worker(for: element)
             let records = connection.windows()
-            placed = try await AutomationError.catching(as: AutomationError.Reason.init) { () async throws(WindowServerError) in
-                try await worker.access(element) { target in target.frame.map { frame in (target.drawingWindow(using: records), frame) } }
-            }
+            placed = try await AutomationError.catching { try await worker.access(element) { target in target.frame.map { frame in (target.drawingWindow(using: records), frame) } } }
         }
         return switch placed {
         case let placed?: placed
@@ -565,7 +561,7 @@ extension ApplicationSession {
     func stale(_ ref: Int) -> AutomationError {
         let steps: [Locator.Step] = handleStore.locator(ref)?.steps ?? []
         let reached: Container? = open.values.lazy.filter { container in steps.starts(with: container.locator.steps) }.max { first, second in first.locator.steps.count < second.locator.steps.count }
-        return AutomationError(.notOpen(nearest: reached.map { container in NearestContainer(kind: container.kind, title: container.title) }))
+        return AutomationError.notOpen(nearest: reached.map { container in NearestContainer(kind: container.kind, title: container.title) })
     }
 }
 

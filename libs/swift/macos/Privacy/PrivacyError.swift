@@ -5,18 +5,16 @@ public import System
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@ErrorStorage public struct PrivacyError: DomainError, Equatable {
-    @CasePathable @ErrorReason public enum Reason: Equatable {
-        case denied(Permission.Denial)
-        case notificationUnavailable(Permission)
-        case host(HostError)
-        case system(Errno)
+@CasePathable @DomainError public enum PrivacyError {
+    case denied(Permission.Denial)
+    case notificationUnavailable(Permission)
+    case host(HostError)
+    case system(Errno)
 
-        public var recoverySuggestion: String? {
-            switch self {
-            case .denied(let denial): denial.recoverySuggestion
-            case .notificationUnavailable, .host, .system: nil
-            }
+    public var recoverySuggestion: String? {
+        switch self {
+        case .denied(let denial): denial.recoverySuggestion
+        case .notificationUnavailable, .host, .system: nil
         }
     }
 }

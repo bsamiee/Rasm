@@ -16,7 +16,7 @@ public enum ImageLightPath: Sendable {
         let extent =
             switch Int(exactly: diameter) {
             case let diameter? where diameter >= 0 && diameter < depth.device.maximumTexture2DExtent: diameter + 1
-            default: throw RenderingError(.unmet(.parameters))
+            default: throw RenderingError.unmet(.parameters)
             }
         let aperture = try ImageGPU.surface(depth, width: extent, height: extent)
         let measured = try Self.visibility(settings, depth: depth).pass(into: aperture)

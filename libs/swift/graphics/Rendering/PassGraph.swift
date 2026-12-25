@@ -91,7 +91,7 @@ public struct PassGraph: ~Copyable, ~Sendable {
         try RenderingError.require(!StorageIdentity.overlaps(attachments, inputs), .disjointStorage)
         let rasterizationRateMap = descriptor.rasterizationRateMap
         switch rasterizationRateMap {
-        case let map? where map.device !== commandQueue.device: throw .init(.unmet(.sameDevice))
+        case let map? where map.device !== commandQueue.device: throw .unmet(.sameDevice)
         case let map?: residency.retain(rasterizationRateMap: map)
         case nil: ()
         }
@@ -101,7 +101,7 @@ public struct PassGraph: ~Copyable, ~Sendable {
             return try executePass(
                 encoder: encoder, label: label, recording: recording,
                 makeScope: { encoder, residency, queue, accesses in RenderPassScope(encoder: encoder, residency: residency, queue: queue, accesses: accesses, attachments: attachments) }, body)
-        case nil: throw .init(.unavailable(.renderEncoder))
+        case nil: throw .unavailable(.renderEncoder)
         }
     }
 
@@ -109,7 +109,7 @@ public struct PassGraph: ~Copyable, ~Sendable {
         let recording = try preparePass(usages, stages: BarrierTracker.computeStages)
         switch commandBuffer.makeComputeCommandEncoder() {
         case let encoder?: return try executePass(encoder: encoder, label: label, recording: recording, makeScope: ComputePassScope.init, body)
-        case nil: throw .init(.unavailable(.computeEncoder))
+        case nil: throw .unavailable(.computeEncoder)
         }
     }
 
@@ -119,7 +119,7 @@ public struct PassGraph: ~Copyable, ~Sendable {
         let recording = try preparePass(usages, stages: .machineLearning)
         switch commandBuffer.makeMachineLearningCommandEncoder() {
         case let encoder?: return try executePass(encoder: encoder, label: label, recording: recording, makeScope: MachineLearningPassScope.init, body)
-        case nil: throw .init(.unavailable(.machineLearningEncoder))
+        case nil: throw .unavailable(.machineLearningEncoder)
         }
     }
 
@@ -132,7 +132,7 @@ public struct PassGraph: ~Copyable, ~Sendable {
         let fence: any MTLFence =
             switch supplied {
             case let fence? where fence.device === commandQueue.device: fence
-            case .some: throw RenderingError(.unmet(.sameDevice))
+            case .some: throw RenderingError.unmet(.sameDevice)
             case nil: try fences.acquire()
             }
         let (accesses, dependencies) = try preparePass(usages, stages: .dispatch, effect: ObjectIdentifier(effect))
@@ -142,7 +142,7 @@ public struct PassGraph: ~Copyable, ~Sendable {
             let encoder: any MTL4ComputeCommandEncoder =
                 switch commandBuffer.makeComputeCommandEncoder() {
                 case let encoder?: encoder
-                case nil: throw .init(.unavailable(.computeEncoder))
+                case nil: throw .unavailable(.computeEncoder)
                 }
             var waits = dependencies
             switch supplied {
@@ -172,7 +172,7 @@ public struct PassGraph: ~Copyable, ~Sendable {
         try BarrierTracker.validate(usages, stages: stages)
         let device = commandQueue.device
         switch usages.first(where: { $0.resource.owningDevice.map { $0 !== device } ?? false }) {
-        case .some: throw .init(.unmet(.sameDevice))
+        case .some: throw .unmet(.sameDevice)
         case nil: usages.forEach { residency.retain($0.resource) }
         }
         let accesses = BarrierTracker.Accesses(usages, effect: effect)
@@ -184,7 +184,7 @@ public struct PassGraph: ~Copyable, ~Sendable {
             let encoder: any MTL4ComputeCommandEncoder =
                 switch commandBuffer.makeComputeCommandEncoder() {
                 case let encoder?: encoder
-                case nil: throw .init(.unavailable(.computeEncoder))
+                case nil: throw .unavailable(.computeEncoder)
                 }
             aliases.forEach { wait in
                 residency.retain(fence: wait.fence)

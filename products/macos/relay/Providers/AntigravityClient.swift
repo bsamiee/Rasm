@@ -42,7 +42,7 @@ nonisolated struct AntigravityLogin: ProviderLogin {
         let encoded = String(decoding: password, as: UTF8.self)
         switch encoded.hasPrefix(Self.keyringPrefix) ? Data(base64Encoded: String(encoded.dropFirst(Self.keyringPrefix.count))) : nil {
         case let document?: try self.init(document)
-        case nil: throw AccountError(.keychainItemUnreadable(item))
+        case nil: throw AccountError.keychainItemUnreadable(item)
         }
     }
 
@@ -89,7 +89,7 @@ nonisolated struct AntigravityUsageReport: Decodable, Sendable {
             group.buckets.compactMap { bucket in bucket.disabled == true ? nil : bucket.remainingFraction.map { remaining in (group: group.name, bucket: bucket, remaining: remaining) } }
         }
         switch reported.first {
-        case nil: throw AccountError(.usageUnavailable(.antigravity))
+        case nil: throw AccountError.usageUnavailable(.antigravity)
         case .some:
             return try AccountUsage(windows: reported, ordinaryUsageAllowed: nil, observedAt: observedAt, signInExpiresAt: nil) { entry throws(AccountError) in
                 let window: AntigravityUsageReport.Bucket.Window? =
@@ -180,12 +180,12 @@ actor AntigravityClient: ProviderClient {
     func authenticate(id: UUID, as _: AccountIdentity?) async throws(AccountError) {
         let home = locations.antigravityHome(id)
         let executable = try await Result { () async throws(SubprocessError) in try await Self.executable.resolveExecutablePath(in: .custom(environment)) }.mapError { failure in
-            AccountError(.antigravity, child: ProcessError(.subprocess(failure)))
+            AccountError(.antigravity, child: ProcessError.subprocess(failure))
         }.get()
         let invocation = try invocation(["acp"], in: home, executable: .path(executable))
         let response = try await Connection<ACPMethod, AccountError>.open(
-            to: .process(invocation), timeout: Self.signInLimit, handler: { _, _ throws(JSONRPCError) in throw JSONRPCError(.refused(.init(code: -32601, message: "Unsupported client method"))) },
-            failure: { failure in AccountError(AccountError.reason(classifying: failure)) },
+            to: .process(invocation), timeout: Self.signInLimit, handler: { _, _ throws(JSONRPCError) in throw JSONRPCError.refused(.init(code: -32601, message: "Unsupported client method")) },
+            failure: { failure in AccountError(failure) },
             { connection in
                 await Result { () async throws(AccountError) in
                     try await connection.request(.initialize, params: ACPInitializeParams())
@@ -218,7 +218,7 @@ actor AntigravityClient: ProviderClient {
         try directory.appending(path: "log", directoryHint: .isDirectory).remove()
         do throws(AccountError) { return try AntigravityUsageReport.decode(await output(of: invocation(["usage", "--json"], in: home), within: Self.usageLimit)).usage(observedAt: Date()) } catch {
             let log = try directory.appending(path: "cli.log").contents().map { data in String(decoding: data, as: UTF8.self) }
-            throw log?.contains("\"invalid_grant\"") == true && !error.isCancellation ? AccountError(.signInRequired(.antigravity, .ended)) : error
+            throw log?.contains("\"invalid_grant\"") == true && !error.isCancellation ? AccountError.signInRequired(.antigravity, .ended) : error
         }
     }
 

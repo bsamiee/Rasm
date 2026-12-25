@@ -35,7 +35,7 @@ internal import Testing
         let submission = try await ring.submit { graph throws(RenderingError) in try graph.hudPass(passes, viewport: viewport, target: target) }
         let metrics = try await ring.awaitCompletion(submission)
         switch metrics.error {
-        case let failure?: throw RenderingError(.submissionFailed(submission.id, failure))
+        case let failure?: throw RenderingError.submissionFailed(submission.id, failure)
         case nil: return try target.raster(texels)
         }
     }

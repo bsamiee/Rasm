@@ -14,7 +14,7 @@ public struct FencePool: ~Copyable, Sendable {
         case pooled.count:
             switch device.makeFence() {
             case let fence?: pooled.append(fence)
-            case nil: throw .init(.unavailable(.fence))
+            case nil: throw .unavailable(.fence)
             }
         default: ()
         }
@@ -242,7 +242,7 @@ struct BarrierTracker {
         switch encoder as? any MTL4RenderCommandEncoder {
         case .some:
             switch local.barriers.values.first(where: { !$0.isDisjoint(with: [.fragment, .tile]) }) {
-            case .some: throw .init(.unmet(.encoderStages(Self.renderStages.subtracting([.fragment, .tile]))))
+            case .some: throw .unmet(.encoderStages(Self.renderStages.subtracting([.fragment, .tile])))
             case nil: (supported, aliasStage) = (Self.renderStages, .vertex)
             }
         case nil: (supported, aliasStage) = (Self.computeStages, .dispatch)

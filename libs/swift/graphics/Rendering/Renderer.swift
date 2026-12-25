@@ -234,7 +234,7 @@ public final class Renderer: Sendable {
         get throws(RenderingError) {
             switch defaultDevice {
             case let device?: try shared(for: device)
-            case nil: throw .init(.unavailable(.device))
+            case nil: throw .unavailable(.device)
             }
         }
     }
@@ -282,7 +282,7 @@ public final class Renderer: Sendable {
         case .rendering: try load(nil)
         case .bundle(let owner): try load(owner)
         case .pipeline(let library) where library.device === device: library
-        case .pipeline: throw .init(.unmet(.sameDevice))
+        case .pipeline: throw .unmet(.sameDevice)
         case nil: try load(bundle)
         }
     }
@@ -321,17 +321,17 @@ public final class Renderer: Sendable {
         let label = "Acceleration structure build"
         let sizes: MTLAccelerationStructureSizes
         switch (device.supportsRaytracing, resources.allSatisfy { $0.device === device }) {
-        case (false, _): throw .init(.unmet(.rayTracing))
-        case (true, false): throw .init(.unmet(.sameDevice))
+        case (false, _): throw .unmet(.rayTracing)
+        case (true, false): throw .unmet(.sameDevice)
         case (true, true): sizes = device.accelerationStructureSizes(descriptor: descriptor)
         }
         let structure: any MTLAccelerationStructure =
             switch sizes.accelerationStructureSize {
-            case ...0: throw .init(.unmet(.parameters))
+            case ...0: throw .unmet(.parameters)
             default:
                 switch device.makeAccelerationStructure(size: sizes.accelerationStructureSize) {
                 case let structure?: structure
-                case nil: throw .init(.unavailable(.accelerationStructure))
+                case nil: throw .unavailable(.accelerationStructure)
                 }
             }
         let scratch = try device.buffer(of: UInt8.self, count: max(sizes.buildScratchBufferSize, 1))
@@ -443,14 +443,14 @@ public final class Renderer: Sendable {
             return .spatial(source: source, target: target, scaler: try history.metalFX.spatial(source: source, target: target, mode: mode, device: device))
         case .temporal(let frame, let upscaler): return .temporal(frame, upscaler)
         case .native(let label, let usages, let body): return .native(label: label, usages: usages, body: body)
-        case .compute, .render, .model, .vector: throw .init(.unmet(.parameters))
+        case .compute, .render, .model, .vector: throw .unmet(.parameters)
         }
     }
 
     private static func prepareCopy(source: any MTLTexture, target: any MTLTexture, device: any MTLDevice) throws(RenderingError) -> PreparedPass {
         switch source {
         case let source where source.device === device && source.canCopy(to: target): .copy(source: source, target: target)
-        default: throw .init(.unmet(source.device === device ? .parameters : .sameDevice))
+        default: throw .unmet(source.device === device ? .parameters : .sameDevice)
         }
     }
 
@@ -504,7 +504,7 @@ public final class Renderer: Sendable {
             let actual = Dictionary(uniqueKeysWithValues: inputShapes.map { ($0.index, $0.actual) })
             switch dimensions.first(where: { actual[$0.key] != $0.value }) {
             case nil: ()
-            case .some: throw .init(.unmet(.parameters))
+            case .some: throw .unmet(.parameters)
             }
             let specialized = Dictionary(uniqueKeysWithValues: inputShapes.filter { $0.reflected != $0.actual }.map { ($0.index, $0.actual) })
             let effective = specialized.merging(dimensions) { _, stated in stated }
@@ -521,7 +521,7 @@ public final class Renderer: Sendable {
                 async let resolve = Result { () async throws(RenderingError) in try await library.vectorComputePipeline(coverage: scene.coverage) }
                 let buffers = try await scene.makeBuffers(frameRing: ring, pipelineLibrary: library)
                 return .vector(pipeline: try await resolve.get(), buffers: buffers, target: target)
-            default: throw .init(.unmet(.textureUsage(.shaderWrite)))
+            default: throw .unmet(.textureUsage(.shaderWrite))
             }
         default: return try Self.prepareImmediate(operation, device: device, history: ring.history)
         }
@@ -530,7 +530,7 @@ public final class Renderer: Sendable {
     private static func reflected(_ bindings: [any MTLBinding]?) throws(RenderingError) -> [any MTLBinding] {
         switch bindings {
         case let bindings?: bindings
-        case nil: throw .init(.unmet(.bindingReflection))
+        case nil: throw .unmet(.bindingReflection)
         }
     }
 
@@ -570,7 +570,7 @@ public final class Renderer: Sendable {
                     pipeline = try load(source).directRenderPipeline(
                         vertex: vertex, fragment: fragment, colorPixelFormats: attachments.colorFormats, blendModes: blendModes, rasterSampleCount: attachments.sampleCount, writeMasks: writeMasks,
                         functionConstants: constants, vertexConstants: vertexConstants, reflection: Self.reflection, prepared: preparedOnly)
-                case nil: throw .init(.unmet(.preparedPipeline("\(vertex)+\(fragment)")))
+                case nil: throw .unmet(.preparedPipeline("\(vertex)+\(fragment)"))
                 }
             }
             return try finalizeRenderCommand(command, pipeline: pipeline, invocation: .draw(geometry), stages: [.vertex, .fragment], attachments: attachments, device: device)
@@ -635,7 +635,7 @@ public final class Renderer: Sendable {
     private static func reflection(of pipeline: any MTLRenderPipelineState) throws(RenderingError) -> MTLRenderPipelineReflection {
         switch pipeline.reflection {
         case let reflection?: reflection
-        case nil: throw .init(.unmet(.bindingReflection))
+        case nil: throw .unmet(.bindingReflection)
         }
     }
 
@@ -675,7 +675,7 @@ public final class Renderer: Sendable {
             }
             switch outputs.min(by: { first, second in first.index < second.index })?.texture {
             case let texture?: grid = .threads(MTLSize(width: texture.width, height: texture.height, depth: texture.textureType == .type3D ? texture.depth : texture.arrayLength))
-            case nil: throw .init(.unmet(.requiredInput))
+            case nil: throw .unmet(.requiredInput)
             }
         }
         let (group, indirectUsage): (MTLSize, PassResourceUsage?) =
@@ -724,7 +724,7 @@ public final class Renderer: Sendable {
         let matches = !requiresGroup || (group.width, group.height, group.depth) == (required.width, required.height, required.depth)
         return switch group {
         case let group where matches && positive(extent) && validGroup(group, total: maximum, limit: limit): group
-        default: throw .init(.unmet(.parameters))
+        default: throw .unmet(.parameters)
         }
     }
 

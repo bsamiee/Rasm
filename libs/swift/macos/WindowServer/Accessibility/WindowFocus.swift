@@ -35,8 +35,8 @@ public struct FocusVerification: Hashable, Sendable {
                 } ?? false
         }
         switch (settled, Task.isCancelled) {
-        case (_, true): throw .init(.cancelled)
-        case (false, false): throw .init(.refused)
+        case (_, true): throw .cancelled
+        case (false, false): throw .refused
         case (true, false): ()
         }
     }
@@ -75,7 +75,7 @@ package struct FocusDriver: Sendable {
             let serial: ProcessSerial =
                 switch self.serial(pid) {
                 case let serial?: serial
-                case nil: throw .init(.noSuchProcess)
+                case nil: throw .noSuchProcess
                 }
             try await WindowServerError.catching {
                 try Task.checkCancellation()
@@ -104,8 +104,8 @@ extension NSRunningApplication {
         let running = NSRunningApplication(processIdentifier: pid).flatMap { application in application.isTerminated ? nil : application }
         switch running.map(action) {
         case .some(true): ()
-        case .some(false): throw .init(.refused)
-        case nil: throw .init(.noSuchProcess)
+        case .some(false): throw .refused
+        case nil: throw .noSuchProcess
         }
     }
 }
@@ -116,7 +116,7 @@ extension ServerConnection {
     public func focus(
         _ window: WindowRecord, raisingAllWindows: Bool = false, handoffDelay: Duration? = nil, verifying verification: FocusVerification = .standard, clock: some Clock<Duration> = ContinuousClock()
     ) async throws(WindowServerError) {
-        try WindowServerError.catching { try Task.checkCancellation() }
+        try WindowServerError.checkCancellation()
         let target = try currentWindow(matching: window)
         let (id, pid) = (target.id, target.ownerPID)
         try NSRunningApplication.request(pid) { application in !application.isHidden || application.unhide() }
@@ -154,7 +154,7 @@ extension ServerConnection {
                 case .noValue: return false
                 default:
                     let failure = WindowServerError(answer, process: pid)
-                    return switch (failure.reason, allowance) {
+                    return switch (failure, allowance) {
                     case (.unanswered, _?): false
                     default: throw failure
                     }

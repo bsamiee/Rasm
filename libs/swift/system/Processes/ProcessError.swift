@@ -2,44 +2,44 @@ public import CasePaths
 public import Darwin
 public import Encoding
 public import Foundation
+internal import MemberwiseInit
 public import Subprocess
 public import System
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@DomainError(kern_return_t.self, domain: NSMachErrorDomain) public struct MachStatus {
+@MemberwiseInit(.public) public struct MachStatus: StatusCode {
+    public static let errorDomain = NSMachErrorDomain
+
+    @Init(label: "_") public let code: kern_return_t
+
     public var name: String { unsafe mach_error_string(code).map { message in unsafe String(cString: message) } ?? String(code) }
 }
 
-@DomainError public struct ProcessError {
-    @CasePathable public enum Reason {
-        case subprocess(SubprocessError)
-        case coding(CodingError)
-        case exit(Executable, TerminationStatus, standardError: String)
-        case timedOut(Duration)
-        case cancelled
-        case userMissing(uid_t)
-        case environmentMissing(shell: FilePath)
-        case system(Errno)
-        case mach(MachStatus)
-        case foundation(NSError)
-    }
+@CasePathable @DomainError public enum ProcessError: ClassifyingError {
+    case subprocess(SubprocessError)
+    case coding(CodingError)
+    case exit(Executable, TerminationStatus, standardError: String)
+    case timedOut(Duration)
+    case cancelled
+    case userMissing(uid_t)
+    case environmentMissing(shell: FilePath)
+    case system(Errno)
+    case mach(MachStatus)
+    case foundation(NSError)
 
-    public static func reason(classifying error: any Error) -> Reason {
-        switch error {
-        case is CancellationError: .cancelled
-        case let value as SubprocessError: .subprocess(value)
-        case let value as CodingError: .coding(value)
-        case let value as Errno: .system(value)
-        case let value as MachStatus: .mach(value)
-        case let value as DecodingError: .coding(CodingError(.decoding(value)))
-        default: .foundation(error as NSError)
-        }
+    public init(classifying error: any Error) {
+        self =
+            switch error {
+            case is CancellationError: .cancelled
+            case let value as SubprocessError: .subprocess(value)
+            case let value as CodingError: .coding(value)
+            case let value as Errno: .system(value)
+            case let value as MachStatus: .mach(value)
+            case let value as DecodingError: .coding(.decoding(value))
+            default: .foundation(error as NSError)
+            }
     }
 }
 
-extension ProcessError {
-    package var cause: any Error { reason.is(\.cancelled) ? CancellationError() : reason.underlyingErrors.first ?? self }
-
-    package static func checkCancellation() throws(Self) { do { try Task.checkCancellation() } catch { throw Self(.cancelled) } }
-}
+extension ProcessError { package var cause: any Error { self.is(\.cancelled) ? CancellationError() : underlyingErrors.first ?? self } }

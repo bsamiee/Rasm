@@ -82,8 +82,8 @@ public enum CaptureMethod: String, Codable, Sendable, CaseIterable {
         case (.some, false, true, true): (try await capture(screenRegions(of: frame, on: content.displays) { display in SCContentFilter(display: display, including: found) }, in: frame), frame)
         case (_, _, false, _)
         where !family.isEmpty && !content.windows.contains(where: { window in owners[window.windowID].flatMap { pid in window.owningApplication.map { $0.processID != pid } } ?? false }):
-            throw .init(.noBackingStore)
-        default: throw .init(.absent)
+            throw .noBackingStore
+        default: throw .absent
         }
     }
 
@@ -92,7 +92,7 @@ public enum CaptureMethod: String, Codable, Sendable, CaseIterable {
         let fitted =
             switch fittedPixelSize(for: frame, at: density ?? self.scale ?? CGFloat(regions.lazy.map(\.filter.pointPixelScale).max() ?? 1), longestSide: self.longestSide) {
             case let size?: size
-            case nil: throw WindowServerError(.illegalArgument)
+            case nil: throw WindowServerError(CGError.illegalArgument)
             }
         let shots: [(image: CGImage, frame: CGRect)] =
             switch (regions.first, regions.count) {
@@ -104,8 +104,8 @@ public enum CaptureMethod: String, Codable, Sendable, CaseIterable {
             }
         return switch (shots.first, composite(shots, in: frame, scale: fitted.scale)) {
         case (.some, let image?): image
-        case (nil, _): throw .init(.absent)
-        case (.some, nil): throw .init(.rendering(RenderingError(.renderFailed(nil))))
+        case (nil, _): throw .absent
+        case (.some, nil): throw .rendering(RenderingError.renderFailed(nil))
         }
     }
 
@@ -117,16 +117,13 @@ public enum CaptureMethod: String, Codable, Sendable, CaseIterable {
 
     private func capture(_ filter: SCContentFilter, region: CGRect, density: CGFloat, fallbackDisplays: [SCDisplay]) async throws(WindowServerError) -> CGImage {
         do throws(WindowServerError) { return try await capture(filter, region: region, density: density) } catch
-            where filter.style == .window && !fallbackDisplays.isEmpty && !Task.isCancelled && (error.reason.canRetryBackingStore || error.reason == .absent)
+            where filter.style == .window && !fallbackDisplays.isEmpty && !Task.isCancelled && (error.canRetryBackingStore || error == .absent)
         {
             let windows = filter.includedWindows.filter(\.isOnScreen)
             let fallback = windows.isEmpty ? [] : screenRegions(of: region, on: fallbackDisplays) { display in SCContentFilter(display: display, including: windows) }
             return switch fallback.first {
             case nil: throw error
-            case .some:
-                try await WindowServerError.catching(
-                    as: { (failure: WindowServerError) in failure.reason == .cancelled ? .cancelled : .attempts([error, failure]) },
-                    { () async throws(WindowServerError) in try await capture(fallback, in: region, density: density) })
+            case .some: try await WindowServerError.catching(await capture(fallback, in: region, density: density)) { failure in failure == .cancelled ? .cancelled : error.adding([failure]) }
             }
         }
     }
@@ -151,7 +148,7 @@ public enum CaptureMethod: String, Codable, Sendable, CaseIterable {
         }
         return switch output == region ? image : composite([(image, output)], in: region, scale: density) {
         case let cropped?: cropped
-        case nil: throw .init(.rendering(RenderingError(.renderFailed(nil))))
+        case nil: throw .rendering(RenderingError.renderFailed(nil))
         }
     }
 
@@ -161,7 +158,7 @@ public enum CaptureMethod: String, Codable, Sendable, CaseIterable {
         let (width, height) =
             switch size {
             case let size?: (size.width, size.height)
-            case nil: throw WindowServerError(.illegalArgument)
+            case nil: throw WindowServerError(CGError.illegalArgument)
             }
         let configuration = SCScreenshotConfiguration()
         configuration.showsCursor = false
@@ -185,7 +182,7 @@ public enum CaptureMethod: String, Codable, Sendable, CaseIterable {
             }
         return switch selected {
         case let image?: image
-        case nil: throw .init(.absent)
+        case nil: throw .absent
         }
     }
 }
@@ -295,9 +292,7 @@ private final class StreamOutput: NSObject, SCStreamOutput, SCStreamDelegate, Se
     public var backingStoreOptions: BackingStoreOptions = [.bestResolution, .ignoreGlobalClipShape]
     @Init(.ignore) package var source: WindowCaptureSource = .live
 
-    private var imaging: ImagingQueue {
-        get throws(WindowServerError) { try WindowServerError.catching(as: WindowServerError.Reason.rendering, (imagingQueue.map(Result.success) ?? Self.sharedQueue).get) }
-    }
+    private var imaging: ImagingQueue { get throws(WindowServerError) { try WindowServerError.catching { try (imagingQueue.map(Result.success) ?? Self.sharedQueue).get() } } }
 
     private func marking(_ image: CGImage) -> CGImage {
         (marksTransient ? source.markTransient : nil)?(image)
@@ -319,7 +314,7 @@ private final class StreamOutput: NSObject, SCStreamOutput, SCStreamDelegate, Se
     @concurrent public func captureWindow(
         _ windowID: CGWindowID, region: CGRect? = nil, options: CaptureOptions = CaptureOptions(), catalog: Catalog? = nil, ownerPID: pid_t? = nil
     ) async throws(WindowServerError) -> CapturedWindowFrame {
-        try WindowServerError.catching(Task.checkCancellation)
+        try WindowServerError.checkCancellation()
         let windows = catalog?.windows ?? connection.windows(reading: [])
         let root = windows.first { window in window.id == windowID && (ownerPID.map { $0 == window.ownerPID } ?? true) }
         let family: [WindowRecord]
@@ -333,7 +328,7 @@ private final class StreamOutput: NSObject, SCStreamOutput, SCStreamDelegate, Se
             let descendants = Set(levels.dropFirst().lazy.flatMap(\.level).map(\.id))
             family = [root] + windows.filter { descendants.contains($0.id) }
         case let root?: family = [root]
-        case nil where ownerPID != nil: throw .init(.absent)
+        case nil where ownerPID != nil: throw .absent
         case nil: family = []
         }
         let joint = family.map(\.bounds).filter { frame in !frame.isEmpty }.reduce(CGRect.null) { joint, frame in joint.union(frame) }
@@ -348,15 +343,13 @@ private final class StreamOutput: NSObject, SCStreamOutput, SCStreamDelegate, Se
             case .screenCaptureKit, .automatic:
                 switch (await Result { () async throws(WindowServerError) in try await source.screenCaptureKit([windowID] + children, region, shot) }, method) {
                 case (.success(let screenshot), _): (screenshot.image, screenshot.bounds, children)
-                case (.failure(let error), .automatic) where !Task.isCancelled && options.ignoresShadows && options.dynamicRange == .sdr && error.reason.canRetryBackingStore:
-                    try WindowServerError.catching(
-                        as: { (fallback: WindowServerError) in .attempts([error, fallback]) },
-                        { () throws(WindowServerError) in try backingStore([windowID] + children, family: family, bounds: bounds, viewport: viewport, shot: shot) })
-                case (.failure, _) where Task.isCancelled: throw .init(.cancelled)
+                case (.failure(let error), .automatic) where !Task.isCancelled && options.ignoresShadows && options.dynamicRange == .sdr && error.canRetryBackingStore:
+                    try WindowServerError.catching(backingStore([windowID] + children, family: family, bounds: bounds, viewport: viewport, shot: shot)) { fallback in error.adding([fallback]) }
+                case (.failure, _) where Task.isCancelled: throw .cancelled
                 case (.failure(let error), _): throw error
                 }
             }
-        try WindowServerError.catching(Task.checkCancellation)
+        try WindowServerError.checkCancellation()
         return CapturedWindowFrame(windowID: windowID, image: marking(captured.image), bounds: captured.bounds, children: captured.children)
     }
 
@@ -365,7 +358,7 @@ private final class StreamOutput: NSObject, SCStreamOutput, SCStreamDelegate, Se
     ) throws(WindowServerError) -> (image: CGImage, bounds: CGRect, children: [CGWindowID]) {
         switch (shot.ignoresShadows, shot.dynamicRange) {
         case (true, .sdr): ()
-        default: throw .init(.refused)
+        default: throw .refused
         }
         try WindowServerError.check(viewport.isFiniteNonEmpty ? .success : .illegalArgument)
         let shots = try connection.withQueryConnection { (query: Int32) throws(WindowServerError) -> [(id: CGWindowID, image: CGImage)] in
@@ -375,7 +368,7 @@ private final class StreamOutput: NSObject, SCStreamOutput, SCStreamDelegate, Se
             let confirmed = ids.filter { id in knownOwners[id].map { actualOwners[id] == $0 } ?? true }
             switch confirmed.first {
             case let root? where root == ids.first: ()
-            case .some, nil: throw .init(.absent)
+            case .some, nil: throw .absent
             }
             let batch = source.backingStore(confirmed, backingStoreOptions, query)
             return batch.count == confirmed.count
@@ -384,26 +377,26 @@ private final class StreamOutput: NSObject, SCStreamOutput, SCStreamDelegate, Se
         let root =
             switch shots.first {
             case let root? where root.id == ids.first: root.image
-            default: throw .init(.noBackingStore)
+            default: throw .noBackingStore
             }
         let rootFrame = family.first?.bounds ?? bounds
         let backingScale = rootFrame.width > 0 ? CGFloat(root.width) / rootFrame.width : 1
         let fitted =
             switch fittedPixelSize(for: viewport, at: shot.scale ?? backingScale, longestSide: shot.longestSide) {
             case let size?: size
-            case nil: throw WindowServerError(.illegalArgument)
+            case nil: throw WindowServerError(CGError.illegalArgument)
             }
         let images = Dictionary(shots.dropFirst().map { ($0.id, $0.image) }, uniquingKeysWith: { first, _ in first })
         let layers = [(image: root, frame: rootFrame)] + family.dropFirst().reversed().compactMap { window in images[window.id].map { (image: $0, frame: window.bounds) } }
         let composed: CGImage =
             switch composite(layers, in: viewport, scale: fitted.scale) {
             case let image?: image
-            case nil: throw .init(.rendering(RenderingError(.renderFailed(nil))))
+            case nil: throw .rendering(RenderingError.renderFailed(nil))
             }
         let alpha = try (rejectsTransparentBackingStore ? maximumAlpha(of: composed, using: imaging.ciContext) : 1)
         return switch alpha {
         case let alpha where alpha > 0: (composed, viewport, shots.dropFirst().map(\.id))
-        case _: throw .init(.noBackingStore)
+        case _: throw .noBackingStore
         }
     }
 
@@ -427,7 +420,7 @@ private final class StreamOutput: NSObject, SCStreamOutput, SCStreamDelegate, Se
     ) async throws(WindowServerError) -> Value {
         switch try await Shot.shareable().windows.first(where: { window in window.windowID == windowID }) {
         case let window?: try await stream(SCContentFilter(desktopIndependentWindow: window), configuration: configuration, sound: sound, prepare: prepare, consume: consume)
-        case nil: throw .init(.absent)
+        case nil: throw .absent
         }
     }
 
@@ -443,12 +436,12 @@ private final class StreamOutput: NSObject, SCStreamOutput, SCStreamDelegate, Se
         let configuration = configured ?? SCStreamConfiguration()
         switch (configured, fittedPixelSize(for: filter.contentRect, at: CGFloat(filter.pointPixelScale), longestSide: nil)) {
         case (nil, let size?): (configuration.width, configuration.height) = (size.width, size.height)
-        case (nil, nil): throw WindowServerError(.illegalArgument)
+        case (nil, nil): throw WindowServerError(CGError.illegalArgument)
         case (.some, _): ()
         }
         let types: [SCStreamOutputType] = [.screen] + (configuration.capturesAudio ? [.audio] : []) + (configuration.captureMicrophone ? [.microphone] : [])
         try WindowServerError.check(types.count == 1 || sound != nil ? .success : .illegalArgument)
-        try WindowServerError.catching(Task.checkCancellation)
+        try WindowServerError.checkCancellation()
         let output = StreamOutput(scope: scope, sound: sound)
         let stream = SCStream(filter: filter, configuration: configuration, delegate: output)
         let receiving = DispatchQueue(label: "SCStream", qos: .userInteractive)
@@ -462,7 +455,7 @@ private final class StreamOutput: NSObject, SCStreamOutput, SCStreamDelegate, Se
                 try Task.checkCancellation()
             }
             let value = try await consume(output.frames)
-            try WindowServerError.catching(Task.checkCancellation)
+            try WindowServerError.checkCancellation()
             return value
         }
         let attached = attachments.compactMap { attachment in attachment[case: \.success] }
@@ -475,7 +468,7 @@ private final class StreamOutput: NSObject, SCStreamOutput, SCStreamDelegate, Se
         return switch (failures.first, failures.count) {
         case (nil, _): try result.get()
         case (let failure?, 1): throw failure
-        case (.some, _): throw .init(.attempts(failures))
+        case (.some, _): throw .aggregate(failures)
         }
     }
 
@@ -493,7 +486,7 @@ private final class StreamOutput: NSObject, SCStreamOutput, SCStreamDelegate, Se
 
     private func texture(of image: CIImage, pixelFormat: MTLPixelFormat? = nil) async throws(WindowServerError) -> any MTLTexture {
         let queue = try imaging
-        return try await WindowServerError.catching(as: WindowServerError.Reason.rendering) { () async throws(RenderingError) -> any MTLTexture in
+        return try await WindowServerError.catching { () async throws(any Error) -> any MTLTexture in
             let bounds = image.extent.integral
             let width = Int(bounds.width)
             let height = Int(bounds.height)
@@ -508,7 +501,7 @@ private final class StreamOutput: NSObject, SCStreamOutput, SCStreamDelegate, Se
                         descriptor.usage = [.shaderRead, .shaderWrite, .renderTarget]
                         return switch queue.device.makeTexture(descriptor: descriptor) {
                         case let texture?: texture
-                        case nil: throw .init(.unavailable(.texture(width: width, height: height)))
+                        case nil: throw .unavailable(.texture(width: width, height: height))
                         }
                     }()
                 default: try queue.makeTexture(width: width, height: height, role: role)
@@ -520,17 +513,17 @@ private final class StreamOutput: NSObject, SCStreamOutput, SCStreamDelegate, Se
 
     public func makeImage(from frame: StreamedWindowFrame) throws(WindowServerError) -> CGImage {
         let queue = try imaging
-        return marking(try WindowServerError.catching(as: WindowServerError.Reason.rendering) { () throws(RenderingError) -> CGImage in try queue.createCGImage(from: frame.image) })
+        return marking(try WindowServerError.catching { () throws(any Error) -> CGImage in try queue.createCGImage(from: frame.image) })
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension WindowServerError.Reason {
+extension WindowServerError {
     package var canRetryBackingStore: Bool {
         switch self {
         case .noBackingStore: true
-        case .attempts(let attempts): !attempts.isEmpty && attempts.allSatisfy(\.reason.canRetryBackingStore)
+        case .aggregate(let attempts): !attempts.isEmpty && attempts.allSatisfy(\.canRetryBackingStore)
         case .foundation(let error):
             switch (error as? SCStreamError)?.code {
             case .failedToStart, .failedApplicationConnectionInterrupted, .internalError, .noWindowList, .noCaptureSource, .notSupported: true

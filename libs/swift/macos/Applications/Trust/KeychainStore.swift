@@ -175,7 +175,7 @@ public enum KeychainStore: Hashable, Sendable {
     private func matching<Value>(_ attributes: [CFString: Any?], _ request: [CFString: Any?], context: LAContext?) throws(ApplicationError) -> Value? {
         switch copied({ (result: UnsafeMutablePointer<CFTypeRef?>) in unsafe SecItemCopyMatching(query(attributes, request, context: context) as CFDictionary, result) }) {
         case (errSecSuccess, let value as Value): value
-        case (errSecSuccess, _): throw .init(.invalidData)
+        case (errSecSuccess, _): throw .invalidData
         case (errSecItemNotFound, _): nil
         case (let status, _): throw .init(security: status)
         }

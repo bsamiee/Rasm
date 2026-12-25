@@ -144,7 +144,7 @@ public struct PixelContract: Hashable, Sendable {
         try pixelColorSpace(for: role).map { space throws(RenderingError) in
             switch space.cgColorSpace {
             case let cgSpace?: cgSpace
-            case nil: throw .init(.colorSpaceUnavailable(space))
+            case nil: throw .colorSpaceUnavailable(space)
             }
         }
     }
@@ -176,7 +176,7 @@ public struct PixelContract: Hashable, Sendable {
                 filter.targetHeadroom = target
                 return switch filter.outputImage {
                 case let output?: output
-                case nil: throw RenderingError(.renderFailed(nil))
+                case nil: throw RenderingError.renderFailed(nil)
                 }
             default: return image
             }
@@ -268,12 +268,12 @@ extension CGRect {
     func finitePixelExtent() throws(RenderingError) -> (integral: CGRect, width: Int, height: Int) {
         switch hasFinitePixels {
         case true: ()
-        case false: throw .init(.unmet(.region))
+        case false: throw .unmet(.region)
         }
         let rounded = integral
         return switch (Int(exactly: rounded.width), Int(exactly: rounded.height)) {
         case (let width?, let height?) where width > 0 && height > 0 && rounded.hasFinitePixels: (rounded, width, height)
-        default: throw .init(.unmet(.region))
+        default: throw .unmet(.region)
         }
     }
 }

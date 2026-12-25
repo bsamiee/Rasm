@@ -59,7 +59,7 @@ public enum ImageEncodingRange: Sendable {
 
     static func make(byteCount: Int) throws(RenderingError) -> MappedStagingRegion {
         try RenderingError.bridging(
-            as: RenderingError.Reason.exportFailed,
+            as: RenderingError.exportFailed,
             {
                 switch unsafe Darwin.tmpfile() {
                 case nil: throw Errno(rawValue: errno)
@@ -90,7 +90,7 @@ public enum ImageEncodingRange: Sendable {
         destination.colorSpace = colorSpace
         destination.alphaMode = .premultiplied
         destination.isFlipped = true
-        _ = try RenderingError.bridging(as: RenderingError.Reason.renderFailed, { try context.startTask(toRender: image, from: bounds, to: destination, at: .zero).waitUntilCompleted() })
+        _ = try RenderingError.bridging(as: RenderingError.renderFailed, { try context.startTask(toRender: image, from: bounds, to: destination, at: .zero).waitUntilCompleted() })
     }
 
     func makeCGImage(width: Int, height: Int, bytesPerRow: Int, layout: StreamingPixelLayout, colorSpace: CGColorSpace) -> CGImage? {
@@ -138,9 +138,9 @@ public enum ImageStreamExporter: Sendable {
         let (totalBytes, totalOverflow) = bytesPerRow.multipliedReportingOverflow(by: height)
         let targetType = type ?? UTType(filenameExtension: destinationURL.pathExtension) ?? .png
         switch (rowOverflow || totalOverflow || totalBytes <= 0, range.requiresFloat && layout == .rgba8, maximumStripBytes < bytesPerRow) {
-        case (true, _, _): throw .init(.unavailable(.bitmapContext(width: width, height: height)))
-        case (false, true, _): throw .init(.unmet(.parameters))
-        case (false, false, true): throw .init(.unmet(.capacity(bytesPerRow, limit: maximumStripBytes)))
+        case (true, _, _): throw .unavailable(.bitmapContext(width: width, height: height))
+        case (false, true, _): throw .unmet(.parameters)
+        case (false, false, true): throw .unmet(.capacity(bytesPerRow, limit: maximumStripBytes))
         default: ()
         }
         let sourceMetadata: CGImageMetadata? =
@@ -169,7 +169,7 @@ public enum ImageStreamExporter: Sendable {
                     cgImage, compressionQuality: compressionQuality, range: range, metadata: sourceMetadata, orientation: .up, optimizeColorForSharing: optimizeColorForSharing,
                     embedThumbnail: embedThumbnail, auxiliaryData: auxiliaryData
                 ) { CGImageSourceCreateWithURL(file as CFURL, nil) }
-            case nil: throw .init(.exportFailed(nil))
+            case nil: throw .exportFailed(nil)
             }
         }
     }
@@ -186,7 +186,7 @@ extension RasterRevision {
         try RenderingError.checkCancellation()
         return switch rendered {
         case let preview?: preview
-        case nil: throw .init(.renderFailed(nil))
+        case nil: throw .renderFailed(nil)
         }
     }
 
@@ -206,14 +206,14 @@ func withImageDestination(to url: URL, as type: UTType, count: Int, options: CFD
     try RenderingError.checkCancellation()
     switch (url.isFileURL, count > 0, supportedImageTypes.contains(type.identifier)) {
     case (true, true, true): ()
-    default: throw .init(.exportFailed(nil))
+    default: throw .exportFailed(nil)
     }
-    let staging = try RenderingError.bridging(as: RenderingError.Reason.exportFailed, { try manager.url(for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: url, create: true) })
+    let staging = try RenderingError.bridging(as: RenderingError.exportFailed, { try manager.url(for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: url, create: true) })
     defer { _ = Result { try manager.removeItem(at: staging) } }
     let file = staging.appending(path: url.lastPathComponent)
     switch CGImageDestinationCreateWithURL(file as CFURL, type.identifier as CFString, count, options) {
     case let destination?: try write(destination, file)
-    case nil: throw .init(.exportFailed(nil))
+    case nil: throw .exportFailed(nil)
     }
     try RenderingError.checkCancellation()
     let paths = (FilePath(file), FilePath(url))
@@ -223,10 +223,10 @@ func withImageDestination(to url: URL, as type: UTType, count: Int, options: CFD
             unsafe destination.withPlatformString { destinationPath in unsafe Darwin.rename(sourcePath, destinationPath) == 0 ? nil : Errno(rawValue: errno) }
         }
         switch error {
-        case let error?: throw .init(.exportFailed(error as NSError))
+        case let error?: throw .exportFailed(error as NSError)
         case nil: ()
         }
-    default: throw .init(.exportFailed(nil))
+    default: throw .exportFailed(nil)
     }
 }
 
@@ -243,7 +243,7 @@ extension CGImage {
                 auxiliaryData: auxiliaryData
             ) { CGImageSourceCreateWithData(encoded as Data as CFData, nil) }
             return encoded as Data
-        case nil: throw .init(.exportFailed(nil))
+        case nil: throw .exportFailed(nil)
         }
     }
 }
@@ -255,7 +255,7 @@ extension CGImageDestination {
     ) throws(RenderingError) {
         let hasGainMap = auxiliaryData[.hdrGainMap] != nil || auxiliaryData[.isoGainMap] != nil
         switch (range, hasGainMap) {
-        case (.sdr, true), (.isoHDR, true), (.isoGainMap, true): throw .init(.unmet(.gainRange))
+        case (.sdr, true), (.isoHDR, true), (.isoGainMap, true): throw .unmet(.gainRange)
         default: ()
         }
         let adjustedMetadata = metadata.flatMap(CGImageMetadataCreateMutableCopy).map { metadata in
@@ -287,18 +287,18 @@ extension CGImageDestination {
         case let source?:
             let index = CGImageSourceGetPrimaryImageIndex(source)
             switch auxiliaryImages.first(where: { kind, _ in CGImageSourceCopyAuxiliaryDataInfoAtIndex(source, index, kind.identifier) == nil }) {
-            case (let kind, _)?: throw .init(.auxiliaryDataRejected(kind))
+            case (let kind, _)?: throw .auxiliaryDataRejected(kind)
             case nil: ()
             }
         case nil where auxiliaryImages.isEmpty: ()
-        case nil: throw .init(.exportFailed(nil))
+        case nil: throw .exportFailed(nil)
         }
     }
 
     func finish() throws(RenderingError) {
         switch CGImageDestinationFinalize(self) {
         case true: ()
-        case false: throw .init(.exportFailed(nil))
+        case false: throw .exportFailed(nil)
         }
     }
 }

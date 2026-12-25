@@ -33,7 +33,7 @@ extension SessionRegistry {
         let opening: [String: AppleEventValue]? = parameters.isEmpty ? nil : parameters.merging(["direct": files]) { _, direct in direct }
         let clock = ContinuousClock()
         let expires = deadline.map { duration in clock.now.advanced(by: duration) }
-        let expired = deadline.map { duration in AutomationError(.pastReplyDeadline(duration)) }
+        let expired = deadline.map { duration in AutomationError.pastReplyDeadline(duration) }
         let lane = Mutex<AsyncStream<LaunchEvent>.Continuation?>(output)
         let emit = { @Sendable (event: LaunchEvent) in lane.withLock { active in _ = active?.yield(event) } }
         let finish = { @Sendable (replies: [LaunchEvent]) in
@@ -47,9 +47,9 @@ extension SessionRegistry {
         let work = { @Sendable () async -> [LaunchEvent] in
             let launched = await Result { () async throws(AutomationError) -> ApplicationSession? in
                 try AutomationError.checkCancellation()
-                let running = try AutomationError.catching(as: AutomationError.Reason.init) { () throws(ApplicationError) in try installation.runningInstances }
+                let running = try AutomationError.catching { try installation.runningInstances }
                 switch (newInstance, running.count) {
-                case (false, 2...): throw .init(.unmatched(SearchError(subject: "running process", reason: .ambiguous, candidates: running.map(\.process.rawValue).sorted())))
+                case (false, 2...): throw .unmatched(SearchError(subject: "running process", reason: .ambiguous, candidates: running.map(\.process.rawValue).sorted()))
                 case (_, _): ()
                 }
                 let before = Set(running.map(\.process))
@@ -57,7 +57,7 @@ extension SessionRegistry {
                 let creates: Bool = newInstance || running.isEmpty
                 let start = { () async throws(AutomationError) -> ApplicationSession? in
                     try AutomationError.checkCancellation()
-                    let instance = try await AutomationError.catching(as: AutomationError.Reason.init) { () async throws(ApplicationError) in
+                    let instance = try await AutomationError.catching {
                         try await installation.open(documents: opening.map { _ in [] } ?? documents) { configuration in
                             configuration.activates = activate
                             configuration.promptsUserIfNeeded = false
@@ -102,14 +102,14 @@ extension SessionRegistry {
                         step = (element.state ?? step.state, element.done)
                     }.first(where: \.done)?.state
                     let requested: Bool? = await !activate && created ? session.reveal() : nil
-                    let refusal: AutomationError.Reason? =
+                    let refusal: AutomationError? =
                         switch requested {
                         case let requested?: await instance.wait(for: \.isHidden, equals: false) ? nil : requested ? .readBack(.bool(true)) : .refused
                         case nil: nil
                         }
                     switch (Task.isCancelled, refusal) {
-                    case (true, _): throw .init(.cancelled)
-                    case (false, let reason?): emit(.failed(failure: AutomationError(reason)))
+                    case (true, _): throw .cancelled
+                    case (false, let reason?): emit(.failed(failure: reason))
                     case (false, nil): ()
                     }
                     let activated: Result<ApplicationSession.ActivationState, AutomationError>? =
@@ -142,14 +142,14 @@ extension SessionRegistry {
             case (.failure(let failure), _): [.failed(failure: failure)]
             case (.success(let session?), let arguments?):
                 await Task.race { () async -> [LaunchEvent] in
-                    let sent = await Result { () async throws(AutomationError) -> Result<AppleEventValue, AggregateError<ApplicationError>> in
+                    let sent = await Result { () async throws(AutomationError) -> Result<AppleEventValue, ApplicationError> in
                         let dictionary = try await self.scriptingDictionary(of: installation)
                         let left = expires.map { end in clock.now.duration(to: end) }
                         switch (left, expired) {
                         case (let left?, let expired?) where left <= .zero: throw expired
                         default: try AutomationError.checkCancellation()
                         }
-                        return await Result { () async throws(AggregateError<ApplicationError>) -> AppleEventValue in
+                        return await Result { () async throws(ApplicationError) -> AppleEventValue in
                             try await dictionary.send(
                                 .event(class: AEEventClass(kCoreEventClass), id: AEEventID(kAEOpenDocuments)), arguments: arguments,
                                 target: NSAppleEventDescriptor(processIdentifier: session.instance.process.pid), within: left)
@@ -158,7 +158,7 @@ extension SessionRegistry {
                     return switch sent {
                     case .failure(let failure): [.failed(failure: failure)]
                     case .success(.success(let reply)): [.opened(reply: reply)]
-                    case .success(.failure(let failures)): failures.errors.map { failure in .failed(failure: AutomationError(.event(failure))) }
+                    case .success(.failure(let failures)): failures.errors.map { failure in .failed(failure: AutomationError.event(failure)) }
                     }
                 } against: { () async -> Result<[LaunchEvent], Never>? in
                     await session.states().first { state in state.is(\.exited) || state.running?.prompting == true }.map { state in .success([.state(state: state)]) } ?? .success([])

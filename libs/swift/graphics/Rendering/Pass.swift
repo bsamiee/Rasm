@@ -1,4 +1,5 @@
 internal import Algorithms
+internal import Encoding
 public import Foundation
 @unsafe @preconcurrency public import Metal
 public import MetalFX
@@ -136,7 +137,7 @@ public struct Pass: Sendable {
         }
     }
 
-    public enum Binding: Hashable, Sendable {
+    @CaseDescription public enum Binding: Hashable, Sendable {
         case named(String)
         case buffer(Int)
         case texture(Int)

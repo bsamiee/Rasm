@@ -23,7 +23,7 @@ extension Environment {
         let boundary = Data((marker + "\0").utf8)
         return switch printed.range(of: boundary) {
         case let range?: variables(printed[range.upperBound...].split(separator: 0))
-        case nil: throw .init(.environmentMissing(shell: shell))
+        case nil: throw .environmentMissing(shell: shell)
         }
     }
 
@@ -45,10 +45,10 @@ extension Environment {
                 let status = unsafe getpwuid_r(uid, &record, buffer.baseAddress, buffer.count, &found)
                 return switch (status, unsafe found) {
                 case (0, .some): unsafe (String(cString: record.pw_name), String(cString: record.pw_dir), String(cString: record.pw_shell))
-                case (0, nil): throw .init(.userMissing(uid))
-                case (let status, _): throw .init(.system(Errno(rawValue: status)))
+                case (0, nil): throw .userMissing(uid)
+                case (let status, _): throw .system(Errno(rawValue: status))
                 }
             }
-        } catch where error.reason[case: \.system] == .outOfRange && capacity <= Int.max / 2 { return try account(of: uid, capacity: capacity * 2) }
+        } catch where error[case: \.system] == .outOfRange && capacity <= Int.max / 2 { return try account(of: uid, capacity: capacity * 2) }
     }
 }

@@ -82,7 +82,7 @@ extension ApplicationSession {
 
     private enum StepRun: Sendable {
         case finished(Result<ActionStep.StepOutcome, AutomationError>)
-        case interrupted(AutomationError.Reason)
+        case interrupted(AutomationError)
     }
 
     private struct BatchReport: Sendable {
@@ -101,11 +101,11 @@ extension ApplicationSession {
             Double(policy.resizeMargin)
         ]
         switch (limits.first(where: { value in !value.isFinite || value < 0 }), policy.through) {
-        case (let value?, _): throw .init(.invalidValue(.number(value)))
-        case (nil, .source): throw .init(.invalidValue(.text(InputRoute.Kind.source.rawValue)))
+        case (let value?, _): throw .invalidValue(.number(value))
+        case (nil, .source): throw .invalidValue(.text(InputRoute.Kind.source.rawValue))
         case (nil, _): ()
         }
-        let cancelled = AutomationError(.cancelled)
+        let cancelled = AutomationError.cancelled
         return try await acting.withLock(cancelled: cancelled) { [self] () async throws(AutomationError) -> PerformedAction in
             try await requireOpen()
             let observations = policy.observations
@@ -145,9 +145,9 @@ extension ApplicationSession {
                                             entry.map { outcome in
                                                 outcome.with { updated in
                                                     updated.restored = updated.restored.flatMap { error in
-                                                        switch error.reason {
+                                                        switch error {
                                                         case .frontKept: nil
-                                                        case .attempts(let failures): AutomationError.joined(failures.map { inner in inner.reason.is(\.frontKept) ? nil : inner })
+                                                        case .aggregate(let failures): AutomationError(failures.map { inner in inner.is(\.frontKept) ? nil : inner })
                                                         default: error
                                                         }
                                                     }
@@ -156,7 +156,7 @@ extension ApplicationSession {
                                         } : report.outcomes, state: await self.update(reconciling: false), diagnosis: report.diagnosis, released: report.released))
                         default: executed.0
                         }
-                    return (refreshed, executed.1, AutomationError.joined([executed.2, restored[case: \.failure]]))
+                    return (refreshed, executed.1, AutomationError([executed.2, restored[case: \.failure]]))
                 }
                 return try await observations.contains(.foreground)
                     ? self.foregroundGrant.holding(excluding: { application in application.processIdentifier == pid }, run) : (value: Result<_, Never>.success(run()), released: AutomationError?.none)
@@ -167,7 +167,7 @@ extension ApplicationSession {
                 case let observed?: observed.value
                 case nil: try await work()
                 }
-            let written = observed.map { monitored in monitored.written.mapError { error in AutomationError(.file(error)) } }
+            let written = observed.map { monitored in monitored.written.mapError { error in AutomationError.file(error) } }
             let (outcome, frames, unrestored) = hold.value.get()
             let acted = try outcome.get()
             let change = before.flatMap { baseline in
@@ -181,7 +181,7 @@ extension ApplicationSession {
                         let snapshot = try await Pasteboard(reading: observations.contains(.pasteboardText))
                         return switch snapshot.changeCount {
                         case change.after: snapshot
-                        case _: throw .init(.readBack(.number(Double(snapshot.changeCount))))
+                        case _: throw .readBack(.number(Double(snapshot.changeCount)))
                         }
                     }
                 case nil: nil
@@ -212,11 +212,11 @@ extension ApplicationSession {
                 let blocking: Bool =
                     switch (outcome, policy.batch, Task.isCancelled || stopping) {
                     case (_, _, true): true
-                    case (.failure(let failure), _, false) where failure.reason == .system(.noSuchProcess) || failure.reason == .cancelled: true
+                    case (.failure(let failure), _, false) where failure == .system(.noSuchProcess) || failure == .cancelled: true
                     case (.success(let evidence), _, false) where evidence.proof == .exit: true
                     case (.failure, .sequential, false): true
                     case (.success(let evidence), .sequential, false) where evidence.proof == .unanswered: true
-                    case (.success(let evidence), .sequential, false) where evidence.proof == .posted && evidence.tried.last?.failure.reason == .unansweredMayHaveRun: true
+                    case (.success(let evidence), .sequential, false) where evidence.proof == .posted && evidence.tried.last?.failure == .unansweredMayHaveRun: true
                     case (.failure, .independent, false), (.success, _, false): false
                     }
                 return batch.next(outcome, showing: batch.blockedBy == nil ? popUps() : batch.shown, blocking: blocking, at: indexed.offset)
@@ -278,7 +278,7 @@ extension ApplicationSession {
                         }
                         return try ran.get().with { taken in
                             taken.activation = returned[case: \.success].flatMap(\.self) ?? taken.activation
-                            taken.restored = AutomationError.joined([taken.restored, returned[case: \.failure], kept[case: \.failure]])
+                            taken.restored = AutomationError([taken.restored, returned[case: \.failure], kept[case: \.failure]])
                             taken.disturbed = kept[case: \.success] ?? []
                         }
                     })
@@ -293,7 +293,6 @@ extension ApplicationSession {
             case .finished(let result): return result
             case .interrupted(let reason):
                 group.cancelAll()
-                let interruption = AutomationError(reason)
                 let finished = await group.compactMap { run in
                     switch run {
                     case .finished(let result): result
@@ -305,14 +304,14 @@ extension ApplicationSession {
                     .success(
                         outcome.with { evidence in
                             evidence.proof = .exit
-                            evidence.tried.append(ActionStep.StepOutcome.Attempt(route: evidence.route?.kind ?? .accessibility, failure: interruption))
+                            evidence.tried.append(ActionStep.StepOutcome.Attempt(route: evidence.route?.kind ?? .accessibility, failure: reason))
                         })
-                case (.system(.noSuchProcess), .failure(let failure)) where failure.reason != .cancelled:
-                    .success(ActionStep.StepOutcome(proof: .exit, tried: [interruption, failure].map { failure in ActionStep.StepOutcome.Attempt(route: .accessibility, failure: failure) }))
-                case (.cancelled, let result?) where result[case: \.failure]?.reason != .cancelled: result
-                default: .failure(interruption)
+                case (.system(.noSuchProcess), .failure(let failure)) where failure != .cancelled:
+                    .success(ActionStep.StepOutcome(proof: .exit, tried: [reason, failure].map { failure in ActionStep.StepOutcome.Attempt(route: .accessibility, failure: failure) }))
+                case (.cancelled, let result?) where result[case: \.failure] != .cancelled: result
+                default: .failure(reason)
                 }
-            case nil: return .failure(.init(.cancelled))
+            case nil: return .failure(.cancelled)
             }
         }
     }

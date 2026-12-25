@@ -4,7 +4,7 @@ public import Foundation
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public struct SearchError: CustomNSError, EncodableCause, Equatable, LocalizedError {
+public struct SearchError: CustomNSError, Equatable, LocalizedError, RepresentativeError {
     public struct Limits: Equatable, Sendable {
         public let nearest: Int
         public let candidates: Int
@@ -76,16 +76,14 @@ public struct SearchError: CustomNSError, EncodableCause, Equatable, LocalizedEr
         }
     }
 
-    public func encode(to encoder: any Encoder) throws(EncodingError) { try encode(to: encoder, message: localizedDescription) }
-
-    public func encode(to encoder: any Encoder, message: String) throws(EncodingError) {
+    public func encode(to encoder: any Encoder) throws(any Error) {
         var fields = encoder.container(keyedBy: CodingKeys.self)
-        try fields.encodeField("SearchError", forKey: .tag)
-        try fields.encodeField(reason, forKey: .reason)
-        try fields.encodeField(subject, forKey: .subject)
-        try fields.encodeField(query, forKey: .query)
-        try fields.encodeField(candidates, forKey: .candidates)
-        try fields.encodeField(message, forKey: .message)
+        try fields.encode(Self.errorDomain, forKey: .tag)
+        try fields.encode(reason, forKey: .reason)
+        try fields.encode(subject, forKey: .subject)
+        try fields.encodeIfPresent(query, forKey: .query)
+        try fields.encode(candidates, forKey: .candidates)
+        try fields.encode(errorDescription, forKey: .message)
     }
 
     public static func single<Match>(

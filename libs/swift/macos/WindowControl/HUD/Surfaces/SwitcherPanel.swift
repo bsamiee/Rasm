@@ -203,7 +203,7 @@ private struct SwitcherThumbnailDemand: Equatable {
                                     switch captured {
                                     case .success(let frame) where request.accepts(frame.image, bounds: frame.bounds, children: frame.children): .captured(frame.image)
                                     case .failure(let error):
-                                        switch error.reason {
+                                        switch error {
                                         case .privacy: .noPermission
                                         default: CGPreflightScreenCaptureAccess() ? .noFrame : .noPermission
                                         }

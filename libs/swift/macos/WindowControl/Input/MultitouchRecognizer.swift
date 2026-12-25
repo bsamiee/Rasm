@@ -313,7 +313,7 @@ struct MultitouchStateMachine: Sendable {
 }
 
 struct MultitouchClient: Sendable {
-    var attachedDevices: @Sendable () throws(TrackpadError) -> [MultitouchDevice] = { () throws(TrackpadError) in throw TrackpadError(.unavailable) }
+    var attachedDevices: @Sendable () throws(TrackpadError) -> [MultitouchDevice] = { () throws(TrackpadError) in throw TrackpadError.unavailable }
     var startDevice: @Sendable (MultitouchDevice, @escaping @Sendable (MultitouchFrame) -> Void) throws(WindowControlError) -> @Sendable () -> Void = { _, _ in {} }
     var actuateHaptic: @Sendable (HapticActuation, MultitouchDevice) -> Void = { _, _ in }
     var windowDistanceAtCursor: @Sendable () -> Double? = { nil }
@@ -322,7 +322,7 @@ struct MultitouchClient: Sendable {
         Self(
             attachedDevices: MultitouchDevice.attached,
             startDevice: { device, handler throws(WindowControlError) in
-                try WindowControlError.catching(as: WindowControlError.Reason.trackpad) { () throws(TrackpadError) in
+                try WindowControlError.catching {
                     try device.subscribe { frame in handler(MultitouchFrame(deviceID: device.id, contacts: frame.contacts, timestamp: frame.timestamp, frameNumber: frame.number)) }.cancel
                 }
             },
@@ -475,10 +475,10 @@ final class MultitouchRecognizer: Sendable {
                 devices = Set(ordered.uniqued(on: \.id))
             case .failure(let failure) where builtInOnly && !previous.builtInTrackpadOnly:
                 retire(Set(state.streams.keys), from: &state)
-                throw .init(.trackpad(failure))
+                throw .trackpad(failure)
             case .failure(let failure):
                 state.streams.values.forEach { $0.session.update(state.policy) }
-                throw .init(.trackpad(failure))
+                throw .trackpad(failure)
             }
             retire(Set(state.streams.keys).subtracting(devices), from: &state)
             switch configured {
@@ -496,7 +496,7 @@ final class MultitouchRecognizer: Sendable {
                     return error
                 }
             }
-            try WindowControlError.joined(failures).map(Result<Void, WindowControlError>.failure)?.get()
+            try WindowControlError(failures).map(Result<Void, WindowControlError>.failure)?.get()
         }
     }
 

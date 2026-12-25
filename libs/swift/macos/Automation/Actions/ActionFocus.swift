@@ -4,6 +4,7 @@ internal import AsyncAlgorithms
 internal import CasePathsCore
 internal import Concurrency
 internal import CoreGraphics
+internal import Encoding
 internal import System
 internal import Tagged
 internal import WindowServer
@@ -94,7 +95,7 @@ extension ActionStep.Delivery {
                                 switch message {
                                 case .event(let event) where event.change.is(\.focused): .success(false)
                                 case .failure(let failure), .state(.failed(let failure)): .failure(failure)
-                                case .state(.exited): .failure(AutomationError(.system(.noSuchProcess)))
+                                case .state(.exited): .failure(AutomationError.system(.noSuchProcess))
                                 case .event, .state(.running), .observation: nil
                                 }
                             }, focusNotices.map { _ in Result<Bool, AutomationError>.success(false) }), windowNotices.map { _ in Result<Bool, AutomationError>.success(true) })
@@ -113,7 +114,7 @@ extension ActionStep.Delivery {
             }
         switch try await awaited ? true : focused(false) {
         case true: ()
-        case false: throw .init(.readBack(nil))
+        case false: throw .readBack(nil)
         }
     }
 }

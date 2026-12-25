@@ -39,7 +39,7 @@ struct EffectsOracleTests {
         let expected = rows.flatMap { row in columns.map { column in SIMD4(column, row, 101, 255) } }
         expectNoDifference(try target.raster(.rgba8).values, expected)
         let ambiguous = Pass(pipeline: pipeline, bindings: [.texture(0): .texture(target), key: .texture(source), .texture(input.index): .texture(source)])
-        await #expect(throws: RenderingError(.unmet(.argument(key)))) { _ = try await renderer.run([ambiguous]) }
+        await #expect(throws: RenderingError.unmet(.argument(key))) { _ = try await renderer.run([ambiguous]) }
     }
 
     @Test(.gpu) func drawsWithStageLocalAndSharedBufferSlots() async throws {

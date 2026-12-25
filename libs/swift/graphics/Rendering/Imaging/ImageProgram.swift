@@ -89,13 +89,13 @@ public struct ImageColorProgram: Sendable {
             let handles = try entries.map { name throws(RenderingError) -> any MTLFunctionHandle in
                 switch pipeline.functionHandle(withName: name) {
                 case let handle?: handle
-                case nil: throw .init(.functionNotFound([name]))
+                case nil: throw .functionNotFound([name])
                 }
             }
             table.setFunctions(handles, range: handles.indices)
             let order = functions.map { name in UInt32(entries.partitioningIndex { $0 >= name }) }
             return (pipeline, [.visibleFunctionTable(table), .value(UInt32(order.count)), .array(order)])
-        case nil: throw .init(.unavailable(.visibleFunctionTable))
+        case nil: throw .unavailable(.visibleFunctionTable)
         }
     }
 

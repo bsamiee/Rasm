@@ -195,14 +195,9 @@ package struct JSONLogHandler: LogHandler {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension EncodedError {
-    var diagnosticCauses: [Cause] {
-        causes(underlying: { node in
-            switch node.original {
-            case let failure as SubprocessError: [failure.underlyingError].compactMap(\.self)
-            default: node.bridged.underlyingErrors
-            }
-        })
+extension Error {
+    func loggedCauses(maximumDepth: Int = 2) -> [ErrorCause] {
+        causes(maximumDepth: maximumDepth) { error in (error as? SubprocessError).map { failure in [failure.underlyingError].compactMap(\.self) } ?? error.underlyingErrors }
     }
 }
 
@@ -239,13 +234,12 @@ extension LogEvent {
                 OTelAttribute.code.line.number: .stringConvertible(line)
             ] : [:]
         return error.map { error in
-            let nodes = EncodedError(error: error, maximumDepth: configuration.errorMaximumCauseDepth).diagnosticCauses
-            let causes = nodes.dropFirst().map { node in "Caused by \(node.bridged.domain) \(node.bridged.code): \(node.bridged.localizedDescription)" }
+            let logged = error.loggedCauses(maximumDepth: configuration.errorMaximumCauseDepth)
+            let causes = logged.dropFirst().map { cause in "Caused by \((cause.error as NSError).domain) \((cause.error as NSError).code): \(cause.message)" }
             let stack = causes + (level >= configuration.backtraceMinimumLevel ? backtraceDescriptions() : [])
             let exception: [String: Logging.Logger.MetadataValue?] = [
                 OTelAttribute.exception.type: .attributed(String(reflecting: type(of: error)), attributes: [LogPrivacy.public]),
-                OTelAttribute.exception.message: .attributed(
-                    type(of: error) is NSError.Type || error is any LocalizedError ? nodes[0].bridged.localizedDescription : String(describing: error), attributes: [LogPrivacy.public]),
+                OTelAttribute.exception.message: .attributed(logged[0].message, attributes: [LogPrivacy.public]),
                 OTelAttribute.exception.stacktrace: stack.isEmpty ? nil : .attributed(stack.joined(separator: "\n"), attributes: [LogPrivacy.public])
             ]
             return location.merging(exception.compactMapValues(\.self)) { _, stated in stated }

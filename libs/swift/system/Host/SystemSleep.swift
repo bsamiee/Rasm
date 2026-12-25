@@ -44,13 +44,13 @@ public struct SystemSleep: Equatable, Sendable {
                 switch timeout {
                 case nil: base
                 case let duration? where duration > .zero: base.merging([kIOPMAssertionTimeoutKey: duration / .seconds(1)]) { _, seconds in seconds }
-                case let duration?: throw .init(.outOfRange(.assertion(reason), duration / .seconds(1)))
+                case let duration?: throw .outOfRange(.assertion(reason), duration / .seconds(1))
                 }
             var created = IOPMAssertionID(kIOPMNullAssertionID)
             let status: IOReturn = unsafe IOPMAssertionCreateWithProperties(properties as CFDictionary, &created)
             switch status {
             case kIOReturnSuccess: id = created
-            default: throw HostError(.mach(.assertion(reason), MachStatus(status)))
+            default: throw HostError.mach(.assertion(reason), MachStatus(status))
             }
         }
 
@@ -124,10 +124,10 @@ public struct SystemSleep: Equatable, Sendable {
                     let action = response == .allow ? allow : veto
                     switch action?() {
                     case kIOReturnSuccess: state = .answered(response)
-                    case let status?: throw .init(.mach(response.query, MachStatus(status)))
-                    case nil: throw .init(.unsupported(response.query))
+                    case let status?: throw .mach(response.query, MachStatus(status))
+                    case nil: throw .unsupported(response.query)
                     }
-                case (.answered, _): throw .init(.unsupported(response.query))
+                case (.answered, _): throw .unsupported(response.query)
                 }
             }
         }
@@ -146,7 +146,7 @@ extension SystemSleep {
             let text = try Sysctl("kern.wakereason").string()
             return text.isEmpty ? nil : text
         } catch {
-            return switch error.reason {
+            return switch error {
             case .system(_, .noSuchFileOrDirectory): nil
             default: throw error
             }
@@ -168,12 +168,12 @@ extension SystemSleep {
 
     public static func request() throws(HostError) {
         switch IOPMFindPowerManagement(kIOMainPortDefault) {
-        case IO_OBJECT_NULL: throw HostError(.absent(.powerManagement))
+        case IO_OBJECT_NULL: throw HostError.absent(.powerManagement)
         case let connection:
             defer { _ = IOServiceClose(connection) }
             switch IOPMSleepSystem(connection) {
             case kIOReturnSuccess: ()
-            case let status: throw HostError(.mach(.sleepSystem, MachStatus(status)))
+            case let status: throw HostError.mach(.sleepSystem, MachStatus(status))
             }
         }
     }
@@ -186,17 +186,17 @@ extension SystemSleep {
     private static func parseAssertionsStatus(_ reply: Any) throws(HostError) -> Set<String> {
         switch reply as? [String: Int] {
         case let levels?: Set(levels.filter { assertion in assertion.value != kIOPMAssertionLevelOff }.keys)
-        case nil: throw HostError(.mistyped(.assertionsStatus, CFGetTypeID(reply as CFTypeRef)))
+        case nil: throw HostError.mistyped(.assertionsStatus, CFGetTypeID(reply as CFTypeRef))
         }
     }
 
     public static func assertions(of pid: pid_t) throws(HostError) -> [String: [String]] {
-        let process = try HostError.catching(as: HostError.system(.process(pid))) { () throws(Errno) in try ProcessInstance(of: pid) }
+        let process = try HostError.catching(ProcessInstance(of: pid)) { .system(.process(pid), $0) }
         return try assertions(of: process)
     }
 
     package static func assertions(of process: ProcessInstance) throws(HostError) -> [String: [String]] {
-        try process.read(exited: HostError(.system(.process(process.pid), .noSuchProcess))) { () throws(HostError) in
+        try process.read(exited: HostError.system(.process(process.pid), .noSuchProcess)) { () throws(HostError) in
             try parseAssertionsByProcess(unsafe readAssertions(.assertionsByProcess, IOPMCopyAssertionsByProcess), pid: process.pid)
         }
     }
@@ -207,19 +207,19 @@ extension SystemSleep {
         let reply = unsafe output?.takeRetainedValue()
         return switch (status, reply) {
         case (kIOReturnSuccess, let table?): table
-        case (kIOReturnSuccess, nil): throw HostError(.absent(query))
-        default: throw HostError(.mach(query, MachStatus(status)))
+        case (kIOReturnSuccess, nil): throw HostError.absent(query)
+        default: throw HostError.mach(query, MachStatus(status))
         }
     }
 
     private static func parseAssertionsByProcess(_ reply: Any, pid: pid_t) throws(HostError) -> [String: [String]] {
         switch reply as? [NSNumber: [[String: Any]]] {
-        case nil: throw HostError(.mistyped(.assertionsByProcess, CFGetTypeID(reply as CFTypeRef)))
+        case nil: throw HostError.mistyped(.assertionsByProcess, CFGetTypeID(reply as CFTypeRef))
         case let processes?:
             let held: [(type: String, name: String, level: Int)] = try (processes[NSNumber(value: pid)] ?? []).map { assertion throws(HostError) in
                 switch (assertion[kIOPMAssertionTypeKey], assertion[kIOPMAssertionNameKey], assertion[kIOPMAssertionLevelKey]) {
                 case (.some(let type as String), .some(let name as String), .some(let level as Int)): (type, name, level)
-                default: throw HostError(.mistyped(.assertionsByProcess, CFGetTypeID(assertion as CFTypeRef)))
+                default: throw HostError.mistyped(.assertionsByProcess, CFGetTypeID(assertion as CFTypeRef))
                 }
             }
             return Dictionary(grouping: held.filter { assertion in assertion.level == kIOPMAssertionLevelOn }, by: \.type).mapValues { assertions in Set(assertions.map(\.name)).sorted() }
@@ -252,7 +252,7 @@ extension SystemSleep {
                     }
                 }, &notifier)
             switch unsafe port {
-            case nil: throw .init(.absent(.systemPowerRegistration))
+            case nil: throw .absent(.systemPowerRegistration)
             case let port?:
                 unsafe IONotificationPortSetDispatchQueue(port, receiver.queue)
                 rootDomain = RootDomain(connection: connection)

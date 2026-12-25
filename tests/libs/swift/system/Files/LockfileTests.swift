@@ -19,13 +19,13 @@ private struct WorkError: Error, Equatable {}
     @Test func aLockLostDuringTheWorkEndsItAndTheOthersAreReleased() async throws {
         let folder = try TemporaryFolder.current.path
         let (kept, lost) = (folder.appending("kept.lock"), folder.appending("lost.lock"))
-        let failure = await #expect(throws: AggregateError<FileError>.self) {
+        let failure = await #expect(throws: FileError.self) {
             try await Lockfile.withLocks([Lockfile(kept), Lockfile(lost)], clock: ImmediateClock()) {
                 do { try lost.removeDirectory() } catch { Issue.record(error) }
                 _ = await AsyncStream<Never>.makeStream().stream.first { _ in true }
             }
         }
-        expectNoDifference(failure?.errors.map { error in error.reason[case: \.lockLost] }, [lost, lost])
+        expectNoDifference(failure?.errors.map { error in error[case: \.lockLost] }, [lost, lost])
         #expect(!FileManager.default.fileExists(atPath: kept.string))
     }
 
@@ -36,10 +36,10 @@ private struct WorkError: Error, Equatable {}
         try FileManager.default.createDirectory(at: lock, withIntermediateDirectories: false)
         try Data().write(to: inside)
         try FileManager.default.setAttributes([.modificationDate: Date.testEpoch.addingTimeInterval(-60)], ofItemAtPath: lock.path(percentEncoded: false))
-        let failure = await #expect(throws: AggregateError<FileError>.self) {
+        let failure = await #expect(throws: FileError.self) {
             try await Lockfile.withLocks([lock, first].map { file in Lockfile(file.filePath) }, wallClock: { .testEpoch }, { Issue.record("Entered a lock another process filled") })
         }
-        expectNoDifference(failure?.first.reason[case: \.system]?.0, .directoryNotEmpty)
+        expectNoDifference(failure?.errors.first?[case: \.system]?.0, .directoryNotEmpty)
         #expect(try FileManager.default.subpathsOfDirectory(atPath: folder.path(percentEncoded: false)).sorted() == ["state.lock", "state.lock/record"])
     }
 
@@ -48,10 +48,8 @@ private struct WorkError: Error, Equatable {}
         try FileManager.default.createDirectory(at: lock, withIntermediateDirectories: false)
         try FileManager.default.setAttributes([.modificationDate: Date.testEpoch], ofItemAtPath: lock.path(percentEncoded: false))
         let lockfile = Lockfile(lock.filePath, policy: .init(stale: .seconds(10)))
-        let taken = await Result { () async throws(AggregateError<FileError>) in
-            try await Lockfile.withLocks([lockfile], clock: TestClock(), wallClock: { .testEpoch.addingTimeInterval(age) }, {}).released == nil
-        }
-        expectNoDifference(taken[case: \.failure]?.errors.compactMap { error in error.reason[case: \.alreadyLocked] } ?? [], Array(repeating: lock.filePath, count: refusals))
+        let taken = await Result { () async throws(FileError) in try await Lockfile.withLocks([lockfile], clock: TestClock(), wallClock: { .testEpoch.addingTimeInterval(age) }, {}).released == nil }
+        expectNoDifference(taken[case: \.failure]?.errors.compactMap { error in error[case: \.alreadyLocked] } ?? [], Array(repeating: lock.filePath, count: refusals))
     }
 
     @Test func contendersHoldTheLockOneAtATimeAndMissNoRelease() async throws {

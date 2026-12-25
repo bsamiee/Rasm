@@ -85,18 +85,18 @@ public final class Connection<Method: RawRepresentable<String> & Hashable & Send
     ) async throws(BodyFailure) -> Value {
         let connection = Connection(timeout: timeout, clock: clock, failure: failure)
         async let _ = connection.exchangeFrames(lines, write: write, handler: handler)
-        defer { connection.finish(JSONRPCError(.closed)) }
+        defer { connection.finish(JSONRPCError.closed) }
         return try await withTaskCancellationHandler { () async throws(BodyFailure) in
             try await body(connection)
         } onCancel: {
-            connection.finish(JSONRPCError(.cancelled))
+            connection.finish(JSONRPCError.cancelled)
         }
     }
 
     public static func open<Value: Sendable>(
         to transport: Transport, timeout: Duration, clock: some Clock<Duration> & Sendable = ContinuousClock(), allowedUser: UserID? = nil, maxLineBytes: Int = .max,
         handler: @escaping @Sendable (_ method: String, _ params: JSONValue?) async throws(JSONRPCError) -> JSONValue = { method, _ throws(JSONRPCError) in
-            throw JSONRPCError(.refused(JSONRPCError.ErrorObject(code: JSONRPCError.ErrorObject.Code.methodNotFound, message: "Unsupported RPC method: \(method)")))
+            throw JSONRPCError.refused(JSONRPCError.ErrorObject(code: JSONRPCError.ErrorObject.Code.methodNotFound, message: "Unsupported RPC method: \(method)"))
         }, failure: @escaping @Sendable (JSONRPCError) -> Failure, _ body: @escaping @Sendable (Connection) async -> Value
     ) async throws(Failure) -> (status: TerminationStatus?, value: Value) {
         let opened = await Result { () async throws(JSONRPCError) in
@@ -110,7 +110,7 @@ public final class Connection<Method: RawRepresentable<String> & Hashable & Send
     public func waitUntilClosed() async -> Failure {
         switch await closed.outcome() {
         case .success(let ending)?: failure(ending)
-        case nil: failure(JSONRPCError(.cancelled))
+        case nil: failure(JSONRPCError.cancelled)
         }
     }
 
@@ -126,12 +126,12 @@ public final class Connection<Method: RawRepresentable<String> & Hashable & Send
             try register(.unary(reply), id: id)
             defer { state.withLock { state in state.calls[id] = nil } }
             return try await withinDeadline(sending: outgoing) { [decoder] () async throws(JSONRPCError) in
-                let line = try await reply.value(cancelled: JSONRPCError(.cancelled))
+                let line = try await reply.value(cancelled: JSONRPCError.cancelled)
                 let answer = try Self.decode(Message<Value, JSONRPCError.ErrorObject>.self, from: line, using: decoder)
                 return switch answer.body {
                 case .result(_, let value, .final): value
-                case .failure(_, let refusal): throw JSONRPCError(.refused(refusal))
-                case .result, .call: throw JSONRPCError(.unexpected(answer.body.frame))
+                case .failure(_, let refusal): throw JSONRPCError.refused(refusal)
+                case .result, .call: throw JSONRPCError.unexpected(answer.body.frame)
                 }
             }
         }
@@ -163,20 +163,20 @@ public final class Connection<Method: RawRepresentable<String> & Hashable & Send
         let (reply, acknowledge) = inbox.next(acknowledging: previous)
         let ack = try acknowledge ? control(.ack, id: id) : nil
         let read = await Result { () async throws(JSONRPCError) -> [Item]? in
-            let frame = try await withinDeadline(sending: ack) { () async throws(JSONRPCError) in try await reply.value(cancelled: JSONRPCError(.cancelled)) }
+            let frame = try await withinDeadline(sending: ack) { () async throws(JSONRPCError) in try await reply.value(cancelled: JSONRPCError.cancelled) }
             switch frame {
             case .chunk(let line):
                 let message = try Self.decode(Message<[Item], JSONRPCError.ErrorObject>.self, from: line, using: decoder)
                 return switch message.body {
                 case .result(_, let value, .chunk): value
-                case .failure, .result, .call: throw JSONRPCError(.unexpected(message.body.frame))
+                case .failure, .result, .call: throw JSONRPCError.unexpected(message.body.frame)
                 }
             case .terminal(let line):
                 let message = try Self.decode(Message<JSONValue, JSONRPCError.ErrorObject>.self, from: line, using: decoder)
                 return switch message.body {
                 case .result(_, .null, .final): nil
-                case .failure(_, let refusal): throw JSONRPCError(.refused(refusal))
-                case .result, .call: throw JSONRPCError(.unexpected(message.body.frame))
+                case .failure(_, let refusal): throw JSONRPCError.refused(refusal)
+                case .result, .call: throw JSONRPCError.unexpected(message.body.frame)
                 }
             case .failure(let failure): throw failure
             }
@@ -208,7 +208,7 @@ public final class Connection<Method: RawRepresentable<String> & Hashable & Send
     private func interrupt(_ id: JSONValue) async {
         switch state.withLock({ held in held.calls.removeValue(forKey: id) }) {
         case let removed?:
-            removed.finish(JSONRPCError(.cancelled))
+            removed.finish(JSONRPCError.cancelled)
             await withTaskCancellationShield { _ = await Result { () async throws(JSONRPCError) in try await withinDeadline(sending: control(.interrupt, id: id)) {} } }
         case nil: ()
         }
@@ -240,7 +240,7 @@ public final class Connection<Method: RawRepresentable<String> & Hashable & Send
                     return switch message.body {
                     case .call(nil, _, let params?): params
                     case .call(nil, _, nil): try Self.decode(Value.self, from: Data("null".utf8), using: decoder)
-                    case .call, .result, .failure: throw JSONRPCError(.unexpected(message.body.frame))
+                    case .call, .result, .failure: throw JSONRPCError.unexpected(message.body.frame)
                     }
                 }
                 value.yield(decoded.mapError(failure))
@@ -283,9 +283,7 @@ public final class Connection<Method: RawRepresentable<String> & Hashable & Send
         await outgoing.forEach { item in
             switch state.withLock({ held in held.closed == nil ? item.begin() : nil }) {
             case let data?:
-                switch await Result(catching: { () async throws(JSONRPCError) in
-                    try await JSONRPCError.catching(as: { (failure: WriteFailure) in JSONRPCError.reason(classifying: failure) }, { () async throws(WriteFailure) in try await write(data) })
-                }) {
+                switch await Result(catching: { () async throws(JSONRPCError) in try await JSONRPCError.catching { try await write(data) } }) {
                 case .success:
                     item.finish()
                     item.receipt.resolve()
@@ -312,7 +310,7 @@ public final class Connection<Method: RawRepresentable<String> & Hashable & Send
             }
             let ending: JSONRPCError =
                 switch read {
-                case .success: JSONRPCError(Task.isCancelled ? .cancelled : .closed)
+                case .success: Task.isCancelled ? .cancelled : .closed
                 case .failure(let failure): failure
                 }
             finish(ending)
@@ -336,7 +334,7 @@ public final class Connection<Method: RawRepresentable<String> & Hashable & Send
             switch message.body {
             case .call(let id?, let method, let params) where !isClosed: return (id, method, params)
             case .failure(_, let error):
-                finish(JSONRPCError(.refused(error)))
+                finish(JSONRPCError.refused(error))
                 return nil
             case .call, .result: return nil
             }
@@ -361,7 +359,7 @@ public final class Connection<Method: RawRepresentable<String> & Hashable & Send
         let reply: Message<JSONValue, JSONRPCError.ErrorObject> =
             switch await Result(catching: { () async throws(JSONRPCError) in try await handler(request.method, request.params) }) {
             case .success(let value): Message(.result(id: request.id, value: value, delivery: .final))
-            case .failure(let failure): Message(.failure(id: request.id, error: failure.reason[case: \.refused] ?? Self.internalError))
+            case .failure(let failure): Message(.failure(id: request.id, error: failure[case: \.refused] ?? Self.internalError))
             }
         switch await Result(catching: { () async throws(JSONRPCError) in try await send(encode(reply)) }) {
         case .failure(let failure) where !Task.isCancelled: finish(failure)
@@ -387,7 +385,7 @@ public final class Connection<Method: RawRepresentable<String> & Hashable & Send
         }
         return switch received {
         case let value?: value
-        case nil: throw JSONRPCError(.timedOut(timeout))
+        case nil: throw JSONRPCError.timedOut(timeout)
         }
     }
 
@@ -407,10 +405,10 @@ public final class Connection<Method: RawRepresentable<String> & Hashable & Send
             defer { _ = state.withLock { held in held.writes.removeValue(forKey: id) } }
             try await withTaskCancellationHandler { () async throws(JSONRPCError) in
                 await outgoing.send(item)
-                try await item.receipt.value(cancelled: JSONRPCError(.cancelled))
+                try await item.receipt.value(cancelled: JSONRPCError.cancelled)
             } onCancel: {
                 switch item.finish() {
-                case .writing: self.finish(JSONRPCError(.cancelled))
+                case .writing: self.finish(JSONRPCError.cancelled)
                 case .queued, .finished: ()
                 }
             }

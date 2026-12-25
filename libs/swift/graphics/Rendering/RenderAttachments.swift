@@ -24,7 +24,7 @@ struct RenderAttachments: Sendable {
             switch attachment.texture {
             case nil:
                 switch attachment.storeAction {
-                case .multisampleResolve, .storeAndMultisampleResolve: throw .init(.unmet(.requiredInput))
+                case .multisampleResolve, .storeAndMultisampleResolve: throw .unmet(.requiredInput)
                 default: return []
                 }
             case let source?:
@@ -46,8 +46,8 @@ struct RenderAttachments: Sendable {
                     try RenderingError.require(max(1, target.width >> attachment.resolveLevel) == width && max(1, target.height >> attachment.resolveLevel) == height, .matchingExtent)
                     try RenderingError.require(!StorageIdentity.overlaps(sourceUse.storageRegions, targetUse.storageRegions), .disjointStorage)
                     return [sourceUse, targetUse]
-                case (.multisampleResolve, nil), (.storeAndMultisampleResolve, nil): throw .init(.unmet(.requiredInput))
-                case (.unknown, _): throw .init(.unmet(.parameters))
+                case (.multisampleResolve, nil), (.storeAndMultisampleResolve, nil): throw .unmet(.requiredInput)
+                case (.unknown, _): throw .unmet(.parameters)
                 default: return [sourceUse]
                 }
             }
