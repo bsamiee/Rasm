@@ -1,5 +1,5 @@
 import { SearchError } from '@rasm/search/errors';
-import { Query } from '@rasm/search/query';
+import { SearchMatcher } from '@rasm/search/matcher';
 import { Array, Cache, Context, Data, Duration, Effect, Equal, Exit, Function, Hash, Layer, Number, Option, Order, Record, Schema, SchemaGetter, Struct } from 'effect';
 import { Digest } from 'effect/crypto';
 import { Buffer, shape, Variation } from 'harfbuzzjs';
@@ -98,7 +98,7 @@ class Face extends Schema.Class<Face, { readonly brand: unique symbol }>('Face')
             }),
         );
         const rows = members.flatMap((member) => [member.base, ...member.namedInstances].map((row) => ({ ...row, member })));
-        const named = Option.flatMap(selection, (wanted) => Array.findFirst(rows, (row) => Array.containsWith(Query.default.equivalence)(row.keys, wanted)));
+        const named = Option.flatMap(selection, (wanted) => Array.findFirst(rows, (row) => Array.containsWith(SearchMatcher.default.equivalence)(row.keys, wanted)));
         const generated = selection.pipe(
             Option.flatMap(decodeGenerated),
             Option.flatMap(({ prefix, variations }) =>

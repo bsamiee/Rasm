@@ -5,7 +5,7 @@ import { Element } from '@rasm/macos-automation/interface/element';
 import type { InterfaceMap } from '@rasm/macos-automation/interface/map.node';
 import type { InterfaceTree } from '@rasm/macos-automation/interface/tree';
 import { SearchError } from '@rasm/search/errors';
-import { Query } from '@rasm/search/query';
+import { SearchMatcher } from '@rasm/search/matcher';
 import { Array, Context, Data, DateTime, flow, Function, HashMap, HashSet, Match, Number, Option, Order, pipe, Predicate, Record, Result, Schema, String, Struct, UndefinedOr } from 'effect';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -163,7 +163,7 @@ class InterfaceIndex extends Data.Class<{
         const beneath = under(above);
         const openers = this.nodes.filter(InterfaceIndex.isMenuOpener).filter((node) => beneath(node.above));
         return pipe(
-            [(name: string) => Query.default.equivalence(name, segment), Query.default.containsWords(segment)],
+            [(name: string) => SearchMatcher.default.equivalence(name, segment), SearchMatcher.default.containsWords(segment)],
             Array.findFirst((test) =>
                 Option.liftPredicate(
                     openers.filter((each) => Option.exists(each.name, test)),
@@ -185,17 +185,10 @@ class InterfaceIndex extends Data.Class<{
     find({ query, kind, among }: { readonly query: string; readonly kind: Option.Option<(typeof Element.cases.control.Type)['kind']>; readonly among: Option.Option<readonly Node[]> }) {
         const { last, descends } = split(query);
         const kept = Option.getOrElse(among, () => [...this.nodes, ...this.recall()]).filter((each) => descends(each.above) && (Option.isNone(kind) || (each.element._tag === 'control' && Option.contains(kind, each.element.kind))));
-        const index = Query.default.index(kept, texts);
-        const ranked = index.rank(last);
+        const ranked = rankNodes(kept, last);
         const folded = last.toLocaleLowerCase();
-        const anchored = new Set(
-            index
-                .matches(last)
-                .filter(({ name, ranges }) => Option.exists(name, (text) => ranges.some(([start]) => !WORD.test(text[start - 1] ?? ''))))
-                .map(Struct.get('item')),
-        );
-        const tiers = [Query.default.containsWords(last), (text: string) => text.toLocaleLowerCase().includes(folded)].map((test) => ranked.filter((each) => texts(each).some(test)));
-        const chosen = Option.getOrElse(Array.findFirst(tiers, Array.isReadonlyArrayNonEmpty), () => ranked.filter((each) => anchored.has(each)));
+        const holding = [SearchMatcher.default.containsWords(last), (text: string) => text.toLocaleLowerCase().includes(folded)].map((test) => ranked.filter(({ item }) => texts(item).some(test)));
+        const chosen = Option.getOrElse(Array.findFirst(holding, Array.isReadonlyArrayNonEmpty), () => ranked.filter(({ item, ranges }) => texts(item).some((text, at) => ranges('text', at).some(([start]) => !WORD.test(text[start - 1] ?? ''))))).map(Struct.get('item'));
         return Array.sortWith(chosen, ({ live }) => live, Order.flip(Order.Boolean));
     }
 
@@ -232,7 +225,7 @@ class InterfaceIndex extends Data.Class<{
             onNone: () => Result.orElse(seek(false), (error) => (Predicate.isTagged(error, 'SearchError') && error.reason._tag === 'Ambiguous' ? Result.fail(error) : seek(true))),
             onSome: (found) => {
                 const given = `${at}`;
-                return Array.match(withoutOpenedMenus(this.nodes.filter(({ path }) => Option.exists(path, (title) => Query.default.equivalence(title, given)))), {
+                return Array.match(withoutOpenedMenus(this.nodes.filter(({ path }) => Option.exists(path, (title) => SearchMatcher.default.equivalence(title, given)))), {
                     onNonEmpty: (matching) => (Predicate.isTupleOf(matching, 1) ? Result.succeed(matching[0]) : seek(false)),
                     onEmpty: () => {
                         const lost = !found.live && Option.contains(found.path, given) && Result.isFailure(this.openers(found));
@@ -295,17 +288,17 @@ class InterfaceIndex extends Data.Class<{
         const pools: readonly (readonly Node[])[] = recalling ? [nodes, this.recall()] : [nodes];
         const miss = (candidates: readonly Node[], reason: SearchError['reason']['_tag'] = 'Missing') =>
             SearchError.of({ reason: { _tag: reason }, subject: 'control, option, or container', query: Option.some(at), candidates: candidates.flatMap((node) => (node.live ? [[node.element.ref, ...Option.toArray(node.path)].join(' ')] : Option.toArray(node.token))) });
-        return Array.findFirst(Array.cartesian(pools, [(name: string) => Query.default.equivalence(name, last), Query.default.containsWords(last)]), ([pool, test]) =>
+        return Array.findFirst(Array.cartesian(pools, [(name: string) => SearchMatcher.default.equivalence(name, last), SearchMatcher.default.containsWords(last)]), ([pool, test]) =>
             Option.liftPredicate(
                 pool.filter((each) => Option.exists(each.name, test) && descends(each.above)),
                 Array.isReadonlyArrayNonEmpty,
             ),
         ).pipe(
             Option.getOrElse((): readonly Node[] => [
-                ...new Set(nodes.filter(({ element, above }) => element._tag === 'control' && element.section !== undefined && Query.default.equivalence(element.section, last) && descends(Array.dropRight(above, 1))).flatMap(({ containers }) => Option.toArray(this.get(Array.lastNonEmpty(containers).ref)))),
+                ...new Set(nodes.filter(({ element, above }) => element._tag === 'control' && element.section !== undefined && SearchMatcher.default.equivalence(element.section, last) && descends(Array.dropRight(above, 1))).flatMap(({ containers }) => Option.toArray(this.get(Array.lastNonEmpty(containers).ref)))),
             ]),
             Array.match({
-                onEmpty: () => Result.fail(miss(Query.default.index(pools.flat(), ({ name }) => Option.toArray(name)).rank(last))),
+                onEmpty: () => Result.fail(miss(rankNames(pools.flat(), last).map(Struct.get('item')))),
                 onNonEmpty: (several) =>
                     Result.map(
                         Result.liftPredicate(withoutOpenedMenus(several), Predicate.isTupleOf(1), (many) => miss(many, 'Ambiguous')),
@@ -422,9 +415,9 @@ const inMenu = ({ containers }: Node) => InterfaceIndex.Kinds.menu(Array.lastNon
 
 const label = flow(Option.fromUndefinedOr<string | undefined>, Option.map(flow(String.replaceAll(/\s+/gv, ' '), String.trim, String.replace(/ ?[:：]$/v, ''))), Option.filter(String.isNonEmpty));
 const trace = (above: readonly string[], name: Option.Option<string>) => ({ above, name, path: Option.map(Option.liftPredicate([...above, ...Option.toArray(name)], Array.isReadonlyArrayNonEmpty), Array.join(' > ')) }) as const;
-const sameLast = (trail: readonly string[], title: Option.Option<string>) => Option.exists(Option.all([title, Array.last(trail)]), ([text, previous]) => Query.default.equivalence(previous, text));
+const sameLast = (trail: readonly string[], title: Option.Option<string>) => Option.exists(Option.all([title, Array.last(trail)]), ([text, previous]) => SearchMatcher.default.equivalence(previous, text));
 const under = (segments: readonly string[]) => {
-    const tests = segments.map((segment) => Query.default.containsWords(segment));
+    const tests = segments.map((segment) => SearchMatcher.default.containsWords(segment));
     return (above: readonly string[]) => Array.isReadonlyArrayEmpty(above.reduce((left, held) => (Option.exists(Array.head(left), (test) => test(held)) ? Array.drop(left, 1) : left), tests));
 };
 const split = (at: string) => {
@@ -454,6 +447,8 @@ const texts = (each: Node) => [
         Match.orElse(Array.empty<string>),
     ),
 ];
+const rankNodes = SearchMatcher.default.rank({ fields: { text: { value: texts, initials: false } } });
+const rankNames = SearchMatcher.default.rank({ fields: { name: { value: ({ name }: Node) => Option.toArray(name), initials: false } } });
 
 // --- [NODES]
 

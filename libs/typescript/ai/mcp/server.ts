@@ -2,7 +2,7 @@ import { ATTR_ERROR_TYPE, ATTR_RPC_METHOD, ATTR_RPC_STATUS_CODE, ATTR_RPC_SYSTEM
 import { RPC_SYSTEM_NAME_VALUE_JSONRPC } from '@opentelemetry/semantic-conventions/incubating';
 import { Column } from '@rasm/database/schema/column';
 import { OriginPolicy } from '@rasm/http/policy/origin';
-import { Query } from '@rasm/search/query';
+import { SearchMatcher } from '@rasm/search/matcher';
 import { Operation } from '@rasm/telemetry/metrics/operation';
 import { Array, Boolean, Cause, Context, Deferred, Duration, Effect, Exit, Fiber, FiberSet, Formatter, Function, Layer, Match, Number, Option, Order, RcMap, Record, Redacted, Ref, Result, Schema, type Scope, Stream, Struct, SubscriptionRef, Tuple, TxRef, TxSubscriptionRef, UndefinedOr } from 'effect';
 import { McpProtocol, McpSchema, McpServer } from 'effect/ai';
@@ -130,11 +130,12 @@ const orInternalError = Effect.mapError(({ message }: Error) => McpSchema.Intern
 // --- [MIDDLEWARE]
 
 const handleMiddleware = McpServer.middleware<{ provides: ServerHandle }>()((effect) => Effect.provideService(effect, ServerHandle, handleState));
+const rankValues = SearchMatcher.default.rank({ fields: { value: { value: Function.identity<string> } } });
 const rankCompletions =
     <C, R>(complete: (input: string, context: C) => Effect.Effect<McpSchema.CompleteResult, McpSchema.InternalError, R>) =>
     (input: string, context: C) =>
         Effect.map(complete(input, context), ({ completion: { values }, ...rest }) => {
-            const ordered = Query.default.index(values, Array.of).rank(input);
+            const ordered = rankValues(values, input).map(Struct.get('item'));
             return McpSchema.CompleteResult.make({ ...rest, completion: { values: ordered, total: ordered.length } });
         });
 

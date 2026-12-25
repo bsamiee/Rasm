@@ -1,4 +1,4 @@
-import { Query } from '@rasm/search/query';
+import { SearchMatcher } from '@rasm/search/matcher';
 import { localize } from '@rasm/web-extension/localize';
 import { openPort } from '@rasm/web-extension/open-port';
 import { Alt } from '@rasm/web-media/view/alt';
@@ -105,8 +105,7 @@ const PortSubscription = Subscription.make('varaq-port', Stream.unwrap(VaraqPort
 
 // --- [SEARCH]
 
-const indexOf = Function.memoize(Rank.index);
-const searchModel = (m: (typeof Model)['Type']) => Rank.query(indexOf(m.pool), m.query);
+const searchModel = (m: (typeof Model)['Type']) => Rank.search(m.pool, m.query);
 const targetOf = Rank.Entry.match({ Open: ({ tab }) => Message.Target.cases.Tab.make({ tabId: tab.id, windowId: tab.windowId }), Closed: ({ closed }) => Message.Target.cases.Closed.make({ sessionId: closed.sessionId }) });
 const splitIdOf = Rank.Entry.match({ Open: ({ tab }) => tab.splitViewId, Closed: () => Rank.SPLIT_VIEW_ID_NONE });
 const urlOf = Rank.Entry.match({ Open: ({ tab }) => tab.url, Closed: ({ closed }) => closed.url });
@@ -123,7 +122,7 @@ const initSession = Match.type<typeof Message.Phase.Type>().pipe(
 // --- [STRIP]
 
 const slotsFor = (mode: typeof Message.Mode.Type, w: number): number => (mode === 'popup' ? STRIP.popupSlots : FocusStrip.slotsFor({ availableWidth: w, heroWidth: STRIP.heroWidth, neighborScale: STRIP.neighborScale, padding: STRIP.padding, gap: STRIP.outerGap, bounds: STRIP.bounds }));
-const reduceStrip = (m: (typeof Model)['Type'], action: typeof FocusStrip.Action.Type, wrap = true) => FocusStrip.reduce(m.strip, action, { ids: searchModel(m).map(({ entry }) => Rank.entryKey(entry)), slots: slotsFor(m.mode, m.stripWidth), mode: 'spatial-anchor', wrap });
+const reduceStrip = (m: (typeof Model)['Type'], action: typeof FocusStrip.Action.Type, wrap = true) => FocusStrip.reduce(m.strip, action, { ids: searchModel(m).map(({ item }) => Rank.entryKey(item)), slots: slotsFor(m.mode, m.stripWidth), mode: 'spatial-anchor', wrap });
 
 const scrollIfPopup = (mode: typeof Message.Mode.Type, activeId: Option.Option<string>) => (mode === 'popup' ? Option.match(activeId, { onNone: () => [], onSome: (key) => [HtmlCommand.ScrollIntoView.make({ ref: CardRef.at(key), options: { block: 'nearest', inline: 'nearest' } }).pipe(Command.asNoop)] }) : []);
 
@@ -209,8 +208,8 @@ const VaraqSwitcher = Html.component({ name: 'VaraqSwitcher', props: Schema.Stru
         const cancel = (reason: 'escape' | 'blur') => $.evolve({ session: stepSession($.model.session, reason === 'escape' ? KeyboardSession.Event.cases.Escaped.make({}) : KeyboardSession.Event.cases.Blurred.make({})), actions: Option.none() }).run(send(Message.ViewOut.cases.Cancel.make({})), ...closeCmd);
         const findEntry = (key: Option.Option<string>) =>
             key.pipe(
-                Option.flatMap((wanted) => Array.findFirst(searchModel($.model), ({ entry }) => Rank.entryKey(entry) === wanted)),
-                Option.map(({ entry }) => entry),
+                Option.flatMap((wanted) => Array.findFirst(searchModel($.model), ({ item }) => Rank.entryKey(item) === wanted)),
+                Option.map(({ item }) => item),
             );
         const commitWith = (entry: Option.Option<typeof Rank.Entry.Type>, session: typeof KeyboardSession.State.Type) => Option.match(entry, { onNone: () => cancel('escape'), onSome: (selected) => $.evolve({ session }).run(send(Message.ViewOut.cases.Commit.make({ target: targetOf(selected) })), ...closeCmd) });
         const commit = (entry: Option.Option<typeof Rank.Entry.Type>, reason: 'enter' | 'click') => commitWith(entry, stepSession($.model.session, KeyboardSession.Event.cases.Committed.make({ reason })));
@@ -223,7 +222,7 @@ const VaraqSwitcher = Html.component({ name: 'VaraqSwitcher', props: Schema.Stru
             const latched = stepSession($.model.session, KeyboardSession.Event.cases.LatchedExplicitly.make({}));
             const session = stepSession(latched, KeyboardSession.Event.cases.QueryChanged.make({ query }));
             const next = { ...$.model, query, session };
-            const strip = reduceStrip(next, FocusStrip.Action.Synced({ activeId: Option.getOrUndefined(Array.head(searchModel(next).map(({ entry }) => Rank.entryKey(entry)))) }));
+            const strip = reduceStrip(next, FocusStrip.Action.Synced({ activeId: searchModel(next).map(({ item }) => Rank.entryKey(item))[0] }));
             return $.evolve({ strip, query, session }).run(...(KeyboardSession.State.guards.Latched($.model.session) ? [] : [send(Message.ViewOut.cases.Latched.make({}))]), ...(focus ? [focusQuery] : []), ...scrollIfPopup($.model.mode, strip.activeId));
         };
         const closeActions = () => $.evolve({ actions: Option.none() });
@@ -277,7 +276,7 @@ const VaraqSwitcher = Html.component({ name: 'VaraqSwitcher', props: Schema.Stru
                 const strip = reduceStrip($.model, action, false);
                 return $.evolve({ strip }).run(...scrollIfPopup($.model.mode, strip.activeId));
             },
-            Jumped: ({ ordinal }) => Option.match(Array.get(searchModel($.model), ordinal - 1), { onNone: () => $.model, onSome: ({ entry }) => commit(Option.some(entry), 'enter') }),
+            Jumped: ({ ordinal }) => Option.match(Array.get(searchModel($.model), ordinal - 1), { onNone: () => $.model, onSome: ({ item }) => commit(Option.some(item), 'enter') }),
             SessionEvent: ({ event }) => applySession(event),
             QueryEdited: ({ query }) => setQuery(query, false),
             TypedChar: ({ char }) => setQuery(`${$.model.query}${char}`, true),
@@ -302,13 +301,13 @@ const VaraqSwitcher = Html.component({ name: 'VaraqSwitcher', props: Schema.Stru
         const overlay = model.mode === 'overlay';
         const actionsOpen = Option.isSome(model.actions);
         const results = searchModel(model);
-        const keyOf = ({ entry }: (typeof results)[number]) => Rank.entryKey(entry);
+        const keyOf = ({ item }: (typeof results)[number]) => Rank.entryKey(item);
         const activeIndex = Option.flatMap(model.strip.activeId, (k) => Array.findFirstIndex(results, (r) => keyOf(r) === k)).pipe(Option.getOrElse(() => 0));
         const activeResult = Array.get(results, activeIndex);
-        const splitAt = (i: number) => Option.match(Array.get(results, i), { onNone: () => Rank.SPLIT_VIEW_ID_NONE, onSome: ({ entry }) => splitIdOf(entry) });
+        const splitAt = (i: number) => Option.match(Array.get(results, i), { onNone: () => Rank.SPLIT_VIEW_ID_NONE, onSome: ({ item }) => splitIdOf(item) });
         const placed = FocusStrip.place(FocusStrip.Layout.make({ ...STRIP, mode: 'spatial-anchor', slots: slotsFor(model.mode, model.stripWidth) }), { count: results.length, active: activeIndex, window: model.strip.window, rtl, coupled: (l, r) => splitAt(l) !== Rank.SPLIT_VIEW_ID_NONE && splitAt(l) === splitAt(r) });
         const visible = Array.filterMap(placed.items, (item) => Result.fromOption(Array.get(results, item.index), Function.constVoid).pipe(Result.map((result) => ({ ...item, result }))));
-        const hi = (text: string, spans: readonly (readonly [number, number])[]) => Query.segments(text, spans).map(({ text: part, matched }, i) => (matched ? h.mark.key(`${i}`).class('match').children(part) : part));
+        const hi = (text: string, spans: readonly (readonly [number, number])[]) => SearchMatcher.segments(text, spans).map(({ text: part, matched }, i) => (matched ? h.mark.key(`${i}`).class('match').children(part) : part));
         const tag = (text: string) => h.span.class('telemetry-tag').children(text);
         const hidden = (cls: string) => h.div.attrs({ class: cls, ...HIDDEN });
         const glyph = (cls: string, label?: string) => h.span.attrs({ class: `glyph-mask ${cls}`, ...(label === undefined ? HIDDEN : { 'aria-label': label }) });
@@ -321,7 +320,7 @@ const VaraqSwitcher = Html.component({ name: 'VaraqSwitcher', props: Schema.Stru
                 .children(h.span.children((edge === 'prev') === rtl ? `${count} ›` : `‹ ${count}`));
         const cards = visible.map(({ result, x, scale, active }) => {
             const key = keyOf(result);
-            const meta = Rank.Entry.match(result.entry, { Closed: ({ closed: { title, url, host } }) => ({ title, url, host, pinned: false, audible: false, muted: false, asleep: false, groupColor: undefined }), Open: ({ tab }) => tab });
+            const meta = Rank.Entry.match(result.item, { Closed: ({ closed: { title, url, host } }) => ({ title, url, host, pinned: false, audible: false, muted: false, asleep: false, groupColor: undefined }), Open: ({ tab }) => tab });
             const icons = h.span
                 .class('scrim-icons')
                 .children(
@@ -332,7 +331,7 @@ const VaraqSwitcher = Html.component({ name: 'VaraqSwitcher', props: Schema.Stru
                 );
             const thumb = Option.match(Record.get(model.thumbs, meta.url), { onNone: () => hidden('shot'), onSome: (blob) => h.div.class('shot').children(BitmapCanvas(h, { key: `bmp-${key}`, props: { source: blob, subject: meta.url, alt: DECORATIVE_ALT } })) });
             const audio = meta.audible || meta.muted ? h.span.attrs({ class: 'badge-audio', 'aria-label': msg(meta.muted ? 'muted' : 'audible') }).children(glyph(meta.muted ? 'muted-glyph' : 'audio-glyph')) : undefined;
-            const scrim = h.div.class('scrim').children(icons, h.div.class('scrim-text').children(h.span.class('card-title').children(hi(meta.title, result.spans.title)), h.span.class('card-meta').children(hi(meta.host, result.spans.host))));
+            const scrim = h.div.class('scrim').children(icons, h.div.class('scrim-text').children(h.span.class('card-title').children(hi(meta.title, result.ranges('title'))), h.span.class('card-meta').children(hi(meta.host, result.ranges('host')))));
             return h.div
                 .key(key)
                 .ref(CardRef.at(key))
@@ -344,8 +343,8 @@ const VaraqSwitcher = Html.component({ name: 'VaraqSwitcher', props: Schema.Stru
         });
         const telemetry = Option.match(activeResult, {
             onNone: Array.empty,
-            onSome: ({ entry }) =>
-                Rank.Entry.match(entry, {
+            onSome: ({ item }) =>
+                Rank.Entry.match(item, {
                     Closed: ({ closed }) => [tag(msg('recently_closed')), sep, h.span.class('telemetry-host').children(closed.host), sep],
                     Open: ({ tab, duplicateCount, otherWindow }) => [
                         ...(otherWindow ? [tag('W2')] : []),
@@ -386,9 +385,9 @@ const VaraqSwitcher = Html.component({ name: 'VaraqSwitcher', props: Schema.Stru
                         value: null,
                         items: Option.match(activeResult, {
                             onNone: Array.empty,
-                            onSome: ({ entry }) => {
+                            onSome: ({ item }) => {
                                 const act = (value: typeof ActionId.Type, labelKey: keyof typeof messages) => ({ value, label: msg(labelKey) });
-                                return Rank.Entry.match(entry, {
+                                return Rank.Entry.match(item, {
                                     Closed: () => [act('restore', 'action_restore'), act('copy', 'action_copy_url')],
                                     Open: ({ tab }) => {
                                         const split = tab.splitViewId !== Rank.SPLIT_VIEW_ID_NONE;

@@ -27,7 +27,7 @@ it('lists a hundred candidates and counts the others when there was no query', (
 });
 
 it('words an error stated without a message as it decodes', () => {
-    const error = Schema.decodeSync(SearchError.Stated)({ _tag: 'SearchError', reason: { _tag: 'Missing' }, subject: 'layer', query: 'back', candidates: ['background', 'foreground'] });
+    const error = Schema.decodeSync(SearchError.Json)({ _tag: 'SearchError', reason: { _tag: 'Missing' }, subject: 'layer', query: 'back', candidates: ['background', 'foreground'] });
     assert.instanceOf(error, SearchError);
     assert.strictEqual(error.message, 'No layer matching back, nearest: background');
 });

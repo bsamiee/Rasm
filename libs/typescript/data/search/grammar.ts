@@ -10,11 +10,13 @@ const TOKEN = /(?<![^\s"])-?(?:[^\s":]+:"(?:\\.|[^"\\])*(?:"|$)|"(?:\\.|[^"\\])*
 
 type Span<S extends string, K extends string> = { readonly span: readonly [start: number, end: number] } & Data.TaggedEnum<{ Scope: { readonly scope: S }; Filter: { readonly key: K; readonly value: string; readonly negated: boolean } } & Record<'Negated' | 'Phrase' | 'Term', { readonly value: string }>>;
 
-class Grammar<S extends string = never, F extends string = never, G extends string = never> {
+class Grammar<in A = unknown, S extends string = never, F extends string = never, G extends string = never> {
     static readonly empty = new Grammar();
     readonly #scopes: ReadonlyMap<string, S>;
     readonly #fields: ReadonlyMap<string, F>;
     readonly #flags: ReadonlyMap<string, readonly { readonly name: G; readonly values: Option.Option<ReadonlySet<string>> }[]>;
+    readonly #scopeTests: ReadonlyMap<string, ((item: A) => boolean) | undefined>;
+    readonly #filterTests: ReadonlyMap<string, ((item: A, value: string) => boolean) | undefined>;
     readonly #collect = Match.fn((_state: ReturnType<typeof emptyParsed<S, F | G>>, span: Span<S, F | G>) => span).pipe(
         Match.tagsExhaustive({
             Scope: ({ scope }, state) => ({ ...state, scopes: Chunk.append(state.scopes, scope) }),
@@ -25,15 +27,30 @@ class Grammar<S extends string = never, F extends string = never, G extends stri
         }),
     );
 
-    constructor(
-        options: { readonly scopes?: Record<S, { readonly prefixes: readonly string[] }> | undefined; readonly fields?: Record<F, { readonly aliases?: readonly string[] | undefined }> | undefined; readonly flags?: Record<G, { readonly key: string; readonly values?: readonly string[] | undefined }> | undefined } = {},
-    ) {
-        this.#scopes = new Map(UndefinedOr.match(options.scopes, { onUndefined: Array.empty, onDefined: (scopes) => Record.toEntries(scopes).flatMap(([scope, { prefixes }]) => prefixes.map((prefix) => [prefix.toLowerCase(), scope] as const)) }));
-        this.#fields = new Map(UndefinedOr.match(options.fields, { onUndefined: Array.empty, onDefined: (fields) => Record.toEntries(fields).flatMap(([field, { aliases = [] }]) => [field, ...aliases].map((name) => [name.toLowerCase(), field] as const)) }));
+    constructor({
+        scopes,
+        fields,
+        flags,
+    }: {
+        readonly scopes?: Record.ReadonlyRecord<S, { readonly prefixes: readonly string[]; readonly matches?: (item: A) => boolean }>;
+        readonly fields?: Record.ReadonlyRecord<F, { readonly aliases?: readonly string[]; readonly matches?: (item: A, value: string) => boolean }>;
+        readonly flags?: Record.ReadonlyRecord<G, { readonly key: string; readonly values?: readonly string[]; readonly matches?: (item: A, value: string) => boolean }>;
+    } = {}) {
+        const scopeRows = UndefinedOr.match(scopes, { onUndefined: Array.empty, onDefined: Record.toEntries });
+        const fieldRows = UndefinedOr.match(fields, { onUndefined: Array.empty, onDefined: Record.toEntries });
+        const flagRows = UndefinedOr.match(flags, { onUndefined: Array.empty, onDefined: Record.toEntries });
+        this.#scopes = new Map(scopeRows.flatMap(([scope, { prefixes }]) => prefixes.map((prefix) => [prefix.toLowerCase(), scope] as const)));
+        this.#fields = new Map(fieldRows.flatMap(([field, { aliases = [] }]) => [field, ...aliases].map((name) => [name.toLowerCase(), field] as const)));
         this.#flags = Map.groupBy(
-            UndefinedOr.match(options.flags, { onUndefined: Array.empty, onDefined: (flags) => Record.toEntries(flags).map(([name, { key, values }]) => ({ key: key.toLowerCase(), name, values: Option.map(Option.fromUndefinedOr(values), (list) => new Set(list.map((value) => value.toLowerCase()))) })) }),
+            flagRows.map(([name, { key, values }]) => ({ key: key.toLowerCase(), name, values: Option.map(Option.fromUndefinedOr(values), (list) => new Set(list.map((value) => value.toLowerCase()))) })),
             ({ key }) => key,
         );
+        this.#scopeTests = new Map(scopeRows.map(([scope, { matches }]) => [scope, matches] as const));
+        this.#filterTests = new Map([...fieldRows, ...flagRows].map(([key, { matches }]) => [key, matches] as const));
+    }
+
+    accepts(item: A, { scopes, filters }: Pick<ReturnType<Grammar<A, S, F, G>['parse']>, 'scopes' | 'filters'>, holds: (filter: { readonly key: F | G; readonly value: string; readonly negated: boolean }) => boolean | undefined = Function.constUndefined): boolean {
+        return scopes.every((scope) => this.#scopeTests.get(scope)?.(item) ?? true) && filters.every((filter) => (this.#filterTests.get(filter.key)?.(item, filter.value) ?? holds(filter) ?? !filter.negated) !== filter.negated);
     }
 
     parse(input: string) {

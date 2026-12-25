@@ -1,7 +1,7 @@
 import { ObjectModelError } from '@rasm/object-model/errors';
 import { Specifier } from '@rasm/object-model/specifier';
 import { SearchError } from '@rasm/search/errors';
-import { Query } from '@rasm/search/query';
+import { SearchMatcher } from '@rasm/search/matcher';
 import type { Application, CellStyle, CharacterStyle, Document, FindChangeTextOption, FindTextPreference, Font, InDesignDOMObject, MasterSpread, ObjectStyle, Page, ParagraphStyle, Spread, TableStyle, Text, TextFrame, TextPath, TextStyleRange } from 'adobe:indesign';
 import { Array, Effect, Equal, Function, Match, Number, Option, Predicate, Record, Result, type Schema, Struct } from 'effect';
 import { InDesign } from '#/application';
@@ -171,7 +171,7 @@ const inspect = Effect.fn('inspect')(function* ({ target, fields, slice }: { rea
                                       [...document.allParagraphStyles, ...document.allCharacterStyles].flatMap((style) => {
                                           const { appliedFont, fontStyle } = style;
                                           const family = Predicate.isString(appliedFont) ? appliedFont : appliedFont?.fontFamily;
-                                          return Predicate.isString(fontStyle) && Predicate.isString(family) && Query.default.equivalence(`${family}\t${fontStyle}`, face.name) ? [style.toSpecifier()] : [];
+                                          return Predicate.isString(fontStyle) && Predicate.isString(family) && SearchMatcher.default.equivalence(`${family}\t${fontStyle}`, face.name) ? [style.toSpecifier()] : [];
                                       }),
                                   ),
                               catch: ObjectModelError.refused(`uses of ${face.name}`),

@@ -1,7 +1,7 @@
 {
     "name": "@rasm/search",
     "version": "0.1.0",
-    "description": "Unicode fuzzy name ranking, locale word matching, and failed lookups naming near matches",
+    "description": "Ranked search over weighted fields by words, misspellings and initials, a query grammar, locale word matching, and failed lookups naming near matches",
     "files": [
         "dist/**/*.js",
         "dist/**/*.d.ts"
@@ -14,7 +14,7 @@
     "exports": {
         "./errors": "./errors.ts",
         "./grammar": "./grammar.ts",
-        "./query": "./query.ts",
+        "./matcher": "./matcher.ts",
         "./package.json": "./package.json"
     },
     "dependencies": {

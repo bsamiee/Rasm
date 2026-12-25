@@ -11,7 +11,7 @@ const EPOCH = 1_760_000_000_000;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const lookUp = (index: ReturnType<typeof Rank.index>) => LOOKUPS.map(({ input }) => Rank.query(index, input).map(({ entry, score, spans }) => ({ key: Rank.entryKey(entry), score, spans })));
+const lookUp = (tabs: Parameters<typeof Rank.search>[0]) => LOOKUPS.map(({ input }) => Rank.search(tabs, input).map(({ item, ranges }) => ({ key: Rank.entryKey(item), title: ranges('title') })));
 
 const verifyLookups = (found: ReturnType<typeof lookUp>) => assert.deepStrictEqual(found.map(Array.map(Struct.get('key'))), LOOKUPS.map(Struct.get('keys')));
 
@@ -57,12 +57,12 @@ describe('@rasm/varaq', () => {
                     Rank.Tab.make({ id: index + 1, index, windowId: WINDOW, pinned: false, audible: false, muted: false, asleep: false, active: false, groupId: Rank.TAB_GROUP_ID_NONE, groupTitle: '', splitViewId: Rank.SPLIT_VIEW_ID_NONE, lastAccessed: EPOCH - index * 1000, ...fields, ...Rank.parseUrl(fields.url) }),
                 );
                 const source = { open: Rank.recent(listed, VISITS, HOST_TAB), closed: CLOSED, hostWindowId: WINDOW };
-                return [count, { count, source, unordered: random.fork(`tabs ${count}`).shuffle(listed), index: Rank.index(source) }] as const;
+                return [count, { count, source, unordered: random.fork(`tabs ${count}`).shuffle(listed) }] as const;
             }),
             (workload) => [
                 workload('Rank.recent tabs', { work: ({ unordered }) => Rank.recent(unordered, VISITS, HOST_TAB).map(Struct.get('id')), verify: (ids, { count }) => assert.deepStrictEqual(ids, [...RECENT, ...Array.range(RECENT.length + 1, count)]) }),
-                workload('Rank.index tabs', { work: ({ source }) => Rank.index(source), verify: (index) => verifyLookups(lookUp(index)), digest: lookUp }),
-                workload('Rank.query tabs', { work: ({ index }) => lookUp(index), verify: verifyLookups }),
+                workload('Rank.search changed tabs', { work: ({ source }) => lookUp({ ...source, open: [...source.open] }), verify: verifyLookups }),
+                workload('Rank.search tabs', { work: ({ source }) => lookUp(source), verify: verifyLookups }),
             ],
         );
     });

@@ -1,7 +1,7 @@
 import { isAbsolute, parse } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { SearchError } from '@rasm/search/errors';
-import { Query } from '@rasm/search/query';
+import { SearchMatcher } from '@rasm/search/matcher';
 import { Array, Cause, Context, Effect, Equivalence, Function, HashMap, HashSet, Option, Predicate, Record, Result, Schema, SchemaGetter, SchemaIssue, Stream, Struct, SubscriptionRef, Tuple } from 'effect';
 import { Installation } from '#/application/installation';
 import type { Instance } from '#/application/instance';
@@ -39,8 +39,10 @@ const claimant = (installations: readonly Pick<Installation, 'claim'>[]) => {
         );
 };
 const stemOf = ({ url }: Pick<Installation, 'url'>) => parse(fileURLToPath(url)).name;
-const matchesForm = (row: Installation, query: string) => Array.containsWith(Query.default.equivalence)([row.name, stemOf(row), row.identifier, row.url.href], query);
-const matchesAny = (row: typeof Application.Type, query: string) => matchesForm(row, query) || Array.containsWith(Query.default.equivalence)([row.product, ...Option.toArray(row.bundleName)], query);
+const matchesForm = (row: Installation, query: string) => Array.containsWith(SearchMatcher.default.equivalence)([row.name, stemOf(row), row.identifier, row.url.href], query);
+const matchesAny = (row: typeof Application.Type, query: string) => matchesForm(row, query) || Array.containsWith(SearchMatcher.default.equivalence)([row.product, ...Option.toArray(row.bundleName)], query);
+const rankByName = SearchMatcher.default.rank({ fields: { name: { value: ({ name }: Pick<Installation, 'name'>) => name, initials: false } } });
+const rankInstances = SearchMatcher.default.rank({ fields: { name: { value: (each: Pick<Instance, 'url' | 'identifier' | 'name'>) => [each.identifier, ...Array.fromNullishOr(each.name), stemOf(each)], initials: false } } });
 const lookup = Effect.fnUntraced(function* <E>({ rows, query, further, prefer = HashSet.empty() }: { readonly rows: readonly (typeof Application.Type)[]; readonly query: string; readonly further: Effect.Effect<readonly (typeof Application.Type)[], E>; readonly prefer?: HashSet.HashSet<string> | undefined }) {
     const isPreferred = (row: Installation) => HashSet.has(prefer, row.url.href) && matchesForm(row, query);
     const hasPrefer = HashSet.size(prefer) > 0;
@@ -54,7 +56,7 @@ const lookup = Effect.fnUntraced(function* <E>({ rows, query, further, prefer = 
         onNonEmpty: (held) => (Predicate.isTupleOf(held, 1) ? Effect.succeed(held[0]) : Effect.fail(SearchError.of({ reason: { _tag: 'Ambiguous' }, subject: 'application', query: Option.some(query), candidates: held.map(hrefOf) }))),
         onEmpty: () => {
             const exact = Array.isReadonlyArrayNonEmpty(listed) ? listed : more.filter((row) => matchesAny(row, query));
-            const ranked = Array.isReadonlyArrayNonEmpty(exact) ? new Set(exact) : new Set(Query.default.index(all, (row) => [row.name]).rank(query));
+            const ranked = Array.isReadonlyArrayNonEmpty(exact) ? new Set(exact) : new Set(rankByName(all, query).map(Struct.get('item')));
             const matched = all.filter((row) => ranked.has(row));
             return Array.match(matched, {
                 onEmpty: () => Effect.fail(SearchError.of({ subject: 'application installed or running', query: Option.some(query), candidates: Array.dedupe(all.map(Struct.get('name'))) })),
@@ -116,10 +118,11 @@ const make = Effect.fnUntraced(function* <E extends Error = never, R = never>(
             Option.map((url) => (url.pathname.endsWith('/') ? url : new URL(`${url.pathname}/`, url))),
             Option.match({
                 onNone: Effect.fnUntraced(function* () {
-                    const unlisted = Query.default.index(Array.dedupeWith(Array.differenceWith<Pick<Instance, 'url' | 'identifier' | 'name'>>(sameBundle)(instances, entries), sameBundle), (each) => [each.identifier, ...Array.fromNullishOr(each.name), stemOf(each)]).rank(given);
-                    const further = Effect.all([Effect.map(server.installations({ name: given }), Struct.get('installations')), Effect.filterMapEffect(unlisted, Function.flow(Struct.pick(['url']), server.installation, Effect.tapError(Effect.logWarning), Effect.result), { concurrency: 'unbounded' })], {
-                        concurrency: 'unbounded',
-                    }).pipe(Effect.map(Array.flatten), Effect.map(Record.fromIterableBy<Installation, string>(hrefOf)), Effect.map(Record.values), Effect.map(Array.differenceWith<Installation>(sameBundle)(entries)), Effect.flatMap(offer(installed)));
+                    const unlisted = rankInstances(Array.dedupeWith(Array.differenceWith<Pick<Instance, 'url' | 'identifier' | 'name'>>(sameBundle)(instances, entries), sameBundle), given);
+                    const further = Effect.all(
+                        [Effect.map(server.installations({ name: given }), Struct.get('installations')), Effect.filterMapEffect(unlisted, Function.flow(Struct.get('item'), Struct.pick(['url']), server.installation, Effect.tapError(Effect.logWarning), Effect.result), { concurrency: 'unbounded' })],
+                        { concurrency: 'unbounded' },
+                    ).pipe(Effect.map(Array.flatten), Effect.map(Record.fromIterableBy<Installation, string>(hrefOf)), Effect.map(Record.values), Effect.map(Array.differenceWith<Installation>(sameBundle)(entries)), Effect.flatMap(offer(installed)));
                     return yield* remember(yield* lookup({ rows: entries, query: given, further, prefer }));
                 }),
                 onSome: (bundle) =>

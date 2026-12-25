@@ -1,11 +1,13 @@
 import { ReasonError } from '@rasm/errors/reason';
 import { Format } from '@rasm/format/format';
-import { Array, Effect, ErrorReporter, flow, Option, Record, Schema, SchemaGetter, String, Struct } from 'effect';
-import { Query } from '#/query';
+import { Array, Effect, ErrorReporter, flow, Function, Option, Record, Schema, SchemaGetter, String, Struct } from 'effect';
+import { SearchMatcher } from '#/matcher';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
 const LIMITS = { nearest: 8, candidates: 100 } as const;
+
+const nearestTo = SearchMatcher.default.rank({ fields: { candidate: { value: Function.identity<string> } } });
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -30,8 +32,8 @@ class SearchError extends Schema.TaggedError<SearchError, { readonly brand: uniq
                     Option.match(wanted, {
                         onNone: listed,
                         onSome: (text) =>
-                            Array.match(Query.default.index(all, Array.of).rank(text), {
-                                onNonEmpty: (nearest) => `${refused}, nearest: ${listing(nearest, LIMITS.nearest)}`,
+                            Array.match(nearestTo(all, text), {
+                                onNonEmpty: (nearest) => `${refused}, nearest: ${listing(nearest.map(Struct.get('item')), LIMITS.nearest)}`,
                                 onEmpty: () => (all.length > LIMITS.nearest ? `${refused}, none of ${SearchError.#format.count(all.length, { other: 'candidates' })} is near` : listed()),
                             }),
                     }),
@@ -39,11 +41,11 @@ class SearchError extends Schema.TaggedError<SearchError, { readonly brand: uniq
         });
     };
 
-    static readonly Stated = Schema.Struct(Struct.omit(SearchError.fields, ['message'])).pipe(Schema.decodeTo(Schema.toType(SearchError), { decode: SchemaGetter.transform(SearchError.of), encode: SchemaGetter.passthroughSubtype() }));
+    static readonly Json = Schema.Struct(Struct.omit(SearchError.fields, ['message'])).pipe(Schema.decodeTo(Schema.toType(SearchError), { decode: SchemaGetter.transform(SearchError.of), encode: SchemaGetter.passthroughSubtype() }));
 
     static readonly single = <A>(candidates: Iterable<A>, { subject, query = Option.none(), names }: Pick<SearchError, 'subject'> & Partial<Pick<SearchError, 'query'>> & { readonly names: (candidate: A) => Array.NonEmptyReadonlyArray<string> }): Effect.Effect<A, SearchError> => {
         const all = Array.fromIterable(candidates);
-        const matched = Option.match(query, { onNone: () => all, onSome: (wanted) => all.filter(flow(names, Array.containsWith(Query.default.equivalence)(wanted))) });
+        const matched = Option.match(query, { onNone: () => all, onSome: (wanted) => all.filter(flow(names, Array.containsWith(SearchMatcher.default.equivalence)(wanted))) });
         const primary = flow(names, Array.headNonEmpty);
         return Array.match(matched, {
             onEmpty: () => Effect.failSync(() => SearchError.of({ subject, query, candidates: Array.dedupe(all.map(primary)) })),

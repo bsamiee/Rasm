@@ -1,6 +1,6 @@
 import { Grammar } from '@rasm/search/grammar';
-import { Query } from '@rasm/search/query';
-import { Array, Boolean, Number, Option, Order, Record, Schema, Struct } from 'effect';
+import { SearchMatcher } from '@rasm/search/matcher';
+import { Array, Boolean, Function, Number, Option, Order, Record, Schema, Struct } from 'effect';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -41,24 +41,27 @@ type SplitCandidate = Pick<typeof Tab.Type, (typeof splitTraits)[number]> & { re
 
 // --- [GRAMMAR]
 
-const SCOPES = {
-    window: { prefixes: ['/w'], matches: ({ otherWindow }) => !otherWindow },
-    audio: { prefixes: ['/a'], matches: ({ tab }) => tab.audible || tab.muted },
-    pinned: { prefixes: ['/p'], matches: ({ tab }) => tab.pinned },
-    grouped: { prefixes: ['/g'], matches: ({ tab }) => tab.groupId !== TAB_GROUP_ID_NONE },
-    duplicates: { prefixes: ['/dup'], matches: ({ duplicateCount }) => duplicateCount > 1 },
-    asleep: { prefixes: ['/z'], matches: ({ tab }) => tab.asleep },
-    closed: { prefixes: ['/c'], matches: () => false },
-} satisfies Record<string, { readonly prefixes: readonly string[]; readonly matches: (entry: typeof Entry.cases.Open.Type) => boolean }>;
+const ofOpen = (test: (entry: typeof Entry.cases.Open.Type) => boolean) => Entry.match({ Open: test, Closed: Function.constFalse });
 
 const FIELDS = {
     title: { aliases: ['t'], value: Entry.match({ Open: ({ tab }) => tab.title, Closed: ({ closed }) => closed.title }), weight: 3 },
     host: { aliases: ['h', 'site', 'domain'], value: Entry.match({ Open: ({ tab }) => tab.host, Closed: ({ closed }) => closed.host }), weight: 2 },
     groupTitle: { aliases: ['g', 'group'], value: Entry.match({ Open: ({ tab }) => tab.groupTitle, Closed: () => '' }), weight: 1.5 },
-    path: { aliases: ['u', 'url'], value: Entry.match({ Open: ({ tab }) => tab.path, Closed: ({ closed }) => closed.path }), weight: 1 },
+    path: { aliases: ['u', 'url'], value: Entry.match({ Open: ({ tab }) => tab.path, Closed: ({ closed }) => closed.path }), weight: 1, initials: false },
 } as const;
 
-const grammar = new Grammar({ scopes: SCOPES, fields: FIELDS });
+const grammar = new Grammar({
+    scopes: {
+        window: { prefixes: ['/w'], matches: ofOpen(({ otherWindow }) => !otherWindow) },
+        audio: { prefixes: ['/a'], matches: ofOpen(({ tab }) => tab.audible || tab.muted) },
+        pinned: { prefixes: ['/p'], matches: ofOpen(({ tab }) => tab.pinned) },
+        grouped: { prefixes: ['/g'], matches: ofOpen(({ tab }) => tab.groupId !== TAB_GROUP_ID_NONE) },
+        duplicates: { prefixes: ['/dup'], matches: ofOpen(({ duplicateCount }) => duplicateCount > 1) },
+        asleep: { prefixes: ['/z'], matches: ofOpen(({ tab }) => tab.asleep) },
+        closed: { prefixes: ['/c'], matches: Entry.guards.Closed },
+    },
+    fields: FIELDS,
+});
 
 // --- [RANKING]
 
@@ -71,20 +74,14 @@ const decorate = (tabs: readonly (typeof Tab.Type)[], hostWindowId: number): rea
     return tabs.map((tab) => Entry.cases.Open.make({ tab, duplicateCount: tab.url.length === 0 ? 1 : (byUrl.get(tab.url)?.length ?? 1), otherWindow: tab.windowId !== hostWindowId }));
 };
 
-const indexPool = (pool: readonly (typeof Entry.Type)[]) => Query.default.fields(pool, { fields: FIELDS, grammar, matchesScope: (item, scope) => (item._tag === 'Closed' ? scope === 'closed' : SCOPES[scope].matches(item)) });
-const buildIndex = ({ open, closed = [], hostWindowId }: { readonly open: readonly (typeof Tab.Type)[]; readonly closed?: readonly (typeof Closed.Type)[] | undefined; readonly hostWindowId: number }) => ({
-    open: indexPool(decorate(open, hostWindowId)),
-    closed: indexPool(closed.map((entry) => Entry.cases.Closed.make({ closed: entry }))),
-});
+const poolOf = Function.memoize(({ open, closed = [], hostWindowId }: { readonly open: readonly (typeof Tab.Type)[]; readonly closed?: readonly (typeof Closed.Type)[] | undefined; readonly hostWindowId: number }) => ({
+    open: decorate(open, hostWindowId),
+    closed: closed.map((entry) => Entry.cases.Closed.make({ closed: entry })),
+}));
+
+const rank = SearchMatcher.default.rank({ fields: FIELDS, grammar });
 
 const stamp = (visits: RankLedger['visits'], tabId: number): RankLedger['visits'] => ({ ...visits, [tabId]: Number.max(0, Number.ReducerMax.combineAll(Record.values(visits))) + 1 });
-
-const query = (index: ReturnType<typeof buildIndex>, input: string) => {
-    const parsed = grammar.parse(input);
-    return (parsed.scopes.includes('closed') ? index.closed : index.open)(parsed)
-        .matches()
-        .map(({ item, score, spans }) => ({ entry: item, score, spans }));
-};
 
 const Rank = {
     Tab,
@@ -116,9 +113,10 @@ const Rank = {
                 return Array.get(present, ((offset % count) + count) % count);
             },
         }),
-    index: buildIndex,
-    query,
-    search: (source: { readonly open: readonly (typeof Tab.Type)[]; readonly closed?: readonly (typeof Closed.Type)[] | undefined; readonly hostWindowId: number }, input: string) => query(buildIndex(source), input),
+    search: (tabs: Parameters<typeof poolOf>[0], query: string) => {
+        const { open, closed } = poolOf(tabs);
+        return rank(grammar.parse(query).scopes.includes('closed') ? closed : open, query);
+    },
     tabKey,
     entryKey: Entry.match({ Open: ({ tab }) => tabKey(tab.id), Closed: ({ closed }) => `closed:${closed.sessionId}` }),
     successor: (key: string, replaced: readonly (typeof Replacement.Type)[]): Option.Option<string> => Array.findFirst(replaced, ({ removed }) => tabKey(removed) === key).pipe(Option.map(({ added }) => tabKey(added))),
