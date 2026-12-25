@@ -114,6 +114,33 @@ const live = ({ now, people, holders, news }: World, step: typeof Step.Type): Wo
     });
 };
 
+const writesToPresentAddresses = Effect.fnUntraced(function* ({ steps, delays, outage }: { readonly steps: readonly (typeof Step.Type)[]; readonly delays: readonly number[]; readonly outage: { readonly spacing: number; readonly storesFirst: boolean } }) {
+    const start: World = { now: 0, people: opening, holders: new Map(opening.flatMap((person, index) => usersOf(person).map((user) => [user, index] as const))), news: opening.map((person) => ({ time: 0, era: opening.length, told: delivered(0, person) })) };
+    const { now, people, holders, news } = Array.reduce(steps, start, live);
+    const { sent, graph } = yield* openGraph();
+    const { store } = yield* openStore({ outageEvery: 2 + (outage.spacing % 3), storesFirst: outage.storesFirst });
+    yield* TestClock.setTime(DateTime.toEpochMillis(hour(now + 1)));
+    yield* Effect.gen(function* () {
+        const { post, record, update } = yield* WhatsAppCustomers;
+        const writeToAll = Effect.forEach([...holders.keys()], (user) => post(threadOf(user), { markdown: 'Your order left' }, template), { discard: true });
+        const repeated = delays.map((delay) => Array.getUnsafe(news, delay % news.length));
+        const arrivals = [...news, ...repeated].map(({ time, era, told }, index) => ({ era, arrives: time + ((delays[index % delays.length] ?? 0) % (7 * 24)), told }));
+        const deliver = ({ told }: (typeof arrivals)[number]) => Effect.eventually<void, unknown, never>(told._tag === 'Inbound' ? record(told) : update(told));
+        yield* writeToAll;
+        const eras = Array.groupBy(
+            Array.sortWith(arrivals, ({ arrives }) => arrives, Number.Order),
+            ({ era }) => `${era}`,
+        );
+        yield* Effect.forEach(Object.values(eras), (told) => Effect.forEach(told, deliver, { concurrency: 'unbounded', discard: true }), { discard: true });
+        yield* writeToAll;
+    }).pipe(Effect.provide(WhatsAppCustomers.layer({ requireRecorded: true }).pipe(Layer.provide(graph), Layer.provide(store))));
+    const expected = Array.fromIterable(holders.values()).map((index) => {
+        const { wrote, refused, ...person } = Array.getUnsafe(people, index);
+        return [person.userId ?? person.phone, wrote > refused && now + 1 - wrote < 24 ? 'text' : 'template'] as const;
+    });
+    assert.deepStrictEqual((yield* Ref.get(sent)).slice(holders.size), expected);
+});
+
 // --- [TESTS] ---------------------------------------------------------------------------
 
 it.effect(
@@ -147,34 +174,14 @@ it.effect(
 it.effect.prop(
     'writes to each customer where they are now, by template once their window closed, whatever arrives late, again, at once or while the store is out',
     { steps: Arbitrary.array(Arbitrary.schema(Step), { maxLength: 9 }), delays: Arbitrary.array(Arbitrary.schema(Schema.Natural), { maxLength: 24 }), outage: Arbitrary.schema(Schema.Struct({ spacing: Schema.Natural, storesFirst: Schema.Boolean })) },
-    Effect.fnUntraced(function* ({ steps, delays, outage }) {
-        const start: World = { now: 0, people: opening, holders: new Map(opening.flatMap((person, index) => usersOf(person).map((user) => [user, index] as const))), news: opening.map((person) => ({ time: 0, era: opening.length, told: delivered(0, person) })) };
-        const { now, people, holders, news } = Array.reduce(steps, start, live);
-        const { sent, graph } = yield* openGraph();
-        const { store } = yield* openStore({ outageEvery: 2 + (outage.spacing % 3), storesFirst: outage.storesFirst });
-        yield* TestClock.setTime(DateTime.toEpochMillis(hour(now + 1)));
-        yield* Effect.gen(function* () {
-            const { post, record, update } = yield* WhatsAppCustomers;
-            const writeToAll = Effect.forEach([...holders.keys()], (user) => post(threadOf(user), { markdown: 'Your order left' }, template), { discard: true });
-            const repeated = delays.map((delay) => Array.getUnsafe(news, delay % news.length));
-            const arrivals = [...news, ...repeated].map(({ time, era, told }, index) => ({ era, arrives: time + ((delays[index % delays.length] ?? 0) % (7 * 24)), told }));
-            const deliver = ({ told }: (typeof arrivals)[number]) => Effect.eventually<void, unknown, never>(told._tag === 'Inbound' ? record(told) : update(told));
-            yield* writeToAll;
-            const eras = Array.groupBy(
-                Array.sortWith(arrivals, ({ arrives }) => arrives, Number.Order),
-                ({ era }) => `${era}`,
-            );
-            yield* Effect.forEach(Object.values(eras), (told) => Effect.forEach(told, deliver, { concurrency: 'unbounded', discard: true }), { discard: true });
-            yield* writeToAll;
-        }).pipe(Effect.provide(WhatsAppCustomers.layer({ requireRecorded: true }).pipe(Layer.provide(graph), Layer.provide(store))));
-        const expected = Array.fromIterable(holders.values()).map((index) => {
-            const { wrote, refused, ...person } = Array.getUnsafe(people, index);
-            return [person.userId ?? person.phone, wrote > refused && now + 1 - wrote < 24 ? 'text' : 'template'] as const;
-        });
-        assert.deepStrictEqual((yield* Ref.get(sent)).slice(holders.size), expected);
-    }),
-    { arbitrary: { runs: 300, seed: 2026 } },
+    writesToPresentAddresses,
+    { arbitrary: { runs: 300 } },
 );
+
+it.effect.each([
+    { label: 'whose change was kept in part before an older one arrived', steps: [Step.cases.NewPhone.make({ customer: 0 }), Step.cases.NewPhone.make({ customer: 0 }), Step.cases.NewUserId.make({ customer: 0 }), Step.cases.Delivered.make({ customer: 0 })], delays: [0, 29], outage: { spacing: 1, storesFirst: true } },
+    { label: 'who took over a number and is refused before their first message is kept', steps: [Step.cases.NewPhone.make({ customer: 0 }), Step.cases.PhoneTaken.make({ phone: 0 }), Step.cases.Refusal.make({ customer: 2 })], delays: [], outage: { spacing: 0, storesFirst: false } },
+])('writes to a customer $label', writesToPresentAddresses);
 
 it.effect(
     'writes a customer once, however many statuses repeat who it is',
