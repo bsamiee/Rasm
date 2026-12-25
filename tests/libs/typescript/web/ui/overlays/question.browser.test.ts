@@ -21,7 +21,7 @@ const deletion = { title: 'Delete sheet?', description: 'This cannot be undone' 
 
 const Sheets = Html.component({ name: 'Sheets', props: Schema.Struct({ editing: Schema.Boolean }), model: Schema.String, message: Message, reads: { locale: { provider: LocaleProvider, optional: true } } }).make({
     init: () => 'nothing',
-    update: { RequestedDeletion: ($) => $.set('asking').run(Question.command({ ...deletion, answers: [{ label: 'Keep' }, { label: 'Delete', tone: 'danger', message: Message.Deleted() }] })), Deleted: () => 'deleted', Kept: () => 'kept' },
+    update: { RequestedDeletion: ($) => $.set('asking').run(Question.command({ ...deletion, answers: [{ label: 'Keep' }, { label: 'Delete', tone: 'danger', value: Message.Deleted() }] })), Deleted: () => 'deleted', Kept: () => 'kept' },
     view: (h, state) =>
         h.main.children(
             h.output.attr('aria-label', 'State').children(state),
@@ -31,7 +31,7 @@ const Sheets = Html.component({ name: 'Sheets', props: Schema.Struct({ editing: 
                 title: 'Run the tests?',
                 answers: [
                     { label: 'Skip', value: false },
-                    { label: 'Run', value: true },
+                    { label: 'Run', effect: Effect.succeed(true) },
                 ],
                 onAnswer: (isConfirmed) => (isConfirmed ? Message.Deleted() : Message.Kept()),
             }),
@@ -91,9 +91,9 @@ it.live(
         assert.strictEqual((yield* Fiber.join(failedAnswer)).reason._tag, 'Rejected');
         yield* expectAbsent('Delete sheet?');
 
-        const dismissedAnswer = yield* Effect.forkChild(Question.ask<string>({ ...deletion, answers: deletionAnswers, dismissValue: 'later' }));
+        const dismissedAnswer = yield* Effect.forkChild(Question.ask<string>({ ...deletion, answers: [{ label: 'Keep' }, { label: 'Delete', tone: 'danger', value: 'deleted' }], dismissValue: 'later' }));
         yield* expectVisible('Delete sheet?');
-        yield* Effect.promise(() => userEvent.keyboard('{Escape}'));
+        yield* click('Keep');
         assert.strictEqual(yield* Fiber.join(dismissedAnswer), 'later');
     }, Effect.provide(services)),
 );
@@ -153,6 +153,31 @@ it.live(
 );
 
 it.live(
+    'settles once where the work of an answer ends as the question leaves, and still shows its failure',
+    Effect.fnUntraced(function* () {
+        const container = yield* mountPage();
+        const work = yield* Deferred.make<string, string>();
+        const answer = yield* Effect.forkChild(
+            Question.ask({
+                title: 'Rename?',
+                answers: [
+                    { label: 'Keep', value: 'kept' },
+                    { label: 'Suggest', effect: Deferred.await(work) },
+                ],
+                form: (h, submit) => h.button.attr('type', 'button').on('click', submit('typed')).children('Use mine'),
+            }),
+        );
+        yield* expectVisible('Rename?', 'dialog');
+        yield* click('Suggest', 'dialog');
+        yield* attachElement('style', { textContent: ':root { --motion-spatial: 600s linear; --motion-effects: 600s linear }' });
+        yield* click('Use mine', 'dialog');
+        assert.strictEqual(yield* Fiber.join(answer), 'typed');
+        yield* Deferred.fail(work, 'No name is free');
+        yield* Effect.promise(() => expect.poll(() => container.querySelector(".part-Overlay [role='alert']")?.textContent).toBe('No name is free'));
+    }, Effect.provide(services)),
+);
+
+it.live(
     'sends the message of the answer pressed, none for a dismissal, and answers inside the page alike',
     Effect.fnUntraced(function* () {
         yield* mountPage();
@@ -170,6 +195,8 @@ it.live(
         yield* expectAbsent('Delete sheet?');
         yield* Effect.promise(() => page.getByRole('region', { name: 'Run the tests?' }).getByRole('button', { name: 'Skip' }).click());
         yield* state('kept');
+        yield* Effect.promise(() => page.getByRole('region', { name: 'Run the tests?' }).getByRole('button', { name: 'Run' }).click());
+        yield* state('deleted');
     }, Effect.provide(services)),
 );
 

@@ -16,7 +16,7 @@ const ClearMessage = UiSchema.TaggedEnum({ Pressed: {}, Answered: { answer: Sche
 
 const ClearButton = Html.component({ name: 'ClearButton', model: Schema.String, message: ClearMessage }).make({
     init: () => 'Clear layers',
-    update: { Pressed: ($) => $.run(Question.command({ title: 'Clear all layers?', answers: [{ label: 'Clear', message: ClearMessage.Answered({ answer: 'cleared' }) }] })), Answered: (_, { answer }) => answer },
+    update: { Pressed: ($) => $.run(Question.command({ title: 'Clear all layers?', answers: [{ label: 'Clear', value: ClearMessage.Answered({ answer: 'cleared' }) }] })), Answered: (_, { answer }) => answer },
     view: (h, label) => h.button.attr('aria-description', 'Asks before it clears').on('click', ClearMessage.Pressed()).children(label),
 });
 

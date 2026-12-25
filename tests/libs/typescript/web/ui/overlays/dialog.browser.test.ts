@@ -46,9 +46,10 @@ const Region = Html.component({ name: 'Region', props: Props, model: Schema.Arra
                 sizes === undefined
                     ? h.section.attr('aria-label', 'Formats').children(Array.from({ length: lines }, (_, line) => h.p.key(`${line}`).children(`Format ${line}`)))
                     : InputSelect(h, { key: 'size', label: 'Size', value: sizes[0] ?? '', options: sizes.map((size) => ({ value: size, label: size })), onCommit: (size) => Message.Requested({ open: true, reason: size }) }),
+            alert,
             footer: hasFooter ? () => h.button.attr('type', 'button').children('Export') : undefined,
         };
-        return h.div.children(h.output.attr('aria-label', 'Requests').children(requests.join(', ')), kind === 'dialog' ? OverlayDialog(h, { ...shared, placement, narrow, alert }) : OverlayDrawer(h, { ...shared, side }));
+        return h.div.children(h.output.attr('aria-label', 'Requests').children(requests.join(', ')), kind === 'dialog' ? OverlayDialog(h, { ...shared, placement, narrow }) : OverlayDrawer(h, { ...shared, side }));
     },
 });
 
@@ -195,6 +196,22 @@ it.live.each([
     }),
 );
 
+it.live(
+    'selects the text of a drawer under a mouse, and leaves the drawer where it stands',
+    Effect.fnUntraced(function* () {
+        yield* openPopup({ kind: 'drawer', side: 'end' });
+        const popup = page.getByRole('dialog', { name: 'Export drawing' });
+        const { left } = yield* measure(popup);
+        const text = popup.getByText('Choose output format');
+        const { width } = text.element().getBoundingClientRect();
+        yield* Effect.promise(() => userEvent.dragAndDrop(text, text, { sourcePosition: { x: 1, y: 8 }, targetPosition: { x: width - 1, y: 8 }, steps: 6 }));
+
+        assert.include(getSelection()?.toString(), 'Choose output format');
+        assert.strictEqual(popup.element().getBoundingClientRect().left, left);
+        assert.strictEqual(page.getByLabelText('Requests').element().textContent, 'open trigger-press');
+    }),
+);
+
 it.live.each([
     { locale: 'en', right: false },
     { locale: 'fa', right: true },
@@ -208,10 +225,10 @@ it.live.each([
     }),
 );
 
-it.live(
-    'leaves an alert to its answers: a press beside it changes nothing',
-    Effect.fnUntraced(function* () {
-        yield* openPopup({ kind: 'dialog', alert: true });
+it.live.each([{ kind: 'dialog' }, { kind: 'drawer' }] as const)(
+    'leaves an alert to its answers, and a press beside the $kind changes nothing',
+    Effect.fnUntraced(function* ({ kind }) {
+        yield* openPopup({ kind, alert: true });
         const alert = page.getByRole('alertdialog', { name: 'Export drawing' });
         yield* measure(alert);
         yield* Effect.promise(() => userEvent.click(document.body, { position: { x: 5, y: 5 }, force: true }));
