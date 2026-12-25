@@ -6,7 +6,6 @@ internal import CustomDump
 internal import Encoding
 internal import Fixtures
 internal import Foundation
-internal import IOSurface
 internal import Rendering
 @unsafe @preconcurrency internal import ScreenCaptureKit
 internal import Synchronization
@@ -77,45 +76,37 @@ struct CaptureTests {
         await #expect(throws: WindowServerError.self) { try await captured(nil, cut) }
     }
 
-    @Test func capturePreservesChildStackingAndQuartzCoordinates() async throws {
-        let rootImage = try CGImage.drawn(width: 200, height: 100, fill: CGColor(srgbRed: 1, green: 0, blue: 0, alpha: 1))
-        let childImage = try CGImage.drawn(width: 50, height: 40, fill: CGColor(srgbRed: 0, green: 0, blue: 1, alpha: 1))
-        let behind = try CGImage.drawn(width: 40, height: 40, fill: CGColor(srgbRed: 0, green: 1, blue: 0, alpha: 1))
-
-        let windows = [
-            WindowRecord(id: 11, ownerPID: 50, bounds: CGRect(x: 150, y: 60, width: 100, height: 80), parentID: 10),
-            WindowRecord(id: 12, ownerPID: 50, bounds: CGRect(x: 125, y: 50, width: 80, height: 80), parentID: 10),
-            WindowRecord(id: 10, ownerPID: 50, bounds: CGRect(x: 0, y: 0, width: 200, height: 100))
+    @Test func everyPointOfACaptureShowsTheFrontWindowThatStandsThere() async throws {
+        let windows: [(id: CGWindowID, bounds: CGRect, color: SIMD4<UInt8>)] = [
+            (11, CGRect(x: 190, y: 90, width: 100, height: 80), SIMD4(0, 0, 255, 255)), (12, CGRect(x: 165, y: 80, width: 80, height: 80), SIMD4(0, 255, 0, 255)),
+            (10, CGRect(x: 40, y: 30, width: 200, height: 100), SIMD4(255, 0, 0, 255))
         ]
-        let connection = try ServerConnection(transport: ServerTransport(openConnection: { 10 }, windows: { _, _, _ in windows }))
-        let captureDouble = TestCaptureState()
-        captureDouble.state.withLock { current in current.backingStoreImages = [rootImage, childImage, behind] }
-
+        let records = windows.map { window in WindowRecord(id: window.id, ownerPID: 50, bounds: window.bounds, parentID: window.id == 10 ? nil : 10) }
+        let images: [CGWindowID: CGImage] = try Dictionary(
+            uniqueKeysWithValues: windows.map { window in
+                let color = SIMD4<Double>(window.color) / 255
+                let fill = CGColor(srgbRed: color.x, green: color.y, blue: color.z, alpha: color.w)
+                return (window.id, try CGImage.drawn(width: Int(window.bounds.width), height: Int(window.bounds.height), fill: fill))
+            })
+        let connection = try ServerConnection(transport: ServerTransport(openConnection: { 10 }, windows: { _, _, _ in records }))
         var service = CaptureService(connection: connection, method: .backingStore)
-        service.source = captureDouble.makeSource()
+        service.source = WindowCaptureSource(
+            backingStore: { ids, _, _ in ids.compactMap { id in images[id] } }, screenCaptureKit: { _, _, _ throws(WindowServerError) in throw .noBackingStore }, markTransient: { _ in })
         let captured = try await service.captureWindow(10)
-        expectNoDifference(captured.bounds, CGRect(x: 0, y: 0, width: 250, height: 140))
-        try #require(captured.image.width == 250 && captured.image.height == 140)
-        let pixels = try Raster(captured.image)
-        expectNoDifference(pixels[175, 80], SIMD4(0, 0, 255, 255))
-        expectNoDifference(pixels[135, 80], SIMD4(0, 255, 0, 255))
-        expectNoDifference(pixels[175, 20], SIMD4(255, 0, 0, 255))
-        expectNoDifference(pixels[235, 20], .zero)
+        let expected = Raster<SIMD4<UInt8>>(width: 250, height: 140) { x, y in windows.first { window in window.bounds.contains(CGPoint(x: x + 40, y: y + 30)) }?.color ?? .zero }
+        try Raster(captured.image).expect(matches: expected)
     }
 
-    @Test func streamedFramesHoldTheStreamsOwnBufferUntilDetached() throws {
-        let sample = try sample(.complete)
-        let source = try #require(sample.imageBuffer)
-        let info = try #require(ScreenFrameInfo(sample))
-        let frame = try StreamedWindowFrame(sample, info: info, scope: .region(CGRect(x: 10, y: 20, width: 8, height: 4)))
-        let own = try #require(unsafe CVPixelBufferGetIOSurface(source)?.takeUnretainedValue())
-        #expect(frame.surface === own)
-        let detached = try frame.detached()
-        let copied = try #require(detached.surface)
-        #expect(copied !== own)
-        expectNoDifference(detached.bounds, frame.bounds)
-        let (before, after) = (try #require(CIContext().createCGImage(frame.image, from: frame.image.extent)), try #require(CIContext().createCGImage(detached.image, from: detached.image.extent)))
-        expectNoDifference(try Raster(after)[3, 2], try Raster(before)[3, 2])
+    @Test func aDetachedFrameKeepsItsPictureOnceTheStreamDrawsTheNextOne() throws {
+        let drawn = try sample(.complete, fill: .red)
+        let (buffer, area) = (try #require(drawn.imageBuffer), CGRect(x: 0, y: 0, width: 8, height: 4))
+        let context = CIContext(options: [.useSoftwareRenderer: true])
+        let read = { (frame: StreamedWindowFrame) in try Raster(#require(context.createCGImage(frame.image, from: frame.image.extent)))[3, 2] }
+        let lent = try StreamedWindowFrame(drawn, info: #require(ScreenFrameInfo(drawn)), scope: .region(area))
+        let (detached, first) = (try lent.detached(), try read(lent))
+        context.render(CIImage(color: .blue).cropped(to: area), to: buffer)
+        expectNoDifference(try read(detached), first)
+        #expect(try read(lent) != first)
     }
 
     @Test func aReaderThatSkipsFramesHearsOfAllThatChangedAndOfOneRest() async throws {
