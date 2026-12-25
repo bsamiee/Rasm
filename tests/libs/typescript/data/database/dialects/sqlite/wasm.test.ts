@@ -34,9 +34,9 @@ layer(SqliteWasm.layerMemory({}).pipe(Layer.provide(Layer.effectDiscard(Effect.s
     it.effect(
         'refuses declared text search, as wa-sqlite builds without FTS5',
         Effect.fnUntraced(function* () {
-            const refused = yield* Effect.flip(Database.make({ tables: [searchable] }).reconcile());
-            assertInstanceOf(refused, DatabaseError);
-            assert.deepStrictEqual(refused.reason.findings.map(Struct.omit(['detail'])), [{ table: 'searchable', columns: ['title'], option: 'fulltext' }]);
+            const failure = yield* Effect.flip(Database.make({ tables: [searchable] }).reconcile());
+            assertInstanceOf(failure, DatabaseError);
+            assert.deepStrictEqual(failure.reason.findings.map(Struct.omit(['detail'])), [{ table: 'searchable', columns: ['title'], option: 'fulltext' }]);
         }),
     );
 });

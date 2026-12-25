@@ -58,8 +58,8 @@ suite(layer, { excludeTestServices: true })('runProcess', (it) => {
         Effect.fnUntraced(function* () {
             const compare = (code: number) => runProcess(sh(`echo differ; exit ${code}`), { accepts: (result) => result.hasExitCode(0, 1) });
             const { status, text } = yield* compare(1);
-            const refused = yield* Effect.flip(compare(2));
-            assert.deepStrictEqual({ status, text, refused: refused._tag }, { status: { _tag: 'Exited', code: 1 }, text: 'differ', refused: 'ProcessError' });
+            const error = yield* Effect.flip(compare(2));
+            assert.deepStrictEqual({ status, text, error: error._tag }, { status: { _tag: 'Exited', code: 1 }, text: 'differ', error: 'ProcessError' });
         }),
     );
 

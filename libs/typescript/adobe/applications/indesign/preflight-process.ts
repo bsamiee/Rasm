@@ -52,11 +52,11 @@ class PreflightProcess extends Schema.Opaque<PreflightProcess>()(
                         Option.getOrElse(() => preflightWorkingProfile),
                     );
                 const appliedProfile = yield* Predicate.isString(requested) ? lookup(profiles, { subject: 'preflight profile', name: requested, names: (each) => [each.name] }) : Effect.succeed(requested);
-                const refused = ObjectModelError.refused(`preflight of ${target.toSpecifier()} under ${appliedProfile.name}`);
+                const refusal = ObjectModelError.refused(`preflight of ${target.toSpecifier()} under ${appliedProfile.name}`);
                 const liveIssues = profile === undefined ? Option.flatMap(live, flow(PreflightProcess.readIssues, Result.getSuccess)) : Option.none();
-                const runProcess = Effect.acquireRelease(Effect.try({ try: () => app.preflightProcesses.add(target, appliedProfile), catch: refused }), (process) => Effect.orDie(Effect.try({ try: () => process.remove(), catch: refused }))).pipe(
-                    Effect.tap((process) => Effect.try({ try: () => process.waitForProcess(), catch: refused })),
-                    Effect.flatMap(flow(PreflightProcess.readIssues, Result.mapError(refused), Effect.fromResult)),
+                const runProcess = Effect.acquireRelease(Effect.try({ try: () => app.preflightProcesses.add(target, appliedProfile), catch: refusal }), (process) => Effect.orDie(Effect.try({ try: () => process.remove(), catch: refusal }))).pipe(
+                    Effect.tap((process) => Effect.try({ try: () => process.waitForProcess(), catch: refusal })),
+                    Effect.flatMap(flow(PreflightProcess.readIssues, Result.mapError(refusal), Effect.fromResult)),
                     Effect.scoped,
                 );
                 return yield* Effect.all({ targetObject: new InDesignObject({ object: target }).reference, appliedProfile: new InDesignObject({ object: appliedProfile }).reference, aggregatedResults: Option.match(liveIssues, { onSome: Effect.succeed, onNone: () => runProcess }) });

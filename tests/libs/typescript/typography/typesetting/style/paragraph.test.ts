@@ -42,24 +42,24 @@ it.effect(
 it.effect(
     'refuses a merged word spacing maximum below the desired spacing it inherits',
     Effect.fnUntraced(function* () {
-        const refused = yield* Effect.flip(ParagraphStyle.make({ spacing: { word: { min: 0.75, desired: 1, max: 1.5 } } }).merge({ spacing: { word: { max: 0.9 } } }));
-        assert.deepStrictEqual(standardSchemaFailure(refused.issue).issues, [{ path: ['spacing', 'word'], message: 'Expected min <= desired <= max' }]);
+        const error = yield* Effect.flip(ParagraphStyle.make({ spacing: { word: { min: 0.75, desired: 1, max: 1.5 } } }).merge({ spacing: { word: { max: 0.9 } } }));
+        assert.deepStrictEqual(standardSchemaFailure(error.issue).issues, [{ path: ['spacing', 'word'], message: 'Expected min <= desired <= max' }]);
     }),
 );
 
 it.effect.each([
-    { accepted: { spacing: { glyph: { min: 0.5, desired: 1, max: 1 } } }, refused: { spacing: { glyph: { min: 0, desired: 1, max: 1 } } }, issues: [{ path: ['spacing'], message: 'Expected glyph.min > 0' }] },
-    { accepted: { kashida: { _tag: 'Tatweel', lower: 3, upper: 3 } }, refused: { kashida: { _tag: 'Tatweel', lower: 4, upper: 3 } }, issues: [{ path: ['kashida'], message: 'Expected lower <= upper' }] },
-    { accepted: { tabs: { stops: [{ position: 48 }, { position: 49 }] } }, refused: { tabs: { stops: [{ position: 48 }, { position: 48 }] } }, issues: [{ path: ['tabs', 'stops'], message: 'Expected stop positions ascending' }] },
+    { valid: { spacing: { glyph: { min: 0.5, desired: 1, max: 1 } } }, invalid: { spacing: { glyph: { min: 0, desired: 1, max: 1 } } }, issues: [{ path: ['spacing'], message: 'Expected glyph.min > 0' }] },
+    { valid: { kashida: { _tag: 'Tatweel', lower: 3, upper: 3 } }, invalid: { kashida: { _tag: 'Tatweel', lower: 4, upper: 3 } }, issues: [{ path: ['kashida'], message: 'Expected lower <= upper' }] },
+    { valid: { tabs: { stops: [{ position: 48 }, { position: 49 }] } }, invalid: { tabs: { stops: [{ position: 48 }, { position: 48 }] } }, issues: [{ path: ['tabs', 'stops'], message: 'Expected stop positions ascending' }] },
     {
-        accepted: { tabs: { stops: [{ position: 48, alignment: { _tag: 'Character', character: 'e\u0301' } }] } },
-        refused: { tabs: { stops: [{ position: 48, alignment: { _tag: 'Character', character: '.,' } }] } },
+        valid: { tabs: { stops: [{ position: 48, alignment: { _tag: 'Character', character: 'e\u0301' } }] } },
+        invalid: { tabs: { stops: [{ position: 48, alignment: { _tag: 'Character', character: '.,' } }] } },
         issues: [{ path: ['tabs', 'stops', 0, 'alignment', 'character'], message: 'Expected one grapheme cluster' }],
     },
 ] as const)(
     'refuses a paragraph style at $issues.0.path whose nearest neighbor passes: $issues.0.message',
-    Effect.fnUntraced(function* ({ accepted, refused, issues }) {
-        yield* ParagraphStyle.makeEffect(accepted);
-        assert.deepStrictEqual(standardSchemaFailure(yield* Effect.flip(ParagraphStyle.makeEffect(refused))).issues, issues);
+    Effect.fnUntraced(function* ({ valid, invalid, issues }) {
+        yield* ParagraphStyle.makeEffect(valid);
+        assert.deepStrictEqual(standardSchemaFailure(yield* Effect.flip(ParagraphStyle.makeEffect(invalid))).issues, issues);
     }),
 );

@@ -73,9 +73,9 @@ it.effect.each([
 ] as const)(
     'refuses $label before it reaches the database',
     Effect.fnUntraced(function* ({ dialect, tables, findings }) {
-        const refused = yield* Database.make({ tables }).plan().pipe(Effect.flip, Effect.provide(dialect));
-        assertInstanceOf(refused, DatabaseError);
-        assert.deepStrictEqual<unknown>(refused.reason.findings.map(Struct.omit(['detail'])), findings);
+        const failure = yield* Database.make({ tables }).plan().pipe(Effect.flip, Effect.provide(dialect));
+        assertInstanceOf(failure, DatabaseError);
+        assert.deepStrictEqual<unknown>(failure.reason.findings.map(Struct.omit(['detail'])), findings);
     }),
 );
 
@@ -84,12 +84,12 @@ it.effect(
     Effect.fnUntraced(function* () {
         const ledgers = Table.make('ledgers', { id: Schema.String, userId: Schema.String, user_id: Schema.String, tenant: Schema.String }, { tenant: { column: 'tenant', setting: 'app.tenant' } });
         const reserved = Table.make('reserved', { id: Schema.String, rowid: Schema.Int });
-        const refused = yield* Database.make({ tables: [ledgers, reserved] })
+        const failure = yield* Database.make({ tables: [ledgers, reserved] })
             .plan()
             .pipe(Effect.flip, Effect.provide(sqlite));
-        assertInstanceOf(refused, DatabaseError);
+        assertInstanceOf(failure, DatabaseError);
         assert.deepStrictEqual(
-            { findings: refused.reason.findings.map(Struct.omit(['detail'])), attributes: refused[ErrorReporter.attributes] },
+            { findings: failure.reason.findings.map(Struct.omit(['detail'])), attributes: failure[ErrorReporter.attributes] },
             {
                 findings: [
                     { table: 'ledgers', columns: ['user_id'], option: 'fields' },

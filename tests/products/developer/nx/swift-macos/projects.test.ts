@@ -99,11 +99,11 @@ describe('graphs over earlier graphs', () => {
         const first = dumps();
         await workspace.write({ 'unrelated/Dummy.plist': plist({ CFBundleShortVersionString: '1.0.0' }) }).graph(swiftPlugin);
         const unrelated = dumps();
-        const fed = await workspace
+        const graph = await workspace
             .write({ 'apps/Viewer/Configs/Signing.xcconfig': 'CODE_SIGN_ENTITLEMENTS = Support/$(TARGET_NAME).entitlements\nSPARKLE_FEED_URL = https:/$()/updates.example.com/Viewer/appcast.xml\n', 'apps/Viewer/Support/Info.plist': plist({ SUFeedURL: '$(SPARKLE_FEED_URL)' }) })
             .graph(swiftPlugin, { outputPath: 'dist' });
 
-        expect({ dumps: [first, unrelated], release: fed.nodes['Viewer']?.data.release?.version?.versionActionsOptions }).toStrictEqual({ dumps: [2, 2], release: { manifest: 'Viewer.xcodeproj/project.xcproj', feed: 'https://updates.example.com/Viewer/appcast.xml' } });
+        expect({ dumps: [first, unrelated], release: graph.nodes['Viewer']?.data.release?.version?.versionActionsOptions }).toStrictEqual({ dumps: [2, 2], release: { manifest: 'Viewer.xcodeproj/project.xcproj', feed: 'https://updates.example.com/Viewer/appcast.xml' } });
     });
 });
 

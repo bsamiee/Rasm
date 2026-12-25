@@ -24,9 +24,9 @@ it.live(
         const get = HttpClient.get(`http://rebind.example:${address.port}/`).pipe(Effect.provide(Layer.provide(NodeEgressPolicy.layer(egress), Layer.succeed(Dns.Dns, dns))));
 
         assert.strictEqual((yield* get).status, 204);
-        const refused = yield* Effect.flip(get);
-        assertInstanceOf(refused.reason.cause, HttpError);
-        assert.deepStrictEqual(refused.reason.cause.reason, { _tag: 'DisallowedAddress', address: '127.0.0.2', range: 'loopback' });
+        const error = yield* Effect.flip(get);
+        assertInstanceOf(error.reason.cause, HttpError);
+        assert.deepStrictEqual(error.reason.cause.reason, { _tag: 'DisallowedAddress', address: '127.0.0.2', range: 'loopback' });
         assert.strictEqual(yield* Ref.get(requests), 1);
     }, Effect.provide(layerTest)),
 );
