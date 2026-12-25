@@ -29,7 +29,7 @@ const KEYS: Record.ReadonlyRecord<string, Shortcut['key']> = {
     'Num /': 0x4b,
 };
 const MODIFIERS: Record.ReadonlyRecord<string, typeof Shortcut.Modifier.Type> = { Cmd: 'command', Shift: 'shift', Opt: 'option', Ctrl: 'control', Control: 'control' };
-const SHORTCUT = new RegExp(`^(?<modifiers>(?:(?:${Record.keys(MODIFIERS).map(RegExp.escape).join('|')})\\+)*)(?:#Keyboard_)?(?<key>.+)$`, 'u');
+const SHORTCUT = new RegExp(`^(?<modifiers>(?:(?:${Record.keys(MODIFIERS).join('|')})\\+)*)(?:#Keyboard_)?(?<key>.+)$`, 'u');
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

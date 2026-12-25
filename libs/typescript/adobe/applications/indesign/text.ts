@@ -65,8 +65,8 @@ class InDesignText extends Data.Class<{ readonly text: indesign.Text | indesign.
                 const current = flatten(stored);
                 return yield* new InDesignObject({ object: text }).write(
                     Record.map(flatten(encoded), (member, name) => {
-                        const held = current[name];
-                        return Predicate.isString(member) && Predicate.isString(held) && Option.exists(Record.get(equivalents, name), (table) => Equal.equals(Record.get(table, member), Record.get(table, held))) ? held : member;
+                        const storedMember = current[name];
+                        return Predicate.isString(member) && Predicate.isString(storedMember) && Option.exists(Record.get(equivalents, name), (table) => Equal.equals(Record.get(table, member), Record.get(table, storedMember))) ? storedMember : member;
                     }),
                 );
             }),

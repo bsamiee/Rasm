@@ -1,10 +1,12 @@
+import { ShortcutNotation } from '@rasm/adobe-installation/shortcut-notation';
 import { InterfaceDescription } from '@rasm/macos-automation/interface/description';
 import { InterfaceSource } from '@rasm/macos-automation/interface/source';
 import { ObjectModelError } from '@rasm/object-model/errors';
 import { Specifier } from '@rasm/object-model/specifier';
 import { SearchError } from '@rasm/search/errors';
 import type { Panel } from 'adobe:indesign';
-import { Array, Effect, Equal, Formatter, Match, Option, pipe, Predicate, Result, Stream, String, Struct, UndefinedOr } from 'effect';
+import { Array, Effect, Equal, FileSystem, flow, Formatter, Match, Option, Path, pipe, Predicate, Result, Schema, SchemaGetter, Stream, String, Struct, UndefinedOr } from 'effect';
+import { Xml } from 'effect/encoding';
 import { type DefaultTreeAdapterMap, defaultTreeAdapter, html, parseFragment } from 'parse5';
 import { InDesign } from '#/application';
 import { InDesignObject } from '#/object';
@@ -14,6 +16,22 @@ import { InDesignObject } from '#/object';
 const roots = InDesign.useSync(({ app }): readonly [typeof InterfaceDescription.LocatorPath.Type, typeof InterfaceDescription.LocatorPath.Type] => [[[app.menuActions.constructorName, app.constructorName]], [[app.panels.constructorName, app.constructorName]]]);
 const readText = (node: DefaultTreeAdapterMap['childNode']): string =>
     Option.match(Option.liftPredicate(node, defaultTreeAdapter.isElementNode), { onNone: () => (defaultTreeAdapter.isTextNode(node) ? node.value : ''), onSome: ({ tagName, childNodes }) => (html.getTagID(tagName) === html.TAG_ID.BR ? '\n' : childNodes.map(readText).join('')) });
+
+const decodeFolders = Schema.decodeUnknownEffect(Schema.Tuple([Schema.String, Schema.String, Schema.String]));
+const decodeActionId = Schema.decodeUnknownOption(Schema.TemplateLiteralParser([Schema.FiniteFromString, ' + ', Schema.FiniteFromString]).pipe(Schema.decodeTo(Schema.Int, { decode: SchemaGetter.transform(([area, , offset]: readonly [number, ' + ', number]) => area + offset), encode: SchemaGetter.forbiddenEncoding })));
+const decodeShortcut = Schema.decodeOption(ShortcutNotation);
+const activeShortcuts = Effect.gen(function* () {
+    const [{ app, ScriptLanguage }, files, path] = yield* Effect.all([InDesign, FileSystem.FileSystem, Path.Path]);
+    const refused = ObjectModelError.refused('active shortcut set');
+    const set = yield* Effect.try({ try: () => `${app.generalPreferences.keyboardShortcutSet}.indk`, catch: refused });
+    const located = Effect.try({ try: (): unknown => app.doScript('[app.scriptPreferences.scriptsFolder.parent.parent.fsName, app.filePath.fsName + "/Presets", $.locale]', ScriptLanguage.JAVASCRIPT), catch: refused });
+    const [settings, presets, locale] = yield* Effect.flatMap(located, (folders) => decodeFolders(folders));
+    const shipped = path.join(presets, 'InDesign Shortcut Sets', locale, set);
+    const text = yield* files.readFileString((yield* files.exists(shipped)) ? shipped : path.join(settings, 'InDesign Shortcut Sets', set));
+    const rows = Xml.children(yield* Effect.fromResult(Xml.parse(text, { maxElementSize: globalThis.Number.POSITIVE_INFINITY })), 'shortcut').filter((row) => Xml.children(row, 'context').some((context) => Xml.text(context) === 'DefaultContext'));
+    const bindings = Array.getSomes(Array.map(rows, (row) => Option.all([Option.flatMap(Array.head(Xml.children(row, 'action-id')), ({ attributes }) => decodeActionId(attributes['value'])), Option.flatMap(Array.head(Xml.children(row, 'string')), flow(Xml.text, decodeShortcut))])));
+    return new Map(Array.reverse(bindings));
+});
 
 const InDesignInterface = InterfaceSource.toolbar({
     activeTool: Effect.map(InDesign.activeTool, ({ hint, ...tool }) => {
@@ -72,6 +90,10 @@ const InDesignInterface = InterfaceSource.toolbar({
                         Option.map((named) => SearchError.from({ _tag: 'Missing' }, 'menu area', { query: named, candidates: Array.dedupe(menuActions.everyItem().area) })()),
                         Effect.transposeOption,
                     );
+                    const shortcuts = yield* activeShortcuts.pipe(
+                        Effect.tapCause((cause) => Effect.logWarning('shortcuts of menu actions left out', cause)),
+                        Effect.option,
+                    );
                     return yield* Effect.try({
                         try: () => {
                             const every = menuActions.everyItem();
@@ -88,6 +110,7 @@ const InDesignInterface = InterfaceSource.toolbar({
                                                 locator: Array.append(areaLocator(area), [action.constructorName, action.toSpecifier()] as const),
                                                 kind: 'item',
                                                 label: { text: action.name },
+                                                ...UndefinedOr.map(Option.getOrUndefined(shortcuts)?.get(action.id), (shortcut) => ({ shortcut })),
                                                 ...(Option.isNone(new InDesignObject({ object: action }).crashReason('enabled', 'read')) && { enabled: action.enabled, ...(action.checked && { mark: '✓' }) }),
                                             }),
                                         ),

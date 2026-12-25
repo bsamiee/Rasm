@@ -227,14 +227,14 @@ const readCurrentDocument = (app: indesign.Application) =>
         ),
     );
 const readOverrides = Effect.fnUntraced(function* (object: indesign.InDesignDOMObject<unknown>, base: Record.ReadonlyRecord<string, unknown>, listed: Schema.Struct.Fields) {
-    const [{ fields }, held] = yield* Effect.all([InDesign.declaration(object.constructorName), new InDesignObject({ object }).properties()]);
-    return Record.filter(held, (value, name) => Option.exists(Record.get(fields, name), ({ setter }) => Option.isSome(setter)) && !Record.has(listed, name) && !Equal.equals(Fields.encode(value), Fields.encode(base[name])));
+    const [{ fields }, properties] = yield* Effect.all([InDesign.declaration(object.constructorName), new InDesignObject({ object }).properties()]);
+    return Record.filter(properties, (value, name) => Option.exists(Record.get(fields, name), ({ setter }) => Option.isSome(setter)) && !Record.has(listed, name) && !Equal.equals(Fields.encode(value), Fields.encode(base[name])));
 });
 const readBase = Effect.fnUntraced(function* (style: Predicate.Refinement.Out<typeof InDesign.is.Style>) {
     const { app } = yield* InDesign;
     const { basedOn } = style;
-    const [own, above] = yield* Effect.all([Specifier.parse(style.toSpecifier()), Specifier.parse(Option.getOrElse(new InDesignObject({ object: style }).document, () => app).toSpecifier())]);
-    const named = (value: string) => Specifier.make({ steps: [...above.steps, ...Array.map(Array.takeRight(own.steps, 1), ({ kind }) => ({ separator: '/' as const, kind, selector: Specifier.Selector.cases.Key.make({ key: 'name', value }) }))] });
+    const [address, container] = yield* Effect.all([Specifier.parse(style.toSpecifier()), Specifier.parse(Option.getOrElse(new InDesignObject({ object: style }).document, () => app).toSpecifier())]);
+    const named = (value: string) => Specifier.make({ steps: [...container.steps, ...Array.map(Array.takeRight(address.steps, 1), ({ kind }) => ({ separator: '/' as const, kind, selector: Specifier.Selector.cases.Key.make({ key: 'name', value }) }))] });
     const base: unknown = Predicate.isString(basedOn) ? yield* InDesign.resolve(named(basedOn)) : basedOn;
     return InDesign.is.Object(base) ? yield* new InDesignObject({ object: base }).properties() : {};
 });
