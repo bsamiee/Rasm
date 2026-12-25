@@ -1,10 +1,10 @@
-import { CelExecutor, EncryptionExecutor, FieldEncryptionExecutor, getKmsDriver, LocalKmsDriver, type RuleExecutor, RuleMode } from '@confluentinc/schemaregistry';
+import { CelExecutor, EncryptionExecutor, FieldEncryptionExecutor, getKmsDriver, LocalKmsDriver, type Rule, type RuleAction, type RuleExecutor, RuleMode } from '@confluentinc/schemaregistry';
 import { assert, it } from '@effect/vitest';
 import { assertInstanceOf } from '@effect/vitest/utils';
 import { SchemaRegistryError } from '@rasm/schema-registry/errors';
 import { JsonSchemaFormat } from '@rasm/schema-registry/formats/json';
 import { SchemaRegistry } from '@rasm/schema-registry/registry';
-import { Chunk, Duration, Effect, Layer, MutableRef, Redacted, Schema } from 'effect';
+import { Array, Chunk, Duration, Effect, Layer, MutableRef, Redacted, Schema } from 'effect';
 import { TestClock } from 'effect/testing';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -20,6 +20,7 @@ const passThrough = (type: string): RuleExecutor => ({ configure: () => undefine
 const encrypted = new JsonSchemaFormat(Order, {
     ruleSet: { domainRules: [{ name: 'card', kind: 'TRANSFORM', mode: RuleMode.WRITEREAD, type: 'ENCRYPT', tags: ['PII'], params: { 'encrypt.kek.name': 'orders', 'encrypt.kms.type': 'local-kms', 'encrypt.kms.key.id': 'orders-key', 'encrypt.dek.expiry.days': '1' }, onFailure: 'ERROR,ERROR' }] },
 });
+const kept: Rule = { name: 'kept', kind: 'CONDITION', mode: RuleMode.WRITE, type: 'CUSTOM', onFailure: 'DLQ' };
 const vault = SchemaRegistry.layerMemory({ rules: { encryption: [EncryptionExecutor, FieldEncryptionExecutor], kms: [LocalKmsDriver], config: { secret: Redacted.make('kept in the vault') } } });
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -50,17 +51,71 @@ it.effect(
             yield* codec.encode('orders', { id: 'a-1', card: '' });
             const failure = yield* Effect.flip(codec.encode('orders', { id: 'b-1', card: '' }));
             assertInstanceOf(failure, SchemaRegistryError);
-            assert.deepStrictEqual([failure.reason, failure.subject], [{ _tag: 'Serialization' }, 'orders']);
+            assert.deepStrictEqual([failure.reason, failure.subject], [{ _tag: 'ConditionFailed', rule: 'numbered' }, 'orders']);
         },
         Effect.provide(SchemaRegistry.layerMemory({ rules: { executors: [new CelExecutor()] } })),
     ),
 );
 
 it.effect(
-    'refuses a codec whose schema asks for a rule nothing here runs, naming the rule',
+    'runs the action a rule names for a message its condition rejects',
     Effect.fnUntraced(function* () {
-        const failure = yield* SchemaRegistry.use(({ codec }) => codec(encrypted)).pipe(Effect.provide(SchemaRegistry.layerMemory()), Effect.flip);
-        assert.deepStrictEqual([failure.reason, failure.subject], [{ _tag: 'Configuration' }, 'ENCRYPT']);
+        const letters = MutableRef.make(Chunk.empty<unknown>());
+        const collect: RuleAction = {
+            ...passThrough('DLQ'),
+            run: ({ rule }, message) => {
+                MutableRef.update(letters, Chunk.append([rule.name, message]));
+                return Promise.resolve();
+            },
+        };
+        const refusing = { ...passThrough('CUSTOM'), transform: () => Promise.resolve(false) };
+        const { encode } = yield* SchemaRegistry.use(({ codec }) => codec(new JsonSchemaFormat(Order, { ruleSet: { domainRules: [kept] } }), { autoRegisterSchemas: true })).pipe(Effect.provide(SchemaRegistry.layerMemory({ rules: { executors: [refusing], actions: [collect] } })));
+        yield* encode('orders', { id: 'b-1', card: '' });
+        assert.deepStrictEqual(letters.pipe(MutableRef.get, Chunk.toReadonlyArray), [['kept', { id: 'b-1', card: '' }]]);
+    }),
+);
+
+it.effect(
+    'tells a rule that could not run from one its message breaks, on both sides',
+    Effect.fnUntraced(function* () {
+        const outage = new Error('vault unreachable');
+        const unreachable = (mode: RuleMode): RuleExecutor => ({ ...passThrough('VAULT'), transform: ({ ruleMode }, message) => (ruleMode === mode ? Promise.reject(outage) : Promise.resolve(message)) });
+        const codec = (mode: RuleMode) =>
+            SchemaRegistry.use((registry) => registry.codec(new JsonSchemaFormat(Order, { ruleSet: { domainRules: [{ name: 'sealed', kind: 'TRANSFORM', mode: RuleMode.WRITEREAD, type: 'VAULT' }] } }), { autoRegisterSchemas: true })).pipe(
+                Effect.provide(SchemaRegistry.layerMemory({ rules: { executors: [unreachable(mode)] } })),
+            );
+        const order = { id: 'a-1', card: '' };
+        const { decode, encode } = yield* codec(RuleMode.READ);
+        const { payload } = yield* encode('orders', order);
+        const failures = yield* Effect.all([Effect.flip(decode('orders', payload)), codec(RuleMode.WRITE).pipe(Effect.flatMap((failing) => Effect.flip(failing.encode('orders', order))))]);
+        assert.deepStrictEqual(
+            failures.filter(Schema.is(SchemaRegistryError)).map(({ reason, subject, cause }) => [reason, subject, cause]),
+            Array.replicate([{ _tag: 'RuleFailed', rule: 'sealed' }, 'orders', outage], 2),
+        );
+    }),
+);
+
+it.effect.each([
+    { label: 'an executor', ruleSet: { migrationRules: [{ ...kept, type: 'JSONATA', onFailure: 'ERROR,NONE' }] }, missing: 'JSONATA' },
+    { label: 'an action', ruleSet: { domainRules: [kept] }, missing: 'DLQ' },
+    { label: 'both', ruleSet: { encodingRules: [{ ...kept, type: 'CEL' }] }, missing: 'CEL, DLQ' },
+])(
+    'refuses a codec whose schema asks for $label nothing here answers, naming $missing',
+    Effect.fnUntraced(function* ({ ruleSet, missing }) {
+        const failure = yield* SchemaRegistry.use(({ codec }) => codec(new JsonSchemaFormat(Order, { ruleSet }))).pipe(Effect.provide(SchemaRegistry.layerMemory({ rules: { executors: [passThrough('CUSTOM')] } })), Effect.flip);
+        assert.deepStrictEqual([failure.reason, failure.subject], [{ _tag: 'Configuration' }, missing]);
+    }),
+);
+
+it.effect.each([
+    { label: 'that is switched off', ruleSet: { domainRules: [{ ...kept, disabled: true }] }, overrides: [] },
+    { label: 'that is overridden as switched off', ruleSet: { domainRules: [kept] }, overrides: [{ type: kept.type, disabled: true }] },
+    { label: 'that runs in the broker', ruleSet: { enableAt: 'SERVER', domainRules: [kept] }, overrides: [] },
+])(
+    'opens a codec over a rule $label',
+    Effect.fnUntraced(function* ({ ruleSet, overrides }) {
+        const { encode } = yield* SchemaRegistry.use(({ codec }) => codec(new JsonSchemaFormat(Order, { ruleSet }), { autoRegisterSchemas: true })).pipe(Effect.provide(SchemaRegistry.layerMemory({ rules: { overrides } })));
+        yield* encode('orders', { id: 'a-1', card: '' });
     }),
 );
 

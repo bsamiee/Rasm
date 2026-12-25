@@ -1,10 +1,11 @@
 import { once } from 'node:events';
-import { createServer } from 'node:http';
+import { createServer, type IncomingHttpHeaders, type IncomingMessage, type ServerResponse } from 'node:http';
+import { text } from 'node:stream/consumers';
 import { create } from '@bufbuild/protobuf';
 import { TimestampSchema } from '@bufbuild/protobuf/wkt';
-import { Compatibility, SubjectNameStrategyType } from '@confluentinc/schemaregistry';
+import { Compatibility, FieldEncryptionExecutor, LocalKmsDriver, RuleMode, SubjectNameStrategyType } from '@confluentinc/schemaregistry';
 import { assert, it, layer, type Vitest } from '@effect/vitest';
-import { assertInstanceOf } from '@effect/vitest/utils';
+import { assertInstanceOf, assertNone } from '@effect/vitest/utils';
 import type { SchemaFormat } from '@rasm/schema-registry/format';
 import { AvroSchemaFormat } from '@rasm/schema-registry/formats/avro';
 import { JsonSchemaFormat } from '@rasm/schema-registry/formats/json';
@@ -12,8 +13,9 @@ import { ProtobufSchemaFormat } from '@rasm/schema-registry/formats/protobuf';
 import { SchemaRegistry } from '@rasm/schema-registry/registry';
 import { ApicurioWireFormat } from '@rasm/schema-registry/wire-formats/apicurio';
 import { ConfluentWireFormat } from '@rasm/schema-registry/wire-formats/confluent';
-import { Array, Cause, Config, ConfigProvider, Context, Effect, Layer, MutableRef, Number, Redacted, Ref, Result, Schema, SchemaIssue } from 'effect';
-import { FetchHttpClient, HttpClient, HttpClientError } from 'effect/http';
+import { Array, Cause, Config, Context, Deferred, Effect, FiberSet, Layer, Number, Option, Redacted, Ref, Result, Schedule, Schema, SchemaIssue } from 'effect';
+import { FetchHttpClient, Headers, HttpClient, HttpClientError, HttpTraceContext } from 'effect/http';
+import { TestClock } from 'effect/testing';
 import { GenericContainer, Wait } from 'testcontainers';
 import manifest from '#/package.json' with { type: 'json' };
 
@@ -47,7 +49,7 @@ class Redpanda extends Context.Service<Redpanda, URL>()('@rasm/test-schema-regis
 const formatIssue = SchemaIssue.makeFormatterStandardSchemaV1();
 
 const overHttp = Redpanda.pipe(
-    Effect.map((url) => SchemaRegistry.layer({ urls: [url], maxRetries: 0 })),
+    Effect.map((url) => SchemaRegistry.layer({ urls: [url], retrySchedule: Schedule.recurs(0) })),
     Layer.unwrap,
     Layer.provide(FetchHttpClient.layer),
 );
@@ -61,21 +63,29 @@ const exchange = Effect.fnUntraced(function* <A>(format: SchemaFormat<A>, topic:
 });
 
 const encodeBody = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
-const respond = Effect.fnUntraced(function* (answer: (path: string) => { readonly status?: number; readonly body: unknown }) {
-    const requests = MutableRef.make(Array.empty<{ readonly path: string; readonly authorization: string | undefined; readonly cluster: unknown; readonly pool: unknown }>());
+const respond = Effect.fnUntraced(function* (answer: (path: string, asked: number, body: string) => { readonly status?: number; readonly body: unknown } | undefined) {
+    const requests = yield* Ref.make(Array.empty<{ readonly path: string; readonly authorization: string | undefined; readonly headers: IncomingHttpHeaders; readonly body: string }>());
+    const abandoned = yield* Deferred.make<string>();
+    const run = yield* FiberSet.makeRuntime<never>();
+    const handle = Effect.fnUntraced(function* (request: IncomingMessage, response: ServerResponse) {
+        const { url = '', headers } = request;
+        const body = yield* Effect.promise(() => text(request));
+        const earlier = yield* Ref.getAndUpdate(requests, Array.append({ path: url, authorization: headers.authorization, headers, body }));
+        const answered = answer(url, earlier.filter(({ path }) => path === url).length, body);
+        yield* answered === undefined ? Effect.promise(() => once(response, 'close')).pipe(Effect.andThen(Deferred.succeed(abandoned, url))) : Effect.sync(() => response.writeHead(answered.status ?? 200, { 'content-type': 'application/json' }).end(encodeBody(answered.body)));
+    });
     const server = yield* Effect.acquireDisposable(
         Effect.sync(() =>
-            createServer(({ url = '', headers }, response) => {
-                MutableRef.update(requests, Array.append({ path: url, authorization: headers.authorization, cluster: headers['target-sr-cluster'], pool: headers['confluent-identity-pool-id'] }));
-                const { status = 200, body } = answer(url);
-                response.writeHead(status, { 'content-type': 'application/json' }).end(encodeBody(body));
+            createServer((request, response) => {
+                run(handle(request, response));
             }),
         ),
     );
     yield* Effect.promise(() => once(server.listen(0, '127.0.0.1'), 'listening'));
     const { port } = yield* Schema.decodeUnknownEffect(Schema.Struct({ port: Schema.Port }))(server.address());
-    return { requests, url: new URL(`http://127.0.0.1:${port}`) };
+    return { requests: Ref.get(requests), abandoned: Deferred.await(abandoned), url: new URL(`http://127.0.0.1:${port}`) };
 });
+const connect = (options: Parameters<typeof SchemaRegistry.layer>[0]) => Config.succeed(options).pipe(SchemaRegistry.layerConfig, Layer.provide(FetchHttpClient.layer), Layer.build, Effect.map(Context.get(SchemaRegistry)));
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -216,20 +226,124 @@ layer(Redpanda.layer, { timeout: '5 minutes' })('Redpanda', (server) => {
     );
 });
 
+const cluster = { logicalCluster: 'lsrc-1', identityPoolIds: ['pool-1', 'pool-2'] };
+const secret = Redacted.make('secret');
+
 it.live.each([
-    { credentials: { _tag: 'Basic' as const, username: 'reader', password: Redacted.make('pass') }, sent: { authorization: 'Basic cmVhZGVyOnBhc3M=', cluster: undefined, pool: undefined } },
-    { credentials: { _tag: 'Token' as const, token: Redacted.make('issued'), logicalCluster: 'lsrc-1' }, sent: { authorization: 'Bearer issued', cluster: 'lsrc-1', pool: undefined } },
-    { credentials: { _tag: 'OAuth' as const, clientId: 'app', clientSecret: Redacted.make('secret'), scope: 'schemas', logicalCluster: 'lsrc-1', identityPoolIds: ['pool-1', 'pool-2'] }, sent: { authorization: 'Bearer granted', cluster: 'lsrc-1', pool: 'pool-1,pool-2' } },
+    { credentials: () => ({ _tag: 'Basic' as const, username: 'reader', password: secret }), signed: 'Basic cmVhZGVyOnNlY3JldA==', granted: undefined },
+    { credentials: () => ({ _tag: 'Token' as const, token: secret }), signed: 'Bearer secret', granted: undefined },
+    { credentials: (issuer: URL) => ({ _tag: 'OAuth' as const, issuer, clientId: 'app', clientSecret: secret, scope: 'schemas' }), signed: 'Bearer granted', granted: { path: '/token', authorization: 'Basic YXBwOnNlY3JldA==', body: 'grant_type=client_credentials&scope=schemas' } },
+    { credentials: (issuer: URL) => ({ _tag: 'AzureManagedIdentity' as const, issuer, parameters: { resource: 'api://registry' } }), signed: 'Bearer granted', granted: { path: '/token?resource=api%3A%2F%2Fregistry', authorization: undefined, body: '' } },
 ])(
-    'signs each request with $credentials._tag credentials, under a path that keeps the subject whole',
-    Effect.fnUntraced(function* ({ credentials, sent }) {
-        const { requests, url } = yield* respond((path) => ({ body: path === '/token' ? { access_token: 'granted', expires_in: 3600 } : { id: 431 } }));
-        const registry = SchemaRegistry.layerConfig(Config.all({ urls: Config.map(Config.URL('REGISTRY_URL'), (held) => [held] as const), credentials: Config.succeed(credentials._tag === 'OAuth' ? { ...credentials, issuer: new URL('/token', url) } : credentials) })).pipe(
-            Layer.provide(FetchHttpClient.layer),
-            Layer.provide(ConfigProvider.layer(ConfigProvider.fromUnknown({ REGISTRY_URL: url.href }))),
+    'signs each request with the credentials behind $signed, asking an issuer for its token once',
+    Effect.fnUntraced(function* ({ credentials, signed, granted }) {
+        const { requests, url } = yield* respond((path) => ({ body: path.startsWith('/token') ? { access_token: 'granted', expires_in: '3600' } : { id: 431 } }));
+        const { register } = yield* connect({ urls: [url], cluster, credentials: credentials(new URL('/token', url)) });
+        yield* Effect.all([register('river/ledger', initial, { normalize: true }), register('lake', initial)], { concurrency: 'unbounded' });
+        const seen = (yield* requests).map(({ path, authorization, body, headers }) => ({ path, authorization, body, sent: [headers['target-sr-cluster'], headers['confluent-identity-pool-id']] }));
+        assert.deepStrictEqual(
+            seen.filter(({ path }) => path.startsWith('/token')),
+            Array.fromNullishOr(granted).map((asked) => ({ ...asked, sent: [undefined, undefined] })),
         );
-        assert.strictEqual((yield* SchemaRegistry.use(({ register }) => register('river/ledger', initial, { normalize: true })).pipe(Effect.provide(registry))).id, 431);
-        assert.deepStrictEqual(requests.pipe(MutableRef.get, Array.last), Array.last([{ path: '/subjects/river%2Fledger/versions?normalize=true', ...sent }]));
+        assert.sameDeepMembers(
+            seen.filter(({ path }) => path.startsWith('/subjects')).map(({ body: _, ...rest }) => rest),
+            ['/subjects/river%2Fledger/versions?normalize=true', '/subjects/lake/versions?normalize=false'].map((path) => ({ path, authorization: signed, sent: ['lsrc-1', 'pool-1,pool-2'] })),
+        );
+    }),
+);
+
+it.live.each([
+    { status: 401, body: { error: 'invalid_client' }, expected: 'AccessDenied' },
+    { status: 400, body: { error: 'invalid_scope' }, expected: 'AccessDenied' },
+    { status: 200, body: { error: 'no token here' }, expected: 'Configuration' },
+])(
+    'reads a $status answer of the issuer as $expected naming the issuer, asking it once and the registry never',
+    Effect.fnUntraced(function* ({ status, body, expected }) {
+        const { requests, url } = yield* respond(() => ({ status, body }));
+        const issuer = new URL('/token', url);
+        const { register } = yield* connect({ urls: [url], credentials: { _tag: 'OAuth', issuer, clientId: 'app', clientSecret: secret } });
+        const failure = yield* Effect.flip(register('ledger', initial));
+        assert.deepStrictEqual([failure.reason, failure.subject, (yield* requests).map(({ path }) => path)], [{ _tag: expected }, issuer.href, ['/token']]);
+    }),
+);
+
+it.effect(
+    'renews a token once four fifths of its lifetime are over',
+    Effect.fnUntraced(function* () {
+        const { requests, url } = yield* respond((path, asked) => ({ body: path === '/token' ? { access_token: `granted-${asked}`, expires_in: 100 } : { id: 1 } }));
+        const { call } = yield* connect({ urls: [url], credentials: { _tag: 'OAuth', issuer: new URL('/token', url), clientId: 'app', clientSecret: secret } });
+        const ask = call('ledger', (client) => client.getAllSubjects());
+        yield* ask;
+        yield* TestClock.adjust('79 seconds');
+        yield* ask;
+        yield* TestClock.adjust('1 second');
+        yield* ask;
+        assert.deepStrictEqual(
+            (yield* requests).filter(({ path }) => path === '/subjects').map(({ authorization }) => authorization),
+            ['Bearer granted-0', 'Bearer granted-0', 'Bearer granted-1'],
+        );
+    }),
+);
+
+it.live(
+    'asks again after an outage of the registry or of the issuer, on the schedule it was given',
+    Effect.fnUntraced(function* () {
+        const { requests, url } = yield* respond((path, asked) => (asked === 0 ? { status: 503, body: {} } : { body: path === '/token' ? { access_token: 'granted' } : { id: 1 } }));
+        const { register } = yield* connect({ urls: [url], retrySchedule: Schedule.recurs(2), credentials: { _tag: 'OAuth', issuer: new URL('/token', url), clientId: 'app', clientSecret: secret } });
+        assert.strictEqual((yield* register('ledger', initial)).id, 1);
+        assert.deepStrictEqual(
+            (yield* requests).map(({ path }) => path),
+            ['/token', '/token', '/subjects/ledger/versions?normalize=false', '/subjects/ledger/versions?normalize=false'],
+        );
+    }),
+);
+
+it.live(
+    'keeps the keys of an encrypted field in the key registry beside the schemas, under the same credentials',
+    Effect.fnUntraced(function* () {
+        const { requests, url } = yield* respond((path, asked, body) =>
+            path.startsWith('/dek-registry') && asked === 0 && body === '' ? { status: 404, body: { error_code: 40_470, message: 'Key not found' } } : { body: { id: 1, kekName: 'orders', ts: 0, ...(body.startsWith('{') && Schema.decodeSync(Schema.fromJsonString(Schema.JsonObject))(body)) } },
+        );
+        const order = Schema.Struct({ card: Schema.String.annotate({ 'confluent:tags': ['PII'] }) });
+        const params = { 'encrypt.kek.name': 'orders', 'encrypt.kms.type': 'local-kms', 'encrypt.kms.key.id': 'orders-key' };
+        const format = new JsonSchemaFormat(order, { ruleSet: { domainRules: [{ name: 'card', kind: 'TRANSFORM', mode: RuleMode.WRITEREAD, type: 'ENCRYPT', tags: ['PII'], params }] } });
+        const { codec } = yield* connect({ urls: [url], credentials: { _tag: 'Token', token: secret }, rules: { encryption: [FieldEncryptionExecutor], kms: [LocalKmsDriver], config: { secret } } });
+        const { encode } = yield* codec(format, { autoRegisterSchemas: true, subjectNameStrategyType: SubjectNameStrategyType.TOPIC });
+        const { payload } = yield* encode('orders', { card: '4111' });
+        assert.notInclude(new TextDecoder().decode(payload), '4111');
+        assert.deepStrictEqual(
+            (yield* requests).map(({ path, authorization }) => [path.split('?')[0], authorization]),
+            ['/subjects/orders-value/versions', '/dek-registry/v1/keks/orders', '/dek-registry/v1/keks', '/dek-registry/v1/keks/orders/deks/orders-value/versions/1', '/dek-registry/v1/keks/orders/deks/orders-value'].map((path) => [path, 'Bearer secret']),
+        );
+    }),
+);
+
+it.live(
+    'ends the request of a call that is interrupted',
+    Effect.fnUntraced(function* () {
+        const { abandoned, url } = yield* respond(() => undefined);
+        const { register } = yield* connect({ urls: [url] });
+        assertNone(yield* register('ledger', initial).pipe(Effect.timeoutOption('100 millis')));
+        assert.strictEqual(yield* abandoned, '/subjects/ledger/versions?normalize=false');
+    }),
+);
+
+it.live(
+    'traces a request under the operation that made it',
+    Effect.fnUntraced(function* () {
+        const { requests, url } = yield* respond(() => ({ body: { id: 1 } }));
+        const { register } = yield* connect({ urls: [url] });
+        const trace = yield* Effect.withSpan(
+            Effect.andThen(
+                register('ledger', initial),
+                Effect.map(Effect.currentSpan, ({ traceId }) => traceId),
+            ),
+            'caller',
+        );
+        assert.deepStrictEqual(
+            (yield* requests).map(({ headers }) => Option.map(HttpTraceContext.fromHeaders(Headers.fromInput(headers)), ({ traceId }) => traceId)),
+            [Option.some(trace)],
+        );
     }),
 );
 
@@ -241,12 +355,14 @@ it.live.each([
     { status: 501, errorCode: 50_101, expected: 'Rejected' },
     { status: 429, errorCode: 42_901, expected: 'Unavailable' },
     { status: 503, errorCode: 50_001, expected: 'Unavailable' },
-] as const)(
-    'reads a $status answer as $expected, holding its error code',
+    { status: 502, errorCode: undefined, expected: 'Unavailable' },
+])(
+    'reads a $status answer as $expected, holding the error code it states',
     Effect.fnUntraced(function* ({ status, errorCode, expected }) {
         const { url } = yield* respond(() => ({ status, body: { error_code: errorCode, message: 'refused' } }));
-        const failure = yield* SchemaRegistry.use(({ register }) => register('orders-value', initial)).pipe(Effect.provide(SchemaRegistry.layer({ urls: [url], maxRetries: 0 }).pipe(Layer.provide(FetchHttpClient.layer))), Effect.flip);
-        assert.deepStrictEqual([failure.reason, failure.subject], [{ _tag: expected, errorCode }, 'orders-value']);
+        const { register } = yield* connect({ urls: [url], retrySchedule: Schedule.recurs(0) });
+        const failure = yield* Effect.flip(register('orders-value', initial));
+        assert.deepStrictEqual([failure.reason, failure.subject], [{ _tag: expected, ...(errorCode !== undefined && { errorCode }) }, 'orders-value']);
     }),
 );
 
@@ -257,7 +373,7 @@ it.live(
             HttpClient.HttpClient,
             HttpClient.make((request) => Effect.fail(new HttpClientError.HttpClientError({ reason: new HttpClientError.TransportError({ request, cause: new Cause.TimeoutError() }) }))),
         );
-        const failure = yield* SchemaRegistry.use(({ register }) => register('orders-value', initial)).pipe(Effect.provide(SchemaRegistry.layer({ urls: [new URL('https://registry.invalid')], maxRetries: 0 }).pipe(Layer.provide(failing))), Effect.flip);
+        const failure = yield* SchemaRegistry.use(({ register }) => register('orders-value', initial)).pipe(Effect.provide(SchemaRegistry.layer({ urls: [new URL('https://registry.invalid')], retrySchedule: Schedule.recurs(0) }).pipe(Layer.provide(failing))), Effect.flip);
         assert.deepStrictEqual([failure.reason, failure.subject], [{ _tag: 'Unavailable' }, 'orders-value']);
     }),
 );

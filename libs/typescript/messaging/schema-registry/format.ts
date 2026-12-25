@@ -1,15 +1,15 @@
-import type { Client, DeserializerConfig, RuleRegistry, SchemaInfo, SerdeType, Serializer, SerializerConfig } from '@confluentinc/schemaregistry';
+import type { Client, Deserializer, DeserializerConfig, RuleRegistry, SchemaInfo, SerdeType, Serializer, SerializerConfig } from '@confluentinc/schemaregistry';
 import { Data, Effect, Formatter, Schema, SchemaGetter, SchemaIssue } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Serde<Members> = new (client: Client, serdeType: SerdeType, config: SerializerConfig & DeserializerConfig, rules?: RuleRegistry) => Members;
+type Serde<Member> = new (client: Client, serdeType: SerdeType, config: SerializerConfig & DeserializerConfig, rules?: RuleRegistry) => Member & { getRuleAction(...request: Parameters<Serializer['getRuleAction']>): ReturnType<Serializer['getRuleAction']> };
 
 class SchemaFormat<A, RD = never, RE = never> extends Data.Class<{
     readonly info: SchemaInfo & { readonly schemaType: string };
     readonly message: Schema.Codec<A, unknown, RD, RE>;
-    readonly Serializer: Serde<{ serialize(topic: string, message: unknown, headers?: Record<string, unknown>): Promise<Uint8Array>; getSchemaId(...request: Parameters<Serializer['getSchemaId']>): ReturnType<Serializer['getSchemaId']> }>;
-    readonly Deserializer: Serde<{ deserialize(topic: string, payload: Uint8Array, headers?: Record<string, unknown>): Promise<unknown> }>;
+    readonly Serializer: Serde<{ serialize(...message: Parameters<Serializer['serialize']>): ReturnType<Serializer['serialize']>; getSchemaId(...request: Parameters<Serializer['getSchemaId']>): ReturnType<Serializer['getSchemaId']> }>;
+    readonly Deserializer: Serde<{ deserialize(...message: Parameters<Deserializer['deserialize']>): ReturnType<Deserializer['deserialize']> }>;
     readonly config: object;
 }> {
     protected static readonly encodeDefinition = Schema.encodeUnknownSync(Schema.fromJsonString(Schema.Unknown));
