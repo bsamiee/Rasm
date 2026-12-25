@@ -139,7 +139,7 @@ static inline auto trace_reflection(const metal::texture2d<float, metal::access:
     const float4 base = color.read(p);
     const float center = viewport::positive_depth(view, positions.read(p));
     const float influence = metal::saturate(settings.long_range_influence);
-    const uint2 radii = metal::clamp(uint2(settings.short_radius, settings.long_radius), 1U, 128U);
+    const uint2 radii = metal::clamp(uint2(settings.short_radius, settings.long_radius), uint2(1U), uint2(128U));
     const auto shade = [&]() {
         const float depth = metal::fast::log2(center);
         const float foreground = influence < 1.0F || radii.x == radii.y ? depth_crease(positions, view, p, depth, int(radii.x)) : 0.0F;
