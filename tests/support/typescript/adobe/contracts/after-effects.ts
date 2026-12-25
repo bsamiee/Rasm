@@ -12,7 +12,7 @@ declare const resolve: (specifier: string) => { readonly id: number };
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const afterEffects = new HostContract({
+const afterEffectsContract = new HostContract({
     application: 'AEFT',
     module: 'aftereffects',
     state: Schema.Struct({ composition: Schema.Int, layer: Schema.Int }),
@@ -46,4 +46,4 @@ const afterEffects = new HostContract({
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { afterEffects };
+export { afterEffectsContract };

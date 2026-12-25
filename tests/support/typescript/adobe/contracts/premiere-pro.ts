@@ -10,7 +10,7 @@ declare const resolve: (specifier: string) => Sequence;
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const premierePro = new HostContract({
+const premiereProContract = new HostContract({
     application: 'PPRO',
     module: 'premierepro',
     state: Schema.Struct({ project: Schema.String, sequence: Schema.String }),
@@ -65,4 +65,4 @@ const premierePro = new HostContract({
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { premierePro };
+export { premiereProContract };
