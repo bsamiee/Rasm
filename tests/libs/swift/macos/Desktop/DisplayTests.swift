@@ -6,6 +6,19 @@ internal import PropertyBased
 internal import Tagged
 internal import Testing
 
+// --- [DOUBLES] -------------------------------------------------------------------------
+
+private final class StoredDefaults: UserDefaults {
+    private let stored: [String: Bool]
+
+    init?(_ stored: [String: Bool] = [:]) {
+        self.stored = stored
+        super.init(suiteName: nil)
+    }
+
+    override func object(forKey name: String) -> Any? { stored[name] }
+}
+
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct DisplayTests {
@@ -13,6 +26,29 @@ struct DisplayTests {
         Display(unobstructed: .init(id: Display.ID(rawValue: id), bounds: CGRect(x: x, y: 0, width: 1920, height: 1080)))
     }
     private static let menuBarDisplay = Display(configuration: .init(id: 3, bounds: CGRect(x: 0, y: 0, width: 1440, height: 900)), usableBounds: CGRect(x: 0, y: 30, width: 1440, height: 870))
+
+    // --- [SYSTEM_TILING]
+
+    @Test func settingsNobodyChangedMeanMacOSAnswersEveryEdgeItself() throws {
+        let untouched = try #require(StoredDefaults())
+        let tiling = Display.SystemTiling(windowManager: untouched, dock: untouched, spaces: untouched)
+        expectNoDifference(tiling, [.edges, .top, .optionKey, .missionControlAtTop])
+    }
+
+    @Test func displaysSharingOneSpaceTurnTilingOffAndLeaveMissionControl() throws {
+        let (untouched, shared) = (try #require(StoredDefaults()), try #require(StoredDefaults(["spans-displays": true])))
+        let tiling = Display.SystemTiling(windowManager: untouched, dock: untouched, spaces: shared)
+        expectNoDifference(tiling, .missionControlAtTop)
+    }
+
+    @Test(arguments: [
+        ("EnableTilingByEdgeDrag", Display.SystemTiling.edges), ("EnableTopTilingByEdgeDrag", .top), ("EnableTilingOptionAccelerator", .optionKey),
+        ("enterMissionControlByTopWindowDrag", .missionControlAtTop)
+    ]) func eachSettingTurnedOffTakesItsOwnAnswerAlone(key: String, option: Display.SystemTiling) throws {
+        let (changed, untouched) = (try #require(StoredDefaults([key: false])), try #require(StoredDefaults()))
+        let tiling = Display.SystemTiling(windowManager: changed, dock: changed, spaces: untouched)
+        expectNoDifference(tiling, Display.SystemTiling([.edges, .top, .optionKey, .missionControlAtTop]).subtracting(option))
+    }
 
     // --- [STEPS]
 

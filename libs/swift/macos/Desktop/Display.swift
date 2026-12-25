@@ -66,6 +66,17 @@ public struct MenuBarClearance: Hashable, Sendable {
         @Init(default: nil) public let serialNumber: UInt32?
     }
 
+    public struct SystemTiling: Codable, Hashable, OptionSet, Sendable {
+        public static let edges = Self(rawValue: 1 << 0)
+        public static let top = Self(rawValue: 1 << 1)
+        public static let optionKey = Self(rawValue: 1 << 2)
+        public static let missionControlAtTop = Self(rawValue: 1 << 3)
+
+        public let rawValue: Int
+
+        public init(rawValue: Int) { self.rawValue = rawValue }
+    }
+
     public enum Change: Sendable {
         case mode(Mode, on: ID)
         case origin(CGPoint, of: ID)
@@ -116,7 +127,8 @@ public struct MenuBarClearance: Hashable, Sendable {
         public var center: CGPoint { CGPoint(x: bounds.midX, y: bounds.midY) }
     }
 
-    fileprivate static let windowManager = Mutex(UserDefaults(suiteName: "com.apple.WindowManager"))
+    fileprivate static let systemDefaults = Mutex(
+        (windowManager: UserDefaults(suiteName: "com.apple.WindowManager"), dock: UserDefaults(suiteName: "com.apple.dock"), spaces: UserDefaults(suiteName: "com.apple.spaces")))
     private static let reconfiguration = Broadcast<Void>()
 
     public let configuration: Configuration
@@ -126,6 +138,7 @@ public struct MenuBarClearance: Hashable, Sendable {
     @Init(default: nil) public let notch: CGRect?
     @Init(default: BezelRadii.zero) public let bezelRadii: BezelRadii
     @Init(default: nil) public let stageManagerEdge: Direction?
+    @Init(default: SystemTiling()) public let systemTiling: SystemTiling
 
     public init(unobstructed configuration: Configuration) { self.init(configuration: configuration, usableBounds: configuration.bounds) }
 
@@ -179,11 +192,13 @@ public struct MenuBarClearance: Hashable, Sendable {
     public static func reconfigurations() throws(DesktopError) -> AsyncStream<Void> {
         try reconfiguration.stream(bufferingPolicy: .bufferingNewest(1)) { () throws(DesktopError) in
             try unsafe CGDisplayRegisterReconfigurationCallback(reconfigured, nil).checked(.reconfigurationCallback) {
-                let strip = windowManager.withLock { manager in
-                    [\UserDefaults.stageManagerIsOn, \.stageManagerHidesStrip].compactMap { key in manager?.observe(key) { _, _ in reconfiguration.yield(()) } }
+                let settings = systemDefaults.withLock { domains in
+                    [\UserDefaults.stageManagerIsOn, \.stageManagerHidesStrip, \.tilesAtEdges, \.tilesAtTop, \.tilesWithOptionKey].compactMap { key in
+                        domains.windowManager?.observe(key) { _, _ in reconfiguration.yield(()) }
+                    } + [domains.dock?.observe(\.opensMissionControlAtTop) { _, _ in reconfiguration.yield(()) }].compactMap(\.self)
                 }
                 return { @Sendable in
-                    strip.forEach { observation in observation.invalidate() }
+                    settings.forEach { observation in observation.invalidate() }
                     _ = unsafe CGDisplayRemoveReconfigurationCallback(reconfigured, nil)
                 }
             }
@@ -208,7 +223,7 @@ public struct MenuBarClearance: Hashable, Sendable {
 extension Display.Configuration {
     package func display(
         named name: String? = nil, frame: CGRect, visibleFrame: CGRect, safeAreaInsets safe: PaddingInsets = .zero, besideNotch areas: (left: CGRect, right: CGRect)? = nil,
-        bezelRadii: BezelRadii = .zero, stageManagerEdge: Direction? = nil
+        bezelRadii: BezelRadii = .zero, stageManagerEdge: Direction? = nil, systemTiling: Display.SystemTiling = []
     ) -> Display? {
         let usable = PaddingInsets(
             top: max(safe.top, frame.maxY - visibleFrame.maxY), bottom: max(safe.bottom, visibleFrame.minY - frame.minY), left: max(safe.left, visibleFrame.minX - frame.minX),
@@ -218,7 +233,8 @@ extension Display.Configuration {
             safe.top > 0 && right.minX > left.maxX ? CGRect(x: bounds.minX + left.maxX - frame.minX, y: bounds.minY, width: right.minX - left.maxX, height: safe.top) : nil
         }
         return bounds.isFiniteNonEmpty && usable.isFiniteNonEmpty
-            ? Display(configuration: self, usableBounds: usable, name: name, safeAreaInsets: safe, notch: notch, bezelRadii: bezelRadii, stageManagerEdge: stageManagerEdge) : nil
+            ? Display(configuration: self, usableBounds: usable, name: name, safeAreaInsets: safe, notch: notch, bezelRadii: bezelRadii, stageManagerEdge: stageManagerEdge, systemTiling: systemTiling)
+            : nil
     }
 }
 
@@ -286,20 +302,37 @@ extension NSScreen {
     public func display(bezelRadii: BezelRadii = .zero) -> Display? {
         displayID.flatMap { id in
             let safe = safeAreaInsets
+            let (stageManagerEdge, systemTiling) = Display.systemDefaults.withLock { domains in
+                (domains.windowManager?.stageManagerEdge(besideDock: domains.dock), Display.SystemTiling(windowManager: domains.windowManager, dock: domains.dock, spaces: domains.spaces))
+            }
             return Display.Configuration(reading: id, refreshInterval: minimumRefreshInterval > 0 ? .seconds(minimumRefreshInterval) : nil).display(
                 named: localizedName, frame: frame, visibleFrame: visibleFrame, safeAreaInsets: PaddingInsets(top: safe.top, bottom: safe.bottom, left: safe.left, right: safe.right),
-                besideNotch: auxiliaryTopLeftArea.flatMap { left in auxiliaryTopRightArea.map { right in (left, right) } }, bezelRadii: bezelRadii,
-                stageManagerEdge: Display.windowManager.withLock { manager in manager?.stageManagerEdge })
+                besideNotch: auxiliaryTopLeftArea.flatMap { left in auxiliaryTopRightArea.map { right in (left, right) } }, bezelRadii: bezelRadii, stageManagerEdge: stageManagerEdge,
+                systemTiling: systemTiling)
         }
+    }
+}
+
+extension Display.SystemTiling {
+    package init(windowManager: UserDefaults?, dock: UserDefaults?, spaces: UserDefaults?) {
+        let answers: [(option: Self, isOn: Bool?)] = [
+            (.edges, windowManager?.tilesAtEdges), (.top, windowManager?.tilesAtTop), (.optionKey, windowManager?.tilesWithOptionKey), (.missionControlAtTop, dock?.opensMissionControlAtTop)
+        ]
+        let active = Self(answers.compactMap { answer in answer.isOn == false ? nil : answer.option })
+        self = spaces?.object(forKey: "spans-displays") as? Bool == true ? active.intersection(.missionControlAtTop) : active
     }
 }
 
 extension UserDefaults {
     @objc(GloballyEnabled) fileprivate dynamic var stageManagerIsOn: Bool { bool(forKey: "GloballyEnabled") }
     @objc(AutoHide) fileprivate dynamic var stageManagerHidesStrip: Bool { bool(forKey: "AutoHide") }
+    @objc(EnableTilingByEdgeDrag) fileprivate dynamic var tilesAtEdges: Bool { object(forKey: "EnableTilingByEdgeDrag") as? Bool ?? true }
+    @objc(EnableTopTilingByEdgeDrag) fileprivate dynamic var tilesAtTop: Bool { object(forKey: "EnableTopTilingByEdgeDrag") as? Bool ?? true }
+    @objc(EnableTilingOptionAccelerator) fileprivate dynamic var tilesWithOptionKey: Bool { object(forKey: "EnableTilingOptionAccelerator") as? Bool ?? true }
+    @objc(enterMissionControlByTopWindowDrag) fileprivate dynamic var opensMissionControlAtTop: Bool { object(forKey: "enterMissionControlByTopWindowDrag") as? Bool ?? true }
 
-    fileprivate var stageManagerEdge: Direction? {
-        switch (stageManagerIsOn && !stageManagerHidesStrip, UserDefaults(suiteName: "com.apple.dock")?.string(forKey: "orientation"), Locale.preferredLocales.first?.language.characterDirection) {
+    fileprivate func stageManagerEdge(besideDock dock: UserDefaults?) -> Direction? {
+        switch (stageManagerIsOn && !stageManagerHidesStrip, dock?.string(forKey: "orientation"), Locale.preferredLocales.first?.language.characterDirection) {
         case (false, _, _): nil
         case (true, "left", _): .right
         case (true, "right", _): .left
