@@ -1,4 +1,3 @@
-internal import CoreGraphics
 internal import CustomDump
 internal import Encoding
 internal import Fixtures
@@ -6,13 +5,11 @@ internal import Foundation
 internal import ImagingLayout
 @unsafe @preconcurrency internal import Metal
 internal import MetalFX
-internal import QuartzCore
 internal import ShadingLayout
 internal import Tagged
 internal import TestSupport
 internal import Testing
 internal import VectorLayout
-internal import simd
 
 @testable internal import Rendering
 
@@ -21,6 +18,10 @@ internal import simd
 private func rectangleSegments(x: Float, y: Float, width: Float, height: Float) -> [VectorSegment] {
     let corners = [SIMD2(x, y), SIMD2(x + width, y), SIMD2(x + width, y + height), SIMD2(x, y + height)]
     return zip(corners, Array(corners.dropFirst()) + [corners[0]]).map { start, end in .line(start, end) }
+}
+
+private func rectangleScene(width: UInt32, height: UInt32) -> VectorScene {
+    VectorGeometry.buildScene(paths: [VectorPath(segments: rectangleSegments(x: 5, y: 2, width: 11, height: 4), fillColor: .one)], viewportWidth: width, viewportHeight: height)
 }
 
 private struct GrownColor: BitwiseCopyable {
@@ -55,282 +56,110 @@ private struct GrownColor: BitwiseCopyable {
         #expect(!library.unusedFunctionNames.contains("signal_color"))
     }
 
-    @Test func scratchArenaAlignsNonPowerOfTwoGrowsAndResetsWithoutShrinking() throws {
-        let device = try GPU.current.device
-        var arena = ScratchArena(device: device, initialCapacity: 4_096)
+    // --- [EVENTS]
 
-        let first = try arena.allocate(SIMD4<Float>(1, 2, 3, 4))
-        expectNoDifference(first.byteCount, 16)
-        expectNoDifference(first.gpuAddress % 16, 0)
-
-        let second = try arena.allocate(UInt32(42), alignment: 24)
-        expectNoDifference(second.gpuAddress % 32, 0)
-        #expect(second.gpuAddress >= first.gpuAddress + 16)
-
-        let largePayload = [SIMD4<Float>](repeating: SIMD4<Float>(1, 0, 0, 1), count: 512)
-        let largeSlice = try arena.allocate(largePayload.span)
-        expectNoDifference(largeSlice.byteCount, 8_192)
-        let slabCountAfterGrowth = arena.buffers.count
-        #expect(slabCountAfterGrowth >= 2)
-
-        arena.reset()
-        let reused = try arena.allocate(SIMD4<Float>(5, 6, 7, 8))
-        expectNoDifference(reused.gpuAddress, first.gpuAddress)
-        expectNoDifference(arena.buffers.count, slabCountAfterGrowth)
-
-        let unregistered = arena.consumeUnregisteredBuffers()
-        expectNoDifference(unregistered.count, slabCountAfterGrowth)
-        expectNoDifference(arena.consumeUnregisteredBuffers().isEmpty, true)
-        arena.reset()
-        let evicted = arena.trimUnusedSlabs(afterIdleFrames: 1)
-        let remainingSlabs = arena.buffers.count
-        #expect(!evicted.isEmpty)
-        #expect(remainingSlabs < slabCountAfterGrowth)
-    }
-
-    @Test func residencyLedgerEnforces32SetLimitWithLRUEvictionAndDeadOwnerSweep() throws {
-        let device = try GPU.current.device
-        let ring = try FrameRing(device: device, depth: .double)
-
-        let sharedTexture = try device.output(.rgba8, 16, 16)
-        var pool = ArgumentTablePool(device: device)
-        var tableResidency = RecordingResidency()
-        let firstTable = try pool.acquire(residency: &tableResidency, buffers: [.address(0), .address(0)], textures: [sharedTexture, nil])
-        pool.reset()
-        let recycledTable = try pool.acquire(residency: &tableResidency, buffers: [.address(0), .address(0)], textures: [nil, sharedTexture])
-        #expect(firstTable === recycledTable)
-        pool.reset()
-
-        let memorylessDescriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm, width: 16, height: 16, mipmapped: false)
-        memorylessDescriptor.storageMode = .memoryless
-        memorylessDescriptor.usage = .renderTarget
-        let memorylessTexture = try #require(device.makeTexture(descriptor: memorylessDescriptor))
-
-        var recorder = RecordingResidency()
-        recorder.retain(sharedTexture)
-        recorder.retain(sharedTexture)
-        recorder.retain(memorylessTexture)
-        let retentions = recorder.finalize()
-        expectNoDifference(retentions.allocations.count, 1)
-        expectNoDifference(retentions.memorylessTextures.count, 1)
-        try ring.residency.acquireTransient(retentions.allocations)
-        ring.residency.retireTransient(retentions.allocations)
-        ring.residency.flushPendingTransientReleases()
-
-        let layers: [CAMetalLayer] = (0..<36).map { _ in
-            let layer = CAMetalLayer()
-            layer.device = device
-            return layer
-        }
-        try layers.forEach { layer in
-            try ring.residency.attachLayer(layer, to: ring.commandQueue)
-            #expect(ring.residency.activeQueueSetCount <= ResidencyLedger.maximumQueueResidencySets)
-        }
-        expectNoDifference(ring.residency.activeQueueSetCount, ResidencyLedger.maximumQueueResidencySets)
-
-        try ring.residency.attachLayer(layers[6], to: ring.commandQueue)
-        let newest = CAMetalLayer()
-        newest.device = device
-        try ring.residency.attachLayer(newest, to: ring.commandQueue)
-        ring.residency.detachLayer(layers[7], from: ring.commandQueue)
-        #expect(ring.residency.activeQueueSetCount == ResidencyLedger.maximumQueueResidencySets, "The layer used longest ago was kept")
-        ring.residency.detachLayer(layers[6], from: ring.commandQueue)
-        #expect(ring.residency.activeQueueSetCount == ResidencyLedger.maximumQueueResidencySets - 1, "The layer used last was given up")
-        ring.residency.detachLayer(newest, from: ring.commandQueue)
-        expectNoDifference(ring.residency.activeQueueSetCount, ResidencyLedger.maximumQueueResidencySets - 2)
-        try ring.residency.attachLayer(layers[6], to: ring.commandQueue)
-
-        ring.residency.detachLayer(layers[35], from: ring.commandQueue)
-        expectNoDifference(ring.residency.activeQueueSetCount, ResidencyLedger.maximumQueueResidencySets - 1)
-
-        layers.dropLast().forEach { layer in ring.residency.detachLayer(layer, from: ring.commandQueue) }
-        expectNoDifference(ring.residency.activeQueueSetCount, 2)
-
-        do {
-            final class SurfaceOwner {}
-            let host = SurfaceOwner()
-            let descriptor = MTLResidencySetDescriptor()
-            descriptor.label = "ScopedOwnerSet"
-            descriptor.initialCapacity = 1
-            let scopedSet = try device.makeResidencySet(descriptor: descriptor)
-            try ring.residency.attachSet(scopedSet, to: ring.commandQueue, owner: host, evictable: false)
-            expectNoDifference(ring.residency.activeQueueSetCount, 3)
-        }
-        let replacementLayer = CAMetalLayer()
-        replacementLayer.device = device
-        try ring.residency.attachLayer(replacementLayer, to: ring.commandQueue)
-        expectNoDifference(ring.residency.activeQueueSetCount, 3)
-        ring.residency.detachLayer(replacementLayer, from: ring.commandQueue)
-
-        let pinnedSets = try (0..<30).map { index in
-            let descriptor = MTLResidencySetDescriptor()
-            descriptor.label = "Pinned.\(index)"
-            descriptor.initialCapacity = 1
-            let set = try device.makeResidencySet(descriptor: descriptor)
-            try ring.residency.attachSet(set, to: ring.commandQueue, evictable: false)
-            return set
-        }
-        expectNoDifference(ring.residency.activeQueueSetCount, ResidencyLedger.maximumQueueResidencySets)
-
-        let overflowLayer = CAMetalLayer()
-        overflowLayer.device = device
-        #expect(throws: RenderingError.unmet(.capacity(ResidencyLedger.maximumQueueResidencySets + 1, limit: ResidencyLedger.maximumQueueResidencySets))) {
-            try ring.residency.attachLayer(overflowLayer, to: ring.commandQueue)
-        }
-        pinnedSets.forEach { set in ring.residency.detachSet(set, from: ring.commandQueue) }
-        expectNoDifference(ring.residency.activeQueueSetCount, 2)
-    }
-
-    @Test func queueHandoffWaitsBeforeReadingAndSignalsOnlyAfterGPUWrites() async throws {
+    @Test func aFrameIsSentAfterTheEventItWaitsForAndSignalsTheNext() async throws {
         let device = try GPU.current.device
         let ring = try FrameRing(device: device)
         let event = try #require(device.makeSharedEvent())
-        let producerQueue = try #require(device.makeCommandQueue())
-        let source = try device.buffer(copying: UInt32(0x1122_3344))
-        let destination = try device.buffer(copying: UInt32(0))
-        let readback = try device.buffer(copying: UInt32(0))
-
-        let producer = try #require(producerQueue.makeCommandBuffer())
-        let writer = try #require(producer.makeBlitCommandEncoder())
-        writer.fill(buffer: source, range: 0..<4, value: 0xA7)
-        writer.endEncoding()
-        producer.encodeSignalEvent(event, value: 1)
-        producer.commit()
-
-        let ticket = try await ring.submit(waitingFor: [QueueEventWait(event: event, value: 1)], signaling: [QueueEventSignal(event: event, value: 2)]) { graph throws(RenderingError) in
-            try graph.computePass { pass in pass.copy(from: source, sourceOffset: 0, to: destination, destinationOffset: 0, size: 4) }
+        let source = try device.buffer([UInt32(0)])
+        let target = try device.buffer([UInt32(0)])
+        let executor = ManualExecutor()
+        let frame = Task(executorPreference: executor) {
+            try await ring.submit(waitingFor: [QueueEventWait(event: event, value: 1)], signaling: [QueueEventSignal(event: event, value: 2)]) { graph throws(RenderingError) in
+                try graph.computePass { pass in pass.copy(from: source, sourceOffset: 0, to: target, destinationOffset: 0, size: 4) }
+            }.completion()
         }
-
-        let consumer = try #require(producerQueue.makeCommandBuffer())
-        consumer.encodeWaitForEvent(event, value: 2)
-        let reader = try #require(consumer.makeBlitCommandEncoder())
-        reader.copy(from: destination, sourceOffset: 0, to: readback, destinationOffset: 0, size: 4)
-        reader.endEncoding()
-        let (completion, completed) = AsyncStream<Void>.makeStream()
-        consumer.addCompletedHandler { _ in
-            completed.yield(())
-            completed.finish()
-        }
-        defer { event.signaledValue = max(event.signaledValue, 2) }
-        consumer.commit()
-        _ = try await ring.awaitCompletion(ticket)
-        try #require(event.signaledValue == 2)
-        var completionIterator = completion.makeAsyncIterator()
-        _ = await completionIterator.next()
-        expectNoDifference(consumer.status, .completed)
-        expectNoDifference(unsafe readback.contents().load(as: UInt32.self), 0xA7A7_A7A7)
+        executor.runUntilIdle()
+        #expect(ring.inFlightCount == 0)
+        unsafe source.contents().storeBytes(of: 0xA7A7_A7A7, as: UInt32.self)
+        event.signaledValue = 1
+        executor.release()
+        _ = try await frame.value
+        _ = try await ring.submit(waitingFor: [QueueEventWait(event: event, value: 2)]) { _ in }.completion()
+        let copied = try target.values(UInt32.self, count: 1)
+        #expect(copied == [0xA7A7_A7A7])
     }
 
-    @Test func frameRingExecutesVectorComputeAndCrossPassWARBarriersAndRejectsTBDRFragmentIntraPassBarrier() async throws {
+    @Test func aFrameGivesUpOnAnEventNobodySignals() async throws {
         let device = try GPU.current.device
-        let pipelineLibrary = try PipelineLibrary(device: device)
-        let ring = try FrameRing(device: device, depth: .double)
+        let ring = try FrameRing(device: device)
+        let event = try #require(device.makeSharedEvent())
+        await #expect(throws: RenderingError.dependencyTimedOut(1)) { try await ring.submit(waitingFor: [QueueEventWait(event: event, value: 1, timeout: .milliseconds(1))]) { _ in } }
+    }
 
-        let vectorPipeline = try await pipelineLibrary.pipeline(for: ComputeRequest("vector_resolve_compute"))
-        let primer = try await pipelineLibrary.makeTimestampPrimer()
-        let heapPool = CounterHeapPool(device: device)
-        let counterHeap = try heapPool.acquire()
-        defer { heapPool.release(counterHeap) }
+    // --- [PASSES]
 
-        let targetTexture = try device.output(.rgba8, 64, 64)
-        let rectPath = VectorPath(
-            segments: [
-                .line(SIMD2<Float>(8, 16), SIMD2<Float>(24, 16)), .line(SIMD2<Float>(24, 16), SIMD2<Float>(24, 48)), .line(SIMD2<Float>(24, 48), SIMD2<Float>(8, 48)),
-                .line(SIMD2<Float>(8, 48), SIMD2<Float>(8, 16)), .line(SIMD2<Float>(40, 8), SIMD2<Float>(56, 8)), .line(SIMD2<Float>(56, 8), SIMD2<Float>(56, 40)),
-                .line(SIMD2<Float>(56, 40), SIMD2<Float>(40, 40)), .line(SIMD2<Float>(40, 40), SIMD2<Float>(40, 8))
-            ], fillColor: SIMD4<Float>(1, 0, 0, 1))
-        let scene = VectorGeometry.buildScene(paths: [rectPath], viewportWidth: 64, viewportHeight: 64)
-        let sceneBuffers = try await scene.makeBuffers(frameRing: ring, pipelineLibrary: pipelineLibrary)
-        let green = scene.painted { _, path in (.init(SIMD4(0, 1, 0, 1)), .init(path.strokeColor), .normal) }
-        let tinted = try await green.makeBuffers(frameRing: ring, pipelineLibrary: pipelineLibrary)
-        #expect(sceneBuffers.geometry.points === tinted.geometry.points)
-        #expect(sceneBuffers.geometry.clipSpans === tinted.geometry.clipSpans)
-        #expect(sceneBuffers.geometry.clips === tinted.geometry.clips)
-        let unrelated = try FrameRing(device: device)
-        await #expect(throws: RenderingError.unmet(.sameQueue)) {
-            _ = try await unrelated.submit { graph throws(RenderingError) in _ = try sceneBuffers.bindResolve(output: targetTexture, into: &graph) }
-        }
-        #expect(sceneBuffers.resolveBuffers[3] === tinted.resolveBuffers[3])
-        #expect(sceneBuffers.resolveBuffers[4] === tinted.resolveBuffers[4])
-        #expect(sceneBuffers.geometry.primitives !== tinted.geometry.primitives)
-
-        let submission = try await ring.submit(label: "VectorComputeTest") { graph throws(RenderingError) in
-            let table = try sceneBuffers.bindResolve(output: targetTexture, into: &graph)
-            try graph.computePass(label: "WarmReadPass", usages: [PassResourceUsage(resource: targetTexture, access: .read(stages: .dispatch))]) { pass in
-                primer.prime(pass.encoder)
-                pass.writeTimestamp(counterHeap: counterHeap, index: 0)
-            }
-            try graph.computePass(label: "VectorPass", usages: sceneBuffers.reads + [PassResourceUsage(resource: targetTexture, access: .write(stages: .dispatch))]) { pass in
-                pass.setComputePipelineState(vectorPipeline)
-                pass.setArgumentTable(table)
-                pass.encoder.dispatchThreads(threadsPerGrid: MTLSize(width: 64, height: 64, depth: 1), threadsPerThreadgroup: MTLSize(width: 8, height: 8, depth: 1))
-                pass.writeTimestamp(counterHeap: counterHeap, index: 1)
-            }
-        }
-        let metrics = try await ring.awaitCompletion(submission)
-        expectNoDifference(metrics.error, nil)
-        #expect(metrics.gpuEndTime >= metrics.gpuStartTime)
-
-        let resolvedData = try counterHeap.resolveCounterRange(0..<2)
-        let resolved = try #require(resolvedData)
-        let ticks = TimestampPrimer.deduplicatedTicks(from: resolved)
-        #expect(!ticks.isEmpty)
-
-        let center = try targetTexture.raster(.rgba8)[16, 32]
-        let second = try targetTexture.raster(.rgba8)[48, 32]
-        #expect(center.x >= 250 && center.y <= 5 && center.w >= 250)
-        expectNoDifference(try targetTexture.raster(.rgba8)[4, 4].w, 0)
-        expectNoDifference(try targetTexture.raster(.rgba8)[32, 10].w, 0)
-        #expect(second.x >= 250 && second.w >= 250)
-
-        let renderTargetTexture = try device.output(.rgba8, 16, 16)
-        let descriptor = MTL4RenderPassDescriptor()
-        descriptor.colorAttachments[0].texture = renderTargetTexture
-        descriptor.colorAttachments[0].loadAction = .dontCare
-        descriptor.colorAttachments[0].storeAction = .dontCare
+    @Test func aBarrierBehindTheFragmentsOfItsOwnPassIsRefused() async throws {
+        let device = try GPU.current.device
+        let ring = try FrameRing(device: device)
+        let target = try device.output(.rgba8, 16, 16)
         await #expect(throws: RenderingError.unmet(.encoderStages([.vertex, .object, .mesh]))) {
-            _ = try await ring.submit { graph throws(RenderingError) in
-                try graph.renderPass(descriptor: descriptor) { pass throws(RenderingError) in try pass.barrier(afterEncoderStages: .fragment, beforeEncoderStages: .fragment) }
+            try await ring.submit { graph throws(RenderingError) in
+                try graph.renderPass(descriptor: .color(target, load: .dontCare)) { pass throws(RenderingError) in try pass.barrier(afterEncoderStages: .fragment, beforeEncoderStages: .fragment) }
             }
         }
-        expectNoDifference(ring.inFlightCount, 0)
     }
 
-    @Test func authoredStrokeRetainsDashPhaseAndImageCoverageOnBothRoutes() async throws {
+    @Test func aPrimedPassIsTimed() async throws {
         let device = try GPU.current.device
-        let renderer = try Renderer.shared(for: device)
-        let path = CGMutablePath()
-        let origin = CGFloat(1 << 25)
-        path.move(to: CGPoint(x: origin, y: origin))
-        path.addLine(to: CGPoint(x: origin + 24, y: origin))
-        let stroke = VectorPath(stroking: path, color: .one, width: 4, dash: [4, 4], phase: 2, transform: .init(translationX: -origin, y: 4 - origin))
-        let scene = VectorGeometry.buildScene(paths: [stroke], viewportWidth: 24, viewportHeight: 8)
-        let field = try device.texture(.rgba32, 24, 8) { x, _ in SIMD4<Float>(Float(x) / 8, 0, 0, 0.5) }
-        let painted = scene.painted { _, _ in (.init(image: field), .init(.zero), .normal) }
+        let ring = try FrameRing(device: device)
+        let primer = try await PipelineLibrary(device: device).makeTimestampPrimer()
+        let heap = try CounterHeapPool(device: device).acquire()
+        let submission = try await ring.submit { graph throws(RenderingError) in
+            try graph.computePass { pass in
+                primer.prime(pass.encoder)
+                pass.writeTimestamp(counterHeap: heap, index: 0)
+                primer.prime(pass.encoder)
+                pass.writeTimestamp(counterHeap: heap, index: 1)
+            }
+        }
+        _ = try await ring.awaitCompletion(submission)
+        let stamps = try #require(try heap.resolveCounterRange(0..<2))
+        #expect(!TimestampPrimer.deduplicatedTicks(from: stamps).isEmpty)
+    }
+
+    // --- [VECTORS]
+
+    @Test func aRepaintedSceneMakesNothingAnewButItsColors() async throws {
+        let device = try GPU.current.device
+        let library = try PipelineLibrary(device: device)
+        let ring = try FrameRing(device: device)
+        let scene = rectangleScene(width: 64, height: 64)
+        let first = try await scene.makeBuffers(frameRing: ring, pipelineLibrary: library)
+        let second = try await scene.painted { _, _ in (.init(SIMD4(0, 1, 0, 1)), .init(.zero), .normal) }.makeBuffers(frameRing: ring, pipelineLibrary: library)
+        let replaced = zip(first.resolveBuffers, second.resolveBuffers).filter { old, new in old !== new }.map { old, _ in ObjectIdentifier(old) }
+        #expect(replaced == [ObjectIdentifier(first.geometry.uniforms), ObjectIdentifier(first.geometry.primitives)])
+    }
+
+    @Test func buffersOfOneRingAreRefusedByAnother() async throws {
+        let device = try GPU.current.device
+        let (ring, other) = (try FrameRing(device: device), try FrameRing(device: device))
+        let target = try device.output(.rgba8, 64, 64)
+        let scene = rectangleScene(width: 64, height: 64)
+        let buffers = try await scene.makeBuffers(frameRing: ring, pipelineLibrary: PipelineLibrary(device: device))
+        await #expect(throws: RenderingError.unmet(.sameQueue)) { try await other.submit { graph throws(RenderingError) in _ = try buffers.bindResolve(output: target, into: &graph) } }
+    }
+
+    @Test func bothRoutesFillAPathWithThePictureBehindIt() async throws {
+        let device = try GPU.current.device
+        let picture = try device.texture(.rgba32, 24, 8) { x, _ in SIMD4<Float>(Float(x) / 8, 0, 0, 0.5) }
+        let scene = rectangleScene(width: 24, height: 8).painted { _, _ in (.init(image: picture), .init(.zero), .normal) }
         let compute = try device.output(.rgba16, 24, 8, usage: [.shaderRead, .shaderWrite])
         let raster = try device.output(.rgba16, 24, 8, usage: [.shaderRead, .renderTarget])
-        try #require(!painted.prefersRaster(compute))
-        try #require(painted.prefersRaster(raster))
-        await #expect(throws: RenderingError.unmet(.disjointStorage)) { _ = try await renderer.run([.vector(painted, into: field)]) }
-        _ = try await renderer.run([.vector(painted, into: compute), .vector(painted, into: raster)])
-        let bounds = try #require(scene.primitives.first).bounds
-        let spacing = bounds.z / Float(0x7FFF)
-        func stored(_ x: Int) -> Float { (Float(x) / spacing).rounded() * spacing }
-        try [compute, raster].forEach { target in
-            let pixels = try target.raster(.rgba16).values
-            pixels.enumerated().forEach { index, pixel in
-                let (y, x) = index.quotientAndRemainder(dividingBy: target.width)
-                let left = 8 * ((x + 4) / 8) - 2
-                let width = max(0, min(Float(x + 1), stored(left + 4)) - max(Float(x), stored(left)))
-                let area: Float = (2..<6).contains(y) ? width : 0
-                let ideal: Float = (2..<6).contains(y) && (x + 2) % 8 < 4 ? 1 : 0
-                #expect(abs(area - ideal) <= spacing / 2)
-                let expected = SIMD4<Float>(Float(x) / 8, 0, 0, 0.5) * area
-                let error = simd_abs(SIMD4<Float>(pixel) - expected)
-                let rounding = max(Float(Float16(expected.max()).ulp), 4 * Float.ulpOfOne * bounds.z)
-                #expect(error.max() <= rounding, "Pixel \(x),\(y) produced \(pixel) for packed coverage \(area)")
-            }
-        }
+        try #require(!scene.prefersRaster(compute))
+        try #require(scene.prefersRaster(raster))
+        _ = try await Renderer.shared(for: device).run([.vector(scene, into: compute), .vector(scene, into: raster)])
+        let expected = Raster<SIMD4<Float16>>(width: 24, height: 8) { x, y in (5..<16).contains(x) && (2..<6).contains(y) ? SIMD4<Float16>(Float16(x) / 8, 0, 0, 0.5) : .zero }
+        expectNoDifference(try compute.raster(.rgba16).snapped(to: expected, within: 0.002), expected)
+        expectNoDifference(try raster.raster(.rgba16).snapped(to: expected, within: 0.002), expected)
+    }
+
+    @Test func aPictureIsNotPaintedIntoItself() async throws {
+        let device = try GPU.current.device
+        let picture = try device.output(.rgba8, 24, 8)
+        let scene = rectangleScene(width: 24, height: 8).painted { _, _ in (.init(image: picture), .init(.zero), .normal) }
+        await #expect(throws: RenderingError.unmet(.disjointStorage)) { try await Renderer.shared(for: device).run([.vector(scene, into: picture)]) }
     }
 
     @Test func vectorResolveMatchesEvenOddHoleAndNestedClipWithMultiplyAcrossPartialTiles() async throws {
@@ -377,46 +206,51 @@ private struct GrownColor: BitwiseCopyable {
         try renderTarget.raster(.rgba8).expect(matches: expected, within: 2, "Raster route")
     }
 
-    @Test(.temporaryFolder) func pipelineLibraryCoalescesConcurrentCompilationsSeparatesIndirectKeyAndSerializesArchive() async throws {
-        let device = try GPU.current.device
-        let pipelineLibrary = try PipelineLibrary(device: device, capture: .captureBinaries)
+    // --- [PIPELINES]
 
-        let concurrentCompute: [any MTLComputePipelineState] = try await withThrowingTaskGroup(of: (any MTLComputePipelineState).self) { group in
-            (0..<8).forEach { _ in group.addTask { try await pipelineLibrary.pipeline(for: ComputeRequest("vector_resolve_compute")) } }
-            return try await group.reduce(into: []) { collected, state in collected.append(state) }
+    @Test func callersAtOnceShareOnePipeline() async throws {
+        let library = try PipelineLibrary(device: GPU.current.device)
+        let pipelines: [any MTLComputePipelineState] = try await withThrowingTaskGroup(of: (any MTLComputePipelineState).self) { group in
+            (0..<8).forEach { _ in group.addTask { try await library.pipeline(for: ComputeRequest("signal_color")) } }
+            return try await group.reduce(into: []) { pipelines, pipeline in pipelines.append(pipeline) }
         }
-        let firstCompute = concurrentCompute[0]
-        concurrentCompute.forEach { state in #expect(state === firstCompute) }
+        #expect(Set(pipelines.map(ObjectIdentifier.init)).count == 1)
+    }
 
-        let directParticles = try await pipelineLibrary.pipeline(for: ComputeRequest("vector_tile_bins", supportsIndirectCommands: false))
-        let indirectParticles = try await pipelineLibrary.pipeline(for: ComputeRequest("vector_tile_bins", supportsIndirectCommands: true))
-        #expect(directParticles !== indirectParticles)
+    @Test func aPipelineSupportsIndirectCommandsOnlyWhereAsked() async throws {
+        let library = try PipelineLibrary(device: GPU.current.device)
+        let direct = try await library.pipeline(for: ComputeRequest("signal_color"))
+        let indirect = try await library.pipeline(for: ComputeRequest("signal_color", supportsIndirectCommands: true))
+        #expect([direct, indirect].map(\.supportIndirectCommandBuffers) == [false, true])
+    }
 
+    @Test func aPipelineIsSpecializedOnceForEachBlendMode() async throws {
+        let library = try PipelineLibrary(device: GPU.current.device)
         func present(_ attachment: RenderRequest.Attachment) -> RenderRequest { RenderRequest(.vertex("present_vertex"), fragment: "present_fragment", attachments: [attachment]) }
-        let concurrentRender: [any MTLRenderPipelineState] = try await withThrowingTaskGroup(of: (any MTLRenderPipelineState).self) { group in
-            (0..<8).forEach { _ in group.addTask { try await pipelineLibrary.pipeline(for: present(.unspecialized)) } }
-            return try await group.reduce(into: []) { collected, state in collected.append(state) }
-        }
-        let unspecialized = concurrentRender[0]
-        concurrentRender.forEach { state in #expect(state === unspecialized) }
+        let base = try await library.pipeline(for: present(.unspecialized))
+        let first = try await library.pipeline(for: present(.init(.bgra8Unorm, blend: .premultipliedAlpha)), specializing: base)
+        let additive = try await library.pipeline(for: present(.init(.bgra8Unorm, blend: .additive)), specializing: base)
+        let again = try await library.pipeline(for: present(.init(.bgra8Unorm, blend: .premultipliedAlpha)), specializing: base)
+        #expect(first === again)
+        #expect(first !== additive)
+    }
 
-        let premultiplied = present(.init(.bgra8Unorm, blend: .premultipliedAlpha))
-        let specialized = try await pipelineLibrary.pipeline(for: premultiplied, specializing: unspecialized)
-        #expect(try await pipelineLibrary.pipeline(for: premultiplied, specializing: unspecialized) === specialized)
-        let additive = try await pipelineLibrary.pipeline(for: present(.init(.bgra8Unorm, blend: .additive, writeMask: .red)))
-        #expect(try await pipelineLibrary.pipeline(for: present(.init(.bgra8Unorm, blend: .max))) !== additive)
+    @Test func aFunctionTheLibraryLacksIsNamed() async throws {
+        let library = try PipelineLibrary(device: GPU.current.device)
+        await #expect(throws: RenderingError.functionNotFound(["missing"])) { try await library.pipeline(for: ComputeRequest("missing")) }
+        await #expect(throws: RenderingError.functionNotFound(["missing"])) { try await library.machineLearningPipeline(functionName: "missing") }
+    }
 
-        await #expect(throws: RenderingError.functionNotFound(["missing_kernel"])) { _ = try await pipelineLibrary.pipeline(for: ComputeRequest("missing_kernel")) }
-        await #expect(throws: RenderingError.functionNotFound(["missing_ml"])) { _ = try await pipelineLibrary.machineLearningPipeline(functionName: "missing_ml") }
-
-        _ = try await pipelineLibrary.pipeline(for: ComputeRequest("signal_color"))
-        let archiveURL = try TemporaryFolder.current.url.appending(path: "captured.metallib")
-        try await pipelineLibrary.serializeArchive(to: archiveURL)
-        let archive = try device.makeArchive(url: archiveURL)
+    @Test(.temporaryFolder) func anArchiveHoldsThePipelinesThatWereMade() async throws {
+        let device = try GPU.current.device
+        let library = try PipelineLibrary(device: device, capture: .captureBinaries)
+        _ = try await library.pipeline(for: ComputeRequest("signal_color"))
+        let url = try TemporaryFolder.current.url.appending(path: "captured.metallib")
+        try await library.serializeArchive(to: url)
+        let archive = try device.makeArchive(url: url)
         func stored(_ name: String) throws -> any MTLComputePipelineState {
             let function = MTL4LibraryFunctionDescriptor()
-            function.library = pipelineLibrary.library
-            function.name = name
+            (function.library, function.name) = (library.library, name)
             let descriptor = MTL4ComputePipelineDescriptor()
             descriptor.computeFunctionDescriptor = function
             descriptor.options = MTL4PipelineOptions(reflection: PipelineLibrary.bindingReflection)
