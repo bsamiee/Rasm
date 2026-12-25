@@ -384,7 +384,7 @@ const PanZoomArea = Object.assign(
             const isResting = Motion.guards.Resting(motion);
             const allows = (gesture: typeof Gesture.Type) => !disabled && gestures.includes(gesture);
             const panRange = Option.match(region, { onNone: () => ({ x: {}, y: {} }), onSome: (box) => (Motion.guards.Dragging(motion) ? motion.start : transform).panRange(box, viewport) });
-            const isPannable = allows('pan') && Object.values(arrowDirections).some((direction) => canPanToward(direction, panRange));
+            const isPannable = allows('pan') && isMeasured(viewport) && Object.values(arrowDirections).some((direction) => canPanToward(direction, panRange));
             const { In, Out, Fit, Upright, To } = Zoom.cases;
             const action = (id: string, name: string, zoom: typeof Zoom.Type, shortcut?: string) => {
                 const isDisabled = disabled || Equal.equals(zoomTransform(p.props, state, zoom), transform);
