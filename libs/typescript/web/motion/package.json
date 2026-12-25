@@ -18,6 +18,7 @@
         "./gestures/drag": "./gestures/drag.ts",
         "./gestures/pan-zoom": "./gestures/pan-zoom.ts",
         "./gestures/pointer-position": "./gestures/pointer-position.ts",
+        "./gestures/presses": "./gestures/presses.ts",
         "./gestures/snap": "./gestures/snap.ts",
         "./layout-transition": "./layout-transition.ts",
         "./momentum": "./momentum.ts",
