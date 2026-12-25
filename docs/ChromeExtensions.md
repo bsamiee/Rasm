@@ -18,7 +18,8 @@ Extension code shares `@rasm/web-extension`, one operation per subpath:
 - `ExtensionOverlay.open` draws over a page as a manual popover in a shadow root, closed to page scripts unless `mode` opens it
 - `ExtensionOverlay` returns page focus on close, gives a frame's keyboard back to the page, and leaves the page once its closing motion ends
 - `deferred` lays an overlay out unseen and inert until `reveal`, so a frame inside it paints first
-- `ExtensionOverlay` sits inside the modal dialog on top of the page, which leaves everything outside it inert, and moves as dialogs open, close or leave
+- `ExtensionOverlay` sits inside the modal dialog or full-screen element that leaves the rest of the page inert, and moves as either opens, closes or leaves
+- `ExtensionOverlay.open` answers `None` where nothing can be drawn, as over a full-screen video
 - `ExtensionOverlay` sets `--page-zoom` and incognito `data-incognito` on its popover, which its base stylesheet reads for `zoom` and `color-scheme`
 - `forwardPageZoom` in the service worker sends each zoom change to that overlay, which holds Chrome's own size under page zoom
 - `localize` sets `lang` and `dir` from the extension's UI language, fills `data-message` elements, and writes `data-message-<attribute>` attributes

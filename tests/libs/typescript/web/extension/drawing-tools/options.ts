@@ -41,5 +41,5 @@ const showDialogs = (html: string, order: readonly string[]) => {
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const modules = { Effect, KeyValueStore, Logger, Message, Option, Queue, Schema, Stream, findTab, layerKeyValueStore, localize, openPort, openStorage, showDialogs, drawShare, injectOverlay: async (url: string) => browser.scripting.executeScript({ target: { tabId: await findTab(url) }, files: [path] }) };
+const modules = { Array, Effect, KeyValueStore, Logger, Message, Option, Queue, Schema, Stream, findTab, layerKeyValueStore, localize, openPort, openStorage, showDialogs, drawShare, injectOverlay: async (url: string) => browser.scripting.executeScript({ target: { tabId: await findTab(url) }, files: [path] }) };
 Object.assign(globalThis, { modules: { ...modules, ExtensionOverlay } });

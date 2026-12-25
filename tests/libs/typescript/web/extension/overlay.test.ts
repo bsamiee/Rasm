@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { Record } from 'effect';
+import { Function, Record } from 'effect';
 import { expect } from 'vitest';
 import { it } from '#/unpacked-extension';
 
@@ -12,6 +12,26 @@ const CSS = Record.map({ initial: 'dark', replacement: 'light' }, (scheme) => `@
 const pressCenter = async (page: Page) => {
     const [x, y] = await page.evaluate(() => [innerWidth / 2, innerHeight / 2] as const);
     await page.mouse.click(x, y);
+};
+
+const showScreen = async (page: Page, html: string, prepare: () => unknown = Function.constVoid) => {
+    await page.evaluate((text) => {
+        const { Array, Option, showDialogs } = globalThis.window.modules;
+        showDialogs(text, ['top']);
+        const { firstElementChild } = document.body;
+        const roots = [document, firstElementChild instanceof HTMLElement ? browser.dom.openOrClosedShadowRoot(firstElementChild) : null];
+        const screen = Option.getOrThrow(Array.findFirst(roots, (root) => Option.fromNullishOr(root?.querySelector('.screen'))));
+        document.addEventListener(
+            'click',
+            () => {
+                screen.requestFullscreen().catch(reportError);
+            },
+            { capture: true, once: true },
+        );
+    }, html);
+    await prepare();
+    await page.mouse.click(1, 1);
+    await page.waitForFunction(() => document.fullscreenElement !== null);
 };
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -310,6 +330,47 @@ it.for([
     await pressCenter(page);
 
     await expect(page.title()).resolves.toBe('pressed');
+});
+
+it.for([
+    { screen: 'an element', html: '<main class="screen">Slide</main>', opened: 'before', ended: 'exitFullscreen' },
+    { screen: 'an element', html: '<main class="screen">Slide</main>', opened: 'after', ended: 'remove' },
+    { screen: 'an element whose shadow root draws none of its children', html: '<main class="screen"><template shadowrootmode="closed"><p>Slide</p></template></main>', opened: 'after', ended: 'exitFullscreen' },
+    { screen: 'an element inside a shadow root', html: '<main><template shadowrootmode="closed"><section class="screen">Slide</section></template></main>', opened: 'before', ended: 'remove' },
+    { screen: 'an element inside a modal dialog', html: '<dialog id="top"><section class="screen">Slide</section></dialog>', opened: 'before', ended: 'exitFullscreen' },
+] as const)('takes a press over $screen in full screen, opened $opened it, and again once it ends by $ended', async ({ html, opened, ended }, { page }) => {
+    const draw = () =>
+        page.evaluate((options) => {
+            globalThis.window.modules.drawShare(options);
+        }, SHARE);
+    const [before, after] = opened === 'before' ? [draw, Function.constVoid] : [Function.constVoid, draw];
+    await showScreen(page, html, before);
+    await after();
+
+    await pressCenter(page);
+
+    await expect(page.title()).resolves.toBe('pressed');
+
+    await page.evaluate(async (end) => {
+        document.title = '';
+        const screen = document.querySelector('main, dialog');
+        await { exitFullscreen: () => document.exitFullscreen(), remove: () => screen?.remove() }[end]();
+    }, ended);
+    await page.waitForFunction(() => document.fullscreenElement === null);
+    await pressCenter(page);
+
+    await expect(page.title()).resolves.toBe('pressed');
+});
+
+it.for(['video', 'iframe'])('opens nothing over a full-screen %s, which draws no other element', async (name, { page }) => {
+    await showScreen(page, `<${name} class="screen"></${name}>`);
+
+    const opened = await page.evaluate((options) => {
+        const { ExtensionOverlay, Option } = globalThis.window.modules;
+        return { isDrawn: Option.isSome(ExtensionOverlay.open(options)), hosts: document.querySelectorAll(options.tag).length };
+    }, OPTIONS);
+
+    expect(opened).toStrictEqual({ isDrawn: false, hosts: 0 });
 });
 
 it('keeps a frame it holds loaded while a dialog opens, closes and leaves the page under it', async ({ page }) => {

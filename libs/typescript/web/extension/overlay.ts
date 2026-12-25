@@ -7,9 +7,10 @@ const isPageZoom = Predicate.compose(Predicate.hasProperty('pageZoom'), Predicat
 
 const shadowOf = (element: Element | null): ShadowRoot | undefined => (element instanceof HTMLElement ? (browser.dom.openOrClosedShadowRoot(element) ?? undefined) : undefined);
 
-const activeElement = ({ activeElement: active }: DocumentOrShadowRoot): Element | null => {
-    const shadow = shadowOf(active);
-    return shadow === undefined ? active : (activeElement(shadow) ?? active);
+const innermost = (root: DocumentOrShadowRoot, key: 'activeElement' | 'fullscreenElement'): Element | null => {
+    const { [key]: element } = root;
+    const shadow = shadowOf(element);
+    return shadow === undefined ? element : (innermost(shadow, key) ?? element);
 };
 
 const modalDialog = (root: Document | ShadowRoot): HTMLDialogElement | undefined =>
@@ -19,6 +20,11 @@ const modalDialog = (root: Document | ShadowRoot): HTMLDialogElement | undefined
         .filter((element) => element.getRootNode() === root)
         .map((element) => (element instanceof HTMLDialogElement && element.matches(':modal') ? element : UndefinedOr.map(shadowOf(element), modalDialog)))
         .find(Predicate.isNotUndefined);
+
+const interactiveRoot = (): Element | ShadowRoot => {
+    const screen = innermost(document, 'fullscreenElement');
+    return modalDialog(document) ?? [...document.querySelectorAll<HTMLDialogElement>('dialog:modal')].at(-1) ?? shadowOf(screen) ?? screen ?? document.documentElement;
+};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -36,9 +42,9 @@ class ExtensionOverlay<K extends keyof HTMLElementTagNameMap> implements Disposa
         this.signal = signal;
         this.#host = host;
         this.#root = root;
-        const follow = (): void => (host.parentElement instanceof HTMLDialogElement && !host.matches('[data-closing]') ? this.#place() : removed.abort());
+        const follow = (): void => (host.parentNode === null || host.parentNode === document.documentElement || host.matches('[data-closing]') ? removed.abort() : this.#place());
         this.#observer = new MutationObserver(() => (host.isConnected ? undefined : follow()));
-        ['toggle', 'focusin'].forEach((name) => document.addEventListener(name, () => (host.matches('[data-closing]') ? undefined : this.#place()), { capture: true, signal }));
+        ['toggle', 'focusin', 'fullscreenchange'].forEach((name) => document.addEventListener(name, ({ type }) => (host.matches('[data-closing]') ? undefined : this.#place(type === 'fullscreenchange' && document.fullscreenElement !== null)), { capture: true, signal }));
         signal.addEventListener('abort', () => this.#observer.disconnect(), { once: true });
     }
 
@@ -57,10 +63,10 @@ class ExtensionOverlay<K extends keyof HTMLElementTagNameMap> implements Disposa
         readonly zoom: number;
         readonly deferred?: boolean;
     }): Option.Option<ExtensionOverlay<K>> {
-        return Option.map(
+        return Option.flatMap(
             Option.liftPredicate(document, (held) => held instanceof HTMLDocument),
             () => {
-                const host = document.querySelector<HTMLElement>(tag) ?? modalDialog(document)?.querySelector<HTMLElement>(tag) ?? document.createElement(tag);
+                const host = document.querySelector<HTMLElement>(tag) ?? interactiveRoot().querySelector<HTMLElement>(tag) ?? document.createElement(tag);
                 const root = browser.dom.openOrClosedShadowRoot(host) ?? host.attachShadow({ mode });
                 const held = root.querySelector(name);
                 const overlay = held === null ? new ExtensionOverlay(host, root, document.createElement(name)).#connect() : new ExtensionOverlay(host, root, held);
@@ -69,7 +75,9 @@ class ExtensionOverlay<K extends keyof HTMLElementTagNameMap> implements Disposa
                 popover.style.setProperty('--page-zoom', `${zoom}`);
                 popover.inert = deferred && (popover.inert || !popover.matches(':popover-open'));
                 overlay.#place();
-                return overlay;
+                const isDrawn = popover.checkVisibility();
+                (isDrawn ? undefined : host)?.remove();
+                return isDrawn ? Option.some(overlay) : Option.none();
             },
         );
     }
@@ -118,19 +126,19 @@ class ExtensionOverlay<K extends keyof HTMLElementTagNameMap> implements Disposa
         return this;
     }
 
-    #place(): void {
+    #place(isCovered = false): void {
         const { documentElement } = document;
         const host = this.#host;
         const popover: HTMLElement = this.popover;
-        const { isConnected, parentElement } = host;
-        const parent = modalDialog(document) ?? [...document.querySelectorAll<HTMLDialogElement>('dialog:modal')].at(-1) ?? documentElement;
-        const isMoving = !isConnected || parentElement !== parent;
+        const { isConnected, parentNode } = host;
+        const parent = interactiveRoot();
+        const isMoving = !isConnected || parentNode !== parent;
         (isMoving && isConnected ? parent : undefined)?.moveBefore(host, null);
         (isConnected ? undefined : parent)?.append(host);
-        (isMoving && parent !== documentElement ? popover : undefined)?.hidePopover();
+        (isCovered || (isMoving && parent !== documentElement) ? popover : undefined)?.hidePopover();
         popover.togglePopover(true);
         [document, documentElement, host.getRootNode()].forEach((node) => this.#observer.observe(node, { childList: true, subtree: parent !== documentElement }));
-        parent.addEventListener('beforetoggle', this.#leave, { signal: this.signal });
+        (parent instanceof HTMLDialogElement ? parent : undefined)?.addEventListener('beforetoggle', this.#leave, { signal: this.signal });
     }
 
     readonly #leave = ({ target, newState }: ToggleEvent): void => {
@@ -141,7 +149,7 @@ class ExtensionOverlay<K extends keyof HTMLElementTagNameMap> implements Disposa
         const host = this.#host;
         const popover: HTMLElement = this.popover;
         const { signal } = this;
-        const focused = () => ({ frame: document.activeElement instanceof HTMLIFrameElement, element: activeElement(document) });
+        const focused = () => ({ frame: document.activeElement instanceof HTMLIFrameElement, element: innermost(document, 'activeElement') });
         const prior = MutableRef.make(focused());
         const track = () => {
             MutableRef.update(prior, (held) => (document.activeElement === host ? held : focused()));
@@ -161,7 +169,7 @@ class ExtensionOverlay<K extends keyof HTMLElementTagNameMap> implements Disposa
                 host.toggleAttribute('data-closing', newState === 'closed');
                 const { element } = MutableRef.get(prior);
                 const returning = newState === 'closed' && document.activeElement === host;
-                (returning && activeElement(document) instanceof HTMLIFrameElement ? globalThis : undefined)?.focus();
+                (returning && innermost(document, 'activeElement') instanceof HTMLIFrameElement ? globalThis : undefined)?.focus();
                 (returning && (element instanceof HTMLElement || element instanceof SVGElement || element instanceof MathMLElement) ? element : undefined)?.focus({ preventScroll: true });
             },
             { signal },
