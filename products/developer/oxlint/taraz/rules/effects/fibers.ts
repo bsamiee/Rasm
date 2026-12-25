@@ -1,66 +1,55 @@
-import type { ESTree, SourceCode } from '@oxlint/plugins';
+import type { ESTree } from '@oxlint/plugins';
 import { Edits } from '#/ast/edits';
-import { Members } from '#/ast/members';
 import { Nodes } from '#/ast/nodes';
-import { Pipes } from '#/ast/pipes';
-import { Scopes } from '#/ast/scopes';
-import { Rule } from '#/rule';
+import type { Program } from '#/ast/program';
+import { defineRules } from '#/define-rules';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
 const EFFECTS = { Effect: ['fail', 'forkScoped', 'never', 'promise', 'sleep', 'succeed', 'suspend', 'sync', 'try', 'tryPromise', 'void'], Stream: /^(?:mk(?:ArrayBuffer|String|Uint8Array)|run(?:Collect|Count|Drain|Fold|ForEach|Head|Last))$/v };
-const DEFERRED = new Set(['forkChild', 'forkDetach', 'forkIn', 'forkScoped']);
-
-const PROTECTED = {
-    ...Object.fromEntries(['forkChild', 'forkDetach', 'forkScoped'].map((name) => [`Effect.${name}(Effect.uninterruptible($effect))`, `Effect.${name}($effect, { uninterruptible: true })`])),
-    'Effect.forkIn(Effect.uninterruptible($effect), $scope)': 'Effect.forkIn($effect, $scope, { uninterruptible: true })',
-};
+const FORKS = ['forkChild', 'forkDetach', 'forkScoped'];
+const PROTECTED = { ...Object.fromEntries(FORKS.map((name) => [`Effect.${name}(Effect.uninterruptible($effect))`, `Effect.${name}($effect, { uninterruptible: true })`])), 'Effect.forkIn(Effect.uninterruptible($effect), $scope)': 'Effect.forkIn($effect, $scope, { uninterruptible: true })' };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const usesEffectPipe = (sourceCode: SourceCode, stage: ESTree.Node | undefined): boolean => {
-    const parent = stage?.parent;
-    const callee = parent?.type === 'CallExpression' ? parent.callee : undefined;
-    const receiver = callee?.type === 'MemberExpression' && Nodes.key(callee) === 'pipe' ? callee.object : undefined;
-    const original = Scopes.origin(sourceCode, receiver);
-    return receiver === undefined || Members.is(sourceCode, Nodes.head(original), EFFECTS);
+const isEffectPipe = (program: Program, stage: ESTree.Node | undefined): boolean => {
+    const receiver = Nodes.receiver(stage?.parent, 'pipe');
+    return receiver === undefined || program.is(Nodes.head(program.origin(receiver)), EFFECTS);
 };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const fibers = Rule.family(import.meta.url, {
+const fibers = defineRules(import.meta.url, {
     'no-immediately-closed-fork': {
         type: 'problem',
         description: 'Report a scoped fork followed immediately by closure of its scope',
         messages: { closed: 'Closing the scope immediately after forking can interrupt the fiber before its work runs. Run the work directly or fork in the scope that owns it' },
         uses: { Effect: ['forkScoped'] },
-        member: (member, { sourceCode }) => {
+        member: (member, program) => {
             const call = Nodes.call(member);
             const curried = Nodes.call(call);
-            const applied = Pipes.applied(sourceCode, member);
+            const applied = program.applied(member);
             const fork = curried ?? applied?.node;
             const subject = curried === undefined ? applied?.subject : curried.arguments[0];
             const options = curried === undefined ? applied?.rest[0] : call?.arguments[0];
-            const reads = fork === undefined ? [] : Scopes.reads(Scopes.bound(sourceCode, Pipes.result(sourceCode, fork)));
-            const next = fork === undefined ? undefined : Pipes.next(sourceCode, (reads.length === 1 ? reads[0] : undefined) ?? fork);
-            const close = next !== undefined && Members.is(sourceCode, next.callee, { Effect: ['as', 'asVoid'] }) ? Pipes.next(sourceCode, next.node) : next;
             const isDeferred = ['startImmediately', 'uninterruptible'].every((field) => {
-                const configured = Scopes.property(sourceCode, options, field);
-                const value = Scopes.value(sourceCode, configured);
-                return configured === null || (value !== undefined && (value.value === false || value.value === undefined));
+                const configured = program.property(options, field);
+                const known = program.value(configured);
+                return configured === null || (known !== undefined && (known.value === false || known.value === undefined));
             });
-            return fork !== undefined &&
+            const [read, ...others] = fork === undefined ? [] : program.reads(program.bound(program.result(fork)));
+            const held = others.length === 0 ? (read ?? fork) : fork;
+            const next = held && program.next(held);
+            const close = next !== undefined && program.is(next.callee, { Effect: ['as', 'asVoid'] }) ? program.next(next.node) : next;
+            return (
+                fork !== undefined &&
                 subject !== undefined &&
-                subject.type !== 'ObjectExpression' &&
-                subject.type !== 'SpreadElement' &&
-                !Scopes.isGlobal(sourceCode, subject, 'undefined') &&
+                !Nodes.is('ObjectExpression', 'SpreadElement')(subject) &&
+                !program.isGlobal(subject, 'undefined') &&
                 isDeferred &&
-                Members.is(sourceCode, close?.callee, { Effect: ['scoped'] }) &&
-                usesEffectPipe(sourceCode, fork) &&
-                usesEffectPipe(sourceCode, next?.node) &&
-                usesEffectPipe(sourceCode, close?.node)
-                ? [{ node: fork, messageId: 'closed' }]
-                : [];
+                program.is(close?.callee, { Effect: ['scoped'] }) &&
+                [fork, next?.node, close?.node].every((stage) => isEffectPipe(program, stage)) && { node: fork, messageId: 'closed' }
+            );
         },
     },
     'no-piped-uninterruptible-fork': {
@@ -68,17 +57,21 @@ const fibers = Rule.family(import.meta.url, {
         description: 'Report a fork made uninterruptible after it starts',
         messages: { late: { suggest: 'The fiber can be interrupted before its first step makes it uninterruptible, pass `{ uninterruptible: true }` to `{{name}}`' } },
         uses: { Effect: ['uninterruptible'] },
-        member: (member, { sourceCode }) => {
-            const applied = Pipes.applied(sourceCode, member);
-            const fork = applied === undefined ? undefined : Pipes.next(sourceCode, applied.node);
-            const callee = Scopes.origin(sourceCode, fork?.callee);
-            const operation = Members.of(sourceCode, Nodes.head(callee));
-            const options = (callee?.type === 'CallExpression' ? callee.arguments : fork?.rest)?.[operation?.name === 'forkIn' ? 1 : 0];
-            const start = Scopes.property(sourceCode, options, 'startImmediately');
-            const deferred = start === null || (start !== undefined && (Nodes.isLiteral(start, false) || Scopes.isGlobal(sourceCode, start, 'undefined')));
-            return applied?.subject !== undefined && fork !== undefined && callee !== undefined && operation?.module === 'Effect' && DEFERRED.has(operation.name) && deferred && Scopes.property(sourceCode, options, 'uninterruptible') === null
-                ? [{ node: fork.node, messageId: 'late', data: { name: sourceCode.getText(Nodes.head(callee) ?? callee) }, to: Edits.rewrite(sourceCode, fork.node, PROTECTED) }]
-                : [];
+        member: (member, program) => {
+            const applied = program.applied(member);
+            const fork = applied?.subject === undefined ? undefined : program.next(applied.node);
+            const callee = program.origin(fork?.callee);
+            const operation = Nodes.head(callee);
+            const options = (Nodes.as(callee, 'CallExpression')?.arguments ?? fork?.rest)?.[program.is(operation, { Effect: ['forkIn'] }) ? 1 : 0];
+            const start = program.property(options, 'startImmediately');
+            const isDeferred = start === null || Nodes.isLiteral(start, false) || program.isGlobal(start, 'undefined');
+            return (
+                fork !== undefined &&
+                operation !== undefined &&
+                program.is(operation, { Effect: [...FORKS, 'forkIn'] }) &&
+                isDeferred &&
+                program.property(options, 'uninterruptible') === null && { node: fork.node, messageId: 'late', data: { name: program.text(operation) }, to: Edits.rewrite(program, fork.node, PROTECTED) }
+            );
         },
     },
 });

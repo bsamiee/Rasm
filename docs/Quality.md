@@ -331,3 +331,4 @@ New rules enter from evidence and leave nothing correct reported:
 - Candidates reporting a correct look-alike, or whose replacement changes semantics (LINQ `Max` throwing on empty input), stay out
 - Rule cases are each rule's specification: defect forms written red before the rule, and the nearest correct look-alikes as accept cases
 - Cases run through the host's tester (`RuleTester` of `oxlint/plugins-dev`, Roslyn verifiers, Stylelint's harness), fix cases asserting output
+- Oxlint cases also run through the installed `oxlint`, as it resolves known globals before a plugin reads the scopes and `RuleTester` leaves them unresolved

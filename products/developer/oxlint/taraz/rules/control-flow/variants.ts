@@ -1,16 +1,14 @@
 import { Edits } from '#/ast/edits';
-import { Members } from '#/ast/members';
 import { Nodes } from '#/ast/nodes';
-import { Scopes } from '#/ast/scopes';
 import type { Captures } from '#/ast/templates';
-import { Rule } from '#/rule';
+import { defineRules } from '#/define-rules';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
 const VARIANTS = new Map([
-    ['Option', { absent: 'onNone', field: undefined, present: 'onSome', value: 'value' }],
-    ['Result', { absent: 'onFailure', field: 'failure', present: 'onSuccess', value: 'success' }],
-    ['Exit', { absent: 'onFailure', field: 'cause', present: 'onSuccess', value: 'value' }],
+    ['Option', { absent: { handler: 'onNone', field: undefined }, present: { handler: 'onSome', field: 'value' } }],
+    ['Result', { absent: { handler: 'onFailure', field: 'failure' }, present: { handler: 'onSuccess', field: 'success' } }],
+    ['Exit', { absent: { handler: 'onFailure', field: 'cause' }, present: { handler: 'onSuccess', field: 'value' } }],
 ]);
 const CONSTRUCTORS = new Map([
     ['fromUndefinedOr', 'undefined'],
@@ -20,46 +18,51 @@ const CONSTRUCTORS = new Map([
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const options = Rule.family(import.meta.url, {
+const variants = defineRules(import.meta.url, {
     'no-guarded-unwrap': {
         type: 'suggestion',
         description: 'Report a ternary testing a variant guard whose arm reads the narrowed payload by hand',
         messages: { unwrapped: { fix: '`{{guard}}` tests `{{subject}}` and an arm reads `{{subject}}.{{field}}`, fold both arms with `{{module}}.match`' }, direct: { fix: 'Read the value or its fallback with `{{module}}.{{method}}({{subject}})`' } },
         uses: { Option: ['isNone', 'isSome'], Result: ['isFailure', 'isSuccess'], Exit: ['isFailure', 'isSuccess'] },
-        member: (guard, { sourceCode }) => {
-            const node = Nodes.call(guard);
-            const subject = node?.arguments[0];
-            const { module = '', name = '' } = Members.of(sourceCode, guard) ?? {};
+        member: (guard, program) => {
+            const call = Nodes.call(guard);
+            const [subject] = call?.arguments ?? [];
+            const { module = '', name = '' } = program.member(guard) ?? {};
             const variant = VARIANTS.get(module);
-            const test = node?.parent.type === 'UnaryExpression' && node.parent.operator === '!' ? node.parent : node;
-            const ternary = test?.parent.type === 'ConditionalExpression' && test.parent.test === test ? test.parent : undefined;
-            const holds = (name === 'isSome' || name === 'isSuccess') === (test === node);
-            const arms = ternary === undefined || Nodes.isSuspended(sourceCode, ternary) ? [] : [holds ? ternary.alternate : ternary.consequent, holds ? ternary.consequent : ternary.alternate];
-            const variable = subject === undefined || arms.length === 0 ? undefined : Scopes.resolve(sourceCode, subject);
-            const folded = arms.map((arm, position) => {
-                const field = position === 0 ? variant?.field : variant?.value;
-                const reads = variable?.references.filter(({ identifier }) => Nodes.contains(arm, identifier)).map(({ identifier }) => identifier) ?? [];
-                const accesses = reads.flatMap(({ parent }) => (field !== undefined && parent.type === 'MemberExpression' && Nodes.key(parent) === field ? [parent] : []));
-                const isFree = field === undefined || (!Scopes.binds(sourceCode.getScope(arm), field) && !Scopes.references(sourceCode, arm).some(({ identifier }) => identifier.name === field));
-                return { arm, accesses, field, isFree, isWhole: accesses.length === reads.length };
+            const negation = Nodes.owner(call, 'UnaryExpression', 'argument');
+            const ternary = Nodes.owner(negation?.operator === '!' ? negation : call, 'ConditionalExpression', 'test');
+            const variable = program.variable(subject);
+            const isPresent = (name === 'isSome' || name === 'isSuccess') === (negation === undefined);
+            const folded = (ternary === undefined ? [] : [ternary.consequent, ternary.alternate]).map((arm, position) => {
+                const { field, handler } = variant?.[(position === 0) === isPresent ? 'present' : 'absent'] ?? { field: undefined, handler: '' };
+                const reads = program.reads(variable).filter((read) => Nodes.contains(arm, read));
+                const accesses = reads.flatMap((read) => {
+                    const access = Nodes.owner(read, 'MemberExpression', 'object');
+                    return access !== undefined && field !== undefined && Nodes.key(access) === field ? [{ access, range: access.range, text: field }] : [];
+                });
+                const isFree = accesses.length === 0 || field === undefined || (!program.binds(arm, field) && !program.references(arm).some(({ identifier }) => identifier.name === field));
+                return { arm, accesses, field, isFree, isWhole: accesses.length === reads.length, handler: `${handler}: (${accesses[0]?.text ?? ''}) => $${handler}`, piece: [`$${handler}`, Edits.apply(program, arm, accesses)] as const };
             });
-            const [absent, present] = folded;
-            const first = folded.toSorted((left, right) => left.arm.range[0] - right.arm.range[0]).find(({ accesses }) => accesses.length > 0);
-            const isUndefined = absent !== undefined && Scopes.isGlobal(sourceCode, absent.arm, 'undefined');
-            const isDirect = module !== 'Exit' && present?.accesses.some((access) => access === present.arm) === true && (isUndefined || (absent?.arm.type === 'Literal' && absent.arm.value === null));
+            const [present, absent] = isPresent ? folded : folded.toReversed();
+            const read = folded.find(({ accesses }) => accesses.length > 0);
+            const isUndefined = program.isGlobal(absent?.arm, 'undefined');
+            const isDirect = module !== 'Exit' && present?.accesses.some(({ access }) => access === present.arm) === true && (isUndefined || (absent?.arm.type === 'Literal' && absent.arm.value === null));
             const method = isUndefined ? 'getOrUndefined' : 'getOrNull';
-            const [failure, success] = folded.map(({ accesses, field }, position) => `${(position === 0 ? variant?.absent : variant?.present) ?? ''}: (${accesses.length > 0 ? (field ?? '') : ''}) => $${position === 0 ? 'absent' : 'present'}`);
-            const read = ({ arm, accesses, field = '' }: (typeof folded)[number]) =>
-                Edits.apply(
-                    sourceCode,
-                    arm,
-                    accesses.map(({ range }) => ({ range, text: field })),
-                );
-            const captures = subject === undefined || absent === undefined || present === undefined ? undefined : { $subject: subject, $absent: read(absent), $present: read(present) };
-            const to = folded.every(({ accesses, isFree }) => isFree || accesses.length === 0) ? `${module}.match($subject, { ${failure ?? ''}, ${success ?? ''} })` : undefined;
-            return ternary !== undefined && captures !== undefined && first !== undefined && folded.every(({ isWhole }) => isWhole) && Scopes.isFixed(variable)
-                ? [{ node: ternary, messageId: isDirect ? 'direct' : 'unwrapped', captures, data: { guard: sourceCode.getText(guard), field: first.field, module, method }, to: isDirect ? `${module}.${method}($subject)` : to }]
-                : [];
+            const match = folded.every(({ isFree }) => isFree) ? `${module}.match($subject, { ${absent?.handler ?? ''}, ${present?.handler ?? ''} })` : undefined;
+            return (
+                ternary !== undefined &&
+                subject !== undefined &&
+                read !== undefined &&
+                !program.isSuspended(ternary) &&
+                program.isFixed(variable) &&
+                folded.every(({ isWhole }) => isWhole) && {
+                    node: ternary,
+                    messageId: isDirect ? 'direct' : 'unwrapped',
+                    captures: { $subject: subject, ...Object.fromEntries(folded.map(({ piece }) => piece)) },
+                    data: { guard: program.text(guard), field: read.field, module, method },
+                    to: isDirect ? `${module}.${method}($subject)` : match,
+                }
+            );
         },
     },
     'no-restated-match': {
@@ -111,4 +114,4 @@ const options = Rule.family(import.meta.url, {
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { options };
+export { variants };

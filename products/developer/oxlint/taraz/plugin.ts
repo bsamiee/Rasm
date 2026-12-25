@@ -5,8 +5,8 @@ import { functions } from '#/rules/bindings/functions';
 import { arrays } from '#/rules/collections/arrays';
 import { passes } from '#/rules/collections/passes';
 import { conditions } from '#/rules/control-flow/conditions';
-import { options } from '#/rules/control-flow/options';
 import { statements } from '#/rules/control-flow/statements';
+import { variants } from '#/rules/control-flow/variants';
 import { errors } from '#/rules/effects/errors';
 import { fibers } from '#/rules/effects/fibers';
 import { generators } from '#/rules/effects/generators';
@@ -20,7 +20,7 @@ import { unions } from '#/rules/effects/unions';
 import { exports } from '#/rules/modules/exports';
 import { models } from '#/rules/schemas/models';
 import { annotations } from '#/rules/types/annotations';
-import { proofs } from '#/rules/types/proofs';
+import { assertions } from '#/rules/types/assertions';
 import { components } from '#/rules/web/components';
 import { hosts } from '#/rules/web/hosts';
 
@@ -28,7 +28,7 @@ import { hosts } from '#/rules/web/hosts';
 
 const plugin = {
     meta: { name: manifest.namespace },
-    rules: { ...declarations, ...functions, ...arrays, ...passes, ...conditions, ...options, ...statements, ...errors, ...fibers, ...generators, ...logging, ...platform, ...promises, ...resources, ...runtimes, ...streams, ...unions, ...exports, ...models, ...annotations, ...proofs, ...components, ...hosts },
+    rules: { ...declarations, ...functions, ...arrays, ...passes, ...conditions, ...variants, ...statements, ...errors, ...fibers, ...generators, ...logging, ...platform, ...promises, ...resources, ...runtimes, ...streams, ...unions, ...exports, ...models, ...annotations, ...assertions, ...components, ...hosts },
 } satisfies Plugin;
 
 // --- [EXPORTS] -------------------------------------------------------------------------

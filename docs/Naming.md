@@ -124,7 +124,8 @@ Bash has no language guide, and takes the forms of `docs/functional/Bash.md`, wh
 
 Rule identifiers name the defect shape their checker reports, in the form each host takes:
 - `ast-grep` ids take `no-<shape>`, with a `-<language>` suffix only when more than one language checks the shape (`no-type-alias-swift`)
-- Oxlint and Stylelint product rules take `taraz/<kebab-case>` from their module (`taraz/error-class-name`)
+- Oxlint product rules take `taraz/<kebab-case>` from their row in a module's rule table (`taraz/error-class-name`)
+- Stylelint product rules take `taraz/<kebab-case>` from their module (`taraz/no-nested-calc`)
 - Roslyn descriptors take an ID in their category's range, `TNET<NNNN>` for C# and `TRH<NNNN>` for Rhino, which names their page (`TNET0501.md`)
 - Dylint lints take the `UPPER_SNAKE_CASE` constant their module declares, reported in `snake_case` (`nested_logic`)
 - Refurb checks take a `TRZ<NNN>` code and a `kebab-case` name from their module (`module-cells`)

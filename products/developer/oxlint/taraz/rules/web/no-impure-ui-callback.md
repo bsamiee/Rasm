@@ -1,6 +1,6 @@
-# [PURE_UI_CALLBACK]
+# [NO_IMPURE_UI_CALLBACK]
 
-`taraz/pure-ui-callback` reports host reads, effect runs, and component definitions inside UI lifecycle callbacks.
+`taraz/no-impure-ui-callback` reports host reads, effect runs, and component definitions inside UI lifecycle callbacks.
 
 ## [01]-[REASON]
 
@@ -30,4 +30,12 @@ Html.component('a').make({
     update: (model) => model,
     view: (h) => h.div.on('keydown', KEYS),
 });
+```
+
+## [04]-[OPTIONS]
+
+`tables` lists, by module, the classes and functions that parse a constant table once, as `HtmlKeyboard.shortcuts` does. Building one in `view` or `parts` parses it on every render. It is empty by default:
+
+```json
+{ "rules": { "taraz/no-impure-ui-callback": ["error", { "tables": { "<module>": ["<name>"] } }] } }
 ```
