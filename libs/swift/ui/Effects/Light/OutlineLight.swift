@@ -21,8 +21,8 @@ public import SwiftUI
     public var bands: Int = 32
 
     internal var dashes: [(start: Double, length: Double, opacity: Double)] {
-        let stops = beam.map { stop in Stop(location: min(max(stop.location, 0), 1), strength: min(max(stop.strength, 0), 1)) }.sorted { $0.location < $1.location }
-        let peak = stops.indices.max { stops[$0].strength < stops[$1].strength }
+        let stops = beam.map { stop in Stop(location: min(max(stop.location, 0), 1), strength: min(max(stop.strength, 0), 1)) }.sorted { left, right in left.location < right.location }
+        let peak = stops.indices.max { left, right in stops[left].strength < stops[right].strength }
         let count = min(max(bands, 1), 64)
         let levels = peak.map { peak in (0...count).map { step in stops[peak].strength * Double(step) / Double(count) } } ?? []
         func crossing(_ level: Double, from peak: Int, through path: some Sequence<Int>) -> Double {
@@ -52,7 +52,7 @@ private struct OutlineLightLayer<Outline: InsettableShape>: NSViewRepresentable 
     func makeNSView(context _: Context) -> OutlineLightView { OutlineLightView() }
 
     func updateNSView(_ view: OutlineLightView, context: Context) {
-        let ceiling = min(light.frameRate.upperBound, activity.effectiveHz.map(Float.init) ?? .infinity)
+        let ceiling = min(light.frameRate.upperBound, activity.effectiveHz.map { hz in Float(hz) } ?? .infinity)
         view.show(
             OutlineLightView.Drawing(
                 light: light, path: outline.inset(by: light.width / 2).path(in: CGRect(origin: .zero, size: size)), size: size, colors: light.colors.map { $0.resolve(in: context.environment) },
