@@ -12,16 +12,16 @@ const Event = UiSchema.TaggedEnum({ Invoked: {}, Revealed: {}, Released: {}, Typ
 
 const { Idle, Arming, Holding, Latched, Committed } = State.cases;
 
-const keycaps = [...Array.makeBy(26, (at) => String.fromCodePoint(65 + at)), ...Array.makeBy(10, (digit) => `${digit}`)];
+const keycaps = [...Array.makeBy(26, (index) => String.fromCodePoint(65 + index)), ...Array.makeBy(10, (digit) => `${digit}`)];
 
 const letter = (event: KeyboardEvent): Option.Option<string> => {
-    const held = Struct.omit(parseKeyboardEvent(event), ['code', 'key']);
+    const modifiers = Struct.omit(parseKeyboardEvent(event), ['code', 'key']);
     const keycap = () =>
         Option.fromNullishOr(getKeyboardLayoutStore().state?.get(event.code)).pipe(
-            Option.orElse(() => Array.findFirst(keycaps, (name) => matchesKeyboardEvent(event, { ...held, key: name }))),
+            Option.orElse(() => Array.findFirst(keycaps, (name) => matchesKeyboardEvent(event, { ...modifiers, key: name }))),
             Option.getOrElse(() => event.key),
         );
-    return Option.some(held.alt && detectPlatform() === 'mac' ? keycap() : event.key).pipe(
+    return Option.some(modifiers.alt && detectPlatform() === 'mac' ? keycap() : event.key).pipe(
         Option.map((text) => text.toLowerCase()),
         Option.filter((text) => event.altKey && !(event.isComposing || event.defaultPrevented || event.ctrlKey || event.metaKey) && /^(?:[^\p{C}\p{Z}]|\P{ASCII}+)$/v.test(text)),
     );

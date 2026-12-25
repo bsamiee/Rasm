@@ -74,17 +74,17 @@ const steer = (node: Element, state: State, event: PointerEvent, over: State['ov
     const { shown, from, farthest } = state;
     const delay = Option.isSome(over) ? enterDelay : exitDelay;
     const stays = { state: { ...state, last: event, over: shown, from: event, farthest: undefined } };
-    const turns = { state: { ...state, last: event, over, from: undefined, farthest: undefined }, after: from === undefined && Equal.equals(over, state.over) ? undefined : delay };
+    const setTarget = { state: { ...state, last: event, over, from: undefined, farthest: undefined }, after: from === undefined && Equal.equals(over, state.over) ? undefined : delay };
     const crosses = () =>
         Option.match(opened(node, state, args), {
-            onNone: () => turns,
+            onNone: () => setTarget,
             onSome: ({ row, panel }) => {
                 const at = pixel(event);
                 const box = panel.getBoundingClientRect();
                 const away = apart(from ?? event, event);
                 const advances = farthest === undefined || away > farthest;
                 const waits = { state: { ...state, last: event, over, farthest: advances ? away : farthest }, after: advances ? Duration.max(grace, delay) : undefined };
-                const goes = from !== undefined && leadsTo(pixel(from), at, box) ? waits : turns;
+                const goes = from !== undefined && leadsTo(pixel(from), at, box) ? waits : setTarget;
                 return event.composedPath().includes(panel) || isBetween(at, row.getBoundingClientRect(), box) ? stays : goes;
             },
         });

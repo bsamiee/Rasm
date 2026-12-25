@@ -9,7 +9,7 @@ const Event = UiSchema.TaggedEnum({ Committed: {}, Reverted: {} });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const commits = ({ key, ctrlKey, metaKey, target }: KeyboardEvent) => {
+const isCommitKey = ({ key, ctrlKey, metaKey, target }: KeyboardEvent) => {
     const field = key === 'Enter' && target instanceof HTMLElement ? target : undefined;
     return field?.matches('input:not([type=button], [type=image], [type=reset], [type=submit])') === true || (field?.matches(':read-write') === true && (ctrlKey || metaKey));
 };
@@ -25,9 +25,9 @@ const stream = (node: HTMLElement): Stream.Stream<typeof Event.Type> =>
                         compositionend: (_, { timeStamp }) => ({ state: timeStamp }),
                         keydown: (ended, event) => {
                             const { repeat, defaultPrevented, key } = event;
-                            const ours = !(repeat || defaultPrevented || isCompositionKey(event, ended));
+                            const isHandled = !(repeat || defaultPrevented || isCompositionKey(event, ended));
                             const reverted = key === 'Escape' ? [Event.Reverted()] : [];
-                            return ours ? { state: ended, emit: commits(event) ? [Event.Committed()] : reverted } : undefined;
+                            return isHandled ? { state: ended, emit: isCommitKey(event) ? [Event.Committed()] : reverted } : undefined;
                         },
                     },
                 ],

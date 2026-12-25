@@ -608,7 +608,7 @@ const Collection = {
                 const selection = props.selected === undefined ? model.selection : ListSelection.make({ ...model.selection, selected: props.selected });
                 const ids = arrangement.rows.map(({ id }) => id);
                 const select = (event: typeof ListSelection.Event.Type, changes: Partial<typeof State.Type> = {}) => {
-                    const next = selection.transition(event, { ids, behavior: 'toggle', locked: isDisabledId, exists: (id) => arrangement.entriesById.has(id) || props.total !== undefined });
+                    const next = selection.transition(event, { ids, behavior: 'toggle', isLocked: isDisabledId, exists: (id) => arrangement.entriesById.has(id) || props.total !== undefined });
                     const isAllMatching = changes.isAllMatching ?? model.isAllMatching;
                     const isUnchanged = Equal.equals(next.selected, selection.selected) && isAllMatching === model.isAllMatching;
                     return $.evolve({ ...changes, selection: next }).emit(...(isUnchanged ? [] : [Events.Selected({ selection: readSelection(arrangement, next.selected, isAllMatching) })]));

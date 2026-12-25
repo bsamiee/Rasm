@@ -10,8 +10,8 @@ const distribute = ({ panes, sizes }: typeof Layout.Type, order: readonly number
     Array.reduce(order, { absorbed: 0, sizes }, (total, index) => {
         const { minimum = 0, maximum = 0, collapsedSize = minimum } = panes[index] ?? {};
         const size = total.sizes[index] ?? 0;
-        const wanted = size - (amount - total.absorbed);
-        const next = wanted < (minimum + collapsedSize) / 2 ? collapsedSize : Number.clamp(wanted, { minimum, maximum });
+        const targetSize = size - (amount - total.absorbed);
+        const next = targetSize < (minimum + collapsedSize) / 2 ? collapsedSize : Number.clamp(targetSize, { minimum, maximum });
         return { absorbed: total.absorbed + size - next, sizes: total.sizes.with(index, next) };
     });
 
@@ -24,14 +24,14 @@ class Panes extends Schema.Class<Panes, { readonly Panes: unique symbol }>('Pane
         const available = distribute(this, growing, -Math.abs(delta)).absorbed;
         const shrunk = distribute(this, shrinking, -available);
         const grown = distribute({ panes, sizes: shrunk.sizes }, growing, -shrunk.absorbed);
-        const drift = globalThis.Number.EPSILON * sizes.length * Number.sumAll(sizes);
-        return Math.abs(grown.absorbed + shrunk.absorbed) <= drift ? Panes.make({ panes, sizes: grown.sizes }) : this;
+        const tolerance = globalThis.Number.EPSILON * sizes.length * Number.sumAll(sizes);
+        return Math.abs(grown.absorbed + shrunk.absorbed) <= tolerance ? Panes.make({ panes, sizes: grown.sizes }) : this;
     }
 
     step(separator: number, delta: number): Panes {
-        const folds = this.panes.slice(separator, separator + 2).flatMap(({ minimum, collapsedSize = minimum }) => (minimum === collapsedSize ? [] : [Math.sign(delta) * (minimum - collapsedSize)]));
-        const moved = [delta, ...folds].map((by) => this.resize(separator, by)).find(({ sizes }) => sizes[separator] !== this.sizes[separator]);
-        return moved ?? this;
+        const collapseDeltas = this.panes.slice(separator, separator + 2).flatMap(({ minimum, collapsedSize = minimum }) => (minimum === collapsedSize ? [] : [Math.sign(delta) * (minimum - collapsedSize)]));
+        const resized = [delta, ...collapseDeltas].map((amount) => this.resize(separator, amount)).find(({ sizes }) => sizes[separator] !== this.sizes[separator]);
+        return resized ?? this;
     }
 
     limits(separator: number): { readonly minimum: number; readonly maximum: number } {
