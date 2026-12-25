@@ -120,7 +120,7 @@ export default defineConfig({
             },
         ],
         'import/no-duplicates': ['error', { considerQueryString: true }],
-        'import/no-unassigned-import': ['error', { allow: ['**/*.css', 'core-js/modules/*', 'sh-syntax/vendors/wasm_exec', 'effect/schema/SchemaJITCompiler/enable'] }],
+        'import/no-unassigned-import': ['error', { allow: ['**/*.css', 'core-js/**', 'sh-syntax/vendors/wasm_exec', 'effect/schema/SchemaJITCompiler/enable'] }],
 
         // --- [REGEXP]
 

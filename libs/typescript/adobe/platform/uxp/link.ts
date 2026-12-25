@@ -1,6 +1,6 @@
 import { Peers } from '@rasm/rpc/transport/peers';
 import { Array, Cause, Context, Duration, Effect, Exit, Layer, Option, Schema, type Scope, Stream } from 'effect';
-import { Rpc, RpcGroup, RpcSerialization } from 'effect/rpc';
+import { Rpc, RpcGroup } from 'effect/rpc';
 import type { Socket } from 'effect/socket';
 import { UxpApplication } from '#/application';
 import { UxpPeer } from '#/peer';
@@ -39,7 +39,7 @@ class UxpLink extends Context.Service<UxpLink, { readonly url: URL; readonly pee
                 Effect.ignoreCause({ log: 'Error', message: 'link to the server ended' }),
                 Effect.forkScoped,
                 Layer.effectDiscard,
-                Layer.provide([Layer.succeed(UxpPeer.Exclusive, (request) => Effect.andThen(application.exclusive, request).pipe(Effect.scoped)), UxpPeer.Events.toLayer({ events: () => Rpc.fork(events) }), RpcSerialization.layerJson, ...served.map(({ handlers }) => handlers)]),
+                Layer.provide([Layer.succeed(UxpPeer.Exclusive, (request) => Effect.andThen(application.exclusive, request).pipe(Effect.scoped)), UxpPeer.Events.toLayer({ events: () => Rpc.fork(events) }), UxpPeer.serialization, ...served.map(({ handlers }) => handlers)]),
                 Layer.merge(Layer.succeed(UxpLink, { url: endpoint, peer })),
             );
         }).pipe(Layer.unwrap);
