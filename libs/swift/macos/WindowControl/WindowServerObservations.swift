@@ -4,6 +4,7 @@ internal import CasePathsCore
 internal import CoreGraphics
 internal import Desktop
 internal import Foundation
+internal import Host
 internal import IdentifiedCollections
 internal import Tagged
 internal import WindowServer
@@ -19,7 +20,7 @@ extension WindowServerSession {
             observed.onTermination = { _ in observation.invalidate() }
             return events
         }
-        let applications = observe(\.runningApplications) { running in
+        let listed: @Sendable ([NSRunningApplication]) -> DesktopEvent = { running in
             let available = running.compactMap { application -> SwitcherApplication? in
                 let pid = application.processIdentifier
                 return application.activationPolicy == .regular && pid != process
@@ -32,7 +33,9 @@ extension WindowServerSession {
             let pid = application?.processIdentifier
             return pid == process ? nil : .frontmostChanged(pid)
         }
-        return merge(applications, frontmost)
+        let center = NSWorkspace.shared.notificationCenter
+        let visibility = merge(center.signals(of: NSWorkspace.self, for: .didHideApplication), center.signals(of: NSWorkspace.self, for: .didUnhideApplication))
+        return merge(observe(\.runningApplications, project: listed), visibility.map { _ in listed(NSWorkspace.shared.runningApplications) }, frontmost)
     }
 
     func observations(in state: DesktopState, pending: WorkspacePlacementPlan? = nil) async -> [DesktopEvent] {
