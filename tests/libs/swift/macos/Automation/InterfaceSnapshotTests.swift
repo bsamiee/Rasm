@@ -47,11 +47,13 @@ private func element(
 
 private func interface(
     _ elements: [AccessibilityElement<ElementID>], roots: [ElementID] = [1], windows: [InstanceState.Window] = [], truncated: [ElementID] = [],
-    bars: OrderedDictionary<ElementID, NSAccessibility.Attribute> = [:], anchors: [ElementID: AccessibilitySnapshot.Anchor] = [:], ref intern: (Locator) -> Int = LocatorTable().intern
+    bars: OrderedDictionary<ElementID, NSAccessibility.Attribute> = [:], anchors: [ElementID: AccessibilitySnapshot.Anchor] = [:], recognized: [CGWindowID: [RecognizedText]] = [:],
+    account: [(name: String, owner: URL)] = [], ref intern: (Locator) -> Int = LocatorTable().intern
 ) -> InterfaceTree {
     InterfaceTree(
-        AccessibilitySnapshot(elements: elements, roots: roots, windows: windows, documents: [], regular: true, focused: nil, truncated: truncated, bars: bars, anchors: anchors), sequence: 1,
-        ref: intern)
+        AccessibilitySnapshot(
+            elements: elements, roots: roots, windows: windows, documents: [], regular: true, focused: nil, truncated: truncated, bars: bars, recognized: recognized, anchors: anchors), sequence: 1,
+        account: account, ref: intern)
 }
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -73,73 +75,50 @@ struct InterfaceSnapshotTests {
         #expect(!state.accessibilityStalled(after: timeout))
     }
 
-    @Test func applicationRootDoesNotBecomeAWindow() {
-        let application = AccessibilityElement<ElementID>(
-            id: 1, values: [.role: .text(value: NSAccessibility.Role.application.rawValue)], actions: [], window: nil, descriptions: [:], settable: nil, rows: nil)
-        let window = AccessibilityElement<ElementID>(id: 2, values: [.role: .text(value: NSAccessibility.Role.window.rawValue)], actions: [], window: nil, descriptions: [:], settable: nil, rows: nil)
-        let snapshot = AccessibilitySnapshot(elements: [application, window], roots: [application.id, window.id], windows: [], documents: [], regular: true, focused: nil, truncated: [], bars: [:])
+    @Test(arguments: [(.application, nil), (.window, .window)] as [(NSAccessibility.Role, Container.Kind?)]) func aRootIsAWindowUnlessItIsTheApplication(
+        role: NSAccessibility.Role, kind: Container.Kind?
+    ) { expectNoDifference(interface([element(1, role, window: nil)]).containers.map(\.kind), [kind].compactMap(\.self)) }
 
-        expectNoDifference(application.containerKind(root: true, in: snapshot), nil)
-        expectNoDifference(window.containerKind(root: true, in: snapshot), .window)
-    }
-
-    @Test func labelsEachItemOfADrawnMenuFromRecognizedSideTableSkippingTrailingCells() {
-        let menu = InstanceState.Window(owner: 501, number: 61, frame: CGRect(x: 300, y: 120, width: 220, height: 90), layer: 101, onScreen: true, presented: true)
+    @Test func aDrawnMenuListsItsItemsWithoutTheirShortcuts() {
         func line(_ text: String, at imageFrame: CGRect, enabled: Bool, trailing: Bool = false) -> RecognizedText {
-            RecognizedText(text: text, frame: imageFrame.offsetBy(dx: menu.frame.minX, dy: menu.frame.minY), imageFrame: imageFrame, enabled: enabled, trailing: trailing)
+            RecognizedText(text: text, frame: imageFrame.offsetBy(dx: popUp.frame.minX, dy: popUp.frame.minY), imageFrame: imageFrame, enabled: enabled, trailing: trailing)
         }
         let lines: [RecognizedText] = [
             line("Edit", at: CGRect(x: 10, y: 5, width: 60, height: 18), enabled: false), line("Copy", at: CGRect(x: 10, y: 30, width: 60, height: 18), enabled: true),
             line("26C", at: CGRect(x: 170, y: 30, width: 30, height: 18), enabled: true, trailing: true), line("Paste Style", at: CGRect(x: 10, y: 55, width: 90, height: 18), enabled: false)
         ]
-        let snapshot = AccessibilitySnapshot(elements: [], roots: [], windows: [menu], documents: [], regular: true, focused: nil, truncated: [], bars: [:], recognized: [menu.number: lines])
-        let tree = InterfaceTree(snapshot, sequence: 0, ref: LocatorTable().intern)
-        let items: [Control] = tree.containers.flatMap(\.controls).filter { control in control.kind == .item }
-        expectNoDifference(
-            items.map(\.label), [Control.Label(text: "Edit", source: .recognized), Control.Label(text: "Copy", source: .recognized), Control.Label(text: "Paste Style", source: .recognized)])
+        let items = interface([], roots: [], windows: [popUp], recognized: [popUp.number: lines]).controls
+        expectNoDifference(items.map(\.label), ["Edit", "Copy", "Paste Style"].map { text in Control.Label(text: text, source: .recognized) })
         expectNoDifference(items.map(\.enabled), [false, true, false])
     }
 
     @Test(arguments: [[NSAccessibility.Attribute.subrole: AttributeValue<ElementID>.text(value: NSAccessibility.Subrole.secureTextField.rawValue)], [.containsProtectedContent: .bool(value: true)]])
-    func suppressesProtectedTextAndProjectsItsLabel(mark: [NSAccessibility.Attribute: AttributeValue<ElementID>]) {
-        let window = AccessibilityElement<ElementID>(
-            id: 9, values: [.role: .text(value: NSAccessibility.Role.window.rawValue), .children: .list(values: [.element(id: 10)])], actions: [], window: 9, descriptions: [:], settable: nil,
-            rows: nil)
-        let secureField = AccessibilityElement<ElementID>(
-            id: 10,
-            values: [.role: .text(value: NSAccessibility.Role.textField.rawValue), .title: .text(value: "Password"), .value: .text(value: "secret-123"), .enabled: .bool(value: true)].merging(mark) {
-                _, marked in marked
-            }, actions: [], window: 9, descriptions: [:], settable: nil, rows: nil)
-        let snapshot = AccessibilitySnapshot(elements: [window, secureField], roots: [window.id], windows: [], documents: [], regular: true, focused: nil, truncated: [], bars: [:])
-        let tree = InterfaceTree(snapshot, sequence: 0, ref: LocatorTable().intern)
-        let control = tree.containers.flatMap(\.controls).first
-        expectNoDifference(control?.kind, .text)
-        expectNoDifference(control?.value, nil)
-        expectNoDifference(control?.label, Control.Label(text: "Password", source: nil))
+    func protectedTextIsLeftOutAndItsLabelStays(mark: [NSAccessibility.Attribute: AttributeValue<ElementID>]) {
+        let field = element(2, .textField, mark.merging([.title: .text(value: "Password"), .value: .text(value: "secret-123")]) { marked, _ in marked })
+        let controls = interface([element(1, .window, children: [2]), field]).controls
+        expectNoDifference(controls.map(\.kind), [.text])
+        expectNoDifference(controls.map(\.value), [nil])
+        expectNoDifference(controls.map { control in control.label?.text }, ["Password"])
     }
 
-    @Test func namesTheAnsweringButtonsOfAFilePanelAndKeepsTheAccountOutOfItsLocators() throws {
-        let panel = AccessibilityElement<ElementID>(
-            id: 1,
-            values: [
-                .role: .text(value: NSAccessibility.Role.window.rawValue), .modal: .bool(value: true), .title: .text(value: "Open for Jane Doe"),
-                .children: .list(values: [.element(id: 2), .element(id: 3), .element(id: 4)])
-            ], actions: [], window: 100, descriptions: [:], settable: nil, rows: nil)
+    @Test func aFilePanelNamesTheButtonsThatAnswerIt() throws {
         let buttons = [("NewFolder", "New Folder"), ("CancelButton", "Cancel"), ("OKButton", "Open")].enumerated().map { offset, button in
-            AccessibilityElement<ElementID>(
-                id: ElementID(rawValue: offset + 2),
-                values: [.role: .text(value: NSAccessibility.Role.button.rawValue), .parent: .element(id: 1), .identifier: .text(value: button.0), .title: .text(value: button.1)], actions: [.press],
-                window: 100, descriptions: [:], settable: nil, rows: nil)
+            element(ElementID(rawValue: offset + 2), .button, [.identifier: .text(value: button.0), .title: .text(value: button.1)], actions: [.press])
         }
-        let snapshot = AccessibilitySnapshot(elements: [panel] + buttons, roots: [panel.id], windows: [], documents: [], regular: true, focused: nil, truncated: [], bars: [:])
-        let tree = InterfaceTree(snapshot, sequence: 0, account: [("Jane Doe", URL(filePath: "/Users/jane", directoryHint: .isDirectory))], ref: LocatorTable().intern)
-        let container = try #require(tree.containers.first)
-        let label = { (ref: Int?) in container.controls.first { control in control.ref == ref }?.label?.text }
-        expectNoDifference([label(container.default), label(container.cancel)], ["Open", "Cancel"])
-        #expect(try !container.locator.text().contains("jane"))
+        let panel = try #require(interface([element(1, .window, [.modal: .bool(value: true)], children: buttons.map(\.id))] + buttons).containers.first)
+        let label = { (ref: Int?) in panel.controls.first { control in control.ref == ref }?.label?.text }
+        expectNoDifference([label(panel.default), label(panel.cancel)], ["Open", "Cancel"])
     }
 
     // --- [ADDRESSES]
+
+    @Test(arguments: [("Open for Jane Doe", false), ("Open for John Roe", true)]) func anAddressLeavesOutTheNameOfTheAccount(title: String, isStated: Bool) throws {
+        let account = [(name: "Jane Doe", owner: URL(filePath: "/Users/jane", directoryHint: .isDirectory))]
+        let window = try #require(interface([element(1, .window, [.title: .text(value: title)])], account: account).containers.first)
+        let address = try window.locator.text()
+        expectNoDifference(address.contains("jane"), false)
+        expectNoDifference(address.contains("john"), isStated)
+    }
 
     @Test func eachAddressExtendsTheOneOfTheContainerItIsWrittenIn() throws {
         let tree = interface([
@@ -208,31 +187,18 @@ struct InterfaceSnapshotTests {
         expectNoDifference(interface([window, element(2, .button, actions: [.press])], windows: [drawn]).containers.map(\.window), windows)
     }
 
-    @Test func climbedAncestorHeadersAreNotTreatedAsOpaqueHosts() throws {
-        let window = AccessibilityElement<ElementID>(
-            id: 1, values: [.role: .text(value: NSAccessibility.Role.window.rawValue), .identifier: .text(value: "main")], actions: [], window: 800, descriptions: [:], settable: nil, rows: nil)
-        let sheet = AccessibilityElement<ElementID>(
-            id: 2,
-            values: [
-                .role: .text(value: NSAccessibility.Role.sheet.rawValue), .parent: .element(id: 1), .title: .text(value: "Details"), .children: .list(values: [.element(id: 3)]),
-                .position: .point(value: CGPoint(x: 80, y: 60)), .size: .size(value: CGSize(width: 400, height: 240))
-            ], actions: [], window: 801, descriptions: [:], settable: nil, rows: nil)
-        let save = AccessibilityElement<ElementID>(
-            id: 3, values: [.role: .text(value: NSAccessibility.Role.button.rawValue), .parent: .element(id: 2), .title: .text(value: "Save")], actions: [.press], window: 801, descriptions: [:],
-            settable: nil, rows: nil)
-        var hostRow = InstanceState.Window(owner: 501, number: 800, frame: CGRect(x: 0, y: 0, width: 900, height: 600), layer: 0, onScreen: true, presented: true)
-        hostRow.container = 0
-        let sheetRow = InstanceState.Window(owner: 501, number: 801, frame: CGRect(x: 80, y: 60, width: 400, height: 240), layer: 10, onScreen: true, presented: true)
+    @Test(arguments: [true, false]) func aWindowReadAsTheAncestorOfASheetHostsNoDrawing(isHeader: Bool) {
+        var host = drawn
+        host.container = 0
+        let elements = [
+            element(1, .window), element(2, .sheet, [.parent: .element(id: 1)], children: [3], frame: popUp.frame, window: 601),
+            element(3, .button, [.title: .text(value: "Save")], actions: [.press], window: 601)
+        ]
         let snapshot = AccessibilitySnapshot(
-            elements: [window, sheet, save], roots: [window.id, sheet.id], windows: [hostRow, sheetRow], documents: [], regular: true, focused: nil, truncated: [], bars: [:], full: [sheet.id],
-            headers: [window.id])
-        let (_, hosts, drawn) = snapshot.coverage(within: 2)
-        expectNoDifference(hosts[800], nil)
-        expectNoDifference(drawn.map(\.window.number), [])
-        let tree = InterfaceTree(snapshot, sequence: 1, ref: LocatorTable().intern)
-        let projectedSheet = try #require(tree.containers.first { container in container.kind == .sheet })
-        expectNoDifference(projectedSheet.opaque, false)
-        expectNoDifference(projectedSheet.controls.map { control in control.label?.text }, ["Save"])
+            elements: elements, roots: [1, 2], windows: [host, popUp], documents: [], regular: true, focused: nil, truncated: [], bars: [:], full: [2], headers: isHeader ? [1] : [])
+        let (_, hosts, drawings) = snapshot.coverage(within: 2)
+        expectNoDifference(hosts, isHeader ? [:] : [600: 1])
+        expectNoDifference(drawings.map(\.window.number), isHeader ? [] : [600])
     }
 
     @Test(arguments: [([drawn], true), ([drawn, popUp], false)]) func aMenuIsOpenOnceDrawnAndTitledByWhatOpensIt(windows: [InstanceState.Window], closed: Bool) throws {
@@ -245,6 +211,21 @@ struct InterfaceSnapshotTests {
         let menu = try #require(tree.containers.first { container in container.kind == .menu })
         expectNoDifference(menu.title, "File")
         expectNoDifference(menu.closed, closed)
+    }
+
+    @Test func menusReadTogetherKeepTheirItemsUnderTheirOwnOpeners() throws {
+        let openers = ["File", "Edit"].enumerated().map { offset, title in
+            AccessibilitySnapshot.Anchor(
+                locator: Locator(steps: [.init(role: .element(.menuBarItem), key: .label(value: title)), .init(role: .element(.menu), key: .sole)]), parent: offset, window: nil, title: title)
+        }
+        let menus = [
+            [element(1, .menu, children: [2], window: nil), element(2, .menuItem, [.title: .text(value: "Find")], window: nil)],
+            [element(3, .menu, children: [4], window: nil), element(4, .menuItem, [.title: .text(value: "Find")], window: nil)]
+        ]
+        let alone = zip(menus, openers).flatMap { menu, opener in interface(menu, roots: [menu[0].id], anchors: [menu[0].id: opener]).controls }
+        let together = interface(Array(menus.joined()), roots: [1, 3], anchors: [1: openers[0], 3: openers[1]]).controls
+        expectNoDifference(together.map(\.locator), alone.map(\.locator))
+        expectNoDifference(Set(together.map(\.ref)).count, 2)
     }
 
     // --- [CONTROLS]
@@ -270,6 +251,26 @@ struct InterfaceSnapshotTests {
         let controls = interface([element(1, .window, children: [2]), shown]).controls
         expectNoDifference(controls.map(\.kind), [kind].compactMap(\.self))
         expectNoDifference(controls.compactMap { control in control.label?.text }, [label].compactMap(\.self))
+    }
+
+    @Test(arguments: [(.real(value: 0.5), "Medium"), (.text(value: "Medium"), nil)] as [(AttributeValue<ElementID>, String?)]) func aSliderStatesADescriptionItsValueDoesNotSay(
+        value: AttributeValue<ElementID>, description: String?
+    ) {
+        let slider = element(2, .slider, [.value: value, .valueDescription: .text(value: "Medium"), .orientation: .text(value: NSAccessibility.OrientationValue.horizontal.rawValue)])
+        let controls = interface([element(1, .window, children: [2]), slider]).controls
+        expectNoDifference(controls.map(\.valueDescription), [description])
+        expectNoDifference(controls.map(\.orientation), [.horizontal])
+    }
+
+    @Test(arguments: [(0, nil), (3, Control.TextRange(location: 2, length: 3))] as [(Int, Control.TextRange?)]) func aFieldComposesOnlyOverMarkedCharacters(length: Int, composing: Control.TextRange?)
+    {
+        let field = element(2, .textField, [.value: .text(value: "ab\u{304B}\u{306A}\u{306E}"), .textInputMarkedRangeAttribute: .range(location: 2, length: length)])
+        expectNoDifference(interface([element(1, .window, children: [2]), field]).controls.map(\.composing), [composing])
+    }
+
+    @Test func aPictureIsNamedByTheDescriptionInsideItsFileBeforeItsFileName() {
+        let picture = element(1, .image, [.embeddedImageDescriptionAttribute: .text(value: "Harbor at dusk"), .filename: .text(value: "IMG_0412.jpg")])
+        expectNoDifference(picture.label(recognized: nil)?.text, "Harbor at dusk")
     }
 
     @Test func theArrowsOfAScrollBarAreNotListed() {
