@@ -31,7 +31,7 @@ const Frame = Object.assign(Frames, {
                 artwork: width,
                 place: ({ viewBox, size }: Canvas) => {
                     const magnification = width / Math.max(size.width, size.height);
-                    return Result.succeed({ viewBox: Box.centered(viewBox, (width * viewBox.width) / (size.width * (magnification < 1 ? magnification : Math.floor(magnification)))), size: square(width) });
+                    return Result.succeed({ viewBox: viewBox.resize((width * viewBox.width) / (size.width * (magnification < 1 ? magnification : Math.floor(magnification)))), size: square(width) });
                 },
             }),
             OpticalPad: ({ width, padding }) => ({ artwork: width * (1 - 2 * padding), place: centerOnCentroid(width, ({ bounds, centroid }) => Math.max(centroid.x - bounds.minX, bounds.maxX - centroid.x, centroid.y - bounds.minY, bounds.maxY - centroid.y) / (1 / 2 - padding)) }),
@@ -41,7 +41,7 @@ const Frame = Object.assign(Frames, {
                     artwork: Math.min(width, height) - inset,
                     place: ({ viewBox }: Canvas) => {
                         const scale = Math.min((width - inset) / viewBox.width, (height - inset) / viewBox.height);
-                        return Result.succeed({ viewBox: Box.centered(viewBox, width / scale, height / scale), size: { width, height } });
+                        return Result.succeed({ viewBox: viewBox.resize(width / scale, height / scale), size: { width, height } });
                     },
                 };
             },
@@ -71,7 +71,7 @@ const centerOnCentroid =
     ({ viewBox }, ink) =>
         Result.map(ink(), (measured) => {
             const metrics = Option.getOrElse(measured, () => ({ bounds: viewBox, centroid: viewBox.center, radius: Math.hypot(viewBox.width, viewBox.height) / 2 }));
-            return { viewBox: Box.centered(Box.make({ ...metrics.centroid, width: 0, height: 0 }), sideOf(metrics)), size: square(width) };
+            return { viewBox: Box.around(metrics.centroid, sideOf(metrics)), size: square(width) };
         });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

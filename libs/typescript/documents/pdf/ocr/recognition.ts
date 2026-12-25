@@ -102,7 +102,7 @@ class Recognition extends Schema.Class<Recognition, { readonly brand: unique sym
     }
 
     get placed(): Transform {
-        const inch = Length.to({ _tag: 'Absolute', value: 1, unit: 'in' }, 'pt');
+        const inch = Length.of(1, 'in').to('pt');
         const scale = { x: inch / this.resolution.x, y: inch / this.resolution.y };
         return Transform.make({ a: scale.x, b: 0, c: 0, d: scale.y, e: this.x * scale.x, f: this.y * scale.y });
     }

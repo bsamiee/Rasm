@@ -10,7 +10,7 @@ import { Page } from '#/page';
 
 const SPACES = { Gray: ({ DeviceGray }) => DeviceGray, RGB: ({ DeviceRGB }) => DeviceRGB, BGR: ({ DeviceBGR }) => DeviceBGR, CMYK: ({ DeviceCMYK }) => DeviceCMYK, Lab: ({ Lab }) => Lab } satisfies Partial<Record<ColorSpaceType, (spaces: typeof ColorSpace) => ColorSpace>>;
 const CHANNELS = 4;
-const POINTS_PER_INCH = Length.to({ _tag: 'Absolute', value: 1, unit: 'in' }, 'pt');
+const POINTS_PER_INCH = Length.of(1, 'in').to('pt');
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

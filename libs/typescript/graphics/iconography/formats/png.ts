@@ -22,7 +22,7 @@ const Chunks = getHiddenPrefixDecoder(getArrayDecoder(getTupleDecoder([ChunkData
 
 class Png extends Schema.Class<Png, { readonly brand: unique symbol }>('Png')({ bytes: Schema.Uint8Array, width: Schema.Natural, height: Schema.Natural, bitCount: Schema.Natural, colorCount: Schema.Natural }) {
     static readonly atDensity = (png: Uint8Array, dpi: number): Uint8Array => {
-        const perMeter = Dword.encode(Math.round((1000 * dpi) / Length.to({ _tag: 'Absolute', value: 1, unit: 'in' }, 'mm')));
+        const perMeter = Dword.encode(Math.round((1000 * dpi) / Length.of(1, 'in').to('mm')));
         const density = Bytes.concat([new TextEncoder().encode('pHYs'), new Uint8Array(perMeter), new Uint8Array(perMeter), Uint8Array.of(1)]);
         const chunk = [Dword.encode(density.length - Dword.fixedSize), density, Dword.encode(Crc32.compute(density))].map((part) => new Uint8Array(part));
         return Bytes.concat([png.subarray(0, HEADER_END), ...chunk, png.subarray(HEADER_END)]);

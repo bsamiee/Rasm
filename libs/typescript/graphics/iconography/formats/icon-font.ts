@@ -115,7 +115,7 @@ const codePoints = (text: string): readonly number[] => Array.fromIterable(text)
 
 const outline = (canvas: Box, unitsPerEm: number, region: Region): Path => {
     const scale = unitsPerEm / canvas.width;
-    return Path.fromSVG(region.path.transform(Transform.make({ a: scale, b: 0, c: 0, d: -scale, e: -canvas.minX * scale, f: canvas.maxY * scale })).toSvg(0), { flipY: false, optimize: false });
+    return Path.fromSVG(region.path.transform(Transform.make({ a: scale, b: 0, c: 0, d: -scale, e: -canvas.minX * scale, f: canvas.maxY * scale })).toSvg({ digits: 0 }), { flipY: false, optimize: false });
 };
 
 const removeModifiedDate = (font: ArrayBuffer): Uint8Array => {

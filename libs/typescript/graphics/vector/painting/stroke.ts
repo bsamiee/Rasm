@@ -1,5 +1,5 @@
 import { Array, Effect, Function, Number, Schema, SchemaIssue, SchemaParser, SchemaTransformation, String, Struct } from 'effect';
-import { outline, type ProfilePath } from 'paper/offset';
+import { offsetPath, outline, type ProfilePath } from 'paper/offset';
 import { Path } from '#/path';
 import { Box } from '#/primitives/box';
 import { Length } from '#/primitives/length';
@@ -9,6 +9,7 @@ import { Region } from '#/region';
 // --- [VALUES] --------------------------------------------------------------------------
 
 const MITER_LIMIT = 4;
+const SHORTEST_DASH = 2e-7;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -30,15 +31,17 @@ const UserLength = Length.Css.pipe(
     Schema.decodeTo(
         Schema.Finite,
         SchemaTransformation.transformEffect({
-            decode: (length, options) => Length.match(length, { Absolute: (absolute) => Effect.succeed(Length.to(absolute, 'px')), Percentage: () => Effect.fail(new SchemaIssue.InvalidValue({ expected: 'absolute CSS length, as a stroke percentage reads the viewport diagonal' }, length, options)) }),
-            encode: (value) => Effect.succeed(Length.cases.Absolute.make({ value, unit: 'px' })),
+            decode: (length, options) => (length._tag === 'Length' ? Effect.succeed(length.to('px')) : Effect.fail(new SchemaIssue.InvalidValue({ expected: 'absolute CSS length, as a stroke percentage reads the viewport diagonal' }, length, options))),
+            encode: (value) => Effect.succeed(Length.of(value, 'px')),
         }),
     ),
 );
 
+const UserExtent = UserLength.pipe(Schema.decodeTo(Box.Extent));
+
 const DashArray = Schema.String.pipe(
     Schema.decodeTo(
-        Schema.Array(UserLength),
+        Schema.Array(UserExtent),
         SchemaTransformation.transform({
             decode: (text): readonly string[] => {
                 const list = String.trim(text);
@@ -50,7 +53,7 @@ const DashArray = Schema.String.pipe(
 );
 
 const Attributes = Schema.Struct({
-    'stroke-width': Schema.optionalKey(UserLength),
+    'stroke-width': Schema.optionalKey(UserExtent),
     'stroke-linecap': Schema.optionalKey(Path.Cap),
     'stroke-linejoin': Schema.optionalKey(Schema.Literals(Struct.keys(Path.Join.cases).map((tag) => String.toLowerCase(tag)))),
     'stroke-miterlimit': Schema.optionalKey(Schema.FiniteFromString.pipe(Schema.decodeTo(Path.Join.cases.Miter.fields.limit))),
@@ -90,23 +93,29 @@ class Stroke extends Schema.Class<Stroke, { readonly brand: unique symbol }>('St
         ),
     );
 
+    scale(factor: typeof Box.Extent.Type): Stroke {
+        return Stroke.make({ ...this, width: this.width * factor, pattern: Dash.matchOrElse(this.pattern, { Dashed: (dashed) => ({ ...dashed, array: Array.map(dashed.array, Number.multiply(factor)), offset: dashed.offset * factor }) }, Function.identity) });
+    }
     dash(path: Path): Path {
         return Dash.match(this.pattern, {
             Solid: () => path,
             Dashed: ({ array, offset, alignment }) => {
-                const [period, dashes] = Array.mapAccum(Array.chunksOf(array.length % 2 === 0 ? array : [...array, ...array], 2), 0, (lead, [on, off = 0]) => [lead + on + off, { lead, on }]);
-                return Path.concat(...PathMeasure.of(path).contours.flatMap((contour) => ALIGNED[alignment](contour, { period, dashes, offset }).flatMap(([from, to]) => (to > from ? [contour.slice(from, to)] : []))));
+                const [period, dashes] = Array.mapAccum(Array.chunksOf(visible(array, path), 2), 0, (lead, [on, off = 0]) => [lead + on + off, { lead, on }]);
+                return Path.concat(...PathMeasure.of(path).contours.map((contour) => contour.slice(...DASH_RANGES[alignment](contour, { period, dashes, offset }).filter(([from, to]) => to > from))));
             },
         });
     }
     outline(path: Path): Region {
         return outlines(this)(path);
     }
+    parallel(path: Path, distance: number): Path {
+        return Path.fromHandles(path.toHandles().flatMap((contour) => offsetPath(contour, -distance, Path.Join.options(this.join))));
+    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const ALIGNED = {
+const DASH_RANGES = {
     exact: ({ length }, { period, dashes, offset }) =>
         Array.cartesianWith(Array.range(Math.floor(offset / period) - 1, Math.ceil((offset + length) / period)), dashes, (repeat, { lead, on }) => {
             const from = repeat * period + lead - offset;
@@ -130,6 +139,11 @@ const ALIGNED = {
     (contour: PathMeasure['contours'][number], pattern: { readonly period: number; readonly dashes: Array.NonEmptyReadonlyArray<{ readonly lead: number; readonly on: number }>; readonly offset: number }) => readonly (readonly [from: number, to: number])[]
 >;
 
+const visible = (array: Array.NonEmptyReadonlyArray<number>, path: Path): Array.NonEmptyReadonlyArray<number> => {
+    const dot = Math.max(SHORTEST_DASH, Path.Tolerance.binary32(path.magnitude));
+    return Array.map(array.length % 2 === 0 ? array : Array.appendAll(array, array), (length, index) => (index % 2 === 0 ? Math.max(length, dot) : length));
+};
+
 const encodeAngle = Schema.encodeSync(Path.Angle);
 
 const outlines = Function.memoize((stroke: Stroke) =>
@@ -139,7 +153,7 @@ const outlines = Function.memoize((stroke: Stroke) =>
                 Uniform: () => path.toHandles(),
                 Variable: ({ stops }) => Array.zipWith(path.toHandles(), PathMeasure.of(path).contours, (contour, { length }): ProfilePath => ({ ...contour, profile: stops.map(({ at, angle, ...pen }) => ({ ...pen, offset: at * length, ...(angle !== undefined && { angle: encodeAngle(angle) }) })) })),
             }),
-            { width: stroke.width, cap: stroke.cap, ...Path.Join.options(stroke.join), ...Dash.match(stroke.pattern, { Solid: () => ({}), Dashed: ({ array, offset, alignment }) => ({ dashArray: [...array], dashOffset: offset, dashAlignment: alignment }) }) },
+            { width: stroke.width, cap: stroke.cap, ...Path.Join.options(stroke.join), ...Dash.match(stroke.pattern, { Solid: () => ({}), Dashed: ({ array, offset, alignment }) => ({ dashArray: visible(array, path), dashOffset: offset, dashAlignment: alignment }) }) },
         );
         return Region.of(Path.fromHandles(stroked.paths), stroked.fillRule);
     }),

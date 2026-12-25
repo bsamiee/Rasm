@@ -30,7 +30,7 @@ class BookCover extends Schema.Class<BookCover, { readonly brand: unique symbol 
                 () => PdfError.of({ _tag: 'Invalid' }, 'binding, paper and ink of the book'),
             ),
             Result.map(({ cover: { unit, ...cover } }) => {
-                const points = (value: number) => Length.to({ _tag: 'Absolute', value, unit: unit === 'inch' ? 'in' : 'mm' }, 'pt');
+                const points = (value: number) => Length.of(value, unit === 'inch' ? 'in' : 'mm').to('pt');
                 const region = ({ x, y, w, h }: Region<number>) => Box.make({ x: points(x), y: points(y), width: points(w), height: points(h) });
                 return BookCover.make({
                     media: { width: points(cover.cover_total_width), height: points(cover.cover_total_height) },

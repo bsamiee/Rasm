@@ -33,8 +33,8 @@ const Finding = Schema.TaggedUnion({
 class Master extends Schema.Class<Master, { readonly brand: unique symbol }>('Master')({
     source: Schema.NonEmptyString,
     root: Schema.declare((input): input is Xml.Element => Predicate.hasProperty(input, 'attributes') && Predicate.hasProperty(input, 'children'), { identifier: 'XmlElement' }),
-    width: Schema.OptionFromOptionalKey(Length),
-    height: Schema.OptionFromOptionalKey(Length),
+    width: Schema.OptionFromOptionalKey(Schema.Union([Length, Length.Percentage])),
+    height: Schema.OptionFromOptionalKey(Schema.Union([Length, Length.Percentage])),
     viewBox: Box.NonEmpty,
     preserveAspectRatio: Schema.OptionFromOptionalKey(Transform.Alignment),
     sourcePath: Schema.OptionFromOptionalKey(Schema.NonEmptyString),
@@ -106,8 +106,8 @@ class Master extends Schema.Class<Master, { readonly brand: unique symbol }>('Ma
         return Option.flatMap(Transform.viewport(this.viewBox, size, Option.getOrUndefined(this.preserveAspectRatio)), (viewport) => viewport.inverse());
     }
 
-    canvas(dpi = Length.to({ _tag: 'Absolute', value: 1, unit: 'in' }, 'px')): { readonly viewBox: Box; readonly size: Box['size'] } {
-        const scaled = Option.map((length: typeof Length.Type) => (Length.guards.Absolute(length) && length.unit !== 'px' ? Length.cases.Absolute.make({ value: Length.to(length, 'in') * dpi, unit: 'px' }) : length));
+    canvas(dpi = Length.of(1, 'in').to('px')): { readonly viewBox: Box; readonly size: Box['size'] } {
+        const scaled = Option.map((length: typeof Length.Css.Type) => (length._tag === 'Length' && length.unit !== 'px' ? Length.of(length.to('in') * dpi, 'px') : length));
         const size = Option.getOrElse(Length.natural({ width: scaled(this.width), height: scaled(this.height), viewBox: Option.some(this.viewBox) }), () => this.viewBox.size);
         return { size, viewBox: Option.match(this.design(size), { onNone: () => this.viewBox, onSome: (matrix) => Box.make({ x: 0, y: 0, ...size }).transform(matrix) }) };
     }

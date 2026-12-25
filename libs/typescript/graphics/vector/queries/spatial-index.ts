@@ -1,4 +1,4 @@
-import { Array, Number, Option, Order, Result, Schema, UndefinedOr } from 'effect';
+import { Array, Number, Option, Order, Result, UndefinedOr } from 'effect';
 import Flatbush from 'flatbush';
 import { VectorError } from '#/errors';
 import { Box } from '#/primitives/box';
@@ -15,8 +15,8 @@ class SpatialIndex<out Item> {
         this.#tree = tree;
     }
 
-    static readonly of = <A>(items: readonly A[], box: (item: A) => Box, nodeSize?: number): SpatialIndex<A> => {
-        const tree = items.length === 0 ? undefined : new Flatbush(items.length, nodeSize);
+    static readonly of = <A>(items: readonly A[], box: (item: A) => Box, { nodeSize, shared = false }: { readonly nodeSize?: number; readonly shared?: boolean } = {}): SpatialIndex<A> => {
+        const tree = items.length === 0 ? undefined : new Flatbush(items.length, nodeSize, undefined, shared ? SharedArrayBuffer : ArrayBuffer);
         items.forEach((item) => {
             const { minX, minY, maxX, maxY } = box(item);
             tree?.add(minX, minY, maxX, maxY);
@@ -28,7 +28,7 @@ class SpatialIndex<out Item> {
     static readonly fromBuffer = <A>(buffer: ArrayBufferLike, items: readonly A[], byteOffset = 0): Result.Result<SpatialIndex<A>, VectorError> =>
         Result.try(() => new SpatialIndex(items, byteOffset === buffer.byteLength ? undefined : Flatbush.from(buffer, byteOffset))).pipe(
             Result.filterOrFail(
-                ({ size }) => isNatural(byteOffset) && size === items.length,
+                ({ size }) => size === items.length,
                 () => `${items.length} items at byte ${byteOffset}`,
             ),
             Result.mapError(VectorError.from({ _tag: 'Corrupt' }, 'spatial index buffer')),
@@ -42,13 +42,13 @@ class SpatialIndex<out Item> {
     }
 
     search({ minX, minY, maxX, maxY }: Box, filter?: (item: Item) => boolean): readonly Item[] {
-        return this.#held(this.#tree?.search(minX, minY, maxX, maxY, this.#tested(filter)));
+        return this.#itemsAt(this.#tree?.search(minX, minY, maxX, maxY, this.#toIndexFilter(filter)));
     }
     collides({ minX, minY, maxX, maxY }: Box, filter?: (item: Item) => boolean): boolean {
-        return this.#tree?.collides(minX, minY, maxX, maxY, this.#tested(filter)) ?? false;
+        return this.#tree?.collides(minX, minY, maxX, maxY, this.#toIndexFilter(filter)) ?? false;
     }
     nearest({ x, y }: Point, { maxResults, maxDistance, filter }: { readonly maxResults?: number; readonly maxDistance?: number; readonly filter?: (item: Item) => boolean } = {}): readonly Item[] {
-        return this.#held(this.#tree?.neighbors(x, y, maxResults, maxDistance, this.#tested(filter)));
+        return this.#itemsAt(this.#tree?.neighbors(x, y, maxResults, maxDistance, this.#toIndexFilter(filter)));
     }
     closest<A extends { readonly distance: number }>(point: Point, measure: (item: Item) => A, maxDistance = Infinity): Option.Option<A> {
         return Array.head(this.nearest(point, { maxResults: 1, maxDistance })).pipe(
@@ -61,14 +61,14 @@ class SpatialIndex<out Item> {
         );
     }
 
-    toBuffer(): ArrayBuffer {
-        return UndefinedOr.match(this.#tree, { onUndefined: () => new ArrayBuffer(0), onDefined: ({ data, byteOffset, _indices }) => new Uint8Array(data, byteOffset, _indices.byteOffset + _indices.byteLength - byteOffset).slice().buffer });
+    toBuffer(): ArrayBufferLike {
+        return UndefinedOr.match(this.#tree, { onUndefined: () => new ArrayBuffer(0), onDefined: ({ data, byteOffset, _indices }) => ('growable' in data ? data : data.slice(byteOffset, _indices.byteOffset + _indices.byteLength)) });
     }
 
-    #held(found: readonly number[] = []): readonly Item[] {
+    #itemsAt(found: readonly number[] = []): readonly Item[] {
         return found.map((index) => Array.getUnsafe(this.#items, index));
     }
-    #tested(filter: ((item: Item) => boolean) | undefined) {
+    #toIndexFilter(filter: ((item: Item) => boolean) | undefined) {
         return filter && ((index: number) => filter(Array.getUnsafe(this.#items, index)));
     }
 }
@@ -76,8 +76,6 @@ class SpatialIndex<out Item> {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const BY_DISTANCE = Order.mapInput(Number.Order, (measured: { readonly distance: number }) => measured.distance);
-
-const isNatural = Schema.is(Schema.Natural);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

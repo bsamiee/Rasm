@@ -48,7 +48,11 @@ describe(Box, () => {
         assert.strictEqual(Schema.encodeSync(Box.ViewBox)(viewBox), '-1.5 2.5 100 50');
     });
 
-    it.each(['1 2 3', '1,,2 3 4', '0 0 -1 5', ''])('refuses the viewBox "%s"', (text) => {
-        assert.isTrue(Result.isFailure(Schema.decodeResult(Box.ViewBox)(text)));
+    it.each([
+        { fault: 'three numbers', text: '1 2 3', reason: 'four SVG viewBox numbers' },
+        { fault: 'two commas in a row', text: '1,,2 3 4', reason: 'four SVG viewBox numbers' },
+        { fault: 'a negative width', text: '0 0 -1 5', reason: '["width"]' },
+    ])('says that a viewBox has $fault', ({ text, reason }) => {
+        assert.include(Result.getOrThrow(Result.flip(Schema.decodeResult(Box.ViewBox)(text))).message, reason);
     });
 });

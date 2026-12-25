@@ -36,7 +36,7 @@ const FONT = sampleFont({ glyphs: [{ name: 'A', unicode: 0x41, advance: 500, rig
 const setOnPath = Effect.fnUntraced(function* (points: readonly Point[], options?: Parameters<Line['along']>[1]) {
     const face = yield* Fonts.use((fonts) => fonts.open(FONT));
     const paragraph = yield* Paragraph.of('AA', { families: [[face]], character: { size: 8 } });
-    return paragraph.compose(100)[0].along(Path.fromPolygons([points], false), options);
+    return paragraph.compose(100)[0].along(Path.fromPolygons([points], { closed: false }), options);
 });
 
 // --- [TESTS] ---------------------------------------------------------------------------

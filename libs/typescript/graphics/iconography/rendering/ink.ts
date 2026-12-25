@@ -61,11 +61,11 @@ const element = (layer: typeof Layer.Type, precision: number | undefined): Xml.E
     Match.value(layer).pipe(
         Match.tag('Stroke', ({ path, stroke, paint, opacity }) =>
             Result.match(encodeStroke(stroke), {
-                onSuccess: (attributes) => ({ name: 'path', attributes: { d: path.toSvg(precision), fill: 'none', ...paintAttributes('stroke', paint), ...attributes, opacity: `${opacity}` }, children: [] }),
+                onSuccess: (attributes) => ({ name: 'path', attributes: { d: path.toSvg({ digits: precision }), fill: 'none', ...paintAttributes('stroke', paint), ...attributes, opacity: `${opacity}` }, children: [] }),
                 onFailure: () => element(Layer.cases.Fill.make({ region: stroke.outline(path), paint, opacity }), precision),
             }),
         ),
-        Match.orElse(({ region, paint, opacity }) => ({ name: 'path', attributes: { d: region.path.toSvg(precision), 'fill-rule': region.fillRule, ...paintAttributes('fill', paint), opacity: `${opacity}` }, children: [] })),
+        Match.orElse(({ region, paint, opacity }) => ({ name: 'path', attributes: { d: region.path.toSvg({ digits: precision }), 'fill-rule': region.fillRule, ...paintAttributes('fill', paint), opacity: `${opacity}` }, children: [] })),
     );
 
 const encodeStroke = Schema.encodeResult(Stroke.Attributes);

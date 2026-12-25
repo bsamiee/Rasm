@@ -1,6 +1,6 @@
-import { Array, Filter, Function, Number, Option, pipe, Schema, Struct, Tuple } from 'effect';
+import { Array, Function, Option, pipe, Schema, Struct, Tuple } from 'effect';
 import { evalDeCasteljau } from 'flo-bezier3';
-import { get2ndMomentOfInertia, getProdMomentOfInertia, getShapeArea, getShapeCentroid, translateShape } from 'flo-boolean';
+import { get2ndMomentOfInertia, getProdMomentOfInertia, getShapeArea, getShapeCentroid, getTurningNumber, translateShape } from 'flo-boolean';
 import { contains, exclude, intersect, type RegionValues, split, subtract, unite } from 'paper/boolean';
 import { offset } from 'paper/offset';
 import { Path } from '#/path';
@@ -27,10 +27,10 @@ class Region extends Schema.Class<Region, { readonly brand: unique symbol }>('Re
     // --- [RESOLUTION]
 
     resolve(): Region {
-        return resolved(this);
+        return resolveCrossings(this);
     }
     components(): readonly Region[] {
-        return pieces(this.resolve().path);
+        return parted(this);
     }
 
     // --- [MEASUREMENTS]
@@ -46,6 +46,9 @@ class Region extends Schema.Class<Region, { readonly brand: unique symbol }>('Re
     }
     area(): number {
         return Math.abs(this.resolve().path.signedArea());
+    }
+    turning(): readonly number[] {
+        return this.path.toBeziers().map((loop) => getTurningNumber(loop));
     }
     moments(): Option.Option<typeof Region.Moments.Type> {
         const curves = this.resolve().path.toBeziers().flat();
@@ -77,7 +80,7 @@ class Region extends Schema.Class<Region, { readonly brand: unique symbol }>('Re
         return Region.of(Path.fromHandles(COMBINE[operation](values(this), Array.ensure(others).map(values)).paths));
     }
     split(other: Region): readonly Region[] {
-        return [COMBINE.difference, COMBINE.intersection].flatMap((cut) => pieces(Path.fromHandles(cut(values(this), [values(other)]).paths)));
+        return [COMBINE.difference, COMBINE.intersection].flatMap((cut) => nested(Path.fromHandles(cut(values(this), [values(other)]).paths)));
     }
     offset(delta: number, join?: typeof Path.Join.Type): Region {
         return Region.of(Path.fromHandles(offset(values(this.resolve()), delta, join && Path.Join.options(join)).paths));
@@ -91,18 +94,20 @@ class Region extends Schema.Class<Region, { readonly brand: unique symbol }>('Re
 
 const values = Function.memoize((region: Region): RegionValues => ({ paths: region.path.toHandles(), fillRule: region.fillRule }));
 
-const resolved = Function.memoizeIdempotent((region: Region) => Region.make({ path: Path.fromHandles(unite([values(region)]).paths), fillRule: region.fillRule }));
+const parted = Function.memoize((region: Region): readonly Region[] => nested(Path.fromHandles(unite([values(region)]).paths)));
 
-const pieces = (path: Path): readonly Region[] => {
-    const signed = path.contours.map((contour) => Path.make({ contours: [contour] })).map((contour) => ({ contour, area: contour.signedArea() }));
-    const orientation = Math.sign(Number.sumAll(signed.map(Struct.get('area'))));
-    const [outers, inners] = Array.partition(
-        signed,
-        Filter.fromPredicate(({ area }) => Math.sign(area) === orientation),
-    );
-    const shells = Array.sortWith(outers, ({ area }) => Math.abs(area), Number.Order).map(({ contour }): { readonly contour: Path; readonly region: RegionValues } => ({ contour, region: { paths: contour.toHandles(), fillRule: 'nonzero' } }));
-    const holes = Map.groupBy(inners.map(Struct.get('contour')), (hole) => shells.findIndex(({ region }) => hole.toBeziers().some(([curve = []]) => contains(region, evalDeCasteljau(curve, 0.5)))));
-    return shells.map(({ contour }, index) => Region.of(Path.concat(contour, ...(holes.get(index) ?? []))));
+const resolveCrossings = Function.memoizeIdempotent((region: Region) => Region.make({ path: Path.concat(...parted(region).map(Struct.get('path'))), fillRule: region.fillRule }));
+
+const nested = (path: Path): readonly Region[] => {
+    const loops = path.contours.map((contour) => {
+        const loop = Path.make({ contours: [contour] });
+        const [[edge = []] = []] = loop.toBeziers();
+        return { loop, area: loop.signedArea(), box: Option.getOrThrow(loop.bounds()), within: { paths: loop.toHandles(), fillRule: 'nonzero' as const }, sample: evalDeCasteljau(edge, 0.5) };
+    });
+    const around = new Map(loops.map((inner) => [inner, loops.filter((outer) => outer !== inner && outer.box.containsBox(inner.box) && contains(outer.within, inner.sample))]));
+    const depth = (loop: (typeof loops)[number]) => around.get(loop)?.length ?? 0;
+    const wound = ({ loop, area }: (typeof loops)[number], sign: number) => (Math.sign(area) === sign ? loop : loop.reverse());
+    return loops.filter((loop) => depth(loop) % 2 === 0).map((shell) => Region.of(Path.concat(wound(shell, 1), ...loops.filter((hole) => depth(hole) === depth(shell) + 1 && around.get(hole)?.includes(shell)).map((hole) => wound(hole, -1)))));
 };
 
 // --- [EXPORTS] -------------------------------------------------------------------------

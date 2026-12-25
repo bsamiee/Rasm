@@ -12,13 +12,13 @@ class Paper extends Data.Class<{ readonly width: number; readonly height: number
     format(tolerance: number): Option.Option<{ readonly size: PaperSize; readonly deviation: number; readonly rotated: boolean }> {
         return Option.liftThrowable(find)(this.width, this.height, { unit: 'pt', limit: 1 }).pipe(
             Option.flatMap(Array.head),
-            Option.map(({ size, diffMm, rotated }) => ({ size, deviation: Length.to({ _tag: 'Absolute', value: diffMm, unit: 'mm' }, 'pt'), rotated })),
+            Option.map(({ size, diffMm, rotated }) => ({ size, deviation: Length.of(diffMm, 'mm').to('pt'), rotated })),
             Option.filter(({ deviation }) => deviation <= tolerance),
         );
     }
 
     weight(grammage: number): number {
-        const meters = (points: number) => Length.to({ _tag: 'Absolute', value: points, unit: 'pt' }, 'mm') / 1000;
+        const meters = (points: number) => Length.of(points, 'pt').to('mm') / 1000;
         return meters(this.width) * meters(this.height) * grammage;
     }
 }

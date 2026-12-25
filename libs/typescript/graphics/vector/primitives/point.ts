@@ -16,6 +16,7 @@ class Point extends Schema.Opaque<Point>()(Schema.Struct({ x: Schema.Finite, y: 
     static readonly dot = (a: Point, b: Point): number => a.x * b.x + a.y * b.y;
     static readonly cross = (a: Point, b: Point): number => a.x * b.y - a.y * b.x;
     static readonly angle = (a: Point, b: Point): number => Option.match(Option.all([Point.normalize(a), Point.normalize(b)]), { onNone: () => 0, onSome: ([u, v]) => Math.atan2(Math.abs(Point.cross(u, v)), Point.dot(u, v)) });
+    static readonly heading = ({ x, y }: Point): number => Math.atan2(y, x);
     static readonly perpendicular = ({ x, y }: Point): Point => ({ x: -y, y: x });
     static readonly distance = (a: Point, b: Point): number => Math.hypot(b.x - a.x, b.y - a.y);
     static readonly normalize = ({ x, y }: Point): Option.Option<Point> =>
