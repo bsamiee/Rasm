@@ -29,7 +29,6 @@
         "./code/highlighter": "./code/highlighter.ts",
         "./code/line": "./code/line.ts",
         "./collection": "./collection.ts",
-        "./collection/focus-strip": "./collection/focus-strip.ts",
         "./collection/listbox": "./collection/listbox.ts",
         "./collection/reorderable": "./collection/reorderable.ts",
         "./collections/calendar": "./collections/calendar.ts",
