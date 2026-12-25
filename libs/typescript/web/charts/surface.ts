@@ -11,7 +11,7 @@ const REST = { factor: 1, x: 0, y: 0 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const messages = { Measured: { width: Schema.Finite, height: Schema.Finite, font: Schema.String }, Shown: { shown: Schema.Boolean }, Moved: { event: Move.Event }, Pressed: { at: ChartInspection.Position }, Zoomed: { factor: Schema.Finite, offset: ChartInspection.Position } };
+const messages = { Measured: { width: Schema.Finite, height: Schema.Finite, font: Schema.String }, Shown: { shown: Schema.Boolean }, Moved: { event: Move.Event }, Pressed: { at: ChartInspection.Position }, Unfocused: {}, Zoomed: { factor: Schema.Finite, offset: ChartInspection.Position } };
 
 const Message = UiSchema.TaggedEnum(messages);
 
@@ -40,6 +40,10 @@ const Surface = Object.assign(
                 HtmlMount.onScreen(node, {}).pipe(Stream.map((shown) => Message.Shown({ shown }))),
                 Move.stream(node, move(args), Stream.map(changes, move)).pipe(Stream.map((event) => Message.Moved({ event }))),
                 Stream.fromEventListener<PointerEvent>(node, 'click').pipe(Stream.map(({ offsetX, offsetY }) => Message.Pressed({ at: { x: offsetX, y: offsetY } }))),
+                Stream.fromEventListener(node, 'blur').pipe(
+                    Stream.filter(() => node.ownerDocument.activeElement !== node),
+                    Stream.map(() => Message.Unfocused()),
+                ),
                 changes.pipe(
                     Stream.map(({ zoom }) => zoom),
                     Stream.changes,

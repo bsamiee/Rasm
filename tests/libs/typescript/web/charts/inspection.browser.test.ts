@@ -1,6 +1,7 @@
 import 'virtual:@rasm/web-ui/theme.css';
 import { assert, it, vi } from '@effect/vitest';
 import { animationsOf } from '@rasm/testing/web/animations-of';
+import { attachElement } from '@rasm/testing/web/attach-element';
 import { Effect, Number } from 'effect';
 import { userEvent } from 'vitest/browser';
 import { CandlesCases } from '#/candles.cases';
@@ -223,6 +224,33 @@ it.effect.each([
         const { x: from, width } = rest.getBBox();
 
         assert.deepStrictEqual([from - start, from + width - start].map(Math.round), later({ x, half, end: plot.x2.baseVal.value - start }).map(Math.round));
+    }),
+);
+
+it.effect(
+    'closes what keys opened once focus leaves, keeps it once pinned, and leaves Escape to the dialog around it when nothing is open',
+    Effect.fnUntraced(function* () {
+        const { act, container, keys, surface, tooltips } = yield* drawChart(StackedBarCases.sales);
+        const dialog = yield* attachElement('dialog');
+        dialog.append(container);
+        yield* act(() => {
+            dialog.showModal();
+            return Promise.resolve();
+        });
+        surface.focus();
+        yield* keys('{Home}');
+        assert.include(tooltips()[0], 'Jan');
+        yield* keys('{Tab}');
+        assert.deepStrictEqual(tooltips(), [null]);
+        surface.focus();
+        yield* keys('{Home}{Enter}{Tab}');
+        assert.include(tooltips()[0], 'Jan');
+        surface.focus();
+        yield* keys('{Escape}');
+        assert.deepStrictEqual([tooltips(), dialog.open], [[null], true]);
+        yield* keys('{Escape}');
+
+        assert.isFalse(dialog.open);
     }),
 );
 
