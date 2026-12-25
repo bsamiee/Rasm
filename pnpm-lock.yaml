@@ -399,15 +399,15 @@ catalogs:
     '@mrhenry/stylelint-mrhenry-attribute-selector-no-unknown':
       specifier: 4.0.0
       version: 4.0.0
+    '@mssio/qpdf-wasm':
+      specifier: 1.1.0
+      version: 1.1.0
     '@myriaddreamin/typst-ts-node-compiler':
       specifier: 0.8.0-rc4
       version: 0.8.0-rc4
     '@napi-rs/canvas':
       specifier: 1.2.1
       version: 1.2.1
-    '@neslinesli93/qpdf-wasm':
-      specifier: 0.3.1
-      version: 0.3.1
     '@nx/conformance':
       specifier: 24.2.1
       version: 24.2.1
@@ -2095,9 +2095,9 @@ importers:
       '@libpdf/core':
         specifier: 'catalog:'
         version: 0.5.4(patch_hash=e95a65c57e13050d91b92427b9aa046d71673b5b5504584ca18799b59b3e371c)(@google-cloud/kms@5.7.0(supports-color@10.2.2))
-      '@neslinesli93/qpdf-wasm':
+      '@mssio/qpdf-wasm':
         specifier: 'catalog:'
-        version: 0.3.1
+        version: 1.1.0
       '@rasm/errors':
         specifier: workspace:*
         version: link:../../observability/errors
@@ -9817,6 +9817,10 @@ packages:
     peerDependencies:
       stylelint: ^18.0.0
 
+  '@mssio/qpdf-wasm@1.1.0':
+    resolution: {integrity: sha512-lAvC7DQkf+Un7wlZbH7HBbfrcW13pP8t25TkAqWbglSehxX1cAz5gwVZE6PAW46/eXb7LA8mHQTaq1r5SKCeyA==}
+    engines: {node: '>=24'}
+
   '@myriaddreamin/typst-ts-node-compiler-android-arm-eabi@0.8.0-rc4':
     resolution: {integrity: sha512-c6yf++kWaK9K+FTmXniFhdRBjtpDJKC+RXxEaty+aQ+SL0RPKG33uigZsUOty/C861x5NZWNLef6A+jDAxoZVw==}
     engines: {node: '>= 10'}
@@ -9982,9 +9986,6 @@ packages:
 
   '@neon-rs/load@0.0.4':
     resolution: {integrity: sha512-kTPhdZyTQxB+2wpiRcFWrDcejc4JI6tkPuS7UZCG4l6Zvc5kU/gGQ/ozvHTh1XR5tS+UlfAfGuPajjzQjCiHCw==}
-
-  '@neslinesli93/qpdf-wasm@0.3.1':
-    resolution: {integrity: sha512-pN6wK7JSq66dtmFpncxPAvuOrILm+sdrm1SI8ZKMCl3TSKKHQeCXoes4p8gXNez8dpEhZ0st+qeN4tLbeCm3kw==}
 
   '@noble/ciphers@2.4.0':
     resolution: {integrity: sha512-AnjFn0Jv92laAkvMrghlFZq4qQCIN/4DxFV/eooqtC2YTjB7kBeLMS2T9KJX4Dn+ZVXLOwK0lSgqDtx9gvxtiw==}
@@ -19124,6 +19125,8 @@ snapshots:
       postcss-selector-parser: 7.2.1
       stylelint: 18.3.0
 
+  '@mssio/qpdf-wasm@1.1.0': {}
+
   '@myriaddreamin/typst-ts-node-compiler-android-arm-eabi@0.8.0-rc4':
     optional: true
 
@@ -19238,8 +19241,6 @@ snapshots:
       '@tybys/wasm-util': 0.10.5
 
   '@neon-rs/load@0.0.4': {}
-
-  '@neslinesli93/qpdf-wasm@0.3.1': {}
 
   '@noble/ciphers@2.4.0': {}
 

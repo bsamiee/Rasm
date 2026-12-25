@@ -1,175 +1,430 @@
-import { layer } from '@effect/platform-node/NodeFileSystem';
 import { assert, describe, it } from '@effect/vitest';
-import { Assembly } from '@rasm/pdf/assembly';
-import { Text } from '@rasm/pdf/content/text';
+import { assertInstanceOf } from '@effect/vitest/utils';
+import { OptionalContent } from '@rasm/pdf/content/optional-content';
 import { Document } from '@rasm/pdf/document';
-import { DocumentFile } from '@rasm/pdf/document-file.node';
-import { Annotations } from '@rasm/pdf/interactive/annotations';
-import { Encryption } from '@rasm/pdf/protection/encryption';
+import type { PdfError } from '@rasm/pdf/errors';
+import { Annotation } from '@rasm/pdf/interactive/annotation';
+import { Attachment } from '@rasm/pdf/interchange/attachment';
+import { Metadata } from '@rasm/pdf/interchange/metadata';
 import { Box } from '@rasm/vector/primitives/box';
-import { Array, Bytes, Effect, FileSystem, Schema } from 'effect';
-import type { PDFDocument } from 'mupdf';
+import { Arbitrary, Array, Bytes, Chunk, Effect, Formatter, Logger, MutableRef, Schema, type Scope, Struct } from 'effect';
+import type { PDFObject } from 'mupdf';
+import { MIMEType } from 'whatwg-mimetype';
+import { pageTexts } from '#/page-texts';
 import { qpdf } from '#/qpdf';
 import { samplePdf } from '#/sample-pdf';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const embeddedPrograms = (document: PDFDocument) =>
-    Array.makeBy(document.countObjects() - 1, (index) => document.newIndirect(index + 1))
-        .filter((object) => object.isDictionary() && object.get('Type').asName() === 'FontDescriptor')
-        .flatMap((descriptor) =>
-            ['FontFile', 'FontFile2', 'FontFile3']
-                .map((key) => descriptor.get(key))
-                .filter((object) => object.isStream())
-                .map((object) => object.readStream().asUint8Array().slice()),
-        );
+const embeddedPrograms = (document: Document) =>
+    document.use('font programs', (pdf) =>
+        Array.makeBy(pdf.countObjects() - 1, (index) => pdf.newIndirect(index + 1))
+            .filter((object) => object.isDictionary() && object.get('Type').asName() === 'FontDescriptor')
+            .flatMap((descriptor) => ['FontFile', 'FontFile2', 'FontFile3'].map((key) => descriptor.get(key)).filter((object) => object.isStream()))
+            .map((program) => program.readStream().asUint8Array().slice()),
+    );
+
+const outcome = (opening: ReturnType<typeof Document.open>): Effect.Effect<PdfError['reason'] | number, never, Scope.Scope> => Effect.match(opening, { onFailure: ({ reason }) => reason, onSuccess: ({ indices }) => indices.length });
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+const PASSWORDS = { userPassword: 'user', ownerPassword: 'owner' };
+const WITHHELD = { ...PASSWORDS, permissions: new Set(Document.Permission.literals.filter((permission) => permission !== 'edit')) };
+
+const locked = (protection: Exclude<NonNullable<Parameters<Document['save']>[0]>['protection'], undefined>, ...lines: readonly string[]) => Effect.flatMap(samplePdf(...lines.map((line) => ({ lines: [line] }))), (document) => document.save({ protection }));
+
+const layered = Effect.fnUntraced(function* (name: string, configure: (shown: PDFObject, hidden: PDFObject) => object) {
+    const document = yield* samplePdf({ lines: [name] });
+    yield* document.use('layers', (pdf) => {
+        const shown = pdf.addObject({ Type: 'OCG', Name: pdf.newString(`${name} shown`) });
+        const hidden = pdf.addObject({ Type: 'OCG', Name: pdf.newString(`${name} hidden`) });
+        pdf.getTrailer()
+            .get('Root')
+            .put('OCProperties', { OCGs: [shown, hidden], ...configure(shown, hidden) });
+    });
+    return document;
+});
+
+const WIDTHS = Array.make(100, 200, 300);
+
+const unsigned = Effect.flatMap(samplePdf(...WIDTHS.map((width) => ({ width }))), (document) => document.save());
+
+const untitled = Effect.tap(Document.create, (document) => Effect.forEach(WIDTHS, (width) => document.insert({ width, height: 100 })));
+
+const SOURCES: Readonly<Record<'created' | 'untitled' | 'plain' | 'encrypted' | 'append-only', { readonly bytes: Effect.Effect<Uint8Array, PdfError, Scope.Scope>; readonly password?: string; readonly isAppendOnly?: boolean }>> = {
+    created: { bytes: Effect.succeed(new Uint8Array()) },
+    untitled: { bytes: Effect.flatMap(untitled, (document) => document.bytes) },
+    plain: { bytes: unsigned },
+    encrypted: {
+        bytes: Effect.flatMap(
+            Effect.flatMap(unsigned, (bytes) => Document.open(bytes)),
+            (document) => document.save({ protection: PASSWORDS }),
+        ),
+        password: PASSWORDS.ownerPassword,
+    },
+    'append-only': {
+        bytes: Effect.flatMap(
+            Effect.flatMap(unsigned, (bytes) => Document.open(bytes)),
+            (document) =>
+                Effect.andThen(
+                    document.use('form', (pdf) => {
+                        pdf.getTrailer().get('Root').put('AcroForm', { Fields: [], SigFlags: 3 });
+                    }),
+                    document.bytes,
+                ),
+        ),
+        isAppendOnly: true,
+    },
+};
+
+const Step = Schema.TaggedUnion({
+    Insert: { width: Schema.Literals([400, 500]) },
+    Turn: { page: Schema.Natural },
+    Arrange: { order: Schema.NonEmptyArray(Schema.Natural).check(Schema.isMaxLength(5)) },
+    Name: { title: Schema.Literals(['Plan', 'Schnitt', 'نقشه']) },
+    Write: { member: Schema.Literals(['bytes', 'save']) },
+    Reopen: {},
+});
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-describe('PDF documents', () => {
-    it.prop('maps a box to its corner rectangle and back', { x: Schema.Int, y: Schema.Int, width: Schema.Natural, height: Schema.Natural }, ({ x, y, width, height }) => {
-        const box = Box.make({ x, y, width, height });
-        const corners = Document.box.set(box);
-        assert.deepStrictEqual(corners, [x, y, x + width, y + height]);
-        assert.deepStrictEqual(Document.box.get(corners), box);
-    });
-
+describe('opening', () => {
     it.effect(
-        'opens an encrypted file for either password and tells a missing one from a wrong one',
+        'admits either password and tells a missing one from a wrong one',
         Effect.fnUntraced(function* () {
-            const locked = yield* Encryption.protect(yield* samplePdf({}), { userPassword: 'user', ownerPassword: 'owner' });
-            const outcomes = yield* Effect.forEach(['user', 'owner', 'wrong', undefined], (password) => Document.open(locked, password).pipe(Effect.match({ onFailure: ({ reason }) => reason._tag, onSuccess: (document) => document.countPages() })));
-            assert.deepStrictEqual(outcomes, [1, 1, 'PasswordRejected', 'PasswordRequired']);
+            const bytes = yield* locked(PASSWORDS, 'Page');
+            const blank = yield* locked({ ownerPassword: 'owner' }, 'Page');
+            const unprotected = yield* (yield* samplePdf({})).save();
+            const attempts = [[bytes, 'user'], [bytes, 'owner'], [bytes, 'wrong'], [bytes], [blank], [blank, 'wrong'], [unprotected], [unprotected, 'wrong']] as const;
+            const outcomes = yield* Effect.forEach(attempts, ([source, password]) => outcome(Document.open(source, password === undefined ? {} : { password })));
+            assert.deepStrictEqual(outcomes, [1, 1, { _tag: 'PasswordRejected' }, { _tag: 'PasswordRequired' }, 1, 1, 1, 1]);
         }),
     );
 
     it.effect(
-        'accepts whole page indices inside the document alone',
+        'writes a file opened with a password it did not ask for',
         Effect.fnUntraced(function* () {
-            const document = yield* Document.open(yield* samplePdf({}, {}));
-            const accepted = yield* Effect.forEach([0, 1, -1, 2, 0.5, Number.NaN], (index) => Effect.isSuccess(Document.ensurePages(document, [index])));
-            assert.deepStrictEqual(accepted, [true, true, false, false, false, false]);
+            const document = yield* Document.open(yield* locked({ ownerPassword: 'owner' }, 'Page'), { password: 'wrong' });
+            yield* Effect.flatMap(document.page(0), (page) => page.rotate(90));
+            const written = yield* Effect.all([document.bytes, document.save({ linearize: true })]);
+            const angles = yield* Effect.forEach(written, (bytes) => Effect.map(qpdf(bytes), (read) => read('pages', 0, 'object', '/Rotate')));
+            assert.deepStrictEqual(angles, [90, 90]);
         }),
     );
 
     it.effect(
-        'names an empty document when it holds no page to index',
+        'draws a source on pages of the size asked for and names why it refuses one',
         Effect.fnUntraced(function* () {
-            const empty = yield* Document.create();
-            yield* Document.ensurePages(empty, []);
-            const { message } = yield* Document.ensurePages(empty, [0]).pipe(Effect.flip);
-            assert.include(message, 'empty document');
+            const markup = { bytes: new TextEncoder().encode('<p>Chapter</p>'), media: 'text/html', layout: { width: 200, height: 300, em: 12 } };
+            const sheet = { bytes: yield* (yield* samplePdf({ width: 200, height: 100 })).save() };
+            const page = { width: 300, height: 400 };
+            const sizes = yield* Effect.forEach([markup, { ...markup, page }, sheet, { ...sheet, page }], ({ bytes, ...options }) => Effect.flatMap(Document.open(bytes, options), (document) => Effect.map(qpdf(document), (read) => read('pages', 0, 'object', '/MediaBox'))));
+            const refusals = yield* Effect.forEach(
+                [{ bytes: markup.bytes }, { bytes: Uint8Array.of(1), media: 'application/x-unknown' }, { bytes: Uint8Array.of(0x89, 0x50, 0, 0), media: 'image/png' }, { bytes: new TextEncoder().encode('%PDF-bad') }, { ...sheet, layout: markup.layout }, { ...sheet, style: { publisher: false } }],
+                ({ bytes, ...options }) => outcome(Document.open(bytes, options)),
+            );
+            assert.deepStrictEqual(sizes, [
+                [0, 0, 200, 300],
+                [0, 0, 300, 400],
+                [0, 0, 200, 100],
+                [0, 0, 300, 400],
+            ]);
+            assert.deepStrictEqual(refusals, [{ _tag: 'Malformed' }, { _tag: 'Unsupported', engine: 'mupdf' }, { _tag: 'Malformed' }, { _tag: 'Malformed' }, { _tag: 'Invalid' }, { _tag: 'Invalid' }]);
         }),
     );
 
     it.effect(
-        'reads page boxes from the top left corner of the crop box',
+        'warns the logger of a repair it made, and names in its error what the engine said of a file it refused',
         Effect.fnUntraced(function* () {
-            const document = yield* Document.open(yield* samplePdf({ width: 612, height: 792 }));
-            const page = document.findPage(0);
-            page.put('CropBox', [18, 72, 588, 772]);
-            page.put('BleedBox', [24, 82, 574, 762]);
-            page.put('TrimBox', [36, 102, 556, 752]);
-            page.put('ArtBox', [50, 132, 530, 732]);
-            assert.deepStrictEqual(Document.boundaries(yield* Document.page(document, 0)), {
-                MediaBox: Box.make({ x: -18, y: -20, width: 612, height: 792 }),
-                CropBox: Box.make({ x: 0, y: 0, width: 570, height: 700 }),
-                BleedBox: Box.make({ x: 6, y: 10, width: 550, height: 680 }),
-                TrimBox: Box.make({ x: 18, y: 20, width: 520, height: 650 }),
-                ArtBox: Box.make({ x: 32, y: 40, width: 480, height: 600 }),
+            const logged = MutableRef.make(Chunk.empty<string>());
+            const logger = Logger.make(({ logLevel, message }) => {
+                MutableRef.update(logged, Chunk.append(`${logLevel} ${Formatter.format(message)}`));
             });
+            const bytes = yield* (yield* samplePdf({}, {})).save();
+            const pages = yield* outcome(Document.open(bytes.subarray(0, -40))).pipe(Effect.provide(Logger.layer([logger])));
+            const { cause } = yield* Effect.flip(Document.open(new TextEncoder().encode('no document')));
+            const lines = Chunk.toReadonlyArray(MutableRef.get(logged));
+            assert.strictEqual(pages, 2);
+            assert.isTrue(lines.some((line) => line.startsWith('Warn') && line.includes('repairing PDF document')));
+            assertInstanceOf(cause, Error);
+            assert.include(cause.message, 'cannot find version marker');
         }),
     );
 
     it.effect(
-        'appends an incremental update after the original bytes and drops the superseded revision in a full write',
+        'holds pages at whole indices inside it alone',
         Effect.fnUntraced(function* () {
-            const original = yield* samplePdf({});
+            const document = yield* samplePdf({}, {});
+            const empty = yield* Document.create;
+            const held = yield* Effect.forEach([0, 1, -1, 2, 0.5, Number.NaN], (index) => Effect.isSuccess(document.page(index)));
+            const { reason, message } = yield* Effect.flip(empty.page(0));
+            assert.deepStrictEqual([held, reason, message.includes('0 pages')], [[true, true, false, false, false, false], { _tag: 'Missing' }, true]);
+        }),
+    );
+});
+
+describe('writing', () => {
+    it.effect(
+        'appends edits after the original bytes and drops the superseded revision in a full write',
+        Effect.fnUntraced(function* () {
+            const original = yield* (yield* samplePdf({})).save();
             const document = yield* Document.open(original);
-            yield* Assembly.rotate(document, [0], 90);
-            const updated = yield* Document.save(document, Document.WriteOptions.cases.Incremental.make({}));
+            const untouched = yield* document.bytes;
+            const drawn = '0 0 m\n'.repeat(5000);
+            yield* Effect.flatMap(document.page(0), (page) =>
+                Effect.andThen(
+                    page.rotate(90),
+                    page.paint(() => drawn),
+                ),
+            );
+            const updated = yield* document.bytes;
             const revised = yield* Document.open(updated);
-            const versions = revised.countVersions();
-            const rewritten = yield* Document.open(yield* Document.save(revised, Document.WriteOptions.cases.Full.make({ garbage: 'compact' })));
-            assert.deepStrictEqual(updated.slice(0, original.length), original);
+            const versions = (held: Document) => held.use('revisions', (pdf) => pdf.countVersions());
+            const revisions = yield* versions(revised);
+            const rewritten = yield* Effect.flatMap(revised.save({ garbage: 'compact' }), (bytes) => Document.open(bytes));
+            assert.isBelow(updated.length - original.length, drawn.length / 10);
+            assert.deepStrictEqual([untouched, updated.slice(0, original.length)], [original, original]);
             assert.strictEqual((yield* qpdf(updated))('pages', 0, 'object', '/Rotate'), 90);
-            assert.deepStrictEqual([versions, rewritten.countVersions()], [2, 1]);
+            assert.deepStrictEqual([revisions, yield* versions(rewritten)], [2, 1]);
         }),
     );
 
-    it.effect.each([{ order: ['Incremental', 'Incremental', 'Incremental'] }, { order: ['Full', 'Full', 'Full'] }, { order: ['Full', 'Incremental', 'Full'] }, { order: ['Incremental', 'Full', 'Incremental'] }] as const)(
-        'holds every edit in each of its writes, $order',
-        Effect.fnUntraced(function* ({ order }) {
-            const plain = yield* samplePdf({}, {}, {});
-            const locked = yield* Encryption.protect(plain, { userPassword: 'user', ownerPassword: 'owner' });
-            const created = yield* Document.create();
-            [0, 1, 2].forEach(() => {
-                created.insertPage(-1, created.addPage([0, 0, 100, 100], 0, {}, ''));
-            });
-            const sources = [
-                { document: yield* Document.open(plain), original: plain },
-                { document: yield* Document.open(locked, 'owner'), original: locked, password: 'owner' },
-                { document: created, original: new Uint8Array() },
-            ];
-            yield* Effect.forEach(
-                sources,
-                Effect.fnUntraced(function* ({ document, original, password }: (typeof sources)[number]) {
-                    const pages = yield* Effect.forEach([0, 1, 2], (index) => Document.page(document, index));
-                    const written = yield* Effect.forEach(
-                        order,
-                        Effect.fnUntraced(function* (mode, at) {
-                            pages[at]?.getObject().put('Rotate', 90 * (at + 1));
-                            const bytes = yield* Document.save(document, Document.WriteOptions.cases[mode].make({}));
-                            const read = yield* qpdf(bytes, password);
-                            return [mode === 'Full' || Bytes.Equivalence(bytes.subarray(0, original.length), original), ...[0, 1, 2].map((index) => read('pages', index, 'object', '/Rotate') ?? 0)];
+    it.effect.prop(
+        'writes the pages and title a plain record holds after any edits, writes and reopenings',
+        { from: Schema.Literals(Struct.keys(SOURCES)), steps: Arbitrary.array(Arbitrary.schema(Step), { maxLength: 8 }) },
+        Effect.fnUntraced(function* ({ from, steps }) {
+            const { password, isAppendOnly = false, ...source } = SOURCES[from];
+            const open = (bytes: Uint8Array) => Document.open(bytes, password === undefined ? {} : { password });
+            const bytes = yield* source.bytes;
+            const document = yield* from === 'created' ? untitled : open(bytes);
+            const turn = (held: Document, page: number) => Effect.scoped(Effect.flatMap(held.page(page), (turned) => turned.rotate(90)));
+            const start = { pages: Array.map(WIDTHS, (width) => ({ width, turn: 0 })), title: from === 'created' || from === 'untitled' ? '' : 'Untitled', bytes };
+            yield* Effect.reduce(
+                [...steps, Step.cases.Write.make({ member: 'bytes' })],
+                () => ({ ...start, document, written: start }),
+                (held, step) =>
+                    Step.match(step, {
+                        Insert: ({ width }) => Effect.as(held.document.insert({ width, height: 100 }), { ...held, pages: Array.append(held.pages, { width, turn: 0 }) }),
+                        Turn: ({ page }) => {
+                            const at = page % held.pages.length;
+                            return Effect.as(turn(held.document, at), { ...held, pages: Array.map(held.pages, (each, index) => (index === at ? { ...each, turn: (each.turn + 90) % 360 } : each)) });
+                        },
+                        Arrange: ({ order }) => {
+                            const picked = Array.map(order, (page) => page % held.pages.length);
+                            return Effect.as(held.document.arrange(picked), { ...held, pages: Array.map(picked, (page) => Array.getUnsafe(held.pages, page)) });
+                        },
+                        Name: ({ title }) => Effect.as(Metadata.write(held.document, { info: { Title: title } }), { ...held, title }),
+                        Reopen: () => (held.written.bytes.length === 0 ? Effect.succeed(held) : Effect.map(open(held.written.bytes), (reopened) => ({ ...held.written, document: reopened, written: held.written }))),
+                        Write: Effect.fnUntraced(function* ({ member }) {
+                            const written = yield* member === 'bytes' ? held.document.bytes : held.document.save();
+                            const read = yield* qpdf(written, password);
+                            const pages = Array.makeBy(held.pages.length + 1, (page) => ({ width: read('pages', page, 'object', '/MediaBox', 2), turn: read('pages', page, 'object', '/Rotate') ?? 0 }));
+                            assert.deepStrictEqual({ pages, title: read('trailer', '/Info', '/Title') ?? 'u:' }, { pages: [...held.pages, { width: undefined, turn: 0 }], title: `u:${held.title}` });
+                            const isAppended = member === 'bytes' || isAppendOnly;
+                            assert.isTrue(!isAppended || Bytes.Equivalence(written.subarray(0, held.bytes.length), held.bytes));
+                            return { ...held, bytes: isAppended ? written : held.bytes, written: { pages: held.pages, title: held.title, bytes: written } };
                         }),
-                    );
-                    assert.deepStrictEqual(written, [
-                        [true, 90, 0, 0],
-                        [true, 90, 180, 0],
-                        [true, 90, 180, 270],
-                    ]);
-                }),
+                    }),
             );
         }),
+        { arbitrary: { runs: 100 } },
     );
 
     it.effect(
-        'opens a linearized write with a dictionary of its own length',
+        'linearizes with a dictionary of the length written',
         Effect.fnUntraced(function* () {
-            const document = yield* Document.open(yield* samplePdf({}, {}));
-            const linearized = yield* Document.save(document, Document.WriteOptions.cases.Full.make({ linearize: true }));
+            const linearized = yield* (yield* samplePdf({}, {})).save({ linearize: true });
             yield* qpdf(linearized);
             assert.include(new TextDecoder('latin1').decode(linearized.subarray(0, 1024)), `/Linearized 1 /L ${linearized.length} `);
         }),
     );
 
     it.effect(
-        'subsets embedded fonts in the written copy and leaves the open document whole',
+        'subsets fonts in the written copy and leaves the open document whole',
         Effect.fnUntraced(function* () {
-            const document = yield* Document.open(yield* samplePdf({}));
-            yield* Annotations.stamp(document, [0], { content: Annotations.Content.cases.Text.make({ text: 'Subset', font: 'Helvetica', size: 24 }), placement: Box.make({ x: 72, y: 72, width: 200, height: 60 }) });
-            const programs = embeddedPrograms(document);
-            const whole = yield* Document.save(document);
-            const subset = yield* Document.save(document, Document.WriteOptions.cases.Full.make({ subsetFonts: true }));
-            const saved = yield* Document.open(subset);
-            const layout = yield* Text.extract({ document: saved, index: 0 });
+            const document = yield* samplePdf({});
+            yield* Annotation.stamp(document, [0], { content: Annotation.Content.cases.Text.make({ text: 'Subset', font: 'Helvetica', size: 24 }), placement: Box.make({ x: 72, y: 72, width: 200, height: 60 }) });
+            const programs = yield* embeddedPrograms(document);
+            const whole = yield* document.save();
+            const subset = yield* document.save({ subsetFonts: true });
             assert.isNotEmpty(programs);
-            assert.isNotEmpty(embeddedPrograms(saved));
             assert.isBelow(subset.length, whole.length / 2);
-            assert.strictEqual(layout.text().trim(), 'Subset');
-            assert.deepStrictEqual(embeddedPrograms(document), programs);
+            assert.deepStrictEqual(yield* Effect.flatMap(Document.open(subset), pageTexts), ['Subset']);
+            assert.deepStrictEqual(yield* embeddedPrograms(document), programs);
+        }),
+    );
+
+    it.effect.each([
+        { password: 'user', matched: ['userpasswordmatched', 'ownerpasswordmatched'] },
+        { password: 'owner', matched: ['ownerpasswordmatched', 'userpasswordmatched'] },
+    ] as const)(
+        'protects a file whose $password password opens it without the permission withheld',
+        Effect.fnUntraced(function* ({ password, matched: [held, other] }) {
+            const read = yield* qpdf(yield* locked(WITHHELD, 'Page'), password);
+            assert.deepStrictEqual([read('encrypt', held), read('encrypt', other), read('encrypt', 'capabilities', 'modifyother'), read('encrypt', 'capabilities', 'extract')], [true, false, false, true]);
         }),
     );
 
     it.effect(
-        'reads a file from disk and names a path leading to no file',
+        'removes protection for the owner, or for a user once told to ignore permissions',
         Effect.fnUntraced(function* () {
-            const fs = yield* FileSystem.FileSystem;
-            const file = yield* fs.makeTempFileScoped();
-            yield* fs.writeFile(file, yield* samplePdf({}, {}));
-            const outcomes = yield* Effect.forEach([file, `${file}.absent`, `${file}/child`], (path) => DocumentFile.open(path).pipe(Effect.match({ onFailure: ({ reason }) => reason._tag, onSuccess: (document) => document.countPages() })));
-            assert.deepStrictEqual(outcomes, [2, 'Missing', 'Missing']);
-        }, Effect.provide(layer)),
+            const bytes = yield* locked(WITHHELD, 'Confidential');
+            const attempts = [{ password: 'owner' }, { password: 'user', ignorePermissions: true }, { password: 'user' }] as const;
+            const outcomes = yield* Effect.forEach(attempts, ({ password, ...options }) =>
+                Effect.flatMap(Document.open(bytes, { password }), (document) => document.save({ protection: 'None', ...options })).pipe(
+                    Effect.flatMap((plain) => Document.open(plain)),
+                    Effect.flatMap(pageTexts),
+                    Effect.match({ onFailure: Struct.get('reason'), onSuccess: ([text]) => text }),
+                ),
+            );
+            assert.deepStrictEqual(outcomes, ['Confidential', 'Confidential', { _tag: 'PasswordRequired' }]);
+        }),
+    );
+});
+
+describe('assembling', () => {
+    it.effect(
+        'takes the chosen pages of each source in their order, an encrypted one included',
+        Effect.fnUntraced(function* () {
+            const source = yield* Document.open(yield* locked(PASSWORDS, 'First', 'Second', 'Third'), { password: 'user' });
+            const assembled = yield* Document.assemble([{ document: source, pages: [2, 0] }, { document: yield* samplePdf({ lines: ['Fourth'] }) }]);
+            yield* qpdf(assembled);
+            assert.deepStrictEqual(yield* pageTexts(assembled), ['Third', 'First', 'Fourth']);
+        }),
+    );
+
+    it.effect(
+        'keeps each source layer state when sources disagree on the base state',
+        Effect.fnUntraced(function* () {
+            const alpha = yield* layered('Alpha', (shown, hidden) => ({ D: { BaseState: 'OFF', ON: [shown] }, Configs: [{ BaseState: 'OFF', ON: [hidden] }] }));
+            const beta = yield* layered('Beta', (_shown, hidden) => ({ D: { BaseState: 'ON', OFF: [hidden] } }));
+            const bytes = yield* (yield* Document.assemble([{ document: alpha }, { document: beta }])).save();
+            const { groups } = yield* Effect.flatMap(Document.open(bytes), OptionalContent.read);
+            const alternate = ['trailer', '/Root', '/OCProperties', '/Configs', 0] as const;
+            const read = yield* qpdf(bytes);
+            assert.deepStrictEqual(
+                groups.map(({ name, visible }) => [name, visible]),
+                [
+                    ['Alpha shown', true],
+                    ['Alpha hidden', false],
+                    ['Beta shown', true],
+                    ['Beta hidden', false],
+                ],
+            );
+            assert.deepStrictEqual([read(...alternate, '/BaseState'), ...[0, 1].flatMap((index) => ['/ON', '/OFF'].map((state) => read(...alternate, state, index, '/Name')))], ['/Unchanged', 'u:Alpha hidden', 'u:Alpha shown', undefined, undefined]);
+        }),
+    );
+
+    it.effect(
+        'carries the transparency group of a page',
+        Effect.fnUntraced(function* () {
+            const document = yield* samplePdf({});
+            yield* document.use('group', (pdf) => {
+                pdf.findPage(0).put('Group', { Type: 'Group', S: 'Transparency', CS: 'DeviceRGB', I: true });
+            });
+            const read = yield* qpdf(yield* Document.assemble([{ document }]));
+            assert.deepStrictEqual(read('pages', 0, 'object', '/Group'), { '/Type': '/Group', '/S': '/Transparency', '/CS': '/DeviceRGB', '/I': true });
+        }),
+    );
+
+    it.effect(
+        'repeats a page without the entries one page alone may own, and keeps the entries and names of the catalog',
+        Effect.fnUntraced(function* () {
+            const document = yield* samplePdf({ lines: ['First'] }, { lines: ['Second'] });
+            yield* document.use('annotation', (pdf) => {
+                pdf.findPage(0).put('Annots', [pdf.addObject({ Type: 'Annot', Subtype: 'Text', Rect: [10, 10, 30, 30] })]);
+                pdf.findPage(0).put('StructParents', 7);
+            });
+            yield* Attachment.add(document, { name: 'data.csv', media: new MIMEType('text/csv'), bytes: Uint8Array.of(1) });
+            yield* document.use('catalog', (pdf) => {
+                const catalog = pdf.getTrailer().get('Root');
+                catalog.put('Lang', pdf.newString('fr'));
+                catalog.get('Names').put('Dests', pdf.addObject({ Names: [pdf.newString('start'), [pdf.findPage(0), 'Fit']] }));
+            });
+            yield* document.arrange([1, 0, 0]);
+            const read = yield* qpdf(document);
+            assert.deepStrictEqual(yield* pageTexts(document), ['Second', 'First', 'First']);
+            assert.deepStrictEqual(
+                [0, 1, 2].map((page) => [read('pages', page, 'object', '/Annots', 0, '/Subtype'), read('pages', page, 'object', '/StructParents')]),
+                [
+                    [undefined, undefined],
+                    ['/Text', 7],
+                    [undefined, undefined],
+                ],
+            );
+            assert.deepStrictEqual([read('trailer', '/Root', '/Lang'), read('attachments', 'data.csv', 'preferredname')], ['u:fr', 'data.csv']);
+        }),
+    );
+
+    it.effect(
+        'refuses a page a source lacks and changes nothing',
+        Effect.fnUntraced(function* () {
+            const document = yield* samplePdf({ lines: ['Only'] });
+            const refusals = yield* Effect.all([Effect.flip(Document.assemble([{ document, pages: [1] }])), Effect.flip(document.arrange([0, 1])), Effect.flip(document.setLabels([{ start: 1, style: 'Decimal' }]))]);
+            assert.deepStrictEqual(refusals.map(Struct.get('reason')), [{ _tag: 'Missing' }, { _tag: 'Missing' }, { _tag: 'Missing' }]);
+            assert.deepStrictEqual(yield* pageTexts(document), ['Only']);
+        }),
+    );
+});
+
+describe('page labels', () => {
+    it.effect(
+        'writes ranges and refuses two that start on one page',
+        Effect.fnUntraced(function* () {
+            const document = yield* samplePdf({}, {}, {});
+            yield* document.setLabels([
+                { start: 0, style: 'RomanLower', prefix: 'p-', first: 1 },
+                { start: 2, style: 'Decimal', first: 10 },
+            ]);
+            const { reason } = yield* Effect.flip(document.setLabels([{ start: 0 }, { start: 0, style: 'RomanUpper' }]));
+            assert.deepStrictEqual(reason, { _tag: 'Invalid' });
+            assert.deepStrictEqual((yield* qpdf(document))('pagelabels'), [
+                { index: 0, label: { '/S': '/r', '/P': 'u:p-', '/St': 1 } },
+                { index: 2, label: { '/S': '/D', '/St': 10 } },
+            ]);
+        }),
+    );
+
+    it.effect(
+        'reads ranges from a number tree that holds itself',
+        Effect.fnUntraced(function* () {
+            const document = yield* samplePdf({}, {});
+            yield* document.use('labels', (pdf) => {
+                const tree = pdf.addObject({});
+                tree.put('Kids', [pdf.addObject({ Nums: [0, { S: 'r' }] }), tree, pdf.addObject({ Nums: [1, { S: 'D', St: 5 }] })]);
+                pdf.getTrailer().get('Root').put('PageLabels', tree);
+            });
+            assert.deepStrictEqual(yield* document.labels, [
+                { start: 0, style: 'RomanLower' },
+                { start: 1, style: 'Decimal', first: 5 },
+            ]);
+        }),
+    );
+});
+
+describe('edit history', () => {
+    it.effect(
+        'undoes and redoes a named edit, and leaves nothing of one that fails',
+        Effect.fnUntraced(function* () {
+            const document = yield* samplePdf({});
+            const turned = Effect.scoped(Effect.flatMap(document.page(0), (page) => page.rotate(90)));
+            const angle = Effect.scoped(Effect.map(document.page(0), ({ rotation }) => rotation));
+            yield* document.transact('Turn page', turned);
+            const states = [yield* angle, yield* document.travel('undo'), yield* angle, yield* document.travel('undo'), yield* document.travel('redo'), yield* angle];
+            const failed = yield* Effect.flip(document.transact('Turn twice', Effect.andThen(turned, Effect.fail('stopped'))));
+            assert.deepStrictEqual([states, failed, yield* angle, yield* document.history], [[90, true, 0, false, true, 90], 'stopped', 90, { position: 1, steps: ['Turn page'] }]);
+        }),
+    );
+
+    it.effect(
+        'ends at a write, which an open transaction refuses',
+        Effect.fnUntraced(function* () {
+            const document = yield* samplePdf({});
+            const turned = Effect.scoped(Effect.flatMap(document.page(0), (page) => page.rotate(90)));
+            const { reason } = yield* Effect.flip(document.transact('Turn and write', Effect.andThen(turned, document.bytes)));
+            yield* document.transact('Turn', turned);
+            const angle = (yield* qpdf(yield* document.bytes))('pages', 0, 'object', '/Rotate');
+            assert.deepStrictEqual([reason, angle, yield* document.history, yield* document.travel('undo')], [{ _tag: 'Invalid' }, 90, { position: 0, steps: [] }, false]);
+        }),
     );
 });

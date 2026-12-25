@@ -7,6 +7,7 @@ import { Vision } from '@rasm/darwin/frameworks/vision';
 import { VisionRecognizer } from '@rasm/darwin/frameworks/vision-recognizer';
 import { Notifications } from '@rasm/darwin/notifications';
 import { sdk } from '@rasm/darwin/sdk';
+import { Raster } from '@rasm/pdf/content/raster';
 import { PdfError } from '@rasm/pdf/errors';
 import { Recognition } from '@rasm/pdf/ocr/recognition';
 import { Recognizer } from '@rasm/pdf/ocr/recognizer';
@@ -27,7 +28,7 @@ const decodeRequest = Schema.decodeSync(Json);
 
 const { darwin_vision_status_pending, darwin_vision_status_ready, darwin_vision_status_failed } = sdk.enumerations.darwin_vision_status;
 const ENGLISH = new Intl.Locale('en-US');
-const IMAGE = { data: new Uint8ClampedArray(20 * 10 * 4).fill(255), width: 20, height: 10, resolution: { x: 72, y: 72 } };
+const IMAGE = Raster.make({ data: new Uint8ClampedArray(20 * 10 * 4).fill(255), width: 20, height: 10, x: 0, y: 0, resolution: { x: 72, y: 72 } });
 const QUAD = { upperLeft: [2, 3], upperRight: [15, 3], lowerLeft: [2, 7], lowerRight: [15, 7] };
 const BOUNDS = [
     [2, 3],
@@ -200,6 +201,9 @@ layer(Layer.mergeAll(CoreFoundation.layer, Ffi.layer, SecureRandom.layerWebCrypt
             assert.deepStrictEqual(yield* Schema.encodeEffect(Recognition)(recognized), {
                 width: 20,
                 height: 10,
+                x: 0,
+                y: 0,
+                resolution: { x: 72, y: 72 },
                 rotation: 0,
                 blocks: [
                     { _tag: 'Heading', level: 1, lines: [cell] },
@@ -221,7 +225,7 @@ layer(Layer.mergeAll(CoreFoundation.layer, Ffi.layer, SecureRandom.layerWebCrypt
                 ['Paragraph', 'Paragraph'],
             );
             assert.deepStrictEqual(
-                recognized.words().map(({ text, confidence }) => ({ text, confidence })),
+                recognized.words.map(({ text, confidence }) => ({ text, confidence })),
                 [
                     { text: 'Cell', confidence: 0.72 },
                     { text: 'noise', confidence: 0.2 },

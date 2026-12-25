@@ -1,9 +1,14 @@
 import { assert, describe, it } from '@effect/vitest';
-import { assertNone, assertSome } from '@effect/vitest/utils';
-import { Text } from '@rasm/pdf/content/text';
-import { Document } from '@rasm/pdf/document';
+import { assertInstanceOf } from '@effect/vitest/utils';
+import { rgb } from '@libpdf/core';
+import { Raster } from '@rasm/pdf/content/raster';
+import { TextLayout } from '@rasm/pdf/content/text-layout';
+import type { Document } from '@rasm/pdf/document';
+import type { PdfError } from '@rasm/pdf/errors';
 import { Imposition } from '@rasm/pdf/prepress/imposition';
-import { Array, Effect, Number, Option, Result, Schema } from 'effect';
+import { Box } from '@rasm/vector/primitives/box';
+import { Point } from '@rasm/vector/primitives/point';
+import { Array, Effect, Number, Option, Record, Result, Schema, Stream } from 'effect';
 import { qpdf } from '#/qpdf';
 import { samplePdf } from '#/sample-pdf';
 
@@ -13,37 +18,50 @@ const SIDE = Schema.Int.check(Schema.isBetween({ minimum: 40, maximum: 200 }));
 const GAP = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 12 }));
 const SLACK = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 1000 }));
 
+const LABELS = ['P1', 'P2', 'P3', 'P4', 'P5'] as const;
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const outcome = Result.match({ onFailure: ({ reason }: PdfError) => reason._tag, onSuccess: () => 'Accepted' });
+
+const corners = (document: Document) =>
+    Stream.runCollect(
+        document.pages((page) =>
+            Effect.map(TextLayout.of(page), (layout) =>
+                Record.filter(
+                    Record.fromIterableWith(LABELS, (label) => [label, layout.search(label).map(([{ upperLeft }]) => upperLeft)]),
+                    Array.isReadonlyArrayNonEmpty,
+                ),
+            ),
+        ),
+    );
+
 // --- [TESTS] ---------------------------------------------------------------------------
 
 describe('sheet imposition', () => {
-    it.prop('fits as many trims as the sheet holds, turned when that holds more', { trim: Schema.Struct({ width: SIDE, height: SIDE }), slack: Schema.Struct({ width: SLACK, height: SLACK }), spacing: Schema.Struct({ bleed: GAP, gutter: GAP, margin: GAP }) }, ({ trim, slack, spacing }) => {
-        const { bleed, gutter, margin } = spacing;
-        const sheet = { width: trim.width + 2 * (bleed + margin) + slack.width, height: trim.height + 2 * (bleed + margin) + slack.height };
-        const fitted = Result.getOrThrow(Imposition.fit(trim, sheet, spacing));
-        const holds = (side: number, available: number) => Array.range(1, Math.floor(available / side)).filter((count) => count * (side + 2 * bleed) + (count - 1) * gutter + 2 * margin <= available).length;
-        const upright = [holds(trim.width, sheet.width), holds(trim.height, sheet.height)];
-        const turned = [holds(trim.height, sheet.width), holds(trim.width, sheet.height)];
-        const chosen = Number.multiplyAll(turned) > Number.multiplyAll(upright) ? turned : upright;
-        assert.deepStrictEqual([fitted.columns, fitted.rows], chosen);
-        assert.closeTo(fitted.waste * sheet.width * sheet.height, sheet.width * sheet.height - fitted.columns * fitted.rows * trim.width * trim.height, 1e-6);
-    });
-
-    it.for([
-        { width: 240, columns: 2 },
-        { width: 239.99, columns: 1 },
-    ])('fits $columns columns of 100 on a sheet $width wide', ({ width, columns }) => {
-        const fitted = Result.getOrThrow(Imposition.fit({ width: 100, height: 100 }, { width, height: 120 }, { bleed: 5, gutter: 10, margin: 5, rotate: false }));
-        assert.deepStrictEqual([fitted.columns, fitted.rows], [columns, 1]);
-    });
+    it.prop(
+        'fits as many trims as the sheet holds, turned when allowed and holding more',
+        { trim: Schema.Struct({ width: SIDE, height: SIDE }), slack: Schema.Struct({ width: SLACK, height: SLACK }), spacing: Schema.Struct({ bleed: GAP, gutter: GAP, margin: GAP }), rotate: Schema.Boolean },
+        ({ trim, slack, spacing, rotate }) => {
+            const { bleed, gutter, margin } = spacing;
+            const sheet = { width: trim.width + 2 * (bleed + margin) + slack.width, height: trim.height + 2 * (bleed + margin) + slack.height };
+            const fitted = Result.getOrThrow(Imposition.fit(trim, sheet, { ...spacing, rotate }));
+            const holds = (side: number, available: number) => Array.range(1, Math.floor(available / side)).filter((count) => count * (side + 2 * bleed) + (count - 1) * gutter + 2 * margin <= available).length;
+            const upright = [holds(trim.width, sheet.width), holds(trim.height, sheet.height)];
+            const turned = [holds(trim.height, sheet.width), holds(trim.width, sheet.height)];
+            const chosen = rotate && Number.multiplyAll(turned) > Number.multiplyAll(upright) ? turned : upright;
+            assert.deepStrictEqual([fitted.columns, fitted.rows], chosen);
+            assert.closeTo(fitted.waste * sheet.width * sheet.height, sheet.width * sheet.height - fitted.columns * fitted.rows * trim.width * trim.height, 1e-6);
+        },
+    );
 
     it('refuses a trim larger than the sheet', () => {
-        assert.isTrue(Result.isFailure(Imposition.fit({ width: 500, height: 500 }, { width: 400, height: 400 }, { bleed: 0, gutter: 0, margin: 0 })));
+        assert.strictEqual(outcome(Imposition.fit({ width: 500, height: 500 }, { width: 400, height: 400 }, { bleed: 0, gutter: 0, margin: 0 })), 'Invalid');
     });
 
     it.for([
-        { name: 'a folio', pages: 4, columns: 2, rows: 1, rotated: false, order: [[2, 3, 4, 1]], turns: [0, 0, 0, 0] },
         { name: 'a folio turned on its sheet', pages: 4, columns: 1, rows: 2, rotated: true, order: [[3, 2, 4, 1]], turns: [1, 1, 3, 3] },
-        { name: 'a quarto', pages: 8, columns: 2, rows: 2, rotated: false, order: [[3, 6, 2, 7, 5, 4, 8, 1]], turns: [2, 2, 0, 0, 2, 2, 0, 0] },
+        { name: 'a sheet folded twice across and once along', pages: 16, columns: 2, rows: 4, rotated: false, order: [[3, 14, 6, 11, 7, 10, 2, 15, 13, 4, 12, 5, 9, 8, 16, 1]], turns: [2, 2, 0, 0, 2, 2, 0, 0, 2, 2, 0, 0, 2, 2, 0, 0] },
         { name: 'an octavo of 11 pages', pages: 11, columns: 4, rows: 2, rotated: false, order: [[11, 6, 7, 10, undefined, 3, 2, undefined, 9, 8, 5, undefined, undefined, 1, 4, undefined]], turns: [2, 2, 2, 2, 0, 0, 0, 0, 2, 2, 2, 2, 0, 0, 0, 0] },
         {
             name: 'two folios of 5 pages',
@@ -71,44 +89,92 @@ describe('sheet imposition', () => {
     });
 
     it.for([
-        { name: 'three columns', pages: 6, columns: 3 },
-        { name: 'one column', pages: 4, columns: 1 },
-        { name: 'no pages', pages: 0, columns: 2 },
-    ])('refuses to fold $name', ({ pages, columns }) => {
-        assert.isTrue(Result.isFailure(Imposition.plan(pages, { columns, rows: 2, rotated: false, waste: 0 }, 'Folded')));
+        { name: 'three columns', pages: 6, columns: 3, rule: 'power of 2' },
+        { name: 'one column', pages: 4, columns: 1, rule: 'greater than or equal to 2' },
+        { name: 'no pages', pages: 0, columns: 2, rule: 'greater than 0' },
+    ])('refuses to fold $name by a rule of its own', ({ pages, columns, rule }) => {
+        const { reason, cause } = Result.getOrThrow(Result.flip(Imposition.plan(pages, { columns, rows: 2, rotated: false, waste: 0 }, 'Folded')));
+        assertInstanceOf(cause, Error);
+        assert.deepStrictEqual(reason, { _tag: 'Invalid' });
+        assert.include(cause.message, rule);
     });
 
     it.effect.each([
-        { name: 'one page in every slot', scheme: Imposition.Scheme.cases.StepAndRepeat.make({ page: 1, layout: { columns: 2, rows: 2, rotated: false, waste: 0 } }), sheets: [{ P2: [0, 200, 0, 200] }] },
-        { name: 'pages in reading order', scheme: Imposition.Scheme.cases.NUp.make({ folding: 'Flat', layout: { columns: 2, rows: 2, rotated: false, waste: 0 } }), sheets: [{ P1: [0], P2: [200], P3: [0], P4: [200] }, { P5: [0] }] },
-        { name: 'pages for folding', scheme: Imposition.Scheme.cases.NUp.make({ folding: 'Folded', layout: { columns: 2, rows: 1, rotated: false, waste: 0 } }), sheets: [{ P2: [0], P3: [200] }, { P4: [0], P1: [200] }, {}, { P5: [200] }] },
-        { name: 'a booklet whose inner leaf creeps toward the spine', scheme: Imposition.Scheme.cases.Booklet.make({ creep: 2 }), sheets: [{ P1: [200] }, { P2: [0] }, { P3: [198] }, { P4: [2], P5: [198] }] },
+        {
+            name: 'one page in every slot',
+            scheme: Imposition.Scheme.cases.StepAndRepeat.make({ page: 1, layout: { columns: 2, rows: 2, rotated: false, waste: 0 } }),
+            sheets: [
+                {
+                    P2: [
+                        [0, 0],
+                        [200, 0],
+                        [0, 300],
+                        [200, 300],
+                    ],
+                },
+            ],
+        },
+        { name: 'pages in reading order', scheme: Imposition.Scheme.cases.NUp.make({ folding: 'Flat', layout: { columns: 2, rows: 2, rotated: false, waste: 0 } }), sheets: [{ P1: [[0, 0]], P2: [[200, 0]], P3: [[0, 300]], P4: [[200, 300]] }, { P5: [[0, 0]] }] },
+        { name: 'pages for folding', scheme: Imposition.Scheme.cases.NUp.make({ folding: 'Folded', layout: { columns: 2, rows: 1, rotated: false, waste: 0 } }), sheets: [{ P2: [[0, 150]], P3: [[200, 150]] }, { P4: [[0, 150]], P1: [[200, 150]] }, {}, { P5: [[200, 150]] }] },
+        { name: 'a booklet whose inner leaf creeps toward the spine', scheme: Imposition.Scheme.cases.Booklet.make({ creep: 2 }), sheets: [{ P1: [[200, 150]] }, { P2: [[0, 150]] }, { P3: [[198, 150]] }, { P4: [[2, 150]], P5: [[198, 150]] }] },
     ])(
         'imposes $name',
         Effect.fnUntraced(function* ({ scheme, sheets }) {
-            const pages = ['P1', 'P2', 'P3', 'P4', 'P5'];
-            const source = yield* samplePdf(...pages.map((label) => ({ width: 200, height: 300, lines: [label] })));
-            const bytes = yield* Imposition.impose(source, { sheet: { width: 400, height: 600 }, spacing: { bleed: 0, gutter: 0, margin: 0 }, scheme });
-            const read = yield* qpdf(bytes);
-            const document = yield* Document.open(bytes);
-            const placed = yield* Effect.forEach(Document.indices(document), (index) => Effect.map(Text.extract({ document, index }), (layout) => Object.fromEntries(pages.map((label) => [label, layout.search(label).map(([{ bounds }]) => Math.round(bounds.x - 72))] as const).filter(([, slots]) => slots.length > 0))));
-            assert.deepStrictEqual([placed, read('pages', 0, 'object', '/MediaBox')], [sheets, [0, 0, 400, 600]]);
+            const source = yield* samplePdf(...LABELS.map((label) => ({ width: 200, height: 300, lines: [label] })));
+            const [{ P1: [origin] = [] } = {}] = yield* corners(source);
+            const imposed = yield* Imposition.make({ sheet: { width: 400, height: 600 }, spacing: { bleed: 0, gutter: 0, margin: 0 }, scheme }).impose(source);
+            const read = yield* qpdf(imposed);
+            const placed = (yield* corners(imposed)).map(Record.map((found) => found.map(({ x, y }) => [Math.round(x - (origin?.x ?? 0)), Math.round(y - (origin?.y ?? 0))])));
+            assert.deepStrictEqual<unknown>([placed, read('pages', 0, 'object', '/MediaBox')], [sheets, [0, 0, 400, 600]]);
         }),
     );
 
     it.effect(
-        'refuses a booklet wider than its sheet',
+        'turns the pages of a rotated layout so that each spread reads across its fold',
         Effect.fnUntraced(function* () {
-            const error = yield* Imposition.impose(yield* samplePdf({ width: 200, height: 300 }), { sheet: { width: 399, height: 600 }, spacing: { bleed: 0, gutter: 0, margin: 0 }, scheme: Imposition.Scheme.cases.Booklet.make({ creep: 0 }) }).pipe(Effect.flip);
-            assert.strictEqual(error._tag, 'SchemaError');
+            const source = yield* samplePdf(...LABELS.slice(0, 4).map((label) => ({ width: 200, height: 300, lines: [label] })));
+            const scheme = Imposition.Scheme.cases.NUp.make({ folding: 'Folded', layout: { columns: 1, rows: 2, rotated: true, waste: 0 } });
+            const imposed = yield* Imposition.make({ sheet: { width: 300, height: 400 }, spacing: { bleed: 0, gutter: 0, margin: 0 }, scheme }).impose(source);
+            const [[{ P1: [origin] = [] } = {}], sheets] = yield* Effect.all([corners(source), corners(imposed)]);
+            const { x, y } = origin ?? Point.zero;
+            const expected = [
+                { P2: { x: y, y: 400 - x }, P3: { x: y, y: 200 - x } },
+                { P1: { x: 300 - y, y: 200 + x }, P4: { x: 300 - y, y: x } },
+            ];
+            const rounded = Record.map((point: { readonly x: number; readonly y: number }) => [Math.round(point.x), Math.round(point.y)]);
+            assert.deepStrictEqual(
+                sheets.map((sheet) => rounded(Record.getSomes(Record.map(sheet, Array.head)))),
+                expected.map(rounded),
+            );
         }),
     );
 
-    it('finds a standard paper in either orientation and weighs one square meter at its grammage', () => {
-        const found = ([width, height]: readonly [number, number]) => Option.map(Imposition.paper.find({ width, height }, 1), ({ size, rotated }) => [size.name, rotated]);
-        assertSome(found([595.28, 841.89]), ['A4', false]);
-        assertSome(found([841.89, 595.28]), ['A4', true]);
-        assertNone(found([500, 700]));
-        assert.closeTo(Imposition.paper.weight({ width: 7200 / 2.54, height: 7200 / 2.54 }, 80), 80, 1e-9);
-    });
+    it.effect.each([
+        { name: 'a booklet', scheme: Imposition.Scheme.cases.Booklet.make({ creep: 0 }) },
+        { name: 'a layout', scheme: Imposition.Scheme.cases.NUp.make({ folding: 'Folded', layout: { columns: 2, rows: 1, rotated: false, waste: 0 } }) },
+    ])(
+        'refuses $name wider than its sheet',
+        Effect.fnUntraced(function* ({ scheme }) {
+            const document = yield* samplePdf({ width: 200, height: 300 });
+            const outcomes = yield* Effect.forEach([400, 399], (width) => Effect.match(Imposition.make({ sheet: { width, height: 600 }, spacing: { bleed: 0, gutter: 0, margin: 0 }, scheme }).impose(document), { onFailure: ({ reason }) => reason._tag, onSuccess: ({ indices }) => indices.length }));
+            assert.deepStrictEqual(outcomes, [2, 'Invalid']);
+        }),
+    );
+
+    it.effect(
+        'turns a page rotated in its source upright, clipped to its bleed',
+        Effect.fnUntraced(function* () {
+            const source = yield* samplePdf({ width: 300, height: 200, lines: ['Turned'], draw: (page) => page.drawRectangle({ x: 0, y: 0, width: 300, height: 200, color: rgb(1, 0, 0) }) });
+            yield* source.use('boxes', (pdf) => {
+                pdf.findPage(0).put('Rotate', 90);
+                pdf.findPage(0).put('TrimBox', [50, 50, 250, 150]);
+            });
+            const layout = { columns: 1, rows: 1, rotated: false, waste: 0 };
+            const imposed = yield* Imposition.make({ sheet: { width: 200, height: 300 }, spacing: { bleed: 10, gutter: 0, margin: 0 }, scheme: Imposition.Scheme.cases.StepAndRepeat.make({ page: 0, layout }) }).impose(source);
+            const { data } = yield* Effect.flatMap(imposed.page(0), (page) => Raster.render(page, { resolution: 72 }));
+            const red = Array.range(0, 299).flatMap((y) => Array.range(0, 199).flatMap((x) => (data[(y * 200 + x) * 4 + 1] === 0 ? [{ x, y }] : [])));
+            const area = Option.getOrThrow(Box.unionAll(red.map(({ x, y }) => Box.make({ x, y, width: 1, height: 1 }))));
+            assert.deepStrictEqual(area, Box.make({ x: 40, y: 40, width: 120, height: 220 }));
+        }),
+    );
 });

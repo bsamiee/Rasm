@@ -1,0 +1,217 @@
+import type { ContentOperation, Op } from '@libpdf/core';
+import { Box } from '@rasm/vector/primitives/box';
+import { Array, Effect, Match, Number, Option, Order, Predicate, Record, Result, Struct } from 'effect';
+import { TextLayout } from '#/content/text-layout';
+import { Document } from '#/document';
+import { Libpdf } from '#/engines/libpdf';
+import { PdfObject } from '#/engines/pdf-object';
+import { PdfError } from '#/errors';
+import { Role } from '#/interchange/role';
+import { StructureElement } from '#/interchange/structure-element';
+import { Recognition } from '#/ocr/recognition';
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+type Span = { readonly start: number; readonly end: number };
+
+type Walk = { readonly cursor: number; readonly depth: number; readonly sequence: number; readonly path: Option.Option<number>; readonly tagged: boolean; readonly unbalanced: boolean };
+
+type Step = (walk: Walk, operation: ContentOperation, end: number) => readonly [Walk, Option.Option<Span>];
+
+type Marked = { readonly index: number; readonly bytes: Uint8Array; readonly spans: readonly Span[] };
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const opened: Step = (walk, operation) => [{ ...walk, depth: walk.depth + 1, sequence: walk.depth === 0 ? walk.cursor : walk.sequence, tagged: walk.tagged || ('operands' in operation && operation.operands.some((token) => Predicate.hasProperty(token, 'entries') && token.entries.has('MCID'))) }, Option.none()];
+
+const closed: Step = (walk, _, end) => [{ ...walk, depth: walk.depth - 1, unbalanced: walk.unbalanced || walk.depth === 0 }, walk.depth === 1 ? Option.some({ start: walk.sequence, end }) : Option.none()];
+
+const begun: Step = (walk) => [{ ...walk, path: walk.depth === 0 ? Option.orElse(walk.path, () => Option.some(walk.cursor)) : walk.path }, Option.none()];
+
+const painted: Step = (walk, _, end) => [{ ...walk, path: Option.none() }, Option.map(walk.path, (start) => ({ start, end }))];
+
+const drawn: Step = (walk, _, end) => [walk, walk.depth === 0 ? Option.some({ start: walk.cursor, end }) : Option.none()];
+
+const STEPS = new Map<string, Step>(
+    (
+        [
+            [opened, ['BMC', 'BDC']],
+            [closed, ['EMC']],
+            [begun, ['m', 're']],
+            [painted, ['S', 's', 'f', 'F', 'f*', 'B', 'B*', 'b', 'b*', 'n']],
+            [drawn, ['Tj', 'TJ', "'", '"', 'Do', 'sh', 'BI']],
+        ] as const satisfies readonly (readonly [Step, readonly Op[]])[]
+    ).flatMap(([step, operators]) => operators.map((operator) => [operator, step] as const)),
+);
+
+const content = Effect.fnUntraced(function* (document: Document, index: number) {
+    const { ContentStreamParser } = yield* Libpdf.library;
+    const subject = `page ${index + 1} marked content`;
+    const { bytes, operations } = yield* document.use(
+        subject,
+        (pdf, { Buffer }, own) => {
+            const buffer = own(new Buffer());
+            PdfObject.items(pdf.findPage(index).get('Contents')).forEach((stream) => {
+                buffer.writeLine('');
+                buffer.writeBuffer(own(stream.readStream()));
+            });
+            const source = buffer.asUint8Array().slice();
+            const parser = new ContentStreamParser(source);
+            return {
+                bytes: source,
+                operations: Iterator.from(parser)
+                    .map((operation) => ({ operation, end: parser.tokenizer.position }))
+                    .toArray(),
+            };
+        },
+        { _tag: 'Malformed' },
+    );
+    const [walked, spans] = Array.mapAccum(operations, { cursor: 0, depth: 0, sequence: 0, path: Option.none<number>(), tagged: false, unbalanced: false }, (walk: Walk, { operation, end }): readonly [Walk, Option.Option<Span>] => {
+        const [next, span] = STEPS.get(operation.operator)?.(walk, operation, end) ?? [walk, Option.none()];
+        return [{ ...next, cursor: end }, span];
+    });
+    return yield* walked.unbalanced || walked.depth !== 0 ? PdfError.of({ _tag: 'Malformed' }, subject) : Effect.succeed<Marked>({ index, bytes, spans: walked.tagged ? [] : Array.getSomes(spans) });
+});
+
+const mark = Effect.fnUntraced(function* (document: Document, { index, bytes, spans }: Marked, tag: (span: number) => Option.Option<{ readonly name: string; readonly mcid: number }>) {
+    const { ops, PdfDict, PdfNumber } = yield* Libpdf.library;
+    yield* document.use(`page ${index + 1} marked content`, (pdf, { Buffer }, own) => {
+        const buffer = own(new Buffer());
+        const rest = spans.reduce((cursor, { start, end }, at) => {
+            const opener = Option.match(tag(at), { onNone: () => ops.beginMarkedContent('/Artifact'), onSome: ({ name, mcid }) => ops.beginMarkedContentProps(`/${name}`, PdfDict.of({ MCID: PdfNumber.of(mcid) })) });
+            [bytes.subarray(cursor, start), opener.toBytes(), bytes.subarray(start, end), ops.endMarkedContent().toBytes()].forEach((part) => {
+                buffer.writeLine('');
+                buffer.writeBuffer(part);
+            });
+            return end;
+        }, 0);
+        buffer.writeBuffer(bytes.subarray(rest));
+        pdf.findPage(index).put('Contents', pdf.addStream(buffer, {}));
+    });
+});
+
+const measured = Effect.fnUntraced(function* (document: Document, targets: readonly Marked[]) {
+    const units = targets.flatMap(({ index, spans }) => spans.map((_, mcid) => StructureElement.of('Span', [StructureElement.Content.make({ page: index, mcid, stream: Option.none() })])));
+    const copy = yield* Document.open(yield* document.decrypted);
+    yield* Effect.forEach(targets, (target) => mark(copy, target, (mcid) => Option.some({ name: 'Span', mcid })), { discard: true });
+    yield* Effect.forEach(Array.isReadonlyArrayNonEmpty(units) ? [units] : [], (roots) => StructureElement.write(copy, roots), { discard: true });
+    const layouts = yield* Effect.forEach(targets, ({ index }) => Effect.scoped(Effect.flatMap(copy.page(index), (page) => TextLayout.of(page, { order: 'Structure' }))));
+    return new Map(layouts.flatMap(({ blocks }) => blocks.filter(TextLayout.Block.guards.Text).flatMap(({ structure }) => structure.slice(0, 1).map(({ index, bounds }) => [index, bounds.center] as const))));
+}, Effect.scoped);
+
+const envelope = (lines: readonly (typeof Recognition.Line.Type)[]): Option.Option<Box> => Box.unionAll(lines.flatMap(({ words }) => words.map(({ quad }) => quad.bounds)));
+
+const parts = Recognition.Block.matchOrElse({ List: ({ items }): readonly Option.Option<Box>[] => items.map(envelope), Table: ({ cells }) => cells.map(({ bounds }) => Option.some(bounds)) }, ({ lines }) => [envelope(lines)]);
+
+const table = (cells: (typeof Recognition.Block.cases.Table.Type)['cells'], contents: readonly (readonly (typeof StructureElement.Content.Type)[])[]): StructureElement => {
+    const ordered = Array.sort(
+        Array.zipWith(cells, contents, (cell, kids) => ({ ...cell, kids })),
+        Order.Struct({ row: Order.Number, column: Order.Number }),
+    );
+    const rows = Map.groupBy(ordered, ({ row }) => row)
+        .values()
+        .map((row) =>
+            StructureElement.of(
+                'TR',
+                row.map(({ header, rowSpan, columnSpan, kids }) => {
+                    const values = Record.getSomes<string, (typeof StructureElement.Attribute.Type)['values'][string]>({
+                        Scope: header ? Option.some(StructureElement.Name.make({ name: 'Column' })) : Option.none(),
+                        RowSpan: Option.liftPredicate(rowSpan, (span) => span > 1),
+                        ColSpan: Option.liftPredicate(columnSpan, (span) => span > 1),
+                    });
+                    return StructureElement.of(header ? 'TH' : 'TD', kids, { attributes: Record.isEmptyRecord(values) ? [] : [StructureElement.Attribute.make({ owner: 'Table', values })] });
+                }),
+            ),
+        );
+    return StructureElement.of('Table', rows.toArray());
+};
+
+const autotag = Effect.fn('autotag')(function* (document: Document, options: Parameters<typeof Recognition.of>[1]) {
+    const roots = yield* StructureElement.read(document);
+    const untagged = (yield* Effect.forEach(document.indices, (index) => content(document, index))).filter(({ spans }) => spans.length > 0);
+    const recognized = yield* Effect.forEach(untagged, (target) =>
+        Effect.gen(function* () {
+            const page = yield* document.page(target.index);
+            const recognition = yield* Recognition.of(page, options);
+            const words = (yield* TextLayout.of(page)).hasText ? 0 : yield* recognition.write(page);
+            const marked = words > 0 ? yield* content(document, target.index) : target;
+            const { blocks } = yield* Effect.scoped(Effect.flatMap(document.page(target.index), (reloaded) => TextLayout.of(reloaded, { order: 'Geometric' })));
+            return { target: marked, blocks, recognition, regions: recognition.blocks.flatMap((block) => parts(block).map((box) => ({ block, box: Option.map(box, (bounds) => bounds.transform(recognition.placed)) }))) };
+        }).pipe(Effect.scoped),
+    );
+    const centers = yield* measured(
+        document,
+        recognized.map(({ target }) => target),
+    );
+    const [, offsets] = Array.mapAccum(recognized, 0, (start, { target }) => [start + target.spans.length, start]);
+    const tagged = Array.zipWith(recognized, offsets, ({ target, blocks, recognition, regions }, offset) => {
+        const units = target.spans.flatMap((_, local) =>
+            Array.fromNullishOr(centers.get(offset + local)).map((center) => ({
+                local,
+                rank: Option.getOrElse(
+                    Array.findFirstIndex(blocks, ({ bounds }) => bounds.containsPoint(center)),
+                    () => blocks.length,
+                ),
+                region: Array.findFirst(regions, ({ box }) => Option.exists(box, (bounds) => bounds.containsPoint(center))),
+            })),
+        );
+        const contents = units.filter(({ region }) => !Option.exists(region, ({ block }) => Recognition.Block.guards.Artifact(block))).map((unit, mcid) => ({ ...unit, content: StructureElement.Content.make({ page: target.index, mcid, stream: Option.none() }) }));
+        const [held, loose] = Array.partition(contents, ({ region, ...unit }) => Option.match(region, { onNone: () => Result.fail(unit), onSome: (owner) => Result.succeed({ ...unit, owner }) }));
+        const owners = Map.groupBy(held, ({ owner }) => owner);
+        const groups = [
+            ...recognition.blocks.map((block) => ({ block, owned: regions.filter((region) => region.block === block).map((region) => owners.get(region) ?? []) })),
+            ...Map.groupBy(loose, ({ rank }) => rank)
+                .values()
+                .map((line) => ({ block: Recognition.Block.cases.Paragraph.make({ lines: [] }), owned: [line] })),
+        ];
+        const ranked = groups.filter(({ owned }) => owned.some(Array.isReadonlyArrayNonEmpty)).map(({ block, owned }) => ({ block, contents: owned.map((line) => line.map(({ content: marked }) => marked)), rank: Number.ReducerMin.combineAll(owned.flat().map(({ rank }) => rank)) }));
+        return { target, contents, groups: Array.sortWith(ranked, ({ rank }) => rank, Order.Number) };
+    });
+    const last = Option.match(roots, { onNone: () => 0, onSome: (forest) => StructureElement.flatten(forest).reduce((before, { role }) => Option.getOrElse(Option.flatMap(role, Role.level), () => before), 0) });
+    const [, built] = Array.mapAccum(
+        tagged.flatMap(({ target, groups }) => groups.map((group) => ({ ...group, index: target.index }))),
+        last,
+        (before, { index, block, contents }) => {
+            const level = Recognition.Block.guards.Heading(block) ? Math.min(block.level, before + 1) : before;
+            const element = Match.valueTags(block, {
+                Heading: () => StructureElement.of(`H${level}`, contents.flat()),
+                List: () =>
+                    StructureElement.of(
+                        'L',
+                        contents.map((item) => StructureElement.of('LI', [StructureElement.of('LBody', item)])),
+                    ),
+                Table: ({ cells }) => table(cells, contents),
+                Formula: ({ latex }) => StructureElement.of('Formula', contents.flat(), { alt: latex }),
+                Paragraph: () => StructureElement.of('P', contents.flat()),
+                Code: () => StructureElement.of('P', contents.flat()),
+                Figure: () => StructureElement.of('P', contents.flat()),
+                Artifact: () => StructureElement.of('P', contents.flat()),
+            });
+            return [level, { index, element }] as const;
+        },
+    );
+    const elements = Map.groupBy(built, ({ index }) => index);
+    yield* Effect.forEach(
+        tagged,
+        ({ target, contents }) => {
+            const names = new Map(StructureElement.flatten((elements.get(target.index) ?? []).map(Struct.get('element'))).flatMap(({ name, kids }) => kids.flatMap((kid) => (kid._tag === 'Content' ? [[contents[kid.mcid]?.local, { name, mcid: kid.mcid }] as const] : []))));
+            return mark(document, target, (local) => Option.fromUndefinedOr(names.get(local)));
+        },
+        { discard: true },
+    );
+    const ours = built.map(Struct.get('element'));
+    yield* Effect.forEach(
+        Array.isReadonlyArrayNonEmpty(ours) ? [ours] : [],
+        (added) => {
+            const forest = Option.getOrElse(roots, () => Array.of(StructureElement.of('Document', [])));
+            const at = forest.findIndex(({ role }) => Option.contains(role, 'Document'));
+            return StructureElement.write(document, at === -1 ? Array.appendAll(forest, added) : Array.map(forest, (root, index) => (index === at ? StructureElement.make({ ...root, kids: [...root.kids, ...added] }) : root)));
+        },
+        { discard: true },
+    );
+    return { pages: tagged.map(({ target }) => target.index) };
+});
+
+// --- [EXPORTS] -------------------------------------------------------------------------
+
+export { autotag };

@@ -1,13 +1,8 @@
 import { Array, Effect, HashSet, Option, Order, Predicate, Record, Schema, Struct } from 'effect';
 import type { PDFAnnotationType, PDFDocument, PDFObject } from 'mupdf';
 import { OptionalContent } from '#/content/optional-content';
-import { Document } from '#/document';
-import { PdfError } from '#/errors';
-import { PdfObject } from '#/pdf-object';
-
-// --- [VALUES] --------------------------------------------------------------------------
-
-const ENGINE = { _tag: 'Engine', engine: 'mupdf' } as const;
+import type { Document } from '#/document';
+import { PdfObject } from '#/engines/pdf-object';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -32,7 +27,7 @@ const has = (object: PDFObject, key: string): boolean => Option.isSome(PdfObject
 const identity = (value: PDFObject, at: string, key: string | number): string => (value.isIndirect() ? `${value.asIndirect()}` : `${at}/${key}`);
 
 const ACTIONS = Schema.is(Schema.Literals(['JavaScript', 'Launch', 'SubmitForm', 'ImportData']));
-const POSITIONS = Schema.is(Schema.Literals(['A', 'Next']));
+const POSITIONS = Schema.is(Schema.Literals(['A', 'Next', 'OpenAction']));
 
 const own: Items = ({ at }) => [at];
 
@@ -66,14 +61,14 @@ const CATEGORIES = {
     Metadata: keyed({ Info: own, Metadata: own }),
     Attachments: either([keyed({ EmbeddedFiles: nested, AF: nested }), annotated(['FileAttachment']), valued((value) => has(value, 'EF'))]),
     Scripts: either([
-        keyed({ JavaScript: nested, OpenAction: own, AA: ({ value, at }) => PdfObject.pairs(value).map(([key, action]) => identity(action, at, key)) }),
+        keyed({ JavaScript: nested, AA: ({ value, at }) => PdfObject.pairs(value).map(([key, action]) => identity(action, at, key)) }),
         ({ name, value, at, dictionary }) => (dictionary && (has(value, 'JS') || (POSITIONS(name) && Option.exists(PdfObject.named(value.get('S')), ACTIONS))) ? Option.some([at]) : Option.none()),
     ]),
     Comments: annotated(['Text', 'FreeText', 'Line', 'Square', 'Circle', 'Polygon', 'PolyLine', 'Highlight', 'Underline', 'Squiggly', 'StrikeOut', 'Caret', 'Stamp', 'Ink', 'Sound', 'Redact', 'Projection', 'Popup']),
     FormFields: either([
         keyed({ AcroForm: nested }),
         annotated(['Widget']),
-        ({ value, at, dictionary }) => (dictionary && !has(value, 'Subtype') && (has(value, 'FT') || (has(value, 'T') && (has(value, 'Kids') || has(value, 'Parent')))) ? Option.some(PdfObject.pairs(value.get('Kids')).some(([, kid]) => has(kid, 'T')) ? [] : [at]) : Option.none()),
+        ({ value, at, dictionary }) => (dictionary && (has(value, 'FT') || (has(value, 'T') && (has(value, 'Kids') || has(value, 'Parent')))) ? Option.some(PdfObject.pairs(value.get('Kids')).some(([, kid]) => has(kid, 'T')) ? [] : [at]) : Option.none()),
     ]),
     Bookmarks: either([keyed({ Outlines: nested }), valued((value) => has(value, 'Title') && has(value, 'Parent'))]),
     Links: annotated(['Link']),
@@ -83,7 +78,24 @@ const CATEGORIES = {
 
 const Category = Schema.Literals(Struct.keys(CATEGORIES));
 
-const Report = Schema.Struct({ found: Schema.ReadonlyMap(Category, Schema.Int), hiddenGroups: Schema.Int, revisions: Schema.Int });
+class HiddenInformation extends Schema.Class<HiddenInformation, { readonly brand: unique symbol }>('HiddenInformation')({ found: Schema.ReadonlyMap(Category, Schema.Int), hiddenGroups: Schema.Int, earlierRevisions: Schema.Int }) {
+    static readonly Category = Category;
+
+    static readonly find = Effect.fn('HiddenInformation.find')(function* (document: Document) {
+        const { findings, earlierRevisions } = yield* document.use('hidden information', (pdf) => ({ findings: scan(pdf), earlierRevisions: pdf.countVersions() - 1 }));
+        const { groups } = yield* OptionalContent.read(document);
+        const counted = Category.literals.map((category) => [category, HashSet.size(HashSet.fromIterable(findings.flatMap((finding) => (finding.category === category ? finding.items : []))))] as const);
+        return HiddenInformation.make({ found: new Map(counted.filter(([, count]) => count > 0)), hiddenGroups: groups.filter(({ visible }) => !visible).length, earlierRevisions });
+    });
+
+    static readonly remove = Effect.fn('HiddenInformation.remove')(function* (document: Document, categories: ReadonlySet<typeof Category.Type>, options: Omit<NonNullable<Parameters<Document['save']>[0]>, 'clean' | 'sanitize'> = {}) {
+        yield* document.use('hidden information', (pdf) => {
+            const cuts = new Map(scan(pdf).flatMap(({ entry, category }) => (categories.has(category) ? [[entry.site, entry] as const] : [])));
+            Array.sort(cuts.values(), DELETION).forEach(({ holder, key }) => holder().delete(key));
+        });
+        return yield* document.save({ garbage: 'compact', ...options, clean: true, sanitize: true });
+    });
+}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -138,32 +150,6 @@ const scan = (document: PDFDocument) =>
             ),
         ),
     );
-
-const HiddenInformation = {
-    Category,
-    Report,
-    find: Effect.fn('HiddenInformation.find')(function* (document: PDFDocument) {
-        const { findings, revisions } = yield* Effect.try({ try: () => ({ findings: scan(document), revisions: document.countVersions() - 1 }), catch: PdfError.from(ENGINE, 'hidden information') });
-        const groups = yield* OptionalContent.groups(document);
-        return Report.make({
-            found: new Map(Category.literals.map((category) => [category, HashSet.size(HashSet.fromIterable(findings.filter((finding) => finding.category === category).flatMap(({ items }) => items)))] as const).filter(([, count]) => count > 0)),
-            hiddenGroups: groups.filter(({ visible }) => !visible).length,
-            revisions,
-        });
-    }),
-    remove: Effect.fn('HiddenInformation.remove')(function* (document: PDFDocument, categories: ReadonlySet<typeof Category.Type>, options: Omit<typeof Document.WriteOptions.cases.Full.Type, '_tag' | 'clean' | 'sanitize'> = {}) {
-        yield* Effect.try({
-            try: () => {
-                const cuts = new Map(scan(document).flatMap(({ entry, category }) => (categories.has(category) ? [[entry.site, entry] as const] : [])));
-                Array.sort(cuts.values(), DELETION).forEach(({ holder, key }) => {
-                    holder().delete(key);
-                });
-            },
-            catch: PdfError.from(ENGINE, 'hidden information removal'),
-        });
-        return yield* Document.save(document, Document.WriteOptions.cases.Full.make({ garbage: 'compact', ...options, clean: true, sanitize: true }));
-    }),
-} as const;
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

@@ -53,72 +53,71 @@ const decodeLines = (held: readonly (readonly Pick<DocumentItem, 'text' | 'box' 
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const layer =
-    (engine: () => Promise<{ readonly PaddleOcrService: new (options: PaddleOptions) => Pick<InstanceType<typeof PaddleOcrService>, 'initialize' | 'destroy' | 'recognizeDocumentPage'>; readonly MODEL_PRESETS: Readonly<Record<ModelPreset, unknown>> }>) =>
-    (settings: Omit<PaddleOptions, 'model' | 'document'> & { readonly model: ModelPathOptions & Required<Pick<ModelPathOptions, 'detection' | 'recognition' | 'charactersDictionary' | 'layout'>>; readonly document?: Omit<DocumentOptions, 'enabled' | 'scripts'> }): Layer.Layer<Recognizer, PdfError> =>
-        Layer.effect(
-            Recognizer,
-            Effect.gen(function* () {
-                const paddle = yield* Effect.tryPromise({ try: engine, catch: PdfError.from({ _tag: 'Unavailable' }, 'ppu-paddle-ocr') });
-                const presets: readonly DocumentScript[] = Array.sortWith(
-                    [...Record.keys(paddle.MODEL_PRESETS), 'hebrew' satisfies Exclude<DocumentScript, ModelPreset>],
-                    (preset) =>
-                        Option.fromNullishOr(VERSION.exec(preset)?.groups?.['version']).pipe(
-                            Option.flatMap(Number.parse),
-                            Option.getOrElse(() => 0),
-                        ),
-                    Order.flip(Order.Number),
-                );
-                const services = yield* RcMap.make({
-                    lookup: (scripts: readonly DocumentScript[]) =>
-                        Effect.acquireRelease(Effect.try({ try: () => new paddle.PaddleOcrService({ ...settings, document: { ...settings.document, enabled: true, scripts: [...scripts] } }), catch: PdfError.from(ENGINE, 'paddle service') }), (service) => Effect.promise(() => service.destroy())).pipe(
-                            Effect.tap((service) => Effect.tryPromise({ try: () => service.initialize(), catch: PdfError.from(ENGINE, 'paddle models') })),
-                        ),
-                    idleTimeToLive: Duration.infinity,
-                });
-                yield* RcMap.get(services, []);
-                return {
-                    recognize: Effect.fn('Recognizer.recognize')(function* (bitmap: typeof Raster.Bitmap.Type, { languages }: { readonly languages: readonly Intl.Locale[] }) {
-                        const service = yield* RcMap.get(
-                            services,
-                            Array.sort(
-                                Array.dedupe(
-                                    languages.flatMap((language) =>
-                                        Option.fromUndefinedOr(language.maximize().script).pipe(
-                                            Option.flatMapNullishOr((script) => SCRIPTS.of(script)?.toLowerCase()),
-                                            Option.flatMap((name) => Array.findFirst(presets, (preset) => preset.split('-').includes(name))),
-                                            Option.toArray,
+const PaddleEngine = {
+    layer:
+        (engine: () => Promise<{ readonly PaddleOcrService: new (options: PaddleOptions) => Pick<InstanceType<typeof PaddleOcrService>, 'initialize' | 'destroy' | 'recognizeDocumentPage'>; readonly MODEL_PRESETS: Readonly<Record<ModelPreset, unknown>> }>) =>
+        (settings: Omit<PaddleOptions, 'model' | 'document'> & { readonly model: ModelPathOptions & Required<Pick<ModelPathOptions, 'detection' | 'recognition' | 'charactersDictionary' | 'layout'>>; readonly document?: Omit<DocumentOptions, 'enabled' | 'scripts'> }): Layer.Layer<Recognizer, PdfError> =>
+            Layer.effect(
+                Recognizer,
+                Effect.gen(function* () {
+                    const paddle = yield* Effect.tryPromise({ try: engine, catch: PdfError.from({ _tag: 'Unavailable' }, 'ppu-paddle-ocr') });
+                    const presets: readonly DocumentScript[] = Array.sortWith(
+                        [...Record.keys(paddle.MODEL_PRESETS), 'hebrew' satisfies Exclude<DocumentScript, ModelPreset>],
+                        (preset) =>
+                            Option.fromNullishOr(VERSION.exec(preset)?.groups?.['version']).pipe(
+                                Option.flatMap(Number.parse),
+                                Option.getOrElse(() => 0),
+                            ),
+                        Order.flip(Order.Number),
+                    );
+                    const services = yield* RcMap.make({
+                        lookup: (scripts: readonly DocumentScript[]) =>
+                            Effect.acquireRelease(Effect.try({ try: () => new paddle.PaddleOcrService({ ...settings, document: { ...settings.document, enabled: true, scripts: [...scripts] } }), catch: PdfError.from(ENGINE, 'paddle service') }), (service) => Effect.promise(() => service.destroy())).pipe(
+                                Effect.tap((service) => Effect.tryPromise({ try: () => service.initialize(), catch: PdfError.from(ENGINE, 'paddle models') })),
+                            ),
+                        idleTimeToLive: Duration.infinity,
+                    });
+                    yield* RcMap.get(services, []);
+                    return {
+                        recognize: Effect.fn('Recognizer.recognize')(function* (raster: Raster, { languages }: { readonly languages: readonly Intl.Locale[] }) {
+                            const service = yield* RcMap.get(
+                                services,
+                                Array.sort(
+                                    Array.dedupe(
+                                        languages.flatMap((language) =>
+                                            Option.fromUndefinedOr(language.maximize().script).pipe(
+                                                Option.flatMapNullishOr((script) => SCRIPTS.of(script)?.toLowerCase()),
+                                                Option.flatMap((name) => Array.findFirst(presets, (preset) => preset.split('-').includes(name))),
+                                                Option.toArray,
+                                            ),
                                         ),
                                     ),
+                                    Order.String,
                                 ),
-                                Order.String,
-                            ),
-                        );
-                        const { blocks, rotation, skew } = yield* Effect.tryPromise({ try: () => service.recognizeDocumentPage(Struct.pick(bitmap, ['data', 'width', 'height'])), catch: PdfError.from(ENGINE, 'page recognition') });
-                        return yield* decodeRecognition({
-                            width: bitmap.width,
-                            height: bitmap.height,
-                            rotation,
-                            blocks: blocks.map(
-                                Match.type<DocumentBlock>().pipe(
-                                    Match.withReturnType<typeof Recognition.Block.Encoded>(),
-                                    Match.discriminatorsExhaustive('type')({
-                                        text: ({ label, lines }) => ({ _tag: FURNITURE.has(label) ? 'Artifact' : 'Paragraph', lines: decodeLines(lines, rotation, skew) }),
-                                        heading: ({ level, lines }) => ({ _tag: 'Heading', level, lines: decodeLines(lines, rotation, skew) }),
-                                        code: ({ lines }) => ({ _tag: 'Code', lines: decodeLines(lines, rotation, skew) }),
-                                        figure: ({ lines }) => ({ _tag: 'Figure', lines: decodeLines(lines, rotation, skew) }),
-                                        table: ({ cells }) => ({ _tag: 'Table', cells: cells.map((cell) => ({ ...Struct.renameKeys(cell, { box: 'bounds' }), lines: decodeLines(cell.lines, rotation, skew) })) }),
-                                        formula: ({ latex, box, confidence }) => ({ _tag: 'Formula', latex: Option.some(latex), lines: decodeLines([[{ text: latex, box, confidence }]], rotation, skew) }),
-                                    }),
+                            );
+                            const { blocks, rotation, skew } = yield* Effect.tryPromise({ try: () => service.recognizeDocumentPage(Struct.pick(raster, ['data', 'width', 'height'])), catch: PdfError.from(ENGINE, 'page recognition') });
+                            return yield* decodeRecognition({
+                                ...Struct.omit(raster, ['data']),
+                                rotation,
+                                blocks: blocks.map(
+                                    Match.type<DocumentBlock>().pipe(
+                                        Match.withReturnType<typeof Recognition.Block.Encoded>(),
+                                        Match.discriminatorsExhaustive('type')({
+                                            text: ({ label, lines }) => ({ _tag: FURNITURE.has(label) ? 'Artifact' : 'Paragraph', lines: decodeLines(lines, rotation, skew) }),
+                                            heading: ({ level, lines }) => ({ _tag: 'Heading', level, lines: decodeLines(lines, rotation, skew) }),
+                                            code: ({ lines }) => ({ _tag: 'Code', lines: decodeLines(lines, rotation, skew) }),
+                                            figure: ({ lines }) => ({ _tag: 'Figure', lines: decodeLines(lines, rotation, skew) }),
+                                            table: ({ cells }) => ({ _tag: 'Table', cells: cells.map((cell) => ({ ...Struct.renameKeys(cell, { box: 'bounds' }), lines: decodeLines(cell.lines, rotation, skew) })) }),
+                                            formula: ({ latex, box, confidence }) => ({ _tag: 'Formula', latex: Option.some(latex), lines: decodeLines([[{ text: latex, box, confidence }]], rotation, skew) }),
+                                        }),
+                                    ),
                                 ),
-                            ),
-                        }).pipe(Effect.mapError(PdfError.from(ENGINE, 'page recognition')));
-                    }, Effect.scoped),
-                };
-            }),
-        );
-
-const PaddleEngine = { layer, layerWeb: layer(() => import('ppu-paddle-ocr/web')) } as const;
+                            }).pipe(Effect.mapError(PdfError.from(ENGINE, 'page recognition')));
+                        }, Effect.scoped),
+                    };
+                }),
+            ),
+} as const;
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

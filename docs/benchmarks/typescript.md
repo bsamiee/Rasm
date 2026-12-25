@@ -249,13 +249,13 @@ Each row names who waits, and the production change that turns it red in `wall_n
 |  [08]   | `rank new names`                            | Opening a command list                       | Second pass over the names                                      |
 |  [09]   | `rank names by word`, misspelling, initials | Each keystroke                               | Every item split into words per keystroke                       |
 |  [10]   | `Imposition.impose`                         | Person imposing a book                       | Page tree copied per page                                       |
-|  [11]   | `Assembly.merge`                            | Person merging a set                         | Document written twice                                          |
-|  [12]   | `Validation.validate`                       | Person checking a book                       | Engine run twice                                                |
-|  [13]   | `Text.pages`                                | Search over a drawing set                    | Page read twice                                                 |
-|  [14]   | `Inspection.inventory`                      | Preflight                                    | Page run once per kind of object                                |
+|  [11]   | `Document.assemble`                         | Person merging a set                         | Document written twice                                          |
+|  [12]   | `ConformanceReport.validate`                | Person checking a book                       | Engine run twice                                                |
+|  [13]   | `TextLayout.of`                             | Search over a drawing set                    | Page read twice                                                 |
+|  [14]   | `PageInventory.of`                          | Preflight                                    | Page run once per kind of object                                |
 |  [15]   | `Comparison.text`                           | Comparing two issues of a set                | Document read twice                                             |
 |  [16]   | `Comparison.pixels`                         | Same, by picture                             | Callback per sample in place of one per pixel                   |
-|  [17]   | `Structure.write`                           | Tagging a book                               | Parent tree rebuilt per element                                 |
+|  [17]   | `StructureElement.write`                    | Tagging a book                               | Parent tree rebuilt per element                                 |
 |  [18]   | `raster.to`, `lut.apply`                    | Export and grade of an image                 | Transform built per pixel                                       |
 |  [19]   | `transform.apply`                           | Press conversion of an image                 | Lookup table rebuilt per call                                   |
 |  [20]   | `Lut.of`, `profile.gamut`                   | Preview of a grade, gamut warning            | Node solved twice                                               |
