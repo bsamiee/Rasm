@@ -159,6 +159,17 @@ public struct WindowSnapshot: Identifiable, Hashable, Codable, Sendable {
     }
 }
 
+struct ManagedWindow: Equatable, Sendable {
+    var home: LogicalWorkspaceKey?
+    var isParked = false
+    var scratchpads: Set<String> = []
+    var history: WindowHistory?
+    var cycle = CycleProgress<String, WindowCommand, UUID>()
+    var awaitsReveal = false
+    var releaseFrame: CGRect?
+    var pendingEdge: Direction?
+}
+
 struct ZoneEditState: Equatable, Sendable {
     let surface: ZoneSurfaceKey
     let displayID: Display.ID
@@ -313,18 +324,11 @@ struct DesktopState: Equatable, Sendable {
     var pendingActivation: WorkspaceActivation?
     var layoutWorkspaces: [LogicalWorkspaceKey: LogicalWorkspace] = [:]
     var activeWorkspaceSlots: [ZoneSurfaceKey: Tagged<VirtualWorkspace, Int>] = [:]
-    var windowMembership: [WindowSnapshot.ID: LogicalWorkspaceKey] = [:]
-    var layoutParkedWindows: Set<WindowSnapshot.ID> = []
-    var histories: [WindowSnapshot.ID: WindowHistory] = [:]
-    var cycles: [WindowSnapshot.ID: CycleProgress<String, WindowCommand, UUID>] = [:]
     var stash: IdentifiedArrayOf<StashedWindow<WindowSnapshot.ID>> = []
-    var pendingStashReveals: Set<WindowSnapshot.ID> = []
-    var deferredUnstashFrames: [WindowSnapshot.ID: CGRect] = [:]
-    var deferredStashEdges: [WindowSnapshot.ID: Direction] = [:]
+    var managed: [WindowSnapshot.ID: ManagedWindow] = [:]
     var lastStashHoverTimestamp: Duration?
     var zoneTabs: [ZoneSlotKey: InZoneTabGroup] = [:]
     var consumedOneShotRuleIDs: Set<UUID> = []
-    var scratchpads: [String: WindowSnapshot.ID] = [:]
     var hover = HoveredWindow()
     var workspaceLayouts: [WorkspaceLayoutSnapshot.ID: WorkspaceLayoutSnapshot] = [:]
     var workspacePlacementRevision: UInt64 = 0
@@ -374,6 +378,23 @@ struct DesktopState: Equatable, Sendable {
 
     func surfaceKey(for display: Display) -> ZoneSurfaceKey { ZoneSurfaceKey(displayUUID: display.uuid, spaceID: activeSpaceByDisplay[display.uuid] ?? 0) }
 
+    // --- [MANAGEMENT]
+
+    var parkedWindows: Set<WindowSnapshot.ID> { Set(managed.filter { _, window in window.isParked }.keys) }
+
+    var releaseFrames: [WindowSnapshot.ID: CGRect] { managed.compactMapValues(\.releaseFrame) }
+
+    func isScratchpad(_ id: WindowSnapshot.ID) -> Bool { managed[id]?.scratchpads.isEmpty == false }
+
+    func scratchpad(named name: String) -> WindowSnapshot? { managed.first { _, window in window.scratchpads.contains(name) }.flatMap { id, _ in windows[id] } }
+
+    mutating func assignScratchpad(_ name: String, to id: WindowSnapshot.ID) {
+        managed.keys.forEach { other in managed[other]?.scratchpads.remove(name) }
+        managed[id, default: ManagedWindow()].scratchpads.insert(name)
+    }
+
+    mutating func forgetParking() { managed.keys.forEach { id in managed[id]?.isParked = false } }
+
     // --- [WINDOWS]
 
     var orderedWindows: [WindowSnapshot] { windows.values.sorted(by: Self.precedes) }
@@ -401,7 +422,7 @@ extension DesktopState {
     var timers: Set<DesktopTimer> {
         let motions = layoutWorkspaces.compactMap { key, workspace in workspace.stripMotion.map { motion in DesktopTimer.stripMotion(key, revision: motion.revision) } }
         let placement = pendingWorkspacePlacement.flatMap { plan in plan.hasPending ? DesktopTimer.placementExpiry(revision: plan.revision) : nil }
-        return Set(pendingStashReveals.map(DesktopTimer.stashReveal) + motions + [placement, hover.window.map(DesktopTimer.hoverFocus)].compactMap(\.self))
+        return Set(managed.filter { _, window in window.awaitsReveal }.keys.map(DesktopTimer.stashReveal) + motions + [placement, hover.window.map(DesktopTimer.hoverFocus)].compactMap(\.self))
     }
 
     mutating func endHiddenMotions() {

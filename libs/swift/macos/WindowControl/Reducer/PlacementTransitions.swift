@@ -34,8 +34,8 @@ extension DesktopState {
         case .cycle(let id, let steps, let reverseOnShift):
             resolveWindow(for: target).map { (window: WindowSnapshot) -> [DesktopEffect] in
                 let transition = cycling == .retainCurrent ? cycling : reverseOnShift && shiftHeld ? .reverse : cycling
-                let stepped = cycles[window.id, default: CycleProgress()].stepping(id, through: steps, transition: transition, origin: sequenceOrigin)
-                cycles[window.id] = stepped.progress
+                let stepped = managed[window.id, default: ManagedWindow()].cycle.stepping(id, through: steps, transition: transition, origin: sequenceOrigin)
+                managed[window.id, default: ManagedWindow()].cycle = stepped.progress
                 return stepped.step.map { step in execute(step, on: .window(id: window.id), shiftHeld: shiftHeld && !reverseOnShift, cycling: cycling == .retainCurrent ? cycling : .advance) } ?? []
             } ?? []
         case .tile(let command): tile(command, on: target)
@@ -93,7 +93,7 @@ extension DesktopState {
         case .zone, .zoneSpan: locate(target).flatMap { window, display in zoneSelection(placement, on: display).map { zoned in snap(window, into: zoned, on: display) } } ?? []
         case .undo:
             resolveWindow(for: target).map { (window: WindowSnapshot) -> [DesktopEffect] in
-                let frame = histories[window.id]?.undo()
+                let frame = managed[window.id]?.history?.undo()
                 return commitFrames(frame.map { frame in [window.id: frame] } ?? [:], history: .skip)
             } ?? []
         }
@@ -122,7 +122,7 @@ extension DesktopState {
         switch command {
         case .place(let placement): frame(of: placement, for: window, on: display)
         case .cycle(let id, let steps, _):
-            cycles[window.id, default: CycleProgress()].stepping(id, through: steps, transition: .retainCurrent).step.flatMap { step in frame(of: step, for: window, on: display) }
+            managed[window.id, default: ManagedWindow()].cycle.stepping(id, through: steps, transition: .retainCurrent).step.flatMap { step in frame(of: step, for: window, on: display) }
         case .paired(let primary, _): frame(of: primary, for: window, on: display)
         default: nil
         }
@@ -132,7 +132,7 @@ extension DesktopState {
         switch placement {
         case .frame, .grid, .initial: self.placement(of: placement, for: window, on: display)?.frame
         case .zone, .zoneSpan: zoneSelection(placement, on: display)?.frame
-        case .undo: histories[window.id]?.undoStack.last
+        case .undo: managed[window.id]?.history?.undoStack.last
         }
     }
 
@@ -140,7 +140,7 @@ extension DesktopState {
         switch placement {
         case .frame(let action, _): self.placement(of: action, for: window, on: display)
         case .grid(let cell): self.placement(of: .region(rect: cell.region), for: window, on: display)
-        case .initial: histories[window.id]?.initialFrame(in: display.usableBounds).map { frame in WindowPlacement(frame: frame, bounds: display.usableBounds) }
+        case .initial: managed[window.id]?.history?.initialFrame(in: display.usableBounds).map { frame in WindowPlacement(frame: frame, bounds: display.usableBounds) }
         case .zone, .zoneSpan, .undo: nil
         }
     }
@@ -148,7 +148,7 @@ extension DesktopState {
     func placement(of action: WindowAction, for window: WindowSnapshot, on display: Display) -> WindowPlacement? {
         let placed: WindowAction = action == .fill(avoiding: []) ? .fill(avoiding: neighbors(on: display, in: window.spaceID).filter { other in other.id != window.id }.map(\.frame)) : action
         return WindowPlacement(
-            placed, on: display, current: window.frame, initial: histories[window.id]?.initialFrame(in: display.usableBounds), padding: policy.padding, minimumSize: policy.minimumWindowSize)
+            placed, on: display, current: window.frame, initial: managed[window.id]?.history?.initialFrame(in: display.usableBounds), padding: policy.padding, minimumSize: policy.minimumWindowSize)
     }
 
     mutating func place(_ id: WindowSnapshot.ID, at placement: WindowPlacement, on display: Display, history: FrameHistoryPolicy = .record) -> [DesktopEffect] {
@@ -181,9 +181,10 @@ extension DesktopState {
         switch origin {
         case let origin? where origin != frame:
             let overlapped = origin == window.frame ? nil : displays.display(holding: origin, preferring: window.displayID)
-            let history = histories[window.id] ?? (source ?? overlapped ?? display(for: window)).map { display in WindowHistory(from: origin, in: display.usableBounds, depth: policy.undoDepth) }
-            histories[window.id] = history
-            histories[window.id]?.record(frame, after: origin)
+            let history =
+                managed[window.id]?.history ?? (source ?? overlapped ?? display(for: window)).map { display in WindowHistory(from: origin, in: display.usableBounds, depth: policy.undoDepth) }
+            managed[window.id, default: ManagedWindow()].history = history
+            managed[window.id]?.history?.record(frame, after: origin)
         case .some, nil: ()
         }
     }
@@ -207,11 +208,11 @@ extension DesktopState {
                 default: outcome?.applied
                 }
             let achieved = readBack.flatMap { $0.isFiniteNonEmpty ? $0 : nil }
-            let settledHistory = preceding.flatMap { window in previous.histories[window.id] }
-            switch histories[id] {
+            let settledHistory = preceding.flatMap { window in previous.managed[window.id]?.history }
+            switch managed[id]?.history {
             case var pending? where pending != settledHistory && pending.appliedFrame == request.targetFrame:
                 pending.appliedFrame = achieved ?? pending.appliedFrame
-                histories[id] = achieved == nil || achieved == prior?.frame ? settledHistory : pending
+                managed[id, default: ManagedWindow()].history = achieved == nil || achieved == prior?.frame ? settledHistory : pending
             case .some, nil: ()
             }
             switch (achieved, prior) {
@@ -224,7 +225,7 @@ extension DesktopState {
             }
             switch (interactionMode, prior, previous.interactionMode[case: \.dragging]) {
             case (.dragging(let session), _, _): interactionMode = .dragging(session.observing(frame: achieved, previous: prior?.frame, insteadOf: request.targetFrame, for: id))
-            case (.idle, let before?, let drag?) where drag.split == nil && histories[id] == previous.histories[id]:
+            case (.idle, let before?, let drag?) where drag.split == nil && managed[id]?.history == previous.managed[id]?.history:
                 saveFrameHistory(achieved ?? before.frame, after: drag.origins[id], for: before, on: drag.sourceDisplay)
             default: ()
             }
@@ -234,9 +235,9 @@ extension DesktopState {
             switch preceding {
             case .some where !accepted:
                 stash[id: id] = previous.stash[id: id]
-                deferredUnstashFrames[id] = previous.deferredUnstashFrames[id]
-                deferredStashEdges[id] = previous.deferredStashEdges[id]
-                pendingStashReveals.remove(id)
+                managed[id, default: ManagedWindow()].releaseFrame = previous.managed[id]?.releaseFrame
+                managed[id, default: ManagedWindow()].pendingEdge = previous.managed[id]?.pendingEdge
+                managed[id]?.awaitsReveal = false
             default: ()
             }
             return refusal

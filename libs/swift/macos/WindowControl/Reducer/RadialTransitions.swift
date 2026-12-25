@@ -54,12 +54,12 @@ extension DesktopState {
         switch (interactionMode[case: \.radial], resolveWindow(for: .focused)) {
         case (let radial?, let window?):
             radialCommand(radial).flatMap(Self.radialCycle).map { (id: String, steps: [WindowCommand]) -> [DesktopEffect] in
-                let progress = cycles[window.id, default: CycleProgress()]
+                let progress = managed[window.id, default: ManagedWindow()].cycle
                 let (stepped, next) =
                     radial.ringIndex == 0
                     ? (progress.stepping(id, through: steps, transition: .resumeCurrent).progress.stepping(id, through: steps).progress, radial)
                     : (progress, radial.steering(rings: 1, metrics: policy.radialMetrics))
-                cycles[window.id] = stepped
+                managed[window.id, default: ManagedWindow()].cycle = stepped
                 return showRadial(next)
             } ?? []
         case (nil, _), (_, nil): []
@@ -91,7 +91,7 @@ extension DesktopState {
         let selection = command.map { command in
             let selected = Self.radialStep(command, ring: radial.ringIndex)
             let cycling = Self.radialCycle(selected).flatMap { id, steps in
-                target.flatMap { window, _ in cycles[window.id, default: CycleProgress()].stepping(id, through: steps, transition: .retainCurrent).step }
+                target.flatMap { window, _ in managed[window.id, default: ManagedWindow()].cycle.stepping(id, through: steps, transition: .retainCurrent).step }
             }
             return cycling ?? selected
         }

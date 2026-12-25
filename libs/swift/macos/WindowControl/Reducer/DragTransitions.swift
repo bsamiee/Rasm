@@ -177,14 +177,14 @@ extension DesktopState {
     private mutating func beginDrag(_ event: DragHoverEvent) -> [DesktopEffect] {
         windows[event.grip.windowID].flatMap { window in
             let sameWindow = event.nativeResize.map { native in native.id == window.id.rawValue && native.ownerPID == window.pid && native.bounds.isFiniteNonEmpty } ?? true
-            return isProjectedVisible(window) && !layoutParkedWindows.contains(window.id) && sameWindow ? window : nil
+            return isProjectedVisible(window) && managed[window.id]?.isParked != true && sameWindow ? window : nil
         }.map { (window: WindowSnapshot) -> [DesktopEffect] in
             let teardown = exitInteractionMode()
             let source = display(for: window)
             let restored: WindowPlacement? =
                 switch (event.grip.kind, source) {
                 case (.move, let display?) where policy.restoreWindowFrameOnDrag:
-                    histories[window.id]?.initialFrame(in: display.usableBounds).map { frame in
+                    managed[window.id]?.history?.initialFrame(in: display.usableBounds).map { frame in
                         let grip = window.frame.width > 0 ? min(max((event.cursor.x - window.frame.minX) / window.frame.width, 0), 1) : 0.5
                         let target = CGRect(
                             x: event.cursor.x - frame.width * grip, y: event.cursor.y - min(max(0, event.cursor.y - window.frame.minY), frame.height), width: frame.width, height: frame.height)
@@ -311,7 +311,7 @@ extension DesktopState {
     private func cooperativeFrames(around anchor: WindowSnapshot, origin: CGRect? = nil) -> [WindowSnapshot.ID: CGRect] {
         let home = workspaceKey(for: anchor)
         let shown = home.flatMap { projection(for: $0) }
-        let hidden = layoutParkedWindows.union(shown?.temporarilyParked ?? []).union(shown?.nativeTabs ?? [])
+        let hidden = parkedWindows.union(shown?.temporarilyParked ?? []).union(shown?.nativeTabs ?? [])
         return Dictionary(
             uniqueKeysWithValues: windows.values.compactMap { window in
                 let eligible =

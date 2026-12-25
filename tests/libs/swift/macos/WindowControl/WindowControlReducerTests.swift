@@ -55,7 +55,7 @@ struct WindowControlReducerTests {
 
         _ = state.reduce(.input(.keyChord(shortcut)))
         expectNoDifference(state.windows[7]?.frame, CGRect(x: 0, y: 40, width: 960, height: 1_040))
-        expectNoDifference(state.cycles[7]?.cursors["halves"]?.origin, originID)
+        expectNoDifference(state.managed[7, default: ManagedWindow()].cycle.cursors["halves"]?.origin, originID)
 
         _ = state.reduce(.execute(command: cycle))
         expectNoDifference(state.windows[7]?.frame, CGRect(x: 960, y: 40, width: 960, height: 1_040))
@@ -157,15 +157,15 @@ struct WindowControlReducerTests {
         _ = state.reduce(.input(.dragHover(DesktopFixtures.hover(1, at: CGPoint(x: 1_100, y: 650), phase: .changed, kind: edges, isModifierDrag: true))))
         expectNoDifference(state.windows[1]?.frame, CGRect(x: 0, y: 40, width: 1_100, height: 610))
         expectNoDifference(state.windows[4]?.frame, CGRect(x: 1_100, y: 650, width: 820, height: 430))
-        #expect(state.histories.isEmpty)
+        #expect(state.managed.values.compactMap(\.history).isEmpty)
 
         _ = state.reduce(.input(.dragHover(DesktopFixtures.hover(1, at: CGPoint(x: 1_020, y: 620), phase: .ended, kind: edges, isModifierDrag: true))))
         expectNoDifference(state.windows[1]?.frame, CGRect(x: 0, y: 40, width: 1_020, height: 580))
         expectNoDifference(state.windows[2]?.frame, CGRect(x: 1_020, y: 40, width: 900, height: 520))
         expectNoDifference(state.windows[3]?.frame, CGRect(x: 0, y: 620, width: 960, height: 460))
         expectNoDifference(state.windows[4]?.frame, CGRect(x: 1_020, y: 620, width: 900, height: 460))
-        expectNoDifference(state.histories[1]?.undoStack, [upperLeft.frame])
-        expectNoDifference(state.histories[4]?.undoStack, [lowerRight.frame])
+        expectNoDifference(state.managed[1]?.history?.undoStack, [upperLeft.frame])
+        expectNoDifference(state.managed[4]?.history?.undoStack, [lowerRight.frame])
         expectNoDifference(state.interactionMode, .idle)
     }
 
@@ -212,8 +212,8 @@ struct WindowControlReducerTests {
         policy.makeDraggedWindowTransparent = true
         policy.restoreWindowFrameOnDrag = true
         var state = DesktopFixtures.makeState(windows: [DesktopFixtures.makeWindow(id: 15, frame: CGRect(x: 0, y: 40, width: 960, height: 1_040), opacity: 0.85)], policy: policy)
-        state.histories[15] = WindowHistory(from: CGRect(x: 100, y: 120, width: 600, height: 500), in: DesktopFixtures.primaryDisplay.usableBounds)
-        state.histories[15]?.record(CGRect(x: 0, y: 40, width: 960, height: 1_040))
+        state.managed[15, default: ManagedWindow()].history = WindowHistory(from: CGRect(x: 100, y: 120, width: 600, height: 500), in: DesktopFixtures.primaryDisplay.usableBounds)
+        state.managed[15]?.history?.record(CGRect(x: 0, y: 40, width: 960, height: 1_040))
         state.zones = state.zones.registering(threeCols).assigning(threeCols.id, to: surface)
 
         let beginEffects = state.reduce(.input(.dragHover(DesktopFixtures.hover(15, at: CGPoint(x: 200, y: 300), phase: .began, multiZoneSpanningRequested: true))))

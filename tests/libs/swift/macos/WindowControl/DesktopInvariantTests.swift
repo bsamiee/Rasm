@@ -25,8 +25,8 @@ private struct Screen {
         desktop.reduce(event).forEach { effect in
             switch effect {
             case .setWindowAlpha(let id, let alpha): opacity[id] = alpha
-            case .parkWindow(let id, _, _): desktop.layoutParkedWindows.insert(id)
-            case .unparkWindow(let id, _): desktop.layoutParkedWindows.remove(id)
+            case .parkWindow(let id, _, _): desktop.managed[id, default: ManagedWindow()].isParked = true
+            case .unparkWindow(let id, _): desktop.managed[id]?.isParked = false
             default: ()
             }
         }
@@ -35,10 +35,9 @@ private struct Screen {
     var strays: Set<WindowSnapshot.ID> {
         let layouts = desktop.layoutWorkspaces.values.flatMap { workspace in [workspace.layout] + workspace.undo + workspace.redo }
         let tiled = layouts.flatMap { layout in Set(layout.strip.columns.flatMap(\.members)).union(layout.tiling.states.keys).union(layout.tiling.root?.windowIDs ?? []) }
-        let single = desktop.windowMembership.keys.map(\.self) + desktop.layoutParkedWindows + desktop.histories.keys + desktop.cycles.keys + desktop.stash.ids + desktop.pendingStashReveals
-        let deferred = desktop.deferredUnstashFrames.keys.map(\.self) + desktop.deferredStashEdges.keys + desktop.zoneTabs.values.flatMap(\.windowIDs) + desktop.scratchpads.values
+        let held = desktop.managed.keys.map(\.self) + desktop.stash.ids + desktop.zoneTabs.values.flatMap(\.windowIDs)
         let focused = [desktop.focusedWindowID].compactMap(\.self) + desktop.layoutWorkspaces.values.compactMap(\.focused)
-        return Set(tiled + single + deferred + focused).subtracting(desktop.windows.keys)
+        return Set(tiled + held + focused).subtracting(desktop.windows.keys)
     }
 }
 
@@ -137,7 +136,7 @@ private func event(_ code: Int, _ value: Int) -> DesktopEvent {
             input: Self.actions,
             perform: { actions in
                 play(actions) { screen, _ in
-                    let hidden = screen.desktop.layoutParkedWindows.filter { id in screen.desktop.windows[id].map { window in screen.desktop.isProjectedVisible(window) } == true }
+                    let hidden = screen.desktop.parkedWindows.filter { id in screen.desktop.windows[id].map { window in screen.desktop.isProjectedVisible(window) } == true }
                     expectNoDifference(hidden, [])
                 }
             }, sourceLocation: #Testing::sourceLocation)

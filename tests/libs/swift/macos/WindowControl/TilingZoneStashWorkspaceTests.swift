@@ -127,8 +127,8 @@ struct TilingZoneStashWorkspaceTests {
         #expect(!secondEffects.contains(.setWindowAlpha(windowID: 11, alpha: 0.85)))
 
         let termEffects = state.reduce(.windowObserved(DesktopFixtures.makeWindow(id: 12, bundleID: "com.example.Term")))
-        expectNoDifference(state.scratchpads["term"], 12)
-        expectNoDifference(state.windowMembership[12]?.slot, 2)
+        expectNoDifference(state.scratchpad(named: "term")?.id, 12)
+        expectNoDifference(state.managed[12]?.home?.slot, 2)
         expectNoDifference(termEffects.compactMap { effect in effect[case: \.parkWindow]?.windowID }, [12])
 
         let showScratchEffects = state.reduce(.execute(command: .workspace(.toggleScratchpad(name: "term"))))
@@ -159,8 +159,7 @@ struct TilingZoneStashWorkspaceTests {
         var state = DesktopFixtures.makeState(windows: [regular, sticky, targetWin])
         let source = try #require(state.workspaceKey(for: 10, slot: 1))
         let destination = try #require(state.workspaceKey(for: 10, slot: 2))
-        state.windowMembership = [1: source, 2: source, 3: destination]
-        state.layoutParkedWindows = [3]
+        state.managed = [1: ManagedWindow(home: source), 2: ManagedWindow(home: source), 3: ManagedWindow(home: destination, isParked: true)]
 
         let effects = state.reduce(.execute(command: .workspace(.switchTo(slot: 2))))
         expectNoDifference(state.activeWorkspace?.slot, 2)
@@ -231,11 +230,11 @@ struct TilingZoneStashWorkspaceTests {
         state.activeSpaceByDisplay[DesktopFixtures.primaryUUID] = 99
         let deferredUnstash = state.reduce(.execute(command: .unstash(edge: .left)))
         #expect(deferredUnstash.isEmpty)
-        expectNoDifference(state.deferredUnstashFrames[40], initialFrame)
+        expectNoDifference(state.managed[40]?.releaseFrame, initialFrame)
 
         state.activeSpaceByDisplay[DesktopFixtures.primaryUUID] = 10
         let restoredOnSpace = state.reduce(.windowServer(.activeSpaceChanged))
-        #expect(state.deferredUnstashFrames.isEmpty)
+        #expect(state.releaseFrames.isEmpty)
         expectNoDifference(state.windows[40]?.frame, initialFrame)
         #expect(restoredOnSpace.contains(.writeFrames([FrameWriteRequest(windowID: 40, pid: 400, targetFrame: initialFrame)])))
 

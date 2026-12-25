@@ -161,7 +161,7 @@ extension DesktopState {
             }
         return link.map { link in
             switch link.command {
-            case .cycle(let id, _, _): focusedWindowID.flatMap { window in cycles[window]?.cursors[id]?.step } ?? link.command
+            case .cycle(let id, _, _): focusedWindowID.flatMap { window in managed[window, default: ManagedWindow()].cycle.cursors[id]?.step } ?? link.command
             default: link.command
             }
         }

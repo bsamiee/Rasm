@@ -145,7 +145,7 @@ extension DesktopState {
         }
     }
 
-    private func isSetAside(_ window: WindowSnapshot) -> Bool { scratchpads.values.contains(window.id) || stash[id: window.id] != nil }
+    private func isSetAside(_ window: WindowSnapshot) -> Bool { isScratchpad(window.id) || stash[id: window.id] != nil }
 
     private mutating func revealSwitcherWindow(_ window: WindowSnapshot, in key: LogicalWorkspaceKey?) -> [DesktopEffect] {
         windows[window.id]?.isHidden = false
@@ -156,7 +156,7 @@ extension DesktopState {
             tabs.forEach { slot, group in zoneTabs[slot] = group.adding(window.id) }
             return activateWorkspace(key, selecting: window.id)
         }
-            ?? (revealStash([(window.id, .revealed)]) + (layoutParkedWindows.contains(window.id) ? [.unparkWindow(windowID: window.id, targetSpaceID: key?.surface.spaceID ?? activeSpaceID)] : [])
+            ?? (revealStash([(window.id, .revealed)]) + (managed[window.id]?.isParked == true ? [.unparkWindow(windowID: window.id, targetSpaceID: key?.surface.spaceID ?? activeSpaceID)] : [])
                 + focus(window.id))
     }
 }

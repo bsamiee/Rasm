@@ -251,7 +251,7 @@ public actor WindowController: Service {
         }
         session.connection.accessibility.shutdown()
         self.session = nil
-        state.layoutParkedWindows.removeAll()
+        state.forgetParking()
         switch WindowControlError([outcome, remapping] + restoration) {
         case let failure?: throw failure
         case nil: ()
@@ -422,12 +422,12 @@ public actor WindowController: Service {
         switch state.windows[id] {
         case let window? where window.pid == record.ownerPID:
             switch id {
-            case _ where state.layoutParkedWindows.contains(id):
+            case _ where state.managed[id]?.isParked == true:
                 try await perform(.unparkWindow(windowID: id, targetSpaceID: window.spaceID), in: state)
-                state.layoutParkedWindows.remove(id)
+                state.managed[id]?.isParked = false
             default: ()
             }
-            switch state.stash[id: id]?.restoredFrame ?? state.deferredUnstashFrames[id] {
+            switch state.stash[id: id]?.restoredFrame ?? state.managed[id]?.releaseFrame {
             case let frame? where frame != window.frame:
                 let request = FrameWriteRequest(windowID: record.id, pid: window.pid, targetFrame: frame)
                 var next = state
@@ -957,7 +957,7 @@ public actor WindowController: Service {
                 case .focusWindow(let id, let pid, _, _):
                     focusAccepted = false
                     switch next.windows[id] {
-                    case let window? where window.pid == pid && !next.layoutParkedWindows.contains(id) && window.nativeMembershipConfirmed:
+                    case let window? where window.pid == pid && next.managed[id]?.isParked != true && window.nativeMembershipConfirmed:
                         try await perform(effect, in: next)
                         next.focusedWindowID = id
                         next.frontmostPID = pid == ownPID ? next.frontmostPID : pid
@@ -1035,11 +1035,11 @@ public actor WindowController: Service {
         do throws(WindowControlError) {
             try await required.async.forEach { effect async throws(WindowControlError) in
                 switch effect {
-                case .parkWindow(let id, _, _) where !next.layoutParkedWindows.contains(id):
-                    next.layoutParkedWindows.insert(id)
+                case .parkWindow(let id, _, _) where next.managed[id]?.isParked != true:
+                    next.managed[id, default: ManagedWindow()].isParked = true
                     undo.append((id, .unparkWindow(windowID: id, targetSpaceID: state.windows[id]?.spaceID)))
-                case .unparkWindow(let id, _) where next.layoutParkedWindows.contains(id):
-                    next.layoutParkedWindows.remove(id)
+                case .unparkWindow(let id, _) where next.managed[id]?.isParked == true:
+                    next.managed[id]?.isParked = false
                     (state.windows[id] ?? next.windows[id]).map { window in undo.append((id, state.parking(window))) }
                 case .persistWorkspaceLayout(let layout): undo.append((nil, state.workspaceLayouts[layout.id].map(DesktopEffect.persistWorkspaceLayout) ?? .deleteWorkspaceLayout(id: layout.id)))
                 case .deleteWorkspaceLayout(let id): state.workspaceLayouts[id].map { layout in undo.append((nil, .persistWorkspaceLayout(layout))) }
@@ -1135,7 +1135,7 @@ public actor WindowController: Service {
     private func write(
         _ requests: [FrameWriteRequest], motion: WindowMotion, policy: FrameWritePolicy, from previous: DesktopState, into next: inout DesktopState
     ) async throws(WindowControlError) -> [CGWindowID: FrameWriteOutcome] {
-        let active = requests.filter { !next.layoutParkedWindows.contains(.init(rawValue: $0.windowID)) }
+        let active = requests.filter { next.managed[.init(rawValue: $0.windowID)]?.isParked != true }
         let receipt: (writes: [CGWindowID: FrameWriteOutcome], failures: [WindowServerError])
         switch (effects, active) {
         case (_, []): receipt = ([:], [])
@@ -1155,7 +1155,7 @@ public actor WindowController: Service {
         let transfers = Set(
             active.compactMap { request -> CGWindowID? in
                 let id = WindowSnapshot.ID(rawValue: request.windowID)
-                let source = previous.windowMembership[id]?.surface ?? previous.windows[id].flatMap(previous.workspaceSurface(for:))
+                let source = previous.managed[id]?.home?.surface ?? previous.windows[id].flatMap(previous.workspaceSurface(for:))
                 let target = next.windows[id].flatMap(next.workspaceSurface(for:))
                 return source != nil && source != target && next.stash[id: id] == nil ? request.windowID : nil
             })
