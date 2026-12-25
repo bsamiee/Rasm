@@ -246,8 +246,8 @@ struct ServerAndSpaceTests {
 
     // --- [SPACES]
 
-    @Test(.temporaryDirectory) func reparkWhileAnotherWindowStillUsesTheSpace() throws {
-        let directory = try #require(TemporaryDirectory.current)
+    @Test(.temporaryFolder) func reparkWhileAnotherWindowStillUsesTheSpace() throws {
+        let directory = try TemporaryFolder.current.url
         let client = TestSpaceState()
         let display = CGRect(x: 0, y: 0, width: 1440, height: 900)
         let frame = display.insetBy(dx: 100, dy: 100)
@@ -269,8 +269,8 @@ struct ServerAndSpaceTests {
         expectNoDifference(client.state.withLock(\.destroyedSpaces), [900])
     }
 
-    @Test(.temporaryDirectory) func failedParkingReleasesTheEmptySpaceWithoutMovingTheOriginalWindow() throws {
-        let directory = try #require(TemporaryDirectory.current)
+    @Test(.temporaryFolder) func failedParkingReleasesTheEmptySpaceWithoutMovingTheOriginalWindow() throws {
+        let directory = try TemporaryFolder.current.url
         let client = TestSpaceState()
         let display = CGRect(x: 0, y: 0, width: 1440, height: 900)
         client.state.withLock { state in
@@ -285,8 +285,8 @@ struct ServerAndSpaceTests {
         expectNoDifference(client.state.withLock(\.destroyedSpaces), [900])
     }
 
-    @Test(.temporaryDirectory) func recoversParkingJournalAndRestoresOffscreenFallback() throws {
-        let dir = try #require(TemporaryDirectory.current)
+    @Test(.temporaryFolder) func recoversParkingJournalAndRestoresOffscreenFallback() throws {
+        let dir = try TemporaryFolder.current.url
         let spaceDouble = TestSpaceState()
         let journalURL = dir.appending(component: "spaces-journal.json")
         let stateDirectory = FilePath(dir.path(percentEncoded: false))

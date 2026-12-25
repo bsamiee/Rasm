@@ -4,6 +4,7 @@ internal import CoreMedia
 internal import CoreVideo
 internal import CustomDump
 internal import Encoding
+internal import Fixtures
 internal import Foundation
 internal import IOSurface
 internal import Rendering
@@ -54,8 +55,8 @@ private final class TestCaptureState: Sendable {
 
 struct CaptureTests {
     @Test func captureServicePrefersScreenCaptureKitFallsBackToBackingStoreAndUnionsChildSheets() async throws {
-        let transparent = try CGImage.bitmap(width: 16, height: 16)
-        let visible = try CGImage.bitmap(width: 16, height: 16, fill: CGColor(srgbRed: 0.2, green: 0.6, blue: 0.9, alpha: 1))
+        let transparent = try CGImage.drawn(width: 16, height: 16)
+        let visible = try CGImage.drawn(width: 16, height: 16, fill: CGColor(srgbRed: 0.2, green: 0.6, blue: 0.9, alpha: 1))
 
         let windows = [
             WindowRecord(id: 10, ownerPID: 50, bounds: CGRect(x: 100, y: 100, width: 600, height: 400)),
@@ -94,9 +95,9 @@ struct CaptureTests {
     }
 
     @Test func capturePreservesChildStackingAndQuartzCoordinates() async throws {
-        let rootImage = try CGImage.bitmap(width: 200, height: 100, fill: CGColor(srgbRed: 1, green: 0, blue: 0, alpha: 1))
-        let childImage = try CGImage.bitmap(width: 50, height: 40, fill: CGColor(srgbRed: 0, green: 0, blue: 1, alpha: 1))
-        let behind = try CGImage.bitmap(width: 40, height: 40, fill: CGColor(srgbRed: 0, green: 1, blue: 0, alpha: 1))
+        let rootImage = try CGImage.drawn(width: 200, height: 100, fill: CGColor(srgbRed: 1, green: 0, blue: 0, alpha: 1))
+        let childImage = try CGImage.drawn(width: 50, height: 40, fill: CGColor(srgbRed: 0, green: 0, blue: 1, alpha: 1))
+        let behind = try CGImage.drawn(width: 40, height: 40, fill: CGColor(srgbRed: 0, green: 1, blue: 0, alpha: 1))
 
         let windows = [
             WindowRecord(id: 11, ownerPID: 50, bounds: CGRect(x: 150, y: 60, width: 100, height: 80), parentID: 10),
@@ -112,7 +113,7 @@ struct CaptureTests {
         let captured = try await service.captureWindow(10)
         expectNoDifference(captured.bounds, CGRect(x: 0, y: 0, width: 250, height: 140))
         try #require(captured.image.width == 250 && captured.image.height == 140)
-        let pixels = try captured.image.premultipliedRGBA8(in: CGColorSpace.sRGB)
+        let pixels = try Raster(captured.image)
         expectNoDifference(pixels[175, 80], SIMD4(0, 0, 255, 255))
         expectNoDifference(pixels[135, 80], SIMD4(0, 255, 0, 255))
         expectNoDifference(pixels[175, 20], SIMD4(255, 0, 0, 255))
@@ -140,13 +141,13 @@ struct CaptureTests {
         #expect(copied !== own)
         expectNoDifference(detached.bounds, frame.bounds)
         let (before, after) = (try #require(CIContext().createCGImage(frame.image, from: frame.image.extent)), try #require(CIContext().createCGImage(detached.image, from: detached.image.extent)))
-        expectNoDifference(try after.premultipliedRGBA8(in: CGColorSpace.sRGB)[3, 2], try before.premultipliedRGBA8(in: CGColorSpace.sRGB)[3, 2])
+        expectNoDifference(try Raster(after)[3, 2], try Raster(before)[3, 2])
     }
 
     @Test func wallpaperPaletteExpiresAtItsMaximumAge() async throws {
-        let wallpaper = try CGImage.bitmap(width: 32, height: 32, fill: CGColor(srgbRed: 0.1, green: 0.4, blue: 0.9, alpha: 1))
+        let wallpaper = try CGImage.drawn(width: 32, height: 32, fill: CGColor(srgbRed: 0.1, green: 0.4, blue: 0.9, alpha: 1))
         let captureCount = Mutex(0)
-        let clock = ScheduledClock()
+        let clock = HeldClock()
         let maximumAge = Duration.seconds(2)
         let service = WallpaperPaletteService(
             currentInstant: { clock.now },

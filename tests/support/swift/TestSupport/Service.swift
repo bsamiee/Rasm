@@ -1,13 +1,13 @@
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public struct ServiceEndedEarly: Error { public init() {} }
+public struct ServiceEndedEarly: Error {}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public func withService<Ready: Sendable, Output>(
-    _ run: @escaping @Sendable (_ ready: @escaping @Sendable (Ready) -> Void) async throws -> Void, _ body: (Ready) async throws -> Output
+public func withService<Ready: Sendable, Output: Sendable>(
+    _ run: @escaping @Sendable (_ ready: @escaping @Sendable (Ready) -> Void) async throws -> Void, _ body: @escaping @Sendable (Ready) async throws -> Output
 ) async throws -> Output {
-    try await withThrowingTaskGroup(of: Void.self) { group in
+    try await withThrowingTaskGroup(of: Output?.self) { group in
         let (readiness, signal) = AsyncThrowingStream<Ready, any Error>.makeStream()
         group.addTask {
             do { try await run { value in signal.yield(value) } } catch {
@@ -15,16 +15,21 @@ public func withService<Ready: Sendable, Output>(
                 throw error
             }
             signal.finish(throwing: ServiceEndedEarly())
+            return nil
         }
-        let outcome = await Result {
+        group.addTask {
             var ready = readiness.makeAsyncIterator()
-            return switch try await ready.next(isolation: #isolation) {
+            return switch try await ready.next() {
             case let value?: try await body(value)
             case nil: throw CancellationError()
             }
         }
+        let output = try await group.compactMap(\.self).first { _ in true }
         group.cancelAll()
         do { try await group.waitForAll() } catch is CancellationError {}
-        return try outcome.get()
+        return switch output {
+        case let output?: output
+        case nil: throw CancellationError()
+        }
     }
 }

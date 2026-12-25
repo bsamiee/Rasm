@@ -6,7 +6,7 @@ internal import Testing
 // --- [TESTS] ---------------------------------------------------------------------------
 
 @Suite(.timeLimit(.minutes(1))) struct LinePeerTests {
-    private func answering(_ first: String, _ last: String, _ body: (inout LinePeer) async throws -> Void) async throws {
+    private func answering(_ first: String, _ last: String, _ body: @escaping @Sendable (inout LinePeer) async throws -> Void) async throws {
         try await withService { ready in
             let listener = try NetworkListener { TCP() }
             listener.onStateUpdate { listener, state in

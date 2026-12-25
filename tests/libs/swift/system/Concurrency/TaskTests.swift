@@ -60,7 +60,7 @@ private func endless(_ value: Int, ended: Deferred<Int, Never>) -> @Sendable () 
     }
 
     @Test(arguments: [(Duration.seconds(4), 1), (.seconds(5), nil)] as [(Duration, Int?)]) func answersWithWorkFinishedBeforeTheDeadline(spent: Duration, expected: Int?) async {
-        let clock = ScheduledClock { _ in try await Task.waitForCancellation() }
+        let clock = HeldClock { _ in _ = await AsyncStream<Void>.makeStream().stream.first { _ in true } }
         let value = await Task.withDeadline(clock.now.advanced(by: .seconds(5)), clock: clock) {
             clock.advance(by: spent)
             return 1

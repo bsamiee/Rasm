@@ -2,6 +2,7 @@ internal import CoreGraphics
 internal import CoreImage
 internal import CoreImage.CIFilterBuiltins
 internal import CustomDump
+internal import Fixtures
 internal import Foundation
 internal import Rendering
 internal import TestSupport
@@ -106,8 +107,13 @@ struct ImagingUnitTests {
         #expect(throws: RenderingError.unmet(.capacity(maxTileBytes + 1, limit: maxTileBytes))) { _ = try snapshot.applying([originTile: .replace(oversized)]) }
     }
 
-    @Test(.temporaryDirectory) func decodesThumbnailsAndReadsPropertiesWithoutFullDecode() async throws {
-        let sourceImage = try CGImage.grayscaleBands(8, width: 256, height: 256, colorSpace: CGColorSpace.displayP3)
+    @Test(.temporaryFolder) func decodesThumbnailsAndReadsPropertiesWithoutFullDecode() async throws {
+        let sourceImage = try CGImage.drawn(width: 256, height: 256, space: CGColorSpace.displayP3) { context in
+            (0..<8).forEach { band in
+                context.setFillColor(gray: CGFloat(band) / 7, alpha: 1)
+                context.fill(CGRect(x: 0, y: band * 32, width: 256, height: 32))
+            }
+        }
         let pngData = try sourceImage.encodedData(as: .png)
 
         let dataSource = ImageThumbnail.data(pngData)
@@ -118,7 +124,7 @@ struct ImagingUnitTests {
         let thumbnail = try await dataSource.decode(maximumPixelDimension: 64)
         expectNoDifference(max(thumbnail.width, thumbnail.height), 64)
 
-        let directory = try #require(TemporaryDirectory.current)
+        let directory = try TemporaryFolder.current.url
         let url = directory.appending(path: "bands.png")
         try pngData.write(to: url)
         let fileSource = ImageThumbnail.file(url)

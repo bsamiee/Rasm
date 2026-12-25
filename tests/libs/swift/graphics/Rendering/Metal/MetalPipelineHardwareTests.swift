@@ -46,9 +46,9 @@ private func rectangleSegments(x: Float, y: Float, width: Float, height: Float) 
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-@Suite(.metal4, .serialized) struct MetalPipelineHardwareTests {
+@Suite(.gpu, .serialized) struct MetalPipelineHardwareTests {
     @Test func reflectsEveryVectorResolveBufferAtItsShaderIndex() async throws {
-        let device = try MetalDevice.current
+        let device = try GPU.current.device
         let library = try PipelineLibrary.loadEffectsLibrary(device: device)
         let pipelineLibrary = try PipelineLibrary(device: device, library: library)
 
@@ -63,49 +63,8 @@ private func rectangleSegments(x: Float, y: Float, width: Float, height: Float) 
         try vectorResolve.expectBuffer(VectorClipRecord.self, at: 6, fields: [\.bounds, \.pointOffset, \.quadCount, \.opacity, \.fillRule])
     }
 
-    @Test func readsCroppedTexelsFromSelectedMipLevel() throws {
-        let device = try MetalDevice.current
-        let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm, width: 9, height: 7, mipmapped: true)
-        descriptor.storageMode = .shared
-        let texture = try #require(device.makeTexture(descriptor: descriptor))
-        let mip = MTLRegionMake2D(0, 0, 4, 3)
-        let pixels = (1...12).map { SIMD4<UInt8>(UInt8($0), 17, 29, 255) }
-        pixels.withUnsafeBytes { bytes in unsafe texture.replace(region: mip, mipmapLevel: 1, withBytes: bytes.baseAddress.unsafelyUnwrapped, bytesPerRow: 16) }
-
-        expectNoDifference(try texture.texels(mipmapLevel: 1), pixels)
-        let crop = MTLRegionMake2D(1, 1, 2, 2)
-        let cropped = try texture.texels(in: crop, mipmapLevel: 1)
-        expectNoDifference(cropped.map(\.x), [6, 7, 10, 11])
-        expectNoDifference(try texture.texel(2, 2, mipmapLevel: 1), SIMD4<UInt8>(11, 17, 29, 255))
-    }
-
-    @Test func rejectsCoordinatesOutsideTheSelectedMip() throws {
-        let device = try MetalDevice.current
-        let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm, width: 9, height: 7, mipmapped: true)
-        descriptor.storageMode = .shared
-        let texture = try #require(device.makeTexture(descriptor: descriptor))
-        #expect(throws: TextureFixtureError.self) { try texture.texel(4, 2, mipmapLevel: 1) }
-        #expect(throws: TextureFixtureError.self) { try texture.texels(in: MTLRegionMake2D(1, 1, .max, 1), mipmapLevel: 1) }
-        #expect(throws: TextureFixtureError.self) { try texture.texels(mipmapLevel: texture.mipmapLevelCount) }
-    }
-
-    @Test func rejectsTypesWithACompatibleByteCountAndWrongChannels() throws {
-        let device = try MetalDevice.current
-        let texture = try device.makeTexture(width: 1, height: 1) { _, _ in SIMD4<UInt8>(7, 132, 240, 255) }
-        #expect(throws: TextureFixtureError.self) { try texture.texels(as: SIMD2<UInt16>.self) }
-        #expect(throws: TextureFixtureError.self) { try device.makeTexture(width: 1, height: 1, pixelFormat: .r32Float) { _, _ in UInt32(0x3F80_0000) } }
-    }
-
-    @Test func roundTripsSingleChannelIntegerTexels() throws {
-        let device = try MetalDevice.current
-        let expected: [UInt16] = [5, .max, 0x8101, 23, 0x1111, 0]
-        let texture = try device.makeTexture(width: 3, height: 2, pixelFormat: .r16Uint) { x, y in expected[y * 3 + x] }
-        expectNoDifference(try texture.texels(as: UInt16.self), expected)
-        expectNoDifference(try texture.texel(1, 1, as: UInt16.self), 0x1111)
-    }
-
     @Test func scratchArenaAlignsNonPowerOfTwoGrowsAndResetsWithoutShrinking() throws {
-        let device = try MetalDevice.current
+        let device = try GPU.current.device
         var arena = ScratchArena(device: device, initialCapacity: 4_096)
 
         let first = try arena.allocate(SIMD4<Float>(1, 2, 3, 4))
@@ -138,10 +97,10 @@ private func rectangleSegments(x: Float, y: Float, width: Float, height: Float) 
     }
 
     @Test func residencyLedgerEnforces32SetLimitWithLRUEvictionAndDeadOwnerSweep() throws {
-        let device = try MetalDevice.current
+        let device = try GPU.current.device
         let ring = try FrameRing(device: device, depth: .double)
 
-        let sharedTexture = try device.makeTexture(width: 16, height: 16)
+        let sharedTexture = try device.output(.rgba8, 16, 16)
         var pool = ArgumentTablePool(device: device)
         var tableResidency = RecordingResidency()
         let firstTable = try pool.acquire(residency: &tableResidency, buffers: [.address(0), .address(0)], textures: [sharedTexture, nil])
@@ -219,7 +178,7 @@ private func rectangleSegments(x: Float, y: Float, width: Float, height: Float) 
     }
 
     @Test func frameRingHandlesTripleBufferContentionCancellationAndFaultRecovery() async throws {
-        let device = try MetalDevice.current
+        let device = try GPU.current.device
         let nextError = Mutex<NSError?>(nil)
         let ring = try FrameRing(device: device, configuration: .standard) { error in error ?? nextError.withLock { exchange(&$0, with: nil) } }
 
@@ -290,7 +249,7 @@ private func rectangleSegments(x: Float, y: Float, width: Float, height: Float) 
     }
 
     @Test func queueHandoffWaitsBeforeReadingAndSignalsOnlyAfterGPUWrites() async throws {
-        let device = try MetalDevice.current
+        let device = try GPU.current.device
         let ring = try FrameRing(device: device)
         let event = try #require(device.makeSharedEvent())
         let producerQueue = try #require(device.makeCommandQueue())
@@ -334,7 +293,7 @@ private func rectangleSegments(x: Float, y: Float, width: Float, height: Float) 
     }
 
     @Test func frameRingExecutesVectorComputeAndCrossPassWARBarriersAndRejectsTBDRFragmentIntraPassBarrier() async throws {
-        let device = try MetalDevice.current
+        let device = try GPU.current.device
         let library = try PipelineLibrary.loadEffectsLibrary(device: device)
         let pipelineLibrary = try PipelineLibrary(device: device, library: library)
         let ring = try FrameRing(device: device, depth: .double)
@@ -345,7 +304,7 @@ private func rectangleSegments(x: Float, y: Float, width: Float, height: Float) 
         let counterHeap = try heapPool.acquire()
         defer { heapPool.release(counterHeap) }
 
-        let targetTexture = try device.makeTexture(width: 64, height: 64, pixelFormat: .rgba8Unorm, usage: [.shaderRead, .shaderWrite])
+        let targetTexture = try device.output(.rgba8, 64, 64)
         let rectPath = VectorPath(
             segments: [
                 .line(SIMD2<Float>(8, 16), SIMD2<Float>(24, 16)), .line(SIMD2<Float>(24, 16), SIMD2<Float>(24, 48)), .line(SIMD2<Float>(24, 48), SIMD2<Float>(8, 48)),
@@ -389,14 +348,14 @@ private func rectangleSegments(x: Float, y: Float, width: Float, height: Float) 
         let ticks = TimestampPrimer.deduplicatedTicks(from: resolved)
         #expect(!ticks.isEmpty)
 
-        let center = try targetTexture.texel(16, 32)
-        let second = try targetTexture.texel(48, 32)
+        let center = try targetTexture.raster(.rgba8)[16, 32]
+        let second = try targetTexture.raster(.rgba8)[48, 32]
         #expect(center.x >= 250 && center.y <= 5 && center.w >= 250)
-        expectNoDifference(try targetTexture.texel(4, 4).w, 0)
-        expectNoDifference(try targetTexture.texel(32, 10).w, 0)
+        expectNoDifference(try targetTexture.raster(.rgba8)[4, 4].w, 0)
+        expectNoDifference(try targetTexture.raster(.rgba8)[32, 10].w, 0)
         #expect(second.x >= 250 && second.w >= 250)
 
-        let renderTargetTexture = try device.makeTexture(width: 16, height: 16, pixelFormat: .rgba8Unorm, usage: [.renderTarget])
+        let renderTargetTexture = try device.output(.rgba8, 16, 16)
         let descriptor = MTL4RenderPassDescriptor()
         descriptor.colorAttachments[0].texture = renderTargetTexture
         descriptor.colorAttachments[0].loadAction = .dontCare
@@ -410,7 +369,7 @@ private func rectangleSegments(x: Float, y: Float, width: Float, height: Float) 
     }
 
     @Test func authoredStrokeRetainsDashPhaseAndImageCoverageOnBothRoutes() async throws {
-        let device = try MetalDevice.current
+        let device = try GPU.current.device
         let renderer = try Renderer.shared(for: device)
         let path = CGMutablePath()
         let origin = CGFloat(1 << 25)
@@ -418,17 +377,17 @@ private func rectangleSegments(x: Float, y: Float, width: Float, height: Float) 
         path.addLine(to: CGPoint(x: origin + 24, y: origin))
         let stroke = VectorPath(stroking: path, color: .one, width: 4, dash: [4, 4], phase: 2, transform: .init(translationX: -origin, y: 4 - origin))
         let scene = VectorGeometry.buildScene(paths: [stroke], viewportWidth: 24, viewportHeight: 8)
-        let field = try device.makeTexture(width: 24, height: 8, pixelFormat: .rgba32Float, usage: [.shaderRead, .shaderWrite]) { x, _ in SIMD4<Float>(Float(x) / 8, 0, 0, 0.5) }
+        let field = try device.texture(.rgba32, 24, 8) { x, _ in SIMD4<Float>(Float(x) / 8, 0, 0, 0.5) }
         let painted = scene.painted { _, _ in (.init(image: field), .init(.zero), .normal) }
-        let compute = try device.makeTexture(width: 24, height: 8, pixelFormat: .rgba16Float, usage: .shaderWrite)
-        let raster = try device.makeTexture(width: 24, height: 8, pixelFormat: .rgba16Float, usage: .renderTarget)
+        let compute = try device.output(.rgba16, 24, 8)
+        let raster = try device.output(.rgba16, 24, 8)
         await #expect(throws: RenderingError.unmet(.disjointStorage)) { _ = try await renderer.run([.vector(painted, into: field)]) }
         _ = try await renderer.run([.vector(painted, into: compute), .vector(painted, into: raster)])
         let bounds = try #require(scene.primitives.first).bounds
         let spacing = bounds.z / Float(0x7FFF)
         func stored(_ x: Int) -> Float { (Float(x) / spacing).rounded() * spacing }
         try [compute, raster].forEach { target in
-            let pixels = try target.texels(as: SIMD4<Float16>.self)
+            let pixels = try target.raster(.rgba16).values
             pixels.enumerated().forEach { index, pixel in
                 let (y, x) = index.quotientAndRemainder(dividingBy: target.width)
                 let left = 8 * ((x + 4) / 8) - 2
@@ -445,7 +404,7 @@ private func rectangleSegments(x: Float, y: Float, width: Float, height: Float) 
     }
 
     @Test func vectorResolveMatchesEvenOddHoleAndNestedClipWithMultiplyAcrossPartialTiles() async throws {
-        let device = try MetalDevice.current
+        let device = try GPU.current.device
         let library = try PipelineLibrary(device: device)
         let ring = try FrameRing(device: device)
         let pipeline = try await library.computePipeline(functionName: "vector_resolve_compute")
@@ -463,7 +422,7 @@ private func rectangleSegments(x: Float, y: Float, width: Float, height: Float) 
                     ])
             ], viewportWidth: UInt32(width), viewportHeight: UInt32(height), configuration: .init(tileSize: 8))
         let buffers = try await scene.makeBuffers(frameRing: ring, pipelineLibrary: library)
-        let texture = try device.makeTexture(width: width, height: height, usage: [.shaderRead, .shaderWrite])
+        let texture = try device.output(.rgba8, width, height)
         let ticket = try await ring.submit { graph throws(RenderingError) in
             let table = try buffers.bindResolve(output: texture, into: &graph)
             try graph.computePass(usages: buffers.reads + [PassResourceUsage(resource: texture, access: .write(stages: .dispatch))]) { pass in
@@ -483,11 +442,11 @@ private func rectangleSegments(x: Float, y: Float, width: Float, height: Float) 
             let hole = (12..<21).contains(x) && (8..<16).contains(y)
             return backdrop ? (clipIntersection && !hole ? SIMD4(166, 121, 56, 255) : SIMD4(204, 128, 64, 255)) : .zero
         }
-        let renderTarget = try device.makeTexture(width: width, height: height, usage: .renderTarget)
+        let renderTarget = try device.output(.rgba8, width, height)
         let renderer = try Renderer.shared(for: device)
         _ = try await renderer.run { Pass.vector(scene, into: renderTarget) }
         try [("compute", texture), ("render", renderTarget)].forEach { pass, target in
-            let pixels = try target.texels()
+            let pixels = try target.raster(.rgba8).values
             let fullImage = pixels.count == expected.count
             let readback: Comment = "\(pass) readback"
             try #require(fullImage, readback)
@@ -496,8 +455,8 @@ private func rectangleSegments(x: Float, y: Float, width: Float, height: Float) 
         }
     }
 
-    @Test(.temporaryDirectory) func pipelineLibraryCoalescesConcurrentCompilationsSeparatesIndirectKeyAndSerializesArchive() async throws {
-        let device = try MetalDevice.current
+    @Test(.temporaryFolder) func pipelineLibraryCoalescesConcurrentCompilationsSeparatesIndirectKeyAndSerializesArchive() async throws {
+        let device = try GPU.current.device
         let library = try PipelineLibrary.loadEffectsLibrary(device: device)
         let pipelineLibrary = try PipelineLibrary(device: device, library: library, capture: .captureBinaries)
 
@@ -553,7 +512,7 @@ private func rectangleSegments(x: Float, y: Float, width: Float, height: Float) 
         await #expect(throws: RenderingError.functionNotFound(["missing_kernel"])) { _ = try await pipelineLibrary.computePipeline(functionName: "missing_kernel") }
         await #expect(throws: RenderingError.functionNotFound(["missing_ml"])) { _ = try await pipelineLibrary.machineLearningPipeline(functionName: "missing_ml") }
 
-        let archiveURL = try #require(TemporaryDirectory.current).appending(path: "captured.metallib")
+        let archiveURL = try TemporaryFolder.current.url.appending(path: "captured.metallib")
         try await pipelineLibrary.serializeArchive(to: archiveURL)
         #expect(FileManager.default.fileExists(atPath: archiveURL.path(percentEncoded: false)))
         switch ProcessInfo.processInfo.environment["MTL_SHADER_VALIDATION"] {
@@ -569,7 +528,7 @@ private func rectangleSegments(x: Float, y: Float, width: Float, height: Float) 
     }
 
     @Test func counterHeapPoolRejectsDoubleReleaseAtHardwareCap() throws {
-        let device = try MetalDevice.current
+        let device = try GPU.current.device
         let configuration = CounterHeapPool.Configuration.standard
         let pool = CounterHeapPool(device: device, configuration: configuration)
         var acquired = try (0..<configuration.maxLiveHeaps).map { _ in try pool.acquire() }
@@ -586,8 +545,8 @@ private func rectangleSegments(x: Float, y: Float, width: Float, height: Float) 
         acquired.forEach(pool.release)
     }
 
-    @Test(.metal4("MetalFX spatial scaling", supporting: { MTLFXSpatialScalerDescriptor.supportsMetal4FX($0) })) func metalFXReadsNewInputAndMakesScaledPixelsVisibleToNextPass() async throws {
-        let device = try MetalDevice.current
+    @Test(.gpu("MetalFX spatial scaling", isMet: { MTLFXSpatialScalerDescriptor.supportsMetal4FX($0) })) func metalFXReadsNewInputAndMakesScaledPixelsVisibleToNextPass() async throws {
+        let device = try GPU.current.device
         let ring = try FrameRing(device: device)
         let descriptor = MTLFXSpatialScalerDescriptor()
         descriptor.colorTextureFormat = .rgba8Unorm
@@ -601,10 +560,10 @@ private func rectangleSegments(x: Float, y: Float, width: Float, height: Float) 
         let scaler = try #require(descriptor.makeSpatialScaler(device: device, compiler: compiler))
 
         let uniform = SIMD4<UInt8>(51, 153, 204, 255)
-        let source = try device.makeTexture(width: descriptor.inputWidth, height: descriptor.inputHeight, usage: .shaderRead) { _, _ in uniform }
-        let input = try device.makeTexture(width: source.width, height: source.height, usage: scaler.colorTextureUsage, storageMode: .private)
-        let output = try device.makeTexture(width: descriptor.outputWidth, height: descriptor.outputHeight, usage: scaler.outputTextureUsage, storageMode: .private)
-        let readback = try device.makeTexture(width: output.width, height: output.height, usage: [.shaderRead, .shaderWrite])
+        let source = try device.texture(.rgba8, descriptor.inputWidth, descriptor.inputHeight) { _, _ in uniform }
+        let input = try device.output(.rgba8, source.width, source.height, usage: scaler.colorTextureUsage, storage: .private)
+        let output = try device.output(.rgba8, descriptor.outputWidth, descriptor.outputHeight, usage: scaler.outputTextureUsage, storage: .private)
+        let readback = try device.output(.rgba8, output.width, output.height)
 
         scaler.colorTexture = input
         scaler.outputTexture = output
@@ -621,7 +580,7 @@ private func rectangleSegments(x: Float, y: Float, width: Float, height: Float) 
         let completion = try await ring.awaitCompletion(ticket)
         let completed = completion.error == nil
         try #require(completed)
-        let pixels = try readback.texels()
+        let pixels = try readback.raster(.rgba8).values
         let mismatch = pixels.firstIndex { $0.maximumDifference(from: uniform) > 3 }.map { index in
             "First out-of-tolerance scaled texel at (\(index % readback.width), \(index / readback.width)) was \(pixels[index]), expected \(uniform)"
         }

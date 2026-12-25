@@ -5,7 +5,7 @@ public import Metal
 public struct Texels<Value: BitwiseCopyable & Sendable>: Sendable {
     public let format: MTLPixelFormat
 
-    public init(_ format: MTLPixelFormat, of _: Value.Type = Value.self) { self.format = format }
+    public init(_ format: MTLPixelFormat) { self.format = format }
 }
 
 public enum AllocationError: Error, Equatable {
@@ -30,6 +30,7 @@ extension Texels<SIMD2<Float16>> { public static var rg16: Self { Self(.rg16Floa
 extension Texels<SIMD4<Float16>> { public static var rgba16: Self { Self(.rgba16Float) } }
 extension Texels<Float> { public static var r32: Self { Self(.r32Float) } }
 extension Texels<SIMD4<Float>> { public static var rgba32: Self { Self(.rgba32Float) } }
+extension Texels<SIMD4<UInt32>> { public static var rgba32UInt: Self { Self(.rgba32Uint) } }
 extension Texels<UInt32> { public static var r32UInt: Self { Self(.r32Uint) } }
 
 // --- [TEXTURES] ------------------------------------------------------------------------
@@ -38,20 +39,25 @@ extension MTLDevice {
     public func texture<Value>(
         _ texels: Texels<Value>, _ width: Int, _ height: Int, usage: MTLTextureUsage = [.shaderRead, .shaderWrite, .renderTarget], _ value: (_ x: Int, _ y: Int) -> Value
     ) throws(AllocationError) -> any MTLTexture {
-        let texture = try shared(texels.format, width, height, usage)
+        let texture = try allocate(texels.format, width, height, usage, .shared)
         Raster(width: width, height: height, value).values.withUnsafeBytes { bytes in unsafe texture.fill(bytes) }
         return texture
     }
 
-    public func output<Value>(_ texels: Texels<Value>, _ width: Int, _ height: Int, usage: MTLTextureUsage = [.shaderRead, .shaderWrite, .renderTarget]) throws(AllocationError) -> any MTLTexture {
-        let texture = try shared(texels.format, width, height, usage)
-        [UInt8](repeating: .max, count: width * height * MemoryLayout<Value>.stride).withUnsafeBytes { bytes in unsafe texture.fill(bytes) }
+    public func output<Value>(
+        _ texels: Texels<Value>, _ width: Int, _ height: Int, usage: MTLTextureUsage = [.shaderRead, .shaderWrite, .renderTarget], storage: MTLStorageMode = .shared
+    ) throws(AllocationError) -> any MTLTexture {
+        let texture = try allocate(texels.format, width, height, usage, storage)
+        switch storage {
+        case .shared, .managed: [UInt8](repeating: .max, count: width * height * MemoryLayout<Value>.stride).withUnsafeBytes { bytes in unsafe texture.fill(bytes) }
+        default: ()
+        }
         return texture
     }
 
-    private func shared(_ format: MTLPixelFormat, _ width: Int, _ height: Int, _ usage: MTLTextureUsage) throws(AllocationError) -> any MTLTexture {
+    private func allocate(_ format: MTLPixelFormat, _ width: Int, _ height: Int, _ usage: MTLTextureUsage, _ storage: MTLStorageMode) throws(AllocationError) -> any MTLTexture {
         let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: format, width: width, height: height, mipmapped: false)
-        (descriptor.storageMode, descriptor.usage) = (.shared, usage)
+        (descriptor.storageMode, descriptor.usage) = (storage, usage)
         return switch makeTexture(descriptor: descriptor) {
         case let texture?: texture
         case nil: throw .texture(format, width: width, height: height)

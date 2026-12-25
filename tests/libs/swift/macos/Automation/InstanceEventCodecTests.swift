@@ -46,10 +46,7 @@ struct InstanceEventCodecTests {
 
     @Test func encodesRecordingKeyFrameFlatWithTaggedMarkers() throws {
         let process = try #require(ProcessInstance(rawValue: "42@1700000000"))
-        let image = try CGImage.drawn(width: 12, height: 8) { context in
-            context.setFillColor(.white)
-            context.fill(CGRect(x: 0, y: 0, width: 12, height: 8))
-        }
+        let image = try CGImage.drawn(width: 12, height: 8, fill: .white)
         let frame = CGRect(x: 0, y: 0, width: image.width, height: image.height)
         let screenshot = Capture(image: image, frame: frame, windows: [101], backingStore: false, document: nil, activation: .foreground, recognized: nil)
         let event = InstanceEvent(instance: process, sequence: 1, at: .testEpoch, change: .announced(text: "Saved", priority: .high))

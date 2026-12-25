@@ -315,7 +315,7 @@ let plugins: [Target] = [
     .plugin(name: "MetalShaderPlugin", capability: .buildTool(), dependencies: [dependency("MetalCompiler")], path: "libs/swift/graphics/MetalShaderPlugin")
 ]
 
-let testSupport = library("TestSupport", "tests/support/swift/TestSupport", ["Fixtures", "ImagingLayout", "Algorithms", "Files", "MemberwiseInit"], swift: suiteSwiftSettings)
+let testSupport = library("TestSupport", "tests/support/swift/TestSupport", ["Fixtures", "Files", "MemberwiseInit"], swift: suiteSwiftSettings)
 
 let internalTargets: [Target] = [
 

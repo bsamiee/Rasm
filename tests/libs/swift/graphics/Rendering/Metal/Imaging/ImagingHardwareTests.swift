@@ -2,6 +2,7 @@ internal import CoreGraphics
 internal import CoreImage
 internal import CoreVideo
 internal import CustomDump
+internal import Fixtures
 internal import Foundation
 @unsafe @preconcurrency internal import IOSurface
 internal import Metal
@@ -11,9 +12,9 @@ internal import Testing
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-@Suite(.metal4, .serialized) struct ImagingHardwareTests {
+@Suite(.gpu, .serialized) struct ImagingHardwareTests {
     @Test(arguments: [false, true]) func featureProjectionAcrossPartialTiles(spatial: Bool) async throws {
-        let device = try MetalDevice.current
+        let device = try GPU.current.device
         let renderer = try Renderer.shared(for: device)
         let inputs = 19
         let outputs = 35
@@ -60,28 +61,28 @@ internal import Testing
     }
 
     @Test func histogramPreservesOddCountsBeyondFloatPrecision() async throws {
-        let device = try MetalDevice.current
+        let device = try GPU.current.device
         let renderer = try Renderer.shared(for: device)
         let side = (1 << ((Float.significandBitCount + 1) / 2)) + 1
-        let image = try device.makeTexture(width: side, height: side, pixelFormat: .r8Unorm, usage: .shaderRead)
+        let image = try device.output(.r8, side, side)
         [UInt8](repeating: 0, count: side * side).withUnsafeBytes { bytes in
             unsafe image.replace(region: MTLRegionMake2D(0, 0, side, side), mipmapLevel: 0, withBytes: bytes.baseAddress.unsafelyUnwrapped, bytesPerRow: side)
         }
-        let counts = try device.makeTexture(width: 1, height: 1, pixelFormat: .rgba32Uint, usage: .shaderWrite)
+        let counts = try device.output(.rgba32UInt, 1, 1)
         _ = try await renderer.run(ImageScope.histogram(from: image, into: counts, binsPerStop: 1))
-        expectNoDifference(try counts.texel(0, 0, as: SIMD4<UInt32>.self), SIMD4(repeating: UInt32(side * side)))
+        expectNoDifference(try counts.raster(.rgba32UInt)[0, 0], SIMD4(repeating: UInt32(side * side)))
     }
 
     @Test func preservesDrawableComponentPrecision() throws {
         let contract = PixelContract(drawablePixelFormat: .rgba32Float, colorSpace: .extendedLinearSRGB, dynamicRange: .edr(headroom: 4))
-        let queue = try ImagingQueue(device: MetalDevice.current, depth: .double, colorContract: contract)
+        let queue = try ImagingQueue(device: GPU.current.device, depth: .double, colorContract: contract)
         let patch = CIImage(color: CIColor(red: 2, green: 0.75, blue: 0.25)).cropped(to: CGRect(x: 0, y: 0, width: 2, height: 2))
         let image = try queue.createCGImage(from: patch, role: .drawable)
         expectNoDifference(image.bitsPerComponent, 32)
     }
 
     @Test func executesBidirectionalCoreImageAndMetal4HandoffViaSharedEvents() async throws {
-        let device = try MetalDevice.current
+        let device = try GPU.current.device
         let queue = try ImagingQueue(device: device, depth: .double, colorContract: .sdr)
 
         let privateTarget = try queue.makeTexture(width: 16, height: 16, role: .working, usage: [.shaderRead, .shaderWrite, .renderTarget], storageMode: .private)
@@ -96,14 +97,14 @@ internal import Testing
             try graph.computePass(label: "BlitCopy") { pass throws(RenderingError) in pass.copy(from: privateTarget, to: sharedReadback) }
         }
 
-        let top = try sharedReadback.texel(2, 2, as: SIMD4<Float16>.self)
-        let bottom = try sharedReadback.texel(2, 13, as: SIMD4<Float16>.self)
+        let top = try sharedReadback.raster(.rgba16)[2, 2]
+        let bottom = try sharedReadback.raster(.rgba16)[2, 13]
         #expect(top.x > 0.8 && top.z < 0.1)
         #expect(bottom.z > 0.8 && bottom.x < 0.1)
 
         let flippedBack = try queue.createCGImage(from: scene, bounds: CGRect(x: 0, y: 0, width: 16, height: 16), role: .working)
         try #require(flippedBack.width == 16 && flippedBack.height == 16)
-        let cgPixels = try flippedBack.premultipliedRGBA8(in: CGColorSpace.displayP3)
+        let cgPixels = try Raster(flippedBack, in: CGColorSpace.displayP3)
         let cgTop = cgPixels[2, 2]
         let cgBottom = cgPixels[2, 13]
         #expect(cgTop.x > cgTop.z)
@@ -112,7 +113,7 @@ internal import Testing
         let roundTrip = try queue.makeTexture(width: 16, height: 16, role: .working, usage: [.shaderRead, .shaderWrite], storageMode: .shared)
         let pixel = SIMD4<UInt8>(0x11, 0x88, 0xEE, 0xFF)
         let stagingPixels = Array(repeating: pixel, count: roundTrip.width * roundTrip.height)
-        let rgba8Target = try device.makeTexture(width: 16, height: 16, pixelFormat: .rgba8Unorm, usage: [.shaderRead, .shaderWrite])
+        let rgba8Target = try device.output(.rgba8, 16, 16)
         let bytesPerRow = rgba8Target.width * MemoryLayout.size(ofValue: pixel)
         let region = MTLRegionMake2D(0, 0, rgba8Target.width, rgba8Target.height)
         let uploadTicket = try await queue.stageTile(bytes: stagingPixels.span.bytes, bytesPerRow: bytesPerRow, region: region, to: rgba8Target)
@@ -120,7 +121,7 @@ internal import Testing
         let workingSpace = try #require(resolvedSpace)
         let uploaded = try #require(CIImage(mtlTexture: rgba8Target, options: [.colorSpace: workingSpace]))
         try await queue.render(uploaded, to: roundTrip, role: .working, waitingFor: uploadTicket)
-        let sampled = try roundTrip.texel(0, 0, as: SIMD4<Float16>.self)
+        let sampled = try roundTrip.raster(.rgba16)[0, 0]
         #expect(sampled.indices.allSatisfy { abs(Float(sampled[$0]) - Float(pixel[$0]) / Float(UInt8.max)) < 0.01 })
 
         let relayEvent = try #require(device.makeSharedEvent())
@@ -130,7 +131,7 @@ internal import Testing
         _ = try await queue.submitMetal4(label: "QueueEventRelay", waitingFor: [QueueEventWait(event: relayEvent, value: 1)], signaling: [QueueEventSignal(event: relayEvent, value: 2)]) { _ in }
         expectNoDifference(relayEvent.signaledValue, 2)
 
-        expectNoDifference(try rgba8Target.texels(), stagingPixels)
+        expectNoDifference(try rgba8Target.raster(.rgba8).values, stagingPixels)
         let shifted = MTLRegionMake2D(1, 0, region.size.width, region.size.height)
         await #expect(throws: RenderingError.self) { _ = try await queue.stageTile(bytes: stagingPixels.span.bytes, bytesPerRow: bytesPerRow, region: shifted, to: rgba8Target) }
         await #expect(throws: RenderingError.self) {
@@ -139,7 +140,7 @@ internal import Testing
     }
 
     @Test func createsCVPixelBufferMetalTexturesAndFlushesUnderMemoryPressure() async throws {
-        let device = try MetalDevice.current
+        let device = try GPU.current.device
         let queue = try ImagingQueue(device: device, depth: .double)
 
         let mapped = try await queue.makeMetalTexture(from: makeTestPixelBuffer(), pixelFormat: .bgra8Unorm)
@@ -169,11 +170,11 @@ internal import Testing
     }
 
     @Test func stagesPaddedRowsAtAnOffsetWithoutTouchingAdjacentTexels() async throws {
-        let device = try MetalDevice.current
+        let device = try GPU.current.device
         let queue = try ImagingQueue(device: device, depth: .double)
         let untouched = SIMD4<UInt8>(1, 2, 3, 255)
         let padding = SIMD4<UInt8>(255, 255, 255, 255)
-        let target = try device.makeTexture(width: 7, height: 5) { _, _ in untouched }
+        let target = try device.texture(.rgba8, 7, 5) { _, _ in untouched }
         let region = MTLRegionMake2D(2, 1, 3, 2)
         let firstRow = (0..<region.size.width).map { SIMD4<UInt8>(UInt8(20 + $0), 0, 0, 255) }
         let secondRow = (0..<region.size.width).map { SIMD4<UInt8>(0, UInt8(30 + $0), 0, 255) }
@@ -191,11 +192,11 @@ internal import Testing
         let left = Array(repeating: untouched, count: region.origin.x)
         let right = Array(repeating: untouched, count: target.width - region.origin.x - region.size.width)
         let expected = [untouchedRow, left + firstRow + right, left + secondRow + right, untouchedRow, untouchedRow]
-        expectNoDifference(try target.texels(), expected.flatMap(\.self))
+        expectNoDifference(try target.raster(.rgba8).values, expected.flatMap(\.self))
     }
 
     @Test func buildsLanczosPyramidAndFitsEditsToCacheLimit() async throws {
-        let device = try MetalDevice.current
+        let device = try GPU.current.device
         let queue = try ImagingQueue(device: device, depth: .double)
         let cache = RasterCache(configuration: .init(maxEditBakeDimension: 8))
 
@@ -207,7 +208,7 @@ internal import Testing
         let last = try #require(pyramid.last)
         let readback = try queue.makeTexture(width: last.width, height: last.height, storageMode: .shared)
         _ = try await queue.submitMetal4(label: #function) { graph throws(RenderingError) in try graph.encode(.copy(from: last, to: readback)) }
-        let color = try readback.texel(0, 0, as: SIMD4<Float16>.self)
+        let color = try readback.raster(.rgba16)[0, 0]
         #expect(color.indices.allSatisfy { abs(color[$0] - 1) < 0.002 })
 
         let baked = try await cache.bakeEdit(revision, using: queue)
@@ -218,7 +219,7 @@ internal import Testing
     }
 
     @Test func validatesProcessorLibrariesBeforeApplyAndCreatesIOSurfaceTextures() throws {
-        let device = try MetalDevice.current
+        let device = try GPU.current.device
         let queue = try ImagingQueue(device: device, depth: .double)
         let library = try PipelineLibrary.loadEffectsLibrary(device: device)
 

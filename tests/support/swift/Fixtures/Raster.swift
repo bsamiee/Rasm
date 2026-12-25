@@ -58,9 +58,11 @@ extension Raster where Value: SIMD, Value.Scalar: FloatingPoint {
 
 extension CGImage {
     public static func drawn(
-        width: Int, height: Int, space: CFString = CGColorSpace.sRGB, layout: CGBitmapInfo = .rgba8, bitsPerComponent: Int = 8, _ draw: (CGContext) -> Void
+        width: Int, height: Int, space: CFString = CGColorSpace.sRGB, layout: CGBitmapInfo = .rgba8, bitsPerComponent: Int = 8, fill: CGColor = .clear, _ draw: (CGContext) -> Void = { _ in }
     ) throws(AllocationError) -> CGImage {
         let context = try CGContext.bitmap(width, height, space, layout, bitsPerComponent: bitsPerComponent, bytesPerRow: 0)
+        context.setFillColor(fill)
+        context.fill(CGRect(x: 0, y: 0, width: width, height: height))
         draw(context)
         return switch context.makeImage() {
         case let image?: image

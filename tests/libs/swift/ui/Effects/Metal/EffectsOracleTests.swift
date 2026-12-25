@@ -219,10 +219,7 @@ struct EffectsOracleTests {
         #expect(abs(bounded - 4) < 1e-4)
         #expect(abs(exact - 8.0 / 3) < 1e-4)
 
-        let gray = try CGImage.drawn(width: 3, height: 1) { context in
-            context.setFillColor(CGColor(srgbRed: 0.5, green: 0.5, blue: 0.5, alpha: 1))
-            context.fill(CGRect(x: 0, y: 0, width: 3, height: 1))
-        }
+        let gray = try CGImage.drawn(width: 3, height: 1, fill: CGColor(srgbRed: 0.5, green: 0.5, blue: 0.5, alpha: 1))
         let linear = try #require(try await sensor.measureLuminance(of: gray))
         #expect(abs(linear - 0.214) < 0.005)
     }

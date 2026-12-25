@@ -44,6 +44,17 @@ internal import Testing
         #expect([held, start.duration(to: clock.now)] == [.seconds(2), .seconds(5)])
     }
 
+    @Test func aClockCancelledInItsPauseStaysWhereItWas() async {
+        let (pauses, pause) = AsyncStream<Void>.makeStream()
+        let clock = HeldClock { _ in _ = await pauses.first { _ in true } }
+        let start = clock.now
+        let sleep = Task.immediate { try await clock.sleep(for: .seconds(5)) }
+        sleep.cancel()
+        await #expect(throws: CancellationError.self) { try await sleep.value }
+        #expect(start.duration(to: clock.now) == .zero)
+        pause.finish()
+    }
+
     // --- [SERVICE]
 
     @Test func aServiceEndsWithTheBodyThatThrows() async {
@@ -59,6 +70,33 @@ internal import Testing
             }
         }
         #expect(stopped.withLock(\.self) == true)
+    }
+
+    @Test func theBodyFailsWithItsOwnErrorWhenTheServiceFailsToo() async {
+        await #expect(throws: Refusal(step: "body")) {
+            try await withService { ready in
+                ready(())
+                _ = await AsyncStream<Void>.makeStream().stream.first { _ in true }
+                throw Refusal(step: "close")
+            } _: { () in
+                throw Refusal(step: "body")
+            }
+        }
+    }
+
+    @Test func aServiceThatDiesEndsTheBodyWaitingForIt() async {
+        let (deaths, death) = AsyncStream<Void>.makeStream()
+        await #expect(throws: Refusal(step: "socket")) {
+            try await withService { ready in
+                ready(())
+                _ = await deaths.first { _ in true }
+                throw Refusal(step: "socket")
+            } _: { () in
+                death.yield()
+                _ = await AsyncStream<Void>.makeStream().stream.first { _ in true }
+                try Task.checkCancellation()
+            }
+        }
     }
 
     @Test func aServiceThatNeverGetsReadyThrowsItsOwnError() async {

@@ -7,16 +7,17 @@ public struct RecordedFile: Sendable, CustomTestStringConvertible {
     public let name: String
     public let contents: Data
 
-    public init(_ name: String, in folder: String, of bundle: Bundle) throws {
-        let file = try #require(bundle.url(forResource: name, withExtension: nil, subdirectory: folder), "\(folder) holds no \(name)")
-        (self.name, contents) = (name, try Data(contentsOf: file))
-    }
+    private init(_ file: URL) throws { (name, contents) = (file.lastPathComponent, try Data(contentsOf: file)) }
+
+    public init(_ name: String, in folder: String, of bundle: Bundle) throws { try self.init(Self.folder(folder, of: bundle).appending(component: name)) }
 
     public var testDescription: String { name }
 
     public static func all(in folder: String, of bundle: Bundle) throws -> [Self] {
-        let files = bundle.urls(forResourcesWithExtension: nil, subdirectory: folder) ?? []
+        let files = try FileManager.default.contentsOfDirectory(at: Self.folder(folder, of: bundle), includingPropertiesForKeys: nil)
         try #require(!files.isEmpty, "\(folder) holds no recording")
-        return try files.map(\.lastPathComponent).sorted().map { name in try Self(name, in: folder, of: bundle) }
+        return try files.sorted { first, second in first.lastPathComponent < second.lastPathComponent }.map { file in try Self(file) }
     }
+
+    private static func folder(_ name: String, of bundle: Bundle) throws -> URL { try #require(bundle.resourceURL).appending(path: name, directoryHint: .isDirectory) }
 }

@@ -83,7 +83,7 @@ struct AccessibilityTests {
     // --- [WORKERS]
 
     @Test func circuitBreakerTripsOnUnresponsiveStallsAndRecoversAfterCooldown() async {
-        let clock = ScheduledClock()
+        let clock = HeldClock()
         let policy = AccessibilityService.Policy(circuitBreakerFailureThreshold: 2, circuitBreakerCooldown: .seconds(5))
         let stall = Mutex<Duration?>(.milliseconds(1500))
 
@@ -106,7 +106,7 @@ struct AccessibilityTests {
     }
 
     @Test func circuitBreakerIgnoresFastUnansweredFailuresAndTripsOnTimeouts() async {
-        let clock = ScheduledClock()
+        let clock = HeldClock()
         let policy = AccessibilityService.Policy(messagingTimeout: .seconds(1), unresponsiveStallThreshold: .seconds(1), circuitBreakerFailureThreshold: 2, circuitBreakerCooldown: .seconds(5))
         let stall = Mutex<Duration?>(nil)
         let worker = ProcessAXWorker(pid: 500, connectionID: 1, policy: policy, stall: { stall.withLock { $0 } }, currentInstant: { clock.now })
@@ -256,7 +256,7 @@ struct AccessibilityTests {
     }
 
     @Test func performBatchDeduplicatesPreservesOrderAndTripsCircuitOnBatchSlowFailures() async {
-        let clock = ScheduledClock()
+        let clock = HeldClock()
         let policy = AccessibilityService.Policy(messagingTimeout: .seconds(1), circuitBreakerFailureThreshold: 2, circuitBreakerCooldown: .seconds(5))
         let worker = ProcessAXWorker(pid: 500, connectionID: 1, policy: policy, stall: { nil }, currentInstant: { clock.now })
         let subjects = [1, 2]
@@ -344,7 +344,7 @@ struct AccessibilityTests {
     @Test(arguments: [(FrameMotion.instant, [Double]()), (.eased(.easeOut, over: .milliseconds(40), every: .milliseconds(16)), [0.571, 0.938])]) func motionStepsAlongThePublishedCurve(
         motion: FrameMotion, expected: [Double]
     ) async {
-        let steps = await Array(motion.steps(clock: ScheduledClock()))
+        let steps = await Array(motion.steps(clock: HeldClock()))
         expectNoDifference(steps.map { step in (step * 1_000).rounded() / 1_000 }, expected)
     }
 
@@ -355,7 +355,7 @@ struct AccessibilityTests {
         let (start, target) = (CGRect(x: 0, y: 0, width: 100, height: 100), CGRect(x: 200, y: 0, width: 100, height: 100))
         let report = await writer.write(
             [FrameWriteRequest(windowID: 1, pid: 50, targetFrame: target), FrameWriteRequest(windowID: 2, pid: 50, targetFrame: target)], from: [1: start],
-            motion: .eased(.linear, over: .milliseconds(40), every: .milliseconds(10)), displays: [], clock: ScheduledClock())
+            motion: .eased(.linear, over: .milliseconds(40), every: .milliseconds(10)), displays: [], clock: HeldClock())
         expectNoDifference(report.outcomes, [1: .applied(target), 2: .applied(target)])
         let positions = double.state.withLock(\.writeCalls).filter { call in call.attribute == .position }
         expectNoDifference(positions.filter { call in call.windowID == 1 }.map { call in call.frame.minX.rounded() }, [50, 100, 150, 200])
@@ -368,8 +368,7 @@ struct AccessibilityTests {
         let writer = FrameWriter(accessor: double.makeAccess(), policy: FrameWritePolicy(mode: .positionThenSize), isAssistiveTechnologyActive: { false })
         let replacement = CGRect(x: 500, y: 500, width: 300, height: 200)
         let later = Mutex<Task<FrameWriteReport, Never>?>(nil)
-        let clock = ScheduledClock { _ in
-            later.withLock { held in held = held ?? Task.immediate { await writer.write([FrameWriteRequest(windowID: 42, pid: 50, targetFrame: replacement)], displays: []) } }
+        let clock = HeldClock { _ in later.withLock { held in held = held ?? Task.immediate { await writer.write([FrameWriteRequest(windowID: 42, pid: 50, targetFrame: replacement)], displays: []) } }
         }
         let animated = await writer.write(
             [FrameWriteRequest(windowID: 42, pid: 50, targetFrame: CGRect(x: 100, y: 0, width: 100, height: 100))], from: [42: CGRect(x: 0, y: 0, width: 100, height: 100)],
@@ -397,7 +396,7 @@ struct AccessibilityTests {
                 expectNoDifference(double.state.withLock(\.raisedWindows), [])
             })
         let settle = Duration.milliseconds(12)
-        let clock = ScheduledClock { delay in
+        let clock = HeldClock { delay in
             expectNoDifference(handedOff.withLock { $0 }, .some(owner))
             expectNoDifference(delay, settle)
         }

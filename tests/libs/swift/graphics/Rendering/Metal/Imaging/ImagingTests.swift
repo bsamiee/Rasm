@@ -13,21 +13,21 @@ internal import UniformTypeIdentifiers
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct ImagingUnitTests {
-    @Test(.metal4) func presentsOnlyTheSideLeftOfTheHalfPlaneEdge() async throws {
-        let device = try MetalDevice.current
+    @Test(.gpu) func presentsOnlyTheSideLeftOfTheHalfPlaneEdge() async throws {
+        let device = try GPU.current.device
         let renderer = try Renderer.shared(for: device)
-        let source = try device.makeTexture(width: 4, height: 2, usage: .shaderRead) { _, _ in SIMD4<UInt8>(255, 0, 0, 255) }
-        let output = try device.makeTexture(width: source.width, height: source.height)
+        let source = try device.texture(.rgba8, 4, 2) { _, _ in SIMD4<UInt8>(255, 0, 0, 255) }
+        let output = try device.output(.rgba8, source.width, source.height)
         let present = try ImagePresentation(halfPlane: HalfPlane(start: SIMD2(0.5, 0), end: SIMD2(0.5, 1))).pass(source, into: output)
         _ = try await renderer.run([present])
-        expectNoDifference(try output.texel(0, 0), SIMD4<UInt8>(0, 0, 0, 0))
-        expectNoDifference(try output.texel(3, 1), SIMD4<UInt8>(255, 0, 0, 255))
+        expectNoDifference(try output.raster(.rgba8)[0, 0], SIMD4<UInt8>(0, 0, 0, 0))
+        expectNoDifference(try output.raster(.rgba8)[3, 1], SIMD4<UInt8>(255, 0, 0, 255))
     }
 
-    @Test(.metal4) func evictsStaleTexturesAndRetainsPinnedEdits() throws {
-        let device = try MetalDevice.current
-        let texture = try device.makeTexture(width: 8, height: 8, usage: .shaderRead, storageMode: .private)
-        let clock = ScheduledClock()
+    @Test(.gpu) func evictsStaleTexturesAndRetainsPinnedEdits() throws {
+        let device = try GPU.current.device
+        let texture = try device.output(.rgba8, 8, 8, storage: .private)
+        let clock = HeldClock()
         let policy = RasterCache.Configuration(frameTTL: 3, idleDuration: .seconds(4), maxEntriesPerTier: 2)
         let cache = RasterCache(configuration: policy, clock: clock)
         let pixels = CIImage(color: .clear).cropped(to: CGRect(x: 0, y: 0, width: texture.width, height: texture.height))
@@ -85,9 +85,9 @@ struct ImagingUnitTests {
         expectNoDifference(maxTTLCache.advanceFrame(), 0)
     }
 
-    @Test(.metal4) func invalidatedPreparationCompletesForBothWaitersWithoutPublishing() async throws {
-        let device = try MetalDevice.current
-        let texture = try device.makeTexture(width: 8, height: 8, usage: .shaderRead, storageMode: .private)
+    @Test(.gpu) func invalidatedPreparationCompletesForBothWaitersWithoutPublishing() async throws {
+        let device = try GPU.current.device
+        let texture = try device.output(.rgba8, 8, 8, storage: .private)
         let cache = RasterCache()
         let raceRevision = try RasterRevision(CIImage(color: .clear).cropped(to: CGRect(x: 0, y: 0, width: texture.width, height: texture.height)))
         let raceKey = RasterCacheKey(tier: .viewportLayer, revision: raceRevision, on: device)
@@ -160,7 +160,12 @@ struct ImagingUnitTests {
         expectNoDifference(try ImagePalette.extract(from: CIImage.empty()), nil)
         #expect(throws: RenderingError.self) { _ = try ImagePalette.extract(from: CIImage(color: CIColor.red)) }
 
-        let bandData = try CGImage.grayscaleBands(4, width: 32, height: 32).encodedData(as: .png)
+        let bandData = try CGImage.drawn(width: 32, height: 32) { context in
+            (0..<4).forEach { band in
+                context.setFillColor(gray: CGFloat(band) / 3, alpha: 1)
+                context.fill(CGRect(x: 0, y: band * 8, width: 32, height: 8))
+            }
+        }.encodedData(as: .png)
         let thumbPalette = try await ImagePalette.extract(from: .data(bandData), count: 3)
         #expect(thumbPalette != nil)
 
@@ -171,7 +176,7 @@ struct ImagingUnitTests {
         #expect(brightSwatch.cgColor != nil)
     }
 
-    @Test(.temporaryDirectory) func streamsBoundedMultiStripMmapExportForRGBA8AndRGBA16FloatAndCleansUpOnFailure() async throws {
+    @Test(.temporaryFolder) func streamsBoundedMultiStripMmapExportForRGBA8AndRGBA16FloatAndCleansUpOnFailure() async throws {
         let width = 64
         let height = 513
         let topHalf = CIImage(color: CIColor(red: 0.85, green: 0.15, blue: 0.15, alpha: 1.0)).cropped(to: CGRect(x: 0, y: 256, width: width, height: 257))
@@ -179,7 +184,7 @@ struct ImagingUnitTests {
         let multiStripImage = topHalf.composited(over: bottomHalf)
         let revision = try RasterRevision(multiStripImage)
 
-        let directory = try #require(TemporaryDirectory.current)
+        let directory = try TemporaryFolder.current.url
         let pngURL = directory.appending(path: "streamed.png")
         try ImageStreamExporter.export(revision, to: pngURL, layout: .rgba8, maximumStripBytes: width * StreamingPixelLayout.rgba8.bytesPerPixel * 64)
         let pngProps = try ImageThumbnail.file(pngURL).properties()
@@ -187,10 +192,10 @@ struct ImagingUnitTests {
         expectNoDifference(pngProps.pixelHeight, height)
 
         let decodedPNG = try await ImageThumbnail.file(pngURL).decode(maximumPixelDimension: height)
-        let pixels = try decodedPNG.premultipliedRGBA8(in: CGColorSpace.displayP3)
+        let pixels = try Raster(decodedPNG, in: CGColorSpace.displayP3)
         try #require(pixels.width == width && pixels.height == height)
         let preview = try await revision.preview(maximumPixelDimension: height)
-        let previewPixels = try preview.premultipliedRGBA8(in: CGColorSpace.displayP3)
+        let previewPixels = try Raster(preview, in: CGColorSpace.displayP3)
         let top = pixels[10, 10]
         let bottom = pixels[10, pixels.height - 10]
         #expect(top.x > top.z)
@@ -207,8 +212,8 @@ struct ImagingUnitTests {
         try ImageStreamExporter.export(translucentRevision, to: customURL, context: unpremultipliedContext)
         let defaultImage = try await ImageThumbnail.file(defaultURL).decode(maximumPixelDimension: 8)
         let customImage = try await ImageThumbnail.file(customURL).decode(maximumPixelDimension: 8)
-        let defaultPixels = try defaultImage.premultipliedRGBA8(in: CGColorSpace.displayP3)
-        let customPixels = try customImage.premultipliedRGBA8(in: CGColorSpace.displayP3)
+        let defaultPixels = try Raster(defaultImage, in: CGColorSpace.displayP3)
+        let customPixels = try Raster(customImage, in: CGColorSpace.displayP3)
         expectNoDifference(customPixels.snapped(to: defaultPixels, within: 2), defaultPixels)
 
         let tiffURL = directory.appending(path: "streamed-hdr.tiff")
