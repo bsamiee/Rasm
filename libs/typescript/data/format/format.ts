@@ -104,11 +104,15 @@ class Format extends Data.Class<{
     }
 
     date(at: Instant, options?: Intl.DateTimeFormatOptions) {
-        return this.#dates(options).format(toFormattable(at));
+        return this.#datesAt(at, options).format(toFormattable(at));
     }
 
     dateRange(start: Instant, end: Instant, options?: Intl.DateTimeFormatOptions) {
-        return this.#dates(options).formatRange(toFormattable(start), toFormattable(end));
+        return this.#datesAt(start, options).formatRange(toFormattable(start), toFormattable(end));
+    }
+
+    #datesAt(at: Instant, options?: Intl.DateTimeFormatOptions) {
+        return this.#dates(DateTime.isDateTime(at) && DateTime.isZoned(at) ? { timeZone: DateTime.zoneToString(at.zone), ...this.dateTimeFormat, ...options } : options);
     }
 
     // --- [WORDS]

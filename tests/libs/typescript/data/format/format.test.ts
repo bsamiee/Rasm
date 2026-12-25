@@ -1,6 +1,6 @@
 import { assert, it } from '@effect/vitest';
 import { Format } from '@rasm/format/format';
-import { BigDecimal, ByteSize, DateTime, Duration, Option } from 'effect';
+import { BigDecimal, ByteSize, DateTime, Duration, Option, Schema } from 'effect';
 import { vi } from 'vitest';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
@@ -126,6 +126,22 @@ it.each([
     { start: Temporal.PlainDate.from('2026-03-10'), end: Temporal.PlainDate.from('2026-03-15'), shown: 'Mar 10 – 15, 2026' },
 ])('shows the dates from $start to $end as $shown', ({ start, end, shown }) => {
     assert.strictEqual(new Format({ locales: 'en-US', dateTimeFormat: { timeZone: 'UTC', year: 'numeric', month: 'short', day: 'numeric' } }).dateRange(start, end), shown);
+});
+
+it.prop('shows any zoned time at the hour of its zone, as Effect does', { at: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 4e12 })), zone: Schema.Literals(['Asia/Tehran', 'America/Chicago', 'Pacific/Kiritimati', '+05:45']) }, ({ at, zone }) => {
+    const zoned = DateTime.makeZonedUnsafe(at, { timeZone: zone });
+    const options = { dateStyle: 'medium', timeStyle: 'long' } as const;
+    assert.strictEqual(english.date(zoned, options), DateTime.format(zoned, { locale: 'en', ...options }));
+});
+
+it.each([
+    { zone: 'its own zone', dateTimeFormat: {}, options: {}, shown: 'Dec 25, 2026, 02:00', range: '02:00 – 03:00' },
+    { zone: 'the zone of the format', dateTimeFormat: { timeZone: 'UTC' }, options: {}, shown: 'Dec 24, 2026, 22:30', range: '22:30 – 23:30' },
+    { zone: 'the zone of the call', dateTimeFormat: { timeZone: 'UTC' }, options: { timeZone: 'America/Chicago' }, shown: 'Dec 24, 2026, 16:30', range: '16:30 – 17:30' },
+])('shows a zoned time in $zone as $shown', ({ dateTimeFormat, options, shown, range }) => {
+    const format = new Format({ locales: 'en-US', dateTimeFormat: { ...dateTimeFormat, hourCycle: 'h23' } });
+    const at = DateTime.makeZonedUnsafe('2026-12-24T22:30:00Z', { timeZone: 'Asia/Tehran' });
+    assert.deepStrictEqual([format.date(at, { dateStyle: 'medium', timeStyle: 'short', ...options }), format.dateRange(at, DateTime.add(at, { hours: 1 }), { timeStyle: 'short', ...options })], [shown, range]);
 });
 
 it('shows an amount of time in the form one call asks for', () => {
