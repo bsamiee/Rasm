@@ -241,7 +241,7 @@ Each suite or case group names the production change that turns it red and the m
 - `bench-ai` `@rasm/mcp` tool calls: decode, encode, or queueing added per call to server dispatch (`wall_ns`, `alloc_bytes`)
 - `bench-data` `@rasm/database` index plans: `Catalog.plan` comparing more of each table than the new index reads (`wall_ns`)
 - `bench-data` `@rasm/database` insert and range select: `Table.insert` preparing per row, or `Table.select` decoding twice (`wall_ns`, `alloc_bytes`)
-- `bench-data` `@rasm/quran`: slower row decoding in `Corpus.decode`, or text rebuilt per ayah in `corpus.text` (`wall_ns`, `alloc_bytes`)
+- `bench-data` `@rasm/quran`: slower row decoding in `Corpus.decode` (`wall_ns`, `alloc_bytes`)
 - `bench-data` `@rasm/search`: `SearchMatcher.rank` reading unchanged items again after a list changes, or splitting every item into words per keystroke (`wall_ns`, `alloc_bytes`)
 - `bench-documents` `@rasm/pdf` imposition: `Imposition.impose` or `Assembly.merge` copying page trees per page (`wall_ns`, `alloc_bytes`)
 - `bench-documents` `@rasm/pdf` signing: document digested more than once in `Signatures.sign` or `verify` (`wall_ns`)
