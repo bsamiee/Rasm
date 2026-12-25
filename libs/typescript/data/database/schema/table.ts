@@ -169,7 +169,7 @@ class Table<const Shape extends Fields = Fields, Options = object> {
         const conditions = (where: Where<Fields>) =>
             Record.collect(Record.filter(where, Predicate.isNotUndefined), (field, rule) => {
                 const [negated, values] = Predicate.hasProperty(rule, 'not') ? ([true, rule.not] as const) : ([false, rule] as const);
-                return { column: rename(field), negated, values: Option.map(Option.fromNullOr(values), (listed) => (Predicate.isString(listed) || Predicate.isNumber(listed) ? Array.of(listed) : listed)) };
+                return { column: rename(field), negated, values: Option.map(Option.fromNullOr(values), (allowed) => (Predicate.isString(allowed) || Predicate.isNumber(allowed) ? Array.of(allowed) : allowed)) };
             });
         const columns = Record.map(this.#stored, (stored, field) => {
             const name = rename(field);
@@ -185,21 +185,21 @@ class Table<const Shape extends Fields = Fields, Options = object> {
                 retype: retype.includes(field),
             });
         });
-        const linked = references.map(({ columns: from, table, onDelete = 'NO ACTION' }) => ({ columns: Array.map(from, rename), target: rename(table.name), key: Array.map(table.key, rename), onDelete }));
-        const declared = indexes.map(({ columns: parts, unique = false, include = [], where = {}, method = 'btree' }) => {
+        const foreignKeys = references.map(({ columns: from, table, onDelete = 'NO ACTION' }) => ({ columns: Array.map(from, rename), target: rename(table.name), key: Array.map(table.key, rename), onDelete }));
+        const declaredIndexes = indexes.map(({ columns: parts, unique = false, include = [], where = {}, method = 'btree' }) => {
             const keys = Array.map(parts, (part) => (Predicate.isString(part) ? { column: rename(part), casefold: false } : { column: rename(part.casefold), casefold: true }));
             return { keys, unique, include: include.map(rename), where: conditions(where), method, parts: [...keys.map(Struct.get('column')), ...(method === 'btree' ? [] : [method])] };
         });
-        const ordered = [key, ...declared.filter(({ method }) => method === 'btree').map(({ keys }) => Array.takeWhile(keys, ({ casefold }) => !casefold).map(Struct.get('column')))];
-        const unordered = linked.filter(({ columns: from }) => !ordered.some((order) => Equal.equals(Array.take(order, from.length), from)));
+        const ordered = [key, ...declaredIndexes.filter(({ method }) => method === 'btree').map(({ keys }) => Array.takeWhile(keys, ({ casefold }) => !casefold).map(Struct.get('column')))];
+        const unindexed = foreignKeys.filter(({ columns: from }) => !ordered.some((order) => Equal.equals(Array.take(order, from.length), from)));
         return new TableDefinition({
             name: rename(this.name),
             renamedFrom: Option.map(Option.fromUndefinedOr(renamedFrom), rename),
             key,
             columns: Record.values(columns),
-            indexes: [...declared, ...unordered.map(({ columns: parts }) => ({ keys: Array.map(parts, (column) => ({ column, casefold: false })), unique: false, include: [], where: [], method: 'btree' as const, parts }))],
-            references: linked,
-            fulltext: Option.map(Option.fromUndefinedOr(fulltext), (searched) => ({ ...searched, columns: Array.map(searched.columns, (field) => columns[field]) })),
+            indexes: [...declaredIndexes, ...unindexed.map(({ columns: parts }) => ({ keys: Array.map(parts, (column) => ({ column, casefold: false })), unique: false, include: [], where: [], method: 'btree' as const, parts }))],
+            references: foreignKeys,
+            fulltext: Option.map(Option.fromUndefinedOr(fulltext), (search) => ({ ...search, columns: Array.map(search.columns, (field) => columns[field]) })),
             withoutRowid,
             tenant: Option.map(Option.fromUndefinedOr(tenant), ({ column, setting }) => ({ column: columns[column], setting })),
             mergeTree: { ttl: Option.map(Option.fromUndefinedOr(ttl), ({ column, after }) => ({ column: rename(column), after: Duration.fromInputUnsafe(after) })), version: Option.map(Option.fromUndefinedOr(version), rename), codecs: Record.mapKeys(Record.filter(codecs, Predicate.isNotUndefined), rename) },
@@ -220,7 +220,7 @@ const compileQueries = <F extends Fields>(
     const statements = new WeakMap<SqlClient.SqlClient, ReturnType<typeof tableStatements>>();
     const run = <A, E, R>(use: (queries: ReturnType<typeof tableStatements>) => Effect.Effect<A, E, R>) => Effect.flatMap(Effect.all([SqlDialect, SqlClient.SqlClient]), ([{ rows }, sql]) => use(statements.getOrInsertComputed(sql, () => tableStatements(definition, sql, rows))));
     const wireOf = ({ kind }: Column) => (kind === 'blob' ? Schema.NullOr(Schema.Uint8ArrayFromHex) : Schema.NullOr(Scalar));
-    const stored = Record.fromIterableWith(columns, (column) => [column.name, wireOf(column)]);
+    const storedCodecs = Record.fromIterableWith(columns, (column) => [column.name, wireOf(column)]);
     const wires = Record.fromIterableWith(columns, (column) => [column.name, Schema.encodeTo(wireOf(column))(column.schema)]);
     const writable = columns.filter(({ generated }) => Option.isNone(generated)).map(Struct.get('name'));
     const writableWires = Struct.pick(wires, writable);
@@ -242,17 +242,17 @@ const compileQueries = <F extends Fields>(
 
     const documents = Record.filter(previousSchemas, Predicate.isNotUndefined);
     const documentNames = Record.keys(documents);
-    const held = (name: string) => `#${name}`;
+    const previousColumn = (name: string) => `#${name}`;
     const decodeDocuments = Schema.decodeUnknownEffect(Schema.Struct(Record.map(documents, (previous, field) => Schema.Union([...Option.toArray(Option.map(definition.column(field), Struct.get('schema'))), ...previous]))));
     const encodeDocuments = Schema.encodeUnknownEffect(Schema.Struct(Struct.pick<Fields, readonly string[]>(schema.fields, documentNames)));
-    const encodeKeys = Schema.encodeUnknownEffect(Schema.fromJsonString(Schema.Array(Schema.Struct(Struct.pick(stored, key)))));
-    const encodeUpgraded = Schema.encodeUnknownEffect(Schema.fromJsonString(Schema.Array(Schema.Struct({ ...Struct.pick(stored, [...key, ...documentNames]), ...Record.mapKeys(Struct.pick(stored, documentNames), held) }))));
+    const encodeKeys = Schema.encodeUnknownEffect(Schema.fromJsonString(Schema.Array(Schema.Struct(Struct.pick(storedCodecs, key)))));
+    const encodeUpgraded = Schema.encodeUnknownEffect(Schema.fromJsonString(Schema.Array(Schema.Struct({ ...Struct.pick(storedCodecs, [...key, ...documentNames]), ...Record.mapKeys(Struct.pick(storedCodecs, documentNames), previousColumn) }))));
     const decodeRow = Schema.decodeUnknownEffect(schema);
     const decodeRows = Schema.decodeUnknownEffect(Schema.mutable(Schema.Array(schema)));
     const load = Effect.fnUntraced(
         function* (row: SqlConnection.Row) {
             const current = yield* Effect.flatMap(decodeDocuments(row), encodeDocuments);
-            return { row: yield* decodeRow({ ...row, ...current }), upgraded: [{ ...row, ...current, ...Record.mapKeys(row, held) }] };
+            return { row: yield* decodeRow({ ...row, ...current }), upgraded: [{ ...row, ...current, ...Record.mapKeys(row, previousColumn) }] };
         },
         (upgrading, row) =>
             decodeRow(row).pipe(
@@ -275,7 +275,7 @@ const compileQueries = <F extends Fields>(
     const repair = ({ upgraded, refused }: Effect.Success<ReturnType<typeof read>>) =>
         Effect.all(
             [
-                ...(Array.isReadonlyArrayNonEmpty(upgraded) ? [Effect.flatMap(encodeUpgraded(upgraded), (body) => run((queries) => queries.replace(documentNames, held, body)))] : []),
+                ...(Array.isReadonlyArrayNonEmpty(upgraded) ? [Effect.flatMap(encodeUpgraded(upgraded), (body) => run((queries) => queries.replace(documentNames, previousColumn, body)))] : []),
                 ...(unreadable === 'delete' && Array.isReadonlyArrayNonEmpty(refused) ? [Effect.flatMap(encodeKeys(refused), (body) => run((queries) => queries.deleteUnreadable(body)))] : []),
             ],
             { discard: true },
@@ -285,25 +285,25 @@ const compileQueries = <F extends Fields>(
         Result: Schema.Struct({ key: Schema.Struct(Struct.pick<Fields, readonly string[]>(schema.fields, key)), inserted: Schema.BooleanFromBit }),
         execute: ({ rows, keep }) => run((queries) => queries.upsert(rows, Array.difference(writable, [...key, ...keep]))),
     });
-    const stating = <Req extends Schema.Constraint>(Requested: Req, state: (queries: ReturnType<typeof tableStatements>, request: Req['Encoded']) => Statement.Statement<SqlConnection.Row>) =>
+    const compileStatement = <Req extends Schema.Constraint>(Requested: Req, build: (queries: ReturnType<typeof tableStatements>, request: Req['Encoded']) => Statement.Statement<SqlConnection.Row>) =>
         Function.flow(
             Schema.encodeEffect(Requested),
-            Effect.flatMap((request) => run((queries) => Effect.succeed(state(queries, request)))),
+            Effect.flatMap((request) => run((queries) => Effect.succeed(build(queries, request)))),
         );
     const statement = {
-        select: stating(Request, (queries, request) => queries.select(request)),
-        count: stating(Selected, (queries, where) => queries.count(where)),
-        exists: stating(Selected, (queries, where) => queries.exists(where)),
+        select: compileStatement(Request, (queries, request) => queries.select(request)),
+        count: compileStatement(Selected, (queries, where) => queries.count(where)),
+        exists: compileStatement(Selected, (queries, where) => queries.exists(where)),
         insert: Function.flow(
             withDefaults,
-            stating(Batch, (queries, rows) => queries.insertion(rows)),
+            compileStatement(Batch, (queries, rows) => queries.insertion(rows)),
         ),
         update: Function.flow(
-            stating(Schema.Struct({ where: Selected, patch: Schema.Struct(Record.map(writableWires, Schema.optionalKey)).check(Schema.isMinProperties(1)) }), (queries, { where, patch }) => queries.update(where, patch)),
+            compileStatement(Schema.Struct({ where: Selected, patch: Schema.Struct(Record.map(writableWires, Schema.optionalKey)).check(Schema.isMinProperties(1)) }), (queries, { where, patch }) => queries.update(where, patch)),
             Effect.tap(() => SqlDialect.withCapabilities<'writes'>()),
         ),
         delete: Function.flow(
-            stating(Selected, (queries, where) => queries.delete(where)),
+            compileStatement(Selected, (queries, where) => queries.delete(where)),
             Effect.tap(() => SqlDialect.withCapabilities<'writes'>()),
         ),
     };
@@ -317,7 +317,7 @@ const compileQueries = <F extends Fields>(
             const byKey = HashMap.fromIterable(rowsWithDefaults.map((row) => [pickKey(row), row] as const));
             return Effect.map(
                 write({ rows: rowsWithDefaults, keep }),
-                Array.map((written) => ({ row: HashMap.getUnsafe(byKey, written.key), inserted: written.inserted })),
+                Array.map(({ key: rowKey, inserted }) => ({ row: HashMap.getUnsafe(byKey, rowKey), inserted })),
             );
         },
         update: Function.flow(statement.update, Effect.flatten, Effect.flatMap(read), Effect.map(Struct.get('rows'))),

@@ -18,7 +18,7 @@ const docs = Table.make('docs', fields, { previousSchemas, unreadable: 'omit' })
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const written = ({ id, label, payload }: { readonly id: string; readonly label: string; readonly payload: unknown }) => SqlClient.SqlClient.use((sql) => sql`INSERT INTO docs (id, label, payload) VALUES (${id}, ${label}, ${Formatter.formatJson(payload)})`);
+const insertDocument = ({ id, label, payload }: { readonly id: string; readonly label: string; readonly payload: unknown }) => SqlClient.SqlClient.use((sql) => sql`INSERT INTO docs (id, label, payload) VALUES (${id}, ${label}, ${Formatter.formatJson(payload)})`);
 const rawRows = SqlSchema.findAll({ Request: Schema.Void, Result: Schema.Struct({ id: Schema.String, label: Schema.String, payload: Schema.fromJsonString(Schema.Json) }), execute: () => SqlClient.SqlClient.use((sql) => sql.withoutTransforms()`SELECT id, label, payload FROM docs ORDER BY id`) })(undefined);
 const withReportedRows = Effect.fnUntraced(function* <A, E, R>(query: Effect.Effect<A, E, R>) {
     const lines = yield* Queue.unbounded<unknown>();
@@ -97,7 +97,7 @@ it.layer(layer)('Table documents of three releases', (released) => {
         Effect.fnUntraced(function* ({ entry, policy, file, result, reported, stored }) {
             const filename = join(yield* FileSystem.FileSystem.use((files) => files.makeTempDirectoryScoped()), 'docs.sqlite');
             const writer = yield* Layer.build(SqliteNode.layer({ filename }));
-            yield* Effect.provideContext(Effect.andThen(Database.make({ tables: [docs] }).reconcile(), Effect.forEach(releases, written)), writer);
+            yield* Effect.provideContext(Effect.andThen(Database.make({ tables: [docs] }).reconcile(), Effect.forEach(releases, insertDocument)), writer);
             const pending = yield* Ref.make(file === 'changed');
             const meanwhile = Effect.provideContext(
                 SqlClient.SqlClient.use((sql) => Effect.andThen(sql`UPDATE docs SET label = 'edited' WHERE id = ${earlier.id}`, sql`UPDATE docs SET payload = ${Formatter.formatJson(rewritten.payload)} WHERE id = ${rewritten.id}`)),
@@ -115,7 +115,7 @@ it.layer(layer)('Table documents of three releases', (released) => {
 });
 
 it.layer(SqliteNode.layer({ filename: ':memory:' }).pipe(Layer.provide(layer)), { buildPerTest: true, excludeTestServices: true })('Table documents', (documents) => {
-    const seeded = Effect.andThen(Database.make({ tables: [docs] }).reconcile(), Effect.forEach(releases, written));
+    const seeded = Effect.andThen(Database.make({ tables: [docs] }).reconcile(), Effect.forEach(releases, insertDocument));
 
     documents.effect(
         'returns upgraded rows on update and delete without storing them anew',

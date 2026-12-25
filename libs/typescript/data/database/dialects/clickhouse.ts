@@ -88,7 +88,7 @@ const scalarCodecs: Record.ReadonlyRecord<Column['kind'], ScalarCodec> = {
     decimal: { type: 'String' },
     json: {
         type: 'String',
-        castText: (sql, { collection }, text) => Option.match(collection, { onNone: () => text, onSome: (held) => sql`JSONExtract(assumeNotNull(${text}), ${stringLiteral(sql, collectionType(held))})` }),
+        castText: (sql, { collection }, text) => Option.match(collection, { onNone: () => text, onSome: (elements) => sql`JSONExtract(assumeNotNull(${text}), ${stringLiteral(sql, collectionType(elements))})` }),
         read: (sql, { collection }, target) => (Option.isSome(collection) ? sql`toJSONString(${target})` : target),
     },
     ...Record.map({ uuid: 'UUID', integer: 'Int64', real: 'Float64' }, (type): ScalarCodec => ({ type, castText: (sql, entry, text) => sql`CAST(${text} AS ${sql.literal(columnType(entry))})`, read: (sql, { stringEncoded }, target) => (stringEncoded ? sql`toString(${target})` : target) })),
@@ -146,10 +146,10 @@ const buildTableMetadata = ({ declared: { key, mergeTree }, identity, desiredEle
     codecs: mergeTree.codecs,
     parts: desiredElements.map(Struct.pick(['kind', 'name', 'digest', 'columns'])),
 });
-const alterCodecs = (sql: SqlClient.SqlClient, { columns, mergeTree }: Pick<TableDefinition, 'columns' | 'mergeTree'>, held: (typeof TableMetadata.Type)['codecs']) =>
+const alterCodecs = (sql: SqlClient.SqlClient, { columns, mergeTree }: Pick<TableDefinition, 'columns' | 'mergeTree'>, recordedCodecs: (typeof TableMetadata.Type)['codecs']) =>
     Array.filterMap(columns, ({ name }) => {
         const codec = Record.get(mergeTree.codecs, name);
-        return Equal.equals(codec, Record.get(held, name)) ? Result.failVoid : Result.succeed(sql`MODIFY COLUMN ${sql(name)} ${sql.literal(Option.match(codec, { onNone: () => 'REMOVE CODEC', onSome: (chain) => `CODEC(${chain.join(', ')})` }))}`);
+        return Equal.equals(codec, Record.get(recordedCodecs, name)) ? Result.failVoid : Result.succeed(sql`MODIFY COLUMN ${sql(name)} ${sql.literal(Option.match(codec, { onNone: () => 'REMOVE CODEC', onSome: (chain) => `CODEC(${chain.join(', ')})` }))}`);
     });
 const buildTable = (
     sql: SqlClient.SqlClient,
@@ -163,8 +163,8 @@ const buildTable = (
     }),
     ...alterStatement(sql, target, alterCodecs(sql, entry.declared, {})),
 ];
-const domainDrifted = ({ definition, found, recordedDigest }: MatchedTable['fields'][number]) =>
-    Option.isNone(definition.column.generated) && Option.exists(recordedDigest, (digest) => digest !== definition.digest) && Option.exists(found, ({ type, defaultExpression }) => type === definition.type && Equal.equals(defaultExpression, definition.defaultSql));
+const hasDomainDrift = ({ definition, liveRow, recordedDigest }: MatchedTable['fields'][number]) =>
+    Option.isNone(definition.column.generated) && Option.exists(recordedDigest, (digest) => digest !== definition.digest) && Option.exists(liveRow, ({ type, defaultExpression }) => type === definition.type && Equal.equals(defaultExpression, definition.defaultSql));
 
 // --- [DDL]
 
@@ -229,22 +229,21 @@ const plan: SqlDialect['Service']['plan'] = Effect.fnUntraced(
                 const stored = new Map(recorded.filter((element) => element.kind === kind).map((element) => [element.name, element]));
                 const desired = entry.desiredElements.filter((element) => element.kind === kind);
                 const desiredNames = new Set(desired.map(Struct.get('name')));
-                const lifted = (name: string, column: string) => kind === 'CONSTRAINT' && !desiredNames.has(name) && Option.isSome(entry.declared.column(column));
                 return entry.align(
                     desired,
                     entry.live.elements.filter((element) => element.kind === kind),
                     {
                         fits: ({ name }, element) => name === element.name && (Option.isNone(recordedIdentity) || Equal.equals(stored.get(name), Struct.pick(element, ['kind', 'name', 'digest', 'columns']))),
-                        severed: ({ name }) => stored.get(name)?.columns.some((column) => renamedOrDropped.has(column) || lifted(name, column)) === true,
+                        severed: ({ name }) => stored.get(name)?.columns.some((column) => renamedOrDropped.has(column) || (!tableElements[kind].stored && !desiredNames.has(name) && Option.isSome(entry.declared.column(column)))) === true,
                     },
                 );
             });
             const undeclaredElements = aligned.flatMap(Struct.get('undeclared'));
             const undeclaredIndexes = undeclaredElements.filter(({ kind }) => tableElements[kind].stored).map(Struct.get('name'));
-            const retyped = entry.fields.some((field) => (field.definition.column.retype && Option.isSome(field.found) && !Option.contains(field.recordedDigest, field.definition.digest)) || domainDrifted(field));
+            const retyped = entry.fields.some((field) => (field.definition.column.retype && Option.isSome(field.liveRow) && !Option.contains(field.recordedDigest, field.definition.digest)) || hasDomainDrift(field));
             const target = identifier(entry.staging);
             const copied = [
-                ...entry.fields.flatMap(({ definition: { column }, found }) => (Option.isNone(column.generated) ? Option.toArray(found).map(({ name }) => [identifier(name), identifier(column.name)] as const) : [])),
+                ...entry.fields.flatMap(({ definition: { column }, liveRow }) => (Option.isNone(column.generated) ? Option.toArray(liveRow).map(({ name }) => [identifier(name), identifier(column.name)] as const) : [])),
                 ...entry.retained.filter(Struct.get('copied')).map(({ name }) => [identifier(name), identifier(name)] as const),
             ];
             return entry.owned && (retyped || !Option.exists(recordedIdentity, ({ mergeTree }) => Equal.equals(mergeTree, metadata.mergeTree)))
@@ -263,7 +262,7 @@ const plan: SqlDialect['Service']['plan'] = Effect.fnUntraced(
                       prerequisites: alterStatement(
                           sql,
                           identifier(entry.live.name),
-                          aligned.flatMap(Struct.get('dropped')).map(({ kind, name }) => sql`DROP ${sql.literal(kind)} ${sql(name)}`),
+                          aligned.flatMap(Struct.get('obsolete')).map(({ kind, name }) => sql`DROP ${sql.literal(kind)} ${sql(name)}`),
                       ),
                       statements: alterStatement(sql, entry.table, [
                           ...[...entry.severed.map(({ definition }) => definition.column), ...entry.dropping].map(({ name }) => sql`DROP COLUMN ${sql(name)}`),
@@ -274,7 +273,7 @@ const plan: SqlDialect['Service']['plan'] = Effect.fnUntraced(
                               ...(Equal.equals(identity.expires, metadata.expires) ? [] : Option.toArray(entry.declared.mergeTree.ttl).map((rule) => sql`MODIFY ${formatTtl(sql, rule)}`)),
                           ]),
                           ...aligned.flatMap(Struct.get('missing')).flatMap(({ kind, name, body }) => [sql`ADD ${sql.literal(kind)} ${sql(name)} ${body}`, ...(tableElements[kind].stored ? [sql`MATERIALIZE ${sql.literal(kind)} ${sql(name)}`] : [])]),
-                          ...entry.fields.flatMap((field) => (Option.isSome(field.found) && !Option.contains(field.recorded, field.declaredIdentity) ? [sql`COMMENT COLUMN ${sql(field.definition.column.name)} ${stringLiteral(sql, Formatter.formatJson(field.declaredIdentity))}`] : [])),
+                          ...entry.fields.flatMap((field) => (Option.isSome(field.liveRow) && !Option.contains(field.recorded, field.declaredIdentity) ? [sql`COMMENT COLUMN ${sql(field.definition.column.name)} ${stringLiteral(sql, Formatter.formatJson(field.declaredIdentity))}`] : [])),
                       ]),
                   });
         });
@@ -284,7 +283,7 @@ const plan: SqlDialect['Service']['plan'] = Effect.fnUntraced(
             replaced: rebuilt.map(Struct.get('replaced')),
             populated,
             runConcurrent: Effect.void,
-            drifted: (entry, field) => Option.isSome(entry.live.identity) && !Option.contains(field.recordedDigest, field.definition.digest) && !domainDrifted(field),
+            drifted: (entry, field) => Option.isSome(entry.live.identity) && !Option.contains(field.recordedDigest, field.definition.digest) && !hasDomainDrift(field),
             preamble: [],
             prerequisites: altered.flatMap(Struct.get('prerequisites')),
             statements: [...observed.staging.map((name) => sql`DROP TABLE ${sql(name)} SYNC`), ...createdElements.flatMap((entry) => buildTable(sql, entry, { target: entry.table })), ...[...altered, ...rebuilt].flatMap(Struct.get('statements'))],

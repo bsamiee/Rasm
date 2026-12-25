@@ -148,13 +148,13 @@ it.layer(SqliteNode.layer({ filename: ':memory:' }).pipe(Layer.provide(layer)), 
         'rebuilds a renamed table with consecutive comments and a column named autoincrement without enabling AUTOINCREMENT',
         Effect.fnUntraced(function* () {
             const sql = yield* SqlClient.SqlClient;
-            const named = Table.make('named_auto', { id: Schema.Int, autoincrement: Schema.String });
+            const autoincrementNamed = Table.make('named_auto', { id: Schema.Int, autoincrement: Schema.String });
             yield* sql`CREATE TABLE old_auto /* user note */ /* {"origin":"named_auto","generation":0} */ (id INTEGER NOT NULL PRIMARY KEY, "autoincrement" TEXT NOT NULL)`;
             yield* sql`INSERT INTO old_auto (id, "autoincrement") VALUES (1, 'v')`;
-            yield* Database.make({ tables: [named] }).reconcile();
+            yield* Database.make({ tables: [autoincrementNamed] }).reconcile();
             yield* sql`DELETE FROM named_auto`;
             yield* sql`INSERT INTO named_auto ("autoincrement") VALUES ('next')`;
-            assert.deepStrictEqual({ rebuilt: yield* named.select(), sequenceRows: yield* sql`SELECT name FROM sqlite_schema WHERE name = 'sqlite_sequence'` }, { rebuilt: [{ id: 1, autoincrement: 'next' }], sequenceRows: [] });
+            assert.deepStrictEqual({ rebuilt: yield* autoincrementNamed.select(), sequenceRows: yield* sql`SELECT name FROM sqlite_schema WHERE name = 'sqlite_sequence'` }, { rebuilt: [{ id: 1, autoincrement: 'next' }], sequenceRows: [] });
         }),
     );
 
@@ -242,11 +242,16 @@ it.layer(SqliteNode.layer({ filename: ':memory:' }).pipe(Layer.provide(layer)), 
     );
 
     node.effect(
-        'configures an opened writable database file for incremental vacuum and normal synchronous writes',
+        'gives back the space of deleted rows when a database file opens again',
         Effect.fnUntraced(function* () {
-            const folder = yield* FileSystem.FileSystem.use((fs) => fs.makeTempDirectoryScoped());
-            const pragmas = yield* SqlClient.SqlClient.use((sql) => Effect.all({ vacuum: sql`PRAGMA auto_vacuum`, synchronous: sql`PRAGMA synchronous` })).pipe(Effect.provide(Database.make({ tables: [records] }).layer(SqliteNode.layer({ filename: join(folder, 'store.sqlite') }))));
-            assert.deepStrictEqual(pragmas, { vacuum: [{ autoVacuum: 2 }], synchronous: [{ synchronous: 1 }] });
+            const fs = yield* FileSystem.FileSystem;
+            const filename = join(yield* fs.makeTempDirectoryScoped(), 'store.sqlite');
+            const opened = Layer.fresh(Database.make({ tables: [records] }).layer(SqliteNode.layer({ filename })));
+            const rows = Array.makeBy(500, (index) => ({ id: `${index}`.padStart(1000, '0') }));
+            yield* Effect.provide(Effect.andThen(records.insert(rows), records.delete({})), opened);
+            const before = yield* fs.readFile(filename);
+            yield* Effect.scoped(Layer.build(opened));
+            assert.isBelow((yield* fs.readFile(filename)).length, before.length / 4);
         }, Effect.provide(layer)),
     );
 
@@ -259,9 +264,9 @@ it.layer(SqliteNode.layer({ filename: ':memory:' }).pipe(Layer.provide(layer)), 
             yield* articles.insert([row]);
             yield* Database.make({ tables: [stories] }).reconcile();
             const renamed = yield* sql`SELECT name FROM sqlite_schema WHERE name GLOB 'articles_fts*' ORDER BY name`;
-            const found = yield* stories.search({ text: 'glulam', limit: 1 });
+            const matches = yield* stories.search({ text: 'glulam', limit: 1 });
             yield* Database.make({ tables: [records], retired: ['stories'] }).reconcile();
-            assert.deepStrictEqual({ renamed, found: found.map(({ row: matched }) => matched), retired: yield* sql`SELECT name FROM sqlite_schema WHERE name GLOB 'stories_fts*' ORDER BY name` }, { renamed: [], found: [row], retired: [] });
+            assert.deepStrictEqual({ renamed, matches: matches.map(({ row: matched }) => matched), retired: yield* sql`SELECT name FROM sqlite_schema WHERE name GLOB 'stories_fts*' ORDER BY name` }, { renamed: [], matches: [row], retired: [] });
         }),
     );
 

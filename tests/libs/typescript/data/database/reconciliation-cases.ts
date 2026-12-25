@@ -24,14 +24,14 @@ const peopleNoteRetired = Table.make('people', person, { retired: ['note'] });
 const peopleLabelRetyped = Table.make('people', { ...person, label: Schema.Int });
 const sides = Schema.Literals(['left', 'middle', 'right']);
 const ringed = Table.make('rings', { id: Schema.String, one: Schema.String, two: sides, three: sides });
-const turned = Table.make('rings', { id: Schema.String, one: sides, two: Schema.String, three: sides }, { previousNames: { two: 'one', three: 'two', one: 'three' }, retype: ['one', 'two', 'three'] });
+const rotatedRings = Table.make('rings', { id: Schema.String, one: sides, two: Schema.String, three: sides }, { previousNames: { two: 'one', three: 'two', one: 'three' }, retype: ['one', 'two', 'three'] });
 const uniform = Table.make('rings', { id: Schema.String, one: sides, two: sides, three: sides }, { previousNames: { two: 'one', three: 'two', one: 'three' }, retype: ['one', 'two', 'three'] });
 const left = 'leftxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx';
 const right = 'rightxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx';
-const spent = 'spentxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx';
+const retiredName = 'spentxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx';
 const spare = 'sparexxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx';
-const longNamed = Table.make('lengths', { id: Schema.String, [left]: Schema.String, [right]: Schema.String, [spent]: Schema.String, [spare]: Schema.String }, { indexes: [{ columns: [left] }, { columns: [right] }] });
-const longTraded = Table.make('lengths', { id: Schema.String, [left]: Schema.String, [right]: Schema.String, [spent]: Schema.String }, { previousNames: { [left]: right, [right]: left, [spent]: spare }, retired: [spent], indexes: [{ columns: [left] }, { columns: [right] }] });
+const longNamed = Table.make('lengths', { id: Schema.String, [left]: Schema.String, [right]: Schema.String, [retiredName]: Schema.String, [spare]: Schema.String }, { indexes: [{ columns: [left] }, { columns: [right] }] });
+const longTraded = Table.make('lengths', { id: Schema.String, [left]: Schema.String, [right]: Schema.String, [retiredName]: Schema.String }, { previousNames: { [left]: right, [right]: left, [retiredName]: spare }, retired: [retiredName], indexes: [{ columns: [left] }, { columns: [right] }] });
 const unions = Table.make('unions', { id: Schema.String, real: Schema.Union([Schema.Literal(1), Schema.Finite]), whole: Schema.Union([Schema.Literal(1), Schema.Int]), text: Schema.Union([Schema.FiniteFromString, Schema.String]) });
 const kinds = {
     text: Schema.String,
@@ -90,36 +90,36 @@ const bounded = Table.make('bounded', {
 const selectAll = (table: string) => SqlClient.SqlClient.use((sql) => sql`SELECT * FROM ${sql(table)} ORDER BY 1`);
 const planOf = (database: Database) => Effect.map(database.plan(), Struct.pick(['statements', 'concurrent']));
 
-const release = (held: Released, { table, columns, ...drawn }: typeof Release.Type): Released & { readonly renamed: Record.ReadonlyRecord<string, string> } => {
-    const kept = held.columns.flatMap((column, at) => {
-        const { fate, name, kind, index, required } = columns[at] ?? { ...column, fate: 'keep' as const, name: 0 };
-        return fate === 'retire' ? [] : [{ key: column.key, from: column.name, to: fate === 'rename' ? name : undefined, index, required: required && held.rows.every((row) => row.has(column.key)), kind: fate === 'widen' || kind === 'real' ? (widened[column.kind] ?? column.kind) : column.kind }];
+const release = (previous: Released, { table, columns, ...flags }: typeof Release.Type): Released & { readonly renamed: Record.ReadonlyRecord<string, string> } => {
+    const survivors = previous.columns.flatMap((column, position) => {
+        const { fate, name, kind, index, required } = columns[position] ?? { ...column, fate: 'keep' as const, name: 0 };
+        return fate === 'retire' ? [] : [{ key: column.key, from: column.name, to: fate === 'rename' ? name : undefined, index, required: required && previous.rows.every((row) => row.has(column.key)), kind: fate === 'widen' || kind === 'real' ? (widened[column.kind] ?? column.kind) : column.kind }];
     });
-    const added = columns.slice(held.columns.length).map(({ name, kind, index, required }, at) => ({ kind, index, required: required && Array.isReadonlyArrayEmpty(held.rows), key: held.rows.length * names.length + at, from: undefined, to: name }));
-    const settled = new Set(kept.filter(({ to }) => to === undefined).map(Struct.get('from')));
-    const [, named] = Array.mapAccum(
-        [...kept, ...added],
-        names.filter((name) => !settled.has(name)),
+    const added = columns.slice(previous.columns.length).map(({ name, kind, index, required }, position) => ({ kind, index, required: required && Array.isReadonlyArrayEmpty(previous.rows), key: previous.rows.length * names.length + position, from: undefined, to: name }));
+    const fixedNames = new Set(survivors.filter(({ to }) => to === undefined).map(Struct.get('from')));
+    const [, assignments] = Array.mapAccum(
+        [...survivors, ...added],
+        names.filter((name) => !fixedNames.has(name)),
         (free, { from, to, ...column }) => {
-            const at = to === undefined ? free.length : to % free.length;
-            return [free.toSpliced(at, 1), { from, column: { ...column, name: free[at] ?? from ?? '' } }];
+            const position = to === undefined ? free.length : to % free.length;
+            return [free.toSpliced(position, 1), { from, column: { ...column, name: free[position] ?? from ?? '' } }];
         },
     );
-    const renamed = Record.fromEntries(named.flatMap(({ from, column: { name } }) => (from === undefined || from === name ? [] : [[name, from]])));
-    const next = named.map(Struct.get('column'));
-    const extras = (['computed', 'owner'] as const).filter((extra) => drawn[extra] && Array.isReadonlyArrayNonEmpty(next));
-    const survived = new Set(kept.map(Struct.get('key')));
-    return held.renames.some(Equal.equals(renamed)) && Record.size(renamed) > 1
-        ? release(held, { ...drawn, table, columns: columns.map((column, at) => ({ ...column, fate: at < held.columns.length && column.fate === 'rename' ? 'keep' : column.fate })) })
+    const renamed = Record.fromEntries(assignments.flatMap(({ from, column: { name } }) => (from === undefined || from === name ? [] : [[name, from]])));
+    const next = assignments.map(Struct.get('column'));
+    const extras = (['computed', 'owner'] as const).filter((extra) => flags[extra] && Array.isReadonlyArrayNonEmpty(next));
+    const survivorKeys = new Set(survivors.map(Struct.get('key')));
+    return previous.renames.some(Equal.equals(renamed)) && Record.size(renamed) > 1
+        ? release(previous, { ...flags, table, columns: columns.map((column, position) => ({ ...column, fate: position < previous.columns.length && column.fate === 'rename' ? 'keep' : column.fate })) })
         : {
               table,
               renamed,
               extras,
               columns: next,
-              handmade: held.handmade.filter(({ key }) => survived.has(key)),
-              retired: [...held.retired, ...held.columns.filter(({ key }) => !survived.has(key)).map(Struct.get('name')), ...Array.difference(held.extras, extras)],
-              renames: [...held.renames, renamed],
-              rows: held.rows,
+              handmade: previous.handmade.filter(({ key }) => survivorKeys.has(key)),
+              retired: [...previous.retired, ...previous.columns.filter(({ key }) => !survivorKeys.has(key)).map(Struct.get('name')), ...Array.difference(previous.extras, extras)],
+              renames: [...previous.renames, renamed],
+              rows: previous.rows,
           };
 };
 
@@ -127,7 +127,7 @@ const release = (held: Released, { table, columns, ...drawn }: typeof Release.Ty
 
 const firstDeclaration = {
     declared: [people, pets],
-    written: {
+    rows: {
         people: [
             { id: 'p', label: 'Parent', rank: 1 },
             { id: 'q', label: 'Second', rank: 2 },
@@ -137,7 +137,7 @@ const firstDeclaration = {
 } as const;
 const nothingUndeclared = { tables: [], columns: [], indexes: [], policies: [], references: [] };
 const transitions = [
-    { label: 'creates each declared table', steps: [firstDeclaration], tables: ['people', 'pets'], stored: firstDeclaration.written, undeclared: nothingUndeclared },
+    { label: 'creates each declared table', steps: [firstDeclaration], tables: ['people', 'pets'], stored: firstDeclaration.rows, undeclared: nothingUndeclared },
     {
         label: 'renames a table and a column keeping rows',
         steps: [firstDeclaration, { declared: [persons, pets] }],
@@ -152,23 +152,23 @@ const transitions = [
     },
     {
         label: 'renames back keeping rows when the older declaration runs after the rename',
-        steps: [firstDeclaration, { declared: [persons, pets], written: { persons: [{ id: 'r', title: 'Third', rank: 3 }] } }, { declared: [people, pets] }],
+        steps: [firstDeclaration, { declared: [persons, pets], rows: { persons: [{ id: 'r', title: 'Third', rank: 3 }] } }, { declared: [people, pets] }],
         tables: ['people', 'pets'],
-        stored: { people: [...firstDeclaration.written.people, { id: 'r', label: 'Third', rank: 3 }] },
+        stored: { people: [...firstDeclaration.rows.people, { id: 'r', label: 'Third', rank: 3 }] },
         undeclared: nothingUndeclared,
     },
     {
         label: 'turns three columns under the names of one another once, each check with its column',
-        steps: [{ declared: [ringed], written: { rings: [{ id: 'r', one: 'middle', two: 'left', three: 'right' }] } }, { declared: [turned] }, { declared: [turned] }, { declared: [uniform] }],
+        steps: [{ declared: [ringed], rows: { rings: [{ id: 'r', one: 'middle', two: 'left', three: 'right' }] } }, { declared: [rotatedRings] }, { declared: [rotatedRings] }, { declared: [uniform] }],
         tables: ['rings'],
         stored: { rings: [{ id: 'r', one: 'right', two: 'middle', three: 'left' }] },
         undeclared: nothingUndeclared,
     },
     {
         label: 'trades two names of 63 bytes and gives a third to another column in one release',
-        steps: [{ declared: [longNamed], written: { lengths: [{ id: 'r', [left]: 'a', [right]: 'b', [spent]: 'c', [spare]: 'd' }] } }, { declared: [longTraded] }],
+        steps: [{ declared: [longNamed], rows: { lengths: [{ id: 'r', [left]: 'a', [right]: 'b', [retiredName]: 'c', [spare]: 'd' }] } }, { declared: [longTraded] }],
         tables: ['lengths'],
-        stored: { lengths: [{ id: 'r', [left]: 'b', [right]: 'a', [spent]: 'd' }] },
+        stored: { lengths: [{ id: 'r', [left]: 'b', [right]: 'a', [retiredName]: 'd' }] },
         undeclared: nothingUndeclared,
     },
     {
@@ -183,7 +183,7 @@ const transitions = [
         },
         undeclared: nothingUndeclared,
     },
-    { label: 'keeps and reports a column and a table its declaration leaves out', steps: [firstDeclaration, { declared: [peopleWithoutRank] }], tables: ['people', 'pets'], stored: firstDeclaration.written, undeclared: { ...nothingUndeclared, tables: ['pets'], columns: [{ table: 'people', column: 'rank' }] } },
+    { label: 'keeps and reports a column and a table its declaration leaves out', steps: [firstDeclaration, { declared: [peopleWithoutRank] }], tables: ['people', 'pets'], stored: firstDeclaration.rows, undeclared: { ...nothingUndeclared, tables: ['pets'], columns: [{ table: 'people', column: 'rank' }] } },
     {
         label: 'adds a nullable column as null and a required column as its declared default',
         steps: [firstDeclaration, { declared: [peopleWithState, pets] }],
@@ -198,35 +198,35 @@ const transitions = [
     },
     {
         label: 'adds a required column without a default while its table holds no row',
-        steps: [{ declared: [people] }, { declared: [peopleWithOwner], written: { people: [{ id: 'p', label: 'Parent', rank: 1, owner: 'o' }] } }],
+        steps: [{ declared: [people] }, { declared: [peopleWithOwner], rows: { people: [{ id: 'p', label: 'Parent', rank: 1, owner: 'o' }] } }],
         tables: ['people'],
         stored: { people: [{ id: 'p', label: 'Parent', rank: 1, owner: 'o' }] },
         undeclared: nothingUndeclared,
     },
     {
         label: 'retypes a column declared for retype keeping its values',
-        steps: [firstDeclaration, { declared: [peopleRankRetyped, pets], written: { people: [{ id: 'r', label: 'Third', rank: 2.5 }] } }],
+        steps: [firstDeclaration, { declared: [peopleRankRetyped, pets], rows: { people: [{ id: 'r', label: 'Third', rank: 2.5 }] } }],
         tables: ['people', 'pets'],
-        stored: { people: [...firstDeclaration.written.people, { id: 'r', label: 'Third', rank: 2.5 }] },
+        stored: { people: [...firstDeclaration.rows.people, { id: 'r', label: 'Third', rank: 2.5 }] },
         undeclared: nothingUndeclared,
     },
     {
         label: 'keeps an undeclared column and its values while it retypes another column',
-        steps: [{ declared: [peopleWithNote], written: { people: [{ id: 'p', label: 'Parent', rank: 1, note: 'kept' }] } }, { declared: [peopleRankRetyped] }],
+        steps: [{ declared: [peopleWithNote], rows: { people: [{ id: 'p', label: 'Parent', rank: 1, note: 'kept' }] } }, { declared: [peopleRankRetyped] }],
         tables: ['people'],
         stored: { people: [{ id: 'p', label: 'Parent', rank: 1, note: 'kept' }] },
         undeclared: { ...nothingUndeclared, columns: [{ table: 'people', column: 'note' }] },
     },
     {
         label: 'replaces a retired column with a new column of its name, holding no old value',
-        steps: [{ declared: [peopleWithNote], written: { people: [{ id: 'p', label: 'Parent', rank: 1, note: 'old' }] } }, { declared: [peopleNoteReplaced] }],
+        steps: [{ declared: [peopleWithNote], rows: { people: [{ id: 'p', label: 'Parent', rank: 1, note: 'old' }] } }, { declared: [peopleNoteReplaced] }],
         tables: ['people'],
         stored: { people: [{ id: 'p', label: 'Parent', rank: 1, note: null }] },
         undeclared: nothingUndeclared,
     },
     {
         label: 'keeps a column added under a retired name when the retiring declaration runs again',
-        steps: [{ declared: [peopleWithNote] }, { declared: [peopleNoteReplaced], written: { people: [{ id: 'p', label: 'Parent', rank: 1, note: 7 }] } }, { declared: [peopleNoteRetired] }],
+        steps: [{ declared: [peopleWithNote] }, { declared: [peopleNoteReplaced], rows: { people: [{ id: 'p', label: 'Parent', rank: 1, note: 7 }] } }, { declared: [peopleNoteRetired] }],
         tables: ['people'],
         stored: { people: [{ id: 'p', label: 'Parent', rank: 1, note: 7 }] },
         undeclared: { ...nothingUndeclared, columns: [{ table: 'people', column: 'note' }] },
@@ -261,7 +261,7 @@ const bounds = [
 
 const reconciliationCases = {
     releases: {
-        drawn: { releases: Schema.NonEmptyArray(Release).check(Schema.isMinLength(3), Schema.isMaxLength(5)) },
+        arbitraries: { releases: Schema.NonEmptyArray(Release).check(Schema.isMinLength(3), Schema.isMaxLength(5)) },
         run: (command: <A, E, R>(statement: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>) =>
             Effect.fnUntraced(function* ({ releases }: { readonly releases: readonly (typeof Release.Type)[] }) {
                 const [sql, { ddl }] = yield* Effect.all([SqlClient.SqlClient, SqlDialect]);
@@ -272,8 +272,8 @@ const reconciliationCases = {
                 yield* Effect.reduce(
                     releases,
                     (): Released => ({ table: 'first', columns: [], extras: [], handmade: [], retired: [], renames: [], rows: [] }),
-                    Effect.fnUntraced(function* (held, drawn) {
-                        const { renamed, ...next } = release(held, { ...drawn, owner: drawn.owner && ddl.policy !== undefined });
+                    Effect.fnUntraced(function* (previous, change) {
+                        const { renamed, ...next } = release(previous, { ...change, owner: change.owner && ddl.policy !== undefined });
                         const { columns } = next;
                         const computed = columns.slice(0, next.extras.includes('computed') ? 1 : 0);
                         const owner = next.extras.includes('owner');
@@ -293,9 +293,9 @@ const reconciliationCases = {
                             retiredIndexes: [...names, 'fts', 'search'].map((name) => [name] as const),
                             references: links.map((name) => ({ columns: [name] as const, table: parent })),
                             generated: Record.fromIterableWith(computed, ({ name }) => ['computed', { where: { [name]: { not: null } } }]),
-                            ...(next.table !== held.table && { renamedFrom: held.table }),
+                            ...(next.table !== previous.table && { renamedFrom: previous.table }),
                             ...(owner && { defaults: { owner: 'nobody' }, tenant: { column: 'owner', setting: 'app.owner' } }),
-                            ...(ddl.fulltext !== undefined && drawn.searched && Array.isReadonlyArrayNonEmpty(texts) && { fulltext: { columns: [texts[0]] as const, tokenizer: Table.Tokenizer.Trigram() } }),
+                            ...(ddl.fulltext !== undefined && change.searched && Array.isReadonlyArrayNonEmpty(texts) && { fulltext: { columns: [texts[0]] as const, tokenizer: Table.Tokenizer.Trigram() } }),
                         });
                         const database = Database.make({ tables: [parent, table] });
                         yield* database.reconcile();
@@ -303,22 +303,22 @@ const reconciliationCases = {
                             undeclared: { indexes, ...undeclared },
                             ...planned
                         } = yield* database.plan();
-                        const at = held.rows.length;
+                        const rowId = previous.rows.length;
                         const read = yield* table.select({}, { order: ['id'] });
                         assert.deepStrictEqual<unknown>(
                             { read, pending: Struct.pick(planned, ['statements', 'concurrent']), undeclared, indexes: Array.sort(indexes, Order.String) },
                             {
-                                read: held.rows.map((row, id) => ({ id, ...Record.fromIterableWith(columns, ({ name, key }) => [name, row.get(key) ?? null]), ...Record.fromIterableWith(computed, ({ key }) => ['computed', row.has(key)]), ...(owner && { owner: 'nobody' }) })),
+                                read: previous.rows.map((row, id) => ({ id, ...Record.fromIterableWith(columns, ({ name, key }) => [name, row.get(key) ?? null]), ...Record.fromIterableWith(computed, ({ key }) => ['computed', row.has(key)]), ...(owner && { owner: 'nobody' }) })),
                                 pending: { statements: [], concurrent: [] },
                                 undeclared: Struct.omit(nothingUndeclared, ['indexes']),
                                 indexes: Array.sort(next.handmade.map(Struct.get('name')), Order.String),
                             },
                         );
-                        const row = new Map(columns.map(({ key, kind }) => [key, { text: `${key} of ${at}`, state: at % 2 === 0 ? 'even' : 'odd', whole: key + at, real: key + at, link: 1 }[kind]]));
-                        yield* command(sql`INSERT INTO ${sql(next.table)} ${sql.insert({ id: at, ...Record.fromIterableWith(columns, ({ name, key }) => [name, row.get(key) ?? null]) })}`);
-                        const handmade = linked && drawn.handmade && Array.isReadonlyArrayNonEmpty(columns) ? [{ name: `handmade_${at}`, key: columns[0].key, column: columns[0].name }] : [];
+                        const row = new Map(columns.map(({ key, kind }) => [key, { text: `${key} of ${rowId}`, state: rowId % 2 === 0 ? 'even' : 'odd', whole: key + rowId, real: key + rowId, link: 1 }[kind]]));
+                        yield* command(sql`INSERT INTO ${sql(next.table)} ${sql.insert({ id: rowId, ...Record.fromIterableWith(columns, ({ name, key }) => [name, row.get(key) ?? null]) })}`);
+                        const handmade = linked && change.handmade && Array.isReadonlyArrayNonEmpty(columns) ? [{ name: `handmade_${rowId}`, key: columns[0].key, column: columns[0].name }] : [];
                         yield* Effect.forEach(handmade, ({ name, column }) => sql`CREATE INDEX ${sql(name)} ON ${sql(next.table)} (${sql(column)})`, { discard: true });
-                        return { ...next, handmade: [...next.handmade, ...handmade.map(Struct.pick(['name', 'key']))], rows: [...held.rows, row] };
+                        return { ...next, handmade: [...next.handmade, ...handmade.map(Struct.pick(['name', 'key']))], rows: [...previous.rows, row] };
                     }),
                 );
             }),
@@ -337,7 +337,7 @@ const reconciliationCases = {
         const reconcileStep = ({ declared, ...step }: (typeof transitions)[number]['steps'][number]) =>
             SqlClient.SqlClient.use((sql) =>
                 Effect.tap(Database.make({ tables: declared, retired: 'retired' in step ? step.retired : [] }).reconcile(), () =>
-                    Effect.forEach(Record.toEntries<string, Array.NonEmptyReadonlyArray<Record<string, unknown>>>('written' in step ? step.written : {}), ([table, rows]) => dialect.command(sql`INSERT INTO ${sql(table)} ${sql.insert(rows)}`), { discard: true }),
+                    Effect.forEach(Record.toEntries<string, Array.NonEmptyReadonlyArray<Record<string, unknown>>>('rows' in step ? step.rows : {}), ([table, rows]) => dialect.command(sql`INSERT INTO ${sql(table)} ${sql.insert(rows)}`), { discard: true }),
                 ),
             );
         it.effect.each(transitions)(
@@ -354,7 +354,7 @@ const reconciliationCases = {
                 yield* reconcileStep(firstDeclaration);
                 const refused = yield* Effect.flip(Database.make({ tables: declared }).reconcile());
                 assertInstanceOf(refused, DatabaseError);
-                assert.deepStrictEqual({ findings: refused.reason.findings.map(Struct.omit(['detail'])), tables: yield* dialect.tables, people: yield* selectAll('people'), pets: yield* selectAll('pets') }, { findings, tables: ['people', 'pets'], ...firstDeclaration.written });
+                assert.deepStrictEqual({ findings: refused.reason.findings.map(Struct.omit(['detail'])), tables: yield* dialect.tables, people: yield* selectAll('people'), pets: yield* selectAll('pets') }, { findings, tables: ['people', 'pets'], ...firstDeclaration.rows });
             }),
         );
         it.effect(
@@ -424,7 +424,7 @@ const reconciliationCases = {
             }),
             { arbitrary: { runs: dialect.runs ?? 12, concurrency: dialect.isolated } },
         );
-        it.effect.prop('keeps each value under its column and settles in one reconcile through any releases', reconciliationCases.releases.drawn, reconciliationCases.releases.run(dialect.command), { arbitrary: { runs: dialect.runs ?? 12, concurrency: dialect.isolated } });
+        it.effect.prop('keeps each value under its column and settles in one reconcile through any releases', reconciliationCases.releases.arbitraries, reconciliationCases.releases.run(dialect.command), { arbitrary: { runs: dialect.runs ?? 12, concurrency: dialect.isolated } });
     },
 };
 

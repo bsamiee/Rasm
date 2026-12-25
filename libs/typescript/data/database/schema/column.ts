@@ -16,8 +16,8 @@ const asciiCheckIds: ReadonlySet<string> = new Set(
 );
 const boundedIds: ReadonlySet<string> = new Set([SchemaRepresentation.isIntReviver.id, SchemaRepresentation.isFiniteReviver.id]);
 const storage = { text: 'string', uuid: 'string', json: 'string', instant: 'string', decimal: 'string', integer: 'number', real: 'number', boolean: 'number', blob: 'bytes' } as const;
-const parsed: ReadonlySet<Kind> = new Set(['instant', 'decimal', 'integer', 'real']);
-const declared: ReadonlyMap<string, Kind> = new Map([
+const textEncodedKinds: ReadonlySet<Kind> = new Set(['instant', 'decimal', 'integer', 'real']);
+const declaredKinds: ReadonlyMap<string, Kind> = new Map([
     [SchemaRepresentation.DateReviver.id, 'instant'],
     [SchemaRepresentation.DateTimeUtcReviver.id, 'instant'],
     [SchemaRepresentation.BigDecimalReviver.id, 'decimal'],
@@ -65,15 +65,15 @@ class Column extends Data.Class<{
     static readonly Collection = Data.taggedEnum<Collection>();
     static readonly Bound = Data.taggedEnum<Column['bounds'][number]>();
     static readonly infer = (schema: ColumnSchema) => {
-        const written = represent(schema.ast);
-        const values = written.filter(({ _tag }) => _tag !== 'Null');
-        const nullable = values.length < written.length;
+        const encodedMembers = represent(schema.ast);
+        const values = encodedMembers.filter(({ _tag }) => _tag !== 'Null');
+        const nullable = values.length < encodedMembers.length;
         const unwrappedMembers = represent(SchemaAST.toType(schema.ast)).flatMap((node) => (nullable && node._tag === 'Declaration' && node.representation?.id === SchemaRepresentation.OptionReviver.id ? node.typeParameters.flatMap(flatten) : [node].filter(({ _tag }) => !nullable || _tag !== 'Null')));
-        const stored = unify(values);
-        const described = unify(unwrappedMembers);
-        const free = stored !== 'json' && Array.isReadonlyArrayNonEmpty(values) && values.every(Predicate.isTagged('String'));
-        const kind = (free && parsed.has(described)) || (stored === 'integer' && described === 'boolean') ? described : stored;
-        const stringEncoded = free && storage[kind] === 'number';
+        const encodedKind = unify(values);
+        const decodedKind = unify(unwrappedMembers);
+        const isPlainText = encodedKind !== 'json' && Array.isReadonlyArrayNonEmpty(values) && values.every(Predicate.isTagged('String'));
+        const kind = (isPlainText && textEncodedKinds.has(decodedKind)) || (encodedKind === 'integer' && decodedKind === 'boolean') ? decodedKind : encodedKind;
+        const stringEncoded = isPlainText && storage[kind] === 'number';
         const encodedChecks = Option.toArray(onlyElement(values)).flatMap(checks);
         const decodedChecks = Option.toArray(onlyElement(unwrappedMembers)).flatMap(checks);
         const numberChecks = stringEncoded ? decodedChecks : encodedChecks;
@@ -138,7 +138,7 @@ const identify = Match.type<SchemaRepresentation.Representation>().pipe(
     Match.tag('BigInt', () => ['integer']),
     Match.tag('Boolean', () => ['boolean']),
     Match.whenOr({ _tag: 'Declaration', annotations: { expected: ArrayBuffer.name } }, { _tag: 'Arrays', elements: Array.isReadonlyArrayEmpty }, () => ['blob']),
-    Match.tag('Declaration', ({ representation }) => Array.fromNullishOr(representation).flatMap(({ id }) => Array.fromNullishOr(declared.get(id)))),
+    Match.tag('Declaration', ({ representation }) => Array.fromNullishOr(representation).flatMap(({ id }) => Array.fromNullishOr(declaredKinds.get(id)))),
     Match.orElse((node) =>
         members(node).map((member) =>
             Match.value(member).pipe(
@@ -152,9 +152,9 @@ const identify = Match.type<SchemaRepresentation.Representation>().pipe(
 );
 const unify = (nodes: readonly SchemaRepresentation.Representation[]) => {
     const bigints = nodes.filter(Predicate.isTagged('BigInt')).length;
-    const found = bigints === 0 || bigints === nodes.length ? Array.dedupe(nodes.flatMap(identify)) : [];
-    const numeric = Array.isReadonlyArrayNonEmpty(found) && found.every((kind) => kind === 'integer' || kind === 'real');
-    return Option.getOrElse(onlyElement(found), (): Kind => (numeric ? 'real' : 'text'));
+    const kinds = bigints === 0 || bigints === nodes.length ? Array.dedupe(nodes.flatMap(identify)) : [];
+    const numeric = Array.isReadonlyArrayNonEmpty(kinds) && kinds.every((kind) => kind === 'integer' || kind === 'real');
+    return Option.getOrElse(onlyElement(kinds), (): Kind => (numeric ? 'real' : 'text'));
 };
 const decodePayloads = <P>(annotations: readonly SchemaRepresentation.RepresentationAnnotation[], { id, payloadSchema }: Pick<SchemaRepresentation.FilterReviver<P>, 'id' | 'payloadSchema'>): readonly P[] =>
     annotations.filter((annotation) => annotation.id === id).flatMap(({ payload }) => Option.toArray(Schema.decodeOption(Schema.toCodecJson(payloadSchema))(payload)));

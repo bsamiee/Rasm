@@ -10,7 +10,7 @@ import { SqlDialect } from '#/sql-dialect';
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const parsers = {
-    [types.BOOL]: (value: string) => (value === 't' ? 1 : 0),
+    [types.BOOL]: (value: string) => Number(types.types.boolean.parse(value)),
     [types.INT8]: types.types.bigint.parse,
     [types.TIMESTAMPTZ]: (value: string) =>
         Option.liftPredicate(parseTimestamptz(value), Predicate.isDate).pipe(

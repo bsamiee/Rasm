@@ -15,12 +15,12 @@ class Database extends Data.Class<{ readonly tables: Array.NonEmptyReadonlyArray
     static readonly make = ({ tables, retired = [], readerRole, timeouts }: Pick<Database, 'tables'> & { readonly retired?: readonly string[] | undefined; readonly readerRole?: string | undefined; readonly timeouts?: { readonly lock: Duration.Input; readonly transaction: Duration.Input } | undefined }) =>
         new Database({ tables, retired, readerRole: Option.fromUndefinedOr(readerRole), timeouts: Option.map(Option.fromUndefinedOr(timeouts), Struct.evolve({ lock: Duration.fromInputUnsafe, transaction: Duration.fromInputUnsafe })) });
 
-    static readonly atomic = Effect.fnUntraced(function* <const S extends Array.NonEmptyReadonlyArray<Statement.Statement<unknown>>>(statements: S, { written = [] }: { readonly written?: readonly Pick<Table, 'name'>[] } = {}) {
+    static readonly atomic = Effect.fnUntraced(function* <const S extends Array.NonEmptyReadonlyArray<Statement.Statement<unknown>>>(statements: S, { tables = [] }: { readonly tables?: readonly Pick<Table, 'name'>[] } = {}) {
         const [sql, { writes }] = yield* Effect.all([SqlClient.SqlClient, SqlDialect.withCapabilities<'writes'>()]);
         const transaction = yield* Effect.serviceOption(sql.transactionService);
         const batch = sql.batch(statements);
         const results = yield* statements.length === 1 || (writes.batched && Option.isNone(transaction)) ? batch : sql.withTransaction(batch);
-        yield* Effect.flatMap(Effect.serviceOption(Reactivity.Reactivity), Option.match({ onNone: () => Effect.void, onSome: (reactivity) => reactivity.invalidate(written.map(Struct.get('name'))) }));
+        yield* Effect.flatMap(Effect.serviceOption(Reactivity.Reactivity), Option.match({ onNone: () => Effect.void, onSome: (reactivity) => reactivity.invalidate(tables.map(Struct.get('name'))) }));
         return results;
     });
 
@@ -74,7 +74,7 @@ class Database extends Data.Class<{ readonly tables: Array.NonEmptyReadonlyArray
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const unordered = Array.sort(Order.mapInput(Order.String, Formatter.formatJson));
-const statementSql = (written: readonly Statement.Statement<object>[]) => written.map((statement) => statement.compile(true)[0]);
+const statementSql = (statements: readonly Statement.Statement<object>[]) => statements.map((statement) => statement.compile(true)[0]);
 const sameSql = Equivalence.mapInput(Array.makeEquivalence(Equivalence.String), ({ statements }: Plan) => statementSql(statements));
 
 const execute = ({ statements }: Plan) => Effect.flatMap(Effect.all([SqlDialect, SqlClient.SqlClient]), ([dialect, client]): Effect.Effect<unknown, SqlError.SqlError> => dialect.execute?.(statements) ?? client.batch(statements));

@@ -14,17 +14,17 @@ const trigram = { extension: 'pg_trgm', classes: { gin: 'gin_trgm_ops', gist: 'g
 const confdeltype = { 'NO ACTION': 'a', RESTRICT: 'r', CASCADE: 'c', 'SET NULL': 'n', 'SET DEFAULT': 'd' } as const satisfies Record.ReadonlyRecord<TableDefinition['references'][number]['onDelete'], string>;
 const privileges = { runtime: ['SELECT', 'INSERT', 'UPDATE', 'DELETE'], reader: ['SELECT'] } as const;
 const lockSchedule = Schedule.min([Schedule.exponential('10 millis'), Schedule.spaced('1 second')]).pipe(Schedule.jittered);
-const toColumnStorage = (type: string): ColumnStorage => ({ type, extract: '#>>', castText: (sql, text) => sql`(${text})::${sql.literal(type)}`, domain: Array.empty });
+const toColumnStorage = (type: string): ColumnStorage => ({ type, extract: '#>>', constant: (value) => Reconciliation.quoteLiteral(`${value}`), castText: (sql, text) => sql`(${text})::${sql.literal(type)}`, domain: Array.empty });
 const finiteCheck: ColumnStorage['domain'] = (sql, subject) => [sql`${subject} NOT IN ('NaN', 'Infinity', '-Infinity')`];
 const columnStorage = {
     text: toColumnStorage('text'),
     uuid: toColumnStorage('uuid'),
     json: { ...toColumnStorage('jsonb'), extract: '#>' },
     instant: { ...toColumnStorage('timestamptz(3)'), domain: (sql, subject) => [sql`isfinite(${subject})`] },
-    integer: toColumnStorage('bigint'),
+    integer: { ...toColumnStorage('bigint'), constant: String },
     decimal: { ...toColumnStorage('numeric'), domain: finiteCheck },
-    real: { ...toColumnStorage('double precision'), domain: finiteCheck },
-    boolean: toColumnStorage('boolean'),
+    real: { ...toColumnStorage('double precision'), constant: String, domain: finiteCheck },
+    boolean: { ...toColumnStorage('boolean'), constant: (value) => `${value === 1}` },
     blob: { ...toColumnStorage('bytea'), castText: (sql, text) => sql`decode(${text}, 'hex')` },
 } as const satisfies Record.ReadonlyRecord<Column['kind'], ColumnStorage>;
 const defaultOpclasses = Record.map(columnStorage, () => Option.none());
@@ -40,6 +40,7 @@ const opclasses: Record.ReadonlyRecord<TableDefinition['indexes'][number]['metho
 interface ColumnStorage {
     readonly type: string;
     readonly extract: '#>' | '#>>';
+    readonly constant: (value: string | number) => string;
     readonly castText: (sql: Statement.Constructor, text: Statement.Fragment) => Statement.Fragment;
     readonly domain: (sql: SqlClient.SqlClient, subject: Statement.Fragment) => readonly Statement.Fragment[];
 }
@@ -91,9 +92,9 @@ class PgTable extends PgObject.extend<PgTable>('PgTable')({
     ),
     policies: Schema.Array(Schema.Struct({ name: Schema.String, columns: Schema.Array(Schema.String), using: Schema.NullOr(Schema.String), check: Schema.NullOr(Schema.String), roles: Schema.Array(Schema.String) })),
 }) {
-    readonly #named = Record.fromIterableBy(this.columns, Struct.get('name'));
+    readonly #columnsByName = Record.fromIterableBy(this.columns, Struct.get('name'));
     column(name: string) {
-        return Record.get(this.#named, name);
+        return Record.get(this.#columnsByName, name);
     }
     checksOf(column: string) {
         return HashSet.fromIterable(this.checks.filter(({ columns }) => Equal.equals(columns, [column])).map(Struct.get('tree')));
@@ -101,8 +102,8 @@ class PgTable extends PgObject.extend<PgTable>('PgTable')({
     hasColumnDrift(live: PgAttribute, { definition }: MatchedPgTable['fields'][number]) {
         return Option.exists(this.column(definition.column.name), (desired) => !live.bothGenerated(desired) && (!live.hasSameShape(desired) || !Equal.equals(live.expression, desired.expression)));
     }
-    hasCheckDrift(live: PgTable, { found, definition, recordedDigest }: MatchedPgTable['fields'][number]) {
-        return Option.match(recordedDigest, { onSome: (digest) => digest !== definition.digest, onNone: () => Option.exists(found, ({ name }) => !Equal.equals(live.checksOf(name), this.checksOf(definition.column.name))) });
+    hasCheckDrift(live: PgTable, { liveRow, definition, recordedDigest }: MatchedPgTable['fields'][number]) {
+        return Option.match(recordedDigest, { onSome: (digest) => digest !== definition.digest, onNone: () => Option.exists(liveRow, ({ name }) => !Equal.equals(live.checksOf(name), this.checksOf(definition.column.name))) });
     }
 }
 const ObservedPg = Schema.Struct({ observed: Schema.fromJsonString(Schema.Struct({ tables: Schema.Array(PgTable), staged: Schema.Array(PgTable) })) });
@@ -124,8 +125,8 @@ const identifier = (parts: readonly string[]) => {
 
 const textSearchConfig = ({ configuration, filters }: { readonly configuration: string; readonly filters: readonly string[] }) => identifier([configuration, ...filters]);
 const textSearchDocument = (sql: SqlClient.SqlClient, { columns, tokenizer }: Option.Option.Value<TableDefinition['fulltext']>): Statement.Fragment => {
-    const joined = sql.join(` || ' ' || `, false)(columns.map(({ name }) => sql`coalesce(${sql(name)}, '')`));
-    return Table.Tokenizer.$is('Words')(tokenizer) ? sql`to_tsvector(${sql.literal(Reconciliation.quoteLiteral(textSearchConfig(tokenizer)))}, ${joined})` : joined;
+    const concatenation = sql.join(` || ' ' || `, false)(columns.map(({ name }) => sql`coalesce(${sql(name)}, '')`));
+    return Table.Tokenizer.$is('Words')(tokenizer) ? sql`to_tsvector(${sql.literal(Reconciliation.quoteLiteral(textSearchConfig(tokenizer)))}, ${concatenation})` : concatenation;
 };
 
 // --- [RECONCILIATION]
@@ -161,12 +162,7 @@ const formatConstraint: NonNullable<SqlDialect['Service']['ddl']['constraint']> 
 const ddl: SqlDialect['Service']['ddl'] = {
     identifier,
     type: ({ kind }) => columnStorage[kind].type,
-    constant: ({ kind }, value) =>
-        Match.value(kind).pipe(
-            Match.when('boolean', () => `${value === 1}`),
-            Match.whenOr('integer', 'real', () => `${value}`),
-            Match.orElse(() => Reconciliation.quoteLiteral(`${value}`)),
-        ),
+    constant: ({ kind }, value) => columnStorage[kind].constant(value),
     codePoints: (sql, subject) => sql`char_length(${subject})`,
     caseCheck: (sql, subject, casing) => sql`${sql.literal(casing)}(${subject}::text) = ${subject}::text`,
     domainChecks: (sql, subject, kind) => columnStorage[kind].domain(sql, subject),
@@ -347,36 +343,36 @@ const postgresDialect = Effect.fnUntraced(function* (client: SqlClient.Base & { 
                 ...missing.map(({ text }) => text(role)),
             ];
             const staged = Record.fromIterableBy(observed.staged, Struct.get('name'));
-            const compared = Array.filterMap(
+            const comparedTables = Array.filterMap(
                 resolved.matched,
                 Filter.fromPredicateOption((entry) =>
                     Option.map(Record.get(staged, entry.declared.name), (desired) => {
                         const { live, fields } = entry;
-                        const located = entry.owned ? fields.flatMap((field) => Option.toArray(Option.zipWith(desired.column(field.definition.column.name), field.found, (desiredColumn, liveColumn) => ({ ...field, desiredColumn, liveColumn })))) : [];
+                        const located = entry.owned ? fields.flatMap((field) => Option.toArray(Option.zipWith(desired.column(field.definition.column.name), field.liveRow, (desiredColumn, liveColumn) => ({ ...field, desiredColumn, liveColumn })))) : [];
                         const [generatedColumns, comparedColumns] = Array.partition(
                             located,
                             Filter.fromPredicate(({ desiredColumn, liveColumn }) => liveColumn.bothGenerated(desiredColumn)),
                         );
                         const retyped = comparedColumns.filter((field) => field.definition.column.retype || (field.owned && desired.hasCheckDrift(live, field)));
-                        const moved = retyped.filter(({ desiredColumn, liveColumn }) => liveColumn.type !== desiredColumn.type);
+                        const typeChanges = retyped.filter(({ desiredColumn, liveColumn }) => liveColumn.type !== desiredColumn.type);
                         const reads = (columns: readonly string[], names: ReadonlySet<string>) => columns.some((name) => names.has(entry.renamed(name)));
                         return {
                             ...entry,
                             desired,
                             generatedColumns,
                             retyped,
-                            moved,
-                            movedNames: new Set(moved.map(({ definition }) => definition.column.name)),
-                            mistypedNames: new Set(fields.filter(({ definition, found }) => Option.exists(Option.all([desired.column(definition.column.name), found]), ([target, row]) => target.type !== row.type)).map(({ definition }) => definition.column.name)),
+                            typeChanges,
+                            typeChangeNames: new Set(typeChanges.map(({ definition }) => definition.column.name)),
+                            mistypedNames: new Set(fields.filter(({ definition, liveRow }) => Option.exists(Option.all([desired.column(definition.column.name), liveRow]), ([target, row]) => target.type !== row.type)).map(({ definition }) => definition.column.name)),
                             droppedNames: new Set(entry.dropping.map(Struct.get('name'))),
                             reads,
                         };
                     }),
                 ),
             );
-            const movedByTable = new Map(compared.map(({ declared, movedNames }) => [declared.name, movedNames]));
-            const altered = compared.map((entry) => {
-                const { declared, table, live, fields, desired, generatedColumns, retyped, moved, movedNames, mistypedNames, droppedNames, reads } = entry;
+            const typeChangesByTable = new Map(comparedTables.map(({ declared, typeChangeNames }) => [declared.name, typeChangeNames]));
+            const altered = comparedTables.map((entry) => {
+                const { declared, table, live, fields, desired, generatedColumns, retyped, typeChanges, typeChangeNames, mistypedNames, droppedNames, reads } = entry;
                 const former = sql`${sql(live.name)}`;
                 const severed = ({ columns }: { readonly columns: readonly string[] }) => reads(columns, droppedNames);
                 const retyping = new Set(retyped.map(({ definition }) => definition.column.name));
@@ -388,14 +384,18 @@ const postgresDialect = Effect.fnUntraced(function* (client: SqlClient.Base & { 
                 const missingChecks = unmatched(desiredChecks, currentChecks);
                 const obsoleteNames = new Set([...obsoleteChecks, ...live.checks.filter(severed)].map(Struct.get('name')));
                 const checkMatches = entry.align(
-                    entry.definitions.flatMap(({ column, check }) => Option.toArray(check).map((named) => ({ ...named, column: column.name }))),
+                    entry.definitions.flatMap(({ column, check }) => Option.toArray(check).map((columnCheck) => ({ ...columnCheck, column: column.name }))),
                     live.checks,
                     { fits: ({ columns }, { column }) => Equal.equals(columns.map(entry.renamed), [column]), severed: ({ name }) => obsoleteNames.has(name) },
                 );
                 const referenceMatches = entry.align(entry.foreignKeys, live.references, {
                     fits: (row, link) => {
                         const target = resolved.resolveTarget(row.target);
-                        return Equal.equals({ columns: Array.map(row.columns, entry.renamed), target: target.name, onDelete: row.onDelete }, Struct.pick(link, ['columns', 'target', 'onDelete'])) && !reads(row.columns, movedNames) && !row.to.some((name) => movedByTable.get(target.name)?.has(target.renamed(name)));
+                        return (
+                            Equal.equals({ columns: Array.map(row.columns, entry.renamed), target: target.name, onDelete: row.onDelete }, Struct.pick(link, ['columns', 'target', 'onDelete'])) &&
+                            !reads(row.columns, typeChangeNames) &&
+                            !row.to.some((name) => typeChangesByTable.get(target.name)?.has(target.renamed(name)))
+                        );
                     },
                     severed,
                 });
@@ -406,21 +406,21 @@ const postgresDialect = Effect.fnUntraced(function* (client: SqlClient.Base & { 
                     severed,
                 });
                 const [blocking, superseded] = Array.partition(
-                    indexes.dropped,
-                    Filter.fromPredicate(({ name, columns }) => reads(columns, movedNames) || reads(columns, droppedNames) || indexes.renames.some(({ to }) => to === name)),
+                    indexes.obsolete,
+                    Filter.fromPredicate(({ name, columns }) => reads(columns, typeChangeNames) || reads(columns, droppedNames) || indexes.renames.some(({ to }) => to === name)),
                 );
                 const desiredPolicies = Record.fromIterableBy(desired.policies, Struct.get('name'));
-                const policies = entry.align(Option.toArray(entry.policy), live.policies, { fits: (row, item) => Option.contains(Record.get(desiredPolicies, item.name), { ...row, name: item.name, columns: row.columns.map(entry.renamed) }) && !reads(row.columns, movedNames), severed });
-                const gone = new Set(Iterator.concat(obsoleteNames, referenceMatches.dropped.map(Struct.get('name'))));
-                const labelNames = new Map([...checkMatches.kept, ...referenceMatches.kept].map(({ item, row }) => [row.name, item.name]));
-                const unsettled = live.unsettled.filter((row) => !gone.has(row.name) && !severed(row)).map((row) => ({ ...row, name: labelNames.get(row.name) ?? row.name, columns: row.columns.map(entry.renamed) }));
+                const policies = entry.align(Option.toArray(entry.policy), live.policies, { fits: (row, item) => Option.contains(Record.get(desiredPolicies, item.name), { ...row, name: item.name, columns: row.columns.map(entry.renamed) }) && !reads(row.columns, typeChangeNames), severed });
+                const droppedConstraints = new Set(Iterator.concat(obsoleteNames, referenceMatches.obsolete.map(Struct.get('name'))));
+                const labelNames = new Map([...checkMatches.matched, ...referenceMatches.matched].map(({ item, row }) => [row.name, item.name]));
+                const unsettled = live.unsettled.filter((row) => !droppedConstraints.has(row.name) && !severed(row)).map((row) => ({ ...row, name: labelNames.get(row.name) ?? row.name, columns: row.columns.map(entry.renamed) }));
                 const guarded = new Set(unsettled.filter(Struct.get('required')).flatMap(Struct.get('columns')));
                 const declaredConstraints = new Set(labelNames.values());
                 const [expressionChanges, recreatedColumns] = Array.partition(
                     generatedColumns,
-                    Filter.fromPredicate(({ desiredColumn, liveColumn }) => liveColumn.hasSameShape(desiredColumn) && !reads(liveColumn.sources, movedNames) && !reads(liveColumn.sources, droppedNames)),
+                    Filter.fromPredicate(({ desiredColumn, liveColumn }) => liveColumn.hasSameShape(desiredColumn) && !reads(liveColumn.sources, typeChangeNames) && !reads(liveColumn.sources, droppedNames)),
                 );
-                const dependents = entry.retained.filter(({ generated, sources }) => Option.isSome(generated) && reads(sources, movedNames));
+                const dependents = entry.retained.filter(({ generated, sources }) => Option.isSome(generated) && reads(sources, typeChangeNames));
                 const dependentNames = new Set(dependents.map(Struct.get('name')));
                 const added = [...entry.added.flatMap((definition) => Option.toArray(desired.column(definition.column.name)).map((row) => ({ row, definition }))), ...recreatedColumns.map(({ definition, desiredColumn }) => ({ row: desiredColumn, definition }))];
                 const addedNames = new Set(added.map(({ definition }) => definition.column.name));
@@ -430,7 +430,7 @@ const postgresDialect = Effect.fnUntraced(function* (client: SqlClient.Base & { 
                     .flatMap(({ definition: { column } }) =>
                         Option.toArray(
                             Array.findFirst(
-                                Array.makeBy(live.constraints.length + 1, (taken) => identifier([declared.name, column.name, 'not', `null${taken === 0 ? '' : taken}`])),
+                                Array.makeBy(live.constraints.length + 1, (ordinal) => identifier([declared.name, column.name, 'not', `null${ordinal === 0 ? '' : ordinal}`])),
                                 (name) => !live.constraints.includes(name),
                             ),
                         ).map((name) => ({ column: column.name, name })),
@@ -449,14 +449,14 @@ const postgresDialect = Effect.fnUntraced(function* (client: SqlClient.Base & { 
                     stranded: dependents.filter(({ name, sources }) => sources.some((source) => entry.renamed(source) !== source) || (live.name !== declared.name && live.indexes.some(({ columns }) => columns.includes(name)))),
                     declared,
                     severing: [
-                        ...[...referenceMatches.dropped.map(Struct.get('name')), ...obsoleteNames].map((name) => sql`ALTER TABLE ${former} DROP CONSTRAINT ${sql(name)}`),
-                        ...policies.dropped.map(({ name }) => sql`DROP POLICY ${sql(name)} ON ${former}`),
+                        ...[...referenceMatches.obsolete.map(Struct.get('name')), ...obsoleteNames].map((name) => sql`ALTER TABLE ${former} DROP CONSTRAINT ${sql(name)}`),
+                        ...policies.obsolete.map(({ name }) => sql`DROP POLICY ${sql(name)} ON ${former}`),
                         ...blocking.map(({ name }) => sql`DROP INDEX ${sql(name)}`),
                     ],
                     renames: [...[...checkMatches.renames, ...referenceMatches.renames].map(({ from, to }) => sql`ALTER TABLE ${table} RENAME CONSTRAINT ${sql(from)} TO ${sql(to)}`), ...indexes.renames.map(({ from, to }) => sql`ALTER INDEX ${sql(from)} RENAME TO ${sql(to)}`)],
                     columns: [
                         ...[...recreatedColumns.map(({ definition }) => definition.column), ...dependents, ...entry.dropping].map(({ name }) => sql`ALTER TABLE ${table} DROP COLUMN ${sql(name)}`),
-                        ...moved
+                        ...typeChanges
                             .filter(({ liveColumn }) => !liveColumn.textual)
                             .map(({ definition, desiredColumn, liveColumn }) =>
                                 anonymousBlock(sql, [
@@ -476,10 +476,10 @@ const postgresDialect = Effect.fnUntraced(function* (client: SqlClient.Base & { 
                     ],
                     attached: [
                         ...referenceMatches.missing.map(({ name, text }) => sql`ALTER TABLE ${table} ADD CONSTRAINT ${sql(name)} ${text} NOT VALID`),
-                        ...accessControl(table, live, { ...policies, enforced: Option.isSome(entry.policy) || Array.isReadonlyArrayEmpty(policies.dropped) || Array.isReadonlyArrayNonEmpty(policies.undeclared) ? Option.as(entry.policy, true) : Option.some(false) }),
+                        ...accessControl(table, live, { ...policies, enforced: Option.isSome(entry.policy) || Array.isReadonlyArrayEmpty(policies.obsolete) || Array.isReadonlyArrayNonEmpty(policies.undeclared) ? Option.as(entry.policy, true) : Option.some(false) }),
                         ...formatIdentity(sql, { table, column: Option.none(), name: declared.name }, entry),
                         ...fields
-                            .filter(({ definition, found }) => Option.isSome(found) && !addedNames.has(definition.column.name))
+                            .filter(({ definition, liveRow }) => Option.isSome(liveRow) && !addedNames.has(definition.column.name))
                             .flatMap(({ definition, recorded, declaredIdentity }) => formatIdentity(sql, { table, column: Option.some(definition.column.name), name: definition.column.name }, { recorded, identity: declaredIdentity })),
                         ...added.flatMap(({ definition }) => definition.comment.statements?.(table, Option.some(definition.column.name)) ?? []),
                     ],
@@ -487,7 +487,7 @@ const postgresDialect = Effect.fnUntraced(function* (client: SqlClient.Base & { 
                         ...superseded.map(({ name, oid, valid }) => ({ statement: sql`DROP INDEX CONCURRENTLY IF EXISTS ${sql(name)}`, observed: [sql`SELECT 1 FROM pg_index x WHERE x.indexrelid = ${oid}::oid AND x.indisvalid = ${sql.literal(`${valid}`)}`] })),
                         ...[
                             ...indexes.missing.map(({ text }) => text(['CONCURRENTLY', 'IF NOT EXISTS'])),
-                            ...indexes.kept.filter(({ item }) => Option.exists(item.configuration, ({ name }) => driftedConfigurations.has(name))).map(({ item }) => sql`REINDEX INDEX CONCURRENTLY ${sql(item.name)}`),
+                            ...indexes.matched.filter(({ item }) => Option.exists(item.configuration, ({ name }) => driftedConfigurations.has(name))).map(({ item }) => sql`REINDEX INDEX CONCURRENTLY ${sql(item.name)}`),
                             ...unsettled.filter(({ name, enforced }) => !enforced && declaredConstraints.has(name)).map(({ name }) => sql`ALTER TABLE ${table} ALTER CONSTRAINT ${sql(name)} ENFORCED`),
                             ...Array.dedupe([...unsettled.filter(Struct.get('enforced')), ...newlyRequired, ...missingChecks, ...addedChecks, ...referenceMatches.missing].map(Struct.get('name'))).map((name) => sql`ALTER TABLE ${table} VALIDATE CONSTRAINT ${sql(name)}`),
                         ].map((statement) => ({ statement, observed: [] })),
@@ -505,7 +505,7 @@ const postgresDialect = Effect.fnUntraced(function* (client: SqlClient.Base & { 
                 preamble,
                 findings: altered.map(({ declared, stranded }) => ({ table: declared.name, option: 'retired' as const, columns: stranded.map(Struct.get('name')), detail: 'misses undeclared generated columns whose source is renamed and retyped at once' })),
                 replaced: [],
-                drifted: ({ declared }, field) => Option.zipWith(Record.get(staged, declared.name), field.found, (target, found) => target.hasColumnDrift(found, field)).pipe(Option.getOrElse(Function.constFalse)),
+                drifted: ({ declared }, field) => Option.zipWith(Record.get(staged, declared.name), field.liveRow, (target, liveColumn) => target.hasColumnDrift(liveColumn, field)).pipe(Option.getOrElse(Function.constFalse)),
                 prerequisites: [
                     ...environment.absent.map((name) => sql`CREATE EXTENSION IF NOT EXISTS ${sql(name)}`),
                     ...environment.configurations.filter(({ configured }) => !configured).map(({ name, configuration }) => sql`CREATE TEXT SEARCH CONFIGURATION ${sql(name)} (COPY = ${sql.literal(configuration)})`),

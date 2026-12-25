@@ -96,7 +96,7 @@ const tableStatements = (definition: TableDefinition, sql: SqlClient.SqlClient, 
                           () => find(Formatter.formatJson(proposedRows)),
                       ),
                   ),
-        upsert: (body: string, updated: readonly string[]) => WritableDialect.use(({ writes }) => Database.atomic(writes.upsert(context, body, updated))).pipe(Effect.map(Array.flatMap(Array.map(({ [aliases.inserted.value]: inserted, ...held }: SqlConnection.Row) => ({ key: held, inserted }))))),
+        upsert: (body: string, updated: readonly string[]) => WritableDialect.use(({ writes }) => Database.atomic(writes.upsert(context, body, updated))).pipe(Effect.map(Array.flatMap(Array.map(({ [aliases.inserted.value]: inserted, ...returnedKey }: SqlConnection.Row) => ({ key: returnedKey, inserted }))))),
         ensure: (body: string) => WritableDialect.use(({ writes }) => Database.atomic(writes.ensure(context, body))).pipe(Effect.map(Array.lastNonEmpty)),
         update: (where: Conditions, patch: Record.ReadonlyRecord<string, Scalar | null | undefined>) =>
             sql`UPDATE ${table} SET ${sql.csv(
@@ -107,10 +107,10 @@ const tableStatements = (definition: TableDefinition, sql: SqlClient.SqlClient, 
             )} WHERE ${matching(where)} RETURNING ${projection()}`,
         delete: (where: Conditions) => remove(matching(where)),
         deleteUnreadable: (body: string) => writing(remove(among(body))),
-        replace: (names: readonly string[], held: (name: string) => string, body: string) => {
+        replace: (names: readonly string[], previousColumn: (name: string) => string, body: string) => {
             const documents = Array.getSomes(names.map((column) => definition.column(column)));
             const assigned = documents.map((column) => sql`${sql(column.name)} = ${rows.extractField(column)}`);
-            const unchanged = documents.map((column) => sql`${prefix}${sql(column.name)} IS NOT DISTINCT FROM ${rows.extractField({ ...column, name: held(column.name) })}`);
+            const unchanged = documents.map((column) => sql`${prefix}${sql(column.name)} IS NOT DISTINCT FROM ${rows.extractField({ ...column, name: previousColumn(column.name) })}`);
             return writing(sql`UPDATE ${table} SET ${sql.csv(assigned)} FROM ${rows.rowSource(body)} WHERE ${sql.and([sql`(${keys(prefix)}) = (${proposedKey})`, ...unchanged])}`);
         },
         search: ({ text, limit, where = {}, marks }: { readonly text: string; readonly limit: number; readonly where?: Conditions; readonly marks?: { readonly open: string; readonly close: string } }) =>

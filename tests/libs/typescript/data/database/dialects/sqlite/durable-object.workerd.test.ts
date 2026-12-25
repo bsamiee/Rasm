@@ -30,12 +30,12 @@ it.effect('invalidates a watch on commit alone, never for a transaction it rolls
 
 it.effect.prop(
     'keeps each value under its column and settles in one reconcile through any releases, in Durable Object storage',
-    reconciliationCases.releases.drawn,
-    (drawn) =>
+    reconciliationCases.releases.arbitraries,
+    (input) =>
         Effect.promise(() =>
             runInDurableObject(DO.get(DO.newUniqueId()), (_instance, { storage }) =>
                 reconciliationCases.releases
-                    .run(Function.identity)(drawn)
+                    .run(Function.identity)(input)
                     .pipe(Effect.provide(SqliteDurableObject.layer({ storage })), Effect.runPromise),
             ),
         ),

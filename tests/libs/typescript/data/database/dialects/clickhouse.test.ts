@@ -348,7 +348,7 @@ layer(server, { excludeTestServices: true, concurrent: true })('ClickHouse', (sh
                 const failed = yield* Effect.flip(Database.make({ tables: [peopleLabelRetyped] }).reconcile());
                 const left = yield* sql`SELECT * FROM people`;
                 yield* Database.make({ tables: [people] }).reconcile();
-                assert.deepStrictEqual({ failed: clickhouse.fault(failed), left, settled: yield* Effect.all({ tables: clickhouse.tables, stored: sql`SELECT * FROM people` }) }, { failed: '6', left: [row], settled: { tables: ['people'], stored: [row] } });
+                assert.deepStrictEqual({ failed: clickhouse.fault(failed), left, recovered: yield* Effect.all({ tables: clickhouse.tables, stored: sql`SELECT * FROM people` }) }, { failed: '6', left: [row], recovered: { tables: ['people'], stored: [row] } });
             }),
         );
 

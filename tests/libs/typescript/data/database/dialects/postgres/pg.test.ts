@@ -73,9 +73,9 @@ const builds = [
 ] as const;
 
 const handWrittenChecks = [
-    { label: 'keeps a check that says the same in other words', check: "(status)::text = ANY ((ARRAY['open', 'closed'])::text[])", kept: true },
-    { label: 'replaces a check that lists another value', check: "status IN ('open', 'closed', 'held')", kept: false },
-    { label: 'replaces a check that compares by another operator', check: "status NOT IN ('open', 'closed')", kept: false },
+    { label: 'keeps a check that says the same in other words', check: "(status)::text = ANY ((ARRAY['open', 'closed'])::text[])", isReused: true },
+    { label: 'replaces a check that lists another value', check: "status IN ('open', 'closed', 'held')", isReused: false },
+    { label: 'replaces a check that compares by another operator', check: "status NOT IN ('open', 'closed')", isReused: false },
 ];
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -84,7 +84,7 @@ layer(server, { excludeTestServices: true, concurrent: true })('PostgreSQL', (sh
     shared.layer(freshDatabase, { buildPerTest: true })('in a fresh database', (it) => {
         relationalCases.register(it, { fault, unique: '23505', reference: '23503', isolated: 4 });
 
-        it.effect.prop('keeps each value under its column and settles in one reconcile through any releases', reconciliationCases.releases.drawn, reconciliationCases.releases.run(Function.identity), { arbitrary: { runs: 24, concurrency: 4 } });
+        it.effect.prop('keeps each value under its column and settles in one reconcile through any releases', reconciliationCases.releases.arbitraries, reconciliationCases.releases.run(Function.identity), { arbitrary: { runs: 24, concurrency: 4 } });
 
         it.effect.each(builds)(
             '$label once across concurrent reconciles, outside the transaction and with no deadlock',
@@ -100,11 +100,11 @@ layer(server, { excludeTestServices: true, concurrent: true })('PostgreSQL', (sh
                 yield* sql`CREATE TABLE built (tag text NOT NULL, identity text NOT NULL)`;
                 yield* sql`CREATE FUNCTION logged() RETURNS event_trigger LANGUAGE plpgsql AS 'BEGIN INSERT INTO built (tag, identity) SELECT c.command_tag, c.object_identity FROM pg_event_trigger_ddl_commands() c WHERE c.object_type = ''index'' AND c.schema_name = current_schema(); END'`;
                 yield* sql`CREATE EVENT TRIGGER logged ON ddl_command_end WHEN TAG IN ('CREATE INDEX') EXECUTE FUNCTION logged()`;
-                const settled = yield* Effect.all(database.reconcile().pipe(Effect.result, Array.replicate(4)), { concurrency: 'unbounded' });
+                const results = yield* Effect.all(database.reconcile().pipe(Effect.result, Array.replicate(4)), { concurrency: 'unbounded' });
                 assert.deepStrictEqual<unknown>(
                     {
                         seeded,
-                        raised: Array.map(Array.getFailures(settled), fault),
+                        raised: Array.map(Array.getFailures(results), fault),
                         deadlocks: yield* sql`SELECT d.deadlocks::int AS deadlocks FROM pg_stat_database d WHERE d.datname = current_database()`,
                         built: yield* sql`SELECT tag, identity FROM built`,
                         indexes: yield* indexes,
@@ -124,7 +124,7 @@ layer(server, { excludeTestServices: true, concurrent: true })('PostgreSQL', (sh
                 const south = { id: 'b', tenant: 'south', amount: 2 };
                 yield* Database.make({ tables: [ledgers] }).reconcile({ applicationRole: runtime.role });
                 const observed = yield* Effect.all({
-                    written: Effect.forEach([north, south], (row) => ledgers.withTenant(row.tenant, ledgers.insert([row]))),
+                    inserted: Effect.forEach([north, south], (row) => ledgers.withTenant(row.tenant, ledgers.insert([row]))),
                     crossed: ledgers.withTenant(north.tenant, ledgers.insert([{ id: 'c', tenant: south.tenant, amount: 3 }])).pipe(Effect.flip, Effect.map(fault)),
                     north: ledgers.withTenant(north.tenant, ledgers.select({ amount: [1, 2] })),
                     south: ledgers.withTenant(south.tenant, ledgers.select({ amount: [1, 2] })),
@@ -135,7 +135,7 @@ layer(server, { excludeTestServices: true, concurrent: true })('PostgreSQL', (sh
                 const policies = yield* sql`SELECT polname AS name FROM pg_policy WHERE polrelid = 'books'::regclass ORDER BY polname`;
                 assert.deepStrictEqual(
                     { observed, renamed, policies, secured: yield* sql`SELECT c.relrowsecurity::text AS enabled, c.relforcerowsecurity::text AS forced FROM pg_class c WHERE c.oid = 'books'::regclass` },
-                    { observed: { written: [[north], [south]], crossed: '42501', north: [north], south: [south], unscoped: [] }, renamed: [north], policies: [{ name: 'books_tenant' }], secured: [{ enabled: 'true', forced: 'true' }] },
+                    { observed: { inserted: [[north], [south]], crossed: '42501', north: [north], south: [south], unscoped: [] }, renamed: [north], policies: [{ name: 'books_tenant' }], secured: [{ enabled: 'true', forced: 'true' }] },
                 );
             }),
         );
@@ -145,9 +145,9 @@ layer(server, { excludeTestServices: true, concurrent: true })('PostgreSQL', (sh
             Effect.fnUntraced(function* () {
                 const sql = yield* SqlClient.SqlClient;
                 const [runtime, reader] = yield* Effect.all([createRole('runtime'), createRole('reader')]);
-                const held = (role: string) => Effect.forEach(privileges, (privilege) => sql`SELECT has_table_privilege(${role}, 'lookups', ${privilege})::text AS held`).pipe(Effect.map((found) => found.flat().map(Struct.get('held'))));
+                const readPrivileges = (role: string) => Effect.forEach(privileges, (privilege) => sql`SELECT has_table_privilege(${role}, 'lookups', ${privilege})::text AS granted`).pipe(Effect.map((rows) => rows.flat().map(Struct.get('granted'))));
                 yield* Layer.build(Database.make({ tables: [lookups], readerRole: reader.role }).layer(runtime.client, { migrator: Layer.succeed(SqlClient.SqlClient, sql) }));
-                assert.deepStrictEqual(yield* Effect.all({ runtime: held(runtime.role), reader: held(reader.role) }), { runtime: ['true', 'true', 'true', 'true', 'false'], reader: ['true', 'false', 'false', 'false', 'false'] });
+                assert.deepStrictEqual(yield* Effect.all({ runtime: readPrivileges(runtime.role), reader: readPrivileges(reader.role) }), { runtime: ['true', 'true', 'true', 'true', 'false'], reader: ['true', 'false', 'false', 'false', 'false'] });
             }),
         );
 
@@ -179,8 +179,8 @@ layer(server, { excludeTestServices: true, concurrent: true })('PostgreSQL', (sh
                     .pipe(Effect.result, Effect.provide(Pg.layer({ ...configFor(container.getUsername(), container.getPassword()), applicationName: 'brief' })), Effect.forkScoped);
                 yield* Effect.raceFirst(brief.pipe(Fiber.join, Effect.asVoid), waitUntil('brief reconcile idling past its lock limit', sql`EXISTS (SELECT 1 FROM pg_stat_activity a WHERE a.datname = current_database() AND a.application_name = 'brief' AND a.state = 'idle' AND a.query <> '')`));
                 yield* Deferred.succeed(released, undefined);
-                const settled = yield* Effect.all([Fiber.join(patient), Fiber.join(brief)]);
-                assert.deepStrictEqual<unknown>({ raised: Array.map(Array.getFailures(settled), fault), pending: yield* Effect.map(Database.make({ tables: [lookups] }).plan(), Struct.pick(['statements', 'concurrent'])) }, { raised: [], pending: { statements: [], concurrent: [] } });
+                const results = yield* Effect.all([Fiber.join(patient), Fiber.join(brief)]);
+                assert.deepStrictEqual<unknown>({ raised: Array.map(Array.getFailures(results), fault), pending: yield* Effect.map(Database.make({ tables: [lookups] }).plan(), Struct.pick(['statements', 'concurrent'])) }, { raised: [], pending: { statements: [], concurrent: [] } });
             }),
         );
 
@@ -204,12 +204,12 @@ layer(server, { excludeTestServices: true, concurrent: true })('PostgreSQL', (sh
                     .pipe(Effect.result, Effect.provide(Pg.layer({ ...configFor(container.getUsername(), container.getPassword()), applicationName: 'peer' })), Effect.forkScoped);
                 yield* waitUntil('peer reconcile waiting behind index build', sql`${waited('other')} OR EXISTS (SELECT 1 FROM pg_stat_activity a WHERE a.datname = current_database() AND a.application_name = 'peer' AND a.state = 'idle' AND a.query <> '')`);
                 yield* Deferred.succeed(opened, undefined);
-                const built = yield* Fiber.join(building);
+                const buildResult = yield* Fiber.join(building);
                 yield* Deferred.succeed(freed, undefined);
-                const settled = [built, yield* Fiber.join(queued)];
+                const results = [buildResult, yield* Fiber.join(queued)];
                 assert.deepStrictEqual<unknown>(
                     {
-                        raised: Array.map(Array.getFailures(settled), fault),
+                        raised: Array.map(Array.getFailures(results), fault),
                         indexes: yield* sql`SELECT x.indisvalid::text AS valid FROM pg_index x WHERE x.indrelid = 'lookups'::regclass AND NOT x.indisprimary`,
                         pending: yield* Effect.map(Database.make({ tables: [indexedLookups] }).plan(), Struct.pick(['statements', 'concurrent'])),
                     },
@@ -220,17 +220,17 @@ layer(server, { excludeTestServices: true, concurrent: true })('PostgreSQL', (sh
 
         it.effect.each(handWrittenChecks)(
             '$label on a hand-made table whose column it renames',
-            Effect.fnUntraced(function* ({ check, kept }) {
+            Effect.fnUntraced(function* ({ check, isReused }) {
                 const sql = yield* SqlClient.SqlClient;
                 const checks = sql`SELECT n.oid::text AS oid, pg_get_constraintdef(n.oid) AS definition FROM pg_constraint n WHERE n.conrelid = 'tickets'::regclass AND n.contype = 'c'`;
                 const database = Database.make({ tables: [tickets] });
                 yield* sql`CREATE TABLE tickets (id text NOT NULL PRIMARY KEY, status text NOT NULL CHECK (${sql.literal(check)}))`;
-                const written = yield* checks;
+                const original = yield* checks;
                 yield* database.reconcile();
                 const adopted = yield* checks;
                 assert.deepStrictEqual(
-                    { kept: adopted[0]?.['oid'] === written[0]?.['oid'], definitions: adopted.map(Struct.get('definition')), pending: yield* Effect.map(database.plan(), Struct.pick(['statements', 'concurrent'])) },
-                    { kept, definitions: ["CHECK ((state = ANY (ARRAY['open'::text, 'closed'::text])))"], pending: { statements: [], concurrent: [] } },
+                    { isReused: adopted[0]?.['oid'] === original[0]?.['oid'], definitions: adopted.map(Struct.get('definition')), pending: yield* Effect.map(database.plan(), Struct.pick(['statements', 'concurrent'])) },
+                    { isReused, definitions: ["CHECK ((state = ANY (ARRAY['open'::text, 'closed'::text])))"], pending: { statements: [], concurrent: [] } },
                 );
             }),
         );
@@ -252,9 +252,9 @@ layer(server, { excludeTestServices: true, concurrent: true })('PostgreSQL', (sh
             'reconciles and reads through one client connection outside the pool',
             Effect.fnUntraced(function* () {
                 const [{ configFor }, { container }] = yield* Effect.all([TestDatabase, Postgres]);
-                const kept = Array.make({ id: 'a', label: 'First' }, { id: 'b', label: 'Second' });
-                const read = yield* Effect.andThen(Database.make({ tables: [lookups] }).reconcile(), lookups.insert(kept)).pipe(Effect.andThen(lookups.select()), Effect.provide(Pg.layerConnection(configFor(container.getUsername(), container.getPassword()))));
-                assert.deepStrictEqual(read, kept);
+                const rows = Array.make({ id: 'a', label: 'First' }, { id: 'b', label: 'Second' });
+                const read = yield* Effect.andThen(Database.make({ tables: [lookups] }).reconcile(), lookups.insert(rows)).pipe(Effect.andThen(lookups.select()), Effect.provide(Pg.layerConnection(configFor(container.getUsername(), container.getPassword()))));
+                assert.deepStrictEqual(read, rows);
             }),
         );
 
