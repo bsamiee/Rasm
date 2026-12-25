@@ -125,7 +125,7 @@ export default defineConfig({
                     { name: 'jsonc-parser', importNames: ['parse', 'parseTree'], message: 'Parse JSONC through `Jsonc.parse` from `effect/encoding`' },
                     { name: 'lucide-react', message: 'Render Lucide icons through `lucide` and `Icon` of `@rasm/web-ui`' },
                     ...['micromatch', 'minimatch', 'picomatch'].map((name) => ({ name, message: 'Match globs through `Glob` from `effect`' })),
-                    { name: 'motion/react', message: 'Animate UI state through CSS transitions and `$.viewTransition()` from `effect/ui`' },
+                    { name: 'motion/react', message: 'Move interfaces through `@rasm/web-motion`' },
                     { name: 'ms', message: 'Represent and format durations through `Duration` from `effect`' },
                     ...['nanoid', 'ulid', 'uuid'].map((name) => ({ name, message: 'Generate identifiers through `SecureRandom` from `effect/crypto`' })),
                     { name: 'netmask', message: 'Parse and inspect IP CIDR blocks through `NetAddress` from `effect/net`' },
@@ -310,7 +310,7 @@ export default defineConfig({
         'unicorn/throw-new-error': 'off',
     },
 
-    ignorePatterns: ['libs/typescript/macos/darwin/sdk.ts', 'tests/benchmarks/typescript/oxlint/fixtures/**'],
+    ignorePatterns: ['libs/typescript/macos/darwin/sdk.ts', 'tests/libs/typescript/adobe/platform/object-model/globals/**', 'tests/benchmarks/typescript/oxlint/fixtures/**'],
     overrides: [
         {
             files: ['**/*.config.ts', '**/codegen.ts', '**/server/main{,.worker}.ts', '**/nx/*/{icons,plugin,sdks,worker-types}.ts', '**/{oxlint,stylelint}/*/plugin.ts', '**/version-actions.ts', '**/conformance/*/rule.ts', '**/tests/support/typescript/bench/browser-provider.ts'],

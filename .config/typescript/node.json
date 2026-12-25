@@ -39,6 +39,7 @@
         "../../tests/benchmarks/typescript/oxlint/fixtures",
         "../../tests/e2e",
         "../../tests/libs/typescript/adobe/applications",
+        "../../tests/libs/typescript/adobe/platform/object-model/globals",
         "../../tests/libs/typescript/adobe/platform/uxp",
         "../../tests/libs/typescript/ai/claude-harness",
         "../../tests/libs/typescript/data/database/durable-object.worker.ts",
