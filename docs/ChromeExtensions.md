@@ -29,6 +29,7 @@ Extension code shares `@rasm/web-extension`, one operation per subpath:
 - `ExtensionAction.openPopup` opens a page as the popup of a tab without a press, until that tab loads another page
 - `ExtensionAction.isPinned` follows whether the icon sits on the toolbar
 - `openMenu` replaces the extension's menu, runs the `pick` of the row a person chose, and moves rows past the six Chrome shows for an icon under one more
+- `openMissingShortcuts` opens Chrome's shortcuts page where another extension holds a key the manifest suggests, for an extension to run on install
 - `listen` runs an effect per Chrome event until its scope closes, starting inside the event so a user gesture still holds
 - `ExtensionPort.open` decodes and encodes the messages of a port, and its type names an open port in a program's state
 - `ExtensionStorage` reads and writes the items of a storage area by the fields of a schema, a refused item falling back to its own default

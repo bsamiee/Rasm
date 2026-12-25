@@ -51,7 +51,7 @@ it.for([
     { last: 'Popup', earlier: 'SidePanel', opened: { title: 'waiting', contexts: ['POPUP'] } },
     { last: 'SidePanel', earlier: 'Popup', opened: { title: 'waiting', contexts: ['SIDE_PANEL'] } },
     { last: 'SidePanel', earlier: 'Click', opened: { title: 'waiting', contexts: ['SIDE_PANEL'] } },
-] as const)('opens its $last in a tab where a press opened its $earlier before', async ({ last, earlier, opened }, { chrome, page, website }) => {
+] as const)('opens its $last in a tab where a press opened its $earlier before', async ({ last, earlier, opened }, { page, pressToolbar, website }) => {
     await page.evaluate(
         async ({ url, tags }) => {
             const { Effect, ExtensionAction, findTab } = globalThis.window.modules;
@@ -65,7 +65,7 @@ it.for([
         { url: website.url(), tags: [earlier, last] },
     );
 
-    await chrome.pressToolbar(website);
+    await pressToolbar(website);
 
     await expect
         .poll(() =>

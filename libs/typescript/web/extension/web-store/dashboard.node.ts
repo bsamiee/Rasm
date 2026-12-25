@@ -27,7 +27,7 @@ class WebStoreDashboard extends Data.Class<{ readonly page: DevTools; readonly p
 
     create(archive: string) {
         const { page } = this;
-        const item = page.find(([{ url }]) => Option.flatMapNullishOr(Option.fromNullishOr(url), (shown) => new URLPattern({ pathname: ITEM_PATH }).exec(shown)?.pathname.groups['item']), 'an item page');
+        const item = page.find(([{ url }]) => Option.flatMapNullishOr(Option.fromNullishOr(url), (address) => new URLPattern({ pathname: ITEM_PATH }).exec(address)?.pathname.groups['item']), 'an item page');
         return page.click('button', 'Add a new item', { _tag: 'Attached', value: MODAL_SELECTOR }).pipe(
             Effect.andThen(Effect.exit(page.upload((name) => name === 'Select file', archive, { _tag: 'Located', value: ITEM_PATH }))),
             Effect.flatMap((uploaded) => Effect.catch(item, (error) => Effect.andThen(uploaded, Effect.fail(error)))),
@@ -45,24 +45,24 @@ class WebStoreDashboard extends Data.Class<{ readonly page: DevTools; readonly p
             ...Record.mapKeys(item.justifications, (permission) => `${permission} justification*`),
         };
         return Effect.gen({ self: this }, function* () {
-            const listed = yield* this.#edit(itemId, 'listing');
-            const replaced = yield* this.#images(listed, images);
-            const policy = yield* this.#edit(itemId, 'privacy');
-            const shown = [...listed, ...policy];
-            const inputs = shown.filter(({ role }) => role === 'textbox' || role === 'combobox');
-            const refused = [
+            const listingTab = yield* this.#edit(itemId, 'listing');
+            const imageChanges = yield* this.#images(listingTab, images);
+            const privacyTab = yield* this.#edit(itemId, 'privacy');
+            const controls = [...listingTab, ...privacyTab];
+            const inputs = controls.filter(({ role }) => role === 'textbox' || role === 'combobox');
+            const mismatches = [
                 ...inputs.filter(({ name = '', value = '', required = false }) => required && value === '' && !Record.has(fields, name)).map(({ name }) => `requires ${name}, which nothing states`),
                 ...Array.difference(
                     Record.keys(fields),
                     inputs.flatMap(({ name }) => Array.fromNullishOr(name)),
                 ).map((name) => `shows no field ${name}`),
             ];
-            yield* Array.match(refused, { onEmpty: () => Effect.void, onNonEmpty: (reasons) => Effect.fail(ExtensionError.of({ _tag: 'Refused', detail: reasons.join(', and ') }, WebStoreClient.dashboardUrl)) });
+            yield* Array.match(mismatches, { onEmpty: () => Effect.void, onNonEmpty: (reasons) => Effect.fail(ExtensionError.of({ _tag: 'Refused', detail: reasons.join(', and ') }, WebStoreClient.dashboardUrl)) });
             return {
-                status: statusOf(shown),
+                status: statusOf(controls),
                 changes: [
-                    { tab: 'listing', edits: [...this.#fieldChanges(listed, fields, item.dataUsage), ...replaced] },
-                    { tab: 'privacy', edits: this.#fieldChanges(policy, fields, item.dataUsage) },
+                    { tab: 'listing', edits: [...this.#fieldChanges(listingTab, fields, item.dataUsage), ...imageChanges] },
+                    { tab: 'privacy', edits: this.#fieldChanges(privacyTab, fields, item.dataUsage) },
                 ].flatMap(({ tab, edits }) => edits.map((edit) => ({ ...edit, tab }))),
             };
         });
@@ -105,7 +105,7 @@ class WebStoreDashboard extends Data.Class<{ readonly page: DevTools; readonly p
             Match.value(role).pipe(
                 Match.when('checkbox', () => (checked === (!isDatum(name) || dataUsage.includes(name)) ? [] : [{ description: `${checked ? 'clear' : 'check'} "${name}"`, apply: page.click('checkbox', name) }])),
                 Match.when(Match.is('textbox', 'combobox'), (kind) =>
-                    Option.match(Record.get(fields, name), { onNone: Array.empty, onSome: (want) => (want === value ? [] : [{ description: `set ${kind} "${name}" to ${Formatter.formatJson(want)}`, apply: kind === 'textbox' ? page.fill(name, want) : page.choose(name, want) }]) }),
+                    Option.match(Record.get(fields, name), { onNone: Array.empty, onSome: (target) => (target === value ? [] : [{ description: `set ${kind} "${name}" to ${Formatter.formatJson(target)}`, apply: kind === 'textbox' ? page.fill(name, target) : page.choose(name, target) }]) }),
                 ),
                 Match.orElse(() => []),
             ),
@@ -120,21 +120,21 @@ class WebStoreDashboard extends Data.Class<{ readonly page: DevTools; readonly p
                 const fs = yield* FileSystem.FileSystem;
                 const key = String.kebabCase(group);
                 const alt = (index: number) => (isMultiple ? `${group} ${index + 1}` : group);
-                const wanted = images.filter((file) => {
+                const files = images.filter((file) => {
                     const { name, ext } = parse(file);
                     return ext === '.png' && (name === key || name.startsWith(`${key}-`));
                 });
-                const held = controls.filter(({ role, name = '' }) => role === 'image' && (name === group || name.startsWith(`${group} `)));
+                const current = controls.filter(({ role, name = '' }) => role === 'image' && (name === group || name.startsWith(`${group} `)));
                 const isSame = Effect.fnUntraced(function* ([{ id, url }, file]: [AccessibilityNode, string]) {
-                    const shown = yield* Effect.fromOption(Option.fromNullishOr(url), () => ExtensionError.of({ _tag: 'Missing', expected: 'a URL' }, `image ${id}`));
-                    const served = HttpClient.get(shown.replace(/[=][\w\-]+$/v, '=s0')).pipe(Effect.flatMap(HttpClientResponse.filterStatusOk), Effect.flatMap(Struct.get('arrayBuffer')));
-                    const [original, drawn] = yield* Effect.all([Effect.flatMap(served, (bytes) => pixels(bytes, shown)), Effect.flatMap(fs.readFile(file), (bytes) => pixels(bytes, file))], { concurrency: 'unbounded' });
-                    return Equal.equals(original, drawn);
+                    const address = yield* Effect.fromOption(Option.fromNullishOr(url), () => ExtensionError.of({ _tag: 'Missing', expected: 'a URL' }, `image ${id}`));
+                    const served = HttpClient.get(address.replace(/[=][\w\-]+$/v, '=s0')).pipe(Effect.flatMap(HttpClientResponse.filterStatusOk), Effect.flatMap(Struct.get('arrayBuffer')));
+                    const [original, replacement] = yield* Effect.all([Effect.flatMap(served, (bytes) => pixels(bytes, address)), Effect.flatMap(fs.readFile(file), (bytes) => pixels(bytes, file))], { concurrency: 'unbounded' });
+                    return Equal.equals(original, replacement);
                 });
-                const same = held.length === wanted.length && (yield* Effect.forEach(Array.zip(held, wanted), isSame, { concurrency: 'unbounded' })).every(Function.identity);
-                const removals = held.toReversed().map(({ name = '' }) => ({ description: `remove image ${name}`, apply: Effect.andThen(page.click('button', `Remove image ${name}`, { _tag: 'Attached', value: MODAL_SELECTOR }), page.click('button', 'Remove', { _tag: 'Detached', value: imageOf(name) })) }));
-                const uploads = wanted.map((file, index) => ({ description: `upload ${file} as image ${alt(index)}`, apply: page.upload((name) => name.startsWith(dropTarget) && name.endsWith('Drop image here'), file, { _tag: 'Attached', value: imageOf(alt(index)) }) }));
-                return same ? [] : [...removals, ...uploads];
+                const isUnchanged = current.length === files.length && (yield* Effect.forEach(Array.zip(current, files), isSame, { concurrency: 'unbounded' })).every(Function.identity);
+                const removals = current.toReversed().map(({ name = '' }) => ({ description: `remove image ${name}`, apply: Effect.andThen(page.click('button', `Remove image ${name}`, { _tag: 'Attached', value: MODAL_SELECTOR }), page.click('button', 'Remove', { _tag: 'Detached', value: imageOf(name) })) }));
+                const uploads = files.map((file, index) => ({ description: `upload ${file} as image ${alt(index)}`, apply: page.upload((name) => name.startsWith(dropTarget) && name.endsWith('Drop image here'), file, { _tag: 'Attached', value: imageOf(alt(index)) }) }));
+                return isUnchanged ? [] : [...removals, ...uploads];
             }),
         ).pipe(Effect.map(Array.flatten));
     }

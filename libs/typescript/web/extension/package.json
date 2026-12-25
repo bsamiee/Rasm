@@ -24,6 +24,7 @@
         "./localize": "./localize.ts",
         "./manifest": "./manifest.ts",
         "./open-menu": "./open-menu.ts",
+        "./open-missing-shortcuts": "./open-missing-shortcuts.ts",
         "./overlay": "./overlay.ts",
         "./unpacked.node": "./unpacked.node.ts",
         "./port": "./port.ts",

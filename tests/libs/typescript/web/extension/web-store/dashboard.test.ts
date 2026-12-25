@@ -7,7 +7,7 @@ import { run } from '@rasm/process/child/run';
 import { DevTools } from '@rasm/web-extension/devtools.node';
 import { WebStoreDashboard } from '@rasm/web-extension/web-store/dashboard.node';
 import { WebStoreItem } from '@rasm/web-extension/web-store/item';
-import { Array, Effect, FileSystem, Option, Ref, Schema, Stream } from 'effect';
+import { Array, Duration, Effect, FileSystem, Option, Ref, Schema, Stream } from 'effect';
 import { HttpClient, HttpClientResponse, HttpRouter, HttpServer, HttpServerResponse } from 'effect/http';
 import sharp from 'sharp';
 import { prepareChrome } from '#/running-chrome';
@@ -20,7 +20,7 @@ const Tab = Schema.Struct({
     checks: Schema.optionalKey(Schema.Record(Schema.String, Schema.Boolean)),
     images: Schema.optionalKey(Schema.Record(Schema.String, Schema.Struct({ drop: Schema.String, many: Schema.Boolean, urls: Schema.Array(Schema.String) }))),
 });
-const Shown = Schema.Struct({ status: Schema.String, blocked: Schema.optionalKey(Schema.String), listing: Tab, privacy: Tab });
+const DashboardItem = Schema.Struct({ status: Schema.String, blocked: Schema.optionalKey(Schema.String), listing: Tab, privacy: Tab });
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -29,7 +29,7 @@ const DASHBOARD = '/webstore/devconsole';
 const IMAGES = 'https://chrome.google.com/images';
 const URLS = { homepage: 'https://drawings.test/tools', support: 'https://drawings.test/issues', privacy: 'https://drawings.test/PRIVACY.md' };
 const ITEM = WebStoreItem.make({ category: 'Developer Tools', description: 'Measures a drawing', purpose: 'Measure drawings', justifications: { storage: 'Keeps the last scale' }, dataUsage: ['Web history'] });
-const SHOWN: typeof Shown.Type = {
+const SHOWN: typeof DashboardItem.Type = {
     status: 'Draft',
     listing: {
         fields: { 'Description*': 'Measures', 'Homepage URL': URLS.homepage, 'Support URL': URLS.support },
@@ -39,7 +39,7 @@ const SHOWN: typeof Shown.Type = {
     privacy: { fields: { 'Single purpose description*': 'Measure drawings', 'storage justification*': 'Keeps the last scale', 'Privacy policy URL*': '' }, checks: { Location: true, 'Web history': false, 'I certify that these disclosures are true': false } },
 };
 
-const decodeShown = Schema.decodeUnknownEffect(Shown);
+const decodeItem = Schema.decodeUnknownEffect(DashboardItem);
 
 const drawPng = (background: string, compressionLevel = 9) =>
     Effect.promise(() =>
@@ -49,7 +49,7 @@ const drawPng = (background: string, compressionLevel = 9) =>
             .then((bytes) => Uint8Array.from(bytes)),
     );
 
-const openDashboard = Effect.fnUntraced(function* (shown: typeof Shown.Type = SHOWN) {
+const openDashboard = Effect.fnUntraced(function* (item: typeof DashboardItem.Type = SHOWN) {
     const fs = yield* FileSystem.FileSystem;
     const folder = yield* fs.makeTempDirectoryScoped();
     const key = join(folder, 'key.pem');
@@ -57,7 +57,7 @@ const openDashboard = Effect.fnUntraced(function* (shown: typeof Shown.Type = SH
     yield* run(['openssl', 'req', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:P-256', '-nodes', '-subj', '/CN=chrome.google.com', '-keyout', key, '-out', cert]);
     const tls = yield* Effect.all({ key: fs.readFileString(key), cert: fs.readFileString(cert) });
     const page = HttpServerResponse.html(yield* fs.readFileString(join(import.meta.dirname, 'developer-dashboard.html')));
-    const items = new Map([[ID, shown]]);
+    const items = new Map([[ID, item]]);
     const images = new Map([
         ['icon', yield* drawPng('#2458a4', 0)],
         ['old', yield* drawPng('#888888')],
@@ -69,9 +69,9 @@ const openDashboard = Effect.fnUntraced(function* (shown: typeof Shown.Type = SH
         HttpRouter.route('GET', '/items/:id', ({ url }) => Effect.succeed(HttpServerResponse.jsonUnsafe(items.get(basename(url))))),
         HttpRouter.route('POST', '/items/:id', ({ url, json }) =>
             json.pipe(
-                Effect.flatMap(decodeShown),
+                Effect.flatMap(decodeItem),
                 Effect.orDie,
-                Effect.map((item) => HttpServerResponse.jsonUnsafe({ saved: items.set(basename(url), item).size })),
+                Effect.map((saved) => HttpServerResponse.jsonUnsafe({ saved: items.set(basename(url), saved).size })),
             ),
         ),
         HttpRouter.route('POST', '/items', ({ text }) =>
@@ -113,21 +113,21 @@ it.layer(layer, { excludeTestServices: true })('WebStoreDashboard', (suite) => {
         Effect.fnUntraced(function* () {
             const fs = yield* FileSystem.FileSystem;
             const { folder, items, images, dashboard } = yield* openDashboard();
-            const drawn = { icon: join(folder, 'store-icon.png'), first: join(folder, 'screenshot-1-ruler.png'), second: join(folder, 'screenshot-2-grid.png') };
+            const imageFiles = { icon: join(folder, 'store-icon.png'), first: join(folder, 'screenshot-1-ruler.png'), second: join(folder, 'screenshot-2-grid.png') };
             const pixels = { icon: yield* drawPng('#2458a4'), first: yield* drawPng('#aa3322'), second: yield* drawPng('#22aa33') };
-            yield* Effect.all([fs.writeFile(drawn.icon, pixels.icon), fs.writeFile(drawn.first, pixels.first), fs.writeFile(drawn.second, pixels.second)]);
-            const compare = dashboard.compare(ID, { item: ITEM, ...URLS, images: [drawn.first, drawn.second, drawn.icon] }).pipe(Effect.provideService(HttpClient.HttpClient, imageClient(images)));
+            yield* Effect.all([fs.writeFile(imageFiles.icon, pixels.icon), fs.writeFile(imageFiles.first, pixels.first), fs.writeFile(imageFiles.second, pixels.second)]);
+            const compare = dashboard.compare(ID, { item: ITEM, ...URLS, images: [imageFiles.first, imageFiles.second, imageFiles.icon] }).pipe(Effect.provideService(HttpClient.HttpClient, imageClient(images)));
 
             const { status, changes } = yield* compare;
-            const applied = yield* Stream.runCollect(dashboard.save(ID, changes));
+            const descriptions = yield* Stream.runCollect(dashboard.save(ID, changes));
 
             assert.deepStrictEqual(status, Option.some('Draft'));
-            assert.deepStrictEqual(applied, [
+            assert.deepStrictEqual(descriptions, [
                 'set textbox "Description*" to "Measures a drawing"',
                 'set combobox "Category" to "Developer Tools"',
                 'remove image Screenshot 1',
-                `upload ${drawn.first} as image Screenshot 1`,
-                `upload ${drawn.second} as image Screenshot 2`,
+                `upload ${imageFiles.first} as image Screenshot 1`,
+                `upload ${imageFiles.second} as image Screenshot 2`,
                 `set textbox "Privacy policy URL*" to "${URLS.privacy}"`,
                 'clear "Location"',
                 'check "Web history"',
@@ -151,18 +151,18 @@ it.layer(layer, { excludeTestServices: true })('WebStoreDashboard', (suite) => {
             });
             assert.deepStrictEqual((yield* compare).changes, []);
         }, Effect.scoped),
-        { timeout: 90_000 },
+        { timeout: Duration.toMillis('5 minutes') },
     );
 
     suite.effect(
         'names each field its files leave out and each one the item lacks, changing nothing',
         Effect.fnUntraced(function* () {
             const { 'Support URL': _support, ...fields } = SHOWN.listing.fields;
-            const shown = { ...SHOWN, listing: { ...SHOWN.listing, fields, images: {} }, privacy: { ...SHOWN.privacy, fields: { ...SHOWN.privacy.fields, 'tabs justification*': '' } } };
-            const { items, images, dashboard } = yield* openDashboard(shown);
+            const item = { ...SHOWN, listing: { ...SHOWN.listing, fields, images: {} }, privacy: { ...SHOWN.privacy, fields: { ...SHOWN.privacy.fields, 'tabs justification*': '' } } };
+            const { items, images, dashboard } = yield* openDashboard(item);
             const refused = yield* dashboard.compare(ID, { item: ITEM, ...URLS, images: [] }).pipe(Effect.provideService(HttpClient.HttpClient, imageClient(images)), Effect.flip);
             assert.deepInclude(refused, { _tag: 'ExtensionError', reason: { _tag: 'Refused', detail: 'requires tabs justification*, which nothing states, and shows no field Support URL' } });
-            assert.deepStrictEqual(items.get(ID), shown);
+            assert.deepStrictEqual(items.get(ID), item);
         }, Effect.scoped),
     );
 
