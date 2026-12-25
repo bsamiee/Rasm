@@ -321,8 +321,9 @@ internal enum SimulationSuite {
             registerMetalWorkload("CloudLayer.encode", tags: ["mode": mode.label, "steps": "\(mode.steps)", "resolution": resolution.label]) { () async throws(RenderingError) in
                 let surfaces = try sharedSurfaces(resolution)
                 let clouds = CloudLayer(sun: simd_normalize(SIMD3(0.4, 0.5, 0.75)), steps: mode.steps, seed: 13)
+                let session = ComputeEffectSession(device: surfaces.device)
                 return WorkloadDescriptor(label: "Sim.clouds", outputTexture: surfaces.output, trackedAllocations: surfaces.allocations) { frame, graph throws(RenderingError) in
-                    try clouds.encode(to: surfaces.output, at: Double(frame) * 0.5 + 1, into: &graph, history: mode.temporal ? surfaces.naturalA : nil)
+                    try clouds.encode(to: surfaces.output, at: Double(frame) * 0.5 + 1, session: session, into: &graph, history: mode.temporal ? surfaces.naturalA : nil)
                 }
             }
         }
@@ -362,13 +363,9 @@ internal enum SimulationSuite {
                 let sea = OceanSurface.SeaState(wind: SIMD2(10, 4), fetch: 180_000, depth: 80, resolution: gridRes, seed: 5)
                 let ocean = OceanSurface(sea: sea, sun: sun)
                 let sky = ClearSky(sun: sun)
-                let workspace = try ocean.makeWorkspace(on: surfaces.device)
-                let (spectrum, skyLookup) = try await prepareOnGPU(on: surfaces.device, label: "OceanSetup") { graph throws(RenderingError) in
-                    try (ocean.prepare(into: &graph), sky.prepare(into: &graph))
-                }
-                return WorkloadDescriptor(label: "Sim.ocean", outputTexture: surfaces.output, trackedAllocations: surfaces.allocations + [workspace.waveMaps]) { frame, graph throws(RenderingError) in
-                    try ocean.evolve(spectrum, in: workspace, at: Double(frame) * 0.5 + 1, into: &graph)
-                    try ocean.encode(workspace, to: surfaces.output, into: &graph, sky: skyLookup)
+                let session = ComputeEffectSession(device: surfaces.device)
+                return WorkloadDescriptor(label: "Sim.ocean", outputTexture: surfaces.output, trackedAllocations: surfaces.allocations, evolves: true) { frame, graph throws(RenderingError) in
+                    try ocean.encode(to: surfaces.output, at: Double(frame) * 0.5 + 1, session: session, into: &graph, sky: sky)
                 }
             }
         }

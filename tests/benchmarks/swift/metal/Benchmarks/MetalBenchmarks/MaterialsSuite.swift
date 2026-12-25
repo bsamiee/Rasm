@@ -87,9 +87,9 @@ internal enum MaterialsSuite {
             let device = try Renderer.shared.device
             let output = try makeTexture(device: device, width: resolution.width, height: resolution.height)
             let skies = [ClearSky(sun: SIMD3(0.4, 0.35, 0.85)), ClearSky(sun: SIMD3(-0.3, 0.55, 0.78))]
-            let lookups = try await prepareOnGPU(on: device, label: "ClearSkySetup") { graph throws(RenderingError) in try skies.map { sky throws(RenderingError) in try sky.prepare(into: &graph) } }
+            let sessions = skies.map { _ in ComputeEffectSession(device: device) }
             return WorkloadDescriptor(label: "Materials.clearSky", outputTexture: output, trackedAllocations: [output]) { frame, graph throws(RenderingError) in
-                try skies[frame].encode(lookups[frame], to: output, into: &graph)
+                try skies[frame].encode(to: output, session: sessions[frame], into: &graph)
             }
         }
 

@@ -219,16 +219,16 @@ extension InlineSurfaceEffect { public func passes(context: EffectContext, budge
     public static func buildLimitedAvailability(_ chain: Self) -> Self { chain }
 }
 
-@resultBuilder public struct ImageEffectChain: ComputeEffect {
+public struct ImageEffectChain: ComputeEffect {
     private let effects: [any ComputeEffect]
     public let drivers: EffectDriver
     public let authoredColors: Set<Color>
     public let degradesOnReduceTransparency: Bool
 
-    public init(@ImageEffectChain _ build: () -> Self) { self = build() }
+    public init(@ListBuilder<any ComputeEffect> _ effects: () -> [any ComputeEffect]) { self.init(effects()) }
 
-    private init(_ effects: [any ComputeEffect]) {
-        self.effects = effects
+    public init(_ effects: [any ComputeEffect]) {
+        self.effects = effects.flatMap { effect in (effect as? Self)?.effects ?? [effect] }
         drivers = EffectDriver(effects.lazy.map(\.drivers))
         authoredColors = Set(effects.lazy.flatMap(\.authoredColors))
         degradesOnReduceTransparency = effects.contains(where: \.degradesOnReduceTransparency)
@@ -306,20 +306,16 @@ extension InlineSurfaceEffect { public func passes(context: EffectContext, budge
     private static func transfer(_ source: any MTLTexture, into target: any MTLTexture, color: ImagePresentation.ColorMapping, renderOnly: Bool) throws(RenderingError) -> Pass {
         try renderOnly ? ImagePresentation(blend: .disabled).pass(source, into: target, color: color) : ImagePresentation.copy(source, into: target, color: color)
     }
+}
 
-    public static func buildExpression(_ effect: some ComputeEffect) -> Self { effect as? Self ?? Self([effect]) }
-
-    public static func buildBlock(_ chains: Self...) -> Self { buildArray(chains) }
-
-    public static func buildArray(_ chains: [Self]) -> Self { Self(chains.flatMap(\.effects)) }
-
-    public static func buildOptional(_ chain: Self?) -> Self { chain ?? buildBlock() }
-
-    public static func buildEither(first chain: Self) -> Self { chain }
-
-    public static func buildEither(second chain: Self) -> Self { chain }
-
-    public static func buildLimitedAvailability(_ chain: Self) -> Self { chain }
+extension EffectChain: ComputeEffect {
+    public func encode(
+        source: any MTLTexture, destination: any MTLTexture, context: EffectContext, budget: EffectBudget, session: ComputeEffectSession, into graph: inout PassGraph
+    ) throws(RenderingError) {
+        let drawn = entries.compactMap { entry in entry.effect as? any ComputeEffect }
+        try RenderingError.require(drawn.count == entries.count, .effectCase)
+        try ImageEffectChain(drawn).encode(source: source, destination: destination, context: context, budget: budget, session: session, into: &graph)
+    }
 }
 
 // --- [EFFECTS]
