@@ -57,7 +57,9 @@ public struct SearchMatcher: Sendable {
     }
 
     public func rankedMatches<Entry>(_ data: some Sequence<Entry>, limit: Int? = nil, candidate: (Entry) -> SearchableCandidate?) -> [(entry: Entry, match: Match)] {
-        ranked(data, limit: limit, candidate: candidate).compactMap { entry in candidate(entry).flatMap(match).map { (entry, $0) } }
+        ranked(data.compactMap { entry in candidate(entry).map { fields in (entry: entry, fields: fields) } }, limit: limit) { found in found.fields }.compactMap { found in
+            match(found.fields).map { match in (found.entry, match) }
+        }
     }
 
     // --- [MATCHING]
@@ -94,13 +96,13 @@ public struct SearchMatcher: Sendable {
         case (false, let found?): return (found.lowerBound > title.startIndex ? 2 : found.upperBound < title.endIndex ? 1 : 0, RangeSet(found), RangeSet())
         case (false, nil):
             let inTitle = words.count == 1 || matching == .phrase ? (pending: words, ranges: RangeSet()) : consume(words, in: title)
-            switch (inTitle.pending.isEmpty, tightestWindow(in: title)) {
+            switch (inTitle.pending.isEmpty, inTitle.pending.isEmpty ? nil : tightestWindow(in: title)) {
             case (true, _): return (2, inTitle.ranges, RangeSet())
             case (false, let window?):
                 let gap = Double(window.count - letters.count)
                 return (3 + gap / (gap + 1), letterRanges(in: title, window: window), RangeSet())
             case (false, nil):
-                let beside = keywords.reduce(inTitle.pending) { pending, keyword in consume(pending, in: keyword.normalized(by: folding, in: locale)).pending }
+                let beside = keywords.reduce(inTitle.pending) { pending, keyword in pending.isEmpty ? pending : consume(pending, in: keyword.normalized(by: folding, in: locale)).pending }
                 let inSubtitle = beside.isEmpty ? nil : consume(beside, in: subtitle())
                 return switch inSubtitle {
                 case nil: (4, inTitle.ranges, RangeSet())

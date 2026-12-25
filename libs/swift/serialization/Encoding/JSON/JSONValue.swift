@@ -15,13 +15,15 @@ public enum JSONValue: Codable, Hashable, Sendable {
     public init(from decoder: any Decoder) throws(any Error) {
         let value = try decoder.singleValueContainer()
         self =
-            switch decoder.codingPath.count {
-            case Self.maximumDepth...: throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "JSON nests deeper than \(Self.maximumDepth) levels"))
-            case _ where value.decodeNil(): .null
-            default:
-                try value.decodeIfMatching(String.self).map(Self.string) ?? Self.number(in: value) ?? value.decodeIfMatching(Bool.self).map(Self.bool) ?? value.decodeIfMatching([Self].self).map(
-                    Self.array) ?? .object(value.decode([String: Self].self))
-            }
+            try value.decodeNil()
+            ? .null : value.decodeIfMatching(String.self).map(Self.string) ?? Self.number(in: value) ?? value.decodeIfMatching(Bool.self).map(Self.bool) ?? Self.container(in: value)
+    }
+
+    private static func container(in value: some SingleValueDecodingContainer) throws(any Error) -> Self {
+        switch value.codingPath.count {
+        case maximumDepth...: throw DecodingError.dataCorrupted(.init(codingPath: value.codingPath, debugDescription: "JSON nests deeper than \(maximumDepth) levels"))
+        default: try value.decodeIfMatching([String: Self].self).map(Self.object) ?? .array(value.decode([Self].self))
+        }
     }
 
     private static func number(in value: some SingleValueDecodingContainer) throws(any Error) -> Self? {

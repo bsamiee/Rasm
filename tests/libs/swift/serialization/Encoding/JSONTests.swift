@@ -108,8 +108,8 @@ struct JSONValueTests {
 
     @Test(arguments: [("[", "]"), (#"{"entry":"#, "}")]) func refusesTheLevelPastOneHundredTwentyEight(open: String, close: String) throws {
         func nested(_ levels: Int) -> String { String(repeating: open, count: levels) + "0" + String(repeating: close, count: levels) }
-        _ = try decoded(JSONValue.self, nested(127))
-        let failure = #expect(throws: DecodingError.self) { try decoded(JSONValue.self, nested(128)) }
+        _ = try decoded(JSONValue.self, nested(128))
+        let failure = #expect(throws: DecodingError.self) { try decoded(JSONValue.self, nested(129)) }
         switch failure {
         case .dataCorrupted(let context): expectNoDifference(context.codingPath.count, 128)
         default: Issue.record("Expected corrupted data, found \(String(describing: failure))")

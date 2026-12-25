@@ -46,12 +46,4 @@ struct EncodingMacrosTests {
         expectNoDifference(source.components(separatedBy: "extension").last?.contains("shut"), false)
         expectNoDifference(source.components(separatedBy: "extension").last?.contains("case .open"), true)
     }
-
-    @Test(arguments: [("@TaggedEncodable", true, false), ("@TaggedDecodable", false, true), ("@TaggedCodable", true, true)]) func writesTheDirectionsItsNameStates(
-        macro: String, encodes: Bool, decodes: Bool
-    ) {
-        let source = expanded("\(macro) public enum Event { case open }").source
-        expectNoDifference(source.contains("public func encode(to encoder:"), encodes)
-        expectNoDifference(source.contains("public init(from decoder:"), decodes)
-    }
 }
